@@ -186,6 +186,43 @@ describe("groupPosts (creative-phase axis)", () => {
       "old",
     ]);
   });
+
+  // Hardening #9 — duplicate sortOrders are an accepted transient
+  // (computeSortOrder can hand out the same value to two neighbours, and
+  // the draft route's Date.now()-based seed can collide outright), and
+  // scheduledAt can tie too (same scheduled slot). Before the fix, a full
+  // tie fell through to whatever order Postgres/the input array happened
+  // to be in — not guaranteed stable between polls. Prove the id
+  // tiebreak makes the within-brand order deterministic regardless of
+  // input order and stable across repeated calls.
+  it("full sortOrder+scheduledAt tie within a brand → stable id-ascending order", () => {
+    const c = makeCampaign();
+    const tiedAt = "2026-05-15T00:00:00Z";
+    const p1 = makePost({ id: "post-1", scheduledAt: tiedAt, sortOrder: 5 });
+    const p2 = makePost({ id: "post-2", scheduledAt: tiedAt, sortOrder: 5 });
+    const p3 = makePost({ id: "post-3", scheduledAt: tiedAt, sortOrder: 5 });
+
+    const expected = ["post-1", "post-2", "post-3"];
+
+    // Shuffled input orders — the fix must not depend on incoming order.
+    expect(
+      groupPosts([p1, p2, p3], [c])[0].brandGroups[0].posts.map((p) => p.id),
+    ).toEqual(expected);
+    expect(
+      groupPosts([p3, p2, p1], [c])[0].brandGroups[0].posts.map((p) => p.id),
+    ).toEqual(expected);
+    expect(
+      groupPosts([p2, p3, p1], [c])[0].brandGroups[0].posts.map((p) => p.id),
+    ).toEqual(expected);
+
+    // Repeated calls with the same input must keep landing on the same
+    // order (this is the "varies between polls" symptom from the bug).
+    for (let i = 0; i < 5; i++) {
+      expect(
+        groupPosts([p3, p1, p2], [c])[0].brandGroups[0].posts.map((p) => p.id),
+      ).toEqual(expected);
+    }
+  });
 });
 
 describe("deriveSlideoutArgs", () => {

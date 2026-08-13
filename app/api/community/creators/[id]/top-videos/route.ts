@@ -1,0 +1,89 @@
+/**
+ * GET /api/community/creators/[id]/top-videos — per-member TOP VIDEOS for
+ * the community creator-detail page. Powers the SHARED `BrandTopVideos` card.
+ */
+import { NextRequest, NextResponse } from "next/server";
+import { z } from "zod";
+import { requireCommunityLeader } from "@/lib/community/auth";
+import { prisma } from "@/lib/prisma";
+import { getCommunityMemberIds } from "@/app/api/community/dashboard/aggregate";
+import {
+  aggregateTopVideos,
+  TOP_VIDEOS_DEFAULT_LIMIT,
+  TOP_VIDEOS_MAX_LIMIT,
+} from "@/lib/community/dashboard/content";
+import {
+  readCampaignIdParam,
+  withOptionalCampaignId,
+} from "@/lib/community/dashboard/campaign-filter";
+import { orgVisibleAccountWhere } from "@/lib/brand/member-visibility";
+import type { TopVideosPage } from "@/lib/community/dashboard-types";
+
+const rangeSchema = z.enum(["day", "week", "month", "all", "custom"]).catch("all");
+const sortSchema = z.enum(["views", "recent"]).catch("views");
+
+type Params = { params: Promise<{ id: string }> };
+
+export async function GET(req: NextRequest, { params }: Params) {
+  const { communityId, error } = await requireCommunityLeader();
+  if (error) return error;
+
+  const { id: creatorId } = await params;
+  const memberIds = await getCommunityMemberIds(communityId!);
+  if (!memberIds.includes(creatorId)) {
+    return NextResponse.json(
+      { error: "Creator is not a member of your community" },
+      { status: 403 },
+    );
+  }
+
+  const searchParams = req.nextUrl.searchParams;
+  const range = rangeSchema.parse(searchParams.get("range") ?? "all");
+  const sort = sortSchema.parse(searchParams.get("sort") ?? "views");
+  const start = searchParams.get("start");
+  const end = searchParams.get("end");
+  const campaignId = readCampaignIdParam(searchParams);
+
+  if (range === "custom") {
+    const startMs = start ? Date.parse(start) : NaN;
+    const endMs = end ? Date.parse(end) : NaN;
+    if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || startMs > endMs) {
+      return NextResponse.json(
+        {
+          error:
+            "Custom range requires valid start and end dates with start on or before end",
+        },
+        { status: 400 },
+      );
+    }
+  }
+
+  const rawOffset = Number(searchParams.get("offset"));
+  const offset =
+    Number.isFinite(rawOffset) && rawOffset > 0 ? Math.floor(rawOffset) : 0;
+  const rawLimit = Number(searchParams.get("limit") || NaN);
+  const limit = Number.isFinite(rawLimit)
+    ? Math.min(TOP_VIDEOS_MAX_LIMIT, Math.max(1, Math.floor(rawLimit)))
+    : TOP_VIDEOS_DEFAULT_LIMIT;
+
+  const user = await prisma.user.findUnique({
+    where: { id: creatorId },
+    select: { name: true, email: true },
+  });
+
+  const page: TopVideosPage = await aggregateTopVideos(
+    [creatorId],
+    [{ creatorId, name: user?.name ?? null, email: user?.email ?? null }],
+    { range, start, end, offset, limit, sort },
+    undefined,
+    withOptionalCampaignId(
+      orgVisibleAccountWhere(creatorId, {
+        id: communityId!,
+        orgType: "COMMUNITY",
+      }),
+      campaignId,
+    ),
+  );
+
+  return NextResponse.json(page);
+}

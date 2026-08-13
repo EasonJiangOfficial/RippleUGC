@@ -8,7 +8,9 @@
  *
  * Writes scraped videos to PublicCreatorVideo (shared across all users).
  */
+import { randomUUID } from "crypto";
 import { prisma } from "@/lib/prisma";
+import { getPublisher } from "@/lib/redis-pubsub";
 import { fetchInstagramCreatorPostsViaRapidApiWithCutoff } from "./instagram-inspiration";
 import type { InspirationVideoData } from "./instagram-inspiration";
 import { Looter2BudgetExhaustedError, type Looter2Tier } from "./looter2-budget";
@@ -30,6 +32,115 @@ import { warmMirrorPublicCreatorVideos } from "@/lib/inspiration/warm-mirror";
 import { tryPfmPreferredRefresh } from "./pfm-preferred";
 import { recomputeAutoPopularity } from "@/lib/popular-creator-sync";
 import { syncPublicCreatorProfile } from "./public-creator-profile-sync";
+import { feedDisplayNameFill } from "@/lib/inspiration/creator-display-name";
+import {
+  HANDLE_ALIVE_WHERE,
+  classifyHandleScrapeSignal,
+  handleDeadUpdateFields,
+  type HandleDeadStateSnapshot,
+} from "@/lib/inspiration/handle-dead-state";
+
+
+function handleDeadSnapshot(row: Partial<HandleDeadStateSnapshot>): HandleDeadStateSnapshot {
+  return {
+    handleDeadAt: row.handleDeadAt ?? null,
+    handleDeadReason: row.handleDeadReason ?? null,
+    handleDeadConfirmedCount: row.handleDeadConfirmedCount ?? 0,
+    handleDeadLastAttemptAt: row.handleDeadLastAttemptAt ?? null,
+  };
+}
+
+// ─── Per-creator scrape lock (hardening #31) ────────────────────────────────
+//
+// Same PublicCreator can be enqueued for a scrape from multiple, mutually
+// unaware sources: campaign-add (`scrape-${creator.id}-${Date.now()}`), the
+// daily cron (`daily-${creator.id}-${dateKey}` — same-day dedupes fine), and
+// admin bulk refresh. Because campaign-add and admin bulk mint a timestamped
+// jobId, BullMQ's per-jobId dedupe can never collapse a cross-source
+// collision, and worker/scrape.ts runs concurrency: 3 — so two calls into
+// this function for the SAME creator can genuinely race, each independently
+// paying for a RapidAPI/tiktok-api23 fetch.
+//
+// This is a short-lived Redis SETNX lock scoped to `refreshPublicCreator`
+// only, built on the SAME `getPublisher()` shared client + SET NX idiom
+// already used for other Redis dedupe/locks in this exact package —
+// lib/scrape/looter2-budget.ts's alert dedupe, lib/inspiration/heal-thumbnail.ts's
+// scraper-miss cache, and (for the acquire/release-with-token-checked-CAS
+// shape specifically) lib/drive/access-token.ts's `tryWithFolderLock`, which
+// this mirrors closely. Deliberately NOT `lib/cron-lock.ts`'s `withCronLock`:
+// that helper's acquisition failure mode is fail-CLOSED (skip the tick —
+// correct for a cron replica, since tomorrow's tick retries), and it also
+// opens its OWN dedicated ioredis connection rather than reusing the shared
+// one. Fail-closed is wrong here: a Redis hiccup must never cost a user
+// their scrape, so a Redis error during acquisition intentionally FAILS OPEN
+// (proceeds unlocked) rather than skipping. Only a genuine "another call
+// already holds this creator's lock" causes an early, clean return — the
+// race LOSER never reaches the provider fetch and never throws.
+const SCRAPE_LOCK_PREFIX = "lock:scrape-creator:";
+/** Short-lived — long enough to cover one scrape's provider round-trip(s)
+ * plus thumbnail mirroring, short enough that a crashed/hung holder frees
+ * the creator up quickly rather than starving every other caller. */
+const SCRAPE_LOCK_TTL_MS = 2 * 60 * 1000;
+
+/** Token-checked delete — mirrors lib/cron-lock.ts's RELEASE_SCRIPT (and
+ * lib/drive/access-token.ts's identical copy) so we never delete a lock a
+ * different call legitimately re-acquired after this one's TTL expired. */
+const SCRAPE_LOCK_RELEASE_SCRIPT = `
+if redis.call("GET", KEYS[1]) == ARGV[1] then
+  return redis.call("DEL", KEYS[1])
+else
+  return 0
+end
+`.trim();
+
+type ScrapeLockAcquireResult =
+  | { held: false; token: string }
+  | { held: true };
+
+/**
+ * Try to acquire the per-creator scrape lock. Never throws:
+ *  - Lock acquired            → `{ held: false, token }` (caller proceeds and
+ *    must release with `token` when done).
+ *  - Another call holds it    → `{ held: true }` (caller should skip — this
+ *    is the concurrent-duplicate case this lock exists to prevent).
+ *  - Redis errored            → `{ held: false, token }` as well — FAIL OPEN.
+ *    A lock hiccup must never block a real scrape, so an acquisition error
+ *    is treated exactly like "acquired" (proceed unlocked); `release` below
+ *    is likewise a no-op-safe best-effort call in that case.
+ */
+async function acquireScrapeLock(
+  creatorId: string,
+): Promise<ScrapeLockAcquireResult> {
+  const key = `${SCRAPE_LOCK_PREFIX}${creatorId}`;
+  const token = randomUUID();
+  try {
+    const redis = getPublisher();
+    const res = await redis.set(key, token, "PX", SCRAPE_LOCK_TTL_MS, "NX");
+    if (res === "OK") return { held: false, token };
+    return { held: true };
+  } catch (err) {
+    console.warn(
+      `[PublicCreator Refresh] scrape lock acquire error for creator ${creatorId} — ` +
+        `failing OPEN (scraping proceeds unlocked): ${err instanceof Error ? err.message : String(err)}`,
+    );
+    return { held: false, token };
+  }
+}
+
+/** Best-effort, token-checked release. Never throws — a release failure just
+ * means the lock lives out its short TTL instead of being freed early. */
+async function releaseScrapeLock(creatorId: string, token: string): Promise<void> {
+  const key = `${SCRAPE_LOCK_PREFIX}${creatorId}`;
+  try {
+    const redis = getPublisher();
+    await redis.eval(SCRAPE_LOCK_RELEASE_SCRIPT, 1, key, token);
+  } catch (err) {
+    console.warn(
+      `[PublicCreator Refresh] scrape lock release error for creator ${creatorId} ` +
+        `(non-fatal — TTL will expire it): ${err instanceof Error ? err.message : String(err)}`,
+    );
+  }
+}
 
 interface RefreshResult {
   creatorId: string;
@@ -50,6 +161,50 @@ interface RefreshResult {
    * applies when it catches the budget gate.
    */
   deferred?: boolean;
+  /**
+   * Hardening #31 — another call was already scraping this SAME creator when
+   * this one arrived (concurrent campaign-add / cron / admin bulk race). This
+   * call did NOT touch the provider — it returned early to avoid a duplicate
+   * paid RapidAPI/tiktok-api23 fetch. Not an error: nothing here needs a red
+   * "Couldn't fetch" chip or a retry, the OTHER call is doing the real work.
+   */
+  skippedConcurrent?: boolean;
+  /**
+   * F8 fix (cost-control) — this creator's handle is already confirmed
+   * handle-dead (`handleDeadAt` set — see lib/inspiration/handle-dead-
+   * state.ts) and the caller did NOT opt in via `{ allowDeadHandleRetry:
+   * true }`, so this call returned WITHOUT acquiring the scrape lock,
+   * touching the provider, or writing anything. Not an error — the
+   * automated selection queries (HANDLE_ALIVE_WHERE et al.) already exclude
+   * this creator; this guard covers the direct-by-id entry point those
+   * queries can't reach (campaign-add, admin bulk actions, a re-delivered
+   * scrapeQueue job).
+   */
+  handleDeadSkipped?: boolean;
+}
+
+/**
+ * Options for {@link refreshPublicCreator}.
+ */
+export interface RefreshPublicCreatorOptions {
+  /**
+   * F8 fix (cost-control) design decision: `refreshPublicCreator` HARD
+   * BLOCKS a confirmed handle-dead creator by default (see
+   * `handleDeadSkipped` above) — every caller EXCEPT the single-creator,
+   * human-initiated "scrape this source" route
+   * (app/api/campaigns/[id]/inspiration/[sourceId]/scrape/route.ts) leaves
+   * this false/omitted and stays blocked. That route sets it `true`: a
+   * human explicitly clicking "retry" on ONE specific, already-visible
+   * creator is a legitimate "un-stick this" affordance (they may know the
+   * handle changed, or that our classifier mis-fired) and is inherently
+   * rate-limited by that route's own per-campaign daily cap — unlike bulk
+   * paths (scrape-all, admin bulk, the scrapeQueue worker's cron/rotation
+   * jobs), which have no such per-creator human judgment in the loop and
+   * would otherwise silently re-bill every dead handle they touch, every
+   * time. Defaults to `false` (blocked) so every existing caller that does
+   * NOT explicitly opt in stays safe.
+   */
+  allowDeadHandleRetry?: boolean;
 }
 
 /**
@@ -104,6 +259,7 @@ function isBudgetExhaustedError(err: unknown): boolean {
 export async function refreshPublicCreator(
   creatorId: string,
   tier: Looter2Tier = "interactive",
+  options: RefreshPublicCreatorOptions = {},
 ): Promise<RefreshResult> {
   const creator = await prisma.publicCreator.findUnique({
     where: { id: creatorId },
@@ -115,6 +271,81 @@ export async function refreshPublicCreator(
       platform: "UNKNOWN",
       videosFound: 0,
       error: "Creator not found",
+    };
+  }
+
+  // F8 fix (cost-control) — see RefreshPublicCreatorOptions/handleDeadSkipped
+  // doc comments above for the full design-decision writeup. This is the
+  // entry point HANDLE_ALIVE_WHERE-style selection filters can't reach
+  // (this function takes a bare creatorId), so the guard lives HERE rather
+  // than duplicated at every call site. Checked BEFORE the scrape lock is
+  // even acquired — a confirmed-dead skip should cost nothing, not even a
+  // Redis round-trip.
+  // Codex finding — the explicit-opt-in flag above is wired ONLY into the
+  // single-creator "scrape this source" route
+  // (app/api/campaigns/[id]/inspiration/[sourceId]/scrape/route.ts). The
+  // DEDICATED Retry endpoint for an already-errored source
+  // (app/api/campaigns/[id]/inspiration/[sourceId]/retry/route.ts) is a
+  // DIFFERENT route: it clears `scrapeError` AND `lastScrapedAt` to null and
+  // re-enqueues onto the SAME scrapeQueue the cron/rotation path uses, so
+  // worker/scrape.ts calls this function with `tier: "bulk"` and no
+  // `allowDeadHandleRetry` at all. For an already handle-dead creator that
+  // hit the hard block above WITHOUT this carve-out, the retry job returned
+  // `handleDeadSkipped: true` without writing anything — `lastScrapedAt`
+  // stayed null forever, and the UI (which reads `lastScrapedAt: null` + no
+  // error as "still mid-scrape") sat on an infinite "Fetching videos…"
+  // spinner with no way to clear it through that button.
+  //
+  // Detected structurally instead of threading a new option through the
+  // BullMQ job payload: `handleDeadAt` set AND `lastScrapedAt` null cannot
+  // occur through the normal confirmation ladder — every scrape attempt
+  // (success, failure, confirmed-gone) always stamps a fresh
+  // `lastScrapedAt` in this same function, and the automated rotation
+  // selection queries (HANDLE_ALIVE_WHERE et al.) never even select a
+  // handle-dead row in the first place. The ONLY writer in the codebase
+  // that nulls `lastScrapedAt` on an existing row is the Retry endpoint
+  // above, so this combination reliably means "a human just asked for this
+  // row specifically" — exactly the signal `allowDeadHandleRetry` exists to
+  // express. Treated as an implicit opt-in: the call proceeds to a real
+  // scrape attempt, which either clears the dead state (success) or stamps
+  // a fresh `scrapeError` (failure) — either way the spinner resolves
+  // instead of hanging forever.
+  const explicitRetrySignal =
+    creator.handleDeadAt !== null && creator.lastScrapedAt === null;
+
+  if (creator.handleDeadAt && !options.allowDeadHandleRetry && !explicitRetrySignal) {
+    console.log(
+      `[PublicCreator Refresh] ${creator.platform} @${creator.username}: ` +
+        `handle confirmed dead (${creator.handleDeadReason ?? "no reason recorded"}) — ` +
+        `skipping scrape (no provider call) to avoid re-billing a confirmed-gone handle`,
+    );
+    return {
+      creatorId: creator.id,
+      username: creator.username,
+      platform: creator.platform,
+      videosFound: 0,
+      handleDeadSkipped: true,
+    };
+  }
+
+  // Hardening #31 — see the module-doc comment above `acquireScrapeLock`.
+  // `held: true` means another in-flight call already owns this creator's
+  // lock: return early, cleanly, WITHOUT touching the provider. `held: false`
+  // covers both "we acquired it" and "Redis errored" (fail-open) — either
+  // way this call proceeds and (best-effort) releases via `token` in the
+  // `finally` below.
+  const scrapeLock = await acquireScrapeLock(creator.id);
+  if (scrapeLock.held) {
+    console.log(
+      `[PublicCreator Refresh] ${creator.platform} @${creator.username}: ` +
+        `another scrape is already in flight for this creator — skipping (no provider call)`,
+    );
+    return {
+      creatorId: creator.id,
+      username: creator.username,
+      platform: creator.platform,
+      videosFound: 0,
+      skippedConcurrent: true,
     };
   }
 
@@ -404,6 +635,10 @@ export async function refreshPublicCreator(
       );
     }
 
+    const handleDeadOk = handleDeadUpdateFields(
+      handleDeadSnapshot(creator),
+      { kind: "alive" },
+    );
     await prisma.publicCreator.update({
       where: { id: creator.id },
       data: {
@@ -411,7 +646,18 @@ export async function refreshPublicCreator(
         scrapeError: null,
         maxVideoViews,
         isPopular,
+        // FEED-sourced name first, PROFILE-sourced name second — the spread
+        // order IS the precedence rule (lib/inspiration/creator-display-name.ts):
+        // the profile endpoint is the better source and must win whenever it
+        // actually ran. It usually does NOT run (cadence-gated to once every
+        // PROFILE_SYNC_INTERVAL_DAYS per creator), and that gap is exactly
+        // what this fills: 92 production rows currently sit displayName-NULL
+        // with `profileSyncedAt` already stamped, so the profile path will not
+        // revisit them for days while the feed scrape runs every rotation turn.
+        // Both are fill-if-null, so neither can clobber an existing name.
+        ...feedDisplayNameFill(creator.displayName, videosToUpsert),
         ...(profileFields ?? {}),
+        ...(handleDeadOk ?? {}),
       },
     });
 
@@ -623,9 +869,17 @@ export async function refreshPublicCreator(
       errMsg,
     );
 
+    const handleDeadErr = handleDeadUpdateFields(
+      handleDeadSnapshot(creator),
+      classifyHandleScrapeSignal(errMsg),
+    );
     await prisma.publicCreator.update({
       where: { id: creator.id },
-      data: { lastScrapedAt: new Date(), scrapeError: errMsg },
+      data: {
+        lastScrapedAt: new Date(),
+        scrapeError: errMsg,
+        ...(handleDeadErr ?? {}),
+      },
     });
 
     if (err instanceof Looter2RateLimitError) {
@@ -639,6 +893,11 @@ export async function refreshPublicCreator(
       videosFound: 0,
       error: errMsg,
     };
+  } finally {
+    // Always release — regardless of success, a returned error, or a
+    // re-thrown Looter2RateLimitError. Best-effort (see releaseScrapeLock);
+    // the TTL is the real safety net if this somehow doesn't run.
+    await releaseScrapeLock(creator.id, scrapeLock.token);
   }
 }
 
@@ -655,6 +914,7 @@ export async function refreshAllPublicCreators(
   maxCreators = 100
 ): Promise<RefreshResult[]> {
   const creators = await prisma.publicCreator.findMany({
+    where: HANDLE_ALIVE_WHERE,
     // never-scraped first, then oldest-scraped. Postgres orders NULLs LAST for
     // ASC, which starved never-scraped creators out of every capped window —
     // see the long note in worker/refresh-orchestrator-tick.ts.

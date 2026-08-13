@@ -42,7 +42,7 @@ import {
   ChevronDown,
   ChevronRight,
   CheckCircle2,
-  Loader2,
+
   CircleDotDashed,
   Globe,
   Clock,
@@ -268,12 +268,16 @@ const WINDOW_OPTIONS: readonly SegmentedOption<TimeWindow>[] = [
   { value: "30d", label: "30d" },
 ];
 
-/** Severity → chart/sparkline hex (severity is the only colour we spend). */
+/** Severity → chart/sparkline colour (severity is the only colour we spend).
+    Semantic tokens, not the pre-V2 Tailwind literals these used to be: the
+    hue is the signal, so it stays danger/warn/info, but it now follows the
+    theme. CRITICAL and ERROR share the danger token and are separated by the
+    label and the sort order, as they already were by two near-identical reds. */
 const SEVERITY_HEX: Record<Severity, string> = {
-  CRITICAL: "#dc2626",
-  ERROR: "#ef4444",
-  WARN: "#f59e0b",
-  INFO: "#3b82f6",
+  CRITICAL: "var(--color-danger)",
+  ERROR: "var(--chart-3)",
+  WARN: "var(--color-warning)",
+  INFO: "var(--chart-1)",
 };
 
 /** One-line description of an anomaly for the banner headline. */
@@ -543,8 +547,8 @@ function AlertsOverview({ onDrill }: { onDrill: (opts: DrillOpts) => void }): Re
             <AreaChart data={rates?.series ?? []}>
               <defs>
                 <linearGradient id="alertRateGrad" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="0%" stopColor="#ef4444" stopOpacity={0.35} />
-                  <stop offset="100%" stopColor="#ef4444" stopOpacity={0} />
+                  <stop offset="0%" stopColor="var(--color-danger)" stopOpacity={0.35} />
+                  <stop offset="100%" stopColor="var(--color-danger)" stopOpacity={0} />
                 </linearGradient>
               </defs>
               <CartesianGrid strokeDasharray="3 3" stroke="var(--glass-border)" />
@@ -571,7 +575,7 @@ function AlertsOverview({ onDrill }: { onDrill: (opts: DrillOpts) => void }): Re
                 type="monotone"
                 dataKey="count"
                 name="Occurrences"
-                stroke="#ef4444"
+                stroke="var(--color-danger)"
                 fill="url(#alertRateGrad)"
                 strokeWidth={2}
                 dot={false}
@@ -616,7 +620,7 @@ function AlertsOverview({ onDrill }: { onDrill: (opts: DrillOpts) => void }): Re
               <Bar
                 dataKey="count"
                 name="Occurrences"
-                fill="#94a3b8"
+                fill="var(--chart-neutral)"
                 radius={[0, 4, 4, 0]}
                 className="cursor-pointer"
                 onClick={(data) => {
@@ -840,7 +844,7 @@ function AlertRowCard({
                 className="text-xs inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 hover:bg-emerald-500/20 transition disabled:opacity-50"
               >
                 {resolvingId === r.id ? (
-                  <Loader2 className="h-3 w-3 animate-spin" />
+                  <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={12} />
                 ) : (
                   <CheckCircle2 className="h-3 w-3" />
                 )}
@@ -989,7 +993,7 @@ export function AlertGroupCard({
             <div className="text-xs text-red-500 py-2">{membersError}</div>
           ) : members === null ? (
             <div className="flex items-center gap-2 py-2 text-xs text-themed-dim">
-              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={14} />
               Loading {group.alertCount}{" "}
               {group.alertCount === 1 ? "alert" : "alerts"}…
             </div>
@@ -1215,7 +1219,7 @@ export default function AdminSystemHealthTab() {
             disabled={refreshing}
           >
             {refreshing ? (
-              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={14} />
             ) : (
               <RefreshCw className="h-3.5 w-3.5" />
             )}

@@ -18,10 +18,13 @@ import { canCreatePost, incrementPostUsage, EFFECTIVE_PLAN_SELECT, type Effectiv
 import { createManagedUltraPost, isVaGridManaged } from "@/lib/ultra/snap-schedule";
 import { mintWarmupTasks } from "@/lib/ultra/dispatch-effects";
 import { checkRateLimit } from "@/lib/rate-limit";
-import { getPublicUrl } from "@/lib/storage";
+import { getPublicUrlSafe } from "@/lib/media/safe-url";
 import { isValidYouTubeCategoryId } from "@/lib/youtube/categories";
 import { toNumOrNull } from "@/lib/money";
 import { INITIAL_TOP_SORT_ORDER } from "@/lib/planner/sort-order";
+import { TERMINAL_PHASES } from "@/lib/planner/creative-phase";
+import { comparePlannerWireOrder } from "@/lib/planner/wire-order";
+import { PLANNER_ROW_CAP, PLANNER_HIDDEN_HEADER } from "@/lib/planner/window";
 import { shouldScheduleWarmupAtCreation } from "@/lib/posts/warmup-gate";
 import { scheduleVaWarmupRemindersForUltraPost } from "@/lib/va/warmup-reminder";
 import { postNeedsApproval } from "@/lib/approval/gate";
@@ -60,6 +63,17 @@ const createSchema = z.object({
    * lead time and can't be skipped.
    */
   postNow: z.boolean().default(false),
+  /**
+   * Per-post CREATOR self-hold — the Auto Poster slideout's "Require approval
+   * before publishing" toggle.
+   *
+   * `.optional()` with NO `.default(true)`, deliberately. "On by default" is a
+   * property of the COMPOSER, not of this API: defaulting it true here would
+   * silently start holding posts created by POST /api/posts/draft, the Drive
+   * batch import, AddToPlannerSlideout, and every script — none of which has a
+   * user standing by to release them.
+   */
+  creatorRequireApproval: z.boolean().optional(),
   // Per-account TikTok settings keyed by connectedAccountId. Required for
   // every TIKTOK accountId in `accountIds` — validated below. No default
   // values per TikTok's content sharing guidelines; the user must select
@@ -144,7 +158,7 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  const { videoId, description, script, scheduledAt, accountIds, campaignId, hashtags, firstComment, recordWarmup, runWarmup, postNow } = parsed.data;
+  const { videoId, description, script, scheduledAt, accountIds, campaignId, hashtags, firstComment, recordWarmup, runWarmup, postNow, creatorRequireApproval } = parsed.data;
   // `let` so Post Now can override it to "as soon as possible" below (the UI's
   // time picker is minute-granular, so without this Post Now waits for the next
   // whole-minute slot instead of publishing immediately).
@@ -245,12 +259,18 @@ export async function POST(req: NextRequest) {
     }
   }
 
-  // Auto Feedback gate: a creator's post into a brand-managed campaign whose
-  // brand force-enabled approval is HELD at PENDING_APPROVAL instead of
-  // SCHEDULED — it does NOT publish until the brand approves. Brand-managed
-  // ONLY (isBrandSponsoredCampaign, via postNeedsApproval); own/community
-  // campaigns are never held. Fails closed (see lib/approval/gate.ts).
-  const needsApproval = postNeedsApproval(postCampaign);
+  // Approval gate. TWO ways a post is HELD at PENDING_APPROVAL instead of
+  // SCHEDULED (it does NOT publish until released):
+  //   1. BRAND — a brand-managed campaign whose brand force-enabled approval.
+  //      Brand-managed ONLY (isBrandSponsoredCampaign); the creator can't opt
+  //      out and the flag below is not even consulted.
+  //   2. CREATOR — this post carries an explicit `creatorRequireApproval:true`
+  //      from the composer AND no brand owns the campaign.
+  // The value is request input; there is no row to select it from yet.
+  // Fails closed (see lib/approval/gate.ts).
+  const needsApproval = postNeedsApproval(postCampaign, {
+    creatorRequireApproval,
+  });
   // R2: held posts start at PENDING_APPROVAL; everything else starts SCHEDULED.
   const initialStatus = needsApproval ? "PENDING_APPROVAL" : "SCHEDULED";
 
@@ -391,6 +411,13 @@ export async function POST(req: NextRequest) {
       ...(hashtags ? { hashtags } : {}),
       ...(firstComment ? { firstComment } : {}),
       ...(campaignId ? { campaignId } : {}),
+      // Per-post creator self-hold. Persisted so a later re-queue (a rejected
+      // post sent back to SCHEDULED, a campaign move) re-derives the SAME hold
+      // decision from the row instead of silently un-holding it. Omitted when
+      // the client did not send the field, so the column stays NULL rather than
+      // being written false — NULL and false behave identically to the gate,
+      // but NULL records "this composer never asked".
+      ...(creatorRequireApproval !== undefined ? { creatorRequireApproval } : {}),
       // Inc 9: only a VA-grid-managed row occupies a VA slot, so ONLY it is
       // constrained by the (narrowed) partial slot-unique index. Non-managed
       // rows stay unflagged (default false) → free to share an instant.
@@ -649,50 +676,132 @@ export async function GET(req: NextRequest) {
     ? await connectedAccountScopeWhere(scopeOrgId!, userId!)
     : null;
 
-  const posts = await prisma.scheduledPost.findMany({
-    where: {
-      userId: userId!,
-      ...(status ? { status: status as typeof validStatuses[number] } : {}),
-      // Hide soft-cancelled empty auto-shells (user dismissed today's slot).
-      // Legit cancelled posts with video/content still list normally.
-      NOT: {
-        status: "CANCELLED",
-        videoId: null,
-        targets: { none: {} },
-        description: "",
-        creativePhase: "NOT_STARTED",
-      },
+  const listWhere: Prisma.ScheduledPostWhereInput = {
+    userId: userId!,
+    ...(status ? { status: status as typeof validStatuses[number] } : {}),
+    // Hide soft-cancelled empty auto-shells (user dismissed today's slot).
+    // Legit cancelled posts with video/content still list normally.
+    NOT: {
+      status: "CANCELLED",
+      videoId: null,
+      targets: { none: {} },
+      description: "",
+      creativePhase: "NOT_STARTED",
     },
-    // FIX 4: sortOrder DESC so the DnD-driven planner order is the
-    // canonical order on the wire. scheduledAt is a tiebreaker for
-    // legacy rows that haven't been touched since the backfill.
-    //
-    // Codex pass-1 P2.5: the 500-row cap is unchanged from the prior
-    // `scheduledAt asc` order. Most heavy users sit under it; if a
-    // power user does breach it they should switch to the per-status
-    // filter (e.g. ?status=SCHEDULED) which slices the same 500 cap
-    // against a smaller universe.
-    orderBy: [{ sortOrder: "desc" }, { scheduledAt: "asc" }],
-    take: 500,
-    include: {
-      video: { select: { id: true, filename: true, storagePath: true, thumbnailPath: true } },
-      targets: {
-        // Reassignment escape: under View-as admit only targets whose
-        // connectedAccount is STILL owned by the bound org, read atomically via
-        // the relation predicate. `where: {}` off-impersonation → byte-identical.
-        where: accountScopeWhere ? { connectedAccount: accountScopeWhere } : {},
-        select: {
-          id: true,
-          viewCount: true,
-          status: true,
-          platformPostId: true,
-          connectedAccount: {
-            select: { id: true, platform: true, username: true },
-          },
+  };
+
+  // FIX 4: sortOrder DESC so the DnD-driven planner order is the
+  // canonical order on the wire. scheduledAt is a tiebreaker for
+  // legacy rows that haven't been touched since the backfill.
+  //
+  // Hardening #9: sortOrder can legitimately collide (computeSortOrder
+  // concedes a duplicate when the gap is tight, and the draft route's
+  // Date.now()-based initial value can collide outright), and
+  // scheduledAt can too (multiple posts scheduled for the same slot).
+  // Without a final tiebreak a full tie's row order is whatever
+  // Postgres happens to return, which is NOT guaranteed stable between
+  // otherwise-identical polls. `id` is unique, so it makes the order
+  // deterministic; client-side comparators (grouping.ts, post-sort.ts)
+  // mirror this same id tiebreak since Array.sort's stability alone
+  // can't fix a server order that isn't already deterministic.
+  const plannerOrderBy: Prisma.ScheduledPostOrderByWithRelationInput[] = [
+    { sortOrder: "desc" },
+    { scheduledAt: "asc" },
+    { id: "asc" },
+  ];
+
+  const plannerInclude = {
+    video: { select: { id: true, filename: true, storagePath: true, thumbnailPath: true } },
+    targets: {
+      // Reassignment escape: under View-as admit only targets whose
+      // connectedAccount is STILL owned by the bound org, read atomically via
+      // the relation predicate. `where: {}` off-impersonation → byte-identical.
+      // MUST be spread into BOTH legs below — scoping one leg and not the
+      // other leaks a foreign org's target handles under View-as.
+      where: accountScopeWhere ? { connectedAccount: accountScopeWhere } : {},
+      select: {
+        id: true,
+        viewCount: true,
+        status: true,
+        platformPostId: true,
+        connectedAccount: {
+          select: { id: true, platform: true, username: true },
         },
       },
     },
+  } satisfies Prisma.ScheduledPostInclude;
+
+  /**
+   * ── WHY TWO LEGS INSTEAD OF ONE `take: 500` (2026-08-02) ──
+   *
+   * The cap used to fall on a single `sortOrder DESC` list, and `sortOrder`
+   * is NOT a recency proxy: a never-dragged planner row keeps `sortOrder 0`
+   * (the schema default) while published/errored rows carry `Date.now()`-scale
+   * values from the draft route. So the cap sorted EVERY finished row ahead of
+   * EVERY untouched planner row and then cut from the bottom — i.e. it threw
+   * away exactly the work the planner exists to show.
+   *
+   * Measured on production 2026-08-02 for the reporting account: 609 listable
+   * rows → the 500-row window admitted all 147 ERROR + all 289 POSTED rows and
+   * only 64 of the 173 NOT_STARTED ones. 109 active rows were silently
+   * dropped, split 64/45 across two campaigns whose CARDS correctly said 67
+   * and 70 — which is the whole "the count disagrees with the planner" report.
+   * The card was right and the planner was lying.
+   *
+   * So: budget the cap on ACTIVE phases first, then spend whatever is left on
+   * terminal (POSTED) rows. The phase split is driven off
+   * `TERMINAL_PHASES` (derived from CREATIVE_PHASES minus ACTIVE_PHASES) so
+   * adding a phase can't silently re-arm this bug. Same account after the fix:
+   * leg A = 320 active rows (well under the cap, all visible), leg B = the
+   * remaining 180 of 289 POSTED. Row volume on the wire is unchanged.
+   *
+   * Splitting on `creativePhase` rather than `status` is deliberate: phase is
+   * user-editable, so it reflects the creator's own "this one is done" — and
+   * `status` would sacrifice the 147 ERROR/PARTIALLY_PUBLISHED rows, which are
+   * the most actionable rows on the board. The tradeoff is that a row the user
+   * manually dragged to POSTED but which is still SCHEDULED sits in the
+   * sacrificial leg; that is the user's own declaration, so it is fine.
+   *
+   * Two round-trips, not one, on a 15s-polled endpoint — leg B is skipped
+   * entirely when leg A already fills the cap, which is the only case where
+   * the second query would be doing pure waste.
+   */
+  const activePosts = await prisma.scheduledPost.findMany({
+    where: { ...listWhere, creativePhase: { notIn: [...TERMINAL_PHASES] } },
+    orderBy: plannerOrderBy,
+    take: PLANNER_ROW_CAP,
+    include: plannerInclude,
   });
+  const terminalBudget = PLANNER_ROW_CAP - activePosts.length;
+  const terminalPosts =
+    terminalBudget > 0
+      ? await prisma.scheduledPost.findMany({
+          where: { ...listWhere, creativePhase: { in: [...TERMINAL_PHASES] } },
+          orderBy: plannerOrderBy,
+          take: terminalBudget,
+          include: plannerInclude,
+        })
+      : [];
+
+  // Re-merge into the SINGLE wire order the old single-query `orderBy`
+  // produced, so a user under the cap sees a byte-identical list.
+  const posts = [...activePosts, ...terminalPosts].sort(comparePlannerWireOrder);
+
+  /**
+   * The cap is now spent on the right rows, but it is still a cap — and the
+   * deep cause of the owner's confusion was that the planner rendered a bare
+   * "500 posts" with no hint that anything had been dropped. Tell the client.
+   * The count query only runs in the case that is already pathological (the
+   * window is full), so the 15s poll pays nothing in the normal case.
+   *
+   * Skipped under impersonation: `listWhere` is pre-tenant-scope, so a count
+   * taken from it would describe rows the View-as session may not even be
+   * allowed to know exist.
+   */
+  const hiddenFromWindow =
+    !impersonating && posts.length >= PLANNER_ROW_CAP
+      ? Math.max(0, (await prisma.scheduledPost.count({ where: listWhere })) - posts.length)
+      : 0;
 
   // Impersonation scope (TENANT-BOUND): under "View as" only posts whose
   // CAMPAIGN is owned by the bound org (`scopeOrgId`) are visible — a leader
@@ -780,9 +889,11 @@ export async function GET(req: NextRequest) {
     : false;
 
   const postsWithThumbnails = scopedPosts.map((post) => {
-    const thumbnailUrl = post.video?.thumbnailPath
-      ? getPublicUrl(post.video.thumbnailPath)
-      : null;
+    // getPublicUrlSafe, not getPublicUrl: this maps EVERY planner row, so a
+    // single unresolvable thumbnail used to throw out of the map and 500 the
+    // whole GET — the planner showed "Couldn't load your planner" while the
+    // posts sat intact in the database.
+    const thumbnailUrl = getPublicUrlSafe(post.video?.thumbnailPath);
     return {
       ...post,
       video: post.video
@@ -821,5 +932,7 @@ export async function GET(req: NextRequest) {
     };
   });
 
-  return NextResponse.json(postsWithThumbnails);
+  return NextResponse.json(postsWithThumbnails, {
+    headers: { [PLANNER_HIDDEN_HEADER]: String(hiddenFromWindow) },
+  });
 }

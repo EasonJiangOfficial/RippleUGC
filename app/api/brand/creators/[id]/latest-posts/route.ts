@@ -14,10 +14,10 @@
  *
  * SCOPE: the SAME member-visibility lens the rest of this creator's detail
  * page uses (memberVisibleAccountWhere — this brand's campaign accounts PLUS
- * the member's personal/no-campaign accounts; another brand's campaign
- * accounts structurally excluded, #244). `memberIds` is pinned to the ONE
- * requested creator (never the whole roster) — this is a per-creator feed,
- * not the dashboard's brand-wide one.
+ * the member's unattached accounts PLUS their personal-campaign accounts;
+ * another brand's campaign accounts excluded, #244). `memberIds` is
+ * pinned to the ONE requested creator (never the whole roster) — this is a
+ * per-creator feed, not the dashboard's brand-wide one.
  *
  * TENANCY: requireBrandSession (owner or team manager) + the creator must be
  * a CURRENT BrandMembership member of the caller's brand — 403 otherwise
@@ -34,6 +34,10 @@ import {
   LATEST_POSTS_DEFAULT_LIMIT,
   LATEST_POSTS_MAX_LIMIT,
 } from "@/lib/community/dashboard/latest-posts";
+import {
+  readCampaignIdParam,
+  withOptionalCampaignId,
+} from "@/lib/community/dashboard/campaign-filter";
 import type { LatestPostsPage } from "@/lib/community/dashboard-types";
 
 type Params = { params: Promise<{ id: string }> };
@@ -58,6 +62,7 @@ export async function GET(req: NextRequest, { params }: Params) {
 
   // Parse + clamp pagination — identical convention to /api/brand/latest-posts.
   const searchParams = req.nextUrl.searchParams;
+  const campaignId = readCampaignIdParam(searchParams);
   const rawOffset = Number(searchParams.get("offset"));
   const offset =
     Number.isFinite(rawOffset) && rawOffset > 0 ? Math.floor(rawOffset) : 0;
@@ -68,14 +73,16 @@ export async function GET(req: NextRequest, { params }: Params) {
 
   // ONE creator (never the whole roster) + the SAME member-visibility account
   // scope the rest of this detail page uses. No scopeBrandId (that pins to
-  // `campaign.brandId` ONLY, dropping the member's personal/no-campaign
-  // accounts) — accountWhere carries the full member-visible OR clause
-  // instead.
+  // `campaign.brandId` ONLY, dropping personal-campaign accounts) —
+  // accountWhere carries the member-visible OR clause instead.
   const page: LatestPostsPage = await aggregateLatestPosts(
     [creatorId],
     { offset, limit },
     undefined,
-    memberVisibleAccountWhere(creatorId, brandId!),
+    withOptionalCampaignId(
+      memberVisibleAccountWhere(creatorId, brandId!),
+      campaignId,
+    ),
   );
 
   return NextResponse.json(page);

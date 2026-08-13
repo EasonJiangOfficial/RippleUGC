@@ -114,6 +114,7 @@ import { runDailySync } from "../popular-creator-daily-sync";
 
 /** The exact where-shape the tick is expected to pass for the non-scoped tick. */
 const EXPECTED_SELECTION_WHERE = {
+  handleDeadAt: null,
   platform: { notIn: ["YOUTUBE", "FACEBOOK"] },
   OR: [
     { isPopular: true },
@@ -212,7 +213,7 @@ describe("runDailySync — creator selection where-shape", () => {
 
     expect(prismaMock.publicCreator.findMany).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: { id: "scoped-id", isPopular: true },
+        where: { id: "scoped-id", isPopular: true, handleDeadAt: null },
       }),
     );
   });

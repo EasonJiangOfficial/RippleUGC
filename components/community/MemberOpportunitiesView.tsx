@@ -11,17 +11,22 @@
  * A 404 from the list endpoint means the feature is off for this community.
  */
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Handshake, Plus } from "lucide-react";
+import { ExternalLink, Handshake, Plus } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { Badge } from "@/components/ui/Badge";
 import { Modal } from "@/components/ui/Modal";
 import { Spinner } from "@/components/ui/Spinner";
 import { useToast } from "@/lib/toast-context";
 import { OpportunityFormModal } from "./OpportunityFormModal";
+import { OpportunityDetailModal } from "./OpportunityDetailModal";
 import { ApplicationPill, MemberOpportunityCard } from "./MemberOpportunityCard";
 import {
   buildOpportunityBody,
+  COMPENSATION_UNSPECIFIED,
+  fmtCompensation,
   fmtDeadline,
+  isHttpUrl,
+  memberSlotsLabel,
   type MemberListResponse,
   type MemberOpp,
   type MyApplication,
@@ -68,7 +73,10 @@ export function MemberOpportunitiesView({ communityId }: { communityId: string }
   const [submitOpen, setSubmitOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
 
-  // Apply modal.
+  // Detail modal (everything the collapsed card no longer shows).
+  const [detailTarget, setDetailTarget] = useState<MemberOpp | null>(null);
+
+  // Application form modal.
   const [applyTarget, setApplyTarget] = useState<MemberOpp | null>(null);
   const [applyNote, setApplyNote] = useState("");
   const [applying, setApplying] = useState(false);
@@ -207,10 +215,21 @@ export function MemberOpportunitiesView({ communityId }: { communityId: string }
     }
   }
 
+  /**
+   * Open the APPLICATION FORM for one opportunity. This is the single entry
+   * point — the collapsed card's Apply button and the detail modal's Apply
+   * button both land here, so "Apply" always reaches the form that POSTs to
+   * `/api/community/[communityId]/opportunities/[id]/applications`. Opening it
+   * from the detail modal closes that modal first (one dialog at a time).
+   */
   function openApply(o: MemberOpp) {
+    setDetailTarget(null);
     setApplyTarget(o);
     setApplyNote("");
   }
+
+  // "videoType · Due Jul 20 · 3 slots" under the application form's pay line.
+  const applyMeta = applyTarget ? applyContext(applyTarget) : [];
 
   return (
     <div>
@@ -333,6 +352,7 @@ export function MemberOpportunitiesView({ communityId }: { communityId: string }
                               key={o.id}
                               opp={o}
                               onApply={() => openApply(o)}
+                              onOpenDetail={() => setDetailTarget(o)}
                             />
                           ))}
                         </div>
@@ -367,13 +387,55 @@ export function MemberOpportunitiesView({ communityId }: { communityId: string }
         onSubmit={submitReferral}
       />
 
-      {/* Apply modal */}
+      {/* Detail — everything the collapsed card no longer shows. */}
+      <OpportunityDetailModal
+        opp={detailTarget}
+        onClose={() => setDetailTarget(null)}
+        onApply={openApply}
+      />
+
+      {/* THE application form. Both kinds submit it; a REFERRAL just carries
+          the extra "the brief lives off-platform" framing (see below). */}
       <Modal
         isOpen={!!applyTarget}
         onClose={applying ? () => {} : () => setApplyTarget(null)}
-        title={applyTarget ? `Apply — ${applyTarget.title}` : "Apply"}
+        title={
+          applyTarget
+            ? `${applyTarget.kind === "REFERRAL" ? "Apply via referral" : "Apply"} — ${applyTarget.title}`
+            : "Apply"
+        }
       >
-        <div className="space-y-4">
+        <div className="space-y-4 text-left">
+          {applyTarget && (
+            <div className="rounded-lg bg-themed-hover px-3 py-2.5">
+              <p className="text-sm font-medium text-themed">
+                {fmtCompensation(applyTarget.payRange) ?? COMPENSATION_UNSPECIFIED}
+              </p>
+              {applyMeta.length > 0 && (
+                <p className="mt-0.5 text-xs text-themed-dim">{applyMeta.join(" · ")}</p>
+              )}
+            </div>
+          )}
+
+          {applyTarget?.kind === "REFERRAL" && (
+            <p className="text-xs text-themed-muted">
+              {isHttpUrl(applyTarget.externalLink)
+                ? "This is a member referral, so the brief lives off-platform. Open it and follow the poster's steps, then send this application so your community leaders can track it."
+                : "This is a member referral — another member surfaced this gig and your leaders approved it. Send this application so they can track it."}
+            </p>
+          )}
+
+          {applyTarget && isHttpUrl(applyTarget.externalLink) && (
+            <a
+              href={applyTarget.externalLink}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1 text-sm font-medium text-blue-600 hover:underline dark:text-blue-300"
+            >
+              Open the brief <ExternalLink className="h-3.5 w-3.5" />
+            </a>
+          )}
+
           <div>
             <label
               htmlFor="apply-note"
@@ -406,7 +468,7 @@ export function MemberOpportunitiesView({ communityId }: { communityId: string }
               onClick={() => void submitApply()}
               isLoading={applying}
             >
-              Apply
+              Send application
             </Button>
           </div>
         </div>
@@ -481,6 +543,17 @@ export function MemberOpportunitiesView({ communityId }: { communityId: string }
       </>
     );
   }
+}
+
+/** The one-line "what am I applying to" context under the application form's pay line. */
+function applyContext(opp: MemberOpp): string[] {
+  const bits: string[] = [];
+  if (opp.videoType) bits.push(opp.videoType);
+  const deadline = fmtDeadline(opp.deadline);
+  if (deadline) bits.push(`Due ${deadline}`);
+  const slots = memberSlotsLabel(opp.slots, opp.full);
+  if (slots) bits.push(slots);
+  return bits;
 }
 
 function applyErrorMessage(error: string | undefined): string {

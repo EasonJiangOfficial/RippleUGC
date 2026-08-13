@@ -1,29 +1,12 @@
 /**
  * Edge case tests for CSV export logic.
  *
- * Tests the escapeCSV and buildCSV functions extracted from
- * app/api/brand/export/route.ts.
+ * Imports the real escapeCSV/buildCSV from app/api/brand/export/route.ts
+ * (exported for exactly this purpose) instead of a local copy, so these
+ * tests can't drift from the actual implementation.
  */
 import { describe, it, expect } from "vitest";
-
-// ─── Extracted logic (mirrors app/api/brand/export/route.ts) ───────────────
-
-function escapeCSV(value: string | number | null | undefined): string {
-  if (value === null || value === undefined) return "";
-  const str = String(value);
-  if (str.includes(",") || str.includes('"') || str.includes("\n")) {
-    return `"${str.replace(/"/g, '""')}"`;
-  }
-  return str;
-}
-
-function buildCSV(headers: string[], rows: (string | number)[][]): string {
-  const lines = [headers.map(escapeCSV).join(",")];
-  for (const row of rows) {
-    lines.push(row.map(escapeCSV).join(","));
-  }
-  return lines.join("\n");
-}
+import { escapeCSV, buildCSV } from "@/app/api/brand/export/route";
 
 // ─── Tests ─────────────────────────────────────────────────────────────────
 
@@ -88,6 +71,33 @@ describe("CSV Export — escapeCSV", () => {
   it("empty string remains empty", () => {
     expect(escapeCSV("")).toBe("");
   });
+
+  // ── CSV formula-injection guard ─────────────────────────────────────────
+  it("a normal creator name round-trips unchanged", () => {
+    expect(escapeCSV("Jane Smith")).toBe("Jane Smith");
+  });
+
+  it.each(["=cmd|' /C calc'!A1", "+1+1", "-2+3", "@SUM(1+1)", "\tSUM(1)"])(
+    "neutralises a formula-leading string value %j with a leading single quote",
+    (payload) => {
+      const result = escapeCSV(payload);
+      expect(result).toBe(`'${payload}`);
+      expect(result.startsWith("=")).toBe(false);
+      expect(result.startsWith("+")).toBe(false);
+      expect(result.startsWith("-")).toBe(false);
+      expect(result.startsWith("@")).toBe(false);
+    },
+  );
+
+  it("a value needing BOTH the formula guard and comma/quote escaping gets both", () => {
+    const result = escapeCSV('=cmd,"gotcha"');
+    expect(result).toBe('"\'=cmd,""gotcha"""');
+  });
+
+  it("does NOT guard numeric cells — a negative number is a legitimate value, not an injection", () => {
+    // -5 is a computed amount (e.g. an adjustment), not attacker text.
+    expect(escapeCSV(-5)).toBe("-5");
+  });
 });
 
 describe("CSV Export — buildCSV", () => {
@@ -134,5 +144,14 @@ describe("CSV Export — buildCSV", () => {
   it("headers with commas are properly escaped", () => {
     const csv = buildCSV(["Name, Full", "Amount"], []);
     expect(csv).toBe('"Name, Full",Amount');
+  });
+
+  it("a formula-leading string cell is neutralised while a sibling numeric cell is untouched", () => {
+    const csv = buildCSV(
+      ["Creator", "Total"],
+      [["=HYPERLINK(\"http://evil\")", -5]],
+    );
+    const lines = csv.split("\n");
+    expect(lines[1]).toBe('"\'=HYPERLINK(""http://evil"")",-5');
   });
 });

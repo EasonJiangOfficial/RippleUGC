@@ -10,9 +10,12 @@
  * from HTTP status codes.
  *
  * Server branches call `logOAuthFailure` directly. Client-only branches
- * (popup_blocked_fallback, opener_null_selfnav) can't reach this from the
- * browser, so they `navigator.sendBeacon("/api/telemetry/oauth", …)` into the
- * thin 204 sink at app/api/telemetry/oauth/route.ts, which calls this.
+ * (popup_blocked_fallback, opener_null_selfnav, connect_timeout) can't reach
+ * this from the browser, so they `sendOAuthBeacon(…)` into the thin 204 sink at
+ * app/api/telemetry/oauth/route.ts, which calls this.
+ *
+ * A failure count is meaningless without a total, so `logOAuthStart` emits the
+ * matching `evt=oauth_start` denominator from every OAuth-start route.
  */
 import type { OAuthTransport } from "@/lib/oauth-transport";
 
@@ -29,7 +32,16 @@ export type OAuthFailureBranch =
   | "reconcile_empty"
   | "popup_blocked_fallback"
   | "opener_null_selfnav"
-  | "webview_blocked";
+  | "webview_blocked"
+  /** The 90s spinner cap fired: we never heard a completion signal. NOT proof
+   * the connect failed (a COOP-severed opener looks identical) — it is proof
+   * the OPENER learned nothing, which is the population we can actually size. */
+  | "connect_timeout"
+  /** A connect START marker was still live when the SAME user started the SAME
+   * platform again — the previous start's callback never arrived. Observed at
+   * retry time, so it under-counts users who abandon and never come back;
+   * `evt=oauth_start` is the denominator that makes it interpretable. */
+  | "start_no_callback";
 
 /** The closed set of branch names — used by the beacon sink to reject
  * arbitrary client-supplied strings before they reach the log. */
@@ -47,6 +59,8 @@ export const OAUTH_FAILURE_BRANCHES: ReadonlySet<string> = new Set<OAuthFailureB
   "popup_blocked_fallback",
   "opener_null_selfnav",
   "webview_blocked",
+  "connect_timeout",
+  "start_no_callback",
 ]);
 
 export interface OAuthFailureLog {
@@ -78,6 +92,86 @@ export function logOAuthFailure(x: OAuthFailureLog): void {
     ts: Date.now(),
   };
   console.warn("[oauth]", JSON.stringify(record));
+}
+
+/**
+ * The DENOMINATOR. Every failure branch above counts a numerator; without a
+ * count of how many connects were STARTED, `grep evt=oauth_failure` can only
+ * say "N people hit branch X", never "X is Y% of all connects" — and the
+ * biggest population of all (started, then nothing at all happened) has no
+ * failure line by definition. One `evt=oauth_start` line per start route hit
+ * makes "starts minus terminal outcomes" a subtraction instead of a guess.
+ */
+export interface OAuthStartLog {
+  platform: string;
+  transport: OAuthTransport;
+  /** Which connect provider the start route resolved to (POST_FOR_ME / *_DIRECT). */
+  provider?: string | null;
+  /** True for a campaign-scoped connect, false for the /accounts-level one. */
+  campaignScoped?: boolean;
+  userId?: string | null;
+}
+
+/** Emit exactly one single-line `evt=oauth_start` record. Same shape rules as
+ * {@link logOAuthFailure}: allow-listed bounded fields only, one grep-able
+ * line, `console.log` (a start is not a warning). */
+export function logOAuthStart(x: OAuthStartLog): void {
+  const record = {
+    evt: "oauth_start" as const,
+    platform: x.platform,
+    transport: x.transport,
+    ...(x.provider !== undefined ? { provider: x.provider } : {}),
+    ...(x.campaignScoped !== undefined
+      ? { campaignScoped: x.campaignScoped }
+      : {}),
+    ...(x.userId !== undefined ? { userId: x.userId } : {}),
+    ts: Date.now(),
+  };
+  console.log("[oauth]", JSON.stringify(record));
+}
+
+/** Where browser-side branches POST their beacon (see the sink's docblock). */
+export const OAUTH_TELEMETRY_ENDPOINT = "/api/telemetry/oauth";
+
+/** Body shape the sink at {@link OAUTH_TELEMETRY_ENDPOINT} accepts. */
+export interface OAuthBeaconPayload {
+  branch: OAuthFailureBranch;
+  platform: string | null;
+  transport?: OAuthTransport;
+  reason?: string;
+}
+
+/**
+ * Fire a client-side telemetry beacon, from contexts where the page may be
+ * about to unload (`sendBeacon` is the only transport the browser promises to
+ * finish in that window — a `fetch` is cancelled with the document).
+ *
+ * NEVER throws and never blocks: SSR has no `navigator`, jsdom has no
+ * `sendBeacon`, and a user with beacons disabled must still be able to connect.
+ * `send` is injectable so callers can assert the payload in unit tests without
+ * stubbing browser globals. Returns whether the beacon was handed off.
+ */
+export function sendOAuthBeacon(
+  payload: OAuthBeaconPayload,
+  send?: (url: string, body: string) => void,
+): boolean {
+  try {
+    const body = JSON.stringify(payload);
+    if (send) {
+      send(OAUTH_TELEMETRY_ENDPOINT, body);
+      return true;
+    }
+    if (
+      typeof navigator === "undefined" ||
+      typeof navigator.sendBeacon !== "function"
+    ) {
+      return false;
+    }
+    return navigator.sendBeacon(OAUTH_TELEMETRY_ENDPOINT, body);
+  } catch {
+    // Telemetry must never break a connect.
+    return false;
+  }
 }
 
 /**

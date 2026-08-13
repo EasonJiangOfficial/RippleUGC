@@ -1,10 +1,32 @@
 /**
- * Signed upload URL for a lesson video (leader only).
+ * Signed upload URL for a SMALL lesson attachment (leader only).
  *  - POST /api/community/courses/lessons/[id]/upload-url   body: { contentType, ext? }
  *    → { uploadUrl, videoPath }
  *
- * The browser PUTs the file straight to Supabase Storage (private bucket), then
- * PATCHes `videoPath` (+ durationSec) onto the lesson. Ownership-checked.
+ * The browser PUTs the file straight to S3 (private bucket), then PATCHes
+ * `videoPath` (+ durationSec) onto the lesson. Ownership-checked. (Storage is
+ * S3 — `lib/storage.ts` builds an `S3Client`. This docblock used to say
+ * "Supabase Storage", which has not been true for a long time.)
+ *
+ * THIS IS THE SMALL-FILE PATH. Anything above `MULTIPART_THRESHOLD_BYTES` goes
+ * through `.../multipart/create` instead: a single presigned PUT is capped by
+ * S3 at 5 GB and sends everything on one un-cancellable, un-instrumented TCP
+ * stream. The size caps are shared between both paths
+ * (`lib/community/lesson-upload-limits`) so they cannot drift.
+ *
+ * KNOWN GAP (task #131): the confirm step — `PATCH /api/community/courses/
+ * lessons/[id]` — does not re-verify `videoPath`/`pdfPath` against S3 via
+ * `headObject`, nor does it check that the path is under this lesson's own
+ * `community-courses/{orgId}/{id}/` prefix; it persists whatever string the
+ * leader-authenticated request sends. That route already carries recent,
+ * carefully-ordered destructive-delete-after-commit fixes (see its
+ * `__tests__/patch-destructive-order.test.ts`) with fixtures using bare
+ * filenames like `"new.mp4"` — adding a prefix/head check there would need
+ * those fixtures rewritten too, which is out of scope for a caller-level
+ * signature-binding fix and risks colliding with concurrent work on that
+ * file. Flagged here rather than silently left unmentioned; the signature
+ * binding below still closes the specific "unbounded PUT" vector for THIS
+ * route's own upload.
  */
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
@@ -13,6 +35,11 @@ import { requireOrgLeader } from "@/lib/community/auth";
 import { findOwnedLesson } from "@/lib/community/courses";
 import { createSignedUploadUrl } from "@/lib/storage";
 import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
+import {
+  lessonSizeExceededMessage,
+  lessonUploadKey,
+  lessonUploadLimit,
+} from "@/lib/community/lesson-upload-limits";
 
 const schema = z.object({
   contentType: z
@@ -27,6 +54,7 @@ const schema = z.object({
     .max(10)
     .regex(/^[a-z0-9]+$/i, "Invalid extension")
     .optional(),
+  sizeBytes: z.number().int().positive().optional(),
 });
 
 async function postHandler(
@@ -49,12 +77,26 @@ async function postHandler(
     );
   }
 
-  const isPdf = parsed.data.contentType === "application/pdf";
+  const { maxBytes, isPdf } = lessonUploadLimit(parsed.data.contentType);
+  if (parsed.data.sizeBytes !== undefined && parsed.data.sizeBytes > maxBytes) {
+    return NextResponse.json(
+      { error: lessonSizeExceededMessage(parsed.data.contentType) },
+      { status: 413 },
+    );
+  }
   const ext = parsed.data.ext ?? (isPdf ? "pdf" : parsed.data.contentType.split("/")[1] ?? "mp4");
   // Namespaced by community + lesson; a fresh uuid per upload so re-uploads
-  // never collide and the old object can be cleaned up on PATCH.
-  const path = `community-courses/${orgId}/${id}/${randomUUID()}.${ext}`;
-  const uploadUrl = await createSignedUploadUrl(path, parsed.data.contentType);
+  // never collide and the old object can be cleaned up on PATCH. Built from the
+  // SAME helper the multipart routes mint and validate keys with.
+  const path = lessonUploadKey(orgId!, id, randomUUID(), ext);
+  // Task #131: bind the declared size into the signature when supplied —
+  // optional so an old client that hasn't started sending `sizeBytes` yet
+  // still gets a working URL (see `createSignedUploadUrl`'s docblock).
+  const uploadUrl = await createSignedUploadUrl(
+    path,
+    parsed.data.contentType,
+    parsed.data.sizeBytes,
+  );
 
   // `path` is the generic name; `videoPath` kept for backward compatibility with
   // existing video-upload callers.

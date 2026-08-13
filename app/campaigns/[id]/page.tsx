@@ -23,6 +23,7 @@ import { BrandThemeStyle } from "@/components/brand/BrandThemeStyle";
 import { CreatorPayoutPrompt } from "@/components/creator/CreatorPayoutPrompt";
 import { RequiredPlatformsNudge } from "@/components/creator/RequiredPlatformsNudge";
 import { parseBrandThemeColors, readableForeground } from "@/lib/brand-theme";
+import { isFinishedCampaignPostStatus } from "@/lib/campaigns/scheduled-post-window";
 import { PayoutInfoCard } from "@/components/creator/PayoutInfoCard";
 import { CampaignIncomeOutlook } from "@/components/creator/CampaignIncomeOutlook";
 import { CampaignLeaderboard } from "@/components/campaigns/CampaignLeaderboard";
@@ -34,7 +35,10 @@ import { PayStructureForm } from "@/components/campaigns/PayStructureForm";
 
 import { FacebookIcon } from "@/components/ui/PlatformIcon";
 import { useToast } from "@/lib/toast-context";
-import { launchOAuthWithPopupFallback } from "@/lib/oauth-popup";
+import {
+  isPopupDefinitelyOpen,
+  launchOAuthWithPopupFallback,
+} from "@/lib/oauth-popup";
 import { ConnectWarmupWarningModal } from "@/components/accounts/ConnectWarmupWarningModal";
 import { BoundElsewhereCard } from "@/components/accounts/BoundElsewhereCard";
 import { useConnectWithWarning } from "@/lib/hooks/useConnectWithWarning";
@@ -50,9 +54,11 @@ import {
   CONNECT_SPINNER_CAP_MS,
   CONNECT_STABLE_COUNT_TARGET,
   CONNECT_STABLE_ZERO_TARGET,
+  connectTimeoutMessage,
   feedPollProgressPct,
   nextStableCount,
   nextStableZeroCount,
+  reportConnectTimeout,
   shouldStopFeedPoll,
 } from "@/lib/oauth-connect-helpers";
 import {
@@ -80,7 +86,7 @@ import {
   Check,
   X,
   RefreshCw,
-  Loader2,
+
   Hash,
   Sparkles,
   Youtube,
@@ -122,6 +128,18 @@ interface Post {
   /** Server-derived brand-reviewer share link; null when not eligible.
    *  Optional so older cached payloads still typecheck. */
   reviewLink?: ReviewLinkSurface | null;
+  /**
+   * Task #129 — fields lib/posts/targetless-status.ts's mid-pipeline
+   * exception needs (a live campaign, an Ultra script-drop, a written
+   * script, a linked reference video, or a creativePhase moved off
+   * NOT_STARTED). GET /api/campaigns/[id] already ships these as raw
+   * ScheduledPost columns; optional so older cached payloads still typecheck.
+   */
+  campaignId?: string | null;
+  creativePhase?: string;
+  ultraScriptDroppedAt?: string | null;
+  referenceVideoId?: string | null;
+  script?: string | null;
 }
 
 interface ConnectedAccount {
@@ -261,7 +279,26 @@ interface Campaign {
    *  stale/cached payloads → treated as no requirement. */
   requiredPlatforms?: string[];
   connectedAccounts: ConnectedAccount[];
+  /**
+   * PAGINATED slice (server cap, `CAMPAIGN_SCHEDULED_POSTS_ROW_CAP`) — never
+   * count stats off this. The server fills it ACTIONABLE-first (oldest/most
+   * overdue first) precisely because this page then drops the finished
+   * statuses below; see lib/campaigns/scheduled-post-window.ts.
+   */
   scheduledPosts: Post[];
+  /**
+   * Actionable rows the server's window could NOT return. Optional so a
+   * stale/cached payload from before 2026-08-02 reads as "nothing hidden"
+   * rather than NaN.
+   */
+  scheduledPostsHidden?: number;
+  /**
+   * Whole-campaign count of really-scheduled posts, from the server's one
+   * shared predicate. Optional so a stale/cached payload from before
+   * 2026-08-02 falls back to the old client-side derivation instead of
+   * rendering 0.
+   */
+  scheduledPostCount?: number;
   _count: { scheduledPosts: number; connectedAccounts: number };
 }
 
@@ -802,11 +839,30 @@ export default function CampaignDetailPage() {
     }
 
     // Watchdog 2: hard cap on the spinner so a stuck flow doesn't trap
-    // the user. If polling hasn't started by 90s, clear loading state.
+    // the user. If polling hasn't started by 90s, clear loading state — and
+    // SAY SO. This branch used to be silent, so the panel simply reverted to
+    // "Connect" with no account and no explanation. The copy is deliberately
+    // non-committal: at 90s an abandoned connect and a successful one whose
+    // opener was severed by COOP are indistinguishable from here, so it must
+    // not claim failure. "Refresh" resolves both — the mount-time
+    // sync-from-pfm re-fetch surfaces an account that did connect.
+    //
+    // ...but ONLY when the attempt is not visibly still in flight. A user 90s
+    // into the PFM interstitial + Meta login + reCAPTCHA + 2FA is mid-consent,
+    // not abandoned; firing here would show a red error for a connect that is
+    // about to succeed AND count a live popup in the `connect_timeout` metric.
+    // Leaving `oauthPendingRef` set is load-bearing: watchdog 1 above needs it
+    // to force the poll when the popup finally closes. Strict check (mirrors
+    // JoinStepConnect's R5-NEW-1): a severed/throwing/null handle is NOT
+    // "provably open" and falls through to clear, so the cap still backstops a
+    // COOP-severed popup.
     const cap = window.setTimeout(() => {
+      if (isPopupDefinitelyOpen(popup)) return;
       if (!pollingActiveRef.current) {
         setConnectingPlatform(null);
         oauthPendingRef.current = false;
+        reportConnectTimeout(platform);
+        toast.error(connectTimeoutMessage(platform));
       }
     }, CONNECT_SPINNER_CAP_MS);
     connectTimersRef.current.timeouts.push(cap);
@@ -1744,7 +1800,12 @@ export default function CampaignDetailPage() {
 
   // Published = unique videos across all connected platforms (deduplicated via thumbnail matching)
   const publishedCount = campaignVideos.length;
-  const scheduledCount = posts.filter((p) => p.status === "SCHEDULED").length;
+  // `posts` is the server's `take: 20` slice, so deriving the STAT TILE from it
+  // capped the tile at 20 — production 2026-08-02 showed "20" on campaigns with
+  // 67 and 70 actually scheduled. Stats count the whole campaign; only the list
+  // below is paginated. Falls back to the old derivation for a cached payload
+  // that predates `scheduledPostCount`.
+  const scheduledCount = campaign.scheduledPostCount ?? posts.filter((p) => p.status === "SCHEDULED").length;
   const failedCount = posts.filter((p) => p.status === "FAILED").length;
 
   const instagramAccounts = campaign.connectedAccounts.filter((a) => a.platform.toLowerCase() === "instagram");
@@ -1756,17 +1817,20 @@ export default function CampaignDetailPage() {
   // published content shows in the per-platform sections below; cancelled /
   // rejected are dead. SCHEDULED / PUBLISHING / FAILED (needs retry) stay
   // visible and actionable.
-  const FINISHED_STATUSES: readonly string[] = [
-    "PUBLISHED",
-    "PARTIALLY_PUBLISHED",
-    "CANCELLED",
-    "REJECTED",
-  ];
+  //
+  // The status list used to be a literal HERE and nowhere else, so the server
+  // had no idea which rows this page was about to throw away — it spent its
+  // whole 20-row budget on the most RECENT posts while this filter kept the
+  // most ACTIONABLE ones, and an overdue post (oldest scheduledAt) was the
+  // first row cut. Both sides now read one exported list.
   const filteredPosts = posts.filter((post) => {
-    if (FINISHED_STATUSES.includes(post.status)) return false;
+    if (isFinishedCampaignPostStatus(post.status)) return false;
     if (platformFilter === "ALL") return true;
     return post.targets.some((t) => t.connectedAccount.platform.toLowerCase() === platformFilter);
   });
+  // Actionable rows the server could not fit in its window. Rendered beside the
+  // count badge so a display limit is never mistaken for the total.
+  const hiddenPostCount = Math.max(0, campaign.scheduledPostsHidden ?? 0);
 
   const sortedPosts = [...filteredPosts].sort((a, b) => {
     if (sort === "upcoming") {
@@ -1940,7 +2004,7 @@ export default function CampaignDetailPage() {
                   disabled={savingName}
                   className="flex items-center gap-1 text-xs text-blue-500 hover:text-blue-400 border border-blue-600/30 hover:border-blue-600/50 rounded-lg px-3 py-1.5 transition-colors disabled:opacity-50"
                 >
-                  {savingName ? <Loader2 className="w-3 h-3 animate-spin" /> : <Check className="w-3 h-3" />}
+                  {savingName ? <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={12} /> : <Check className="w-3 h-3" />}
                   Save
                 </button>
                 <button
@@ -2091,7 +2155,7 @@ export default function CampaignDetailPage() {
           groups the freshly-synced posts after a connect. */}
       {matchingActive && (
         <div className="flex items-center gap-2.5 rounded-xl surface-secondary border border-themed px-3.5 py-2.5">
-          <Loader2 className="w-4 h-4 text-blue-500 animate-spin shrink-0" />
+          <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={16} className="shrink-0" />
           <span className="text-sm text-themed-muted">
             Matching videos across platforms…
           </span>
@@ -2436,7 +2500,7 @@ export default function CampaignDetailPage() {
                     disabled={savingHashtags}
                     className="flex items-center gap-1 text-xs text-blue-500 hover:text-blue-400 border border-blue-600/30 hover:border-blue-600/50 rounded-lg px-3 py-1.5 transition-colors disabled:opacity-50"
                   >
-                    {savingHashtags ? <Loader2 className="w-3 h-3 animate-spin" /> : <Check className="w-3 h-3" />}
+                    {savingHashtags ? <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={12} /> : <Check className="w-3 h-3" />}
                     Save
                   </button>
                 </div>
@@ -2517,7 +2581,7 @@ export default function CampaignDetailPage() {
                   disabled={savingBudgetTarget}
                   className="flex items-center gap-1 text-xs text-blue-500 hover:text-blue-400 border border-blue-600/30 hover:border-blue-600/50 rounded-lg px-3 py-1.5 transition-colors disabled:opacity-50"
                 >
-                  {savingBudgetTarget ? <Loader2 className="w-3 h-3 animate-spin" /> : <Check className="w-3 h-3" />}
+                  {savingBudgetTarget ? <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={12} /> : <Check className="w-3 h-3" />}
                   Save
                 </button>
               </div>
@@ -2870,7 +2934,11 @@ export default function CampaignDetailPage() {
                       : `${refreshesRemaining} refresh${refreshesRemaining !== 1 ? "es" : ""} remaining today`
                   }
                 >
-                  <RefreshCw className={`w-3.5 h-3.5 ${refreshingViews ? "animate-spin" : ""}`} />
+                  {refreshingViews ? (
+                    <RippleLoader variant="inline" hideLabel color="current" label="Syncing" size={14} />
+                  ) : (
+                    <RefreshCw className="w-3.5 h-3.5" />
+                  )}
                   {refreshingViews ? "Syncing…" : "Sync & Refresh"}
                   {refreshIsAdmin ? (
                     <span className="text-themed-dim ml-0.5">(unlimited)</span>
@@ -2912,7 +2980,17 @@ export default function CampaignDetailPage() {
         >
           <ChevronDown className={`w-5 h-5 text-themed-dim transition-transform ${postsOpen ? "" : "-rotate-90"}`} />
           <h2 className="text-xl font-bold text-themed flex-1 text-left">Scheduled Posts</h2>
-          <span className="text-xs text-themed-dim">{sortedPosts.length} post{sortedPosts.length !== 1 ? "s" : ""}</span>
+          <span className="text-xs text-themed-dim">
+            {sortedPosts.length} post{sortedPosts.length !== 1 ? "s" : ""}
+            {hiddenPostCount > 0 && (
+              <span
+                className="ml-1 text-themed-muted"
+                title="This list is at its display limit. The oldest, most overdue posts are shown first — the rest are hidden."
+              >
+                · {hiddenPostCount} hidden
+              </span>
+            )}
+          </span>
         </button>
 
         <AnimatePresence initial={false}>
@@ -2962,6 +3040,11 @@ export default function CampaignDetailPage() {
                         video={post.video}
                         targets={post.targets}
                         reviewLink={post.reviewLink}
+                        campaignId={post.campaignId}
+                        creativePhase={post.creativePhase}
+                        ultraScriptDroppedAt={post.ultraScriptDroppedAt}
+                        referenceVideoId={post.referenceVideoId}
+                        script={post.script}
                       />
                     </motion.div>
                   ))
@@ -3005,7 +3088,7 @@ export default function CampaignDetailPage() {
                 disabled={rescheduling || !rescheduleDate}
                 className="px-4 py-2 text-sm bg-blue-600 hover:bg-blue-500 text-white rounded-lg disabled:opacity-50 transition-colors flex items-center gap-2"
               >
-                {rescheduling && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                {rescheduling && <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={14} />}
                 Reschedule
               </button>
             </div>

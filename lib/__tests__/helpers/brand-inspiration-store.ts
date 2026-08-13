@@ -65,6 +65,9 @@ export interface StorePublicCreator {
   scrapeError: string | null;
   /** Count of PublicCreatorVideo rows — mirrors the `_count.videos` select. */
   videoCount: number;
+  isPopular: boolean;
+  popularCampaignId: string | null;
+  handleDeadAt: Date | null;
 }
 
 /**
@@ -268,7 +271,15 @@ export function addPublicCreator(
   username: string,
   idOrOpts?:
     | string
-    | { id?: string; maxVideoViews?: number; scrapeError?: string | null; videoCount?: number },
+    | {
+        id?: string;
+        maxVideoViews?: number;
+        scrapeError?: string | null;
+        videoCount?: number;
+        isPopular?: boolean;
+        popularCampaignId?: string | null;
+        handleDeadAt?: Date | null;
+      },
 ): StorePublicCreator {
   const opts = typeof idOrOpts === "string" ? { id: idOrOpts } : (idOrOpts ?? {});
   const row: StorePublicCreator = {
@@ -278,6 +289,9 @@ export function addPublicCreator(
     maxVideoViews: opts.maxVideoViews ?? 0,
     scrapeError: opts.scrapeError ?? null,
     videoCount: opts.videoCount ?? 0,
+    isPopular: opts.isPopular ?? false,
+    popularCampaignId: opts.popularCampaignId ?? null,
+    handleDeadAt: opts.handleDeadAt ?? null,
   };
   store.publicCreators.set(`${platform}:${username}`, row);
   return row;
@@ -396,6 +410,15 @@ export function createPrismaMock(store: InspoStore) {
           throw new Error(`Simulated failure for ${where.brandId}`);
         }
         let list = [...store.campaigns.values()];
+        if (where?.OR) {
+          list = list.filter((c) =>
+            (where.OR as any[]).some((cond) =>
+              Object.entries(cond).every(([k, v]) =>
+                matchScalarOrOps((c as any)[k], v),
+              ),
+            ),
+          );
+        }
         if (where?.brandId !== undefined) {
           list = list.filter((c) => matchScalarOrOps(c.brandId, where.brandId));
         }
@@ -518,6 +541,9 @@ export function createPrismaMock(store: InspoStore) {
           maxVideoViews: 0,
           scrapeError: null,
           videoCount: 0,
+          isPopular: false,
+          popularCampaignId: null,
+          handleDeadAt: null,
         };
         store.publicCreators.set(key, rec);
         return rec;
@@ -535,6 +561,20 @@ export function createPrismaMock(store: InspoStore) {
         }
         if (where?.id !== undefined) {
           list = list.filter((pc) => matchScalarOrOps(pc.id, where.id));
+        }
+        if (where?.isPopular !== undefined) {
+          list = list.filter((pc) => pc.isPopular === where.isPopular);
+        }
+        if (where?.popularCampaignId !== undefined) {
+          list = list.filter((pc) =>
+            matchScalarOrOps(pc.popularCampaignId, where.popularCampaignId),
+          );
+        }
+        if (where?.platform !== undefined) {
+          list = list.filter((pc) => matchScalarOrOps(pc.platform, where.platform));
+        }
+        if (where?.handleDeadAt === null) {
+          list = list.filter((pc) => pc.handleDeadAt === null);
         }
         return list.map((pc) => {
           const out = project(pc as any, select);

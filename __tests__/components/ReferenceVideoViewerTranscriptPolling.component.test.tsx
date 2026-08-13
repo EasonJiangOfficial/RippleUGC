@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 /**
- * ReferenceVideoViewer — async (worker-based) transcript polling.
+ * ReferenceVideoViewer — async (worker-based) transcript polling + slideout
+ * parity with the inspiration trending-video panels.
  *
  * The /api/transcribe route now answers one of three ways (shared contract):
  *   200 { transcript }            → ready (cached or produced inline).
@@ -17,7 +18,7 @@
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, fireEvent, act } from '@testing-library/react';
+import { render, screen, fireEvent, act, waitFor } from '@testing-library/react';
 import { ReferenceVideoViewer } from '@/components/posts/ReferenceVideoViewer';
 import { ToastProvider } from '@/lib/toast-context';
 import type { ReferenceVideoSnapshot } from '@/lib/planner/reference-video';
@@ -35,6 +36,63 @@ const snapshot: ReferenceVideoSnapshot = {
   platform: 'TIKTOK',
   createdAt: '2026-05-01T00:00:00.000Z',
 };
+
+const DEFAULT_INSIGHTS = {
+  viewCount: 1200,
+  likeCount: 80,
+  commentCount: 12,
+  viewsPerHour: 40,
+  engagementRate: 0.05,
+  rank: null,
+  caption: 'Creator skincare routine #glow',
+  hashtags: ['glow'],
+  postedAt: '2026-05-01T00:00:00.000Z',
+  creatorHandle: 'skincarepro',
+  followerCount: 10000,
+  transcript: null,
+};
+
+function jsonResponse(status: number, body: unknown): Response {
+  return {
+    ok: status >= 200 && status < 300,
+    status,
+    json: async () => body,
+  } as Response;
+}
+
+/** InlineVideoPlayer probe + VideoInsightsPanel defaults — keep tests focused
+ *  on transcript / stacking behaviour without failing on unrelated fetches. */
+function installDefaultFetchBranches(fetchSpy: ReturnType<typeof vi.fn>) {
+  fetchSpy.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = typeof input === 'string' ? input : input.toString();
+    if (url.includes('/api/inspiration/video/') && url.includes('probe=1')) {
+      return jsonResponse(200, { state: 'playable', reason: 'mirror' });
+    }
+    if (url.includes('/insights')) {
+      return jsonResponse(200, DEFAULT_INSIGHTS);
+    }
+    // Fall through to per-test queued responses for /api/transcribe + PATCH.
+    const next = fetchSpy.getMockImplementation();
+    void next;
+    // Use mockResolvedValueOnce queue if present; otherwise empty 200.
+    // vi.fn with mockImplementation replaces once-queue — so we manually
+    // check a side queue on the spy.
+    const queued = (fetchSpy as unknown as { __queue?: Array<() => Response> }).__queue;
+    if (queued && queued.length > 0) {
+      return queued.shift()!();
+    }
+    if (init?.method === 'POST' || init?.method === 'PATCH') {
+      return jsonResponse(200, {});
+    }
+    return jsonResponse(200, {});
+  });
+}
+
+function enqueue(fetchSpy: ReturnType<typeof vi.fn>, ...responses: Response[]) {
+  const spy = fetchSpy as unknown as { __queue?: Array<() => Response> };
+  spy.__queue = spy.__queue ?? [];
+  for (const r of responses) spy.__queue.push(() => r);
+}
 
 function renderViewer(
   videoId: string,
@@ -57,13 +115,55 @@ function renderViewer(
   );
 }
 
-function jsonResponse(status: number, body: unknown): Response {
-  return {
-    ok: status >= 200 && status < 300,
-    status,
-    json: async () => body,
-  } as Response;
-}
+describe('<ReferenceVideoViewer /> — stacking above PlannerSlideout', () => {
+  let fetchSpy: ReturnType<typeof vi.fn>;
+
+  beforeEach(() => {
+    fetchSpy = vi.fn();
+    vi.stubGlobal('fetch', fetchSpy);
+    installDefaultFetchBranches(fetchSpy);
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it('renders the elevated SlideoutPanel (z-[111]) so it sits above the posting slideout', () => {
+    render(
+      withToast(
+        <ReferenceVideoViewer
+          open
+          onClose={() => {}}
+          postId="post_stack"
+          snapshot={snapshot}
+          referenceType="PUBLIC_CREATOR_VIDEO"
+          referenceVideoId="stacking-z"
+          onUnlink={async () => true}
+        />,
+      ),
+    );
+
+    const dialog = screen.getByRole('dialog');
+    expect(dialog.className).toMatch(/z-\[111\]/);
+  });
+
+  it('reuses VideoInsightsPanel + VideoTranscriptSection and omits add-to-campaign controls', async () => {
+    renderViewer('parity-1');
+
+    expect(screen.getByRole('dialog', { name: /reference video/i })).toBeInTheDocument();
+    await waitFor(() => {
+      expect(screen.getByText(/performance/i)).toBeInTheDocument();
+    });
+    expect(screen.getByText(/post details/i)).toBeInTheDocument();
+    expect(screen.getByTestId('video-transcript-section')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /transcribe.*script/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /unlink/i })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /view on/i })).toBeInTheDocument();
+    expect(screen.queryByLabelText(/campaign/i)).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /add to auto poster/i })).not.toBeInTheDocument();
+  });
+});
 
 describe('<ReferenceVideoViewer /> — async transcript polling', () => {
   let fetchSpy: ReturnType<typeof vi.fn>;
@@ -72,6 +172,7 @@ describe('<ReferenceVideoViewer /> — async transcript polling', () => {
     vi.useFakeTimers();
     fetchSpy = vi.fn();
     vi.stubGlobal('fetch', fetchSpy);
+    installDefaultFetchBranches(fetchSpy);
   });
 
   afterEach(() => {
@@ -82,13 +183,20 @@ describe('<ReferenceVideoViewer /> — async transcript polling', () => {
 
   it('polls after a 202 {processing} and renders the transcript on the next 200', async () => {
     // First POST → enqueued (202); second POST (after the 5s poll) → ready.
-    fetchSpy
-      .mockResolvedValueOnce(jsonResponse(202, { status: 'processing' }))
-      .mockResolvedValueOnce(jsonResponse(200, { transcript: 'hello' }))
-      // 3rd call: the auto-fill PATCH that writes the transcript into Script.
-      .mockResolvedValue(jsonResponse(200, {}));
+    enqueue(
+      fetchSpy,
+      jsonResponse(202, { status: 'processing' }),
+      jsonResponse(200, { transcript: 'hello' }),
+      jsonResponse(200, {}),
+    );
 
     renderViewer('creator-async-1');
+
+    // Let insights resolve under fake timers so the Transcribe button is
+    // still offered (stored transcript is null).
+    await act(async () => {
+      await Promise.resolve();
+    });
 
     const btn = screen.getByRole('button', { name: /transcribe.*script/i });
 
@@ -107,9 +215,12 @@ describe('<ReferenceVideoViewer /> — async transcript polling', () => {
     expect(screen.getByRole('status')).toHaveTextContent(
       /this can take up to a minute/i,
     );
-    expect(fetchSpy).toHaveBeenCalledTimes(1);
-    expect(fetchSpy.mock.calls[0][0]).toBe('/api/transcribe');
-    expect(JSON.parse(fetchSpy.mock.calls[0][1].body as string)).toEqual({
+
+    const transcribeCalls = fetchSpy.mock.calls.filter(
+      (c) => c[0] === '/api/transcribe',
+    );
+    expect(transcribeCalls).toHaveLength(1);
+    expect(JSON.parse(transcribeCalls[0][1].body as string)).toEqual({
       videoId: 'creator-async-1',
       referenceType: 'PUBLIC_CREATOR_VIDEO',
     });
@@ -118,15 +229,10 @@ describe('<ReferenceVideoViewer /> — async transcript polling', () => {
     expect(screen.queryByText('hello')).not.toBeInTheDocument();
 
     // Advance past the 5s poll interval → second POST fires and returns 200.
-    // advanceTimersByTimeAsync flushes the chained microtasks too, so the
-    // transcript is committed by the time it resolves.
     await act(async () => {
       await vi.advanceTimersByTimeAsync(5_000);
     });
 
-    // Two transcribe POSTs + the auto-fill PATCH that writes the generated
-    // transcript straight into the post's Script field (no manual copy-paste).
-    expect(fetchSpy).toHaveBeenCalledTimes(3);
     expect(screen.getByText('hello')).toBeInTheDocument();
     const patchCall = fetchSpy.mock.calls.find(
       (c) => c[0] === '/api/posts/post_test',
@@ -136,26 +242,84 @@ describe('<ReferenceVideoViewer /> — async transcript polling', () => {
       script: 'hello',
     });
 
-    // Loop terminated: spinner gone, helper line cleared, button back to the
-    // "Show transcript" affordance.
+    // Loop terminated: spinner gone, helper line cleared. With a transcript
+    // on screen the generate button flips to "Use as Script" (apply without
+    // re-spending ASR — late-enrichment follow-up on #1157).
     expect(
       screen.queryByRole('button', { name: /transcribing…/i }),
     ).not.toBeInTheDocument();
     expect(screen.queryByRole('status')).not.toBeInTheDocument();
     expect(
-      screen.getByRole('button', { name: /show transcript/i }),
+      screen.queryByRole('button', { name: /transcribe.*script/i }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.getByRole('button', { name: /use as script/i }),
     ).toBeInTheDocument();
   });
 
+  it('offers Use as Script for a stored insights transcript and PATCHes the post script', async () => {
+    // Override insights to return a stored transcript — the generate button
+    // must NOT be the only apply path (review finding on #1157).
+    fetchSpy.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url.includes('/api/inspiration/video/') && url.includes('probe=1')) {
+        return jsonResponse(200, { state: 'playable', reason: 'mirror' });
+      }
+      if (url.includes('/insights')) {
+        return jsonResponse(200, {
+          ...DEFAULT_INSIGHTS,
+          transcript: 'stored from enrichment',
+        });
+      }
+      const queued = (fetchSpy as unknown as { __queue?: Array<() => Response> }).__queue;
+      if (queued && queued.length > 0) return queued.shift()!();
+      if (init?.method === 'POST' || init?.method === 'PATCH') {
+        return jsonResponse(200, {});
+      }
+      return jsonResponse(200, {});
+    });
+
+    renderViewer('creator-stored-1');
+
+    // Insights resolve asynchronously — wait for the stored script + apply CTA.
+    for (let i = 0; i < 20; i++) {
+      if (screen.queryByText('stored from enrichment')) break;
+      await act(async () => {
+        await Promise.resolve();
+      });
+    }
+
+    expect(screen.getByText('stored from enrichment')).toBeInTheDocument();
+    expect(
+      screen.queryByRole('button', { name: /transcribe.*script/i }),
+    ).not.toBeInTheDocument();
+    const useBtn = screen.getByRole('button', { name: /use as script/i });
+
+    await act(async () => {
+      fireEvent.click(useBtn);
+    });
+
+    const patchCall = fetchSpy.mock.calls.find(
+      (c) => c[0] === '/api/posts/post_test',
+    );
+    expect(patchCall?.[1]?.method).toBe('PATCH');
+    expect(JSON.parse(patchCall?.[1]?.body as string)).toEqual({
+      script: 'stored from enrichment',
+    });
+  });
+
   it('renders a multi-sentence transcript one sentence per line (display-only reflow)', async () => {
-    fetchSpy
-      .mockResolvedValueOnce(
-        jsonResponse(200, { transcript: 'Hello world. This is a test.' }),
-      )
-      // Auto-fill PATCH that writes the transcript into Script.
-      .mockResolvedValue(jsonResponse(200, {}));
+    enqueue(
+      fetchSpy,
+      jsonResponse(200, { transcript: 'Hello world. This is a test.' }),
+      jsonResponse(200, {}),
+    );
 
     renderViewer('creator-lines-1');
+
+    await act(async () => {
+      await Promise.resolve();
+    });
 
     await act(async () => {
       fireEvent.click(
@@ -166,27 +330,39 @@ describe('<ReferenceVideoViewer /> — async transcript polling', () => {
     // The rendered node's textContent must be the actual line-broken text —
     // removing the normalizeScriptSentences() call at the render site would
     // collapse this back to a single space-joined sentence and fail here.
-    const el = screen.getByTestId('transcript-text');
+    const el = screen.getByTestId('video-transcript-text');
     expect(el.textContent).toBe('Hello world.\nThis is a test.');
   });
 
   it('stops polling and surfaces the error on a 4xx during polling', async () => {
-    fetchSpy
-      .mockResolvedValueOnce(jsonResponse(202, { status: 'processing' }))
-      .mockResolvedValueOnce(jsonResponse(415, { error: 'Unsupported media type.' }));
+    enqueue(
+      fetchSpy,
+      jsonResponse(202, { status: 'processing' }),
+      jsonResponse(415, { error: 'Unsupported media type.' }),
+    );
 
     renderViewer('creator-async-2');
 
     await act(async () => {
+      await Promise.resolve();
+    });
+
+    await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: /transcribe.*script/i }));
     });
-    expect(fetchSpy).toHaveBeenCalledTimes(1);
+
+    const transcribeCallsBefore = fetchSpy.mock.calls.filter(
+      (c) => c[0] === '/api/transcribe',
+    ).length;
+    expect(transcribeCallsBefore).toBe(1);
 
     await act(async () => {
       await vi.advanceTimersByTimeAsync(5_000);
     });
 
-    expect(fetchSpy).toHaveBeenCalledTimes(2);
+    expect(
+      fetchSpy.mock.calls.filter((c) => c[0] === '/api/transcribe'),
+    ).toHaveLength(2);
     expect(screen.getByText(/unsupported media type/i)).toBeInTheDocument();
     // Spinner off and no further polls happen even after more time passes.
     expect(
@@ -195,11 +371,14 @@ describe('<ReferenceVideoViewer /> — async transcript polling', () => {
     await act(async () => {
       await vi.advanceTimersByTimeAsync(15_000);
     });
-    expect(fetchSpy).toHaveBeenCalledTimes(2);
+    expect(
+      fetchSpy.mock.calls.filter((c) => c[0] === '/api/transcribe'),
+    ).toHaveLength(2);
   });
 
   it('a 429 asr_budget_exhausted denial shows the honest capacity message and disables the button (no guaranteed-no-op retry)', async () => {
-    fetchSpy.mockResolvedValueOnce(
+    enqueue(
+      fetchSpy,
       jsonResponse(429, {
         error: 'Transcription is temporarily at capacity. Please try again later.',
         code: 'asr_budget_exhausted',
@@ -208,6 +387,10 @@ describe('<ReferenceVideoViewer /> — async transcript polling', () => {
     );
 
     renderViewer('creator-budget-1');
+
+    await act(async () => {
+      await Promise.resolve();
+    });
 
     await act(async () => {
       fireEvent.click(
@@ -228,16 +411,24 @@ describe('<ReferenceVideoViewer /> — async transcript polling', () => {
     const btn = screen.getByRole('button', { name: /transcribe.*script/i });
     expect(btn).toBeDisabled();
     fireEvent.click(btn);
-    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    expect(
+      fetchSpy.mock.calls.filter((c) => c[0] === '/api/transcribe'),
+    ).toHaveLength(1);
   });
 
   it('a genuine 4xx failure (not budget-exhausted) leaves the button enabled for a real retry', async () => {
-    fetchSpy
-      .mockResolvedValueOnce(jsonResponse(415, { error: 'Unsupported media type.' }))
-      .mockResolvedValueOnce(jsonResponse(200, { transcript: 'second try' }))
-      .mockResolvedValue(jsonResponse(200, {}));
+    enqueue(
+      fetchSpy,
+      jsonResponse(415, { error: 'Unsupported media type.' }),
+      jsonResponse(200, { transcript: 'second try' }),
+      jsonResponse(200, {}),
+    );
 
     renderViewer('creator-genuine-fail-1');
+
+    await act(async () => {
+      await Promise.resolve();
+    });
 
     const btn = screen.getByRole('button', { name: /transcribe.*script/i });
     await act(async () => {
@@ -252,25 +443,33 @@ describe('<ReferenceVideoViewer /> — async transcript polling', () => {
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: /transcribe.*script/i }));
     });
-    // Second transcribe POST + the auto-fill PATCH that writes the newly
-    // generated transcript into the post's Script field.
-    expect(fetchSpy).toHaveBeenCalledTimes(3);
+    expect(
+      fetchSpy.mock.calls.filter((c) => c[0] === '/api/transcribe'),
+    ).toHaveLength(2);
     expect(screen.getByText('second try')).toBeInTheDocument();
   });
 
   it('clears the pending poll when the video changes (no leaked timer / stale write)', async () => {
     // First video: 202 then a (never-reached) 200. The poll is scheduled but
     // we swap the videoId before it fires.
-    fetchSpy
-      .mockResolvedValueOnce(jsonResponse(202, { status: 'processing' }))
-      .mockResolvedValue(jsonResponse(200, { transcript: 'stale-transcript' }));
+    enqueue(
+      fetchSpy,
+      jsonResponse(202, { status: 'processing' }),
+      jsonResponse(200, { transcript: 'stale-transcript' }),
+    );
 
     const view = renderViewer('creator-async-3a');
 
     await act(async () => {
+      await Promise.resolve();
+    });
+
+    await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: /transcribe.*script/i }));
     });
-    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    expect(
+      fetchSpy.mock.calls.filter((c) => c[0] === '/api/transcribe'),
+    ).toHaveLength(1);
 
     // Swap the underlying video — the reset effect must cancel the scheduled
     // poll so the stale 200 never lands on the new video.
@@ -293,7 +492,9 @@ describe('<ReferenceVideoViewer /> — async transcript polling', () => {
     });
 
     // The cancelled poll never re-POSTed, and the stale transcript never shows.
-    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    expect(
+      fetchSpy.mock.calls.filter((c) => c[0] === '/api/transcribe'),
+    ).toHaveLength(1);
     expect(screen.queryByText('stale-transcript')).not.toBeInTheDocument();
     expect(
       screen.queryByRole('button', { name: /transcribing…/i }),
@@ -303,16 +504,15 @@ describe('<ReferenceVideoViewer /> — async transcript polling', () => {
 
 describe('<ReferenceVideoViewer /> — TREND_VIDEO transcript support', () => {
   // Regression coverage for the bug: the transcript button used to be
-  // permanently disabled for TREND_VIDEO references with a "Transcripts are
-  // only available for creator videos" helper line, even though TrendVideo
-  // rows carry the same mediaUrl/postUrl/transcript columns as
-  // PublicCreatorVideo. The route now dispatches on referenceType instead.
+  // permanently disabled for TREND_VIDEO references with a "unsupported"
+  // helper line. The route now dispatches on referenceType instead.
   let fetchSpy: ReturnType<typeof vi.fn>;
 
   beforeEach(() => {
     vi.useFakeTimers();
     fetchSpy = vi.fn();
     vi.stubGlobal('fetch', fetchSpy);
+    installDefaultFetchBranches(fetchSpy);
   });
 
   afterEach(() => {
@@ -321,8 +521,12 @@ describe('<ReferenceVideoViewer /> — TREND_VIDEO transcript support', () => {
     vi.restoreAllMocks();
   });
 
-  it('renders an ENABLED transcript button for a TREND_VIDEO reference, with no "unsupported" text', () => {
+  it('renders an ENABLED transcript button for a TREND_VIDEO reference, with no "unsupported" text', async () => {
     renderViewer('trend-1', 'TREND_VIDEO');
+
+    await act(async () => {
+      await Promise.resolve();
+    });
 
     const btn = screen.getByRole('button', { name: /transcribe.*script/i });
     expect(btn).not.toBeDisabled();
@@ -332,11 +536,17 @@ describe('<ReferenceVideoViewer /> — TREND_VIDEO transcript support', () => {
   });
 
   it('POSTs referenceType: "TREND_VIDEO" when requesting a TrendVideo transcript', async () => {
-    fetchSpy
-      .mockResolvedValueOnce(jsonResponse(200, { transcript: 'trend hello' }))
-      .mockResolvedValue(jsonResponse(200, {}));
+    enqueue(
+      fetchSpy,
+      jsonResponse(200, { transcript: 'trend hello' }),
+      jsonResponse(200, {}),
+    );
 
     renderViewer('trend-2', 'TREND_VIDEO');
+
+    await act(async () => {
+      await Promise.resolve();
+    });
 
     await act(async () => {
       fireEvent.click(
@@ -344,8 +554,9 @@ describe('<ReferenceVideoViewer /> — TREND_VIDEO transcript support', () => {
       );
     });
 
-    expect(fetchSpy.mock.calls[0][0]).toBe('/api/transcribe');
-    expect(JSON.parse(fetchSpy.mock.calls[0][1].body as string)).toEqual({
+    const transcribeCall = fetchSpy.mock.calls.find((c) => c[0] === '/api/transcribe');
+    expect(transcribeCall).toBeTruthy();
+    expect(JSON.parse(transcribeCall?.[1].body as string)).toEqual({
       videoId: 'trend-2',
       referenceType: 'TREND_VIDEO',
     });

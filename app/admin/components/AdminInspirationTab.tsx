@@ -1,7 +1,8 @@
 "use client";
 
-import { useState, useEffect, useCallback, useRef } from "react";
+import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { motion } from "framer-motion";
+import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import {
   Tags,
   Star,
@@ -9,7 +10,6 @@ import {
   Users,
   Plus,
   Trash2,
-  Loader2,
   RefreshCw,
   Save,
   Pencil,
@@ -40,6 +40,7 @@ import {
   type ExampleVideoStatusSnapshot,
 } from "@/lib/inspiration/example-video-status";
 import type { TrendingFormatView } from "@/lib/inspiration/trending-formats";
+import { hasManuallySetNiche } from "@/lib/inspiration/niche-provenance";
 
 // ─── Types ──────────────────────────────────────────────────────────────────
 
@@ -166,6 +167,102 @@ function popularState(c: AdminCreator): {
 type TrendingFormat = TrendingFormatView;
 
 type SubView = "niches" | "popular" | "review" | "formats" | "all-creators";
+
+/** The subset of the loaded `campaigns` list the campaign <select> needs. */
+type JoinableCampaign = { id: string; name: string; nicheName: string | null };
+// Name is historical — these are assignable brand masters (niche required),
+// not necessarily isJoinable/open.
+
+/**
+ * What the campaign <select> should show for one row — persisted wins
+ * outright; otherwise fall back to the server-derived campaign IF it's one of
+ * the currently-loaded joinable masters (mirrors the niche select's
+ * "auto-derived, not yet persisted" treatment at the select below it). A
+ * stored OR derived id that isn't actually rendered as an <option> must never
+ * be selected — same guarantee the persisted-only version of this check used
+ * to make alone, just widened to cover the derived case too.
+ */
+function campaignSelectState(
+  c: Pick<AdminCreator, "popularCampaignId" | "derivedCampaignId">,
+  campaigns: JoinableCampaign[],
+): { value: string; derived: boolean } {
+  if (
+    c.popularCampaignId &&
+    campaigns.some((cp) => cp.id === c.popularCampaignId)
+  ) {
+    return { value: c.popularCampaignId, derived: false };
+  }
+  if (
+    c.derivedCampaignId &&
+    campaigns.some((cp) => cp.id === c.derivedCampaignId)
+  ) {
+    return { value: c.derivedCampaignId, derived: true };
+  }
+  return { value: "", derived: false };
+}
+
+/** Why a bulk-assign candidate was skipped instead of assigned. */
+type BulkAssignSkipReason =
+  | "notPromoted"
+  | "manualNiche"
+  | "campaignNotJoinable";
+
+/**
+ * The bulk "assign all derived campaigns" action, classified: who it will
+ * actually assign, and who it leaves alone and why.
+ *
+ * Scope is deliberately narrow — "every creator where derivedCampaignId is
+ * set and popularCampaignId is null" (owner: "auto assign all of them that
+ * have a campaign attached alraedy"). A creator without a derived campaign,
+ * or one that's already assigned, isn't part of this action at all: there is
+ * nothing to do for them, so they are not counted as "skipped" either — that
+ * word is reserved for candidates the action actively declined to touch.
+ */
+function classifyBulkAssignCandidates(
+  creators: AdminCreator[],
+  campaigns: JoinableCampaign[],
+): {
+  eligible: { creator: AdminCreator; campaignId: string }[];
+  skipped: Record<BulkAssignSkipReason, number>;
+} {
+  const skipped: Record<BulkAssignSkipReason, number> = {
+    notPromoted: 0,
+    manualNiche: 0,
+    campaignNotJoinable: 0,
+  };
+  const eligible: { creator: AdminCreator; campaignId: string }[] = [];
+  for (const c of creators) {
+    if (!c.derivedCampaignId || c.popularCampaignId) continue;
+    if (!c.isPopular) {
+      // The per-row select is disabled until a creator is promoted —
+      // assigning implies "show this creator to that campaign's members",
+      // which is meaningless before that. The bulk action must not promote
+      // anyone as a side effect, so it just skips.
+      skipped.notPromoted++;
+      continue;
+    }
+    // #112: a manually-set niche is preserved by setCreatorPopular
+    // (fill-if-null, via the SAME hasManuallySetNiche predicate the
+    // single-row assign path now uses), so bulk-assigning here would no
+    // longer clobber it — but attaching campaign provenance to a row the
+    // admin has already niche-curated by hand is still not something a bulk
+    // action should do silently. Leave it for a deliberate per-row pick.
+    if (hasManuallySetNiche(c.popularNicheId)) {
+      skipped.manualNiche++;
+      continue;
+    }
+    if (!campaigns.some((cp) => cp.id === c.derivedCampaignId)) {
+      // Mirrors the select's own coercion (campaignSelectState above): only
+      // campaigns the dropdown actually offers (open masters with a niche)
+      // are ones the per-row path could ever assign to, so that's the only
+      // set the bulk path reuses too.
+      skipped.campaignNotJoinable++;
+      continue;
+    }
+    eligible.push({ creator: c, campaignId: c.derivedCampaignId });
+  }
+  return { eligible, skipped };
+}
 
 // ─── Component ──────────────────────────────────────────────────────────────
 
@@ -362,7 +459,7 @@ function NichesView({
           className="flex items-center gap-1 bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white px-3 py-2 rounded-lg text-sm font-medium"
         >
           {adding ? (
-            <Loader2 className="w-4 h-4 animate-spin" />
+            <RippleLoader variant="inline" hideLabel color="current" label="Adding" size={16} />
           ) : (
             <Plus className="w-4 h-4" />
           )}
@@ -430,7 +527,7 @@ function NichesView({
                     className="text-themed/40 hover:text-red-400"
                   >
                     {busyId === n.id ? (
-                      <Loader2 className="w-4 h-4 animate-spin" />
+                      <RippleLoader variant="inline" hideLabel color="current" label="Deleting" size={16} />
                     ) : (
                       <Trash2 className="w-4 h-4" />
                     )}
@@ -466,11 +563,23 @@ function PopularCreatorsView({ niches }: { niches: Niche[] }) {
   const [adding, setAdding] = useState(false);
   const [addError, setAddError] = useState<string | null>(null);
 
-  // Open campaigns (masters with a niche) for the "assign to campaign"
-  // shortcut. Loaded once; an empty list simply hides the dropdown.
+  // Brand master campaigns with a niche for the "assign to campaign"
+  // shortcut. Inspiration assignment is NOT limited to open/joinable
+  // campaigns (owner 2026-07-28) — any brand master with a niche qualifies.
+  // Communities are already filtered out by GET /api/admin/campaigns.
+  // Loaded once; an empty list simply hides the dropdown.
   const [campaigns, setCampaigns] = useState<
     { id: string; name: string; nicheName: string | null }[]
   >([]);
+
+  // Bulk "assign all derived campaigns" — busy flag for the one control, not
+  // per-row (it can touch many rows at once, unlike busyId).
+  const [bulkAssigning, setBulkAssigning] = useState(false);
+
+  const { eligible: bulkAssignEligible, skipped: bulkAssignSkipped } = useMemo(
+    () => classifyBulkAssignCandidates(creators, campaigns),
+    [creators, campaigns],
+  );
 
   const load = useCallback(async (q: string) => {
     setLoading(true);
@@ -495,9 +604,9 @@ function PopularCreatorsView({ niches }: { niches: Niche[] }) {
     load("");
   }, [load]);
 
-  // Load open campaigns once for the assign-to-campaign shortcut. Only OPEN
-  // masters that HAVE a niche qualify — the shortcut derives the niche from the
-  // campaign, so a niche-less one can't be used.
+  // Load brand masters once for the assign-to-campaign shortcut. Niche is
+  // still required (setCreatorPopular derives visibility from it); isJoinable
+  // is NOT — inspiration can target closed brand campaigns too.
   useEffect(() => {
     void (async () => {
       try {
@@ -513,7 +622,7 @@ function PopularCreatorsView({ niches }: { niches: Niche[] }) {
         };
         setCampaigns(
           (data.masters ?? [])
-            .filter((m) => m.isJoinable && m.niche)
+            .filter((m) => m.niche)
             .map((m) => ({
               id: m.id,
               name: m.name,
@@ -678,26 +787,53 @@ function PopularCreatorsView({ niches }: { niches: Niche[] }) {
     }
   };
 
-  // ── Assign a creator to an OPEN campaign (derives + sets the niche) ──
+  // ── Assign a creator to a brand campaign (always syncs the niche) ──
   //
-  // A shortcut for the niche dropdown: pick the campaign and the server sets
-  // popularNicheId from it. The campaign's members inherit that niche when they
-  // connect, so they surface this creator automatically. The campaign itself
-  // is persisted too (popularCampaignId, provenance only) so the dropdown
-  // reflects the assignment on the next render instead of resetting to the
-  // placeholder right after the success toast.
-  const assignToCampaign = async (creator: AdminCreator, campaignId: string) => {
-    if (!campaignId) return;
-    setBusyId(creator.id);
-    try {
+  // Pick the campaign and the server sets popularNicheId from it — overwriting
+  // any prior niche so the assignment and the niche stay in sync. The campaign
+  // itself is persisted too (popularCampaignId) so the dropdown reflects the
+  // assignment on the next render.
+  // Shared PATCH — the ONE server path both the per-row select and the bulk
+  // action (below) use to assign a campaign: setCreatorPopular's `campaignId`
+  // input. Returns the resolved niche/campaign so callers can update local
+  // state without re-deriving it, and throws on failure so each caller
+  // decides how to report that (a toast per row here, an aggregated count in
+  // the bulk action).
+  const patchCampaignAssignment = useCallback(
+    async (
+      creator: AdminCreator,
+      campaignId: string | null,
+    ): Promise<{
+      popularNicheId: string | null;
+      popularCampaignId: string | null;
+    }> => {
+      // Clear path: campaignId null keeps them popular under their existing
+      // niche (refine requires popularNicheId or campaignId when isPopular).
+      // Assign path: campaignId alone — server stamps niche from the campaign.
+      const body: {
+        creatorId: string;
+        isPopular: true;
+        campaignId: string | null;
+        popularNicheId?: string;
+      } = {
+        creatorId: creator.id,
+        isPopular: true,
+        campaignId,
+      };
+      if (!campaignId) {
+        const nicheToKeep =
+          creator.popularNicheId ?? creator.derivedNicheId ?? null;
+        if (!nicheToKeep) {
+          throw new Error(
+            "Pick a niche first — clearing the campaign still needs one so they stay on Inspiration.",
+          );
+        }
+        body.popularNicheId = nicheToKeep;
+      }
       const res = await fetch("/api/admin/inspiration/popular", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          creatorId: creator.id,
-          isPopular: true,
-          campaignId,
-        }),
+        body: JSON.stringify(body),
       });
       const data = await readAdminApiResponse<{
         creator?: {
@@ -705,15 +841,30 @@ function PopularCreatorsView({ niches }: { niches: Niche[] }) {
           popularCampaignId?: string | null;
         };
       }>(res);
-      const popularNicheId =
-        data?.creator?.popularNicheId ?? creator.popularNicheId;
-      // Persist the assignment locally from the server's response (falling
-      // back to the campaignId we just sent, in case an older server build
-      // doesn't echo it back) — this is the actual fix for the reported bug:
-      // previously nothing updated popularCampaignId, so the <select> reset
-      // to the placeholder right after the success toast.
-      const popularCampaignId =
-        data?.creator?.popularCampaignId ?? campaignId;
+      return {
+        popularNicheId: data?.creator?.popularNicheId ?? creator.popularNicheId,
+        // Persist the assignment locally from the server's response (falling
+        // back to the campaignId we just sent, in case an older server build
+        // doesn't echo it back) — this is the actual fix for the reported
+        // bug: previously nothing updated popularCampaignId, so the <select>
+        // reset to the placeholder right after the success toast.
+        popularCampaignId:
+          data?.creator?.popularCampaignId !== undefined
+            ? data.creator.popularCampaignId
+            : campaignId,
+      };
+    },
+    [],
+  );
+
+  const assignToCampaign = async (creator: AdminCreator, campaignId: string) => {
+    // Empty select value = clear popularCampaignId ("No campaign"). Previously
+    // this early-returned, so the placeholder option was a no-op.
+    const nextCampaignId = campaignId || null;
+    setBusyId(creator.id);
+    try {
+      const { popularNicheId, popularCampaignId } =
+        await patchCampaignAssignment(creator, nextCampaignId);
       setCreators((prev) =>
         prev.map((c) =>
           c.id === creator.id
@@ -721,7 +872,13 @@ function PopularCreatorsView({ niches }: { niches: Niche[] }) {
             : c,
         ),
       );
-      const camp = campaigns.find((x) => x.id === campaignId);
+      if (!nextCampaignId) {
+        toast.success(
+          `@${creator.username} unassigned from campaign — still popular under their niche.`,
+        );
+        return;
+      }
+      const camp = campaigns.find((x) => x.id === nextCampaignId);
       toast.success(
         `@${creator.username} now inspires ${camp?.name ?? "the campaign"}${
           camp?.nicheName ? ` (niche: ${camp.nicheName})` : ""
@@ -729,11 +886,70 @@ function PopularCreatorsView({ niches }: { niches: Niche[] }) {
       );
     } catch (err) {
       toast.error(
-        `Couldn't assign @${creator.username}: ${describeAdminApiError(err)}`,
+        `Couldn't ${nextCampaignId ? "assign" : "unassign"} @${creator.username}: ${describeAdminApiError(err)}`,
       );
     } finally {
       setBusyId(null);
     }
+  };
+
+  // ── Bulk "assign all derived campaigns" ──
+  //
+  // Owner's ask, verbatim: "can you auto assign all of them" … "that have a
+  // campaign attached alraedy". Reuses patchCampaignAssignment (the exact
+  // same setCreatorPopular campaignId path the per-row select uses) for every
+  // creator classifyBulkAssignCandidates found eligible, and reports the
+  // outcome honestly — including the skip reasons — rather than a silent
+  // "done" that may have assigned nothing.
+  const bulkAssignDerivedCampaigns = async () => {
+    if (bulkAssignEligible.length === 0 || bulkAssigning) return;
+    setBulkAssigning(true);
+    let assigned = 0;
+    const failed: string[] = [];
+    try {
+      for (const { creator, campaignId } of bulkAssignEligible) {
+        try {
+          const { popularNicheId, popularCampaignId } =
+            await patchCampaignAssignment(creator, campaignId);
+          setCreators((prev) =>
+            prev.map((c) =>
+              c.id === creator.id
+                ? { ...c, isPopular: true, popularNicheId, popularCampaignId }
+                : c,
+            ),
+          );
+          assigned++;
+        } catch (err) {
+          failed.push(`@${creator.username} (${describeAdminApiError(err)})`);
+        }
+      }
+    } finally {
+      setBulkAssigning(false);
+    }
+
+    const skipParts = [
+      bulkAssignSkipped.notPromoted > 0
+        ? `${bulkAssignSkipped.notPromoted} not promoted`
+        : null,
+      bulkAssignSkipped.manualNiche > 0
+        ? `${bulkAssignSkipped.manualNiche} with a manually-set niche`
+        : null,
+      bulkAssignSkipped.campaignNotJoinable > 0
+        ? `${bulkAssignSkipped.campaignNotJoinable} whose derived campaign isn't assignable here`
+        : null,
+    ].filter((s): s is string => s !== null);
+    const skipSummary =
+      skipParts.length > 0 ? ` Skipped ${skipParts.join(", ")}.` : "";
+
+    if (failed.length > 0) {
+      toast.error(
+        `Assigned ${assigned} of ${bulkAssignEligible.length} creators to their derived campaign.${skipSummary} ${failed.length} failed: ${failed.join("; ")}`,
+      );
+      return;
+    }
+    toast.success(
+      `Assigned ${assigned} creator${assigned === 1 ? "" : "s"} to ${assigned === 1 ? "its" : "their"} derived campaign.${skipSummary}`,
+    );
   };
 
   // ── Remove a creator (the HARD option) ──
@@ -890,7 +1106,7 @@ function PopularCreatorsView({ niches }: { niches: Niche[] }) {
             className="flex items-center gap-1 bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white px-3 py-2 rounded-lg text-sm font-medium"
           >
             {adding ? (
-              <Loader2 className="w-4 h-4 animate-spin" />
+              <RippleLoader variant="inline" hideLabel color="current" label="Adding" size={16} />
             ) : (
               <Plus className="w-4 h-4" />
             )}
@@ -943,6 +1159,52 @@ function PopularCreatorsView({ niches }: { niches: Niche[] }) {
         </label>
       </div>
 
+      {/* Bulk-assign the campaign Ripple already derived for a creator — the
+          owner's "auto assign all of them that have a campaign attached
+          alraedy" ask. The eligible count is shown up front (never a
+          surprise), and the control is a no-op at zero rather than hidden, so
+          it's always clear what would happen. */}
+      <div className="flex flex-wrap items-center gap-2 rounded-lg border border-themed surface-secondary px-3 py-2.5">
+        <Wand2 className="w-4 h-4 text-blue-400 shrink-0" />
+        <p className="flex-1 min-w-[220px] text-[11px] leading-relaxed text-themed-muted">
+          <span className="font-semibold text-themed">
+            {bulkAssignEligible.length}
+          </span>{" "}
+          promoted creator{bulkAssignEligible.length === 1 ? "" : "s"} already{" "}
+          {bulkAssignEligible.length === 1 ? "has" : "have"} a derived campaign
+          and {bulkAssignEligible.length === 1 ? "isn't" : "aren't"} assigned
+          yet.
+          {bulkAssignSkipped.notPromoted +
+            bulkAssignSkipped.manualNiche +
+            bulkAssignSkipped.campaignNotJoinable >
+          0
+            ? ` (${
+                bulkAssignSkipped.notPromoted +
+                bulkAssignSkipped.manualNiche +
+                bulkAssignSkipped.campaignNotJoinable
+              } more have a derived campaign but are excluded — not promoted, a manual niche, or the campaign isn't currently open.)`
+            : ""}
+        </p>
+        <button
+          onClick={bulkAssignDerivedCampaigns}
+          disabled={bulkAssignEligible.length === 0 || bulkAssigning}
+          title={
+            bulkAssignEligible.length === 0
+              ? "No promoted creator currently has an unassigned, open derived campaign."
+              : "Assign every eligible creator to the campaign Ripple already derived for them — same as picking it by hand in the campaign dropdown."
+          }
+          className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-40"
+        >
+          {bulkAssigning ? (
+            <RippleLoader variant="inline" hideLabel color="current" label="Assigning" size={14} />
+          ) : (
+            <Wand2 className="h-3.5 w-3.5" />
+          )}
+          Assign {bulkAssignEligible.length} derived campaign
+          {bulkAssignEligible.length === 1 ? "" : "s"}
+        </button>
+      </div>
+
       {/* What the two removal-ish actions actually do. Spelled out here rather
           than left to hover text: the owner asked for Demote precisely because
           he could not tell what the single existing button would do. */}
@@ -973,8 +1235,8 @@ function PopularCreatorsView({ niches }: { niches: Niche[] }) {
       )}
 
       {loading ? (
-        <div className="flex justify-center py-8">
-          <Loader2 className="w-6 h-6 animate-spin text-themed/40" />
+        <div className="relative flex h-32 items-center justify-center overflow-hidden">
+          <RippleLoader variant="drop" className="absolute" />
         </div>
       ) : creators.length === 0 ? (
         <p className="text-sm text-themed/40 py-6 text-center">
@@ -1052,7 +1314,7 @@ function PopularCreatorsView({ niches }: { niches: Niche[] }) {
                       title={
                         c.derivedCampaignKind === "COMMUNITY"
                           ? `Already tracked by the community programme "${c.derivedCampaignName}". A community is not a campaign — this does NOT assign the creator to anything. Use the campaign dropdown for that.`
-                          : `Already tracked by the campaign "${c.derivedCampaignName}". Informational only — it does NOT assign the creator. Use the campaign dropdown for that.`
+                          : `This handle's connected account is attached to open campaign "${c.derivedCampaignName}". Auto-assign uses only that attachment — not other campaigns the same Ripple user joined.`
                       }
                     >
                       {c.derivedCampaignKind === "COMMUNITY"
@@ -1062,39 +1324,44 @@ function PopularCreatorsView({ niches }: { niches: Niche[] }) {
                     </span>
                   ) : null}
                 </div>
-                {campaigns.length > 0 && (
-                  <select
-                    // Bound to the persisted assignment — coerced to "" (the
-                    // placeholder) when the stored campaign isn't one of the
-                    // currently-loaded joinable master campaigns (e.g. it was
-                    // since closed/archived), so the select never shows an
-                    // option that isn't actually rendered.
-                    value={
-                      c.popularCampaignId &&
-                      campaigns.some((cp) => cp.id === c.popularCampaignId)
-                        ? c.popularCampaignId
-                        : ""
-                    }
-                    onChange={(e) => assignToCampaign(c, e.target.value)}
-                    // Assigning implies "show this creator to that campaign's
-                    // members", which only means anything once the creator is
-                    // actually on the page. Promote first.
-                    disabled={busyId === c.id || !c.isPopular}
-                    title={
-                      c.isPopular
-                        ? "Assign to an open campaign — sets the niche from that campaign so its members surface this creator automatically"
-                        : "Promote this creator first, then assign a campaign."
-                    }
-                    className="surface-secondary border border-themed rounded-lg px-2 py-1.5 text-xs text-themed disabled:opacity-40 focus:outline-none focus:ring-2 focus:ring-blue-600/50"
-                  >
-                    <option value="">Assign to campaign…</option>
-                    {campaigns.map((cp) => (
-                      <option key={cp.id} value={cp.id}>
-                        {cp.name}
-                      </option>
-                    ))}
-                  </select>
-                )}
+                {campaigns.length > 0 &&
+                  (() => {
+                    // Bound to the persisted assignment, falling back to the
+                    // server-derived campaign when nothing is persisted yet —
+                    // see campaignSelectState's doc comment. Either way, an
+                    // id that isn't one of the currently-loaded joinable
+                    // master campaigns (e.g. since closed/archived) coerces
+                    // to "" so the select never shows an option that isn't
+                    // actually rendered.
+                    const { value, derived } = campaignSelectState(c, campaigns);
+                    return (
+                      <select
+                        value={value}
+                        onChange={(e) => assignToCampaign(c, e.target.value)}
+                        // Assigning implies "show this creator to that
+                        // campaign's members", which only means anything once
+                        // the creator is actually on the page. Promote first.
+                        disabled={busyId === c.id || !c.isPopular}
+                        title={
+                          !c.isPopular
+                            ? "Promote this creator first, then assign a campaign."
+                            : derived
+                              ? "Campaign auto-derived from this creator's inspiration link — not yet persisted. Pick it (or another) to save the assignment."
+                              : "Assign a campaign (sets niche from it) or No campaign to clear — they stay popular under their niche"
+                        }
+                        className={`surface-secondary border rounded-lg px-2 py-1.5 text-xs text-themed disabled:opacity-40 focus:outline-none focus:ring-2 focus:ring-blue-600/50 ${
+                          derived ? "border-blue-500/40" : "border-themed"
+                        }`}
+                      >
+                        <option value="">No campaign</option>
+                        {campaigns.map((cp) => (
+                          <option key={cp.id} value={cp.id}>
+                            {cp.name}
+                          </option>
+                        ))}
+                      </select>
+                    );
+                  })()}
                 <select
                   value={c.popularNicheId ?? ""}
                   onChange={(e) => setNiche(c, e.target.value || null)}
@@ -1137,7 +1404,7 @@ function PopularCreatorsView({ niches }: { niches: Niche[] }) {
                   title="Scrape now (enqueues a background job)"
                 >
                   {rescrapingId === c.id ? (
-                    <Loader2 className="w-4 h-4 animate-spin" />
+                    <RippleLoader variant="inline" hideLabel color="current" label="Scraping" size={16} />
                   ) : (
                     <RefreshCw className="w-4 h-4" />
                   )}
@@ -1191,7 +1458,7 @@ function PopularCreatorsView({ niches }: { niches: Niche[] }) {
                       title="Take them off the page AND stop suggesting them for review. Permanent until you promote them by hand."
                     >
                       {removingId === c.id ? (
-                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        <RippleLoader variant="inline" hideLabel color="current" label="Removing" size={14} />
                       ) : (
                         <Ban className="w-3.5 h-3.5" />
                       )}
@@ -1201,7 +1468,7 @@ function PopularCreatorsView({ niches }: { niches: Niche[] }) {
                 )}
                 </div>
                 {busyId === c.id && (
-                  <Loader2 className="w-4 h-4 animate-spin text-themed/40" />
+                  <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={16} className="text-themed/40" />
                 )}
               </div>
               {c.scrapeError && (
@@ -1361,8 +1628,8 @@ function PopularReviewQueueView({
       )}
 
       {loading ? (
-        <div className="flex justify-center py-8">
-          <Loader2 className="w-6 h-6 animate-spin text-themed/40" />
+        <div className="relative flex h-32 items-center justify-center overflow-hidden">
+          <RippleLoader variant="drop" className="absolute" />
         </div>
       ) : candidates.length === 0 ? (
         // Deliberate empty state, not a broken one. The queue was genuinely
@@ -1475,7 +1742,7 @@ function PopularReviewQueueView({
                 title="Add this creator to the Inspiration page."
               >
                 {busyId === c.id ? (
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  <RippleLoader variant="inline" hideLabel color="current" label="Adding" size={14} />
                 ) : (
                   <Check className="h-3.5 w-3.5" />
                 )}
@@ -1781,8 +2048,8 @@ function TrendingFormatsView({ niches }: { niches: Niche[] }) {
 
   if (loading) {
     return (
-      <div className="flex justify-center py-8">
-        <Loader2 className="w-6 h-6 animate-spin text-themed/40" />
+      <div className="relative flex h-32 items-center justify-center overflow-hidden">
+        <RippleLoader variant="drop" className="absolute" />
       </div>
     );
   }
@@ -1927,7 +2194,7 @@ function TrendingFormatsView({ niches }: { niches: Niche[] }) {
               className="flex items-center gap-1 bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white px-3 py-2 rounded-lg text-sm font-medium"
             >
               {saving ? (
-                <Loader2 className="w-4 h-4 animate-spin" />
+                <RippleLoader variant="inline" hideLabel color="current" label="Saving" size={16} />
               ) : (
                 <Save className="w-4 h-4" />
               )}
@@ -2017,7 +2284,7 @@ function TrendingFormatsView({ niches }: { niches: Niche[] }) {
                         title="Refetch metadata"
                       >
                         {busyVideoId === v.id ? (
-                          <Loader2 className="w-3 h-3 animate-spin" />
+                          <RippleLoader variant="inline" hideLabel color="current" label="Refreshing" size={12} />
                         ) : (
                           <RefreshCw className="w-3 h-3" />
                         )}
@@ -2221,7 +2488,7 @@ function CorpusToolsPanel({ niches }: { niches: Niche[] }) {
           title="Check every popular creator for videos they've posted since the last check."
         >
           {syncing ? (
-            <Loader2 className="w-4 h-4 animate-spin" />
+            <RippleLoader variant="inline" hideLabel color="current" label="Syncing" size={16} />
           ) : (
             <RefreshCw className="w-4 h-4" />
           )}
@@ -2264,7 +2531,7 @@ function CorpusToolsPanel({ niches }: { niches: Niche[] }) {
                 className="flex items-center gap-1.5 rounded-lg border border-themed px-3 py-2 text-sm font-medium text-themed hover:border-blue-500/40 hover:text-blue-300 disabled:opacity-50"
               >
                 {backfilling ? (
-                  <Loader2 className="w-4 h-4 animate-spin" />
+                  <RippleLoader variant="inline" hideLabel color="current" label="Backfilling" size={16} />
                 ) : (
                   <Wand2 className="w-4 h-4" />
                 )}
@@ -2305,7 +2572,7 @@ function CorpusToolsPanel({ niches }: { niches: Niche[] }) {
                 className="flex items-center gap-1.5 rounded-lg border border-themed px-3 py-2 text-sm font-medium text-themed hover:border-emerald-500/40 hover:text-emerald-300 disabled:opacity-50"
               >
                 {seeding ? (
-                  <Loader2 className="w-4 h-4 animate-spin" />
+                  <RippleLoader variant="inline" hideLabel color="current" label="Seeding" size={16} />
                 ) : (
                   <Database className="w-4 h-4" />
                 )}

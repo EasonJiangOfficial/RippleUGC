@@ -2,10 +2,10 @@
  * Regression tests for the Claude CLI child-env builder.
  *
  * Background:
- *   `worker/portfolio.ts` and `worker/inspiration-ask.ts` spawn the `claude`
- *   CLI for headless skill execution. They want subscription auth via
- *   `CLAUDE_CODE_OAUTH_TOKEN`, so `ANTHROPIC_API_KEY` must be ABSENT from
- *   the child env — not present-but-empty — to make the SDK fall through.
+ *   `worker/portfolio.ts` spawns the `claude` CLI for headless skill
+ *   execution. It wants subscription auth via `CLAUDE_CODE_OAUTH_TOKEN`, so
+ *   `ANTHROPIC_API_KEY` must be ABSENT from the child env — not
+ *   present-but-empty — to make the SDK fall through.
  *
  *   Tests pin the exact contract:
  *     apiFallbackOn === false  →  childEnv has NO ANTHROPIC_API_KEY property.
@@ -17,9 +17,13 @@
  *   from the AWS SDK (`@smithy/signature-v4`) in `lib/storage.ts` when AWS
  *   credentials are missing — covered by
  *   `lib/__tests__/storage-aws-credentials.test.ts`.
+ *
+ *   (2026-07-27) Inspiration Ask no longer spawns the Claude CLI — it calls
+ *   OpenAI Responses with `OPENAI_API_KEY` — so `buildInspirationAskChildEnv`
+ *   was removed. Portfolio generation still uses `buildClaudeChildEnv`.
  */
 import { describe, it, expect } from "vitest";
-import { buildClaudeChildEnv, buildInspirationAskChildEnv } from "../child-env";
+import { buildClaudeChildEnv } from "../child-env";
 
 // Helper: construct a `NodeJS.ProcessEnv`-shaped value from a plain record
 // without tripping the `NODE_ENV` required-property augmentation. Tests only
@@ -141,90 +145,5 @@ describe("buildClaudeChildEnv", () => {
     expect(childEnv.ANTHROPIC_API_KEY).toBeUndefined();
     expect(Object.prototype.hasOwnProperty.call(childEnv, "ANTHROPIC_API_KEY"))
       .toBe(false);
-  });
-});
-
-describe("buildInspirationAskChildEnv (2026-07-23 — Research Agent metered billing isolation)", () => {
-  it("configured: sets ANTHROPIC_API_KEY to the research-agent key and UNSETS CLAUDE_CODE_OAUTH_TOKEN", () => {
-    const source = env({
-      RESEARCH_AGENT_ANTHROPIC_API_KEY: "sk-ant-research-agent",
-      CLAUDE_CODE_OAUTH_TOKEN: "oauth-token",
-      ANTHROPIC_API_KEY: undefined,
-      PATH: "/usr/bin",
-    });
-
-    const childEnv = buildInspirationAskChildEnv(source);
-
-    expect(childEnv.ANTHROPIC_API_KEY).toBe("sk-ant-research-agent");
-    expect("CLAUDE_CODE_OAUTH_TOKEN" in childEnv).toBe(false);
-    // Unrelated vars still pass through.
-    expect(childEnv.PATH).toBe("/usr/bin");
-  });
-
-  it("configured: strips a pre-existing ANTHROPIC_API_KEY in favor of the research-agent key", () => {
-    const source = env({
-      RESEARCH_AGENT_ANTHROPIC_API_KEY: "sk-ant-research-agent",
-      ANTHROPIC_API_KEY: "sk-ant-some-other-key",
-      CLAUDE_CODE_OAUTH_TOKEN: "oauth-token",
-    });
-
-    const childEnv = buildInspirationAskChildEnv(source);
-
-    expect(childEnv.ANTHROPIC_API_KEY).toBe("sk-ant-research-agent");
-  });
-
-  it("configured: does NOT mutate the source env object (immutability contract)", () => {
-    const source = env({
-      RESEARCH_AGENT_ANTHROPIC_API_KEY: "sk-ant-research-agent",
-      CLAUDE_CODE_OAUTH_TOKEN: "oauth-token",
-    });
-    const snapshot = { ...source };
-
-    buildInspirationAskChildEnv(source);
-
-    expect(source).toEqual(snapshot);
-    expect(source.CLAUDE_CODE_OAUTH_TOKEN).toBe("oauth-token");
-  });
-
-  it("fallback: unset RESEARCH_AGENT_ANTHROPIC_API_KEY keeps the unchanged subscription-auth behavior", () => {
-    const source = env({
-      CLAUDE_CODE_OAUTH_TOKEN: "oauth-token",
-      ANTHROPIC_API_KEY: "sk-ant-leftover",
-      PATH: "/usr/bin",
-    });
-
-    const childEnv = buildInspirationAskChildEnv(source);
-
-    // Identical contract to buildClaudeChildEnv(source, false): API key
-    // stripped, OAuth token (subscription auth) preserved.
-    expect("ANTHROPIC_API_KEY" in childEnv).toBe(false);
-    expect(childEnv.CLAUDE_CODE_OAUTH_TOKEN).toBe("oauth-token");
-    expect(childEnv.PATH).toBe("/usr/bin");
-  });
-
-  it("fallback: an empty/whitespace-only RESEARCH_AGENT_ANTHROPIC_API_KEY is treated as unset", () => {
-    for (const value of ["", "   \t\n"]) {
-      const source = env({
-        RESEARCH_AGENT_ANTHROPIC_API_KEY: value,
-        CLAUDE_CODE_OAUTH_TOKEN: "oauth-token",
-      });
-      const childEnv = buildInspirationAskChildEnv(source);
-      expect("ANTHROPIC_API_KEY" in childEnv).toBe(false);
-      expect(childEnv.CLAUDE_CODE_OAUTH_TOKEN).toBe("oauth-token");
-    }
-  });
-
-  it("does not affect buildClaudeChildEnv's own behavior (portfolio generation stays on subscription auth)", () => {
-    const source = env({
-      RESEARCH_AGENT_ANTHROPIC_API_KEY: "sk-ant-research-agent",
-      CLAUDE_CODE_OAUTH_TOKEN: "oauth-token",
-      ANTHROPIC_API_KEY: "sk-ant-portfolio-key",
-    });
-
-    // Simulates worker/portfolio.ts's own call — must be completely
-    // unaffected by RESEARCH_AGENT_ANTHROPIC_API_KEY being set.
-    const portfolioChildEnv = buildClaudeChildEnv(source, false);
-    expect("ANTHROPIC_API_KEY" in portfolioChildEnv).toBe(false);
-    expect(portfolioChildEnv.CLAUDE_CODE_OAUTH_TOKEN).toBe("oauth-token");
   });
 });

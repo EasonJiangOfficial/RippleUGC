@@ -56,18 +56,17 @@
  * affordance on these curated, browse-only cards to begin with (only: play
  * inline, never link out). (It DOES have a cached `mediaUrl` column for
  * inline playback — see app/api/inspiration/video/[id]/play/route.ts — that
- * caching is unrelated to the planner's reference-video attach path.) This
- * component reuses the exact
- * same InlineVideoPlayer + SlideoutPanel building blocks AddToPlannerSlideout
- * is built on, so both surfaces share the identical "plays on RippleUGC"
- * experience — just without the planner-specific actions that don't apply to
- * either card.
+ * caching is unrelated to the planner's reference-video attach path.)
+ *
+ * This component's entire body is now `VideoDetailBody`, the one shared
+ * composition every inspiration slide-out uses, so all four surfaces have the
+ * identical "plays on RippleUGC" experience by construction. This one supplies
+ * none of the optional action slots — none of the planner-specific actions
+ * apply to either card.
  */
 import { useEffect, useState } from "react";
 import { SlideoutPanel } from "@/components/ui/SlideoutPanel";
-import { InlineVideoPlayer } from "@/components/inspiration/InlineVideoPlayer";
-import { VideoInsightsPanel } from "@/components/inspiration/VideoInsightsPanel";
-import { VideoTranscriptSection } from "@/components/inspiration/VideoTranscriptSection";
+import { VideoDetailBody } from "@/components/inspiration/VideoDetailBody";
 import { selfHealingThumbUrl } from "@/lib/inspiration/thumbnail-proxy";
 
 export interface VideoPreviewItem {
@@ -149,58 +148,32 @@ export function VideoPreviewSlideout({
       {renderedItem && (
         // Keyed by video id so switching videos resets InlineVideoPlayer's
         // internal retry/error state even if the panel never fully closed.
-        <div key={renderedItem.id} className="space-y-5">
-          {/* Stacked (video, then insights) below lg; side-by-side at lg+ —
-              "beside the video" only means something once there's a column to
-              put it in, and a narrow viewport never has one. */}
-          <div className="flex flex-col gap-5 lg:flex-row lg:items-start">
-            <div className="space-y-4 lg:w-[280px] lg:shrink-0">
-              {/* Plays ON RippleUGC; no link alongside a working player. On a
-                playback FAILURE, InlineVideoPlayer offers an "Open on
-                <Platform>" fallback built from postUrl below, so a failure
-                isn't a dead end — see its doc comment. */}
-              <div className="rounded-xl overflow-hidden bg-black aspect-[9/16] max-h-[70vh]">
-                <InlineVideoPlayer
-                  id={renderedItem.id}
-                  source={renderedItem.source}
-                  posterUrl={selfHealingThumbUrl(
-                    renderedItem.id,
-                    renderedItem.source,
-                    renderedItem.thumbnailUrl,
-                  )}
-                  platform={renderedItem.platform}
-                  postUrl={renderedItem.postUrl}
-                />
-              </div>
-              {(renderedItem.title || renderedItem.subtitle) && (
-                <div className="space-y-1">
-                  {renderedItem.title && (
-                    <div className="text-sm font-medium text-themed">
-                      {renderedItem.title}
-                    </div>
-                  )}
-                  {renderedItem.subtitle && (
-                    <div className="text-xs text-themed-dim">
-                      {renderedItem.subtitle}
-                    </div>
-                  )}
-                </div>
-              )}
-            </div>
-            <div className="min-w-0 flex-1">
-              <VideoInsightsPanel
-                item={renderedItem}
-                onTranscript={setTranscript}
-              />
-            </div>
-          </div>
-
-          {/* The script, full-width beneath both columns — it is the one thing
-              on this panel that genuinely wants the room, and it had ~400px of
-              measure inside the insights column before. Renders nothing at all
-              when the video has no stored transcript. */}
-          <VideoTranscriptSection transcript={transcript} />
-        </div>
+        //
+        // Everything below the key is VideoDetailBody, the shared inspiration
+        // slide-out body: portrait player, insights beside it, script
+        // full-width beneath both. This surface adds no slots at all — it is
+        // the plainest of the four callers, which is exactly why it is the
+        // one that reads as "just the shared body".
+        //
+        // Plays ON RippleUGC; no link alongside a working player. On a playback
+        // FAILURE, InlineVideoPlayer offers an "Open on <Platform>" fallback
+        // built from postUrl, so a failure isn't a dead end — see its doc.
+        <VideoDetailBody
+          key={renderedItem.id}
+          id={renderedItem.id}
+          source={renderedItem.source}
+          platform={renderedItem.platform}
+          posterUrl={selfHealingThumbUrl(
+            renderedItem.id,
+            renderedItem.source,
+            renderedItem.thumbnailUrl,
+          )}
+          postUrl={renderedItem.postUrl}
+          title={renderedItem.title}
+          subtitle={renderedItem.subtitle}
+          transcript={transcript}
+          onStoredTranscript={setTranscript}
+        />
       )}
     </SlideoutPanel>
   );

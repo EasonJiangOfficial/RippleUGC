@@ -66,6 +66,21 @@ function jsonResponse(body: unknown, status = 200) {
   };
 }
 
+/**
+ * AskPanel now ALSO fetches GET /api/campaigns and GET /api/inspiration/niches
+ * on mount (contextual suggestion chips — see ask-shared.tsx's
+ * buildAskSuggestions). Every fetchMock implementation in this file must
+ * handle those two or the mock's catch-all throw fires for them. Returns the
+ * matching empty-list response, or null if `url` isn't one of these two —
+ * empty lists are enough here since these tests aren't about the chips
+ * themselves, just about not choking on the extra mount-time fetches.
+ */
+function contextFetchResponse(url: string): ReturnType<typeof jsonResponse> | null {
+  if (url.endsWith("/api/campaigns")) return jsonResponse([]);
+  if (url.endsWith("/api/inspiration/niches")) return jsonResponse({ niches: [] });
+  return null;
+}
+
 // Deliberately NOT one of AskPanel's SUGGESTIONS strings — those render as
 // suggestion-chip buttons before any conversation starts, and would collide
 // with text queries against the history drawer's item.
@@ -102,6 +117,8 @@ async function openHistoryAndClick(
 ) {
   fetchMock.mockImplementation(async (input: unknown) => {
     const url = String(input);
+    const context = contextFetchResponse(url);
+    if (context) return context;
     if (url.endsWith("/api/inspiration/ask")) {
       return jsonResponse({ items: [listItem], nextCursor: null });
     }
@@ -172,8 +189,25 @@ describe("AskPanel — history entry citations", () => {
     ).toHaveLength(0);
   });
 
-  it("does not fetch citations for a pending/failed entry with no answer yet", async () => {
-    const user = userEvent.setup();
+  /**
+   * REPLACES "does not fetch citations for a pending/failed entry with no
+   * answer yet", which pinned the dead end this change removes.
+   *
+   * `loadHistoryEntry` used to set turns to
+   * `[user, {role:"assistant", text:"", citations:[]}]` and THEN return early
+   * on `!item.answer`, without ever touching `loading` — an empty grey
+   * assistant bubble, forever, with no way out short of a hard reload. Since
+   * the client's poll deadline (3 min) was shorter than the worker's budget
+   * (18 min), that dead end was the ONLY recovery path for a paid answer that
+   * outran the panel, and it was broken.
+   *
+   * A pending row is now restored as a live wait: question turn, wait state,
+   * polling resumed. That resume also happens on MOUNT (this test relies on
+   * it — the pending row is the newest in the list), which is the case that
+   * matters, because at 2-18 minutes per answer leaving the page mid-ask is
+   * normal rather than exceptional.
+   */
+  it("restores a pending ask as a live wait instead of an empty forever-bubble", async () => {
     const item = historyListItem({
       id: "pending-1",
       answer: null,
@@ -181,20 +215,41 @@ describe("AskPanel — history entry citations", () => {
     });
     fetchMock.mockImplementation(async (input: unknown) => {
       const url = String(input);
+      const context = contextFetchResponse(url);
+      if (context) return context;
+      if (url.includes(`/api/inspiration/ask/${item.id}`)) {
+        return jsonResponse({
+          id: item.id,
+          question: item.question,
+          status: "pending",
+          answer: null,
+          createdAt: item.createdAt,
+          citations: [],
+        });
+      }
       if (url.endsWith("/api/inspiration/ask")) {
         return jsonResponse({ items: [item], nextCursor: null });
       }
-      throw new Error(`Unexpected fetch for a pending entry: ${url}`);
+      throw new Error(`Unhandled fetch in test: ${url}`);
     });
 
-    render(<AskPanel />);
-    await user.click(screen.getByRole("button", { name: "Toggle ask history" }));
-    await waitFor(() => screen.getByText(item.question));
-    await user.click(screen.getByText(item.question));
+    const { container } = render(<AskPanel />);
 
-    // Only the list fetch happened — no [id] fetch was ever made.
-    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
-    expect(fetchMock).not.toHaveBeenCalledWith(`/api/inspiration/ask/${item.id}`);
+    // The in-flight ask is restored into the conversation: the question is
+    // back on screen and the honest wait state is showing.
+    await waitFor(() =>
+      expect(screen.getByText(item.question)).toBeInTheDocument(),
+    );
+    expect(screen.getByText("Researching your question…")).toBeInTheDocument();
+    // ...and the wait copy tells the truth about leaving the page, rather
+    // than claiming a trend-index search that finished inside the POST.
+    expect(container.textContent).toContain(
+      "the answer is saved to History either way",
+    );
+    expect(container.textContent).not.toContain("Searching the trend index");
+
+    // No empty assistant bubble and no Sources rail (nothing to cite yet).
+    expect(screen.queryByText("Sources")).not.toBeInTheDocument();
   });
 
   describe("malformed citations JSON — real sanitizeAskCitations must not crash the panel", () => {

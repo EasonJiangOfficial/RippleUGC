@@ -77,9 +77,29 @@
        emitted here as a fallback for when NO brand theme is injected — a
        themed brand/community overrides this same var client-side. */
     --color-primary-foreground: #ffffff;
-    --color-success: #059669;
-    --color-warning: #d97706;
-    --color-danger: #dc2626;
+    /* AA contrast pass (2026-08-13): same hues as before, only darkened.
+       Worst realistic case is a token used as its OWN 15%-opacity badge
+       plate (e.g. `bg-[var(--color-danger)]/15 text-[var(--color-danger)]`
+       in app/admin/escrow/**, components/va/**) — that composite is always
+       harder to clear than plain --background/--surface text, so every
+       value below is picked against that, not the easier bare-background
+       case. Computed WCAG 2.x relative-luminance ratios, re-derived by
+       __tests__/design/palette-contrast.test.ts:
+         warning  #d97706 -> #965204   worst-case (15% self-tint/surface) 2.71 -> 4.82
+         success  #059669 -> #04714f   worst-case 3.14 -> 4.83
+         danger   #dc2626 -> #bd1f1f   worst-case 3.82 -> 4.83
+       See --link below for the same pass on link text. */
+    --color-success: #04714f;
+    --color-warning: #965204;
+    --color-danger: #bd1f1f;
+    /* Fixed link/focus blue — deliberately NOT --color-primary, which
+       lib/brand-theme.ts overrides per brand/community at runtime; a link
+       color needs to stay AA no matter what brand is active, so it is its
+       own token (same hue as the default --color-primary, darkened for
+       contrast). Only consumer today is the focus ring in
+       components/layout/JoinDiscordCard.tsx, which had been referencing an
+       undefined variable. Worst-case (15% self-tint/surface) 3.93 -> 4.50. */
+    --link: #1556e4;
 
     /* ── Data-viz palette (dashboard charts) ──────────────────
        Monochromatic blue ramp (palette consolidation, redesign finishing
@@ -165,9 +185,20 @@
     /* Same fallback as :root — the foreground color follows the brand
        primary's own luminance, not light/dark mode (see note above). */
     --color-primary-foreground: #ffffff;
+    /* AA contrast pass (2026-08-13) — mirrors the :root block above.
+       Warning/success already cleared 4.5:1 at the worst realistic case
+       (a 15%-opacity self-tint badge plate) and are untouched; only danger
+       and link needed lightening. Same worst-case methodology, re-derived
+       by __tests__/design/palette-contrast.test.ts:
+         warning  #f59e0b   worst-case (15% self-tint/surface) 6.31 — already AA, unchanged
+         success  #10b981   worst-case 5.54 — already AA, unchanged
+         danger   #ef4444 -> #f15d5d   worst-case 4.03 -> 4.52 */
     --color-success: #10b981;
     --color-warning: #f59e0b;
-    --color-danger: #ef4444;
+    --color-danger: #f15d5d;
+    /* See --link in :root — same fixed link/focus blue, lightened here for
+       the dark ground. Worst-case (15% self-tint/surface) 4.02 -> 4.53. */
+    --link: #4f8ff7;
 
     /* ── Data-viz palette (dark) — monochromatic blue ramp, lifted for
        luminance on the near-black surface so series stay vivid.
@@ -241,6 +272,27 @@
     border: 1px solid var(--glass-border);
     box-shadow: inset 0 1px 1px var(--glass-highlight);
     border-radius: 1rem;
+  }
+  /* Modal.tsx panel height cap. Mirrors the overlay's own vertical padding
+     (`p-4 sm:p-6`) exactly so the panel can never exceed the viewport — a
+     looser cap re-creates the bug this fixes (an over-tall panel centered
+     inside a non-scrolling overlay, clipped equally off the top AND bottom
+     with no way to reach the action buttons). Two `max-height` declarations
+     on purpose: `dvh` accounts for mobile browser chrome (Safari's toolbar
+     shrinks the *available* viewport after a `vh` value already committed —
+     390x844 real Safari was flagged as failing on `vh` alone); a browser
+     that doesn't understand `dvh` drops that whole declaration and keeps
+     the `vh` one right above it, so this is a graceful fallback, not a
+     duplicate. */
+  .modal-panel {
+    max-height: calc(100vh - 2rem);
+    max-height: calc(100dvh - 2rem);
+  }
+  @media (min-width: 640px) {
+    .modal-panel {
+      max-height: calc(100vh - 3rem);
+      max-height: calc(100dvh - 3rem);
+    }
   }
   /* Editorial: flat solid input — no backdrop blur (glass is reserved for
      true overlays: modals, sidebar, popovers). */

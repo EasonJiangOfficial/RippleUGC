@@ -37,6 +37,7 @@ import { ConnectPayoutsCard } from "@/components/creator/ConnectPayoutsCard";
 import { useToast } from "@/lib/toast-context";
 import { useTheme } from "@/lib/theme-context";
 import { safeJson } from "@/lib/safe-json";
+import { ACCOUNTS_SURFACE_PATH } from "@/lib/accounts-surface";
 import {
   User,
   Mail,
@@ -759,7 +760,7 @@ export function CreatorSettingsSections() {
         {accounts.length === 0 ? (
           <p className="text-sm text-themed-dim">
             No accounts connected yet.{" "}
-            <a href="/accounts" className="text-blue-600 dark:text-blue-500 hover:underline">
+            <a href={ACCOUNTS_SURFACE_PATH} className="text-blue-600 dark:text-blue-500 hover:underline">
               Connect one
             </a>
             .

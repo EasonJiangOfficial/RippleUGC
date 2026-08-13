@@ -97,7 +97,7 @@ function ColorHexField({
           // cascade layer, declared later) silently outweighs — force it
           // inline so the field itself visibly reads as invalid, not just
           // the helper text below it.
-          style={valid ? undefined : { borderColor: "#ef4444" }}
+          style={valid ? undefined : { borderColor: "var(--color-danger)" }}
           className="w-full"
         />
       </div>

@@ -32,7 +32,7 @@ import {
   Sparkles,
   RefreshCw,
   Instagram,
-  Loader2,
+
   Plus,
   Trash2,
   HardDrive,
@@ -293,12 +293,12 @@ export default function AdminStatsTab({
                     <AreaChart data={usageData.usageOverTime}>
                       <defs>
                         <linearGradient id="postGrad" x1="0" y1="0" x2="0" y2="1">
-                          <stop offset="5%" stopColor="#2563eb" stopOpacity={0.3} />
-                          <stop offset="95%" stopColor="#2563eb" stopOpacity={0} />
+                          <stop offset="5%" stopColor="var(--chart-1)" stopOpacity={0.3} />
+                          <stop offset="95%" stopColor="var(--chart-1)" stopOpacity={0} />
                         </linearGradient>
                         <linearGradient id="videoGradAdmin" x1="0" y1="0" x2="0" y2="1">
-                          <stop offset="5%" stopColor="#10b981" stopOpacity={0.3} />
-                          <stop offset="95%" stopColor="#10b981" stopOpacity={0} />
+                          <stop offset="5%" stopColor="var(--chart-2)" stopOpacity={0.3} />
+                          <stop offset="95%" stopColor="var(--chart-2)" stopOpacity={0} />
                         </linearGradient>
                       </defs>
                       <CartesianGrid strokeDasharray="3 3" stroke="var(--glass-border)" />
@@ -313,8 +313,11 @@ export default function AdminStatsTab({
                         axisLine={{ stroke: "var(--glass-border)" }}
                       />
                       <Tooltip contentStyle={chartTooltipStyle} />
-                      <Area type="monotone" dataKey="posts" stroke="#2563eb" fill="url(#postGrad)" strokeWidth={2} name="Posts" />
-                      <Area type="monotone" dataKey="videos" stroke="#10b981" fill="url(#videoGradAdmin)" strokeWidth={2} name="Videos" />
+                      {/* --chart-N, not pre-V2 Tailwind literals: the axes and
+                          grid on these admin charts were already tokens, so the
+                          series were the only thing not following the theme. */}
+                      <Area type="monotone" dataKey="posts" stroke="var(--chart-1)" fill="url(#postGrad)" strokeWidth={2} name="Posts" />
+                      <Area type="monotone" dataKey="videos" stroke="var(--chart-2)" fill="url(#videoGradAdmin)" strokeWidth={2} name="Videos" />
                     </AreaChart>
                   </ResponsiveContainer>
                 ) : (
@@ -366,7 +369,7 @@ export default function AdminStatsTab({
                           axisLine={{ stroke: "var(--glass-border)" }}
                         />
                         <Tooltip contentStyle={chartTooltipStyle} />
-                        <Bar dataKey="posts" fill="#6366f1" radius={[6, 6, 0, 0]} name="Posts" />
+                        <Bar dataKey="posts" fill="var(--chart-5)" radius={[6, 6, 0, 0]} name="Posts" />
                       </BarChart>
                     </ResponsiveContainer>
                     <div className={`grid gap-4 mt-4 pt-4 border-t border-themed ${
@@ -455,7 +458,7 @@ export default function AdminStatsTab({
                       yAxisId="left"
                       type="monotone"
                       dataKey="newUsers"
-                      stroke="#10b981"
+                      stroke="var(--chart-2)"
                       strokeWidth={2}
                       dot={false}
                       name="New Users"
@@ -464,7 +467,7 @@ export default function AdminStatsTab({
                       yAxisId="right"
                       type="monotone"
                       dataKey="totalUsers"
-                      stroke="#6366f1"
+                      stroke="var(--chart-5)"
                       strokeWidth={2}
                       dot={false}
                       name="Total Users"
@@ -541,7 +544,11 @@ export default function AdminStatsTab({
             disabled={workerLoading}
             className="px-3 py-1.5 rounded-lg text-xs font-medium surface-secondary border border-themed hover:border-black/20 dark:hover:border-white/20 transition-colors flex items-center gap-1.5"
           >
-            <RefreshCw className={`w-3.5 h-3.5 ${workerLoading ? "animate-spin" : ""}`} />
+            {workerLoading ? (
+              <RippleLoader variant="inline" hideLabel color="current" label="Refreshing" size={14} />
+            ) : (
+              <RefreshCw className="w-3.5 h-3.5" />
+            )}
             Refresh
           </button>
         </div>
@@ -913,7 +920,7 @@ export default function AdminStatsTab({
                 className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-600/20 hover:bg-amber-600/30 text-amber-400 text-xs font-medium transition-colors disabled:opacity-50"
               >
                 {refreshingCreators ? (
-                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={14} />
                 ) : (
                   <RefreshCw className="w-3.5 h-3.5" />
                 )}
@@ -976,7 +983,7 @@ export default function AdminStatsTab({
                   className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-400 text-xs font-medium transition-colors disabled:opacity-50"
                 >
                   {addingCreator ? (
-                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={14} />
                   ) : (
                     <Plus className="w-3.5 h-3.5" />
                   )}

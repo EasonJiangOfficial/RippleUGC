@@ -15,9 +15,9 @@ const DISMISS_KEY = "ripple:joinDiscordDismissed";
  * Join Discord — a general community invite pinned directly above the
  * account/profile footer. Shown for every role and org kind (brand,
  * community, creator) since it is a shared community invite, not
- * plan/role-gated content. Purple → indigo gradient card with a large,
- * faded Discord mark clipped on the right (matches the sidebar's other
- * footer CTA cards for spacing/rounding).
+ * plan/role-gated content. Rendered in the V2.1 footer-card idiom — hairline
+ * frame, Discord's brand colour as the inset accent edge, and a large faded
+ * Discord mark clipped on the right (see the inline note at the anchor).
  *
  * Dismissible, PERMANENTLY (owner directive 2026-07-23): both the X and
  * following the "Join Discord" CTA itself hide the card for good, on every
@@ -122,26 +122,46 @@ export function JoinDiscordCard() {
 
   return (
     <div className="mx-4 mb-3">
+      {/* ═══ V2.1 TREATMENT, DISCORD'S BRAND COLOUR ═══════════════════════
+          This was a rounded, blurple-to-indigo GRADIENT card with a drop
+          shadow, a hover lift, a brightness bump and a press-scale. Every one
+          of those is off-language: V2.1 sets `--radius: 0`, uses no gradients,
+          and expresses depth structurally: "a hairline frame plus a 2px inset
+          accent edge — never a tinted pill, never a shadow" (the PlanNote idiom
+          in Sidebar.tsx, which this now matches). In dark mode the gradient was
+          also the single highest-chroma object on the page, pulling the eye away
+          from the nav it sits under.
+
+          Class-shaped literals are kept OUT of this comment deliberately:
+          Tailwind's scanner reads the raw file, so naming a retired utility
+          here would emit it back into the bundle — the same rule the sidebar's
+          PlanNote docblock states.
+
+          What is KEPT is `#5865F2` itself. Platform brand colours are
+          deliberately frozen (same rule that keeps YouTube red out of
+          `--color-danger`) — a Discord CTA should read as Discord. It moves
+          from a full-bleed fill to the accent edge and the mark, so the brand
+          survives at a weight appropriate to a footer CTA. */}
       <a
         href={DISCORD_INVITE_URL}
         target="_blank"
         rel="noopener noreferrer"
         aria-label="Join our Discord community"
         onClick={persistDismiss}
-        className="group relative flex h-14 items-center overflow-hidden rounded-xl bg-gradient-to-br from-[#5865F2] to-[#4338CA] px-3.5 shadow-sm transition-all duration-150 hover:-translate-y-0.5 hover:brightness-110 hover:shadow-md active:translate-y-0 active:scale-[0.98]"
+        className="group relative flex h-14 items-center overflow-hidden border border-[var(--hairline)] bg-[var(--surface-secondary)] px-3.5 shadow-[inset_2px_0_0_#5865F2] transition-colors duration-state ease-state hover:bg-[var(--surface-hover)]"
       >
         <DiscordIcon
-          className="pointer-events-none absolute -right-4 top-1/2 h-20 w-20 -translate-y-1/2 text-white opacity-[0.14] transition-opacity duration-150 group-hover:opacity-[0.2]"
+          className="pointer-events-none absolute -right-4 top-1/2 h-20 w-20 -translate-y-1/2 text-[#5865F2] opacity-[0.08] transition-opacity duration-state ease-state group-hover:opacity-[0.12]"
         />
         <div className="relative z-10 flex items-center gap-2">
-          <DiscordIcon className="h-4 w-4 shrink-0 text-white" />
-          <span className="text-xs font-bold text-white">Join Discord</span>
+          <DiscordIcon className="h-4 w-4 shrink-0 text-[#5865F2]" />
+          <span className="text-body-sm font-medium text-themed">Join Discord</span>
         </div>
         <button
           type="button"
           onClick={dismiss}
           aria-label="Dismiss Join Discord"
-          className="absolute right-1.5 top-1.5 z-20 flex h-6 w-6 items-center justify-center rounded-full text-white/60 transition-colors hover:text-white focus:outline-none focus:ring-2 focus:ring-white/70 focus-visible:ring-2"
+          className="absolute right-1.5 top-1.5 z-20 flex h-6 w-6 items-center justify-center text-themed-dim transition-colors duration-state ease-state hover:text-themed focus:outline-none focus:ring-2 focus:ring-[var(--link)] focus-visible:ring-2"
         >
           <X className="h-3.5 w-3.5" aria-hidden="true" />
         </button>

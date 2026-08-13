@@ -9,43 +9,39 @@ import {
   Video,
   DollarSign,
   Share2,
-  BarChart3,
-  TrendingUp,
   Instagram,
-  Trophy,
 } from "lucide-react";
 import {
   TikTokIcon,
   YouTubeIcon,
   FacebookIcon,
 } from "@/components/ui/PlatformIcon";
-import {
-  AreaChart,
-  Area,
-  BarChart,
-  Bar,
-  XAxis,
-  YAxis,
-  CartesianGrid,
-  Tooltip,
-  ResponsiveContainer,
-} from "recharts";
 import { GlassCard } from "@/components/ui/GlassCard";
 import { Spinner } from "@/components/ui/Spinner";
 import { getPlatformProfileUrl } from "@/lib/platform-display";
 import { CreatorCadenceSection } from "@/components/charts/CreatorCadenceSection";
-import { CreatorTopVideosGrid } from "@/components/creator/CreatorTopVideosGrid";
-import type { CreatorDetailTopVideo } from "@/components/creator/CreatorTopVideosGrid";
+import { CreatorDetailChartBand } from "@/components/charts/CreatorDetailChartBand";
+import {
+  BrandTopVideos,
+  EMPTY_TOP_VIDEOS,
+} from "@/app/brand/dashboard/BrandTopVideosSection";
+import type { FetchTopVideos } from "@/app/brand/dashboard/BrandTopVideosSection";
 import { LatestPostsSection } from "@/app/brand/dashboard/LatestPostsSection";
 import type { FetchLatestPosts } from "@/app/brand/dashboard/LatestPostsSection";
-import type { LatestPostsPage } from "@/lib/community/dashboard-types";
+import type {
+  DashboardCampaignOption,
+  LatestPostsPage,
+  TopVideosPage,
+} from "@/lib/community/dashboard-types";
 import { BrandMatchingLibrary } from "@/components/brand/BrandVideoMatchingSection";
 import { CreatorPayoutInfoCard } from "@/components/brand/CreatorPayoutInfoCard";
 import { CreatorPaymentCustomizeCard } from "@/components/brand/CreatorPaymentCustomizeCard";
-import { CreatorWeeklyGoalEditor } from "@/components/community/CreatorWeeklyGoalEditor";
+import { CreatorMemberOpsCard } from "@/components/community/CreatorMemberOpsCard";
+import { ViewProfileButton } from "@/components/marketplace/ViewProfileButton";
 import { useToast } from "@/lib/toast-context";
 import { useImpersonation } from "@/components/ImpersonationBanner";
 import { ProgressLogTimeline } from "@/components/org/ProgressLogTimeline";
+import { CreatorRemindersCard } from "@/components/org/CreatorRemindersCard";
 
 interface CreatorDetail {
   id: string;
@@ -59,6 +55,7 @@ interface CreatorDetail {
   totalPaid: number;
   platforms: string[];
   connectedAccountCount: number;
+  publicProfileUrl: string | null;
   /** Connected social accounts (platform + handle) for clickable profile links.
    *  `profileUrl` is server-resolved (YouTube channel id / TikTok permalink
    *  handle) since the bare username 404s for YT/TikTok. */
@@ -77,8 +74,6 @@ interface PostFrequencyEntry {
   date: string;
   posts: number;
 }
-interface TopVideo extends CreatorDetailTopVideo {}
-
 interface CreatorResponse {
   creator: CreatorDetail;
   viewsOverTime: ViewsOverTimeEntry[];
@@ -90,7 +85,9 @@ interface CreatorResponse {
   };
   earningsPerMonth: EarningsEntry[];
   postFrequency: PostFrequencyEntry[];
-  topVideos: TopVideo[];
+  /** Baked all-time top videos (legacy seed; interactive card refetches). */
+  topVideos: unknown[];
+  campaignOptions?: DashboardCampaignOption[];
 }
 
 function formatNumber(n: number): string {
@@ -116,23 +113,6 @@ function initials(name: string | null, email: string): string {
     .join("")
     .toUpperCase()
     .slice(0, 2);
-}
-
-function SectionHeader({
-  icon: Icon,
-  title,
-  iconColor = "text-blue-500 dark:text-blue-400",
-}: {
-  icon: React.ComponentType<React.SVGProps<SVGSVGElement>>;
-  title: string;
-  iconColor?: string;
-}) {
-  return (
-    <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
-      <Icon className={`h-5 w-5 ${iconColor}`} />
-      <h2 className="text-base font-semibold text-themed">{title}</h2>
-    </div>
-  );
 }
 
 /**
@@ -180,14 +160,6 @@ function PlatformGlyph({
   return null;
 }
 
-const tooltipStyle = {
-  background: "var(--surface)",
-  border: "1px solid var(--glass-border)",
-  borderRadius: "0.5rem",
-  color: "var(--glass-text)",
-  fontSize: "12px",
-};
-
 export default function BrandCreatorDetailPage({
   params,
 }: {
@@ -229,16 +201,36 @@ export default function BrandCreatorDetailPage({
     [creatorId, toast],
   );
 
-  // Latest-Posts page fetcher — the SHARED LatestPostsSection (dashboard
-  // unification #963) pointed at this ONE creator's per-creator endpoint.
-  // Same component the brand/community/creator dashboards mount; only the
-  // data scope differs (the owner's standing parity rule).
+  // Top Videos + Latest Posts fetchers — SHARED BrandTopVideos /
+  // LatestPostsSection (dashboard unification) pointed at this ONE creator.
+  const fetchTopVideos = useCallback<FetchTopVideos>(async (args) => {
+    const searchParams = new URLSearchParams({
+      range: args.range,
+      offset: String(args.offset),
+      sort: args.sort,
+    });
+    if (args.range === "custom") {
+      if (args.start) searchParams.set("start", args.start);
+      if (args.end) searchParams.set("end", args.end);
+    }
+    if (args.campaignId) searchParams.set("campaignId", args.campaignId);
+    const res = await fetch(
+      `/api/brand/creators/${creatorId}/top-videos?${searchParams.toString()}`,
+    );
+    if (!res.ok) {
+      const body = await res.json().catch(() => ({ error: "Request failed" }));
+      throw new Error(body.error ?? `HTTP ${res.status}`);
+    }
+    return (await res.json()) as TopVideosPage;
+  }, [creatorId]);
+
   const fetchLatestPosts = useCallback<FetchLatestPosts>(
-    async ({ offset, limit }) => {
+    async ({ offset, limit, campaignId }) => {
       const searchParams = new URLSearchParams({
         offset: String(offset),
         limit: String(limit),
       });
+      if (campaignId) searchParams.set("campaignId", campaignId);
       const res = await fetch(
         `/api/brand/creators/${creatorId}/latest-posts?${searchParams.toString()}`,
       );
@@ -282,31 +274,18 @@ export default function BrandCreatorDetailPage({
   }
 
   const { creator } = data;
-  // IG / TikTok / YouTube always chart; Facebook only when it has views
-  // (mirrors the dashboard overview chips, so FB-less brands see no change).
-  const facebookViews = data.viewsPerPlatform.facebook ?? 0;
-  const platformData = [
-    { name: "Instagram", views: data.viewsPerPlatform.instagram, fill: "#E1306C" },
-    { name: "TikTok", views: data.viewsPerPlatform.tiktok, fill: "#6366f1" },
-    {
-      name: "YouTube",
-      views: data.viewsPerPlatform.youtube ?? 0,
-      fill: "var(--chart-youtube)",
-    },
-    ...(facebookViews > 0
-      ? [
-          {
-            name: "Facebook",
-            views: facebookViews,
-            fill: "var(--chart-facebook)",
-          },
-        ]
-      : []),
-  ];
 
+  // Stat strip. Per-SURFACE accent differences are sanctioned (owner, quoted in
+  // __tests__/components/DashboardWidgetParity.component.test.tsx: "The only
+  // difference should be the colors"), but this strip had no per-surface accent
+  // — it had a different arbitrary hue per STAT (views cyan, videos violet)
+  // that the community twin renders blue, and that this page's OWN onboarding
+  // mock (app/onboarding/brand/page.tsx) also renders blue. So the semantic is:
+  // count/metric stats take the blue metric hue on BOTH sides; only the
+  // money stat keeps its own (emerald) hue, because money means something.
   const stats = [
-    { label: "Total Views", value: formatNumber(creator.totalViews), icon: Eye, color: "text-cyan-500" },
-    { label: "Total Videos", value: formatNumber(creator.videoCount), icon: Video, color: "text-violet-500" },
+    { label: "Total Views", value: formatNumber(creator.totalViews), icon: Eye, color: "text-blue-500" },
+    { label: "Total Videos", value: formatNumber(creator.videoCount), icon: Video, color: "text-blue-500" },
     { label: "Total Paid", value: formatMoney(creator.totalPaid), icon: DollarSign, color: "text-emerald-500" },
     { label: "Platforms", value: String(creator.platforms.length), icon: Share2, color: "text-blue-500" },
   ];
@@ -335,7 +314,7 @@ export default function BrandCreatorDetailPage({
                 className="h-16 w-16 rounded-full object-cover border border-themed"
               />
             ) : (
-              <div className="flex h-16 w-16 items-center justify-center rounded-full bg-blue-600/15 border border-themed text-lg font-bold text-themed">
+              <div className="flex h-16 w-16 items-center justify-center rounded-full bg-[var(--color-primary)]/15 border border-themed text-lg font-bold text-themed">
                 {initials(creator.name, creator.email)}
               </div>
             )}
@@ -355,11 +334,17 @@ export default function BrandCreatorDetailPage({
 
           {/* Connected accounts block — one glyph per connected platform.
               Rendered from the payload's platforms array (exhaustive), so a
-              YouTube or Facebook account shows up exactly like IG/TikTok. */}
-          <div className="flex items-center gap-2">
-            {creator.platforms.map((p) => (
-              <PlatformGlyph key={p} platform={p} className="h-5 w-5" />
-            ))}
+              YouTube or Facebook account shows up exactly like IG/TikTok.
+              Laid out exactly like the community twin: the public-profile link
+              sits beside the glyph row. */}
+          <div className="flex items-center gap-3">
+            {/* Public marketplace profile link (when listed). */}
+            <ViewProfileButton href={creator.publicProfileUrl} />
+            <div className="flex items-center gap-2">
+              {creator.platforms.map((p) => (
+                <PlatformGlyph key={p} platform={p} className="h-5 w-5" />
+              ))}
+            </div>
           </div>
         </div>
 
@@ -403,6 +388,71 @@ export default function BrandCreatorDetailPage({
         )}
       </GlassCard>
 
+      {/* Compact Stat Strip.
+          SECTION ORDER IS SHARED WITH THE COMMUNITY TWIN
+          (app/community/creators/[id]/page.tsx): header → stat strip →
+          member-ops → progress log → this side's EXCLUSIVE cards → chart band
+          → top videos/latest posts. The strip used to sit way down the page
+          here (below the Videos library) while community put it directly under
+          the header, so the same two pages read in a different order. */}
+      <div className="surface-card p-0 overflow-hidden">
+        <div className="grid grid-cols-2 lg:grid-cols-4 divide-x divide-[var(--glass-border)]">
+          {stats.map((stat, i) => {
+            const Icon = stat.icon;
+            return (
+              <motion.div
+                key={stat.label}
+                className="flex items-center gap-3 p-4"
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                transition={{ delay: i * 0.04 }}
+              >
+                <Icon className={`h-4 w-4 shrink-0 ${stat.color}`} />
+                <div className="min-w-0">
+                  <p className="text-xs text-themed-dim truncate">{stat.label}</p>
+                  <p className="text-lg font-semibold text-themed tabular-nums">
+                    {stat.value}
+                  </p>
+                </div>
+              </motion.div>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Roadmap / to-dos / weekly goals / notes — one tabbed card, the SAME
+          one the community twin mounts. This page used to render only the bare
+          CreatorWeeklyGoalEditor (one of the four tabs) with no `embedded`
+          prop, so a brand leader got a stray standalone "Weekly goals" header
+          and had no access to roadmap progress, per-member to-dos or notes at
+          all — even though /brand/roadmap already lets them BUILD a roadmap.
+          Each tab reads this org's own route family under requireBrandSession.
+          `readOnly` comes from the same View-as hook the progress log below
+          already uses: under impersonation the middleware 403s every mutation
+          these panes fire, so their controls must not render at all. */}
+      <CreatorMemberOpsCard
+        memberId={creatorId}
+        apiPrefix="/api/brand/creators"
+        orgLabel="brand"
+        readOnly={readOnly}
+      />
+
+      {/* Daily progress log — the creator's own dated check-ins, plus any
+          leader notes added alongside them. */}
+      <ProgressLogTimeline orgKind="brand" creatorId={creatorId} readOnly={readOnly} />
+
+      {/* Manager-private reminders about this creator, on a date of the
+          manager's choosing — they surface on the dashboard on the day. The
+          SAME card the community twin mounts. Nothing here is ever shown or
+          sent to the creator. */}
+      <CreatorRemindersCard orgKind="brand" creatorId={creatorId} readOnly={readOnly} />
+
+      {/* ── BRAND-EXCLUSIVE cards ────────────────────────────────────────────
+          Money (payout info, payment customise) and the matching library stay
+          brand-only, and sit in the SAME slot the community twin gives its own
+          exclusive card (Brands & Campaigns): after the progress log, before
+          the chart band. */}
+
       {/* Payout Info */}
       <CreatorPayoutInfoCard creatorId={creatorId} />
 
@@ -412,12 +462,6 @@ export default function BrandCreatorDetailPage({
 
       {/* Daily Discord digest — relocated to the Alerts page's per-creator
           list (owner decision 2026-07-16); CreatorDigestToggleCard removed. */}
-
-      <CreatorWeeklyGoalEditor memberId={creatorId} apiPrefix="/api/brand/creators" orgLabel="brand" />
-
-      {/* Daily progress log — the creator's own dated check-ins, plus any
-          leader notes added alongside them. */}
-      <ProgressLogTimeline orgKind="brand" creatorId={creatorId} readOnly={readOnly} />
 
       {/* Videos — the matching library IS the whole surface (owner: "the
           matching library should just be that"; the old per-video ledger
@@ -449,153 +493,35 @@ export default function BrandCreatorDetailPage({
         />
       </GlassCard>
 
-      {/* Compact Stat Strip */}
-      <div className="surface-card p-0 overflow-hidden">
-        <div className="grid grid-cols-2 lg:grid-cols-4 divide-x divide-[var(--glass-border)]">
-          {stats.map((stat, i) => {
-            const Icon = stat.icon;
-            return (
-              <motion.div
-                key={stat.label}
-                className="flex items-center gap-3 p-4"
-                initial={{ opacity: 0 }}
-                animate={{ opacity: 1 }}
-                transition={{ delay: i * 0.04 }}
-              >
-                <Icon className={`h-4 w-4 shrink-0 ${stat.color}`} />
-                <div className="min-w-0">
-                  <p className="text-xs text-themed-dim truncate">{stat.label}</p>
-                  <p className="text-lg font-semibold text-themed tabular-nums">
-                    {stat.value}
-                  </p>
-                </div>
-              </motion.div>
-            );
-          })}
-        </div>
-      </div>
-
-      {/* Chart 1: Views Over Time — this creator's individual views trend */}
-      <GlassCard>
-        <SectionHeader
-          icon={BarChart3}
-          title="Views Over Time: this creator (last 90 days)"
-          iconColor="text-blue-500 dark:text-blue-400"
-        />
-        <ResponsiveContainer width="100%" height={280}>
-          <AreaChart data={data.viewsOverTime}>
-            <defs>
-              <linearGradient id="creatorViewsGradient" x1="0" y1="0" x2="0" y2="1">
-                <stop offset="5%" stopColor="#3b82f6" stopOpacity={0.3} />
-                <stop offset="95%" stopColor="#3b82f6" stopOpacity={0} />
-              </linearGradient>
-            </defs>
-            <CartesianGrid strokeDasharray="3 3" stroke="var(--glass-border)" />
-            <XAxis
-              dataKey="date"
-              tick={{ fill: "var(--glass-text-dim)", fontSize: 11 }}
-              tickFormatter={(v: string) => v.slice(5)}
-            />
-            <YAxis
-              tick={{ fill: "var(--glass-text-dim)", fontSize: 11 }}
-              tickFormatter={(v: number) => formatNumber(v)}
-            />
-            <Tooltip
-              contentStyle={tooltipStyle}
-              formatter={(value) => [formatNumber(Number(value ?? 0)), "Views"]}
-            />
-            <Area
-              type="monotone"
-              dataKey="views"
-              stroke="#3b82f6"
-              fill="url(#creatorViewsGradient)"
-              strokeWidth={2}
-            />
-          </AreaChart>
-        </ResponsiveContainer>
-      </GlassCard>
-
-      {/* Chart 2: Views Per Platform */}
-      <GlassCard>
-        <SectionHeader
-          icon={Share2}
-          title="Views Per Platform"
-          iconColor="text-pink-500 dark:text-pink-400"
-        />
-        <ResponsiveContainer width="100%" height={240}>
-          <BarChart data={platformData}>
-            <CartesianGrid strokeDasharray="3 3" stroke="var(--glass-border)" />
-            <XAxis
-              dataKey="name"
-              tick={{ fill: "var(--glass-text-dim)", fontSize: 12 }}
-            />
-            <YAxis
-              tick={{ fill: "var(--glass-text-dim)", fontSize: 11 }}
-              tickFormatter={(v: number) => formatNumber(v)}
-            />
-            <Tooltip
-              contentStyle={tooltipStyle}
-              formatter={(value) => [formatNumber(Number(value ?? 0)), "Views"]}
-            />
-            <Bar dataKey="views" radius={[8, 8, 0, 0]} />
-          </BarChart>
-        </ResponsiveContainer>
-      </GlassCard>
-
-      {/* Chart 3: Earnings per month */}
-      <GlassCard>
-        <SectionHeader
-          icon={TrendingUp}
-          title="Earnings Per Month (last 12 months)"
-          iconColor="text-amber-500 dark:text-amber-400"
-        />
-        <ResponsiveContainer width="100%" height={280}>
-          <BarChart data={data.earningsPerMonth}>
-            <CartesianGrid strokeDasharray="3 3" stroke="var(--glass-border)" />
-            <XAxis
-              dataKey="month"
-              tick={{ fill: "var(--glass-text-dim)", fontSize: 11 }}
-            />
-            <YAxis
-              tick={{ fill: "var(--glass-text-dim)", fontSize: 11 }}
-              tickFormatter={(v: number) => `$${formatNumber(v)}`}
-            />
-            <Tooltip
-              contentStyle={tooltipStyle}
-              formatter={(value) => [
-                formatMoney(Number(value ?? 0)),
-                "Earnings",
-              ]}
-            />
-            <Bar dataKey="earnings" fill="#f59e0b" radius={[8, 8, 0, 0]} />
-          </BarChart>
-        </ResponsiveContainer>
-      </GlassCard>
-
-      {/* Top videos (all-time, by views) */}
-      <GlassCard>
-        <SectionHeader
-          icon={Trophy}
-          title="Top Videos"
-          iconColor="text-amber-500 dark:text-amber-400"
-        />
-        <CreatorTopVideosGrid
-          videos={data.topVideos}
-          thumbnailHealUrl={thumbnailHealUrl}
-        />
-      </GlassCard>
-
-      {/* Latest posts — this creator's newest posts (postedAt desc), NOT
-          de-duped: IG + TikTok copies are separate rows by design (owner:
-          "I should be able to see their most recent posts as well as their
-          top posts — right now it's just the library of their top posts").
-          The SHARED LatestPostsSection, scoped to just this creator. */}
-      <LatestPostsSection
-        key={`latest-${creatorId}`}
-        fetchLatestPosts={fetchLatestPosts}
-        subtitle={`Newest posts from ${creator.name ?? "this creator"} · cross-platform copies listed separately`}
-        thumbnailHealUrl={thumbnailHealUrl}
+      {/* Compact chart band — shared ChartCard/Donut primitives (dashboard kit)
+          instead of three stacked full-width GlassCard charts. */}
+      <CreatorDetailChartBand
+        variant="brand"
+        viewsOverTime={data.viewsOverTime}
+        viewsPerPlatform={data.viewsPerPlatform}
+        earningsPerMonth={data.earningsPerMonth}
       />
+
+      {/* Top Videos + Latest Posts — side by side >=lg (owner 2026-07-28:
+          same SHARED BrandTopVideos + LatestPostsSection the creator /
+          community dashboards use, with campaign filter). */}
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+        <BrandTopVideos
+          key={`tv-${creatorId}-${matchVersion}`}
+          initialVideos={EMPTY_TOP_VIDEOS}
+          fetchTopVideos={fetchTopVideos}
+          scopeLabel={`from ${creator.name ?? "this creator"}`}
+          thumbnailHealUrl={thumbnailHealUrl}
+          campaignOptions={data.campaignOptions ?? []}
+        />
+        <LatestPostsSection
+          key={`lp-${creatorId}-${matchVersion}`}
+          fetchLatestPosts={fetchLatestPosts}
+          subtitle={`Newest posts from ${creator.name ?? "this creator"} · cross-platform copies listed separately`}
+          thumbnailHealUrl={thumbnailHealUrl}
+          campaignOptions={data.campaignOptions ?? []}
+        />
+      </div>
 
       {/* Posting cadence — calendar heatmap ↔ bars toggle, week/month rollups,
           and a date-filtered video list. Self-contained (fetches its own

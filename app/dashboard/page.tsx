@@ -5,6 +5,7 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useSession } from "next-auth/react";
 import Link from "next/link";
 import { Card } from "@/components/shadcn/card";
+import { ACCOUNTS_SURFACE_PATH } from "@/lib/accounts-surface";
 import { Button } from "@/components/ui/Button";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { Confetti } from "@/components/ui/Confetti";
@@ -97,7 +98,11 @@ import type {
 } from "@/app/brand/dashboard/BrandTopVideosSection";
 import { LatestPostsSection } from "@/app/brand/dashboard/LatestPostsSection";
 import type { FetchLatestPosts } from "@/app/brand/dashboard/LatestPostsSection";
-import type { TopVideo, TopVideosPage } from "@/lib/community/dashboard-types";
+import type {
+  TopVideo,
+  TopVideosPage,
+  DashboardCampaignOption,
+} from "@/lib/community/dashboard-types";
 // Direct module import (NOT the @/lib/community barrel) — this hook is
 // client-safe by construction and the barrel would drag Prisma/ioredis into
 // the browser bundle. Same import the Sidebar uses.
@@ -274,7 +279,7 @@ function InstagramInsightsWidget() {
           <p className="text-xs text-themed-dim text-center">
             Connect an Instagram Business account to see reach, engagement, and follower stats here.
           </p>
-          <Link href="/accounts">
+          <Link href={ACCOUNTS_SURFACE_PATH}>
             <Button variant="primary" size="sm">
               Connect Instagram
             </Button>
@@ -484,6 +489,7 @@ export default function DashboardPage() {
       if (args.start) params.set("start", args.start);
       if (args.end) params.set("end", args.end);
     }
+    if (args.campaignId) params.set("campaignId", args.campaignId);
     const res = await fetch(`/api/dashboard/top-videos?${params.toString()}`);
     if (!res.ok) {
       const body = await res.json().catch(() => ({ error: "Request failed" }));
@@ -495,11 +501,12 @@ export default function DashboardPage() {
   // Latest-Posts page fetcher — the shared LatestPostsSection pointed at the
   // creator endpoint (the component's default fetcher is brand-scoped).
   const fetchLatestPosts = useCallback<FetchLatestPosts>(
-    async ({ offset, limit }) => {
+    async ({ offset, limit, campaignId }) => {
       const params = new URLSearchParams({
         offset: String(offset),
         limit: String(limit),
       });
+      if (campaignId) params.set("campaignId", campaignId);
       const res = await fetch(
         `/api/dashboard/latest-posts?${params.toString()}`,
       );
@@ -532,7 +539,15 @@ export default function DashboardPage() {
 
   // Monotonic guard: a slow older payload refetch (rapid range flipping) must
   // not overwrite a newer one — same request-id discipline the shared cards use.
-  const payloadReqRef = useRef(0);
+  const campaignOptions = useMemo<DashboardCampaignOption[]>(() => {
+    const rows = (data?.campaigns ?? []) as { id?: string; name?: string }[];
+    return rows
+      .filter((r): r is { id: string; name: string } => Boolean(r?.id && r?.name))
+      .map((r) => ({ id: r.id, name: r.name }))
+      .sort((a, b) => a.name.localeCompare(b.name));
+  }, [data?.campaigns]);
+
+    const payloadReqRef = useRef(0);
 
   /** Refetch the main /api/dashboard payload for the ACTIVE window. */
   const refetchPayload = useCallback(async () => {
@@ -746,9 +761,13 @@ export default function DashboardPage() {
                     title={!data?.canRefresh ? "Upgrade to Pro to refresh metrics" : undefined}
                     data-tutorial="refresh-views"
                   >
-                    <motion.span className="mr-2 inline-flex" animate={{ rotate: isRefreshing ? 360 : 0 }} transition={{ duration: 0.8, repeat: isRefreshing ? Infinity : 0, ease: "linear" }}>
-                      <RefreshCw className="h-4 w-4" />
-                    </motion.span>
+                    {/* isLoading already renders the ripple spinner (Button.tsx) — a
+                        second rotating RefreshCw here was a double-spinner bug. */}
+                    {!isRefreshing && (
+                      <span className="mr-2 inline-flex">
+                        <RefreshCw className="h-4 w-4" />
+                      </span>
+                    )}
                     Refresh Views
                   </Button>
                   {showRefreshPulse && (
@@ -1055,6 +1074,7 @@ export default function DashboardPage() {
             thumbnailHealUrl={(postId) =>
               `/api/thumbnail?id=${encodeURIComponent(postId)}&type=PLATFORM_POST`
             }
+            campaignOptions={campaignOptions}
           />
 
           {/* Latest Posts — the creator's newest posts (postedAt desc), NOT
@@ -1068,6 +1088,7 @@ export default function DashboardPage() {
             thumbnailHealUrl={(postId) =>
               `/api/thumbnail?id=${encodeURIComponent(postId)}&type=PLATFORM_POST`
             }
+            campaignOptions={campaignOptions}
           />
         </div>
       </motion.div>

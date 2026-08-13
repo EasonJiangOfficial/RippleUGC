@@ -56,7 +56,12 @@ async function postHandler(
     return NextResponse.json({ error: "Lesson not found" }, { status: 404 });
   }
 
-  const { memberId, error } = await requireCommunityMember(lesson.module.course.brandId);
+  // Course block off for this org's members → 404, same as a missing lesson
+  // (owner, 2026-08-08; see lib/org/member-blocks.ts).
+  const { memberId, error } = await requireCommunityMember(
+    lesson.module.course.brandId,
+    { block: "course" },
+  );
   if (error) return error;
 
   const progress = await getLessonProgressState(id, memberId);

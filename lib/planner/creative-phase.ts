@@ -52,44 +52,37 @@ export const ACTIVE_PHASES: ReadonlySet<CreativePhase> = new Set<CreativePhase>(
   "ERROR",
 ]);
 
-// ─── Pill styling ───────────────────────────────────────────────────────────
-
-export interface PhasePillStyle {
-  readonly label: string;
-  /** Pill background + text classes (no border). */
-  readonly className: string;
-}
+/**
+ * The complement of {@link ACTIVE_PHASES}: phases whose work is DONE and which
+ * therefore lose the row-budget fight in `GET /api/posts` (see that route's
+ * two-leg query). DERIVED, never hand-listed, so the two lists cannot drift
+ * apart into a gap that silently swallows rows.
+ *
+ * The route splits on `{ notIn: TERMINAL_PHASES }` / `{ in: TERMINAL_PHASES }`,
+ * which partitions EVERY value: a new phase added to `CREATIVE_PHASES` and
+ * forgotten in `ACTIVE_PHASES` shows up in the terminal (sacrificial) leg
+ * rather than falling out of both, and a legacy value that is in neither list
+ * lands in the active leg — the fail-safe direction, matching
+ * `coerceCreativePhase`'s "never silently drop posts" rule.
+ */
+export const TERMINAL_PHASES: ReadonlyArray<CreativePhase> =
+  CREATIVE_PHASES.filter((phase) => !ACTIVE_PHASES.has(phase));
 
 /**
- * Visual styling for each phase pill. Tints are tuned to read left-to-right
- * as a workflow gradient (neutral -> blue -> purple -> amber -> green).
+ * ⚠️ `PhasePillStyle` / `PHASE_PILL_STYLES` MOVED to
+ * `components/posts/phase-pill-styles.ts` on 2026-08-10, and must NOT come back.
+ *
+ * They held Tailwind class literals, and `tailwind.config.ts` scans only
+ * `./app/**` and `./components/**`. Living here meant three of the six pills
+ * (Editing, Publish error, Posted) were silently purged and had never rendered
+ * a background in their lives; the three that worked did so only because
+ * unrelated components happened to use the same colour. Read that file's
+ * docblock for the measurements.
+ *
+ * Everything else in this module is pure data and logic with no class strings,
+ * so it stays. Guarded by
+ * `components/posts/__tests__/phase-pill-styles-are-scannable.test.ts`.
  */
-export const PHASE_PILL_STYLES: Readonly<Record<CreativePhase, PhasePillStyle>> = {
-  NOT_STARTED: {
-    label: "Not started",
-    className: "bg-black/5 text-themed-muted dark:bg-white/10 dark:text-themed-muted",
-  },
-  FILMING: {
-    label: "Filming",
-    className: "bg-blue-500/15 text-blue-700 dark:text-blue-300",
-  },
-  EDITING: {
-    label: "Editing",
-    className: "bg-purple-500/15 text-purple-700 dark:text-purple-300",
-  },
-  FEEDBACK: {
-    label: "Feedback",
-    className: "bg-amber-500/15 text-amber-700 dark:text-amber-300",
-  },
-  ERROR: {
-    label: "Publish error",
-    className: "bg-red-500/15 text-red-700 dark:text-red-300",
-  },
-  POSTED: {
-    label: "Posted",
-    className: "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300",
-  },
-};
 
 // ─── Coercion ───────────────────────────────────────────────────────────────
 

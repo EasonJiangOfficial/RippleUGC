@@ -77,7 +77,7 @@ import {
   diversifyByCreator,
   MAX_VIDEOS_PER_CREATOR,
 } from "@/lib/inspiration/diversify";
-
+import { selectPopularCreatorTrendVideoIds } from "@/lib/inspiration/trending-creator-filter";
 // ─── Types ───────────────────────────────────────────────────────────────────
 
 export type InspirationVideoType = "TREND_VIDEO" | "PUBLIC_CREATOR_VIDEO";
@@ -89,6 +89,24 @@ export interface InspirationVideoCard {
   readonly title: string | null;
   readonly thumbnailUrl: string | null;
   readonly videoUrl: string | null;
+  /**
+   * Permalink to the original post.
+   *
+   * This USED to be stripped by `toCard` — it was selected purely as a
+   * cross-source identity key for `dedupePromotedPad` and the comments here
+   * said "never exposed on the wire". That was a statement of scope, not a
+   * privacy decision: it is a public permalink to a public post, the same
+   * value `GET /api/campaigns/[id]/inspiration` already returns for campaign
+   * inspiration videos and `lib/inspiration/ask-links.ts` already returns for
+   * Ask citation cards, and the picker already surfaces a source link built
+   * from `videoUrl` behind its "Copy link" button. Nothing about it was being
+   * withheld from the user; it simply had no client-side consumer.
+   *
+   * Now it has one. `InlineVideoPlayer` renders an "Open on <Platform>"
+   * escape hatch in its FAILED state, and without a permalink a failed play
+   * in the reference-video picker is a dead end.
+   */
+  readonly postUrl: string | null;
   readonly platform: string;
   /** ISO 8601. */
   readonly createdAt: string;
@@ -297,11 +315,6 @@ interface NormalisedRow extends InspirationVideoCard {
   readonly _createdAt: Date;
   /** Creator handle (TrendVideo.creatorHandle / PublicCreator.username). */
   readonly creatorHandle: string | null;
-  /**
-   * Cross-source identity key (never exposed on the wire — stripped by
-   * `toCard`). See `dedupePromotedPad`.
-   */
-  readonly postUrl: string | null;
 }
 
 const TREND_SELECT = {
@@ -315,8 +328,8 @@ const TREND_SELECT = {
   viewCount: true,
   likeCount: true,
   creatorHandle: true,
-  // Cross-source identity key only — never exposed on the wire (`toCard`
-  // doesn't copy it). See `dedupePromotedPad` below for why this is needed.
+  // Serves two purposes: the cross-source identity key `dedupePromotedPad`
+  // needs, AND the permalink `toCard` now returns (see InspirationVideoCard).
   postUrl: true,
 } as const;
 
@@ -330,7 +343,7 @@ const PCV_SELECT = {
   viewCount: true,
   likeCount: true,
   creator: { select: { platform: true, username: true } },
-  // Cross-source identity key only — never exposed on the wire.
+  // Identity key for `dedupePromotedPad` AND the permalink `toCard` returns.
   postUrl: true,
 } as const;
 
@@ -401,7 +414,7 @@ function dedupePromotedPad(
   return padRows.filter((r) => !r.postUrl || !primaryPostUrls.has(r.postUrl));
 }
 
-/** Strip the internal fields before returning on the wire. */
+/** Strip the internal sort/dedupe fields before returning on the wire. */
 function toCard(c: NormalisedRow): InspirationVideoCard {
   return {
     id: c.id,
@@ -409,6 +422,7 @@ function toCard(c: NormalisedRow): InspirationVideoCard {
     title: c.title,
     thumbnailUrl: c.thumbnailUrl,
     videoUrl: c.videoUrl,
+    postUrl: c.postUrl,
     platform: c.platform,
     createdAt: c.createdAt,
     viewCount: c.viewCount,
@@ -444,12 +458,53 @@ export async function listInspirationVideos(
   return listRecent(limit, decoded, filter);
 }
 
-// ─── Recent mode (tabs: all / public_creator) ────────────────────────────────
+/**
+ * The picker's "Niche" tab — the same newest-first, creator-diversified
+ * listing "All" serves, narrowed to ONE niche.
+ *
+ * "In this niche" is NOT a new definition. It is the pair of columns the
+ * codebase already treats as a video's niche, and the exact pair
+ * `loadNicheViralPoolVideos` (lib/ultra/script-drop.ts) reads when it builds a
+ * niche-scoped viral pool for script drops:
+ *
+ *   * `TrendVideo.nicheId`               — the niche-wide discovered corpus is
+ *                                          ingested per-niche, so the column
+ *                                          is on the row itself.
+ *   * `PublicCreator.popularNicheId`     — creator-scoped rows inherit their
+ *                                          creator's niche.
+ *
+ * READ-ONLY, deliberately. Nothing on this path writes `popularNicheId`, so a
+ * niche a human set by hand (`hasManuallySetNiche`,
+ * lib/inspiration/niche-provenance.ts) cannot be clobbered by browsing.
+ *
+ * A separate entry point rather than a `nicheId` option on
+ * `listInspirationVideos` so the "All" and "Trending" tabs keep calling a
+ * function whose behaviour is literally unchanged — the niche scope can never
+ * leak into them by a defaulted argument.
+ */
+export async function listNicheInspirationVideos(options: {
+  readonly nicheId: string;
+  readonly cursor?: string | null;
+  readonly limit?: number;
+}): Promise<InspirationVideoListPage> {
+  return listRecent(
+    clampLimit(options.limit),
+    decodeCursor(options.cursor),
+    "all",
+    options.nicheId,
+  );
+}
+
+// ─── Recent mode (tabs: all / public_creator / niche) ────────────────────────
 
 async function listRecent(
   limit: number,
   decoded: DecodedCursor | null,
   filter: "all" | "public_creator",
+  /** Non-null ⇒ scope both source tables to one niche (see
+   *  `listNicheInspirationVideos`). Null ⇒ the unscoped listing, byte-identical
+   *  to what "All" has always returned. */
+  nicheId: string | null = null,
 ): Promise<InspirationVideoListPage> {
   const windowSize = diversityWindowSize(limit);
   // A trending cursor pasted into a recent request is meaningless — start over
@@ -500,10 +555,19 @@ async function listRecent(
   // (b) read off its first row as the next boundary.
   const overFetch = windowSize + 1;
 
+  // Niche scope. Empty objects when unscoped, so the spread below produces the
+  // EXACT where clause the unscoped listing has always sent.
+  const trendNicheWhere = nicheId ? { nicheId } : {};
+  const pcvNicheWhere = nicheId ? { creator: { popularNicheId: nicheId } } : {};
+
   const [trendRows, pcvRows] = await Promise.all([
     wantTrend
       ? prisma.trendVideo.findMany({
-          where: { ...buildWhere("TREND_VIDEO"), ...ALIVE_THUMBNAIL_WHERE },
+          where: {
+            ...buildWhere("TREND_VIDEO"),
+            ...ALIVE_THUMBNAIL_WHERE,
+            ...trendNicheWhere,
+          },
           orderBy: [{ createdAt: "desc" }, { id: "desc" }],
           take: overFetch,
           select: TREND_SELECT,
@@ -514,6 +578,7 @@ async function listRecent(
           where: {
             ...buildWhere("PUBLIC_CREATOR_VIDEO"),
             ...ALIVE_THUMBNAIL_WHERE,
+            ...pcvNicheWhere,
           },
           orderBy: [{ createdAt: "desc" }, { id: "desc" }],
           take: overFetch,
@@ -565,19 +630,21 @@ async function listRecent(
 // ─── Trending mode (tab: trend) ──────────────────────────────────────────────
 
 /**
- * The picker's "Trending" tab. Same corpus and same ranking as the Inspiration
- * page's "Trending Now" (`getTrendingFeed`): recent TrendVideos scored by
- * trendScore = engagement velocity × recency decay, padded with videos from
- * admin-marked popular creators (the TrendVideo corpus is thin — 6 rows inside
- * the 14-day window on production 2026-07-26 — so without the pad this tab
- * would show six videos).
+ * The picker's "Trending" tab. Same SELECTION as the Inspiration page's
+ * "Trending Now" (`getTrendingFeed`): both pools are restricted to creators
+ * who are CURRENTLY popular —
+ *   - TrendVideo via `selectPopularCreatorTrendVideoIds` (handle→PublicCreator
+ *     semi-join on `lower(btrim(...))`, platform-scoped);
+ *   - PublicCreatorVideo via `creator.isPopular: true`.
  *
- * ONE deliberate divergence from `getTrendingFeed`: that function concatenates
- * the popular-creator pad AFTER the primary rows, so a 102-view TrendVideo can
- * outrank a 2.2M-view popular-creator video. Here the two pools are merged and
- * sorted by trendScore TOGETHER, which is what "ranked by views per hour"
- * actually means and is the fix for the owner's "a lot of videos under trend
- * seem low quality" report.
+ * Ranking stays independent of `getTrendingFeed`'s return shape: every
+ * surviving row is scored with `trendScore`, the UNION is sorted by score
+ * (then id), then the per-creator cap is applied. Keyset pagination walks
+ * that ranked sequence with PAGE_SIZE=24 — it does NOT inherit a single
+ * concatenated page from `getTrendingFeed`.
+ *
+ * Alive-thumbnail exclusions (`thumbnailDeadAt` + non-null `thumbnailUrl`)
+ * stay picker-specific so blank tiles never render in the grid.
  */
 async function listTrending(
   limit: number,
@@ -593,13 +660,37 @@ async function listTrending(
   const offset = cursor?.offset ?? 0;
   const since = new Date(now.getTime() - TRENDING_RECENCY_DAYS * 24 * 60 * 60 * 1000);
 
-  const [trendRows, pcvRows] = await Promise.all([
+  // Popular-creator gate for the primary pool — same helper getTrendingFeed
+  // uses. Resolved to ids first so the CANDIDATE_POOL cap applies AFTER the
+  // gate (capping first and filtering in JS would throw most rows away).
+  const popularTrendVideoIds = await selectPopularCreatorTrendVideoIds({
+    since,
+    limit: TRENDING_CANDIDATE_POOL,
+  });
+
+  const fetchTrendRows = () =>
     prisma.trendVideo.findMany({
-      where: { postedAt: { gte: since }, ...ALIVE_THUMBNAIL_WHERE },
+      where: {
+        id: { in: popularTrendVideoIds },
+        postedAt: { gte: since },
+        ...ALIVE_THUMBNAIL_WHERE,
+      },
       orderBy: { postedAt: "desc" },
       take: TRENDING_CANDIDATE_POOL,
       select: TREND_SELECT,
-    }),
+    });
+
+  // Skip the round-trip when the gate admitted nothing — same short-circuit
+  // getTrendingFeed uses (an `id IN ()` query is wasteful, and an empty gate
+  // is the common case today while hashtag discovery still fills TrendVideo
+  // with non-popular creators).
+  const trendRowsPromise =
+    popularTrendVideoIds.length === 0
+      ? Promise.resolve([])
+      : fetchTrendRows();
+
+  const [trendRows, pcvRows] = await Promise.all([
+    trendRowsPromise,
     prisma.publicCreatorVideo.findMany({
       where: {
         postedAt: { gte: since },

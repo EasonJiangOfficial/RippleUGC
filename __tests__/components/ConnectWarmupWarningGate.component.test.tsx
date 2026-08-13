@@ -161,6 +161,40 @@ describe("connect warmup warning gate", () => {
     // Copy references the specific platform, not a generic fallback.
     expect(within(dialog).getByText(/YouTube account/i)).toBeInTheDocument();
   });
+
+  it("shows Instagram personal-account switch workarounds only when connecting Instagram (collapsed by default)", async () => {
+    const user = userEvent.setup();
+    render(<Harness runConnect={vi.fn()} />);
+
+    await user.click(screen.getByRole("button", { name: "Connect Instagram" }));
+    const igDialog = screen.getByRole("dialog");
+    // Collapsed by default — this is what keeps the modal short enough to
+    // reach on small phones instead of the always-on ~300px block.
+    const disclosureTrigger = within(igDialog).getByRole("button", {
+      name: "What if it's a Personal account?",
+    });
+    expect(disclosureTrigger).toHaveAttribute("aria-expanded", "false");
+
+    await user.click(disclosureTrigger);
+    expect(
+      within(igDialog).getByText(/will tell you to/i),
+    ).toBeInTheDocument();
+    expect(within(igDialog).getByText(/3 dots/i)).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    await waitFor(
+      () => expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
+      { timeout: 5000 },
+    );
+
+    await user.click(screen.getByRole("button", { name: "Connect TikTok" }));
+    const ttDialog = screen.getByRole("dialog");
+    expect(
+      within(ttDialog).queryByRole("button", {
+        name: "What if it's a Personal account?",
+      }),
+    ).not.toBeInTheDocument();
+  });
 });
 
 describe("connectWarningLabel", () => {

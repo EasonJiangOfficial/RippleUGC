@@ -24,8 +24,6 @@ import {
   Video,
   Share2,
   Building2,
-  BarChart3,
-  Trophy,
   Instagram,
 } from "lucide-react";
 import {
@@ -33,33 +31,28 @@ import {
   YouTubeIcon,
   FacebookIcon,
 } from "@/components/ui/PlatformIcon";
-import {
-  AreaChart,
-  Area,
-  BarChart,
-  Bar,
-  XAxis,
-  YAxis,
-  CartesianGrid,
-  Tooltip,
-  ResponsiveContainer,
-} from "recharts";
 import { GlassCard } from "@/components/ui/GlassCard";
 import { Spinner } from "@/components/ui/Spinner";
-import { CreatorTopVideosGrid } from "@/components/creator/CreatorTopVideosGrid";
-import type { CreatorDetailTopVideo } from "@/components/creator/CreatorTopVideosGrid";
+import { CreatorDetailChartBand } from "@/components/charts/CreatorDetailChartBand";
+import {
+  BrandTopVideos,
+  EMPTY_TOP_VIDEOS,
+} from "@/app/brand/dashboard/BrandTopVideosSection";
+import type { FetchTopVideos } from "@/app/brand/dashboard/BrandTopVideosSection";
 import { LatestPostsSection } from "@/app/brand/dashboard/LatestPostsSection";
 import type { FetchLatestPosts } from "@/app/brand/dashboard/LatestPostsSection";
-import type { LatestPostsPage } from "@/lib/community/dashboard-types";
-import { MemberRoadmapProgressCard } from "@/components/community/MemberRoadmapProgressCard";
-import { CreatorTodoEditor } from "@/components/community/CreatorTodoEditor";
-import { CreatorWeeklyGoalEditor } from "@/components/community/CreatorWeeklyGoalEditor";
-import { CreatorInfoCard } from "@/components/community/CreatorInfoCard";
+import type {
+  DashboardCampaignOption,
+  LatestPostsPage,
+  TopVideosPage,
+} from "@/lib/community/dashboard-types";
+import { CreatorMemberOpsCard } from "@/components/community/CreatorMemberOpsCard";
 import { ViewProfileButton } from "@/components/marketplace/ViewProfileButton";
 import { getPlatformProfileUrl } from "@/lib/platform-display";
 import { useToast } from "@/lib/toast-context";
 import { useImpersonation } from "@/components/ImpersonationBanner";
 import { ProgressLogTimeline } from "@/components/org/ProgressLogTimeline";
+import { CreatorRemindersCard } from "@/components/org/CreatorRemindersCard";
 
 interface CreatorDetail {
   id: string;
@@ -90,8 +83,6 @@ interface PostFrequencyEntry {
   date: string;
   posts: number;
 }
-interface TopVideo extends CreatorDetailTopVideo {}
-
 interface CreatorResponse {
   creator: CreatorDetail;
   viewsOverTime: ViewsOverTimeEntry[];
@@ -102,7 +93,9 @@ interface CreatorResponse {
     facebook?: number;
   };
   postFrequency: PostFrequencyEntry[];
-  topVideos: TopVideo[];
+  /** Baked all-time top videos (legacy seed; interactive card refetches). */
+  topVideos: unknown[];
+  campaignOptions?: DashboardCampaignOption[];
 }
 
 function formatNumber(n: number): string {
@@ -186,14 +179,6 @@ function PlatformGlyph({
   return null;
 }
 
-const tooltipStyle = {
-  background: "var(--surface)",
-  border: "1px solid var(--glass-border)",
-  borderRadius: "0.5rem",
-  color: "var(--glass-text)",
-  fontSize: "12px",
-};
-
 export default function CommunityCreatorDetailPage({
   params,
 }: {
@@ -206,6 +191,12 @@ export default function CommunityCreatorDetailPage({
   const [data, setData] = useState<CreatorResponse | null>(null);
   const [loading, setLoading] = useState(true);
 
+  // Mount-time load only. The brand twin also carries a `{ silent }` variant
+  // (its matching library refetches the hero payload after a match/override
+  // without collapsing the page into the spinner), but that caller is
+  // money-side and BRAND-ONLY — nothing on this page mutates the hero payload.
+  // An unused `silent` parameter here would be dead code, so it is not carried
+  // over; add it back together with the first real caller.
   const loadDetail = useCallback(async () => {
     setLoading(true);
     try {
@@ -220,16 +211,36 @@ export default function CommunityCreatorDetailPage({
     }
   }, [creatorId, toast]);
 
-  // Latest-Posts page fetcher — the SHARED LatestPostsSection (dashboard
-  // unification #963) pointed at this ONE member's per-creator endpoint.
-  // Same component the brand/community/creator dashboards mount; only the
-  // data scope differs (the owner's standing parity rule).
+  // Top Videos + Latest Posts fetchers — SHARED BrandTopVideos /
+  // LatestPostsSection pointed at this ONE member.
+  const fetchTopVideos = useCallback<FetchTopVideos>(async (args) => {
+    const searchParams = new URLSearchParams({
+      range: args.range,
+      offset: String(args.offset),
+      sort: args.sort,
+    });
+    if (args.range === "custom") {
+      if (args.start) searchParams.set("start", args.start);
+      if (args.end) searchParams.set("end", args.end);
+    }
+    if (args.campaignId) searchParams.set("campaignId", args.campaignId);
+    const res = await fetch(
+      `/api/community/creators/${creatorId}/top-videos?${searchParams.toString()}`,
+    );
+    if (!res.ok) {
+      const body = await res.json().catch(() => ({ error: "Request failed" }));
+      throw new Error(body.error ?? `HTTP ${res.status}`);
+    }
+    return (await res.json()) as TopVideosPage;
+  }, [creatorId]);
+
   const fetchLatestPosts = useCallback<FetchLatestPosts>(
-    async ({ offset, limit }) => {
+    async ({ offset, limit, campaignId }) => {
       const searchParams = new URLSearchParams({
         offset: String(offset),
         limit: String(limit),
       });
+      if (campaignId) searchParams.set("campaignId", campaignId);
       const res = await fetch(
         `/api/community/creators/${creatorId}/latest-posts?${searchParams.toString()}`,
       );
@@ -268,25 +279,6 @@ export default function CommunityCreatorDetailPage({
   }
 
   const { creator } = data;
-  const facebookViews = data.viewsPerPlatform.facebook ?? 0;
-  const platformData = [
-    { name: "Instagram", views: data.viewsPerPlatform.instagram, fill: "#E1306C" },
-    { name: "TikTok", views: data.viewsPerPlatform.tiktok, fill: "#6366f1" },
-    {
-      name: "YouTube",
-      views: data.viewsPerPlatform.youtube ?? 0,
-      fill: "var(--chart-youtube)",
-    },
-    ...(facebookViews > 0
-      ? [
-          {
-            name: "Facebook",
-            views: facebookViews,
-            fill: "var(--chart-facebook)",
-          },
-        ]
-      : []),
-  ];
 
   // Money-free stat strip: views, videos, platforms, brands (NO earnings).
   const stats = [
@@ -411,21 +403,27 @@ export default function CommunityCreatorDetailPage({
         </div>
       </div>
 
-      {/* Roadmap progress — renders only when this community has a published
-          roadmap and this member has steps (the component self-hides otherwise). */}
-      <MemberRoadmapProgressCard memberId={creatorId} />
-
-      {/* Personal to-dos the leader assigns to THIS member (always shown). */}
-      <CreatorTodoEditor memberId={creatorId} />
-
-      <CreatorWeeklyGoalEditor memberId={creatorId} apiPrefix="/api/community/creators" orgLabel="community" />
-
-      {/* Leader-entered personal info (phone, weekly meeting, portfolio link). */}
-      <CreatorInfoCard memberId={creatorId} />
+      {/* Roadmap / to-dos / weekly goals / notes — one tabbed card. The brand
+          twin mounts the SAME card with its own apiPrefix. `readOnly` comes
+          from the same View-as hook the progress log below already uses: under
+          impersonation the middleware 403s every mutation these panes fire, so
+          their controls must not render at all. */}
+      <CreatorMemberOpsCard
+        memberId={creatorId}
+        apiPrefix="/api/community/creators"
+        orgLabel="community"
+        readOnly={readOnly}
+      />
 
       {/* Daily progress log — the member's own dated check-ins, plus any
           leader notes added alongside them. */}
       <ProgressLogTimeline orgKind="community" creatorId={creatorId} readOnly={readOnly} />
+
+      {/* Manager-private reminders about this member, on a date of the
+          manager's choosing — they surface on the dashboard on the day. The
+          SAME card the brand twin mounts. Nothing here is ever shown or sent to
+          the member. */}
+      <CreatorRemindersCard orgKind="community" creatorId={creatorId} readOnly={readOnly} />
 
       {/* Brands & campaigns this member is in (cross-brand context). */}
       {(creator.brands.length > 0 || creator.campaigns.length > 0) && (
@@ -479,126 +477,34 @@ export default function CommunityCreatorDetailPage({
         </GlassCard>
       )}
 
-      {/* Chart 1: Views Over Time — this creator's individual views trend */}
-      <GlassCard>
-        <SectionHeader
-          icon={BarChart3}
-          title="Views Over Time: this creator (last 90 days)"
-          iconColor="text-blue-500 dark:text-blue-400"
-        />
-        <ResponsiveContainer width="100%" height={280}>
-          <AreaChart data={data.viewsOverTime}>
-            <defs>
-              <linearGradient id="communityCreatorViewsGradient" x1="0" y1="0" x2="0" y2="1">
-                <stop offset="5%" stopColor="#3b82f6" stopOpacity={0.3} />
-                <stop offset="95%" stopColor="#3b82f6" stopOpacity={0} />
-              </linearGradient>
-            </defs>
-            <CartesianGrid strokeDasharray="3 3" stroke="var(--glass-border)" />
-            <XAxis
-              dataKey="date"
-              tick={{ fill: "var(--glass-text-dim)", fontSize: 11 }}
-              tickFormatter={(v: string) => v.slice(5)}
-            />
-            <YAxis
-              tick={{ fill: "var(--glass-text-dim)", fontSize: 11 }}
-              tickFormatter={(v: number) => formatNumber(v)}
-            />
-            <Tooltip
-              contentStyle={tooltipStyle}
-              formatter={(value) => [formatNumber(Number(value ?? 0)), "Views"]}
-            />
-            <Area
-              type="monotone"
-              dataKey="views"
-              stroke="#3b82f6"
-              fill="url(#communityCreatorViewsGradient)"
-              strokeWidth={2}
-            />
-          </AreaChart>
-        </ResponsiveContainer>
-      </GlassCard>
-
-      {/* Chart 2: Views Per Platform */}
-      <GlassCard>
-        <SectionHeader
-          icon={Share2}
-          title="Views Per Platform"
-          iconColor="text-blue-500 dark:text-blue-400"
-        />
-        <ResponsiveContainer width="100%" height={240}>
-          <BarChart data={platformData}>
-            <CartesianGrid strokeDasharray="3 3" stroke="var(--glass-border)" />
-            <XAxis
-              dataKey="name"
-              tick={{ fill: "var(--glass-text-dim)", fontSize: 12 }}
-            />
-            <YAxis
-              tick={{ fill: "var(--glass-text-dim)", fontSize: 11 }}
-              tickFormatter={(v: number) => formatNumber(v)}
-            />
-            <Tooltip
-              contentStyle={tooltipStyle}
-              formatter={(value) => [formatNumber(Number(value ?? 0)), "Views"]}
-            />
-            <Bar dataKey="views" radius={[8, 8, 0, 0]} />
-          </BarChart>
-        </ResponsiveContainer>
-      </GlassCard>
-
-      {/* Chart 3: Post Frequency (last 90 days) — money-free replacement for the
-          brand page's Earnings chart. One count per de-duped video by post date. */}
-      <GlassCard>
-        <SectionHeader
-          icon={BarChart3}
-          title="Posting Cadence (last 90 days)"
-          iconColor="text-emerald-500 dark:text-emerald-400"
-        />
-        <ResponsiveContainer width="100%" height={240}>
-          <BarChart data={data.postFrequency}>
-            <CartesianGrid strokeDasharray="3 3" stroke="var(--glass-border)" />
-            <XAxis
-              dataKey="date"
-              tick={{ fill: "var(--glass-text-dim)", fontSize: 11 }}
-              tickFormatter={(v: string) => v.slice(5)}
-            />
-            <YAxis
-              allowDecimals={false}
-              tick={{ fill: "var(--glass-text-dim)", fontSize: 11 }}
-            />
-            <Tooltip
-              contentStyle={tooltipStyle}
-              formatter={(value) => [String(value ?? 0), "Videos"]}
-            />
-            <Bar dataKey="posts" fill="#10b981" radius={[8, 8, 0, 0]} />
-          </BarChart>
-        </ResponsiveContainer>
-      </GlassCard>
-
-      {/* Top videos (all-time, by views) */}
-      <GlassCard>
-        <SectionHeader
-          icon={Trophy}
-          title="Top Videos"
-          iconColor="text-amber-500 dark:text-amber-400"
-        />
-        <CreatorTopVideosGrid
-          videos={data.topVideos}
-          thumbnailHealUrl={thumbnailHealUrl}
-        />
-      </GlassCard>
-
-      {/* Latest posts — this member's newest posts (postedAt desc), NOT
-          de-duped: IG + TikTok copies are separate rows by design (owner:
-          "I should be able to see their most recent posts as well as their
-          top posts — right now it's just the library of their top posts").
-          The SHARED LatestPostsSection, scoped to just this member. */}
-      <LatestPostsSection
-        key={`latest-${creatorId}`}
-        fetchLatestPosts={fetchLatestPosts}
-        subtitle={`Newest posts from ${creator.name ?? creator.username ?? "this member"} · cross-platform copies listed separately`}
-        thumbnailHealUrl={thumbnailHealUrl}
+      {/* Compact chart band — shared ChartCard/Donut primitives (dashboard kit). */}
+      <CreatorDetailChartBand
+        variant="community"
+        viewsOverTime={data.viewsOverTime}
+        viewsPerPlatform={data.viewsPerPlatform}
+        postFrequency={data.postFrequency}
       />
+
+      {/* Top Videos + Latest Posts — side by side >=lg (owner 2026-07-28:
+          same SHARED BrandTopVideos + LatestPostsSection the dashboards use,
+          with campaign filter). */}
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+        <BrandTopVideos
+          key={`tv-${creatorId}`}
+          initialVideos={EMPTY_TOP_VIDEOS}
+          fetchTopVideos={fetchTopVideos}
+          scopeLabel={`from ${creator.name ?? creator.username ?? "this member"}`}
+          thumbnailHealUrl={thumbnailHealUrl}
+          campaignOptions={data.campaignOptions ?? []}
+        />
+        <LatestPostsSection
+          key={`lp-${creatorId}`}
+          fetchLatestPosts={fetchLatestPosts}
+          subtitle={`Newest posts from ${creator.name ?? creator.username ?? "this member"} · cross-platform copies listed separately`}
+          thumbnailHealUrl={thumbnailHealUrl}
+          campaignOptions={data.campaignOptions ?? []}
+        />
+      </div>
     </div>
   );
 }

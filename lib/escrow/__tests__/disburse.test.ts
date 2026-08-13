@@ -23,8 +23,16 @@ vi.mock("@/lib/payout/recipient-fingerprint", () => ({
 }));
 
 const mockComputeDestinationDigest = vi.hoisted(() => vi.fn());
+// C9 — the Connect-lane resolver moved OUT of this module and into
+// cycle-close.ts, so BOTH sides of the digest freeze/verify pair call one
+// function. Its own behaviour is covered in cycle-close.test.ts; here it is
+// stubbed alongside the digest, exactly as it was when it was private.
+const mockResolveConnectLane = vi.hoisted(() =>
+  vi.fn(async (..._a: unknown[]) => new Set<string>()),
+);
 vi.mock("@/lib/escrow/cycle-close", () => ({
   computePayoutDestinationDigest: (...a: unknown[]) => mockComputeDestinationDigest(...a),
+  resolveConnectLaneCreatorIds: (...a: unknown[]) => mockResolveConnectLane(...a),
 }));
 
 const mockPayCycleEntryFindMany = vi.hoisted(() => vi.fn());

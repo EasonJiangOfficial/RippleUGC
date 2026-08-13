@@ -16,15 +16,15 @@
  * only (lib/sync/campaign-pay-snapshot.ts): posts synced before the change
  * keep their original rate — history never reprices.
  *
- * Auth: requireBrandSession + the creator must be a BrandMembership member
- * of the caller's brand (mirrors /api/brand/creators/[id]/videos). The
+ * Auth: requireBrandManager (a TRUE owner/manager seat — this writes money) +
+ * the creator must be a BrandMembership member of the caller's brand. The
  * override row is keyed on the brand's master campaign
  * (getOrCreateBrandCampaign), which is exactly where the snapshot loader
  * looks it up.
  */
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
-import { requireBrandSession } from "@/lib/brand-auth";
+import { requireBrandManager } from "@/lib/brand-auth";
 import { prisma } from "@/lib/prisma";
 import { Prisma } from "@prisma/client";
 import { toNumOrNull } from "@/lib/money";
@@ -166,9 +166,17 @@ function campaignPayFields(campaign: {
   };
 }
 
-/** Shared authz: brand session + creator is a member of THIS brand. */
+/**
+ * Shared authz: a true OWNER/MANAGER brand session + the creator is a member of
+ * THIS brand.
+ *
+ * `requireBrandManager`, not `requireBrandSession` (C1): this route WRITES a
+ * creator's paymentPerVideo / cpmRate — real money. A membership-EXISTS check is
+ * not an authority check, and the session `teamRole` is a collapsed value; the
+ * manager guard re-reads the acting user's true BrandTeamMember.role.
+ */
 async function authorize(creatorId: string) {
-  const { brandId, error } = await requireBrandSession();
+  const { brandId, error } = await requireBrandManager();
   if (error) return { error } as const;
 
   const membership = await prisma.brandMembership.findUnique({

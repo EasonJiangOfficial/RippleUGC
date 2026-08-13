@@ -10,6 +10,7 @@
  * Query params:
  *   - `offset` : 0-based cursor into the newest-first list (default 0)
  *   - `limit`  : page size, clamped to [1, LATEST_POSTS_MAX_LIMIT] (default 10)
+ *   - `campaignId` : optional — narrow to accounts on this campaign
  *
  * Brand scope (#244 leak guard): identical to the top-videos route — every
  * post is sourced ONLY from accounts on THIS brand's campaigns
@@ -29,6 +30,10 @@ import {
   LATEST_POSTS_DEFAULT_LIMIT,
   LATEST_POSTS_MAX_LIMIT,
 } from "@/lib/community/dashboard/latest-posts";
+import {
+  readCampaignIdParam,
+  withOptionalCampaignId,
+} from "@/lib/community/dashboard/campaign-filter";
 import type { LatestPostsPage } from "@/lib/community/dashboard-types";
 
 /** The serialized paginated latest-posts response. */
@@ -55,6 +60,7 @@ export async function GET(req: NextRequest) {
   // A MISSING/empty `limit` must coerce to NaN (→ the default page size), not
   // through `Number(null) === 0` (→ clamped to 1).
   const params = req.nextUrl.searchParams;
+  const campaignId = readCampaignIdParam(params);
   const rawOffset = Number(params.get("offset"));
   const offset =
     Number.isFinite(rawOffset) && rawOffset > 0 ? Math.floor(rawOffset) : 0;
@@ -75,6 +81,7 @@ export async function GET(req: NextRequest) {
     { offset, limit },
     // BRAND scope: pin every post to THIS brand's campaign accounts (#244).
     brand.brandId,
+    withOptionalCampaignId(undefined, campaignId),
   );
 
   return NextResponse.json(page);

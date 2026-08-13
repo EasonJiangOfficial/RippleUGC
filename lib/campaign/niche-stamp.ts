@@ -220,13 +220,33 @@ export async function deriveInspirationNichesForCreators(
 export interface DerivedInspirationCampaign {
   campaignId: string;
   campaignName: string;
+/**
+ * True when this came from THIS handle's ConnectedAccount.campaignId resolving
+ * to an OPEN (joinable, non-community) master — not from other campaigns the
+ * same Ripple user joined on other handles, and not from a CampaignRefreshLink.
+ * Admin auto-assign persists only these (owner 2026-07-29: only assign when
+ * that account is attached to the open campaign).
+ */
+  fromOpenMembership: boolean;
+}
+
+interface OpenMasterCandidate {
+  id: string;
+  name: string;
+  nicheId: string | null;
 }
 
 /**
- * Read-side helper: derive the master campaign a PublicCreator inspires for
- * admin display. Uses the same newest-first tiebreak as
- * deriveInspirationNichesForCreators, but resolves to the master row when the
- * source link is on a replica (masterCampaignId set).
+ * Read-side helper: derive the master campaign a PublicCreator is associated
+ * with for admin display + auto-assign.
+ *
+ * Preference (owner 2026-07-29):
+ *   1. The open joinable non-community master this handle's
+ *      ConnectedAccount.campaignId points at (account attachment — NOT every
+ *      open campaign the Ripple user has joined via other handles).
+ *   2. Else newest COMMUNITY CampaignRefreshLink for chip display only
+ *      (`fromOpenMembership: false`). Brand refresh links are NOT used — they
+ *      mean "someone scrapes this creator as inspiration", not membership.
  */
 export async function deriveInspirationCampaignsForCreators(
   publicCreatorIds: readonly string[],
@@ -236,9 +256,39 @@ export async function deriveInspirationCampaignsForCreators(
   if (ids.length === 0) return result;
 
   try {
+    const creators = await prisma.publicCreator.findMany({
+      where: { id: { in: ids } },
+      select: {
+        id: true,
+        platform: true,
+        username: true,
+        popularNicheId: true,
+      },
+    });
+    if (creators.length === 0) return result;
+
+    // ── Open attachment via ConnectedAccount.campaignId ───────────────────
+    const openByCreator = await resolveOpenMembershipsForCreators(creators);
+    for (const c of creators) {
+      const pick = openByCreator.get(c.id)?.[0] ?? null;
+      if (pick) {
+        result.set(c.id, {
+          campaignId: pick.id,
+          campaignName: pick.name,
+          fromOpenMembership: true,
+        });
+      }
+    }
+
+    // ── Community refresh-link fallback for anyone still unset ────────────
+    // Brand refresh links are deliberately ignored (inspiration scrape ≠
+    // membership). Community programmes still surface as display-only chips.
+    const needLink = creators.filter((c) => !result.has(c.id)).map((c) => c.id);
+    if (needLink.length === 0) return result;
+
     const sources = await prisma.campaignRefreshLink.findMany({
       where: {
-        target: { publicCreatorId: { in: ids } },
+        target: { publicCreatorId: { in: needLink } },
       },
       orderBy: { createdAt: "desc" },
       select: {
@@ -249,6 +299,7 @@ export async function deriveInspirationCampaignsForCreators(
             name: true,
             masterCampaignId: true,
             isMaster: true,
+            brand: { select: { orgType: true } },
           },
         },
       },
@@ -259,13 +310,26 @@ export async function deriveInspirationCampaignsForCreators(
       const c = s.campaign;
       if (c?.masterCampaignId) masterIds.add(c.masterCampaignId);
     }
-    const masterInfo = new Map<string, { id: string; name: string }>();
+    const masterInfo = new Map<
+      string,
+      { id: string; name: string; orgType: string | null }
+    >();
     if (masterIds.size > 0) {
       const masters = await prisma.campaign.findMany({
         where: { id: { in: [...masterIds] } },
-        select: { id: true, name: true },
+        select: {
+          id: true,
+          name: true,
+          brand: { select: { orgType: true } },
+        },
       });
-      for (const m of masters) masterInfo.set(m.id, m);
+      for (const m of masters) {
+        masterInfo.set(m.id, {
+          id: m.id,
+          name: m.name,
+          orgType: m.brand?.orgType ?? null,
+        });
+      }
     }
 
     for (const s of sources) {
@@ -275,14 +339,27 @@ export async function deriveInspirationCampaignsForCreators(
       if (!c) continue;
       const masterId = c.masterCampaignId ?? (c.isMaster ? c.id : null);
       const resolved = masterId
-        ? (masterInfo.get(masterId) ?? (c.isMaster ? { id: c.id, name: c.name } : null))
-        : { id: c.id, name: c.name };
-      if (resolved) {
-        result.set(pcId, {
-          campaignId: resolved.id,
-          campaignName: resolved.name,
-        });
-      }
+        ? (masterInfo.get(masterId) ??
+          (c.isMaster
+            ? {
+                id: c.id,
+                name: c.name,
+                orgType: c.brand?.orgType ?? null,
+              }
+            : null))
+        : {
+            id: c.id,
+            name: c.name,
+            orgType: c.brand?.orgType ?? null,
+          };
+      if (!resolved) continue;
+      // Community programmes only — never brand refresh links as "Campaign:".
+      if (resolved.orgType !== "COMMUNITY") continue;
+      result.set(pcId, {
+        campaignId: resolved.id,
+        campaignName: resolved.name,
+        fromOpenMembership: false,
+      });
     }
   } catch (err) {
     console.error(
@@ -292,5 +369,103 @@ export async function deriveInspirationCampaignsForCreators(
   }
 
   return result;
+}
+
+/**
+ * For each PublicCreator, resolve the open (joinable, non-community) master
+ * THIS handle's ConnectedAccount.campaignId points at. Other open campaigns
+ * the same Ripple user joined on other handles are ignored — that was the
+ * false "Campaign: Composio" bug when @maria's account was actually on Nook.
+ */
+async function resolveOpenMembershipsForCreators(
+  creators: readonly {
+    id: string;
+    platform: string;
+    username: string;
+  }[],
+): Promise<Map<string, OpenMasterCandidate[]>> {
+  const out = new Map<string, OpenMasterCandidate[]>();
+  if (creators.length === 0) return out;
+
+  const accounts = await prisma.connectedAccount.findMany({
+    where: {
+      disconnectedAt: null,
+      campaignId: { not: null },
+      OR: creators.map((c) => ({
+        platform: c.platform as "INSTAGRAM" | "TIKTOK" | "YOUTUBE",
+        username: { equals: c.username, mode: "insensitive" as const },
+      })),
+    },
+    select: {
+      platform: true,
+      username: true,
+      campaignId: true,
+    },
+  });
+  if (accounts.length === 0) return out;
+
+  const campaignIds = [
+    ...new Set(accounts.map((a) => a.campaignId).filter(Boolean)),
+  ] as string[];
+  const campaignRows = await prisma.campaign.findMany({
+    where: { id: { in: campaignIds }, archivedAt: null },
+    select: {
+      id: true,
+      name: true,
+      isMaster: true,
+      masterCampaignId: true,
+      nicheId: true,
+      isJoinable: true,
+      brand: { select: { orgType: true } },
+    },
+  });
+  const campaignById = new Map(campaignRows.map((c) => [c.id, c]));
+
+  const masterIds = new Set<string>();
+  for (const row of campaignRows) {
+    const masterId = row.masterCampaignId ?? (row.isMaster ? row.id : null);
+    if (masterId) masterIds.add(masterId);
+  }
+  const masters = masterIds.size
+    ? await prisma.campaign.findMany({
+        where: {
+          id: { in: [...masterIds] },
+          archivedAt: null,
+          isJoinable: true,
+          OR: [
+            { brandId: null },
+            { brand: { is: { orgType: { not: "COMMUNITY" } } } },
+          ],
+        },
+        select: { id: true, name: true, nicheId: true },
+      })
+    : [];
+  const masterById = new Map(masters.map((m) => [m.id, m]));
+
+  const norm = (p: string, u: string) => `${p}::${u.toLowerCase()}`;
+  const masterByKey = new Map<string, OpenMasterCandidate>();
+  for (const a of accounts) {
+    if (!a.campaignId) continue;
+    const row = campaignById.get(a.campaignId);
+    if (!row) continue;
+    // Skip community-owned attachment rows at the replica level too.
+    if (row.brand?.orgType === "COMMUNITY") continue;
+    const masterId = row.masterCampaignId ?? (row.isMaster ? row.id : null);
+    if (!masterId) continue;
+    const master = masterById.get(masterId);
+    if (!master) continue;
+    masterByKey.set(norm(a.platform, a.username), {
+      id: master.id,
+      name: master.name,
+      nicheId: master.nicheId,
+    });
+  }
+
+  for (const c of creators) {
+    const cand = masterByKey.get(norm(c.platform, c.username));
+    if (cand) out.set(c.id, [cand]);
+  }
+
+  return out;
 }
 

@@ -7,6 +7,8 @@ const {
   askQueueAddMock,
   trendAskQueryCreateMock,
   trendAskQueryFindManyMock,
+  campaignFindManyMock,
+  nicheFindUniqueMock,
   MissingOpenAIKeyError,
 } = vi.hoisted(() => {
   class MissingOpenAIKeyError extends Error {
@@ -21,6 +23,8 @@ const {
     askQueueAddMock: vi.fn(),
     trendAskQueryCreateMock: vi.fn(),
     trendAskQueryFindManyMock: vi.fn(),
+    campaignFindManyMock: vi.fn(),
+    nicheFindUniqueMock: vi.fn(),
     MissingOpenAIKeyError,
   };
 });
@@ -38,6 +42,10 @@ vi.mock("@/lib/prisma", () => ({
       create: trendAskQueryCreateMock,
       findMany: trendAskQueryFindManyMock,
     },
+    // 2026-07-29: the route now resolves the campaign a question names, so it
+    // can scope retrieval to the creators actually attached to that campaign.
+    campaign: { findMany: campaignFindManyMock },
+    niche: { findUnique: nicheFindUniqueMock },
   },
 }));
 vi.mock("@/lib/queue", () => ({
@@ -46,6 +54,8 @@ vi.mock("@/lib/queue", () => ({
 vi.mock("@/lib/inspiration/ask", () => ({
   retrieveAskContext: retrieveAskContextMock,
 }));
+// ask-intent is a pure module — use the REAL matcher so the campaign-resolution
+// tests below exercise the actual name-matching rules, not a stub.
 vi.mock("@/lib/inspiration/search", () => ({ MissingOpenAIKeyError }));
 // Audit P0-6: the route now applies a per-user rate limit. Stub it to always
 // allow so these tests exercise the route logic, not the limiter.
@@ -84,6 +94,9 @@ const citation = {
 beforeEach(() => {
   vi.clearAllMocks();
   featureFlags.INSPIRATION_ASK_DISABLED = false;
+  // Default: the caller has no campaigns, so no campaign scope is resolved.
+  campaignFindManyMock.mockResolvedValue([]);
+  nicheFindUniqueMock.mockResolvedValue(null);
 });
 
 describe("GET /api/inspiration/ask", () => {
@@ -165,6 +178,18 @@ describe("GET /api/inspiration/ask", () => {
     });
     const res = await GET(makeGetReq());
     expect(res.status).toBe(403);
+    expect(trendAskQueryFindManyMock).not.toHaveBeenCalled();
+  });
+
+  // Fix #30: an unparseable `before` used to become an Invalid Date, which
+  // Prisma rejects with an unhandled 500 — and a silently-ignored bad cursor
+  // would widen the page instead. Reject it with a clear 400.
+  it("returns 400 for an unparseable `before` cursor instead of 500ing", async () => {
+    requireMaxUserMock.mockResolvedValue({ userId: "u1", error: null });
+
+    const res = await GET(makeGetReq({ before: "garbage" }));
+
+    expect(res.status).toBe(400);
     expect(trendAskQueryFindManyMock).not.toHaveBeenCalled();
   });
 });
@@ -402,5 +427,89 @@ describe("POST /api/inspiration/ask", () => {
       expect(res.status).toBe(200);
       expect(trendAskQueryFindManyMock).toHaveBeenCalled();
     });
+  });
+});
+
+// ─── Campaign scope resolution (owner ruling 2026-07-29) ────────────────────
+// "What are the most popular vids for Phrasly right now?" carried no
+// campaignId, so retrieval had no campaign to restrict to and a creator from a
+// completely different niche was cited. The route now recovers the campaign
+// from the question text and passes it down.
+describe("POST /api/inspiration/ask — campaign scope", () => {
+  beforeEach(() => {
+    requireMaxUserMock.mockResolvedValue({ userId: "u1", error: null });
+    retrieveAskContextMock.mockResolvedValue({
+      citations: [citation],
+      videoBlocks: ["[1] ..."],
+      contextBlocks: ["[1] ..."],
+    });
+    trendAskQueryCreateMock.mockResolvedValue({ id: "q1", status: "pending" });
+  });
+
+  it("resolves the campaign named in the question and scopes retrieval to it", async () => {
+    campaignFindManyMock.mockResolvedValue([
+      { id: "camp_phrasly", name: "Phrasly" },
+      { id: "camp_other", name: "Gamble Guru" },
+    ]);
+    await POST(
+      makeReq({ question: "What are the most popular vids for Phrasly right now?" }),
+    );
+    expect(retrieveAskContextMock).toHaveBeenCalledWith(
+      "What are the most popular vids for Phrasly right now?",
+      expect.objectContaining({
+        campaignIds: ["camp_phrasly"],
+        campaignName: "Phrasly",
+      }),
+    );
+  });
+
+  it("only ever considers the caller's OWN unarchived campaigns, masters INCLUDED", async () => {
+    campaignFindManyMock.mockResolvedValue([]);
+    await POST(makeReq({ question: "top videos for Phrasly" }));
+    // Identical visibility to GET /api/campaigns — a campaign the caller cannot
+    // see must never be resolvable, nor have its name echoed in a scope note.
+    expect(campaignFindManyMock).toHaveBeenCalledWith({
+      where: { userId: "u1", archivedAt: null },
+      select: { id: true, name: true, masterCampaignId: true },
+    });
+  });
+
+  it("passes no campaign scope when the question names none", async () => {
+    campaignFindManyMock.mockResolvedValue([{ id: "camp_phrasly", name: "Phrasly" }]);
+    await POST(makeReq({ question: "what videos are doing well" }));
+    expect(retrieveAskContextMock).toHaveBeenCalledWith(
+      "what videos are doing well",
+      expect.objectContaining({ campaignIds: undefined, campaignName: null }),
+    );
+  });
+
+  it("IGNORES an explicitly posted campaignId the caller does not own", async () => {
+    campaignFindManyMock.mockResolvedValue([{ id: "camp_mine", name: "Mine" }]);
+    await POST(
+      makeReq({ question: "top videos", campaignId: "camp_someone_elses" }),
+    );
+    expect(retrieveAskContextMock).toHaveBeenCalledWith(
+      "top videos",
+      expect.objectContaining({ campaignIds: undefined }),
+    );
+  });
+
+  it("honours an explicitly posted campaignId the caller DOES own", async () => {
+    campaignFindManyMock.mockResolvedValue([{ id: "camp_mine", name: "Mine" }]);
+    await POST(makeReq({ question: "top videos", campaignId: "camp_mine" }));
+    expect(retrieveAskContextMock).toHaveBeenCalledWith(
+      "top videos",
+      expect.objectContaining({ campaignIds: ["camp_mine"], campaignName: "Mine" }),
+    );
+  });
+
+  it("resolves the niche NAME for the prompt's scope note", async () => {
+    campaignFindManyMock.mockResolvedValue([]);
+    nicheFindUniqueMock.mockResolvedValue({ name: "Study" });
+    await POST(makeReq({ question: "top videos", nicheId: "n1" }));
+    expect(retrieveAskContextMock).toHaveBeenCalledWith(
+      "top videos",
+      expect.objectContaining({ nicheId: "n1", nicheName: "Study" }),
+    );
   });
 });

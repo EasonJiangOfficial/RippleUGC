@@ -124,14 +124,19 @@ export function PerformanceGraph() {
       <div className="h-52">
         <ResponsiveContainer width="100%" height="100%">
           <AreaChart data={chartData} margin={{ top: 4, right: 4, left: -20, bottom: 0 }}>
+            {/* --chart-videos / --chart-views are the semantic series accents
+                globals.css keeps for exactly this pair. The axes and the grid
+                were already on tokens; only the two traces were still pre-V2
+                literals (#3b82f6 / #34d399), so this chart was half-migrated
+                and did not follow the theme. */}
             <defs>
               <linearGradient id="postsGrad" x1="0" y1="0" x2="0" y2="1">
-                <stop offset="5%" stopColor="#3b82f6" stopOpacity={0.4} />
-                <stop offset="95%" stopColor="#3b82f6" stopOpacity={0} />
+                <stop offset="5%" stopColor="var(--chart-videos)" stopOpacity={0.4} />
+                <stop offset="95%" stopColor="var(--chart-videos)" stopOpacity={0} />
               </linearGradient>
               <linearGradient id="viewsGrad" x1="0" y1="0" x2="0" y2="1">
-                <stop offset="5%" stopColor="#34d399" stopOpacity={0.3} />
-                <stop offset="95%" stopColor="#34d399" stopOpacity={0} />
+                <stop offset="5%" stopColor="var(--chart-views)" stopOpacity={0.3} />
+                <stop offset="95%" stopColor="var(--chart-views)" stopOpacity={0} />
               </linearGradient>
             </defs>
             <CartesianGrid strokeDasharray="3 3" stroke="var(--glass-border)" />
@@ -149,8 +154,8 @@ export function PerformanceGraph() {
               tickLine={false}
             />
             <Tooltip content={<CustomTooltip />} />
-            <Area type="monotone" dataKey="posts" stroke="#3b82f6" strokeWidth={2} fill="url(#postsGrad)" dot={false} />
-            <Area type="monotone" dataKey="views" stroke="#34d399" strokeWidth={2} fill="url(#viewsGrad)" dot={false} />
+            <Area type="monotone" dataKey="posts" stroke="var(--chart-videos)" strokeWidth={2} fill="url(#postsGrad)" dot={false} />
+            <Area type="monotone" dataKey="views" stroke="var(--chart-views)" strokeWidth={2} fill="url(#viewsGrad)" dot={false} />
           </AreaChart>
         </ResponsiveContainer>
       </div>

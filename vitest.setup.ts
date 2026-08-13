@@ -81,10 +81,35 @@ if (typeof window !== 'undefined') {
   // Use dynamic import so node-env tests don't load the file.
   await import('@testing-library/jest-dom/vitest');
 
-  const { cleanup } = await import('@testing-library/react');
+  const { cleanup, configure } = await import('@testing-library/react');
   afterEach(() => {
     cleanup();
   });
+
+  // ── waitFor timeout: raised from testing-library's 1000ms default ─────────
+  //
+  // WHY: this is a LOAD flake, not a correctness one, and it cost two false
+  // red gates on unrelated PRs (app/brand/balance/page.test.tsx, then
+  // app/admin/components/admin-inspiration-tab-review-queue.test.tsx). Both
+  // pass 3/3 in isolation and fail only inside the full suite.
+  //
+  // The trap: vitest's `testTimeout: 30_000` (vitest.config.ts) does NOT
+  // govern `waitFor`. testing-library keeps its own asyncUtilTimeout, default
+  // **1000ms**, and it was configured nowhere in this repo. Under
+  // `pool: 'forks'` + `fileParallelism: true`, ~2000 files contend for cores,
+  // so a jsdom render + effect flush that takes ~50ms alone can exceed one
+  // second — while vitest's 30s budget never trips and the failure surfaces
+  // as a bare assertion miss with no hint that time was the cause.
+  //
+  // 5s is chosen to sit well under `testTimeout` so a genuinely-stuck
+  // expectation still fails as a `waitFor` timeout (with its useful DOM dump)
+  // rather than blowing the whole test's budget and losing that output.
+  //
+  // This does NOT weaken any assertion: `waitFor` still fails if the
+  // condition never becomes true. It only stops the suite calling a slow
+  // machine a broken one. A test that genuinely regresses still goes red — it
+  // just takes up to 5s to say so.
+  configure({ asyncUtilTimeout: 5_000 });
 
   // jsdom doesn't implement matchMedia — many components (animations, theme
   // switches, framer-motion) call it on mount. Stub it.
@@ -129,6 +154,41 @@ if (typeof window !== 'undefined') {
     (globalThis as { ResizeObserver?: unknown }).ResizeObserver = MockResizeObserver;
   }
 
+  // jsdom doesn't implement EventSource, and PlannerSlideout opens one in a
+  // mount effect (components/posts/PlannerSlideout.tsx — the live post-status
+  // SSE stream). Without this, any suite that renders that component throws
+  // `ReferenceError: EventSource is not defined`.
+  //
+  // This was a LATENT ORDER DEPENDENCY, not a new break: the affected suite
+  // passes alone and passed in CI only because some earlier-loading file
+  // happened to define the global first. Adding unrelated test files reshuffled
+  // the order and it surfaced. Polyfilling here removes the ordering luck.
+  //
+  // Deliberately inert — no network, no reconnect timer, and `close()` is a
+  // no-op — so a component's cleanup path runs unchanged and no test leaks an
+  // open handle into teardown.
+  if (!(globalThis as { EventSource?: unknown }).EventSource) {
+    class MockEventSource {
+      static readonly CONNECTING = 0;
+      static readonly OPEN = 1;
+      static readonly CLOSED = 2;
+      readonly url: string;
+      readyState = MockEventSource.CONNECTING;
+      onmessage: ((event: MessageEvent) => void) | null = null;
+      onerror: ((event: Event) => void) | null = null;
+      onopen: ((event: Event) => void) | null = null;
+      constructor(url: string | URL) {
+        this.url = String(url);
+      }
+      addEventListener() {}
+      removeEventListener() {}
+      close() {
+        this.readyState = MockEventSource.CLOSED;
+      }
+    }
+    (globalThis as { EventSource?: unknown }).EventSource = MockEventSource;
+  }
+
   // jsdom HTMLElement doesn't implement scrollIntoView — used by many
   // focus-management hooks.
   if (!HTMLElement.prototype.scrollIntoView) {
@@ -150,4 +210,42 @@ if (typeof window !== 'undefined') {
   HTMLCanvasElement.prototype.getContext = vi.fn(
     () => null,
   ) as unknown as typeof HTMLCanvasElement.prototype.getContext;
+
+  // jsdom cannot navigate. An un-prevented anchor activation therefore
+  // schedules a navigation on a TIMER, and jsdom throws
+  // "Not implemented: navigation (except hash changes)" when that timer fires
+  // — which is typically after the test that clicked has finished, and often
+  // after the whole FILE has finished. The error then surfaces unattributed in
+  // whichever suite happens to be running next, so it reads as a random
+  // failure in innocent code. That is a cross-file flake, and it is exactly
+  // the kind the merge gate must not have: a red run nobody can localise.
+  //
+  // Two test files already carried a local copy of this guard
+  // (planner-review-link-ui, sidebar-onboarding-lock) with the mechanism
+  // written out — the fix belongs here, once, for every file that renders a
+  // link, rather than in each one that happens to notice.
+  //
+  // Scoped deliberately:
+  //  - CAPTURE phase + preventDefault ONLY. Propagation is untouched, so a
+  //    component's own click handler and any stopPropagation under test still
+  //    run and are still observable.
+  //  - Anchors with a real href only. A blanket preventDefault would also
+  //    suppress checkbox/radio toggling and label activation, silently
+  //    breaking tests that assert on them.
+  //  - Pure hash links are left alone: jsdom implements those, and a test may
+  //    legitimately depend on the hash changing.
+  //
+  // Nothing is lost by this: no test can assert a real navigation happened,
+  // because jsdom never performs one.
+  document.addEventListener(
+    'click',
+    (e) => {
+      const anchor = (e.target as Element | null)?.closest?.('a[href]');
+      if (!anchor) return;
+      const href = anchor.getAttribute('href');
+      if (!href || href.startsWith('#')) return;
+      e.preventDefault();
+    },
+    true,
+  );
 }

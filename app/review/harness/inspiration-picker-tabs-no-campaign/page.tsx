@@ -6,9 +6,9 @@ import {
 import { InspirationPickerTabsHarness } from "@/e2e/visual/harness-components/InspirationPickerTabs";
 
 /**
- * Visual-verification harness — the inspiration-picker's three-tab row
- * (campaign-less post: All / Trending / Creator accounts), for comparison
- * against the four-tab campaign-scoped case. Gated out of production builds.
+ * Visual-verification harness — the inspiration-picker's campaign-less tab
+ * row (All / Trending), for comparison against the campaign-scoped case.
+ * Gated out of production builds.
  */
 export default function InspirationPickerTabsNoCampaignHarnessPage() {
   if (process.env.NODE_ENV === "production") notFound();

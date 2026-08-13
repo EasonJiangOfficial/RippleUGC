@@ -73,6 +73,11 @@ describe("runInspirationRefreshJob — rotation where-shape (PR-A item 1)", () =
     });
   });
 
+
+  it("excludes confirmed-dead handles via HANDLE_ALIVE_WHERE (RapidAPI cost control)", () => {
+    expect(STRAY_ROTATION_WHERE).toMatchObject({ handleDeadAt: null });
+  });
+
   it("reuses POPULAR_OR_LINKED_SELECTION_WHERE.OR directly — NOT a hand-rolled duplicate", () => {
     // Identity check: the exact same array reference, not a structurally
     // equal but separately authored copy. Reusing the reference is what

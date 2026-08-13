@@ -2,10 +2,16 @@
 
 /**
  * Leader-facing weekly goal editor for one creator (community or brand).
+ *
+ * `readOnly` (read-only "View as") drops EVERY mutation control — the composer
+ * and the per-row edit/delete affordances — because the impersonation
+ * middleware 403s every non-GET /api/* while that cookie is present. Same rule
+ * and prop name as ProgressLogTimeline / CreatorTracker on the same pages.
  */
 import { useEffect, useState } from "react";
 import { Target, Plus, Trash2, Pencil, CheckCircle2, Circle, AlertCircle, X } from "lucide-react";
 import { GlassCard } from "@/components/ui/GlassCard";
+import type { MemberOpsApiPrefix } from "@/components/community/member-ops-api";
 
 type Status = "done" | "overdue" | "due" | "upcoming";
 interface Goal {
@@ -37,10 +43,16 @@ export function CreatorWeeklyGoalEditor({
   memberId,
   apiPrefix,
   orgLabel = "team",
+  /** Read-only "View as": render the list WITHOUT any mutation control. */
+  readOnly = false,
+  /** When true (tab pane): skip GlassCard shell + title header. */
+  embedded = false,
 }: {
   memberId: string;
-  apiPrefix: "/api/community/creators" | "/api/brand/creators";
+  apiPrefix: MemberOpsApiPrefix;
   orgLabel?: string;
+  readOnly?: boolean;
+  embedded?: boolean;
 }) {
   const [goals, setGoals] = useState<Goal[] | null>(null);
   const [busy, setBusy] = useState(false);
@@ -107,22 +119,31 @@ export function CreatorWeeklyGoalEditor({
     }
   }
 
-  return (
-    <GlassCard>
-      <div className="mb-5 flex items-center gap-3 border-b border-themed pb-4">
-        <Target className="h-5 w-5 text-[var(--color-primary)]" />
-        <h2 className="text-base font-semibold text-themed">Weekly goals</h2>
-        {goals && goals.length > 0 && (
-          <span className="ml-auto text-xs text-themed-muted tabular-nums">
+  const body = (
+    <>
+      {!embedded && (
+        <div className="mb-5 flex items-center gap-3 border-b border-themed pb-4">
+          <Target className="h-5 w-5 text-[var(--color-primary)]" />
+          <h2 className="text-base font-semibold text-themed">Weekly goals</h2>
+          {goals && goals.length > 0 && (
+            <span className="ml-auto text-xs text-themed-muted tabular-nums">
+              {goals.filter((g) => g.completedAt).length}/{goals.length} done this week
+            </span>
+          )}
+        </div>
+      )}
+      {embedded && goals && goals.length > 0 && (
+        <div className="mb-4 flex justify-end">
+          <span className="text-xs text-themed-muted tabular-nums">
             {goals.filter((g) => g.completedAt).length}/{goals.length} done this week
           </span>
-        )}
-      </div>
+        </div>
+      )}
 
       {goals && goals.length > 0 ? (
         <ul className="mb-5 space-y-2">
           {goals.map((g) =>
-            editingId === g.id ? (
+            editingId === g.id && !readOnly ? (
               <GoalEditRow
                 key={g.id}
                 goal={g}
@@ -151,38 +172,48 @@ export function CreatorWeeklyGoalEditor({
                     )}
                   </p>
                 </div>
-                <div className="flex shrink-0 gap-1">
-                  <button onClick={() => setEditingId(g.id)} className="rounded-md p-1.5 text-themed-dim transition hover:text-themed" aria-label="Edit goal">
-                    <Pencil className="h-3.5 w-3.5" />
-                  </button>
-                  <button onClick={() => void remove(g.id)} className="rounded-md p-1.5 text-themed-dim transition hover:text-red-500" aria-label="Delete goal">
-                    <Trash2 className="h-3.5 w-3.5" />
-                  </button>
-                </div>
+                {!readOnly && (
+                  <div className="flex shrink-0 gap-1">
+                    <button onClick={() => setEditingId(g.id)} className="rounded-md p-1.5 text-themed-dim transition hover:text-themed" aria-label="Edit goal">
+                      <Pencil className="h-3.5 w-3.5" />
+                    </button>
+                    <button onClick={() => void remove(g.id)} className="rounded-md p-1.5 text-themed-dim transition hover:text-red-500" aria-label="Delete goal">
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                )}
               </li>
             ),
           )}
         </ul>
       ) : (
         <p className="mb-5 text-sm text-themed-muted">
-          No weekly goals assigned for this week. Add one below — it shows on this creator&apos;s dashboard.
+          {readOnly
+            ? "No weekly goals assigned for this week."
+            : "No weekly goals assigned for this week. Add one below — it shows on this creator’s dashboard."}
         </p>
       )}
 
-      <div className="space-y-2 rounded-xl surface-secondary p-3">
-        <input className={inputCls} placeholder="Goal title (e.g. Post 5 reels)" value={title} onChange={(e) => setTitle(e.target.value)} maxLength={200} />
-        <input className={inputCls} placeholder="Description (optional)" value={description} onChange={(e) => setDescription(e.target.value)} maxLength={2000} />
-        <p className="text-xs text-themed-dim">Assigns to the week of {fmtWeek(`${weekStart}T00:00:00.000Z`)} ({orgLabel}).</p>
-        <button
-          onClick={() => void add()}
-          disabled={!title.trim() || busy}
-          className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--color-primary)] px-3 py-2 text-sm font-medium text-[var(--color-primary-foreground)] transition hover:opacity-90 disabled:opacity-40"
-        >
-          <Plus className="h-4 w-4" /> Add weekly goal
-        </button>
-      </div>
-    </GlassCard>
+      {/* Composer — the leader's only write path here, so it goes entirely
+          under "View as" (the middleware would 403 the POST anyway). */}
+      {!readOnly && (
+        <div className="space-y-2 rounded-xl surface-secondary p-3">
+          <input className={inputCls} placeholder="Goal title (e.g. Post 5 reels)" value={title} onChange={(e) => setTitle(e.target.value)} maxLength={200} />
+          <input className={inputCls} placeholder="Description (optional)" value={description} onChange={(e) => setDescription(e.target.value)} maxLength={2000} />
+          <p className="text-xs text-themed-dim">Assigns to the week of {fmtWeek(`${weekStart}T00:00:00.000Z`)} ({orgLabel}).</p>
+          <button
+            onClick={() => void add()}
+            disabled={!title.trim() || busy}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--color-primary)] px-3 py-2 text-sm font-medium text-[var(--color-primary-foreground)] transition hover:opacity-90 disabled:opacity-40"
+          >
+            <Plus className="h-4 w-4" /> Add weekly goal
+          </button>
+        </div>
+      )}
+    </>
   );
+
+  return embedded ? <div>{body}</div> : <GlassCard>{body}</GlassCard>;
 }
 
 function GoalEditRow({

@@ -1,0 +1,320 @@
+/**
+ * lib/planner/composer-steps.ts — the owner's core constraint, pinned.
+ *
+ * *"Make sure to not overwhelm the user, it should be step by step."*
+ * §4: one decision per screen, never one long form. Two paths (D2), and the
+ * reference step ALWAYS SHOWN but never blocking (D3, owner: *"make it
+ * optional but still show it"*).
+ *
+ * UPDATED 2026-08-02 for two owner changes, not rewritten around them:
+ *  1. *"the first thing before attaching vids is select campaign"* — the
+ *     campaign step moved from LAST (it was a `<select>` inside the platforms
+ *     step) to FIRST, on both paths. It is dropped when there is nothing to
+ *     decide, so the flow's length is data-dependent.
+ *  2. *"combine caption and hashtags in the same phase"* — the `hashtags`
+ *     step no longer exists; those two fields share the `caption` step.
+ */
+import { describe, it, expect } from "vitest";
+import {
+  PLAN_STEPS,
+  POST_STEPS,
+  blockedReason,
+  canAdvance,
+  nextStep,
+  platformGapMessage,
+  previousStep,
+  stepIndex,
+  stepsForPath,
+  type ComposerFlowOptions,
+  type ComposerState,
+} from "@/lib/planner/composer-steps";
+
+const EMPTY: ComposerState = {
+  campaignId: "",
+  videoId: null,
+  caption: "",
+  accountIds: [],
+  scheduledAt: "",
+  settingsGaps: [],
+};
+
+/** One account picked and nothing missing — the platforms step's happy path. */
+const PICKED: ComposerState = { ...EMPTY, accountIds: ["acc-1"] };
+
+/** A creator with a real choice to make — the full flow. */
+const MANY: ComposerFlowOptions = { campaignCount: 3 };
+/** Exactly one campaign — auto-picked by the composer, so no step. */
+const ONE: ComposerFlowOptions = { campaignCount: 1 };
+/** None at all — nothing to pick, so no step (and no dead end). */
+const NONE: ComposerFlowOptions = { campaignCount: 0 };
+
+describe("the two paths", () => {
+  it("Post is campaign → video → caption → platforms → schedule", () => {
+    expect(POST_STEPS).toEqual([
+      "campaign",
+      "video",
+      "caption",
+      "platforms",
+      "schedule",
+    ]);
+  });
+
+  it("Plan swaps the video step for a reference step, same length", () => {
+    expect(PLAN_STEPS).toEqual([
+      "campaign",
+      "reference",
+      "caption",
+      "platforms",
+      "schedule",
+    ]);
+    expect(PLAN_STEPS.length).toBe(POST_STEPS.length);
+  });
+
+  it("the CAMPAIGN is the first decision on BOTH paths", () => {
+    // Owner: "since the flow is different when you plan a video or make it,
+    // the first thing before attaching vids is select campaign". The campaign
+    // scopes the account list, the default hashtags and the draft row, so
+    // every later step is already scoped once it is answered.
+    expect(stepsForPath("post", MANY)[0]).toBe("campaign");
+    expect(stepsForPath("plan", MANY)[0]).toBe("campaign");
+  });
+
+  it("puts the campaign AHEAD of the video and of the reference", () => {
+    const post = stepsForPath("post", MANY);
+    expect(post.indexOf("campaign")).toBeLessThan(post.indexOf("video"));
+    const plan = stepsForPath("plan", MANY);
+    expect(plan.indexOf("campaign")).toBeLessThan(plan.indexOf("reference"));
+  });
+
+  it("has NO separate hashtags step — it merged into the caption step", () => {
+    // Owner: "combine caption and hashtags in the same phase in the poster
+    // and planner". One thought, one screen, one Continue.
+    expect(POST_STEPS).not.toContain("hashtags");
+    expect(PLAN_STEPS).not.toContain("hashtags");
+    expect(POST_STEPS.filter((s) => s === "caption")).toHaveLength(1);
+  });
+
+  it("Plan ALWAYS shows the reference step — it is never conditionally hidden", () => {
+    expect(stepsForPath("plan", MANY)).toContain("reference");
+    expect(stepsForPath("plan", ONE)).toContain("reference");
+    expect(stepsForPath("plan", NONE)).toContain("reference");
+    // …and it is still the first thing after the campaign is settled.
+    expect(stepsForPath("plan", ONE)[0]).toBe("reference");
+  });
+
+  it("neither path is a single screen — that is the whole point", () => {
+    expect(stepsForPath("post", MANY).length).toBeGreaterThan(1);
+    expect(stepsForPath("plan", MANY).length).toBeGreaterThan(1);
+    expect(stepsForPath("post", NONE).length).toBeGreaterThan(1);
+  });
+});
+
+describe("the campaign step only exists when it is a real decision", () => {
+  it("is dropped for a creator with exactly ONE campaign", () => {
+    // A mandatory first step offering a single option is friction, and the
+    // composer auto-selects that campaign anyway — so the flow stays scoped
+    // without asking.
+    expect(stepsForPath("post", ONE)).toEqual([
+      "video",
+      "caption",
+      "platforms",
+      "schedule",
+    ]);
+    expect(stepsForPath("plan", ONE)[0]).toBe("reference");
+  });
+
+  it("is dropped for a creator with NO campaigns — a first step with no options is a dead end", () => {
+    expect(stepsForPath("post", NONE)).not.toContain("campaign");
+    expect(stepsForPath("plan", NONE)).not.toContain("campaign");
+    // The flow still exists and still ends at schedule; the platforms step is
+    // what tells that creator to create a campaign.
+    expect(stepsForPath("post", NONE)[0]).toBe("video");
+    expect(stepsForPath("post", NONE).at(-1)).toBe("schedule");
+  });
+
+  it("appears as soon as there are two", () => {
+    expect(stepsForPath("post", { campaignCount: 2 })[0]).toBe("campaign");
+  });
+});
+
+describe("canAdvance", () => {
+  it("blocks the campaign step until one is chosen", () => {
+    expect(canAdvance("campaign", EMPTY)).toBe(false);
+    expect(canAdvance("campaign", { ...EMPTY, campaignId: "camp-1" })).toBe(true);
+    // Whitespace is not a campaign.
+    expect(canAdvance("campaign", { ...EMPTY, campaignId: "   " })).toBe(false);
+  });
+
+  it("blocks the video step until a file is uploaded", () => {
+    expect(canAdvance("video", EMPTY)).toBe(false);
+    expect(canAdvance("video", { ...EMPTY, videoId: "v1" })).toBe(true);
+  });
+
+  it("NEVER blocks the reference step — optional, by decision", () => {
+    expect(canAdvance("reference", EMPTY)).toBe(true);
+  });
+
+  it("never blocks the merged caption step — caption AND hashtags stay optional", () => {
+    expect(canAdvance("caption", EMPTY)).toBe(true);
+    expect(canAdvance("caption", { ...EMPTY, caption: "hello" })).toBe(true);
+  });
+
+  it("blocks platforms until at least one account is picked", () => {
+    // A post with zero targets can never publish — the planner already has to
+    // warn about exactly this shape ("targetless draft presenting as
+    // SCHEDULED"), so the composer must not be able to create one.
+    expect(canAdvance("platforms", EMPTY)).toBe(false);
+    expect(canAdvance("platforms", { ...EMPTY, accountIds: ["a"] })).toBe(true);
+  });
+
+  it("blocks schedule until a time is chosen", () => {
+    expect(canAdvance("schedule", EMPTY)).toBe(false);
+    expect(
+      canAdvance("schedule", { ...EMPTY, scheduledAt: "2026-09-01T10:00" }),
+    ).toBe(true);
+  });
+});
+
+describe("the platforms step also owns its per-platform settings", () => {
+  // Owner, 2026-08-09, with a screenshot of two stacked identical toasts:
+  // "for planning flow im getting this bug ... on the slideout this isnt a
+  // problem" — "TikTok @writingwitheason: pick who can view this post under
+  // Advanced settings." The picker that sentence names renders inside the
+  // platforms step's Advanced-settings disclosure; the check that produced it
+  // ran in `handleFinish`, on the SCHEDULE step. The instruction pointed at a
+  // control the reader had already walked past. The slide-out is one screen,
+  // which is why the identical check is fine there.
+  //
+  // The gate therefore has to be HERE — on the step that owns the control.
+  const gap = (reason: ComposerState["settingsGaps"][number]["reason"]) => ({
+    ...PICKED,
+    settingsGaps: [{ reason, username: "writingwitheason" }],
+  });
+
+  it("does NOT let the user leave platforms while a TikTok privacy level is unpicked", () => {
+    expect(canAdvance("platforms", PICKED)).toBe(true);
+    expect(canAdvance("platforms", gap("tiktok-privacy"))).toBe(false);
+  });
+
+  it("blocks on capabilities that have not arrived, too", () => {
+    // creator_info in flight or failed: "pick a privacy level" is an
+    // unfollowable instruction when the list does not exist yet.
+    expect(canAdvance("platforms", gap("tiktok-capabilities"))).toBe(false);
+  });
+
+  it("blocks the YouTube gaps the server would 400 on", () => {
+    // PATCH /api/posts/[id] requires youtubeSettings.title min(1); an empty
+    // caption on a YouTube target used to reach the server and come back as a
+    // generic "Couldn't schedule the post." on the schedule step.
+    expect(canAdvance("platforms", gap("youtube-title"))).toBe(false);
+    expect(canAdvance("platforms", gap("youtube-kids"))).toBe(false);
+  });
+
+  it("still puts 'pick an account' FIRST — a gap cannot exist without one", () => {
+    expect(blockedReason("platforms", EMPTY)).toBe("Pick at least one account.");
+  });
+
+  it("names the account and the control, on the step that has it", () => {
+    expect(blockedReason("platforms", gap("tiktok-privacy"))).toBe(
+      "TikTok @writingwitheason: pick who can view this post under Advanced settings.",
+    );
+    expect(blockedReason("platforms", gap("youtube-kids"))).toContain(
+      "Made for kids?",
+    );
+  });
+
+  it("every reason produces copy that names a control on THIS step", () => {
+    // Derived from the union, so a new reason added without copy fails here
+    // rather than shipping an empty hint. `satisfies` keeps the list honest:
+    // dropping a member is a type error, not a silently smaller loop.
+    const reasons = [
+      "tiktok-privacy",
+      "tiktok-capabilities",
+      "youtube-title",
+      "youtube-kids",
+    ] as const satisfies ReadonlyArray<
+      ComposerState["settingsGaps"][number]["reason"]
+    >;
+    for (const reason of reasons) {
+      const message = platformGapMessage({ reason, username: "someone" });
+      expect(message).toContain("@someone");
+      expect(message).toContain("Advanced settings");
+    }
+  });
+
+  it("the schedule step does NOT re-block on them — that would strand the user again", () => {
+    // The late guard in the composer still checks, but it navigates BACK to
+    // platforms. The step machine must not make `schedule` un-leavable: there
+    // is nothing on that screen that could fix a platform setting.
+    expect(
+      canAdvance("schedule", {
+        ...gap("tiktok-privacy"),
+        scheduledAt: "2026-09-01T10:00",
+      }),
+    ).toBe(true);
+  });
+});
+
+describe("blockedReason", () => {
+  it("explains every block in the user's terms", () => {
+    expect(blockedReason("campaign", EMPTY)).toBe("Pick a campaign to continue.");
+    expect(blockedReason("video", EMPTY)).toBe("Upload a video to continue.");
+    expect(blockedReason("platforms", EMPTY)).toBe("Pick at least one account.");
+    expect(blockedReason("schedule", EMPTY)).toBe("Pick a date and time.");
+  });
+
+  it("is null whenever the step can advance", () => {
+    expect(blockedReason("reference", EMPTY)).toBeNull();
+    expect(blockedReason("caption", EMPTY)).toBeNull();
+    expect(blockedReason("video", { ...EMPTY, videoId: "v1" })).toBeNull();
+    expect(
+      blockedReason("campaign", { ...EMPTY, campaignId: "camp-1" }),
+    ).toBeNull();
+    expect(blockedReason("platforms", PICKED)).toBeNull();
+  });
+});
+
+describe("navigation", () => {
+  it("walks forward to the end and stops", () => {
+    expect(nextStep("post", "campaign", MANY)).toBe("video");
+    expect(nextStep("post", "video", MANY)).toBe("caption");
+    // The merged step goes straight to platforms — there is no hashtags step
+    // between them any more.
+    expect(nextStep("post", "caption", MANY)).toBe("platforms");
+    expect(nextStep("post", "schedule", MANY)).toBeNull();
+    expect(nextStep("plan", "campaign", MANY)).toBe("reference");
+    expect(nextStep("plan", "reference", MANY)).toBe("caption");
+  });
+
+  it("walks backward to the start and stops", () => {
+    expect(previousStep("post", "caption", MANY)).toBe("video");
+    expect(previousStep("post", "video", MANY)).toBe("campaign");
+    expect(previousStep("post", "campaign", MANY)).toBeNull();
+    expect(previousStep("plan", "reference", MANY)).toBe("campaign");
+  });
+
+  it("skips the campaign step in BOTH directions when it does not exist", () => {
+    expect(nextStep("post", "video", ONE)).toBe("caption");
+    expect(previousStep("post", "video", ONE)).toBeNull();
+    expect(previousStep("plan", "reference", NONE)).toBeNull();
+  });
+
+  it("indexes a step within its own path", () => {
+    expect(stepIndex("post", "platforms", MANY)).toBe(3);
+    expect(stepIndex("plan", "platforms", MANY)).toBe(3);
+    // …and one lower when the campaign step was dropped.
+    expect(stepIndex("post", "platforms", ONE)).toBe(2);
+    // "video" does not exist on the Plan path.
+    expect(stepIndex("plan", "video", MANY)).toBe(-1);
+    // Nor does "campaign" when the creator has none to choose between.
+    expect(stepIndex("post", "campaign", NONE)).toBe(-1);
+  });
+
+  it("a step that is not in the flow reports no next step", () => {
+    // The composer relies on this to detect a step that fell out from under
+    // it after a campaigns refetch, so it can snap back rather than treat the
+    // orphan as the last step and SUBMIT.
+    expect(nextStep("post", "campaign", ONE)).toBeNull();
+    expect(stepIndex("post", "campaign", ONE)).toBe(-1);
+  });
+});

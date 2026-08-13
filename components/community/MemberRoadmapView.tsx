@@ -50,6 +50,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { Loader2, Circle, CheckCircle2, PlayCircle, Layers, Lock } from "lucide-react";
 import { RoadmapJourneyTrack } from "./RoadmapJourneyTrack";
 import { Input } from "@/components/ui/Input";
+import { OrgResourceAttachmentList } from "@/components/community/OrgResourceAttachmentList";
 
 type Status = "done" | "overdue" | "due" | "upcoming";
 type FieldType = "TEXT" | "NUMBER" | "URL" | "PHONE" | "EMAIL";
@@ -117,6 +118,13 @@ interface Step {
   lessonsFinished: number;
   module: StepModule | null; // set for MODULE steps whose module's course is published
   fields: StepField[]; // TODO/MODULE steps only — always [] for LESSON
+  orgResources?: {
+    id: string;
+    kind: "IMAGE" | "PDF" | "VIDEO" | "LINK";
+    title: string;
+    url: string | null;
+    downloadUrl: string | null;
+  }[];
 }
 
 /** Left tile for a linkable LESSON row: the video first-frame with a play
@@ -409,6 +417,14 @@ export function MemberRoadmapView({ communityId }: { communityId: string }) {
                       </p>
                       {s.description && (
                         <p className="mt-0.5 text-xs text-themed-muted">{s.description}</p>
+                      )}
+                      {(s.orgResources ?? []).length > 0 && (
+                        <OrgResourceAttachmentList
+                          resources={s.orgResources ?? []}
+                          size="xs"
+                          wrapperClassName="mt-1.5"
+                          onContainerClick={(e) => e.stopPropagation()}
+                        />
                       )}
                       {/* Not LESSON-gated any more (#79) — TODO/MODULE steps
                           show the same "N of M lessons" progress + checklist

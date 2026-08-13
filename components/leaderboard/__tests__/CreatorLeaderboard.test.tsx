@@ -11,7 +11,8 @@
  *     chip; data-rank attributes drive the assertions.
  *   - "Most Videos" toggle re-sorts CLIENT-side (no refetch): a row outside
  *     the views top-5 surfaces when it leads on videos.
- *   - per-platform @handles render; rows without handles render none.
+ *   - per-platform @handles render NOWHERE (INVERTED 2026-08-08 — see below);
+ *     a payload carrying accounts must surface no chip at all.
  *   - empty roster → empty state; short roster (3) → 3 cards.
  *   - money-free: no "$" anywhere in the rendered card DOM.
  *   - `onSelect` fires with the card's creatorId.
@@ -24,6 +25,25 @@
  *   - long rosters collapse to 15 rows with a "Show more" expander.
  *   - the metric toggle re-sorts the ROWS view too.
  *   - rows stay money- and email-free; row clicks fire `onSelect`.
+ *
+ * SECONDARY "View as" action (`onViewAs`, the brand↔community parity fix):
+ *   - absent prop → no control at all (backwards compatible).
+ *   - present → one control per CARD and per ROW, labeled per creator, firing
+ *     `onViewAs` WITHOUT the primary `onSelect`, and never nested inside the
+ *     card/row button.
+ *
+ * INVERSION NOTE (2026-08-08). PR #1265 read the owner's "on leaderboard can
+ * you remove the visuals for the user names, looks hella ugly" as "remove the
+ * avatars" and shipped that to production. The owner corrected it: "for the
+ * profile picture on the leaderboard why did you remove the profile picture, I
+ * only wanted the usernames removed." So the contract flipped: the AVATAR is
+ * back on every surface, and the per-platform @handle LIST is what must never
+ * render. The three @handle assertions in this file were INVERTED rather than
+ * deleted, and the FACEBOOK-tint fall-through guard was RE-HOMED to
+ * `__tests__/components/BrandTopCreators.component.test.tsx` (the surface that
+ * still renders a tinted platform chip) so the bug it caught stays caught. The
+ * positive avatar contract lives in
+ * `components/leaderboard/__tests__/avatar-not-handles.test.tsx`.
  *
  * framer-motion (via GlassCard) is mocked; the real component logic runs.
  */
@@ -183,7 +203,12 @@ describe("CreatorLeaderboard · Most Views / Most Videos toggle", () => {
 });
 
 describe("CreatorLeaderboard · handles + money-freedom + selection", () => {
-  it("renders per-platform @handles on cards that carry accounts", () => {
+  // INVERTED (was: "renders per-platform @handles on cards that carry
+  // accounts"). PR #1265 removed the AVATAR when the owner had asked for the
+  // USERNAMES to go — "I only wanted the usernames removed". The @handle list
+  // is now the thing that must NOT render; the avatar is back. See
+  // components/leaderboard/__tests__/avatar-not-handles.test.tsx.
+  it("renders NO @handle chips on cards, even when the payload carries accounts", () => {
     const rowsWithHandles = [
       entry(1, {
         accounts: [
@@ -193,11 +218,15 @@ describe("CreatorLeaderboard · handles + money-freedom + selection", () => {
       }),
       entry(2),
     ];
-    render(<CreatorLeaderboard entries={rowsWithHandles} />);
-    expect(screen.getByText("@alice.ig")).toBeTruthy();
-    expect(screen.getByText("@alice.tt")).toBeTruthy();
-    // Creator 2 has no handles — exactly the two chips above render.
-    expect(screen.getAllByText(/^@/)).toHaveLength(2);
+    const { container } = render(<CreatorLeaderboard entries={rowsWithHandles} />);
+    expect(screen.queryByText("@alice.ig")).toBeNull();
+    expect(screen.queryByText("@alice.tt")).toBeNull();
+    expect(screen.queryAllByText(/^@/)).toHaveLength(0);
+    // …and the usernames don't survive under any other guise (href, label).
+    expect(container.innerHTML).not.toContain("alice.ig");
+    expect(container.innerHTML).not.toContain("alice.tt");
+    // Identity is still there: name (+ the restored avatar fallback initial).
+    expect(screen.getByText("Creator 1")).toBeTruthy();
   });
 
   it("tolerates rows without an accounts key (optional field)", () => {
@@ -206,18 +235,25 @@ describe("CreatorLeaderboard · handles + money-freedom + selection", () => {
     expect(cards()).toHaveLength(1);
   });
 
-  it("renders a FACEBOOK handle chip in FB blue (no YouTube fall-through)", () => {
+  // INVERTED + RE-HOMED (was: "renders a FACEBOOK handle chip in FB blue (no
+  // YouTube fall-through)"). The leaderboard renders no handle chip at all
+  // now, so the FB-tint fall-through bug can no longer FAIL here — a guard
+  // that cannot fail is worse than no guard. The tint assertion moved to the
+  // surface that still renders a tinted platform chip: see
+  // `__tests__/components/BrandTopCreators.component.test.tsx`
+  // ("handle chip tints — re-homed from the leaderboard"), which pins
+  // BrandTopCreatorsSection's `accountChipParts` FACEBOOK branch. What stays
+  // HERE is the inverse: a FACEBOOK account must not surface any chip.
+  it("renders NO chip for a FACEBOOK account (tint guard re-homed to BrandTopCreators)", () => {
     const rows = [
       entry(1, {
         accounts: [{ platform: "FACEBOOK", username: "alice.fb" }],
       }),
     ];
-    render(<CreatorLeaderboard entries={rows} />);
-    const handle = screen.getByText("@alice.fb");
-    // The chip wrapper carries the FB brand-blue token, not the YT red the
-    // old 3-way switch fell through to.
-    expect(handle.parentElement?.className).toContain("chart-facebook");
-    expect(handle.parentElement?.className).not.toContain("text-red");
+    const { container } = render(<CreatorLeaderboard entries={rows} />);
+    expect(screen.queryByText("@alice.fb")).toBeNull();
+    expect(container.innerHTML).not.toContain("alice.fb");
+    expect(container.innerHTML).not.toContain("chart-facebook");
   });
 
   it("renders NO money anywhere on the cards", () => {
@@ -307,7 +343,10 @@ describe("CreatorLeaderboard · all-creators medal rows", () => {
     expect(badges[3].textContent).toBe("4");
   });
 
-  it("renders @handles on rows that carry accounts (at any depth)", () => {
+  // INVERTED (was: "renders @handles on rows that carry accounts (at any
+  // depth)"). Same correction as the card view — the USERNAME lines are what
+  // the owner asked to remove; the avatar is back.
+  it("renders NO @handles on rows that carry accounts (at any depth)", () => {
     const withHandles = TEN.map((e, i) =>
       i === 7
         ? {
@@ -318,10 +357,15 @@ describe("CreatorLeaderboard · all-creators medal rows", () => {
           }
         : e,
     );
-    render(<CreatorLeaderboard entries={withHandles} showAllCreatorsView />);
+    const { container } = render(
+      <CreatorLeaderboard entries={withHandles} showAllCreatorsView />,
+    );
     switchToAllCreators();
-    // Handles render at ANY depth (row #8 here), not just the top rows.
-    expect(screen.getByText("@deep.row")).toBeTruthy();
+    // No handle at ANY depth (row #8 here) — not just the top rows.
+    expect(screen.queryByText("@deep.row")).toBeNull();
+    expect(container.innerHTML).not.toContain("deep.row");
+    // The row itself still renders (this is handle removal, not row removal).
+    expect(rows()).toHaveLength(10);
   });
 
   it("collapses long rosters to 15 rows and expands via Show more", () => {
@@ -384,12 +428,14 @@ describe("CreatorLeaderboard · all-creators medal rows", () => {
     switchToAllCreators();
     expect(container.textContent).not.toContain("$");
     expect(container.textContent?.toLowerCase()).not.toContain("earn");
-    // No email-shaped TEXT NODE anywhere — the only "@" usages are the
-    // platform handle chips, whose nodes start with "@" (no local part).
+    // No email-shaped TEXT NODE anywhere.
     expect(screen.queryByText(/\S+@\S+\.\S+/)).toBeNull();
-    for (const at of screen.getAllByText(/@/)) {
-      expect(at.textContent?.startsWith("@")).toBe(true);
-    }
+    // Stronger since the @handle chips left: NOTHING renders an "@" at all,
+    // so an email can't hide behind a "that's just a handle" exception.
+    // (`queryAllByText` — `getAllByText` THROWS on an empty match, which is
+    // exactly the state we now expect.)
+    expect(screen.queryAllByText(/@/)).toEqual([]);
+    expect(container.textContent ?? "").not.toContain("@");
   });
 });
 
@@ -444,5 +490,121 @@ describe("CreatorLeaderboard · leader-only earnings", () => {
     fireEvent.click(screen.getByRole("button", { name: "Most Views" }));
     expect(within(rows()[0]).getByText("Creator 1")).toBeTruthy();
     expect(within(rows()[0]).getByText("$100 earned")).toBeTruthy();
+  });
+});
+
+// ── The secondary "View as" affordance (brand ↔ community parity) ───────────
+
+/**
+ * The SAME shared leaderboard used to be given OPPOSITE click behavior by its
+ * two callers: the brand dashboard navigated to the creator detail page, the
+ * community dashboard started a read-only impersonation session. Neither side
+ * could do what the other did. The component now exposes BOTH: `onSelect`
+ * (primary — the detail page) and `onViewAs` (secondary — an explicit control
+ * on every card AND row).
+ */
+describe("CreatorLeaderboard · onViewAs (secondary explicit action)", () => {
+  it("renders NO View-as control when the caller omits onViewAs (backwards compatible)", () => {
+    render(
+      <CreatorLeaderboard
+        entries={TEN}
+        onSelect={vi.fn()}
+        showAllCreatorsView
+      />,
+    );
+    expect(screen.queryAllByTestId("lb-view-as")).toHaveLength(0);
+    switchToAllCreators();
+    expect(screen.queryAllByTestId("lb-view-as")).toHaveLength(0);
+  });
+
+  it("renders one View-as control per CARD, labeled with the creator", () => {
+    render(<CreatorLeaderboard entries={TEN} onViewAs={vi.fn()} />);
+    expect(screen.getAllByTestId("lb-view-as")).toHaveLength(cards().length);
+    expect(
+      screen.getByRole("button", { name: "View as Creator 1" }),
+    ).toBeTruthy();
+  });
+
+  it("renders one View-as control per ROW in the all-creators view", () => {
+    render(
+      <CreatorLeaderboard
+        entries={TEN}
+        onViewAs={vi.fn()}
+        showAllCreatorsView
+      />,
+    );
+    switchToAllCreators();
+    expect(screen.getAllByTestId("lb-view-as")).toHaveLength(rows().length);
+  });
+
+  it("a card's View-as fires onViewAs ONLY — never the primary onSelect", () => {
+    const onSelect = vi.fn();
+    const onViewAs = vi.fn();
+    render(
+      <CreatorLeaderboard
+        entries={TEN}
+        onSelect={onSelect}
+        onViewAs={onViewAs}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "View as Creator 3" }));
+    expect(onViewAs).toHaveBeenCalledWith("c3");
+    expect(onSelect).not.toHaveBeenCalled();
+
+    // …and the card itself still fires the primary action.
+    fireEvent.click(cards()[0]);
+    expect(onSelect).toHaveBeenCalledWith("c1");
+  });
+
+  it("a row's View-as fires onViewAs ONLY — never the primary onSelect", () => {
+    const onSelect = vi.fn();
+    const onViewAs = vi.fn();
+    render(
+      <CreatorLeaderboard
+        entries={TEN}
+        onSelect={onSelect}
+        onViewAs={onViewAs}
+        showAllCreatorsView
+      />,
+    );
+    switchToAllCreators();
+    fireEvent.click(screen.getByRole("button", { name: "View as Creator 7" }));
+    expect(onViewAs).toHaveBeenCalledWith("c7");
+    expect(onSelect).not.toHaveBeenCalled();
+
+    fireEvent.click(rows()[6]);
+    expect(onSelect).toHaveBeenCalledWith("c7");
+  });
+
+  it("never nests the View-as button inside the clickable card/row button (invalid HTML)", () => {
+    const { container } = render(
+      <CreatorLeaderboard
+        entries={TEN}
+        onSelect={vi.fn()}
+        onViewAs={vi.fn()}
+        showAllCreatorsView
+      />,
+    );
+    // Cards view…
+    expect(container.querySelectorAll("button button")).toHaveLength(0);
+    for (const control of screen.getAllByTestId("lb-view-as")) {
+      expect(
+        cards().some((card) => card.contains(control)),
+      ).toBe(false);
+    }
+    // …and the rows view.
+    switchToAllCreators();
+    expect(container.querySelectorAll("button button")).toHaveLength(0);
+    for (const control of screen.getAllByTestId("lb-view-as")) {
+      expect(rows().some((row) => row.contains(control))).toBe(false);
+    }
+  });
+
+  it("keeps the View-as control on non-clickable cards too (onViewAs without onSelect)", () => {
+    const onViewAs = vi.fn();
+    render(<CreatorLeaderboard entries={TEN.slice(0, 3)} onViewAs={onViewAs} />);
+    expect(screen.getAllByTestId("lb-view-as")).toHaveLength(3);
+    fireEvent.click(screen.getByRole("button", { name: "View as Creator 2" }));
+    expect(onViewAs).toHaveBeenCalledWith("c2");
   });
 });

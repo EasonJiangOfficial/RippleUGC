@@ -39,6 +39,16 @@ export interface ReferenceVideoCard {
   readonly title: string | null;
   readonly thumbnailUrl: string | null;
   readonly videoUrl: string | null;
+  /**
+   * Permalink to the original post (e.g. instagram.com/reel/…). Non-null for
+   * every row the DB can actually produce — `postUrl` is a required column on
+   * both backing models — but typed nullable because the wire value is not
+   * ours to trust and legacy/mocked rows may omit it.
+   *
+   * Used for `InlineVideoPlayer`'s "Open on <Platform>" escape hatch in its
+   * FAILED state, and as the preferred source for "Copy link".
+   */
+  readonly postUrl: string | null;
   readonly platform: string;
   /** ISO 8601 — when the source row was created. */
   readonly createdAt: string;
@@ -46,6 +56,32 @@ export interface ReferenceVideoCard {
   readonly viewCount: number;
   /** Total likes on the source video (0 when unknown). */
   readonly likeCount: number;
+}
+
+/** The normalised platform the inspiration player/insights components demand. */
+export type PlayerPlatform = "INSTAGRAM" | "TIKTOK" | "YOUTUBE";
+
+/**
+ * Normalise an arbitrary platform string into the three-value union
+ * `InlineVideoPlayer` / `VideoInsightsPanel` / `VideoDetailBody` accept.
+ *
+ * Necessary because the wire carries a BARE STRING: `ReferenceVideoCard`
+ * and `ReferenceVideoSnapshot` both type `platform` as `string`, casing is
+ * inconsistent across sources ("tiktok" from one scraper, "TIKTOK" from
+ * another), and the Prisma `Platform` enum has a fourth member (`FACEBOOK`)
+ * that no inspiration surface can render.
+ *
+ * Unknown / absent / FACEBOOK falls back to INSTAGRAM rather than throwing:
+ * the value only selects a display label and an icon, and every real
+ * inspiration row is IG/TikTok/YouTube. Lives here (a pure module with no
+ * React import) so both `components/posts` and `components/inspiration` can
+ * reach it without one importing the other.
+ */
+export function toPlayerPlatform(platform: string | null): PlayerPlatform {
+  const upper = (platform ?? "").toUpperCase();
+  if (upper === "TIKTOK") return "TIKTOK";
+  if (upper === "YOUTUBE") return "YOUTUBE";
+  return "INSTAGRAM";
 }
 
 /**
@@ -205,10 +241,15 @@ export function snapshotFromCard(
     title: card.title,
     thumbnailUrl: card.thumbnailUrl,
     videoUrl: card.videoUrl,
-    // Picker cards don't carry the post permalink — the server fills `postUrl`
-    // into the persisted snapshot from the DB row, so this optimistic value is
-    // null. Picker rows almost always have a real `videoUrl` (mediaUrl) anyway.
-    postUrl: null,
+    // Picker cards DO carry the post permalink as of the picker-preview
+    // unification (2026-07-29) — `GET /api/inspiration/videos` now returns it,
+    // because `InlineVideoPlayer` needs it for the "Open on <Platform>" escape
+    // hatch it renders when playback fails. Before that it was stripped
+    // server-side and this was unconditionally null; the server still fills the
+    // authoritative value into the PERSISTED snapshot from the DB row, so this
+    // only ever has to be a faithful optimistic guess. `?? null` keeps that
+    // guess honest for any caller holding a card from before the field existed.
+    postUrl: card.postUrl ?? null,
     platform: card.platform,
     createdAt: card.createdAt,
   };

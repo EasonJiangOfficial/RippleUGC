@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { ShieldAlert } from "lucide-react";
+import { ACCOUNTS_SURFACE_PATH } from "@/lib/accounts-surface";
 import {
   postNeedsAccountReconnect,
   postHasNeverGrantedPagePermissionFailure,
@@ -98,9 +99,10 @@ export function AccountReconnectBanner({ logs }: { logs: readonly PostLogLike[] 
           body={
             isMissingPagePermission ? (
               <>
-                Facebook needs Page permissions that weren&apos;t granted. Reconnect the
-                account and approve ALL requested permissions — make sure your Facebook
-                Page is selected.
+                Facebook had trouble confirming Page permissions for this post — this is
+                usually temporary and often clears on its own. Try Retry first; if it
+                keeps failing, reconnect the account and approve ALL requested
+                permissions — make sure your Facebook Page is selected.
               </>
             ) : (
               <>
@@ -111,7 +113,7 @@ export function AccountReconnectBanner({ logs }: { logs: readonly PostLogLike[] 
           }
           action={
             <Link
-              href="/accounts"
+              href={ACCOUNTS_SURFACE_PATH}
               className="mt-2 inline-flex text-xs font-medium text-[var(--color-primary)] hover:opacity-80"
             >
               Go to Accounts →

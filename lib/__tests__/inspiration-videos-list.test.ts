@@ -78,6 +78,10 @@ vi.mock("@/lib/prisma", () => {
     if (where.creator?.isPopular === true) {
       out = out.filter((r) => r.isPopular === true);
     }
+    if (where.id?.in) {
+      const allowed = new Set(where.id.in as string[]);
+      out = out.filter((r) => allowed.has(r.id));
+    }
     return out;
   }
 
@@ -91,6 +95,10 @@ vi.mock("@/lib/prisma", () => {
   }
 
   const prisma = {
+    // Popular-creator gate for TrendVideo (selectPopularCreatorTrendVideoIds).
+    // Every fixture TrendVideo is treated as popular so existing tests keep
+    // reaching findMany; id.in filtering is still applied on the findMany side.
+    $queryRaw: async () => store.trend.map((r) => ({ id: r.id })),
     trendVideo: {
       findMany: async ({
         where,
@@ -217,7 +225,9 @@ describe("listInspirationVideos", () => {
     store.pcv = [
       {
         // An ordinary library creator — NOT admin-marked popular. The Trending
-        // tab must not surface it; that is the "Creator accounts" tab's job.
+        // tab must not surface it (same popular-only selection as
+        // getTrendingFeed). The removed "Creator accounts" UI tab used to be
+        // the place for the full PublicCreatorVideo library.
         id: "p1",
         caption: null,
         thumbnailUrl: null,

@@ -12,13 +12,22 @@
  *   4. persists via the cooldown-aware planner (skip / re-fire /
  *      inverse-pair auto-dismiss, R9).
  *
- * Lenses:
+ * Lenses — both come from the SHARED builder `orgCanonicalAccountWhere`
+ * (lib/brand/member-visibility.ts), the same one lib/brand/overview.ts and
+ * lib/brand-view-stats.ts use, so this worker can never drift away from the
+ * numbers the dashboards show. The module is type-only + Prisma-input pure;
+ * it pulls in no Next.js app code (worker runs standalone on Railway).
  *  - BRAND org → posts on accounts attached to the org's OWN campaigns only
  *    (`campaign.brandId === org.id`, the #244 cross-brand leak guard) and
  *    `markedIrrelevantAt: null` (disowned posts drop out of brand stats).
- *  - COMMUNITY org → ALL member content, no campaign scope, and MONEY-FREE:
- *    the select below carries views/likes/comments/postedAt only — never a
- *    pay-snapshot column. (The same lean select serves both lenses.)
+ *    Deliberately the CANONICAL (narrow) lens, NOT the wider display lens the
+ *    creator-detail page uses: an alert email/Discord ping is an outbound
+ *    action, so it stays pinned to content the brand actually commissioned.
+ *  - COMMUNITY org → ALL member live-account content, no campaign scope, and
+ *    MONEY-FREE: the select below carries views/likes/comments/postedAt only
+ *    — never a pay-snapshot column. (The same lean select serves both lenses.)
+ *    An account with NO campaign is a normal live connect, not an orphan, so
+ *    it is in scope here exactly as it is on the community detail page.
  *
  * Fail-soft: a creator-level evaluation error or an org-level query error
  * never blocks the remaining creators/orgs — errors are counted, logged, and
@@ -29,6 +38,7 @@
  * first run.
  */
 import { prisma } from "@/lib/prisma";
+import { orgCanonicalAccountWhere } from "@/lib/brand/member-visibility";
 import { recordAlert } from "@/lib/alerts/record";
 import { ALERT_CODES, ALERT_SOURCES } from "@/lib/alerts/registry";
 import { enqueueEmail, normaliseEmail } from "@/lib/email/outbox";
@@ -181,11 +191,7 @@ async function evaluateOrg(
 
   // Account universe for the lens — also the lifetime-groupBy id → creator map.
   const accounts = await prisma.connectedAccount.findMany({
-    where: {
-      userId: { in: memberIds },
-      disconnectedAt: null,
-      ...(brandLens ? { campaign: { brandId: org.id } } : {}),
-    },
+    where: orgCanonicalAccountWhere(memberIds, brandLens ? org.id : undefined),
     select: { id: true, userId: true },
   });
   const creatorByAccount = new Map(accounts.map((a) => [a.id, a.userId]));
@@ -193,11 +199,10 @@ async function evaluateOrg(
   // ONE windowed scan per org. Lean, MONEY-FREE select (both lenses).
   const posts = await prisma.platformPost.findMany({
     where: {
-      connectedAccount: {
-        userId: { in: memberIds },
-        disconnectedAt: null,
-        ...(brandLens ? { campaign: { brandId: org.id } } : {}),
-      },
+      connectedAccount: orgCanonicalAccountWhere(
+        memberIds,
+        brandLens ? org.id : undefined,
+      ),
       postedAt: { gte: utcDaysAgo(SCAN_DAYS_AGO, now) },
       // BRAND lens only: marked-irrelevant posts drop out of brand stats
       // (constraint 2 — column verified present). No-scope readers keep them.

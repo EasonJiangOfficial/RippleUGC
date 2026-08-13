@@ -35,10 +35,18 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type Ref } from "react";
 import { useSearchParams } from "next/navigation";
 import { Loader2, PlayCircle, CheckCircle2, FileText, FileType2, VideoOff, LinkIcon } from "lucide-react";
+import { OrgResourceAttachmentList } from "@/components/community/OrgResourceAttachmentList";
 
 interface Resource {
   label: string;
   url: string;
+}
+interface OrgResourceAttachment {
+  id: string;
+  kind: "IMAGE" | "PDF" | "VIDEO" | "LINK";
+  title: string;
+  url: string | null;
+  downloadUrl: string | null;
 }
 interface Lesson {
   id: string;
@@ -47,6 +55,7 @@ interface Lesson {
   textContent: string | null;
   durationSec: number | null;
   resources: Resource[] | null;
+  orgResources?: OrgResourceAttachment[];
   sortOrder: number;
   hasVideo: boolean;
   hasPdf: boolean;
@@ -1006,6 +1015,13 @@ function LessonPlayer({ lesson }: { lesson: Lesson }) {
             ))}
           </ul>
         </div>
+      )}
+
+      {(lesson.orgResources ?? []).length > 0 && (
+        <OrgResourceAttachmentList
+          resources={lesson.orgResources ?? []}
+          wrapperClassName="mt-5 border-t border-themed pt-4"
+        />
       )}
 
     </div>

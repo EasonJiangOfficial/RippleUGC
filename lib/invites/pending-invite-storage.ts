@@ -72,12 +72,12 @@ export function readPendingInvite(now: number = Date.now()): PendingInvite {
  *
  * PendingInviteResolver sets it synchronously the moment it starts consuming a
  * stashed invite, and clears it when the join settles. AppLayout reads it to
- * SUPPRESS its onboarding-wizard redirect during that window: joining an org
- * completes onboarding server-side, but AppLayout's own `/api/user/profile`
+ * SUPPRESS its incomplete-onboarding redirect during that window: joining an
+ * org completes onboarding server-side, but AppLayout's own `/api/user/profile`
  * fetch can read a stale `onboardingCompleted:false` and push the creator to
- * /onboarding — which then bounces them to /posts/create instead of the
- * dashboard where both roadmaps co-render. React runs the (child) resolver
- * effect before the (parent) AppLayout effect, so the flag is set in time.
+ * Auto Poster (`/posts/create`) instead of the dashboard where both roadmaps
+ * co-render. React runs the (child) resolver effect before the (parent)
+ * AppLayout effect, so the flag is set in time.
  */
 let resolvingPendingInvite = false;
 

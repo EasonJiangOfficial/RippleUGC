@@ -148,6 +148,60 @@ describe("aggregateTopVideos · query shape + scoping", () => {
     expect(where.connectedAccount.campaign).toBeUndefined();
   });
 
+  // Per-creator brand Top Videos (app/api/brand/creators/[id]/top-videos)
+  // passes scopeBrandId: undefined (preserving the #244/#1178 DISPLAY lens
+  // via accountWhere) and opts into hiding brand-marked-irrelevant posts via
+  // the independent 7th `hideMarkedIrrelevant` param.
+  it("hideMarkedIrrelevant (no scopeBrandId): hides brand-marked-irrelevant posts", async () => {
+    await aggregateTopVideos(
+      ["solo"],
+      IDENTS,
+      { range: "all" },
+      undefined,
+      undefined,
+      true,
+    );
+    const where = mockPrisma.platformPost.findMany.mock.calls[0][0].where;
+    expect(where.markedIrrelevantAt).toBeNull();
+  });
+
+  // Regression guard (#1178): hideMarkedIrrelevant must NEVER narrow the
+  // account set the way scopeBrandId does. A caller relying on accountWhere
+  // for the DISPLAY lens (unattached + personal-campaign accounts included)
+  // must see that OR clause pass through UNTOUCHED — no extra top-level
+  // `campaign.brandId` clause sneaking in via hideMarkedIrrelevant.
+  it("hideMarkedIrrelevant does NOT narrow accounts: the display lens' unattached/personal-campaign OR clause passes through untouched", async () => {
+    const displayLensAccountWhere = {
+      userId: "solo",
+      disconnectedAt: null,
+      OR: [
+        { campaign: { brandId: "brand-z" } },
+        { campaignId: null },
+        { campaign: { brandId: null } },
+      ],
+    };
+    await aggregateTopVideos(
+      ["solo"],
+      IDENTS,
+      { range: "all" },
+      undefined,
+      displayLensAccountWhere,
+      true,
+    );
+    const where = mockPrisma.platformPost.findMany.mock.calls[0][0].where;
+    // markedIrrelevantAt hidden (the opt-in worked)...
+    expect(where.markedIrrelevantAt).toBeNull();
+    // ...but no top-level `campaign` narrowing was added, and the display
+    // lens' OR (including the unattached/personal-campaign clauses) is
+    // exactly what was passed in.
+    expect(where.connectedAccount).not.toHaveProperty("campaign");
+    expect(where.connectedAccount.OR).toEqual([
+      { campaign: { brandId: "brand-z" } },
+      { campaignId: null },
+      { campaign: { brandId: null } },
+    ]);
+  });
+
   it("applies the resolved postedAt window to the query (week)", async () => {
     const now = new Date("2026-06-08T12:00:00Z");
     await aggregateTopVideos(["solo"], IDENTS, { range: "week", now }, "brand-z");

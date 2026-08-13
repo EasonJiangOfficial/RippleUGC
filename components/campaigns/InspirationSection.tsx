@@ -9,7 +9,7 @@ import {
   ChevronDown,
   ChevronUp,
   Instagram,
-  Loader2,
+
   AlertCircle,
   Clock,
   RefreshCw,
@@ -27,6 +27,10 @@ import {
   type InspirationOrigin,
 } from "@/lib/inspiration/partition-by-origin";
 import { isCampaignSourceScraping } from "@/lib/inspiration/campaign-videos";
+import {
+  parseInspirationCreatorFilter,
+  inspirationSourceMatchesFilter,
+} from "@/lib/inspiration/video-creator-filter";
 
 interface InspirationVideo {
   id: string;
@@ -48,6 +52,8 @@ interface InspirationSourceData {
   platform: "INSTAGRAM" | "TIKTOK";
   username: string;
   publicCreatorId?: string;
+  /** Drives the Same niche filter — matches campaignNicheId when set. */
+  popularNicheId?: string | null;
   lastScrapedAt: string | null;
   scrapeError: string | null;
   videos: InspirationVideo[];
@@ -61,6 +67,26 @@ interface InspirationSectionProps {
   onUseTranscript?: (transcript: string, videoId: string) => void;
   /** ID of the video whose transcript is currently used — highlights that card */
   usedVideoId?: string | null;
+  /**
+   * Presentation-only slot for a control that scopes the WHOLE block, rendered
+   * as a strip immediately under the "Video Inspiration" header and *inside*
+   * the card — visible whether the block is expanded or collapsed.
+   *
+   * Added for the /inspiration "Tracked competitors" section (owner, 2026-08:
+   * "campaign selector should be built into the block"), whose campaign
+   * <select> used to float to the right of the section heading, outside this
+   * card. It gets its own full-width strip rather than a seat in the header
+   * row for three reasons: the header row is itself a single <button>, so a
+   * <select> nested in it would be invalid markup that swallows the toggle;
+   * a strip wraps instead of crushing at narrow widths; and it keeps the
+   * campaign picker visually separate from the add-source row's platform
+   * picker + Add button further down, so the block never reads as a bank of
+   * competing dropdowns.
+   *
+   * Undefined for every other caller (campaign detail page, planner slideout),
+   * which renders exactly as before.
+   */
+  headerAccessory?: React.ReactNode;
 }
 
 function renderSourceChip(
@@ -89,7 +115,7 @@ function renderSourceChip(
       <span className="text-sm text-themed">@{source.username}</span>
       {scrapingSourceIds.has(source.id) ? (
         <span className="flex items-center gap-1 text-[10px] text-blue-400">
-          <Loader2 className="w-3 h-3 animate-spin" />
+          <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={12} />
           Fetching videos…
         </span>
       ) : source.scrapeError ? (
@@ -115,7 +141,7 @@ function renderSourceChip(
           title="Retry fetch"
         >
           {retryingSourceId === source.id ? (
-            <Loader2 className="w-3 h-3 animate-spin" />
+            <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={12} />
           ) : (
             <RefreshCw className="w-3 h-3" />
           )}
@@ -130,7 +156,7 @@ function renderSourceChip(
           title="Remove source"
         >
           {deletingSourceId === source.id ? (
-            <Loader2 className="w-3 h-3 animate-spin" />
+            <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={12} />
           ) : (
             <Trash2 className="w-3 h-3" />
           )}
@@ -180,13 +206,15 @@ function renderShowMoreToggle(
  */
 type EditState = "unknown" | "readonly" | "editable";
 
-export function InspirationSection({ campaignId, compact = false, onUseTranscript, usedVideoId }: InspirationSectionProps) {
+export function InspirationSection({ campaignId, compact = false, onUseTranscript, usedVideoId, headerAccessory }: InspirationSectionProps) {
   const [expanded, setExpanded] = useState(true);
   // Read-only "View as" signal — carried on GET /api/campaigns/[id]/inspiration
   // (cookie-presence parity with the middleware's mutation block) now that the
   // user-side tag UI (its previous carrier) is gone.
   const [editState, setEditState] = useState<EditState>("unknown");
   const [sources, setSources] = useState<InspirationSourceData[]>([]);
+  /** Campaign niche (own or master) — null when the campaign has none. */
+  const [campaignNicheId, setCampaignNicheId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -226,6 +254,9 @@ export function InspirationSection({ campaignId, compact = false, onUseTranscrip
       const data = await res.json();
       const fresh: InspirationSourceData[] = data.sources;
       setSources(fresh);
+      setCampaignNicheId(
+        typeof data.campaignNicheId === "string" ? data.campaignNicheId : null,
+      );
       // Only an explicit 200 resolves the edit permission (fail closed): a
       // View-as session sends { readOnly: true }; any other genuine 200 is
       // editable. A non-OK / thrown request never reaches here, so the state
@@ -261,6 +292,9 @@ export function InspirationSection({ campaignId, compact = false, onUseTranscrip
         const data = await res.json();
         const freshSources: InspirationSourceData[] = data.sources;
         setSources(freshSources);
+        setCampaignNicheId(
+          typeof data.campaignNicheId === "string" ? data.campaignNicheId : null,
+        );
         // Keep the edit permission in sync while polling (a View-as session
         // started mid-poll must drop the mutation controls, and vice versa).
         setEditState(data.readOnly === true ? "readonly" : "editable");
@@ -412,11 +446,16 @@ export function InspirationSection({ campaignId, compact = false, onUseTranscrip
     s.videos.map((v) => ({ ...v, platform: s.platform, username: s.username }))
   );
 
-  // Filter by creator
-  const filteredVideos =
-    filterCreator === "all"
-      ? allVideos
-      : allVideos.filter((v) => v.username === filterCreator);
+  // Filter by creator scope (all / same-campaign / same-niche / single handle)
+  const creatorFilter = parseInspirationCreatorFilter(filterCreator);
+  const matchingUsernames = new Set(
+    sources
+      .filter((s) =>
+        inspirationSourceMatchesFilter(s, creatorFilter, campaignNicheId),
+      )
+      .map((s) => s.username),
+  );
+  const filteredVideos = allVideos.filter((v) => matchingUsernames.has(v.username));
 
   // Sort
   if (sortBy === "views") {
@@ -464,6 +503,18 @@ export function InspirationSection({ campaignId, compact = false, onUseTranscrip
           <ChevronDown className="w-5 h-5 text-themed/50" />
         )}
       </button>
+
+      {/* Block-scope control strip (see headerAccessory). Deliberately OUTSIDE
+          the AnimatePresence below: whatever scopes the block must stay
+          reachable when the block is collapsed. */}
+      {headerAccessory && (
+        <div
+          data-testid="inspiration-header-accessory"
+          className="flex flex-wrap items-center gap-2 border-t border-themed px-5 py-3"
+        >
+          {headerAccessory}
+        </div>
+      )}
 
       <AnimatePresence>
         {expanded && (
@@ -521,7 +572,7 @@ export function InspirationSection({ campaignId, compact = false, onUseTranscrip
                       className="flex items-center gap-1 bg-blue-700 hover:bg-blue-800 disabled:opacity-50 disabled:cursor-not-allowed text-white px-3 py-2 rounded-lg text-sm font-medium transition-colors"
                     >
                       {adding ? (
-                        <Loader2 className="w-4 h-4 animate-spin" />
+                        <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={16} />
                       ) : (
                         <Plus className="w-4 h-4" />
                       )}
@@ -585,7 +636,7 @@ export function InspirationSection({ campaignId, compact = false, onUseTranscrip
                     Same-Campaign Creators
                   </p>
                   <p className="text-[10px] text-themed/40">
-                    Auto-synced from creators in your campaign — managed by sync, not removable here.
+                    Auto-synced from campaign members and admin-assigned popular creators — managed by sync, not removable here.
                   </p>
                   <div className="flex flex-wrap gap-2">
                     {visibleCampaign.map((source) =>
@@ -617,7 +668,11 @@ export function InspirationSection({ campaignId, compact = false, onUseTranscrip
                     onChange={(e) => { setFilterCreator(e.target.value); setCurrentPage(1); }}
                     className="surface-secondary border border-themed rounded-lg px-2.5 py-1.5 text-xs text-themed focus:outline-none focus:ring-2 focus:ring-blue-600/50"
                   >
-                    <option value="all">All Creators</option>
+                    <option value="all">All tracked creators</option>
+                    <option value="campaign">Same campaign</option>
+                    {campaignNicheId ? (
+                      <option value="niche">Same niche</option>
+                    ) : null}
                     {sources.map((s) => (
                       <option key={s.id} value={s.username}>
                         @{s.username} ({s.videos.length})

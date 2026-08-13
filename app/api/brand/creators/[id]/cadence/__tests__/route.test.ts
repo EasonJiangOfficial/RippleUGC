@@ -113,11 +113,9 @@ describe("GET cadence — auth & scoping", () => {
   it("scopes the platformPost query to this creator's MEMBER-VISIBLE accounts", async () => {
     await GET(req(), params());
     const arg = mocks.prisma.platformPost.findMany.mock.calls[0][0];
-    // The member-visibility lens (same as the Videos ledger): this brand's
-    // campaign OR the member's personal/no-campaign accounts. An account on
-    // ANOTHER brand's campaign (brandId set, campaignId != camp-1) can never
-    // match any clause — structural cross-brand exclusion (#244). Disconnected
-    // accounts' posts neither count nor display.
+    // Member-visibility lens: this brand's campaign OR unattached OR
+    // personal-campaign accounts. Another brand's campaign can never match
+    // (#244). Disconnected accounts dropped.
     expect(arg.where.connectedAccount).toEqual({
       userId: CREATOR_ID,
       disconnectedAt: null,

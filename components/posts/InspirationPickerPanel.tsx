@@ -13,10 +13,26 @@
  *   * PATCH /api/posts/[id]/reference-video — Pro-gated, links / unlinks.
  *
  * UX:
- *   * Tabs: All | Trending | Creator accounts (+ "This campaign" when the post
- *     belongs to a campaign). Switching a tab resets the accumulated list and
- *     the cursor (start fresh). A one-line hint under the tab row says what
- *     the ACTIVE tab is showing — see TAB_HINTS.
+ *   * Tabs: All | Trending, preceded by the two campaign-scoped tabs —
+ *     "This campaign" and "Niche" — whenever the surface that opened the
+ *     picker is campaign-scoped (`campaignScoped`, or a non-null
+ *     `campaignId`). Switching a tab resets the accumulated list and the
+ *     cursor (start fresh). A one-line hint under the tab row says what the
+ *     ACTIVE tab is showing — see TAB_HINTS.
+ *   * The two campaign-scoped tabs answer two different questions and neither
+ *     is a subset of the other:
+ *       - "This campaign" — videos scraped from the inspiration ACCOUNTS this
+ *         campaign tracks (GET /api/campaigns/[id]/inspiration).
+ *       - "Niche"         — everything in the LIBRARY that shares this
+ *         campaign's niche, tracked or not
+ *         (GET /api/campaigns/[id]/inspiration/niche-videos, which resolves
+ *         the niche server-side via `resolveCampaignNicheId`).
+ *   * Neither tab ever renders blank. "No campaign picked yet", "this campaign
+ *     has no niche", and "nothing in <niche> yet" are three DIFFERENT true
+ *     statements and each is said out loud, with a way onwards. The first of
+ *     the three carries an inline campaign chooser when the opener supplies
+ *     `campaignOptions` + `onCampaignChange`, so the way onwards is a click
+ *     here rather than a trip to a control several steps away.
  *   * "All" is newest-first but round-robined across creators server-side, so
  *     one prolific creator can't own the first page; "Trending" is ranked by
  *     engagement velocity, not recency. Both live in
@@ -29,6 +45,13 @@
  *   * Esc closes (handled by a window keydown listener in addition to
  *     SlideoutPanel's backdrop click).
  *   * Click outside the panel (the backdrop) cancels selection.
+ *   * Clicking a card swaps the grid for a PREVIEW sub-view (Back to list
+ *     returns, without closing the panel). Both preview sub-views —
+ *     `PickerPreview` for the catalogue tabs, `CampaignPreview` for "This
+ *     campaign" — render `VideoDetailBody`, the SAME body the three
+ *     inspiration slide-outs use, and supply only their own action rows. The
+ *     panel widens to max-w-5xl while a preview is open (the two-column body
+ *     needs the room; the 2-col grid does not).
  *
  * Error handling:
  *   * 403 on PATCH (non-Pro) → "Pro required" toast + upgrade link.
@@ -57,7 +80,7 @@ import {
   Eye,
   Heart,
   Plus,
-  Loader2,
+  ChevronDown,
 } from "lucide-react";
 import { format, parseISO } from "date-fns";
 import {
@@ -71,8 +94,9 @@ import { useToast } from "@/lib/toast-context";
 import { InstagramIcon, TikTokIcon, YouTubeIcon } from "@/components/ui/PlatformIcon";
 import { ReferenceFromUrlInput } from "@/components/posts/ReferenceFromUrlInput";
 import { EmbedFrame } from "@/components/posts/ReferenceVideoViewer";
+import { VideoDetailBody } from "@/components/inspiration/VideoDetailBody";
 import { useReferenceTranscript } from "@/components/posts/useReferenceTranscript";
-import { normalizeScriptSentences } from "@/lib/planner/script-sentences";
+import { selfHealingThumbUrl } from "@/lib/inspiration/thumbnail-proxy";
 import {
   copyLinkLabel,
   deriveEmbed,
@@ -83,6 +107,7 @@ import {
   resolveCopyLinkUrl,
   safeExternalHref,
   snapshotFromCard,
+  toPlayerPlatform,
   viewOnLabel,
   formatReferenceMetric,
   decodeSnapshot,
@@ -128,12 +153,47 @@ export interface InspirationPickerPanelProps {
    */
   readonly onPendingChange?: (postId: string, pending: boolean) => void;
   /**
-   * The post's campaign id. When set, a "This campaign" tab is shown FIRST —
-   * it browses the campaign's own scraped inspiration videos and lets the user
-   * attach one as a reference (via the from-url route) OR use its transcript.
-   * Null/undefined ⇒ no campaign tab (zero change for campaign-less posts).
+   * The post's campaign id. When set, the "This campaign" and "Niche" tabs are
+   * shown FIRST — the first browses the campaign's own scraped inspiration
+   * videos, the second every library video sharing the campaign's niche. Both
+   * let the user attach one as a reference OR use its transcript.
+   *
+   * This is THREADED FROM THE COMPOSER, never re-derived here by guessing at
+   * the post: the composer owns the campaign choice and knows it before the
+   * picker can open.
    */
   readonly campaignId?: string | null;
+  /**
+   * Declares that the surface that opened the picker is CAMPAIGN-SCOPED — the
+   * new-video composer, where a campaign is chosen as part of the flow.
+   *
+   * It exists because `campaignId` alone cannot distinguish the two reasons it
+   * is null: "this post has no campaign and never will" (a planner row) from
+   * "the composer has not got to the campaign yet". The first must keep
+   * showing exactly two tabs; the second must show all four and say what is
+   * missing. Guessing that apart from `null` vs `undefined` would work today
+   * and break silently the first time a caller wrote `?? undefined`.
+   */
+  readonly campaignScoped?: boolean;
+  /**
+   * The campaigns the opener can switch this post between, and the callback to
+   * do it. Supplied together or not at all.
+   *
+   * They exist so the "No campaign picked yet" notice is an ACTION rather than
+   * an instruction. On the composer the campaign lives at the platforms step,
+   * three steps AFTER the reference step the picker opens from — so telling the
+   * user to "choose this post's campaign" points at a control that is both
+   * ahead of them and hidden behind this slideout, and the only way to obey it
+   * is close → Continue ×3 → pick → Back ×3 → reopen. With the chooser inline,
+   * the campaign is picked where it is needed and the tab fills in place. The
+   * chosen id is owned by the OPENER (it is the same value its own campaign
+   * control writes), so picking here and picking there are one decision.
+   */
+  readonly campaignOptions?: ReadonlyArray<{
+    readonly id: string;
+    readonly name: string;
+  }>;
+  readonly onCampaignChange?: (campaignId: string) => void;
   /**
    * Called when the user picks "Use transcript" on an inspiration video. The
    * planner slideout uses it to fill the Script field. Omit to hide the action.
@@ -141,39 +201,55 @@ export interface InspirationPickerPanelProps {
   readonly onUseTranscript?: (transcript: string, videoId: string) => void;
 }
 
-/** Catalogue tabs PLUS the campaign-only "campaign" tab. */
-type PickerTab = ReferenceVideoTabFilter | "campaign";
+/**
+ * Visible catalogue tabs. `public_creator` remains a valid
+ * `ReferenceVideoTabFilter` / API `?type=` value (listRecent still serves it)
+ * but is no longer exposed in the picker UI — owner ruling 2026-07-27:
+ * "remove creator accounts tab it's not intuitive".
+ */
+type CatalogueTab = "all" | "trend";
+/** Catalogue tabs PLUS the two campaign-scoped tabs. */
+type PickerTab = CatalogueTab | "campaign" | "niche";
+/**
+ * Tabs whose rows arrive as catalogue `ReferenceVideoCard`s and therefore share
+ * ONE grid, one search box, one keyboard model, one preview and one attach
+ * path. "niche" is here and "campaign" is not because the campaign tab's rows
+ * are `CampaignVideoCard`s off a different endpoint with a different attach
+ * route — see the module doc.
+ */
+type GridTab = CatalogueTab | "niche";
 
-const TABS: ReadonlyArray<{ id: ReferenceVideoTabFilter; label: string }> = [
+const TABS: ReadonlyArray<{ id: CatalogueTab; label: string }> = [
   { id: "all", label: "All" },
-  // "Trend" → "Trending": the tab is now ranked by engagement velocity (the
-  // same trendScore the Inspiration page's "Trending Now" uses), not by how
-  // recently we scraped the row.
+  // Ranked by engagement velocity (the same trendScore the Inspiration page's
+  // "Trending Now" uses), not by how recently we scraped the row.
   { id: "trend", label: "Trending" },
-  // "Creators" meant nothing on its own — it is backed by PublicCreatorVideo,
-  // i.e. the recent posts of specific creator ACCOUNTS in the shared
-  // inspiration library (admin-curated popular creators, accounts added as
-  // campaign inspiration sources, and anything attached by pasting a link).
-  { id: "public_creator", label: "Creator accounts" },
+];
+
+/** The campaign-scoped tabs, in front of the catalogue ones. */
+const CAMPAIGN_TABS: ReadonlyArray<{ id: PickerTab; label: string }> = [
+  { id: "campaign", label: "This campaign" },
+  { id: "niche", label: "Niche" },
 ];
 
 /**
  * One short line under the tab row saying what the ACTIVE tab is showing.
- * The owner's report was "there's a tab called 'creators', what does that even
- * mean" — a self-explanatory label fixes that one tab, this fixes the class.
- *
- * Wording is deliberately literal about scope: the creator library is GLOBAL
- * (PublicCreator has no user relation — `@@unique([platform, username])`), so
- * it is "the inspiration library", never "creators you track".
+ * The niche line is the generic one — once the niche resolves, `nicheHint`
+ * names it instead.
  */
 const TAB_HINTS: Record<PickerTab, string> = {
   campaign: "Videos scraped from the inspiration accounts added to this campaign.",
+  niche:
+    "Everything in the library that shares this campaign's niche — not only the accounts it tracks.",
   all: "Everything in the inspiration library, newest first and spread across creators.",
   trend:
     "The fastest-moving videos right now — ranked by views per hour, same as Trending Now on the Inspiration page.",
-  public_creator:
-    "Recent posts from individual creator accounts in the inspiration library.",
 };
+
+/** The hint once the campaign's niche is known — says WHICH niche, by name. */
+export function nicheHint(nicheName: string): string {
+  return `Everything in the library tagged “${nicheName}” — this campaign's niche, not only the accounts it tracks.`;
+}
 
 const PAGE_SIZE = 24;
 const COLUMN_COUNT = 2;
@@ -190,23 +266,32 @@ export function InspirationPickerPanel({
   onPicked,
   onPendingChange,
   campaignId,
+  campaignScoped,
+  campaignOptions,
+  onCampaignChange,
   onUseTranscript,
 }: InspirationPickerPanelProps) {
   const toast = useToast();
 
-  const hasCampaignTab = Boolean(campaignId);
-  // Full tab set — "This campaign" first when a campaign is in scope.
+  // The notice can only be an action when there is both something to choose
+  // FROM and somewhere to write the choice TO.
+  const campaignChooser =
+    onCampaignChange && campaignOptions && campaignOptions.length > 0
+      ? { options: campaignOptions, onChange: onCampaignChange }
+      : null;
+
+  // Campaign-scoped tabs appear when the SURFACE is campaign-scoped, even if
+  // no campaign is chosen yet — they then say so rather than vanishing.
+  const hasCampaignTabs = Boolean(campaignScoped || campaignId);
   const tabs: ReadonlyArray<{ id: PickerTab; label: string }> = useMemo(
-    () =>
-      hasCampaignTab
-        ? [{ id: "campaign", label: "This campaign" }, ...TABS]
-        : TABS,
-    [hasCampaignTab],
+    () => (hasCampaignTabs ? [...CAMPAIGN_TABS, ...TABS] : TABS),
+    [hasCampaignTabs],
   );
 
-  // Tab + search. Default to the campaign tab when present (that's the post's
-  // own inspiration — the most relevant starting point).
-  const [tab, setTab] = useState<PickerTab>(hasCampaignTab ? "campaign" : "all");
+  // Tab + search. Default to the campaign tab only when there IS a campaign
+  // (that's the post's own inspiration — the most relevant starting point).
+  // Opening onto a tab that can only apologise would be worse than "All".
+  const [tab, setTab] = useState<PickerTab>(campaignId ? "campaign" : "all");
   const [query, setQuery] = useState("");
 
   // Listing state — accumulated across pages.
@@ -228,6 +313,16 @@ export function InspirationPickerPanel({
 
   // Keyboard focus index inside the filtered grid.
   const [focusIndex, setFocusIndex] = useState(0);
+
+  // ─── Niche tab state ─────────────────────────────────────────────────────
+  //
+  // The niche is resolved SERVER-side from the campaign (own niche, else the
+  // master's — `resolveCampaignNicheId`), so the client never guesses it. Two
+  // pieces of state because "not asked yet" and "asked, there is no niche" are
+  // different things to say: `nicheResolved` gates the apology so it can't
+  // flash before the first response lands.
+  const [niche, setNiche] = useState<{ id: string; name: string } | null>(null);
+  const [nicheResolved, setNicheResolved] = useState(false);
 
   // When set, the panel shows an inline preview of this card (playback +
   // transcript + attach) instead of the grid — this is the "click a video →
@@ -459,20 +554,31 @@ export function InspirationPickerPanel({
 
   const fetchPage = useCallback(
     async (
-      nextTab: ReferenceVideoTabFilter,
+      nextTab: GridTab,
       nextCursor: string | null,
       replaceList: boolean,
     ) => {
+      // The niche tab has nothing to ask for without a campaign — it renders
+      // its own "pick a campaign" block instead. Bail BEFORE touching the
+      // loading flag so no spinner flashes on a request that never happens.
+      if (nextTab === "niche" && !campaignId) return;
       const mySeq = ++fetchSeq.current;
       setLoading(true);
       setLoadError(null);
       try {
-        const params = new URLSearchParams({
-          type: nextTab,
-          limit: String(PAGE_SIZE),
-        });
+        const params = new URLSearchParams({ limit: String(PAGE_SIZE) });
         if (nextCursor) params.set("cursor", nextCursor);
-        const res = await fetch(`/api/inspiration/videos?${params.toString()}`);
+        let url: string;
+        if (nextTab === "niche") {
+          // The campaign owns the niche resolution — see the route's doc.
+          url = `/api/campaigns/${campaignId}/inspiration/niche-videos?${params.toString()}`;
+        } else {
+          // `nextTab` is narrowed to a catalogue filter here; the cast is the
+          // compiler's, not a widening — GridTab minus "niche" IS the wire type.
+          params.set("type", nextTab satisfies ReferenceVideoTabFilter);
+          url = `/api/inspiration/videos?${params.toString()}`;
+        }
+        const res = await fetch(url);
         if (mySeq !== fetchSeq.current) return; // stale
         if (!res.ok) {
           let msg = "Failed to load inspiration videos.";
@@ -490,10 +596,18 @@ export function InspirationPickerPanel({
           setHasMore(false);
           return;
         }
-        const page = (await res.json()) as InspirationVideoPage;
+        const page = (await res.json()) as InspirationVideoPage & {
+          /** Niche tab only. `null` ⇒ this campaign has no niche. */
+          niche?: { id: string; name: string } | null;
+        };
         if (mySeq !== fetchSeq.current) return; // stale
+        if (nextTab === "niche") {
+          setNiche(page.niche ?? null);
+          setNicheResolved(true);
+        }
+        const pageItems = page.items ?? [];
         setItems((prev) =>
-          replaceList ? page.items : mergeInspirationPages(prev, page.items),
+          replaceList ? pageItems : mergeInspirationPages(prev, pageItems),
         );
         setCursor(page.nextCursor);
         setHasMore(Boolean(page.nextCursor));
@@ -508,7 +622,7 @@ export function InspirationPickerPanel({
         if (mySeq === fetchSeq.current) setLoading(false);
       }
     },
-    [],
+    [campaignId],
   );
 
   // ─── Initial load + tab switch reset ────────────────────────────────────
@@ -521,6 +635,8 @@ export function InspirationPickerPanel({
     setPreviewCampaignCard(null);
     if (tab === "campaign") {
       setCampaignVisible(CAMPAIGN_PAGE_SIZE);
+      // `fetchCampaign` no-ops without a campaign; the tab renders the
+      // "pick a campaign" block in that case.
       void fetchCampaign(true);
       return;
     }
@@ -528,9 +644,20 @@ export function InspirationPickerPanel({
     setCursor(null);
     setHasMore(true);
     setFocusIndex(0);
-    // `tab` is narrowed to a catalogue filter here (campaign returned above).
+    if (tab === "niche") {
+      // Re-resolve on every entry — the campaign (and so the niche) can have
+      // changed since the last visit.
+      setNiche(null);
+      setNicheResolved(false);
+      if (!campaignId) {
+        // Nothing to page through, so the sentinel must not keep asking.
+        setHasMore(false);
+        return;
+      }
+    }
+    // `tab` is narrowed to a grid tab here (campaign returned above).
     fetchPage(tab, null, true);
-  }, [open, tab, fetchPage, fetchCampaign]);
+  }, [open, tab, campaignId, fetchPage, fetchCampaign]);
 
   // ─── Infinite scroll via IntersectionObserver ────────────────────────────
 
@@ -752,6 +879,28 @@ export function InspirationPickerPanel({
     return () => window.removeEventListener("keydown", handler);
   }, [open, onClose]);
 
+  // ─── Preview scroll reset ───────────────────────────────────────────────
+  //
+  // The panel's content sits in ONE internal `overflow-y-auto` scroller shared
+  // by the grid and the preview. Swapping the grid for a preview does not
+  // reset `scrollTop`, so clicking a card further down the grid used to open
+  // the preview already scrolled past its own toolbar — the user's first sight
+  // of the video they just picked was its middle, with "Back to list" and
+  // "Attach as reference" above the fold. Cheap to notice only once the
+  // preview got tall enough to hold the scroll (it now carries a full insights
+  // column and a full-width script). Scrolling the preview's own top into view
+  // on entry fixes it without SlideoutPanel needing to expose its scroller.
+  const previewKey = previewCard
+    ? keyForCard(previewCard)
+    : previewCampaignCard
+      ? previewCampaignCard.id
+      : null;
+  const previewTopRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    if (!previewKey) return;
+    previewTopRef.current?.scrollIntoView({ block: "start" });
+  }, [previewKey]);
+
   // ─── Render ─────────────────────────────────────────────────────────────
 
   return (
@@ -763,30 +912,40 @@ export function InspirationPickerPanel({
           ? "Preview video"
           : "Inspiration & references"
       }
-      width="max-w-xl"
+      // CONDITIONAL, mirroring `title` above. The grid is a 2-column layout
+      // (COLUMN_COUNT) of small tiles and looks sparse and stranded at
+      // max-w-5xl; the preview is the shared two-column VideoDetailBody and has
+      // no room for its insights column at max-w-xl. Widening only while a
+      // preview is open is what lets both be right — and max-w-5xl is exactly
+      // what the three other inspiration slide-outs already use.
+      width={previewCard || previewCampaignCard ? "max-w-5xl" : "max-w-xl"}
       // This panel opens ON TOP of the Auto Poster slideout. Without the
       // elevated layer it shares the base z-index and renders BEHIND the
       // planner — the user clicks an inspiration video and sees nothing.
       layer={SLIDEOUT_LAYER_ELEVATED}
     >
       {previewCard ? (
-        <PickerPreview
-          card={previewCard}
-          attaching={submittingKey === keyForCard(previewCard)}
-          onBack={() => setPreviewCard(null)}
-          onAttach={() => handlePick(previewCard)}
-        />
+        <div ref={previewTopRef}>
+          <PickerPreview
+            card={previewCard}
+            attaching={submittingKey === keyForCard(previewCard)}
+            onBack={() => setPreviewCard(null)}
+            onAttach={() => handlePick(previewCard)}
+          />
+        </div>
       ) : previewCampaignCard ? (
-        <CampaignPreview
-          card={previewCampaignCard}
-          attaching={submittingKey === previewCampaignCard.id}
-          canUseTranscript={Boolean(onUseTranscript)}
-          onBack={() => setPreviewCampaignCard(null)}
-          onAttach={() => handleAttachCampaign(previewCampaignCard)}
-          onUseTranscript={() =>
-            handleUseCampaignTranscript(previewCampaignCard)
-          }
-        />
+        <div ref={previewTopRef}>
+          <CampaignPreview
+            card={previewCampaignCard}
+            attaching={submittingKey === previewCampaignCard.id}
+            canUseTranscript={Boolean(onUseTranscript)}
+            onBack={() => setPreviewCampaignCard(null)}
+            onAttach={() => handleAttachCampaign(previewCampaignCard)}
+            onUseTranscript={() =>
+              handleUseCampaignTranscript(previewCampaignCard)
+            }
+          />
+        </div>
       ) : (
       <div className="space-y-4">
         {/* Tabs + a one-line explainer for whichever tab is active */}
@@ -794,9 +953,10 @@ export function InspirationPickerPanel({
           <div
             role="tablist"
             aria-label="Source filter"
-            // flex-wrap: four tabs ("This campaign" / All / Trending /
-            // Creator accounts) can exceed the slideout width on narrow
-            // viewports — wrapping beats horizontal overflow.
+            // flex-wrap is the guard, not the current state: MEASURED at 390px,
+            // all four tabs ("This campaign" / Niche / All / Trending) still
+            // fit on one row. It stays so a longer label later wraps instead of
+            // overflowing the slideout horizontally.
             className="inline-flex flex-wrap items-center gap-1 p-1 surface-secondary rounded-lg w-fit max-w-full"
           >
             {tabs.map((t) => {
@@ -823,30 +983,68 @@ export function InspirationPickerPanel({
             className="text-[11px] leading-snug text-themed-dim"
             data-testid="picker-tab-hint"
           >
-            {TAB_HINTS[tab]}
+            {tab === "niche" && niche ? nicheHint(niche.name) : TAB_HINTS[tab]}
           </p>
         </div>
 
         {tab === "campaign" ? (
-          <CampaignTabContent
-            cards={campaignCards}
-            loading={campaignLoading}
-            error={campaignError}
-            visible={campaignVisible}
-            scraping={anyScraping}
-            submittingKey={submittingKey}
-            onShowMore={() =>
-              setCampaignVisible((v) => v + CAMPAIGN_PAGE_SIZE)
+          campaignId ? (
+            <CampaignTabContent
+              cards={campaignCards}
+              loading={campaignLoading}
+              error={campaignError}
+              visible={campaignVisible}
+              scraping={anyScraping}
+              submittingKey={submittingKey}
+              onShowMore={() =>
+                setCampaignVisible((v) => v + CAMPAIGN_PAGE_SIZE)
+              }
+              onRetry={() => void fetchCampaign(true)}
+              onPreview={(c) => setPreviewCampaignCard(c)}
+              username={newUsername}
+              onUsernameChange={setNewUsername}
+              platform={newPlatform}
+              onPlatformChange={setNewPlatform}
+              adding={addingSource}
+              addError={addSourceError}
+              onAddSource={handleAddSource}
+            />
+          ) : (
+            // Campaign-scoped surface, no campaign chosen yet. Say that — a
+            // blank grid here reads as "your campaign has nothing", which is a
+            // different and untrue statement — and, when the opener can take
+            // the choice, ask for it HERE instead of naming a control the user
+            // has not reached yet.
+            <PickerNotice
+              title="No campaign picked yet"
+              body={
+                campaignChooser
+                  ? "Pick it here and this tab fills with the videos its inspiration accounts have posted."
+                  : "Choose this post's campaign and this tab fills with the videos its inspiration accounts have posted."
+              }
+              chooser={campaignChooser}
+              onBrowseAll={() => setTab("all")}
+            />
+          )
+        ) : tab === "niche" && !campaignId ? (
+          <PickerNotice
+            title="No campaign picked yet"
+            body={
+              campaignChooser
+                ? "A campaign's niche is what scopes this tab. Pick one here and every library video in that niche shows up."
+                : "A campaign's niche is what scopes this tab. Choose one and every library video in that niche shows up here."
             }
-            onRetry={() => void fetchCampaign(true)}
-            onPreview={(c) => setPreviewCampaignCard(c)}
-            username={newUsername}
-            onUsernameChange={setNewUsername}
-            platform={newPlatform}
-            onPlatformChange={setNewPlatform}
-            adding={addingSource}
-            addError={addSourceError}
-            onAddSource={handleAddSource}
+            chooser={campaignChooser}
+            onBrowseAll={() => setTab("all")}
+          />
+        ) : tab === "niche" && nicheResolved && !niche ? (
+          // The campaign exists but carries no niche (its own, its master's, or
+          // its brand's same-name master — all three resolved server-side).
+          // Nothing the picker can fix, so it says who can and moves on.
+          <PickerNotice
+            title="This campaign has no niche yet"
+            body="A niche is set on the campaign itself. Once it has one, every video tagged to that niche lands here."
+            onBrowseAll={() => setTab("all")}
           />
         ) : (
           <>
@@ -903,12 +1101,16 @@ export function InspirationPickerPanel({
           ))}
         </div>
 
-        {/* Empty state */}
+        {/* Empty state. The niche tab gets its OWN sentence: "no inspiration
+         *  videos yet" would be false there — the library is full, it just has
+         *  nothing in THIS niche. */}
         {!loading && !loadError && filtered.length === 0 && (
           <div className="text-center text-sm text-themed-dim py-6">
             {query.trim()
               ? "No matches. Try a different search."
-              : "No inspiration videos yet."}
+              : tab === "niche" && niche
+                ? `Nothing in the “${niche.name}” niche has been added to the library yet.`
+                : "No inspiration videos yet."}
           </div>
         )}
 
@@ -962,6 +1164,91 @@ export function InspirationPickerPanel({
       </div>
       )}
     </SlideoutPanel>
+  );
+}
+
+// ─── Honest empty states ────────────────────────────────────────────────────
+//
+// The three ways a campaign-scoped tab can have nothing to show are three
+// DIFFERENT facts, and each one gets its own sentence:
+//
+//   1. no campaign chosen yet          → the composer hasn't got there
+//   2. campaign chosen, but no niche   → nobody has set one on the campaign
+//   3. niche set, but nothing in it    → the library genuinely has no rows
+//
+// (3) is a one-line message inside the grid; (1) and (2) replace the grid
+// entirely, because a search box and a paste-a-link field over an empty grid
+// implies the filter is the problem when it isn't. All three offer the same
+// escape hatch — the full library is one click away and always has rows.
+
+function PickerNotice({
+  title,
+  body,
+  chooser,
+  onBrowseAll,
+}: {
+  readonly title: string;
+  readonly body: string;
+  /**
+   * Optional inline campaign chooser. Present only for the "No campaign picked
+   * yet" pair, and only when the opener both HAS campaigns to offer and can
+   * accept the choice — see `campaignOptions` on the panel's props. Without it
+   * the notice keeps its original instructional copy, because there is then
+   * genuinely nothing to pick here.
+   */
+  readonly chooser?: {
+    readonly options: ReadonlyArray<{ readonly id: string; readonly name: string }>;
+    readonly onChange: (campaignId: string) => void;
+  } | null;
+  readonly onBrowseAll: () => void;
+}) {
+  return (
+    <div
+      data-testid="picker-notice"
+      className="rounded-xl border border-dashed border-themed px-4 py-10 text-center"
+    >
+      <p className="text-sm font-medium text-themed">{title}</p>
+      <p className="mx-auto mt-1.5 max-w-xs text-xs leading-relaxed text-themed-dim">
+        {body}
+      </p>
+      {chooser && (
+        <div className="mx-auto mt-4 max-w-xs text-left">
+          <label
+            htmlFor="picker-notice-campaign"
+            className="block text-xs font-medium text-themed-muted"
+          >
+            Campaign
+          </label>
+          <div className="relative mt-1.5">
+            <select
+              id="picker-notice-campaign"
+              data-testid="picker-notice-campaign"
+              value=""
+              onChange={(e) => {
+                if (e.target.value) chooser.onChange(e.target.value);
+              }}
+              className="w-full appearance-none rounded-xl border border-themed bg-black/5 py-2.5 pl-3 pr-9 text-sm text-themed transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60 dark:bg-white/5"
+            >
+              <option value="">Select a campaign…</option>
+              {chooser.options.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.name}
+                </option>
+              ))}
+            </select>
+            <ChevronDown
+              className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-themed-dim"
+              aria-hidden
+            />
+          </div>
+        </div>
+      )}
+      <div className="mt-4">
+        <Button type="button" variant="secondary" onClick={onBrowseAll}>
+          Browse the whole library
+        </Button>
+      </div>
+    </div>
   );
 }
 
@@ -1068,6 +1355,16 @@ function Card({ card, focused, submitting, onClick }: CardProps) {
 // the same hook + 202-polling as the attached-reference viewer; attaching
 // reuses the parent's handlePick (so the linked-state render path is identical
 // to picking from the grid).
+//
+// The BODY is `VideoDetailBody` — the same composition the three inspiration
+// slide-outs use. Owner report (2026-07-29): "why doesnt this slidout have all
+// the metrics And allow the user just to play on the component instead of
+// having to go to Instagram or TikTok ... This should still be the same
+// component." Before that this sub-view rendered ZERO metrics and played
+// through `EmbedFrame`, which only truly plays YouTube iframes and raw `.mp4`
+// URLs — so every Instagram and TikTok card fell through to a static poster
+// with a full-bleed "View on Instagram" pill. Only the ACTION ROW below is
+// picker-specific now.
 
 interface PickerPreviewProps {
   readonly card: ReferenceVideoCard;
@@ -1080,9 +1377,17 @@ function PickerPreview({ card, attaching, onBack, onAttach }: PickerPreviewProps
   const toast = useToast();
   const snapshot = useMemo(() => snapshotFromCard(card), [card]);
   const effectiveUrl = snapshot.videoUrl ?? snapshot.postUrl;
-  const embed = useMemo(
-    () => deriveEmbed({ platform: snapshot.platform, videoUrl: effectiveUrl }),
-    [snapshot.platform, effectiveUrl],
+  const platform = toPlayerPlatform(card.platform);
+  // YouTube has no playable-media path anywhere in this codebase, so
+  // `canPlayInline` is false for it and InlineVideoPlayer would only ever show
+  // its permanently-unsupported shell. The privacy-enhanced iframe stays the
+  // player for YT cards — the same override ReferenceVideoViewer makes.
+  const youtubeEmbed = useMemo(
+    () =>
+      platform === "YOUTUBE"
+        ? deriveEmbed({ platform: snapshot.platform, videoUrl: effectiveUrl })
+        : null,
+    [platform, snapshot.platform, effectiveUrl],
   );
   const {
     transcript,
@@ -1095,13 +1400,19 @@ function PickerPreview({ card, attaching, onBack, onAttach }: PickerPreviewProps
     referenceType: card.type,
     referenceVideoId: card.id,
   });
+  // The STORED script from the insights payload VideoDetailBody already
+  // fetches — free, no ASR spend. A freshly-transcribed one wins when the user
+  // pressed "Get transcript" (same precedence as ReferenceVideoViewer).
+  const [storedTranscript, setStoredTranscript] = useState<string | null>(null);
+  const effectiveTranscript = transcript ?? storedTranscript;
 
   const externalHref = safeExternalHref(effectiveUrl);
 
   // Copy the IG/TikTok source link so the user doesn't have to open the video
-  // and copy the URL by hand. Picker cards carry only `videoUrl` (postUrl is
-  // null), so resolveCopyLinkUrl falls back to it; the button is hidden when
-  // neither field is a safe external URL.
+  // and copy the URL by hand. `resolveCopyLinkUrl` prefers the permalink and
+  // falls back to `videoUrl`; the button is hidden when neither field is a safe
+  // external URL. (Catalogue cards carry a real `postUrl` as of the
+  // picker-preview unification — see InspirationVideoCard.)
   const copyUrl = resolveCopyLinkUrl(snapshot);
   const [copied, setCopied] = useState(false);
   const handleCopyLink = useCallback(async () => {
@@ -1118,130 +1429,144 @@ function PickerPreview({ card, attaching, onBack, onAttach }: PickerPreviewProps
 
   return (
     <div className="space-y-4">
-      <button
-        type="button"
-        onClick={onBack}
-        className="inline-flex items-center gap-1 text-xs font-medium text-themed-dim hover:text-themed"
-      >
-        <ArrowLeft className="w-3.5 h-3.5" />
-        Back to list
-      </button>
-
-      {/* Playback */}
-      <div className="rounded-xl overflow-hidden bg-black aspect-[9/16] max-h-[50vh]">
-        <EmbedFrame embed={embed} snapshot={snapshot} externalUrl={effectiveUrl} />
-      </div>
-
-      {/* Title + platform + open-original */}
-      <div className="space-y-1">
-        <div className="text-sm font-medium text-themed">
-          {snapshot.title?.trim() || "Untitled"}
-        </div>
-        <div className="flex items-center gap-2 text-xs text-themed-dim">
-          <span className="uppercase tracking-wider">
-            {snapshot.platform ?? "-"}
-          </span>
-          {externalHref && (
-            <a
-              href={externalHref}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex items-center gap-1 underline"
-            >
-              {viewOnLabel(snapshot.platform)}
-              <ExternalLink className="w-3 h-3" />
-            </a>
-          )}
-        </div>
-      </div>
-
-      {/* Actions — attach OR transcribe */}
-      <div className="flex flex-wrap items-center gap-2">
-        <Button
+      {/* Toolbar row: Back + the picker's actions.
+       *
+       * The actions are FULL-WIDTH here rather than in VideoDetailBody's
+       * left-column `actions` slot (where ReferenceVideoViewer's single Unlink
+       * button sits happily). The picker has three, and a 280px column forced
+       * them into a vertical stack that pushed "Copy … link" below the panel's
+       * internal scroll fold at a 900px viewport — captured and seen. Attaching
+       * is the entire purpose of this panel, so its primary CTA must not
+       * require a scroll to reach. */}
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <button
           type="button"
-          variant="primary"
-          onClick={() => void onAttach()}
-          disabled={attaching}
+          onClick={onBack}
+          className="inline-flex items-center gap-1 py-2 text-xs font-medium text-themed-dim hover:text-themed"
         >
-          {attaching ? (
-            <span className="inline-flex items-center gap-2">
-              <Spinner size="sm" />
-              Attaching…
-            </span>
-          ) : (
-            "Attach as reference"
-          )}
-        </Button>
+          <ArrowLeft className="w-3.5 h-3.5" />
+          Back to list
+        </button>
 
-        <div className="inline-flex flex-col items-start gap-0.5">
+        <div className="flex flex-wrap items-center gap-2">
           <Button
             type="button"
-            variant="secondary"
-            onClick={requestTranscript}
-            // Budget-exhausted denials must not offer a retry that's a
-            // guaranteed no-op until the daily counter resets — same
-            // reasoning as InlineVideoPlayer's isPermanentlyUnsupported.
-            disabled={transcribing || budgetExhausted}
+            variant="primary"
+            onClick={() => void onAttach()}
+            disabled={attaching}
           >
-            {transcribing ? (
+            {attaching ? (
               <span className="inline-flex items-center gap-2">
                 <Spinner size="sm" />
-                Transcribing…
+                Attaching…
               </span>
             ) : (
-              <span className="inline-flex items-center gap-2">
-                <FileText className="w-4 h-4" />
-                {transcript ? "Show transcript" : "Get transcript"}
-              </span>
+              "Attach as reference"
             )}
           </Button>
-          {transcriptStatus && (
-            <span
-              className="text-[10px] text-themed-dim"
-              role="status"
-              aria-live="polite"
+
+          <div className="inline-flex flex-col items-start gap-0.5">
+            <Button
+              type="button"
+              variant="secondary"
+              onClick={requestTranscript}
+              // Budget-exhausted denials must not offer a retry that's a
+              // guaranteed no-op until the daily counter resets — same
+              // reasoning as InlineVideoPlayer's isPermanentlyUnsupported.
+              disabled={transcribing || budgetExhausted}
             >
-              {transcriptStatus}
-            </span>
+              {transcribing ? (
+                <span className="inline-flex items-center gap-2">
+                  <Spinner size="sm" />
+                  Transcribing…
+                </span>
+              ) : (
+                <span className="inline-flex items-center gap-2">
+                  <FileText className="w-4 h-4" />
+                  {transcript ? "Show transcript" : "Get transcript"}
+                </span>
+              )}
+            </Button>
+            {transcriptStatus && (
+              <span
+                className="text-[10px] text-themed-dim"
+                role="status"
+                aria-live="polite"
+              >
+                {transcriptStatus}
+              </span>
+            )}
+          </div>
+
+          {/* Copy IG/TikTok source link */}
+          {copyUrl && (
+            <Button type="button" variant="secondary" onClick={handleCopyLink}>
+              <span className="inline-flex items-center gap-2">
+                {copied ? (
+                  <Check className="w-4 h-4" />
+                ) : (
+                  <LinkIcon className="w-4 h-4" />
+                )}
+                {copied ? "Copied" : copyLinkLabel(snapshot.platform)}
+              </span>
+            </Button>
           )}
         </div>
-
-        {/* Copy IG/TikTok source link */}
-        {copyUrl && (
-          <Button
-            type="button"
-            variant="secondary"
-            onClick={handleCopyLink}
-          >
-            <span className="inline-flex items-center gap-2">
-              {copied ? (
-                <Check className="w-4 h-4" />
-              ) : (
-                <LinkIcon className="w-4 h-4" />
-              )}
-              {copied ? "Copied" : copyLinkLabel(snapshot.platform)}
-            </span>
-          </Button>
-        )}
       </div>
 
-      {/* Transcript / error — display-only reflow, one sentence per line;
-       *  the stored transcript itself is never mutated. */}
-      {transcript && (
-        <div className="rounded-lg border border-themed bg-black/5 dark:bg-white/5 p-3 max-h-48 overflow-y-auto">
-          <pre
-            data-testid="transcript-text"
-            className="text-xs text-themed-muted whitespace-pre-wrap font-sans"
-          >
-            {normalizeScriptSentences(transcript)}
-          </pre>
-        </div>
-      )}
-      {transcriptError && (
-        <div className="rounded-lg border border-red-500/40 bg-red-500/5 p-3 text-xs text-red-700 dark:text-red-300">
-          {transcriptError}
-        </div>
-      )}
+      <VideoDetailBody
+        id={card.id}
+        source={card.type}
+        platform={platform}
+        // NOT re-wrapped in selfHealingThumbUrl: the listing endpoint already
+        // healed this URL server-side (videos-list.ts's normaliseTrend /
+        // normalisePcv), so wrapping again would point /api/thumbnail at
+        // itself. Campaign cards are the opposite case — see CampaignPreview.
+        posterUrl={card.thumbnailUrl}
+        // The "Open on <Platform>" escape hatch InlineVideoPlayer renders in
+        // its FAILED state — the whole reason the catalogue DTO now carries a
+        // permalink. Without it a failed play here would be a dead end.
+        postUrl={card.postUrl ?? undefined}
+        title={snapshot.title?.trim() || "Untitled"}
+        subtitle={
+          <>
+            <span className="uppercase tracking-wider">
+              {snapshot.platform ?? "-"}
+            </span>
+            {externalHref && (
+              <a
+                href={externalHref}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1 underline"
+              >
+                {viewOnLabel(snapshot.platform)}
+                <ExternalLink className="w-3 h-3" />
+              </a>
+            )}
+          </>
+        }
+        player={
+          youtubeEmbed ? (
+            <EmbedFrame
+              embed={youtubeEmbed}
+              snapshot={snapshot}
+              externalUrl={effectiveUrl}
+            />
+          ) : undefined
+        }
+        // No left-column `actions`: this surface's controls live in the
+        // full-width toolbar above (see the comment there).
+        transcript={effectiveTranscript}
+        onStoredTranscript={setStoredTranscript}
+        transcriptExtra={
+          transcriptError ? (
+            <div className="rounded-lg border border-red-500/40 bg-red-500/5 p-3 text-xs text-red-700 dark:text-red-300">
+              {transcriptError}
+            </div>
+          ) : undefined
+        }
+      />
     </div>
   );
 }
@@ -1352,7 +1677,7 @@ function CampaignTabContent({
       {/* Scrape-in-progress hint */}
       {scraping && (
         <div className="flex items-center gap-2 text-xs text-themed-dim">
-          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+          <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={14} />
           Fetching the latest videos…
         </div>
       )}
@@ -1525,92 +1850,75 @@ function CampaignPreview({
     [card],
   );
   const effectiveUrl = snapshot.videoUrl ?? snapshot.postUrl;
-  const embed = useMemo(
-    () => deriveEmbed({ platform: snapshot.platform, videoUrl: effectiveUrl }),
-    [snapshot.platform, effectiveUrl],
-  );
   const externalHref = safeExternalHref(effectiveUrl);
-  const views = formatReferenceMetric(card.viewCount);
-  const likes = formatReferenceMetric(card.likeCount);
+  // A campaign card's `id` IS a PublicCreatorVideo id — the `source:
+  // "campaign"` discriminator is a UI-only tag choosing the ATTACH path
+  // (from-url vs. the enum PATCH), NOT a different backing model. See
+  // lib/inspiration/campaign-videos.ts's module doc. So the id can be passed
+  // verbatim to the insights, play, and thumbnail routes as
+  // PUBLIC_CREATOR_VIDEO — no new endpoint, no new enum.
+  const platform = toPlayerPlatform(card.platform);
+  // Campaign thumbnails come off the campaign endpoint as RAW provider URLs
+  // (campaign-videos.ts's `thumbnailUrl: v.thumbnailUrl ?? null`), unlike the
+  // catalogue's, which videos-list.ts has already healed server-side. Signed
+  // IG/TikTok CDN URLs expire within hours, so these MUST be routed through
+  // /api/thumbnail or the poster silently rots to a broken image.
+  const posterUrl = selfHealingThumbUrl(
+    card.id,
+    "PUBLIC_CREATOR_VIDEO",
+    card.thumbnailUrl,
+  );
+  // Views/likes are no longer rendered inline here: VideoInsightsPanel now
+  // shows views, velocity, likes AND comments, plus engagement rate, creator
+  // rank, and post details. Keeping the old two-metric line would duplicate
+  // two of those tiles a few pixels away. This sub-view showing exactly
+  // "185 views · 2 likes" is what the owner's report was a screenshot of.
+  const [storedTranscript, setStoredTranscript] = useState<string | null>(null);
+  // The campaign endpoint already ships a transcript for these rows; the
+  // insights payload is the fallback for rows scraped before it did.
+  const effectiveTranscript = card.transcript ?? storedTranscript;
 
   return (
     <div className="space-y-4">
-      <button
-        type="button"
-        onClick={onBack}
-        className="inline-flex items-center gap-1 text-xs font-medium text-themed-dim hover:text-themed"
-      >
-        <ArrowLeft className="w-3.5 h-3.5" />
-        Back to list
-      </button>
+      {/* Toolbar row — same reasoning as PickerPreview's: full-width so the
+       *  primary CTA never falls below the panel's internal scroll fold. */}
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <button
+          type="button"
+          onClick={onBack}
+          className="inline-flex items-center gap-1 py-2 text-xs font-medium text-themed-dim hover:text-themed"
+        >
+          <ArrowLeft className="w-3.5 h-3.5" />
+          Back to list
+        </button>
 
-      {/* Playback */}
-      <div className="rounded-xl overflow-hidden bg-black aspect-[9/16] max-h-[50vh]">
-        <EmbedFrame embed={embed} snapshot={snapshot} externalUrl={effectiveUrl} />
-      </div>
-
-      {/* Title + platform + metrics + open-original */}
-      <div className="space-y-1">
-        <div className="text-sm font-medium text-themed">
-          {snapshot.title?.trim() || "Untitled"}
-        </div>
-        <div className="flex flex-wrap items-center gap-2 text-xs text-themed-dim">
-          <span className="uppercase tracking-wider">
-            {snapshot.platform ?? "-"}
-          </span>
-          {views && (
-            <span className="inline-flex items-center gap-1">
-              <Eye className="w-3 h-3" />
-              {views}
-            </span>
-          )}
-          {likes && (
-            <span className="inline-flex items-center gap-1">
-              <Heart className="w-3 h-3" />
-              {likes}
-            </span>
-          )}
-          {externalHref && (
-            <a
-              href={externalHref}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex items-center gap-1 underline"
+        <div className="flex flex-wrap items-center gap-2">
+          {card.canAttach && (
+            <Button
+              type="button"
+              variant="primary"
+              onClick={() => void onAttach()}
+              disabled={attaching}
             >
-              {viewOnLabel(snapshot.platform)}
-              <ExternalLink className="w-3 h-3" />
-            </a>
+              {attaching ? (
+                <span className="inline-flex items-center gap-2">
+                  <Spinner size="sm" />
+                  Attaching…
+                </span>
+              ) : (
+                "Attach as reference"
+              )}
+            </Button>
+          )}
+          {canUseTranscript && card.transcript && (
+            <Button type="button" variant="secondary" onClick={onUseTranscript}>
+              <span className="inline-flex items-center gap-2">
+                <FileText className="w-4 h-4" />
+                Use transcript
+              </span>
+            </Button>
           )}
         </div>
-      </div>
-
-      {/* Actions — attach OR use transcript */}
-      <div className="flex flex-wrap items-center gap-2">
-        {card.canAttach && (
-          <Button
-            type="button"
-            variant="primary"
-            onClick={() => void onAttach()}
-            disabled={attaching}
-          >
-            {attaching ? (
-              <span className="inline-flex items-center gap-2">
-                <Spinner size="sm" />
-                Attaching…
-              </span>
-            ) : (
-              "Attach as reference"
-            )}
-          </Button>
-        )}
-        {canUseTranscript && card.transcript && (
-          <Button type="button" variant="secondary" onClick={onUseTranscript}>
-            <span className="inline-flex items-center gap-2">
-              <FileText className="w-4 h-4" />
-              Use transcript
-            </span>
-          </Button>
-        )}
       </div>
 
       {!card.canAttach && (
@@ -1620,18 +1928,36 @@ function CampaignPreview({
         </p>
       )}
 
-      {/* Transcript — display-only reflow, one sentence per line; the
-       *  stored transcript itself is never mutated. */}
-      {card.transcript && (
-        <div className="rounded-lg border border-themed bg-black/5 dark:bg-white/5 p-3 max-h-48 overflow-y-auto">
-          <pre
-            data-testid="transcript-text"
-            className="text-xs text-themed-muted whitespace-pre-wrap font-sans"
-          >
-            {normalizeScriptSentences(card.transcript)}
-          </pre>
-        </div>
-      )}
+      <VideoDetailBody
+        id={card.id}
+        source="PUBLIC_CREATOR_VIDEO"
+        platform={platform}
+        posterUrl={posterUrl}
+        postUrl={card.postUrl ?? undefined}
+        title={snapshot.title?.trim() || "Untitled"}
+        subtitle={
+          <>
+            <span className="uppercase tracking-wider">
+              {snapshot.platform ?? "-"}
+            </span>
+            {externalHref && (
+              <a
+                href={externalHref}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1 underline"
+              >
+                {viewOnLabel(snapshot.platform)}
+                <ExternalLink className="w-3 h-3" />
+              </a>
+            )}
+          </>
+        }
+        // No left-column `actions`: this surface's controls live in the
+        // full-width toolbar above.
+        transcript={effectiveTranscript}
+        onStoredTranscript={setStoredTranscript}
+      />
     </div>
   );
 }

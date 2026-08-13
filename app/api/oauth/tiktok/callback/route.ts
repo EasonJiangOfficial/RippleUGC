@@ -5,6 +5,7 @@
 import { NextRequest, after } from "next/server";
 import axios, { isAxiosError } from "axios";
 import { requireSession } from "@/lib/session";
+import { consumeConnectStart } from "@/lib/oauth-connect-start";
 import { prisma } from "@/lib/prisma";
 import { addSeconds } from "date-fns";
 import { encrypt } from "@/lib/encrypt";
@@ -31,6 +32,7 @@ import { recordFingerprintAndEnforce } from "@/lib/connected-account/trial-finge
 import { withRouteAlerts } from "@/lib/alerts/wrappers";
 import { ALERT_SOURCES, ALERT_CODES } from "@/lib/alerts/registry";
 import { reconcileConnectedAccountsIntoPopularCreators } from "@/lib/inspiration/connected-account-popular-sync";
+import { ACCOUNTS_SURFACE_PATH } from "@/lib/accounts-surface";
 
 const TIKTOK_TOKEN_URL = "https://open.tiktokapis.com/v2/oauth/token/";
 const TIKTOK_USER_URL = "https://open.tiktokapis.com/v2/user/info/";
@@ -46,7 +48,7 @@ const TIKTOK_USER_URL = "https://open.tiktokapis.com/v2/user/info/";
  */
 function tiktokFail(req: NextRequest, reason: string): import("next/server").NextResponse {
   logOAuthFailure({ branch: branchForReason(reason), platform: "tiktok", reason });
-  const base = readWizardReturnCookie(req) ?? "/accounts";
+  const base = readWizardReturnCookie(req) ?? ACCOUNTS_SURFACE_PATH;
   const sep = base.includes("?") ? "&" : "?";
   const res = popupCloseOrRedirect(
     req,
@@ -91,6 +93,10 @@ async function tiktokCallbackHandler(req: NextRequest) {
       buildOAuthResumePath("tiktok", resumeCampaignId, readOAuthTransportCookie(req)),
     );
   }
+
+  // A callback ARRIVED — clears the connect-start marker regardless of outcome
+  // (see lib/oauth-connect-start).
+  await consumeConnectStart(userId!, "TIKTOK");
 
   // Defense in depth: only reviewers reach this direct callback.
   // USER and ADMIN are routed to /api/oauth/post-for-me/callback.
@@ -377,10 +383,10 @@ async function tiktokCallbackHandler(req: NextRequest) {
     // the wizard/accounts) — so it uses wizardReturn ?? /accounts, matching the
     // prior always-/accounts behaviour for non-wizard recycled connects.
     const successBase = recycled
-      ? wizardReturn ?? "/accounts"
+      ? wizardReturn ?? ACCOUNTS_SURFACE_PATH
       : ownedCampaignId
         ? `/campaigns/${ownedCampaignId}`
-        : wizardReturn ?? "/accounts";
+        : wizardReturn ?? ACCOUNTS_SURFACE_PATH;
     const successSep = successBase.includes("?") ? "&" : "?";
     const redirect = recycled
       ? `${successBase}${successSep}success=tiktok&notice=trial_recycled`

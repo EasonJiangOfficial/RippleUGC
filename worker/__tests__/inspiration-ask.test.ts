@@ -1,56 +1,55 @@
 /**
- * Tests for worker/inspiration-ask.ts — owner-directed disable, 2026-07-11.
+ * Tests for worker/inspiration-ask.ts — OpenAI Responses Ask path
+ * (2026-07-27: swapped off the Claude Code CLI / subscription billing).
  *
- * The Claude CLI weekly subscription quota is exhausted in prod (recurring
- * `Claude CLI failed (1): You've hit your weekly limit` ×10 in logs), so the
- * "ask agent" job processor is gated off via `INSPIRATION_ASK_DISABLED` in
- * worker/inspiration-ask.ts. This suite proves the disabled behavior:
- *   - The BullMQ Worker is still registered (queue hygiene — jobs still
- *     drain/complete instead of piling up unprocessed in Redis).
- *   - The job processor, when invoked, logs the disabled message and returns
- *     WITHOUT touching Prisma or spawning the Claude CLI.
- *   - `ensureClaudeCli` (the CLI self-install at boot) is also skipped.
+ * Covers:
+ *   - INSPIRATION_ASK_DISABLED kill-switch (queue hygiene preserved, row
+ *     terminated rather than orphaned)
+ *   - Successful answer write-back (citations column never clobbered)
+ *   - Tier → web_search tool grant (generative only)
+ *   - Timeout budgets via AbortSignal.timeout
+ *   - Error semantics (missing key, HTTP failure, rate limit, empty answer)
+ *   - corpusEmpty routing + user-provided video links
+ *   - The 'failed' event handler's final-attempt predicate (BullMQ increments
+ *     attemptsMade BEFORE emitting 'failed')
+ *   - The orphaned-pending-row sweep cron
  *
- * Mocking follows the pattern in popular-creator-metric-refresh.test.ts: stub
- * bullmq/redis-connection/alerts so importing the worker module doesn't try
- * to connect to anything, and capture the processor function passed to
- * `new Worker(...)` so it can be invoked directly in the test.
+ * Mocking: stub bullmq/redis/alerts/node-cron/cron-lock so importing the
+ * worker module doesn't connect to anything or arm a real timer; capture the
+ * processor AND the event handlers passed to `new Worker(...)`. `fetch` is
+ * mocked for the OpenAI Responses call.
  *
- * 2026-07-24 ask-latency fix: `runClaude` moved from synchronous `spawnSync`
- * to async `spawn` (this queue shares its Node process with scrape/enrich —
- * a blocking synchronous CLI call froze the whole process, not just this
- * queue's own slot). `child_process` is mocked here with a fake
- * EventEmitter-based child process (`makeFakeChild`/`mockSpawnDefault`/
- * `mockSpawnOnce`) instead of a plain return value, since the real code now
- * subscribes to `stdout`/`stderr`/`close`/`error` events rather than reading
- * a synchronous return value.
+ * Gate facts: existing test file for worker/inspiration-ask.ts (vitest only).
+ * No data files. User instruction: "keep web".
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { existsSync } from "fs";
-import { tmpdir } from "os";
-import { EventEmitter } from "events";
 
-// The disable flag now lives in lib/feature-flags.ts (shared with
-// app/api/inspiration/ask/route.ts, which must NOT import worker code — see
-// app/api/inspiration/ask/__tests__/route.test.ts for the route-side half of
-// this same flag's coverage). Mocked here (mutable) so this suite controls
-// it directly instead of depending on the real hardcoded value.
 const featureFlags = vi.hoisted(() => ({ INSPIRATION_ASK_DISABLED: true }));
 vi.mock("@/lib/feature-flags", () => featureFlags);
 
-// ─── Capture the processor fn passed to `new Worker(name, processor, opts)` ─
 const capturedWorkerArgs = vi.hoisted(() => ({
   name: undefined as string | undefined,
   processor: undefined as ((job: unknown) => unknown) | undefined,
+  opts: undefined as Record<string, unknown> | undefined,
+  // Event handlers registered via worker.on(...) — the 'failed' one owns the
+  // row's terminal state, so it needs to be reachable from a test.
+  events: new Map<string, (...args: unknown[]) => unknown>(),
 }));
 
 vi.mock("bullmq", () => ({
   Worker: class {
-    constructor(name: string, processor: (job: unknown) => unknown) {
+    constructor(
+      name: string,
+      processor: (job: unknown) => unknown,
+      opts?: Record<string, unknown>,
+    ) {
       capturedWorkerArgs.name = name;
       capturedWorkerArgs.processor = processor;
+      capturedWorkerArgs.opts = opts;
+      capturedWorkerArgs.events.clear();
     }
-    on() {
+    on(event: string, handler: (...args: unknown[]) => unknown) {
+      capturedWorkerArgs.events.set(event, handler);
       return this;
     }
   },
@@ -59,14 +58,35 @@ vi.mock("bullmq", () => ({
   },
 }));
 
+// node-cron: the orphan sweep registers a schedule at module load. Capture it
+// instead of arming a real timer in the test process.
+const cronMock = vi.hoisted(() => ({
+  schedule: vi.fn((_expr: string, _fn: () => void) => ({ stop: vi.fn() })),
+}));
+vi.mock("node-cron", () => ({ default: cronMock, ...cronMock }));
+
+// Redis distributed cron lock — run the body inline so a test can drive the
+// sweep through exactly the path production uses.
+const withCronLockMock = vi.hoisted(() =>
+  vi.fn(
+    async (
+      _name: string,
+      _ttlMs: number,
+      fn: () => Promise<unknown>,
+    ): Promise<{ ran: boolean; result?: unknown }> => ({
+      ran: true,
+      result: await fn(),
+    }),
+  ),
+);
+vi.mock("@/lib/cron-lock", () => ({ withCronLock: withCronLockMock }));
+
 vi.mock("@/lib/redis-connection", () => ({
   getWorkerConnection: () => ({}),
   getRedisConnection: () => ({}),
 }));
 
 vi.mock("@/lib/alerts/wrappers", () => ({
-  // withWorkerAlerts wraps the processor in real code — pass the inner fn
-  // straight through so the capture above sees the *actual* processor.
   withWorkerAlerts: (_cfg: unknown, fn: unknown) => fn,
   attachWorkerEventAlerts: vi.fn(),
 }));
@@ -79,14 +99,27 @@ vi.mock("@/lib/alerts/registry", () => ({
 const prismaMock = vi.hoisted(() => ({
   trendAskQuery: {
     findUnique: vi.fn(),
+    findMany: vi.fn(),
     update: vi.fn(),
+    updateMany: vi.fn(),
   },
 }));
 vi.mock("@/lib/prisma", () => ({ prisma: prismaMock }));
 
-vi.mock("@/lib/queue", () => ({
-  inspirationAskQueue: { add: vi.fn() },
+interface FakeQueuedJob {
+  getState: () => Promise<string>;
+}
+const queueMock = vi.hoisted(() => ({
+  inspirationAskQueue: {
+    add: vi.fn(),
+    getJob: vi.fn(),
+    // Mirrors lib/queue.ts's inspirationAskQueue defaultJobOptions. The worker
+    // DERIVES its orphan window from this rather than hand-copying `2`, so the
+    // mock has to carry it or the derivation silently collapses to 1 attempt.
+    defaultJobOptions: { attempts: 2 },
+  },
 }));
+vi.mock("@/lib/queue", () => queueMock);
 
 const buildAskUserPromptMock = vi.hoisted(() => vi.fn(() => "user prompt"));
 const buildAskSystemPromptMock = vi.hoisted(() =>
@@ -127,99 +160,62 @@ const askLinksMock = vi.hoisted(() => ({
 }));
 vi.mock("@/lib/inspiration/ask-links", () => askLinksMock);
 
-const buildInspirationAskChildEnvMock = vi.hoisted(() =>
-  vi.fn((sourceEnv: NodeJS.ProcessEnv) => ({ ...sourceEnv })),
+const meterUsageMock = vi.hoisted(() =>
+  vi.fn().mockResolvedValue({ ok: true }),
 );
-vi.mock("@/lib/claude/child-env", () => ({
-  buildClaudeChildEnv: vi.fn(() => ({})),
-  buildInspirationAskChildEnv: buildInspirationAskChildEnvMock,
+vi.mock("@/lib/usage/meter", () => ({ meterUsage: meterUsageMock }));
+vi.mock("@/lib/usage/attribution", () => ({
+  systemAttributionKey: (reason: string) => `system:${reason}`,
+  userAttributionKey: (id: string) => `user:${id}`,
 }));
 
-// child_process — the actual Claude CLI spawn + the `ensureClaudeCli`
-// self-install both go through here. Mocked so we can assert neither ever
-// fires while the ask agent is disabled.
-//
-// `spawn` (not `spawnSync` — 2026-07-24 ask-latency fix) is mocked as a fake
-// EventEmitter-based child process: real `child_process.spawn` returns
-// immediately with `.stdout`/`.stderr`/`.on("close"/"error")` event streams,
-// so the fake must too. Events are emitted via `queueMicrotask` so they fire
-// *after* `runClaude` has synchronously attached its listeners (mirrors the
-// real ordering — `spawn()` returns before any data/close events can occur).
-const execSyncMock = vi.hoisted(() => vi.fn());
-const spawnMock = vi.hoisted(() => vi.fn());
-vi.mock("child_process", () => ({
-  execSync: execSyncMock,
-  spawn: spawnMock,
-}));
+const fetchMock = vi.hoisted(() => vi.fn());
+vi.stubGlobal("fetch", fetchMock);
 
-interface FakeChild extends EventEmitter {
-  stdout: EventEmitter;
-  stderr: EventEmitter;
-  pid: number;
-}
-
-function makeFakeChild(pid = 4242): FakeChild {
-  const child = new EventEmitter() as FakeChild;
-  child.stdout = new EventEmitter();
-  child.stderr = new EventEmitter();
-  child.pid = pid;
-  return child;
-}
-
-/**
- * Configure `spawn(...)` (persistently, like the old `spawnSyncMock
- * .mockReturnValue`) to simulate one successful CLI run: emits stdout/stderr
- * then closes with `code` (default 0), deferred to a microtask so it fires
- * after the real code's listeners are attached.
- */
-function mockSpawnDefault(
-  opts: { stdout?: string; stderr?: string; code?: number } = {},
-): void {
-  spawnMock.mockImplementation(() => {
-    const child = makeFakeChild();
-    queueMicrotask(() => {
-      if (opts.stdout) child.stdout.emit("data", Buffer.from(opts.stdout));
-      if (opts.stderr) child.stderr.emit("data", Buffer.from(opts.stderr));
-      child.emit("close", opts.code ?? 0);
-    });
-    return child;
+function mockOpenAiSuccess(
+  answer = "Answer.",
+  opts?: { input?: number; output?: number },
+) {
+  fetchMock.mockResolvedValue({
+    ok: true,
+    status: 200,
+    text: async () =>
+      JSON.stringify({
+        output_text: answer,
+        usage: {
+          input_tokens: opts?.input ?? 100,
+          output_tokens: opts?.output ?? 50,
+        },
+      }),
   });
 }
 
-/** One-shot version of `mockSpawnDefault` — like `mockReturnValueOnce`. */
-function mockSpawnOnce(
-  opts: { stdout?: string; stderr?: string; code?: number } = {},
-): void {
-  spawnMock.mockImplementationOnce(() => {
-    const child = makeFakeChild();
-    queueMicrotask(() => {
-      if (opts.stdout) child.stdout.emit("data", Buffer.from(opts.stdout));
-      if (opts.stderr) child.stderr.emit("data", Buffer.from(opts.stderr));
-      child.emit("close", opts.code ?? 0);
-    });
-    return child;
+function mockOpenAiHttpError(status: number, body: string) {
+  fetchMock.mockResolvedValue({
+    ok: false,
+    status,
+    text: async () => body,
   });
 }
 
-describe("worker/inspiration-ask — disabled by owner (Claude CLI quota)", () => {
+describe("worker/inspiration-ask — OpenAI Responses path", () => {
+  const prevKey = process.env.OPENAI_API_KEY;
+
   beforeEach(() => {
     vi.resetModules();
     vi.clearAllMocks();
     featureFlags.INSPIRATION_ASK_DISABLED = true;
-    // Sane default for every test that doesn't care about ensureClaudeCli's
-    // own branching: CLI found, version matches the pin, so ensureClaudeCli
-    // is a silent no-op (no install, no warnings) and doesn't pollute
-    // unrelated tests. The dedicated "ensureClaudeCli — pinned install
-    // version" describe below overrides this per-test with its own
-    // mockImplementation to exercise the other branches.
-    execSyncMock.mockImplementation((cmd: string) => {
-      if (cmd === "claude --version") return "2.1.218\n";
-      return "";
-    });
-    // Sane default so any test that reaches runClaude without configuring
-    // its own spawn behavior still gets a well-formed successful response
-    // instead of hanging forever waiting for a 'close' event.
-    mockSpawnDefault({ stdout: "Answer." });
+    process.env.OPENAI_API_KEY = "sk-test-ask";
+    mockOpenAiSuccess("Answer.");
+    classifyAskModelTierMock.mockReturnValue("generative");
+    prismaMock.trendAskQuery.updateMany.mockResolvedValue({ count: 1 });
+    prismaMock.trendAskQuery.findMany.mockResolvedValue([]);
+    queueMock.inspirationAskQueue.getJob.mockResolvedValue(undefined);
+  });
+
+  afterEach(() => {
+    if (prevKey === undefined) delete process.env.OPENAI_API_KEY;
+    else process.env.OPENAI_API_KEY = prevKey;
   });
 
   it("registers the BullMQ worker (queue hygiene preserved)", async () => {
@@ -228,240 +224,160 @@ describe("worker/inspiration-ask — disabled by owner (Claude CLI quota)", () =
     expect(capturedWorkerArgs.processor).toBeTypeOf("function");
   });
 
-  it("does not call ensureClaudeCli's self-install at boot", async () => {
-    await import("@/worker/inspiration-ask");
-    // ensureClaudeCli's only real side effect is execSync("which claude" /
-    // npm install). Neither should ever run while disabled.
-    expect(execSyncMock).not.toHaveBeenCalled();
-  });
-
-  it("logs the disabled message and returns without touching Prisma or spawning the Claude CLI when a job is processed", async () => {
+  it("logs the disabled message and returns without retrieving or calling OpenAI when a job is processed", async () => {
     const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
     await import("@/worker/inspiration-ask");
 
-    const fakeJob = {
+    const result = await capturedWorkerArgs.processor!({
       id: "job-1",
       data: {
         askQueryId: "ask-1",
         question: "What formats are trending?",
         context: { videoBlocks: [] },
       },
-    };
-
-    const result = await capturedWorkerArgs.processor!(fakeJob);
+    });
 
     expect(result).toBeUndefined();
     expect(logSpy).toHaveBeenCalledWith(
-      "[inspiration-ask] disabled by owner 2026-07-11 (Claude CLI quota)",
+      "[inspiration-ask] disabled by owner kill-switch (INSPIRATION_ASK_DISABLED)",
     );
-    // The real ask path — DB lookup then Claude CLI spawn then DB write —
-    // must never run.
     expect(prismaMock.trendAskQuery.findUnique).not.toHaveBeenCalled();
-    expect(prismaMock.trendAskQuery.update).not.toHaveBeenCalled();
-    expect(spawnMock).not.toHaveBeenCalled();
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    logSpy.mockRestore();
+  });
+
+  // ORPHAN FIX (2026-07-31). This branch used to return WITHOUT writing the
+  // row, so the job completed "successfully" and the row stayed `pending`
+  // forever — nothing else in the repo ever writes this table. The assertion
+  // that Prisma was untouched has been deliberately narrowed (above) to "no
+  // retrieval read", because terminating the row is now the point.
+  it("terminates the row instead of orphaning it in `pending` when the kill-switch swallows a job", async () => {
+    const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
+    const mod = await import("@/worker/inspiration-ask");
+
+    await capturedWorkerArgs.processor!({
+      id: "job-disabled",
+      data: {
+        askQueryId: "ask-disabled",
+        question: "What formats are trending?",
+        context: { videoBlocks: [] },
+      },
+    });
+
+    expect(prismaMock.trendAskQuery.updateMany).toHaveBeenCalledWith({
+      // Guarded on `pending` so a row that raced to `done` is never
+      // overwritten with a canned message.
+      where: { id: "ask-disabled", status: "pending" },
+      data: { status: "failed", answer: mod.DISABLED_ANSWER },
+    });
+    // "Temporarily unavailable", not "ran into a problem" — nothing failed.
+    expect(mod.DISABLED_ANSWER).not.toBe(mod.FAILED_ANSWER);
+    expect(mod.DISABLED_ANSWER).toMatch(/temporarily unavailable/i);
 
     logSpy.mockRestore();
   });
 
   it("processes the real ask path once the flag flips back to false", async () => {
-    // Automated mutation check: the same fake job that short-circuits above
-    // must reach Prisma once disabled flips off.
     featureFlags.INSPIRATION_ASK_DISABLED = false;
     prismaMock.trendAskQuery.findUnique.mockResolvedValue(null);
     await import("@/worker/inspiration-ask");
 
-    const fakeJob = {
+    await capturedWorkerArgs.processor!({
       id: "job-2",
       data: {
         askQueryId: "ask-2",
         question: "What formats are trending?",
         context: { videoBlocks: [] },
       },
-    };
+    });
 
-    await capturedWorkerArgs.processor!(fakeJob);
-
-    // Real path reached: the row lookup fires (and, per the real code, the
-    // job returns early because the row is null — but the point is it got
-    // past the disabled guard this time).
     expect(prismaMock.trendAskQuery.findUnique).toHaveBeenCalledWith({
       where: { id: "ask-2" },
-      select: { id: true, status: true },
+      select: { id: true, status: true, userId: true },
     });
   });
 
-  it("writes back only {answer, status} — the update can never clobber the citations persisted at creation time", async () => {
-    // Regression guard for the Ask-citations persistence fix: citations are
-    // written ONCE, by the POST route's create() call, at row-creation time.
-    // This worker update must never include a `citations` key — Prisma
-    // leaves unspecified columns untouched, so simulating
-    // create-with-citations -> this update -> citations must still read back
-    // exactly what was created. We can't spin up a real DB in this unit
-    // suite, so the guard here is: assert the exact update payload shape has
-    // no `citations` key at all (a mutation that added `citations: null` or
-    // `citations: undefined` to the update call would go RED against this
-    // assertion, since toHaveBeenCalledWith requires an exact key match).
+  it("writes back only {answer, status} — never clobbers citations", async () => {
     featureFlags.INSPIRATION_ASK_DISABLED = false;
-    const persistedCitations = [
-      {
-        kind: "video",
-        index: 1,
-        trendVideoId: "v1",
-        postUrl: "https://t/1",
-        platform: "TIKTOK",
-        creatorHandle: "alice",
-        hook: "hook",
-        format: null,
-        thumbnailUrl: null,
-        viewCount: 1,
-        likeCount: 1,
-        source: "TREND_VIDEO",
-      },
-    ];
-    // Simulates the row as created by POST /api/inspiration/ask with
-    // citations already persisted (findUnique's select in the real code only
-    // reads {id, status}, but the row conceptually carries citations set at
-    // create time — this asserts the worker's update never re-touches it).
     prismaMock.trendAskQuery.findUnique.mockResolvedValue({
       id: "ask-3",
       status: "pending",
+      userId: "user-3",
     });
-    prismaMock.trendAskQuery.update.mockResolvedValue({
-      id: "ask-3",
-      status: "done",
-      citations: persistedCitations, // Prisma would return the untouched column
-    });
-    mockSpawnDefault({ stdout: "Grounded answer citing [1]." });
+    prismaMock.trendAskQuery.update.mockResolvedValue({});
+    mockOpenAiSuccess("Grounded answer citing [1].");
     await import("@/worker/inspiration-ask");
 
-    const fakeJob = {
+    await capturedWorkerArgs.processor!({
       id: "job-3",
       data: {
         askQueryId: "ask-3",
         question: "What hooks work?",
         context: { videoBlocks: ["[1] a video"] },
       },
-    };
+    });
 
-    await capturedWorkerArgs.processor!(fakeJob);
-
-    expect(prismaMock.trendAskQuery.update).toHaveBeenCalledTimes(1);
     expect(prismaMock.trendAskQuery.update).toHaveBeenCalledWith({
       where: { id: "ask-3" },
       data: { answer: "Grounded answer citing [1].", status: "done" },
     });
-    // Explicit negative assertion: no citations key anywhere in the call.
     const updateCall = prismaMock.trendAskQuery.update.mock.calls[0][0];
     expect(Object.keys(updateCall.data)).not.toContain("citations");
   });
 
-  describe("ensureClaudeCli — pinned install version (2026-07-24 security fix)", () => {
-    afterEach(() => {
-      // vi.clearAllMocks() (outer beforeEach) does NOT reset a custom
-      // mockImplementation — only calls/results. Reset explicitly so a
-      // throwing "which claude" stub from one test never bleeds into the
-      // next test in this suite.
-      execSyncMock.mockReset();
+  it("extracts answer from output[] message parts when output_text is absent (raw REST shape)", async () => {
+    featureFlags.INSPIRATION_ASK_DISABLED = false;
+    prismaMock.trendAskQuery.findUnique.mockResolvedValue({
+      id: "ask-walk",
+      status: "pending",
+      userId: "user-walk",
+    });
+    prismaMock.trendAskQuery.update.mockResolvedValue({});
+    fetchMock.mockResolvedValue({
+      ok: true,
+      status: 200,
+      text: async () =>
+        JSON.stringify({
+          output: [
+            { type: "web_search_call", id: "ws_1", status: "completed" },
+            {
+              type: "message",
+              content: [
+                { type: "output_text", text: "Walked answer from output[]." },
+              ],
+            },
+          ],
+          usage: { input_tokens: 10, output_tokens: 5 },
+        }),
+    });
+    await import("@/worker/inspiration-ask");
+
+    await capturedWorkerArgs.processor!({
+      id: "job-walk",
+      data: {
+        askQueryId: "ask-walk",
+        question: "What's new?",
+        context: { videoBlocks: [] },
+      },
     });
 
-    const PINNED_INSTALL_CMD = "npm install -g @anthropic-ai/claude-code@2.1.218";
-    const PINNED_INSTALL_OPTS = { stdio: "inherit" };
-
-    function expectNoInstall() {
-      expect(execSyncMock).not.toHaveBeenCalledWith(
-        PINNED_INSTALL_CMD,
-        expect.anything(),
-      );
-    }
-    function expectPinnedInstall() {
-      expect(execSyncMock).toHaveBeenCalledWith(
-        PINNED_INSTALL_CMD,
-        PINNED_INSTALL_OPTS,
-      );
-    }
-
-    it("(a) found + matching version → no install command executed", async () => {
-      featureFlags.INSPIRATION_ASK_DISABLED = false;
-      execSyncMock.mockImplementation((cmd: string) => {
-        if (cmd === "which claude") return "";
-        if (cmd === "claude --version") return "2.1.218\n";
-        return "";
-      });
-      await import("@/worker/inspiration-ask");
-
-      expect(execSyncMock).toHaveBeenCalledWith("which claude", {
-        stdio: "ignore",
-      });
-      expect(execSyncMock).toHaveBeenCalledWith("claude --version", {
-        encoding: "utf8",
-      });
-      expectNoInstall();
-    });
-
-    it("(b) found + mismatched version → pinned install executed (fail toward the pin)", async () => {
-      featureFlags.INSPIRATION_ASK_DISABLED = false;
-      execSyncMock.mockImplementation((cmd: string) => {
-        if (cmd === "which claude") return "";
-        if (cmd === "claude --version") return "1.0.0\n";
-        return "";
-      });
-      await import("@/worker/inspiration-ask");
-
-      expectPinnedInstall();
-    });
-
-    it("(c) found + garbage/unparseable --version output → pinned install executed", async () => {
-      featureFlags.INSPIRATION_ASK_DISABLED = false;
-      execSyncMock.mockImplementation((cmd: string) => {
-        if (cmd === "which claude") return "";
-        if (cmd === "claude --version") return "not a version string at all";
-        return "";
-      });
-      await import("@/worker/inspiration-ask");
-
-      expectPinnedInstall();
-    });
-
-    it("(c') the version-check command itself throwing → pinned install executed (fail toward the pin)", async () => {
-      featureFlags.INSPIRATION_ASK_DISABLED = false;
-      execSyncMock.mockImplementation((cmd: string) => {
-        if (cmd === "which claude") return "";
-        if (cmd === "claude --version") throw new Error("ENOENT");
-        return "";
-      });
-      await import("@/worker/inspiration-ask");
-
-      expectPinnedInstall();
-    });
-
-    it("(d) missing CLI → pinned install executed (existing behavior)", async () => {
-      featureFlags.INSPIRATION_ASK_DISABLED = false;
-      execSyncMock.mockImplementation((cmd: string) => {
-        if (cmd === "which claude") {
-          throw new Error("not found");
-        }
-        return "";
-      });
-      await import("@/worker/inspiration-ask");
-
-      expectPinnedInstall();
-      // The missing-CLI branch never runs a version check at all.
-      expect(execSyncMock).not.toHaveBeenCalledWith(
-        "claude --version",
-        expect.anything(),
-      );
+    expect(prismaMock.trendAskQuery.update).toHaveBeenCalledWith({
+      where: { id: "ask-walk" },
+      data: { answer: "Walked answer from output[].", status: "done" },
     });
   });
 
-  describe("corpusEmpty routing — answers from the agent instead of a canned refusal (2026-07-24, verifier M1)", () => {
+  describe("corpusEmpty routing", () => {
     async function runWithCorpusEmpty(corpusEmpty: boolean | undefined) {
       featureFlags.INSPIRATION_ASK_DISABLED = false;
       prismaMock.trendAskQuery.findUnique.mockResolvedValue({
         id: "ask-empty",
         status: "pending",
+        userId: "user-empty",
       });
       prismaMock.trendAskQuery.update.mockResolvedValue({});
-      mockSpawnDefault({ stdout: "Answer." });
+      mockOpenAiSuccess("Answer.");
       await import("@/worker/inspiration-ask");
       await capturedWorkerArgs.processor!({
         id: "job-empty",
@@ -478,11 +394,11 @@ describe("worker/inspiration-ask — disabled by owner (Claude CLI quota)", () =
       await runWithCorpusEmpty(true);
       expect(classifyAskModelTierMock).toHaveBeenCalledWith(
         "What's trending in this niche?",
-        { hasVideoLinks: false, emptyCorpus: true },
+        { hasVideoLinks: false, emptyCorpus: true, hasCorpusContext: false },
       );
     });
 
-    it("threads ASK_EMPTY_CORPUS_NOTE into buildAskUserPrompt's 4th argument when corpusEmpty is set", async () => {
+    it("threads ASK_EMPTY_CORPUS_NOTE into buildAskUserPrompt when corpusEmpty is set", async () => {
       await runWithCorpusEmpty(true);
       expect(buildAskUserPromptMock).toHaveBeenCalledWith(
         "What's trending in this niche?",
@@ -492,11 +408,11 @@ describe("worker/inspiration-ask — disabled by owner (Claude CLI quota)", () =
       );
     });
 
-    it("passes emptyCorpus: false and no context note when corpusEmpty is absent from the job", async () => {
+    it("passes emptyCorpus: false and no context note when corpusEmpty is absent", async () => {
       await runWithCorpusEmpty(undefined);
       expect(classifyAskModelTierMock).toHaveBeenCalledWith(
         "What's trending in this niche?",
-        { hasVideoLinks: false, emptyCorpus: false },
+        { hasVideoLinks: false, emptyCorpus: false, hasCorpusContext: false },
       );
       expect(buildAskUserPromptMock).toHaveBeenCalledWith(
         "What's trending in this niche?",
@@ -507,9 +423,8 @@ describe("worker/inspiration-ask — disabled by owner (Claude CLI quota)", () =
     });
   });
 
-  describe("model pin + routing (2026-07-23 owner directive, extended 2026-07-24 for the creative tier)", () => {
+  describe("model + web_search routing", () => {
     async function runOnce(
-      question: string,
       tier: "generative" | "creative" | "lookup",
       askQueryId = "ask-4",
     ) {
@@ -518,62 +433,241 @@ describe("worker/inspiration-ask — disabled by owner (Claude CLI quota)", () =
       prismaMock.trendAskQuery.findUnique.mockResolvedValue({
         id: askQueryId,
         status: "pending",
+        userId: `user-${askQueryId}`,
       });
       prismaMock.trendAskQuery.update.mockResolvedValue({});
-      mockSpawnDefault({ stdout: "Answer." });
+      mockOpenAiSuccess("Answer.");
       await import("@/worker/inspiration-ask");
       await capturedWorkerArgs.processor!({
         id: `job-${askQueryId}`,
-        data: { askQueryId, question, context: { videoBlocks: [] } },
+        data: {
+          askQueryId,
+          question: "irrelevant — tier is forced by the mock",
+          context: { videoBlocks: [] },
+        },
       });
+      const [, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+      return JSON.parse(String(init.body)) as {
+        model: string;
+        instructions: string;
+        input: string;
+        tools?: Array<{ type: string }>;
+        reasoning?: { effort: string };
+      };
     }
 
-    it("pins the CLI invocation with an explicit --model flag", async () => {
-      await runOnce("What hooks work?", "generative");
-
-      expect(spawnMock).toHaveBeenCalledTimes(1);
-      const [bin, args] = spawnMock.mock.calls[0];
-      expect(bin).toBe("claude");
-      const modelFlagIndex = args.indexOf("--model");
-      expect(modelFlagIndex).toBeGreaterThan(-1);
-      // A real, resolvable model value — never left to the CLI's own default.
-      expect(typeof args[modelFlagIndex + 1]).toBe("string");
-      expect(args[modelFlagIndex + 1].length).toBeGreaterThan(0);
+    it("pins every tier to gpt-5.6-luna", async () => {
+      for (const tier of ["generative", "creative", "lookup"] as const) {
+        vi.clearAllMocks();
+        mockOpenAiSuccess("Answer.");
+        const body = await runOnce(tier, `ask-model-${tier}`);
+        expect(body.model).toBe("gpt-5.6-luna");
+      }
     });
 
-    it("routes a GENERATIVE-tier ask to the Sonnet model id", async () => {
-      await runOnce("How can I adapt this hook for my niche?", "generative");
-      const args = spawnMock.mock.calls[0][1];
-      expect(args[args.indexOf("--model") + 1]).toBe("claude-sonnet-5");
+    // Owner instruction 2026-07-31, SECOND revision the same day: "For Luna
+    // maybe don't use max. Use high or something." The first revision ("use
+    // gpt 5.6 luna on max", #1209) is what this test originally pinned; that
+    // pin is deliberately being reversed here, not accidentally dropped.
+    //
+    // The assertion stays because the ORIGINAL reason for it still holds: the
+    // effort is as much the instruction as the model id, and without a pin a
+    // future edit could drop the reasoning block entirely and silently fall
+    // back to the API default. Only the pinned VALUE changed.
+    it("sends reasoning: { effort: 'high' } on every tier", async () => {
+      for (const tier of ["generative", "creative", "lookup"] as const) {
+        vi.clearAllMocks();
+        mockOpenAiSuccess("Answer.");
+        const body = await runOnce(tier, `ask-effort-${tier}`);
+        expect(body.reasoning).toEqual({ effort: "high" });
+      }
     });
 
-    it("routes a CREATIVE-tier ask to the Sonnet model id too (only the tool grant differs from generative)", async () => {
-      await runOnce("Write me 5 hooks", "creative");
-      const args = spawnMock.mock.calls[0][1];
-      expect(args[args.indexOf("--model") + 1]).toBe("claude-sonnet-5");
+    it("generative requests include tools: [{ type: 'web_search' }]", async () => {
+      const body = await runOnce("generative", "ask-web-1");
+      expect(body.tools).toEqual([{ type: "web_search" }]);
     });
 
-    it("routes a LOOKUP-tier ask to the Haiku model id", async () => {
-      await runOnce("What's trending this week?", "lookup");
-      const args = spawnMock.mock.calls[0][1];
-      expect(args[args.indexOf("--model") + 1]).toBe(
-        "claude-haiku-4-5-20251001",
+    it("creative and lookup requests omit tools entirely", async () => {
+      for (const tier of ["creative", "lookup"] as const) {
+        vi.clearAllMocks();
+        mockOpenAiSuccess("Answer.");
+        const body = await runOnce(tier, `ask-noweb-${tier}`);
+        expect(body.tools).toBeUndefined();
+      }
+    });
+
+    it("sends system prompt as instructions and user prompt as input", async () => {
+      const body = await runOnce("lookup", "ask-prompts");
+      expect(body.instructions).toBe("system prompt");
+      expect(body.input).toBe("user prompt");
+      expect(buildAskSystemPromptMock).toHaveBeenCalledWith("lookup");
+    });
+
+    it("POSTs to the OpenAI Responses endpoint with Bearer auth", async () => {
+      await runOnce("lookup", "ask-auth");
+      const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+      expect(url).toBe("https://api.openai.com/v1/responses");
+      expect(init.method).toBe("POST");
+      expect((init.headers as Record<string, string>).Authorization).toBe(
+        "Bearer sk-test-ask",
       );
     });
 
-    it("builds the system prompt for the classified tier (per-tier prompts)", async () => {
-      await runOnce("What's trending this week?", "lookup");
-      expect(buildAskSystemPromptMock).toHaveBeenCalledWith("lookup");
+    it("meters usage after a successful response", async () => {
+      featureFlags.INSPIRATION_ASK_DISABLED = false;
+      classifyAskModelTierMock.mockReturnValueOnce("lookup");
+      prismaMock.trendAskQuery.findUnique.mockResolvedValue({
+        id: "ask-meter",
+        status: "pending",
+        userId: "user-ask-meter",
+      });
+      prismaMock.trendAskQuery.update.mockResolvedValue({});
+      mockOpenAiSuccess("Answer.", { input: 111, output: 22 });
+      await import("@/worker/inspiration-ask");
+      await capturedWorkerArgs.processor!({
+        id: "job-ask-meter",
+        data: {
+          askQueryId: "ask-meter",
+          question: "irrelevant",
+          context: { videoBlocks: [] },
+        },
+      });
+      expect(meterUsageMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          attributionKey: "user:user-ask-meter",
+          userId: "user-ask-meter",
+          provider: "openai",
+          operation: "chat",
+          model: "gpt-5.6-luna",
+          unit: "input_token",
+          quantity: 111,
+        }),
+      );
+      expect(meterUsageMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          unit: "output_token",
+          quantity: 22,
+        }),
+      );
+    });
 
-      vi.clearAllMocks();
-      mockSpawnDefault({ stdout: "Answer." });
-      await runOnce("Write me 5 hooks", "creative", "ask-4b");
-      expect(buildAskSystemPromptMock).toHaveBeenCalledWith("creative");
+    describe("F7: web_search tool-call metering", () => {
+      async function runGenerativeWithBody(
+        body: Record<string, unknown>,
+        askQueryId = "ask-f7",
+      ) {
+        featureFlags.INSPIRATION_ASK_DISABLED = false;
+        classifyAskModelTierMock.mockReturnValueOnce("generative");
+        prismaMock.trendAskQuery.findUnique.mockResolvedValue({
+          id: askQueryId,
+          status: "pending",
+          userId: `user-${askQueryId}`,
+        });
+        prismaMock.trendAskQuery.update.mockResolvedValue({});
+        fetchMock.mockResolvedValue({
+          ok: true,
+          status: 200,
+          text: async () => JSON.stringify(body),
+        });
+        await import("@/worker/inspiration-ask");
+        await capturedWorkerArgs.processor!({
+          id: `job-${askQueryId}`,
+          data: {
+            askQueryId,
+            question: "irrelevant — tier is forced by the mock",
+            context: { videoBlocks: [] },
+          },
+        });
+      }
 
-      vi.clearAllMocks();
-      mockSpawnDefault({ stdout: "Answer." });
-      await runOnce("What's the latest trend?", "generative", "ask-4c");
-      expect(buildAskSystemPromptMock).toHaveBeenCalledWith("generative");
+      it("meters the REAL web_search_call count when output[] is usable", async () => {
+        await runGenerativeWithBody({
+          output_text: "Answer.",
+          usage: { input_tokens: 10, output_tokens: 5 },
+          output: [
+            { type: "web_search_call" },
+            { type: "web_search_call" },
+            { type: "message", content: [{ type: "output_text", text: "Answer." }] },
+          ],
+        });
+
+        expect(meterUsageMock).toHaveBeenCalledWith(
+          expect.objectContaining({
+            provider: "openai",
+            operation: "chat",
+            model: "gpt-5.6-luna",
+            unit: "web_search_call",
+            quantity: 2,
+            estimatedQty: false,
+          }),
+        );
+      });
+
+      it("meters a REAL zero count when output[] is usable but contains no web_search_call items", async () => {
+        await runGenerativeWithBody({
+          output_text: "Answer.",
+          usage: { input_tokens: 10, output_tokens: 5 },
+          output: [
+            { type: "message", content: [{ type: "output_text", text: "Answer." }] },
+          ],
+        });
+
+        expect(meterUsageMock).toHaveBeenCalledWith(
+          expect.objectContaining({
+            unit: "web_search_call",
+            quantity: 0,
+            estimatedQty: false,
+          }),
+        );
+      });
+
+      it("falls back to metering the GRANT (quantity 1, estimated) when output[] is absent", async () => {
+        // mockOpenAiSuccess's default shape (output_text only, no output[])
+        // is exactly the real-world case that can't yield a per-call count.
+        await runGenerativeWithBody({
+          output_text: "Answer.",
+          usage: { input_tokens: 10, output_tokens: 5 },
+        });
+
+        expect(meterUsageMock).toHaveBeenCalledWith(
+          expect.objectContaining({
+            unit: "web_search_call",
+            quantity: 1,
+            estimatedQty: true,
+          }),
+        );
+      });
+
+      it("never meters web_search_call for creative or lookup tiers (no tool was ever granted)", async () => {
+        for (const tier of ["creative", "lookup"] as const) {
+          vi.clearAllMocks();
+          featureFlags.INSPIRATION_ASK_DISABLED = false;
+          classifyAskModelTierMock.mockReturnValueOnce(tier);
+          const askQueryId = `ask-f7-${tier}`;
+          prismaMock.trendAskQuery.findUnique.mockResolvedValue({
+            id: askQueryId,
+            status: "pending",
+            userId: `user-${askQueryId}`,
+          });
+          prismaMock.trendAskQuery.update.mockResolvedValue({});
+          mockOpenAiSuccess("Answer.");
+          await import("@/worker/inspiration-ask");
+          await capturedWorkerArgs.processor!({
+            id: `job-${askQueryId}`,
+            data: {
+              askQueryId,
+              question: "irrelevant — tier is forced by the mock",
+              context: { videoBlocks: [] },
+            },
+          });
+
+          const webSearchCalls = meterUsageMock.mock.calls.filter(
+            ([arg]) => (arg as { unit?: string }).unit === "web_search_call",
+          );
+          expect(webSearchCalls).toHaveLength(0);
+        }
+      });
     });
 
     it("classifies with hasVideoLinks derived from the job's videoUrls", async () => {
@@ -581,9 +675,10 @@ describe("worker/inspiration-ask — disabled by owner (Claude CLI quota)", () =
       prismaMock.trendAskQuery.findUnique.mockResolvedValue({
         id: "ask-5b",
         status: "pending",
+        userId: "user-test",
       });
       prismaMock.trendAskQuery.update.mockResolvedValue({});
-      mockSpawnDefault({ stdout: "Answer." });
+      mockOpenAiSuccess("Answer.");
       await import("@/worker/inspiration-ask");
 
       await capturedWorkerArgs.processor!({
@@ -598,278 +693,423 @@ describe("worker/inspiration-ask — disabled by owner (Claude CLI quota)", () =
 
       expect(classifyAskModelTierMock).toHaveBeenCalledWith(
         "What's trending?",
-        { hasVideoLinks: true, emptyCorpus: false },
+        { hasVideoLinks: true, emptyCorpus: false, hasCorpusContext: false },
       );
     });
-  });
 
-  describe("web access — generative tier only (owner: outside information)", () => {
-    async function runTier(
-      tier: "generative" | "creative" | "lookup",
-      askQueryId: string,
-    ): Promise<{
-      args: string[];
-      opts: { cwd?: string; env?: unknown; detached?: boolean };
-    }> {
+    // 2026-07-31 corpus-first fix: when retrieval produced citations, the
+    // worker says so, and a soft-freshness cue can no longer buy a web grant
+    // for a question the corpus already answered (see
+    // lib/inspiration/ask.ts#classifyAskModelTier's hasCorpusContext).
+    it("classifies with hasCorpusContext: true when the job carries corpus blocks", async () => {
       featureFlags.INSPIRATION_ASK_DISABLED = false;
-      classifyAskModelTierMock.mockReturnValueOnce(tier);
       prismaMock.trendAskQuery.findUnique.mockResolvedValue({
-        id: askQueryId,
+        id: "ask-5c",
         status: "pending",
+        userId: "user-test",
       });
       prismaMock.trendAskQuery.update.mockResolvedValue({});
-      mockSpawnDefault({ stdout: "Answer." });
+      mockOpenAiSuccess("Answer.");
       await import("@/worker/inspiration-ask");
+
       await capturedWorkerArgs.processor!({
-        id: `job-${askQueryId}`,
+        id: "job-5c",
         data: {
-          askQueryId,
-          question: "irrelevant — tier is forced by the mock",
-          context: { videoBlocks: [] },
+          askQueryId: "ask-5c",
+          question: "most popular formats right now?",
+          context: { videoBlocks: ['[1] Format "DM Challenge"'] },
         },
       });
-      const call = spawnMock.mock.calls[0];
-      return { args: call[1], opts: call[2] };
-    }
 
-    // 2026-07-24 security fix (verified blocker): `--allowedTools` is only an
-    // AUTO-APPROVE list — it never restricted what the CLI could reach.
-    // `--tools` is the actual built-in-tool availability allowlist; these
-    // tests pin the NEW exact flag sets per tier, empirically verified
-    // against the locally installed CLI (see worker/inspiration-ask.ts's
-    // CLAUDE_CLI_VERSION / runClaude docs).
-
-    it("generative runs get --tools WebSearch,WebFetch (restricts availability) AND --allowedTools WebSearch,WebFetch (auto-approves so the headless run doesn't stall)", async () => {
-      const { args } = await runTier("generative", "ask-web-1");
-      const toolsIdx = args.indexOf("--tools");
-      expect(toolsIdx).toBeGreaterThan(-1);
-      expect(args[toolsIdx + 1]).toBe("WebSearch,WebFetch");
-      const allowedIdx = args.indexOf("--allowedTools");
-      expect(allowedIdx).toBeGreaterThan(-1);
-      expect(args[allowedIdx + 1]).toBe("WebSearch,WebFetch");
+      expect(classifyAskModelTierMock).toHaveBeenCalledWith(
+        "most popular formats right now?",
+        { hasVideoLinks: false, emptyCorpus: false, hasCorpusContext: true },
+      );
     });
 
-    it('lookup runs get --tools "" (zero built-in tools available) — no --allowedTools, no web tool names anywhere', async () => {
-      const { args } = await runTier("lookup", "ask-web-2");
-      const toolsIdx = args.indexOf("--tools");
-      expect(toolsIdx).toBeGreaterThan(-1);
-      expect(args[toolsIdx + 1]).toBe("");
-      expect(args).not.toContain("--allowedTools");
-      expect(args.join(" ")).not.toMatch(/WebSearch|WebFetch/);
+    // 2026-07-31, follow-up to #1208. widen-on-miss guarantees NON-EMPTY
+    // retrieval whenever the scoped corpus holds any rows at all, so
+    // `videoBlocks.length > 0` alone became ~always true and silently
+    // cancelled the soft-freshness web grant for every ask. A widened result
+    // is out-of-scope padding, not an answer, so it must NOT count as corpus
+    // context for routing — otherwise "what's working for Duolingo
+    // currently?" is answered from stale corpus items plus 8-18 irrelevant
+    // citations.
+    it("classifies with hasCorpusContext: false when the blocks came from a WIDENED retrieval", async () => {
+      featureFlags.INSPIRATION_ASK_DISABLED = false;
+      prismaMock.trendAskQuery.findUnique.mockResolvedValue({
+        id: "ask-widened",
+        status: "pending",
+        userId: "user-test",
+      });
+      prismaMock.trendAskQuery.update.mockResolvedValue({});
+      mockOpenAiSuccess("Answer.");
+      await import("@/worker/inspiration-ask");
+
+      await capturedWorkerArgs.processor!({
+        id: "job-widened",
+        data: {
+          askQueryId: "ask-widened",
+          question: "what's working for Duolingo currently?",
+          context: {
+            videoBlocks: ['[1] Format "DM Challenge"', "[2] some other video"],
+            widened: true,
+          },
+        },
+      });
+
+      expect(classifyAskModelTierMock).toHaveBeenCalledWith(
+        "what's working for Duolingo currently?",
+        { hasVideoLinks: false, emptyCorpus: false, hasCorpusContext: false },
+      );
     });
 
-    it('creative runs ALSO get --tools "" — same as lookup, no web grant despite the better model (2026-07-24 ask-latency fix)', async () => {
-      const { args } = await runTier("creative", "ask-web-creative");
-      const toolsIdx = args.indexOf("--tools");
-      expect(toolsIdx).toBeGreaterThan(-1);
-      expect(args[toolsIdx + 1]).toBe("");
-      expect(args).not.toContain("--allowedTools");
-      expect(args.join(" ")).not.toMatch(/WebSearch|WebFetch/);
+    // A job enqueued BEFORE the widened flag shipped carries no such key.
+    // `undefined` must read as "not widened" — i.e. identical to the
+    // pre-#1208 behaviour — not as "widened".
+    it("treats a payload with no `widened` key as NOT widened (back-compat)", async () => {
+      featureFlags.INSPIRATION_ASK_DISABLED = false;
+      prismaMock.trendAskQuery.findUnique.mockResolvedValue({
+        id: "ask-nowiden",
+        status: "pending",
+        userId: "user-test",
+      });
+      prismaMock.trendAskQuery.update.mockResolvedValue({});
+      mockOpenAiSuccess("Answer.");
+      await import("@/worker/inspiration-ask");
+
+      await capturedWorkerArgs.processor!({
+        id: "job-nowiden",
+        data: {
+          askQueryId: "ask-nowiden",
+          question: "most popular formats right now?",
+          context: { videoBlocks: ['[1] Format "DM Challenge"'] },
+        },
+      });
+
+      expect(classifyAskModelTierMock).toHaveBeenCalledWith(
+        "most popular formats right now?",
+        { hasVideoLinks: false, emptyCorpus: false, hasCorpusContext: true },
+      );
     });
 
-    it("all three tiers pass --strict-mcp-config (excludes any globally-configured MCP tools) and --permission-mode dontAsk (defense in depth)", async () => {
-      for (const [tier, id] of [
-        ["generative", "ask-web-mcp-1"],
-        ["lookup", "ask-web-mcp-2"],
-        ["creative", "ask-web-mcp-3"],
-      ] as const) {
-        vi.clearAllMocks();
-        mockSpawnDefault({ stdout: "Answer." });
-        const { args } = await runTier(tier, id);
-        expect(args).toContain("--strict-mcp-config");
-        const modeIdx = args.indexOf("--permission-mode");
-        expect(modeIdx).toBeGreaterThan(-1);
-        expect(args[modeIdx + 1]).toBe("dontAsk");
-      }
+    // An explicitly non-widened retrieval keeps the corpus-first veto.
+    it("keeps hasCorpusContext: true when blocks came from a NON-widened retrieval", async () => {
+      featureFlags.INSPIRATION_ASK_DISABLED = false;
+      prismaMock.trendAskQuery.findUnique.mockResolvedValue({
+        id: "ask-scoped",
+        status: "pending",
+        userId: "user-test",
+      });
+      prismaMock.trendAskQuery.update.mockResolvedValue({});
+      mockOpenAiSuccess("Answer.");
+      await import("@/worker/inspiration-ask");
+
+      await capturedWorkerArgs.processor!({
+        id: "job-scoped",
+        data: {
+          askQueryId: "ask-scoped",
+          question: "most popular formats right now?",
+          context: {
+            videoBlocks: ['[1] Format "DM Challenge"'],
+            widened: false,
+          },
+        },
+      });
+
+      expect(classifyAskModelTierMock).toHaveBeenCalledWith(
+        "most popular formats right now?",
+        { hasVideoLinks: false, emptyCorpus: false, hasCorpusContext: true },
+      );
     });
 
-    it("spawns the CLI in a dedicated scratch directory — never the worker's own cwd — and cleans it up afterward", async () => {
-      const { opts } = await runTier("lookup", "ask-scratch-1");
-      expect(typeof opts.cwd).toBe("string");
-      expect(opts.cwd).not.toBe(process.cwd());
-      expect(opts.cwd).toContain(tmpdir());
-      // Removed synchronously once the (mocked) spawn settles — a
-      // permission-engine regression would only ever expose this
-      // now-deleted empty directory, never the real app source tree.
-      expect(existsSync(opts.cwd!)).toBe(false);
-    });
+    // Widening cannot manufacture context out of nothing: zero blocks stays
+    // false either way.
+    it("stays hasCorpusContext: false when a widened retrieval still found nothing", async () => {
+      featureFlags.INSPIRATION_ASK_DISABLED = false;
+      prismaMock.trendAskQuery.findUnique.mockResolvedValue({
+        id: "ask-widened-empty",
+        status: "pending",
+        userId: "user-test",
+      });
+      prismaMock.trendAskQuery.update.mockResolvedValue({});
+      mockOpenAiSuccess("Answer.");
+      await import("@/worker/inspiration-ask");
 
-    it("spawns detached: true (process-group leader, so a timeout kill can reach the CLI's own subprocesses too)", async () => {
-      const { opts } = await runTier("lookup", "ask-detached-1");
-      expect(opts.detached).toBe(true);
+      await capturedWorkerArgs.processor!({
+        id: "job-widened-empty",
+        data: {
+          askQueryId: "ask-widened-empty",
+          question: "anything?",
+          context: { videoBlocks: [], widened: true },
+        },
+      });
+
+      expect(classifyAskModelTierMock).toHaveBeenCalledWith("anything?", {
+        hasVideoLinks: false,
+        emptyCorpus: false,
+        hasCorpusContext: false,
+      });
     });
   });
 
-  describe("runClaude timeout budgets and process-group kill (2026-07-24 ask-latency fix — async spawn + manual setTimeout, replacing spawnSync's built-in `timeout` option)", () => {
-    it("schedules the LOOKUP/CREATIVE tier's kill timer at CLI_TIMEOUT_MS (3 minutes)", async () => {
-      const setTimeoutSpy = vi.spyOn(global, "setTimeout");
+  describe("timeout budgets", () => {
+    // 2026-07-31 gpt-5.6-luna resize: import the module's real constants
+    // rather than hand-copying a literal — a hardcoded number here would
+    // silently assert against a stale value the moment the module's sizing
+    // changes again (see worker/inspiration-ask.ts's LLM_TIMEOUT_MS/
+    // LLM_TIMEOUT_WEB_MS docstrings for the sizing rationale).
+    //
+    // "sized for max reasoning" in the names below is still literally true
+    // after the effort dropped max -> high: the budgets were deliberately NOT
+    // lowered, because no published TTFT figure for luna at `high` exists and
+    // a max-sized budget remains a valid upper bound. They are backstops
+    // against a wedged call, not latency targets.
+    it("LOOKUP/CREATIVE use the non-web AbortSignal timeout (8 min, sized for gpt-5.6-luna max reasoning)", async () => {
+      const timeoutSpy = vi.spyOn(AbortSignal, "timeout");
       featureFlags.INSPIRATION_ASK_DISABLED = false;
       classifyAskModelTierMock.mockReturnValueOnce("lookup");
       prismaMock.trendAskQuery.findUnique.mockResolvedValue({
-        id: "ask-timeout-budget-1",
+        id: "ask-timeout-1",
         status: "pending",
+        userId: "user-test",
       });
       prismaMock.trendAskQuery.update.mockResolvedValue({});
-      mockSpawnDefault({ stdout: "Answer." });
-      await import("@/worker/inspiration-ask");
+      mockOpenAiSuccess("Answer.");
+      const mod = await import("@/worker/inspiration-ask");
       await capturedWorkerArgs.processor!({
-        id: "job-timeout-budget-1",
+        id: "job-timeout-1",
         data: {
-          askQueryId: "ask-timeout-budget-1",
+          askQueryId: "ask-timeout-1",
           question: "irrelevant",
           context: { videoBlocks: [] },
         },
       });
-
-      const killTimerCall = setTimeoutSpy.mock.calls.find(
-        (call) => call[1] === 3 * 60 * 1000,
-      );
-      expect(killTimerCall).toBeDefined();
-      setTimeoutSpy.mockRestore();
+      expect(mod.LLM_TIMEOUT_MS).toBe(8 * 60 * 1000);
+      expect(timeoutSpy).toHaveBeenCalledWith(mod.LLM_TIMEOUT_MS);
+      timeoutSpy.mockRestore();
     });
 
-    it("schedules the GENERATIVE tier's kill timer at CLI_TIMEOUT_WEB_MS (5 minutes) — longer, for WebSearch/WebFetch round-trips", async () => {
-      const setTimeoutSpy = vi.spyOn(global, "setTimeout");
+    it("GENERATIVE uses the web AbortSignal timeout (12 min, sized for gpt-5.6-luna max reasoning + web_search round-trips)", async () => {
+      const timeoutSpy = vi.spyOn(AbortSignal, "timeout");
       featureFlags.INSPIRATION_ASK_DISABLED = false;
       classifyAskModelTierMock.mockReturnValueOnce("generative");
       prismaMock.trendAskQuery.findUnique.mockResolvedValue({
-        id: "ask-timeout-budget-2",
+        id: "ask-timeout-2",
         status: "pending",
+        userId: "user-test",
       });
       prismaMock.trendAskQuery.update.mockResolvedValue({});
-      mockSpawnDefault({ stdout: "Answer." });
-      await import("@/worker/inspiration-ask");
+      mockOpenAiSuccess("Answer.");
+      const mod = await import("@/worker/inspiration-ask");
       await capturedWorkerArgs.processor!({
-        id: "job-timeout-budget-2",
+        id: "job-timeout-2",
         data: {
-          askQueryId: "ask-timeout-budget-2",
+          askQueryId: "ask-timeout-2",
           question: "irrelevant",
           context: { videoBlocks: [] },
         },
       });
-
-      const killTimerCall = setTimeoutSpy.mock.calls.find(
-        (call) => call[1] === 5 * 60 * 1000,
-      );
-      expect(killTimerCall).toBeDefined();
-      setTimeoutSpy.mockRestore();
+      expect(mod.LLM_TIMEOUT_WEB_MS).toBe(12 * 60 * 1000);
+      expect(timeoutSpy).toHaveBeenCalledWith(mod.LLM_TIMEOUT_WEB_MS);
+      timeoutSpy.mockRestore();
     });
 
-    it("kills the whole process group (negative pid, SIGKILL) — not just the immediate child — when the CLI wedges past its tier's timeout budget", async () => {
-      // Deliberately NOT vi.useFakeTimers(): advancing fake time only fires
-      // timers that already exist at the moment of the advance call, but the
-      // kill timer here is only scheduled after several *real* microtask-
-      // chained awaits (findUnique, resolveUserVideoLinks, ...) resolve —
-      // which raced the single advance call and hung the test out to its
-      // real 30s wall-clock timeout. Instead: intercept the specific
-      // setTimeout(fn, CLI_TIMEOUT_MS) call, capture its callback without
-      // ever scheduling a real 3-minute timer, and invoke it directly once
-      // the processor has reached that point (polled via real microtasks/
-      // macrotasks, which run at normal speed since nothing here is faked).
-      const realSetTimeout = global.setTimeout;
-      let killTimerCallback: (() => void) | undefined;
-      const setTimeoutSpy = vi
-        .spyOn(global, "setTimeout")
-        .mockImplementation(((
-          cb: (...cbArgs: unknown[]) => void,
-          ms?: number,
-          ...rest: unknown[]
-        ) => {
-          if (ms === 3 * 60 * 1000) {
-            killTimerCallback = cb as () => void;
-            return 0 as unknown as ReturnType<typeof setTimeout>;
-          }
-          return realSetTimeout(cb as never, ms, ...rest);
-        }) as typeof setTimeout);
+    // F6 fix (cost-control): lockDuration used to be bit-for-bit equal to
+    // the GENERATIVE LLM timeout — zero slack for the link-resolution phase
+    // that runs BEFORE the LLM call, so a slow resolution could get a
+    // healthy job marked stalled and redelivered, paying for a duplicate
+    // OpenAI call. lockDuration must now exceed the worst-case TOTAL job
+    // time (bounded link resolution + the longest LLM timeout).
+    it("F6: BullMQ lockDuration exceeds worst-case link-resolution + LLM time, with real slack", async () => {
+      const mod = await import("@/worker/inspiration-ask");
+      const lockDuration = capturedWorkerArgs.opts?.lockDuration as number;
 
-      let fakeChild: FakeChild | undefined;
-      const killSpy = vi
-        .spyOn(process, "kill")
-        .mockImplementation(((pid: number) => {
-          // Simulate the OS actually terminating the process group: the
-          // real child_process object still emits 'close' once the killed
-          // process exits, which is what lets runClaude's `close` handler
-          // see `timedOut === true` and reject with the timeout message.
-          queueMicrotask(() => fakeChild?.emit("close", null));
-          return true;
-        }) as typeof process.kill);
-
-      featureFlags.INSPIRATION_ASK_DISABLED = false;
-      classifyAskModelTierMock.mockReturnValueOnce("lookup");
-      prismaMock.trendAskQuery.findUnique.mockResolvedValue({
-        id: "ask-wedged",
-        status: "pending",
-      });
-      prismaMock.trendAskQuery.update.mockResolvedValue({});
-      // A child that never emits 'close' on its own — simulates a wedged CLI
-      // call, until the process.kill mock above forces one.
-      spawnMock.mockImplementationOnce(() => {
-        fakeChild = makeFakeChild(9999);
-        return fakeChild;
-      });
-      await import("@/worker/inspiration-ask");
-
-      const processorPromise = capturedWorkerArgs.processor!({
-        id: "job-wedged",
-        data: {
-          askQueryId: "ask-wedged",
-          question: "irrelevant",
-          context: { videoBlocks: [] },
-        },
-      });
-
-      for (let i = 0; i < 50 && !killTimerCallback; i++) {
-        await new Promise((r) => realSetTimeout(r, 0));
-      }
-      expect(killTimerCallback).toBeDefined();
-      killTimerCallback!();
-
-      await expect(processorPromise).rejects.toThrow(
-        /Claude CLI timed out after/,
+      // Whatever wall-clock budget the module bounds link resolution to, the
+      // lock must cover MORE than the LLM timeout alone — the old, broken
+      // relationship this fix closes was lockDuration === LLM_TIMEOUT_WEB_MS
+      // (zero slack for the link-resolution phase that runs first).
+      expect(lockDuration).toBeGreaterThan(mod.LLM_TIMEOUT_WEB_MS);
+      const impliedLinkBudgetPlusSlack = lockDuration - mod.LLM_TIMEOUT_WEB_MS;
+      // At least a real link-resolution budget (some positive minutes) PLUS
+      // at least a minute of pure slack on top of that — not just a single
+      // token millisecond bumped onto the old literal.
+      expect(impliedLinkBudgetPlusSlack).toBeGreaterThanOrEqual(60_000 + 60_000);
+      // Pin the exact derivation so a future edit can't silently shrink it
+      // back toward equality without this test failing — imported from the
+      // module, not hand-copied, so this can never assert against a stale
+      // number.
+      expect(lockDuration).toBe(
+        mod.LINK_RESOLUTION_BUDGET_MS + mod.LLM_TIMEOUT_WEB_MS + mod.LOCK_SLACK_MS,
       );
-      expect(killSpy).toHaveBeenCalledWith(-9999, "SIGKILL");
-
-      setTimeoutSpy.mockRestore();
-      killSpy.mockRestore();
+      expect(lockDuration).toBe(mod.INSPIRATION_ASK_LOCK_DURATION_MS);
+      // 2026-07-31 resize: 4 (link budget) + 12 (LLM, gpt-5.6-luna max) + 2
+      // (slack) min = 18 min. Pinned as an absolute number too, so a change
+      // to the derivation's inputs is a visible, deliberate test edit.
+      expect(lockDuration).toBe(18 * 60 * 1000);
     });
   });
 
-  describe("runClaude error semantics (2026-07-24 ask-latency fix — preserved across the spawnSync→spawn port)", () => {
-    it("throws with the exit code and a tail of combined stdout/stderr on a non-zero exit", async () => {
+  describe("F6: link-resolution wall-clock budget", () => {
+    beforeEach(() => {
+      vi.useFakeTimers();
+    });
+
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it("answers WITHOUT the pasted link, reporting a timeout failure, when resolution exceeds the budget", async () => {
       featureFlags.INSPIRATION_ASK_DISABLED = false;
-      classifyAskModelTierMock.mockReturnValueOnce("lookup");
       prismaMock.trendAskQuery.findUnique.mockResolvedValue({
-        id: "ask-nonzero",
+        id: "ask-link-timeout",
         status: "pending",
+        userId: "user-test",
       });
       prismaMock.trendAskQuery.update.mockResolvedValue({});
-      mockSpawnOnce({ stderr: "boom", code: 1 });
+      mockOpenAiSuccess("Answer without the pasted video.");
+      askLinksMock.buildLinkNote.mockReturnValueOnce(
+        "Note: 1 provided link could not be processed:\n" +
+          "- https://www.tiktok.com/@a/video/1 — timed out resolving/transcribing this link",
+      );
+      // Simulate a link resolution that never settles within the budget —
+      // e.g. a wedged yt-dlp download / Groq call with no timeout of its own.
+      askLinksMock.resolveUserVideoLinks.mockReturnValueOnce(
+        new Promise(() => {}),
+      );
+      await import("@/worker/inspiration-ask");
+
+      const runPromise = capturedWorkerArgs.processor!({
+        id: "job-link-timeout",
+        data: {
+          askQueryId: "ask-link-timeout",
+          question: "What do you make of this?",
+          context: { videoBlocks: [] },
+          videoUrls: ["https://www.tiktok.com/@a/video/1"],
+        },
+      });
+
+      // Advance past the link-resolution budget (well under lockDuration).
+      await vi.advanceTimersByTimeAsync(5 * 60 * 1000);
+      await runPromise;
+
+      expect(askLinksMock.buildLinkNote).toHaveBeenCalledWith(
+        [
+          {
+            url: "https://www.tiktok.com/@a/video/1",
+            reason: "timed out resolving/transcribing this link",
+          },
+        ],
+        0,
+      );
+      const updateCall = prismaMock.trendAskQuery.update.mock.calls[0][0];
+      expect(updateCall.data.status).toBe("done");
+      expect(updateCall.data.answer).toContain(
+        "Answer without the pasted video.",
+      );
+    });
+
+    it("does not wait for a slow resolveUserVideoLinks once it settles under the budget", async () => {
+      featureFlags.INSPIRATION_ASK_DISABLED = false;
+      prismaMock.trendAskQuery.findUnique.mockResolvedValue({
+        id: "ask-link-fast",
+        status: "pending",
+        userId: "user-test",
+      });
+      prismaMock.trendAskQuery.update.mockResolvedValue({});
+      mockOpenAiSuccess("Answer grounded in the pasted video.");
+      askLinksMock.buildLinkNote.mockReturnValueOnce(null);
+      askLinksMock.resolveUserVideoLinks.mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            setTimeout(
+              () =>
+                resolve({
+                  items: [
+                    { url: "https://www.tiktok.com/@a/video/1", cached: false },
+                  ],
+                  failures: [],
+                }),
+              30_000,
+            );
+          }),
+      );
+      await import("@/worker/inspiration-ask");
+
+      const runPromise = capturedWorkerArgs.processor!({
+        id: "job-link-fast",
+        data: {
+          askQueryId: "ask-link-fast",
+          question: "What do you make of this?",
+          context: { videoBlocks: [] },
+          videoUrls: ["https://www.tiktok.com/@a/video/1"],
+        },
+      });
+
+      await vi.advanceTimersByTimeAsync(30_000);
+      await runPromise;
+
+      const updateCall = prismaMock.trendAskQuery.update.mock.calls[0][0];
+      expect(updateCall.data.answer).toBe(
+        "Answer grounded in the pasted video.",
+      );
+    });
+  });
+
+  describe("error semantics", () => {
+    it("throws when OPENAI_API_KEY is missing", async () => {
+      delete process.env.OPENAI_API_KEY;
+      featureFlags.INSPIRATION_ASK_DISABLED = false;
+      prismaMock.trendAskQuery.findUnique.mockResolvedValue({
+        id: "ask-nokey",
+        status: "pending",
+        userId: "user-test",
+      });
       await import("@/worker/inspiration-ask");
 
       await expect(
         capturedWorkerArgs.processor!({
-          id: "job-nonzero",
+          id: "job-nokey",
           data: {
-            askQueryId: "ask-nonzero",
+            askQueryId: "ask-nokey",
             question: "irrelevant",
             context: { videoBlocks: [] },
           },
         }),
-      ).rejects.toThrow(/Claude CLI failed \(1\)[\s\S]*boom/);
+      ).rejects.toThrow(/OPENAI_API_KEY is not configured/);
+      expect(fetchMock).not.toHaveBeenCalled();
     });
 
-    it("throws a rate-limited-specific message when the combined output looks rate-limited, even on a non-zero exit", async () => {
+    it("throws with status + body tail on a non-OK HTTP response", async () => {
       featureFlags.INSPIRATION_ASK_DISABLED = false;
-      classifyAskModelTierMock.mockReturnValueOnce("lookup");
+      prismaMock.trendAskQuery.findUnique.mockResolvedValue({
+        id: "ask-http",
+        status: "pending",
+        userId: "user-test",
+      });
+      mockOpenAiHttpError(500, "boom internal");
+      await import("@/worker/inspiration-ask");
+
+      await expect(
+        capturedWorkerArgs.processor!({
+          id: "job-http",
+          data: {
+            askQueryId: "ask-http",
+            question: "irrelevant",
+            context: { videoBlocks: [] },
+          },
+        }),
+      ).rejects.toThrow(/OpenAI Ask failed \(500\)[\s\S]*boom internal/);
+    });
+
+    it("throws a rate-limited-specific message on HTTP 429", async () => {
+      featureFlags.INSPIRATION_ASK_DISABLED = false;
       prismaMock.trendAskQuery.findUnique.mockResolvedValue({
         id: "ask-ratelimit",
         status: "pending",
+        userId: "user-test",
       });
-      prismaMock.trendAskQuery.update.mockResolvedValue({});
-      mockSpawnOnce({
-        stderr: "You've hit your weekly usage limit",
-        code: 1,
-      });
+      mockOpenAiHttpError(429, "rate limit exceeded");
       await import("@/worker/inspiration-ask");
 
       await expect(
@@ -884,15 +1124,18 @@ describe("worker/inspiration-ask — disabled by owner (Claude CLI quota)", () =
       ).rejects.toThrow(/rate-limited/i);
     });
 
-    it("throws when the CLI exits 0 but stdout is empty", async () => {
+    it("throws when the response has no usable output text", async () => {
       featureFlags.INSPIRATION_ASK_DISABLED = false;
-      classifyAskModelTierMock.mockReturnValueOnce("lookup");
       prismaMock.trendAskQuery.findUnique.mockResolvedValue({
         id: "ask-empty-answer",
         status: "pending",
+        userId: "user-test",
       });
-      prismaMock.trendAskQuery.update.mockResolvedValue({});
-      mockSpawnOnce({ stdout: "", code: 0 });
+      fetchMock.mockResolvedValue({
+        ok: true,
+        status: 200,
+        text: async () => JSON.stringify({ output: [], usage: {} }),
+      });
       await import("@/worker/inspiration-ask");
 
       await expect(
@@ -907,111 +1150,42 @@ describe("worker/inspiration-ask — disabled by owner (Claude CLI quota)", () =
       ).rejects.toThrow(/empty answer/i);
     });
 
-    // 2026-07-24 fix round 1 (verifier M1): neither of these two spawn-error
-    // paths had any coverage before — the child.on("error", ...) handler
-    // (async spawn error, e.g. the CLI binary is gone/ENOENT after spawn()
-    // already returned a child handle) and the synchronous try/catch around
-    // spawn() itself (e.g. EMFILE — spawn() throws before ever returning a
-    // child). Both must surface the same "Claude CLI failed to spawn: ..."
-    // message so callers don't need to distinguish which path fired.
-
-    it("throws 'Claude CLI failed to spawn: ...' when the child emits an async spawn error (e.g. ENOENT)", async () => {
+    it("throws a timeout message when fetch aborts", async () => {
       featureFlags.INSPIRATION_ASK_DISABLED = false;
       classifyAskModelTierMock.mockReturnValueOnce("lookup");
       prismaMock.trendAskQuery.findUnique.mockResolvedValue({
-        id: "ask-spawn-error-event",
+        id: "ask-timeout-err",
         status: "pending",
+        userId: "user-test",
       });
-      prismaMock.trendAskQuery.update.mockResolvedValue({});
-      spawnMock.mockImplementationOnce(() => {
-        const child = makeFakeChild();
-        queueMicrotask(() => {
-          child.emit("error", new Error("spawn claude ENOENT"));
-        });
-        return child;
-      });
+      const err = new Error("The operation was aborted due to timeout");
+      err.name = "TimeoutError";
+      fetchMock.mockRejectedValue(err);
       await import("@/worker/inspiration-ask");
 
       await expect(
         capturedWorkerArgs.processor!({
-          id: "job-spawn-error-event",
+          id: "job-timeout-err",
           data: {
-            askQueryId: "ask-spawn-error-event",
+            askQueryId: "ask-timeout-err",
             question: "irrelevant",
             context: { videoBlocks: [] },
           },
         }),
-      ).rejects.toThrow(/Claude CLI failed to spawn: spawn claude ENOENT/);
-    });
-
-    it("throws 'Claude CLI failed to spawn: ...' when spawn() itself throws synchronously (e.g. EMFILE, before any child handle exists)", async () => {
-      featureFlags.INSPIRATION_ASK_DISABLED = false;
-      classifyAskModelTierMock.mockReturnValueOnce("lookup");
-      prismaMock.trendAskQuery.findUnique.mockResolvedValue({
-        id: "ask-spawn-sync-throw",
-        status: "pending",
-      });
-      prismaMock.trendAskQuery.update.mockResolvedValue({});
-      spawnMock.mockImplementationOnce(() => {
-        throw new Error("EMFILE: too many open files");
-      });
-      await import("@/worker/inspiration-ask");
-
-      await expect(
-        capturedWorkerArgs.processor!({
-          id: "job-spawn-sync-throw",
-          data: {
-            askQueryId: "ask-spawn-sync-throw",
-            question: "irrelevant",
-            context: { videoBlocks: [] },
-          },
-        }),
-      ).rejects.toThrow(
-        /Claude CLI failed to spawn: EMFILE: too many open files/,
-      );
+      ).rejects.toThrow(/OpenAI Ask timed out after/);
     });
   });
 
-  describe("metered API billing isolation (2026-07-23 owner directive)", () => {
-    it("builds the spawn env via buildInspirationAskChildEnv(process.env) — never touches process.env itself", async () => {
-      featureFlags.INSPIRATION_ASK_DISABLED = false;
-      prismaMock.trendAskQuery.findUnique.mockResolvedValue({
-        id: "ask-6",
-        status: "pending",
-      });
-      prismaMock.trendAskQuery.update.mockResolvedValue({});
-      mockSpawnDefault({ stdout: "Answer." });
-      const processEnvSnapshot = { ...process.env };
-      await import("@/worker/inspiration-ask");
-
-      await capturedWorkerArgs.processor!({
-        id: "job-6",
-        data: {
-          askQueryId: "ask-6",
-          question: "What hooks work?",
-          context: { videoBlocks: [] },
-        },
-      });
-
-      expect(buildInspirationAskChildEnvMock).toHaveBeenCalledWith(process.env);
-      const spawnOpts = spawnMock.mock.calls[0][2];
-      expect(spawnOpts.env).toBe(
-        buildInspirationAskChildEnvMock.mock.results[0].value,
-      );
-      // The real global process.env is never mutated by this call.
-      expect(process.env).toEqual(processEnvSnapshot);
-    });
-  });
-
-  describe("user-provided video links (owner: not limited to the corpus)", () => {
+  describe("user-provided video links", () => {
     beforeEach(() => {
       featureFlags.INSPIRATION_ASK_DISABLED = false;
       prismaMock.trendAskQuery.findUnique.mockResolvedValue({
         id: "ask-5",
         status: "pending",
+        userId: "user-test",
       });
       prismaMock.trendAskQuery.update.mockResolvedValue({});
-      mockSpawnDefault({ stdout: "Answer grounded in the pasted video." });
+      mockOpenAiSuccess("Answer grounded in the pasted video.");
     });
 
     it("does not call resolveUserVideoLinks when no links were detected", async () => {
@@ -1055,27 +1229,23 @@ describe("worker/inspiration-ask — disabled by owner (Claude CLI quota)", () =
         "https://www.tiktok.com/@a/video/1",
         "https://youtu.be/bad",
       ]);
-      // The resolved item's formatted block is threaded through as the 3rd
-      // (user-video) arg to buildAskUserPrompt, alongside the corpus blocks.
       expect(buildAskUserPromptMock).toHaveBeenCalledWith(
         "What do you make of https://www.tiktok.com/@a/video/1 ?",
         [],
         ["[Provided video 1] https://www.tiktok.com/@a/video/1"],
-        undefined, // no corpusEmpty flag on this job — no context note threaded in
+        undefined,
       );
       expect(askLinksMock.buildLinkNote).toHaveBeenCalledWith(
         [{ url: "https://youtu.be/bad", reason: "private video" }],
         2,
       );
-      // Deterministic note appended to the persisted answer — never relies on
-      // the model to accurately restate a failure.
       const updateCall = prismaMock.trendAskQuery.update.mock.calls[0][0];
       expect(updateCall.data.answer).toBe(
         "Answer grounded in the pasted video.\n\nNote: 1 provided link could not be processed:\n- https://youtu.be/bad — private video",
       );
     });
 
-    it("persists the raw CLI answer unchanged when there is nothing to note", async () => {
+    it("persists the raw answer unchanged when there is nothing to note", async () => {
       askLinksMock.resolveUserVideoLinks.mockResolvedValueOnce({
         items: [{ url: "https://www.tiktok.com/@a/video/1", cached: true }],
         failures: [],
@@ -1097,6 +1267,288 @@ describe("worker/inspiration-ask — disabled by owner (Claude CLI quota)", () =
       expect(updateCall.data.answer).toBe(
         "Answer grounded in the pasted video.",
       );
+    });
+  });
+
+  /**
+   * The 'failed' event handler owns the row's terminal state, and its
+   * final-attempt predicate was off by one against the INSTALLED bullmq
+   * (5.81.2):
+   *
+   *   - Job#moveToFailed does `this.attemptsMade += 1` as its LAST act.
+   *   - Worker awaits moveToFailed and THEN emits 'failed' — on EVERY
+   *     attempt, not just the final one.
+   *   - Job#shouldRetryJob's own `attemptsMade + 1 < attempts` therefore reads
+   *     the PRE-increment value, while this handler reads the POST-increment
+   *     one.
+   *
+   * So `attemptsMade + 1 >= attempts` fired on the FIRST transient failure at
+   * `attempts: 2` (lib/queue.ts) and wrote status:'failed' while the
+   * 15s-backoff retry was still scheduled: the user saw a canned failure, the
+   * retry then paid for a full LLM call nobody was polling for, and the
+   * re-ask paid for a third.
+   *
+   * These tests drive the handler exactly as bullmq does — with the
+   * post-increment attemptsMade.
+   */
+  describe("'failed' event handler — final-attempt predicate", () => {
+    let errSpy: ReturnType<typeof vi.spyOn>;
+
+    beforeEach(() => {
+      errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+      prismaMock.trendAskQuery.update.mockResolvedValue({});
+    });
+
+    afterEach(() => {
+      errSpy.mockRestore();
+    });
+
+    async function emitFailed(job: unknown) {
+      await import("@/worker/inspiration-ask");
+      const handler = capturedWorkerArgs.events.get("failed");
+      expect(handler).toBeTypeOf("function");
+      handler!(
+        job,
+        new Error("OpenAI Ask rate-limited — job will back off and retry"),
+      );
+    }
+
+    it("does NOT mark the row failed on a first-attempt failure that BullMQ will still retry", async () => {
+      await emitFailed({
+        id: "job-retry-1",
+        data: { askQueryId: "ask-retry-1" },
+        // Post-increment value bullmq hands us for attempt 1 of 2.
+        attemptsMade: 1,
+        opts: { attempts: 2 },
+      });
+
+      expect(prismaMock.trendAskQuery.update).not.toHaveBeenCalled();
+    });
+
+    it("DOES mark the row failed once BullMQ has exhausted every attempt", async () => {
+      await emitFailed({
+        id: "job-retry-2",
+        data: { askQueryId: "ask-retry-2" },
+        // Post-increment value for attempt 2 of 2 — no retry is scheduled.
+        attemptsMade: 2,
+        opts: { attempts: 2 },
+      });
+
+      expect(prismaMock.trendAskQuery.update).toHaveBeenCalledWith({
+        where: { id: "ask-retry-2" },
+        data: {
+          status: "failed",
+          answer:
+            "The research assistant ran into a problem answering this question. Please try again.",
+        },
+      });
+    });
+
+    it("marks the row failed on the only attempt when attempts is 1", async () => {
+      await emitFailed({
+        id: "job-single",
+        data: { askQueryId: "ask-single" },
+        attemptsMade: 1,
+        opts: { attempts: 1 },
+      });
+
+      const call = prismaMock.trendAskQuery.update.mock.calls[0][0];
+      expect(call.where).toEqual({ id: "ask-single" });
+      expect(call.data.status).toBe("failed");
+    });
+
+    it("treats a missing opts.attempts as a single attempt", async () => {
+      await emitFailed({
+        id: "job-noopts",
+        data: { askQueryId: "ask-noopts" },
+        attemptsMade: 1,
+        opts: {},
+      });
+
+      expect(prismaMock.trendAskQuery.update).toHaveBeenCalled();
+    });
+
+    it("does nothing when the job itself is undefined", async () => {
+      await emitFailed(undefined);
+      expect(prismaMock.trendAskQuery.update).not.toHaveBeenCalled();
+    });
+  });
+
+  /**
+   * Orphaned-pending-row sweep. Nothing else in this repo converts a
+   * stalled/lost ask back to a row state — a repo-wide search for
+   * `prisma.trendAskQuery` finds 8 call sites and not one is a reaper — so
+   * without this a row stranded by a Redis failure (the route commits the row
+   * BEFORE `.add()`), a lost job, or a retry whose worker died mid-backoff
+   * renders an eternal `pending` badge the user cannot distinguish from a slow
+   * ask. Shipping it alongside the off-by-one fix above is deliberate: that
+   * fix stops the over-eager handler from papering over case 3.
+   */
+  describe("orphaned pending-row sweep", () => {
+    let warnSpy: ReturnType<typeof vi.spyOn>;
+
+    beforeEach(() => {
+      featureFlags.INSPIRATION_ASK_DISABLED = false;
+      warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+    });
+
+    afterEach(() => {
+      warnSpy.mockRestore();
+    });
+
+    it("registers a cron under a Redis lock so only one replica sweeps per tick", async () => {
+      const mod = await import("@/worker/inspiration-ask");
+
+      expect(cronMock.schedule).toHaveBeenCalledWith(
+        mod.ASK_ORPHAN_SWEEP_CRON,
+        expect.any(Function),
+      );
+      expect(mod.ASK_ORPHAN_SWEEP_CRON).toBe("*/10 * * * *");
+
+      // Drive the registered tick and assert it went through withCronLock.
+      const tick = cronMock.schedule.mock.calls.at(-1)![1] as () => void;
+      tick();
+      await Promise.resolve();
+      expect(withCronLockMock).toHaveBeenCalledWith(
+        mod.ASK_ORPHAN_SWEEP_LOCK,
+        mod.ASK_ORPHAN_SWEEP_LOCK_TTL_MS,
+        expect.any(Function),
+      );
+      // The lock must expire well inside the tick interval, so a replica that
+      // dies mid-sweep cannot hold it past the next tick.
+      expect(mod.ASK_ORPHAN_SWEEP_LOCK_TTL_MS).toBeLessThan(10 * 60 * 1000);
+    });
+
+    // DERIVED, not hand-copied: `attempts` comes from the queue's own
+    // defaultJobOptions, so raising it in lib/queue.ts widens this window
+    // instead of arming the sweep to kill live retries.
+    it("derives its staleness window from attempts x lockDuration + backoff margin", async () => {
+      const mod = await import("@/worker/inspiration-ask");
+      expect(mod.ASK_ORPHAN_AFTER_MS).toBe(
+        2 * mod.INSPIRATION_ASK_LOCK_DURATION_MS +
+          mod.ASK_ORPHAN_BACKOFF_MARGIN_MS,
+      );
+      // 2 x 18 min + 5 min = 41 min. Pinned absolutely too, so a change to the
+      // derivation's inputs is a visible, deliberate test edit.
+      expect(mod.ASK_ORPHAN_AFTER_MS).toBe(41 * 60 * 1000);
+      // It must strictly exceed a single job's worst-case wall clock.
+      expect(mod.ASK_ORPHAN_AFTER_MS).toBeGreaterThan(
+        mod.INSPIRATION_ASK_LOCK_DURATION_MS,
+      );
+    });
+
+    it("queries only pending rows older than the staleness window, bounded per tick", async () => {
+      const mod = await import("@/worker/inspiration-ask");
+      const now = new Date("2026-07-31T12:00:00.000Z");
+
+      await mod.sweepOrphanedAskRows(now);
+
+      expect(prismaMock.trendAskQuery.findMany).toHaveBeenCalledWith({
+        where: {
+          status: "pending",
+          createdAt: {
+            lt: new Date(now.getTime() - mod.ASK_ORPHAN_AFTER_MS),
+          },
+        },
+        select: { id: true },
+        orderBy: { createdAt: "asc" },
+        take: mod.ASK_ORPHAN_SWEEP_BATCH,
+      });
+    });
+
+    it("does nothing when no row is stale", async () => {
+      const mod = await import("@/worker/inspiration-ask");
+      prismaMock.trendAskQuery.findMany.mockResolvedValue([]);
+
+      expect(await mod.sweepOrphanedAskRows(new Date())).toBe(0);
+      expect(queueMock.inspirationAskQueue.getJob).not.toHaveBeenCalled();
+      expect(prismaMock.trendAskQuery.updateMany).not.toHaveBeenCalled();
+    });
+
+    it("terminates a stale row whose job is gone (never enqueued, or aged out)", async () => {
+      const mod = await import("@/worker/inspiration-ask");
+      prismaMock.trendAskQuery.findMany.mockResolvedValue([{ id: "orphan-1" }]);
+      queueMock.inspirationAskQueue.getJob.mockResolvedValue(undefined);
+
+      expect(await mod.sweepOrphanedAskRows(new Date())).toBe(1);
+
+      // Probed by the route's DETERMINISTIC jobId — that is what makes a
+      // liveness probe possible instead of guessing from wall-clock age.
+      expect(queueMock.inspirationAskQueue.getJob).toHaveBeenCalledWith(
+        "ask-orphan-1",
+      );
+      expect(prismaMock.trendAskQuery.updateMany).toHaveBeenCalledWith({
+        // Guarded on `pending` — a row that raced to `done` between the read
+        // and the write is never clobbered with a canned failure.
+        where: { id: "orphan-1", status: "pending" },
+        data: {
+          status: "failed",
+          answer:
+            "The research assistant ran into a problem answering this question. Please try again.",
+        },
+      });
+    });
+
+    it.each(["completed", "failed", "unknown"])(
+      "terminates a stale row whose job is in the terminal state %s",
+      async (state) => {
+        const mod = await import("@/worker/inspiration-ask");
+        prismaMock.trendAskQuery.findMany.mockResolvedValue([{ id: "term-1" }]);
+        queueMock.inspirationAskQueue.getJob.mockResolvedValue({
+          getState: async () => state,
+        } satisfies FakeQueuedJob);
+
+        expect(await mod.sweepOrphanedAskRows(new Date())).toBe(1);
+        expect(prismaMock.trendAskQuery.updateMany).toHaveBeenCalled();
+      },
+    );
+
+    // The age test ALONE is not safe: the worker runs at concurrency 1, so a
+    // burst of asks legitimately parks a healthy row far past one job's
+    // worst case. The job probe is what makes the sweep precise.
+    it.each(["waiting", "active", "delayed", "prioritized", "waiting-children"])(
+      "leaves a stale row alone while its job is still %s",
+      async (state) => {
+        const mod = await import("@/worker/inspiration-ask");
+        prismaMock.trendAskQuery.findMany.mockResolvedValue([{ id: "live-1" }]);
+        queueMock.inspirationAskQueue.getJob.mockResolvedValue({
+          getState: async () => state,
+        } satisfies FakeQueuedJob);
+
+        expect(await mod.sweepOrphanedAskRows(new Date())).toBe(0);
+        expect(prismaMock.trendAskQuery.updateMany).not.toHaveBeenCalled();
+      },
+    );
+
+    // Fails SAFE toward inaction. Leaving a row pending reproduces today's
+    // bug; wrongly failing one destroys a metered, already-paid-for answer
+    // that is still in flight. Those are not symmetric.
+    it("leaves the row alone when the queue probe throws (Redis unavailable)", async () => {
+      const mod = await import("@/worker/inspiration-ask");
+      prismaMock.trendAskQuery.findMany.mockResolvedValue([{ id: "redis-down" }]);
+      queueMock.inspirationAskQueue.getJob.mockRejectedValue(
+        new Error("ECONNREFUSED"),
+      );
+
+      expect(await mod.sweepOrphanedAskRows(new Date())).toBe(0);
+      expect(prismaMock.trendAskQuery.updateMany).not.toHaveBeenCalled();
+    });
+
+    it("counts only rows the guarded update actually transitioned", async () => {
+      const mod = await import("@/worker/inspiration-ask");
+      prismaMock.trendAskQuery.findMany.mockResolvedValue([
+        { id: "raced" },
+        { id: "orphan" },
+      ]);
+      queueMock.inspirationAskQueue.getJob.mockResolvedValue(undefined);
+      // "raced" flipped to `done` between the findMany and the updateMany —
+      // the status predicate matches nothing, so it is not counted.
+      prismaMock.trendAskQuery.updateMany
+        .mockResolvedValueOnce({ count: 0 })
+        .mockResolvedValueOnce({ count: 1 });
+
+      expect(await mod.sweepOrphanedAskRows(new Date())).toBe(1);
+      expect(prismaMock.trendAskQuery.updateMany).toHaveBeenCalledTimes(2);
     });
   });
 });

@@ -24,6 +24,7 @@ const publicCreatorManual = {
   id: "pc-manual",
   platform: "INSTAGRAM",
   username: "competitor_ig",
+  popularNicheId: "niche-fitness",
   lastScrapedAt,
   scrapeError: null,
   videos: [
@@ -58,6 +59,7 @@ const publicCreatorCampaign = {
   id: "pc-campaign",
   platform: "TIKTOK",
   username: "brand_mate",
+  popularNicheId: null,
   lastScrapedAt: null,
   scrapeError: "Rate limited",
   videos: [],
@@ -95,6 +97,8 @@ describe("inspiration read — CampaignRefreshLink targets path", () => {
     expect(findManyLinks).toHaveBeenCalled();
     expect(rows).toHaveLength(2);
     expect(rows[0]?.publicCreatorId).toBe("pc-manual");
+    expect(rows[0]?.popularNicheId).toBe("niche-fitness");
+    expect(rows[1]?.popularNicheId).toBeNull();
   });
 
   it("preserves ordering (createdAt desc)", async () => {

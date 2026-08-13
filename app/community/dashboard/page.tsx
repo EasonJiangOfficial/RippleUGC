@@ -9,8 +9,9 @@
  *
  *   Header (name · members · refresh)
  *   → Overview band (shared BrandOverviewSection, variant="community":
- *     Members · Videos · Views · Audience tiles, range-filterable — no Cycle
- *     tab, no Payouts tile; fetches /api/community/overview)
+ *     Members · Videos · Views · Audience · Payouts tiles, range-filterable —
+ *     no Cycle tab; fetches the leader-gated /api/community/overview, whose
+ *     payouts total is the leader-only "earned by members" figure)
  *   → Trends · Creators · Content (the shared chart sections, with the
  *     month-grid posting calendar + engagement-rate graph + platform-mix
  *     Content band, exactly like the brand side)
@@ -25,7 +26,9 @@
  * REMOVED on owner request: the Brand-breakdown card (inside the Campaigns
  * band — "this doesn't make sense") and the bottom Members table (the unified
  * leaderboard already covers every member; its "View as" action now lives on
- * the leaderboard rows via `onSelect`).
+ * the leaderboard cards/rows as the explicit `onViewAs` control, beside the
+ * primary click that opens the member's detail page — the same pair of
+ * affordances the brand dashboard's leaderboard offers).
  *
  * The Campaigns band itself (community-only "Program performance" / per-
  * campaign views ranking) was REMOVED ENTIRELY on owner request 2026-07-17
@@ -54,12 +57,14 @@ import type {
   ContentData,
   DashboardWindow,
   TopVideosPage,
+  DashboardCampaignOption,
 } from "@/lib/community/dashboard-types";
 import {
   DEFAULT_OVERVIEW_PERIOD,
   type OverviewPeriod,
 } from "@/lib/brand/overview-period";
 import { AlertNotificationStrip } from "@/components/alerts/AlertNotificationStrip";
+import { CreatorRemindersDueCard } from "@/components/org/CreatorRemindersDueCard";
 import { CommunityRoadmapOverview } from "@/components/community/CommunityRoadmapOverview";
 import { EditorProductivitySection } from "@/components/community/EditorProductivitySection";
 import { BrandOverviewSection } from "@/app/brand/dashboard/BrandOverviewSection";
@@ -80,7 +85,8 @@ interface DashboardData {
   // lib/dashboard/org-dashboard.ts). The shared `DashboardCharts` component's
   // `campaigns` prop is optional for exactly this reason.
   content: ContentData;
-  /** All-time views ranking (money-free), FULL roster; rows carry @handles. */
+  /** All-time views ranking (money-free), FULL roster. Rows carry `accounts`
+   *  in the PAYLOAD; no leaderboard view renders the @handles. */
   leaderboard: CommunityLeaderboardEntry[];
 }
 
@@ -235,7 +241,29 @@ export default function CommunityDashboardPage() {
   // more" pagination off the focused `/api/community/top-videos` endpoint (NOT
   // a full dashboard refetch). Community-scoped server-side; throws on a
   // non-2xx so the Top-Videos control surfaces a retry.
-  const fetchTopVideos = useCallback<FetchTopVideos>(async (args) => {
+  const [campaignOptions, setCampaignOptions] = useState<
+    DashboardCampaignOption[]
+  >([]);
+
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      try {
+        const res = await fetch("/api/community/campaign-options");
+        if (!res.ok) return;
+        const rows = (await res.json()) as DashboardCampaignOption[];
+        if (cancelled || !Array.isArray(rows)) return;
+        setCampaignOptions(rows);
+      } catch {
+        // Filter stays hidden if the list fails.
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+    const fetchTopVideos = useCallback<FetchTopVideos>(async (args) => {
     const params = new URLSearchParams({
       range: args.range,
       offset: String(args.offset),
@@ -245,6 +273,7 @@ export default function CommunityDashboardPage() {
       if (args.start) params.set("start", args.start);
       if (args.end) params.set("end", args.end);
     }
+    if (args.campaignId) params.set("campaignId", args.campaignId);
     const res = await fetch(`/api/community/top-videos?${params.toString()}`);
     if (!res.ok) {
       const body = await res.json().catch(() => ({ error: "Request failed" }));
@@ -256,11 +285,12 @@ export default function CommunityDashboardPage() {
   // Latest-Posts page fetcher — the shared LatestPostsSection pointed at the
   // community endpoint (the component's default fetcher is brand-scoped).
   const fetchLatestPosts = useCallback<FetchLatestPosts>(
-    async ({ offset, limit }) => {
+    async ({ offset, limit, campaignId }) => {
       const params = new URLSearchParams({
         offset: String(offset),
         limit: String(limit),
       });
+      if (campaignId) params.set("campaignId", campaignId);
       const res = await fetch(
         `/api/community/latest-posts?${params.toString()}`,
       );
@@ -330,11 +360,10 @@ export default function CommunityDashboardPage() {
           size="sm"
           className="border border-themed"
           onClick={handleRefresh}
+          isLoading={isLoading || isRefreshing}
           disabled={isLoading || isRefreshing}
         >
-          <RefreshCw
-            className={`h-4 w-4 mr-2 ${isLoading || isRefreshing ? "animate-spin" : ""}`}
-          />
+          {!(isLoading || isRefreshing) && <RefreshCw className="h-4 w-4 mr-2" />}
           {isRefreshing
             ? "Syncing…"
             : isLoading
@@ -348,11 +377,19 @@ export default function CommunityDashboardPage() {
           MONEY-FREE: community alert rows carry no pay data. */}
       <AlertNotificationStrip variant="community" />
 
+      {/* Per-creator reminders this team set that have come due today (or
+          earlier). The SAME card the brand dashboard mounts — a manager's
+          private to-do about a student is not a side-specific feature. Renders
+          NOTHING unless somebody here scheduled something. */}
+      <CreatorRemindersDueCard variant="community" />
+
       {/* OVERVIEW band — the brand dashboard's range-filterable hero tiles
-          (shared component), money-free community variant: Members · Videos ·
-          Views · Audience with All time/Day/Week/Month/Custom tabs (no Cycle,
-          no Payouts). Replaces the fixed all-time HeroKpiRow (brand parity —
-          the brand page made the same swap). */}
+          (shared component), community variant: Members · Videos · Views ·
+          Audience · Payouts with All time/Day/Week/Month/Custom tabs (no
+          Cycle tab — a pay CYCLE is a money construct; the leader-only payouts
+          TOTAL still renders, same tile as the brand's). Replaces the fixed
+          all-time HeroKpiRow (brand parity — the brand page made the same
+          swap). */}
       <BrandOverviewSection
         key={`ov-${refreshNonce}`}
         variant="community"
@@ -383,16 +420,20 @@ export default function CommunityDashboardPage() {
       {/* The ONE combined leaderboard (shared with the brand dashboard) —
           Top-5 cards (default) ↔ all-creators medal rows. It starts from the
           baked all-time payload for first paint, then refetches from the
-          windowed endpoint keyed by the Overview selector. Cards/rows start
-          "View as" — the management action the removed Members table used to
-          carry. */}
+          windowed endpoint keyed by the Overview selector.
+          Affordances are IDENTICAL to the brand dashboard's leaderboard: the
+          card/row opens the MEMBER'S DETAIL PAGE (it used to fire "View as"
+          instead, so a leader could never reach /community/creators/[id] from
+          here), and the explicit per-card/row "View as" starts the read-only
+          session the removed Members table used to carry. */}
       <WindowedCreatorLeaderboard
         key={`lb-${refreshNonce}`}
         initialEntries={data.leaderboard}
         endpoint="/api/community/dashboard-leaderboard"
         period={period}
         showAllCreatorsView
-        onSelect={viewAs}
+        onSelect={(creatorId) => router.push(`/community/creators/${creatorId}`)}
+        onViewAs={viewAs}
       />
 
       {/* Roadmap overview — overall completion + who's behind (self-fetches
@@ -429,6 +470,7 @@ export default function CommunityDashboardPage() {
           thumbnailHealUrl={(postId) =>
             `/api/thumbnail?id=${encodeURIComponent(postId)}&type=PLATFORM_POST`
           }
+          campaignOptions={campaignOptions}
         />
 
         {/* Latest Posts — the members' newest posts (postedAt desc), NOT
@@ -442,6 +484,7 @@ export default function CommunityDashboardPage() {
           thumbnailHealUrl={(postId) =>
             `/api/thumbnail?id=${encodeURIComponent(postId)}&type=PLATFORM_POST`
           }
+          campaignOptions={campaignOptions}
         />
       </div>
     </div>

@@ -19,7 +19,27 @@
  *     render one retrieved entity as a numbered prompt block.
  */
 import { prisma } from "@/lib/prisma";
+import { Prisma } from "@prisma/client";
 import { searchTrendVideos, type TrendVideoSearchResult } from "./search";
+import { EMBEDDING_DIMENSIONS, embedText, hasOpenAIKey } from "./openai";
+import { toVectorLiteral } from "./format-description-embedding";
+import {
+  allowedEntityKinds,
+  classifyAskEntityIntent,
+  describeAskScope,
+  isCorpusAnswerableAsk,
+  isPopularityRankedAsk,
+  tokenizeAskQuestion,
+  tokenizeAskQuestionForNames,
+  type AskIntent,
+} from "./ask-intent";
+
+export type { AskEntityIntent, AskIntent } from "./ask-intent";
+export {
+  classifyAskEntityIntent,
+  isCorpusAnswerableAsk,
+  isPopularityRankedAsk,
+} from "./ask-intent";
 
 /** Top-K entities retrieved as grounding context. */
 export const RETRIEVAL_K = 8;
@@ -27,6 +47,65 @@ export const RETRIEVAL_K = 8;
 export const CREATOR_RETRIEVAL_K = 5;
 /** Cap on format citations added to the context. */
 export const FORMAT_RETRIEVAL_K = 5;
+
+/**
+ * Cosine-similarity floor for the Ask-path VIDEO vector retrieval.
+ *
+ * ─── Why videos needed one at all ───────────────────────────────────────────
+ * `searchTrendVideos` computes `similarity = 1 - distance` and then never
+ * filters on it (lib/inspiration/search.ts) — its WHERE clause carries only the
+ * embedding/thumbnail/niche/platform/recency/popular-creator gates. So top-K by
+ * distance ASC came back unconditionally whenever ANY enriched in-scope row
+ * existed, however far away. Video is also the DEFAULT path for an ambiguous
+ * question (./ask-intent.ts#classifyAskEntityIntent), and the system prompt
+ * tells the model the retrieved set IS the corpus and its numbers are
+ * authoritative — so an unrelated nearest-neighbour set came out confident,
+ * cited, and invisible. {@link FORMAT_SEMANTIC_SIMILARITY_FLOOR} was added for
+ * exactly this reason on the format path (#1208) and this is its video twin.
+ *
+ * ─── Why it is LOWER than the 0.25 format floor ─────────────────────────────
+ * Both are text-embedding-3-small cosines, but they compare different things.
+ * A format's vector embeds a one-line description
+ * (./format-description-embedding.ts) — a text about the same length as the
+ * question. A video's vector embeds `Hook: … Caption: … Transcript: …`
+ * (./enrich.ts#buildEmbeddingInput), which for a transcribed video is a long
+ * document. A short query's cosine against a long document is systematically
+ * diluted relative to a query-against-short-text cosine, so reusing 0.25
+ * verbatim would flag genuinely relevant videos as noise.
+ *
+ * The two failure modes are asymmetric, which is what settles the value:
+ * a floor set too LOW is inert (the pre-existing behaviour), while a floor set
+ * too HIGH marks real corpus answers as widened and hands the web grant back to
+ * questions #1208 deliberately kept off it. Hence a deliberately conservative
+ * 0.2, plus two structural safeties in {@link partitionVideosBySimilarityFloor}:
+ * below-floor rows are never DISCARDED (retrieval is widened and labelled, not
+ * emptied), and the widened flag only fires when the WHOLE top-K is below the
+ * floor.
+ */
+export const VIDEO_SEMANTIC_SIMILARITY_FLOOR = 0.2;
+
+/**
+ * Split vector-search videos at {@link VIDEO_SEMANTIC_SIMILARITY_FLOOR}.
+ *
+ * Above-floor rows win outright when any exist. When NONE do, every row is
+ * kept and `belowFloorOnly` is set: a nearest-neighbour set is still better
+ * grounding than an empty context (the corpus-first guarantee #1208
+ * established), but the caller must mark the retrieval WIDENED so the scope
+ * note says the videos are the nearest available rather than a real match —
+ * and so the worker stops treating them as corpus context that cancels the web
+ * tier. Dropping them instead would re-create the "no data" answer that drove
+ * the agent to recommend third-party analytics products.
+ *
+ * Pure and exported for direct unit testing.
+ */
+export function partitionVideosBySimilarityFloor(
+  videos: readonly TrendVideoSearchResult[],
+  floor: number = VIDEO_SEMANTIC_SIMILARITY_FLOOR,
+): { items: TrendVideoSearchResult[]; belowFloorOnly: boolean } {
+  const above = videos.filter((v) => v.similarity >= floor);
+  if (above.length > 0) return { items: above, belowFloorOnly: false };
+  return { items: [...videos], belowFloorOnly: videos.length > 0 };
+}
 
 /**
  * Shared core of the system prompt for the RAG agent — everything both model
@@ -75,6 +154,15 @@ Give a Tier-2 request the STRUCTURE it actually needs, not a vague paragraph:
 - Writing hooks → 5-10 concrete hook variants in the format's established style, each one line, ready to use as-is.
 - Adapting a script → a beat-by-beat skeleton (hook / setup / payoff / CTA) with the user's niche substituted in, citing which corpus/provided-video evidence inspired each beat where applicable.
 
+SCOPE DISCIPLINE (owner ruling 2026-07-29). The retrieval is narrowed before you see it, and the "Scope of this retrieval" note in the user message tells you how:
+- Answer about the entity type the user asked about and NO other. If they asked for videos, talk about videos; creators, creators; formats, formats. The retrieved items have already been narrowed to that type — never pad the answer with a different type, and never apologise for a type you weren't given.
+- Every retrieved item comes from a POPULAR (trending) creator, filtered in the database query. The retrieved set therefore IS the complete inspiration corpus for this question — not a lossy sample of a bigger one.
+- When a campaign is named in the scope note, the retrieved creators are the ones actually attached to that campaign. State their campaign and niche as fact when relevant; never guess at an attachment that isn't in the evidence.
+- A name the scope note identifies as one of the user's CAMPAIGNS is that campaign on RippleUGC, full stop — never reinterpret it as an unrelated external product, company, or website that happens to share the name.
+- When the scope note says retrieval WIDENED past a keyword that matched nothing, follow it: say so in one clause, then answer from the retrieved items — a keyword miss is not "no data".
+
+OUR STATS ARE AUTHORITATIVE. Retrieved items carry real view counts, like counts, follower counts, and video counts from our own database. For any question about performance or popularity — most popular / top / best / most viewed videos, biggest creators, view or follower numbers — ANSWER FROM THOSE NUMBERS. Rank them, quote them, compare them. NEVER say popularity or view data "isn't readily accessible", "isn't available", or "can't be determined" when numbered items with stats are present, and NEVER recommend a third-party analytics product, dashboard, or website (Viewlify, TotalViews, Social Blade, Analisa, Exolyt, or any other) as a way to find data we already have — that is a hard failure, not a helpful suggestion. If the retrieved set genuinely contains nothing of the requested type, say plainly that our corpus has no matching items yet and offer to widen the question; do not send the user elsewhere.
+
 Never refuse, and never ask a clarifying question, SOLELY because the retrieved items don't mention an entity the user asked about — that is not a refusal case, it is exactly the failure mode to avoid: the index not containing something is not evidence that you don't know it or can't find out. Use your training first; where you have web tools and the question turns on something current or specific enough that you should verify it, use them instead of asking the user. Reserve an actual clarifying question for genuine ambiguity about the user's INTENT (e.g. which of two things they mean) — never as a stand-in for "that's not in my index."`;
 
 /**
@@ -102,7 +190,7 @@ Other rules:
  * path) so a plain creative-writing ask can get this exact framing on the
  * CREATIVE tier (better model, zero network round-trips) without also
  * getting a web-tool grant it doesn't need — see worker/inspiration-ask.ts's
- * tier → tools mapping.
+ * tier → web_search mapping.
  */
 const ASK_REASONING_AND_DELIVERABLES = `Signals — weigh ALL of these, not just the corpus:
 - The retrieved items are ONE signal among several, not the boundary of your knowledge — combine them with the user-provided video transcripts and your own reasoning.
@@ -119,15 +207,16 @@ Formatting:
 /**
  * System prompt for the CREATIVE model tier (2026-07-24 ask-latency fix) —
  * the shared reasoning/deliverables block above, but NO web tools:
- * worker/inspiration-ask.ts grants this tier zero built-in tools, identical
- * to LOOKUP — only the model id and this prompt differ. Exists for exactly
- * the ask shape that drove the latency regression: "write me hooks",
- * "adapt this script for my niche", "how do I turn this into a video" — real
- * creative-writing asks the retrieved corpus context can already ground,
- * which never needed a WebSearch/WebFetch round-trip. `classifyAskModelTier`
- * routes here instead of GENERATIVE unless the question also carries an
- * explicit freshness/current-events/research signal (see that function's
- * docs for the exact priority order).
+ * worker/inspiration-ask.ts grants this tier no web_search, identical to
+ * LOOKUP — only this prompt differs (all tiers share the same model —
+ * gpt-5.6-luna as of 2026-07-31). Exists
+ * for exactly the ask shape that drove the latency regression: "write me
+ * hooks", "adapt this script for my niche", "how do I turn this into a
+ * video" — real creative-writing asks the retrieved corpus context can
+ * already ground, which never needed a web round-trip.
+ * `classifyAskModelTier` routes here instead of GENERATIVE unless the
+ * question also carries an explicit freshness/current-events/research
+ * signal (see that function's docs for the exact priority order).
  */
 export const ASK_SYSTEM_PROMPT_CREATIVE = `${ASK_PROMPT_CORE}
 
@@ -137,15 +226,15 @@ ${ASK_REASONING_AND_DELIVERABLES}`;
  * System prompt for the GENERATIVE model tier — CREATIVE's prompt (shared
  * reasoning + deliverables) plus:
  *
- * - Web access rules: the worker grants WebSearch/WebFetch to this tier only
- *   (worker/inspiration-ask.ts#ASK_WEB_ALLOWED_TOOLS); reserved for when the
- *   corpus/trained knowledge genuinely can't answer or the question needs
- *   current information (2026-07-24 ask-latency fix — softened from "use
- *   them PROACTIVELY ... BEFORE concluding": that wording, combined with the
- *   classifier's old defaults, is what made the CLI run real web searches on
- *   routine creative asks; see ASK_REASONING_AND_DELIVERABLES's docstring for
- *   the production numbers). Web facts must be cited inline by URL while
- *   corpus items keep their [N] citations.
+ * - Web access rules: the worker grants OpenAI `web_search` to this tier
+ *   only; reserved for when the corpus/trained knowledge genuinely can't
+ *   answer or the question needs current information (2026-07-24 ask-latency
+ *   fix — softened from "use them PROACTIVELY ... BEFORE concluding": that
+ *   wording, combined with the classifier's old defaults, is what made real
+ *   web searches run on routine creative asks; see
+ *   ASK_REASONING_AND_DELIVERABLES's docstring for the production numbers).
+ *   Web facts must be cited inline by URL while corpus items keep their [N]
+ *   citations.
  *
  * `classifyAskModelTier` now routes here only on an explicit freshness/
  * current-events/research signal, or when retrieval came back empty (no
@@ -156,24 +245,25 @@ export const ASK_SYSTEM_PROMPT_GENERATIVE = `${ASK_PROMPT_CORE}
 ${ASK_REASONING_AND_DELIVERABLES}
 
 Web access:
-- You have web tools (WebSearch, WebFetch) available — use them only when the corpus lacks the answer or the question needs current information, not as a first resort on every question. Prefer the corpus and provided videos for UGC performance facts; reach for the web when the question turns on something current (a recent platform change, a fast-moving campaign) or specific enough that neither the corpus nor your trained knowledge can answer confidently.
+- You have web search available — use it only when the corpus lacks the answer or the question needs current information, not as a first resort on every question. Prefer the corpus and provided videos for UGC performance facts; reach for the web when the question turns on something current (a recent platform change, a fast-moving campaign) or specific enough that neither the corpus nor your trained knowledge can answer confidently.
+- The web SUPPLEMENTS the corpus, never substitutes for it: when retrieved items exist, they are the primary evidence and the spine of the answer — web facts may add context around them, but must never replace them or crowd them out.
 - Web-sourced facts MUST be cited inline with the source URL in parentheses. Only cite pages you actually fetched or search results you actually saw — never invent a URL. Corpus items keep their [1]/[2] citations exactly as above; never renumber them and never use [N] numbers for web sources.`;
 
 // ─── Model routing (2026-07-23, revised 2026-07-24 — ask-latency fix) ──────
 
 /**
- * Which model tier an Ask question routes to — see worker/inspiration-ask.ts
- * (`resolveAskModel`) for the actual model ids each tag maps to (kept out of
- * this module so the classifier stays a pure text function with zero
- * knowledge of billing/model-id specifics).
+ * Which model tier an Ask question routes to. All tiers share the same
+ * OpenAI model (`gpt-5.6-luna` as of 2026-07-31, in worker/inspiration-ask.ts);
+ * only
+ * "generative" gets the `web_search` tool grant. Kept out of this module so
+ * the classifier stays a pure text function with zero knowledge of
+ * billing/model-id specifics.
  *
- * Three tiers, not two (2026-07-24 ask-latency fix): "generative" and
- * "creative" both get Sonnet-quality reasoning/writing; only "generative"
- * gets the web-tool grant (WebSearch/WebFetch), which is the actual cost —
- * a headless CLI run that goes out to the web takes ~20-50s in prod vs ~2s
- * for a tool-less run. Splitting "creative reasoning" from "needs the web"
- * lets routine hook/script/adaptation asks keep the better model without
- * paying the web round-trip they never needed.
+ * Three tiers (2026-07-24 ask-latency fix): "generative" and "creative"
+ * share the same reasoning/writing prompt quality; only "generative" gets
+ * web search, which is the actual latency/cost adder. Splitting "creative
+ * reasoning" from "needs the web" lets routine hook/script/adaptation asks
+ * skip the web round-trip they never needed.
  */
 export type AskModelTier = "generative" | "creative" | "lookup";
 
@@ -184,24 +274,13 @@ export type AskModelTier = "generative" | "creative" | "lookup";
  * that tier is the expensive one (see `AskModelTier`'s docstring for the
  * observed prod latency).
  */
-const WEB_SIGNAL_PATTERNS: readonly RegExp[] = [
-  /\blatest\b/i,
-  /\bright now\b/i,
-  /\bcurrent(ly)?\b/i,
-  /\brecent(ly)?\b/i,
-  /\bthis week\b/i,
-  /\btoday\b/i,
-  // Genuine year/date cues only — NOT a bare 1900-2099 number. A bare
-  // `/\b(19|20)\d{2}\b/` (pre-2026-07-24 fix-round-1 shape) also matched
-  // ordinary view/like/follower COUNTS ("2000 views", "1999 followers",
-  // "2024 likes", "2005 views"), forcing generative (web tools + the 5-minute
-  // timeout) on exactly the routine count-lookup asks this branch exists to
-  // keep fast — a reproduced regression (verifier B1). Require either a
-  // preposition immediately before the year ("in/since/from/before/after/
-  // by/until/during 2026") or a trailing year-topic word ("2024 trends" /
-  // "2025 meta" / "2026 content") so a bare count never matches.
-  /\b(in|since|from|before|after|by|until|during)\s+(19|20)\d{2}\b/i,
-  /\b(19|20)\d{2}\s+(trends?|meta|content)\b/i,
+/**
+ * EXPLICIT research demands — the user asked, in so many words, to go look
+ * something up, or named an event too new to be in any corpus. These ALWAYS
+ * route to the web-enabled tier: there is no reading of "search the web for
+ * me" that our own tables satisfy.
+ */
+const EXPLICIT_RESEARCH_PATTERNS: readonly RegExp[] = [
   /\bsearch the web\b/i,
   /\blook (it |this )?up online\b/i,
   /\bgoogle (it|this)\b/i,
@@ -210,6 +289,50 @@ const WEB_SIGNAL_PATTERNS: readonly RegExp[] = [
   /\bfind out online\b/i,
   /\bjust (launched|released|dropped|announced)\b/i,
   /\bnewly (launched|released)\b/i,
+  // A genuine YEAR/date cue is an explicit freshness demand, not a scope word:
+  // "best hooks in 2026" / "2025 meta" is asking about a time period our
+  // corpus cannot bound, so it keeps the web grant. Kept here (rather than
+  // among the soft cues) so the corpus-answerable override below can never
+  // swallow it. The narrow shape — a preposition before the year, or a trailing
+  // year-topic word — is the 2026-07-24 fix for a bare `(19|20)\d{2}` also
+  // matching ordinary view/follower COUNTS ("2000 views"); do not loosen it.
+  /\b(in|since|from|before|after|by|until|during)\s+(19|20)\d{2}\b/i,
+  /\b(19|20)\d{2}\s+(trends?|meta|content)\b/i,
+];
+
+/**
+ * SOFT freshness cues — "right now", "currently", "latest", "today".
+ *
+ * These are NOT research requests. In this product they are overwhelmingly
+ * SCOPE words: *"What are the most popular vids for Phrasly right now?"* means
+ * "as of today, out of our corpus", not "go search the internet". Treating
+ * them as a web signal is the confirmed root cause of the 2026-07-29 owner
+ * report — that exact question matched `/\bright now\b/`, routed GENERATIVE,
+ * got the `web_search` grant (worker/inspiration-ask.ts), and answered by
+ * recommending viewlify.app and totalviews.co for view counts that were
+ * ALREADY on the citation cards it rendered.
+ *
+ * So a soft cue only reaches the web tier when the question is NOT one our own
+ * tables answer authoritatively — see `isCorpusAnswerableAsk`.
+ */
+const SOFT_FRESHNESS_PATTERNS: readonly RegExp[] = [
+  /\blatest\b/i,
+  /\bright now\b/i,
+  /\bcurrent(ly)?\b/i,
+  /\brecent(ly)?\b/i,
+  /\bthis week\b/i,
+  /\btoday\b/i,
+];
+
+/**
+ * Every pattern that can put a question on the web-enabled tier, explicit and
+ * soft alike. Retained under its original name (and still exported-by-use in
+ * this module) so the shape of the old single list stays legible in review;
+ * `classifyAskModelTier` no longer treats the two halves identically.
+ */
+const WEB_SIGNAL_PATTERNS: readonly RegExp[] = [
+  ...EXPLICIT_RESEARCH_PATTERNS,
+  ...SOFT_FRESHNESS_PATTERNS,
 ];
 
 /**
@@ -280,10 +403,40 @@ const LOOKUP_ASK_PATTERNS: readonly RegExp[] = [
  */
 export function classifyAskModelTier(
   question: string,
-  options: { hasVideoLinks?: boolean; emptyCorpus?: boolean } = {},
+  options: {
+    hasVideoLinks?: boolean;
+    emptyCorpus?: boolean;
+    /**
+     * True when retrieval actually produced corpus citations for this ask.
+     * A soft-freshness cue ("right now", "latest") must not buy a web grant
+     * when the corpus already answered — retrieved items are the primary
+     * evidence and the web is a supplement, never a substitute (2026-07-31
+     * owner ruling, after a wording-based corpus-answerable check missed a
+     * typo'd "pouplar" and let "right now" route a fully-answered corpus
+     * question to the web tier).
+     */
+    hasCorpusContext?: boolean;
+  } = {},
 ): AskModelTier {
   if (options.emptyCorpus) return "generative";
-  if (WEB_SIGNAL_PATTERNS.some((re) => re.test(question))) return "generative";
+  // 2a. An EXPLICIT research demand always gets the web.
+  if (EXPLICIT_RESEARCH_PATTERNS.some((re) => re.test(question))) {
+    return "generative";
+  }
+  // 2b. A SOFT freshness cue gets the web only when our own tables can't
+  //     answer the question — judged by wording (isCorpusAnswerableAsk) AND
+  //     by what retrieval actually found (hasCorpusContext). This is the
+  //     2026-07-29 fix: "the most popular vids for Phrasly right now" is a
+  //     corpus ranking query that happens to contain "right now", and
+  //     granting it web_search is what produced the third-party-analytics
+  //     answer. See SOFT_FRESHNESS_PATTERNS.
+  if (
+    SOFT_FRESHNESS_PATTERNS.some((re) => re.test(question)) &&
+    !isCorpusAnswerableAsk(question) &&
+    !options.hasCorpusContext
+  ) {
+    return "generative";
+  }
   if (options.hasVideoLinks) return "creative";
   if (CREATIVE_ASK_PATTERNS.some((re) => re.test(question))) return "creative";
   if (LOOKUP_ASK_PATTERNS.some((re) => re.test(question))) return "lookup";
@@ -330,6 +483,19 @@ export interface AskCreatorCitation {
   followerCount: number | null;
   videoCount: number;
   nicheName: string | null;
+  /**
+   * Name of the campaign this creator is ATTACHED to
+   * (`PublicCreator.popularCampaignId` → `Campaign.name`), or null when the
+   * creator is in the popular corpus without a campaign attachment.
+   *
+   * Added 2026-07-29 for the owner's *"It should know which campaign the
+   * creator is attached to and what niche the creator is in"* — the card
+   * previously rendered only the niche chip, which is how a Gambling creator
+   * could sit in a Phrasly answer with nothing on screen contradicting it.
+   * Optional on the wire so a citation persisted before this shipped still
+   * parses (see ./ask-citations.ts).
+   */
+  campaignName?: string | null;
 }
 
 /** Citation for a single trending format. */
@@ -355,6 +521,21 @@ export interface AskFormatCitation {
     thumbnailUrl: string | null;
     viewCount: number;
   }>;
+  /**
+   * ISO instant this format was last CONFIRMED trending — the same
+   * `lastTrendingAt ?? discoveredAt ?? createdAt` COALESCE the public
+   * Inspiration page uses (lib/inspiration/trending-formats.ts). Lets the
+   * answer say "trending as of <date>" with a real timestamp, and the card
+   * render a freshness chip. Optional on the wire: citations persisted before
+   * this shipped parse without it (see ./ask-citations.ts).
+   */
+  trendingSince?: string | null;
+  /**
+   * View count of the format's biggest successfully-fetched example video —
+   * the popularity signal a "most popular formats" ask is ranked by. Optional
+   * on the wire for the same back-compat reason as `trendingSince`.
+   */
+  peakExampleViews?: number;
 }
 
 /**
@@ -392,6 +573,45 @@ export interface AskRetrievalContext {
   videoBlocks: string[];
   /** Alias for `videoBlocks` — preferred new name. Same underlying array. */
   contextBlocks: string[];
+  /**
+   * The classified entity intent this retrieval was narrowed to. Optional on
+   * the wire because a job enqueued before this shipped won't carry it.
+   */
+  intent?: AskIntent;
+  /**
+   * Human-readable scope declaration (see ./ask-intent#describeAskScope),
+   * threaded into the RAG prompt by worker/inspiration-ask.ts so the answer
+   * states which entity type and which campaign/niche it restricted itself to.
+   */
+  scopeNote?: string;
+  /**
+   * TRUE when the retrieved items are PADDING rather than a match: retrieval
+   * fell back to the top of the scoped corpus because nothing actually matched
+   * the question. The structured twin of the prose already in `scopeNote` —
+   * the note makes the ANSWER honest, this flag makes the PIPELINE honest.
+   *
+   * Set by any of the three ways retrieval can pad (see `retrieveAskContext`):
+   *  1. a keyword/name miss re-ran the query without its token predicates
+   *     (`widenedTokens`, #1208's widen-on-miss);
+   *  2. every video the pgvector search returned scored below
+   *     {@link VIDEO_SEMANTIC_SIMILARITY_FLOOR};
+   *  3. a video keyword result set hung on ONE low-signal caption token while
+   *     the rest of the question matched nothing.
+   *
+   * Why it has to exist: #1208's widen-on-miss means a non-empty scoped corpus
+   * ALWAYS yields citations, and the worker derives `hasCorpusContext` from
+   * `videoBlocks.length > 0` — which then cancels `classifyAskModelTier`'s
+   * soft-freshness web grant. The fix that stopped the web hijacking corpus
+   * questions therefore also stopped the web helping genuinely external ones
+   * ("what's working for Duolingo currently?"). Consumers must read
+   * `hasCorpusContext` as "we retrieved something AND it matched", i.e.
+   * `videoBlocks.length > 0 && !widened`.
+   *
+   * Not optional — every retrieval states its confidence. A job enqueued
+   * before this shipped carries `undefined` on the wire, which is falsy and so
+   * reads as the pre-change behaviour ("not widened"); treat it as a boolean.
+   */
+  widened: boolean;
 }
 
 /** Format one retrieved video as a numbered context block for the prompt. */
@@ -421,6 +641,10 @@ export function formatCreatorBlock(c: AskCreatorCitation): string {
     `[${c.index}] Creator ${handle} (${c.platform})`,
     `    name: ${c.displayName ?? handle}`,
     `    stats: ${followers}, ${c.videoCount} videos${niche}`,
+    // Campaign + niche are stated explicitly so the model can answer "which
+    // campaign is this creator on" from evidence instead of inferring it.
+    `    niche: ${c.nicheName ?? "(none assigned)"}`,
+    `    campaign: ${c.campaignName ?? "(not attached to a campaign)"}`,
   ].join("\n");
 }
 
@@ -428,12 +652,23 @@ export function formatCreatorBlock(c: AskCreatorCitation): string {
 export function formatFormatBlock(f: AskFormatCitation): string {
   const niches = f.nicheNames.length > 0 ? f.nicheNames.join(", ") : "any niche";
   const desc = (f.description ?? "").trim().slice(0, 300) || "(no description)";
-  return [
+  const lines = [
     `[${f.index}] Format "${f.name}"`,
     `    description: ${desc}`,
     `    niches: ${niches}`,
     `    examples: ${f.exampleCount}`,
-  ].join("\n");
+  ];
+  // Popularity evidence — real numbers so a "most popular formats" answer can
+  // rank and quote instead of hedging that popularity "isn't available".
+  if (typeof f.peakExampleViews === "number" && f.peakExampleViews > 0) {
+    lines.push(
+      `    peak example views: ${f.peakExampleViews.toLocaleString()}`,
+    );
+  }
+  if (f.trendingSince) {
+    lines.push(`    last confirmed trending: ${f.trendingSince.slice(0, 10)}`);
+  }
+  return lines.join("\n");
 }
 
 /** Shape returned by the fallback text-search paths. Mirrors the bits of
@@ -475,96 +710,147 @@ function fallbackToSearchResult(v: FallbackVideo): TrendVideoSearchResult {
   };
 }
 
+// Tokenization and entity-intent detection now live in ./ask-intent.ts —
+// a Prisma-free module so both are unit-testable without a database. The old
+// local `FALLBACK_STOP_WORDS` / `tokenizeQuestion` / `detectEntityBias` trio
+// was replaced there on 2026-07-29:
+//   - the stop list did not contain "popular", "most", "right" or "now", and
+//     "now" is a SUBSTRING of "steveknowsfr", which is precisely how a
+//     Gambling creator was cited for a Phrasly question;
+//   - `detectEntityBias` only re-ORDERED the three entity types and never
+//     narrowed them, so "what are some popular videos?" always returned
+//     videos AND creators AND formats.
+
+/** Scope filters shared by every Ask retrieval path. */
+export interface AskRetrievalFilters {
+  /** Niche filter — `PublicCreator.popularNicheId` / `TrendVideo.nicheId`. */
+  nicheId?: string;
+  /**
+   * Campaign filter — restricts to creators ATTACHED to one of these campaigns
+   * via `PublicCreator.popularCampaignId` (the same attachment leg
+   * lib/brand-inspiration.ts#loadAdminAssignedPopularCreators reads). Set by
+   * the API route when the question names one of the caller's campaigns; a SET
+   * because the attachment sits on the MASTER campaign while the caller owns a
+   * same-named replica (see ./ask-intent.ts#AskCampaignScope).
+   */
+  campaignIds?: readonly string[];
+  /** Display name of `campaignIds`, for the prompt's scope note only. */
+  campaignName?: string | null;
+  /** Display name of `nicheId`, for the prompt's scope note only. */
+  nicheName?: string | null;
+  /**
+   * Question tokens that scope resolution CONSUMED — a token that resolved to
+   * a platform entity (today: the caller's campaign name, see
+   * ./ask-intent.ts#AskCampaignScope.nameTokens) names a SCOPE, not content.
+   * Every keyword retrieval path drops these before building its ILIKE
+   * predicates. Without this, "phrasly" in *"what are the most popular
+   * phrasly formats"* became a mandatory `TrendingFormat.name/description
+   * ILIKE '%phrasly%'` filter, zeroed the retrieval over a 41-format
+   * catalogue, and the empty-corpus web fallback answered about Phrasly.AI —
+   * the confirmed 2026-07-31 owner report.
+   */
+  consumedTokens?: readonly string[];
+  /**
+   * Multi-niche scope for FORMAT retrieval, derived from a campaign's attached
+   * creators (formats carry no campaign link of their own — see
+   * `deriveCampaignNicheScope`). Ignored when the explicit single `nicheId`
+   * filter is present (a user-chosen niche always wins).
+   */
+  nicheIds?: readonly string[];
+}
+
 /**
- * English stop-words skipped during fallback tokenization so a question
- * like "show me trending unboxing videos" matches on "unboxing" / "videos"
- * rather than every caption containing "me" or "trending".
+ * Outcome envelope for the keyword retrieval paths.
+ *
+ * `widenedTokens` is the honesty channel for the corpus-first guarantee: when
+ * the token-filtered query matches NOTHING, the path re-runs WITHOUT the token
+ * predicates (scope filters intact) instead of returning empty — the corpus
+ * holding data of the asked-for kind must never present as "no data" just
+ * because a proper noun or a typo matched no row text. The tokens that matched
+ * nothing are reported here so the scope note can make the answer say so
+ * plainly instead of silently pretending the items matched.
  */
-const FALLBACK_STOP_WORDS: ReadonlySet<string> = new Set([
-  "a", "an", "and", "are", "as", "at", "be", "by", "do", "for", "from",
-  "has", "have", "how", "i", "if", "in", "is", "it", "its", "me", "my",
-  "of", "on", "or", "show", "that", "the", "this", "to", "trending",
-  "video", "videos", "viral", "was", "what", "where", "which", "why",
-  "with", "you", "your",
-]);
-
-/** Tokenize a free-form question into keyword search terms. */
-function tokenizeQuestion(question: string): string[] {
-  const raw = question
-    .toLowerCase()
-    .replace(/[^a-z0-9\s'-]/g, " ")
-    .split(/\s+/)
-    .map((t) => t.trim())
-    .filter((t) => t.length >= 3 && !FALLBACK_STOP_WORDS.has(t));
-  // Dedupe + cap so a verbose user can't blow up the WHERE clause.
-  return Array.from(new Set(raw)).slice(0, 8);
+export interface AskSearchOutcome<T> {
+  items: T[];
+  widenedTokens: string[] | null;
+  /**
+   * The single caption token a result set hung on when the question offered
+   * several and only that one matched anything — a match too thin to call the
+   * set an answer. Only the video keyword path sets this today (see
+   * `popularCreatorVideoSearch`): creator and format keyword matching runs
+   * against NAME columns behind the 4-character
+   * ./ask-intent.ts#ASK_NAME_TOKEN_MIN_LENGTH floor, while captions are free
+   * prose ordered by `viewCount DESC`, which is what lets one incidental word
+   * promote the corpus's biggest unrelated videos.
+   */
+  weakMatchTokens?: string[] | null;
 }
 
-/** Tokens that signal the user is asking about FORMATS. */
-const FORMAT_INTENT_TOKENS: ReadonlySet<string> = new Set([
-  "format", "formats", "structure", "structures", "template", "templates",
-]);
-
-/** Tokens that signal the user is asking about CREATORS. */
-const CREATOR_INTENT_TOKENS: ReadonlySet<string> = new Set([
-  "creator", "creators", "who", "account", "accounts", "influencer", "influencers",
-]);
-
-/** Detect whether the question is biased toward a particular entity type. */
-function detectEntityBias(question: string): "video" | "creator" | "format" {
-  const tokens = new Set(
-    question
-      .toLowerCase()
-      .replace(/[^a-z0-9\s'?-]/g, " ")
-      .split(/\s+/)
-      .map((t) => t.replace(/[?]+$/g, ""))
-      .filter(Boolean),
-  );
-  for (const t of tokens) {
-    if (FORMAT_INTENT_TOKENS.has(t)) return "format";
-  }
-  for (const t of tokens) {
-    if (CREATOR_INTENT_TOKENS.has(t)) return "creator";
-  }
-  return "video";
-}
-
-async function fallbackTextSearch(
+/**
+ * Video retrieval over `PublicCreatorVideo` — the popular-creator video corpus.
+ *
+ * ─── The popular-creator gate is in the WHERE clause ────────────────────────
+ * `creator: { isPopular: true }` is a relation filter on the query, not a
+ * post-filter over results, so a non-popular creator's video is never returned,
+ * never numbered, never rendered as a citation, and never enters the RAG
+ * prompt. Owner ruling 2026-07-29: *"The other creators on the platform that
+ * are linked and that are not popular, their info should not really be used for
+ * inspiration."*
+ *
+ * ─── Why TrendingFormatExampleVideo is no longer a video source ─────────────
+ * This function used to also pull `TrendingFormatExampleVideo` rows and emit
+ * them as video citations under the synthetic handle `"trending-format"`.
+ * That model has NO creator column and NO relation to `PublicCreator` (only
+ * `platform` + a nullable `platformVideoId`), so a TFEV row is structurally
+ * incapable of being traced to a popular creator in a retrieval query — it
+ * cannot satisfy the ruling above, and gating it with a post-hoc mirror lookup
+ * would be exactly the post-filter the ruling rules out. TFEV rows still reach
+ * the UI where they belong: as the `exampleVideos` of a FORMAT citation, owned
+ * by the curated trending format they illustrate (see `searchFormats`).
+ *
+ * ─── No usable tokens is a real query, not an empty one ─────────────────────
+ * *"What are the most popular videos?"* tokenizes to nothing — every word is a
+ * stop word. That is not "no match", it is a request for the TOP of the corpus,
+ * so the token filter is simply omitted and the view-count ordering answers it.
+ * Returning empty here is what left the agent with nothing to cite and drove it
+ * to recommend third-party analytics tools.
+ */
+async function popularCreatorVideoSearch(
   question: string,
-  filters: { nicheId?: string },
+  filters: AskRetrievalFilters,
   limit: number,
-): Promise<FallbackVideo[]> {
-  const q = question.trim();
-  if (!q) return [];
+): Promise<AskSearchOutcome<FallbackVideo>> {
+  // Captions are free prose (looser floor); usernames are substring-matched
+  // and use the stricter name floor — see ASK_NAME_TOKEN_MIN_LENGTH. Tokens
+  // consumed by scope resolution (a matched campaign name) never become
+  // keyword predicates — see AskRetrievalFilters.consumedTokens.
+  const consumed = new Set(filters.consumedTokens ?? []);
+  const captionTokens = tokenizeAskQuestion(question).filter(
+    (t) => !consumed.has(t),
+  );
+  const nameTokens = tokenizeAskQuestionForNames(question).filter(
+    (t) => !consumed.has(t),
+  );
+  const captionOr = captionTokens.map((t) => ({
+    caption: { contains: t, mode: "insensitive" as const },
+  }));
+  const usernameOr = nameTokens.map((t) => ({
+    creator: { username: { contains: t, mode: "insensitive" as const } },
+  }));
+  const tokenOr = [...captionOr, ...usernameOr];
 
-  // Tokenize → OR ILIKE per token across caption / username / format name.
-  const tokens = tokenizeQuestion(q);
-  const captionOr =
-    tokens.length > 0
-      ? tokens.map((t) => ({ caption: { contains: t, mode: "insensitive" as const } }))
-      : [];
-  const usernameOr =
-    tokens.length > 0
-      ? tokens.map((t) => ({
-          creator: { username: { contains: t, mode: "insensitive" as const } },
-        }))
-      : [];
-  const formatNameOr =
-    tokens.length > 0
-      ? tokens.map((t) => ({
-          format: { name: { contains: t, mode: "insensitive" as const } },
-        }))
-      : [];
-
-  const [publicVideos, exampleVideos] = await Promise.all([
+  const runQuery = (withTokens: boolean) =>
     prisma.publicCreatorVideo.findMany({
       where: {
-        ...(tokens.length > 0
-          ? { OR: [...captionOr, ...usernameOr] }
-          : {}),
+        ...(withTokens && tokenOr.length > 0 ? { OR: tokenOr } : {}),
         creator: {
           isPopular: true,
           ...(filters.nicheId ? { popularNicheId: filters.nicheId } : {}),
+          // Spread to a MUTABLE array — Prisma's generated `in` filter is typed
+          // `string[]`, and `AskRetrievalFilters.campaignIds` is `readonly`.
+          ...(filters.campaignIds && filters.campaignIds.length > 0
+            ? { popularCampaignId: { in: [...filters.campaignIds] } }
+            : {}),
         },
       },
       // PCV already has `hook` and `format` populated by the enrich worker.
@@ -586,130 +872,88 @@ async function fallbackTextSearch(
       },
       orderBy: [{ viewCount: "desc" }, { postedAt: "desc" }],
       take: limit,
-    }),
-    prisma.trendingFormatExampleVideo.findMany({
-      where: {
-        fetchStatus: "OK",
-        ...(tokens.length > 0
-          ? { OR: [...captionOr, ...formatNameOr] }
-          : {}),
-        format: {
-          isPublished: true,
-          ...(filters.nicheId
-            ? { niches: { some: { nicheId: filters.nicheId } } }
-            : {}),
-        },
-      },
-      include: {
-        format: { select: { name: true } },
-      },
-      orderBy: [{ viewCount: "desc" }, { sortOrder: "asc" }],
-      take: limit,
-    }),
-  ]);
-
-  // ─── TFEV → PCV enrichment lift ───────────────────────────────────────────
-  // TrendingFormatExampleVideo doesn't store `hook` / `format` enrichment
-  // directly. But many TFEV rows happen to share `(platform, platformVideoId)`
-  // with a PublicCreatorVideo that DOES have enrichment populated. Pull a
-  // single batched lookup of any such PCV rows so the mapper can lift the
-  // hook/format into the citation.
-  //
-  // Platform scoping is critical: `platformVideoId` is NOT globally unique
-  // across platforms (see docs/maps/platform-video-id-scoping.md). We scope
-  // the lookup by `creator.platform` to match TFEV's `platform` on each side.
-  const exampleIdsByPlatform: Record<string, string[]> = {};
-  for (const ex of exampleVideos) {
-    if (!ex.platformVideoId) continue; // platformVideoId is nullable on TFEV
-    (exampleIdsByPlatform[ex.platform] ??= []).push(ex.platformVideoId);
-  }
-  type EnrichmentLift = {
-    hook: string | null;
-    format: string | null;
-    transcript: string | null;
-  };
-  const enrichmentByKey = new Map<string, EnrichmentLift>();
-  const platformEntries = Object.entries(exampleIdsByPlatform);
-  if (platformEntries.length > 0) {
-    const pcvRows = await prisma.publicCreatorVideo.findMany({
-      where: {
-        OR: platformEntries.map(([p, ids]) => ({
-          platformVideoId: { in: ids },
-          creator: { platform: p as "INSTAGRAM" | "TIKTOK" | "YOUTUBE" },
-        })),
-      },
-      select: {
-        platformVideoId: true,
-        hook: true,
-        format: true,
-        transcript: true,
-        creator: { select: { platform: true } },
-      },
     });
-    for (const r of pcvRows) {
-      enrichmentByKey.set(`${r.creator.platform}:${r.platformVideoId}`, {
-        hook: r.hook,
-        format: r.format,
-        transcript: r.transcript,
-      });
+
+  let publicVideos = await runQuery(true);
+  let widenedTokens: string[] | null = null;
+  let weakMatchTokens: string[] | null = null;
+  // Corpus-first guarantee: tokens that match no caption/handle (a proper
+  // noun, a typo) must not zero out a corpus that HAS videos in scope — widen
+  // to the top of the scoped corpus and let the scope note say so.
+  if (publicVideos.length === 0 && tokenOr.length > 0) {
+    publicVideos = await runQuery(false);
+    if (publicVideos.length > 0) {
+      widenedTokens = Array.from(new Set([...captionTokens, ...nameTokens]));
+    }
+  } else if (publicVideos.length > 0 && tokenOr.length > 0) {
+    weakMatchTokens = detectWeakCaptionMatch(publicVideos, {
+      captionTokens,
+      nameTokens,
+    });
+  }
+
+  const items = publicVideos.map<FallbackVideo>((r) => ({
+    id: r.id,
+    platform: r.creator.platform,
+    creatorHandle: r.creator.username,
+    caption: r.caption,
+    // PCV stores hook + format directly — lift them into the citation.
+    hook: r.hook,
+    format: r.format,
+    thumbnailUrl: r.thumbnailUrl,
+    postUrl: r.postUrl,
+    viewCount: r.viewCount,
+    likeCount: r.likeCount,
+    commentCount: r.commentCount,
+    postedAt: r.postedAt,
+    source: "PUBLIC_CREATOR_VIDEO",
+  }));
+  return { items, widenedTokens, weakMatchTokens };
+}
+
+/**
+ * Detect a keyword result set held together by ONE low-signal caption word.
+ *
+ * The predicate above is a flat OR of `caption contains <token>` /
+ * `creator.username contains <token>`, ordered by `viewCount DESC`. That
+ * ordering is what makes a thin match dangerous rather than merely imprecise:
+ * a single ordinary word surviving the ./ask-intent.ts blocklist ("about",
+ * "working", "make") is enough to hand back the corpus's highest-view videos,
+ * on any topic, as the answer to a question about something else.
+ *
+ * Three conditions, all required — each one is there to avoid a false alarm:
+ *  1. the question offered at least TWO usable tokens, so "duolingo videos"
+ *     (one specific token, matched) is never flagged — that IS the match;
+ *  2. exactly ONE of them matched anything across the whole returned set;
+ *  3. that match was in CAPTIONS only. A handle hit means the user named a
+ *     creator and got that creator — a strong signal already protected by the
+ *     4-character name floor.
+ *
+ * Deliberately a post-check over rows we already have: no extra query, and it
+ * measures what retrieval ACTUALLY matched rather than what it asked for.
+ */
+function detectWeakCaptionMatch(
+  rows: ReadonlyArray<{ caption: string | null; creator: { username: string } }>,
+  tokens: { captionTokens: string[]; nameTokens: string[] },
+): string[] | null {
+  const usable = new Set([...tokens.captionTokens, ...tokens.nameTokens]);
+  if (usable.size < 2) return null;
+
+  const matchedInCaption = new Set<string>();
+  const matchedInName = new Set<string>();
+  for (const row of rows) {
+    const caption = (row.caption ?? "").toLowerCase();
+    const username = row.creator.username.toLowerCase();
+    for (const t of tokens.captionTokens) {
+      if (caption.includes(t)) matchedInCaption.add(t);
+    }
+    for (const t of tokens.nameTokens) {
+      if (username.includes(t)) matchedInName.add(t);
     }
   }
-
-  const mapped: FallbackVideo[] = [
-    ...publicVideos.map<FallbackVideo>((r) => ({
-      id: r.id,
-      platform: r.creator.platform,
-      creatorHandle: r.creator.username,
-      caption: r.caption,
-      // PCV stores hook + format directly — lift them into the citation.
-      hook: r.hook,
-      format: r.format,
-      thumbnailUrl: r.thumbnailUrl,
-      postUrl: r.postUrl,
-      viewCount: r.viewCount,
-      likeCount: r.likeCount,
-      commentCount: r.commentCount,
-      postedAt: r.postedAt,
-      source: "PUBLIC_CREATOR_VIDEO",
-    })),
-    ...exampleVideos.map<FallbackVideo>((r) => {
-      // Lift any PCV-side enrichment for this (platform, platformVideoId)
-      // tuple. Falls back gracefully (null hook, format name) when no PCV
-      // mirror exists.
-      const match = r.platformVideoId
-        ? enrichmentByKey.get(`${r.platform}:${r.platformVideoId}`)
-        : undefined;
-      return {
-        id: r.id,
-        platform: r.platform,
-        // Example videos are admin-curated and not tied to a creator handle.
-        creatorHandle: "trending-format",
-        caption: r.caption,
-        hook: match?.hook ?? null,
-        // Prefer the PCV-side format label when available; otherwise use the
-        // admin-curated format name attached via the TFEV → TrendingFormat
-        // relation.
-        format: match?.format ?? r.format.name,
-        thumbnailUrl: r.thumbnailUrl,
-        postUrl: r.postUrl,
-        viewCount: r.viewCount,
-        likeCount: r.likeCount,
-        commentCount: r.commentCount,
-        // `postedAt` is nullable on the example model — fall back to epoch so
-        // missing dates sink to the bottom of the recency tiebreak.
-        postedAt: r.postedAt ?? new Date(0),
-        source: "TRENDING_FORMAT_EXAMPLE",
-      };
-    }),
-  ];
-
-  // Rank by viewCount desc, then recency. Trim to limit.
-  mapped.sort((a, b) => {
-    if (b.viewCount !== a.viewCount) return b.viewCount - a.viewCount;
-    return b.postedAt.getTime() - a.postedAt.getTime();
-  });
-
-  return mapped.slice(0, limit);
+  if (matchedInName.size > 0) return null;
+  if (matchedInCaption.size !== 1) return null;
+  return [...matchedInCaption];
 }
 
 /**
@@ -719,34 +963,71 @@ async function fallbackTextSearch(
  */
 export async function searchCreators(
   question: string,
-  filters: { nicheId?: string } = {},
-): Promise<AskCreatorCitation[]> {
-  const tokens = tokenizeQuestion(question);
-  // No usable tokens — don't surface every popular creator; return empty.
-  if (tokens.length === 0) return [];
+  filters: AskRetrievalFilters = {},
+): Promise<AskSearchOutcome<AskCreatorCitation>> {
+  // Name columns are substring-matched, so use the stricter 4-character floor.
+  // With the old 3-character floor and the old stop list, the token "now"
+  // (from "…right now?") matched @steveknowsfr — a Gambling creator — and put
+  // it in the Sources row of a Phrasly question. Both guards are load-bearing;
+  // see ASK_NAME_TOKEN_MIN_LENGTH. Scope-consumed tokens (a matched campaign
+  // name) never become name predicates — see
+  // AskRetrievalFilters.consumedTokens.
+  const consumed = new Set(filters.consumedTokens ?? []);
+  const tokens = tokenizeAskQuestionForNames(question).filter(
+    (t) => !consumed.has(t),
+  );
 
-  const usernameOr = tokens.map((t) => ({
-    username: { contains: t, mode: "insensitive" as const },
-  }));
-  const displayOr = tokens.map((t) => ({
-    displayName: { contains: t, mode: "insensitive" as const },
-  }));
+  const nameOr =
+    tokens.length > 0
+      ? [
+          ...tokens.map((t) => ({
+            username: { contains: t, mode: "insensitive" as const },
+          })),
+          ...tokens.map((t) => ({
+            displayName: { contains: t, mode: "insensitive" as const },
+          })),
+        ]
+      : [];
 
-  const rows = await prisma.publicCreator.findMany({
-    where: {
-      isPopular: true,
-      ...(filters.nicheId ? { popularNicheId: filters.nicheId } : {}),
-      OR: [...usernameOr, ...displayOr],
-    },
-    include: {
-      popularNiche: { select: { name: true } },
-      _count: { select: { videos: true } },
-    },
-    orderBy: [{ followerCount: "desc" }, { popularRank: "asc" }],
-    take: CREATOR_RETRIEVAL_K,
-  });
+  const runQuery = (withTokens: boolean) =>
+    prisma.publicCreator.findMany({
+      where: {
+        // The popular gate. Non-negotiable and first: everything this function
+        // can possibly return is a popular creator.
+        isPopular: true,
+        ...(filters.nicheId ? { popularNicheId: filters.nicheId } : {}),
+        // Campaign attachment — when the question names a campaign, only
+        // creators actually attached to it are eligible.
+        ...(filters.campaignIds && filters.campaignIds.length > 0
+          ? { popularCampaignId: { in: [...filters.campaignIds] } }
+          : {}),
+        // No usable name token ("who are the top creators?") is a request for
+        // the TOP of the popular list, not a miss — fall through to the ranked
+        // query below with no name predicate. Previously this returned empty,
+        // which is why a creator question could come back with nothing of the
+        // type actually asked for.
+        ...(withTokens && nameOr.length > 0 ? { OR: nameOr } : {}),
+      },
+      include: {
+        popularNiche: { select: { name: true } },
+        popularCampaign: { select: { name: true } },
+        _count: { select: { videos: true } },
+      },
+      orderBy: [{ followerCount: "desc" }, { popularRank: "asc" }],
+      take: CREATOR_RETRIEVAL_K,
+    });
 
-  return rows.map((r, i) => ({
+  let rows = await runQuery(true);
+  let widenedTokens: string[] | null = null;
+  // Corpus-first guarantee: name tokens that match no creator must not
+  // present a populated popular list as "no data" — widen to the ranked top
+  // of the scoped list and let the scope note say so.
+  if (rows.length === 0 && nameOr.length > 0) {
+    rows = await runQuery(false);
+    if (rows.length > 0) widenedTokens = [...tokens];
+  }
+
+  const items = rows.map<AskCreatorCitation>((r, i) => ({
     kind: "creator" as const,
     index: i + 1,
     creatorId: r.id,
@@ -757,76 +1038,299 @@ export async function searchCreators(
     followerCount: r.followerCount ?? null,
     videoCount: r._count.videos,
     nicheName: r.popularNiche?.name ?? null,
+    campaignName: r.popularCampaign?.name ?? null,
   }));
+  return { items, widenedTokens };
 }
 
 /**
- * Plain-text ILIKE search across `TrendingFormat` rows whose name/description
- * match any token from the question. Scoped to formats tagged to the provided
- * niche (CURRENT or EXPERIMENTAL) when a niche filter is given.
+ * Candidate pool fetched before ranking/slicing format results — larger than
+ * FORMAT_RETRIEVAL_K so a "most popular formats" ask ranks over the real
+ * catalogue (currently ~41 published rows) instead of the first K by
+ * `sortOrder`.
+ */
+const FORMAT_CANDIDATE_POOL = 24;
+
+/**
+ * Cosine-similarity floor for the semantic format layer. Below this the
+ * nearest formats are noise for the question, and merging them in would
+ * decorate an unrelated answer with plausible-looking citations. pgvector
+ * cosine distance is `1 - similarity`; text-embedding-3-small typically
+ * scores genuinely related short texts ≥ ~0.3 and unrelated ones ≤ ~0.2.
+ */
+export const FORMAT_SEMANTIC_SIMILARITY_FLOOR = 0.25;
+
+/** Relation shape every format retrieval row carries (keyword + semantic). */
+const askFormatInclude = {
+  niches: { include: { niche: { select: { name: true } } } },
+  _count: { select: { exampleVideos: true } },
+  // Top 3 by view count — enough to fill the Sources card's example row
+  // (TrendingFormatCard uses the same "OK-only, view-ranked" shape).
+  exampleVideos: {
+    where: { fetchStatus: "OK" },
+    orderBy: { viewCount: "desc" },
+    take: 3,
+    select: {
+      id: true,
+      platform: true,
+      postUrl: true,
+      thumbnailUrl: true,
+      viewCount: true,
+    },
+  },
+} satisfies Prisma.TrendingFormatInclude;
+
+type AskFormatRow = Prisma.TrendingFormatGetPayload<{
+  include: typeof askFormatInclude;
+}>;
+
+/** Biggest successfully-fetched example's views — the popularity signal. */
+function formatPeakViews(r: AskFormatRow): number {
+  return r.exampleVideos[0]?.viewCount ?? 0;
+}
+
+/** Last-confirmed-trending instant — same COALESCE chain the public
+ *  Inspiration page uses (lib/inspiration/trending-formats.ts). */
+function formatTrendingSince(r: AskFormatRow): Date | null {
+  return r.lastTrendingAt ?? r.discoveredAt ?? r.createdAt ?? null;
+}
+
+/**
+ * Semantic retrieval over `TrendingFormat.descriptionEmbedding` (pgvector,
+ * 1536-dim) — finds formats whose MECHANIC matches the question even when no
+ * token literally appears in the name/description ("confession style" →
+ * "Exposed Secrets"). Strictly an enhancement layered onto the keyword path:
+ * any failure (no OpenAI key, embed error, raw SQL unavailable) degrades to
+ * `[]` and the caller's keyword + widen behaviour stands alone.
+ */
+async function searchFormatsSemantic(
+  question: string,
+  opts: {
+    nicheIds: readonly string[];
+    excludeIds: readonly string[];
+    limit: number;
+  },
+): Promise<AskFormatRow[]> {
+  try {
+    if (!hasOpenAIKey()) return [];
+    const embedding = await embedText(question);
+    if (!embedding || embedding.length !== EMBEDDING_DIMENSIONS) return [];
+    const vectorLiteral = toVectorLiteral(embedding);
+
+    const conditions: Prisma.Sql[] = [
+      Prisma.sql`"isPublished" = true`,
+      Prisma.sql`"descriptionEmbedding" IS NOT NULL`,
+    ];
+    if (opts.nicheIds.length > 0) {
+      conditions.push(Prisma.sql`EXISTS (
+        SELECT 1 FROM "TrendingFormatNiche" tfn
+        WHERE tfn."formatId" = "TrendingFormat"."id"
+          AND tfn."nicheId" IN (${Prisma.join([...opts.nicheIds])})
+      )`);
+    }
+    if (opts.excludeIds.length > 0) {
+      conditions.push(
+        Prisma.sql`"id" NOT IN (${Prisma.join([...opts.excludeIds])})`,
+      );
+    }
+
+    const ranked = await prisma.$queryRaw<
+      Array<{ id: string; distance: number }>
+    >(Prisma.sql`
+      SELECT "id", ("descriptionEmbedding" <=> ${vectorLiteral}::vector) AS "distance"
+      FROM "TrendingFormat"
+      WHERE ${Prisma.join(conditions, " AND ")}
+      ORDER BY "distance" ASC
+      LIMIT ${opts.limit}
+    `);
+
+    const ids = ranked
+      .filter(
+        (r) => 1 - Number(r.distance) >= FORMAT_SEMANTIC_SIMILARITY_FLOOR,
+      )
+      .map((r) => r.id);
+    if (ids.length === 0) return [];
+
+    // Hydrate with the exact relation shape the keyword path uses; the
+    // empty-shell gate (must have an OK example) applies here too.
+    const rows = await prisma.trendingFormat.findMany({
+      where: { id: { in: ids }, exampleVideos: { some: { fetchStatus: "OK" } } },
+      include: askFormatInclude,
+    });
+    const byId = new Map(rows.map((r) => [r.id, r]));
+    return ids
+      .map((id) => byId.get(id))
+      .filter((r): r is AskFormatRow => Boolean(r));
+  } catch (err) {
+    console.warn(
+      "[ask] semantic format retrieval skipped:",
+      err instanceof Error ? err.message : String(err),
+    );
+    return [];
+  }
+}
+
+/**
+ * Format retrieval over the published trending catalogue.
+ *
+ * Three layers, in order, all sharing the same scope filters (published,
+ * niche(s), must have an OK example video):
+ *  1. Keyword — name (strict token floor) / description (loose floor) ILIKE.
+ *     Scope-consumed tokens (a matched campaign name) are dropped FIRST: a
+ *     campaign name is a scope, not format content, and leaving it in is what
+ *     zeroed the "popular phrasly formats" retrieval (2026-07-31 report).
+ *  2. Semantic — descriptionEmbedding cosine match above
+ *     {@link FORMAT_SEMANTIC_SIMILARITY_FLOOR}, topping up when keyword hits
+ *     run short. Degrades to nothing without an OpenAI key.
+ *  3. Widen — if tokens existed and BOTH layers matched nothing, re-run
+ *     without token predicates: a keyword miss over a populated catalogue is
+ *     "nothing matched those words", never "we have no formats", and the
+ *     scope note makes the answer say which.
+ *
+ * A popularity-ranked ask ("most popular formats") is then ordered by our own
+ * numbers — peak example views, then last-confirmed-trending — never by
+ * `sortOrder` (an admin display preference) or cosine distance.
  */
 export async function searchFormats(
   question: string,
-  filters: { nicheId?: string } = {},
-): Promise<AskFormatCitation[]> {
-  const tokens = tokenizeQuestion(question);
-  if (tokens.length === 0) return [];
+  filters: AskRetrievalFilters = {},
+): Promise<AskSearchOutcome<AskFormatCitation>> {
+  // Name is substring-matched (strict floor); description is free prose.
+  const consumed = new Set(filters.consumedTokens ?? []);
+  const nameTokens = tokenizeAskQuestionForNames(question).filter(
+    (t) => !consumed.has(t),
+  );
+  const descTokens = tokenizeAskQuestion(question).filter(
+    (t) => !consumed.has(t),
+  );
 
-  const nameOr = tokens.map((t) => ({
+  const nameOr = nameTokens.map((t) => ({
     name: { contains: t, mode: "insensitive" as const },
   }));
-  const descOr = tokens.map((t) => ({
+  const descOr = descTokens.map((t) => ({
     description: { contains: t, mode: "insensitive" as const },
   }));
+  const tokenOr = [...nameOr, ...descOr];
 
-  const rows = await prisma.trendingFormat.findMany({
-    where: {
-      isPublished: true,
-      ...(filters.nicheId
-        ? { niches: { some: { nicheId: filters.nicheId } } }
-        : {}),
-      OR: [...nameOr, ...descOr],
-    },
-    include: {
-      niches: { include: { niche: { select: { name: true } } } },
-      _count: { select: { exampleVideos: true } },
-      // Top 3 by view count — enough to fill the Sources card's example row
-      // (TrendingFormatCard uses the same "OK-only, view-ranked" shape).
-      exampleVideos: {
-        where: { fetchStatus: "OK" },
-        orderBy: { viewCount: "desc" },
-        take: 3,
-        select: {
-          id: true,
-          platform: true,
-          postUrl: true,
-          thumbnailUrl: true,
-          viewCount: true,
-        },
+  const nicheIds = filters.nicheId
+    ? [filters.nicheId]
+    : [...(filters.nicheIds ?? [])];
+  const nicheScope = filters.nicheId
+    ? { niches: { some: { nicheId: filters.nicheId } } }
+    : nicheIds.length > 0
+      ? { niches: { some: { nicheId: { in: nicheIds } } } }
+      : {};
+
+  const runQuery = (withTokens: boolean) =>
+    prisma.trendingFormat.findMany({
+      where: {
+        isPublished: true,
+        ...nicheScope,
+        // A format is only inspiration if it actually has corpus-backed
+        // example videos — a published format with zero successfully-fetched
+        // examples is an empty shell and must not be cited as trending.
+        exampleVideos: { some: { fetchStatus: "OK" } },
+        // As with creators: "what formats are popular?" has no usable name
+        // token and is a request for the top of the published trending
+        // catalogue, not a miss.
+        ...(withTokens && tokenOr.length > 0 ? { OR: tokenOr } : {}),
       },
-    },
-    orderBy: [{ sortOrder: "asc" }],
-    take: FORMAT_RETRIEVAL_K,
-  });
+      include: askFormatInclude,
+      orderBy: [{ sortOrder: "asc" }],
+      take: FORMAT_CANDIDATE_POOL,
+    });
 
-  return rows.map((r, i) => ({
-    kind: "format" as const,
-    index: i + 1,
-    formatId: r.id,
-    name: r.name,
-    description: r.description,
-    nicheNames: r.niches
-      .map((n) => n.niche?.name)
-      .filter((name): name is string => Boolean(name)),
-    exampleCount: r._count.exampleVideos,
-    exampleVideos: r.exampleVideos.map((v) => ({
-      id: v.id,
-      platform: v.platform,
-      postUrl: v.postUrl,
-      thumbnailUrl: v.thumbnailUrl,
-      viewCount: v.viewCount,
-    })),
-  }));
+  let rows: AskFormatRow[] = await runQuery(true);
+  let widenedTokens: string[] | null = null;
+
+  // Layer 2 — semantic top-up when the keyword layer ran short.
+  if (tokenOr.length > 0 && rows.length < FORMAT_RETRIEVAL_K) {
+    const semantic = await searchFormatsSemantic(question, {
+      nicheIds,
+      excludeIds: rows.map((r) => r.id),
+      limit: FORMAT_RETRIEVAL_K,
+    });
+    rows = [...rows, ...semantic];
+  }
+
+  // Layer 3 — corpus-first widening on a total keyword+semantic miss.
+  if (rows.length === 0 && tokenOr.length > 0) {
+    rows = await runQuery(false);
+    if (rows.length > 0) {
+      widenedTokens = Array.from(new Set([...descTokens, ...nameTokens]));
+    }
+  }
+
+  const ranked = isPopularityRankedAsk(question)
+    ? [...rows].sort(
+        (a, b) =>
+          formatPeakViews(b) - formatPeakViews(a) ||
+          (formatTrendingSince(b)?.getTime() ?? 0) -
+            (formatTrendingSince(a)?.getTime() ?? 0),
+      )
+    : rows;
+
+  const items = ranked.slice(0, FORMAT_RETRIEVAL_K).map<AskFormatCitation>(
+    (r, i) => ({
+      kind: "format" as const,
+      index: i + 1,
+      formatId: r.id,
+      name: r.name,
+      description: r.description,
+      nicheNames: r.niches
+        .map((n) => n.niche?.name)
+        .filter((name): name is string => Boolean(name)),
+      exampleCount: r._count.exampleVideos,
+      exampleVideos: r.exampleVideos.map((v) => ({
+        id: v.id,
+        platform: v.platform,
+        postUrl: v.postUrl,
+        thumbnailUrl: v.thumbnailUrl,
+        viewCount: v.viewCount,
+      })),
+      trendingSince: formatTrendingSince(r)?.toISOString() ?? null,
+      peakExampleViews: formatPeakViews(r),
+    }),
+  );
+  return { items, widenedTokens };
+}
+
+/**
+ * Resolve the niche scope a campaign implies for FORMAT retrieval.
+ *
+ * `TrendingFormat` has no campaign relation, so "formats for Phrasly" is
+ * answered through the campaign's ATTACHED popular creators
+ * (`PublicCreator.popularCampaignId`) — the distinct niches those creators sit
+ * in are the campaign's effective format scope. This is the fallback chain for
+ * a campaign whose own `nicheId` is null (production 2026-07-31: 11 of 12
+ * "Phrasly" campaign rows have no niche, while the attached creators do).
+ * Empty `nicheIds` means the attached creators carry no niches either — the
+ * caller then searches the whole published catalogue and the scope note says
+ * the narrowing was impossible, keeping the answer honest instead of empty.
+ */
+export async function deriveCampaignNicheScope(
+  campaignIds: readonly string[],
+): Promise<{ nicheIds: string[]; nicheNames: string[] }> {
+  const rows = await prisma.publicCreator.findMany({
+    where: {
+      isPopular: true,
+      popularCampaignId: { in: [...campaignIds] },
+      popularNicheId: { not: null },
+    },
+    select: {
+      popularNicheId: true,
+      popularNiche: { select: { name: true } },
+    },
+    distinct: ["popularNicheId"],
+  });
+  const nicheIds: string[] = [];
+  const nicheNames: string[] = [];
+  for (const r of rows) {
+    if (!r.popularNicheId) continue;
+    nicheIds.push(r.popularNicheId);
+    if (r.popularNiche?.name) nicheNames.push(r.popularNiche.name);
+  }
+  return { nicheIds, nicheNames };
 }
 
 /**
@@ -851,17 +1355,64 @@ export async function searchFormats(
  */
 export async function retrieveAskContext(
   question: string,
-  filters: { nicheId?: string } = {},
+  filters: AskRetrievalFilters = {},
 ): Promise<AskRetrievalContext> {
-  // Run the three retrieval paths in parallel — they share no state.
-  const [videoSearchResults, creators, formats] = await Promise.all([
-    searchTrendVideos(question, {
-      nicheId: filters.nicheId,
-      limit: RETRIEVAL_K,
-    }),
-    searchCreators(question, filters),
-    searchFormats(question, filters),
+  // ─── Intent narrowing ─────────────────────────────────────────────────────
+  // The classified intent decides which retrieval paths RUN AT ALL. An
+  // excluded entity type is never queried, so its rows cannot leak into the
+  // citations or the prompt even by accident — the owner's rule is a scope
+  // guarantee, not a rendering preference.
+  const intent = classifyAskEntityIntent(question);
+  const kinds = allowedEntityKinds(intent);
+  const wantVideos = kinds.includes("video");
+  const wantCreators = kinds.includes("creator");
+  const wantFormats = kinds.includes("format");
+
+  // Formats carry no campaign link of their own (TrendingFormat has no
+  // campaign column), so a campaign-scoped FORMAT retrieval is scoped through
+  // the campaign's ATTACHED creators' niches — the fallback chain the null-
+  // niche "Phrasly" campaigns need (production 2026-07-31: 11 of 12 Phrasly
+  // campaign rows carry `nicheId: null`, but the attached creators still have
+  // niches). An explicitly requested nicheId always wins over the derivation.
+  const emptyOutcome: AskSearchOutcome<never> = {
+    items: [],
+    widenedTokens: null,
+  };
+  const formatNicheScope =
+    wantFormats && !filters.nicheId && (filters.campaignIds?.length ?? 0) > 0
+      ? await deriveCampaignNicheScope(filters.campaignIds!)
+      : null;
+
+  // Run the enabled retrieval paths in parallel — they share no state.
+  const [videoSearchResults, creatorOutcome, formatOutcome] = await Promise.all([
+    wantVideos
+      ? searchTrendVideos(question, {
+          nicheId: filters.nicheId,
+          limit: RETRIEVAL_K,
+          // The popular-creator gate, applied in SQL by the same predicate
+          // the Trending Now feed uses — never as a post-filter.
+          popularCreatorsOnly: true,
+          popularCampaignIds: filters.campaignIds,
+          // A "most popular / top / best" question is answered by our own
+          // viewCount column, not by cosine distance to the question text.
+          orderBy: intent.popularityRanked ? "viewCount" : "similarity",
+        })
+      : Promise.resolve([]),
+    wantCreators
+      ? searchCreators(question, filters)
+      : Promise.resolve(emptyOutcome),
+    wantFormats
+      ? searchFormats(question, {
+          ...filters,
+          nicheIds:
+            formatNicheScope && formatNicheScope.nicheIds.length > 0
+              ? formatNicheScope.nicheIds
+              : filters.nicheIds,
+        })
+      : Promise.resolve(emptyOutcome),
   ]);
+  const creators = creatorOutcome.items;
+  const formats = formatOutcome.items;
 
   // Video citations: primary pgvector path, with PublicCreatorVideo +
   // TrendingFormatExampleVideo fallback when the corpus is empty. Track the
@@ -872,9 +1423,23 @@ export async function retrieveAskContext(
     rendered: TrendVideoSearchResult;
   };
   let rankedVideos: RankedVideo[] = [];
+  let videoWidenedTokens: string[] | null = null;
+  let videoWeakMatchTokens: string[] | null = null;
+  let videosBelowSimilarityFloor = false;
 
   if (videoSearchResults.length > 0) {
-    rankedVideos = videoSearchResults.map((v) => ({
+    // The similarity floor — see VIDEO_SEMANTIC_SIMILARITY_FLOOR. Skipped
+    // entirely for a popularity-ranked ask: that query is ordered by
+    // `viewCount DESC`, not by cosine distance, precisely because our own
+    // numbers ARE the answer to "what are the most popular vids" — semantic
+    // closeness to the question text is not what makes that set correct, and
+    // flooring it would mark every such ask as widened and hand back the web
+    // grant #1208 took away (the viewlify.app/totalviews.co answer).
+    const floored = intent.popularityRanked
+      ? { items: videoSearchResults, belowFloorOnly: false }
+      : partitionVideosBySimilarityFloor(videoSearchResults);
+    videosBelowSimilarityFloor = floored.belowFloorOnly;
+    rankedVideos = floored.items.map((v) => ({
       citation: {
         kind: "video",
         index: 0, // re-numbered below
@@ -891,9 +1456,15 @@ export async function retrieveAskContext(
       },
       rendered: v,
     }));
-  } else {
-    const fallback = await fallbackTextSearch(question, filters, RETRIEVAL_K);
-    rankedVideos = fallback.map((v) => ({
+  } else if (wantVideos) {
+    const fallback = await popularCreatorVideoSearch(
+      question,
+      filters,
+      RETRIEVAL_K,
+    );
+    videoWidenedTokens = fallback.widenedTokens;
+    videoWeakMatchTokens = fallback.weakMatchTokens ?? null;
+    rankedVideos = fallback.items.map((v) => ({
       citation: {
         kind: "video",
         index: 0,
@@ -912,19 +1483,67 @@ export async function retrieveAskContext(
     }));
   }
 
-  // All three sources empty — caller treats this as the "no data" case.
+  // Union of every path's widened tokens — the honesty channel: when a
+  // keyword miss forced retrieval to the top of the scoped corpus, the answer
+  // must say so instead of pretending the items matched those words.
+  const widenedTokens = Array.from(
+    new Set([
+      ...(videoWidenedTokens ?? []),
+      ...(creatorOutcome.widenedTokens ?? []),
+      ...(formatOutcome.widenedTokens ?? []),
+    ]),
+  );
+
+  // The structured twin of the prose above (see AskRetrievalContext#widened).
+  // Any padding — a keyword miss that widened, a vector set entirely below the
+  // similarity floor, or a result set hanging on one low-signal caption word —
+  // means the citations are the top of the corpus rather than an answer, and
+  // downstream must not read them as "the corpus answered".
+  //
+  // The vector clause is the load-bearing one. `widenedTokens` is only ever set
+  // by the keyword/fallback paths, so without the floor a pgvector set of pure
+  // semantic noise would still report `widened: false` and keep suppressing the
+  // web tier — which is why Fix 1 and Fix 2 are one change and not two.
+  const widened =
+    widenedTokens.length > 0 ||
+    videosBelowSimilarityFloor ||
+    (videoWeakMatchTokens?.length ?? 0) > 0;
+
+  const scopeNote = describeAskScope(intent, {
+    campaignName: filters.campaignName,
+    nicheName: filters.nicheName,
+    widenedTokens: widenedTokens.length > 0 ? widenedTokens : null,
+    videosBelowSimilarityFloor,
+    weakMatchTokens: videoWeakMatchTokens,
+    formatNicheSource:
+      formatNicheScope && filters.campaignName
+        ? {
+            campaignName: filters.campaignName,
+            nicheNames: formatNicheScope.nicheNames,
+          }
+        : null,
+  });
+
+  // Every enabled source empty — caller treats this as the "no data" case.
   if (rankedVideos.length === 0 && creators.length === 0 && formats.length === 0) {
-    return { citations: [], videoBlocks: [], contextBlocks: [] };
+    return {
+      citations: [],
+      videoBlocks: [],
+      contextBlocks: [],
+      intent,
+      scopeNote,
+      // Nothing was retrieved, so nothing was padded. The caller's separate
+      // `corpusEmpty` flag (app/api/inspiration/ask/route.ts) is what routes
+      // this case to the web tier.
+      widened: false,
+    };
   }
 
-  // Bias by intent — push the most relevant entity type first.
-  const bias = detectEntityBias(question);
-  const order: Array<"video" | "creator" | "format"> =
-    bias === "format"
-      ? ["format", "creator", "video"]
-      : bias === "creator"
-        ? ["creator", "format", "video"]
-        : ["video", "creator", "format"];
+  // Only the kinds the intent ALLOWS are stitched in, in the historical
+  // video → creator → format order. For a single-entity intent this is a
+  // one-element list, which is the whole point: the answer sees exactly the
+  // entity type that was asked for and nothing else.
+  const order = kinds;
 
   // Stitch the citations + prompt blocks together with a single 1-based
   // numbering that matches the order the agent sees them.
@@ -957,7 +1576,14 @@ export async function retrieveAskContext(
     }
   }
 
-  return { citations, videoBlocks: blocks, contextBlocks: blocks };
+  return {
+    citations,
+    videoBlocks: blocks,
+    contextBlocks: blocks,
+    intent,
+    scopeNote,
+    widened,
+  };
 }
 
 /**
@@ -1033,7 +1659,19 @@ export const ASK_NO_RESULTS_ANSWER =
  * citation for an item that was never retrieved; `classifyAskModelTier`'s
  * `emptyCorpus` option forces this case into the generative tier so the
  * WebSearch/WebFetch tools are actually available to back the answer.
+ *
+ * With the corpus-first retrieval guarantees (scope-token consumption +
+ * widen-on-miss, 2026-07-31) this note now only fires when the corpus is
+ * GENUINELY empty for the asked-for entity type — so it also carries the
+ * honesty contract for that case: say the platform has nothing yet, then
+ * supplement, and never let the web reinterpret a platform entity's name.
  */
 export const ASK_EMPTY_CORPUS_NOTE =
   "The internal trend corpus returned no matches for this question/scope — " +
-  "answer from trained knowledge and web research; do not cite corpus items.";
+  "answer from trained knowledge and web research; do not cite corpus items. " +
+  "Be honest about the substitution: open the answer by saying plainly that " +
+  "RippleUGC's own corpus has nothing matching this yet, THEN give the best " +
+  "outside answer you can. Never present web content as if it came from the " +
+  "platform's own data, and if the question names one of the user's campaigns " +
+  "or a platform entity, do not reinterpret that name as an unrelated web " +
+  "product or company.";

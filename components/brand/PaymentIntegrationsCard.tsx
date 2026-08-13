@@ -1,4 +1,5 @@
 "use client";
+import { RippleLoader } from "@/components/shadcn/ripple-loader";
 
 /**
  * PaymentIntegrationsCard — brand-side settings UI for connecting PayPal
@@ -837,7 +838,7 @@ function StripeProviderRow({ available, source, onManage }: StripeProviderRowPro
           <div className="min-w-0">
             <span className="text-sm font-medium text-themed">Stripe</span>
             <p className="text-xs mt-0.5 text-themed-dim flex items-center gap-1.5">
-              <Loader2 className="h-3 w-3 animate-spin" />
+              <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={12} />
               Checking status…
             </p>
           </div>

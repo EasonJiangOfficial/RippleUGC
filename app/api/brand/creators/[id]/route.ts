@@ -27,6 +27,7 @@ import { removeCreatorFromOrg } from "@/lib/remove-creator";
 import { RemoveCreatorConflictError } from "@/lib/remove-creator-errors";
 import { buildPlatformVideos } from "@/lib/community/dashboard/content";
 import { buildProfileUrlMap } from "@/lib/account-profile-url";
+import { getPublicProfileUrls } from "@/lib/marketplace/public-url";
 import { selfHealingThumbUrl } from "@/lib/inspiration/thumbnail-proxy";
 import type { DashboardPlatform } from "@/lib/community/dashboard-types";
 import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
@@ -105,23 +106,32 @@ export async function GET(
   const twelveMonthsAgo = new Date(now);
   twelveMonthsAgo.setMonth(twelveMonthsAgo.getMonth() - 12);
 
-  // The MEMBER-VISIBILITY lens (shared where-builder; same scope as the
-  // Videos ledger): this brand's campaign accounts + the member's personal/
-  // no-campaign accounts, another brand's campaign accounts structurally
-  // excluded, disconnected accounts dropped.
+  // The MEMBER-VISIBILITY lens (shared where-builder): this brand's campaign
+  // accounts + the member's UNATTACHED accounts + their personal-campaign
+  // accounts. Another brand's campaign accounts are excluded structurally
+  // (#244); disconnected accounts dropped. An account with no campaign is a
+  // normal live connect, NOT an orphan — see lib/brand/member-visibility.ts.
   const visibleAccountWhere = memberVisibleAccountWhere(creatorId, brandId);
 
   const [
     connectedAccounts,
     platformPosts,
     payments,
+    profileUrls,
   ] = await Promise.all([
     // Header accounts block + platform glyphs — the same visibility rule as
     // the stats below (an account on another brand's campaign must not even
     // reveal its existence here).
     prisma.connectedAccount.findMany({
       where: visibleAccountWhere,
-      select: { id: true, platform: true, username: true, platformUserId: true },
+      select: {
+        id: true,
+        platform: true,
+        username: true,
+        platformUserId: true,
+        campaignId: true,
+        campaign: { select: { id: true, name: true } },
+      },
     }),
     // EVERY synced PlatformPost visible under the member rule, minus
     // marked-irrelevant posts. ALL-TIME, not 90-day-windowed.
@@ -162,6 +172,12 @@ export async function GET(
       },
       select: { amount: true, createdAt: true, sentAt: true, confirmedAt: true },
     }),
+    // PUBLIC marketplace profile link for the header's "View profile ↗"
+    // button — the same batch helper the brand ROSTER (GET /api/brand/creators)
+    // and the community creator-detail route already use. Resolves to null
+    // unless the creator has a LISTED, non-deleted portfolio, so the button
+    // simply doesn't render for unlisted creators.
+    getPublicProfileUrls([creatorId]),
   ]);
 
   // Base stats — total reach (every platform copy counts) + de-duped video
@@ -306,6 +322,16 @@ export async function GET(
   // handle) — the stored username 404s for YT/TikTok on its own.
   const accountProfileUrls = await buildProfileUrlMap(connectedAccounts);
 
+  // Distinct campaigns this creator's visible accounts are attached to —
+  // feeds the Top Videos / Latest Posts campaign filter on the detail page.
+  const campaignOptions = Array.from(
+    new Map(
+      connectedAccounts
+        .filter((a) => a.campaign)
+        .map((a) => [a.campaign!.id, { id: a.campaign!.id, name: a.campaign!.name }]),
+    ).values(),
+  ).sort((a, b) => a.name.localeCompare(b.name));
+
   return NextResponse.json({
     creator: {
       id: membership.creator.id,
@@ -319,6 +345,9 @@ export async function GET(
       totalPaid,
       platforms: Array.from(platformSet).sort(),
       connectedAccountCount: connectedAccounts.length,
+      // Public marketplace profile (/creators/[slug]) when the creator is
+      // listed, else null — mirrors the community creator-detail payload.
+      publicProfileUrl: profileUrls.get(creatorId) ?? null,
       // Per-account handles (platform + username) so the page can render
       // clickable links to each connected social profile, not just glyphs.
       // Same visibility lens as the glyphs (visibleAccountWhere); deduped on
@@ -344,6 +373,7 @@ export async function GET(
     earningsPerMonth,
     postFrequency,
     topVideos,
+    campaignOptions,
   });
 }
 

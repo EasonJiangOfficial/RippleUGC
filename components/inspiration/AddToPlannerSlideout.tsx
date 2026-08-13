@@ -5,8 +5,8 @@
  * Now tile, or a tile in InspirationCard, on the inspiration page. Below the
  * `lg` breakpoint: a single column, top to bottom. At `lg` and up: two
  * columns side by side (mirrors VideoPreviewSlideout.tsx's layout) — a
- * narrow left column with everything below, and VideoInsightsPanel filling
- * the right column.
+ * narrow left column holding the planner controls, and the right column
+ * holding VideoInsightsPanel with the script directly beneath it.
  *
  *   1. Preview — InlineVideoPlayer plays the video ON RIPPLEUGC (native
  *      <video>, resolved server-side via /api/inspiration/video/[id]/play —
@@ -18,10 +18,17 @@
  *      rather than a dead end (see InlineVideoPlayer.tsx's module doc — this
  *      applies to any platform, not just INSTAGRAM, since TikTok/YouTube
  *      failures here are permanent, not transient).
- *   2. Script — rendered FULL-WIDTH below both columns by
- *      VideoTranscriptSection, not inside the 280px control column where it
- *      used to be wedged (owner: "hella cramped, maybe make it span the
- *      entire thing").
+ *   2. Script — VideoTranscriptSection, rendered in the RIGHT column directly
+ *      beneath VideoInsightsPanel's post details. It has moved twice and both
+ *      reasons still bind: it was first wedged into the 280px control column
+ *      (owner: "hella cramped, maybe make it span the entire thing"), so it
+ *      became a full-width band under both columns — which fixed the width but
+ *      broke the grouping, reading as an unrelated block (owner: "the script
+ *      should show up below the stuff in this section, right now it's in a
+ *      whole different section for some reason"). Living in the insights
+ *      column satisfies both: that column is `flex-1`, far wider than 280px,
+ *      and the script now sits with the content it belongs to. Do NOT hoist it
+ *      back out to full-width.
  *
  *      A STORED script shows with no click at all. The owner's question was
  *      "can you just show the script already? Whenever it's enriching it,
@@ -140,11 +147,17 @@ export function AddToPlannerSlideout({
       open={open}
       onClose={onClose}
       title="Add to Auto Poster"
-      // Widened from max-w-3xl alongside VideoPreviewSlideout: the SCRIPT now
-      // spans the full panel below both columns instead of being wedged into
-      // the 280px control column. The owner's words: "hella cramped, maybe
-      // make it span the entire thing". `width` only caps `w-full`, so mobile
-      // is unchanged.
+      // Widened from max-w-3xl alongside VideoPreviewSlideout, originally so
+      // the SCRIPT could span the full panel below both columns instead of
+      // being wedged into the 280px control column — the owner's words:
+      // "hella cramped, maybe make it span the entire thing". The script has
+      // since moved again (see the module doc): it now lives INSIDE the
+      // insights column rather than spanning both, but this width is still
+      // load-bearing for it — the insights column is what gives the script
+      // its line length now, so narrowing `max-w-5xl` back down would
+      // reintroduce the original "hella cramped" complaint one level down.
+      // Do not narrow it without a visual re-check. `width` only caps
+      // `w-full`, so mobile is unchanged.
       width="max-w-5xl"
     >
       {renderedItem && (
@@ -479,71 +492,82 @@ function AddToPlannerBody({
           VideoTranscriptSection, full-width below) — it only hands the
           stored script up via `onTranscript`, consumed below as
           `storedTranscript` — see the module doc for the full reasoning. */}
-        <div className="min-w-0 flex-1">
+        <div className="min-w-0 flex-1 space-y-5">
           <VideoInsightsPanel
             item={{ id: item.id, source: refType, platform: item.platform }}
             onTranscript={setStoredTranscript}
           />
+
+          {/* The script, directly beneath post details INSIDE the insights
+          column — not a full-width band under both columns.
+
+          Placement history, because it has moved twice and the reasoning for
+          each move still holds:
+            1. It started wedged in the 280px control column — owner: "hella
+               cramped, maybe make it span the entire thing".
+            2. So it became full-width below BOTH columns. That fixed the width
+               but broke the grouping: sitting outside the two-column row made
+               it read as an unrelated block — owner: "the script should show
+               up below the stuff in this section, right now it's in a whole
+               different section for some reason".
+          Now it lives in the insights column, after POST DETAILS. That keeps
+          the generous width of fix 1 (this column is `flex-1`, far wider than
+          280px) while restoring the grouping fix 2 lost. Do NOT move it back
+          out to full-width — that is the layout the owner just rejected.
+
+          Separately, and unchanged: a STORED script renders on open with no
+          click. "Can you just show the script already? Whenever it's enriching
+          it, doesn't it get the script already?" — it does; the insights
+          payload this slide-out already fetches carries `transcript`, so
+          showing it costs no extra request and no ASR spend. The transcribe
+          BUTTON is therefore offered ONLY when there is no stored script:
+          pressing it is what spends ASR budget, so it must never sit beside
+          text we already hold. */}
+          <VideoTranscriptSection
+            transcript={effectiveTranscript}
+            actions={
+              effectiveTranscript ? null : (
+                <Button
+                  type="button"
+                  variant="secondary"
+                  onClick={requestTranscript}
+                  // Budget-exhausted denials must not offer a retry that's a
+                  // guaranteed no-op until the daily counter resets — same
+                  // reasoning as InlineVideoPlayer's isPermanentlyUnsupported.
+                  disabled={transcribing || budgetExhausted}
+                >
+                  {transcribing ? (
+                    <span className="inline-flex items-center gap-2">
+                      <Spinner size="sm" />
+                      Transcribing…
+                    </span>
+                  ) : (
+                    <span className="inline-flex items-center gap-2">
+                      <FileText className="w-4 h-4" />
+                      Get script
+                    </span>
+                  )}
+                </Button>
+              )
+            }
+          >
+            {transcriptStatus && (
+              <span
+                className="block text-[10px] text-themed-dim"
+                role="status"
+                aria-live="polite"
+              >
+                {transcriptStatus}
+              </span>
+            )}
+            {transcriptError && (
+              <div className="rounded-lg border border-red-500/40 bg-red-500/5 p-3 text-xs text-red-700 dark:text-red-300">
+                {transcriptError}
+              </div>
+            )}
+          </VideoTranscriptSection>
         </div>
       </div>
-
-      {/* The script, full-width beneath both columns.
-
-          Two changes at once, both the owner's asks. It USED to sit in the
-          280px control column ("hella cramped"), and it USED to require a
-          click even when the enrichment pipeline had already stored one —
-          "can you just show the script already? Whenever it's enriching it,
-          doesn't it get the script already?" It does: the insights payload
-          this slide-out already fetches carries `transcript`, so a stored
-          script now renders on open at zero extra cost and with no ASR spend.
-
-          The transcribe BUTTON is therefore only offered when there is no
-          stored script to show — clicking it is what costs ASR budget, and
-          offering it beside text we already have would invite paying for a
-          transcript twice. */}
-      <VideoTranscriptSection
-        transcript={effectiveTranscript}
-        actions={
-          effectiveTranscript ? null : (
-            <Button
-              type="button"
-              variant="secondary"
-              onClick={requestTranscript}
-              // Budget-exhausted denials must not offer a retry that's a
-              // guaranteed no-op until the daily counter resets — same
-              // reasoning as InlineVideoPlayer's isPermanentlyUnsupported.
-              disabled={transcribing || budgetExhausted}
-            >
-              {transcribing ? (
-                <span className="inline-flex items-center gap-2">
-                  <Spinner size="sm" />
-                  Transcribing…
-                </span>
-              ) : (
-                <span className="inline-flex items-center gap-2">
-                  <FileText className="w-4 h-4" />
-                  Get script
-                </span>
-              )}
-            </Button>
-          )
-        }
-      >
-        {transcriptStatus && (
-          <span
-            className="block text-[10px] text-themed-dim"
-            role="status"
-            aria-live="polite"
-          >
-            {transcriptStatus}
-          </span>
-        )}
-        {transcriptError && (
-          <div className="rounded-lg border border-red-500/40 bg-red-500/5 p-3 text-xs text-red-700 dark:text-red-300">
-            {transcriptError}
-          </div>
-        )}
-      </VideoTranscriptSection>
     </div>
   );
 }

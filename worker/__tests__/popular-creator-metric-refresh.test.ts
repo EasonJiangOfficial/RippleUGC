@@ -225,6 +225,8 @@ describe("pickRefreshBatch", () => {
     // Structural assertions on the shared predicate itself — a stray
     // creator (neither isPopular nor campaign-linked) can never match the
     // OR, and YOUTUBE/FACEBOOK are excluded at the platform level.
+    // Dead handles are also excluded (RapidAPI cost control).
+    expect(POPULAR_OR_LINKED_SELECTION_WHERE.handleDeadAt).toBeNull();
     expect(POPULAR_OR_LINKED_SELECTION_WHERE.platform).toEqual({
       notIn: ["YOUTUBE", "FACEBOOK"],
     });

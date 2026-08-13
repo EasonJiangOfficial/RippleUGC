@@ -10,7 +10,35 @@ interface ModalProps {
   children: React.ReactNode;
   /** Max width. Defaults to "lg" (unchanged for existing callers). */
   size?: "lg" | "xl" | "2xl" | "3xl" | "4xl";
+  /**
+   * Stacking layer for the portalled root. Defaults to {@link MODAL_LAYER_BASE}
+   * (`z-50`). A modal that opens ON TOP of a slideout (e.g. ReferenceVideoViewer
+   * from inside PlannerSlideout) must pass {@link MODAL_LAYER_ELEVATED} —
+   * otherwise the modal's base `z-50` sits under the slideout's `z-[101]` /
+   * `z-[111]` and the user sees nothing. Same nesting pattern as
+   * `SLIDEOUT_LAYER_ELEVATED` on InspirationPickerPanel.
+   */
+  layer?: ModalLayer;
 }
+
+/** Root z-index class for one modal stacking layer. */
+export interface ModalLayer {
+  readonly root: string;
+}
+
+/** Base layer — standalone modals (no parent slideout). */
+export const MODAL_LAYER_BASE: ModalLayer = {
+  root: "z-50",
+};
+
+/**
+ * Elevated layer for a modal opened on top of a slideout. Sits strictly above
+ * `SLIDEOUT_LAYER_ELEVATED`'s panel (`z-[111]`) so the modal dims and covers
+ * both the planner slideout and any nested inspiration picker.
+ */
+export const MODAL_LAYER_ELEVATED: ModalLayer = {
+  root: "z-[120]",
+};
 
 const SIZE_CLASS: Record<NonNullable<ModalProps["size"]>, string> = {
   lg: "max-w-lg",
@@ -20,7 +48,14 @@ const SIZE_CLASS: Record<NonNullable<ModalProps["size"]>, string> = {
   "4xl": "max-w-4xl",
 };
 
-export const Modal = ({ isOpen, onClose, title, children, size = "lg" }: ModalProps) => {
+export const Modal = ({
+  isOpen,
+  onClose,
+  title,
+  children,
+  size = "lg",
+  layer = MODAL_LAYER_BASE,
+}: ModalProps) => {
   // Portal to <body>: layout wrappers (e.g. AppLayout's `main` with
   // `relative z-10`) create stacking contexts that trap the modal's z-50
   // below the sidebar (z-20 sibling) — a fixed overlay must escape them.
@@ -52,7 +87,9 @@ export const Modal = ({ isOpen, onClose, title, children, size = "lg" }: ModalPr
   const modalTree = (
     <AnimatePresence>
       {isOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 sm:p-6">
+        <div
+          className={`fixed inset-0 ${layer.root} flex items-center justify-center p-4 sm:p-6`}
+        >
           <motion.div
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
@@ -68,13 +105,28 @@ export const Modal = ({ isOpen, onClose, title, children, size = "lg" }: ModalPr
             animate={{ opacity: 1, scale: 1, y: 0 }}
             exit={{ opacity: 0, scale: 0.95, y: 20 }}
             transition={{ type: "spring", stiffness: 400, damping: 30 }}
-            className={`relative w-full ${SIZE_CLASS[size]} glass-panel overflow-hidden shadow-2xl`}
+            // `modal-panel` (app/globals.css) caps this box at the viewport
+            // height so it can NEVER exceed the screen — a modal taller than
+            // the viewport used to sit centered inside a non-scrolling
+            // overlay, clipping equally off the top AND bottom with no way
+            // to reach the buttons (components/accounts/
+            // ConnectWarmupWarningModal.tsx's Instagram callout hit this on
+            // an iPhone SE). `flex flex-col` + the scrollable child below
+            // makes any over-tall content scroll internally instead.
+            className={`modal-panel relative flex w-full flex-col ${SIZE_CLASS[size]} glass-panel overflow-hidden shadow-2xl`}
           >
             {/* Liquid blob in modal background */}
             <div className="absolute top-0 right-0 -mr-16 -mt-16 w-32 h-32 rounded-full bg-blue-600/20 blur-3xl pointer-events-none" />
             <div className="absolute bottom-0 left-0 -ml-16 -mb-16 w-32 h-32 rounded-full bg-blue-500/20 blur-3xl pointer-events-none" />
-            
-            <div className="relative z-10 p-6">
+
+            {/* `min-h-0` lets this flex child shrink below its content's
+                natural size so `overflow-y-auto` actually gets to scroll
+                instead of pushing the panel past `modal-panel`'s cap — a
+                bare `flex-1` alone is not enough (flex items default to
+                `min-height: auto`, i.e. their content size). A short modal's
+                content never reaches this cap, so this box never grows a
+                scrollbar or changes size for any currently-working modal. */}
+            <div className="relative z-10 min-h-0 flex-1 overflow-y-auto p-6">
               <div className="flex items-center justify-between mb-6">
                 {title && (
                   <h3 className="text-xl font-semibold tracking-tight text-themed">

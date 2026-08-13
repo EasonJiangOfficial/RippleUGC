@@ -1,6 +1,12 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
+  // Point the BUILD's type-check at a tsconfig that excludes tests — see
+  // tsconfig.build.json for why (Vercel OOM-killed the build worker while
+  // checking 2,117 test files that are not in the bundle). CI and the
+  // pre-merge gate still type-check EVERYTHING via tsconfig.json.
+  typescript: { tsconfigPath: "tsconfig.build.json" },
+
   allowedDevOrigins: ["*.ngrok-free.dev"],
   serverExternalPackages: ["sharp", "@resvg/resvg-js"],
   experimental: {

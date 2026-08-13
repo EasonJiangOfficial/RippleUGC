@@ -18,8 +18,7 @@ import {
 } from "@/components/finances/PaymentControlModal";
 import {
   toggleSelection,
-  selectAll,
-  deselectAll,
+  nextSelectionForMasterToggle,
   clearSelection,
   getMasterCheckboxState,
   partitionBulkTargetsByBrandLock,
@@ -869,8 +868,8 @@ export default function FinancesPage() {
           <p className="mt-2 text-themed-muted">Track your earnings across campaigns.</p>
         </div>
         <div className="flex items-center gap-2">
-          <Button variant="secondary" size="sm" onClick={handleRefreshViews} disabled={isRefreshing}>
-            <RefreshCw className={`w-4 h-4 mr-2 ${isRefreshing ? "animate-spin" : ""}`} />
+          <Button variant="secondary" size="sm" onClick={handleRefreshViews} isLoading={isRefreshing} disabled={isRefreshing}>
+            {!isRefreshing && <RefreshCw className="w-4 h-4 mr-2" />}
             {isRefreshing ? "Refreshing..." : "Refresh Views"}
           </Button>
           <Button variant="secondary" size="sm" onClick={exportCSV}>
@@ -1251,29 +1250,27 @@ export default function FinancesPage() {
                       }}
                       onChange={(ev) => {
                         ev.stopPropagation();
-                        if (ev.target.checked) {
-                          const cap = visibleIds.slice(0, MAX_BULK_SELECTION);
-                          if (visibleIds.length > MAX_BULK_SELECTION) {
-                            toast.error(
-                              `Max ${MAX_BULK_SELECTION} at a time, selected first ${MAX_BULK_SELECTION}`,
-                            );
-                          }
-                          setSelectedIds((prev) => {
-                            const merged = selectAll(prev, cap);
-                            // selectAll preserves out-of-view selections, so
-                            // the merged set can exceed the cap when prior
-                            // selections aren't in the current window. Clamp
-                            // the merged total so a later bulk action can't be
-                            // rejected wholesale by the MAX_BULK_SELECTION guard.
-                            return merged.size > MAX_BULK_SELECTION
-                              ? new Set(
-                                  Array.from(merged).slice(0, MAX_BULK_SELECTION),
-                                )
-                              : merged;
-                          });
-                        } else {
-                          setSelectedIds((prev) => deselectAll(prev, visibleIds));
+                        // The branch is driven by `masterCheckboxState`, NEVER by
+                        // `ev.target.checked` — see the docblock on
+                        // `nextSelectionForMasterToggle`. Reading the DOM's
+                        // checked flag here made the control impossible to clear
+                        // whenever the visible count exceeded MAX_BULK_SELECTION.
+                        if (
+                          masterCheckboxState === "none" &&
+                          visibleIds.length > MAX_BULK_SELECTION
+                        ) {
+                          toast.error(
+                            `Max ${MAX_BULK_SELECTION} at a time, selected first ${MAX_BULK_SELECTION}`,
+                          );
                         }
+                        setSelectedIds((prev) =>
+                          nextSelectionForMasterToggle(
+                            masterCheckboxState,
+                            prev,
+                            visibleIds,
+                            MAX_BULK_SELECTION,
+                          ),
+                        );
                       }}
                       onClick={(ev) => ev.stopPropagation()}
                       className="w-3.5 h-3.5 rounded border-themed accent-blue-600 cursor-pointer"

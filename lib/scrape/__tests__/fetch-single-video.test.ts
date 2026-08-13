@@ -15,7 +15,9 @@
  * (owner ruling — no TikTok code path may touch yt-dlp/a proxy), TikTok
  * routes through tiktok-api23 RapidAPI first, oEmbed-only as its fallback —
  * `mockExecFile` must NEVER be called for a TikTok URL, in any combination.
- * YouTube keeps the original oEmbed + yt-dlp chain unchanged.
+ * YouTube keeps the oEmbed + yt-dlp chain, but (independent-review defect 3
+ * fix) yt-dlp is now gated by `canSpawnYtDlp()` the same way Instagram's
+ * last resort is — never spawned when `process.env.VERCEL` is set.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
@@ -23,6 +25,12 @@ const mockAxiosGet = vi.fn();
 const mockAxiosPost = vi.fn();
 const mockExecFile = vi.fn();
 const mockFetch = vi.fn();
+// Overridable per-test so the budget-exhaustion tests (defect 4) can make
+// the looter2 daily-budget gate (lib/scrape/looter2-budget.ts) see a spend
+// over its threshold. Every other test relies on the default (null → "no
+// spend recorded") set below and re-armed in afterEach.
+const mockRedisGet = vi.fn<() => Promise<string | null>>(async () => null);
+const mockRedisSet = vi.fn<() => Promise<string | null>>(async () => "OK");
 
 vi.mock("axios", async () => {
   const actual = await vi.importActual<typeof import("axios")>("axios");
@@ -58,8 +66,8 @@ vi.mock("child_process", () => ({
 // these tests stay deterministic regardless of any local Redis state.
 vi.mock("@/lib/redis-pubsub", () => ({
   getPublisher: () => ({
-    get: async () => null,
-    set: async () => "OK",
+    get: () => mockRedisGet(),
+    set: () => mockRedisSet(),
     incrby: async () => 1,
     expire: async () => 1,
   }),
@@ -76,7 +84,14 @@ afterEach(() => {
   mockAxiosPost.mockReset();
   mockExecFile.mockReset();
   mockFetch.mockReset();
+  mockRedisGet.mockReset();
+  mockRedisGet.mockImplementation(async () => null);
+  mockRedisSet.mockReset();
+  mockRedisSet.mockImplementation(async () => "OK");
   delete process.env.RAPIDAPI_KEY;
+  delete process.env.VERCEL;
+  delete process.env.RAPIDAPI_INSTAGRAM_LOOTER2_DAILY_LIMIT;
+  delete process.env.RAPIDAPI_INSTAGRAM_LOOTER2_MONTHLY_LIMIT;
 });
 
 // Lazy import — the module reads process.env at call time, but we want a
@@ -383,6 +398,181 @@ describe("fetchSingleVideo — Instagram via RapidAPI", () => {
       ),
     );
     expect(sawNoKeyLog).toBe(true);
+
+    warnSpy.mockRestore();
+  });
+});
+
+// ─── Vercel serverless: never spawn yt-dlp for Instagram ─────────────────────
+// Owner-facing failure was:
+//   "Could not fetch Instagram video metadata (rapidapi returned no data
+//    and yt-dlp/oembed failed: yt-dlp error: spawn yt-dlp ENOENT)"
+// because the paste-link attach route runs on Vercel (no yt-dlp binary) and
+// fell through to execFile("yt-dlp") after RapidAPI returned empty.
+describe("fetchSingleVideo — Instagram on Vercel (no yt-dlp binary)", () => {
+  const IG_URL = "https://www.instagram.com/reel/ABC123/";
+
+  it("does not spawn yt-dlp when RapidAPI returns empty, and throws a clear error (no ENOENT)", async () => {
+    process.env.RAPIDAPI_KEY = "test-key";
+    process.env.VERCEL = "1";
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+    mockAxiosGet.mockResolvedValueOnce({
+      status: 200,
+      data: { status: true, body: null },
+    });
+
+    const { fetchSingleVideo } = await importFetchSingleVideo();
+    let thrown: Error | null = null;
+    try {
+      await fetchSingleVideo(IG_URL);
+    } catch (err) {
+      thrown = err instanceof Error ? err : new Error(String(err));
+    }
+
+    expect(thrown).not.toBeNull();
+    expect(thrown!.message).toMatch(/RapidAPI returned no usable data/);
+    expect(thrown!.message).not.toMatch(/ENOENT|yt-dlp/);
+    expect(mockExecFile).not.toHaveBeenCalled();
+
+    warnSpy.mockRestore();
+  });
+
+  it("does not spawn yt-dlp when RAPIDAPI_KEY is missing on Vercel", async () => {
+    process.env.VERCEL = "1";
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+    const { fetchSingleVideo } = await importFetchSingleVideo();
+    await expect(fetchSingleVideo(IG_URL)).rejects.toThrow(
+      /RAPIDAPI_KEY is not configured/,
+    );
+    expect(mockExecFile).not.toHaveBeenCalled();
+    expect(mockAxiosGet).not.toHaveBeenCalled();
+
+    warnSpy.mockRestore();
+  });
+
+  it("still succeeds via RapidAPI on Vercel when looter2 returns usable fields", async () => {
+    process.env.RAPIDAPI_KEY = "test-key";
+    process.env.VERCEL = "1";
+
+    mockAxiosGet.mockResolvedValueOnce({
+      status: 200,
+      data: {
+        status: true,
+        body: {
+          pk: "999",
+          display_url: "https://cdn/ok.jpg",
+          edge_media_to_caption: {
+            edges: [{ node: { text: "works on vercel" } }],
+          },
+        },
+      },
+    });
+
+    const { fetchSingleVideo } = await importFetchSingleVideo();
+    const meta = await fetchSingleVideo(IG_URL);
+
+    expect(meta.platform).toBe("INSTAGRAM");
+    expect(meta.platformVideoId).toBe("999");
+    expect(meta.caption).toBe("works on vercel");
+    expect(mockExecFile).not.toHaveBeenCalled();
+  });
+});
+
+// ─── Defect 4 (independent review): budget exhaustion must not always throw ─
+// fetchInstagramPostViaRapidApi's call chain (fetchLooter2Post →
+// classifyLooter2PostFetch → looter2RequestHeaders → ensureLooter2Budget,
+// lib/scrape/looter2-budget.ts) throws the typed Looter2BudgetExhaustedError
+// UN-WRAPPED, before looter2's axios.get() ever fires, once today's spend
+// hits the tier's ceiling. fetchInstagramSingleVideo's catch used to wrap
+// this into a plain Error and throw unconditionally, which killed the
+// working oEmbed/yt-dlp fallback on the Railway worker / local the moment
+// the RapidAPI daily budget was hit. Fixed: fall through to that fallback
+// when yt-dlp CAN run (not Vercel); rethrow the ORIGINAL typed error (not a
+// generic wrapped Error) only when it truly can't (Vercel), so a caller can
+// still `instanceof`-check budget exhaustion apart from a real failure.
+describe("fetchSingleVideo — Instagram RapidAPI budget exhaustion (defect 4)", () => {
+  const IG_URL = "https://www.instagram.com/reel/BUDGET1/";
+
+  it("falls through to yt-dlp when the daily budget is exhausted and yt-dlp CAN run (not Vercel)", async () => {
+    process.env.RAPIDAPI_KEY = "test-key";
+    // Comfortably over any plausible daily limit (hard fallback is
+    // 7,500/day) so the gate reads as closed regardless of any
+    // RAPIDAPI_INSTAGRAM_LOOTER2_*_LIMIT set in the ambient environment.
+    mockRedisGet.mockImplementation(async () => "999999999");
+    // Prevent the fire-and-forget budget-exhausted alert from claiming the
+    // Redis dedupe key and lazy-importing lib/email/admin-alerts (a real
+    // send path this test must not touch) — see alertBudgetExhausted's
+    // `redis.set(...)` NX claim in looter2-budget.ts.
+    mockRedisSet.mockImplementation(async () => null);
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+    mockExecFile.mockImplementation((_cmd, _args, _opts, cb) => {
+      cb(
+        null,
+        JSON.stringify({
+          id: "yt999",
+          title: "fallback via yt-dlp",
+          view_count: 42,
+        }),
+        "",
+      );
+    });
+
+    const { fetchSingleVideo } = await importFetchSingleVideo();
+    const meta = await fetchSingleVideo(IG_URL);
+
+    // The RapidAPI HTTP call is never reached — the budget gate throws
+    // inside looter2RequestHeaders, BEFORE looter2's axios.get() fires.
+    expect(mockAxiosGet).not.toHaveBeenCalled();
+    expect(mockExecFile).toHaveBeenCalledTimes(1);
+    expect(meta.platform).toBe("INSTAGRAM");
+    expect(meta.caption).toBe("fallback via yt-dlp");
+    expect(meta.viewCount).toBe(42);
+
+    const fallbackLogged = warnSpy.mock.calls.some((args) =>
+      args.some(
+        (a) =>
+          typeof a === "string" &&
+          a.includes("budget exhausted") &&
+          a.includes("falling back to oembed/yt-dlp"),
+      ),
+    );
+    expect(fallbackLogged).toBe(true);
+
+    warnSpy.mockRestore();
+  });
+
+  it("rejects with the typed Looter2BudgetExhaustedError itself (not a generic Error) when yt-dlp can't run (Vercel)", async () => {
+    process.env.RAPIDAPI_KEY = "test-key";
+    process.env.VERCEL = "1";
+    mockRedisGet.mockImplementation(async () => "999999999");
+    mockRedisSet.mockImplementation(async () => null);
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+    const { fetchSingleVideo } = await importFetchSingleVideo();
+    // Fetched from the SAME fresh module graph fetchSingleVideo was just
+    // loaded from (no intervening vi.resetModules() in between) — needed so
+    // `instanceof` below sees the identical class identity the thrown
+    // error's prototype actually has (a top-of-file static import would
+    // instead bind to the pre-reset module instance and always mismatch).
+    const { Looter2BudgetExhaustedError: FreshLooter2BudgetExhaustedError } =
+      await import("@/lib/scrape/looter2-budget");
+
+    let thrown: unknown = null;
+    try {
+      await fetchSingleVideo(IG_URL);
+    } catch (err) {
+      thrown = err;
+    }
+
+    expect(thrown).toBeInstanceOf(FreshLooter2BudgetExhaustedError);
+    expect((thrown as Error).message).toMatch(
+      /Looter2 daily call budget exhausted/,
+    );
+    expect(mockExecFile).not.toHaveBeenCalled();
+    expect(mockAxiosGet).not.toHaveBeenCalled();
 
     warnSpy.mockRestore();
   });
@@ -739,6 +929,106 @@ describe("fetchSingleVideo — TikTok via RapidAPI, oEmbed-only fallback, NEVER 
     await fetchSingleVideo(TT_URL);
 
     expect(mockExecFile).not.toHaveBeenCalled();
+  });
+});
+
+// ─── Defect 3 (independent review): YouTube must respect canSpawnYtDlp() too ─
+// #1156 fixed Instagram-only Vercel yt-dlp spawning (`spawn yt-dlp ENOENT`),
+// but fetchSingleVideo's YouTube branch called fetchViaYtDlp unconditionally
+// — a paste-link attach for a YouTube URL on Vercel hit the identical
+// ENOENT failure mode. Fixed by gating it behind the same canSpawnYtDlp()
+// check, with an error message that tells "yt-dlp isn't available on this
+// runtime" (Vercel) apart from "yt-dlp ran and failed" (Railway/local).
+describe("fetchSingleVideo — YouTube (defect 3: yt-dlp gated by canSpawnYtDlp)", () => {
+  const YT_URL = "https://www.youtube.com/watch?v=abc123XYZ";
+
+  it("does not spawn yt-dlp on Vercel, and still returns metadata via oEmbed", async () => {
+    process.env.VERCEL = "1";
+
+    mockFetch.mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          title: "youtube oembed caption",
+          thumbnail_url: "https://cdn.youtube.com/thumb.jpg",
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      ),
+    );
+
+    const { fetchSingleVideo } = await importFetchSingleVideo();
+    const meta = await fetchSingleVideo(YT_URL);
+
+    expect(meta.platform).toBe("YOUTUBE");
+    expect(meta.caption).toBe("youtube oembed caption");
+    expect(meta.thumbnailUrl).toBe("https://cdn.youtube.com/thumb.jpg");
+    // Neither counts nor postedAt survive oEmbed-only — that's the accepted
+    // degraded ceiling on Vercel (no yt-dlp binary there).
+    expect(meta.viewCount).toBe(0);
+    expect(meta.postedAt).toBeNull();
+
+    expect(mockExecFile).not.toHaveBeenCalled();
+    expect(mockFetch).toHaveBeenCalledTimes(1);
+    const [oembedUrl] = mockFetch.mock.calls[0];
+    expect(String(oembedUrl)).toContain("youtube.com/oembed");
+  });
+
+  it("throws an actionable 'yt-dlp isn't available on this runtime' error on Vercel when oEmbed also returns nothing (no ENOENT spawn)", async () => {
+    process.env.VERCEL = "1";
+
+    mockFetch.mockResolvedValueOnce(new Response("not found", { status: 404 }));
+
+    const { fetchSingleVideo } = await importFetchSingleVideo();
+    let thrown: Error | null = null;
+    try {
+      await fetchSingleVideo(YT_URL);
+    } catch (err) {
+      thrown = err instanceof Error ? err : new Error(String(err));
+    }
+
+    expect(thrown).not.toBeNull();
+    expect(thrown!.message).toMatch(/yt-dlp isn't available on this runtime/);
+    expect(thrown!.message).not.toMatch(/ENOENT/);
+    expect(mockExecFile).not.toHaveBeenCalled();
+  });
+
+  it("still uses yt-dlp for full metadata (counts + postedAt) when NOT on Vercel — regression guard", async () => {
+    // No process.env.VERCEL set — canSpawnYtDlp() must stay true here so
+    // this existing, working fallback isn't accidentally broken by the gate.
+    mockFetch.mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({ title: "oembed-only caption" }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      ),
+    );
+    mockExecFile.mockImplementationOnce((_cmd, _args, _opts, cb) => {
+      cb(
+        null,
+        JSON.stringify({
+          id: "yt_full_id",
+          title: "yt-dlp caption",
+          thumbnail: "https://cdn.youtube.com/ytdlp_thumb.jpg",
+          view_count: 5000,
+          like_count: 400,
+          comment_count: 30,
+          timestamp: 1_700_000_002,
+        }),
+        "",
+      );
+    });
+
+    const { fetchSingleVideo } = await importFetchSingleVideo();
+    const meta = await fetchSingleVideo(YT_URL);
+
+    expect(mockExecFile).toHaveBeenCalledTimes(1);
+    expect(meta.platform).toBe("YOUTUBE");
+    expect(meta.platformVideoId).toBe("yt_full_id");
+    // yt-dlp's fields win over oEmbed's when both resolve (existing ??
+    // precedence in fetchSingleVideo's YouTube return block).
+    expect(meta.caption).toBe("yt-dlp caption");
+    expect(meta.viewCount).toBe(5000);
+    expect(meta.likeCount).toBe(400);
+    expect(meta.commentCount).toBe(30);
+    expect(meta.postedAt).toEqual(new Date(1_700_000_002 * 1000));
   });
 });
 

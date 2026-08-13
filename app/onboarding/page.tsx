@@ -1,11 +1,15 @@
 "use client";
 
 /**
- * /onboarding — guided FIRST-CAMPAIGN setup for new creators.
+ * /onboarding — optional guided FIRST-CAMPAIGN setup for creators.
  *
- * Replaces the old simulated demo tour: instead of fake seeded data, this
- * wizard walks a first-time creator (User.onboardingCompleted === false,
- * enforced by AppLayout's redirect) through setting up their REAL campaign:
+ * New Ripple creators are NO LONGER forced here: AppLayout auto-completes
+ * `onboardingCompleted` and lands them on Auto Poster (`/posts/create`),
+ * where the Ripple setup roadmap covers campaign / drive / accounts.
+ * This page remains for Settings "Replay Setup Guide" (re-arms the flag
+ * then routes here). Brands are bounced to `/onboarding/brand`.
+ *
+ * Wizard steps when replayed:
  *
  *   1. Join an open campaign or create your own → joinable API / POST /api/campaigns
  *   2. Default hashtags                        → PATCH /api/campaigns/[id]

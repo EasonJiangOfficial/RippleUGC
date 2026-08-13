@@ -3,7 +3,7 @@
  * read-only "View as" session from the BRAND side.
  *
  * Authorization layers (org-type agnostic — NO COMMUNITY requirement):
- *   1. Caller must be an authorized brand-session user — `requireBrandSession`
+ *   1. Caller must be an authorized brand-session user — `requireBrandManager`
  *      resolves the OWNER (role=BRAND) OR a team MANAGER and returns the brandId
  *      they control → else propagate its 401/403.
  *   2. Target must be a CURRENT member of THAT brand — enforced inside
@@ -17,7 +17,7 @@
  * brandId is never sourced from the request so cross-org targeting is impossible
  * by construction).
  *
- * `requireBrandSession` and `startImpersonation` are mocked so this exercises the
+ * `requireBrandManager` and `startImpersonation` are mocked so this exercises the
  * route's control flow against their documented contracts.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
@@ -28,7 +28,7 @@ const mockStartImpersonation = vi.hoisted(() => vi.fn());
 const mockUserFindUnique = vi.hoisted(() => vi.fn());
 
 vi.mock("@/lib/brand-auth", () => ({
-  requireBrandSession: () => mockRequireBrandSession(),
+  requireBrandManager: () => mockRequireBrandSession(),
 }));
 vi.mock("@/lib/community", () => ({
   startImpersonation: (orgId: string, creatorId: string) =>
@@ -236,7 +236,7 @@ describe("POST /api/brand/impersonate/[creatorId] · cannot target a non-member 
 
 describe("POST /api/brand/impersonate/[creatorId] · brand-only (rejects COMMUNITY org)", () => {
   it("returns 403 when the resolved org is a COMMUNITY — must use the community route (Codex)", async () => {
-    // requireBrandSession admits any role=BRAND user, and a COMMUNITY org is also
+    // requireBrandManager admits any role=BRAND user, and a COMMUNITY org is also
     // role=BRAND. The brand route must reject it so a community can't impersonate
     // via the brand path (it has its own requireCommunityLeader-gated route).
     mockRequireBrandSession.mockResolvedValue(ownerOk);

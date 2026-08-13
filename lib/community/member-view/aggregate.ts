@@ -1,10 +1,20 @@
 /**
  * CREATOR-FACING community member-view aggregation (NO money).
  *
- * Builds the leaderboard a creator sees of their PEERS in a community: each
- * member's total views, de-duped video count, avg views, posting cadence,
- * engagement rate, follower count, the platforms they post to, and their
- * individual videos (thumbnail + per-video views/engagement) for a drill-down.
+ * Builds the RANKED per-member rows behind the member view: each member's total
+ * views, de-duped video count, avg views, posting cadence, engagement rate,
+ * follower count, the platforms they post to, and their individual videos
+ * (thumbnail + per-video views/engagement).
+ *
+ * NOT peer-visible output (owner, 2026-08-08 — "remove them being able to see
+ * the other members analytics"). This pass still runs for the WHOLE community
+ * because it is what yields the viewer's own row, the viewer's rank, and the
+ * community-wide totals — but `app/api/community/[communityId]/members-view`
+ * projects every OTHER member down to the narrow `MemberLeaderboardEntry`
+ * (rank · identity · totalViews · videoCount · isViewer) before serializing.
+ * Adding a metric here does not expose it to peers; see that route's derived
+ * no-peer-metrics test, which bans exactly the fields the peer entry does not
+ * declare, so the ban list widens automatically.
  *
  * REUSES the existing VIEW/metrics infra — it does NOT rebuild it:
  *  - de-duped video count + total reach come from the shared

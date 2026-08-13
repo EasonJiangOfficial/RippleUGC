@@ -114,11 +114,17 @@ describe("GET /api/community/creators/[id]/latest-posts · scope", () => {
     expect(memberIds).toEqual([CREATOR_ID]);
   });
 
-  it("passes NO scopeBrandId and NO accountWhere (community lens — every account across all campaigns)", async () => {
+  it("passes NO scopeBrandId and the shared community accountWhere (no campaign predicate)", async () => {
     await GET(req(), params());
     const call = mockAggregateLatestPosts.mock.calls[0];
     expect(call[2]).toBeUndefined();
-    expect(call[3]).toBeUndefined();
+    // Community lens spans every campaign AND accounts with none — the SAME
+    // shared builder GET /api/community/creators/[id] uses, so the feed can
+    // never disagree with the stat strip above it.
+    expect(call[3]).toEqual({
+      userId: CREATOR_ID,
+      disconnectedAt: null,
+    });
   });
 
   it("returns the aggregate's page verbatim", async () => {

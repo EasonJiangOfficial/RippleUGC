@@ -30,6 +30,13 @@
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { Looter2BudgetExhaustedError } from "@/lib/scrape/looter2-budget";
+// The REAL classes (the module mock above deliberately passes them through) —
+// heal-thumbnail's negative-cache guard `instanceof`-checks them, so a stub
+// would silently disable the exemption these tests assert.
+import {
+  Looter2PaymentRequiredError,
+  Looter2RateLimitError,
+} from "@/lib/scrape/looter2";
 
 const trendUpdate = vi.hoisted(() => vi.fn(async () => ({})));
 const pcvUpdate = vi.hoisted(() => vi.fn(async () => ({})));
@@ -57,9 +64,20 @@ vi.mock("@/lib/scrape/instagram-inspiration", () => ({
 // recoverFreshInstagramUrlViaScraper (still used by the live serve path)
 // keeps using above.
 const classifyLooter2PostFetchMock = vi.hoisted(() => vi.fn());
-vi.mock("@/lib/scrape/looter2", () => ({
-  classifyLooter2PostFetch: classifyLooter2PostFetchMock,
-}));
+// The two provider-denial error CLASSES keep their real implementations —
+// heal-thumbnail's negative-cache guard `instanceof`-checks them, so stubbing
+// them away would silently disable the exemption this suite asserts.
+vi.mock("@/lib/scrape/looter2", async () => {
+  const actual =
+    await vi.importActual<typeof import("@/lib/scrape/looter2")>(
+      "@/lib/scrape/looter2",
+    );
+  return {
+    Looter2PaymentRequiredError: actual.Looter2PaymentRequiredError,
+    Looter2RateLimitError: actual.Looter2RateLimitError,
+    classifyLooter2PostFetch: classifyLooter2PostFetchMock,
+  };
+});
 
 const mirrorBytesMock = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/inspiration/thumbnail-mirror", async () => {
@@ -182,6 +200,79 @@ describe("recoverFreshInstagramUrlViaScraper", () => {
     expect(result).toBeNull();
     // The budget denial carries ZERO information about the post — it must
     // not suppress a genuinely-recoverable post's next retry.
+    expect(redisSetMock).not.toHaveBeenCalled();
+  });
+
+  // ─── Task #46 recurrence, one path over (2026-07-30) ──────────────────────
+  // The exclusion above covered only OUR budget gate. It could not cover a
+  // PROVIDER denial, because looter2's `/post` was the one endpoint that never
+  // called `looter2RequestError` — a RapidAPI HTTP 402 arrived here as an
+  // untyped "request-failed:402" and was recorded as a 4h scraper miss on a
+  // post that was never broken. Now that /post types its 402/429 the same way
+  // /id, /user-feeds and /reels do, the guard covers them too.
+  //
+  // The invariant is NOT "did it fail" but "did this failure tell us anything
+  // about THE POST". A 402 and a 429 tell us nothing at all.
+
+  it("a PROVIDER 402 (Looter2PaymentRequiredError) writes NO negative-cache entry", async () => {
+    fetchInstagramPostViaRapidApiMock.mockRejectedValueOnce(
+      new Looter2PaymentRequiredError("/post", "plan exhausted"),
+    );
+    const { recoverFreshInstagramUrlViaScraper } = await import(
+      "@/lib/inspiration/heal-thumbnail"
+    );
+
+    const result = await recoverFreshInstagramUrlViaScraper(IG_URL);
+
+    expect(result).toBeNull();
+    // A billing denial must never stamp a live post as unrecoverable for 4h.
+    expect(redisSetMock).not.toHaveBeenCalled();
+  });
+
+  it("a PROVIDER 429 (Looter2RateLimitError) writes NO negative-cache entry either", async () => {
+    fetchInstagramPostViaRapidApiMock.mockRejectedValueOnce(
+      new Looter2RateLimitError("/post", 60_000, "slow down"),
+    );
+    const { recoverFreshInstagramUrlViaScraper } = await import(
+      "@/lib/inspiration/heal-thumbnail"
+    );
+
+    await expect(recoverFreshInstagramUrlViaScraper(IG_URL)).resolves.toBeNull();
+    expect(redisSetMock).not.toHaveBeenCalled();
+  });
+
+  it("a provider 402 does not block the NEXT attempt — the very next request retries and heals", async () => {
+    fetchInstagramPostViaRapidApiMock.mockRejectedValueOnce(
+      new Looter2PaymentRequiredError("/post", "plan exhausted"),
+    );
+    fetchInstagramPostViaRapidApiMock.mockResolvedValueOnce(
+      scraperResult(FRESH_URL),
+    );
+    const { recoverFreshInstagramUrlViaScraper } = await import(
+      "@/lib/inspiration/heal-thumbnail"
+    );
+
+    await expect(recoverFreshInstagramUrlViaScraper(IG_URL)).resolves.toBeNull();
+    await expect(recoverFreshInstagramUrlViaScraper(IG_URL)).resolves.toBe(
+      FRESH_URL,
+    );
+    expect(fetchInstagramPostViaRapidApiMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("classifyInstagramRecoveryAttempt applies the SAME exemption — a 402 stays indeterminate and writes no miss", async () => {
+    classifyLooter2PostFetchMock.mockRejectedValueOnce(
+      new Looter2PaymentRequiredError("/post", "plan exhausted"),
+    );
+    const { classifyInstagramRecoveryAttempt } = await import(
+      "@/lib/inspiration/heal-thumbnail"
+    );
+
+    const outcome = await classifyInstagramRecoveryAttempt(IG_URL);
+
+    // `indeterminate` (not `confirmed-gone`) is what RESETS a dead-state
+    // confirmation streak rather than advancing it — a billing denial must
+    // never contribute toward marking a row permanently dead.
+    expect(outcome).toEqual({ kind: "indeterminate" });
     expect(redisSetMock).not.toHaveBeenCalled();
   });
 

@@ -7,6 +7,7 @@ import {
   requiresDriveForPlan,
   type CreatorOnboardingStep,
 } from "@/lib/creator/onboarding-roadmap-shared";
+import { ACCOUNTS_SURFACE_PATH } from "@/lib/accounts-surface";
 
 const base = {
   campaignCount: 0,
@@ -247,7 +248,10 @@ describe("isNavUnlocked", () => {
     requiresDrive: true,
   }).steps;
 
-  it.each(["/accounts"] as const)("locks %s until campaign", (href) => {
+  // The accounts surface is now a MODAL on the Auto Poster, so its NAV_RULES
+  // key is ACCOUNTS_SURFACE_PATH rather than the deleted "/accounts" route.
+  // The RULE is unchanged: still gated on the campaign step.
+  it.each([ACCOUNTS_SURFACE_PATH] as const)("locks %s until campaign", (href) => {
     expect(isNavUnlocked(href, early)).toBe(false);
     expect(isNavUnlocked(href, late)).toBe(true);
   });
@@ -358,20 +362,20 @@ describe("navLockReason", () => {
   // route to NAV_RULES without a matching case here is a real gap, not a
   // false negative: this table IS the doc for "what should this say".
   it.each([
-    ["/accounts", "Set up your campaign"],
+    [ACCOUNTS_SURFACE_PATH, "Set up your campaign"],
     ["/finances", "Connect your accounts"],
-    ["/inspiration", "Plan your first week"],
-    ["/tools", "Plan your first week"],
-    ["/video-feedback", "Plan your first week"],
-    ["/dashboard/portfolio", "Plan your first week"],
-    ["/referrals", "Plan your first week"],
-    ["/dashboard", "Plan your first week"],
+    ["/inspiration", "Open your planner"],
+    ["/tools", "Open your planner"],
+    ["/video-feedback", "Open your planner"],
+    ["/dashboard/portfolio", "Open your planner"],
+    ["/referrals", "Open your planner"],
+    ["/dashboard", "Open your planner"],
   ] as const)("%s → \"Locked — %s to unlock\" while incomplete", (href, stepTitle) => {
     expect(navLockReason(href, early)).toBe(`Locked — ${stepTitle} to unlock`);
   });
 
   it.each([
-    "/accounts",
+    ACCOUNTS_SURFACE_PATH,
     "/finances",
     "/inspiration",
     "/tools",
@@ -422,7 +426,7 @@ describe("navLockReason", () => {
         skipped: true,
       },
     ];
-    expect(navLockReason("/accounts", steps)).toBeNull();
+    expect(navLockReason(ACCOUNTS_SURFACE_PATH, steps)).toBeNull();
   });
 
   it("returns null for a route with no NAV_RULES entry", () => {
@@ -443,7 +447,7 @@ describe("navLockReason", () => {
       requiresDrive: true,
     }).steps;
     expect(navLockReason("/dashboard", midLocked)).toBe(
-      "Locked — Plan your first week to unlock",
+      "Locked — Open your planner to unlock",
     );
     expect(navLockReason("/dashboard", midLocked)).toBe(
       navLockReason("/referrals", midLocked),
@@ -474,7 +478,7 @@ describe("navLockReason", () => {
       requiresDrive: true,
     }).steps;
     const routes = [
-      "/accounts",
+      ACCOUNTS_SURFACE_PATH,
       "/finances",
       "/inspiration",
       "/tools",
@@ -531,14 +535,37 @@ describe("first-post-gated tabs unlock at plan, not publish (owner directive 202
 
     for (const href of PLAN_GATED_ROUTES) {
       expect(isNavUnlocked(href, steps)).toBe(false);
-      expect(navLockReason(href, steps)).toBe("Locked — Plan your first week to unlock");
+      expect(navLockReason(href, steps)).toBe("Locked — Open your planner to unlock");
     }
 
     // /finances only needs accounts (done here) — still unlocked.
     expect(isNavUnlocked("/finances", steps)).toBe(true);
     // /inspiration needs plan (not done here) — still locked, same as before.
     expect(isNavUnlocked("/inspiration", steps)).toBe(false);
-    expect(navLockReason("/inspiration", steps)).toBe("Locked — Plan your first week to unlock");
+    expect(navLockReason("/inspiration", steps)).toBe("Locked — Open your planner to unlock");
+  });
+
+  it("PINS the current (owner-endorsed) non-transitivity: /inspiration unlocks on plannedPostCount alone, even with accountCount: 0 — the plan gate is NOT tightened to also require a working account", () => {
+    // Owner directive: plannedPostCount > 0 is the ENTIRE predicate for the
+    // "plan" step (lib/creator/onboarding-roadmap.ts counts SCHEDULED /
+    // PENDING_APPROVAL / PUBLISHING / PUBLISHED / PARTIALLY_PUBLISHED / FAILED
+    // rows with no accountCount / videoId / targets requirement). A creator
+    // with zero connected accounts and no linked Drive can still satisfy it
+    // and reach /inspiration. This is intentionally NOT locked further — a
+    // future change that makes the gate transitive (e.g. requiring accounts
+    // too) must fail this test loudly rather than silently locking people out.
+    const steps = buildCreatorOnboardingRoadmap({
+      ...base,
+      campaignCount: 1,
+      driveLinked: false,
+      accountCount: 0,
+      plannedPostCount: 1,
+      publishedPostCount: 0,
+      requiresDrive: false,
+    }).steps;
+
+    expect(isNavUnlocked("/inspiration", steps)).toBe(true);
+    expect(navLockReason("/inspiration", steps)).toBeNull();
   });
 
   it("/finances still needs accounts specifically (unaffected by the plan-gate move)", () => {

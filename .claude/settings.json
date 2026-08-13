@@ -9,5 +9,20 @@
         "TWENTYFIRST_API_KEY": "${TWENTYFIRST_API_KEY}"
       }
     }
+  },
+  "_comment_hooks": "The Stop gate. `test` no longer runs on PRs (workflow_dispatch since 2026-07-25) and there is no branch protection on main, so this hook is the only thing that actually runs the suite before work is called done. The script existed since 2026-07 but was never registered here, so it had never once executed. Quote $CLAUDE_PROJECT_DIR: this path contains spaces, and the identical bug in user-generated-motion killed 1,636 hook invocations with zero successes. Escape hatch: SKIP_TEST_HOOK=1.",
+  "hooks": {
+    "Stop": [
+      {
+        "matcher": "",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"$CLAUDE_PROJECT_DIR/.claude/hooks/enforce-tests.sh\"",
+            "timeout": 300
+          }
+        ]
+      }
+    ]
   }
 }

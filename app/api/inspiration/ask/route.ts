@@ -7,8 +7,10 @@
  * (pass the `createdAt` ISO string of the last item you received). The
  * existing @@index([userId, createdAt]) makes this efficient.
  *
- * POST: The Claude Code CLI cannot run inside a Vercel serverless function, so
- * the LLM step is async via the Railway worker. This route:
+ * POST: The metered LLM call routinely runs for minutes (see
+ * lib/inspiration/ask-budgets.ts — the worker's lock duration is 18 min), far
+ * past any Vercel serverless execution budget, so the LLM step is async via
+ * the Railway worker. This route:
  *   1. Embeds the question + retrieves the top-K most similar TrendVideos.
  *   1b. Scans the question text for pasted TikTok/Instagram/YouTube links
  *       (lib/inspiration/ask-links.ts#extractVideoUrls) — pure text scan, no
@@ -20,10 +22,10 @@
  *   4. Returns the row id — the client polls GET /api/inspiration/ask/[id].
  *
  * Both routes are Max-gated. POST degrades gracefully:
- *  - 503 when INSPIRATION_ASK_DISABLED (owner kill switch — Claude CLI quota
- *    exhausted, see lib/feature-flags.ts) — returned BEFORE any TrendAskQuery
- *    row is created or job enqueued, so disabled means fail-fast, not an
- *    orphaned "pending" row the client polls forever.
+ *  - 503 when INSPIRATION_ASK_DISABLED (owner kill switch — see
+ *    lib/feature-flags.ts) — returned BEFORE any TrendAskQuery row is created
+ *    or job enqueued, so disabled means fail-fast, not an orphaned "pending"
+ *    row the client polls forever.
  *  - 503 when OPENAI_API_KEY is missing (no embeddings → no retrieval).
  *  - When retrieval finds nothing AND no video link was pasted, the job is
  *    STILL enqueued (2026-07-24 security-fix follow-up, verifier finding
@@ -44,6 +46,11 @@ import { checkRateLimit } from "@/lib/rate-limit";
 import { inspirationAskQueue } from "@/lib/queue";
 import type { InspirationAskJobData } from "@/lib/queue";
 import { retrieveAskContext } from "@/lib/inspiration/ask";
+import {
+  campaignNameTokens,
+  matchAskCampaign,
+  type AskCampaignScope,
+} from "@/lib/inspiration/ask-intent";
 import { extractVideoUrls } from "@/lib/inspiration/ask-links";
 import { MissingOpenAIKeyError } from "@/lib/inspiration/search";
 import { INSPIRATION_ASK_DISABLED } from "@/lib/feature-flags";
@@ -51,7 +58,64 @@ import { INSPIRATION_ASK_DISABLED } from "@/lib/feature-flags";
 const askSchema = z.object({
   question: z.string().trim().min(3, "Question is too short").max(1000),
   nicheId: z.string().trim().min(1).optional(),
+  /**
+   * Optional explicit campaign scope. The panel posts free text today, so the
+   * usual path is name resolution from the question (see `resolveAskCampaign`);
+   * this exists so a future chip/selector can pass the id directly. Always
+   * re-verified against the caller's own campaigns before use — never trusted.
+   */
+  campaignId: z.string().trim().min(1).optional(),
 });
+
+/**
+ * Resolve the campaign an Ask question is scoped to.
+ *
+ * Owner ruling 2026-07-29: *"It should know which campaign the creator is
+ * attached to"* — a question like *"the most popular vids for Phrasly right
+ * now"* must restrict retrieval to creators attached to the Phrasly campaign
+ * (`PublicCreator.popularCampaignId`), not search the whole popular corpus.
+ *
+ * Visibility is scoped to `userId` + not archived, so this can never resolve
+ * to, or echo the name of, a campaign the caller cannot already see. An
+ * explicitly posted `campaignId` is filtered through the SAME query rather than
+ * trusted. Failing to resolve is safe: retrieval stays popular-creator-gated,
+ * just not campaign-narrowed.
+ *
+ * ─── Masters are deliberately INCLUDED ─────────────────────────────────────
+ * Unlike `GET /api/campaigns` (which sets `isMaster: false` because a master is
+ * not a row the creator manages in the list UI), this query keeps masters. A
+ * read-only production probe on 2026-07-29 found ALL 15 creators attached to
+ * "Phrasly" carrying `popularCampaignId` = the MASTER campaign
+ * (`cmr5dy6bd0001ky04iz1u5wn2`), while the same owner separately has a
+ * non-master row also named "Phrasly" with ZERO attachments. Copying the list
+ * route's `isMaster: false` filter here would have resolved to that empty row
+ * and made the agent report no Phrasly data at all — a worse failure than the
+ * one being fixed. `matchAskCampaign` returns the whole same-named group (each
+ * row's id plus its `masterCampaignId`) for the same reason.
+ */
+async function resolveAskCampaign(
+  userId: string,
+  question: string,
+  requestedCampaignId?: string,
+): Promise<AskCampaignScope | null> {
+  const campaigns = await prisma.campaign.findMany({
+    where: { userId, archivedAt: null },
+    select: { id: true, name: true, masterCampaignId: true },
+  });
+  if (campaigns.length === 0) return null;
+  if (requestedCampaignId) {
+    const owned = campaigns.find((c) => c.id === requestedCampaignId);
+    if (!owned) return null;
+    const ids = new Set<string>([owned.id]);
+    if (owned.masterCampaignId) ids.add(owned.masterCampaignId);
+    return {
+      name: owned.name,
+      ids: Array.from(ids),
+      nameTokens: campaignNameTokens(owned.name),
+    };
+  }
+  return matchAskCampaign(question, campaigns);
+}
 
 const PAGE_SIZE = 50;
 
@@ -69,10 +133,27 @@ export async function GET(req: NextRequest) {
   const { searchParams } = new URL(req.url);
   const before = searchParams.get("before");
 
+  // `before` must be a well-formed date if present — an unparseable value
+  // (e.g. `?before=garbage`) must NOT be silently ignored (that would widen
+  // the page to the caller's full history) and must NOT reach Prisma as an
+  // Invalid Date (that throws PrismaClientValidationError → an unhandled
+  // 500). Reject it with a clear 400 instead.
+  let beforeDate: Date | undefined;
+  if (before !== null) {
+    const beforeMs = Date.parse(before);
+    if (!Number.isFinite(beforeMs)) {
+      return NextResponse.json(
+        { error: "Invalid `before` cursor" },
+        { status: 400 },
+      );
+    }
+    beforeDate = new Date(beforeMs);
+  }
+
   const rows = await prisma.trendAskQuery.findMany({
     where: {
       userId: userId!,
-      ...(before ? { createdAt: { lt: new Date(before) } } : {}),
+      ...(beforeDate ? { createdAt: { lt: beforeDate } } : {}),
     },
     orderBy: { createdAt: "desc" },
     select: {
@@ -97,9 +178,9 @@ export async function POST(req: NextRequest) {
   const { userId, error } = await requireMaxUser();
   if (error) return error;
 
-  // Owner kill switch (2026-07-11): Claude CLI weekly quota exhausted — fail
-  // fast, BEFORE creating any TrendAskQuery row or touching the rate limit,
-  // instead of leaving the client polling a row that will never resolve.
+  // Owner kill switch (2026-07-11): fail fast BEFORE creating any
+  // TrendAskQuery row or touching the rate limit, instead of leaving the
+  // client polling a row that will never resolve.
   if (INSPIRATION_ASK_DISABLED) {
     return NextResponse.json(
       {
@@ -110,10 +191,16 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  // Per-user rate limit (scenarios P0-6). Each Ask shells out to the Claude
-  // CLI on the worker + runs pgvector retrieval — the free 7-day Pro trial is
-  // NOT an abuse boundary (trials are unlimited to create), so cap regardless
-  // of plan. 10/hour is generous for genuine research use.
+  // Per-user rate limit (scenarios P0-6). Each Ask is a metered OpenAI call on
+  // the worker + pgvector retrieval here — the free 7-day Pro trial is NOT an
+  // abuse boundary (trials are unlimited to create), so cap regardless of
+  // plan. 10/hour is generous for genuine research use.
+  //
+  // ⚠️ These slots are why the client must never invite a retry on a
+  // still-running ask: a retry is a NEW row and a NEW job (`jobId` below is
+  // per-row, so nothing dedupes), i.e. a second full-price call AND a second
+  // slot burned for an answer already paid for. See the poll deadline in
+  // lib/inspiration/ask-budgets.ts.
   const rl = await checkRateLimit(`inspiration-ask:${userId}`, {
     maxRequests: 10,
     windowSec: 3600,
@@ -141,9 +228,30 @@ export async function POST(req: NextRequest) {
   }
 
   try {
-    // 1. Retrieve grounding context via semantic search.
+    // 1. Resolve campaign + niche scope, then retrieve grounding context.
+    //    Retrieval is popular-creator-gated in SQL regardless; the campaign and
+    //    niche narrow it further when the question names them.
+    const campaign = await resolveAskCampaign(
+      userId!,
+      parsed.data.question,
+      parsed.data.campaignId,
+    );
+    const niche = parsed.data.nicheId
+      ? await prisma.niche.findUnique({
+          where: { id: parsed.data.nicheId },
+          select: { name: true },
+        })
+      : null;
     const context = await retrieveAskContext(parsed.data.question, {
       nicheId: parsed.data.nicheId,
+      campaignIds: campaign?.ids,
+      campaignName: campaign?.name ?? null,
+      nicheName: niche?.name ?? null,
+      // A token that resolved to a campaign is a SCOPE, not a keyword — it
+      // must never re-enter retrieval as an ILIKE predicate. Leaving
+      // "phrasly" in is what zeroed the format retrieval and produced the
+      // Phrasly.AI web answer (2026-07-31 owner report).
+      consumedTokens: campaign?.nameTokens,
     });
 
     // 1b. Detect pasted video links — pure text scan, no I/O, safe on
@@ -196,7 +304,11 @@ export async function POST(req: NextRequest) {
     );
 
     // Return the citations alongside the id — the worker's answer cites these
-    // by [n], and the client renders them while polling for the answer text.
+    // by [n]. The client renders them in the Sources rail immediately, while
+    // it polls for the answer text (AskPanel's `pendingCitations`). It really
+    // does now: this comment described that behavior for a while before the
+    // panel actually implemented it, holding the citations in memory until
+    // the poll resolved.
     return NextResponse.json({
       id: row.id,
       status: row.status,

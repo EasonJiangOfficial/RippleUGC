@@ -84,6 +84,7 @@ import {
 import { recordAlert } from "@/lib/alerts/record";
 import { ALERT_CODES, ALERT_SOURCES } from "@/lib/alerts/registry";
 import { POPULAR_OR_LINKED_SELECTION_WHERE } from "@/lib/popular-creator-sync";
+import { HANDLE_ALIVE_WHERE } from "@/lib/inspiration/handle-dead-state";
 import { utcDateKey } from "@/lib/date-utc";
 import {
   decideInspirationErrorRetry,
@@ -473,6 +474,7 @@ async function runAutoRefreshViewsJob(
  */
 export const STRAY_ROTATION_WHERE: Prisma.PublicCreatorWhereInput = {
   platform: { notIn: ["YOUTUBE", "FACEBOOK"] },
+  ...HANDLE_ALIVE_WHERE,
   NOT: { OR: POPULAR_OR_LINKED_SELECTION_WHERE.OR },
 };
 

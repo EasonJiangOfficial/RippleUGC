@@ -421,34 +421,75 @@ function evaluateGates(
   };
 }
 
+/**
+ * Collapse a list of (creatorId, platformVideoId) pairs into one IN-list per
+ * creatorId.
+ *
+ * This is a ROUND-TRIP optimisation only — it must never widen a predicate.
+ * `{ creatorId: X, platformVideoId: { in: [a, b] } }` matches exactly the same
+ * rows as two separate `{ creatorId: X, platformVideoId: a|b }` calls, because
+ * the creatorId stays pinned to a single value. That is the whole distinction
+ * from the `creatorId: { in: loserIds }` form the steps below forbid: THAT one
+ * drops the per-creator pinning and matches every holder of the id.
+ */
+function groupPairsByCreator(
+  pairs: ReadonlyArray<{ creatorId: string; platformVideoId: string }>,
+): Array<{ creatorId: string; platformVideoIds: string[] }> {
+  const byCreator = new Map<string, string[]>();
+  for (const p of pairs) {
+    const list = byCreator.get(p.creatorId);
+    if (list) list.push(p.platformVideoId);
+    else byCreator.set(p.creatorId, [p.platformVideoId]);
+  }
+  return [...byCreator].map(([creatorId, platformVideoIds]) => ({
+    creatorId,
+    platformVideoIds,
+  }));
+}
+
 async function applyMerge(plan: MergePlan): Promise<void> {
-  await prisma.$transaction(async (tx) => {
+  await prisma.$transaction(
+    async (tx) => {
     // 1. Delete EXACTLY the (creatorId, platformVideoId) rows the plan marked
     //    redundant — never a batched `creatorId: { in: loserIds }` predicate.
     //    On a 2-row group these are identical; on a 3+-row group (which
     //    finding-1's new igUserId/video-overlap grouping signals can now
     //    produce) they are NOT: a video held by two losers but not the
     //    survivor must lose only the SECOND holder's copy, and a batched
-    //    IN-list predicate cannot express that — it matches every holder,
-    //    deleting the video from the corpus entirely instead of moving one
-    //    copy to the survivor. See planMerge's `videoDeletions` doc (finding
-    //    3 / #1104-repair) and dedupe-public-creators-plan.test.ts's 3-row
-    //    fixture, which pins exactly this.
-    for (const del of plan.videoDeletions) {
+    //    IN-list predicate over CREATORS cannot express that — it matches
+    //    every holder, deleting the video from the corpus entirely instead of
+    //    moving one copy to the survivor. See planMerge's `videoDeletions` doc
+    //    (finding 3 / #1104-repair) and dedupe-public-creators-plan.test.ts's
+    //    3-row fixture, which pins exactly this.
+    //
+    //    Batching by creatorId (one call per creator, explicit video-id list)
+    //    preserves that precision exactly — see groupPairsByCreator. It is
+    //    required, not cosmetic: the per-pair loop issued one round-trip PER
+    //    VIDEO, so a 113-deletion plan spent 113 sequential round-trips to a
+    //    pooled remote Postgres and blew past Prisma's 5s default transaction
+    //    timeout with P2028 ("Transaction not found... refers to an old closed
+    //    transaction"). Observed on the 2026-07-27 production run.
+    for (const del of groupPairsByCreator(plan.videoDeletions)) {
       await tx.publicCreatorVideo.deleteMany({
-        where: { creatorId: del.creatorId, platformVideoId: del.platformVideoId },
+        where: {
+          creatorId: del.creatorId,
+          platformVideoId: { in: del.platformVideoIds },
+        },
       });
     }
     // 2. Move exactly the one surviving copy of every non-survivor video onto
-    //    the survivor — one `updateMany` per (creatorId, platformVideoId)
-    //    pair, never a blanket `creatorId: { in: loserIds } ` move (which, on
+    //    the survivor — scoped per loser creatorId with an explicit video-id
+    //    list, never a blanket `creatorId: { in: loserIds }` move (which, on
     //    a 3+-row group, could try to move a video that step 1 above already
     //    deleted from a DIFFERENT loser under the same id — harmless in that
-    //    specific case since it would match 0 rows, but the precise per-row
+    //    specific case since it would match 0 rows, but the precise scoped
     //    form is correct BY CONSTRUCTION rather than by accident of overlap).
-    for (const rep of plan.videoRepoints) {
+    for (const rep of groupPairsByCreator(plan.videoRepoints)) {
       await tx.publicCreatorVideo.updateMany({
-        where: { creatorId: rep.creatorId, platformVideoId: rep.platformVideoId },
+        where: {
+          creatorId: rep.creatorId,
+          platformVideoId: { in: rep.platformVideoIds },
+        },
         data: { creatorId: plan.survivorId },
       });
     }
@@ -485,7 +526,17 @@ async function applyMerge(plan: MergePlan): Promise<void> {
         autoActive: plan.flags.autoActive,
       },
     });
-  });
+    },
+    // Prisma's 5s interactive-transaction default is far too tight for this
+    // work against a POOLED REMOTE Postgres: even after batching, a group
+    // still costs a handful of sequential round-trips, and the largest
+    // observed group (@oliversungg -> @ollysung: 70 deletions + 24 repoints)
+    // is one merge among several run back-to-back. The 2026-07-27 production
+    // run died with P2028 mid-loop. Sized generously — this is a one-shot
+    // maintenance script, not a request path, and a merge that rolls back
+    // halfway costs another full re-run.
+    { timeout: 120_000, maxWait: 20_000 },
+  );
 
   // 6. Re-derive popularity from the UNION of both rows' videos. Never pick
   //    one side's maxVideoViews: TIKTOK "rence" held 4,500,000 on one row and

@@ -7,6 +7,7 @@
 import { NextRequest, after } from "next/server";
 import axios, { isAxiosError } from "axios";
 import { requireSession } from "@/lib/session";
+import { consumeConnectStart } from "@/lib/oauth-connect-start";
 import { prisma } from "@/lib/prisma";
 import { addSeconds } from "date-fns";
 import { encrypt } from "@/lib/encrypt";
@@ -32,6 +33,7 @@ import {
 import { withRouteAlerts } from "@/lib/alerts/wrappers";
 import { ALERT_SOURCES, ALERT_CODES } from "@/lib/alerts/registry";
 import { reconcileConnectedAccountsIntoPopularCreators } from "@/lib/inspiration/connected-account-popular-sync";
+import { ACCOUNTS_SURFACE_PATH } from "@/lib/accounts-surface";
 
 const GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token";
 const YOUTUBE_CHANNELS_URL = "https://www.googleapis.com/youtube/v3/channels";
@@ -55,7 +57,7 @@ interface YouTubeChannel {
  */
 function youtubeFail(req: NextRequest, reason: string): import("next/server").NextResponse {
   logOAuthFailure({ branch: branchForReason(reason), platform: "youtube", reason });
-  const base = readWizardReturnCookie(req) ?? "/accounts";
+  const base = readWizardReturnCookie(req) ?? ACCOUNTS_SURFACE_PATH;
   const sep = base.includes("?") ? "&" : "?";
   const res = popupCloseOrRedirect(
     req,
@@ -90,6 +92,10 @@ async function youtubeCallbackHandler(req: NextRequest) {
       buildOAuthResumePath("youtube", resumeCampaignId, readOAuthTransportCookie(req)),
     );
   }
+
+  // A callback ARRIVED — clears the connect-start marker regardless of outcome
+  // (see lib/oauth-connect-start).
+  await consumeConnectStart(userId!, "YOUTUBE");
 
   // Defense in depth: only reviewers reach this direct callback. USER and
   // ADMIN are routed to Post for Me's hosted OAuth (see /api/oauth/youtube),
@@ -318,10 +324,10 @@ async function youtubeCallbackHandler(req: NextRequest) {
     // the wizard/accounts) — so it uses wizardReturn ?? /accounts, matching the
     // prior always-/accounts behaviour for non-wizard recycled connects.
     const successBase = recycled
-      ? wizardReturn ?? "/accounts"
+      ? wizardReturn ?? ACCOUNTS_SURFACE_PATH
       : campaignId
         ? `/campaigns/${campaignId}`
-        : wizardReturn ?? "/accounts";
+        : wizardReturn ?? ACCOUNTS_SURFACE_PATH;
     const successSep = successBase.includes("?") ? "&" : "?";
     const redirect = recycled
       ? `${successBase}${successSep}success=youtube&notice=trial_recycled`

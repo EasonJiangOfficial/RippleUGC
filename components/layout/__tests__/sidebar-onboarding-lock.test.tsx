@@ -23,6 +23,7 @@
  * Sidebar test files in this directory).
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import { ACCOUNTS_SURFACE_PATH } from "@/lib/accounts-surface";
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import type { CreatorOnboardingStep } from "@/lib/creator/onboarding-roadmap-shared";
 
@@ -82,7 +83,7 @@ function buildSteps(
   const base: CreatorOnboardingStep[] = [
     { id: "campaign", title: "Set up your campaign", description: "d", href: "/campaigns", completed: true, skipped: false },
     { id: "drive", title: "Connect posting source", description: "d", href: "/posts/create", completed: true, skipped: true },
-    { id: "accounts", title: "Connect your accounts", description: "d", href: "/accounts", completed: true, skipped: false },
+    { id: "accounts", title: "Connect your accounts", description: "d", href: ACCOUNTS_SURFACE_PATH, completed: true, skipped: false },
     { id: "plan", title: "Plan your first week", description: "d", href: "/posts/create", completed: true, skipped: false },
     { id: "publish", title: "Publish your first video", description: "d", href: "/posts/create", completed: true, skipped: false },
   ];

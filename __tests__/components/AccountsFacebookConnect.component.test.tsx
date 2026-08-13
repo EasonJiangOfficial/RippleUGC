@@ -3,8 +3,10 @@
  * Accounts page — Facebook as a connectable platform (Phase 1, PFM path).
  *
  * Locks the UI contract for the Facebook integration:
- *   1. A "Connect Facebook" button renders alongside IG/TikTok/YouTube.
- *   2. Clicking it goes through the SAME warmed-up-account warning gate as
+ *   1. Facebook is one of the four items in the "Connect account" dropdown,
+ *      alongside IG/TikTok/YouTube (owner, 2026-08-03: four per-platform
+ *      buttons collapsed into one dropdown).
+ *   2. Selecting it goes through the SAME warmed-up-account warning gate as
  *      the other platforms (no path to OAuth that skips the warning), and
  *      confirming opens the OAuth flow at /api/oauth/facebook.
  *   3. While connecting, the placeholder card says "Connecting Facebook
@@ -16,7 +18,8 @@
  */
 import React from "react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { render, screen, within, fireEvent, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 
 // --- Mocks (mirroring AccountsConnectFlow.component.test.tsx) --------------
 
@@ -50,16 +53,18 @@ vi.mock("@/lib/toast-context", () => ({
 
 vi.mock("framer-motion", async () => {
   const ReactMod = await import("react");
+  // A single stable component reused across renders — a `Proxy` `get` trap
+  // that manufactures a NEW component on every access hands React a
+  // different type each render, forcing a remount of everything below it
+  // (detaches any element reference a test is mid-interaction with). See
+  // AccountsContent.connect-dropdown.test.tsx's mock docblock for the traced
+  // repro.
+  const Stub = ReactMod.forwardRef(
+    ({ children }: Record<string, unknown>, ref: unknown) =>
+      ReactMod.createElement("div", { ref }, children as React.ReactNode),
+  );
   return {
-    motion: new Proxy(
-      {},
-      {
-        get:
-          () =>
-          ({ children }: Record<string, unknown>) =>
-            ReactMod.createElement("div", {}, children as React.ReactNode),
-      },
-    ),
+    motion: new Proxy({}, { get: () => Stub }),
     AnimatePresence: ({ children }: { children: React.ReactNode }) => children,
   };
 });
@@ -68,7 +73,10 @@ vi.mock("@/components/engagement/BatchLinkCookiesModal", () => ({
   BatchLinkCookiesModal: () => null,
 }));
 
-import AccountsPage from "@/app/accounts/page";
+// The default export was dropped when this became a modal body rather
+// than a route (Auto Poster redesign, D5). Alias the NAMED export so the
+// rest of the file — which renders `<AccountsPage />` — is unchanged.
+import { AccountsContent as AccountsPage } from "@/components/accounts/AccountsContent";
 
 interface AccountFixture {
   id: string;
@@ -181,29 +189,31 @@ describe("Accounts page — Facebook connect", () => {
     vi.restoreAllMocks();
   });
 
-  it("renders a Connect Facebook button alongside the other platforms", async () => {
+  it("lists Facebook in the Connect account dropdown, alongside the other platforms", async () => {
     installFetch({ current: [] });
+    const user = userEvent.setup();
     render(<AccountsPage />);
 
-    await waitFor(() =>
-      expect(screen.getByText("Connect Facebook")).toBeInTheDocument(),
-    );
+    const trigger = await screen.findByTestId("connect-account-trigger");
+    await user.click(trigger);
+    const menu = await screen.findByRole("menu");
     // The original three are still present — Facebook is additive.
-    expect(screen.getByText("Connect Instagram")).toBeInTheDocument();
-    expect(screen.getByText("Connect TikTok")).toBeInTheDocument();
-    expect(screen.getByText("Connect YouTube")).toBeInTheDocument();
+    expect(within(menu).getByRole("menuitem", { name: /Facebook/i })).toBeInTheDocument();
+    expect(within(menu).getByRole("menuitem", { name: /Instagram/i })).toBeInTheDocument();
+    expect(within(menu).getByRole("menuitem", { name: /TikTok/i })).toBeInTheDocument();
+    expect(within(menu).getByRole("menuitem", { name: /YouTube/i })).toBeInTheDocument();
   });
 
   it("gates the Facebook connect behind the warmup warning, then opens /api/oauth/facebook", async () => {
     installFetch({ current: [] });
     openOAuthPopupMock.mockReturnValue({ closed: false });
+    const user = userEvent.setup();
     render(<AccountsPage />);
 
-    await waitFor(() =>
-      expect(screen.getByText("Connect Facebook")).toBeInTheDocument(),
-    );
-
-    fireEvent.click(screen.getByText("Connect Facebook"));
+    const trigger = await screen.findByTestId("connect-account-trigger");
+    await user.click(trigger);
+    const menu = await screen.findByRole("menu");
+    await user.click(within(menu).getByRole("menuitem", { name: /Facebook/i }));
     // The warning modal interposes — OAuth must NOT have started yet.
     expect(openOAuthPopupMock).not.toHaveBeenCalled();
 

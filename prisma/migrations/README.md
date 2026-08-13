@@ -90,3 +90,49 @@ npx prisma migrate diff --from-empty --to-schema-datamodel prisma/schema.prisma 
 #    - migrate diff --from-migrations --to-schema shows no drift,
 #    - catalog queries confirm every carried object exists (RLS on all tables, etc.).
 ```
+
+## Recovering an environment that ran the ORIGINAL org-resources chain (P3009)
+
+**Production is NOT in this state.** Verified read-only on 2026-07-30:
+`20260729164333_attach_org_resources`, `20260729211016_org_resources` and
+`20260729211017_attach_org_resources` all hold `finished_at` rows with
+`applied_steps_count = 1` and no `rolled_back_at`. The six rows in
+`_prisma_migrations` with `finished_at IS NULL` all carry a `rolled_back_at`
+timestamp (2026-04 → 2026-07-09), and `migrate deploy` does not treat a
+resolved-as-rolled-back row as blocking. So this section is a **DR /
+fresh-environment runbook**, not a live incident.
+
+Who IS affected: any database that applied the chain as originally committed in
+PR #1166 — a developer machine, a preview/branch database, or a CI bootstrap
+that pulled `main` between #1166 merging and the 2026-07-29 rename. There,
+`20260729164333_attach_org_resources` ran BEFORE `20260729211016_org_resources`
+(it sorts lexicographically earlier) and died on `P3018 / 42P01 relation
+"OrgResource" does not exist`, leaving a row with `finished_at IS NULL` **and**
+`rolled_back_at IS NULL`.
+
+That row is a hard stop. `prisma migrate deploy` refuses with **P3009** before
+it looks at anything else, so the idempotent replacement (`…211017`) can never
+run and neither can `…211016` — the rename fixed the ORDER, it cannot heal a
+history row that is already marked failed. The recovery is one command against
+that database (never production):
+
+```bash
+# 1. confirm you are actually in this state — this must return a row
+psql "$DATABASE_URL" -c \
+  "SELECT migration_name, started_at FROM _prisma_migrations
+    WHERE finished_at IS NULL AND rolled_back_at IS NULL;"
+
+# 2. mark the failed attempt rolled back, then deploy normally
+npx prisma migrate resolve --rolled-back 20260729164333_attach_org_resources
+npx prisma migrate deploy
+```
+
+`--rolled-back` (not `--applied`): the objects that attempt DID create are all
+guarded by `IF NOT EXISTS` / `pg_constraint` checks in `…211017`, so replaying
+is safe and is what you want. `--applied` would instead skip a migration whose
+directory no longer exists and leave the FKs missing.
+
+If the database is disposable (a local dev DB, an ephemeral CI/branch DB), the
+faster and safer answer is to drop and recreate it — the chain replays cleanly
+from empty as of the rename, which is the invariant the baseline exists to
+protect.

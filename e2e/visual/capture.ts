@@ -52,9 +52,398 @@ interface Surface {
   action?: (page: Page) => Promise<void>;
   /** Skip this surface at viewports where the state cannot exist. */
   viewports?: ReadonlyArray<"desktop" | "mobile">;
+  /**
+   * Emulate `prefers-reduced-motion: reduce` for this surface.
+   *
+   * Needed because the reduced-motion branch is a genuinely DIFFERENT render,
+   * not a slowed-down one — RippleLoader swaps its animated droplet for a
+   * static mark — and it resolves from a media query AFTER mount, so it cannot
+   * be forced by a prop or a URL parameter. Register the same path twice (with
+   * and without) to capture both.
+   */
+  reducedMotion?: boolean;
 }
 
+/** A tiny valid file for the composer's upload step. VP8/webm, because local
+ *  Chromium ships no H.264 decoder — though nothing here decodes it, the rule
+ *  is worth honouring so this fixture stays reusable. */
+const TINY_WEBM = Buffer.from(
+  "GkXfo59ChoEBQveBAULygQRC84EIQoKEd2VibUKHgQRChYECGFOAZwEAAAAAAAHFTbuMU6uEFlSua1OsggEuTbuMU6uEHFO7a1OsggI+7AEAAAAAAACkAAAAAAAAAA==",
+  "base64",
+);
+
 const SURFACES: Surface[] = [
+  // ═══ Auto Poster redesign (docs/plans/auto-poster-redesign-prd.md §4) ═══
+  // The REAL page (app/posts/create/page.tsx) behind stubbed transport. Every
+  // state §4's Delivery section requires, driven through the real controls
+  // rather than fed as separate fixtures — clicking "Plan" and then Continue
+  // is what proves the step machine advances; a fixture would only prove a
+  // screen renders.
+  {
+    slug: "auto-poster-new-video",
+    path: "/review/harness/auto-poster",
+    settleMs: 700,
+  },
+  {
+    // Step ① on BOTH paths since 2026-08-02 — the campaign (owner: "the first
+    // thing before attaching vids is select campaign"). Blocked until
+    // answered, which is the state worth having evidence of.
+    slug: "auto-poster-composer-campaign",
+    path: "/review/harness/auto-poster",
+    settleMs: 700,
+    action: async (page) => {
+      await page.getByRole("button", { name: /Post I have the video/ }).click();
+      await page.waitForTimeout(300);
+    },
+  },
+  {
+    // …and the same step ANSWERED, so the selected state is on record too.
+    slug: "auto-poster-composer-campaign-picked",
+    path: "/review/harness/auto-poster",
+    settleMs: 700,
+    action: async (page) => {
+      await page.getByRole("button", { name: /Plan I need to plan it/ }).click();
+      await page.waitForTimeout(250);
+      await page.getByRole("radio", { name: /Glow Skincare/ }).click();
+      await page.waitForTimeout(250);
+    },
+  },
+  {
+    // Post path, step ② — the uploader, now reached THROUGH the campaign.
+    slug: "auto-poster-composer-post-video",
+    path: "/review/harness/auto-poster",
+    settleMs: 700,
+    action: async (page) => {
+      await page.getByRole("button", { name: /Post I have the video/ }).click();
+      await page.waitForTimeout(250);
+      await page.getByRole("radio", { name: /Glow Skincare/ }).click();
+      await page.getByRole("button", { name: "Continue" }).click();
+      await page.waitForTimeout(300);
+    },
+  },
+  {
+    // Caption AND hashtags on ONE screen (owner: "combine caption and hashtags
+    // in the same phase"), with the campaign's defaults already seeded — the
+    // dependency that makes the campaign-first ordering worth it.
+    slug: "auto-poster-composer-caption",
+    path: "/review/harness/auto-poster",
+    settleMs: 700,
+    action: async (page) => {
+      await page.getByRole("button", { name: /Plan I need to plan it/ }).click();
+      await page.waitForTimeout(250);
+      await page.getByRole("radio", { name: /Glow Skincare/ }).click();
+      for (let i = 0; i < 2; i++) {
+        await page.getByRole("button", { name: "Continue" }).click();
+        await page.waitForTimeout(250);
+      }
+      await page.getByLabel("Caption").fill(
+        "GRWM but the hook is the first three seconds",
+      );
+      await page.waitForTimeout(250);
+    },
+  },
+  {
+    // ONE campaign → the campaign step is DROPPED, not shown with a single
+    // option. Post therefore opens on the uploader and the flow is 4 dots.
+    slug: "auto-poster-composer-one-campaign",
+    path: "/review/harness/auto-poster?world=oneCampaign",
+    settleMs: 700,
+    action: async (page) => {
+      await page.getByRole("button", { name: /Post I have the video/ }).click();
+      await page.waitForTimeout(300);
+    },
+  },
+  {
+    // NO campaigns → also dropped (an empty first step is a dead end), and the
+    // platforms step is where that creator is told what to do instead.
+    slug: "auto-poster-composer-no-campaign-platforms",
+    path: "/review/harness/auto-poster?world=noCampaigns",
+    settleMs: 700,
+    action: async (page) => {
+      await page.getByRole("button", { name: /Plan I need to plan it/ }).click();
+      await page.waitForTimeout(250);
+      for (let i = 0; i < 2; i++) {
+        await page.getByRole("button", { name: "Continue" }).click();
+        await page.waitForTimeout(250);
+      }
+    },
+  },
+  {
+    // Post path, MID-FLOW — a real file through the real uploader, then two
+    // real Continues, landing on the platforms step with its account picker
+    // and the Advanced settings expander.
+    slug: "auto-poster-composer-post-platforms",
+    path: "/review/harness/auto-poster",
+    settleMs: 700,
+    action: async (page) => {
+      await page.getByRole("button", { name: /Post I have the video/ }).click();
+      await page.waitForTimeout(250);
+      // The campaign is step ① now, so the ACCOUNT LIST on this screen is
+      // already scoped by the time it renders — there is no picker left here.
+      await page.getByRole("radio", { name: /Glow Skincare/ }).click();
+      await page.getByRole("button", { name: "Continue" }).click();
+      await page.waitForTimeout(250);
+      await page.setInputFiles('input[type="file"]', {
+        name: "grwm-hook-test.webm",
+        mimeType: "video/webm",
+        buffer: TINY_WEBM,
+      });
+      await page.waitForTimeout(600);
+      for (let i = 0; i < 2; i++) {
+        await page.getByRole("button", { name: "Continue" }).click();
+        await page.waitForTimeout(250);
+      }
+      await page.getByRole("button", { name: /@sunnyhaul/ }).click();
+      await page.waitForTimeout(250);
+    },
+  },
+  {
+    // …and the SAME step with "Advanced settings" open. TikTok's settings are
+    // load-bearing rather than optional (the server refuses a TikTok target
+    // without them), so the expander has to be reachable and legible.
+    slug: "auto-poster-composer-post-advanced",
+    path: "/review/harness/auto-poster",
+    settleMs: 700,
+    action: async (page) => {
+      await page.getByRole("button", { name: /Post I have the video/ }).click();
+      await page.waitForTimeout(250);
+      await page.getByRole("radio", { name: /Glow Skincare/ }).click();
+      await page.getByRole("button", { name: "Continue" }).click();
+      await page.waitForTimeout(250);
+      await page.setInputFiles('input[type="file"]', {
+        name: "grwm-hook-test.webm",
+        mimeType: "video/webm",
+        buffer: TINY_WEBM,
+      });
+      await page.waitForTimeout(600);
+      for (let i = 0; i < 2; i++) {
+        await page.getByRole("button", { name: "Continue" }).click();
+        await page.waitForTimeout(250);
+      }
+      await page.getByRole("button", { name: /@sunnyhaul/ }).click();
+      await page.waitForTimeout(250);
+      await page.getByRole("button", { name: /Advanced settings/ }).click();
+      await page.waitForTimeout(500);
+    },
+  },
+  {
+    // Plan path, step ② — the reference step, which is ALWAYS SHOWN and never
+    // blocks (D3). Both halves are visible here: the picker CTA and the
+    // "Not sure yet? Skip this" line.
+    slug: "auto-poster-composer-plan-reference",
+    path: "/review/harness/auto-poster",
+    settleMs: 700,
+    action: async (page) => {
+      await page.getByRole("button", { name: /Plan I need to plan it/ }).click();
+      await page.waitForTimeout(250);
+      await page.getByRole("radio", { name: /Glow Skincare/ }).click();
+      await page.getByRole("button", { name: "Continue" }).click();
+      await page.waitForTimeout(300);
+    },
+  },
+  {
+    // Plan path, MID-FLOW — skipping the reference and walking to schedule,
+    // which proves the optional step really is optional.
+    slug: "auto-poster-composer-plan-schedule",
+    path: "/review/harness/auto-poster",
+    settleMs: 700,
+    action: async (page) => {
+      await page.getByRole("button", { name: /Plan I need to plan it/ }).click();
+      await page.waitForTimeout(250);
+      // Two campaigns in the fixture, so step ① starts unanswered and blocks —
+      // the real behaviour, and worth driving rather than fixturing around.
+      await page.getByRole("radio", { name: /Glow Skincare/ }).click();
+      await page.waitForTimeout(150);
+      for (let i = 0; i < 3; i++) {
+        await page.getByRole("button", { name: "Continue" }).click();
+        await page.waitForTimeout(200);
+      }
+      // Platforms blocks until an account is picked — pick one, then continue.
+      await page.getByRole("button", { name: /@sunnyhaul/ }).click();
+      await page.waitForTimeout(150);
+      await page.getByRole("button", { name: "Continue" }).click();
+      await page.waitForTimeout(300);
+    },
+  },
+  {
+    slug: "auto-poster-planner-list",
+    path: "/review/harness/auto-poster?tab=planner",
+    settleMs: 900,
+  },
+  {
+    // D13: List/Calendar is now a "View" section inside the same Group & Sort
+    // menu (`planner-view-control`), not a standalone button — drive the real
+    // menu open, then pick the real radio item.
+    slug: "auto-poster-planner-calendar",
+    path: "/review/harness/auto-poster?tab=planner",
+    settleMs: 900,
+    action: async (page) => {
+      await page.getByTestId("planner-view-control").click();
+      await page.getByRole("menuitemradio", { name: "Calendar" }).click();
+      await page.waitForTimeout(500);
+    },
+  },
+  {
+    // D13 — the combined menu OPEN in List mode, showing all three sections
+    // (Group / Sort / View) so the new View section is visible in one shot.
+    slug: "auto-poster-view-control-menu",
+    path: "/review/harness/auto-poster?tab=planner",
+    settleMs: 900,
+    action: async (page) => {
+      await page.getByTestId("planner-view-control").click();
+      await page.waitForTimeout(300);
+    },
+  },
+  {
+    // The row slide-out (D8) — everything cut from the table is adjustable in
+    // here, so this is the evidence that Platforms/Reference did not vanish.
+    slug: "auto-poster-row-slideout",
+    path: "/review/harness/auto-poster?tab=planner",
+    settleMs: 900,
+    action: async (page) => {
+      await page.getByTestId("planner-row").first().click();
+      await page.waitForTimeout(900);
+    },
+  },
+  {
+    // The accounts modal (D5/D6), opened from the header button. Top row is
+    // now the "Connect account" dropdown trigger + the "Google Drive" button,
+    // side by side (owner, 2026-08-03: collapsed four per-platform buttons +
+    // the old "Posting source" row into these two controls).
+    slug: "auto-poster-accounts-modal",
+    path: "/review/harness/auto-poster",
+    settleMs: 700,
+    action: async (page) => {
+      await page.getByRole("button", { name: /Your accounts/ }).click();
+      await page.waitForTimeout(600);
+    },
+  },
+  {
+    // …the "Connect account" dropdown, open — proves all four platforms are
+    // offered from one control, each with its own icon.
+    slug: "auto-poster-accounts-modal-connect-menu",
+    path: "/review/harness/auto-poster",
+    settleMs: 700,
+    action: async (page) => {
+      await page.getByRole("button", { name: /Your accounts/ }).click();
+      await page.waitForTimeout(500);
+      await page.getByTestId("connect-account-trigger").click();
+      await page.waitForTimeout(300);
+    },
+  },
+  {
+    // …and the Google Drive settings, revealed by its own top-of-modal button
+    // (replaces the old pinned "Posting source" row — see #1256 history).
+    slug: "auto-poster-accounts-modal-source",
+    path: "/review/harness/auto-poster",
+    settleMs: 700,
+    action: async (page) => {
+      await page.getByRole("button", { name: /Your accounts/ }).click();
+      await page.waitForTimeout(500);
+      await page.getByTestId("drive-source-button").click();
+      await page.waitForTimeout(500);
+    },
+  },
+  {
+    // Empty state 1 — nothing connected.
+    slug: "auto-poster-first-run",
+    path: "/review/harness/auto-poster?world=firstRun",
+    settleMs: 900,
+  },
+  {
+    // Empty state 2 — set up, but the queue is empty.
+    slug: "auto-poster-empty-queue",
+    path: "/review/harness/auto-poster?world=emptyQueue&tab=planner",
+    settleMs: 900,
+  },
+
+  // ═══ Owner reversals + consolidation, 2026-08-02/03 (PRD §4-rev D10-D13) ═══
+  {
+    // D10 — Campaigns is a tab again, mounting the REAL CampaignsPageContent.
+    //
+    // Reached by CLICKING the tab rather than deep-linking `?tab=campaigns`:
+    // that proves the tab strip actually switches panels, and it sidesteps a
+    // flake where `networkidle` intermittently never settles on a cold
+    // deep-link into the recharts-carrying campaigns bundle.
+    slug: "auto-poster-campaigns-tab",
+    path: "/review/harness/auto-poster",
+    settleMs: 700,
+    action: async (page) => {
+      await page.getByRole("tab", { name: "Campaigns" }).click();
+      await page.waitForTimeout(1500);
+    },
+  },
+  {
+    // D12 — the date cell's calendar, opened BY HOVER (the owner's request).
+    // Driving the real pointer is the point: a fixture cannot prove that
+    // hovering opens anything.
+    slug: "auto-poster-date-hover-calendar",
+    path: "/review/harness/auto-poster?tab=planner",
+    settleMs: 900,
+    action: async (page) => {
+      // Scoped INSIDE the date cell on purpose: the row itself carries
+      // dnd-kit's `role="button"` (its `attributes` override `role="row"`), so
+      // an unscoped role query resolves to the whole 1,336px row and "hover"
+      // lands on empty space — which is exactly how the first capture of this
+      // surface produced a screenshot with no calendar in it.
+      await page
+        .getByTestId("planner-date-cell")
+        .first()
+        .getByRole("button")
+        .hover();
+      await page.waitForTimeout(700);
+    },
+  },
+  {
+    // D12 — …and opened from the KEYBOARD, which is the half that a
+    // hover-only implementation silently loses. Focus must land inside the
+    // popover, so this screenshot is also the focus-ring evidence.
+    slug: "auto-poster-date-keyboard-calendar",
+    path: "/review/harness/auto-poster?tab=planner",
+    settleMs: 900,
+    action: async (page) => {
+      const trigger = page
+        .getByTestId("planner-date-cell")
+        .first()
+        .getByRole("button");
+      await trigger.focus();
+      await page.keyboard.press("Enter");
+      await page.waitForTimeout(700);
+    },
+  },
+  {
+    // Placement fix regression evidence (owner report, 2026-08-13): the
+    // calendar used to open ON TOP of the date/time text instead of below
+    // it. This is the LAST row (`.last()`), scrolled near the bottom of the
+    // 900px viewport — the case where flipping ABOVE the trigger is correct
+    // behaviour. Proves the fix didn't just force "always below" and push
+    // the panel off-screen; `computePopoverPlacement` (lib/popover-placement.ts)
+    // must still land it above without covering the trigger.
+    slug: "auto-poster-date-hover-calendar-bottom",
+    path: "/review/harness/auto-poster?tab=planner",
+    settleMs: 900,
+    viewports: ["desktop"],
+    action: async (page) => {
+      // Published rows render the date as plain text (not reschedulable), so
+      // `.last()` on the cell wrapper can land on a cell with no button at
+      // all. Query the actual triggers directly — the last one is the last
+      // SCHEDULED row's date/time control.
+      //
+      // Locator.hover() does its own "scroll into view" first, which brings
+      // the element fully into view rather than flush against the bottom
+      // edge — the opposite of what this surface needs to prove. Scroll it
+      // to the viewport's bottom edge explicitly, then move the mouse to its
+      // resulting on-screen position directly, so the trigger really does
+      // sit where `window.innerHeight` has almost no room below it.
+      const trigger = page.locator('[data-testid="planner-date-cell"] button').last();
+      await trigger.evaluate((el) => el.scrollIntoView({ block: "end" }));
+      const box = await trigger.boundingBox();
+      if (!box) throw new Error("date trigger not found for bottom-of-viewport capture");
+      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+      await page.waitForTimeout(700);
+    },
+  },
+
   {
     slug: "creator-identity-cards",
     path: "/review/harness/creator-identity-cards",
@@ -101,6 +490,24 @@ const SURFACES: Surface[] = [
     path: "/review/harness/trending-now-empty",
     settleMs: 500,
   },
+  // ── The inline loader (E2, 2026-07-30) ───────────────────────────────────
+  // Two registrations of ONE route. `reduced` is the state that was broken:
+  // with `prefers-reduced-motion: reduce` AND `hideLabel` the loader rendered
+  // an empty span, so every migrated Spinner and every loading Button was
+  // invisible to reduce-motion users. `settleMs` covers the post-mount media
+  // query resolving — screenshotting at first paint would capture the
+  // pre-hydration state and prove nothing.
+  {
+    slug: "loading-indicators",
+    path: "/review/harness/loading-indicators",
+    settleMs: 400,
+  },
+  {
+    slug: "loading-indicators-reduced",
+    path: "/review/harness/loading-indicators",
+    reducedMotion: true,
+    settleMs: 400,
+  },
   { slug: "lesson-finish-footer", path: "/review/harness/lesson-finish-footer" },
   {
     // PROVES the disabled Finish button's tooltip actually renders on hover —
@@ -129,8 +536,85 @@ const SURFACES: Surface[] = [
     settleMs: 400,
   },
   {
+    // 2026-07-30 — feedback decoupled from the decision. The pending screen now
+    // shows ONE optional note box above Approve / Deny instead of a third
+    // "Deny with feedback" button that swapped the panel for a textarea.
+    slug: "review-approved-with-feedback",
+    path: "/review/harness/public-review?state=approved-with-feedback",
+    settleMs: 400,
+  },
+  // ─── The review OUTCOME loop on the Auto Poster slide-out ─────────────────
+  // Owner 2026-07-30: "when the reviewer denies, where does it show up on the
+  // post planner slide out?" — for a TARGET-LESS row the honest answer was
+  // "nowhere" (that row takes the COMPOSE branch, where the denial banner never
+  // rendered). Both branches are captured.
+  // The post DETAIL page — the screen in the owner's screenshot.
+  {
+    slug: "post-detail-denied",
+    path: "/review/harness/post-review-outcome/harness-post-review-outcome?state=denied",
+    settleMs: 500,
+  },
+  {
+    slug: "post-detail-accepted",
+    path: "/review/harness/post-review-outcome/harness-post-review-outcome?state=accepted",
+    settleMs: 500,
+  },
+  {
+    slug: "post-detail-no-decision",
+    path: "/review/harness/post-review-outcome/harness-post-review-outcome?state=no-decision",
+    settleMs: 500,
+  },
+  {
+    slug: "planner-denied",
+    path: "/review/harness/review-outcome?state=denied",
+    settleMs: 500,
+  },
+  {
+    slug: "planner-denied-draft",
+    path: "/review/harness/review-outcome?state=denied-draft",
+    settleMs: 500,
+  },
+  {
+    slug: "planner-denied-no-note",
+    path: "/review/harness/review-outcome?state=denied-no-note",
+    settleMs: 500,
+  },
+  {
+    slug: "planner-accepted",
+    path: "/review/harness/review-outcome?state=accepted",
+    settleMs: 500,
+  },
+  {
+    slug: "planner-accepted-no-note",
+    path: "/review/harness/review-outcome?state=accepted-no-note",
+    settleMs: 500,
+  },
+  {
+    // The #1173 case and the majority of rows: SCHEDULED, no decision on file.
+    // The panel must render NOTHING here.
+    slug: "planner-no-decision",
+    path: "/review/harness/review-outcome?state=no-decision",
+    settleMs: 500,
+  },
+  {
     slug: "review-already-published",
     path: "/review/harness/public-review?state=already-published",
+    settleMs: 400,
+  },
+  {
+    // FIX 1 (2026-07-29): the owner-reported bug — a SCHEDULED post on a
+    // campaign that never required approval must NOT read as "Approved".
+    slug: "review-scheduled-no-approval",
+    path: "/review/harness/public-review?state=scheduled-no-approval",
+    settleMs: 400,
+  },
+  {
+    // FIX 1b (2026-07-30): the SAME post status as the surface above, but past
+    // due with no publishJobId. The card above claims "on its way as
+    // scheduled", which was measured false for 4 of 64 live links (incl. the
+    // owner's). Captured next to it so the two cards can be compared directly.
+    slug: "review-no-approval-stalled",
+    path: "/review/harness/public-review?state=no-approval-stalled",
     settleMs: 400,
   },
   {
@@ -201,6 +685,77 @@ const SURFACES: Surface[] = [
     slug: "planner-review-link",
     path: "/review/harness/planner-review-link",
     settleMs: 700,
+  },
+  // Campaign-name tag on planner rows (owner ruling 2026-08-12). Real
+  // PostPlannerTable, default flat view — three campaigns + one campaign-less
+  // row, one with a long name to check truncation at 390px.
+  {
+    slug: "planner-campaign-tag",
+    path: "/review/harness/planner-campaign-tag",
+    settleMs: 700,
+  },
+  // Campaign picker dropdown (owner: "what happened to this being a
+  // dropdown"), backported from V2's shadcn Select. Real PlannerSlideout,
+  // `needsCampaignPicker` path (no campaign pre-assigned), four campaigns
+  // incl. one long name for truncation. CLOSED proves it reads as a single
+  // trigger, not a stacked button list; OPEN (driven by a real click) proves
+  // the menu sits below the trigger without covering it.
+  {
+    slug: "planner-campaign-dropdown-closed",
+    path: "/review/harness/planner-campaign-dropdown",
+    settleMs: 700,
+  },
+  {
+    slug: "planner-campaign-dropdown-open",
+    path: "/review/harness/planner-campaign-dropdown",
+    settleMs: 700,
+    action: async (page) => {
+      await page.getByRole("combobox").click();
+      await page.waitForTimeout(300);
+    },
+  },
+  // Planner phase pills — the six-state style map, on both bases, both themes.
+  // Real import of PHASE_PILL_STYLES, so it cannot drift from what ships.
+  {
+    slug: "phase-pills",
+    path: "/review/harness/phase-pills",
+  },
+  // Task #129 — targetless-row planner display (real PostPlannerTable).
+  {
+    slug: "planner-targetless-status",
+    path: "/review/harness/planner-targetless-status",
+    settleMs: 700,
+  },
+  // Task #129 — targetless-row PostCard display (campaign page / dashboard).
+  {
+    slug: "post-card-targetless-status",
+    path: "/review/harness/post-card-targetless-status",
+  },
+  // Task #129 — targetless-row post-detail page display.
+  {
+    slug: "post-detail-targetless-status",
+    path: `/review/harness/post-detail-targetless-status/harness-post-129`,
+  },
+  // Task #129 — targetless-row PostCalendar display (month view's "selected
+  // day" panel — the one surface in this component that renders the raw
+  // status badge). Opens the panel by clicking today's day-number cell.
+  {
+    slug: "post-calendar-targetless-status",
+    path: "/review/harness/post-calendar-targetless-status",
+    action: async (page) => {
+      const today = new Date().getDate();
+      // Click the day-NUMBER span itself, not the day cell's full bounding
+      // box — the cell is large enough that its box center can land on top
+      // of one of the stacked post mini-blocks inside it, which stops
+      // propagation and navigates to /posts/[id] instead of opening the
+      // panel. The number span sits alone above the post blocks, so a click
+      // there can only bubble to the cell's own onClick.
+      const daySpan = page
+        .locator("span", { hasText: new RegExp(`^${today}$`) })
+        .first();
+      await daySpan.click();
+      await page.waitForTimeout(300);
+    },
   },
   {
     // THE HOVER-REVEALED COPY BUTTON, ON A REAL ROW. Desktop only: below 640px
@@ -282,6 +837,799 @@ const SURFACES: Surface[] = [
     slug: "alert-groups",
     path: "/review/harness/alert-groups",
     settleMs: 500,
+  },
+
+  // Segment-level error boundaries (hardening #57): /finances,
+  // /campaigns/[id], /posts/create, /brand/payments.
+  {
+    slug: "error-boundaries-normal",
+    path: "/review/harness/error-boundaries?variant=normal",
+  },
+  {
+    slug: "error-boundaries-chunk",
+    path: "/review/harness/error-boundaries?variant=chunk",
+  },
+
+  // ── AddToPlannerSlideout — script moved into the insights column ─────────
+  // The real component behind SlideoutPanel (a framer-motion spring
+  // transition on open), so each case needs a settle beat before capture.
+  {
+    slug: "add-to-planner-slideout-stored-script",
+    path: "/review/harness/add-to-planner-slideout?case=stored-script",
+    settleMs: 500,
+  },
+  {
+    slug: "add-to-planner-slideout-no-script",
+    path: "/review/harness/add-to-planner-slideout?case=no-script",
+    settleMs: 500,
+  },
+  {
+    slug: "add-to-planner-slideout-long-script",
+    path: "/review/harness/add-to-planner-slideout?case=long-script",
+    settleMs: 500,
+  },
+  // SCROLLED variants: the panel's content lives in its own internal
+  // `overflow-y-auto` div inside a `position: fixed` panel, so the outer
+  // document never grows and a plain `fullPage` screenshot only ever shows
+  // what's visible at scroll-top 0 — never enough, at any viewport, to see
+  // POST DETAILS transition into SCRIPT (the entire point of this harness).
+  // These scroll the real SCRIPT section into view (centered, so some of
+  // POST DETAILS stays visible above it) before capturing.
+  {
+    slug: "add-to-planner-slideout-stored-script-scrolled",
+    path: "/review/harness/add-to-planner-slideout?case=stored-script",
+    settleMs: 500,
+    action: async (page) => {
+      await page.evaluate(() => {
+        document
+          .querySelector('[data-testid="video-transcript-section"]')
+          ?.scrollIntoView({ block: "center" });
+      });
+      await page.waitForTimeout(150);
+    },
+  },
+  {
+    slug: "add-to-planner-slideout-no-script-scrolled",
+    path: "/review/harness/add-to-planner-slideout?case=no-script",
+    settleMs: 500,
+    action: async (page) => {
+      await page.evaluate(() => {
+        document
+          .querySelector('[data-testid="video-transcript-section"]')
+          ?.scrollIntoView({ block: "center" });
+      });
+      await page.waitForTimeout(150);
+    },
+  },
+  {
+    slug: "add-to-planner-slideout-long-script-scrolled",
+    path: "/review/harness/add-to-planner-slideout?case=long-script",
+    settleMs: 500,
+    action: async (page) => {
+      await page.evaluate(() => {
+        document
+          .querySelector('[data-testid="video-transcript-section"]')
+          ?.scrollIntoView({ block: "center" });
+      });
+      await page.waitForTimeout(150);
+    },
+  },
+  // ── Ask console contextual suggestion chips (feat/ask-contextual-suggestions) ──
+  // AskPanel fetches GET /api/campaigns + GET /api/inspiration/niches on
+  // mount (client-side stub, see AskPanelHarness.tsx) — `networkidle` can't
+  // see that, hence the settle.
+  {
+    slug: "ask-panel-contextual",
+    path: "/review/harness/ask-panel-contextual",
+    settleMs: 500,
+  },
+  {
+    slug: "ask-panel-general-fallback",
+    path: "/review/harness/ask-panel-general-fallback",
+    settleMs: 500,
+  },
+
+  // ── Org Resources library + picker (#1165/#1166) ─────────────────────────
+  // Every one of these loads via a client-side stubbed `fetch` on mount, so
+  // `networkidle` alone can't see the resulting render — each needs a settle.
+  {
+    slug: "org-resources-library-populated",
+    path: "/review/harness/org-resources-library?case=populated",
+    settleMs: 500,
+  },
+  {
+    slug: "org-resources-library-empty",
+    path: "/review/harness/org-resources-library?case=empty",
+    settleMs: 500,
+  },
+  {
+    slug: "org-resources-library-error",
+    path: "/review/harness/org-resources-library?case=error",
+    settleMs: 500,
+  },
+  {
+    slug: "org-resource-picker",
+    path: "/review/harness/org-resource-picker",
+  },
+  {
+    slug: "member-org-resources-course",
+    path: "/review/harness/member-org-resources?surface=course",
+    settleMs: 500,
+  },
+  {
+    slug: "member-org-resources-roadmap",
+    path: "/review/harness/member-org-resources?surface=roadmap",
+    settleMs: 500,
+  },
+  {
+    slug: "leader-attach-resources-course",
+    path: "/review/harness/leader-attach-resources?surface=course",
+    settleMs: 500,
+  },
+  {
+    slug: "leader-attach-resources-roadmap",
+    path: "/review/harness/leader-attach-resources?surface=roadmap",
+    settleMs: 500,
+  },
+  {
+    slug: "sidebar-resources-nav-community-visible",
+    path: "/review/harness/sidebar-resources-nav?org=community&hidden=0",
+    settleMs: 500,
+  },
+  {
+    slug: "sidebar-resources-nav-brand-visible",
+    path: "/review/harness/sidebar-resources-nav?org=brand&hidden=0",
+    settleMs: 500,
+  },
+  {
+    slug: "sidebar-resources-nav-hidden",
+    path: "/review/harness/sidebar-resources-nav?org=community&hidden=1",
+    settleMs: 500,
+  },
+
+  // ── Referrals moved from the sidebar nav into the account dropdown ──────
+  // (owner: "move the referrals item from the nav bar into this modal"). The
+  // dropdown only exists once opened, so both captures drive the real
+  // profile button rather than screenshotting the closed menu — a closed
+  // shot proves nothing about where the item landed.
+  {
+    slug: "sidebar-referrals-menu-unlocked",
+    path: "/review/harness/sidebar-referrals-menu?locked=0",
+    settleMs: 300,
+    action: async (page) => {
+      await page.getByRole("button", { name: "User menu" }).click();
+      await page.waitForTimeout(300);
+    },
+  },
+  {
+    slug: "sidebar-referrals-menu-locked",
+    path: "/review/harness/sidebar-referrals-menu?locked=1",
+    settleMs: 300,
+    action: async (page) => {
+      await page.getByRole("button", { name: "User menu" }).click();
+      await page.waitForTimeout(300);
+    },
+  },
+
+  // ── Grok PR #1156-#1160 review fixes ─────────────────────────────────────
+  // Defect 1: BrandTopVideos silently blanked its grid on an unrelated
+  // parent re-render (fresh `[]` literal misread as a new payload by the
+  // identity-keyed seed-reconcile effect). Loaded state, then the SAME
+  // "unrelated re-render" shape driven for real via the harness's button —
+  // the grid must still show its videos afterward.
+  {
+    slug: "top-videos-defect1-loaded",
+    path: "/review/harness/top-videos-defect1",
+    settleMs: 400,
+  },
+  {
+    slug: "top-videos-defect1-after-rerender",
+    path: "/review/harness/top-videos-defect1",
+    settleMs: 400,
+    action: async (page) => {
+      await page.getByTestId("simulate-rerender").click();
+      await page.waitForTimeout(200);
+    },
+  },
+  // Defect 2: "Remove uploaded video" only cleared local state, leaving the
+  // video attached server-side and its public review link live. Attached
+  // state (card + review link), then the REAL X button driven — both the
+  // video card and the review-link section must be gone afterward.
+  {
+    // The slideout's content lives in its own internal `overflow-y-auto` div
+    // inside a `position: fixed` panel (same shape as the
+    // add-to-planner-slideout "-scrolled" variants above), so the outer
+    // document never grows and a plain `fullPage` screenshot only shows
+    // scroll-top 0 — never far enough down to see the video/review-link
+    // section this harness exists to verify.
+    slug: "planner-remove-video-attached",
+    path: "/review/harness/planner-remove-video",
+    settleMs: 500,
+    action: async (page) => {
+      await page
+        .getByRole("button", { name: "Remove uploaded video" })
+        .scrollIntoViewIfNeeded();
+      await page.waitForTimeout(150);
+    },
+  },
+  {
+    slug: "planner-remove-video-removed",
+    path: "/review/harness/planner-remove-video",
+    settleMs: 500,
+    action: async (page) => {
+      const removeButton = page.getByRole("button", {
+        name: "Remove uploaded video",
+      });
+      await removeButton.scrollIntoViewIfNeeded();
+      await removeButton.click();
+      await page.waitForTimeout(400);
+    },
+  },
+
+  // ── Creator-side "Require approval before publishing" (owner 2026-07-29) ──
+  // The toggle defaults ON, so `?state=on` IS the composer as it opens. The
+  // `off` capture drives the REAL toggle rather than feeding a different
+  // fixture, so it proves the interaction produces the state (Post now becomes
+  // usable again, the schedule label reverts) rather than proving a prop.
+  {
+    slug: "planner-creator-approval-on",
+    path: "/review/harness/planner-creator-approval?state=on",
+    settleMs: 500,
+    action: async (page) => {
+      await page
+        .getByTestId("creator-require-approval-toggle")
+        .scrollIntoViewIfNeeded();
+      await page.waitForTimeout(150);
+    },
+  },
+  {
+    slug: "planner-creator-approval-off",
+    path: "/review/harness/planner-creator-approval?state=on",
+    settleMs: 500,
+    action: async (page) => {
+      const toggle = page.getByTestId("creator-require-approval-toggle");
+      await toggle.scrollIntoViewIfNeeded();
+      await toggle.click();
+      await page.waitForTimeout(250);
+    },
+  },
+  {
+    slug: "planner-creator-approval-held",
+    path: "/review/harness/planner-creator-approval?state=held",
+    settleMs: 600,
+  },
+
+  // ── The EXISTING-post toggle (owner bug 2026-07-30) ──────────────────────
+  // #1198 rendered the control only in the COMPOSE form, so a post that already
+  // existed could not have its approval changed — the owner turned it on and
+  // the review page still said "No approval needed". These three prove the
+  // control now exists on a live post, reads the PERSISTED value rather than
+  // the compose form's default-ON state, and sits alongside (not instead of)
+  // the release control on a held post.
+  {
+    slug: "planner-existing-approval-off",
+    path: "/review/harness/planner-creator-approval?state=existing-off",
+    settleMs: 600,
+    action: async (page) => {
+      await page
+        .getByTestId("existing-creator-require-approval-toggle")
+        .scrollIntoViewIfNeeded();
+      await page.waitForTimeout(150);
+    },
+  },
+  {
+    // Drives the REAL toggle rather than feeding the `existing-on` fixture, so
+    // the capture proves the interaction produces the state (the post flips to
+    // Pending approval and the release control appears) instead of proving a
+    // prop was passed.
+    slug: "planner-existing-approval-on",
+    path: "/review/harness/planner-creator-approval?state=existing-off",
+    settleMs: 600,
+    action: async (page) => {
+      const toggle = page.getByTestId("existing-creator-require-approval-toggle");
+      await toggle.scrollIntoViewIfNeeded();
+      await toggle.click();
+      await page.waitForTimeout(400);
+      await toggle.scrollIntoViewIfNeeded();
+      await page.waitForTimeout(150);
+    },
+  },
+  {
+    // The held post at the toggle. Its companion `-banner` capture below shows
+    // the release control on the SAME post — the two together are the "both
+    // ways out" evidence; the slide-out scrolls internally, so no single
+    // viewport can hold both.
+    slug: "planner-existing-approval-held-toggle",
+    path: "/review/harness/planner-creator-approval?state=held",
+    settleMs: 600,
+    action: async (page) => {
+      await page
+        .getByTestId("existing-creator-require-approval-toggle")
+        .scrollIntoViewIfNeeded();
+      await page.waitForTimeout(150);
+    },
+  },
+  {
+    slug: "planner-existing-approval-held-banner",
+    path: "/review/harness/planner-creator-approval?state=held",
+    settleMs: 600,
+    action: async (page) => {
+      await page.getByTestId("self-held-banner").scrollIntoViewIfNeeded();
+      await page.waitForTimeout(150);
+    },
+  },
+  {
+    // THE headline proof: click the toggle on a live SCHEDULED post and the
+    // post becomes genuinely held — status badge flips to PENDING APPROVAL and
+    // the "Waiting for approval" release banner appears. Before this change
+    // there was no control to click at all.
+    slug: "planner-existing-approval-becomes-held",
+    path: "/review/harness/planner-creator-approval?state=existing-off",
+    settleMs: 600,
+    action: async (page) => {
+      const toggle = page.getByTestId("existing-creator-require-approval-toggle");
+      await toggle.scrollIntoViewIfNeeded();
+      await toggle.click();
+      await page.getByTestId("self-held-banner").waitFor({ timeout: 5000 });
+      await page.getByTestId("self-held-banner").scrollIntoViewIfNeeded();
+      await page.waitForTimeout(200);
+    },
+  },
+
+  // ── The TARGET-LESS DRAFT (owner bug 2026-07-30, round 3) ────────────────
+  // The surface the owner was actually looking at, and the one neither #1198
+  // nor #1199 covered. A planner-created row with ZERO targets takes the
+  // `isBlankDraftMode` branch and renders the COMPOSE form — so the existing-
+  // post toggle above never appears for it, and the compose toggle it DOES
+  // render used to read local `useState(true)` regardless of the column.
+  // Every earlier capture fixtured a post WITH targets, which is why two
+  // rounds of screenshots looked right while the reported screen stayed wrong.
+  {
+    // The owner's row verbatim: `creatorRequireApproval` null. Must read OFF,
+    // and the schedule field must say "Schedule" (not "Publish no earlier
+    // than") because nothing is holding this post.
+    slug: "planner-draft-approval-off",
+    path: "/review/harness/planner-creator-approval?state=draft-off",
+    settleMs: 600,
+    action: async (page) => {
+      await page
+        .getByTestId("creator-require-approval-toggle")
+        .scrollIntoViewIfNeeded();
+      await page.waitForTimeout(150);
+    },
+  },
+  {
+    // The persisted-ON draft, fed as a fixture: toggle ON and the schedule
+    // field relabelled, purely from the column.
+    slug: "planner-draft-approval-persisted-on",
+    path: "/review/harness/planner-creator-approval?state=draft-on",
+    settleMs: 600,
+    action: async (page) => {
+      await page
+        .getByTestId("creator-require-approval-toggle")
+        .scrollIntoViewIfNeeded();
+      await page.waitForTimeout(150);
+    },
+  },
+  {
+    // THE headline proof for this round: click the compose toggle on the
+    // owner's draft and it PERSISTS immediately (the stub applies the PATCH
+    // and echoes the row back), so the control follows the SERVER rather than
+    // a local optimistic flip. Before this change the click moved local state
+    // only and was thrown away on close.
+    slug: "planner-draft-approval-becomes-held",
+    path: "/review/harness/planner-creator-approval?state=draft-off",
+    settleMs: 600,
+    action: async (page) => {
+      const toggle = page.getByTestId("creator-require-approval-toggle");
+      await toggle.scrollIntoViewIfNeeded();
+      await toggle.click();
+      await page.waitForFunction(
+        () =>
+          document
+            .querySelector('[data-testid="creator-require-approval-toggle"]')
+            ?.getAttribute("aria-checked") === "true",
+        undefined,
+        { timeout: 5000 },
+      );
+      await toggle.scrollIntoViewIfNeeded();
+      await page.waitForTimeout(250);
+    },
+  },
+
+  // ── Onboarding-roadmap "plan" step honest copy ("Open your planner") ────
+  // Both load via a client-side stubbed fetch on mount.
+  {
+    slug: "onboarding-plan-step-card",
+    path: "/review/harness/onboarding-plan-step-card",
+    settleMs: 400,
+  },
+  {
+    slug: "onboarding-plan-step-locked-nav",
+    path: "/review/harness/onboarding-plan-step-locked-nav",
+    settleMs: 400,
+  },
+  {
+    // The locked reason ("Locked — Open your planner to unlock") only paints
+    // on screen via the toast Sidebar fires on click of a locked item — the
+    // title-attribute tooltip and sr-only span are both invisible in a
+    // screenshot. Driven through a real click on the real "Analytics" link.
+    slug: "onboarding-plan-step-locked-nav-reason",
+    path: "/review/harness/onboarding-plan-step-locked-nav",
+    settleMs: 400,
+    action: async (page) => {
+      // `force: true` — the link is `aria-disabled` (not a real DOM
+      // disabled state; it stays a clickable <a> with an onClick that
+      // preventDefault()s and fires the toast), which Playwright's
+      // actionability check otherwise refuses to click.
+      await page.getByRole("link", { name: /Analytics/i }).click({ force: true });
+      await page.waitForTimeout(300);
+    },
+  },
+
+  // ── Reference-video picker: preview sub-view on the SHARED body ──────────
+  //
+  // Owner report 2026-07-29: the picker's preview had no metrics and never
+  // played inline, while the inspiration slide-outs did both — "The slide out
+  // should be the same." Both preview sub-views now render `VideoDetailBody`.
+  //
+  // Each preview case CLICKS a real card rather than being handed a
+  // pre-opened preview: the sub-view only exists as a result of that click,
+  // and the panel's max-w-xl → max-w-5xl widening is driven by the same state
+  // change. Feeding a fixture straight into the preview would prove the
+  // fixture renders, not that the interaction produces the state.
+  //
+  // The player states are `preparing` / `unavailable` rather than `playing` —
+  // Chromium here has no H.264 decoder and there is no ffmpeg to author a
+  // WebM fixture, and these are the two states most first plays actually
+  // reach (~38.5% production mirror coverage on this picker's first page).
+  {
+    slug: "picker-preview-catalogue-preparing",
+    path: "/review/harness/inspiration-picker-preview?case=catalogue-preparing",
+    settleMs: 600,
+    action: async (page) => {
+      await page
+        .getByRole("button", { name: /Preview 3 hooks that stopped/i })
+        .click();
+      await page.waitForTimeout(600);
+    },
+  },
+  {
+    slug: "picker-preview-catalogue-failed",
+    path: "/review/harness/inspiration-picker-preview?case=catalogue-failed",
+    settleMs: 600,
+    action: async (page) => {
+      await page
+        .getByRole("button", { name: /Preview 3 hooks that stopped/i })
+        .click();
+      await page.waitForTimeout(600);
+    },
+  },
+  // The control: the GRID, still at max-w-xl. Widening the panel
+  // unconditionally would strand this 2-column layout across 1024px.
+  {
+    slug: "picker-preview-catalogue-grid",
+    path: "/review/harness/inspiration-picker-preview?case=catalogue-grid",
+    settleMs: 600,
+  },
+  {
+    slug: "picker-preview-campaign-preparing",
+    path: "/review/harness/inspiration-picker-preview?case=campaign-preparing",
+    settleMs: 600,
+    action: async (page) => {
+      await page
+        .getByRole("button", { name: /Preview Their best performing reel/i })
+        .click();
+      await page.waitForTimeout(600);
+    },
+  },
+  {
+    slug: "picker-preview-campaign-failed",
+    path: "/review/harness/inspiration-picker-preview?case=campaign-failed",
+    settleMs: 600,
+    action: async (page) => {
+      await page
+        .getByRole("button", { name: /Preview Their best performing reel/i })
+        .click();
+      await page.waitForTimeout(600);
+    },
+  },
+  // SCROLLED variants. The panel's content lives in its own internal
+  // `overflow-y-auto` div inside a `position: fixed` panel, so the outer
+  // document never grows and a `fullPage` screenshot only ever shows
+  // scroll-top 0 — never far enough to reach SCRIPT, which is the entire
+  // point of moving it full-width beneath both columns.
+  {
+    slug: "picker-preview-catalogue-script-scrolled",
+    path: "/review/harness/inspiration-picker-preview?case=catalogue-preparing",
+    settleMs: 600,
+    action: async (page) => {
+      await page
+        .getByRole("button", { name: /Preview 3 hooks that stopped/i })
+        .click();
+      await page.waitForTimeout(600);
+      await page.evaluate(() => {
+        document
+          .querySelector('[data-testid="video-transcript-section"]')
+          ?.scrollIntoView({ block: "center" });
+      });
+      await page.waitForTimeout(200);
+    },
+  },
+  {
+    slug: "picker-preview-campaign-script-scrolled",
+    path: "/review/harness/inspiration-picker-preview?case=campaign-preparing",
+    settleMs: 600,
+    action: async (page) => {
+      await page
+        .getByRole("button", { name: /Preview Their best performing reel/i })
+        .click();
+      await page.waitForTimeout(600);
+      await page.evaluate(() => {
+        document
+          .querySelector('[data-testid="video-transcript-section"]')
+          ?.scrollIntoView({ block: "center" });
+      });
+      await page.waitForTimeout(200);
+    },
+  },
+  // ── The Niche tab + the campaign-scoped empty states (owner ask 2026-08-01:
+  // "there should be a sort by campaign tab ... also a niche tab") ──────────
+  //
+  // All four drive the REAL tab row rather than being handed a pre-selected
+  // tab: the tab set widening to FOUR is the thing at risk at 390px, and it is
+  // only real if the row that wraps is the one a click produces.
+  {
+    slug: "picker-niche-grid",
+    path: "/review/harness/inspiration-picker-preview?case=niche-grid",
+    settleMs: 600,
+    action: async (page) => {
+      await page.getByRole("tab", { name: "Niche" }).click();
+      await page.waitForTimeout(500);
+    },
+  },
+  {
+    // Niche resolved, library empty for it — must NOT read "no inspiration
+    // videos yet" (false: the library is full, this niche isn't).
+    slug: "picker-niche-empty",
+    path: "/review/harness/inspiration-picker-preview?case=niche-empty",
+    settleMs: 600,
+    action: async (page) => {
+      await page.getByRole("tab", { name: "Niche" }).click();
+      await page.waitForTimeout(500);
+    },
+  },
+  {
+    // The campaign carries no niche at all.
+    slug: "picker-niche-none",
+    path: "/review/harness/inspiration-picker-preview?case=niche-none",
+    settleMs: 600,
+    action: async (page) => {
+      await page.getByRole("tab", { name: "Niche" }).click();
+      await page.waitForTimeout(500);
+    },
+  },
+  {
+    // The composer before its campaign step: four tabs, no campaign id. Opens
+    // on "All" (never on a tab that can only apologise) — the click is what
+    // shows the notice.
+    slug: "picker-no-campaign-tab",
+    path: "/review/harness/inspiration-picker-preview?case=no-campaign",
+    settleMs: 600,
+    action: async (page) => {
+      await page.getByRole("tab", { name: "This campaign" }).click();
+      await page.waitForTimeout(400);
+    },
+  },
+  {
+    slug: "picker-no-campaign-niche",
+    path: "/review/harness/inspiration-picker-preview?case=no-campaign",
+    settleMs: 600,
+    action: async (page) => {
+      await page.getByRole("tab", { name: "Niche" }).click();
+      await page.waitForTimeout(400);
+    },
+  },
+  {
+    // …and the notice's chooser actually USED. Without this the two captures
+    // above would only prove a dead-end renders nicely; the point of the
+    // chooser is that the tab fills in place, without leaving the picker.
+    slug: "picker-campaign-chosen-from-notice",
+    path: "/review/harness/inspiration-picker-preview?case=no-campaign",
+    settleMs: 600,
+    action: async (page) => {
+      await page.getByRole("tab", { name: "This campaign" }).click();
+      await page.waitForTimeout(300);
+      await page
+        .getByTestId("picker-notice-campaign")
+        .selectOption("camp-2");
+      await page.waitForTimeout(600);
+    },
+  },
+  {
+    // /editor/queue — the surface that had NO capture at all, which is why the
+    // `text-[var(--accent)]` contrast defect survived here. The populated case
+    // is the one the contrast review is read from: it puts the rugc-code badge,
+    // the "Reference video" link, the "Footage ready" badge and the amber
+    // revision note in one frame, each against its own background.
+    slug: "editor-queue-populated",
+    path: "/review/harness/editor-queue?case=populated",
+    settleMs: 300,
+  },
+  {
+    slug: "editor-queue-empty",
+    path: "/review/harness/editor-queue?case=empty",
+    settleMs: 300,
+  },
+  {
+    // The failed-load banner. Captured because it is the one element on this
+    // page still coloured with a fixed Tailwind step rather than a theme token,
+    // so it is exactly where a light-theme contrast regression would reappear.
+    slug: "editor-queue-error",
+    path: "/review/harness/editor-queue?case=error",
+    settleMs: 300,
+  },
+
+  // ═══ Planner tab, 2026-08-02 (rows + toolbar) ═══════════════════════════
+  // All three of the owner's changes land on ONE surface (the real
+  // PostPlannerTable), so the base capture carries all three at once: no
+  // "+ Attach video" link under any row title, the phase pill's resting
+  // state, and the single compact "Group & sort" trigger where two native
+  // selects used to sit.
+  {
+    slug: "planner-rows-and-toolbar",
+    path: "/review/harness/planner-targetless-status",
+    settleMs: 400,
+  },
+  // ═══ Row-delete undo popup (owner, 2026-08-13) ══════════════════════════
+  // Click the real row-level X (delete) icon, then wait 2s of the 5s undo
+  // window — leaves the countdown ring visibly PARTIAL (not full, not
+  // empty), which is the only frame that proves it reads as a countdown at
+  // all. The harness's stubbed fetch resolves any /api/posts/* call
+  // instantly, so nothing here is a real DELETE.
+  {
+    slug: "planner-delete-undo-popup",
+    path: "/review/harness/planner-targetless-status",
+    settleMs: 400,
+    action: async (page) => {
+      await page.getByLabel("Delete this post").first().click();
+      await page.waitForTimeout(2000);
+    },
+  },
+  // Same interaction under `prefers-reduced-motion: reduce` — the ring must
+  // still show a genuine (stepped) countdown, never a spinning animation.
+  // Desktop only: the reduced-motion branch is about the ring's own motion,
+  // not layout, so one viewport is enough to prove the swap happened.
+  {
+    slug: "planner-delete-undo-popup-reduced-motion",
+    path: "/review/harness/planner-targetless-status",
+    settleMs: 400,
+    viewports: ["desktop"],
+    reducedMotion: true,
+    action: async (page) => {
+      await page.getByLabel("Delete this post").first().click();
+      await page.waitForTimeout(2000);
+    },
+  },
+  // Owner, 2026-08-13: reposition to bottom-CENTER with an eased slide-in /
+  // slide-out. Three rapid deletes stack — proves centered stacking survives
+  // multiple cards, most recent still on top, and that none of them overflow
+  // a 390px viewport.
+  {
+    slug: "planner-delete-undo-stack",
+    path: "/review/harness/planner-targetless-status",
+    settleMs: 400,
+    action: async (page) => {
+      const deleteButton = page.getByLabel("Delete this post");
+      await deleteButton.first().click();
+      await page.waitForTimeout(200);
+      await deleteButton.first().click();
+      await page.waitForTimeout(200);
+      await deleteButton.first().click();
+      await page.waitForTimeout(400);
+    },
+  },
+  {
+    // The combined menu OPEN — the only frame that proves both axes are still
+    // reachable, and the only one that shows the checked radio state.
+    slug: "planner-view-control-open",
+    path: "/review/harness/planner-targetless-status",
+    settleMs: 400,
+    action: async (page) => {
+      await page.getByTestId("planner-view-control").click();
+      await page.waitForTimeout(300);
+    },
+  },
+  {
+    // HOVER on the phase pill. Driven through the real pointer rather than a
+    // forced class, because the whole point is that `:hover` produces a
+    // visible change — a fixture with the styles baked in would prove nothing.
+    // Desktop only: there is no hover on a touch viewport, which is precisely
+    // why the same affordance is also captured on FOCUS below.
+    slug: "planner-phase-pill-hover",
+    path: "/review/harness/planner-targetless-status",
+    settleMs: 400,
+    viewports: ["desktop"],
+    action: async (page) => {
+      await page.getByTestId("phase-pill").first().hover();
+      await page.waitForTimeout(300);
+    },
+  },
+  {
+    // The KEYBOARD half of the same affordance. Tab to the pill and the ring +
+    // chevron must appear exactly as they do on hover — this is the frame that
+    // would have caught the review-page eye-icon bug (hover-only reveal) twice
+    // over.
+    slug: "planner-phase-pill-focus",
+    path: "/review/harness/planner-targetless-status",
+    settleMs: 400,
+    action: async (page) => {
+      await page.evaluate(() => {
+        const pill = document.querySelector('[data-testid="phase-pill"]');
+        (pill?.closest("button") as HTMLButtonElement | null)?.focus();
+      });
+      // focus-visible needs a keyboard modality signal, not a scripted focus.
+      await page.keyboard.press("Shift+Tab");
+      await page.keyboard.press("Tab");
+      await page.waitForTimeout(300);
+    },
+  },
+  {
+    // Placement fix regression evidence (owner report, 2026-08-13): the
+    // phase menu (StatusPicker) used to open ON TOP of the pill instead of
+    // below it. Driven through a real click — the menu only opens on click,
+    // not on hover (the hover affordance above is just the ring/chevron
+    // reveal). First row: plenty of room below, so this is the normal case.
+    slug: "planner-phase-picker-open",
+    path: "/review/harness/auto-poster?tab=planner",
+    settleMs: 900,
+    action: async (page) => {
+      await page.getByTestId("phase-pill").first().click();
+      await page.waitForTimeout(300);
+    },
+  },
+  {
+    // Same menu, but the LAST row — scrolled near the bottom of the 900px
+    // viewport, where flipping ABOVE the trigger is the correct behaviour.
+    // Proves the fix didn't just force "always below" and push the menu
+    // off-screen.
+    slug: "planner-phase-picker-open-bottom",
+    path: "/review/harness/auto-poster?tab=planner",
+    settleMs: 900,
+    viewports: ["desktop"],
+    action: async (page) => {
+      // Same "flush against the bottom edge" scroll as the date-picker's
+      // bottom capture above — Locator.click() would otherwise scroll the
+      // pill fully into view instead of leaving it hard against the edge.
+      const pill = page.getByTestId("phase-pill").last();
+      await pill.evaluate((el) => el.scrollIntoView({ block: "end" }));
+      const box = await pill.boundingBox();
+      if (!box) throw new Error("phase pill not found for bottom-of-viewport capture");
+      await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+      await page.waitForTimeout(300);
+    },
+  },
+  {
+    // The slide-out state the row link used to be the ONLY way into: a
+    // SCHEDULED post with targets and no video. Without the card added in this
+    // change this frame has no attach control at all.
+    slug: "planner-slideout-attach-video",
+    path: "/review/harness/planner-attach-video",
+    settleMs: 700,
+  },
+  {
+    // …and the panel it opens (the same upload/Drive panel the replace flow
+    // uses), driven through the real button.
+    slug: "planner-slideout-attach-video-panel",
+    path: "/review/harness/planner-attach-video",
+    settleMs: 700,
+    action: async (page) => {
+      await page
+        .getByTestId("attach-video-empty-state")
+        .getByRole("button", { name: /Attach video/i })
+        .click();
+      await page.waitForTimeout(400);
+    },
   },
 ];
 
@@ -375,6 +1723,26 @@ async function main() {
       window.localStorage.setItem("theme", "light");
     });
 
+    // ── NEVER let a harness run write to the database ────────────────────────
+    // `.env.local` points at the PRODUCTION database (see the repo CLAUDE.md),
+    // and `next dev` here uses it. The client-error reporter is the one route
+    // a harness page can reach WITHOUT anybody intending it: a render crash in
+    // any harnessed component POSTs to /api/client-errors, which upserts a
+    // SystemAlert row. Intercept it at the network layer rather than in a page
+    // stub, because the reporter can fire before any stub is installed (and
+    // may use sendBeacon, which never sees a patched `window.fetch`).
+    //
+    // Blocking it also makes a crash LOUDER, not quieter: the 204 is logged
+    // below so a run that crashed cannot be mistaken for a clean one.
+    for (const ctx of Object.values(contexts)) {
+      await ctx.route("**/api/client-errors", async (route) => {
+        console.warn(
+          "  ⚠ a harnessed page reported a CLIENT ERROR — the capture below is not clean",
+        );
+        await route.fulfill({ status: 204, body: "" });
+      });
+    }
+
     for (const surface of SELECTED_SURFACES) {
       for (const viewport of VIEWPORTS) {
         if (surface.viewports && !surface.viewports.includes(viewport.name)) {
@@ -382,15 +1750,54 @@ async function main() {
         }
         for (const theme of THEMES) {
           const page = await contexts[theme].newPage();
+          // Surface page errors in the run log. A screenshot of an error
+          // boundary is still a screenshot, and it is worth exactly nothing as
+          // evidence unless the reason is visible in the transcript too.
+          page.on("pageerror", (err) =>
+            console.error(`  ✗ [pageerror] ${surface.slug}: ${err.message}`),
+          );
+          page.on("console", (msg) => {
+            if (msg.type() === "error") {
+              console.error(`  ✗ [console] ${surface.slug}: ${msg.text()}`);
+            }
+          });
           await page.setViewportSize({
             width: viewport.width,
             height: viewport.height,
           });
+          // BEFORE navigating: the component reads the media query on mount.
+          if (surface.reducedMotion) {
+            await page.emulateMedia({ reducedMotion: "reduce" });
+          }
           await page.goto(`${BASE_URL}${surface.path}`, {
             waitUntil: "networkidle",
           });
           if (surface.settleMs) await page.waitForTimeout(surface.settleMs);
           if (surface.action) await surface.action(page);
+
+          // ── PROVE THE THEME ACTUALLY APPLIED ──────────────────────────────
+          // Theming here is CLASS-BASED (`.dark` on <html>, set by
+          // ThemeProvider from the localStorage seed above). Playwright's
+          // `colorScheme` option is a NO-OP for it, so a "dark" screenshot that
+          // silently rendered light is a real and previously-unnoticed failure
+          // mode — the file name would still say `--dark`. Assert the painted
+          // background instead of trusting the seed: bail loudly rather than
+          // bank a mislabelled image as evidence.
+          const bg = await page.evaluate(
+            () => getComputedStyle(document.body).backgroundColor,
+          );
+          // The two painted `body` backgrounds of the app shell, measured (NOT
+          // guessed): zinc-950 in dark, and the near-white app canvas in light —
+          // which is `rgb(247, 247, 248)`, not pure white. Pinning the real
+          // values is the point; a lenient check would pass on the very mix-up
+          // it exists to catch.
+          const expected =
+            theme === "dark" ? "rgb(9, 9, 11)" : "rgb(247, 247, 248)";
+          if (bg !== expected) {
+            throw new Error(
+              `[visual] ${surface.slug} ${viewport.name} ${theme}: body background is ${bg}, expected ${expected} — the ${theme} theme did not apply, so this capture is not evidence.`,
+            );
+          }
           const filename = `${surface.slug}--${viewport.name}--${theme}.png`;
           const outPath = path.join(SCREENSHOT_DIR, filename);
           await page.screenshot({ path: outPath, fullPage: true });

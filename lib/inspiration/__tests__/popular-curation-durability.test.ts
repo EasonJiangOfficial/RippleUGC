@@ -19,6 +19,10 @@
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
+vi.mock("@/lib/brand-inspiration", () => ({
+  syncInspirationForAssignedCampaign: vi.fn(async () => undefined),
+}));
+
 interface Row {
   id: string;
   username: string;

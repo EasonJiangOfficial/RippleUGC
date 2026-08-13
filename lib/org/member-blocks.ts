@@ -1,0 +1,267 @@
+/**
+ * Member-view BLOCKS (owner, 2026-08-08: *"also in the brand and community
+ * settings allow managers to turn off or on what blocks students see"*) — the
+ * single source of truth for WHICH stable block keys a brand/community org may
+ * hide from its members, shared by the settings UI
+ * (components/settings/MemberBlocksSettingsCard.tsx) and by every server-side
+ * filter that actually withholds a block.
+ *
+ * Deliberately the SAME shape as lib/org/hideable-nav-items.ts, for the same
+ * reason its docblock gives: keeping ONE list that both the settings UI and the
+ * filter import means a key can never exist in one place but not the other —
+ * the settings UI can only ever offer a key the filter is willing to act on,
+ * and the filter can only ever act on a key the settings UI could have
+ * produced.
+ *
+ * ── HOW THIS DIFFERS FROM SIDEBAR HIDING ────────────────────────────────────
+ * Sidebar hiding (`hiddenNavItems`) is VISIBILITY-ONLY: the nav entry goes, the
+ * URL still works. That is acceptable for a leader hiding their OWN nav. It is
+ * NOT acceptable here — these blocks are what a MEMBER may see about a
+ * community, and this exact surface already learned the lesson: peer metrics
+ * are withheld at the SERVER "so peer metrics never reach the browser at all
+ * rather than being hidden with CSS". A `display:none` block is a privacy
+ * setting that leaks to anyone who opens devtools.
+ *
+ * So EVERY key here is enforced server-side, in one of two ways — the {@link
+ * MemberBlock.kind} field says which, because a manager must know whether they
+ * are hiding a card or disabling a feature:
+ *
+ *   "payload"  the block's DATA is omitted from the member payload
+ *              (app/api/community/[communityId]/members-view). The aggregation
+ *              that would have produced it is skipped. Nothing else changes:
+ *              leader dashboards, the member's own /dashboard, and every
+ *              aggregate elsewhere are untouched. Not CSS — the bytes are gone.
+ *
+ *   "master"   the whole member-facing feature goes out of effect: the tab is
+ *              dropped, a deep-link falls back to Members, AND every
+ *              member-facing route for it 404s. The LEADER's authoring side is
+ *              untouched (a hidden Course is still editable in
+ *              /community/course). This is the same kind of switch as
+ *              roadmapEnabled / opportunitiesEnabled on FeaturesSettingsCard,
+ *              scoped to the member surface.
+ *
+ * ── MONEY IS NEVER MEMBER-VISIBLE, TOGGLE OR NO TOGGLE ──────────────────────
+ * There is deliberately NO key here whose ON state surfaces money to a member,
+ * and there never may be. The member-view shapes carry no earnings field, the
+ * aggregation reads no money column, and three independent pins hold that line
+ * (a recursive money-shaped-key scan over the whole response, a type-level test
+ * on the creator-facing shapes, and a behavioural no-money-term test). A
+ * "show earnings" style block would be a way to defeat all three from the
+ * settings page, so `__tests__/member-blocks.test.ts` bans money terms from
+ * every key/label/description in this file.
+ *
+ * ── WHAT IS DELIBERATELY *NOT* LISTED, AND WHY ──────────────────────────────
+ *   roadmap / opportunities  already have their own dedicated org-level MASTER
+ *                            toggle (Settings → Features: `roadmapEnabled`,
+ *                            `opportunitiesEnabled`) which ALREADY drops the
+ *                            member tab and takes the feature out of effect.
+ *                            Double-gating them is exactly what
+ *                            hideable-nav-items refused to do for the same
+ *                            three keys.
+ *   todos / weekly-goals     have their own dedicated org-level MASTER toggle
+ *                            (Settings → Features: `todosAndWeeklyGoalsEnabled`,
+ *                            lib/org/todos-weekly-goals.ts), for the same reason
+ *                            roadmap/opportunities are absent — double-gating is
+ *                            the call hideable-nav-items.ts already makes.
+ *                            (This entry previously read "a manager toggle for a
+ *                            tab nobody can see would be a control that controls
+ *                            nothing", because the tabs were hidden outright by
+ *                            the temporary 2026-08-08 switch. That switch is
+ *                            gone: the owner asked on 2026-08-09 for the tabs
+ *                            back ON by default with a setting that turns them
+ *                            off "for everyone", and MASTER — not a member block
+ *                            — is the shape that reaches the LEADER surfaces he
+ *                            named too.)
+ *   members tab itself       load-bearing navigation — the member view's only
+ *                            always-present tab, the same way
+ *                            dashboard/creators/settings are never hideable
+ *                            from the sidebar.
+ */
+
+/** Stable block keys. Adding one here is the ONLY way to add a block toggle. */
+export type MemberBlockKey =
+  | "hero"
+  | "trends"
+  | "content"
+  | "leaderboard"
+  | "ownStats"
+  | "course";
+
+export interface MemberBlock {
+  /** Stable key — persisted in `User.hiddenMemberBlocks`. Never renamed. */
+  key: MemberBlockKey;
+  /** Label shown next to the toggle in Settings → Member blocks. */
+  label: string;
+  /** Sentence-case explanation shown under the toggle. */
+  description: string;
+  /**
+   * "payload" → the block's data is omitted from the member payload.
+   * "master"  → the member-facing feature goes out of effect entirely.
+   * See the module docblock for the full contract.
+   */
+  kind: "payload" | "master";
+  /**
+   * True when the pre-existing coarse toggle `User.showMemberCommunityAnalytics`
+   * ALREADY hides this block today. Those five keys are what
+   * {@link resolveHiddenMemberBlocks} folds the legacy flag into, which is what
+   * makes a community that already has the flag set behave EXACTLY as it does
+   * now. See that function for the precedence rule.
+   */
+  coveredByAnalyticsMaster: boolean;
+}
+
+/**
+ * Every manager-controllable block on the creator-facing community view,
+ * DERIVED FROM THE TREE (app/community-view/[communityId]/), in the top-to-
+ * bottom order a member actually sees them. Each defaults to SHOWN, i.e. to
+ * today's behaviour — nothing changes for any existing community on deploy.
+ */
+export const MEMBER_BLOCKS: readonly MemberBlock[] = [
+  {
+    key: "hero",
+    label: "Community totals",
+    description:
+      "The Members / Videos / Views cards at the top of the community page, with their 30-day change. Off: the totals are not computed and not sent.",
+    kind: "payload",
+    coveredByAnalyticsMaster: true,
+  },
+  {
+    key: "trends",
+    label: "Trend charts",
+    description:
+      "Views by platform, posting cadence, and new members over 30 or 90 days. Off: the trend queries never run.",
+    kind: "payload",
+    coveredByAnalyticsMaster: true,
+  },
+  {
+    key: "content",
+    label: "Platform mix",
+    description:
+      "The platform donuts and the view-distribution histogram. Off: the content aggregation never runs.",
+    kind: "payload",
+    coveredByAnalyticsMaster: true,
+  },
+  {
+    key: "leaderboard",
+    label: "Member leaderboard",
+    description:
+      "The views-ranked board of everyone in the community. Off: no peer name, rank, or view count is sent. A member still sees their own standing line.",
+    kind: "payload",
+    coveredByAnalyticsMaster: true,
+  },
+  {
+    key: "ownStats",
+    label: "Their own stats card",
+    description:
+      "The detailed card of a member's own reach, cadence, engagement, followers, and videos. Off: their own metrics are not sent either.",
+    kind: "payload",
+    coveredByAnalyticsMaster: true,
+  },
+  {
+    key: "course",
+    label: "Course tab",
+    description:
+      "The Course tab and its lessons. Off: the tab is gone and every member course route stops answering — your own course editor is unaffected.",
+    kind: "master",
+    coveredByAnalyticsMaster: false,
+  },
+];
+
+/**
+ * Allowlist of every block key — the ONLY set any filter will hide a block for.
+ * A key outside this set (a typo, or a stale key left over from a shipped-then-
+ * retired block) is never acted on, no matter what a stored
+ * `hiddenMemberBlocks` array contains. Same discipline as HIDEABLE_NAV_KEYS.
+ */
+export const MEMBER_BLOCK_KEYS: ReadonlySet<MemberBlockKey> = new Set(
+  MEMBER_BLOCKS.map((b) => b.key),
+);
+
+/**
+ * The blocks the LEGACY coarse toggle `User.showMemberCommunityAnalytics`
+ * already hides. DERIVED from the list above, never hand-listed, so a new block
+ * cannot silently join or leave the legacy flag's reach.
+ */
+export const ANALYTICS_MASTER_BLOCK_KEYS: ReadonlySet<MemberBlockKey> = new Set(
+  MEMBER_BLOCKS.filter((b) => b.coveredByAnalyticsMaster).map((b) => b.key),
+);
+
+/** The org columns this resolver reads. Both are optional/nullable so a cached
+ *  or pre-migration row reads as "nothing hidden" (today's behaviour). */
+export interface MemberBlockVisibilitySource {
+  hiddenMemberBlocks?: readonly string[] | null;
+  showMemberCommunityAnalytics?: boolean | null;
+}
+
+/**
+ * THE ONE PLACE the two mechanisms are reconciled (see the lane report: they
+ * CLEANLY COEXIST as a strict hierarchy, they do not overlap).
+ *
+ *   `showMemberCommunityAnalytics === false`  is the MASTER for the analytics
+ *   group. When it is off, every key in {@link ANALYTICS_MASTER_BLOCK_KEYS} is
+ *   hidden regardless of `hiddenMemberBlocks` — so a community that already had
+ *   the flag set keeps EXACTLY the behaviour it has today (dashboard withheld,
+ *   leaderboard empty, own-stats card withheld, community totals zeroed, own
+ *   rank kept).
+ *
+ *   `hiddenMemberBlocks`                       is the per-block REFINEMENT. It
+ *   only ever ADDS to the hidden set; it can never bring back a block the
+ *   master switched off.
+ *
+ * That is the same master-then-list shape the repo already ships for the
+ * sidebar (FeaturesSettingsCard master toggles + SidebarItemsSettingsCard's
+ * per-item list), so there is exactly one precedence rule to remember and it is
+ * the one that is already there.
+ *
+ * Unknown keys are dropped (allowlist), so a stale stored key is inert.
+ */
+export function resolveHiddenMemberBlocks(
+  org: MemberBlockVisibilitySource,
+): ReadonlySet<MemberBlockKey> {
+  const hidden = new Set<MemberBlockKey>();
+  const stored = Array.isArray(org.hiddenMemberBlocks)
+    ? org.hiddenMemberBlocks
+    : [];
+  for (const raw of stored) {
+    if (typeof raw !== "string") continue;
+    if (MEMBER_BLOCK_KEYS.has(raw as MemberBlockKey)) {
+      hidden.add(raw as MemberBlockKey);
+    }
+  }
+  // Legacy coarse master wins in the HIDE direction only, never the show one.
+  if (org.showMemberCommunityAnalytics === false) {
+    for (const key of ANALYTICS_MASTER_BLOCK_KEYS) hidden.add(key);
+  }
+  return hidden;
+}
+
+/**
+ * Normalize a client-supplied hidden-block array before it is PERSISTED:
+ * allowlist to {@link MEMBER_BLOCK_KEYS}, de-duplicate, and sort.
+ *
+ * `hiddenNavItems` deliberately stores whatever the client sent and allowlists
+ * at READ time (its guard is client-side). This one is a PRIVACY setting, so it
+ * allowlists at WRITE time as well: a key the shared list does not know about
+ * never reaches the column, and the stored value is therefore always a value
+ * the settings UI could have produced. Sorting keeps a PATCH idempotent — the
+ * same set of toggles always writes the same array.
+ */
+export function normalizeHiddenMemberBlocks(
+  raw: readonly string[],
+): MemberBlockKey[] {
+  const keys = new Set<MemberBlockKey>();
+  for (const value of raw) {
+    if (MEMBER_BLOCK_KEYS.has(value as MemberBlockKey)) {
+      keys.add(value as MemberBlockKey);
+    }
+  }
+  return [...keys].sort();
+}
+
+/** True when `key` is withheld from members for this org. */
+export function isMemberBlockHidden(
+  org: MemberBlockVisibilitySource,
+  key: MemberBlockKey,
+): boolean {
+  return resolveHiddenMemberBlocks(org).has(key);
+}

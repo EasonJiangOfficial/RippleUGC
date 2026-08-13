@@ -35,6 +35,7 @@ import {
   resolveHomeWorkspace,
   workspaceDashboard,
 } from "@/lib/team/workspace";
+import { CREATOR_HOME } from "@/lib/onboarding/home";
 
 export const AppLayout = ({ children }: { children: React.ReactNode }) => {
   const { data: session, status } = useSession();
@@ -155,26 +156,65 @@ export const AppLayout = ({ children }: { children: React.ReactNode }) => {
       // creator who joined a community via its invite link/code must be able
       // to browse it (leaderboard/courses/roadmap, no money/posting) even if
       // onboardingCompleted hasn't flipped yet — the invite is useless if it
-      // just bounces them into the onboarding wizard instead. Every OTHER
-      // creator surface (posting, payments, campaign creation) keeps the
-      // bounce unchanged.
-      // Suppress the onboarding bounce while PendingInviteResolver is auto-
-      // accepting an invite: joining an org completes onboarding, but our own
-      // profile fetch can read a stale onboardingCompleted=false and push the
-      // creator to /onboarding → /posts/create instead of the dashboard where
-      // both roadmaps co-render. The resolver (child effect) sets this flag
-      // before this (parent) effect runs, and navigates to /dashboard itself.
+      // just bounces them into a forced setup flow instead.
+      //
+      // Creator model (2026-07-28): do NOT force the first-campaign wizard.
+      // New creators auto-complete the legacy `onboardingCompleted` flag and
+      // land on Auto Poster (`CREATOR_HOME`), where the Ripple setup roadmap
+      // already unlocks nav as they connect campaign / drive / accounts.
+      // `/onboarding` remains available for Settings "Replay Setup Guide"
+      // (isOnboarding exempts this gate). Brand/community tours stay intact.
+      //
+      // Suppress while PendingInviteResolver is auto-accepting an invite:
+      // joining an org completes onboarding server-side, but a stale profile
+      // fetch can still read onboardingCompleted=false. The resolver (child
+      // effect) sets this flag before this (parent) effect runs.
       if (isResolvingPendingInvite()) return;
-      // Check onboarding from DB — redirect to /onboarding if not completed
       fetch("/api/user/profile")
-        .then((r) => r.ok ? r.json() : null)
+        .then((r) => (r.ok ? r.json() : null))
         .then((profile) => {
           if (!profile || profile.onboardingCompleted) return;
           // Re-check: the invite may have started resolving after the fetch began.
           if (isResolvingPendingInvite()) return;
-          // User has NOT completed onboarding — brands get the brand tour, creators get the creator tour
-          const onboardingPath = profile.role === "BRAND" ? "/onboarding/brand" : "/onboarding";
-          router.push(onboardingPath);
+          // Admins are never forced through onboarding. An operator granting
+          // themselves (or a teammate) admin is doing support/QA, not signing
+          // up — bouncing them into the brand setup wizard on every page load
+          // makes the account unusable for the thing it was granted for.
+          //
+          // `adminRole` ONLY — deliberately NOT `plan === "ADMIN"`.
+          //
+          // These look interchangeable and are not. `adminRole` is how admin
+          // access is granted (app/api/admin/route.ts:5) and is what gates the
+          // /admin panel. `plan: "ADMIN"` is the "admin-override sentinel"
+          // (lib/trial-gate.ts:46) — a COMP: an operator-granted free unlimited
+          // account, given to partners, friends and test users who have no
+          // admin powers at all. They are ordinary users who genuinely need
+          // onboarding, and the two are independent fields on the admin PATCH
+          // so a comp never implies the role.
+          //
+          // An earlier version of this check ORed the two, copying the pair in
+          // lib/portfolio/entitlement.ts#isFreePortfolioPlan. That was wrong:
+          // that function answers a BILLING question ("is this portfolio
+          // free?"), which both fields legitimately answer. This is an IDENTITY
+          // question ("is this person staff?"), which only adminRole answers.
+          // Do not re-add the plan arm.
+          //
+          // Deliberately does NOT write onboardingCompleted: the flag should
+          // keep telling the truth about whether they actually onboarded, so
+          // revoking admin restores normal behaviour rather than leaving a
+          // permanently-skipped account behind.
+          if (profile.adminRole === "ADMIN") return;
+          if (profile.role === "BRAND") {
+            router.push("/onboarding/brand");
+            return;
+          }
+          // Creators: mark the legacy flag done (idempotent) and land on Auto Poster.
+          void fetch("/api/user/onboarding-complete", { method: "PATCH" }).catch(
+            () => {},
+          );
+          if (pathname !== CREATOR_HOME) {
+            router.push(CREATOR_HOME);
+          }
         })
         .catch(() => {});
     }

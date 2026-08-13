@@ -18,6 +18,10 @@ const mocks = vi.hoisted(() => ({
     scheduledPost: { findMany: vi.fn() },
     platformPost: { findMany: vi.fn() },
     payment: { findMany: vi.fn(), aggregate: vi.fn() },
+    // The route resolves the creator's PUBLIC marketplace profile link via
+    // getPublicProfileUrls() -> prisma.portfolio.findMany. Mirrors the mock the
+    // community creator-detail route test already carries.
+    portfolio: { findMany: vi.fn() },
     // Team-member resolution path of requireBrandSession (non-BRAND roles).
     brandTeamMember: { findMany: vi.fn() },
   },
@@ -57,6 +61,7 @@ function seedBaseline() {
   mocks.prisma.connectedAccount.findMany.mockResolvedValue([]);
   mocks.prisma.scheduledPost.findMany.mockResolvedValue([]);
   mocks.prisma.platformPost.findMany.mockResolvedValue([]);
+  mocks.prisma.portfolio.findMany.mockResolvedValue([]);
   mocks.prisma.payment.findMany.mockResolvedValue([]);
   mocks.prisma.payment.aggregate.mockResolvedValue({ _sum: { amount: 0 } });
 }
@@ -346,12 +351,12 @@ describe("GET /api/brand/creators/[id]", () => {
 
     await GET(req(), params("creator-A"));
 
-    // The SAME lens as the Videos ledger: posts on THIS brand's campaign
-    // accounts PLUS the member's personal-campaign (brandId null) /
-    // no-campaign accounts. An account on ANOTHER brand's campaign
-    // (campaign.brandId set, campaignId != camp-1) can never match any
-    // clause — structural cross-brand exclusion (#244). Marked-irrelevant
-    // posts drop out of every stat; disconnected accounts stop counting.
+    // Member DISPLAY lens: THIS brand's campaign accounts PLUS the member's
+    // UNATTACHED accounts (campaignId null — a live connect that was simply
+    // never assigned a campaign, NOT an orphan) PLUS their personal-campaign
+    // (brandId null) accounts. Another brand's campaign accounts can never
+    // match — structural exclusion (#244). Marked-irrelevant posts drop out;
+    // disconnected accounts stop counting.
     const visibleWhere = {
       userId: "creator-A",
       disconnectedAt: null,

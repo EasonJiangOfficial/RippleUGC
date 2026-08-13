@@ -27,6 +27,7 @@ vi.mock("next-auth", () => ({ getServerSession: mocks.getServerSession }));
 vi.mock("@/lib/auth", () => ({ authOptions: { providers: [] } }));
 
 import { GET, PATCH } from "@/app/api/brand/settings/route";
+import { MEMBER_BLOCKS } from "@/lib/org/member-blocks";
 
 const BRAND_PROFILE = {
   id: "brand-1",
@@ -506,5 +507,74 @@ describe("PATCH /api/brand/settings — hiddenNavItems (Settings → Sidebar Ite
     const res = await PATCH(patchReq({ hiddenNavItems: ["course", 42] }));
     expect(res.status).toBe(400);
     expect(mocks.prisma.user.update).not.toHaveBeenCalled();
+  });
+});
+
+// ─────────────── PER-BLOCK MEMBER VISIBILITY (hiddenMemberBlocks) ──────────
+// Owner, 2026-08-08: "in the BRAND and community settings allow managers to
+// turn off or on what blocks students see". Mirrored on the brand route so the
+// ONE settings card works on both sides. The whole route is already owner-only
+// (requireBrandOwner), so there is no per-field gate here — only the shared
+// allowlist normalization, because this is a privacy setting.
+describe("PATCH /api/brand/settings — hiddenMemberBlocks", () => {
+  it("the owner can hide a block — normalized and persisted", async () => {
+    seedOwner();
+    mocks.prisma.user.update.mockResolvedValue({
+      ...BRAND_PROFILE,
+      hiddenMemberBlocks: ["course"],
+    });
+    const res = await PATCH(patchReq({ hiddenMemberBlocks: ["course"] }));
+    expect(res.status).toBe(200);
+    expect(mocks.prisma.user.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: "brand-1" },
+        data: expect.objectContaining({ hiddenMemberBlocks: ["course"] }),
+      }),
+    );
+  });
+
+  it("UNKNOWN keys are stripped before they are ever written", async () => {
+    seedOwner();
+    mocks.prisma.user.update.mockResolvedValue(BRAND_PROFILE);
+    await PATCH(patchReq({ hiddenMemberBlocks: ["course", "nope"] }));
+    expect(mocks.prisma.user.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ hiddenMemberBlocks: ["course"] }),
+      }),
+    );
+  });
+
+  it("EVERY key the shared list offers is accepted on the brand route too", async () => {
+    seedOwner();
+    mocks.prisma.user.update.mockResolvedValue(BRAND_PROFILE);
+    const all = MEMBER_BLOCKS.map((b) => b.key);
+    await PATCH(patchReq({ hiddenMemberBlocks: all }));
+    const written = mocks.prisma.user.update.mock.calls[0][0].data
+      .hiddenMemberBlocks as string[];
+    expect([...written].sort()).toEqual([...all].sort());
+  });
+
+  it("a team MANAGER cannot change it — 403 (whole route is owner-only)", async () => {
+    seedManager();
+    const res = await PATCH(patchReq({ hiddenMemberBlocks: ["course"] }));
+    expect(res.status).toBe(403);
+    expect(mocks.prisma.user.update).not.toHaveBeenCalled();
+  });
+
+  it("rejects a non-array value (400, nothing written)", async () => {
+    seedOwner();
+    const res = await PATCH(patchReq({ hiddenMemberBlocks: "course" }));
+    expect(res.status).toBe(400);
+    expect(mocks.prisma.user.update).not.toHaveBeenCalled();
+  });
+
+  it("GET selects the hiddenMemberBlocks field", async () => {
+    seedOwner();
+    await GET();
+    expect(mocks.prisma.user.findUnique).toHaveBeenCalledWith(
+      expect.objectContaining({
+        select: expect.objectContaining({ hiddenMemberBlocks: true }),
+      }),
+    );
   });
 });

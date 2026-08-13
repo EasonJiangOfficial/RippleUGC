@@ -9,6 +9,7 @@ import {
 } from "@/lib/community/weekly-goals";
 import { requireCommunityLeader } from "@/lib/community/auth";
 import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
+import { requireTodosAndWeeklyGoalsEnabled } from "@/lib/org/todos-weekly-goals-guard";
 
 const patchSchema = z.object({
   title: z.string().trim().min(1).max(200).optional(),
@@ -23,6 +24,8 @@ async function patchHandler(
   const { communityId, error } = await requireCommunityLeader();
   if (error) return error;
   const { id, goalId } = await params;
+  const disabled = await requireTodosAndWeeklyGoalsEnabled(communityId!);
+  if (disabled) return disabled;
 
   const parsed = patchSchema.safeParse(await req.json().catch(() => null));
   if (!parsed.success) {
@@ -50,6 +53,8 @@ async function deleteHandler(
   const { communityId, error } = await requireCommunityLeader();
   if (error) return error;
   const { id, goalId } = await params;
+  const disabled = await requireTodosAndWeeklyGoalsEnabled(communityId!);
+  if (disabled) return disabled;
 
   if (!(await deleteAssignedWeeklyGoal(goalId, communityId!, id))) {
     return NextResponse.json({ error: "Weekly goal not found" }, { status: 404 });

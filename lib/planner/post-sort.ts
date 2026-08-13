@@ -35,6 +35,8 @@ export function isPlannerSortMode(v: unknown): v is PlannerSortMode {
 }
 
 interface SortablePost {
+  /** Stable unique id — final tiebreak so a full tie stays deterministic. */
+  id: string;
   /** ISO datetime when the post publishes (may be missing on odd rows). */
   scheduledAt?: string | null;
   /** DnD-managed order (higher = top). */
@@ -81,7 +83,16 @@ export function sortPostsForMode<T extends SortablePost>(
     out.sort((a, b) => {
       const so = (b.sortOrder ?? 0) - (a.sortOrder ?? 0);
       if (so !== 0) return so;
-      return compareTime(a, b, "asc");
+      const t = compareTime(a, b, "asc");
+      if (t !== 0) return t;
+      // Hardening #9 — sortOrder AND scheduledAt can both legitimately
+      // tie (duplicate sortOrders are an accepted transient; identical
+      // scheduledAt slots are normal). Array.sort is stable but that only
+      // preserves incoming order, which isn't itself guaranteed stable
+      // across polls unless the server orderBy is also deterministic
+      // (it now is — see app/api/posts/route.ts). Add an `id` tiebreak
+      // so a full tie sorts the same way every time here too.
+      return a.id.localeCompare(b.id);
     });
     return out;
   }

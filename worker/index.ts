@@ -33,8 +33,10 @@ import { retryPublishTarget } from "@/lib/posts/retry-publish";
 import { isBatchEligible } from "@/lib/posting/batch-eligibility";
 import { publishBatchForPost } from "@/lib/posting/batch-publish";
 import {
+  findStuckPublishingTargetsWithProviderId,
   recoverStuckPublishingTarget,
   recoverStuckPublishingTargetsWithoutProviderId,
+  recoverScheduledTargetsUnderSettledParent,
 } from "@/lib/posting/publish-recovery";
 // Review-link auto-mint. A PURE lib module (prisma + sibling review-link files
 // only) — the same shape as `lib/drive/slot-fill.ts`, which this worker already
@@ -102,6 +104,11 @@ import {
 import { isDriveFileDedupeViolation } from "@/lib/drive/ready-import";
 import { importUltraReadyFile, type UltraReadyImportResult } from "@/lib/drive/ready-attach";
 import { recoverFromReadyImportThrow } from "@/lib/ultra/ready-import-recovery";
+import {
+  buildDriveTargetSeeds,
+  type DriveTargetSeed,
+} from "@/lib/drive/target-seeds";
+import { recoverDriveTargetlessShells } from "@/lib/drive/recover-targetless-shells";
 import { shouldSkipPollForNoPublishableTargets } from "@/lib/drive/publishability-gate";
 import { isVideoFile } from "@/lib/drive/video-file";
 import {
@@ -122,18 +129,17 @@ import {
 import { assertCompleteVideoDownload } from "@/lib/posting/video-download-integrity";
 import { type TikTokPrivacyLevel } from "@/lib/posting/tiktok";
 import { refreshExpiringTokens, refreshAccountToken } from "@/lib/token-refresh";
-import {
-  notifyPostPublished,
-  notifyPostFailed,
-  notifyWarmupReminder,
-} from "@/lib/notification-service";
+// notifyPostPublished / notifyPostFailed / sendPostSuccessEmail are no longer
+// imported here: the post-publish email + in-app notification moved to
+// lib/posts/publish-outcome-effects.ts so the recovery recompute can send the
+// SAME ones (bug C8). `sendFailureEmail` stays — the corrupt-source bail-out
+// below fails a post without ever reaching the status ladder.
+import { notifyWarmupReminder } from "@/lib/notification-service";
 import {
   sendFailureEmail,
-  sendPostSuccessEmail,
   sendWarmupReminderEmail,
   sendTokenExpiryEmail,
   sendTrialExpiryEmail,
-  type TargetSummary,
 } from "@/lib/notifications";
 import type {
   PublishJobData,
@@ -175,9 +181,15 @@ import {
   buildTokenExpiryWhereClause,
   groupExpiringAccountsByEmail,
 } from "@/lib/posts/token-expiry-scan";
-import { summarizePublishOutcome } from "@/lib/posts/publish-summary";
+import {
+  summarizePublishOutcome,
+  derivePublishStatus,
+} from "@/lib/posts/publish-summary";
+import { runPublishOutcomeEffects } from "@/lib/posts/publish-outcome-effects";
 import { creativePhaseForPublishOutcome } from "@/lib/planner/publish-creative-phase";
 import { recoverCapDeferredTargets } from "@/lib/posts/cap-retry-sweep";
+import { recomputeScheduledPostStatusAfterRecovery } from "@/lib/posts/recompute-status";
+import { INITIAL_TOP_SORT_ORDER } from "@/lib/planner/sort-order";
 // Shared Redis connection (architecture P2-1). getWorkerConnection() sets
 // `maxRetriesPerRequest: null`, which BullMQ Workers require — it was missing
 // from this file's old local copy.
@@ -341,6 +353,11 @@ if (roles.has("enrich")) require("./inspiration-ask");
 // housekeeping modules:
 if (roles.has("housekeeping")) require("./media-url-backfill");  // post-mortem #2 re-scrape
 if (roles.has("housekeeping")) require("./email-outbox");        // post-mortem #12 outbox drain
+// Course-lesson video transcode. Housekeeping (NOT scrape) on purpose: nothing
+// is waiting on it — the lesson plays from its original the whole time — and
+// the scrape service's mirror pool is user-facing, so x264 must not share its
+// CPU. See worker/lesson-transcode.ts.
+if (roles.has("housekeeping")) require("./lesson-transcode");
 
 // ─── Process-level safety net (pre-launch hardening) ─────────────────────────
 // The crons below are scheduled as fire-and-forget `void safeWithCronLock(...)`.
@@ -498,9 +515,47 @@ const worker = !publishActive ? null : new Worker<PublishJobData>(
         targetId,
       });
       if (!result.ok) {
+        // Both retry routes (retry-target, retry-link) only enqueue and
+        // return 202 immediately — this IS the only place a failed retry's
+        // reason gets recorded anywhere the creator (or we) can see it.
+        // Without this, a refusal here (e.g. the needsReauthAt terminal
+        // precheck) was ONLY a Railway stdout line: a creator clicked Retry,
+        // got a 202, and nothing observable happened. Best-effort — a
+        // logging hiccup must not turn this into a retried/thrown job.
         console.log(
           `[worker] retry-target ${targetId} on post ${scheduledPostId} did not publish: ${result.error} (status ${result.status})`,
         );
+        // F19 (2026-07-30 cross-review, codex GPT-5.6): a 409 from
+        // retryPublishTarget is an EXPECTED concurrency/idempotency outcome,
+        // not an error. Every 409 it can return is benign:
+        //   - target is not FAILED (already PUBLISHING/PUBLISHED — a second
+        //     rapid retry losing to the first, which published fine)
+        //   - claim-lost (the atomic FAILED→PUBLISHING claim went to someone
+        //     else — precisely the guard working)
+        //   - the provider is still processing the previous attempt
+        //   - PFM accepted it and reconciliation will settle it
+        //   - campaign-gone, which retryPublishTarget ALREADY logs as WARN
+        // Recording those as `level: ERROR` wrote "Retry failed" into the
+        // creator-visible post timeline for a target that published
+        // successfully, and fed any latch/banner logic keyed off ERROR logs.
+        // Real failures (4xx config problems, 429 caps, 5xx) stay ERROR.
+        const benignConflict = result.status === 409;
+        await prisma.postLog
+          .create({
+            data: {
+              scheduledPostId,
+              level: benignConflict ? "INFO" : "ERROR",
+              message: benignConflict
+                ? `Retry skipped for target ${targetId}: ${result.error} (status ${result.status})`
+                : `Retry failed for target ${targetId}: ${result.error} (status ${result.status})`,
+            },
+          })
+          .catch((e) => {
+            console.error(
+              `[worker] failed to write retry-failure PostLog for ${scheduledPostId}/${targetId}:`,
+              e instanceof Error ? e.message : e,
+            );
+          });
       }
       return;
     }
@@ -773,9 +828,20 @@ const worker = !publishActive ? null : new Worker<PublishJobData>(
         await log("WARN", `Could not add video file extension (${msg}) — proceeding with original key`);
       }
     }
+    // NB: both branches below MUST use `publishStoragePath`, never
+    // `videoCheck.storagePath` (bug C13). The extension-fix block above copies
+    // the object to a new key, points Video.storagePath at it, and DELETES the
+    // original — so `videoCheck.storagePath` is a key that no longer exists the
+    // moment that block fires. `extensionForVideoMime` falls back to `.mp4`
+    // even for an unknown/null mime, so the block reassigns whenever the key
+    // has no extension at all. Passing the dead key made the download 404;
+    // that throw is not a VideoDecodeError, so it landed in the generic catch
+    // and logged "Transcoding failed … — proceeding with original" while
+    // silently skipping the Instagram remux (and, on the non-IG branch, the
+    // corruption pre-check entirely).
     if (hasInstagramTarget) {
       try {
-        const result = await ensureInstagramCompatible(videoCheck.storagePath);
+        const result = await ensureInstagramCompatible(publishStoragePath);
         publishStoragePath = result.storagePath;
         if (result.action !== "skipped") {
           await log(
@@ -798,7 +864,7 @@ const worker = !publishActive ? null : new Worker<PublishJobData>(
       // No Instagram transcode to implicitly probe the file, so validate it
       // ourselves — otherwise a corrupt source sails straight to TikTok/YouTube.
       try {
-        await assertDecodableVideo(videoCheck.storagePath);
+        await assertDecodableVideo(publishStoragePath);
       } catch (err) {
         if (err instanceof VideoDecodeError) {
           await failCorruptVideo(err.message);
@@ -1327,21 +1393,20 @@ const worker = !publishActive ? null : new Worker<PublishJobData>(
       }
     }
 
-    // 4. Update overall post status (scenarios P1-2).
-    //   - some targets live + at least one not-live → PARTIALLY_PUBLISHED (the
-    //     user retries only the failed target, never re-posts the live one)
-    //   - no targets live, at least one failed OR stuck PUBLISHING → FAILED
-    //     (a target still PUBLISHING never confirmed — surface it, don't hide
-    //     it behind a CANCELLED label so the user is alerted to retry)
-    //   - no targets live, none failed/stuck, all cancelled → CANCELLED (e.g.
-    //     all accounts disconnected, or the campaign was deleted mid-flight —
-    //     nothing went live, so PUBLISHED would be a lie)
-    //   - every target live → PUBLISHED
+    // 4. Update overall post status (scenarios P1-2). The ladder itself lives
+    // in lib/posts/publish-summary.ts's `derivePublishStatus` so this path and
+    // `recomputeScheduledPostStatusAfterRecovery` below can never disagree —
+    // read that function's docblock for the ordering rule and why the
+    // in-flight check comes FIRST (bug C8: the PUBLISHING arm, whose whole job
+    // is to suppress the premature failure email, was unreachable the moment
+    // any single target went live, so a 3-target PFM batch that published 2 and
+    // deferred the 3rd emailed the creator "your post had an issue").
     //
     // Derived from a fresh DB count of the persisted PostTarget rows — NOT the
     // per-run local counters — so a target cancelled by a prior partial run
     // (or any other path) is reflected correctly and a run that touched no
-    // targets can never be mislabelled PUBLISHED.
+    // targets can never be mislabelled PUBLISHED. `total` comes from the same
+    // groupBy for the same reason (see derivePublishStatus).
     const targetStatusCounts = await prisma.postTarget.groupBy({
       by: ["status"],
       where: { scheduledPostId },
@@ -1349,39 +1414,24 @@ const worker = !publishActive ? null : new Worker<PublishJobData>(
     });
     const countOf = (s: string): number =>
       targetStatusCounts.find((g) => g.status === s)?._count._all ?? 0;
+    const totalTargets = targetStatusCounts.reduce(
+      (acc, g) => acc + g._count._all,
+      0,
+    );
     const publishedTargets = countOf("PUBLISHED");
     const failedTargets = countOf("FAILED");
     const cancelledTargets = countOf("CANCELLED");
-    // Targets still PUBLISHING never confirmed an outcome — treat them as
-    // unresolved failures so they can't be masked by a CANCELLED label.
+    // Targets still PUBLISHING/SCHEDULED never confirmed an outcome — the post
+    // has NOT finished, whatever its live siblings did.
     const unresolvedTargets = countOf("PUBLISHING") + countOf("SCHEDULED");
-    // PUBLISHING-stuck rows count as "not live" — they didn't confirm.
-    const notLiveTargets = post.targets.length - publishedTargets;
 
-    const finalStatus:
-      | "PUBLISHED"
-      | "PARTIALLY_PUBLISHED"
-      | "PUBLISHING"
-      | "FAILED"
-      | "CANCELLED" =
-      publishedTargets > 0
-        ? notLiveTargets > 0
-          ? "PARTIALLY_PUBLISHED"
-          : "PUBLISHED"
-        : unresolvedTargets > 0
-          ? // No live targets YET, but one or more are still in-flight (left
-            // PUBLISHING by the poll-safety path, or SCHEDULED). Show PUBLISHING,
-            // NOT FAILED — recoverStuckPublishingTargets() settles them against
-            // PFM and recomputes. Critically this suppresses the premature
-            // failure email/notification on a post that is actually going live
-            // (the "posted but shown FAILED" complaint).
-            "PUBLISHING"
-          : failedTargets > 0
-            ? "FAILED"
-            : cancelledTargets > 0
-              ? "CANCELLED"
-              : // Defensive fallback — no targets in any known bucket.
-                "FAILED";
+    const finalStatus = derivePublishStatus({
+      total: totalTargets,
+      published: publishedTargets,
+      failed: failedTargets,
+      cancelled: cancelledTargets,
+      stillProcessing: unresolvedTargets,
+    });
     await prisma.scheduledPost.update({
       where: { id: scheduledPostId },
       data: {
@@ -1408,7 +1458,7 @@ const worker = !publishActive ? null : new Worker<PublishJobData>(
     // actually finished. `unresolvedTargets` (PUBLISHING/SCHEDULED) surfaces as
     // "still processing".
     const summary = summarizePublishOutcome(finalStatus, {
-      total: post.targets.length,
+      total: totalTargets,
       published: publishedTargets,
       failed: failedTargets,
       cancelled: cancelledTargets,
@@ -1416,133 +1466,19 @@ const worker = !publishActive ? null : new Worker<PublishJobData>(
     });
     await log(summary.level, summary.message);
 
-    // Auto-link PlatformPosts from this multi-target publish. A partial
-    // publish still links the targets that did go live (scenarios P1-2).
-    // Scoped to THIS post (scenarios P1-10) so we don't re-scan the user's
-    // entire published history on every publish.
-    if (
-      (finalStatus === "PUBLISHED" || finalStatus === "PARTIALLY_PUBLISHED") &&
-      // Gate on the FRESH DB count, not the per-run local `publishedCount` —
-      // recovery/adoption can make the DB truth differ from this run's tally.
-      publishedTargets >= 2
-    ) {
-      await linkFromScheduledPosts(post.userId, scheduledPostId).catch((e) =>
-        console.error("[worker] Failed to auto-link published posts:", e)
-      );
-
-      // For PFM accounts the PlatformPost rows are only created when the PFM
-      // feed sync pulls them — which has NOT run at publish time, so the
-      // linkFromScheduledPosts call above silently links nothing for PFM
-      // targets (cross-feature P1-7). Enqueue a match job: the match worker
-      // syncs feeds first, so the posts get unified once the feed surfaces
-      // them instead of waiting for the next daily cron.
-      const hasPfmTarget = post.targets.some(
-        (t) => t.connectedAccount.provider === "POST_FOR_ME",
-      );
-      if (hasPfmTarget) {
-        try {
-          const { matchQueue, matchJobId } = await import("@/lib/queue");
-          await matchQueue.add(
-            "match-after-publish",
-            { userId: post.userId },
-            { jobId: matchJobId(post.userId) },
-          );
-        } catch (e) {
-          console.error("[worker] Failed to enqueue post-publish match job:", e);
-        }
-      }
-    }
-
-    // 5. Send post-publish email (success or failure) gated on the user's
-    //    per-channel opt-outs. The breakdown is built from a FRESH PostTarget
-    //    read (with connectedAccount included for platform + username) so the
-    //    email reflects the final committed state — including targets that
-    //    finalised via the prior-run `continue` branch above.
-    if (post.user.email) {
-      try {
-        const finalTargets = await prisma.postTarget.findMany({
-          where: { scheduledPostId },
-          include: { connectedAccount: { select: { platform: true, username: true } } },
-        });
-        const targetSummaries: TargetSummary[] = finalTargets
-          // Defensive: only the four supported platforms get a deep-link —
-          // anything else (PFM provider-only rows, future platforms) is
-          // skipped so we don't ship an unknown @username/platform to Resend.
-          .filter((t) =>
-            ["INSTAGRAM", "TIKTOK", "YOUTUBE", "FACEBOOK"].includes(
-              t.connectedAccount.platform,
-            ),
-          )
-          .map((t) => ({
-            platform: t.connectedAccount.platform as TargetSummary["platform"],
-            username: t.connectedAccount.username,
-            status: t.status as TargetSummary["status"],
-            platformPostId: t.platformPostId,
-            // targetId powers the one-click "Retry this post" link in the
-            // failure email (lib/notifications.ts buildRetryLink).
-            targetId: t.id,
-          }));
-        const firstName = post.user.name?.split(" ")[0] ?? null;
-
-        // Post-mortem #12: both senders below resolve on outbox enqueue,
-        // NOT on actual provider delivery. The email-outbox worker drains
-        // PENDING rows every 60 s with the Resend → SES fallback chain
-        // (ambiguous results stay UNKNOWN — see lib/email/outbox.ts). The
-        // messageKey collapses publish-worker retries so re-running this
-        // post never double-sends.
-
-        // Failure path — PARTIALLY_PUBLISHED also counts as "had an issue".
-        if (
-          (finalStatus === "FAILED" || finalStatus === "PARTIALLY_PUBLISHED") &&
-          post.user.emailOnPostFailure
-        ) {
-          await sendFailureEmail(post.user.email, scheduledPostId, targetSummaries, {
-            firstName,
-            userId: post.userId,
-          }).catch((e) =>
-            console.error("[worker] Failed to enqueue failure email:", e),
-          );
-        }
-
-        // Success path — every target live, user opted in.
-        if (finalStatus === "PUBLISHED" && post.user.emailOnPostSuccess) {
-          await sendPostSuccessEmail(
-            post.user.email,
-            scheduledPostId,
-            targetSummaries,
-            { firstName, userId: post.userId },
-          ).catch((e) =>
-            console.error("[worker] Failed to send success email:", e),
-          );
-        }
-
-        // In-app Notification Center entries — independent of the email opt-ins
-        // above, so the bell + sound/OS alert always reflect published vs failed.
-        if (finalStatus === "PUBLISHED") {
-          await notifyPostPublished({
-            userId: post.userId,
-            postId: scheduledPostId,
-          }).catch((e) =>
-            console.error("[worker] published notification failed:", e),
-          );
-        } else if (
-          finalStatus === "FAILED" ||
-          finalStatus === "PARTIALLY_PUBLISHED"
-        ) {
-          await notifyPostFailed({
-            userId: post.userId,
-            postId: scheduledPostId,
-            partial: finalStatus === "PARTIALLY_PUBLISHED",
-          }).catch((e) =>
-            console.error("[worker] failure notification failed:", e),
-          );
-        }
-      } catch (e) {
-        // A bug in the breakdown query must not poison the publish job — log
-        // and move on. The post is already committed at this point.
-        console.error("[worker] Failed to build/send post-publish email:", e);
-      }
-    }
+    // 5. Post-settlement effects: cross-platform auto-link + the post-publish
+    //    email/in-app notification, gated on the user's per-channel opt-outs.
+    //    Both now live in lib/posts/publish-outcome-effects.ts because THIS is
+    //    no longer necessarily the tick that settles the post: with the
+    //    in-flight check hoisted to the top of `derivePublishStatus` (bug C8),
+    //    a post whose last target is deferred to the reconciliation cron ends
+    //    this job at PUBLISHING and settles later inside
+    //    `recomputeScheduledPostStatusAfterRecovery`, which calls the SAME
+    //    helper. A PUBLISHING finalStatus is a deliberate no-op there — no
+    //    link, no email — which is exactly the premature "your post failed"
+    //    email this fixes. The helper is idempotent (outbox messageKey +
+    //    Notification.dedupeKey) and never throws.
+    await runPublishOutcomeEffects(scheduledPostId, finalStatus);
 
     // ULTRA: notify the assigned VA to warm accounts after publish.
     try {
@@ -1616,84 +1552,38 @@ if (worker) {
 // logic is unit-testable without importing this file's module-level BullMQ
 // Worker/cron side effects. Imported above.
 
-async function recomputeScheduledPostStatusAfterRecovery(
-  scheduledPostId: string,
-): Promise<void> {
-  // Mirrors the worker's end-of-publish status logic so a stuck-target
-  // recovery moves the parent post out of PARTIALLY_PUBLISHED / FAILED
-  // once every target has settled.
-  const counts = await prisma.postTarget.groupBy({
-    by: ["status"],
-    where: { scheduledPostId },
-    _count: { _all: true },
-  });
-  const countOf = (s: string): number =>
-    counts.find((g) => g.status === s)?._count._all ?? 0;
-  const total = counts.reduce((a, g) => a + g._count._all, 0);
-  const published = countOf("PUBLISHED");
-  const failed = countOf("FAILED");
-  const cancelled = countOf("CANCELLED");
-  const unresolved = countOf("PUBLISHING") + countOf("SCHEDULED");
-  if (unresolved > 0) return; // still in flight elsewhere — leave it
-
-  const notLive = total - published;
-  const finalStatus: "PUBLISHED" | "PARTIALLY_PUBLISHED" | "FAILED" | "CANCELLED" =
-    published > 0
-      ? notLive > 0
-        ? "PARTIALLY_PUBLISHED"
-        : "PUBLISHED"
-      : failed > 0
-        ? "FAILED"
-        : cancelled > 0
-          ? "CANCELLED"
-          : "FAILED";
-
-  await prisma.scheduledPost.update({
-    where: { id: scheduledPostId },
-    data: {
-      status: finalStatus,
-      ...(creativePhaseForPublishOutcome(finalStatus)
-        ? { creativePhase: creativePhaseForPublishOutcome(finalStatus)! }
-        : {}),
-    },
-  });
-  publishPostEvent(scheduledPostId, {
-    status: finalStatus,
-    ...(creativePhaseForPublishOutcome(finalStatus)
-      ? { creativePhase: creativePhaseForPublishOutcome(finalStatus)! }
-      : {}),
-  });
-}
+// recomputeScheduledPostStatusAfterRecovery MOVED to
+// lib/posts/recompute-status.ts (imported above) — the body that used to sit
+// here is now that module's, verbatim: same `derivePublishStatus` ladder (bug
+// C8), same event payload, same trailing `runPublishOutcomeEffects` call (C8's
+// second half), all of which stay ON by default so this file's single call site
+// below behaves exactly as the inline copy did.
+//
+// It moved because being private to worker/index.ts meant the ONLY way a
+// ScheduledPost could ever be re-settled against its CURRENT targets was this
+// cron — and a cron that only settles targets FROM PUBLISHING cannot see the
+// other way a target set changes: deleting a ConnectedAccount cascade-deletes
+// its PostTargets (`PostTarget.connectedAccount onDelete: Cascade`), leaving
+// the parent's status describing rows that no longer exist. Production
+// 2026-08-02: 156 posts pinned at PARTIALLY_PUBLISHED with every SURVIVING
+// target PUBLISHED. `DELETE /api/accounts/[id]` and the dedupe merge now call
+// the same function at the moment the targets disappear, on their own `tx`.
+//
+// The wiring assertions that used to read this function's body live in
+// __tests__/worker/publish-limbo-guards.test.ts, which now reads BOTH files.
 
 // recoverStuckPublishingTargetsWithoutProviderId moved to
 // lib/posting/publish-recovery.ts alongside recoverStuckPublishingTarget —
 // same testability rationale. Imported above.
 
 async function recoverStuckPublishingTargets(): Promise<void> {
-  // Only resolve rows that have been PUBLISHING for >3min — anything
-  // fresher is likely an actively-polling worker. The post's updatedAt
-  // moves every time we transition target status, so it's the best
-  // proxy for "this row has been quiet a while" without adding a new
-  // column.
-  const cutoff = new Date(Date.now() - 3 * 60 * 1000);
-  const stuck = await prisma.postTarget.findMany({
-    where: {
-      status: "PUBLISHING",
-      providerPostId: { not: null },
-      scheduledPost: {
-        updatedAt: { lt: cutoff, gt: new Date(Date.now() - 24 * 60 * 60 * 1000) },
-      },
-    },
-    select: {
-      id: true,
-      providerPostId: true,
-      scheduledPostId: true,
-      connectedAccount: {
-        select: { id: true, platform: true, username: true, providerAccountId: true },
-      },
-    },
-    take: 50,
-  });
+  // Only resolve rows that have been quiet for >STUCK_TARGET_QUIET_MS —
+  // anything fresher is likely an actively-polling worker. The scan itself
+  // lives in lib/posting/publish-recovery.ts so its WHERE clause is testable;
+  // read STUCK_TARGET_QUIET_MS's docblock there for why the old
+  // `scheduledPost: { updatedAt: { lt: cutoff, gt: now-24h } }` filter made
+  // this sweep unable to see 100% of the rows it exists to recover (bug C2).
+  const stuck = await findStuckPublishingTargetsWithProviderId();
 
   // NB: do NOT early-return when this set is empty — the null-providerPostId
   // recovery below runs independently and must still execute.
@@ -1710,6 +1600,7 @@ async function recoverStuckPublishingTargets(): Promise<void> {
         scheduledPostId: t.scheduledPostId,
         platform: t.connectedAccount.platform,
         username: t.connectedAccount.username ?? "(unknown)",
+        publishingSince: t.updatedAt,
       });
       if (outcome === "published" || outcome === "failed") {
         touchedPosts.add(t.scheduledPostId);
@@ -1723,6 +1614,17 @@ async function recoverStuckPublishingTargets(): Promise<void> {
   // posts so their parent status is recomputed below.
   const nullProviderTouched = await recoverStuckPublishingTargetsWithoutProviderId();
   for (const postId of nullProviderTouched) {
+    touchedPosts.add(postId);
+  }
+
+  // And the third limbo state (bug C7): targets left at SCHEDULED under a post
+  // that has already settled. No other sweep looks for these — both sweeps
+  // above filter status='PUBLISHING', and recoverOverdueScheduledPosts requires
+  // the PARENT to be SCHEDULED — so they sat untouched for 27 days in
+  // production with nothing surfaced to the creator.
+  const strandedScheduledTouched =
+    await recoverScheduledTargetsUnderSettledParent();
+  for (const postId of strandedScheduledTouched) {
     touchedPosts.add(postId);
   }
 
@@ -1776,6 +1678,17 @@ if (publishActive) {
 // every publish.
 let lastIdleHeartbeatWriteAt = 0;
 
+/**
+ * F18: the ONE cron-lock name every call site of the DESTRUCTIVE Drive
+ * target-less sweep must hold — the boot sweep and the 60s recurring tick
+ * alike. `recoverDriveTargetlessShells` can delete a user's S3 object + Video
+ * (whose delete cascades through the ScheduledPost), so it has to be
+ * single-flight across the whole fleet. Two different lock names — which is
+ * what shipped before — exclude nothing.
+ */
+const DESTRUCTIVE_SWEEP_LOCK = "drive-targetless-recovery";
+const DESTRUCTIVE_SWEEP_LOCK_TTL_MS = 5 * 60 * 1000;
+
 if (publishActive) {
   // Boot sweep — heals rows already overdue from before this deploy (e.g. the
   // Drive rows re-slotted directly in the DB after #338).
@@ -1788,6 +1701,30 @@ if (publishActive) {
   cron.schedule("* * * * *", () => {
     void safeWithCronLock("scheduled-overdue-recovery", 5 * 60 * 1000, async () => {
       await recoverOverdueScheduledPosts();
+      // #42: heal Drive-imported shells that landed with a Video but zero
+      // PostTargets (crash between create and createMany before the
+      // transactional wrap). Restores targets from the watch folder, or
+      // clears the driveFileId marker so the next poll re-imports.
+      //
+      // F18 (2026-07-30 cross-review, codex GPT-5.6): this MUST hold
+      // DESTRUCTIVE_SWEEP_LOCK — the same lock as the boot sweep below — not
+      // just the enclosing "scheduled-overdue-recovery" lock. Two DIFFERENT
+      // lock names exclude nothing: during a multi-replica deploy near a
+      // minute boundary, replica A could win the boot lock while replica B
+      // won the recurring lock, and both would scan and delete the SAME
+      // shell's S3 object + Video. One shared lock is what makes this sweep
+      // fleet-wide single-flight. (lib/drive/recover-targetless-shells.ts's
+      // F16 claim transaction is the second, independent layer: even under a
+      // lock failure it revalidates under a row lock before deleting, and a
+      // Video a peer already deleted is benign rather than an alert.)
+      await safeWithCronLock(DESTRUCTIVE_SWEEP_LOCK, DESTRUCTIVE_SWEEP_LOCK_TTL_MS, () =>
+        recoverDriveTargetlessShells(),
+      ).catch((e) =>
+        console.error(
+          "[drive-targetless-recovery] sweep failed:",
+          e instanceof Error ? e.message : e,
+        ),
+      );
       // Idle-alive heartbeat — see the block comment above. Only the replica
       // that wins the cron-lock writes it, mirroring how every other
       // heartbeat in this file is a single fleet-wide signal, not per-replica.
@@ -1803,6 +1740,28 @@ if (publishActive) {
     });
   });
   console.log("[scheduled-recovery] overdue-SCHEDULED recovery cron registered (every 60s)");
+
+  // F15 hardening (2026-07-29): this boot call used to run UNLOCKED, unlike
+  // the 60s recurring tick above. recoverDriveTargetlessShells can delete a
+  // user's S3 object + Video, so a multi-replica boot (every replica runs this
+  // module top-level on startup) could run the destructive sweep concurrently
+  // across replicas — the same row picked up by two racing deletes. Still
+  // gated by the enclosing `if (publishActive)`.
+  //
+  // F18 (2026-07-30): the lock name is now SHARED with the recurring tick
+  // above via DESTRUCTIVE_SWEEP_LOCK. F15's original "dedicated lock name so
+  // the fix stays scoped" was the bug: `drive-targetless-recovery-boot` and
+  // the recurring tick's `scheduled-overdue-recovery` are different Redis
+  // keys, so a boot sweep and a recurring sweep on two replicas excluded
+  // NOTHING and could both delete the same shell.
+  void safeWithCronLock(DESTRUCTIVE_SWEEP_LOCK, DESTRUCTIVE_SWEEP_LOCK_TTL_MS, () =>
+    recoverDriveTargetlessShells(),
+  ).catch((e) =>
+    console.error(
+      "[drive-targetless-recovery] boot sweep failed:",
+      e instanceof Error ? e.message : e,
+    ),
+  );
 }
 
 // ─── Auto-retry sweep cron (TikTok cap + transient provider errors) ─────────
@@ -4469,8 +4428,11 @@ async function processDriveWatchFolder(
     return;
   }
 
-  // 3. Process each new video
-  for (const file of files) {
+  // 3. Process each new video.
+  // `fileIndex` only exists to give each imported row a DISTINCT sortOrder
+  // (see the create below) — a poll that delivers five files should not stack
+  // five rows on one value.
+  for (const [fileIndex, file] of files.entries()) {
     try {
       // Check upload limits
       const limitCheck = await canUploadVideo(folder.userId);
@@ -4737,36 +4699,16 @@ async function processDriveWatchFolder(
         continue;
       }
 
-      const post = await prisma.scheduledPost.create({
-        data: {
-          userId: folder.userId,
-          campaignId: folder.campaignId,
-          videoId: video.id,
-          description: filenameWithoutExt,
-          hashtags: folder.campaign.defaultHashtags,
-          scheduledAt: scheduleTime,
-          status,
-        },
-      });
-
-      // PostTarget rows from the shared per-platform seed builder (the same
-      // seeds the fill path uses), bound to the freshly created post.
-      const postTargetData = targetSeeds.map((seed) => ({
-        ...seed,
-        scheduledPostId: post.id,
-      }));
-
-      if (postTargetData.length === 0) {
-        // All accounts were skipped (missing platform settings). Deleting the
-        // Video row both (a) removes the orphaned ScheduledPost via the
-        // ScheduledPost.video → onDelete: Cascade relation, and (b) clears the
+      // Empty-targets check BEFORE creating the post — previously we created
+      // the ScheduledPost first and relied on Video-cascade delete to clean it
+      // up, which opened a crash window with a target-less shell (#42).
+      if (targetSeeds.length === 0) {
+        // All accounts were skipped (missing platform settings). Clear the
         // `driveFileId` dedup marker the poll reads at the top of this function
-        // (`prisma.video.findMany({ where: { driveFileId: { in: ... } } })`).
-        // Without this, the file would be permanently treated as "already
-        // imported" — once the user configures the folder's YouTube/TikTok
-        // defaults, a later poll WILL re-pick the file and schedule it.
-        // Free the just-uploaded S3 object before deleting the DB row, or it
-        // would be orphaned forever (the storagePath is the only reference).
+        // so once the user configures the folder's YouTube/TikTok defaults, a
+        // later poll WILL re-pick the file and schedule it. Free the just-
+        // uploaded S3 object before deleting the DB row, or it would be
+        // orphaned forever (the storagePath is the only reference).
         await deleteStorageObject(storagePath).catch((e) =>
           console.warn(`${label} Failed to delete orphaned storage object ${storagePath}:`, e),
         );
@@ -4777,10 +4719,170 @@ async function processDriveWatchFolder(
         continue;
       }
 
-      // Create PostTarget entries with per-platform settings
-      await prisma.postTarget.createMany({
-        data: postTargetData,
-      });
+      // Atomic post + targets (#42). A crash between the two separate awaits
+      // used to leave a SCHEDULED shell with a Video but zero PostTargets —
+      // never publishable, never re-enqueued by the overdue sweep (which
+      // requires targets), and mis-classified as "awaiting production" because
+      // drive imports always carry a campaignId. One transaction closes that
+      // window; recoverDriveTargetlessShells heals any pre-existing orphans.
+      //
+      // F4 hardening (2026-07-29): this is a simple 2-statement all-or-nothing
+      // unit — Postgres rolls the transaction back on any error it OBSERVES.
+      // (F17, 2026-07-30: "a rejected promise means nothing committed" is NOT
+      // true in general — see the catch below.) But the Video (+ its (userId,
+      // driveFileId) dedupe marker) was created ABOVE, before this
+      // transaction — previously the per-file `catch`
+      // at the bottom of this loop only logged "Failed to process", leaving
+      // that Video + marker stranded forever: the marker blocks every future
+      // poll from re-importing this file, silently losing the delivery with
+      // no ScheduledPost, no cleanup, and no alert. Clean up unconditionally
+      // here so the next poll can re-import cleanly. F13: explicit
+      // maxWait/timeout so this never relies on Prisma's 2s default maxWait
+      // under pool pressure.
+      const post = await prisma
+        .$transaction(
+          async (tx) => {
+            const created = await tx.scheduledPost.create({
+              data: {
+                userId: folder.userId,
+                campaignId: folder.campaignId,
+                videoId: video.id,
+                description: filenameWithoutExt,
+                hashtags: folder.campaign.defaultHashtags,
+                scheduledAt: scheduleTime,
+                status,
+                // Explicit sortOrder so a Drive import never inherits the
+                // `@default(0)` "needs backfill" sentinel. sortOrder is the
+                // planner's PRIMARY key (`sortOrder DESC`), so a 0 row sorts
+                // below every row any other writer created at Date.now() scale
+                // — a freshly delivered video landed at the very bottom of its
+                // column, under work from months ago. Production 2026-08-02:
+                // 815 rows at the sentinel, 767 of them Drive-imported, 224 in
+                // the last 7 days. `+ fileIndex` keeps a multi-file poll's rows
+                // distinct instead of piling them on one value. Matches
+                // lib/posts/ensure-daily-rows.ts and app/api/posts/route.ts.
+                sortOrder: INITIAL_TOP_SORT_ORDER + fileIndex,
+              },
+            });
+            await tx.postTarget.createMany({
+              data: targetSeeds.map((seed) => ({
+                ...seed,
+                scheduledPostId: created.id,
+              })),
+            });
+            return created;
+          },
+          { maxWait: 5_000, timeout: 10_000 },
+        )
+        .catch(async (err: unknown) => {
+          // F17 (2026-07-30 cross-review, codex GPT-5.6): CONFIRM BEFORE
+          // COMPENSATING. A rejected `$transaction` does NOT prove the
+          // transaction rolled back. Postgres can COMMIT and then lose the
+          // commit acknowledgement — a dropped connection, a proxy/pooler
+          // restart, a client-side timeout fired after the server committed —
+          // and Prisma surfaces exactly the same rejection. The old code
+          // inferred "nothing committed" from the rejection and unconditionally
+          // deleted the pre-created Video, whose delete CASCADES
+          // (`ScheduledPost.video onDelete: Cascade`, prisma/schema.prisma:1355)
+          // through the ScheduledPost that DID commit and, via
+          // `PostTarget.scheduledPost onDelete: Cascade` (:1459), its targets.
+          // A successfully scheduled post was destroyed by its own cleanup.
+          //
+          // So: re-read. The Video was created moments ago in this iteration
+          // and nothing else can reference it, so "a ScheduledPost points at
+          // this Video" is a sound commit witness.
+          //   found     → it DID commit; adopt it and carry on (the tx is
+          //               atomic, so its targets committed with it).
+          //   null      → provably nothing committed; compensate as before.
+          //   read fail → UNKNOWN. Do NOT delete. A stranded Video + dedupe
+          //               marker is a recoverable, alerted delivery stall;
+          //               deleting a committed post is unrecoverable data loss.
+          const committed = await prisma.scheduledPost
+            .findFirst({ where: { videoId: video.id } })
+            .catch((e) => {
+              console.error(
+                `${label} Could not verify whether the import transaction for "${file.name}" committed (video ${video.id}): ${
+                  e instanceof Error ? e.message : e
+                } — NOT deleting the video; a committed post must never be destroyed by its own cleanup.`,
+              );
+              return undefined;
+            });
+
+          if (committed) {
+            console.warn(
+              `${label} Import transaction for "${file.name}" REJECTED but ScheduledPost ${committed.id} is present — the commit acknowledgement was lost, not the commit. Adopting the committed post instead of deleting video ${video.id}.`,
+            );
+            await recordAlert({
+              severity: "WARN",
+              source: ALERT_SOURCES.DRIVE_WATCH,
+              code: ALERT_CODES.DRIVE_IMPORT_TX_FAILED,
+              message: `Drive import transaction for "${file.name}" (folder ${folder.id}) rejected, but its ScheduledPost ${committed.id} DID commit (lost commit ack) — adopted the committed post; NO cleanup was performed. The old unconditional cleanup would have cascade-deleted this post.`,
+              error: err,
+              entityType: "scheduledPost",
+              entityId: committed.id,
+              context: {
+                fileName: file.name,
+                folderId: folder.id,
+                campaignId: folder.campaignId,
+                creatorUserId: folder.userId,
+                videoId: video.id,
+                outcome: "committed-adopted",
+              },
+            });
+            return committed;
+          }
+
+          const unverified = committed === undefined;
+          console.error(
+            `${label} Failed to create ScheduledPost+targets for "${file.name}": ${
+              err instanceof Error ? err.message : err
+            } — ${
+              unverified
+                ? `could NOT verify the rollback, so video ${video.id} is left in place for manual triage`
+                : `confirmed nothing committed; cleaning up the stranded video ${video.id} so the next poll re-imports it`
+            }`,
+          );
+
+          if (!unverified) {
+            await deleteStorageObject(storagePath).catch((e) =>
+              console.warn(
+                `${label} Failed to delete storage object ${storagePath} during tx-failure cleanup:`,
+                e,
+              ),
+            );
+            await prisma.video.delete({ where: { id: video.id } }).catch((e) =>
+              console.warn(
+                `${label} Failed to delete video ${video.id} during tx-failure cleanup:`,
+                e,
+              ),
+            );
+          }
+
+          await recordAlert({
+            severity: "ERROR",
+            source: ALERT_SOURCES.DRIVE_WATCH,
+            code: ALERT_CODES.DRIVE_IMPORT_TX_FAILED,
+            message: unverified
+              ? `Drive import transaction FAILED for "${file.name}" (folder ${folder.id}) and the follow-up read that would confirm whether it committed ALSO failed — the pre-created video was deliberately left in place (its dedupe marker will block re-import until a human clears it). Deleting it blind could have cascade-destroyed a committed post.`
+              : `Drive import transaction FAILED for "${file.name}" (folder ${folder.id}) after its Video was pre-created — confirmed nothing committed, so the stranded video was cleaned up and the next poll will re-import it instead of silently losing the delivery.`,
+            error: err,
+            entityType: "video",
+            entityId: video.id,
+            context: {
+              fileName: file.name,
+              folderId: folder.id,
+              campaignId: folder.campaignId,
+              creatorUserId: folder.userId,
+              outcome: unverified ? "unverified-left-in-place" : "rollback-confirmed-cleaned",
+            },
+          });
+          return null;
+        });
+
+      if (!post) {
+        // Cleaned up above; nothing further to dispatch/sync/track for this file.
+        continue;
+      }
 
       console.log(
         `${label} Scheduled "${file.name}" → ${scheduleTime.toISOString()} (${status})`
@@ -4827,97 +4929,8 @@ async function processDriveWatchFolder(
 }
 
 // ─── Drive ingest helpers (slot fill + shared target/dispatch logic) ─────────
-
-/** PostTarget create data minus the post binding (added at insert time). */
-type DriveTargetSeed = {
-  connectedAccountId: string;
-  status: "PENDING_APPROVAL" | "SCHEDULED";
-  tiktokPrivacyLevel?: string;
-  tiktokAllowComment?: boolean;
-  tiktokAllowDuet?: boolean;
-  tiktokAllowStitch?: boolean;
-  tiktokIsBrandOrganic?: boolean;
-  tiktokIsBrandedContent?: boolean;
-  youtubeTitle?: string;
-  youtubePrivacy?: string;
-  youtubeCategoryId?: string;
-  youtubeMadeForKids?: boolean;
-  igTrialReelType?: string;
-};
-
-/**
- * Build PostTarget seeds with the per-platform settings stored on the watch
- * folder. The publish worker guards throw for YouTube targets with null
- * youtubePrivacy/youtubeMadeForKids, and for TikTok targets with null
- * tiktokPrivacyLevel — skip accounts whose platform requires settings that
- * haven't been configured yet (clear warning beats a post that fails to
- * publish). Shared by the slot-fill and new-row ingest paths.
- */
-function buildDriveTargetSeeds(
-  folder: DriveWatchFolderWithRelations,
-  accounts: Array<{ id: string; platform: string; username: string }>,
-  status: "PENDING_APPROVAL" | "SCHEDULED",
-  youtubeTitle: string,
-  label: string,
-): DriveTargetSeed[] {
-  const seeds: DriveTargetSeed[] = [];
-  for (const account of accounts) {
-    if (account.platform === "YOUTUBE") {
-      if (!folder.youtubePrivacy || folder.youtubeMadeForKids === null || folder.youtubeMadeForKids === undefined) {
-        console.warn(
-          `${label} Skipping YouTube @${account.username}: folder has no YouTube defaults configured (privacy + made-for-kids required). Configure them in the Drive watch folder settings.`,
-        );
-        continue;
-      }
-      seeds.push({
-        connectedAccountId: account.id,
-        status,
-        youtubeTitle,
-        youtubePrivacy: folder.youtubePrivacy,
-        youtubeCategoryId: folder.youtubeCategoryId ?? "24",
-        youtubeMadeForKids: folder.youtubeMadeForKids,
-      });
-    } else if (account.platform === "TIKTOK") {
-      if (!folder.tiktokPrivacyLevel) {
-        console.warn(
-          `${label} Skipping TikTok @${account.username}: folder has no TikTok privacy level configured. Configure it in the Drive watch folder settings.`,
-        );
-        continue;
-      }
-      seeds.push({
-        connectedAccountId: account.id,
-        status,
-        tiktokPrivacyLevel: folder.tiktokPrivacyLevel,
-        tiktokAllowComment: folder.tiktokAllowComment,
-        tiktokAllowDuet: folder.tiktokAllowDuet,
-        tiktokAllowStitch: folder.tiktokAllowStitch,
-        tiktokIsBrandOrganic: folder.tiktokIsBrandOrganic,
-        tiktokIsBrandedContent: folder.tiktokIsBrandedContent,
-      });
-    } else if (account.platform === "INSTAGRAM") {
-      // Instagram never blocks publishing (no required settings), but
-      // the folder can carry a Trial Reel default — stamp it onto the
-      // target so the publish dispatch (the `target.igTrialReelType`
-      // read in the publish worker above) sends PFM the
-      // trial_reel_type. Null folder default = normal reel,
-      // byte-identical to the pre-feature target.
-      seeds.push({
-        connectedAccountId: account.id,
-        status,
-        ...(folder.igTrialReelType
-          ? { igTrialReelType: folder.igTrialReelType }
-          : {}),
-      });
-    } else {
-      // Facebook and other platforms need no extra fields
-      seeds.push({
-        connectedAccountId: account.id,
-        status,
-      });
-    }
-  }
-  return seeds;
-}
+// DriveTargetSeed + buildDriveTargetSeeds live in lib/drive/target-seeds.ts
+// (shared with recoverDriveTargetlessShells).
 
 /**
  * Prisma-backed store for the slot-fill claim. The arg shapes are built (and
@@ -5061,55 +5074,63 @@ async function fillPlannedSlot(args: {
       }
     }
 
-    // Guarded write — id alone is NOT enough: the creator can cancel the
-    // planned row between our atomic claim and this update, and an
-    // unguarded write would resurrect the cancelled row and publish it
-    // (Bugbot, PR #338 round 4). Only a row still in the claim-time status
-    // and still holding our video may proceed; anything else throws into
-    // the rollback (whose own status guard refuses to resurrect a cancel).
-    const rowWrite = await prisma.scheduledPost.updateMany({
-      where: { id: claimed.id, videoId: args.videoId, status: "SCHEDULED" },
-      data: {
-        // Row caption wins; Drive filename only fills an empty caption.
-        description: resolveFillCaption(claimed.description, args.filenameCaption),
-        // Row hashtags win; campaign defaults are the fallback (new-row parity).
-        hashtags: resolveFillHashtags(
-          claimed.hashtags,
-          folder.campaign.defaultHashtags,
-        ),
-        status: args.status,
-        ...(moved ? { scheduledAt } : {}),
-      },
-    });
-    if (rowWrite.count !== 1) {
-      throw new Error(
-        `planned row ${claimed.id} changed under the fill (cancelled or re-pointed) — aborting before dispatch`,
-      );
-    }
-    const updated = await prisma.scheduledPost.findUnique({
-      where: { id: claimed.id },
-    });
-    if (!updated) {
-      throw new Error(
-        `planned row ${claimed.id} disappeared after the fill write`,
-      );
-    }
+    // Guarded write + targets in ONE transaction (#42 / Bugbot PR #338 round 4).
+    // id alone is NOT enough: the creator can cancel the planned row between
+    // our atomic claim and this update, and an unguarded write would resurrect
+    // the cancelled row and publish it. Only a row still in the claim-time
+    // status and still holding our video may proceed; anything else throws
+    // into the rollback (whose own status guard refuses to resurrect a cancel).
+    // Wrapping targets in the same tx closes the crash window that used to
+    // leave a filled row with videoId set but zero PostTargets. F13: explicit
+    // maxWait/timeout (this path already has proper failure cleanup via the
+    // outer try/catch's rollbackDriveSlotFill — this addition is ONLY about
+    // not relying on Prisma's 2s default maxWait under pool pressure).
+    const updated = await prisma.$transaction(async (tx) => {
+      const rowWrite = await tx.scheduledPost.updateMany({
+        where: { id: claimed.id, videoId: args.videoId, status: "SCHEDULED" },
+        data: {
+          // Row caption wins; Drive filename only fills an empty caption.
+          description: resolveFillCaption(claimed.description, args.filenameCaption),
+          // Row hashtags win; campaign defaults are the fallback (new-row parity).
+          hashtags: resolveFillHashtags(
+            claimed.hashtags,
+            folder.campaign.defaultHashtags,
+          ),
+          status: args.status,
+          ...(moved ? { scheduledAt } : {}),
+        },
+      });
+      if (rowWrite.count !== 1) {
+        throw new Error(
+          `planned row ${claimed.id} changed under the fill (cancelled or re-pointed) — aborting before dispatch`,
+        );
+      }
+      const row = await tx.scheduledPost.findUnique({
+        where: { id: claimed.id },
+      });
+      if (!row) {
+        throw new Error(
+          `planned row ${claimed.id} disappeared after the fill write`,
+        );
+      }
 
-    if (hasOwnTargets) {
-      // The row's own targets win — just align their status with the fill so
-      // the publish worker's per-target claim sees a consistent state.
-      await prisma.postTarget.updateMany({
-        where: { scheduledPostId: claimed.id },
-        data: { status: args.status },
-      });
-    } else {
-      await prisma.postTarget.createMany({
-        data: args.targetSeeds.map((seed) => ({
-          ...seed,
-          scheduledPostId: claimed.id,
-        })),
-      });
-    }
+      if (hasOwnTargets) {
+        // The row's own targets win — just align their status with the fill so
+        // the publish worker's per-target claim sees a consistent state.
+        await tx.postTarget.updateMany({
+          where: { scheduledPostId: claimed.id },
+          data: { status: args.status },
+        });
+      } else {
+        await tx.postTarget.createMany({
+          data: args.targetSeeds.map((seed) => ({
+            ...seed,
+            scheduledPostId: claimed.id,
+          })),
+        });
+      }
+      return row;
+    }, { maxWait: 5_000, timeout: 10_000 });
 
     await dispatchDriveImportedPost({
       post: updated,

@@ -86,7 +86,10 @@ vi.mock("framer-motion", () => ({
 }));
 
 import { ContentSection } from "@/app/community/dashboard/charts/ContentSection";
-import { BrandTopVideos } from "@/app/brand/dashboard/BrandTopVideosSection";
+import {
+  BrandTopVideos,
+  EMPTY_TOP_VIDEOS,
+} from "@/app/brand/dashboard/BrandTopVideosSection";
 import type { FetchTopVideos } from "@/app/brand/dashboard/BrandTopVideosSection";
 import type {
   ContentData,
@@ -532,6 +535,99 @@ describe("ContentSection · brand interactive Top Videos", () => {
     expect(screen.getByLabelText("Top videos page")).toHaveTextContent(
       "2–2 of 2",
     );
+  });
+
+  // Defect 1 regression (independent-review finding, ported from a standalone
+  // repro at repro.test.tsx). The creator-detail pages
+  // (app/brand/creators/[id]/page.tsx, app/community/creators/[id]/page.tsx)
+  // don't bake any TopVideo-shaped payload server-side — this card does its
+  // own mount fetch, so they seed with an empty array and used to pass a
+  // fresh `initialVideos={[]}` LITERAL. A literal has a NEW array identity on
+  // every parent render; the reconcile effect above is deliberately keyed on
+  // identity (see "a same-seed re-render after Next does NOT reset the
+  // visible page" above), so it could not tell that repeated `[]` apart from
+  // a genuine new parent payload. The traced failure: a brand user clicks
+  // Mark Irrelevant / match / unmatch / pay-override on the page → a silent
+  // `loadDetail({ silent: true })` resolves and calls `setData` → the parent
+  // re-renders → a brand-new `[]` reference reaches this card → the
+  // reconcile fires → the already-loaded grid is blanked, the in-flight load
+  // is cancelled, and the sort/campaign filter resets, with nothing left to
+  // trigger a refetch (the range/sort/campaign effect's deps don't include
+  // `initialVideos`). Fixed by both call sites sharing the single
+  // `EMPTY_TOP_VIDEOS` reference exported above instead of an inline `[]` —
+  // this pins that a SHARED reference reconciles as a same-seed re-render,
+  // not a new payload.
+  it("a shared EMPTY_TOP_VIDEOS reference survives an unrelated parent re-render (defect 1 regression)", async () => {
+    const fetcher = vi.fn<FetchTopVideos>(async () =>
+      page([video("hero-loaded")], null, 1),
+    );
+
+    const { rerender } = render(
+      <BrandTopVideos
+        initialVideos={EMPTY_TOP_VIDEOS}
+        fetchTopVideos={fetcher}
+        scopeLabel="from this creator"
+      />,
+    );
+
+    // Empty seed always fetches its own page 0 (see the effect's "an EMPTY
+    // seed ... still needs a first fetch" comment).
+    expect(await findCaption("hero-loaded")).toBeInTheDocument();
+    expect(fetcher).toHaveBeenCalledTimes(1);
+
+    // Unrelated parent re-render passing the exact SAME EMPTY_TOP_VIDEOS
+    // reference — exactly what a silent matchVersion-triggered reload on the
+    // real creator-detail pages now hands down.
+    rerender(
+      <BrandTopVideos
+        initialVideos={EMPTY_TOP_VIDEOS}
+        fetchTopVideos={fetcher}
+        scopeLabel="from this creator"
+      />,
+    );
+
+    // The already-loaded grid must survive: no blank, no cancelled load, and
+    // no redundant re-fetch beyond the original mount fetch.
+    expect(getCaption("hero-loaded")).toBeInTheDocument();
+    expect(screen.queryByText("No videos in this range")).not.toBeInTheDocument();
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+
+  it("documents WHY a fresh `[]` literal must not be used: a brand-new empty array every render DOES blank the grid", async () => {
+    // This is the pre-fix shape (the bug repro): each render hands the card a
+    // DIFFERENT empty-array identity, exactly like the inline
+    // `initialVideos={[]}` literal the two call sites used to pass. The
+    // reconcile effect is deliberately identity-based (documented above), so
+    // it cannot distinguish this from a genuine new parent payload and blanks
+    // the grid. This test pins that CONTRACT (why callers must share one
+    // stable reference) rather than asserting a bug — the fix lives at the
+    // call sites (EMPTY_TOP_VIDEOS), not in this reconcile behavior.
+    const fetcher = vi.fn<FetchTopVideos>(async () =>
+      page([video("hero-loaded")], null, 1),
+    );
+
+    const { rerender } = render(
+      <BrandTopVideos
+        initialVideos={[]}
+        fetchTopVideos={fetcher}
+        scopeLabel="from this creator"
+      />,
+    );
+    expect(await findCaption("hero-loaded")).toBeInTheDocument();
+
+    // Unrelated parent re-render with a BRAND-NEW `[]` literal (new identity).
+    rerender(
+      <BrandTopVideos
+        initialVideos={[]}
+        fetchTopVideos={fetcher}
+        scopeLabel="from this creator"
+      />,
+    );
+
+    expect(queryCaption("hero-loaded")).toBeNull();
+    expect(
+      await screen.findByText("No videos in this range"),
+    ).toBeInTheDocument();
   });
 });
 

@@ -29,14 +29,18 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { AnimatePresence, motion } from "framer-motion";
 import {
-  PHASE_PILL_STYLES,
   type CreativePhase,
 } from "@/lib/planner/creative-phase";
+import { PHASE_PILL_STYLES } from "@/components/posts/phase-pill-styles";
 import {
   buildPickerOptions,
   flattenEnabledOptions,
   nextEnabledIndex,
 } from "@/lib/planner/creative-phase-picker";
+import {
+  computePopoverPlacement,
+  type PopoverPosition,
+} from "@/lib/popover-placement";
 
 export interface StatusPickerProps {
   readonly current: CreativePhase;
@@ -45,31 +49,13 @@ export interface StatusPickerProps {
   readonly disabled?: boolean;
 }
 
-interface PickerPosition {
-  readonly top: number;
-  readonly left: number;
-}
-
-function computePosition(triggerRect: DOMRect): PickerPosition {
-  const PICKER_WIDTH = 240;
-  const PICKER_HEIGHT_ESTIMATE = 280;
-  const GUTTER = 8;
-
-  const viewportW = typeof window === "undefined" ? 1024 : window.innerWidth;
-  const viewportH = typeof window === "undefined" ? 768 : window.innerHeight;
-
-  let left = triggerRect.left;
-  if (left + PICKER_WIDTH + GUTTER > viewportW) {
-    left = Math.max(GUTTER, viewportW - PICKER_WIDTH - GUTTER);
-  }
-
-  let top = triggerRect.bottom + 4;
-  if (top + PICKER_HEIGHT_ESTIMATE + GUTTER > viewportH) {
-    top = Math.max(GUTTER, triggerRect.top - PICKER_HEIGHT_ESTIMATE - 4);
-  }
-
-  return { top, left };
-}
+// Matches the menu's `w-60` class below. Width is fixed by that class, so
+// unlike height it needs no DOM measurement.
+const MENU_WIDTH = 240;
+// Only a fallback for the first frame, before `menuRef` has a rendered
+// height to measure — never the placement source of truth (that was the
+// bug: a hardcoded estimate standing in for the real height forever).
+const MENU_HEIGHT_FALLBACK = 280;
 
 function PhasePill({
   phase,
@@ -95,7 +81,7 @@ export function StatusPicker({
   disabled = false,
 }: StatusPickerProps) {
   const [isOpen, setIsOpen] = useState(false);
-  const [pos, setPos] = useState<PickerPosition>({ top: 0, left: 0 });
+  const [pos, setPos] = useState<PopoverPosition>({ top: 0, left: 0 });
   const triggerRef = useRef<HTMLButtonElement | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
 
@@ -119,7 +105,22 @@ export function StatusPicker({
       const trigger = triggerRef.current;
       if (!trigger) return;
       const rect = trigger.getBoundingClientRect();
-      setPos(computePosition(rect));
+      // Measure the menu's ACTUAL rendered height — it's already in the DOM
+      // by the time this layout effect runs (same commit as the trigger).
+      // `offsetHeight`, NOT `getBoundingClientRect().height`: the menu opens
+      // with framer-motion's `initial={{ scale: 0.98 }}`, already applied at
+      // this first paint, and a rect's height includes that transform —
+      // undercounting the settled height by ~2% and placing the panel just
+      // far enough into the trigger to reproduce the exact bug being fixed.
+      // `offsetHeight` is the untransformed layout box, immune to it.
+      const menuHeight = menuRef.current?.offsetHeight || MENU_HEIGHT_FALLBACK;
+      setPos(
+        computePopoverPlacement(
+          rect,
+          { width: MENU_WIDTH, height: menuHeight },
+          { width: window.innerWidth, height: window.innerHeight },
+        ),
+      );
     };
     measure();
     window.addEventListener("resize", measure);
@@ -280,8 +281,21 @@ export function StatusPicker({
         aria-haspopup="menu"
         aria-expanded={isOpen}
         aria-controls={isOpen ? menuId : undefined}
+        // Without this the accessible name is just the pill text ("Filming"),
+        // which announces as a state, not as something you can change. The
+        // pill's whole problem was that it looked (and read) inert.
+        aria-label={`Change creative phase — currently ${currentPill.label}`}
         disabled={disabled}
-        className="inline-flex items-center text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60 rounded-md"
+        // `group/phase` is the hook the trigger CHILD uses to render its hover
+        // affordance (ring + chevron) — see PostPlannerTable's phase pill.
+        // Named group so it can't collide with the row's own `group`.
+        data-phase-trigger={disabled ? "disabled" : "enabled"}
+        // The background shift lives on the TRIGGER, not the pill: the pill
+        // already owns a `bg-*` class per phase, and a second background
+        // utility on the same element is a specificity coin-toss. A padded
+        // trigger with a negative margin gives a hover "well" around the pill
+        // and costs zero layout.
+        className="group/phase inline-flex items-center text-left rounded-lg -mx-1 -my-0.5 px-1 py-0.5 transition-colors cursor-pointer hover:bg-black/[0.05] focus-visible:bg-black/[0.05] dark:hover:bg-white/[0.07] dark:focus-visible:bg-white/[0.07] focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60 disabled:cursor-default disabled:hover:bg-transparent dark:disabled:hover:bg-transparent"
       >
         {children}
       </button>

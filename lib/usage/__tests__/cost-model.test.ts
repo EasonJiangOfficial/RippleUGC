@@ -5,7 +5,7 @@
  * invariant, BigInt > 2^53 as strings (safety assertion), rate-version
  * pinning, and the allocation invariant across 1/2/3/7 users.
  */
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi, beforeEach } from "vitest";
 import {
   rational,
   addRational,
@@ -16,6 +16,7 @@ import {
   costUsageRows,
   sumRational,
   roundCategoryCents,
+  __resetUnratedWarnings,
   storageCostCentsExact,
   allocatePfmFlatFee,
   PFM_MONTHLY_FLAT_CENTS,
@@ -109,6 +110,56 @@ describe("findRate — version pinning", () => {
     const rate = findRate("apify", "actor-run", "some-arbitrary-actor-id", "run", new Date("2026-07-20"));
     expect(rate).not.toBeNull();
     expect(rate?.model).toBe(""); // the wildcard entry itself has model === ""
+  });
+
+  // 2026-07-31 gpt-5.6-luna @ max swap (Inspiration Ask research agent) —
+  // without these rows, worker/inspiration-ask.ts's meterUsage({ model:
+  // "gpt-5.6-luna", ... }) calls would resolve to an unrated row and cost
+  // $0, silently zeroing the cost dashboard for the platform's most
+  // expensive feature. Proof, not eyeball: findRate must actually resolve
+  // both rows at the model's real rate.
+  // ⚠️ These two numbers were WRONG on the first pass — $1.00/$6.00, from a
+  // third-party model index rather than OpenAI, i.e. exactly 5x the real
+  // price. Corrected against developers.openai.com/api/docs/pricing
+  // (fetched 2026-07-31). If you are changing this test to make it pass,
+  // check the primary source first: the rate table prices real money.
+  it("finds gpt-5.6-luna input/output rates ($0.20 / $1.20 per 1M tokens)", () => {
+    const inputRate = findRate("openai", "chat", "gpt-5.6-luna", "input_token", new Date("2026-07-31"));
+    const outputRate = findRate("openai", "chat", "gpt-5.6-luna", "output_token", new Date("2026-07-31"));
+    expect(inputRate).not.toBeNull();
+    expect(outputRate).not.toBeNull();
+    // 20c/1e6 reduces (rational() lowest-terms invariant) to 1/50,000 =
+    // $0.20/1M input; 120c/1e6 reduces to 3/25,000 = $1.20/1M output.
+    expect(inputRate!.centsPerUnit.numerator).toBe(BigInt(1));
+    expect(inputRate!.centsPerUnit.denominator).toBe(BigInt(50_000));
+    expect(outputRate!.centsPerUnit.numerator).toBe(BigInt(3));
+    expect(outputRate!.centsPerUnit.denominator).toBe(BigInt(25_000));
+
+    // Anchor the assertion to DOLLARS PER 1M TOKENS, not just to the reduced
+    // fraction. The lowest-terms pair above is easy to "fix" into agreement
+    // with a wrong constant; this line states the price a human can check
+    // against OpenAI's page, and is what would have caught the 5x error.
+    const perMillionCents = (r: { numerator: bigint; denominator: bigint }) =>
+      Number((r.numerator * BigInt(1_000_000)) / r.denominator);
+    expect(perMillionCents(inputRate!.centsPerUnit)).toBe(20); // $0.20
+    expect(perMillionCents(outputRate!.centsPerUnit)).toBe(120); // $1.20
+  });
+
+  it("returns null for gpt-5.6-luna before its 2026-07-31 effectiveDate — no retroactive pricing", () => {
+    const rate = findRate("openai", "chat", "gpt-5.6-luna", "input_token", new Date("2026-07-30"));
+    expect(rate).toBeNull();
+  });
+
+  it("still resolves the untouched gpt-4o-mini rows after the gpt-5.6-luna rows were added (historical pricing intact)", () => {
+    const inputRate = findRate("openai", "chat", "gpt-4o-mini", "input_token", new Date("2026-07-31"));
+    const outputRate = findRate("openai", "chat", "gpt-4o-mini", "output_token", new Date("2026-07-31"));
+    // 15c/1e6 reduces to 3/200,000 = $0.15/1M; 60c/1e6 reduces to 3/50,000 =
+    // $0.60/1M (rational() lowest-terms invariant — see the numerators
+    // above too).
+    expect(inputRate?.centsPerUnit.numerator).toBe(BigInt(3));
+    expect(inputRate?.centsPerUnit.denominator).toBe(BigInt(200_000));
+    expect(outputRate?.centsPerUnit.numerator).toBe(BigInt(3));
+    expect(outputRate?.centsPerUnit.denominator).toBe(BigInt(50_000));
   });
 
   it("S3: Groq chat (llama-3.3-70b-versatile) has BOTH input and output token rates (help-chat chokepoint)", () => {
@@ -270,5 +321,103 @@ describe("allocatePfmFlatFee — largest-remainder method, exact-5000¢ invarian
 
   it("PFM_MONTHLY_FLAT_CENTS constant is exactly 5000 ($50.00) — the invariant every test above assumes", () => {
     expect(PFM_MONTHLY_FLAT_CENTS).toBe(5000);
+  });
+});
+
+// ─── web_search_call pricing + loud unrated units (2026-07-29) ──────────────
+// Cross-review finding: worker/inspiration-ask.ts meters
+// `unit: "web_search_call"` but the unit had no RATE_TABLE entry, and
+// costUsageRows prices an unrated row at exactly ZERO — so a billed OpenAI web
+// search contributed $0.00 to the admin cost dashboard. Production exposure was
+// measured at NIL (zero rows with that unit), so this guards the forward path.
+describe("OpenAI web_search_call is priced, not silently free", () => {
+  beforeEach(() => {
+    __resetUnratedWarnings();
+  });
+
+  it("has a rate entry, so a metered web search is not free", () => {
+    const rate = findRate(
+      "openai",
+      "chat",
+      "gpt-4o-mini",
+      "web_search_call",
+      new Date("2026-07-29T00:00:00Z"),
+    );
+    expect(rate).not.toBeNull();
+    expect(rate!.centsPerUnit).not.toBeUndefined();
+  });
+
+  it("prices one web search at 1 cent ($10 per 1,000 calls)", () => {
+    const [row] = costUsageRows(
+      [
+        {
+          provider: "openai",
+          operation: "chat",
+          model: "gpt-4o-mini",
+          unit: "web_search_call",
+          quantity: BigInt(1),
+        },
+      ],
+      new Date("2026-07-29T00:00:00Z"),
+    );
+    expect(row!.rated).toBe(true);
+    expect(roundCategoryCents(row!.costCents)).toBe(1);
+  });
+
+  it("prices the unit for ANY chat model — a model swap must not silently unrate it", () => {
+    const [row] = costUsageRows(
+      [
+        {
+          provider: "openai",
+          operation: "chat",
+          // A model with no rate entry of its own.
+          model: "some-future-model",
+          unit: "web_search_call",
+          quantity: BigInt(250),
+        },
+      ],
+      new Date("2026-07-29T00:00:00Z"),
+    );
+    expect(row!.rated).toBe(true);
+    expect(roundCategoryCents(row!.costCents)).toBe(250);
+  });
+
+  // 2026-07-31: gpt-5.6-luna is a reasoning model, so per re-verified OpenAI
+  // pricing its web_search_call rate stays on the existing $10/1k-calls
+  // wildcard row (see that row's updated source comment in cost-model.ts) —
+  // explicit proof the wildcard still resolves for the new model id, not
+  // just an arbitrary placeholder string.
+  it("resolves the web_search_call wildcard rate for gpt-5.6-luna specifically", () => {
+    const rate = findRate("openai", "chat", "gpt-5.6-luna", "web_search_call", new Date("2026-07-31"));
+    expect(rate).not.toBeNull();
+    expect(rate?.model).toBe("");
+    // 1000c/1000 reduces (rational() lowest-terms invariant) to 1/1 = 1 cent
+    // per call ($10 / 1,000 calls).
+    expect(rate!.centsPerUnit.numerator).toBe(BigInt(1));
+    expect(rate!.centsPerUnit.denominator).toBe(BigInt(1));
+  });
+
+  it("warns ONCE per distinct unrated unit and still costs it at zero without throwing", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const mk = (unit: string) => ({
+      provider: "someprovider",
+      operation: "op",
+      model: "m",
+      unit,
+      quantity: BigInt(5),
+    });
+    // Same unknown unit three times, plus a second distinct unknown unit.
+    const costed = costUsageRows(
+      [mk("mystery_unit"), mk("mystery_unit"), mk("mystery_unit"), mk("other_unit")],
+      new Date("2026-07-29T00:00:00Z"),
+    );
+    // Never throws; still reports zero, still flags rated: false.
+    expect(costed.every((r) => r.rated === false)).toBe(true);
+    expect(costed.every((r) => roundCategoryCents(r.costCents) === 0)).toBe(true);
+    // Deduped: 2 distinct units -> exactly 2 warnings, not 4.
+    expect(warn).toHaveBeenCalledTimes(2);
+    expect(warn.mock.calls[0]![0]).toContain("UNRATED usage unit");
+    expect(warn.mock.calls[0]![0]).toContain("mystery_unit");
+    warn.mockRestore();
   });
 });

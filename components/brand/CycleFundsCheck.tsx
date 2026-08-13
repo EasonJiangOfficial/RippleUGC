@@ -1,4 +1,5 @@
 "use client";
+import { RippleLoader } from "@/components/shadcn/ripple-loader";
 
 /**
  * CycleFundsCheck — pre-cycle funds check shown inside the "Close Pay Cycle &
@@ -19,7 +20,7 @@ import {
   RefreshCw,
   AlertTriangle,
   CheckCircle2,
-  Loader2,
+
 } from "lucide-react";
 import { formatDistanceToNow } from "date-fns";
 
@@ -105,7 +106,7 @@ export function CycleFundsCheck({ cycleTotalDollars }: CycleFundsCheckProps) {
   if (state.kind === "loading") {
     return (
       <div className="flex items-center gap-2.5 rounded-xl border border-themed px-4 py-3.5 text-[11px] font-medium uppercase tracking-[0.12em] text-themed-dim">
-        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+        <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={14} />
         Checking bank balance…
       </div>
     );
@@ -157,7 +158,11 @@ export function CycleFundsCheck({ cycleTotalDollars }: CycleFundsCheckProps) {
           disabled={refreshing}
           className="inline-flex items-center gap-1 text-[11px] text-themed-dim transition-colors hover:text-themed disabled:opacity-50"
         >
-          <RefreshCw className={`h-3 w-3 ${refreshing ? "animate-spin" : ""}`} />
+          {refreshing ? (
+            <RippleLoader variant="inline" hideLabel color="current" label="Refreshing" size={12} />
+          ) : (
+            <RefreshCw className="h-3 w-3" />
+          )}
           Refresh
         </button>
       </div>

@@ -88,6 +88,7 @@ describe("getCampaignInspirationSourceByLinkId — retiredAt parity with the lis
           id: "pc-1",
           platform: "INSTAGRAM",
           username: "creator1",
+          popularNicheId: null,
           lastScrapedAt: now,
           scrapeError: null,
           videos: [

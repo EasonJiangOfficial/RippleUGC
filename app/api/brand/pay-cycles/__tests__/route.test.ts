@@ -19,7 +19,10 @@ const mocks = vi.hoisted(() => ({
     // from the minted top-up rows, so the real service helper queries this.
     payCycleMaturityPayment: { findMany: vi.fn() },
     // Team-member resolution path of requireBrandSession (non-BRAND roles).
-    brandTeamMember: { findMany: vi.fn() },
+    // `findFirst` is the second, INDEPENDENT raw-role read requireBrandManager
+    // performs (C1) — the org account short-circuits without it, a team seat
+    // does not.
+    brandTeamMember: { findMany: vi.fn(), findFirst: vi.fn() },
   },
   getServerSession: vi.fn(),
   ensureBrandPayCycles: vi.fn(async () => undefined),
@@ -62,6 +65,29 @@ function seedManager(userId = "coach-1", brandId = "brand-1") {
   mocks.prisma.brandTeamMember.findMany.mockResolvedValue([
     { brandId, role: "MANAGER", brand: { orgType: "BRAND" } },
   ]);
+  // requireBrandManager re-reads the TRUE role for this (orgId, userId) pair.
+  mocks.prisma.brandTeamMember.findFirst.mockResolvedValue({ role: "MANAGER" });
+}
+
+/**
+ * C1 — a staff-ONLY org seat (EDITOR / HEAD_EDITOR / VA). `role` is applied the
+ * way the DATABASE applies requireOrgSession's `role: { in: [...] }` predicate,
+ * so the seat genuinely resolves zero rows.
+ */
+function seedStaffSeat(role: string, userId = "staff-1", brandId = "brand-1") {
+  mocks.getServerSession.mockResolvedValue({
+    user: { id: userId, role: "CREATOR" },
+  });
+  mocks.prisma.brandTeamMember.findMany.mockImplementation(
+    (args: { where?: { role?: { in?: string[] } } }) => {
+      const allowed = args?.where?.role?.in;
+      if (allowed && !allowed.includes(role)) return Promise.resolve([]);
+      return Promise.resolve([
+        { brandId, role, brand: { orgType: "BRAND" } },
+      ]);
+    },
+  );
+  mocks.prisma.brandTeamMember.findFirst.mockResolvedValue({ role });
 }
 
 describe("GET /api/brand/pay-cycles enrichment", () => {
@@ -145,6 +171,20 @@ describe("GET /api/brand/pay-cycles enrichment", () => {
     const where = mocks.prisma.payCycle.findMany.mock.calls[0][0].where;
     expect(where.brandId).toBe("brand-1");
   });
+
+  // C1 (CRITICAL): the payout roster is money. A staff-only seat used to reach
+  // it as a collapsed "MANAGER" whenever it got past the middleware /editor|/va
+  // confinement — which a forged admin_impersonation cookie removed.
+  it.each(["EDITOR", "HEAD_EDITOR", "VA"])(
+    "403s a %s staff seat and reads no pay cycles",
+    async (staffRole) => {
+      seedStaffSeat(staffRole);
+      const res = await GET(req());
+      expect(res.status).toBe(403);
+      expect(mocks.prisma.payCycle.findMany).not.toHaveBeenCalled();
+      expect(mocks.ensureBrandPayCycles).not.toHaveBeenCalled();
+    },
+  );
 
   it("attaches payoutStatus per entry and computes totalOwed excluding settled payouts", async () => {
     seedBrand("brand-1");

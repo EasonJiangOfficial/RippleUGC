@@ -27,6 +27,7 @@ import { decrypt } from "@/lib/encrypt";
 import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
 import { aggregateMemberViewStats } from "@/lib/brand-view-stats";
 import { getCreatorTodosForLeader } from "@/lib/community/creator-todos";
+import { isTodosAndWeeklyGoalsEnabledForOrg } from "@/lib/org/todos-weekly-goals-guard";
 import { getSelfTodosForCreator } from "@/lib/community/self-todos";
 import { getWeeklyGoalsForCreator } from "@/lib/community/weekly-goals";
 import { getMemberRoadmapProgressForLeader } from "@/lib/community/roadmap";
@@ -313,6 +314,15 @@ export async function buildCreatorDigest({
   const todayStart = new Date(todayDay * DAY_MS);
   const yesterdayStart = new Date((todayDay - 1) * DAY_MS);
 
+  // ORG-WIDE To-Dos + Weekly Goals MASTER toggle (owner, 2026-08-09). When the
+  // org switched the feature off, its ASSIGNED to-dos must not keep appearing in
+  // the manager digest — "out of effect" includes what gets sent, the same way
+  // alertsEnabled stops the digest emails wholesale. The creator's OWN self-
+  // to-dos still count (they are not the org's), and `getWeeklyGoalsForCreator`
+  // already filters assigned goals by the same flag at the query.
+  const todosAndWeeklyGoalsEnabled =
+    await isTodosAndWeeklyGoalsEnabledForOrg(brandId);
+
   const [allTime, yesterdayWindow, snapshots, leaderTodos, selfTodos, weeklyGoals, roadmap, wins, videosTodayByBrand] =
     await Promise.all([
       aggregateMemberViewStats([creatorId], undefined, scopeBrandId),
@@ -334,7 +344,9 @@ export async function buildCreatorDigest({
             select: { day: true, totalViews: true },
           })
         : Promise.resolve([] as { day: number; totalViews: number }[]),
-      getCreatorTodosForLeader(brandId, creatorId, now),
+      todosAndWeeklyGoalsEnabled
+        ? getCreatorTodosForLeader(brandId, creatorId, now)
+        : Promise.resolve([]),
       getSelfTodosForCreator(creatorId, now),
       getWeeklyGoalsForCreator(creatorId, now),
       getMemberRoadmapProgressForLeader(brandId, creatorId, now),

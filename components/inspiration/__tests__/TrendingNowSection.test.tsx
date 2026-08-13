@@ -131,3 +131,43 @@ describe("TrendingNowSection posted date (defect 2 — postedAt, not scrape time
     expect(queryByText(/1970|56 years/i)).toBeNull();
   });
 });
+
+/**
+ * Owner pass, 2026-08 (verbatim, over the Trending now screenshot): "remove
+ * live feed and video counter". Behavioural counterpart to the source guard in
+ * inspiration-header-simplification.test.ts — that one pins the call site, this
+ * one pins what actually reaches the DOM.
+ */
+describe("TrendingNowSection · simplified header (owner: remove live feed and video counter)", () => {
+  it("renders no 'Live feed' eyebrow", async () => {
+    const { container, queryByText } = render(
+      <TrendingNowSection selectedNiche={null} selectedNicheName={null} />,
+    );
+    await waitFor(() => {
+      expect(container.querySelector("img")).not.toBeNull();
+    });
+    expect(queryByText(/live feed/i)).toBeNull();
+  });
+
+  it("renders no 'N videos' counter pill", async () => {
+    const { container, queryByText } = render(
+      <TrendingNowSection selectedNiche={null} selectedNicheName={null} />,
+    );
+    await waitFor(() => {
+      expect(container.querySelector("img")).not.toBeNull();
+    });
+    // Exact-shape match: the pill was the whole text content of its <span>.
+    expect(queryByText(/^\d+ videos$/)).toBeNull();
+  });
+
+  it("still renders the title and the supporting line he did NOT ask to remove", async () => {
+    const { container } = render(
+      <TrendingNowSection selectedNiche={null} selectedNicheName={null} />,
+    );
+    await waitFor(() => {
+      expect(container.querySelector("img")).not.toBeNull();
+    });
+    expect(container.textContent).toContain("Trending");
+    expect(container.textContent).toContain("The fastest-moving videos");
+  });
+});

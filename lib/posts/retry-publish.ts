@@ -56,7 +56,11 @@ import {
   clearNeedsReauth,
   reauthActionMessage,
 } from "@/lib/posts/needs-reauth";
-import { isHardCredentialFailureMessage } from "@/lib/posts/session-invalidated";
+import {
+  isHardCredentialFailureMessage,
+  isNeverGrantedPagePermissionMessage,
+} from "@/lib/posts/session-invalidated";
+import { isPublishSummaryMessage } from "@/lib/posts/publish-summary";
 
 /** Direct providers publish through OUR platform apps — reviewer-only. */
 const DIRECT_PROVIDERS = ["META_DIRECT", "TIKTOK_DIRECT", "YOUTUBE_DIRECT"];
@@ -140,26 +144,96 @@ export async function retryPublishTarget(params: {
     // a generic "reconnect" nudge. No match (or a lookup hiccup) still fails
     // fast — reauthActionMessage falls back to a generic-but-actionable
     // message.
+    // ACCOUNT-SCOPED ATTRIBUTION (2026-07-30 fix): PostLog carries only
+    // `scheduledPostId` — no target or account id at all (see the model in
+    // prisma/schema.prisma) — while `needsReauthAt` is ACCOUNT-scoped. A post
+    // with MULTIPLE targets (e.g. two Facebook Pages, or Facebook + Instagram)
+    // shares ONE log stream: if target A latched a stale transient error and
+    // target B on the SAME post later writes an unrelated newer ERROR, a
+    // naive "most recent ERROR for this post" scan classifies A's retry using
+    // B's message — refusing A's retry (or worse, misclassifying it) even
+    // though B has nothing to do with A's account.
+    //
+    // There is no formal account-level record of WHICH message caused a
+    // needsReauthAt stamp either (lib/posts/needs-reauth.ts stores only the
+    // timestamp) — a durable fix would add that column, but lib/posts/
+    // needs-reauth.ts and prisma/schema.prisma are out of this fix's owned
+    // paths. The next-best account-scoped signal available WITHOUT a schema
+    // change: every writer of this failure class (worker/index.ts's
+    // per-target publish loop, lib/posting/batch-publish.ts, and this
+    // module's own retry failures below) embeds the SAME
+    // `${platform} @${username}` label verbatim in the ERROR message — a
+    // deterministic write-side convention, not a guess about wording. Filter
+    // at the query level on THIS account's own label so a sibling target's
+    // failure on the same post can never be picked up here.
+    const accountLabel = `${account.platform} @${account.username}`;
     const recentErrors = await prisma.postLog
       .findMany({
-        where: { scheduledPostId: postId, level: "ERROR" },
+        where: {
+          scheduledPostId: postId,
+          level: "ERROR",
+          message: { contains: accountLabel },
+        },
         orderBy: { createdAt: "desc" },
         take: 10,
         select: { message: true },
       })
       .catch(() => [] as { message: string }[]);
-    const hardFailure = recentErrors.find((l) =>
-      isHardCredentialFailureMessage(l.message),
+
+    // STALE-LATCH ESCAPE HATCH (2026-07-29): the never-granted-Page-permission
+    // shape is TRANSIENT — Meta/PFM self-heals it on ~58% of retries with no
+    // reconnect involved at all (see session-invalidated.ts's
+    // NEVER_GRANTED_PAGE_PERMISSION comment for the production evidence) — so
+    // `needsReauthAt` being set is not proof THIS retry would fail the same
+    // way again. An explicit retry whose most-recent RECORDED-EVIDENCE ERROR
+    // is this class alone must be allowed to actually hit the provider
+    // instead of being refused by a flag that may be stale. Any OTHER
+    // classified hard failure (or no classifiable evidence at all) still
+    // refuses fast below, exactly as before — this narrows the guard to stop
+    // refusing on THIS class, it does not remove the guard.
+    //
+    // BUG THIS FIXES (2026-07-29 follow-up, production-reproduced): recentErrors[0]
+    // is almost always worker/index.ts's own batch SUMMARY line
+    // (summarizePublishOutcome via `log(summary.level, summary.message)`),
+    // written AFTER the per-target failure log — it's ERROR-level whenever
+    // `failed > 0` and contains no provider text, so it can never match any
+    // classifier. That made the hatch inert: measured across all posts that
+    // ever logged this error class, it opened on 0 of the accounts actually
+    // latched by it. Fix: skip past summary-shaped rows to find the NEWEST
+    // REAL (non-summary) error, then classify only that one row.
+    //
+    // Deliberately NOT a naive `.some()` over all `take: 10` rows: that would
+    // let an OLD never-granted-Page-permission error re-open the hatch even
+    // though a NEWER, genuinely terminal failure has since latched the
+    // account for real (session invalidated / dead refresh token) — wasting a
+    // real provider call on a dead credential. Skipping only the
+    // mechanically-recognizable summary rows (isPublishSummaryMessage, kept
+    // next to the templates that generate them in publish-summary.ts) and
+    // then testing just the newest remaining row preserves the hatch's
+    // original intent — "the account's MOST RECENT real failure is this
+    // transient class" — instead of widening it to "any of the last 10".
+    const mostRecentRealError = recentErrors.find(
+      (l) => !isPublishSummaryMessage(l.message),
     );
-    return {
-      ok: false,
-      status: 400,
-      error: reauthActionMessage(
-        account.platform,
-        account.username,
-        hardFailure?.message ?? null,
-      ),
-    };
+    const isStaleTransientLatch =
+      mostRecentRealError != null &&
+      isNeverGrantedPagePermissionMessage(mostRecentRealError.message);
+
+    if (!isStaleTransientLatch) {
+      const hardFailure = recentErrors.find((l) =>
+        isHardCredentialFailureMessage(l.message),
+      );
+      return {
+        ok: false,
+        status: 400,
+        error: reauthActionMessage(
+          account.platform,
+          account.username,
+          hardFailure?.message ?? null,
+        ),
+      };
+    }
+    // Fall through — attempt the retry for real instead of refusing.
   }
 
   // Provider-eligibility guard — mirror the worker publish loop. DIRECT

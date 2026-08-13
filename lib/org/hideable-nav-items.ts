@@ -35,6 +35,7 @@ export interface HideableNavItem {
  *  `brandNavigation`). Order matches the nav's own top-to-bottom order. */
 export const BRAND_HIDEABLE_NAV_ITEMS: HideableNavItem[] = [
   { key: "course", label: "Course" },
+  { key: "resources", label: "Resources" },
   { key: "payments", label: "Creator Payments" },
   { key: "team", label: "Team" },
   { key: "editors", label: "Editors" },
@@ -45,6 +46,7 @@ export const BRAND_HIDEABLE_NAV_ITEMS: HideableNavItem[] = [
  *  `communityNavigation`). Order matches the nav's own top-to-bottom order. */
 export const COMMUNITY_HIDEABLE_NAV_ITEMS: HideableNavItem[] = [
   { key: "course", label: "Course" },
+  { key: "resources", label: "Resources" },
   { key: "leaderboard", label: "Leaderboard" },
   { key: "team", label: "Team" },
   { key: "editors", label: "Editors" },

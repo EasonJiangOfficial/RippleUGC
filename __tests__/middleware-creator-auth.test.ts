@@ -14,10 +14,16 @@
  * impersonation session is present (rc_impersonate cookie), the guard must let
  * them through so they can browse the impersonated creator's app.
  */
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, beforeAll } from "vitest";
 import { NextRequest } from "next/server";
 import { IMPERSONATION_COOKIE } from "@/lib/community/cookie";
-import { ADMIN_IMPERSONATION_COOKIE } from "@/lib/admin/impersonation-cookie";
+
+process.env.NEXTAUTH_SECRET = "test-secret-for-middleware-creator-auth-tests";
+
+import {
+  ADMIN_IMPERSONATION_COOKIE,
+  signAdminImpersonationToken,
+} from "@/lib/admin/impersonation-cookie";
 
 const mockGetToken = vi.hoisted(() => vi.fn());
 
@@ -26,6 +32,21 @@ vi.mock("next-auth/jwt", () => ({
 }));
 
 import { middleware } from "@/middleware";
+
+/**
+ * A GENUINE admin act-as cookie value. Middleware verifies the signature +
+ * audience (the C1 fix), so a placeholder string no longer exempts anything —
+ * see __tests__/middleware-admin-impersonation-forgery.test.ts.
+ */
+let SIGNED = "";
+
+beforeAll(async () => {
+  SIGNED = await signAdminImpersonationToken({
+    sessionId: "audit-row-1",
+    adminId: "admin-1",
+    targetUserId: "target-1",
+  });
+});
 
 function reqFor(path: string, cookie?: string): NextRequest {
   const headers = cookie ? { cookie } : undefined;
@@ -74,11 +95,12 @@ describe("middleware — creator route auth", () => {
   it("lets a BRAND-role ADMIN through a creator page while an admin act-as session is live", async () => {
     mockGetToken.mockResolvedValue({ role: "BRAND", adminRole: "ADMIN" });
     const res = await middleware(
-      reqFor("/dashboard", `${ADMIN_IMPERSONATION_COOKIE}=signed.jwt.token`),
+      reqFor("/dashboard", `${ADMIN_IMPERSONATION_COOKIE}=${SIGNED}`),
     );
-    // The admin_impersonation cookie exempts the BRAND guard the same way the
-    // community View-as cookie does — Edge-safe presence check only; the full
-    // trust chain runs in the server guards.
+    // A VERIFIED admin_impersonation cookie exempts the BRAND guard the same
+    // way the community View-as cookie does. Middleware proves only that the
+    // token is ours (signature + audience); the rest of the trust chain
+    // (adminId binding, DB admin re-check, live audit row) runs server-side.
     expect(res.headers.get("location")).toBeNull();
     expect(res.status).toBe(200);
   });
@@ -91,7 +113,7 @@ describe("middleware — creator route auth", () => {
     const req = new NextRequest(
       new Request("https://app.test/api/posts", {
         method: "POST",
-        headers: { cookie: `${ADMIN_IMPERSONATION_COOKIE}=signed.jwt.token` },
+        headers: { cookie: `${ADMIN_IMPERSONATION_COOKIE}=${SIGNED}` },
       }),
     );
     const res = await middleware(req);
@@ -104,7 +126,7 @@ describe("middleware — editor + VA route auth under admin act-as", () => {
   it("lets a non-editor through /editor while an admin act-as cookie is present", async () => {
     mockGetToken.mockResolvedValue({ role: "CREATOR", adminRole: "ADMIN" });
     const res = await middleware(
-      reqFor("/editor", `${ADMIN_IMPERSONATION_COOKIE}=signed.jwt.token`),
+      reqFor("/editor", `${ADMIN_IMPERSONATION_COOKIE}=${SIGNED}`),
     );
     expect(res.headers.get("location")).toBeNull();
     expect(res.status).toBe(200);
@@ -113,7 +135,7 @@ describe("middleware — editor + VA route auth under admin act-as", () => {
   it("lets a non-VA through /va while an admin act-as cookie is present", async () => {
     mockGetToken.mockResolvedValue({ role: "CREATOR", adminRole: "ADMIN" });
     const res = await middleware(
-      reqFor("/va", `${ADMIN_IMPERSONATION_COOKIE}=signed.jwt.token`),
+      reqFor("/va", `${ADMIN_IMPERSONATION_COOKIE}=${SIGNED}`),
     );
     expect(res.headers.get("location")).toBeNull();
     expect(res.status).toBe(200);
@@ -142,7 +164,7 @@ describe("middleware — editor + VA route auth under admin act-as", () => {
       teamMemberships: [{ role: "EDITOR", orgType: "BRAND" }],
     });
     const res = await middleware(
-      reqFor("/dashboard", `${ADMIN_IMPERSONATION_COOKIE}=signed.jwt.token`),
+      reqFor("/dashboard", `${ADMIN_IMPERSONATION_COOKIE}=${SIGNED}`),
     );
     expect(res.headers.get("location")).toBeNull();
     expect(res.status).toBe(200);

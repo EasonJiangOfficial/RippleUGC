@@ -69,6 +69,16 @@ vi.mock("@/lib/oauth-popup", () => ({
     }
     return { mode: "popup" as const, window: win };
   },
+  // Real semantics, not a stub: the 90s spinner cap consults this to tell a
+  // still-open popup (user mid-consent) from an abandoned/severed one. Stubbing
+  // it either way would make the cap tests vacuous.
+  isPopupDefinitelyOpen: (popup: Window | null) => {
+    try {
+      return popup !== null && popup.closed === false;
+    } catch {
+      return false;
+    }
+  },
 }));
 
 // Mutable so a test can simulate landing on /accounts?success=<platform>
@@ -79,7 +89,7 @@ let searchParamsString = "";
 // does this too (it's stable across re-renders unless the URL actually
 // changes). Without this, `new URLSearchParams(...)` on every call
 // manufactures a fresh object reference every render; the page's
-// `useEffect(..., [searchParams])` (app/accounts/page.tsx) then sees a
+// `useEffect(..., [searchParams])` (components/accounts/AccountsContent.tsx) then sees a
 // "changed" dependency on EVERY render and re-fires unconditionally —
 // fetchAccounts() -> setAccounts() -> re-render -> new reference -> re-fire,
 // forever. Real timers + `waitFor` mask this (a test only needs its
@@ -113,18 +123,20 @@ vi.mock("@/lib/toast-context", () => ({
 }));
 
 // framer-motion: render plain elements so animations don't interfere.
+// A single stable component reused across renders — a `Proxy` `get` trap
+// that manufactures a NEW component on every access hands React a different
+// type each render, forcing a remount of everything below it (detaches any
+// element reference a test is mid-interaction with, e.g. a captured modal
+// button). See AccountsContent.connect-dropdown.test.tsx's mock docblock for
+// the traced repro.
 vi.mock("framer-motion", async () => {
   const ReactMod = await import("react");
+  const Stub = ReactMod.forwardRef(
+    ({ children }: Record<string, unknown>, ref: unknown) =>
+      ReactMod.createElement("div", { ref }, children as React.ReactNode),
+  );
   return {
-    motion: new Proxy(
-      {},
-      {
-        get:
-          () =>
-          ({ children }: Record<string, unknown>) =>
-            ReactMod.createElement("div", {}, children as React.ReactNode),
-      },
-    ),
+    motion: new Proxy({}, { get: () => Stub }),
     AnimatePresence: ({ children }: { children: React.ReactNode }) => children,
   };
 });
@@ -139,12 +151,18 @@ vi.mock("@/components/engagement/BatchLinkCookiesModal", () => ({
 // NOTE: vi.mock is hoisted above all top-level consts, so the timing
 // literals must be inlined inside the factory (referencing an outer const
 // would throw "cannot access before initialization").
+// Spy on the `connect_timeout` beacon so the cap's METRIC — not just its
+// toast — is assertable. Hoisted so the mock factory below can close over it.
+const reportConnectTimeoutSpy = vi.hoisted(() => vi.fn());
+
 vi.mock("@/lib/oauth-connect-helpers", async () => {
   const actual = await vi.importActual<
     typeof import("@/lib/oauth-connect-helpers")
   >("@/lib/oauth-connect-helpers");
   return {
     ...actual,
+    reportConnectTimeout: (...args: unknown[]) =>
+      reportConnectTimeoutSpy(...args),
     CONNECT_POLL_INTERVAL_MS: 15,
     CONNECT_POPUP_CLOSED_GRACE_MS: 5,
     CONNECT_SPINNER_CAP_MS: 400,
@@ -159,7 +177,29 @@ vi.mock("@/lib/oauth-connect-helpers", async () => {
 // test-body waitFor timeout (must outlast the cap so we observe it fire).
 const TEST_CAP_MS = 400;
 
-import AccountsPage from "@/app/accounts/page";
+// The default export was dropped when this became a modal body rather
+// than a route (Auto Poster redesign, D5). Alias the NAMED export so the
+// rest of the file — which renders `<AccountsPage />` — is unchanged.
+import { AccountsContent as AccountsPage } from "@/components/accounts/AccountsContent";
+
+/**
+ * Opens the "Connect account" dropdown and selects Instagram — the direct
+ * replacement for this file's old `screen.getByText("Connect Instagram")`
+ * button (collapsed into the dropdown per the owner's 2026-08-03 request).
+ *
+ * Uses `fireEvent.keyDown(trigger, { key: "Enter" })` rather than a
+ * pointer-based open: Radix's `DropdownMenuTrigger` opens on `onPointerDown`
+ * / `onKeyDown`, NOT `onClick` — a plain `fireEvent.click` never opens it.
+ * Keyboard-driven open is also the one interaction path that stays
+ * `act()`-synchronous under this file's fake-timer test, where a `userEvent`
+ * pointer sequence would need its own timer-advance wiring.
+ */
+function openConnectMenuAndSelectInstagram() {
+  const trigger = screen.getByTestId("connect-account-trigger");
+  trigger.focus();
+  fireEvent.keyDown(trigger, { key: "Enter" });
+  fireEvent.click(screen.getByRole("menuitem", { name: /Instagram/i }));
+}
 
 interface AccountFixture {
   id: string;
@@ -285,6 +325,27 @@ describe("Accounts page — connect-flow loading lifecycle", () => {
     vi.restoreAllMocks();
   });
 
+  /**
+   * Start a connect for `platform`.
+   *
+   * The four per-platform buttons ("Connect Instagram" and friends) were
+   * collapsed into ONE "Connect account" dropdown, so a connect is now two
+   * steps: open the menu, then pick the platform. Every assertion in this file
+   * is about what happens AFTER `startConnect` — the spinner lifecycle, the
+   * polling, the abort wiring, the mapped failure copy — none of which changed.
+   * Only the way the flow is entered did, so that is all this helper absorbs.
+   *
+   * Opened by KEYBOARD, not click: Radix's DropdownMenuTrigger opens on
+   * `pointerdown`, and jsdom does not implement PointerEvent, so a plain
+   * `fireEvent.click` on the trigger never opens the menu. Enter is a real
+   * user path and Radix handles it.
+   */
+  async function startConnectVia(platform: RegExp | string) {
+    const trigger = await screen.findByTestId("connect-account-trigger");
+    fireEvent.keyDown(trigger, { key: "Enter" });
+    fireEvent.click(await screen.findByRole("menuitem", { name: platform }));
+  }
+
   it("shows the connecting spinner IMMEDIATELY on click (before any signal)", async () => {
     const accountsRef = { current: [] as AccountFixture[] };
     installFetch(accountsRef);
@@ -292,11 +353,7 @@ describe("Accounts page — connect-flow loading lifecycle", () => {
     openOAuthPopupMock.mockReturnValue({ closed: false });
 
     render(<AccountsPage />);
-    await waitFor(() =>
-      expect(screen.getByText("Connect Instagram")).toBeInTheDocument(),
-    );
-
-    fireEvent.click(screen.getByText("Connect Instagram"));
+    await startConnectVia(/instagram/i);
     // A warmed-up-account warning modal now interposes before OAuth — confirm it.
     fireEvent.click(screen.getByText(/I understand/i));
 
@@ -310,21 +367,26 @@ describe("Accounts page — connect-flow loading lifecycle", () => {
   it("ALWAYS clears the connecting spinner via the hard cap if no signal ever arrives", async () => {
     const accountsRef = { current: [] as AccountFixture[] };
     installFetch(accountsRef);
-    openOAuthPopupMock.mockReturnValue({ closed: false }); // popup stays open forever
+    // A COOP-SEVERED handle: reading `.closed` throws, so the opener cannot
+    // prove the popup is still open. This is the population the cap exists for
+    // — no OAuth signal will ever arrive and nothing else can clear the
+    // spinner — so the cap must fall through and fire. (An OPEN popup is a
+    // different case entirely; see the test below.)
+    openOAuthPopupMock.mockReturnValue({
+      get closed(): boolean {
+        throw new Error("COOP-severed handle");
+      },
+    });
 
     render(<AccountsPage />);
-    await waitFor(() =>
-      expect(screen.getByText("Connect Instagram")).toBeInTheDocument(),
-    );
-
-    fireEvent.click(screen.getByText("Connect Instagram"));
+    await startConnectVia(/instagram/i);
     // A warmed-up-account warning modal now interposes before OAuth — confirm it.
     fireEvent.click(screen.getByText(/I understand/i));
     expect(
       screen.getByText(/Connecting Instagram account/i),
     ).toBeInTheDocument();
 
-    // No oauth signal, popup never closes → only the hard cap can save us.
+    // No oauth signal, handle unreadable → only the hard cap can save us.
     // It must clear the spinner — no infinite spinner.
     await waitFor(
       () =>
@@ -333,6 +395,55 @@ describe("Accounts page — connect-flow loading lifecycle", () => {
         ).not.toBeInTheDocument(),
       { timeout: TEST_CAP_MS + 1_000 },
     );
+
+    // …and it must SAY SO. Clearing the spinner in silence (the original
+    // behaviour) put the page back exactly as it was before the click, with no
+    // account and no explanation — the literal "I pressed connect and nothing
+    // happened" report. The copy must be honest about uncertainty: at the cap
+    // we cannot tell an abandoned connect from a successful one whose opener
+    // COOP severed, so it must NOT assert failure.
+    await waitFor(() =>
+      expect(toastError).toHaveBeenCalledWith(
+        expect.stringContaining("didn't hear back from Instagram"),
+      ),
+    );
+    const capMessage = toastError.mock.calls.at(-1)![0] as string;
+    expect(capMessage).toContain("refresh this page");
+    expect(capMessage.toLowerCase()).not.toContain("failed");
+
+    // …and it must be COUNTABLE — this is the population the metric exists for.
+    expect(reportConnectTimeoutSpy).toHaveBeenCalledWith("instagram");
+  });
+
+  it("does NOT fire the cap while the popup is provably still open — a slow consent is not an abandoned connect", async () => {
+    const accountsRef = { current: [] as AccountFixture[] };
+    installFetch(accountsRef);
+    // Popup readable and OPEN: the user is still on the PFM interstitial /
+    // Meta login / reCAPTCHA / 2FA. This routinely runs past the 90s cap and
+    // is precisely the slow path the connect telemetry exists to observe.
+    openOAuthPopupMock.mockReturnValue({ closed: false });
+
+    render(<AccountsPage />);
+    await startConnectVia(/instagram/i);
+    fireEvent.click(screen.getByText(/I understand/i));
+    expect(
+      screen.getByText(/Connecting Instagram account/i),
+    ).toBeInTheDocument();
+
+    // Sit well past the cap with the popup still open.
+    await new Promise((r) => setTimeout(r, TEST_CAP_MS + 250));
+
+    // The spinner must SURVIVE: the attempt is visibly in flight, and the user
+    // is about to finish. Clearing it here would put the page back exactly as
+    // it was before the click while the consent screen is still up.
+    expect(
+      screen.getByText(/Connecting Instagram account/i),
+    ).toBeInTheDocument();
+    // No red error for a connect that has not failed...
+    expect(toastError).not.toHaveBeenCalled();
+    // ...and no `connect_timeout` beacon. Counting live popups would poison
+    // the very metric that exists to size the abandonment population.
+    expect(reportConnectTimeoutSpy).not.toHaveBeenCalled();
   });
 
   it("renders the account BEFORE posts finish syncing, then re-fetches until the count lands", async () => {
@@ -341,11 +452,7 @@ describe("Accounts page — connect-flow loading lifecycle", () => {
     openOAuthPopupMock.mockReturnValue({ closed: false });
 
     render(<AccountsPage />);
-    await waitFor(() =>
-      expect(screen.getByText("Connect Instagram")).toBeInTheDocument(),
-    );
-
-    fireEvent.click(screen.getByText("Connect Instagram"));
+    await startConnectVia(/instagram/i);
     // A warmed-up-account warning modal now interposes before OAuth — confirm it.
     fireEvent.click(screen.getByText(/I understand/i));
     expect(
@@ -411,11 +518,7 @@ describe("Accounts page — connect-flow loading lifecycle", () => {
     forceRedirectMobile = true;
 
     render(<AccountsPage />);
-    await waitFor(() =>
-      expect(screen.getByText("Connect Instagram")).toBeInTheDocument(),
-    );
-
-    fireEvent.click(screen.getByText("Connect Instagram"));
+    await startConnectVia(/instagram/i);
     // The warmup-warning modal interposes before OAuth — confirm to proceed.
     fireEvent.click(screen.getByText(/I understand/i));
 
@@ -468,10 +571,17 @@ describe("Accounts page — connect-flow loading lifecycle", () => {
       await act(async () => {
         await vi.advanceTimersByTimeAsync(0);
       });
-      const connectBtn = screen.getByText("Connect Instagram");
-
+      // Inlined rather than using `startConnectVia`: this test runs on FAKE
+      // timers, and that helper's `findBy*` queries poll on real timers, so
+      // they never resolve here. Synchronous `getBy*` is correct under fake
+      // timers — the menu renders in the same act() flush that opens it.
       await act(async () => {
-        fireEvent.click(connectBtn);
+        fireEvent.keyDown(screen.getByTestId("connect-account-trigger"), {
+          key: "Enter",
+        });
+      });
+      await act(async () => {
+        fireEvent.click(screen.getByRole("menuitem", { name: /instagram/i }));
       });
       await act(async () => {
         fireEvent.click(screen.getByText(/I understand/i));
@@ -545,7 +655,7 @@ describe("Accounts page — connect-flow loading lifecycle", () => {
 
     const { unmount } = render(<AccountsPage />);
     await waitFor(() =>
-      expect(screen.getByText("Connect Instagram")).toBeInTheDocument(),
+      expect(screen.getByTestId("connect-account-trigger")).toBeInTheDocument(),
     );
 
     // Isolate the exact-match "/api/accounts" GETs the mount effect makes
@@ -682,7 +792,7 @@ describe("Accounts page — connect-flow loading lifecycle", () => {
 
       render(<AccountsPage />);
       await waitFor(() =>
-        expect(screen.getByText("Connect Instagram")).toBeInTheDocument(),
+        expect(screen.getByTestId("connect-account-trigger")).toBeInTheDocument(),
       );
 
       fireEvent(
@@ -717,7 +827,7 @@ describe("Accounts page — connect-flow loading lifecycle", () => {
 
       render(<AccountsPage />);
       await waitFor(() =>
-        expect(screen.getByText("Connect Instagram")).toBeInTheDocument(),
+        expect(screen.getByTestId("connect-account-trigger")).toBeInTheDocument(),
       );
 
       fireEvent(

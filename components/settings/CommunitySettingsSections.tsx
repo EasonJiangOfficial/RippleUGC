@@ -27,6 +27,7 @@ import { CreatorAlertEmailCard } from "@/components/settings/CreatorAlertEmailCa
 import { VisibilitySettingsCard } from "@/components/settings/VisibilitySettingsCard";
 import { FeaturesSettingsCard } from "@/components/settings/FeaturesSettingsCard";
 import { MemberDashboardVisibilityCard } from "@/components/settings/MemberDashboardVisibilityCard";
+import { MemberBlocksSettingsCard } from "@/components/settings/MemberBlocksSettingsCard";
 import { MemberStatusSettings } from "@/components/settings/MemberStatusSettings";
 import { TrackerPhaseSettings } from "@/components/settings/TrackerPhaseSettings";
 import { SidebarItemsSettingsCard } from "@/components/settings/SidebarItemsSettingsCard";
@@ -645,6 +646,12 @@ export function CommunitySettingsSections({ isOwner = true }: { isOwner?: boolea
       {/* ── Member dashboard (Roadmap / To-dos + Weekly goals visibility) ── */}
       {/* Owner-only: all three fields are in the community route's allowlist. */}
       <MemberDashboardVisibilityCard endpoint="/api/community/settings" disabled={disabled} />
+
+      {/* ── Member blocks (which blocks members see on the community page) ── */}
+      {/* Owner-only: hiddenMemberBlocks is in the community route's owner-only
+          field allowlist. Sits directly under Member dashboard because the
+          "Show community analytics to members" toggle there is its master. */}
+      <MemberBlocksSettingsCard endpoint="/api/community/settings" disabled={disabled} />
 
       {/* ── Member statuses (custom card statuses) ─────────────────── */}
       {/* Manager-OK: /api/org/member-statuses uses requireOrgSession (owner OR

@@ -42,6 +42,7 @@ import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { resolveActingUserId } from "@/lib/community/acting-user";
 import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
+import { isMemberBlockHidden } from "@/lib/org/member-blocks";
 
 /** How the caller is attached to a program org. */
 export type CreatorProgramRelation = "MEMBER" | "OWNER" | "STAFF";
@@ -52,6 +53,23 @@ export interface CreatorProgramRow {
   orgType: string | null;
   roadmapEnabled: boolean;
   opportunitiesEnabled: boolean;
+  /**
+   * Member-view BLOCK state for the Course tab (owner, 2026-08-08 — "allow
+   * managers to turn off or on what blocks students see"). RESOLVED server-side
+   * through the shared reconciler (lib/org/member-blocks.ts) so the sidebar
+   * never re-derives the precedence rule, and so the raw hidden-key array is
+   * not shipped. False → CreatorProgramNav drops the "Course" deep link, exactly
+   * as it already drops Roadmap/Opportunities for their master toggles.
+   */
+  courseEnabled: boolean;
+  /**
+   * Org-level To-Dos + Weekly Goals MASTER toggle
+   * (`User.todosAndWeeklyGoalsEnabled`, owner 2026-08-09). False →
+   * CreatorProgramNav drops BOTH deep links, exactly as it already drops
+   * Roadmap/Opportunities/Course for their own gates — otherwise the sidebar
+   * would keep pointing `?tab=todos` at a tab bar that no longer has the tab.
+   */
+  todosAndWeeklyGoalsEnabled: boolean;
   relation: CreatorProgramRelation;
 }
 
@@ -63,6 +81,13 @@ const ORG_SELECT = {
   orgType: true,
   roadmapEnabled: true,
   opportunitiesEnabled: true,
+  // Per-block member visibility (owner, 2026-08-08). Both columns the shared
+  // reconciler needs; neither is serialized — only the resolved `courseEnabled`
+  // boolean is.
+  hiddenMemberBlocks: true,
+  showMemberCommunityAnalytics: true,
+  // To-Dos + Weekly Goals MASTER toggle (owner, 2026-08-09).
+  todosAndWeeklyGoalsEnabled: true,
 } as const;
 
 type OrgRow = {
@@ -72,6 +97,9 @@ type OrgRow = {
   orgType: string | null;
   roadmapEnabled: boolean;
   opportunitiesEnabled: boolean;
+  hiddenMemberBlocks?: string[] | null;
+  showMemberCommunityAnalytics?: boolean | null;
+  todosAndWeeklyGoalsEnabled?: boolean | null;
 };
 
 /**
@@ -96,6 +124,10 @@ function toRow(org: OrgRow, relation: CreatorProgramRelation): CreatorProgramRow
     orgType: org.orgType,
     roadmapEnabled: org.roadmapEnabled,
     opportunitiesEnabled: org.opportunitiesEnabled,
+    courseEnabled: !isMemberBlockHidden(org, "course"),
+    // Fail OPEN on a null/absent column (a pre-migration or cached row): the
+    // owner's directive is that these tabs default ON.
+    todosAndWeeklyGoalsEnabled: org.todosAndWeeklyGoalsEnabled !== false,
     relation,
   };
 }

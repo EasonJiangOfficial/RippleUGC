@@ -141,6 +141,68 @@ export const RATE_TABLE: readonly RateEntry[] = [
     effectiveDate: "2026-07-17",
     version: 1,
   },
+  // OpenAI gpt-5.6-luna chat — $0.20 / 1M input tokens, $1.20 / 1M output
+  // tokens (SHORT-context standard tier).
+  //
+  // ⚠️ THESE TWO NUMBERS WERE WRONG ONCE ALREADY. The first version of this
+  // row said $1.00 / $6.00, taken from a third-party model-index summary
+  // (artificialanalysis.ai) rather than from OpenAI. That is exactly 5x the
+  // real price, and a rate table that is 5x high is not a rounding error —
+  // it would have overstated the cost dashboard for the whole Ask feature.
+  // Corrected against the primary source: developers.openai.com/api/docs/
+  // pricing, fetched 2026-07-31, which lists the family as sol $5.00/$30.00,
+  // terra $2.00/$12.00, luna $0.20/$1.20. Luna's numbers also satisfy the
+  // family's internal 1:6 input:output ratio, which the bogus pair happened
+  // to satisfy too — so the ratio is NOT a check that would have caught it.
+  // Price this row from OpenAI's own pricing page or not at all.
+  //
+  // ⚠️ SHORT CONTEXT ONLY — a KNOWN, BOUNDED UNDER-REPORT. OpenAI tiers
+  // gpt-5.6 by context length: luna long-context is $0.40 in / $1.80 out.
+  // `findRate` is keyed on (provider, operation, model, unit) and has no
+  // context-length dimension, so a long-context ask is under-priced here by
+  // up to 2x on input and 1.5x on output. Short context is the common case
+  // and this stays the honest default; adding a context dimension to the
+  // rate model is a separate change. This under-report is deliberate and
+  // bounded — it is recorded here so nobody later reads the dashboard as
+  // exact. (The web_search row below carries a second, larger under-report
+  // of the same kind; see its note.)
+  //
+  // Added 2026-07-31: the Inspiration Ask research agent moved off
+  // gpt-4o-mini onto gpt-5.6-luna @ `reasoning: { effort: "max" }` (owner:
+  // "for the research agent use gpt 5.6 luna on max" — see
+  // worker/inspiration-ask.ts's ASK_MODEL docstring). Without this row,
+  // worker/inspiration-ask.ts:275-300's `meterUsage({ model: ASK_MODEL, ... })`
+  // calls would meter against a model `findRate` cannot resolve, and
+  // costUsageRows prices an unrated row at exactly ZERO — silently zeroing
+  // out the cost dashboard for the most expensive feature on the platform.
+  // NOTE: `max` reasoning bills its reasoning tokens as part of the OUTPUT
+  // token count, so this output rate is charged against far more tokens per
+  // ask than gpt-4o-mini ever was. That token-VOLUME increase — not the
+  // per-token price — is where the real cost of this swap lives: per token
+  // luna is actually CHEAPER on input than gpt-4o-mini ($0.20 vs $0.15 is
+  // 1.33x) and 2x on output ($1.20 vs $0.60).
+  {
+    provider: "openai",
+    operation: "chat",
+    model: "gpt-5.6-luna",
+    unit: "input_token",
+    centsPerUnit: centsPer(20, BigInt(1_000_000)),
+    source:
+      "https://developers.openai.com/api/docs/pricing (gpt-5.6-luna short-context input, $0.20/1M, fetched 2026-07-31)",
+    effectiveDate: "2026-07-31",
+    version: 1,
+  },
+  {
+    provider: "openai",
+    operation: "chat",
+    model: "gpt-5.6-luna",
+    unit: "output_token",
+    centsPerUnit: centsPer(120, BigInt(1_000_000)),
+    source:
+      "https://developers.openai.com/api/docs/pricing (gpt-5.6-luna short-context output, $1.20/1M, fetched 2026-07-31)",
+    effectiveDate: "2026-07-31",
+    version: 1,
+  },
   // Groq whisper-large-v3-turbo — $0.04 / audio-hour (see
   // lib/groq-transcription.ts docstring), i.e. 4 cents / 3600 seconds.
   {
@@ -205,6 +267,52 @@ export const RATE_TABLE: readonly RateEntry[] = [
     effectiveDate: "2026-07-17",
     version: 1,
   },
+  // OpenAI hosted `web_search` tool — billed PER CALL, entirely separately from
+  // token usage, and on a generative-tier Ask it typically dominates the
+  // request's real cost.
+  //
+  // Added 2026-07-29 after a cross-review found the unit was metered
+  // (worker/inspiration-ask.ts records `unit: "web_search_call"`) but had NO
+  // rate entry, and `costUsageRows` prices an unrated row at exactly ZERO. A
+  // metered-but-unpriced unit is the worst of both worlds: it looks accounted
+  // for while contributing nothing to the cost dashboard.
+  //
+  // EXPOSURE TO DATE IS NIL, measured: a read-only production query on
+  // 2026-07-29 found ZERO `UsageMonthly` rows with `unit = "web_search_call"`
+  // (and all 8 units that DO have rows are rated), so no past month's dashboard
+  // figure was understated by this. The fix is forward-looking.
+  //
+  // The model is the empty-string wildcard on purpose: the tool is priced per
+  // call by tier, not per chat model, so a future model swap on the Ask path
+  // must not silently fall back to unrated/$0 again.
+  //
+  // RE-VERIFIED 2026-07-31 for the gpt-5.6-luna @ max swap (owner: "for the
+  // research agent use gpt 5.6 luna on max"), per the instruction on the
+  // original source comment above. Finding: OpenAI's current Responses API
+  // web_search pricing is tiered by REASONING vs NON-REASONING model, not by
+  // "mini vs full" as this row's original comment assumed — reasoning models
+  // (the gpt-5.x family, including gpt-5.6-luna, and the o-series) are
+  // $10/1k calls with search-content tokens billed at the calling model's
+  // own token rate; non-reasoning models are $25/1k calls with search-
+  // content tokens free (developers.openai.com/api/docs/pricing, fetched
+  // 2026-07-31). gpt-5.6-luna IS a reasoning model, so this row's $10/1k
+  // rate is UNCHANGED and correctly applies going forward — no rate edit
+  // needed. Flagging a pre-existing, out-of-scope gap this surfaced: this
+  // row only meters the flat per-call fee, never the ~8k search-content
+  // input tokens OpenAI bills per call at the model's token rate, so actual
+  // web_search cost is understated for every tier, before and after this
+  // model swap alike.
+  {
+    provider: "openai",
+    operation: "chat",
+    model: "",
+    unit: "web_search_call",
+    centsPerUnit: centsPer(1000, BigInt(1000)), // $10 / 1,000 calls = 1 cent/call
+    source:
+      "https://openai.com/api/pricing/ (Responses API hosted web_search tool, gpt-4o/gpt-4o-mini tier, $10/1k calls, 2026-07) — RE-VERIFY on any model change",
+    effectiveDate: "2026-07-17",
+    version: 1,
+  },
 ];
 
 /**
@@ -263,7 +371,24 @@ export interface CostedRow extends UsageQuantityRow {
  * A row with no matching rate costs 0 and is marked `rated: false` — it never
  * throws, so one unknown (provider, operation, model, unit) combination can't
  * take down the whole aggregation.
+ *
+ * ─── Unrated rows are LOUD (2026-07-29) ─────────────────────────────────────
+ * Costing an unknown unit at zero is the correct arithmetic — inventing a price
+ * would be worse — but it used to happen in complete silence, which is how
+ * the OpenAI `web_search_call` unit sat metered-but-unpriced without anyone
+ * noticing. This is a cost-REPORTING path, so it must never throw; instead each
+ * distinct unrated (provider, operation, model, unit) combination logs a warning
+ * ONCE per process. Deduplication matters: the admin cost page costs every row
+ * for every user, so an un-deduped warning would print thousands of times per
+ * request and get filtered out as noise — exactly the outcome that hides it.
  */
+const warnedUnratedUnits = new Set<string>();
+
+/** Reset the once-per-process unrated-unit warning dedupe. Tests only. */
+export function __resetUnratedWarnings(): void {
+  warnedUnratedUnits.clear();
+}
+
 export function costUsageRows(
   rows: readonly UsageQuantityRow[],
   asOf: Date = new Date(),
@@ -271,6 +396,17 @@ export function costUsageRows(
   return rows.map((row) => {
     const rate = findRate(row.provider, row.operation, row.model, row.unit, asOf);
     if (!rate) {
+      const key = [row.provider, row.operation, row.model, row.unit].join("|");
+      if (!warnedUnratedUnits.has(key)) {
+        warnedUnratedUnits.add(key);
+        console.warn(
+          "[cost-model] UNRATED usage unit priced at $0.00 - add a " +
+            "RATE_TABLE entry: provider=" + row.provider +
+            " operation=" + row.operation +
+            " model=" + (row.model || "(none)") +
+            " unit=" + row.unit,
+        );
+      }
       return { ...row, rated: false, costCents: ZERO };
     }
     return { ...row, rated: true, costCents: multiplyRational(row.quantity, rate.centsPerUnit) };

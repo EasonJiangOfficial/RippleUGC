@@ -6,14 +6,17 @@
  *
  * WHY THIS FILE EXISTS — it breaks a value-level import cycle, not a style
  * preference. `AskPanel` renders `AskPanelFullPage` (the expanded takeover),
- * and `AskPanelFullPage` imported `AnswerWithCitations` / `SUGGESTIONS` /
- * `relativeTime` — VALUES, not just types — back from `AskPanel`. That mutual
- * `import` makes the two modules a strongly-connected component in the bundle
- * graph, so whichever the bundler evaluates second reads a `const` binding
- * from a partner that has not finished evaluating: a temporal dead zone,
- * observed in production as `ReferenceError: Cannot access '<minified>' before
- * initialization` (client/runtime CLIENT_UNHANDLED_REJECTION). Both partners
- * now import this leaf, which imports neither of them.
+ * and `AskPanelFullPage` imported `AnswerWithCitations` / `SUGGESTIONS`
+ * (the old fixed suggestion list, since replaced by `buildAskSuggestions`
+ * below) / `relativeTime` — VALUES, not just types — back from `AskPanel`.
+ * That mutual `import` makes the two modules a strongly-connected component
+ * in the bundle graph, so whichever the bundler evaluates second reads a
+ * `const` binding from a partner that has not finished evaluating: a
+ * temporal dead zone, observed in production as `ReferenceError: Cannot
+ * access '<minified>' before initialization` (client/runtime
+ * CLIENT_UNHANDLED_REJECTION). Both partners now import this leaf, which
+ * imports neither of them — `buildAskSuggestions` stays a PURE function here
+ * for the same reason; the fetching that feeds it lives only in `AskPanel`.
  *
  * `components/inspiration/__tests__/no-import-cycles.test.ts` fails the build
  * if a cycle is reintroduced.
@@ -29,7 +32,8 @@ import {
   cloneElement,
 } from "react";
 import type { ReactNode } from "react";
-import { Copy, Check } from "lucide-react";
+import { Copy, Check, ArrowUpRight, AlertTriangle } from "lucide-react";
+import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import ReactMarkdown from "react-markdown";
 import type { Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
@@ -44,6 +48,14 @@ export interface ChatTurn {
   role: "user" | "assistant";
   text: string;
   citations?: AskCitation[];
+  /**
+   * The worker terminally FAILED this ask (row `status: "failed"`, carrying
+   * the canned apology string). Rendered through `AskFailureNotice` — never
+   * through `AnswerWithCitations`, which styled a failure exactly like a real
+   * grounded answer AND hung a full Sources rail under it, implying the agent
+   * had researched those sources and concluded nothing.
+   */
+  failed?: boolean;
 }
 
 /** A single past ask as returned by GET /api/inspiration/ask. */
@@ -55,11 +67,104 @@ export interface HistoryItem {
   createdAt: string;
 }
 
-export const SUGGESTIONS = [
-  "What hooks are working best right now?",
-  "Show me trending product unboxing videos",
-  "What formats are rising this week?",
+/**
+ * Contextual Ask suggestion chips — campaign-level, niche-level, and
+ * general, mixed together so a creator sees personalized starters alongside
+ * the always-on general ones (owner: "replace these options it should
+ * reflect the creator's campaigns they're in ... along with general ones").
+ *
+ * `buildAskSuggestions` is a PURE function (no React, no fetching) so it can
+ * be unit-tested directly and so `AskPanel` (the only fetcher — see its
+ * module doc) can compute the same list once and hand it to both the inline
+ * console and `AskPanelFullPage` as a prop, per this file's whole reason for
+ * existing (no cross-panel imports).
+ *
+ * Cap and ordering rule (pinned in
+ * `components/inspiration/__tests__/ask-shared.test.ts` — change both
+ * together):
+ *  - `ASK_SUGGESTIONS_CAP` = 5 total chips.
+ *  - The two `GENERAL_ASK_SUGGESTIONS` are always the last two slots,
+ *    reserved up front, so the row never loses its general fallback to a
+ *    creator with many campaigns/niches.
+ *  - The remaining (cap - general.length) = 3 slots are filled by a
+ *    round-robin interleave of campaign chips and niche chips (campaign
+ *    first each round: campaign[0], niche[0], campaign[1], niche[1], ...),
+ *    so a creator with several campaigns AND niches sees a MIX, not one
+ *    tier crowding the other out.
+ *  - Each campaign/niche contributes exactly ONE chip (never two) — the
+ *    phrasing alternates by that entity's own index within its tier
+ *    ("most popular vids" for even indexes, "best hooks" for odd), which is
+ *    what keeps a creator with e.g. 12 campaigns from seeing 5 chips all
+ *    naming the same campaign.
+ *  - A campaign/niche whose name is blank or whitespace-only is dropped
+ *    before indexing (so it never shifts another entity's phrasing or
+ *    produces "...for  right now?").
+ *  - The name goes in WHOLE, however long. It used to be clamped to 40 chars
+ *    with a trailing "…" *inside the sentence*, and `AskPanel` submitted that
+ *    sentence verbatim — so clicking the chip literally asked the research
+ *    agent about `"Summer Skincare Refresh — Extremely Lon… right now?"`, and
+ *    campaign scoping silently broke with it, because `matchAskCampaign`
+ *    token-matches the question against real campaign names and a mangled
+ *    name matches nothing. Long names are now clamped for DISPLAY ONLY, in
+ *    CSS, by `AskSuggestionChip` — the submitted string is always the full
+ *    question.
+ *  - Zero campaigns AND zero niches (including: still loading, or the fetch
+ *    failed) → the interleave is empty, so the function returns exactly
+ *    `GENERAL_ASK_SUGGESTIONS` — never an empty row, never a spinner.
+ */
+export interface AskSuggestionEntity {
+  name: string;
+}
+
+/** Always-available chips — shown whenever there's room, last two slots. */
+export const GENERAL_ASK_SUGGESTIONS = [
+  "What are the trending formats this week?",
+  "What are the trending hooks right now?",
 ];
+
+export const ASK_SUGGESTIONS_CAP = 5;
+
+function trimmedNames(entities: readonly AskSuggestionEntity[]): string[] {
+  return entities.map((e) => e.name.trim()).filter((name) => name.length > 0);
+}
+
+/** One chip per name, alternating phrasing by index within this tier. */
+function tierChips(names: readonly string[]): string[] {
+  return names.map((name, i) =>
+    i % 2 === 0
+      ? `What are the most popular vids for ${name} right now?`
+      : `What are the best hooks for ${name} right now?`,
+  );
+}
+
+export function buildAskSuggestions({
+  campaigns = [],
+  niches = [],
+}: {
+  campaigns?: readonly AskSuggestionEntity[];
+  niches?: readonly AskSuggestionEntity[];
+}): string[] {
+  const campaignChips = tierChips(trimmedNames(campaigns));
+  const nicheChips = tierChips(trimmedNames(niches));
+
+  // Round-robin interleave: campaign[0], niche[0], campaign[1], niche[1], ...
+  const interleaved: string[] = [];
+  const rounds = Math.max(campaignChips.length, nicheChips.length);
+  for (let i = 0; i < rounds; i++) {
+    if (campaignChips[i]) interleaved.push(campaignChips[i]);
+    if (nicheChips[i]) interleaved.push(nicheChips[i]);
+  }
+
+  if (interleaved.length === 0) {
+    return GENERAL_ASK_SUGGESTIONS;
+  }
+
+  const personalSlots = ASK_SUGGESTIONS_CAP - GENERAL_ASK_SUGGESTIONS.length;
+  return [
+    ...interleaved.slice(0, Math.max(personalSlots, 0)),
+    ...GENERAL_ASK_SUGGESTIONS,
+  ].slice(0, ASK_SUGGESTIONS_CAP);
+}
 
 /** Format a date as a compact relative string (e.g. "3 min ago", "2 days ago"). */
 export function relativeTime(iso: string): string {
@@ -74,6 +179,193 @@ export function relativeTime(iso: string): string {
   if (days < 30) return `${days}d ago`;
   const months = Math.floor(days / 30);
   return `${months}mo ago`;
+}
+
+/**
+ * A suggestion chip. The chip SUBMITS `question` verbatim — the full,
+ * unmangled sentence — and clamps only what's painted, via `truncate`, with
+ * the whole question in `title` for hover. See `buildAskSuggestions`' doc for
+ * the bug this replaced (the clamped display string was being submitted as
+ * the real question, breaking campaign scoping).
+ */
+export function AskSuggestionChip({
+  question,
+  onSelect,
+}: {
+  question: string;
+  onSelect: (question: string) => void;
+}) {
+  return (
+    <button
+      type="button"
+      title={question}
+      onClick={() => onSelect(question)}
+      className="group inline-flex max-w-full items-center gap-1.5 rounded-full border border-themed px-3 py-1.5 text-xs font-medium text-themed-muted transition-colors hover:bg-themed-hover hover:text-themed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60 focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--background)]"
+    >
+      <span className="min-w-0 truncate">{question}</span>
+      <ArrowUpRight className="h-3 w-3 shrink-0 text-themed-dim transition-colors group-hover:text-blue-500" />
+    </button>
+  );
+}
+
+/** `m:ss` elapsed clock for the wait state (e.g. "0:07", "12:41"). */
+export function formatAskElapsed(ms: number): string {
+  const total = Math.max(0, Math.floor(ms / 1000));
+  const minutes = Math.floor(total / 60);
+  const seconds = total % 60;
+  return `${minutes}:${String(seconds).padStart(2, "0")}`;
+}
+
+/**
+ * Shown when the client stops watching an ask that is STILL RUNNING on the
+ * worker. Deliberately not "please try again": a retry creates a new row, a
+ * new job, and a second metered LLM call for an answer that has already been
+ * paid for and is still on its way. See lib/inspiration/ask-budgets.ts.
+ */
+export const ASK_STILL_RUNNING_NOTICE =
+  "This is taking longer than usual, so we've stopped watching for it here. The research agent is still working — the answer will appear in History when it lands. No need to ask again.";
+
+/**
+ * The honest wait state. Replaces a single static line ("Searching the trend
+ * index…") that was shown for the entire multi-minute wait and was also
+ * FALSE: retrieval completes synchronously inside the POST, before the row is
+ * even created, so by the time this renders the trend index has already been
+ * searched. What's actually happening is the metered LLM call on the worker.
+ *
+ * Carries an elapsed clock and says the page can be left, because at these
+ * runtimes (up to 18 min) leaving is the normal case, not the edge case.
+ */
+export function AskWaitingBubble({ elapsedMs }: { elapsedMs: number }) {
+  return (
+    <div className="flex justify-start">
+      <div className="w-full max-w-[95%] space-y-1.5 rounded-2xl rounded-bl-sm surface-secondary px-4 py-3">
+        <div className="flex flex-wrap items-center gap-2">
+          <RippleLoader
+            variant="inline"
+            hideLabel
+            color="current"
+            label="Researching"
+            size={16}
+          />
+          <span className="text-sm font-medium text-themed">
+            Researching your question…
+          </span>
+          <span
+            className="text-xs tabular-nums text-themed-dim"
+            aria-label="Time elapsed"
+          >
+            {formatAskElapsed(elapsedMs)}
+          </span>
+        </div>
+        <p className="text-xs leading-relaxed text-themed-muted">
+          Deep research can take several minutes. You can leave this page — the
+          answer is saved to History either way.
+        </p>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * Terminal-failure treatment. Visually distinct from an answer, and with NO
+ * Sources rail: the agent did not research those sources to this conclusion,
+ * it never got a conclusion at all.
+ */
+export function AskFailureNotice({ text }: { text: string }) {
+  return (
+    <div className="rounded-2xl rounded-bl-sm border border-[var(--color-danger)]/30 bg-[var(--color-danger)]/[0.06] px-4 py-3">
+      <p className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-[var(--color-danger)]">
+        <AlertTriangle className="h-3.5 w-3.5 shrink-0" aria-hidden />
+        Research failed
+      </p>
+      {text.trim().length > 0 && (
+        <p className="mt-1.5 text-sm leading-relaxed text-themed">{text}</p>
+      )}
+      <p className="mt-1.5 text-xs leading-relaxed text-themed-muted">
+        No answer was produced, so there are no sources to show. Asking again
+        starts a fresh research run.
+      </p>
+    </div>
+  );
+}
+
+/**
+ * The horizontal Sources carousel. Extracted from `AnswerWithCitations` so
+ * the panel can render it DURING the wait — the POST already returns the
+ * citations the answer will cite (see app/api/inspiration/ask/route.ts), and
+ * withholding them until the answer text arrived meant a multi-minute wait
+ * with nothing to look at while the sources sat in memory.
+ *
+ * `overflow-x-auto` alone clipped the third card mid-card with no affordance
+ * (macOS hides scrollbars), so a right-edge fade marks the overflow whenever
+ * there are enough cards to have any.
+ */
+export function SourcesRail({
+  citations,
+  flashIndex = null,
+}: {
+  citations: AskCitation[];
+  flashIndex?: number | null;
+}) {
+  const scrollerRef = useRef<HTMLDivElement>(null);
+  // The fade is a scroll affordance, so it must track ACTUAL overflow — a
+  // card-count heuristic paints a gradient band over empty space whenever the
+  // rail happens to fit, and misses overflow at narrow widths.
+  const [canScrollRight, setCanScrollRight] = useState(false);
+
+  useEffect(() => {
+    const el = scrollerRef.current;
+    if (!el) return;
+    const sync = () =>
+      setCanScrollRight(el.scrollWidth - el.clientWidth - el.scrollLeft > 1);
+    sync();
+    el.addEventListener("scroll", sync, { passive: true });
+    const observer =
+      typeof ResizeObserver !== "undefined" ? new ResizeObserver(sync) : null;
+    observer?.observe(el);
+    return () => {
+      el.removeEventListener("scroll", sync);
+      observer?.disconnect();
+    };
+  }, [citations]);
+
+  if (citations.length === 0) return null;
+  return (
+    <div>
+      <div className="mb-1.5 flex items-baseline gap-1.5">
+        <p className="text-[10px] font-semibold uppercase tracking-wider text-themed-dim">
+          Sources
+        </p>
+        <span className="text-[10px] font-medium tabular-nums text-themed-dim">
+          {citations.length}
+        </span>
+      </div>
+      <div className="relative">
+        {/* items-start: cards size to their own content instead of the flex
+            row's default stretch, which used to force a short format/creator
+            card to match a tall video-thumbnail card's height — leaving dead
+            space below its content. */}
+        <div
+          ref={scrollerRef}
+          className="flex items-start gap-2 overflow-x-auto pb-1"
+        >
+          {citations.map((c) => (
+            <CitationCard
+              key={`${c.kind}-${c.index}`}
+              citation={c}
+              flash={flashIndex === c.index}
+            />
+          ))}
+        </div>
+        {canScrollRight && (
+          <div
+            aria-hidden
+            className="pointer-events-none absolute inset-y-0 right-0 w-10 bg-gradient-to-l from-[var(--background)] to-transparent"
+          />
+        )}
+      </div>
+    </div>
+  );
 }
 
 /**
@@ -117,26 +409,7 @@ export function AnswerWithCitations({
           {text}
         </ReactMarkdown>
       </div>
-      {citations.length > 0 && (
-        <div>
-          <p className="mb-1.5 text-[10px] font-semibold uppercase tracking-wider text-themed-dim">
-            Sources
-          </p>
-          {/* items-start: cards size to their own content instead of the
-              flex row's default stretch, which used to force a short
-              format/creator card to match a tall video-thumbnail card's
-              height — leaving dead space below its content. */}
-          <div className="flex items-start gap-2 overflow-x-auto pb-1">
-            {citations.map((c) => (
-              <CitationCard
-                key={`${c.kind}-${c.index}`}
-                citation={c}
-                flash={flashIndex === c.index}
-              />
-            ))}
-          </div>
-        </div>
-      )}
+      <SourcesRail citations={citations} flashIndex={flashIndex} />
     </>
   );
 }
@@ -160,18 +433,28 @@ function splitCitations(
   let m: RegExpExecArray | null;
   while ((m = regex.exec(text)) !== null) {
     const idx = Number(m[1]);
+    const known = indexSet.has(idx);
     if (m.index > lastEnd) {
-      out.push(
-        <Fragment key={`${keyPrefix}-t-${key++}`}>{text.slice(lastEnd, m.index)}</Fragment>,
-      );
+      // A known marker becomes a superscript pill with its OWN leading
+      // margin, so the prose space that preceded "[N]" would double up. Drop
+      // exactly one trailing space before it — otherwise every citing line
+      // renders as "trending today ① . The", with a floating gap before the
+      // punctuation that follows.
+      const chunk = text.slice(lastEnd, m.index);
+      const trimmed = known ? chunk.replace(/ $/, "") : chunk;
+      if (trimmed.length > 0) {
+        out.push(
+          <Fragment key={`${keyPrefix}-t-${key++}`}>{trimmed}</Fragment>,
+        );
+      }
     }
-    if (indexSet.has(idx)) {
+    if (known) {
       out.push(
         <button
           key={`${keyPrefix}-c-${key++}`}
           type="button"
           onClick={() => onClick(idx)}
-          className="mx-0.5 inline-flex h-4 min-w-[1rem] items-center justify-center rounded-full bg-blue-500/15 px-1 text-[10px] font-semibold text-blue-600 transition-colors hover:bg-blue-500/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60 dark:text-blue-400"
+          className="relative -top-[0.35em] ml-0.5 inline-flex h-3.5 min-w-[0.875rem] items-center justify-center rounded-full bg-blue-500/15 px-[3px] align-baseline text-[9px] font-semibold leading-none text-blue-600 transition-colors hover:bg-blue-500/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60 dark:text-blue-400"
           aria-label={`Jump to source ${idx}`}
         >
           {idx}

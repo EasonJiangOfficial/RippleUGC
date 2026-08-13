@@ -9,16 +9,24 @@ import { Button } from "@/components/ui/Button";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { DateTimePicker } from "@/components/ui/DateTimePicker";
 import { useToast } from "@/lib/toast-context";
+import { uploadVideoFile, isUploadCancelled } from "@/lib/upload/video-upload";
 import { motion } from "framer-motion";
 import { UnlinkButton } from "@/components/campaigns/UnlinkButton";
 import { PostCommentThread } from "@/components/posts/PostCommentThread";
 import { PostTranscriptCard } from "@/components/posts/PostTranscriptCard";
-import { BrandFeedbackCard } from "@/components/posts/BrandFeedbackCard";
+import { ReviewOutcomePanel } from "@/components/posts/ReviewOutcomePanel";
 import { AccountReconnectBanner } from "@/components/posts/AccountReconnectBanner";
+import { isReconnectNoticeMootForPostStatus } from "@/lib/posts/session-invalidated";
 import { ViewsOverTimeChart, type ViewHistorySeriesInput } from "@/components/posts/ViewsOverTimeChart";
 import { format } from "date-fns";
 import { timeAgo } from "@/lib/relative-time";
 import { getPlatformPostUrl } from "@/lib/platform-display";
+import {
+  isTargetlessIncomplete,
+  targetlessIncompleteReason,
+  targetlessIncompletePillClasses,
+  TARGETLESS_INCOMPLETE_LABEL,
+} from "@/lib/posts/targetless-status";
 import {
   ArrowLeft,
   Eye,
@@ -119,6 +127,28 @@ interface PostData {
   readonly firstComment: string | null;
   readonly status: string;
   readonly rejectionReason: string | null;
+  /**
+   * Reviewer feedback, ORTHOGONAL to the decision (ScheduledPost.reviewFeedback,
+   * returned via the GET's `...post` spread). Present on an APPROVAL too, which
+   * `rejectionReason` structurally cannot be.
+   */
+  readonly reviewFeedback?: string | null;
+  /**
+   * Decision PROVENANCE. Consumed ONLY through
+   * `lib/review-link/decision-record.ts` — these are what keep the "Accepted"
+   * tag a recorded fact instead of a guess from `status` (#1173).
+   */
+  readonly reviewDecidedVia?: string | null;
+  readonly reviewDecidedAt?: string | null;
+  /**
+   * WHICH video that decision was about (`ScheduledPost.reviewDecidedVideoId`).
+   * Read ONLY through `lib/review-link/resubmit-gate.ts` — the same predicate
+   * `PATCH /api/posts/[id]` enforces, so the disabled button and the 409 can
+   * never disagree.
+   */
+  readonly reviewDecidedVideoId?: string | null;
+  /** Raw column, alongside the joined `video` below; either may be present. */
+  readonly videoId?: string | null;
   /** Latest decided ApprovalRecord (who/when) — owner-only, from the GET. */
   readonly approvalDecision?: {
     readonly status: string;
@@ -140,6 +170,14 @@ interface PostData {
     readonly color: string;
     readonly paymentPerVideo: number | null;
     readonly viewBonuses: { views: number; bonus: number }[] | null;
+    /**
+     * Does a BRAND own approval on this post's campaign? Returned by
+     * GET /api/posts/[id]. Read only to keep the resubmit copy honest about who
+     * releases the post next, and to decide whether `creatorRequireApproval`
+     * rides along on the re-queue — never to grant anything. Optional so older
+     * cached payloads still typecheck.
+     */
+    readonly brandId?: string | null;
   } | null;
   /**
    * True only for a genuine brand-sponsored post. Drives the rejection-feedback
@@ -165,6 +203,17 @@ interface PostData {
   // ScheduledPost columns) still typecheck.
   readonly transcript?: string | null;
   readonly transcribedAt?: string | null;
+  /**
+   * Task #129 — fields lib/posts/targetless-status.ts's mid-pipeline
+   * exception needs (a live campaign, an Ultra script-drop, a written
+   * script, a linked reference video, or a creativePhase moved off
+   * NOT_STARTED). GET /api/posts/[id] already ships these as raw
+   * ScheduledPost columns; optional so older cached payloads still typecheck.
+   */
+  readonly campaignId?: string | null;
+  readonly creativePhase?: string;
+  readonly ultraScriptDroppedAt?: string | null;
+  readonly referenceVideoId?: string | null;
 }
 
 // ─── Icons ──────────────────────────────────────────────────────────────────
@@ -409,6 +458,8 @@ export default function PostDetailPage() {
   const [replaceMode, setReplaceMode] = useState<"upload" | "drive">("upload");
   const [driveUrl, setDriveUrl] = useState("");
   const [isReplacing, setIsReplacing] = useState(false);
+  /** In-flight guard for "Resubmit for review" on a denied post. */
+  const [isResubmitting, setIsResubmitting] = useState(false);
   const [uploadProgress, setUploadProgress] = useState(0);
 
   // Reschedule state
@@ -419,6 +470,14 @@ export default function PostDetailPage() {
   // Delete state
   const [isDeleting, setIsDeleting] = useState(false);
   const deletedRef = useRef(false);
+
+  // In-flight video replace, so it can actually be cancelled: aborting tears
+  // down every part XHR and fires AbortMultipartUpload (abandoned multipart
+  // parts are billed by S3 until aborted).
+  const uploadAbortRef = useRef<AbortController | null>(null);
+  useEffect(() => {
+    return () => uploadAbortRef.current?.abort();
+  }, []);
 
   // Publishing-progress polling state
   const publishToastShownRef = useRef(false);
@@ -505,15 +564,24 @@ export default function PostDetailPage() {
   // Stop polling once the *post* reaches a terminal status (see
   // TERMINAL_POST_STATUSES — the post is the authoritative done signal).
   //   - PUBLISHING  → fast cadence so the progress bar advances live
-  //   - SCHEDULED → slow cadence; just waiting for the worker to pick the
-  //     post up, so a heavy 2.5s poll would be wasteful
+  //   - SCHEDULED / PENDING_APPROVAL → slow cadence; just waiting for someone
+  //     else to act (the worker, or a reviewer), so a heavy 2.5s poll would be
+  //     wasteful
   //   - terminal post status → no polling
+  //
+  // PENDING_APPROVAL added 2026-07-31. This page has no SSE — polling IS its
+  // live-update mechanism — and a post AWAITING REVIEW was in neither arm, so
+  // it polled at no cadence at all: when a reviewer denied the video the page
+  // simply never noticed, which is the detail-page half of the owner's "it
+  // updated but not instantly when the reviewer denied it". REJECTED stays
+  // terminal (above) and correctly stops the loop once the verdict lands —
+  // nothing further arrives on a denied post without the creator acting.
   const pollIntervalMs: number | null =
     !post || TERMINAL_POST_STATUSES.has(post.status)
       ? null
       : post.status === "PUBLISHING"
         ? PUBLISH_POLL_INTERVAL_MS
-        : post.status === "SCHEDULED"
+        : post.status === "SCHEDULED" || post.status === "PENDING_APPROVAL"
           ? WAITING_POLL_INTERVAL_MS
           : null;
 
@@ -593,44 +661,82 @@ export default function PostDetailPage() {
   );
 
   const canReschedule = post?.status === "FAILED" || canEdit;
+  // ─── Replacing the VIDEO is broader than editing the post ─────────────────
+  // Owner 2026-07-30 ("on this page you should be able to resubmit for feedback
+  // and reupload your video"): a denied post must be re-uploadable — replacing
+  // the video IS the response to a denial. `canEdit` cannot just be widened; it
+  // also gates rescheduling, the caption editor and the settings forms, none of
+  // which a REJECTED post should expose. Same predicate, same reasoning, as the
+  // planner slide-out.
+  //
+  // PATCH /api/posts/[id] already accepts a videoId change on a REJECTED row
+  // (`editableStatuses` has always included it) and rotates the review link via
+  // `syncReviewLinkForPost`. Nothing new is permitted server-side.
+  const canReplaceVideo = canEdit || post?.status === "REJECTED";
+
+  // ─── Resubmit a DENIED post for review ────────────────────────────────────
+  //
+  // The post detail page's copy of the planner slide-out's control, calling the
+  // SAME endpoint with the SAME body — see `handleResubmitForReview` there for
+  // the full reasoning. The short version:
+  //
+  //   * `resubmitForReview: true` is now the ONLY way out of REJECTED —
+  //     `USER_TRANSITIONS.REJECTED` is `[]`, so a plain `{ status: "SCHEDULED" }`
+  //     can no longer launder a denied post onto the schedule (owner
+  //     2026-07-31: "if a reviewer denied it, it shouldnt be allowed to be
+  //     scheduled").
+  //   * The ROUTE owns all three rules — refuse unless the video changed, land
+  //     at PENDING_APPROVAL unconditionally, and persist the exit column
+  //     (`creatorRequireApproval: true`) itself whenever no brand owns the gate.
+  //     The client no longer decides any of them, which is what stops the two
+  //     copies of this control from drifting apart.
+  const handleResubmitForReview = useCallback(async () => {
+    if (!post || isResubmitting) return;
+    setIsResubmitting(true);
+    try {
+      const brandGated = !!post.campaign?.brandId;
+      const res = await fetch(`/api/posts/${post.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ resubmitForReview: true }),
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err.error ?? "Failed to resubmit");
+      }
+      toast.success(
+        brandGated
+          ? "Sent back to the brand for review."
+          : "Sent back for review — share the review link again.",
+      );
+      // Re-read rather than trusting the echo: whether the row landed at
+      // PENDING_APPROVAL or SCHEDULED is the GATE's decision.
+      await fetchPost().catch(() => {});
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to resubmit");
+    } finally {
+      setIsResubmitting(false);
+    }
+  }, [post, isResubmitting, toast, fetchPost]);
 
   // ─── Video replacement via file upload ──────────────────────────────────
 
   const handleFileUpload = async (file: File) => {
     setIsReplacing(true);
     setUploadProgress(0);
+    const controller = new AbortController();
+    uploadAbortRef.current = controller;
     try {
-      // Step 1: Get presigned URL
-      const presignRes = await fetch("/api/videos/presign", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          filename: file.name,
-          contentType: file.type,
-          sizeBytes: file.size,
-        }),
-      });
-      if (!presignRes.ok) {
-        const err = await presignRes.json();
-        throw new Error(err.error ?? "Failed to get upload URL");
-      }
-      const { videoId, uploadUrl } = await presignRes.json();
-
-      // Step 2: Upload to Supabase Storage
-      const xhr = new XMLHttpRequest();
-      await new Promise<void>((resolve, reject) => {
-        xhr.upload.addEventListener("progress", (e) => {
-          if (e.lengthComputable) setUploadProgress(Math.round((e.loaded / e.total) * 100));
-        });
-        xhr.addEventListener("load", () => {
-          if (xhr.status >= 200 && xhr.status < 300) resolve();
-          else reject(new Error("Upload failed"));
-        });
-        xhr.addEventListener("error", () => reject(new Error("Upload failed")));
-        xhr.open("PUT", uploadUrl);
-        xhr.setRequestHeader("Content-Type", file.type);
-        xhr.send(file);
-      });
+      // Step 1+2: presign/multipart + upload, via the shared uploader. Large
+      // files go out as concurrent multipart parts instead of one long
+      // single-stream PUT. Bytes map to 0-98; the last 2% is the PATCH below.
+      const { videoId } = await uploadVideoFile(
+        file,
+        {
+          signal: controller.signal,
+          onProgress: (pct) => setUploadProgress(Math.round(pct * 0.98)),
+        },
+      );
 
       // Step 3: Update post with new video
       const patchRes = await fetch(`/api/posts/${id}`, {
@@ -642,13 +748,20 @@ export default function PostDetailPage() {
         const err = await patchRes.json();
         throw new Error(err.error ?? "Failed to update post");
       }
+      setUploadProgress(100);
 
       toast.success("Video replaced successfully!");
       setShowReplace(false);
       await fetchPost();
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Failed to replace video");
+      // Cancelling is a user action — acknowledge, never toast as a failure.
+      if (isUploadCancelled(err)) {
+        toast.info("Upload cancelled");
+      } else {
+        toast.error(err instanceof Error ? err.message : "Failed to replace video");
+      }
     } finally {
+      if (uploadAbortRef.current === controller) uploadAbortRef.current = null;
       setIsReplacing(false);
       setUploadProgress(0);
     }
@@ -758,6 +871,23 @@ export default function PostDetailPage() {
 
   const totalLikes = post.targets.reduce((s, t) => s + (t.metrics?.likeCount ?? 0), 0);
   const totalComments = post.targets.reduce((s, t) => s + (t.metrics?.commentCount ?? 0), 0);
+  // Task #129 — a targetless SCHEDULED post can never publish (worker's
+  // `targets.length > 0` precondition), so this page must not claim
+  // SCHEDULED. Reuses the SAME mid-pipeline predicate
+  // lib/posts/recover-scheduled.ts's alert sweep uses, so a genuinely
+  // in-flight row (videoless + an active-production marker) is never
+  // mislabeled.
+  const targetlessStatusArgs = {
+    status: post.status,
+    videoId: post.video?.id ?? null,
+    targetCount: post.targets.length,
+    campaignId: post.campaignId ?? (post.campaign ? post.campaign.id : null),
+    creativePhase: post.creativePhase ?? "NOT_STARTED",
+    ultraScriptDroppedAt: post.ultraScriptDroppedAt ?? null,
+    referenceVideoId: post.referenceVideoId ?? null,
+    script: post.script,
+  };
+  const targetlessIncomplete = isTargetlessIncomplete(targetlessStatusArgs);
 
   return (
     <div className="max-w-4xl mx-auto space-y-6 animate-in fade-in slide-in-from-bottom-4 duration-500">
@@ -771,9 +901,20 @@ export default function PostDetailPage() {
           <span className="text-sm">Back</span>
         </button>
         <div className="flex items-center gap-2">
-          <Badge variant={getStatusBadgeVariant(post.status)}>
-            {post.status}
-          </Badge>
+          {targetlessIncomplete ? (
+            // Task #129 — actionable "why" + "fix", visible without a hover.
+            <span
+              className={targetlessIncompletePillClasses("md")}
+              title={targetlessIncompleteReason(targetlessStatusArgs)}
+            >
+              <AlertTriangle className="w-3 h-3" aria-hidden="true" />
+              {TARGETLESS_INCOMPLETE_LABEL}
+            </span>
+          ) : (
+            <Badge variant={getStatusBadgeVariant(post.status)}>
+              {post.status}
+            </Badge>
+          )}
           <button
             disabled={isDeleting}
             onClick={async () => {
@@ -803,6 +944,30 @@ export default function PostDetailPage() {
           </button>
         </div>
       </div>
+
+      {/* ─── Review outcome: decision + feedback + the way forward ──────────
+          ABOVE THE FOLD, and the position is the fix.
+
+          This used to be a `BrandFeedbackCard` rendered ~700 lines further
+          down, beneath the metrics, the platform cards, the view-tracking panel
+          and the engagement recordings. The owner sent a screenshot of a
+          REJECTED post on this page with no feedback visible anywhere — it was
+          rendering, just far below anything he would scroll to. A creator whose
+          video was denied needs the reason and the way forward at the top,
+          next to the badge that told them the bad news.
+
+          Same component the planner slide-out renders. `BrandFeedbackCard` is
+          deleted rather than left beside it: two components showing the same
+          reviewer feedback is precisely the drift that produced three copies of
+          the reference-video preview (#1202). Its decider byline is carried
+          over inside ReviewOutcomePanel. */}
+      <ReviewOutcomePanel
+        post={post}
+        brandOwnsApproval={!!post.campaign?.brandId}
+        isResubmitting={isResubmitting}
+        onResubmit={handleResubmitForReview}
+        onReplaceVideo={() => setShowReplace(true)}
+      />
 
       {/* ─── Top section: Video + Info ─────────────────────────────────────── */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
@@ -855,7 +1020,7 @@ export default function PostDetailPage() {
               </p>
             </div>
           )}
-          {canEdit && (
+          {canReplaceVideo && (
             <div className="p-3 border-t border-themed">
               <button
                 onClick={() => setShowReplace(!showReplace)}
@@ -1048,7 +1213,7 @@ export default function PostDetailPage() {
       />
 
       {/* ─── Video replacement panel ──────────────────────────────────────── */}
-      {showReplace && canEdit && (
+      {showReplace && canReplaceVideo && (
         <motion.div
           initial={{ opacity: 0, height: 0 }}
           animate={{ opacity: 1, height: "auto" }}
@@ -1100,11 +1265,24 @@ export default function PostDetailPage() {
                     disabled={isReplacing}
                   />
                 </label>
-                {isReplacing && uploadProgress > 0 && (
+                {/* Shown for the whole upload, not only once progress > 0 —
+                    the cancel affordance has to exist from the first moment,
+                    which is exactly when a user realises the file is huge. */}
+                {isReplacing && (
                   <div className="mt-3">
-                    <div className="flex justify-between text-xs text-themed-dim mb-1">
+                    <div className="flex items-center justify-between text-xs text-themed-dim mb-1">
                       <span>Uploading...</span>
-                      <span>{uploadProgress}%</span>
+                      <div className="flex items-center gap-2">
+                        <span>{uploadProgress}%</span>
+                        <button
+                          type="button"
+                          onClick={() => uploadAbortRef.current?.abort()}
+                          aria-label="Cancel upload"
+                          className="rounded-full p-1 text-themed-dim hover:text-themed transition-colors"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
                     </div>
                     <div className="w-full h-2 bg-black/10 dark:bg-white/10 rounded-full overflow-hidden">
                       <div
@@ -1215,7 +1393,15 @@ export default function PostDetailPage() {
         </Card>
       )}
 
-      <AccountReconnectBanner logs={post.logs} />
+      {/* Reflect CURRENT state, not log history: once the post is fully
+          PUBLISHED (or dead — CANCELLED/REJECTED), a historical ERROR log
+          from a since-resolved transient failure must stop latching this
+          notice. See lib/posts/session-invalidated.ts's
+          isReconnectNoticeMootForPostStatus comment for the production
+          scenario this guards. */}
+      {!isReconnectNoticeMootForPostStatus(post.status) && (
+        <AccountReconnectBanner logs={post.logs} />
+      )}
 
       {/* ─── Platform breakdown ───────────────────────────────────────────── */}
       <Card className="p-5">
@@ -1334,13 +1520,14 @@ export default function PostDetailPage() {
                     <Button
                       variant="secondary"
                       size="sm"
+                      isLoading={retryingTargetId === target.id}
                       disabled={retryingTargetId === target.id}
                       onClick={() => handleRetryTarget(target.id)}
                       className="shrink-0"
                     >
-                      <RefreshCw
-                        className={`w-3.5 h-3.5 mr-1.5 ${retryingTargetId === target.id ? "animate-spin" : ""}`}
-                      />
+                      {retryingTargetId !== target.id && (
+                        <RefreshCw className="w-3.5 h-3.5 mr-1.5" />
+                      )}
                       {retryingTargetId === target.id ? "Retrying..." : "Retry"}
                     </Button>
                   ))}
@@ -1429,14 +1616,6 @@ export default function PostDetailPage() {
           </div>
         </Card>
       )}
-
-      {/* ─── Brand feedback (rejection) ───────────────────────────────────── */}
-      <BrandFeedbackCard
-        status={post.status}
-        rejectionReason={post.rejectionReason}
-        decision={post.approvalDecision}
-        isBrandSponsored={post.isBrandSponsored ?? false}
-      />
 
       {/* ─── Comment thread ───────────────────────────────────────────────── */}
       <PostCommentThread scheduledPostId={post.id} />

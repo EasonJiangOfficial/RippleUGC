@@ -8,10 +8,11 @@
  *      otherwise a fresh sign-in strands the invitee on their generic account
  *      home instead of the community they were invited to.
  *   2. An authenticated creator on /community-view/[communityId] must NOT be
- *      bounced into the onboarding wizard just because `onboardingCompleted`
- *      is still false — the invite is useless if it lands them in the
- *      wizard instead of the community. Every OTHER creator page keeps the
- *      existing onboarding bounce (regression control).
+ *      bounced just because `onboardingCompleted` is still false — the invite
+ *      is useless if it lands them away from the community.
+ *   3. Creators with `onboardingCompleted=false` auto-complete that flag and
+ *      land on Auto Poster (`/posts/create`); brands still go to
+ *      `/onboarding/brand`.
  *
  * Every non-essential child (Sidebar, banners, gates, toasts) is mocked to a
  * trivial passthrough so this file isolates AppLayout's own redirect effect.
@@ -195,20 +196,183 @@ describe("AppLayout — onboarding-completion bounce", () => {
 
     expect(global.fetch).not.toHaveBeenCalledWith("/api/user/profile");
     expect(push).not.toHaveBeenCalledWith(expect.stringMatching(/^\/onboarding/));
+    expect(push).not.toHaveBeenCalledWith("/posts/create");
   });
 
-  it("REGRESSION CONTROL: still redirects an authenticated visitor on an ordinary creator page to /onboarding when onboardingCompleted=false", async () => {
+  it("auto-completes onboarding and lands creators on Auto Poster when onboardingCompleted=false", async () => {
     currentPathname.value = "/campaigns";
     useSession.mockReturnValue({
       data: { user: { id: "u1", role: "CREATOR" } },
       status: "authenticated",
     });
-    (global.fetch as ReturnType<typeof vi.fn>).mockResolvedValue(
-      jsonRes({ onboardingCompleted: false, role: "CREATOR" }),
+    (global.fetch as ReturnType<typeof vi.fn>).mockImplementation(
+      async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.includes("/api/user/profile")) {
+          return jsonRes({ onboardingCompleted: false, role: "CREATOR" });
+        }
+        if (url.includes("/api/user/onboarding-complete")) {
+          return jsonRes({ success: true });
+        }
+        return jsonRes({});
+      },
     );
 
     render(<AppLayout>content</AppLayout>);
 
-    await waitFor(() => expect(push).toHaveBeenCalledWith("/onboarding"));
+    await waitFor(() => expect(push).toHaveBeenCalledWith("/posts/create"));
+    expect(push).not.toHaveBeenCalledWith("/onboarding");
+    expect(global.fetch).toHaveBeenCalledWith(
+      "/api/user/onboarding-complete",
+      expect.objectContaining({ method: "PATCH" }),
+    );
+  });
+
+  it("does not re-push Auto Poster when the incomplete creator is already there", async () => {
+    currentPathname.value = "/posts/create";
+    useSession.mockReturnValue({
+      data: { user: { id: "u1", role: "CREATOR" } },
+      status: "authenticated",
+    });
+    (global.fetch as ReturnType<typeof vi.fn>).mockImplementation(
+      async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.includes("/api/user/profile")) {
+          return jsonRes({ onboardingCompleted: false, role: "CREATOR" });
+        }
+        return jsonRes({ success: true });
+      },
+    );
+
+    render(<AppLayout>content</AppLayout>);
+
+    await waitFor(() =>
+      expect(global.fetch).toHaveBeenCalledWith(
+        "/api/user/onboarding-complete",
+        expect.objectContaining({ method: "PATCH" }),
+      ),
+    );
+    expect(push).not.toHaveBeenCalledWith("/posts/create");
+    expect(push).not.toHaveBeenCalledWith("/onboarding");
+  });
+
+  it("still redirects brands to /onboarding/brand when onboardingCompleted=false", async () => {
+    currentPathname.value = "/brand/dashboard";
+    useSession.mockReturnValue({
+      data: { user: { id: "b1", role: "BRAND" } },
+      status: "authenticated",
+    });
+    (global.fetch as ReturnType<typeof vi.fn>).mockResolvedValue(
+      jsonRes({ onboardingCompleted: false, role: "BRAND" }),
+    );
+
+    render(<AppLayout>content</AppLayout>);
+
+    await waitFor(() => expect(push).toHaveBeenCalledWith("/onboarding/brand"));
+    expect(push).not.toHaveBeenCalledWith("/posts/create");
+    expect(global.fetch).not.toHaveBeenCalledWith(
+      "/api/user/onboarding-complete",
+      expect.anything(),
+    );
+  });
+
+  /**
+   * Admins are never forced through onboarding.
+   *
+   * `adminRole` (the /admin permission) and `plan: "ADMIN"` (the billing tier)
+   * are INDEPENDENT columns — either is set without the other in practice — so
+   * both must open the gate. Checking one silently half-works, and "I made the
+   * user an admin but it still bounces me" is exactly the confusion that
+   * prompted this.
+   *
+   * The BRAND cases are the ones that matter: a creator is auto-completed and
+   * landed on Auto Poster anyway, so only a brand can actually be trapped in a
+   * wizard on every page load.
+   */
+  describe("admins bypass onboarding", () => {
+    const brandSession = {
+      data: { user: { id: "b1", role: "BRAND" } },
+      status: "authenticated" as const,
+    };
+
+    it("does NOT redirect a BRAND with adminRole=ADMIN, even with onboardingCompleted=false", async () => {
+      currentPathname.value = "/brand/dashboard";
+      useSession.mockReturnValue(brandSession);
+      (global.fetch as ReturnType<typeof vi.fn>).mockResolvedValue(
+        jsonRes({ onboardingCompleted: false, role: "BRAND", adminRole: "ADMIN" }),
+      );
+
+      render(<AppLayout>content</AppLayout>);
+
+      await waitFor(() => expect(global.fetch).toHaveBeenCalledWith("/api/user/profile"));
+      expect(push).not.toHaveBeenCalledWith("/onboarding/brand");
+    });
+
+    /**
+     * INVERTED after a stop-gate review. The first version of this test
+     * asserted plan="ADMIN" alone opened the gate. That was wrong.
+     *
+     * plan="ADMIN" is the "admin-override sentinel" (lib/trial-gate.ts:46) — a
+     * COMP. It is how an operator hands a partner, friend or test user a free
+     * unlimited account, and it confers no admin powers whatsoever: admin
+     * access is granted by adminRole (app/api/admin/route.ts:5), and the two
+     * are independent fields on the admin PATCH.
+     *
+     * So a comped brand is an ORDINARY USER who still needs to be onboarded.
+     * Letting the comp skip setup would leave them in a half-configured
+     * account, which is the opposite of the favour the comp was meant to be.
+     */
+    it("DOES redirect a comped brand (plan=ADMIN, adminRole=USER) — a comp is not a role", async () => {
+      currentPathname.value = "/brand/dashboard";
+      useSession.mockReturnValue(brandSession);
+      (global.fetch as ReturnType<typeof vi.fn>).mockResolvedValue(
+        jsonRes({
+          onboardingCompleted: false,
+          role: "BRAND",
+          plan: "ADMIN",
+          adminRole: "USER",
+        }),
+      );
+
+      render(<AppLayout>content</AppLayout>);
+
+      await waitFor(() => expect(push).toHaveBeenCalledWith("/onboarding/brand"));
+    });
+
+    it("does NOT silently mark onboarding complete — revoking admin must restore the gate", async () => {
+      // The bypass is a READ-TIME decision, never a write. If it stamped the
+      // flag, demoting an admin would leave a permanently-skipped account whose
+      // onboardingCompleted lies about what actually happened.
+      currentPathname.value = "/brand/dashboard";
+      useSession.mockReturnValue(brandSession);
+      (global.fetch as ReturnType<typeof vi.fn>).mockResolvedValue(
+        jsonRes({ onboardingCompleted: false, role: "BRAND", adminRole: "ADMIN" }),
+      );
+
+      render(<AppLayout>content</AppLayout>);
+
+      await waitFor(() => expect(global.fetch).toHaveBeenCalledWith("/api/user/profile"));
+      expect(global.fetch).not.toHaveBeenCalledWith(
+        "/api/user/onboarding-complete",
+        expect.anything(),
+      );
+    });
+
+    it("a NON-admin brand is still redirected — proves the assertions above are not vacuous", async () => {
+      currentPathname.value = "/brand/dashboard";
+      useSession.mockReturnValue(brandSession);
+      (global.fetch as ReturnType<typeof vi.fn>).mockResolvedValue(
+        jsonRes({
+          onboardingCompleted: false,
+          role: "BRAND",
+          adminRole: "USER",
+          plan: "PRO",
+        }),
+      );
+
+      render(<AppLayout>content</AppLayout>);
+
+      await waitFor(() => expect(push).toHaveBeenCalledWith("/onboarding/brand"));
+    });
   });
 });

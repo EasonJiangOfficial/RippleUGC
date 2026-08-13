@@ -2165,6 +2165,7 @@ describe("sumMaturityPaidCentsBySettlement (round 5, FIX 2)", () => {
     const paid = await sumMaturityPaidCentsBySettlement(["settle-cum"]);
     expect(paid.get("settle-cum")).toEqual({
       paidOutCents: 3_000,
+      reconcilingCents: 0,
       awaitingPayoutCents: 5_000,
       failedCents: 0,
     });
@@ -2196,11 +2197,13 @@ describe("sumMaturityPaidCentsBySettlement (round 5, FIX 2)", () => {
 
     expect(paid.get("s-a")).toEqual({
       paidOutCents: 1_334, // 12.34 SENT + 1.00 CONFIRMED, per-row rounded
+      reconcilingCents: 0, // no unfunded provider marker on any of these
       awaitingPayoutCents: 266, // 0.66 PENDING + 2.00 APPROVED — committed, not paid
       failedCents: 9_900, // reversed, still owed
     });
     expect(paid.get("s-b")).toEqual({
       paidOutCents: 500,
+      reconcilingCents: 0,
       awaitingPayoutCents: 0,
       failedCents: 0,
     });
@@ -2221,6 +2224,7 @@ describe("sumMaturityPaidCentsBySettlement (round 5, FIX 2)", () => {
     // `failedCents` separates them.
     expect(paid.get("s-f")).toEqual({
       paidOutCents: 0,
+      reconcilingCents: 0,
       awaitingPayoutCents: 0,
       failedCents: 8_000,
     });
@@ -2230,5 +2234,124 @@ describe("sumMaturityPaidCentsBySettlement (round 5, FIX 2)", () => {
     const paid = await sumMaturityPaidCentsBySettlement([]);
     expect(paid.size).toBe(0);
     expect(mockPrisma.payCycleMaturityPayment.findMany).not.toHaveBeenCalled();
+  });
+
+  // ── C10: an unfunded SENT row is NOT "paid out" ───────────────────────────
+  //
+  // Two paths deliberately leave a maturity top-up SENT with NO money proven to
+  // have moved: an AMBIGUOUS Wise/PayPal funding outcome (the routes stamp
+  // `providerStatus: FUNDING_INDETERMINATE` and return 202 `reconciling: true`)
+  // and the emergency stop halting a transfer before funding
+  // (`HALTED_BEFORE_FUND`). Nothing read that column on this table, so the
+  // markers were inert and the row was reported as paid on `status` alone.
+  //
+  // Reporting money as paid when it may not have moved is the most dangerous
+  // error class in this file, and no downstream surface corrects it.
+
+  it("C10: a SENT row with FUNDING_INDETERMINATE is RECONCILING, never paidOut", async () => {
+    mockPrisma.__maturityPayments.push(
+      {
+        id: "u1",
+        settlementId: "s-u",
+        creatorId: "c1",
+        amount: dec("30.00"),
+        status: "SENT",
+        transaction: { providerStatus: "FUNDING_INDETERMINATE" },
+      },
+      // A normal, genuinely-funded send for contrast.
+      {
+        id: "u2",
+        settlementId: "s-u",
+        creatorId: "c2",
+        amount: dec("10.00"),
+        status: "SENT",
+        transaction: { providerStatus: "SENT" },
+      },
+    );
+
+    const paid = await sumMaturityPaidCentsBySettlement(["s-u"]);
+
+    expect(paid.get("s-u")).toEqual({
+      paidOutCents: 1_000, // ONLY the funded one
+      reconcilingCents: 3_000, // the indeterminate one — outcome unknown
+      awaitingPayoutCents: 0,
+      failedCents: 0,
+    });
+  });
+
+  it("C10: HALTED_BEFORE_FUND (emergency stop) is reconciling too, on SENT and CONFIRMED alike", async () => {
+    mockPrisma.__maturityPayments.push(
+      {
+        id: "h1",
+        settlementId: "s-h",
+        creatorId: "c1",
+        amount: dec("20.00"),
+        status: "SENT",
+        transaction: { providerStatus: "HALTED_BEFORE_FUND" },
+      },
+      {
+        id: "h2",
+        settlementId: "s-h",
+        creatorId: "c2",
+        amount: dec("5.00"),
+        status: "CONFIRMED",
+        transaction: { providerStatus: "HALTED_BEFORE_FUND" },
+      },
+    );
+
+    const paid = await sumMaturityPaidCentsBySettlement(["s-h"]);
+
+    expect(paid.get("s-h")).toEqual({
+      paidOutCents: 0,
+      reconcilingCents: 2_500,
+      awaitingPayoutCents: 0,
+      failedCents: 0,
+    });
+  });
+
+  it("C10: a MISSING transaction row, or an unrecognised providerStatus, still counts as paid (fail-open for legacy/normal sends)", async () => {
+    // Deliberately narrow: `CREATED` is the escrow lane's TERMINAL success
+    // marker, so demoting unknown values would strip "Paid" from genuine
+    // payouts. Only the two explicit unfunded markers demote.
+    mockPrisma.__maturityPayments.push(
+      { id: "n1", settlementId: "s-n", creatorId: "c1", amount: dec("7.00"), status: "SENT" },
+      {
+        id: "n2",
+        settlementId: "s-n",
+        creatorId: "c2",
+        amount: dec("3.00"),
+        status: "SENT",
+        transaction: { providerStatus: "CREATED" },
+      },
+    );
+
+    const paid = await sumMaturityPaidCentsBySettlement(["s-n"]);
+
+    expect(paid.get("s-n")).toEqual({
+      paidOutCents: 1_000,
+      reconcilingCents: 0,
+      awaitingPayoutCents: 0,
+      failedCents: 0,
+    });
+  });
+
+  it("C10: a FAILED row with an unfunded marker stays in failedCents (reversal wins)", async () => {
+    mockPrisma.__maturityPayments.push({
+      id: "fx",
+      settlementId: "s-fx",
+      creatorId: "c1",
+      amount: dec("15.00"),
+      status: "FAILED",
+      transaction: { providerStatus: "FUNDING_INDETERMINATE" },
+    });
+
+    const paid = await sumMaturityPaidCentsBySettlement(["s-fx"]);
+
+    expect(paid.get("s-fx")).toEqual({
+      paidOutCents: 0,
+      reconcilingCents: 0,
+      awaitingPayoutCents: 0,
+      failedCents: 1_500,
+    });
   });
 });

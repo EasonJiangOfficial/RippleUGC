@@ -11,6 +11,15 @@
  * suites and by AlertsPageClient.test.tsx; this test only asserts
  * composition/wiring. AlertsDigestToggle itself is NOT mocked — its own
  * fetch/toggle behavior is covered by AlertsDigestToggle.test.tsx.
+ *
+ * PARITY (2026-08): the community lens used to render a BESPOKE GlassCard with
+ * only <MessagingIntegrationCard platform="DISCORD" /> — its own glyph, its own
+ * heading, its own copy. It now renders the SAME shared MessagingSettingsCard
+ * as the brand lens, with the lens passed down; the CHROME is one component and
+ * only the platform ALLOWLIST differs (community stays Discord-only, because
+ * these endpoints are brand-scoped — see MESSAGING_PLATFORMS_BY_LENS). The old
+ * "community renders the integration card directly" assertion is INVERTED
+ * below rather than deleted: the bespoke fork must stay gone.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, waitFor } from "@testing-library/react";
@@ -78,9 +87,14 @@ describe("AlertsDiscordCard · brand variant", () => {
 });
 
 describe("AlertsDiscordCard · community variant", () => {
-  it("renders the community Discord card, the digest bulk toggle, and AlertRoutingMatrix", async () => {
+  it("renders the SAME shared MessagingSettingsCard as the brand lens (not the retired Discord-only fork)", async () => {
     render(<AlertsDiscordCard variant="community" />);
-    expect(screen.getByTestId("messaging-integration-card")).toBeTruthy();
+    expect(screen.getByTestId("messaging-settings-card")).toBeTruthy();
+    // INVERTED: this used to assert `messaging-integration-card`, i.e. the
+    // bespoke community GlassCard that mounted the Discord integration
+    // directly. The shared card owns the integration list now (Discord-only on
+    // this lens), so a bare integration card here means the fork came back.
+    expect(screen.queryByTestId("messaging-integration-card")).toBeNull();
     expect(await screen.findByTestId("alerts-digest-toggle")).toBeTruthy();
     expect(screen.getByTestId("alert-routing-matrix")).toBeTruthy();
     // Workspace-aware: the community variant hits the COMMUNITY bulk endpoint

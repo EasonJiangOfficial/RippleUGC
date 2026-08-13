@@ -51,6 +51,7 @@ import {
 } from "@/lib/community/session-scope";
 import { Prisma } from "@prisma/client";
 import { isOrgRootBrandCampaign } from "@/lib/campaigns/creator-scope";
+import { reallyScheduledWhere } from "@/lib/posts/really-scheduled-where";
 import { toNum, toNumOrNull } from "@/lib/money";
 import {
   calcSnapshotDashboardEarnings,
@@ -67,6 +68,7 @@ import { matchQueue } from "@/lib/queue";
 import { generateHashes } from "@/lib/matching/hash";
 import { linkFromScheduledPosts } from "@/lib/matching/link-scheduled";
 import { getPublicUrl } from "@/lib/storage";
+import { getPublicUrlSafe } from "@/lib/media/safe-url";
 import { addHours, subDays, subHours } from "date-fns";
 import {
   isSameUtcDay,
@@ -292,8 +294,11 @@ export async function GET(_req: NextRequest) {
       },
     }),
 
+    // Dashboard "Scheduled" tile. Same shared "really scheduled" definition
+    // the planner badge and the campaign cards use — one rule, one place
+    // (lib/posts/really-scheduled-where.ts).
     prisma.scheduledPost.count({
-      where: { userId: userId!, status: "SCHEDULED", ...scopedScheduledWhere },
+      where: reallyScheduledWhere({ userId: userId!, ...scopedScheduledWhere }),
     }),
 
     prisma.scheduledPost.count({
@@ -409,7 +414,9 @@ export async function GET(_req: NextRequest) {
         },
         _count: {
           select: {
-            scheduledPosts: { where: { status: "SCHEDULED" } },
+            // Dashboard campaign cards — same shared predicate as the
+            // campaigns-list card so the two screens can't disagree.
+            scheduledPosts: { where: reallyScheduledWhere() },
           },
         },
       },
@@ -621,11 +628,19 @@ export async function GET(_req: NextRequest) {
         // rides). Rows with NO postedAt can't be attributed to a window and
         // drop out here; they always count in the all-time total (`{}`).
         ...postedAtWindow,
-        excludeFromEarnings: false,
-        // CREATOR-SIDE SPLIT for "Mark Irrelevant": the creator's stats lanes
-        // keep the post, but EARNINGS drop it — the brand disowned the video
-        // and will never pay it, so it must not show as creator money.
-        markedIrrelevantAt: null,
+        // NO row-level exclusion filter. `excludeFromEarnings` and
+        // `markedIrrelevantAt` are composed at the GROUP level inside
+        // calcSnapshotDashboardEarnings — the same place, and the same way,
+        // app/api/finances/route.ts and lib/pay-cycle-service.ts compose them.
+        //
+        // Filtering here instead was a genuine money disagreement, not a
+        // stylistic difference: a partially-flagged cross-platform UnifiedVideo
+        // group lost only its flagged member to the `where`, so the survivors
+        // reached the calc looking like an ordinary group and paid FULL price
+        // on the dashboard, while finances and the pay cycle saw the flag on
+        // the full group and paid $0. An excluded row costs nothing to carry —
+        // computeAggregatePay skips it entirely (no count, no views, no pay,
+        // no tier vote) — so a standalone flagged post still contributes $0.
       },
       select: {
         id: true,
@@ -633,6 +648,10 @@ export async function GET(_req: NextRequest) {
         connectedAccountId: true,
         postedAt: true,
         excludeFromEarnings: true,
+        // CREATOR-SIDE SPLIT for "Mark Irrelevant": the creator's stats lanes
+        // keep the post, but EARNINGS drop it — the brand disowned the video
+        // and will never pay it, so it must not show as creator money.
+        markedIrrelevantAt: true,
         paymentPerVideoSnapshot: true,
         basePayMinViewsSnapshot: true,
         viewBonusesSnapshot: true,
@@ -671,7 +690,7 @@ export async function GET(_req: NextRequest) {
     // Only use thumbnailPath (JPEG) — never fall back to storagePath (.mp4)
     // because <img src="...mp4"> doesn't work. Videos without thumbnails show an icon.
     const thumbnailUrl = post.video?.thumbnailPath
-      ? getPublicUrl(post.video.thumbnailPath)
+      ? getPublicUrlSafe(post.video.thumbnailPath)
       : null;
     // Impersonation scope (codex F3-r4): a TARGET can point at a connected account
     // reassigned to ANOTHER org's campaign after this post was created (PATCH

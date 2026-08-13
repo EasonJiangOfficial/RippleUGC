@@ -16,7 +16,7 @@ const requireSessionMock = vi.fn();
 const checkRateLimitMock = vi.fn();
 const queryRawMock = vi.fn();
 const queryRawUnsafeMock = vi.fn();
-const scheduledPostUpdateMock = vi.fn();
+const executeRawMock = vi.fn();
 const transactionMock = vi.fn();
 
 vi.mock("@/lib/session", () => ({
@@ -58,7 +58,7 @@ beforeEach(() => {
       "Route still calls $queryRawUnsafe — the enum-cast bug regressed",
     );
   });
-  scheduledPostUpdateMock.mockResolvedValue({});
+  executeRawMock.mockResolvedValue(2);
 
   // Stand-in tx that records calls without touching a real db.
   transactionMock.mockImplementation(async (cb: (tx: unknown) => unknown) => {
@@ -66,9 +66,9 @@ beforeEach(() => {
       $queryRaw: (strings: TemplateStringsArray, ...values: unknown[]) =>
         queryRawMock(strings, ...values),
       $queryRawUnsafe: (...args: unknown[]) => queryRawUnsafeMock(...args),
-      scheduledPost: {
-        update: (args: unknown) => scheduledPostUpdateMock(args),
-      },
+      // Fix #11: the per-row `scheduledPost.update` loop was collapsed into
+      // a single `$executeRaw` UPDATE ... FROM (VALUES ...) round-trip.
+      $executeRaw: (...args: unknown[]) => executeRawMock(...args),
     };
     return cb(tx);
   });
@@ -95,7 +95,9 @@ describe("POST /api/posts/rebalance-sort-order — uses $queryRaw, not $queryRaw
     // — if the route still uses it, the response would be 500.
     expect(queryRawMock).toHaveBeenCalledTimes(1);
     expect(queryRawUnsafeMock).not.toHaveBeenCalled();
-    expect(scheduledPostUpdateMock).toHaveBeenCalledTimes(2);
+    // Fix #11: ONE $executeRaw round-trip updates every row in the batch —
+    // not a per-row update loop.
+    expect(executeRawMock).toHaveBeenCalledTimes(1);
   });
 
   it("passes phase, userId, and campaignId as tagged-template params (not string interpolation)", async () => {

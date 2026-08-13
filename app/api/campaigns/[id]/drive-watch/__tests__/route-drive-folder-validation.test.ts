@@ -162,8 +162,11 @@ beforeEach(() => {
   // #SEC-1 ownership check defaults to all-owned (echo one row per requested id)
   // so these Drive-validation tests exercise the folder-verification path.
   prismaMock.connectedAccount.findMany.mockImplementation(
+    // The route selects `userId` too, so it can tell a FOREIGN account
+    // (reject) from a GHOST id with no row at all (prune) — see
+    // lib/drive/post-to-account-ids.ts. Echo the caller as the owner.
     async ({ where }: { where: { id: { in: string[] } } }) =>
-      where.id.in.map((id) => ({ id })),
+      where.id.in.map((id) => ({ id, userId: USER_ID })),
   );
   getValidDriveAccessTokenMock.mockResolvedValue("ya29.token");
 });

@@ -70,13 +70,29 @@ to `e2e/visual/screenshots/*.png` (gitignored — regenerate, don't commit
 images) for every `(surface, viewport, theme)` combination:
 
 - Surfaces: `popular-creator-panel`, `pay-flat-rate`, `inspiration-picker-tabs`
-  (4-tab, campaign case), `inspiration-picker-tabs-no-campaign` (3-tab case),
+  (3-tab, campaign case), `inspiration-picker-tabs-no-campaign` (2-tab case),
   `inline-video-player` (preparing / failed / unsupported shells), the anonymous
   review page in six states (`review-pending`, `review-already-published`,
   `review-approved`, `review-changes-requested`, `review-revoked`,
   `review-expired`, plus `review-after-deny` which drives the REAL Deny button),
   the share affordance (`review-link-share`, `-hover`, `-copied`), and
   `alert-groups` (grouped admin alert feed: collapsed, drilled-in, empty).
+  Org Resources (#1165/#1166): `org-resources-library` (populated / empty /
+  error), `org-resource-picker` (empty library, selected/unselected, long
+  title, disabled, all-selected), `member-org-resources` (course lesson +
+  roadmap step attachments — all four kinds, a signing-failure row, and a
+  214-char title), `leader-attach-resources` (the picker inside the real
+  course/roadmap builder rows), `sidebar-resources-nav` (community/brand
+  nav, visible/hidden), and `sidebar-referrals-menu` (Referrals moved from the
+  sidebar nav into the account dropdown — unlocked / onboarding-locked).
+  `phase-pills` (the planner's six phase pills, on `--surface`, `--background`,
+  and a hovered row's `--surface-hover`, in both themes — a REAL import of
+  `PHASE_PILL_STYLES`, so it cannot drift; these six states are otherwise
+  unseeable without seeding six posts in six phases, which is exactly how
+  three of them shipped purged and unrendered. The plate mixes into
+  `--surface` and is opaque, so all three rows should render identically —
+  the `--surface-hover` row exists to prove row state can't bleed through,
+  which is exactly how #1291 regressed this to a translucent mix).
 - Viewports: 1440×900 (desktop), 390×900 (mobile).
 - Themes: light, dark (seeded via `localStorage.setItem("theme", ...)` through
   `context.addInitScript`, same mechanism `lib/theme-context.tsx` reads).

@@ -63,12 +63,14 @@ import {
   type RailPartition,
 } from "@/lib/payout/rail-resolution";
 import { acquirePayCycleBoundaryLock } from "@/lib/pay-cycle-boundary-lock";
+import { isSettled } from "@/lib/payout-status";
 import { recordAlert } from "@/lib/alerts/record";
 import { ALERT_SOURCES, ALERT_CODES } from "@/lib/alerts/registry";
 import {
   evaluateEscrowCloseGate,
   computeOwedCents,
   computePayoutDestinationDigest,
+  resolveConnectLaneCreatorIds,
   releasePayCycleReservation,
   EscrowEraMismatchError,
   evaluateMaturityWaveGate,
@@ -2105,10 +2107,28 @@ export async function closePayCycle(
         // reservation row rather than double-reserving). The reservation
         // itself is consumed leg-by-leg later by the disbursement router (a
         // later unit), not here.
+        // ── THE CONNECT LANE HERE IS *NOT* `connectLaneSet` ──────────────────
+        // `connectLaneSet` is `partitionCreatorsByRail`'s lane: membership-only
+        // (the creator's `rail` override + auto-payout toggle), which never
+        // consults ConnectedPayoutAccount. The escrow DISBURSEMENT router does
+        // not route by that; it routes by `partitionByRail` (CreatorPayoutInfo
+        // WISE/PAYPAL with a usable email wins, else a READY
+        // ConnectedPayoutAccount). Freezing the digest against one definition
+        // and verifying it against the other made every recompute mismatch for
+        // a Connect-onboarded creator with no rail override, and
+        // `disburseEscrowCycle` then skipped the whole cycle with
+        // DESTINATION_DRIFT on every tick — deterministic, therefore permanent.
+        //
+        // Both sides now call the SAME resolver. Read inside THIS tx so the
+        // lane and the digest see one DB snapshot under the boundary lock.
+        const escrowConnectLaneCreatorIds = await resolveConnectLaneCreatorIds(
+          tx,
+          { brandId: payCycle.brandId, creatorIds: payableCreatorIds },
+        );
         escrowDestinationDigest = await computePayoutDestinationDigest(tx, {
           brandId: payCycle.brandId,
           creatorIds: payableCreatorIds,
-          connectLaneCreatorIds: connectLaneSet,
+          connectLaneCreatorIds: escrowConnectLaneCreatorIds,
         });
       }
 
@@ -3015,9 +3035,30 @@ export async function computeMaturitySettlementOwedCentsForCreator(
  * nothing at all displayed "$80.00 settled".
  */
 export interface MaturitySettlementPaidTotals {
-  /** SENT + CONFIRMED — the payout left Ripple (escrow-backed) or the brand's
-   * own rail (non-escrow). This, and only this, may be labelled "paid". */
+  /** SENT + CONFIRMED **and** the provider transfer was actually FUNDED — the
+   * payout left Ripple (escrow-backed) or the brand's own rail (non-escrow).
+   * This, and only this, may be labelled "paid". */
   paidOutCents: number;
+  /**
+   * SENT/CONFIRMED but the provider NEVER confirmed funding — the row's
+   * `PayCycleMaturityPaymentTransaction.providerStatus` is an explicit
+   * "created, outcome unknown" marker (`FUNDING_INDETERMINATE` /
+   * `HALTED_BEFORE_FUND`). The money may or may not have moved.
+   *
+   * ── WHY THIS BUCKET EXISTS ─────────────────────────────────────────────────
+   * These rows used to be counted as `paidOutCents` purely because their
+   * `status` is SENT, so the brand was shown a "paid out" figure that included
+   * money nobody can prove left. That is the single most dangerous class of
+   * error in this file: over-reporting payment is indistinguishable from
+   * over-reporting truth, and there is no downstream surface that corrects it.
+   * The status column alone cannot answer the question — `lib/payout-status.ts`
+   * exists on the sibling `Payment` table for exactly this reason, and this
+   * table now reads through the same predicate.
+   *
+   * NOT netted out of what the creator is owed and NOT re-minted: see the
+   * KNOWN GAP note on {@link sumMaturityPaidCentsBySettlement}.
+   */
+  reconcilingCents: number;
   /** PENDING + APPROVED — minted and owed, but no payout has been dispatched.
    * Real money the brand is committed to; NOT money that has moved. */
   awaitingPayoutCents: number;
@@ -3063,6 +3104,32 @@ export interface MaturitySettlementPaidTotals {
  *
  * Cents are rounded PER ROW before summing (each `amount` is a Decimal(12,2), so
  * per-row rounding is exact) — never sum the floats and round once.
+ *
+ * ── KNOWN GAP, DELIBERATELY LEFT OPEN (documented, not hidden) ───────────────
+ * This function now tells the TRUTH about an unfunded SENT row (it reports
+ * `reconcilingCents`, never `paidOutCents`), but it does not RESOLVE one. Two
+ * pieces are still missing, and both are larger than a reporting change:
+ *
+ *   1. NO RECONCILER. `lib/escrow/wise-reconcile.ts` polls the provider for the
+ *      eventual outcome of an AMBIGUOUS send — but only over the `Payment`
+ *      table. `PayCycleMaturityPayment` has no equivalent arm, so an
+ *      indeterminate maturity top-up has nothing that can ever move it. Adding
+ *      one means a maturity-shaped `resolveConfirmed`/`resolveFailed` pair
+ *      (including the deferred maturity PAYOUT ledger entry) plus a PayPal arm.
+ *
+ *   2. THE ENGINE BASELINE STILL COUNTS IT. `computeMaturitySettlementDelta`
+ *      builds its rolling baseline from `status: { not: "FAILED" }`, so an
+ *      unfunded SENT row is netted out of the creator's payable delta on every
+ *      later wave. Excluding it there would re-mint the amount — and that is
+ *      NOT a safe unilateral change: the money may genuinely have moved, in
+ *      which case a re-mint pays the creator TWICE while the original row is
+ *      still live. Under-reporting the delta strands money that a human can
+ *      still release; a double-pay cannot be recalled. The baseline therefore
+ *      stays as it is until (1) exists to decide the row's real outcome, which
+ *      is the only thing that makes the exclusion sound.
+ *
+ * Until then the honest position is: the row is visible, it is labelled
+ * "reconciling", and it is NOT claimed as paid.
  */
 export async function sumMaturityPaidCentsBySettlement(
   settlementIds: string[],
@@ -3072,16 +3139,32 @@ export async function sumMaturityPaidCentsBySettlement(
   if (settlementIds.length === 0) return byId;
   const rows = await db.payCycleMaturityPayment.findMany({
     where: { settlementId: { in: settlementIds } },
-    select: { settlementId: true, amount: true, status: true },
+    select: {
+      settlementId: true,
+      amount: true,
+      status: true,
+      // The funding half of the answer. `status` alone says only "we asked the
+      // provider"; `providerStatus` is where the two lanes that deliberately
+      // leave a row SENT WITHOUT MOVING MONEY record that fact
+      // (FUNDING_INDETERMINATE from an AMBIGUOUS Wise/PayPal outcome,
+      // HALTED_BEFORE_FUND from the emergency stop). Nothing read this column
+      // before, which is what made those markers inert.
+      transaction: { select: { providerStatus: true } },
+    },
   });
   for (const row of rows) {
     const cents = Math.round(toNum(row.amount as Parameters<typeof toNum>[0]) * 100);
     const totals =
       byId.get(row.settlementId) ??
-      { paidOutCents: 0, awaitingPayoutCents: 0, failedCents: 0 };
+      { paidOutCents: 0, reconcilingCents: 0, awaitingPayoutCents: 0, failedCents: 0 };
     // PaymentStatus: PENDING | APPROVED | SENT | CONFIRMED | FAILED.
-    if (row.status === "SENT" || row.status === "CONFIRMED") {
+    const providerStatus = row.transaction?.providerStatus ?? null;
+    if (isSettled(row.status, providerStatus)) {
       totals.paidOutCents += cents;
+    } else if (row.status === "SENT" || row.status === "CONFIRMED") {
+      // SENT/CONFIRMED with an unfunded provider marker — money may not have
+      // moved. NEVER "paid out".
+      totals.reconcilingCents += cents;
     } else if (row.status === "FAILED") {
       totals.failedCents += cents;
     } else {

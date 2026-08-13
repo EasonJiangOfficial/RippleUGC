@@ -1,6 +1,8 @@
 /**
  * Client-safe creator onboarding roadmap helpers (no Prisma / plan server deps).
  */
+import { ACCOUNTS_SURFACE_PATH } from "@/lib/accounts-surface";
+
 export type CreatorOnboardingStepId =
   | "campaign"
   | "drive"
@@ -83,14 +85,22 @@ export function buildCreatorOnboardingRoadmap(
       id: "accounts",
       title: "Connect your accounts",
       description: "Link Instagram or TikTok so posts can go live.",
-      href: "/accounts",
+      // The standalone /accounts route is gone (Auto Poster redesign, D5) —
+      // this step now deep-links to the Auto Poster with the accounts modal
+      // open. The href is ALSO the NAV_RULES key below, so the two must stay
+      // the same string.
+      href: ACCOUNTS_SURFACE_PATH,
       completed: signals.accountCount > 0,
       skipped: false,
     },
     {
       id: "plan",
-      title: "Plan your first week",
-      description: "Add captions and schedule videos in the planner.",
+      // This step completes the moment a planner row exists for you — not
+      // once you've actually added captions or scheduled anything (that's
+      // ensure-daily-rows.ts auto-filling empty shells the first time you
+      // open the planner). Copy describes THAT, not a promise about content.
+      title: "Open your planner",
+      description: "Visit the planner — Ripple lines up your first few days automatically.",
       href: "/posts/create",
       completed: signals.plannedPostCount > 0,
       skipped: false,
@@ -137,10 +147,23 @@ export function buildCreatorOnboardingRoadmap(
 const NAV_RULES: Record<string, CreatorOnboardingStepId> = {
   "/finances": "accounts",
   "/tools": "plan",
-  "/accounts": "campaign",
+  // The accounts surface is gated on the "campaign" step exactly as the old
+  // /accounts route was. The key is the FULL ACCOUNTS_SURFACE_PATH
+  // ("/posts/create?accounts=1"), never the bare pathname: `isNavUnlocked`
+  // does an EXACT string lookup, so keying on "/posts/create" would lock the
+  // entire Auto Poster — the creator's landing page — behind the campaign
+  // step. The rule must apply to the modal and nothing else.
+  [ACCOUNTS_SURFACE_PATH]: "campaign",
   "/inspiration": "plan",
   "/dashboard/portfolio": "plan",
   "/referrals": "plan",
+  // AI Video Feedback is fully disabled (UI cleanup batch 2 — see
+  // app/video-feedback/page.tsx, which unconditionally redirects to
+  // /posts/create before any lock check runs). This entry currently governs
+  // nothing live: no guard reads it and no nav item links here. Kept
+  // (not deleted) so the plan-gate wiring doesn't need to be reinvented when
+  // the feature — and its guard, currently commented out in page.tsx — comes
+  // back.
   "/video-feedback": "plan",
   // Owner directive 2026-07-22: the sidebar's "Analytics" item (href
   // /dashboard) greys out + locks in lockstep with the SAME "plan" step

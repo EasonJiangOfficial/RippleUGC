@@ -594,7 +594,7 @@ export function findCrossFoldVideoOverlapPairs(
   const holdersByVideo = new Map<string, Set<string>>();
   for (const row of rows) {
     for (const videoId of new Set(row.platformVideoIds)) {
-      const key = `${row.platform} ${videoId}`;
+      const key = `${row.platform}\u0000${videoId}`;
       let holders = holdersByVideo.get(key);
       if (!holders) holdersByVideo.set(key, (holders = new Set()));
       holders.add(row.id);
@@ -607,7 +607,7 @@ export function findCrossFoldVideoOverlapPairs(
   >();
   for (const [key, holders] of holdersByVideo) {
     if (holders.size < 2) continue;
-    const videoId = key.slice(key.indexOf(" ") + 1);
+    const videoId = key.slice(key.indexOf("\u0000") + 1);
     const ids = [...holders].sort();
     for (let i = 0; i < ids.length; i++) {
       for (let j = i + 1; j < ids.length; j++) {

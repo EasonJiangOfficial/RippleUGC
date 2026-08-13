@@ -12,6 +12,11 @@ export default function HarnessIndex() {
 
   const pages = [
     {
+      href: "/review/harness/phase-pills",
+      label:
+        "Planner phase pills — all six states on card + page, both themes (contrast)",
+    },
+    {
       href: "/review/harness/popular-creator-panel",
       label: "Admin popular-creator panel — row states",
     },
@@ -59,11 +64,53 @@ export default function HarnessIndex() {
     },
     {
       href: "/review/harness/public-review?state=pending",
-      label: "Public review page — awaiting a decision (Approve / Deny)",
+      label:
+        "Public review page — awaiting a decision (optional feedback + Approve / Deny)",
+    },
+    {
+      href: "/review/harness/public-review?state=approved-with-feedback",
+      label:
+        "Public review page — APPROVED with a note (feedback decoupled from the decision)",
+    },
+    {
+      href: "/review/harness/review-outcome?state=denied",
+      label: "Planner slide-out — denied + reviewer feedback + resubmit",
+    },
+    {
+      href: "/review/harness/review-outcome?state=denied-draft",
+      label:
+        "Planner slide-out — the same denial on a TARGET-LESS row (compose branch; the owner-reported gap)",
+    },
+    {
+      href: "/review/harness/review-outcome?state=accepted",
+      label: "Planner slide-out — Accepted tag, backed by a recorded decision",
+    },
+    {
+      href: "/review/harness/review-outcome?state=no-decision",
+      label:
+        "Planner slide-out — SCHEDULED with NO decision on file: renders nothing (#1173)",
+    },
+    {
+      href: "/review/harness/post-review-outcome/harness-post-review-outcome?state=denied",
+      label:
+        "Post detail page — denied + feedback + re-upload + resubmit, above the fold",
+    },
+    {
+      href: "/review/harness/post-review-outcome/harness-post-review-outcome?state=accepted",
+      label: "Post detail page — Accepted tag + the reviewer's note",
+    },
+    {
+      href: "/review/harness/post-review-outcome/harness-post-review-outcome?state=no-decision",
+      label: "Post detail page — no decision on file: renders nothing (#1173)",
     },
     {
       href: "/review/harness/public-review?state=already-published",
       label: "Public review page — already live (honest status, no buttons)",
+    },
+    {
+      href: "/review/harness/public-review?state=scheduled-no-approval",
+      label:
+        "Public review page — scheduled, no approval ever required (owner-reported bug fix)",
     },
     {
       href: "/review/harness/public-review?state=revoked",
@@ -85,6 +132,130 @@ export default function HarnessIndex() {
       href: "/review/harness/campaign-account-status",
       label:
         "Campaign vs accounts page — expired-account label agreement",
+    },
+    {
+      href: "/review/harness/error-boundaries?variant=normal",
+      label:
+        "Segment error boundaries (#57) — /finances, /campaigns/[id], /posts/create, /brand/payments",
+    },
+    {
+      href: "/review/harness/error-boundaries?variant=chunk",
+      label: "Segment error boundaries (#57) — chunk-load / new-version variant",
+    },
+    {
+      href: "/review/harness/add-to-planner-slideout?case=stored-script",
+      label: "AddToPlannerSlideout — script under post details (stored script)",
+    },
+    {
+      href: "/review/harness/add-to-planner-slideout?case=no-script",
+      label: "AddToPlannerSlideout — no stored script (transcribe button)",
+    },
+    {
+      href: "/review/harness/add-to-planner-slideout?case=long-script",
+      label: "AddToPlannerSlideout — long (~20-line) script",
+    },
+    {
+      href: "/review/harness/ask-panel-contextual",
+      label:
+        "Ask console — contextual suggestion chips (campaign + niche mix, long name)",
+    },
+    {
+      href: "/review/harness/ask-panel-general-fallback",
+      label: "Ask console — general-only suggestion chips (no campaigns/niches)",
+    },
+    {
+      href: "/review/harness/org-resources-library?case=populated",
+      label: "Org Resources library — populated (folders + all four kinds)",
+    },
+    {
+      href: "/review/harness/org-resources-library?case=empty",
+      label: "Org Resources library — empty root",
+    },
+    {
+      href: "/review/harness/org-resources-library?case=error",
+      label: "Org Resources library — load error",
+    },
+    {
+      href: "/review/harness/org-resource-picker",
+      label:
+        "OrgResourcePicker — empty library, selected/unselected, long title, disabled, all-selected",
+    },
+    {
+      href: "/review/harness/member-org-resources?surface=course",
+      label:
+        "Member course lesson — attached Library resources (all kinds + signing failure + long title)",
+    },
+    {
+      href: "/review/harness/member-org-resources?surface=roadmap",
+      label: "Member roadmap step — attached Library resources",
+    },
+    {
+      href: "/review/harness/leader-attach-resources?surface=course",
+      label: "Leader course builder — OrgResourcePicker wired into the real lesson row",
+    },
+    {
+      href: "/review/harness/leader-attach-resources?surface=roadmap",
+      label: "Leader roadmap builder — OrgResourcePicker wired into the real step row",
+    },
+    {
+      href: "/review/harness/sidebar-resources-nav?org=community&hidden=0",
+      label: "Sidebar `resources` entry — community nav, visible",
+    },
+    {
+      href: "/review/harness/sidebar-resources-nav?org=brand&hidden=0",
+      label: "Sidebar `resources` entry — brand nav, visible",
+    },
+    {
+      href: "/review/harness/sidebar-resources-nav?org=community&hidden=1",
+      label: "Sidebar `resources` entry — hidden via hiddenNavItems",
+    },
+    {
+      href: "/review/harness/sidebar-referrals-menu?locked=0",
+      label: "Referrals moved into the account dropdown — unlocked",
+    },
+    {
+      href: "/review/harness/sidebar-referrals-menu?locked=1",
+      label: "Referrals in the account dropdown — onboarding-locked",
+    },
+    {
+      href: "/review/harness/connect-warmup-warning-modal?case=instagram-connect",
+      label:
+        "ConnectWarmupWarningModal — Instagram connect (blocker fix: scrollable Modal + collapsed Personal-account disclosure)",
+    },
+    {
+      href: "/review/harness/connect-warmup-warning-modal?case=close-cycle",
+      label: "Modal regression check — CloseCycleConfirmModal",
+    },
+    {
+      href: "/review/harness/connect-warmup-warning-modal?case=remove-creator",
+      label: "Modal regression check — RemoveCreatorDialog",
+    },
+    {
+      href: "/review/harness/top-videos-defect1",
+      label:
+        "BrandTopVideos — defect-1 fix: grid survives an unrelated parent re-render",
+    },
+    {
+      href: "/review/harness/planner-remove-video",
+      label:
+        "PlannerSlideout — defect-2 fix: Remove uploaded video actually detaches + clears the review link",
+    },
+    // The REAL Auto Poster page against stubbed transport. `?world=` picks the
+    // situation and `?tab=` the panel — it was capture-only until now, which
+    // made the three owner reversals of 2026-08-02 hard to eyeball by hand.
+    {
+      href: "/review/harness/auto-poster?tab=campaigns",
+      label: "Auto Poster — Campaigns tab (§4-rev D10, owner reversal)",
+    },
+    {
+      href: "/review/harness/auto-poster?world=driveWatching",
+      label:
+        "Auto Poster — Drive entry point, watching a folder (§4-rev D11). Drop ?world= for the 'Set up Drive' state",
+    },
+    {
+      href: "/review/harness/auto-poster?tab=planner",
+      label:
+        "Auto Poster — Planner; hover, tap or Enter on a row's date opens the calendar (§4-rev D12)",
     },
   ];
 

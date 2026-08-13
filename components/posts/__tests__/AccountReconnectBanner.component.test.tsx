@@ -2,6 +2,7 @@
 import { describe, it, expect } from "vitest";
 import { render, screen } from "@testing-library/react";
 import { AccountReconnectBanner } from "../AccountReconnectBanner";
+import { ACCOUNTS_SURFACE_PATH } from "@/lib/accounts-surface";
 
 describe("AccountReconnectBanner", () => {
   it("renders null when no token error", () => {
@@ -24,7 +25,7 @@ describe("AccountReconnectBanner", () => {
       />,
     );
     expect(screen.getByText(/Reconnect Instagram/i)).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: /Go to Accounts/i })).toHaveAttribute("href", "/accounts");
+    expect(screen.getByRole("link", { name: /Go to Accounts/i })).toHaveAttribute("href", ACCOUNTS_SURFACE_PATH);
     expect(
       screen.getByText(/login session expired or was invalidated by Meta/i),
     ).toBeInTheDocument();
@@ -44,13 +45,13 @@ describe("AccountReconnectBanner", () => {
     );
     expect(
       screen.getByText(
-        /Facebook needs Page permissions that weren.t granted\. Reconnect the account and approve ALL requested permissions — make sure your Facebook Page is selected\./i,
+        /Facebook had trouble confirming Page permissions for this post — this is usually temporary and often clears on its own\. Try Retry first; if it keeps failing, reconnect the account and approve ALL requested permissions — make sure your Facebook Page is selected\./i,
       ),
     ).toBeInTheDocument();
     expect(
       screen.queryByText(/login session expired or was invalidated by Meta/i),
     ).not.toBeInTheDocument();
-    expect(screen.getByRole("link", { name: /Go to Accounts/i })).toHaveAttribute("href", "/accounts");
+    expect(screen.getByRole("link", { name: /Go to Accounts/i })).toHaveAttribute("href", ACCOUNTS_SURFACE_PATH);
   });
 
   describe("Meta identity checkpoint (terminal owner action, NOT a reconnect)", () => {
@@ -115,7 +116,7 @@ describe("AccountReconnectBanner", () => {
       screen.getByText(/login session expired or was invalidated by Meta/i),
     ).toBeInTheDocument();
     expect(
-      screen.queryByText(/Facebook needs Page permissions that weren.t granted/i),
+      screen.queryByText(/had trouble confirming Page permissions/i),
     ).not.toBeInTheDocument();
   });
 });

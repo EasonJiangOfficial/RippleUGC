@@ -10,9 +10,11 @@
  *   - `offset` : 0-based cursor into the newest-first list (default 0)
  *   - `limit`  : page size, clamped to [1, LATEST_POSTS_MAX_LIMIT] (default 10)
  *
- * SCOPE: this ONE member's posts across ALL their connected accounts (no
- * `campaign.brandId` pin — the community lens, exactly like GET
- * /api/community/creators/[id]). Money-free by type (LatestPostsPage never
+ * SCOPE: this ONE member's posts across ALL their live connected accounts (no
+ * `campaign.brandId` pin — the community lens, from the SAME shared builder
+ * GET /api/community/creators/[id] uses, so the feed can never disagree with
+ * the stat strip above it). An account with no campaign is NOT an orphan; see
+ * lib/brand/member-visibility.ts. Money-free by type (LatestPostsPage never
  * carries earnings).
  *
  * TENANCY: requireCommunityLeader (community org owner or team manager) +
@@ -29,6 +31,11 @@ import {
   LATEST_POSTS_DEFAULT_LIMIT,
   LATEST_POSTS_MAX_LIMIT,
 } from "@/lib/community/dashboard/latest-posts";
+import {
+  readCampaignIdParam,
+  withOptionalCampaignId,
+} from "@/lib/community/dashboard/campaign-filter";
+import { orgVisibleAccountWhere } from "@/lib/brand/member-visibility";
 import type { LatestPostsPage } from "@/lib/community/dashboard-types";
 
 type Params = { params: Promise<{ id: string }> };
@@ -52,6 +59,7 @@ export async function GET(req: NextRequest, { params }: Params) {
 
   // Parse + clamp pagination — identical convention to /api/community/latest-posts.
   const searchParams = req.nextUrl.searchParams;
+  const campaignId = readCampaignIdParam(searchParams);
   const rawOffset = Number(searchParams.get("offset"));
   const offset =
     Number.isFinite(rawOffset) && rawOffset > 0 ? Math.floor(rawOffset) : 0;
@@ -60,13 +68,21 @@ export async function GET(req: NextRequest, { params }: Params) {
     ? Math.min(LATEST_POSTS_MAX_LIMIT, Math.max(1, Math.floor(rawLimit)))
     : LATEST_POSTS_DEFAULT_LIMIT;
 
-  // ONE member (never the whole roster) — no scopeBrandId, no accountWhere:
-  // `memberIds = [creatorId]` already scopes to exactly this member's
-  // accounts, matching GET /api/community/creators/[id]'s own
-  // `connectedAccount: { userId: creatorId, disconnectedAt: null }` lens.
+  // ONE member (never the whole roster) — no scopeBrandId (that pins to
+  // `campaign.brandId`, which the community lens must not do). accountWhere
+  // carries the SHARED community lens instead, mirroring how the brand twin
+  // passes `memberVisibleAccountWhere`.
   const page: LatestPostsPage = await aggregateLatestPosts(
     [creatorId],
     { offset, limit },
+    undefined,
+    withOptionalCampaignId(
+      orgVisibleAccountWhere(creatorId, {
+        id: communityId!,
+        orgType: "COMMUNITY",
+      }),
+      campaignId,
+    ),
   );
 
   return NextResponse.json(page);

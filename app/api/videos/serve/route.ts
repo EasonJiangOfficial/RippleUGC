@@ -29,6 +29,7 @@
 import { NextRequest } from "next/server";
 import { getToken } from "next-auth/jwt";
 import { getPublicUrl } from "@/lib/storage-url";
+import { storageKeyIsOwnedBy } from "@/lib/storage-object-key";
 
 export const runtime = "edge";
 
@@ -45,8 +46,13 @@ export async function GET(req: NextRequest) {
     return new Response("Missing path parameter", { status: 400 });
   }
 
-  // Enforce ownership: path must start with the authenticated user's ID
-  if (!path.startsWith(`${userId}/`)) {
+  // Enforce ownership: the key's FIRST SEGMENT must be the authenticated
+  // user's id. NORMALISE, THEN COMPARE — `path.startsWith(`${userId}/`)` on the
+  // raw string was not an ownership proof: `encodeObjectPath` leaves `..`
+  // untouched (dots are unreserved) and `fetch`'s WHATWG URL parser then
+  // collapses it, so `<myId>/../<victimId>/clip.mp4` passed the prefix test and
+  // fetched somebody else's object. See lib/storage-object-key.ts.
+  if (!storageKeyIsOwnedBy(path, userId)) {
     return new Response("Forbidden", { status: 403 });
   }
 

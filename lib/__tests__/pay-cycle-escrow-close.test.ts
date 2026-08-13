@@ -250,6 +250,7 @@ vi.mock("@/lib/site-settings", () => ({
 }));
 
 import { closePayCycle } from "@/lib/pay-cycle-service";
+import { computePayoutDestinationDigest } from "@/lib/escrow/cycle-close";
 
 function makeCampaign() {
   return {
@@ -722,6 +723,71 @@ describe("closePayCycle — round 2, H13: frozen payout-destination digest", () 
     expect(closedUpdate?.[0].data.escrowDestinationDigest).toEqual(
       expect.any(String),
     );
+  });
+
+  // ── C9: close and disburse must agree on what "Connect lane" means ────────
+  //
+  // The digest is a verify-by-recompute freeze: close stamps it, and
+  // `disburseEscrowCycle` recomputes it from current state and refuses to pay
+  // on a mismatch. Close used to source the Connect lane from
+  // `partitionCreatorsByRail` — membership only (rail override + auto-payout
+  // toggle), which never reads ConnectedPayoutAccount — while disburse sourced
+  // it from `resolveConnectLaneCreatorIds` (CreatorPayoutInfo WISE/PAYPAL with
+  // a usable email wins, else a READY ConnectedPayoutAccount).
+  //
+  // For a Connect-onboarded creator with NO rail override the two disagree, the
+  // digest lines differ (`C:CONNECT:sha256(...)` vs `C:NONE:NONE`), the hashes
+  // can never match, and every disburse tick skips the WHOLE cycle with
+  // DESTINATION_DRIFT. Deterministic ⇒ permanent.
+
+  it("C9: the frozen digest matches the one disburse will RECOMPUTE for a READY-Connect creator with no rail override", async () => {
+    seedAccount({ availableCents: 10_000 });
+    setupClose([{ creatorId: "creator-1", totalPay: dec("42.50") }]);
+    // No BrandMembership rail override (brandMembership.findMany → []), so
+    // partitionCreatorsByRail puts creator-1 in `unset` and its `connect` lane
+    // is EMPTY. The creator nonetheless has a READY Connect account.
+    mockPrisma.creatorPayoutInfo.findMany.mockResolvedValue([]);
+    mockPrisma.connectedPayoutAccount.findMany.mockImplementation(
+      async (args: any) =>
+        args?.where?.status && args.where.status !== "READY"
+          ? []
+          : [{ userId: "creator-1", stripeAccountId: "acct_c1", status: "READY" }],
+    );
+
+    await closePayCycle("pc-escrow-1");
+
+    const closedUpdate = mockPrisma.payCycle.update.mock.calls.find(
+      (c: any[]) => c[0].data?.status === "CLOSED",
+    );
+    const frozen = closedUpdate?.[0].data.escrowDestinationDigest as string;
+    expect(frozen).toEqual(expect.any(String));
+
+    // What disburse recomputes: the escrow ROUTER's lane definition.
+    const disburseTx = {
+      connectedPayoutAccount: {
+        findMany: async () => [{ userId: "creator-1", stripeAccountId: "acct_c1" }],
+      },
+      creatorPayoutInfo: { findMany: async () => [] },
+    } as any;
+    const recomputed = await computePayoutDestinationDigest(disburseTx, {
+      brandId: "brand-escrow-1",
+      creatorIds: ["creator-1"],
+      connectLaneCreatorIds: new Set(["creator-1"]),
+    });
+    expect(frozen).toBe(recomputed);
+
+    // …and it is NOT the digest the old membership-only lane produced. Without
+    // this line the assertion above could pass on a digest that ignores the
+    // lane entirely.
+    const oldMembershipLaneDigest = await computePayoutDestinationDigest(
+      disburseTx,
+      {
+        brandId: "brand-escrow-1",
+        creatorIds: ["creator-1"],
+        connectLaneCreatorIds: new Set(), // partitionCreatorsByRail's answer
+      },
+    );
+    expect(frozen).not.toBe(oldMembershipLaneDigest);
   });
 
   it("does NOT set escrowDestinationDigest for a legacy (non-escrow) close", async () => {

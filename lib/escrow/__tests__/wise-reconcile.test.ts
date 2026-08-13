@@ -300,6 +300,85 @@ describe("reconcileEscrowWiseAmbiguousPayouts — rows stranded with NO provider
 });
 
 /**
+ * C12 — a bounded query whose ordering key is unrelated to why rows enter the
+ * set. The candidate pool SELF-REPLENISHES: a row that maps to neither
+ * CONFIRMED nor FAILED is left exactly as found (`stillPending`), and
+ * lib/payout/wise-batch.ts documents that `incoming_payment_waiting` maps back
+ * to non-terminal SENT indefinitely. With `take: 100` and NO orderBy, Postgres
+ * may return the SAME 100 unresolvable rows forever while a genuinely-delivered
+ * payout ranked #101 never reaches `resolveConfirmed` — the only writer of the
+ * deferred `escrow-payout:<paymentId>` PAYOUT ledger entry. Real cash leaves the
+ * Wise balance and the reservation is never consumed.
+ */
+describe("reconcileEscrowWiseAmbiguousPayouts — starvation (C12)", () => {
+  /** Oldest-sent-first, NULL sentAt first (those are the MOST stranded), id as
+   *  the total-order tiebreak. */
+  const EXPECTED_ORDER = [
+    { sentAt: { sort: "asc", nulls: "first" } },
+    { id: "asc" },
+  ];
+
+  it("orders the RESOLVABLE scan deterministically, oldest-sent-first", async () => {
+    setCandidates([]);
+    await reconcileEscrowWiseAmbiguousPayouts();
+
+    const call = mockPaymentFindMany.mock.calls.find(([a]) => !isStrandedQuery(a));
+    expect(call).toBeDefined();
+    expect(call![0].orderBy).toEqual(EXPECTED_ORDER);
+    // The cap is only safe BECAUSE the order is total — pin both together.
+    expect(call![0].take).toBe(100);
+  });
+
+  it("orders the STRANDED report scan the same way", async () => {
+    setStranded([]);
+    await reconcileEscrowWiseAmbiguousPayouts();
+
+    const call = mockPaymentFindMany.mock.calls.find(([a]) => isStrandedQuery(a));
+    expect(call).toBeDefined();
+    expect(call![0].orderBy).toEqual(EXPECTED_ORDER);
+  });
+
+  it("ALERTS when the whole per-run budget went to non-terminal rows (the starvation signal)", async () => {
+    // 100 candidates, every one still moving at Wise → the run resolved
+    // nothing, and any resolvable row past the cap is unreachable this tick.
+    setCandidates(
+      Array.from({ length: 100 }, (_, i) => candidate({ id: `pay-${i}` })),
+    );
+    setStranded([]);
+    mockGetWiseTransferStatus.mockResolvedValue({ status: "processing" });
+
+    const result = await reconcileEscrowWiseAmbiguousPayouts();
+
+    expect(result).toMatchObject({ scanned: 100, stillPending: 100, confirmed: 0 });
+    expect(mockRecordAlert).toHaveBeenCalledTimes(1);
+    expect(mockRecordAlert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        severity: "WARN",
+        code: "ESCROW_PAYOUT_HELD",
+        context: expect.objectContaining({
+          maxPerRun: 100,
+          stillPending: 100,
+          scanned: 100,
+        }),
+      }),
+    );
+  });
+
+  it("stays quiet when the budget was NOT saturated", async () => {
+    setCandidates(
+      Array.from({ length: 99 }, (_, i) => candidate({ id: `pay-${i}` })),
+    );
+    setStranded([]);
+    mockGetWiseTransferStatus.mockResolvedValue({ status: "processing" });
+
+    const result = await reconcileEscrowWiseAmbiguousPayouts();
+
+    expect(result.stillPending).toBe(99);
+    expect(mockRecordAlert).not.toHaveBeenCalled();
+  });
+});
+
+/**
  * The stranded-row alert is only actionable if the customerTransactionId it
  * prints is the one Wise actually has. `customerTransactionIdFor` is private to
  * lib/payout/wise-payouts.ts (a file this change may not edit), so the helper is

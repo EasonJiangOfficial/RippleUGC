@@ -32,7 +32,8 @@
  * of the bundle).
  */
 import { useCallback, useEffect, useRef, useState } from "react";
-import { History, ImageOff, Loader2, Play } from "lucide-react";
+import { History, ImageOff, Play } from "lucide-react";
+import { CampaignFilterSelect } from "@/components/dashboard/RangeControls";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import {
   TikTokIcon,
@@ -41,6 +42,7 @@ import {
   FacebookIcon,
 } from "@/components/ui/PlatformIcon";
 import type {
+  DashboardCampaignOption,
   DashboardPlatform,
   LatestPost,
   LatestPostsPage,
@@ -57,6 +59,8 @@ import { getPlatformVideoUrl } from "@/lib/platform-display";
 export type FetchLatestPosts = (args: {
   offset: number;
   limit: number;
+  /** Optional single-campaign filter (`?campaignId=`). Omit / undefined = all. */
+  campaignId?: string;
 }) => Promise<LatestPostsPage>;
 
 /** Fixed page size (owner 2026-07-21: "keep them at like five posts"). Every
@@ -72,11 +76,16 @@ const PAGE_SIZE = 5;
 const CAPTION_PREVIEW_CHARS = 90;
 
 /** Default fetcher — the brand endpoint; throws on a non-2xx for the retry UI. */
-const defaultFetchLatestPosts: FetchLatestPosts = async ({ offset, limit }) => {
+const defaultFetchLatestPosts: FetchLatestPosts = async ({
+  offset,
+  limit,
+  campaignId,
+}) => {
   const params = new URLSearchParams({
     offset: String(offset),
     limit: String(limit),
   });
+  if (campaignId) params.set("campaignId", campaignId);
   const res = await fetch(`/api/brand/latest-posts?${params.toString()}`);
   if (!res.ok) {
     const body = await res.json().catch(() => ({ error: "Request failed" }));
@@ -98,14 +107,22 @@ interface LatestPostsSectionProps {
    * fall straight to the placeholder (mirrors BrandTopVideos).
    */
   thumbnailHealUrl?: (postId: string) => string;
+  /**
+   * Campaigns available for the campaign filter dropdown. Empty / omitted →
+   * the control is hidden.
+   */
+  campaignOptions?: readonly DashboardCampaignOption[];
 }
 
 export function LatestPostsSection({
   fetchLatestPosts = defaultFetchLatestPosts,
   subtitle = "Newest posts on your campaigns · cross-platform copies listed separately",
   thumbnailHealUrl,
+  campaignOptions = [],
 }: LatestPostsSectionProps) {
   const [posts, setPosts] = useState<LatestPost[]>([]);
+  // "" = all campaigns. Card-owned so each instance filters independently.
+  const [campaignId, setCampaignId] = useState("");
   // 0-based offset of the CURRENT page's first row (drives the "X–Y of N"
   // indicator; "Prev" targets pageOffset − PAGE_SIZE).
   const [pageOffset, setPageOffset] = useState(0);
@@ -139,6 +156,7 @@ export function LatestPostsSection({
         const page = await fetchLatestPosts({
           offset: opts.offset,
           limit: PAGE_SIZE,
+          campaignId: campaignId || undefined,
         });
         if (reqId !== requestIdRef.current) return; // superseded by a newer load
         setPosts(page.posts);
@@ -155,16 +173,16 @@ export function LatestPostsSection({
         if (reqId === requestIdRef.current) setIsLoading(false);
       }
     },
-    [fetchLatestPosts],
+    [fetchLatestPosts, campaignId],
   );
 
-  // One initial page-0 load on mount.
+  // Page-0 load on mount AND whenever the campaign filter changes.
   useEffect(() => {
     void load({ offset: 0 });
-    // `load` intentionally omitted — mount-only fetch, not on every cursor
-    // mutation.
+    // `load` intentionally omitted — refetch on campaign change only, not on
+    // every cursor mutation.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [campaignId]);
 
   // Pager bounds: "Prev" steps back one fixed-size page; "Next" follows the
   // server cursor. The indicator is 1-based inclusive ("1–5 of 578").
@@ -187,6 +205,15 @@ export function LatestPostsSection({
       accent="var(--chart-videos)"
       height="auto"
       delay={0.05}
+      action={
+        <CampaignFilterSelect
+          options={campaignOptions}
+          value={campaignId}
+          onChange={setCampaignId}
+          disabled={isLoading}
+          ariaLabel="Latest posts campaign filter"
+        />
+      }
     >
       {error ? (
           <div className="flex flex-col items-center justify-center py-10 text-center">
@@ -265,7 +292,7 @@ export function LatestPostsSection({
                   className="inline-flex items-center gap-1.5 text-xs tabular-nums text-themed-dim"
                 >
                   {isLoading && (
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={14} />
                   )}
                   {pagerLabel}
                 </span>

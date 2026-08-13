@@ -50,10 +50,20 @@ import {
   type TikTokApi23Tier,
 } from "./tiktok-api23-budget";
 import { isValidTikTokUsername, INVALID_TIKTOK_USERNAME_ERROR } from "./tiktok-username";
+import { extractProviderDisplayName } from "@/lib/inspiration/creator-display-name";
 
 /** Canonical RapidAPI host for the tiktok-api23 integration. */
 const TIKTOK_API23_HOST = "tiktok-api23.p.rapidapi.com";
 
+/**
+ * NOTE: this is a SECOND, structurally-identical declaration of the interface
+ * `lib/scrape/instagram-inspiration.ts` also exports under the same name.
+ * Pre-existing duplication (consumers like `lib/popular-creator-sync.ts`
+ * import the Instagram one and are handed TikTok values, which typecheck
+ * structurally). Left as-is rather than unified in this PR — deduping it is a
+ * cross-cutting refactor with its own blast radius — but the two MUST stay
+ * field-for-field identical or that structural compatibility silently breaks.
+ */
 export interface InspirationVideoData {
   platformVideoId: string;
   caption: string | null;
@@ -64,6 +74,12 @@ export interface InspirationVideoData {
   likeCount: number;
   commentCount: number;
   postedAt: Date;
+  /**
+   * The video author's human-readable name when the FEED payload carried one
+   * (TikTok `author.nickname`). See the twin declaration in
+   * lib/scrape/instagram-inspiration.ts for the full rationale.
+   */
+  authorDisplayName?: string | null;
 }
 
 /**
@@ -255,6 +271,20 @@ export function mapTikTokItem(item: any, username: string): InspirationVideoData
   return {
     platformVideoId: videoId,
     caption: item.desc ?? item.video_description ?? item.title ?? null,
+    // `author.nickname` is TikTok's display name — the SAME field
+    // lib/scrape/public-creator-profile-sync.ts reads from the (separately
+    // billed) `/api/user/info` PROFILE endpoint, except it is already sitting
+    // in this LIST payload beside the `author.uniqueId` this module has always
+    // read. Capturing it costs zero extra requests and is what lets the daily
+    // sync fill `PublicCreator.displayName` — see
+    // lib/inspiration/creator-display-name.ts for the precedence rules and
+    // PR #1119, which flagged this exact plumbing as a deferred free win.
+    // Guarded by the shared `extractProviderDisplayName`, so a nickname that
+    // merely echoes the handle is correctly treated as "no name".
+    authorDisplayName: extractProviderDisplayName(
+      item.author?.nickname,
+      username,
+    ),
     thumbnailUrl:
       item.video?.cover ??
       item.video?.dynamicCover ??

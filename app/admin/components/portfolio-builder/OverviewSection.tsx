@@ -1,4 +1,5 @@
 "use client";
+import { RippleLoader } from "@/components/shadcn/ripple-loader";
 
 import { useCallback, useEffect, useState } from "react";
 import {
@@ -48,7 +49,7 @@ export default function OverviewSection() {
   if (loading && !data) {
     return (
       <div className="flex justify-center py-20">
-        <Loader2 className="h-6 w-6 animate-spin text-themed-muted" />
+        <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={24} className="text-themed-muted" />
       </div>
     );
   }
@@ -176,7 +177,7 @@ export default function OverviewSection() {
                     className="flex items-center gap-1.5 rounded-lg border border-themed px-3 py-1.5 text-xs font-medium text-themed-muted hover:text-themed disabled:opacity-50"
                   >
                     {retrying === f.portfolioId ? (
-                      <Loader2 className="h-3 w-3 animate-spin" />
+                      <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={12} />
                     ) : (
                       <RotateCcw className="h-3 w-3" />
                     )}

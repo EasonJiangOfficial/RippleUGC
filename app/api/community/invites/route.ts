@@ -230,7 +230,18 @@ export async function POST(req: NextRequest) {
 }
 
 export async function GET() {
-  const { communityId, error } = await requireCommunityLeader();
+  // `viewerRole` is the caller's own server-resolved seat, echoed back so the
+  // shared invite card (components/org/OrgInviteCreatorsCard) can gate its
+  // Regenerate control on exactly what the server enforces. The two org kinds
+  // used to disagree here — the brand rotate route was `requireBrandOwner`
+  // (OWNER only) while this side's /api/community/invites/regenerate-code is
+  // `requireCommunityLeader` (OWNER **or** MANAGER) — and the card carried a
+  // per-lens branch for it. The 2026-08 owner decision ("only the team can
+  // generate an invite link, not the student… community and brand should
+  // match") widened the BRAND route to `requireBrandManager`; this side is
+  // UNCHANGED, and the card now has one rule. See
+  // __tests__/api/invite-regenerate-authority-parity.test.ts.
+  const { communityId, teamRole, error } = await requireCommunityLeader();
   if (error) return error;
 
   // The community's single program campaign carries the shareable invite code
@@ -266,5 +277,9 @@ export async function GET() {
     expired: i.status === "PENDING" && i.expiresAt < now,
   }));
 
-  return NextResponse.json({ invites: enriched, inviteCode: campaign.inviteCode });
+  return NextResponse.json({
+    invites: enriched,
+    inviteCode: campaign.inviteCode,
+    viewerRole: teamRole,
+  });
 }

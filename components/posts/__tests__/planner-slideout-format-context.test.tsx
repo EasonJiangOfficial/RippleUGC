@@ -128,10 +128,29 @@ describe("PlannerSlideout — format context (P3)", () => {
     expect(section.textContent).toContain("Grabs attention fast.");
   });
 
-  it("full existing-post path (video attached): renders format name + why-line", async () => {
+  it("full existing-post path (video + targets): renders format name + why-line", async () => {
     stubFetch(
       makePost({
         video: { id: "v1", filename: "clip.mp4", sizeBytes: "1000", mimeType: "video/mp4" },
+        // A target exits blank-draft mode (create form) into existing-post view.
+        targets: [
+          {
+            id: "tgt-1",
+            status: "SCHEDULED",
+            publishedAt: null,
+            viewCount: null,
+            platformPostId: null,
+            connectedAccount: { id: "acc-1", platform: "TIKTOK", username: "creator1" },
+            metrics: null,
+            tiktokPrivacyLevel: null,
+            tiktokAllowComment: false,
+            tiktokAllowDuet: false,
+            tiktokAllowStitch: false,
+            tiktokIsBrandOrganic: false,
+            tiktokIsBrandedContent: false,
+            igTrialReelType: null,
+          },
+        ],
         trendingFormatId: "fmt-2",
         trendingFormat: { name: "Transformation", description: "Before/after builds anticipation." },
       }),

@@ -17,7 +17,7 @@ import {
   Film,
   Pencil,
   MessageSquare,
-  Loader2,
+
   Youtube,
   Video,
   Info,
@@ -1272,7 +1272,7 @@ export function BatchDriveModal({ open, onClose, campaigns, onBatchComplete }: B
                                       <div className="w-2.5 h-2.5 rounded-full bg-gray-300 dark:bg-gray-600" />
                                     )}
                                     {fileStatus.status === "uploading" && (
-                                      <Loader2 size={18} className="text-blue-600 dark:text-blue-400 animate-spin" />
+                                      <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={18} />
                                     )}
                                     {fileStatus.status === "success" && (
                                       <CheckCircle size={18} className="text-emerald-400" />
@@ -1391,7 +1391,7 @@ export function BatchDriveModal({ open, onClose, campaigns, onBatchComplete }: B
                             >
                               {uploading ? (
                                 <>
-                                  <Loader2 size={16} className="animate-spin" />
+                                  <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={16} />
                                   Uploading {uploadedCount}/{totalToUpload}...
                                 </>
                               ) : (

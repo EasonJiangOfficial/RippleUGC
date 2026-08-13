@@ -117,6 +117,9 @@ describe("CourseBuilderPage — module (section) rename", () => {
           json: async () => ({ module: { id: "mod-1", title: currentTitle } }),
         } as Response;
       }
+      if (String(url).includes("/api/org/resources?all=1")) {
+        return { ok: true, json: async () => ({ resources: [] }) } as Response;
+      }
       throw new Error(`Unexpected fetch: ${method} ${url}`);
     });
     vi.stubGlobal("fetch", fetchMock);
@@ -161,6 +164,9 @@ describe("CourseBuilderPage — module (section) rename", () => {
           json: async () => ({ module: { id: "mod-1", title: body.title } }),
         } as Response;
       }
+      if (String(url).includes("/api/org/resources?all=1")) {
+        return { ok: true, json: async () => ({ resources: [] }) } as Response;
+      }
       throw new Error(`Unexpected fetch: ${method} ${url}`);
     });
     vi.stubGlobal("fetch", fetchMock);
@@ -201,6 +207,77 @@ describe("CourseBuilderPage — module (section) rename", () => {
  * replaceable, and removable on its own. The server projects presence as
  * hasVideo/hasPdf/hasText + isEmpty (`contentType` is gone from the wire).
  */
+/**
+ * Fix #5 (agent worktree round): every LessonRow used to call
+ * `useOrgResourceCatalog()` itself, so it independently fired
+ * `GET /api/org/resources?all=1` — measured as 4 calls for a 2-lesson dev
+ * fixture under StrictMode (1 per row in production), i.e. 35+ identical
+ * requests on this repo's real 35-lesson course, each running
+ * `requireOrgLeader()` + a DB query. The catalog fetch is now hoisted to
+ * `CourseBuilderPage` (mirroring `app/community/roadmap/page.tsx`'s
+ * `resourceCatalog` prop-threading) and passed down — this pins it at
+ * exactly ONE call regardless of lesson count.
+ */
+describe("CourseBuilderPage — org resource catalog fetched once, not per lesson row (fix 5)", () => {
+  function courseWithLessons(n: number) {
+    return {
+      id: "course-1",
+      title: "Onboarding",
+      summary: null,
+      published: false,
+      modules: [
+        {
+          id: "mod-1",
+          title: "Getting Started",
+          summary: null,
+          sortOrder: 0,
+          lessons: Array.from({ length: n }, (_, i) => ({
+            id: `lesson-${i + 1}`,
+            title: `Lesson ${i + 1}`,
+            description: null,
+            videoPath: null,
+            pdfPath: null,
+            textContent: null,
+            durationSec: null,
+            resources: null,
+            sortOrder: i,
+            hasVideo: false,
+            hasPdf: false,
+            hasText: false,
+            isEmpty: true,
+            orgResources: [],
+          })),
+        },
+      ],
+    };
+  }
+
+  it("fires exactly ONE GET /api/org/resources?all=1 for a multi-lesson course", async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? "GET";
+      if (url === "/api/community/courses" && method === "GET") {
+        return { ok: true, json: async () => ({ courses: [courseWithLessons(5)] }) } as Response;
+      }
+      if (url.includes("/api/org/resources?all=1")) {
+        return { ok: true, json: async () => ({ resources: [] }) } as Response;
+      }
+      throw new Error(`Unexpected fetch: ${method} ${url}`);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(<CourseBuilderPage />);
+
+    await screen.findByText("Lesson 1");
+    await screen.findByText("Lesson 5");
+
+    const catalogCalls = fetchMock.mock.calls.filter(([u]) =>
+      String(u).includes("/api/org/resources?all=1"),
+    );
+    expect(catalogCalls.length).toBe(1);
+  });
+});
+
 describe("CourseBuilderPage — lesson content slots (multi-format, no segmented control)", () => {
   function lesson(over: Record<string, unknown> = {}) {
     return {
@@ -296,6 +373,9 @@ describe("CourseBuilderPage — lesson content slots (multi-format, no segmented
           }),
         } as Response;
       }
+      if (String(url).includes("/api/org/resources?all=1")) {
+        return { ok: true, json: async () => ({ resources: [] }) } as Response;
+      }
       throw new Error(`Unexpected fetch: ${method} ${url}`);
     });
     vi.stubGlobal("fetch", fetchMock);
@@ -324,6 +404,9 @@ describe("CourseBuilderPage — lesson content slots (multi-format, no segmented
         expect(body).toHaveProperty("textContent");
         expect(body.textContent).toBe("new text");
         return { ok: true, json: async () => ({ lesson: { ...l, textContent: "new text" } }) } as Response;
+      }
+      if (String(url).includes("/api/org/resources?all=1")) {
+        return { ok: true, json: async () => ({ resources: [] }) } as Response;
       }
       throw new Error(`Unexpected fetch: ${method} ${url}`);
     });

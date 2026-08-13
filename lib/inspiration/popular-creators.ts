@@ -10,7 +10,9 @@ import {
   deriveInspirationCampaignsForCreators,
   deriveInspirationNichesForCreators,
 } from "@/lib/campaign/niche-stamp";
+import { syncInspirationForAssignedCampaign } from "@/lib/brand-inspiration";
 import { deriveAutoIsPopular } from "@/lib/inspiration/popular-view-threshold";
+import { hasManuallySetNiche } from "@/lib/inspiration/niche-provenance";
 import { PLACEHOLDER_HANDLE_PREFIX } from "@/lib/inspiration/placeholder-handle";
 
 /**
@@ -476,6 +478,19 @@ export async function listCreatorsForAdmin(search?: string) {
     }
   }
 
+  // Bug #120: this used to end with a call to
+  // persistDerivedBrandCampaignAssignments — an auto-assign/"correct
+  // mismatches" WRITE that ran on every GET of this list. That meant loading
+  // the admin page could silently revert an admin's manual campaign
+  // assignment back to whatever the derivation currently says, with no user
+  // action involved. Reads must not write: this function is now read-only
+  // and returns each creator's PERSISTED popularCampaignId/popularNicheId
+  // exactly as stored, alongside the derived*/ fields for display. Turning a
+  // derived campaign into a real assignment is an explicit admin action —
+  // the per-row "Assign to campaign…" select or the "Assign N derived
+  // campaigns" bulk button below it (see AdminInspirationTab.tsx) — both of
+  // which already refuse to touch a row that already has a popularCampaignId,
+  // so a manual assignment is never silently overwritten either.
   return creators.map((c) => ({
     id: c.id,
     platform: c.platform,
@@ -653,31 +668,49 @@ export async function setCreatorPopularOverride(
  * this whole area exists to prevent. Same for `excludedByAdmin` on the false
  * branch, which is what keeps a removed creator out of the review queue.
  */
+
+// `persistDerivedBrandCampaignAssignments` — the auto-assign/"correct
+// mismatches" helper that used to run inside listCreatorsForAdmin on every
+// GET — was removed here (bug #120: a read must never write, and an admin's
+// manual campaign assignment must always outrank a re-derived one). Turning
+// a derived campaign into a real assignment is now exclusively an explicit
+// admin action: the per-row "Assign to campaign…" select or the bulk
+// "Assign N derived campaigns" button (both routed through
+// setCreatorPopular below), neither of which ever touches a row that already
+// has a popularCampaignId. See lib/inspiration/__tests__/popular-creators-campaign.test.ts
+// for the read-only-GET + manual-assignment-wins coverage.
+
 export async function setCreatorPopular(input: SetPopularInput) {
   const creator = await prisma.publicCreator.findUnique({
     where: { id: input.creatorId },
-    select: { id: true, source: true },
+    select: {
+      id: true,
+      source: true,
+      popularNicheId: true,
+      popularCampaignId: true,
+    },
   });
   if (!creator) throw new Error("Creator not found");
+  const previousCampaignId = creator.popularCampaignId;
 
-  // Assigning to a campaign DERIVES the niche from that campaign (server-side
-  // and authoritative, even if the client is stale). Everything downstream is
-  // the ordinary niche path — so a campaign's members automatically surface
-  // this creator, no per-campaign link required.
+  // Assigning to a campaign derives popularNicheId from that campaign — but
+  // FILL-IF-NULL only (bug #112): a manually-set niche (per
+  // hasManuallySetNiche — the SAME predicate the bulk-assign classifier in
+  // AdminInspirationTab.tsx uses, so the two paths can't disagree) always
+  // wins and is never overwritten by picking a campaign in the per-row
+  // "Assign to campaign…" select. A direct/manual niche pick (popularNicheId
+  // without campaignId) still clears popularCampaignId — it has no campaign
+  // backing. Turning isPopular off clears both.
   //
-  // popularCampaignId is provenance ONLY — it records which campaign the
-  // admin used the "Assign to campaign…" shortcut for, so the UI can bind the
-  // dropdown to it (previously nothing was persisted, so the select reset to
-  // the placeholder right after a successful assign — the reported bug). It
-  // is NOT what drives visibility; popularNicheId (derived below) still is.
-  // A direct/manual niche pick has no campaign backing it, so it always
-  // clears this field, and turning isPopular off clears it along with the
-  // rest of the popular-flag state.
+  // popularCampaignId is provenance for the "Assign to campaign…" dropdown;
+  // popularNicheId (derived below) is what drives member visibility.
   let nicheId = input.popularNicheId ?? null;
   let campaignId: string | null = null;
   if (input.isPopular && input.campaignId) {
-    nicheId = await resolveCampaignNiche(input.campaignId);
     campaignId = input.campaignId;
+    nicheId = hasManuallySetNiche(creator.popularNicheId)
+      ? creator.popularNicheId
+      : await resolveCampaignNiche(input.campaignId);
   }
 
   // Validate the niche exists before writing — an unknown id would otherwise
@@ -690,7 +723,7 @@ export async function setCreatorPopular(input: SetPopularInput) {
     if (!niche) throw new Error("Niche not found");
   }
 
-  return prisma.publicCreator.update({
+  const updated = await prisma.publicCreator.update({
     where: { id: input.creatorId },
     data: input.isPopular
       ? {
@@ -723,6 +756,18 @@ export async function setCreatorPopular(input: SetPopularInput) {
           excludedByAdmin: true,
         },
   });
+
+  // Keep Same-Campaign Creators in sync with admin assignment (union of live
+  // membership + popularCampaignId). Fire-and-forget — never block the write.
+  const nextCampaignId = updated.popularCampaignId;
+  const toSync = new Set<string>();
+  if (previousCampaignId) toSync.add(previousCampaignId);
+  if (nextCampaignId) toSync.add(nextCampaignId);
+  for (const id of toSync) {
+    void syncInspirationForAssignedCampaign(id);
+  }
+
+  return updated;
 }
 
 /**

@@ -111,9 +111,23 @@ const DEFAULT_RATE_LIMIT_RETRY_MS = 60_000;
 const BREAKER_TRIP_THRESHOLD = 5; // consecutive network failures to trip
 const BREAKER_COOLDOWN_MS = 5 * 60 * 1000; // fast-fail window once tripped
 
-const breakerState: { consecutiveFailures: number; openUntil: number } = {
+const breakerState: {
+  consecutiveFailures: number;
+  openUntil: number;
+  /**
+   * The errno/message of the failure that most recently counted toward the
+   * trip. Kept because it is the ONLY surviving evidence of WHY the breaker
+   * opened: once it latches, every subsequent call fast-fails before it can
+   * produce a diagnostic of its own, so without this the operator-visible
+   * error says "degraded" and nothing else. That is indistinguishable between
+   * a vendor outage, an expired key, and exhausted billing — three problems
+   * with three completely different responses.
+   */
+  lastCause: string | null;
+} = {
   consecutiveFailures: 0,
   openUntil: 0,
+  lastCause: null,
 };
 
 /**
@@ -124,21 +138,27 @@ const breakerState: { consecutiveFailures: number; openUntil: number } = {
  */
 export class Looter2ProviderDegradedError extends Error {
   readonly retryAfterMs: number;
-  constructor(retryAfterMs: number) {
+  /** What tripped the breaker; `null` only if it opened without a recorded cause. */
+  readonly cause: string | null;
+  constructor(retryAfterMs: number, cause: string | null = null) {
     super(
       `Looter2 provider circuit breaker open (degraded); fast-failing for ${Math.ceil(
         retryAfterMs / 1000,
-      )}s`,
+      )}s` + (cause ? ` — last failure: ${cause}` : ""),
     );
     this.name = "Looter2ProviderDegradedError";
     this.retryAfterMs = retryAfterMs;
+    this.cause = cause;
   }
 }
 
 /** Throw if the breaker is currently open (within its cooldown window). */
 function assertBreakerClosed(): void {
   if (breakerState.openUntil > Date.now()) {
-    throw new Looter2ProviderDegradedError(breakerState.openUntil - Date.now());
+    throw new Looter2ProviderDegradedError(
+      breakerState.openUntil - Date.now(),
+      breakerState.lastCause,
+    );
   }
 }
 
@@ -146,6 +166,19 @@ function assertBreakerClosed(): void {
 function recordLooter2Success(): void {
   breakerState.consecutiveFailures = 0;
   breakerState.openUntil = 0;
+  breakerState.lastCause = null;
+}
+
+/**
+ * A short, log-safe description of a network failure — the axios `code`
+ * (ECONNABORTED / ECONNRESET / ENOTFOUND) when there is one, else the message.
+ * Never includes the URL, because looter2 URLs carry the RapidAPI key.
+ */
+function networkFailureCause(err: unknown): string {
+  const axErr = isAxiosError(err) ? err : null;
+  if (axErr?.code) return axErr.code;
+  if (err instanceof Error && err.message) return err.message;
+  return "unknown network failure";
 }
 
 /**
@@ -154,13 +187,15 @@ function recordLooter2Success(): void {
  * it's reachable and responding, so it should NOT trip the "provider is
  * unreachable" guard.
  */
-function recordLooter2NetworkFailure(): void {
+function recordLooter2NetworkFailure(cause: string): void {
   breakerState.consecutiveFailures += 1;
+  breakerState.lastCause = cause;
   if (breakerState.consecutiveFailures >= BREAKER_TRIP_THRESHOLD) {
     breakerState.openUntil = Date.now() + BREAKER_COOLDOWN_MS;
     console.warn(
       `[Looter2 breaker] OPEN — ${breakerState.consecutiveFailures} consecutive ` +
-        `network failures; fast-failing looter2 calls for ${BREAKER_COOLDOWN_MS / 1000}s`,
+        `network failures (last: ${cause}); fast-failing looter2 calls for ` +
+        `${BREAKER_COOLDOWN_MS / 1000}s`,
     );
   }
 }
@@ -295,7 +330,7 @@ function looter2RequestError(
   // HTTP status (including 429) means the provider answered, so it does NOT
   // trip the breaker.
   if (isNetworkFailure(err)) {
-    recordLooter2NetworkFailure();
+    recordLooter2NetworkFailure(networkFailureCause(err));
   }
 
   if (status === 429) {
@@ -634,10 +669,23 @@ export type Looter2PostFetchOutcome =
  * ONLY for the verified-live `{ status: false, errorMessage }` error
  * envelope (Instagram explicitly reporting the post doesn't exist), and
  * `{ kind: "indeterminate" }` for every other failure (missing RAPIDAPI_KEY,
- * network/non-2xx, generic error envelope, empty payload, payload-level
- * error echo). Throws {@link Looter2BudgetExhaustedError} unchanged — the
- * one case that must NOT collapse into "indeterminate" for callers that
- * still need to special-case a budget denial (see
+ * open circuit breaker, network/timeout/non-2xx, generic error envelope,
+ * empty payload, payload-level error echo).
+ *
+ * THROWS — three typed errors, none of which may collapse into
+ * "indeterminate", because each one carries advice the user or the operator
+ * can act on and the others cannot:
+ *   - {@link Looter2BudgetExhaustedError} — OUR daily budget gate declined to
+ *     spend. Unchanged.
+ *   - {@link Looter2PaymentRequiredError} (HTTP 402) — the RapidAPI PLAN is
+ *     exhausted/unpaid. Retrying cannot help; only the owner can clear it.
+ *   - {@link Looter2RateLimitError} (HTTP 429) — provider throttle. Retrying
+ *     later CAN help.
+ * The latter two make this endpoint consistent with /id, /user-feeds and
+ * /reels, and are what finally lets
+ * `ALERT_CODES.SCRAPE_PROVIDER_PAYMENT_REQUIRED` fire for a single-post
+ * lookup. Callers that must not spend a negative-cache entry on a
+ * provider-side denial check all three (see
  * lib/inspiration/heal-thumbnail.ts's negative-cache guard).
  *
  * The mapper in {@link fetchInstagramPostViaRapidApi} (instagram-inspiration.ts)
@@ -662,6 +710,20 @@ export async function classifyLooter2PostFetch(
     // typed error (callers' fallback chains catch it and degrade to
     // oEmbed / yt-dlp); a missing key keeps the legacy null-ish contract.
     if (err instanceof Looter2BudgetExhaustedError) throw err;
+
+    // `looter2RequestHeaders` throws for THREE distinct reasons, and this
+    // branch used to log "RAPIDAPI_KEY not set" for all of them. That was
+    // flatly false for the circuit-breaker case — once 5 consecutive network
+    // failures tripped the breaker (see assertBreakerClosed), every /post
+    // call logged a missing-env-var message the operator could not act on and
+    // which actively misdirects whoever greps production next.
+    if (err instanceof Looter2ProviderDegradedError) {
+      console.warn(
+        `[Looter2 /post] circuit breaker OPEN — fast-failing without a ` +
+          `request (${postUrl}): ${err.message}`,
+      );
+      return { kind: "indeterminate", detail: "provider-degraded" };
+    }
     console.warn(
       `[Looter2 /post] RAPIDAPI_KEY not set — skipping (${postUrl})`,
     );
@@ -678,17 +740,56 @@ export async function classifyLooter2PostFetch(
     });
     recordLooter2Success();
   } catch (err) {
-    if (isNetworkFailure(err)) recordLooter2NetworkFailure();
+    // Route EVERY transport failure through the SAME classifier the other
+    // three looter2 endpoints use (/id, /user-feeds, /reels all call
+    // looter2RequestError). Before this, /post was the ONE endpoint that
+    // never did — so a provider 402 became the untyped string
+    // "request-failed:402", indistinguishable downstream from a timeout, a
+    // 5xx, or a genuinely empty payload, and ALERT_CODES
+    // .SCRAPE_PROVIDER_PAYMENT_REQUIRED could never fire for this path.
+    //
+    // looter2RequestError also owns breaker accounting AND RapidAPI header
+    // capture, so the previous inline
+    // `if (isNetworkFailure(err)) recordLooter2NetworkFailure()` is
+    // deliberately GONE — keeping both would count ONE network failure TWICE
+    // toward the 5-strike BREAKER_TRIP_THRESHOLD.
+    const classified = looter2RequestError("/post", `url=${postUrl}`, err);
+
+    // 402 / 429 THROW, matching the other three endpoints and the
+    // Looter2BudgetExhaustedError precedent immediately above. These are the
+    // two modes where the DISTINCTION is the whole point: a 402 means the
+    // owner's plan is dead and no amount of retrying (or pasting a different
+    // link) can help, while a 429 clears on its own. Collapsing either into
+    // `indeterminate` is what made the user-facing "Try again in a moment"
+    // copy a lie. Callers that only want the legacy null contract (see
+    // fetchLooter2Post) already have to handle a thrown
+    // Looter2BudgetExhaustedError, so this widens an existing shape rather
+    // than inventing a new one.
+    if (
+      classified instanceof Looter2PaymentRequiredError ||
+      classified instanceof Looter2RateLimitError
+    ) {
+      throw classified;
+    }
+
+    // Everything else stays a returned `indeterminate` exactly as before —
+    // but with a detail that no longer erases HOW it failed. A TIMEOUT (no
+    // `response`, axios code ECONNABORTED) is now distinguishable from an
+    // HTTP 5xx and from the `empty-payload` case further down; all three used
+    // to be reported to the user with identical retry advice.
     const axErr = isAxiosError(err) ? err : null;
     const status = axErr?.response?.status;
-    const message = truncateForLog(
-      axErr?.response?.data?.message ??
-        (err instanceof Error ? err.message : String(err)),
-    );
+    const code = typeof axErr?.code === "string" ? axErr.code : null;
+    const detail =
+      status !== undefined
+        ? `request-failed:${status}`
+        : code
+          ? `request-network:${code}`
+          : "request-failed:n/a";
     console.warn(
-      `[Looter2 /post] request failed (status=${status ?? "n/a"}): ${message} for ${postUrl}`,
+      `[Looter2 /post] request failed (${detail}): ${classified.message}`,
     );
-    return { kind: "indeterminate", detail: `request-failed:${status ?? "n/a"}` };
+    return { kind: "indeterminate", detail };
   }
 
   const data = res.data ?? {};
@@ -755,11 +856,27 @@ export async function classifyLooter2PostFetch(
  * Returns the raw payload object on success, or `null` on:
  *   - `RAPIDAPI_KEY` missing (caller handles fallback)
  *   - The endpoint returns an error envelope (`{ status: false, errorMessage }`)
- *   - Network / non-2xx response
+ *   - Network / timeout / non-2xx response, or an open circuit breaker
  *
- * Thin adapter over {@link classifyLooter2PostFetch} — unchanged behavior
- * (same console logs, same thrown {@link Looter2BudgetExhaustedError}, same
- * null-on-any-failure contract) for this function's 5 existing callers.
+ * Thin adapter over {@link classifyLooter2PostFetch}. The SIGNATURE is
+ * deliberately unchanged — its existing callers keep the null contract for
+ * every SOFT failure — but the set of typed errors that pass THROUGH it has
+ * been widened from one to three: alongside the pre-existing
+ * {@link Looter2BudgetExhaustedError}, a provider
+ * {@link Looter2PaymentRequiredError} (402) and {@link Looter2RateLimitError}
+ * (429) now propagate instead of being flattened to `null`.
+ *
+ * That widening is the POINT, not an accident: a caller that cannot tell a
+ * billing denial from an empty payload is structurally unable to give honest
+ * advice (or to avoid poisoning a negative cache with a failure that says
+ * nothing about the post). Every caller on the throwing paths already
+ * catches — see lib/inspiration/heal-thumbnail.ts,
+ * lib/inspiration/transcript-recovery.ts (both of which classify billing as
+ * explicitly NON-permanent), lib/sapient/resolve-video-url.ts, and
+ * lib/scrape/fetch-single-video.ts.
+ *
+ * Prefer {@link classifyLooter2PostFetch} in new code when you need to know
+ * WHY a lookup failed; this adapter exists for callers that genuinely do not.
  *
  * The mapper in {@link fetchInstagramPostViaRapidApi} (instagram-inspiration.ts)
  * is responsible for translating the payload into {@link RapidApiSinglePostResult}.
@@ -826,7 +943,9 @@ export async function fetchLooter2Profile(
     captureRapidApiHeaders(LOOTER2_HOST, res.headers);
     recordLooter2Success();
   } catch (err) {
-    if (isNetworkFailure(err)) recordLooter2NetworkFailure();
+    if (isNetworkFailure(err)) {
+      recordLooter2NetworkFailure(networkFailureCause(err));
+    }
     const axErr = isAxiosError(err) ? err : null;
     const status = axErr?.response?.status;
     const message = truncateForLog(

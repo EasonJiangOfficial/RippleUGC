@@ -94,6 +94,7 @@ function seedHeldPost(id: string, scheduledInMs: number) {
     campaignId: "camp-1",
     publishJobId: null,
     rejectionReason: null,
+    reviewFeedback: null,
     description: "caption",
     user: { email: "creator@example.com" },
     campaign: { name: "Camp" },

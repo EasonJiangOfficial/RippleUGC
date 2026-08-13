@@ -41,41 +41,32 @@ import {
 import { CSS } from "@dnd-kit/utilities";
 import {
   ChevronRight,
+  ChevronDown,
   Type as TypeIcon,
-  Link as LinkIcon,
   CalendarDays,
   Plus,
   Search,
   Inbox,
   Image as ImageIcon,
-  Video as VideoIcon,
   Layers,
   X,
   GripVertical,
   HardDriveDownload,
   Clapperboard,
   Sparkles,
-  ArrowDownUp,
 } from "lucide-react";
 import { format, parseISO } from "date-fns";
 import {
   type PlannerSortMode,
-  PLANNER_SORT_MODES,
-  PLANNER_SORT_LABELS,
   sortPostsForMode,
   readPlannerSortMode,
   writePlannerSortMode,
 } from "@/lib/planner/post-sort";
 import { Card } from "@/components/shadcn/card";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
-import { FacebookIcon, InstagramIcon, TikTokIcon, YouTubeIcon } from "@/components/ui/PlatformIcon";
 import { useToast } from "@/lib/toast-context";
 import { StatusPicker } from "@/components/posts/StatusPicker";
 import { FootageWorkflowActions } from "@/components/posts/FootageWorkflowActions";
-import {
-  ReferenceVideoCell,
-  type ReferenceVideoCellPost,
-} from "@/components/posts/ReferenceVideoCell";
 import {
   applyOptimisticPhase,
   mergeWithPending,
@@ -83,24 +74,21 @@ import {
   toastMessageForError,
 } from "@/lib/planner/creative-phase-picker";
 import {
-  applyReferenceVideoChange,
   mergeReferenceVideoWithPending,
-  type ReferenceVideoChange,
 } from "@/lib/planner/reference-video-state";
 import {
   deriveSlideoutArgs,
   groupPosts,
-  platformsForPost,
   type PlannerCampaign,
   type PlannerPost,
   type PhaseGroup,
   type BrandGroup,
 } from "@/lib/planner/grouping";
 import {
-  PHASE_PILL_STYLES,
   coerceCreativePhase,
   type CreativePhase,
 } from "@/lib/planner/creative-phase";
+import { PHASE_PILL_STYLES } from "@/components/posts/phase-pill-styles";
 import { EmptyStatusRow } from "@/components/posts/EmptyStatusRow";
 import {
   isPhaseExpanded,
@@ -120,16 +108,31 @@ import {
 } from "@/lib/planner/brand-row-limit";
 import {
   buildCustomOrderSeed,
+  buildFlatCustomOrderSeed,
+  buildFlatDropRebalancePlan,
   computeSortOrder,
   rebalanceSortOrders,
   type SortOrderRow,
 } from "@/lib/planner/sort-order";
 import { visiblePostsForView } from "@/lib/planner/view-state";
+import { PLANNER_HIDDEN_HEADER } from "@/lib/planner/window";
 import {
   QUICK_ADD_SLOT,
   buildSections,
   deriveAddPostArgs,
 } from "@/lib/planner/sections";
+import {
+  buildDateSections,
+  type PlannerDateSection,
+} from "@/lib/planner/date-sections";
+import {
+  readPlannerGroupMode,
+  writePlannerGroupMode,
+  type PlannerGroupMode,
+} from "@/lib/planner/group-mode";
+import type { PlannerView } from "@/lib/planner/view-control";
+import { PlannerViewMenu } from "@/components/posts/PlannerViewMenu";
+import { derivePostTitle } from "@/lib/planner/post-title";
 import {
   buildOptimisticDraft,
   makeTempDraftId,
@@ -141,12 +144,19 @@ import {
   isPlaceholderRow,
   placeholderScheduledAt,
 } from "@/lib/planner/placeholder-rows";
+import {
+  nextAddRowSlot,
+  seedCampaignIdForAddRow,
+} from "@/lib/planner/add-row-slot";
 import { deleteActionFor } from "@/lib/planner/delete-decision";
+import { PLANNER_UNDO_MS } from "@/lib/planner/deferred-delete";
+import { usePlannerDeferredDelete } from "@/lib/hooks/usePlannerDeferredDelete";
+import { PlannerUndoSnackbar } from "@/components/posts/PlannerUndoSnackbar";
+import { canRescheduleInline } from "@/lib/planner/inline-reschedule";
+import { DateTimePicker } from "@/components/ui/DateTimePicker";
 import { safeJson } from "@/lib/safe-json";
 import {
-  ATTACH_VIDEO_LABEL,
   FILLED_FROM_DRIVE_LABEL,
-  isAwaitingVideo,
   isFilledFromDrive,
 } from "@/lib/planner/drive-fill";
 import {
@@ -166,6 +176,23 @@ export interface PostPlannerTableProps {
     slotIndex?: number,
   ) => void;
   refreshKey?: number;
+  /**
+   * Lets the page swap this table for `<PostCalendar />`.
+   *
+   * The `List | Calendar` choice used to be a standalone segmented control
+   * rendered above this table. Owner 2026-08-02: *"combine the views into the
+   * sort button as another section in it"* — it is now a third section on the
+   * SAME `PlannerViewMenu` this table already used for Group + Sort (rendered
+   * with `view="list"` below), so the toolbar is one control instead of two.
+   * Picking "Calendar" there calls this straight through to the page, which
+   * owns the choice between this table and the calendar (this component has
+   * no calendar of its own to switch to).
+   *
+   * Optional: viewer-only / harness call sites that never offer a calendar
+   * (PlannerViewerBoard's VA/EDITOR modes, the visual-review harness rows)
+   * have nothing to wire it to.
+   */
+  onViewChange?: (next: PlannerView) => void;
 }
 
 interface ApiCampaign {
@@ -249,26 +276,6 @@ interface ApiPost {
   reviewLink?: ReviewLinkSurface | null;
 }
 
-function PlatformGlyph({ platform }: { platform: string }) {
-  const common = "w-3.5 h-3.5";
-  switch (platform) {
-    case "instagram":
-      return <InstagramIcon className={`${common} text-[var(--color-instagram)]`} />;
-    case "tiktok":
-      return <TikTokIcon className={`${common} text-themed`} />;
-    case "youtube":
-      return <YouTubeIcon className={common} />;
-    case "facebook":
-      return <FacebookIcon className={`${common} text-[#1877F2]`} />;
-    default:
-      return (
-        <span className="text-[10px] text-themed-dim uppercase">
-          {platform.slice(0, 2)}
-        </span>
-      );
-  }
-}
-
 function formatScheduled(iso: string): string {
   try {
     const d = parseISO(iso);
@@ -278,12 +285,33 @@ function formatScheduled(iso: string): string {
   }
 }
 
-function firstLine(text: string | null): string {
-  if (!text) return "(untitled)";
-  const trimmed = text.trim();
-  if (!trimmed) return "(untitled)";
-  const line = trimmed.split("\n")[0];
-  return line.length > 80 ? `${line.slice(0, 80)}…` : line;
+/**
+ * ISO instant → the LOCAL `YYYY-MM-DDTHH:MM` string `DateTimePicker` speaks.
+ * Returns "" for an unparseable value so the picker renders its placeholder
+ * instead of throwing.
+ */
+function toLocalDatetimeValue(iso: string): string {
+  try {
+    const d = parseISO(iso);
+    if (Number.isNaN(d.getTime())) return "";
+    return format(d, "yyyy-MM-dd'T'HH:mm");
+  } catch {
+    return "";
+  }
+}
+
+/**
+ * Row title. Never "(untitled)" — see lib/planner/post-title.ts for the full
+ * precedence (caption → video filename → reference title → a neutral
+ * placeholder). D-Q30: *"it's free and it removes the single worst-looking
+ * string on the page."*
+ */
+function rowTitle(post: {
+  description?: string | null;
+  video?: { filename?: string | null } | null;
+  referenceVideoSnapshot?: unknown;
+}): string {
+  return derivePostTitle(post);
 }
 
 function matchesQuery(
@@ -300,10 +328,17 @@ function matchesQuery(
 export function PostPlannerTable({
   onRowClick,
   refreshKey,
+  // No-op default: viewer-only/harness call sites (see the prop's own doc)
+  // never pass this, and the menu component below requires the callback.
+  onViewChange = () => {},
 }: PostPlannerTableProps) {
   const toast = useToast();
   const [campaigns, setCampaigns] = useState<ApiCampaign[]>([]);
   const [posts, setPosts] = useState<ApiPost[]>([]);
+  // Rows the server's window could not return (`X-Ripple-Planner-Hidden`).
+  // A silent truncation is what made a capacity limit look like a wrong
+  // scheduled count; the planner says so out loud now.
+  const [hiddenPostCount, setHiddenPostCount] = useState(0);
   const [isLoading, setIsLoading] = useState(true);
   const [query, setQuery] = useState("");
   // Row sort mode. Init to the SSR-safe default and hydrate from localStorage on
@@ -316,10 +351,60 @@ export function PostPlannerTable({
     setSortMode(mode);
     writePlannerSortMode(mode);
   }, []);
+  // Grouping axis. Same SSR-safe hydrate-on-mount pattern as sortMode: render
+  // the default on the server, adopt the persisted choice on the client.
+  // Default "none" — D7: flat, soonest first, no status→campaign nesting.
+  const [groupMode, setGroupMode] = useState<PlannerGroupMode>("none");
+  useEffect(() => {
+    setGroupMode(readPlannerGroupMode());
+  }, []);
+  const handleGroupModeChange = useCallback((mode: PlannerGroupMode) => {
+    setGroupMode(mode);
+    writePlannerGroupMode(mode);
+  }, []);
+  // Read inside the drag handlers, which are memoized on a dep list that
+  // deliberately excludes render state — a ref keeps them seeing the LATEST
+  // mode without re-creating (and so re-binding) them mid-drag.
+  const groupModeRef = useRef<PlannerGroupMode>("none");
+  useEffect(() => {
+    groupModeRef.current = groupMode;
+  }, [groupMode]);
+  /**
+   * Date sections the user has explicitly toggled AWAY from their default.
+   * Storing DEVIATIONS (rather than "which are open") is what lets `Posted`
+   * default to collapsed — "▸ POSTED (139) ▾ expand" — without the set having
+   * to be pre-seeded before the first fetch resolves. Same trick
+   * lib/planner/collapse-state.ts uses for phases.
+   */
+  const [dateSectionDeviations, setDateSectionDeviations] = useState<
+    ReadonlySet<string>
+  >(() => new Set());
+  const toggleDateSection = useCallback((key: string) => {
+    setDateSectionDeviations((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  }, []);
   const [pendingPhase, setPendingPhase] = useState<
     ReadonlyMap<string, CreativePhase>
   >(() => new Map());
   const pendingPhaseRef = useRef<ReadonlyMap<string, CreativePhase>>(new Map());
+  /**
+   * Rows with an in-flight reference-video PATCH, so a 15s poll can't resolve
+   * with the pre-attach value and clobber it.
+   *
+   * The Auto Poster redesign cut the Reference COLUMN from this table (§4:
+   * "NAME, PHASE, DATE only … everything else should be adjustable if you
+   * click on the row and it opens"), so nothing in the table writes to this
+   * set any more — reference edits happen in PlannerSlideout, which refreshes
+   * the table explicitly via `ripple:planner-refresh`. The guard is kept
+   * rather than deleted because it is the poll-race protection this exact
+   * feature needed twice before; an empty set makes
+   * `mergeReferenceVideoWithPending` a pass-through, so it costs one Set
+   * allocation and nothing else.
+   */
   const pendingRefVideoRef = useRef<Set<string>>(new Set());
 
   /**
@@ -365,15 +450,6 @@ export function PostPlannerTable({
 
 
   /**
-   * FIX 2 — confirm dialog for deleting SCHEDULED / PUBLISHING posts.
-   * Closed when null; carries the post snapshot when a confirm is open.
-   */
-  const [deleteConfirm, setDeleteConfirm] = useState<{
-    postId: string;
-    title: string;
-  } | null>(null);
-
-  /**
    * FIX 4 — drag overlay snapshot. `activeId` is the id of the row
    * currently being dragged; the DragOverlay renders a faded clone in
    * the cursor while the original stays in place. `activeOverPhase`
@@ -399,6 +475,43 @@ export function PostPlannerTable({
   );
 
   const fetchSeq = useRef(0);
+
+  /**
+   * FIX 2, extended (owner, 2026-08-13) — "if I delete a row I should be
+   * able to undo it". `DELETE /api/posts/[id]` is a hard delete with
+   * cascades (also deletes the attached video row, revokes review links) —
+   * `ScheduledPost` has no soft-delete column, so undo cannot mean "restore
+   * what was deleted". Instead the row leaves the UI immediately (same
+   * optimistic removal as before) but the actual DELETE is HELD for
+   * `PLANNER_UNDO_MS`; undo cancels it outright, and expiry (or a forced
+   * flush on unmount/tab-close) sends it exactly as before. See
+   * lib/planner/deferred-delete.ts for the framework-agnostic state machine
+   * this hook binds to React.
+   */
+  const { pending: pendingDeletes, scheduleDelete, undoDelete, isDeletePending } =
+    usePlannerDeferredDelete<ApiPost>({
+      onRestore: (snapshot, postId) => {
+        // Mirrors the pre-undo rollback path: re-insert ONLY if the row
+        // isn't already back (a poll that resolved right at the undo/
+        // failure boundary may have already restored it).
+        setPosts((prev) => {
+          if (prev.some((p) => p.id === postId)) return prev;
+          return [...prev, snapshot];
+        });
+        fetchSeq.current += 1;
+      },
+      onSweep: (postId) => {
+        // Mirrors the pre-undo success sweep: if polling restored the row
+        // before the deferred DELETE resolved, sweep it back out so the
+        // user doesn't see a zombie.
+        setPosts((prev) => {
+          if (!prev.some((p) => p.id === postId)) return prev;
+          return prev.filter((p) => p.id !== postId);
+        });
+        fetchSeq.current += 1;
+      },
+      onError: (message) => toast.error(message),
+    });
 
   /**
    * Last local day (YYYY-MM-DD) for which we POSTed /api/posts/ensure-daily.
@@ -442,16 +555,21 @@ export function PostPlannerTable({
       const campaignsData = (await campaignsRes.json()) as ApiCampaign[];
       const postsData = (await postsRes.json()) as ApiPost[];
       if (mySeq !== fetchSeq.current) return;
+      // `headers?.` — a Response is guaranteed to have them, a hand-rolled
+      // fetch stub in a component test is not, and a missing header must read
+      // as "nothing hidden" rather than throw inside the poll.
+      const hiddenHeader = Number(postsRes.headers?.get(PLANNER_HIDDEN_HEADER) ?? 0);
+      setHiddenPostCount(Number.isFinite(hiddenHeader) && hiddenHeader > 0 ? hiddenHeader : 0);
       setCampaigns(campaignsData);
       setPosts((prev) => {
-        // Codex P1.4 / P1.5: suppress restoring rows that the user has
-        // optimistically deleted. The DELETE handler holds the row id
-        // in pendingDeleteRef until the API resolves; during that
-        // window we must not let a stale poll re-insert it.
-        const filteredIncoming =
-          pendingDeleteRef.current.size === 0
-            ? postsData
-            : postsData.filter((p) => !pendingDeleteRef.current.has(p.id));
+        // Codex P1.4 / P1.5, extended for deferred-delete undo: suppress
+        // restoring rows the user has deleted. `isDeletePending` covers the
+        // WHOLE window — the 5s undo countdown AND the deferred DELETE
+        // in-flight after it — not just the in-flight fetch, so a 15s poll
+        // can never resurrect a row mid-countdown.
+        const filteredIncoming = postsData.filter(
+          (p) => !isDeletePending(p.id),
+        );
         const phaseMerged = mergeWithPending(
           filteredIncoming,
           prev,
@@ -503,7 +621,7 @@ export function PostPlannerTable({
     } finally {
       if (mySeq === fetchSeq.current) setIsLoading(false);
     }
-  }, []);
+  }, [isDeletePending]);
 
   useEffect(() => {
     fetchData();
@@ -600,6 +718,85 @@ export function PostPlannerTable({
   );
 
   /**
+   * FLAT mode (the default). The same posts the phase path renders, but keyed
+   * by WHEN instead of by phase → brand: Up next / This week / Later / Posted.
+   * Built off `sorted` so search, the sort mode and every optimistic merge
+   * apply identically in both modes — the only difference is the headings.
+   *
+   * Two things make that claim TRUE, and neither used to hold:
+   *
+   *  1. The sort mode is applied to the FLAT list, not inherited from
+   *     `sorted`. `sorted` orders rows within each (phase, brand) group, so
+   *     flattening it would cluster a section by phase — nesting, in the one
+   *     view whose whole premise is "no nesting at all".
+   *  2. `preserveOrder` then stops `buildDateSections` re-sorting every bucket
+   *     by `scheduledAt`. It used to, and since flat is the DEFAULT view for
+   *     every user, that silently discarded both the sort mode (picking
+   *     "Custom order" — or even "Most recent", the default — changed nothing)
+   *     and the drag-and-drop `sortOrder` (a drop PATCHed and applied
+   *     optimistically, then re-rendered in its old chronological slot, so the
+   *     PRD's "drag-to-reorder ALWAYS on" was visually inert).
+   *
+   * Which SECTION a row lands in is still purely a function of its date; only
+   * the order INSIDE a section follows the user.
+   */
+  const dateSections: PlannerDateSection[] = useMemo(() => {
+    const flat: PlannerPost[] = [];
+    for (const phaseGroup of filtered) {
+      for (const brand of phaseGroup.brandGroups) flat.push(...brand.posts);
+    }
+    return buildDateSections(sortPostsForMode(flat, sortMode), Date.now(), {
+      preserveOrder: true,
+    });
+    // `today` re-runs this at local midnight so "Up next" doesn't go stale on
+    // a tab left open overnight.
+  }, [filtered, sortMode, today]);
+
+  /**
+   * Campaign accent colour for a flat row. In phase mode the colour rides on
+   * the BrandGroup; flat rows have no group to read it from, so resolve it
+   * from the campaign directly. Campaign becomes a colour-DOT on the row
+   * rather than a grouping level (§8.3).
+   */
+  const campaignColorFor = useCallback(
+    (campaignId: string | null | undefined): string => {
+      // --chart-neutral is the palette's "no series" grey; the literal it
+      // replaces was Tailwind gray-500, which does not follow the theme.
+      if (!campaignId) return "var(--chart-neutral)";
+      return campaigns.find((c) => c.id === campaignId)?.color ?? "var(--chart-neutral)";
+    },
+    [campaigns],
+  );
+
+  /**
+   * Campaign NAME for a row (owner, 2026-08-12: "put back the tag of what
+   * campaign the vid belongs to" — a colour stripe alone doesn't say WHICH
+   * campaign a row belongs to). Same lookup source as `campaignColorFor`
+   * above — no second fetch, no second source of truth. Null for a
+   * placeholder/unattached row so the row renders nothing rather than an
+   * "undefined" chip.
+   */
+  const campaignNameFor = useCallback(
+    (campaignId: string | null | undefined): string | null => {
+      if (!campaignId) return null;
+      return campaigns.find((c) => c.id === campaignId)?.name ?? null;
+    },
+    [campaigns],
+  );
+
+  /** dnd-kit sortable ids per date section (flat mode). */
+  const dndIdsByDateSection = useMemo(() => {
+    const map = new Map<string, string[]>();
+    for (const section of dateSections) {
+      map.set(
+        section.key,
+        section.posts.filter((p) => !isPlaceholderRow(p.id)).map((p) => p.id),
+      );
+    }
+    return map;
+  }, [dateSections]);
+
+  /**
    * "Drive fills your plan": campaign ids with an ACTIVE Drive watch folder.
    * Rows in these campaigns get the auto-fill hint on their "Awaiting video"
    * chip (the worker fills their open slots from new Drive uploads).
@@ -640,26 +837,18 @@ export function PostPlannerTable({
   );
 
   /**
-   * FIX 2 — DELETE a real post optimistically. Real rows in
-   * NOT_STARTED/FILMING/EDITING/FEEDBACK delete immediately; SCHEDULED
-   * and PUBLISHING rows are confirmed via dialog (caller decides).
+   * FIX 2, extended — DELETE a real post optimistically, deferred. Real rows
+   * in NOT_STARTED/FILMING/EDITING/FEEDBACK delete immediately from the UI;
+   * SCHEDULED and PUBLISHING rows are confirmed via dialog (caller decides).
    *
-   * Optimistic: snapshot the row, drop it from local state, fire the
-   * DELETE, and re-insert on failure with a toast.
+   * Optimistic: snapshot the row, drop it from local state, and SCHEDULE the
+   * actual DELETE `PLANNER_UNDO_MS` in the future (see the
+   * usePlannerDeferredDelete wiring above) instead of firing it now — undo
+   * cancels the schedule outright, so nothing is ever sent to the server.
    */
-  /**
-   * Codex P1.4/P1.5: track delete-in-flight ids so:
-   *   - the fetchData polling preservation pass can SUPPRESS restoring
-   *     a row we're actively deleting (success path), AND
-   *   - the rollback de-dupes via `prev.some(p.id === postId)` instead
-   *     of blindly appending (would double-list the row if a poll had
-   *     already restored it between optimistic removal and failure).
-   */
-  const pendingDeleteRef = useRef<Set<string>>(new Set());
-
   const handleDeletePost = useCallback(
-    async (postId: string): Promise<void> => {
-      // Snapshot for rollback. Skip if the row is already gone (e.g.
+    (postId: string): void => {
+      // Snapshot for scheduling. Skip if the row is already gone (e.g.
       // double-click triggered two requests).
       let snapshot: ApiPost | null = null;
       setPosts((prev) => {
@@ -670,60 +859,12 @@ export function PostPlannerTable({
       });
       if (!snapshot) return;
 
-      // Mark as in-flight so the fetchData poll-merge skips this row
-      // if it tries to push it back in.
-      pendingDeleteRef.current.add(postId);
-      // Invalidate any in-flight fetch so it can't restore the row.
+      // Invalidate any in-flight fetch so a poll racing the optimistic
+      // removal can't restore the row before isDeletePending covers it.
       fetchSeq.current += 1;
-
-      try {
-        const res = await fetch(`/api/posts/${postId}`, { method: "DELETE" });
-        if (!res.ok) {
-          let body: unknown = null;
-          try {
-            body = await res.json();
-          } catch {
-            /* ignore */
-          }
-          // Rollback: re-insert ONLY IF the row isn't already back. A
-          // poll that resolved between our optimistic remove and the
-          // failure may have already restored it (without sortOrder /
-          // metadata changes, that's fine — keep the polled copy).
-          setPosts((prev) => {
-            if (prev.some((p) => p.id === postId)) return prev;
-            return [...prev, snapshot as ApiPost];
-          });
-          const msg =
-            body &&
-            typeof body === "object" &&
-            "error" in (body as Record<string, unknown>) &&
-            typeof (body as { error: unknown }).error === "string"
-              ? (body as { error: string }).error
-              : "Couldn't delete post";
-          toast.error(msg);
-        } else {
-          // Success — if polling restored the row before DELETE
-          // resolved, sweep it back out so the user doesn't see a
-          // zombie.
-          setPosts((prev) => {
-            if (!prev.some((p) => p.id === postId)) return prev;
-            return prev.filter((p) => p.id !== postId);
-          });
-        }
-      } catch (err) {
-        setPosts((prev) => {
-          if (prev.some((p) => p.id === postId)) return prev;
-          return [...prev, snapshot as ApiPost];
-        });
-        toast.error(
-          err instanceof Error ? err.message : "Network error: couldn't delete",
-        );
-      } finally {
-        pendingDeleteRef.current.delete(postId);
-        fetchSeq.current += 1;
-      }
+      scheduleDelete(postId, rowTitle(snapshot), snapshot);
     },
-    [toast],
+    [scheduleDelete],
   );
 
   /**
@@ -756,13 +897,6 @@ export function PostPlannerTable({
     },
     [handleDeletePost],
   );
-
-  const confirmScheduledDelete = useCallback(() => {
-    if (!deleteConfirm) return;
-    const postId = deleteConfirm.postId;
-    setDeleteConfirm(null);
-    void handleDeletePost(postId);
-  }, [deleteConfirm, handleDeletePost]);
 
   // ─── FIX 4 — Drag and drop ──────────────────────────────────────────────
 
@@ -1073,6 +1207,87 @@ export function PostPlannerTable({
   );
 
   /**
+   * The FLAT-view counterpart to `rebalanceSection`.
+   *
+   * `rebalanceSection` re-stamps ONE (phase, campaign) section with
+   * `(n-i)*REBALANCE_STEP`. That is per-section arithmetic, so every section
+   * gets the SAME rank set — harmless when sections render independently
+   * (grouped), wrong in the flat view, which sorts one list GLOBALLY by
+   * `sortOrder DESC`. Running it after a flat drop re-introduced exactly the
+   * cross-campaign ties `buildFlatCustomOrderSeed` exists to prevent: the list
+   * re-scrambled a beat after the drop landed.
+   *
+   * So a flat rebalance is derived over the WHOLE list, not one section — the
+   * arithmetic lives in `buildFlatDropRebalancePlan` (pure, unit-tested). This
+   * wrapper only supplies the live rows from `postsRef` (already carrying the
+   * drop's optimistic sortOrder), applies the plan optimistically, and POSTs it.
+   *
+   * Persistence stays per-section because that is the endpoint's shape; a
+   * globally descending run is still descending inside every section, so each
+   * call remains valid and its same-section invariant holds.
+   */
+  const rebalanceFlatGlobally = useCallback(
+    async (draggedId: string, overId: string): Promise<void> => {
+      // Same row filter as `sectionRowsFor`, so each per-section batch covers
+      // exactly the rows the server expects (the endpoint 409s a partial one).
+      const live = postsRef.current
+        .filter((p) => !isPlaceholderRow(p.id) && typeof p.sortOrder === "number")
+        .map((p) => ({
+          id: p.id,
+          phase: coerceCreativePhase(p.creativePhase),
+          campaignId: p.campaignId ?? null,
+          scheduledAt: p.scheduledAt,
+          sortOrder: p.sortOrder as number,
+        }));
+      const { byId, sections } = buildFlatDropRebalancePlan(
+        live,
+        draggedId,
+        overId,
+      );
+      if (byId.size === 0) return;
+
+      // Guard every re-stamped id against the poll race (mirrors
+      // patchSortOrder / seedCustomOrderFromDisplayed): a /api/posts poll
+      // resolving mid-write would otherwise snap the whole list back.
+      for (const id of byId.keys()) pendingSortOrderRef.current.add(id);
+      fetchSeq.current += 1;
+      updatePosts((prev) =>
+        prev.map((p) => (byId.has(p.id) ? { ...p, sortOrder: byId.get(p.id) } : p)),
+      );
+
+      try {
+        const results = await Promise.all(
+          sections.map((s) =>
+            fetch("/api/posts/rebalance-sort-order", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                phase: s.phase,
+                campaignId: s.campaignId,
+                sortOrders: s.rows,
+              }),
+            }).catch(() => null),
+          ),
+        );
+        if (results.some((r) => r && !r.ok)) {
+          // eslint-disable-next-line no-console
+          console.warn("[planner-dnd] flat global rebalance partially failed");
+          // Same handling as rebalanceSection: a 409 means our row set no
+          // longer matches the server's, so re-sync rather than diverge.
+          if (results.some((r) => r?.status === 409)) {
+            toast.info("Synced with latest order");
+            fetchData();
+          }
+        }
+      } finally {
+        for (const id of byId.keys()) pendingSortOrderRef.current.delete(id);
+        fetchSeq.current += 1;
+      }
+    },
+    [updatePosts, toast, fetchData],
+  );
+
+  /**
    * Seed the manual ("custom") sortOrder from the order the user is CURRENTLY
    * looking at, so flipping a date sort → custom produces NO visual jump.
    *
@@ -1091,10 +1306,14 @@ export function PostPlannerTable({
    */
   const seedCustomOrderFromDisplayed = useCallback(() => {
     // Pure: bucket the on-screen order into per-section descending sortOrders.
-    const { byId, sections: sectionsToPersist } = buildCustomOrderSeed(
-      sorted,
-      isPlaceholderRow,
-    );
+    // FLAT view sorts sortOrder GLOBALLY, so it needs one global descending
+    // run; the grouped view compares only within a section and keeps the
+    // per-section stamp. Using the grouped seed in flat mode made merely
+    // GRABBING a row scramble the list (colliding per-section ranks tie).
+    const { byId, sections: sectionsToPersist } =
+      groupModeRef.current === "none"
+        ? buildFlatCustomOrderSeed(sorted, isPlaceholderRow)
+        : buildCustomOrderSeed(sorted, isPlaceholderRow);
     if (byId.size === 0) return;
 
     // Guard every reseeded id against the poll race (mirrors patchSortOrder):
@@ -1193,6 +1412,28 @@ export function PostPlannerTable({
 
       const fromPhase = coerceCreativePhase(dragged.creativePhase);
       const fromCampaign = dragged.campaignId ?? null;
+
+      // ── Flat mode: a drop must never CHANGE THE PHASE ────────────────
+      // In phase-grouped mode a cross-section drop is an explicit, visible
+      // "move this to Editing" — the row lands under a heading that says so.
+      // In the flat date list there are no phase headings, so the same drop
+      // would silently rewrite a field the user can't see, purely because of
+      // where two rows happened to sit in a chronological list. Refuse it and
+      // say where the control actually is, rather than doing it invisibly.
+      if (groupModeRef.current === "none") {
+        const overForPhase = overId.startsWith("phase-drop:")
+          ? null
+          : findPostById(overId);
+        const targetPhase = overId.startsWith("phase-drop:")
+          ? (overId.slice("phase-drop:".length) as CreativePhase)
+          : overForPhase
+            ? coerceCreativePhase(overForPhase.creativePhase)
+            : fromPhase;
+        if (targetPhase !== fromPhase) {
+          toast.info("Open the row to change its phase.");
+          return;
+        }
+      }
 
       // Cross-phase drop on a phase header → re-phase + append to TOP.
       // Stays in the dragged row's original campaign (we don't change
@@ -1368,6 +1609,14 @@ export function PostPlannerTable({
       }
 
       if (needsRebalance) {
+        // FLAT view: a per-section re-stamp would hand this section the same
+        // `(n-i)*STEP` ranks every other section already has, and the globally
+        // sorted list would tie and interleave — undoing the drop the user just
+        // made. Re-derive across the whole list instead.
+        if (groupModeRef.current === "none") {
+          await rebalanceFlatGlobally(draggedId, overId);
+          return;
+        }
         // Codex pass-2 P1.A: when computeSortOrder returns a duplicate
         // (gap≤1 or MIN/MAX clamp), sorting the rebalance snapshot by
         // sortOrder becomes ambiguous and stable sort can preserve the
@@ -1395,6 +1644,7 @@ export function PostPlannerTable({
       sectionRowsFor,
       patchSortOrder,
       rebalanceSection,
+      rebalanceFlatGlobally,
       fetchData,
       toast,
       updatePosts,
@@ -1419,6 +1669,7 @@ export function PostPlannerTable({
       scheduledAtIso: string,
       slotIndex: number,
       creativePhase?: CreativePhase,
+      openAfterCreate?: boolean,
     ) => Promise<void>
   >(async () => {});
 
@@ -1543,6 +1794,68 @@ export function PostPlannerTable({
     [posts, toast, setPendingPhaseSafe],
   );
 
+  /**
+   * Inline reschedule from the DATE cell's hover calendar.
+   *
+   * Same optimistic-then-reconcile shape as `handlePhaseChange`, and for the
+   * same reason: the table polls, so a mutation that isn't reflected locally
+   * flickers back to the old value until the next poll lands. `fetchSeq` is
+   * bumped on both sides of the PATCH so an in-flight poll can't clobber it.
+   */
+  const handleInlineReschedule = useCallback(
+    async (postId: string, nextLocalValue: string) => {
+      if (isPlaceholderRow(postId)) return;
+      const parsed = new Date(nextLocalValue);
+      if (Number.isNaN(parsed.getTime())) return;
+      const nextIso = parsed.toISOString();
+
+      const previous = posts.find((p) => p.id === postId)?.scheduledAt;
+      if (previous === undefined) return;
+      if (previous === nextIso) return;
+
+      setPosts((prev) =>
+        prev.map((p) => (p.id === postId ? { ...p, scheduledAt: nextIso } : p)),
+      );
+      fetchSeq.current += 1;
+
+      try {
+        const res = await fetch(`/api/posts/${postId}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ scheduledAt: nextIso }),
+        });
+        if (!res.ok) {
+          let body: unknown = null;
+          try {
+            body = await res.json();
+          } catch {
+            /* ignore */
+          }
+          setPosts((prev) =>
+            prev.map((p) =>
+              p.id === postId ? { ...p, scheduledAt: previous } : p,
+            ),
+          );
+          toast.error(toastMessageForError(body));
+          return;
+        }
+        toast.success("Rescheduled");
+      } catch (err) {
+        setPosts((prev) =>
+          prev.map((p) =>
+            p.id === postId ? { ...p, scheduledAt: previous } : p,
+          ),
+        );
+        toast.error(
+          err instanceof Error ? err.message : "Network error rescheduling",
+        );
+      } finally {
+        fetchSeq.current += 1;
+      }
+    },
+    [posts, toast],
+  );
+
   const handleFootageUpdate = useCallback(
     (postId: string, patch: { creativePhase: string; editorState?: string; footageApprovedAt?: string | null }) => {
       setPosts((prev) =>
@@ -1577,6 +1890,21 @@ export function PostPlannerTable({
       scheduledAtIso: string,
       slotIndex: number,
       creativePhase: CreativePhase = "NOT_STARTED",
+      /**
+       * Open the slide-out on the new row once it has a real id?
+       *
+       * TRUE for the click paths that mean "I want to work on a post now" — an
+       * empty date cell, the quick-add on a row. FALSE for the "Add row"
+       * button, because the owner's whole point there is BACK-TO-BACK adds
+       * (2026-08-10: "when u add a new ropw it shpuldnt trigger the slideout
+       * the user should be able to add new roles back to back"). A slide-out
+       * that steals focus after every click makes laying out a week a
+       * click-close-click-close chore.
+       *
+       * Defaulted to true so every existing caller keeps its behaviour and only
+       * the Add-row path opts out.
+       */
+      openAfterCreate = true,
     ): Promise<void> => {
       // In-flight guard: a single + Add button is keyed by its
       // (campaignId, slotIndex) so the user can click into different
@@ -1585,7 +1913,18 @@ export function PostPlannerTable({
       // de-dupes. Empty campaignId is shared across all per-section
       // adds so the global "Add to status" footer also gets a
       // proper debounce.
-      const addKey = `${campaignId}:${slotIndex}`;
+      //
+      // ⚠️ THE SLOT IS PART OF THE KEY, and it has to be. The Add-row button
+      // passes a CONSTANT `slotIndex` (QUICK_ADD_SLOT) and a constant
+      // campaignId, so keying on those two alone gives every Add-row click the
+      // same key — and the second click of a back-to-back pair would be
+      // silently swallowed as a double-click while the first was still in
+      // flight. `scheduledAtIso` comes from `nextAddRowSlot`, which reads the
+      // (already optimistically inserted) rows and returns a fresh time each
+      // press, so consecutive adds get distinct keys and both land. A genuine
+      // double-fire within one render still computes the same time, so it is
+      // still de-duped — which is what this guard was actually for.
+      const addKey = `${campaignId}:${slotIndex}:${scheduledAtIso}`;
       if (pendingAdds.has(addKey)) {
         return;
       }
@@ -1671,7 +2010,14 @@ export function PostPlannerTable({
         //    slideout will fetch /api/posts/[id] and pre-load the draft
         //    for the user to fill in. Closing without saving is fine —
         //    the row is already persisted.
-        onRowClick(campaignId, scheduledAtIso.slice(0, 10), realPost.id, slotIndex);
+        //
+        //    Skipped for the Add-row button (see `openAfterCreate`): the row is
+        //    already committed by this point, so not opening loses nothing. The
+        //    creator gets a row they can click when they are ready, and can
+        //    press Add row again immediately.
+        if (openAfterCreate) {
+          onRowClick(campaignId, scheduledAtIso.slice(0, 10), realPost.id, slotIndex);
+        }
       } catch (err) {
         // Network error / unhandled — roll back. Always clean up the
         // pending set so a permanently-failed click doesn't leak a
@@ -1730,48 +2076,78 @@ export function PostPlannerTable({
   );
 
   /**
-   * "Add a post" from a per-phase EmptyStatusRow (empty placeholder OR
-   * footer). Same flow as handleNewInBrand: real DB draft + slideout
-   * in EDIT mode. The phase the user clicked is carried into the draft
-   * so the row lands directly in that section instead of bouncing
-   * through NOT_STARTED first.
+   * Which campaign an "Add row" click attaches to. Unambiguous-only (see
+   * `seedCampaignIdForAddRow`) — with one campaign there is nothing to
+   * choose, and attaching it is what makes the new row COUNT toward that
+   * campaign's day so `ensureDailyRows` doesn't top the day back up to
+   * `dailyVideos` and turn one click into two rows.
+   */
+  const addRowCampaignId = useMemo(
+    () => seedCampaignIdForAddRow(campaigns),
+    [campaigns],
+  );
+
+  /**
+   * True while an Add-row draft POST is in flight. `createDraftPost` keys its
+   * in-flight guard by `${campaignId}:${slotIndex}`, so this mirrors the key
+   * every Add-row button uses — the button disables instead of looking inert
+   * on the debounced second click of a double-click.
+   */
+  const addRowPending = pendingAdds.has(
+    `${addRowCampaignId}:${QUICK_ADD_SLOT}`,
+  );
+
+  /**
+   * "Add row" — the explicit, on-demand planner row. Same flow as
+   * handleNewInBrand: real DB draft (POST /api/posts/draft) + slideout in
+   * EDIT mode. The phase the user clicked is carried into the draft so the
+   * row lands directly in that section instead of bouncing through
+   * NOT_STARTED first.
+   *
+   * NOT bounded by `Campaign.dailyVideos`. That target drives
+   * `lib/posts/ensure-daily-rows.ts`, which is a DEFICIT fill and stops at N
+   * — there is no way to ask it for one more. This button is that ask, so a
+   * creator on a 3/day campaign who wants a fourth row today gets one. The
+   * target is a floor the system guarantees, not a ceiling the user is held
+   * to.
+   *
+   * The slot comes from `nextAddRowSlot`, which skips any local hour a row
+   * already occupies. That is what stops this doubling up with the daily
+   * rows: on a 3/day campaign whose 09:00/13:00/17:00 rows already exist the
+   * new row lands at 10:00, visibly, instead of stacking a second row on
+   * 09:00 where it reads as nothing having happened.
+   *
+   * Every row it can create is REAL and persisted — main has no synthetic
+   * client-side placeholder rows any more (they were replaced in #441) — so
+   * a click can never produce an invisible row.
    */
   const handleAddToPhase = useCallback(
     (phase: CreativePhase) => {
       const args = deriveAddPostArgs(today);
-      // MEDIUM fix — 09:00 LOCAL, not 09:00 UTC. See handleRowClick note:
-      // a UTC literal places the draft on the prior local day for
-      // far-western timezones, leaving the placeholder slot unconsumed.
-      const scheduledAtIso = placeholderScheduledAt(args.date, 0, 1);
+      // `nextAddRowSlot` builds the timestamp through `placeholderScheduledAt`,
+      // i.e. 09:00 LOCAL and not 09:00 UTC. See the handleRowClick note: a UTC
+      // literal places the draft on the prior local day for far-western
+      // timezones, so it would not count toward today at all.
+      const slot = nextAddRowSlot({
+        today: args.date,
+        scheduledAtIsos: posts.map((p) => p.scheduledAt),
+      });
       void createDraftRef.current(
-        args.campaignId,
-        scheduledAtIso,
+        addRowCampaignId,
+        slot.scheduledAt,
         args.slotIndex,
         phase,
+        // Do NOT open the slide-out. Owner, 2026-08-10: "when u add a new ropw
+        // it shpuldnt trigger the slideout the user should be able to add new
+        // roles back to back". The row is committed either way; leaving it
+        // closed is what makes a run of clicks lay out a week instead of a
+        // click-close-click-close chore.
+        false,
       );
     },
-    [today],
+    [today, posts, addRowCampaignId],
   );
 
-  const handleReferenceVideoChange = useCallback(
-    (postId: string, change: ReferenceVideoChange) => {
-      setPosts(
-        (prev) => applyReferenceVideoChange(prev, postId, change) as ApiPost[],
-      );
-    },
-    [],
-  );
-
-  const handleReferenceVideoPendingChange = useCallback(
-    (postId: string, pending: boolean) => {
-      if (pending) {
-        pendingRefVideoRef.current.add(postId);
-      } else {
-        pendingRefVideoRef.current.delete(postId);
-      }
-    },
-    [],
-  );
 
   if (isLoading) {
     return (
@@ -1795,37 +2171,60 @@ export function PostPlannerTable({
       }}
     >
     <div className="space-y-4">
-      <div className="flex items-center gap-3">
-        <div className="relative flex-1 max-w-md">
+      {/* One toolbar line: search · [group & sort & view ▾] · count. */}
+      <div className="flex flex-wrap items-center gap-2 sm:gap-3">
+        {/* Full-width on its own line below sm. As a flex-1 sibling it lost
+            the width race against the view switch and the two selects and
+            collapsed to zero — an invisible search box, not a narrow one. */}
+        <div className="relative order-last w-full min-w-0 sm:order-none sm:w-auto sm:flex-1 sm:max-w-xs">
           <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-themed-dim" />
           <input
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search posts or brands…"
+            placeholder="Search posts…"
             aria-label="Search posts or brands"
             className="w-full pl-9 pr-3 py-2 rounded-xl bg-black/5 dark:bg-white/5 border border-themed text-sm text-themed placeholder:text-themed-dim focus:outline-none focus:ring-2 focus:ring-blue-600/40 transition-all"
           />
         </div>
-        <div className="flex items-center gap-1.5 ml-auto">
-          <ArrowDownUp className="w-4 h-4 text-themed-dim" aria-hidden />
-          <select
-            value={sortMode}
-            onChange={(e) =>
-              handleSortModeChange(e.target.value as PlannerSortMode)
-            }
-            aria-label="Sort posts"
-            className="rounded-xl bg-black/5 dark:bg-white/5 border border-themed text-sm text-themed px-2.5 py-2 focus:outline-none focus:ring-2 focus:ring-blue-600/40 transition-all"
-          >
-            {PLANNER_SORT_MODES.map((m) => (
-              <option key={m} value={m}>
-                {PLANNER_SORT_LABELS[m]}
-              </option>
-            ))}
-          </select>
+        {/* ── Group & sort & view: ONE compact custom menu, not two native
+            selects plus a separate segmented control ──
+            Owner 2026-08-02, twice: first "combine these two things and make
+            it compact, have a custom selector menu component instead of the
+            native dropdowns" (Group + Sort), then "combine the views into the
+            sort button as another section in it" (List/Calendar folded in as
+            a third section). `PlannerViewMenu` owns the shared Radix
+            dropdown-menu markup (components/shadcn/dropdown-menu) — roles,
+            roving-focus keyboard model, Escape/outside-click and portalling
+            for free — so the page can render the SAME control, reduced, above
+            `<PostCalendar />`.
+
+            BEHAVIOUR IS UNCHANGED for Group/Sort: still two independent radio
+            groups writing through the SAME `handleGroupModeChange` /
+            `handleSortModeChange` callbacks, so both localStorage keys
+            (`planner:groupMode`, `planner:sortMode`) and the
+            `groupMode === "none"` flat discriminator the drag-order code
+            branches on behave exactly as before. */}
+        <div className="flex min-w-0 items-center sm:ml-auto">
+          <PlannerViewMenu
+            view="list"
+            onViewChange={onViewChange}
+            groupMode={groupMode}
+            onGroupModeChange={handleGroupModeChange}
+            sortMode={sortMode}
+            onSortModeChange={handleSortModeChange}
+          />
         </div>
         <div className="text-xs text-themed-dim whitespace-nowrap">
           {totalVisiblePosts} posts
+          {hiddenPostCount > 0 && (
+            <span
+              className="ml-1 text-themed-muted"
+              title="This board is at its display limit. Older finished posts are hidden — everything still in production is shown."
+            >
+              · {hiddenPostCount} older hidden
+            </span>
+          )}
         </div>
       </div>
 
@@ -1838,7 +2237,107 @@ export function PostPlannerTable({
         </Card>
       )}
 
-      {sections.map((phaseGroup) => {
+      {/* ── FLAT (default): light date headings over one ungrouped list ── */}
+      {groupMode === "none" &&
+        dateSections.map((section) => {
+          const expanded = section.defaultCollapsed
+            ? dateSectionDeviations.has(section.key)
+            : !dateSectionDeviations.has(section.key);
+          return (
+            <DateSection
+              key={section.key}
+              section={section}
+              expanded={expanded}
+              onToggle={() => toggleDateSection(section.key)}
+              sortableIds={dndIdsByDateSection.get(section.key) ?? []}
+            >
+              {section.posts.map((post) => (
+                <SortableRow
+                  key={post.id}
+                  post={post as ApiPost}
+                  onClick={() => handleRowClick(post as ApiPost)}
+                  isPending={pendingPhase.has(post.id)}
+                  onPhaseChange={(next) => handlePhaseChange(post.id, next)}
+                  onScheduleChange={(next) =>
+                    handleInlineReschedule(post.id, next)
+                  }
+                  onFootageUpdate={(patch) =>
+                    handleFootageUpdate(post.id, patch)
+                  }
+                  brandColor={campaignColorFor(post.campaignId)}
+                  campaignName={campaignNameFor(post.campaignId)}
+                  isPlaceholder={isPlaceholderRow(post.id)}
+                  onDeleteRequest={() =>
+                    handleRowDeleteRequest(post as ApiPost)
+                  }
+                />
+              ))}
+
+              {/* ── "ADD ROW", RESTORED IN THE FLAT VIEW ──────────────────
+                  Owner, 2026-08-09: "on the planner page what happened to
+                  add row button ... it was there in previous versions of
+                  ripple". He was right, and nothing was missing from the
+                  wiring: handleAddToPhase → optimistic row → POST
+                  /api/posts/draft has always been here, and so has
+                  EmptyStatusRow. Both were rendered ONLY inside the
+                  `groupMode === "phase"` branch below, and "none" (flat,
+                  date-grouped) is the DEFAULT group mode — so a creator who
+                  never opened the grouping menu had no way to add a planner
+                  row at all.
+
+                  It sits under the rows it adds to, not in the toolbar: the
+                  section IS the answer to "where will this land?".
+
+                  Not on `posted`: that section is the published archive.
+                  Offering "add row" under it would imply you can schedule
+                  into the past, and the row would jump to another section
+                  immediately anyway (sections derive from scheduledAt, and a
+                  new row is dated today or later). */}
+              {section.key !== "posted" && (
+                <EmptyStatusRow
+                  phase="NOT_STARTED"
+                  variant="footer"
+                  section={{ key: section.key, label: section.label }}
+                  isPending={addRowPending}
+                  onAdd={() => handleAddToPhase("NOT_STARTED")}
+                />
+              )}
+            </DateSection>
+          );
+        })}
+
+      {groupMode === "none" &&
+        !dateSections.some((s) => s.key !== "posted") &&
+        !query.trim() && (
+        <Card className="p-12 text-center">
+          <Inbox className="w-12 h-12 mx-auto mb-4 text-themed-dim" />
+          <p className="text-lg text-themed-muted mb-5">
+            {dateSections.length === 0
+              ? "Nothing planned yet."
+              : "Nothing coming up."}
+          </p>
+          {/* A dead end otherwise. The condition is "no UPCOMING section",
+              NOT "no sections at all": buildDateSections drops empty buckets,
+              and `posted` is deliberately denied a footer (you cannot schedule
+              into the past). So a creator whose posts have ALL been published
+              rendered exactly one section, `posted`, with no footer on it and
+              no empty-card fallback — no way to add a row anywhere on the
+              page. Reported 2026-08-09 with 126 posted and nothing upcoming. */}
+          <div className="max-w-xs mx-auto">
+            <EmptyStatusRow
+              phase="NOT_STARTED"
+              variant="empty"
+              section={{ key: "empty", label: "planner" }}
+              isPending={addRowPending}
+              onAdd={() => handleAddToPhase("NOT_STARTED")}
+            />
+          </div>
+        </Card>
+      )}
+
+      {/* ── PHASE grouping (opt-in): the original two-level view ───────── */}
+      {groupMode === "phase" &&
+        sections.map((phaseGroup) => {
         const expanded = isPhaseExpanded(phaseGroup.phase, deviations);
         const isDropHighlight = activeOverPhase === phaseGroup.phase && activeId !== null;
         const sortableIds = dndIdsByPhase.get(phaseGroup.phase) ?? [];
@@ -1857,6 +2356,7 @@ export function PostPlannerTable({
               <EmptyStatusRow
                 phase={phaseGroup.phase}
                 variant="empty"
+                isPending={addRowPending}
                 onAdd={() => handleAddToPhase(phaseGroup.phase)}
               />
             ) : (
@@ -1877,13 +2377,11 @@ export function PostPlannerTable({
                     onRowClick={handleRowClick}
                     onNewInBrand={handleNewInBrand}
                     onPhaseChange={handlePhaseChange}
+                    onScheduleChange={handleInlineReschedule}
                     onFootageUpdate={handleFootageUpdate}
                     pendingPhase={pendingPhase}
-                    onReferenceVideoChange={handleReferenceVideoChange}
-                    onReferenceVideoPendingChange={
-                      handleReferenceVideoPendingChange
-                    }
                     onDeleteRequest={handleRowDeleteRequest}
+                    campaignNameFor={campaignNameFor}
                     isShowAll={isShowAll(phaseGroup.phase, brand.key, showAllSet)}
                     onToggleShowAll={() =>
                       handleToggleShowAll(phaseGroup.phase, brand.key)
@@ -1893,6 +2391,7 @@ export function PostPlannerTable({
                 <EmptyStatusRow
                   phase={phaseGroup.phase}
                   variant="footer"
+                  isPending={addRowPending}
                   onAdd={() => handleAddToPhase(phaseGroup.phase)}
                 />
               </>
@@ -1910,20 +2409,19 @@ export function PostPlannerTable({
           title={
             isPlaceholderRow(activePost.id)
               ? "Click to fill slot"
-              : firstLine(activePost.description)
+              : rowTitle(activePost)
           }
         />
       ) : null}
     </DragOverlay>
 
-    {/* FIX 2 — Confirm dialog for SCHEDULED / PUBLISHING deletes. */}
-    {deleteConfirm && (
-      <DeleteConfirmDialog
-        title={deleteConfirm.title}
-        onCancel={() => setDeleteConfirm(null)}
-        onConfirm={confirmScheduledDelete}
-      />
-    )}
+    {/* Deferred-delete undo popup — stacks, most recent on top; Cmd+Z /
+        Ctrl+Z (wired in usePlannerDeferredDelete) undoes the most recent. */}
+    <PlannerUndoSnackbar
+      pending={pendingDeletes}
+      onUndo={undoDelete}
+      durationMs={PLANNER_UNDO_MS}
+    />
     </DndContext>
     </PlannerDragEnabledContext.Provider>
   );
@@ -2016,6 +2514,85 @@ function PhaseSection({
   );
 }
 
+// ─── Flat date section (droppable + sortable context) ─────────────────────
+
+interface DateSectionProps {
+  readonly section: PlannerDateSection;
+  readonly expanded: boolean;
+  readonly onToggle: () => void;
+  readonly sortableIds: ReadonlyArray<string>;
+  readonly children: React.ReactNode;
+}
+
+/**
+ * A LIGHT heading over a flat run of rows — "UP NEXT", "THIS WEEK",
+ * "POSTED (139) ▾ expand". Deliberately quieter than `PhaseSection`'s coloured
+ * status pill: these are signposts in a chronological list, not a taxonomy the
+ * user has to learn.
+ */
+function DateSection({
+  section,
+  expanded,
+  onToggle,
+  sortableIds,
+  children,
+}: DateSectionProps) {
+  return (
+    <section aria-labelledby={`date-section-${section.key}`}>
+      <button
+        type="button"
+        onClick={onToggle}
+        className="group w-full flex items-center gap-2 py-2 px-1 -mx-1 rounded-lg hover:bg-black/[0.02] dark:hover:bg-white/[0.02] transition-colors"
+        aria-expanded={expanded}
+        aria-controls={`date-section-content-${section.key}`}
+        id={`date-section-${section.key}`}
+      >
+        <motion.span
+          animate={{ rotate: expanded ? 90 : 0 }}
+          transition={{ type: "spring", stiffness: 400, damping: 25 }}
+          className="text-themed-dim"
+        >
+          <ChevronRight className="w-3.5 h-3.5" />
+        </motion.span>
+        <span className="text-[11px] font-semibold uppercase tracking-wider text-themed-muted">
+          {section.label}
+        </span>
+        <span className="text-[11px] tabular-nums text-themed-dim">
+          {section.totalPosts}
+        </span>
+        <div className="flex-1 h-px bg-black/5 dark:bg-white/10 ml-1" />
+        {!expanded && (
+          <span className="text-[11px] font-medium text-themed-dim group-hover:text-themed-muted">
+            Expand
+          </span>
+        )}
+      </button>
+
+      <AnimatePresence initial={false}>
+        {expanded && (
+          <motion.div
+            id={`date-section-content-${section.key}`}
+            initial={{ height: 0, opacity: 0 }}
+            animate={{ height: "auto", opacity: 1 }}
+            exit={{ height: 0, opacity: 0 }}
+            transition={{ duration: 0.18, ease: "easeOut" }}
+            className="overflow-hidden"
+          >
+            <div className="pl-5 pb-2 space-y-2">
+              <SortableContext
+                items={sortableIds as string[]}
+                strategy={verticalListSortingStrategy}
+              >
+                {children}
+              </SortableContext>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </section>
+  );
+}
+
 // ─── FIX 4 — DragOverlay ghost ────────────────────────────────────────────
 
 function DragGhost({ title }: { title: string }) {
@@ -2029,70 +2606,6 @@ function DragGhost({ title }: { title: string }) {
   );
 }
 
-// ─── FIX 2 — Confirm dialog for SCHEDULED / PUBLISHING deletes ────────────
-
-function DeleteConfirmDialog({
-  title,
-  onCancel,
-  onConfirm,
-}: {
-  readonly title: string;
-  readonly onCancel: () => void;
-  readonly onConfirm: () => void;
-}) {
-  // Trap Escape → cancel. Focus trap not required for a single-button
-  // dialog this small, but keyboard cancel is non-negotiable.
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onCancel();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onCancel]);
-
-  return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-label="Confirm delete"
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
-      onClick={onCancel}
-    >
-      <div
-        className="max-w-sm w-full rounded-2xl bg-[var(--surface)] border border-themed shadow-2xl p-5"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <h2 className="text-base font-semibold text-themed">
-          Delete this scheduled post?
-        </h2>
-        <p className="mt-2 text-sm text-themed-muted">
-          It won&apos;t publish. This can&apos;t be undone.
-        </p>
-        <p className="mt-2 text-xs text-themed-dim truncate" title={title}>
-          {title}
-        </p>
-        <div className="mt-5 flex items-center justify-end gap-2">
-          <button
-            type="button"
-            onClick={onCancel}
-            className="px-3 py-1.5 text-xs rounded-md bg-black/5 dark:bg-white/10 text-themed-muted hover:bg-black/10 dark:hover:bg-white/15 transition-colors"
-          >
-            Cancel
-          </button>
-          <button
-            type="button"
-            onClick={onConfirm}
-            autoFocus
-            className="px-3 py-1.5 text-xs rounded-md bg-red-600 text-white hover:bg-red-700 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-red-600/60"
-          >
-            Delete
-          </button>
-        </div>
-      </div>
-    </div>
-  );
-}
-
 interface BrandTableProps {
   phase: CreativePhase;
   brand: BrandGroup;
@@ -2101,10 +2614,13 @@ interface BrandTableProps {
   onRowClick: (post: ApiPost) => void;
   onNewInBrand: (campaignId: string, phase: CreativePhase) => void;
   onPhaseChange: (postId: string, next: CreativePhase) => void;
+  /** Inline reschedule from a row's DATE cell (local `YYYY-MM-DDTHH:MM`). */
+  onScheduleChange: (postId: string, nextLocalValue: string) => void;
   onFootageUpdate: (postId: string, patch: { creativePhase: string; editorState?: string; footageApprovedAt?: string | null }) => void;
+  /** Same campaign-name lookup the flat view uses — a brand can hold several
+   *  campaigns, so the group header's `brand.label` alone doesn't say which. */
+  campaignNameFor: (campaignId: string | null | undefined) => string | null;
   pendingPhase: ReadonlyMap<string, CreativePhase>;
-  onReferenceVideoChange: (postId: string, change: ReferenceVideoChange) => void;
-  onReferenceVideoPendingChange: (postId: string, pending: boolean) => void;
   /** FIX 2 — row-level X icon → request delete (placeholder/dialog/optimistic). */
   onDeleteRequest: (post: ApiPost) => void;
   /** FIX 3 — true when the user has clicked "Show all (N)". */
@@ -2121,10 +2637,10 @@ function BrandTable({
   onRowClick,
   onNewInBrand,
   onPhaseChange,
+  onScheduleChange,
   onFootageUpdate,
+  campaignNameFor,
   pendingPhase,
-  onReferenceVideoChange,
-  onReferenceVideoPendingChange,
   onDeleteRequest,
   isShowAll: isShowAllProp,
   onToggleShowAll,
@@ -2184,7 +2700,7 @@ function BrandTable({
               {/* Column headers — match the per-row block grid so labels
                   line up over their cells. The 44px first column aligns
                   with the thumbnail tile inside each block-card. */}
-              <div className="grid grid-cols-[44px_minmax(0,3fr)_minmax(80px,1fr)_minmax(72px,90px)_minmax(120px,180px)_minmax(120px,140px)] gap-3 px-3 py-1 text-[10px] uppercase tracking-wider text-themed-dim">
+              <div className="hidden sm:grid grid-cols-[44px_minmax(0,3fr)_minmax(110px,1fr)_minmax(130px,165px)] gap-3 px-3 py-1 text-[10px] uppercase tracking-wider text-themed-dim">
                 <div />
                 <div className="flex items-center gap-1">
                   <TypeIcon className="w-3 h-3" />
@@ -2193,14 +2709,6 @@ function BrandTable({
                 <div className="flex items-center gap-1">
                   <Layers className="w-3 h-3" />
                   Phase
-                </div>
-                <div className="flex items-center gap-1">
-                  <LinkIcon className="w-3 h-3" />
-                  Platforms
-                </div>
-                <div className="flex items-center gap-1">
-                  <VideoIcon className="w-3 h-3" />
-                  Reference
                 </div>
                 <div className="flex items-center gap-1">
                   <CalendarDays className="w-3 h-3" />
@@ -2223,10 +2731,10 @@ function BrandTable({
                     onClick={() => onRowClick(post as ApiPost)}
                     isPending={pendingPhase.has(post.id)}
                     onPhaseChange={(next) => onPhaseChange(post.id, next)}
+                    onScheduleChange={(next) => onScheduleChange(post.id, next)}
                     onFootageUpdate={(patch) => onFootageUpdate(post.id, patch)}
-                    onReferenceVideoChange={onReferenceVideoChange}
-                    onReferenceVideoPendingChange={onReferenceVideoPendingChange}
                     brandColor={brand.color}
+                    campaignName={campaignNameFor(post.campaignId)}
                     isPlaceholder={isPlaceholderRow(post.id)}
                     onDeleteRequest={() => onDeleteRequest(post as ApiPost)}
                   />
@@ -2283,17 +2791,20 @@ interface RowProps {
   readonly onClick: () => void;
   readonly isPending: boolean;
   readonly onPhaseChange: (next: CreativePhase) => void;
+  /**
+   * Inline reschedule from the DATE cell. Receives a `YYYY-MM-DDTHH:MM` LOCAL
+   * value (what `DateTimePicker` emits); the table converts it to an ISO
+   * instant before it reaches the API.
+   */
+  readonly onScheduleChange: (nextLocalValue: string) => void;
   readonly onFootageUpdate: (patch: { creativePhase: string; editorState?: string; footageApprovedAt?: string | null }) => void;
-  readonly onReferenceVideoChange: (
-    postId: string,
-    change: ReferenceVideoChange,
-  ) => void;
-  readonly onReferenceVideoPendingChange: (
-    postId: string,
-    pending: boolean,
-  ) => void;
   /** Brand color drives the left edge accent on each block-card row. */
   readonly brandColor: string;
+  /**
+   * Campaign name for the row (owner, 2026-08-12: colour alone isn't
+   * identity). Null for a placeholder / campaign-less row — renders nothing.
+   */
+  readonly campaignName: string | null;
   /**
    * Synthetic placeholder row generated from a campaign's dailyVideos
    * quota — not a real ScheduledPost. Renders with a muted, dashed-border
@@ -2377,10 +2888,10 @@ function Row({
   onClick,
   isPending,
   onPhaseChange,
+  onScheduleChange,
   onFootageUpdate,
-  onReferenceVideoChange,
-  onReferenceVideoPendingChange,
   brandColor,
+  campaignName,
   isPlaceholder,
   onDeleteRequest,
   dragAttrs,
@@ -2390,13 +2901,24 @@ function Row({
 }: RowRenderProps) {
   const phase: CreativePhase = coerceCreativePhase(post.creativePhase);
   const phasePill = PHASE_PILL_STYLES[phase];
-  const platforms = platformsForPost(post as PlannerPost);
+  // A pill that cannot be changed must not advertise that it can — the hover
+  // ring and the chevron are suppressed for both locked cases.
+  const phaseLocked = isPending || isPlaceholder;
   const thumb = post.video?.thumbnailUrl ?? null;
   // "Drive fills your plan" row states. Placeholders are synthetic (not
   // ScheduledPost rows) so they never show the chip/marker.
-  const awaitingVideo = !isPlaceholder && isAwaitingVideo(post);
   const filledFromDrive = !isPlaceholder && isFilledFromDrive(post);
   const ultraScriptDropped = !isPlaceholder && isUltraScriptDropped(post);
+  // Owner 2026-08-03 (raised twice): "there shouldn't be this incomplete
+  // thing... on the rows". Task #129's "Incomplete" pill (a targetless
+  // SCHEDULED row can never publish) used to render here; it does not
+  // anymore. The underlying predicate is untouched — lib/posts/recover-
+  // scheduled.ts's alert sweep still catches the same rows server-side —
+  // this only removes the row-level visual marker. See
+  // lib/posts/targetless-status.ts for the shared predicate and
+  // components/posts/PostCalendar.tsx for the calendar view's matching
+  // removal. NOTE: today nothing on the planner surface shows this state to
+  // the creator anymore; PlannerSlideout does not surface it either.
   // Ultra viral-script P3 — "why this works" format context. Null (renders
   // nothing) for every row with no trendingFormatId, matching today exactly.
   const formatContext = !isPlaceholder ? formatContextFor(post) : null;
@@ -2413,12 +2935,15 @@ function Row({
       creativePhase: post.creativePhase,
     }) !== "hidden";
 
-  const refCellPost: ReferenceVideoCellPost = {
-    id: post.id,
-    referenceVideoType: post.referenceVideoType ?? null,
-    referenceVideoId: post.referenceVideoId ?? null,
-    referenceVideoSnapshot: post.referenceVideoSnapshot ?? null,
-  };
+  // Whether the DATE cell offers the inline calendar. Mirrors the PATCH
+  // route's own `editableStatuses`, so the affordance can never appear on a
+  // row whose reschedule would 409/403 — see lib/planner/inline-reschedule.ts.
+  const canEditSchedule = canRescheduleInline({
+    status: post.status,
+    isPlaceholder,
+    description: post.description,
+  });
+  const scheduledLabel = formatScheduled(post.scheduledAt);
 
   // Block-card row visual — restores the pre-Notion-table per-post block
   // look: rounded card, brand-color left border, more padding, soft border,
@@ -2445,7 +2970,7 @@ function Row({
       data-testid="planner-row"
       onClick={onClick}
       {...rowDragProps}
-      className={`group relative grid grid-cols-[44px_minmax(0,3fr)_minmax(80px,1fr)_minmax(72px,90px)_minmax(120px,180px)_minmax(120px,140px)] gap-3 px-3 py-3 text-xs items-center rounded-xl transition-all ${
+      className={`group relative grid grid-cols-[44px_minmax(0,1fr)_auto] gap-x-3 gap-y-2 sm:grid-cols-[44px_minmax(0,3fr)_minmax(110px,1fr)_minmax(130px,165px)] sm:gap-3 px-3 py-3 text-xs items-center rounded-xl transition-all ${
         isPlaceholder
           ? "border border-dashed border-themed/60 bg-transparent hover:bg-black/[0.02] dark:hover:bg-white/[0.04] opacity-70 hover:opacity-100 cursor-pointer"
           : `border border-themed bg-white dark:bg-white/[0.04] hover:shadow-md hover:bg-black/[0.02] dark:hover:bg-white/[0.07] hover:border-themed ${dragEnabled ? "cursor-grab active:cursor-grabbing" : "cursor-pointer"}`
@@ -2488,7 +3013,7 @@ function Row({
           <X className="w-3.5 h-3.5" />
         </button>
       )}
-      <div className="w-11 h-11 rounded-lg overflow-hidden bg-black/5 dark:bg-white/10 flex items-center justify-center shrink-0">
+      <div className="row-span-2 sm:row-span-1 w-11 h-11 rounded-lg overflow-hidden bg-black/5 dark:bg-white/10 flex items-center justify-center shrink-0">
         {post.video?.id ? (
           // Uses the stored JPEG when present; otherwise lazily captures the
           // first frame from the video stream and caches it server-side.
@@ -2503,7 +3028,7 @@ function Row({
         )}
       </div>
 
-      <div role="cell" className="min-w-0">
+      <div role="cell" className="col-span-2 sm:col-span-1 min-w-0">
         <button
           type="button"
           onClick={(e) => {
@@ -2514,26 +3039,38 @@ function Row({
             isPlaceholder ? "text-themed-dim italic" : "text-themed font-medium"
           }`}
         >
-          {isPlaceholder ? "Click to fill slot" : firstLine(post.description)}
+          {isPlaceholder ? "Click to fill slot" : rowTitle(post)}
         </button>
-        {/* Manual attach for an awaiting row — opens the existing slideout
-            upload flow for this post (no new uploader). */}
-        {awaitingVideo && (
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              onClick();
-            }}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" || e.key === " ") e.stopPropagation();
-            }}
-            className="mt-0.5 inline-flex items-center gap-1 text-[10px] font-medium text-blue-600 dark:text-blue-400 hover:underline focus:outline-none focus-visible:underline"
+        {/* Campaign tag — owner, 2026-08-12: "put back the tag of what
+            campaign the vid belongs to". A colour stripe alone isn't
+            identity on a board with several campaigns; this reuses the same
+            dot color as the row's left border so it reads as one signal, not
+            two. Renders nothing for a campaign-less row (no "undefined"
+            chip). Truncated so a long campaign name can't push the row's
+            phase/date columns out of place at narrow widths (checked at
+            390px). */}
+        {campaignName && (
+          <span
+            className="mt-0.5 flex min-w-0 items-center gap-1 text-[10px] text-themed-dim"
+            data-testid="planner-row-campaign-tag"
           >
-            <Plus className="w-3 h-3" aria-hidden="true" />
-            {ATTACH_VIDEO_LABEL}
-          </button>
+            <span
+              aria-hidden="true"
+              className="h-1.5 w-1.5 shrink-0 rounded-full"
+              style={{ backgroundColor: brandColor }}
+            />
+            <span className="truncate">{campaignName}</span>
+          </span>
         )}
+        {/* Owner 2026-08-02: "attach video shouldn't be on the row". The row
+            is already a single click-target that opens the slide-out (D8), and
+            the slide-out now carries the attach affordance itself (the
+            "No video attached yet" card in PlannerSlideout.renderExistingPost
+            plus the blank-draft upload form) — so a second, competing link
+            under the title was noise, not a second path. Do NOT re-add it here
+            without ALSO checking the slide-out still offers attach: those two
+            were the only attach entry points a videoless SCHEDULED row ever
+            had. */}
         {/* Provenance marker: this row's video came from the Drive ingest
             filling a planned slot. */}
         {filledFromDrive && (
@@ -2590,6 +3127,7 @@ function Row({
       </div>
 
       <div
+        className="col-start-2 sm:col-start-3 min-w-0"
         onClick={(e) => e.stopPropagation()}
         onKeyDown={(e) => {
           if (e.key === "Enter" || e.key === " ") {
@@ -2600,14 +3138,30 @@ function Row({
         <StatusPicker
           current={phase}
           onSelect={onPhaseChange}
-          disabled={isPending || isPlaceholder}
+          disabled={phaseLocked}
         >
+          {/* Owner 2026-08-02: "if I hover over the certain phase there should
+              be an effect indicating it can change". The pill is a real button
+              (StatusPicker's trigger) with aria-haspopup/aria-expanded and a
+              focus-visible ring, so this affordance is NOT hover-only: the
+              chevron reveals on `group-focus-visible/phase` too, which is what
+              keyboard users get. The chevron's box is always in layout (only
+              its opacity animates) so hovering never reflows the row. */}
           <span
-            className={`inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-medium ${phasePill.className} ${
-              isPending || isPlaceholder ? "opacity-60" : ""
+            data-testid="phase-pill"
+            className={`inline-flex items-center gap-0.5 px-2 py-0.5 rounded-md text-[10px] font-medium ring-1 ring-inset ring-transparent transition-[box-shadow,background-color] ${phasePill.className} ${
+              phaseLocked
+                ? "opacity-60"
+                : "group-hover/phase:ring-current/50 group-focus-visible/phase:ring-current/50"
             }`}
           >
             {phasePill.label}
+            {!phaseLocked && (
+              <ChevronDown
+                aria-hidden="true"
+                className="-mr-0.5 h-2.5 w-2.5 opacity-0 transition-opacity group-hover/phase:opacity-70 group-focus-visible/phase:opacity-70"
+              />
+            )}
           </span>
         </StatusPicker>
         {!isPlaceholder ? (
@@ -2632,36 +3186,71 @@ function Row({
         ) : null}
       </div>
 
-      <div className="flex items-center gap-1.5">
-        {platforms.length === 0 ? (
-          <span className="text-themed-dim">-</span>
-        ) : (
-          platforms.map((p) => <PlatformGlyph key={p} platform={p} />)
-        )}
-      </div>
+      {/* ─── DATE — the row's second changeable-in-place cell ───────────────
+          Owner 2026-08-02: "same with the date and time, use the calendar
+          component thats already built and just have it show up when I hover".
+          "Same with" is the phase pill above, which had just been given a
+          hover affordance — so this is the matching treatment for the date,
+          driven by the SAME `components/ui/DateTimePicker` the slide-out and
+          the composer already schedule with. There is no second calendar.
 
+          Hover is NOT the only way in, and that is deliberate: `openOnHover`
+          adds a mouse path on top of the button's existing tap and Enter/Space
+          paths, with `aria-expanded` on the trigger and focus moved into the
+          popover on keyboard activation. A hover-only reveal shipped twice on
+          the review page's eye icon the same day and was dead on touch and
+          keyboard both times.
+
+          The wrapper stops click AND Enter/Space from reaching the row (which
+          opens the slide-out) — same guard the phase cell uses. It also covers
+          the portaled popover, because React events bubble through the
+          component tree, not the DOM tree. */}
       <div
+        // Addressable on its own. The row spreads dnd-kit's `attributes`, which
+        // include `role="button"` — that OVERRIDES the row's `role="row"`, so
+        // the row computes an accessible name from its contents and therefore
+        // matches `getByRole("button", { name: /Change date and time/ })` too.
+        // Any selector that isn't scoped inside this cell silently grabs the
+        // row instead (and then "hover" hovers 1,336px of empty space).
+        data-testid="planner-date-cell"
+        className="col-start-3 sm:col-start-4 min-w-0 flex justify-end sm:justify-start"
+        // The row spreads dnd-kit's drag listeners on itself, so a press that
+        // starts in this cell would otherwise arm a row drag.
+        onPointerDown={(e) => e.stopPropagation()}
         onClick={(e) => e.stopPropagation()}
         onKeyDown={(e) => {
-          if (e.key === "Enter" || e.key === " ") e.stopPropagation();
+          if (e.key === "Enter" || e.key === " ") {
+            e.stopPropagation();
+          }
         }}
       >
-        {isPlaceholder ? (
-          // Placeholder rows aren't backed by a real ScheduledPost — the
-          // reference-video PATCH would 404. Show a passive "—" instead so
-          // the user clicks the row body to mint a real draft first.
-          <span className="text-themed-dim text-xs">-</span>
-        ) : (
-          <ReferenceVideoCell
-            post={refCellPost}
-            onChange={onReferenceVideoChange}
-            onPendingChange={onReferenceVideoPendingChange}
+        {canEditSchedule ? (
+          <DateTimePicker
+            value={toLocalDatetimeValue(post.scheduledAt)}
+            onChange={onScheduleChange}
+            openOnHover
+            triggerVariant="bare"
+            triggerAriaLabel={`Change date and time — currently ${scheduledLabel}`}
+            triggerContent={
+              <span className="inline-flex items-center gap-1 whitespace-nowrap">
+                <CalendarDays
+                  aria-hidden="true"
+                  className="h-3 w-3 shrink-0 opacity-0 transition-opacity group-hover/date:opacity-70 group-focus-visible/date:opacity-70"
+                />
+                {scheduledLabel}
+              </span>
+            }
+            className="group/date -mx-1 -my-0.5 inline-flex max-w-full items-center rounded-lg px-1 py-0.5 text-themed-muted tabular-nums underline decoration-themed/40 underline-offset-2 transition-colors cursor-pointer hover:bg-black/[0.05] hover:text-themed hover:decoration-current focus-visible:bg-black/[0.05] focus-visible:text-themed dark:hover:bg-white/[0.07] dark:focus-visible:bg-white/[0.07] focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60"
           />
+        ) : (
+          /* Not reschedulable through PATCH /api/posts/[id] (published,
+             publishing, cancelled, a tutorial row, or a synthetic placeholder).
+             It renders as plain text with no affordance — a calendar that
+             opened and then 409'd would be the "Assign Staff" defect again. */
+          <span className="whitespace-nowrap px-1 text-themed-muted tabular-nums">
+            {scheduledLabel}
+          </span>
         )}
-      </div>
-
-      <div className="text-themed-muted tabular-nums underline decoration-themed/40 underline-offset-2">
-        {formatScheduled(post.scheduledAt)}
       </div>
     </div>
   );

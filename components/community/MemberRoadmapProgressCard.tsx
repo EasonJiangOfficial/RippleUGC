@@ -1,15 +1,19 @@
 "use client";
 
 /**
- * Leader-facing per-member roadmap progress, rendered on the community
- * creator-detail page (`app/community/creators/[id]`). Read-only — shows exactly
- * what the member sees (their join-relative dates + status), so the leader can
- * tell who is on track. Hides itself entirely when there's no published roadmap
- * or the member has no steps. Backed by /api/community/creators/[id]/roadmap.
+ * Leader-facing per-member roadmap progress, rendered on BOTH leader
+ * creator-detail pages (`app/community/creators/[id]`, `app/brand/creators/[id]`).
+ * Read-only — shows exactly what the member sees (their join-relative dates +
+ * status), so the leader can tell who is on track. Hides itself entirely when
+ * there's no published roadmap or the member has no steps. Backed by
+ * `${apiPrefix}/[id]/roadmap` — Roadmap is a SHARED org surface (both COMMUNITY
+ * and BRAND orgs build one at /community/roadmap resp. /brand/roadmap), so each
+ * side reads its own org's progress through its own guard.
  */
 import { useEffect, useState } from "react";
 import { Map as MapIcon, CheckCircle2, Circle, AlertCircle } from "lucide-react";
 import { GlassCard } from "@/components/ui/GlassCard";
+import type { MemberOpsApiPrefix } from "@/components/community/member-ops-api";
 
 type Status = "done" | "overdue" | "due" | "upcoming";
 interface Step {
@@ -43,13 +47,23 @@ function StatusIcon({ status, completed }: { status: Status; completed: boolean 
   return <Circle className="h-4 w-4 text-themed-dim" />;
 }
 
-export function MemberRoadmapProgressCard({ memberId }: { memberId: string }) {
+export function MemberRoadmapProgressCard({
+  memberId,
+  apiPrefix,
+  /** When true (tab pane): skip GlassCard/header and show an empty state
+   *  instead of self-hiding, so the parent tab layout stays stable. */
+  embedded = false,
+}: {
+  memberId: string;
+  apiPrefix: MemberOpsApiPrefix;
+  embedded?: boolean;
+}) {
   const [progress, setProgress] = useState<Progress | null>(null);
   const [loaded, setLoaded] = useState(false);
 
   useEffect(() => {
     let active = true;
-    fetch(`/api/community/creators/${memberId}/roadmap`)
+    fetch(`${apiPrefix}/${memberId}/roadmap`)
       .then((r) => (r.ok ? r.json() : { progress: null }))
       .then((d) => {
         if (active) setProgress(d.progress);
@@ -61,28 +75,53 @@ export function MemberRoadmapProgressCard({ memberId }: { memberId: string }) {
     return () => {
       active = false;
     };
-  }, [memberId]);
+  }, [memberId, apiPrefix]);
 
-  // Hide until loaded; hide when no published roadmap / no steps (don't flash an
-  // empty card on a member with nothing to show).
-  if (!loaded || !progress || progress.total === 0) return null;
+  // Standalone: hide until loaded / empty. Embedded: quiet empty/loading state.
+  if (!loaded) {
+    if (!embedded) return null;
+    return <p className="text-sm text-themed-dim">Loading…</p>;
+  }
+  if (!progress || progress.total === 0) {
+    if (!embedded) return null;
+    return (
+      <p className="text-sm text-themed-muted">
+        No published roadmap for this member yet.
+      </p>
+    );
+  }
 
-  return (
-    <GlassCard>
-      <div className="mb-5 flex items-center justify-between gap-3 border-b border-themed pb-4">
-        <div className="flex items-center gap-3">
-          <MapIcon className="h-5 w-5 text-[var(--color-primary)]" />
-          <h2 className="text-base font-semibold text-themed">Roadmap progress</h2>
+  const body = (
+    <>
+      {!embedded && (
+        <div className="mb-5 flex items-center justify-between gap-3 border-b border-themed pb-4">
+          <div className="flex items-center gap-3">
+            <MapIcon className="h-5 w-5 text-[var(--color-primary)]" />
+            <h2 className="text-base font-semibold text-themed">Roadmap progress</h2>
+          </div>
+          <span className="text-xs text-themed-muted tabular-nums">
+            {progress.done}/{progress.total} done
+            {progress.overdue > 0 && (
+              <span className="ml-2 font-medium text-red-500">
+                {progress.overdue} overdue
+              </span>
+            )}
+          </span>
         </div>
-        <span className="text-xs text-themed-muted tabular-nums">
-          {progress.done}/{progress.total} done
-          {progress.overdue > 0 && (
-            <span className="ml-2 font-medium text-red-500">
-              {progress.overdue} overdue
-            </span>
-          )}
-        </span>
-      </div>
+      )}
+
+      {embedded && (
+        <div className="mb-4 flex items-center justify-end">
+          <span className="text-xs text-themed-muted tabular-nums">
+            {progress.done}/{progress.total} done
+            {progress.overdue > 0 && (
+              <span className="ml-2 font-medium text-red-500">
+                {progress.overdue} overdue
+              </span>
+            )}
+          </span>
+        </div>
+      )}
 
       <div className="mb-5">
         <div className="mb-1.5 flex items-center justify-between">
@@ -141,8 +180,10 @@ export function MemberRoadmapProgressCard({ memberId }: { memberId: string }) {
           </ul>
         </div>
       ))}
-    </GlassCard>
+    </>
   );
+
+  return embedded ? <div>{body}</div> : <GlassCard>{body}</GlassCard>;
 }
 
 /** Group already-ordered (by week) steps into contiguous week sections. */

@@ -188,8 +188,15 @@ vi.mock("@/lib/prisma", () => {
       findFirst: async () => null,
       // Backs the needsReauthAt terminal precheck's best-effort classification
       // lookup (most recent ERROR PostLogs for this post). Tests seed
-      // store.priorErrorLogs pre-ordered (most-recent-first).
-      findMany: async () => store.priorErrorLogs,
+      // store.priorErrorLogs pre-ordered (most-recent-first). Honors
+      // `where.message.contains` (account-scoped attribution fix,
+      // 2026-07-30) so tests can pin that a sibling target/account's log on
+      // the SAME post is correctly excluded, not just that the code compiles.
+      findMany: async ({ where }: any = {}) => {
+        const needle: string | undefined = where?.message?.contains;
+        if (!needle) return store.priorErrorLogs;
+        return store.priorErrorLogs.filter((l) => l.message.includes(needle));
+      },
     },
     user: { findUnique: async () => ({ adminRole: null }) },
     $transaction: async (fn: (tx: unknown) => Promise<unknown>) => {
@@ -566,10 +573,6 @@ describe("retryPublishTarget — transient (5xx/network) auto-retry", () => {
 describe("retryPublishTarget — needsReauthAt stamp on hard-credential failure", () => {
   const HARD_FAMILIES: Array<[string, string]> = [
     [
-      "Meta never-granted page permission (verbatim production string, 2026-07-21)",
-      "Any of the pages_read_engagement, pages_manage_metadata, pages_read_user_content, pages_manage_ads, pages_show_list or pages_messaging permission(s) must be granted before impersonating a user's page. (Request failed with status code 400)",
-    ],
-    [
       "TikTok dead refresh token (verbatim production string)",
       "Refresh token is invalid or expired.",
     ],
@@ -592,6 +595,21 @@ describe("retryPublishTarget — needsReauthAt stamp on hard-credential failure"
       expect(store.account.needsReauthAt).toBeInstanceOf(Date);
     },
   );
+
+  it("does NOT stamp needsReauthAt when the retry itself fails with the transient never-granted-Page-permission shape (reclassified 2026-07-29 — no longer a hard credential failure)", async () => {
+    store.target = makeTarget({ providerPostId: null });
+    mockPublishForAccount.mockRejectedValue(
+      new Error(
+        "Any of the pages_read_engagement, pages_manage_metadata, pages_read_user_content, pages_manage_ads, pages_show_list or pages_messaging permission(s) must be granted before impersonating a user's page. (Request failed with status code 400)",
+      ),
+    );
+
+    const r = await retryPublishTarget({ postId: "sp_1", targetId: "pt_1" });
+
+    expect(r).toMatchObject({ ok: false, status: 500 });
+    expect(store.target.status).toBe("FAILED");
+    expect(store.account.needsReauthAt).toBeNull();
+  });
 
   it("does NOT stamp needsReauthAt for the TikTok active-creator cap — still auto-retries via the cap branch", async () => {
     store.target = makeTarget({ providerPostId: null });
@@ -648,7 +666,7 @@ describe("retryPublishTarget — terminal precheck when needsReauthAt is already
   it("refuses fast (400) without calling the provider, and names the specific failure class", async () => {
     store.account.needsReauthAt = new Date("2026-07-01T00:00:00.000Z");
     store.priorErrorLogs = [
-      { message: "Refresh token is invalid or expired." },
+      { message: "[1/1] Failed TIKTOK @alice: Refresh token is invalid or expired." },
     ];
     store.target = makeTarget({ providerPostId: null });
 
@@ -691,5 +709,220 @@ describe("retryPublishTarget — terminal precheck when needsReauthAt is already
 
     expect(r).toEqual({ ok: true, platformPostId: "tt_new" });
     expect(mockPublishForAccount).toHaveBeenCalledTimes(1);
+  });
+
+  it("does NOT refuse a stale latch whose most-recent error is the transient never-granted-Page-permission shape — it actually retries against the provider (2026-07-29 fix)", async () => {
+    // A FAILED Facebook PostTarget whose account was latched by a PRIOR hard
+    // failure classification that no longer applies (this message is now
+    // advisory, not hard — see session-invalidated.ts). The flag being SET is
+    // not proof this retry would fail identically: production shows this
+    // exact shape self-heals on ~58% of retries. The precheck must fall
+    // through to a REAL publish attempt instead of returning a canned 400.
+    store.account = {
+      id: "acc_fb_1",
+      platform: "FACEBOOK",
+      username: "tradingwifniki",
+      provider: "POST_FOR_ME",
+      disconnectedAt: null,
+      needsReauthAt: new Date("2026-07-27T02:02:22.000Z"),
+    };
+    store.priorErrorLogs = [
+      {
+        message:
+          "[1/1] Failed FACEBOOK @tradingwifniki: Any of the pages_read_engagement, pages_manage_metadata, pages_read_user_content, pages_manage_ads, pages_show_list or pages_messaging permission(s) must be granted before impersonating a user's page. (Request failed with status code 400)",
+      },
+    ];
+    store.target = makeTarget({ providerPostId: null });
+    mockPublishForAccount.mockResolvedValue({
+      platformPostId: "fb_new",
+      providerPostId: "sp_pfm_new",
+    });
+
+    const r = await retryPublishTarget({ postId: "sp_1", targetId: "pt_1" });
+
+    // Actually retried — NOT the 400 stale-latch refusal.
+    expect(r).toEqual({ ok: true, platformPostId: "fb_new" });
+    expect(mockPublishForAccount).toHaveBeenCalledTimes(1);
+    // A successful retry clears the stale flag (existing clearNeedsReauth
+    // wiring — unchanged by this fix), so the account is healthy again.
+    expect(store.account.needsReauthAt).toBeNull();
+  });
+
+  it("still refuses fast (400) when the most-recent error is a DIFFERENT, genuinely hard credential failure — the guard is narrowed, not removed", async () => {
+    store.account = {
+      id: "acc_fb_2",
+      platform: "FACEBOOK",
+      username: "someoneelse",
+      provider: "POST_FOR_ME",
+      disconnectedAt: null,
+      needsReauthAt: new Date("2026-07-27T02:02:22.000Z"),
+    };
+    store.priorErrorLogs = [
+      {
+        message:
+          "[1/1] Failed FACEBOOK @someoneelse: Error validating access token: The session has been invalidated",
+      },
+    ];
+    store.target = makeTarget({ providerPostId: null });
+
+    const r = await retryPublishTarget({ postId: "sp_1", targetId: "pt_1" });
+
+    expect(r).toMatchObject({ ok: false, status: 400 });
+    expect(mockPublishForAccount).not.toHaveBeenCalled();
+  });
+
+  it("does NOT refuse the PRODUCTION-shaped stale latch: the batch summary line sits at index [0] (newest) and the real provider error is at [1] — the hatch must look past the summary line, not just recentErrors[0] (2026-07-29 fix, PR #1168 follow-up)", async () => {
+    // This is the EXACT shape worker/index.ts always writes: the per-target
+    // failure log first, then summarizePublishOutcome's ERROR-level batch
+    // summary a few dozen ms later — so `desc` ordering puts the summary at
+    // [0] and the real provider error at [1]. Before this fix,
+    // recentErrors[0] was tested directly, which is the summary line — it
+    // contains no provider text, so isNeverGrantedPagePermissionMessage(it)
+    // is always false and the hatch never opens. Reproduced against
+    // production: the hatch opened on 0 of 89 currently-blocked targets.
+    store.account = {
+      id: "acc_fb_1",
+      platform: "FACEBOOK",
+      username: "tradingwifniki",
+      provider: "POST_FOR_ME",
+      disconnectedAt: null,
+      needsReauthAt: new Date("2026-07-21T13:02:46.451Z"),
+    };
+    store.priorErrorLogs = [
+      { message: "3/4 target(s) published — 1 failed" },
+      {
+        message:
+          "[4/4] Failed FACEBOOK @tradingwifniki: Any of the pages_read_engagement, pages_manage_metadata, pages_read_user_content, pages_manage_ads, pages_show_list or pages_messaging permission(s) must be granted before impersonating a user's page. (Request failed with status code 400)",
+      },
+    ];
+    store.target = makeTarget({ providerPostId: null });
+    mockPublishForAccount.mockResolvedValue({
+      platformPostId: "fb_new",
+      providerPostId: "sp_pfm_new",
+    });
+
+    const r = await retryPublishTarget({ postId: "sp_1", targetId: "pt_1" });
+
+    // Actually retried — NOT the 400 stale-latch refusal.
+    expect(r).toEqual({ ok: true, platformPostId: "fb_new" });
+    expect(mockPublishForAccount).toHaveBeenCalledTimes(1);
+    expect(store.account.needsReauthAt).toBeNull();
+  });
+
+  it("keeps the hatch CLOSED when the newest REAL (non-summary) error is a genuinely terminal hard-credential failure, even though an OLDER transient never-granted-Page-permission error is further back in the same 10 rows — a naive .some() over all rows would wrongly open this", async () => {
+    store.account = {
+      id: "acc_fb_3",
+      platform: "FACEBOOK",
+      username: "latched",
+      provider: "POST_FOR_ME",
+      disconnectedAt: null,
+      needsReauthAt: new Date("2026-07-27T02:02:22.000Z"),
+    };
+    store.priorErrorLogs = [
+      // Newest: batch summary line (skip past it).
+      { message: "0/1 target(s) published — 1 failed" },
+      // Newest REAL error: a genuinely terminal, hard-credential failure —
+      // the account has since latched for real. The hatch must stay CLOSED.
+      {
+        message:
+          "[1/1] Failed FACEBOOK @latched: Error validating access token: The session has been invalidated",
+      },
+      // Older: the transient never-granted-Page-permission shape from a
+      // prior attempt. A `.some()` scan over all 10 rows would incorrectly
+      // match this and re-open the hatch on a now-dead credential, wasting a
+      // real provider call.
+      {
+        message:
+          "[1/1] Failed FACEBOOK @latched: Any of the pages_read_engagement, pages_manage_metadata, pages_read_user_content, pages_manage_ads, pages_show_list or pages_messaging permission(s) must be granted before impersonating a user's page. (Request failed with status code 400)",
+      },
+    ];
+    store.target = makeTarget({ providerPostId: null });
+
+    const r = await retryPublishTarget({ postId: "sp_1", targetId: "pt_1" });
+
+    expect(r).toMatchObject({ ok: false, status: 400 });
+    expect(mockPublishForAccount).not.toHaveBeenCalled();
+    // Still latched — no fall-through retry happened.
+    expect(store.account.needsReauthAt).not.toBeNull();
+  });
+
+  it("account-scoped attribution (2026-07-30 fix): a SIBLING target's newer, unrelated ERROR on the SAME post does not shadow THIS account's own stale-transient error", async () => {
+    // Reproduces the cross-target misattribution finding: PostLog only
+    // carries scheduledPostId, not a target/account id, so a post with two
+    // targets shares ONE log stream. Facebook target A latched a stale
+    // transient never-granted-Page-permission error; Instagram target B on
+    // the SAME post later writes an unrelated, genuinely terminal
+    // session-invalidated error. Before the fix, "most recent ERROR for this
+    // post" picked up B's newer message and refused A's retry outright — even
+    // though B's failure has nothing to do with A's account. The fix filters
+    // on THIS account's own `${platform} @${username}` label, so B's log can
+    // never be selected when classifying A's retry.
+    store.account = {
+      id: "acc_fb_A",
+      platform: "FACEBOOK",
+      username: "target-a",
+      provider: "POST_FOR_ME",
+      disconnectedAt: null,
+      needsReauthAt: new Date("2026-07-27T02:02:22.000Z"),
+    };
+    store.priorErrorLogs = [
+      // Newest overall — but belongs to Instagram target B, a DIFFERENT
+      // account on the same post. Must be excluded when classifying A.
+      {
+        message:
+          "[2/2] Failed INSTAGRAM @target-b: Error validating access token: The session has been invalidated",
+      },
+      // A's own (older, but still THIS account's newest) stale-transient log.
+      {
+        message:
+          "[1/2] Failed FACEBOOK @target-a: Any of the pages_read_engagement, pages_manage_metadata, pages_read_user_content, pages_manage_ads, pages_show_list or pages_messaging permission(s) must be granted before impersonating a user's page. (Request failed with status code 400)",
+      },
+    ];
+    store.target = makeTarget({ providerPostId: null });
+    mockPublishForAccount.mockResolvedValue({
+      platformPostId: "fb_a_new",
+      providerPostId: "sp_pfm_new",
+    });
+
+    const r = await retryPublishTarget({ postId: "sp_1", targetId: "pt_1" });
+
+    // A's own log is transient — the hatch opens and A actually retries,
+    // unaffected by B's newer, unrelated, genuinely-terminal message.
+    expect(r).toEqual({ ok: true, platformPostId: "fb_a_new" });
+    expect(mockPublishForAccount).toHaveBeenCalledTimes(1);
+    expect(store.account.needsReauthAt).toBeNull();
+  });
+
+  it("account-scoped attribution: a sibling target's OLDER genuinely-terminal error does not wrongly latch THIS account when THIS account has no matching log at all", async () => {
+    // The inverse direction: target B (Instagram) has a real hard failure;
+    // target A (Facebook) on the same post has needsReauthAt set but NO
+    // log of its own in the lookback window. Before the fix this could
+    // classify A's refusal using B's message (same post, no account filter).
+    // After the fix, A gets the generic fallback — never B's specific text.
+    store.account = {
+      id: "acc_fb_A2",
+      platform: "FACEBOOK",
+      username: "target-a2",
+      provider: "POST_FOR_ME",
+      disconnectedAt: null,
+      needsReauthAt: new Date("2026-07-27T02:02:22.000Z"),
+    };
+    store.priorErrorLogs = [
+      {
+        message:
+          "[2/2] Failed INSTAGRAM @target-b2: Error validating access token: The session has been invalidated",
+      },
+    ];
+    store.target = makeTarget({ providerPostId: null });
+
+    const r = await retryPublishTarget({ postId: "sp_1", targetId: "pt_1" });
+
+    expect(r).toMatchObject({ ok: false, status: 400 });
+    if (!r.ok) {
+      // Generic fallback, NOT B's Instagram-specific copy.
+      expect(r.error).toMatch(/^Reconnect Facebook/);
+      expect(r.error).not.toMatch(/session was invalidated/);
+    }
+    expect(mockPublishForAccount).not.toHaveBeenCalled();
   });
 });

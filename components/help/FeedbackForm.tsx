@@ -1,7 +1,8 @@
 "use client";
+import { RippleLoader } from "@/components/shadcn/ripple-loader";
 
 import { useState, useRef } from "react";
-import { CheckCircle, Loader2, ImagePlus, X, FileImage } from "lucide-react";
+import { CheckCircle, ImagePlus, X, FileImage } from "lucide-react";
 
 interface FeedbackFormProps {
   onSwitchToHelp: () => void;
@@ -63,7 +64,7 @@ export function FeedbackForm({ onSwitchToHelp }: FeedbackFormProps) {
       const presignRes = await fetch("/api/help/screenshot", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ contentType: imageFile.type }),
+        body: JSON.stringify({ contentType: imageFile.type, sizeBytes: imageFile.size }),
       });
 
       if (!presignRes.ok) {
@@ -265,7 +266,7 @@ export function FeedbackForm({ onSwitchToHelp }: FeedbackFormProps) {
       >
         {submitting ? (
           <span className="flex items-center gap-2">
-            <Loader2 className="h-4 w-4 animate-spin" />
+            <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={16} />
             {uploadingImage ? "Uploading image..." : "Submitting..."}
           </span>
         ) : (

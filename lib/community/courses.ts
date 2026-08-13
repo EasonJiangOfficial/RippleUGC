@@ -25,8 +25,13 @@
  * never be the only thing enforcing it).
  */
 import { z } from "zod";
+import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { createSignedDownloadUrl } from "@/lib/storage";
+import {
+  orgResourceLinksInclude,
+  projectAttachedOrgResources,
+} from "@/lib/org/resources";
 
 /** Lesson resource links ([{label, url}]) — shared by the lesson create/update routes. */
 export const resourceSchema = z
@@ -50,6 +55,19 @@ export interface LessonContentColumns {
   videoPath: string | null;
   pdfPath: string | null;
   textContent: string | null;
+  /**
+   * Whether the lesson has at least one Org Resources library attachment.
+   * OPTIONAL and defaults to falsy — added 2026-07-29 (defect 3) so a lesson
+   * whose ONLY content is a library-resource attachment counts as having
+   * content, same as video/PDF/text. A leader who attaches a resource has
+   * unambiguously put something in the lesson for members to see; treating
+   * that as "empty" made it silently invisible in the member course tab, the
+   * builder's `isEmpty` flag, and the roadmap's linkable-lesson set. Callers
+   * that don't track attachments (or that only ever query truly
+   * attachment-free rows) can omit this field entirely — omitted/false is
+   * identical to the pre-2026-07-29 behavior.
+   */
+  hasOrgResources?: boolean;
 }
 
 /** Derived, deprecation-free description of what a lesson actually contains. */
@@ -87,10 +105,16 @@ export function lessonContentFlags(lesson: LessonContentColumns): LessonContentF
  * two courses is published, so a blanket rejection (or a publish-time block) would
  * strand real rows and break a live course. A lesson is allowed to be empty; it is
  * simply invisible and unlinkable until the leader puts something in it.
+ *
+ * An attached Org Resources library item ALSO counts as content (2026-07-29,
+ * defect 3) — see `LessonContentColumns.hasOrgResources`. A lesson a leader
+ * built around nothing but a library PDF/video/link is exactly as real as one
+ * built around an uploaded video, and must be visible/finishable/linkable the
+ * same way.
  */
 export function lessonHasContent(lesson: LessonContentColumns): boolean {
   const f = lessonContentFlags(lesson);
-  return f.hasVideo || f.hasPdf || f.hasText;
+  return f.hasVideo || f.hasPdf || f.hasText || !!lesson.hasOrgResources;
 }
 
 /** A member's stored state for one lesson (the subset the finish gate needs). */
@@ -236,13 +260,44 @@ export function canFinishLesson(
   if (!lessonHasContent(lesson)) return false;
 
   const { hasVideo } = lessonContentFlags(lesson);
-  if (!hasVideo) return true; // PDF and/or text only → finishable immediately
+  if (!hasVideo) return true; // PDF, text and/or an attached resource only → finishable immediately
 
   if (lesson.durationSec && lesson.durationSec > 0) {
     return progress.maxPositionSec >= lesson.durationSec - VIDEO_END_TOLERANCE_SEC;
   }
   return progress.maxPositionSec > 0;
 }
+
+/**
+ * THE canonical display order for modules and lessons — every read path uses
+ * these, so "what the leader drags" and "what the member sees" cannot drift.
+ *
+ * `sortOrder` alone is NOT deterministic. It defaults to 0, and production rows
+ * predate the reorder feature entirely, so ties are the NORM rather than an edge
+ * case: every module/lesson created before `nextModuleSortOrder` /
+ * `nextLessonSortOrder` existed shares sortOrder 0. Postgres is free to return
+ * tied rows in any order, and it does — the same course could render in a
+ * different order on two consecutive loads, and a drag computed against one of
+ * those renderings would persist an order the leader never saw.
+ *
+ * The trailing keys make the order total. `id` is a cuid, which is monotonic in
+ * creation time, so a tie falls back to creation order — the same thing the
+ * append-to-the-end create path would have produced. `CourseModule` has no
+ * `createdAt` column (Lesson does), which is exactly why modules tie-break on
+ * `id` alone; adding one would need a migration and buys nothing over the cuid.
+ *
+ * Mirrors `roadmap.ts`'s `[{ week }, { sortOrder }, { id }]`.
+ */
+export const MODULE_ORDER_BY = [{ sortOrder: "asc" }, { id: "asc" }] satisfies {
+  sortOrder?: "asc";
+  id?: "asc";
+}[];
+
+export const LESSON_ORDER_BY = [
+  { sortOrder: "asc" },
+  { createdAt: "asc" },
+  { id: "asc" },
+] satisfies { sortOrder?: "asc"; createdAt?: "asc"; id?: "asc" }[];
 
 /** Lesson fields safe to return to a leader (NEVER the raw videoPath to members). */
 const LESSON_SELECT = {
@@ -270,25 +325,45 @@ export async function getCoursesForLeader(brandId: string) {
     orderBy: { createdAt: "asc" },
     include: {
       modules: {
-        orderBy: { sortOrder: "asc" },
-        include: { lessons: { orderBy: { sortOrder: "asc" }, select: LESSON_SELECT } },
+        orderBy: MODULE_ORDER_BY,
+        include: {
+          lessons: {
+            orderBy: LESSON_ORDER_BY,
+            select: {
+              ...LESSON_SELECT,
+              orgResources: orgResourceLinksInclude,
+            },
+          },
+        },
       },
     },
   });
 
-  return courses.map((c) => ({
-    ...c,
-    modules: c.modules.map((m) => ({
-      ...m,
-      lessons: m.lessons.map((l) => ({
-        ...l,
-        ...lessonContentFlags(l),
-        // Surfaced so the builder can warn that this lesson is invisible to
-        // members and unlinkable from the roadmap until it gets content.
-        isEmpty: !lessonHasContent(l),
-      })),
+  return Promise.all(
+    courses.map(async (c) => ({
+      ...c,
+      modules: await Promise.all(
+        c.modules.map(async (m) => ({
+          ...m,
+          lessons: await Promise.all(
+            m.lessons.map(async (l) => {
+              const { orgResources: links, ...rest } = l;
+              return {
+                ...rest,
+                ...lessonContentFlags(rest),
+                // Surfaced so the builder can warn that this lesson is invisible to
+                // members and unlinkable from the roadmap until it gets content.
+                // An attached library resource counts as content (defect 3) — a
+                // lesson built around nothing but a picker attachment is not empty.
+                isEmpty: !lessonHasContent({ ...rest, hasOrgResources: links.length > 0 }),
+                orgResources: await projectAttachedOrgResources(links, { sign: false }),
+              };
+            }),
+          ),
+        })),
+      ),
     })),
-  }));
+  );
 }
 
 /**
@@ -301,9 +376,10 @@ export async function getCoursesForLeader(brandId: string) {
  *   - `finished` / `canFinish` / `lastPositionSec` / `maxPositionSec` — the
  *     explicit-completion state for this viewer.
  *
- * EMPTY LESSONS ARE OMITTED (D8): a lesson with no video, no PDF and no text is
- * never member-visible. 24 such rows exist in production; showing them would
- * render dead entries a member could never finish.
+ * EMPTY LESSONS ARE OMITTED (D8): a lesson with no video, no PDF, no text and no
+ * attached Org Resources library item is never member-visible. 24 such rows
+ * exist in production; showing them would render dead entries a member could
+ * never finish.
  *
  * Signing is best-effort + parallel; a failure just yields a null URL (the view
  * falls back to an icon tile / the /play route). `viewerId` is optional so an
@@ -315,10 +391,10 @@ export async function getPublishedCoursesForMember(brandId: string, viewerId?: s
     orderBy: { createdAt: "asc" },
     include: {
       modules: {
-        orderBy: { sortOrder: "asc" },
+        orderBy: MODULE_ORDER_BY,
         include: {
           lessons: {
-            orderBy: { sortOrder: "asc" },
+            orderBy: LESSON_ORDER_BY,
             select: {
               id: true,
               title: true,
@@ -329,6 +405,7 @@ export async function getPublishedCoursesForMember(brandId: string, viewerId?: s
               videoPath: true,
               pdfPath: true,
               textContent: true,
+              orgResources: orgResourceLinksInclude,
             },
           },
         },
@@ -337,12 +414,17 @@ export async function getPublishedCoursesForMember(brandId: string, viewerId?: s
   });
 
   // D8: drop empty lessons before anything else, so they are neither signed,
-  // nor counted, nor returned.
+  // nor counted, nor returned. An attached Org Resources library item counts
+  // as content (defect 3) — otherwise a lesson whose only content is a
+  // library attachment would silently vanish from the course tab even though
+  // the leader visibly attached something to it.
   const visible = courses.map((c) => ({
     ...c,
     modules: c.modules.map((m) => ({
       ...m,
-      lessons: m.lessons.filter((l) => lessonHasContent(l)),
+      lessons: m.lessons.filter((l) =>
+        lessonHasContent({ ...l, hasOrgResources: (l.orgResources ?? []).length > 0 }),
+      ),
     })),
   }));
 
@@ -386,31 +468,44 @@ export async function getPublishedCoursesForMember(brandId: string, viewerId?: s
   );
   const signedByKey = new Map(signedEntries);
 
-  return visible.map((c) => ({
+  return Promise.all(
+    visible.map(async (c) => ({
     ...c,
-    modules: c.modules.map((m) => ({
+    modules: await Promise.all(
+      c.modules.map(async (m) => ({
       ...m,
       // Strip the raw storage paths; expose only signed URLs + the independent
       // content flags the member view needs.
-      lessons: m.lessons.map(({ videoPath, pdfPath, ...l }) => {
-        const flags = lessonContentFlags({ videoPath, pdfPath, textContent: l.textContent });
-        const progress = progressById.get(l.id) ?? EMPTY_LESSON_PROGRESS;
-        return {
-          ...l,
-          ...flags,
-          videoUrl: videoPath ? signedByKey.get(`${l.id}:video`) ?? null : null,
-          pdfUrl: pdfPath ? signedByKey.get(`${l.id}:pdf`) ?? null : null,
-          finished: progress.finished,
-          lastPositionSec: progress.lastPositionSec,
-          maxPositionSec: progress.maxPositionSec,
-          canFinish: canFinishLesson(
-            { videoPath, pdfPath, textContent: l.textContent, durationSec: l.durationSec },
-            progress,
-          ),
-        };
-      }),
+      lessons: await Promise.all(
+        m.lessons.map(async ({ videoPath, pdfPath, orgResources: orgLinks = [], ...l }) => {
+          const flags = lessonContentFlags({ videoPath, pdfPath, textContent: l.textContent });
+          const progress = progressById.get(l.id) ?? EMPTY_LESSON_PROGRESS;
+          return {
+            ...l,
+            ...flags,
+            videoUrl: videoPath ? signedByKey.get(`${l.id}:video`) ?? null : null,
+            pdfUrl: pdfPath ? signedByKey.get(`${l.id}:pdf`) ?? null : null,
+            finished: progress.finished,
+            lastPositionSec: progress.lastPositionSec,
+            maxPositionSec: progress.maxPositionSec,
+            canFinish: canFinishLesson(
+              {
+                videoPath,
+                pdfPath,
+                textContent: l.textContent,
+                durationSec: l.durationSec,
+                hasOrgResources: orgLinks.length > 0,
+              },
+              progress,
+            ),
+            orgResources: await projectAttachedOrgResources(orgLinks, { sign: true }),
+          };
+        }),
+      ),
     })),
-  }));
+    ),
+  })),
+  );
 }
 
 /** Course owned by this community, or null. */
@@ -426,11 +521,24 @@ export function findOwnedModule(brandId: string, moduleId: string) {
   });
 }
 
-/** Lesson whose module's course belongs to this community, or null. */
+/**
+ * Lesson whose module's course belongs to this community, or null.
+ *
+ * Includes the Org Resources attachment COUNT (not the links themselves —
+ * callers doing the D8 check only need to know whether it's non-zero) so the
+ * lesson PATCH route's emptiness guard can tell whether the lesson currently
+ * has any attachment at all, alongside video/pdf/text.
+ */
 export function findOwnedLesson(brandId: string, lessonId: string) {
   return prisma.lesson.findFirst({
     where: { id: lessonId, module: { course: { brandId } } },
-    select: { id: true, videoPath: true, pdfPath: true, textContent: true },
+    select: {
+      id: true,
+      videoPath: true,
+      pdfPath: true,
+      textContent: true,
+      _count: { select: { orgResources: true } },
+    },
   });
 }
 
@@ -474,24 +582,54 @@ export async function findLinkableLessons(
       id: { in: lessonIds },
       module: { course: { brandId, published: true } },
     },
-    select: { id: true, videoPath: true, pdfPath: true, textContent: true },
-  });
-  return rows.filter((l) => lessonHasContent(l)).map((l) => l.id);
-}
-
-/** Lesson + its owning community + course-published state — for member playback,
- *  watch-position pings, and the explicit finish gate. */
-export function getLessonForPlayback(lessonId: string) {
-  return prisma.lesson.findUnique({
-    where: { id: lessonId },
     select: {
+      id: true,
       videoPath: true,
       pdfPath: true,
       textContent: true,
+      _count: { select: { orgResources: true } },
+    },
+  });
+  return rows
+    .filter((l) => lessonHasContent({ ...l, hasOrgResources: l._count.orgResources > 0 }))
+    .map((l) => l.id);
+}
+
+/**
+ * Lesson + its owning community + course-published state — for member playback,
+ * watch-position pings, and the explicit finish gate.
+ *
+ * `hasOrgResources` is derived HERE, not left to the caller. `lessonHasContent`
+ * was already the single shared predicate, but the finish route was evaluating
+ * it against a row whose select carried no attachment information at all — so
+ * `hasOrgResources` read `undefined` ⇒ falsy ⇒ "empty lesson" ⇒ 404, while
+ * `getPublishedCoursesForMember` (which DOES include the links) had already
+ * projected the very same lesson with `canFinish: true`. An attachment-only
+ * lesson therefore showed an enabled Finish button that could never succeed,
+ * permanently stranding any roadmap step that required it. Returning the flag
+ * from the query is what stops the two sides drifting again: there is no field
+ * a caller can forget to select. (2026-07-30, cross-model review B6.)
+ */
+export async function getLessonForPlayback(lessonId: string) {
+  const row = await prisma.lesson.findUnique({
+    where: { id: lessonId },
+    select: {
+      videoPath: true,
+      // The web rendition (1080p/30fps/H.264/faststart) produced by the
+      // lesson-transcode worker. The play route prefers it and falls back to
+      // `videoPath` — see resolveLessonVideoPlayback in
+      // lib/community/lesson-transcode.ts.
+      videoRenditionPath: true,
+      pdfPath: true,
+      textContent: true,
       durationSec: true,
+      _count: { select: { orgResources: true } },
       module: { select: { course: { select: { brandId: true, published: true } } } },
     },
   });
+  if (!row) return null;
+  const { _count, ...rest } = row;
+  return { ...rest, hasOrgResources: _count.orgResources > 0 };
 }
 
 /** This member's stored state for one lesson (absent row ⇒ untouched). */
@@ -536,4 +674,144 @@ export async function nextLessonSortOrder(moduleId: string): Promise<number> {
     select: { sortOrder: true },
   });
   return (last?.sortOrder ?? -1) + 1;
+}
+
+export type CourseReorderResult =
+  | { ok: true }
+  /** The payload was not EXACTLY the container's child set (missing/extra/duplicate). */
+  | { ok: false; reason: "incomplete_order"; expected: number; received: number }
+  /** A row in the payload was deleted between the read and the write. Same remedy
+   *  as above — reload and resend — but distinguished for debugging. */
+  | { ok: false; reason: "stale_order"; expected: number; received: number };
+
+/**
+ * Apply a COMPLETE new order to a set of sibling rows, atomically.
+ *
+ * Shared by the module and lesson reorders because the correctness argument is
+ * identical and belongs in ONE place — it is the same argument
+ * `reorderRoadmapSteps` makes:
+ *
+ *  - The payload must list EVERY sibling exactly once. That is what makes
+ *    CONCURRENCY deterministic: each request rewrites `sortOrder` on all N rows
+ *    in one transaction, so two leaders reordering the same module can only
+ *    resolve to one of the two submitted orders IN FULL — the later commit wins
+ *    outright. A partial list (or N per-item PATCHes) could interleave into an
+ *    order neither leader asked for, so a partial payload is REJECTED, never
+ *    merged. This is also why duplicate/gapped `sortOrder` cannot be produced by
+ *    a race: nobody ever writes a single row's order in isolation.
+ *  - The resulting numbering is dense and gap-free (0..n-1), which incidentally
+ *    NORMALISES the sortOrder-0 ties that every pre-feature row carries. One drag
+ *    permanently cleans the container. Nothing depends on density, though —
+ *    deletes reopen gaps and the read path stays correct regardless (see
+ *    MODULE_ORDER_BY / LESSON_ORDER_BY).
+ *  - Updates are issued in a STABLE order (sorted by id, not by payload
+ *    position) so two concurrent reorders take the same row locks in the same
+ *    sequence and cannot deadlock each other.
+ *
+ * `existingIds` must ALREADY be ownership-scoped by the caller — this function
+ * does no authorisation of its own.
+ */
+async function applyDenseOrder(
+  existingIds: string[],
+  requestedIds: string[],
+  update: (id: string, sortOrder: number) => Prisma.PrismaPromise<unknown>,
+): Promise<CourseReorderResult> {
+  const existing = new Set(existingIds);
+  const seen = new Set<string>();
+  for (const id of requestedIds) {
+    // Unknown id (another community's row, or a deleted one) or a duplicate ⇒
+    // the payload is not a permutation of this container. Same rejection either
+    // way, so this can't be used to probe another community's ids.
+    if (!existing.has(id) || seen.has(id)) {
+      return {
+        ok: false,
+        reason: "incomplete_order",
+        expected: existing.size,
+        received: requestedIds.length,
+      };
+    }
+    seen.add(id);
+  }
+  if (seen.size !== existing.size) {
+    return {
+      ok: false,
+      reason: "incomplete_order",
+      expected: existing.size,
+      received: requestedIds.length,
+    };
+  }
+
+  // Position comes from the payload; the WRITE order is by id (deadlock-free).
+  const sortOrderById = new Map(requestedIds.map((id, i) => [id, i]));
+  const ids = [...sortOrderById.keys()].sort();
+  try {
+    await prisma.$transaction(ids.map((id) => update(id, sortOrderById.get(id)!)));
+  } catch (err) {
+    // A row deleted between the read above and this write makes one `update`
+    // match nothing → Prisma P2025. That is a STALE payload, not a server
+    // fault: the whole transaction rolled back, nothing changed, and the
+    // client's remedy is to reload and resend.
+    if (isRecordNotFound(err)) {
+      return {
+        ok: false,
+        reason: "stale_order",
+        expected: existing.size,
+        received: requestedIds.length,
+      };
+    }
+    throw err;
+  }
+  return { ok: true };
+}
+
+/**
+ * Reorder a course's modules. `courseId` must already be ownership-checked by
+ * the caller (`findOwnedCourse`); the module set is then read from that course,
+ * so an id belonging to another community is simply not in the set and is
+ * rejected by the completeness check.
+ */
+export async function reorderCourseModules(
+  courseId: string,
+  moduleIds: string[],
+): Promise<CourseReorderResult> {
+  const existing = await prisma.courseModule.findMany({
+    where: { courseId },
+    select: { id: true },
+  });
+  return applyDenseOrder(
+    existing.map((m) => m.id),
+    moduleIds,
+    (id, sortOrder) => prisma.courseModule.update({ where: { id }, data: { sortOrder } }),
+  );
+}
+
+/**
+ * Reorder a module's lessons. `moduleId` must already be ownership-checked by
+ * the caller (`findOwnedModule`).
+ *
+ * Scoped to ONE module deliberately: this reorders lessons WITHIN a module and
+ * can never re-parent one. Moving a lesson to a different module is a different
+ * operation (it changes `moduleId`, and with it roadmap-step linkage and member
+ * progress semantics) and is not offered here.
+ */
+export async function reorderModuleLessons(
+  moduleId: string,
+  lessonIds: string[],
+): Promise<CourseReorderResult> {
+  const existing = await prisma.lesson.findMany({
+    where: { moduleId },
+    select: { id: true },
+  });
+  return applyDenseOrder(
+    existing.map((l) => l.id),
+    lessonIds,
+    (id, sortOrder) => prisma.lesson.update({ where: { id }, data: { sortOrder } }),
+  );
+}
+
+/** Prisma's "record required but not found" code, without importing the runtime. */
+function isRecordNotFound(err: unknown): boolean {
+  return (
+    typeof err === "object" && err !== null && (err as { code?: unknown }).code === "P2025"
+  );
 }

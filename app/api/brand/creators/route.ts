@@ -2,6 +2,14 @@
  * GET /api/brand/creators
  * Lists all creators who are members of the brand's UGC program, with
  * aggregated per-creator stats (views, videos, earnings, platforms).
+ *
+ * ONE ROSTER SHAPE: every row is built by the SHARED `buildOrgRosterRow`
+ * (lib/org/roster-row.ts) — the exact builder GET /api/community/creators uses.
+ * The two payloads used to be mirror images (this side had email/username/
+ * joinedAt/totalPaid/publicProfileUrl and no about/handles/portfolio/deals;
+ * the community side had exactly the inverse), which is what kept the two
+ * roster CONTAINERS forked. MONEY (`totalPaid`) is the only key this lens adds
+ * that the community lens must never carry (CR-8).
  */
 import { NextRequest, NextResponse } from "next/server";
 import { requireBrandSession } from "@/lib/brand-auth";
@@ -10,21 +18,31 @@ import { toNum } from "@/lib/money";
 import { resolveDisplayImage } from "@/lib/resolve-image";
 import { aggregateMemberViewStats } from "@/lib/brand-view-stats";
 import { getPublicProfileUrls } from "@/lib/marketplace/public-url";
+import { getMarketplaceAbout } from "@/lib/marketplace/public-about";
+import { buildProfileUrlMap } from "@/lib/account-profile-url";
+import { orgVisibleAccountWhere } from "@/lib/brand/member-visibility";
 import {
   TRACKER_PHASE_INCLUDE,
   trackerFieldsFromRow,
-  type TrackerFieldsPayload,
 } from "@/lib/org/tracker";
 import {
   latestEntryPerCreatorQuery,
   truncateBodyPreview,
   type LatestProgressLogEntryPayload,
 } from "@/lib/org/progress-log";
+import {
+  buildOrgRosterRow,
+  type OrgRosterAccount,
+  type OrgRosterCreator,
+  type OrgRosterDeal,
+} from "@/lib/org/roster-row";
 
 /**
- * The membership `include` for the roster read: the creator basics, the
- * org-assigned status relation, and the org progress-tracker phase relation —
- * all riding ONE query (no N+1). Exported so a query-shape test can validate it
+ * The membership `include` for the roster read: the creator basics + the
+ * marketplace About/canonical-slug inputs, the org-assigned status relation,
+ * and the org progress-tracker phase relation — all riding ONE query (no N+1).
+ * `BrandMembership.portfolioUrl` comes back free: `include` returns every
+ * scalar column of the model. Exported so a query-shape test can validate it
  * against the REAL generated Prisma client (an `include` accepts relations
  * only; a scalar key here throws PrismaClientValidationError at runtime, which
  * tsc + fully-mocked route tests both miss). The tracker uses the RELATION-only
@@ -33,7 +51,19 @@ import {
  */
 export const BRAND_ROSTER_MEMBERSHIP_INCLUDE = {
   creator: {
-    select: { id: true, name: true, email: true, image: true },
+    select: {
+      id: true,
+      name: true,
+      email: true,
+      image: true,
+      // About + canonical marketplace link inputs — the SAME fields the
+      // community roster reads, on the SAME membership read (no extra query).
+      creatorHeadline: true,
+      creatorBio: true,
+      marketplaceSlug: true,
+      role: true,
+      marketplaceHidden: true,
+    },
   },
   // Org-assigned member status — same membership read (no N+1).
   status: { select: { id: true, label: true, color: true } },
@@ -42,28 +72,8 @@ export const BRAND_ROSTER_MEMBERSHIP_INCLUDE = {
   ...TRACKER_PHASE_INCLUDE,
 } as const;
 
-interface CreatorSummary {
-  id: string;
-  name: string | null;
-  email: string;
-  image: string | null;
-  username: string | null;
-  totalViews: number;
-  videoCount: number;
-  connectedAccountCount: number;
-  platforms: string[];
-  totalPaid: number;
-  joinedAt: string;
-  /** Public marketplace profile link, or null when the creator isn't listed. */
-  publicProfileUrl: string | null;
-  /** Org-assigned member status (BrandMembership.statusId), or null. */
-  status: { id: string; label: string; color: string } | null;
-  /** Org progress-tracker fields (traffic light, dates, milestone, notes, phase). */
-  tracker: TrackerFieldsPayload;
-  /** Most recent progress-log entry (member self-report or leader note), or
-   *  null when the member has never posted. Powers the card freshness chip. */
-  latestEntry: LatestProgressLogEntryPayload | null;
-}
+/** The brand roster row — the shared shape, plus MONEY (brand-only, CR-8). */
+export type CreatorSummary = OrgRosterCreator;
 
 export async function GET(_req: NextRequest) {
   // READ: any team member (owner OR manager) of the brand may list the
@@ -87,18 +97,38 @@ export async function GET(_req: NextRequest) {
   const creatorIds = memberships.map((m) => m.creatorId);
 
   // Fetch per-creator aggregates in parallel
-  const [connectedAccounts, viewStats, paidAggs, latestEntries] = await Promise.all([
+  const [
+    connectedAccounts,
+    viewStats,
+    paidAggs,
+    latestEntries,
+    dealCampaigns,
+    marketplaceAbout,
+    profileUrls,
+  ] = await Promise.all([
+      // Handle chips + per-member platform set, through the SHARED brand
+      // DISPLAY lens (lib/brand/member-visibility.ts) — the same predicate the
+      // brand creator-DETAIL routes read. This route used to hand-copy the
+      // narrower canonical predicate, so the roster and the detail page could
+      // disagree about which accounts a member has (the #1155 class of bug the
+      // community roster already routes through the shared lens to avoid).
       prisma.connectedAccount.findMany({
-        where: {
-          userId: { in: creatorIds },
-          campaign: { brandId },
-          disconnectedAt: null,
+        where: orgVisibleAccountWhere(creatorIds, {
+          id: brandId,
+          orgType: "BRAND",
+        }),
+        select: {
+          id: true,
+          userId: true,
+          platform: true,
+          username: true,
+          platformUserId: true,
         },
-        select: { userId: true, platform: true, username: true },
       }),
       // Per-creator views/videos from PlatformPost (the real metrics store),
       // across each member's connected accounts — NOT PostTarget.viewCount
-      // (vestigial, near-always zero).
+      // (vestigial, near-always zero). Deliberately still the CANONICAL
+      // (money-adjacent) lens: metrics stay pinned to this brand's campaigns.
       aggregateMemberViewStats(creatorIds, undefined, brandId),
       prisma.payment.groupBy({
         by: ["creatorId"],
@@ -115,23 +145,38 @@ export async function GET(_req: NextRequest) {
       prisma.progressLogEntry.findMany(
         latestEntryPerCreatorQuery(brandId, creatorIds),
       ),
+      // DEAL chips — the brand-lens analogue of the community roster's deals:
+      // THIS brand's own non-archived campaigns the member is on. Scoped to
+      // `brandId`, so another brand's campaigns can never appear here (#244,
+      // the hard cross-org privacy line); the community lens, being the layer
+      // ABOVE brands, is the one that shows external brand deals.
+      prisma.campaign.findMany({
+        where: { userId: { in: creatorIds }, brandId, archivedAt: null },
+        select: {
+          userId: true,
+          name: true,
+          brand: { select: { brandName: true, name: true } },
+        },
+      }),
+      getMarketplaceAbout(creatorIds),
+      getPublicProfileUrls(creatorIds),
     ]);
 
-  // Build lookup maps
-  const accountsByCreator = new Map<
-    string,
-    { platforms: Set<string>; count: number; firstUsername: string | null }
-  >();
+  // Phase 2: resolve working profile URLs from the accounts fetched above
+  // (consumes the accounts query's result — a SECOND phase, not the same
+  // Promise.all). One batched permalink read, never per-account.
+  const profileUrlByAccount = await buildProfileUrlMap(connectedAccounts);
+
+  // Connected accounts → per-member handle chips.
+  const accountsByCreator = new Map<string, OrgRosterAccount[]>();
   for (const acc of connectedAccounts) {
-    const existing = accountsByCreator.get(acc.userId) ?? {
-      platforms: new Set<string>(),
-      count: 0,
-      firstUsername: null,
-    };
-    existing.platforms.add(acc.platform);
-    existing.count += 1;
-    if (!existing.firstUsername) existing.firstUsername = acc.username;
-    accountsByCreator.set(acc.userId, existing);
+    const list = accountsByCreator.get(acc.userId) ?? [];
+    list.push({
+      platform: acc.platform,
+      username: acc.username ?? "",
+      profileUrl: profileUrlByAccount.get(acc.id) ?? null,
+    });
+    accountsByCreator.set(acc.userId, list);
   }
 
   const videoStatsByCreator = new Map<
@@ -153,6 +198,16 @@ export async function GET(_req: NextRequest) {
     paidByCreator.set(entry.creatorId, toNum(entry._sum.amount));
   }
 
+  // Deals → per-member chips. Keyed by `userId` (Campaign is userId-keyed):
+  // a row without its owning userId could not be assigned to the right member.
+  const dealsByCreator = new Map<string, OrgRosterDeal[]>();
+  for (const c of dealCampaigns) {
+    const brandName = c.brand?.brandName ?? c.brand?.name ?? "Brand";
+    const list = dealsByCreator.get(c.userId) ?? [];
+    list.push({ campaignName: c.name, brandName });
+    dealsByCreator.set(c.userId, list);
+  }
+
   const latestEntryByCreator = new Map<string, LatestProgressLogEntryPayload>();
   for (const e of latestEntries) {
     latestEntryByCreator.set(e.creatorId, {
@@ -162,31 +217,51 @@ export async function GET(_req: NextRequest) {
     });
   }
 
-  const [resolvedImages, profileUrls] = await Promise.all([
-    Promise.all(memberships.map((m) => resolveDisplayImage(m.creator.image))),
-    getPublicProfileUrls(creatorIds),
-  ]);
+  const resolvedImages = await Promise.all(
+    memberships.map((m) => resolveDisplayImage(m.creator.image)),
+  );
 
   const creators: CreatorSummary[] = memberships.map((m, i) => {
-    const acc = accountsByCreator.get(m.creatorId);
     const stats = videoStatsByCreator.get(m.creatorId);
-    return {
-      id: m.creator.id,
-      name: m.creator.name,
-      email: m.creator.email,
+    const creator = m.creator;
+    const market = marketplaceAbout.get(m.creatorId) ?? null;
+
+    return buildOrgRosterRow({
+      creatorId: creator.id,
+      name: creator.name,
+      // The BRAND lens carries the member's email (the roster's identity
+      // fallback when a creator has connected no accounts yet).
+      email: creator.email,
       image: resolvedImages[i],
-      username: acc?.firstUsername ?? null,
+      joinedAt: m.joinedAt,
       totalViews: stats?.totalViews ?? 0,
       videoCount: stats?.videoCount ?? 0,
-      connectedAccountCount: acc?.count ?? 0,
-      platforms: acc ? Array.from(acc.platforms).sort() : [],
-      totalPaid: paidByCreator.get(m.creatorId) ?? 0,
-      joinedAt: m.joinedAt.toISOString(),
+      accounts: accountsByCreator.get(m.creatorId) ?? [],
+      // About precedence: creator-owned field first, marketplace fallback
+      // second — identical to the community lens.
+      about: {
+        headline: creator.creatorHeadline ?? market?.headline ?? null,
+        bio: creator.creatorBio ?? market?.bio ?? null,
+      },
+      // Leader-typed membership URL first, then the creator's own canonical
+      // marketplace profile when they are a non-hidden CREATOR. Every
+      // candidate is re-validated inside the shared builder.
+      portfolioUrlCandidates: [
+        m.portfolioUrl,
+        creator.role === "CREATOR" &&
+        !creator.marketplaceHidden &&
+        creator.marketplaceSlug
+          ? `/creators/${creator.marketplaceSlug}`
+          : null,
+      ],
       publicProfileUrl: profileUrls.get(m.creatorId) ?? null,
+      deals: dealsByCreator.get(m.creatorId) ?? [],
       status: m.status ?? null,
       tracker: trackerFieldsFromRow(m),
       latestEntry: latestEntryByCreator.get(m.creatorId) ?? null,
-    };
+      // MONEY — brand lens ONLY (CR-8).
+      totalPaid: paidByCreator.get(m.creatorId) ?? 0,
+    });
   });
 
   return NextResponse.json({ creators });

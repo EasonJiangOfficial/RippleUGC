@@ -121,6 +121,7 @@ vi.stubEnv("INSTAGRAM_APP_SECRET", "test-app-secret");
 import { GET } from "@/app/api/oauth/instagram/callback/route";
 import { recordFingerprintAndEnforce } from "@/lib/connected-account/trial-fingerprint";
 import { findConflictingClaim } from "@/lib/connected-account/claim-guard";
+import { ACCOUNTS_SURFACE_PATH } from "@/lib/accounts-surface";
 
 function makeReq(
   params: Record<string, string>,
@@ -283,7 +284,7 @@ describe("GET /api/oauth/instagram/callback (IG Login flow)", () => {
     expect(upsertArg.create.accessToken).toBe("enc(long-token)");
 
     const body = await res.text();
-    expect(body).toContain("/accounts?success=instagram");
+    expect(body).toContain(`${ACCOUNTS_SURFACE_PATH}&success=instagram`);
   });
 
   it("propagates campaignId from state to success redirect", async () => {
@@ -330,7 +331,7 @@ describe("GET /api/oauth/instagram/callback (IG Login flow)", () => {
     expect(upsertArg.update.campaignId).toBeUndefined();
     // …and the redirect falls back to /accounts, not the victim's campaign.
     const body = await res.text();
-    expect(body).toContain("/accounts?success=instagram");
+    expect(body).toContain(`${ACCOUNTS_SURFACE_PATH}&success=instagram`);
     expect(body).not.toContain("victim-campaign-id");
   });
 
@@ -435,7 +436,7 @@ describe("GET /api/oauth/instagram/callback (IG Login flow)", () => {
     expect(body).toContain("success=instagram");
     expect(body).toContain("notice=trial_recycled");
     // Never ejected to /accounts.
-    expect(body).not.toContain("/accounts?success");
+    expect(body).not.toContain(`${ACCOUNTS_SURFACE_PATH}&success`);
   });
 
   it("ordinary success returns to the WIZARD when a valid wizard_return cookie is present", async () => {
@@ -463,7 +464,7 @@ describe("GET /api/oauth/instagram/callback (IG Login flow)", () => {
     const body = await res.text();
     expect(body).toContain("/campaigns/join?master=abc");
     expect(body).toContain("error=instagram_denied");
-    expect(body).not.toContain("/accounts?error");
+    expect(body).not.toContain(`${ACCOUNTS_SURFACE_PATH}&error`);
   });
 
   it("invalid-state returns to the WIZARD WITH the error param when a wizard_return cookie is present", async () => {
@@ -506,7 +507,7 @@ describe("GET /api/oauth/instagram/callback (IG Login flow)", () => {
       ),
     );
     const body = await res.text();
-    expect(body).toContain("/accounts?error=instagram_denied");
+    expect(body).toContain(`${ACCOUNTS_SURFACE_PATH}&error=instagram_denied`);
     expect(body).not.toContain("evil.com");
   });
 
@@ -520,7 +521,7 @@ describe("GET /api/oauth/instagram/callback (IG Login flow)", () => {
       ),
     );
     const body = await res.text();
-    expect(body).toContain("/accounts?error=instagram_denied");
+    expect(body).toContain(`${ACCOUNTS_SURFACE_PATH}&error=instagram_denied`);
     expect(body).not.toContain("evil.com");
   });
 
@@ -534,7 +535,7 @@ describe("GET /api/oauth/instagram/callback (IG Login flow)", () => {
       ),
     );
     const body = await res.text();
-    expect(body).toContain("/accounts?error=instagram_denied");
+    expect(body).toContain(`${ACCOUNTS_SURFACE_PATH}&error=instagram_denied`);
     expect(body).not.toContain("/settings/danger");
   });
 });

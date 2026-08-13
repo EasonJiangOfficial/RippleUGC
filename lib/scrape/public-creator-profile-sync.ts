@@ -90,6 +90,7 @@ import {
   meterRapidApiRequest,
   captureRapidApiHeaders,
 } from "@/lib/capacity/instrument";
+import { extractProviderDisplayName } from "@/lib/inspiration/creator-display-name";
 
 /** Same RapidAPI host lib/sync/follower-sync.ts and the TikTok inspiration scraper use — never a new one. */
 const TIKTOK_API23_HOST = "tiktok-api23.p.rapidapi.com";
@@ -133,28 +134,18 @@ function cleanHandle(username: string): string {
 }
 
 /**
- * Pull a usable display name out of a provider field.
+ * Pull a usable display name out of a provider field — the PROFILE-endpoint
+ * entry point to the shared rule.
  *
- * Returns `null` for a non-string, an empty/whitespace-only value, and — the
- * case actually worth guarding — a value that is just the handle again. Both
- * providers commonly echo the username back when the account has set no real
- * name (`full_name: "maria_lifts"` for `@maria_lifts`). Storing that would
- * make `displayName` look populated while carrying no information the
- * `username` column does not already have, which then defeats every
- * "displayName is still null, try to fill it" backfill query. Comparison is
- * on the same fold {@link cleanHandle} applies, so "Maria_Lifts" vs
- * "maria_lifts" is correctly treated as an echo rather than a real name.
+ * The implementation moved to `lib/inspiration/creator-display-name.ts` on
+ * 2026-07-26 so the FEED mappers (`lib/scrape/instagram-inspiration.ts`,
+ * `lib/scrape/tiktok-inspiration.ts`) could apply the IDENTICAL echo/blank
+ * guard without importing this module's axios / S3-mirror / budget-gate
+ * graph. Re-exported under the original name so every existing caller and
+ * test here is unchanged; there is still exactly ONE definition of "is this
+ * provider string a real display name".
  */
-export function extractDisplayName(
-  raw: unknown,
-  expectedHandle: string,
-): string | null {
-  if (typeof raw !== "string") return null;
-  const trimmed = raw.trim();
-  if (!trimmed) return null;
-  if (cleanHandle(trimmed) === cleanHandle(expectedHandle)) return null;
-  return trimmed;
-}
+export const extractDisplayName = extractProviderDisplayName;
 
 /**
  * True when it's time to hit the provider's profile endpoint again for this

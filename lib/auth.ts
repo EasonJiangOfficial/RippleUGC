@@ -6,6 +6,8 @@ import { recordAlert } from "@/lib/alerts/record";
 import { ALERT_CODES, ALERT_SOURCES } from "@/lib/alerts/registry";
 import { verifyCredentials, type VerifiedUser } from "@/lib/auth/credentials";
 import { passesTwoFactorGate } from "@/lib/auth/authorize-gate";
+import { isTokenRevoked } from "@/lib/auth/session-revocation";
+import { normaliseEmail } from "@/lib/email/outbox";
 
 /**
  * Redirect target returned from the `signIn` callback when the Google-linking
@@ -178,8 +180,14 @@ export const authOptions: NextAuthOptions = {
       // an alert for observability.
       if (account?.provider === "google" && profile?.email) {
        try {
+        // Canonicalize BEFORE the lookup/create — register + credentials
+        // login already store/match the lowercased form (plain `String
+        // @unique`, not citext), so a mixed-case Google profile email
+        // (`Foo@Bar.COM`) would otherwise miss an existing row entirely and
+        // spin up a second, disconnected User for the same real address.
+        const googleEmail = normaliseEmail(profile.email);
         const existingUser = await prisma.user.findUnique({
-          where: { email: profile.email },
+          where: { email: googleEmail },
           include: { accounts: true },
         });
 
@@ -229,7 +237,7 @@ export const authOptions: NextAuthOptions = {
         // No existing user — create new one with MAX trial
         const newUser = await prisma.user.create({
           data: {
-            email: profile.email,
+            email: googleEmail,
             name: profile.name ?? null,
             image: (profile as { picture?: string }).picture ?? null,
             emailVerified: true,
@@ -289,8 +297,45 @@ export const authOptions: NextAuthOptions = {
         token.onboardingCompleted = (user as { onboardingCompleted?: boolean }).onboardingCompleted ?? false;
         token.orgType = (user as { orgType?: string }).orgType ?? "BRAND";
         token.roleCheckedAt = Date.now();
+        // When credentials were actually presented (#121). Written ONCE, at
+        // sign-in, and never refreshed — unlike `iat`, which NextAuth rolls
+        // forward on every session fetch. The password-reset revocation check
+        // below compares this against User.sessionsValidFrom.
+        token.authAt = Date.now();
+        // A fresh sign-in is by definition post-revocation; clear any flag a
+        // recycled token object might carry.
+        token.revoked = undefined;
       }
       if (account && user) token.id = user.id;
+
+      // ── Password-reset session revocation (#121) ──────────────────────────
+      // Runs on EVERY validation of an existing token, NOT on the 5-minute
+      // role-refresh cadence below: a reset must kick the attacker out
+      // immediately, not "within ~5 minutes". `getServerSession` invokes this
+      // callback on every server request, so a revoked token stops working
+      // app-wide (see the `session` callback for how it becomes a 401).
+      //
+      // Costs one primary-key read of a single column per session validation.
+      // That is the price of real revocation in a stateless-JWT app; the
+      // alternative is a window during which a reset provably does nothing.
+      if (!user && token.id) {
+        try {
+          const revocation = await prisma.user.findUnique({
+            where: { id: token.id as string },
+            select: { sessionsValidFrom: true },
+          });
+          if (isTokenRevoked(token.authAt, revocation?.sessionsValidFrom)) {
+            token.revoked = true;
+            return token;
+          }
+          token.revoked = undefined;
+        } catch (err) {
+          // Fail OPEN, matching the role re-check below: a transient DB blip
+          // must not log the entire user base out. The window is bounded by
+          // the next successful read, typically the very next request.
+          console.error("[auth] session revocation check failed:", err);
+        }
+      }
 
       // ── Periodic role re-check (audit scenarios P1-8) ──────────────────────
       // `role`/`adminRole` gate privileged routes in middleware.ts. They are
@@ -465,6 +510,15 @@ export const authOptions: NextAuthOptions = {
       return token;
     },
     async session({ session, token }) {
+      // Revoked by a password reset (#121). Returning null makes NextAuth send
+      // an empty session body, which `getServerSession` reports as `null`
+      // (next-auth/next: a falsy/empty body ⇒ null) — so `requireSession`
+      // 401s and `useSession` sees an unauthenticated client. The cast is
+      // required only because NextAuth v4 types the callback as returning a
+      // Session; null is what the runtime actually understands as "no session".
+      if (token?.revoked) {
+        return null as unknown as typeof session;
+      }
       if (token && session.user) {
         const u = session.user as {
           id?: string;

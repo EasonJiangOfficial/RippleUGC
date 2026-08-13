@@ -13,6 +13,10 @@
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
+vi.mock("@/lib/brand-inspiration", () => ({
+  syncInspirationForAssignedCampaign: vi.fn(async () => undefined),
+}));
+
 const store = vi.hoisted(() => ({
   creators: new Map<
     string,
@@ -36,9 +40,13 @@ const store = vi.hoisted(() => ({
 vi.mock("@/lib/prisma", () => ({
   prisma: {
     publicCreator: {
-      findUnique: vi.fn(async ({ where }: any) =>
-        store.creators.has(where.id) ? { id: where.id } : null,
-      ),
+      findUnique: vi.fn(async ({ where }: any) => {
+        const row = store.creators.get(where.id);
+        if (!row) return null;
+        // popularNicheId is load-bearing for the campaign-assign fill-if-null
+        // guard in setCreatorPopular — a manual niche must survive.
+        return { id: row.id, popularNicheId: row.popularNicheId };
+      }),
       update: vi.fn(async ({ where, data }: any) => {
         const row = store.creators.get(where.id)!;
         // Mirror real Prisma semantics: a key present with value `undefined`
@@ -103,6 +111,29 @@ describe("setCreatorPopular — popularCampaignId persistence", () => {
     });
 
     expect(result.popularCampaignId).toBe("camp-1");
+    expect(result.popularNicheId).toBe("niche-fitness");
+    expect(result.isPopular).toBe(true);
+  });
+
+  it("clears popularCampaignId when isPopular:true + campaignId:null keeps the niche (admin unassign)", async () => {
+    store.creators.set("creator-1", {
+      id: "creator-1",
+      username: "testcreator",
+      platform: "INSTAGRAM",
+      isPopular: true,
+      popularNicheId: "niche-fitness",
+      popularCampaignId: "camp-old",
+      popularRank: 0,
+    });
+
+    const result = await setCreatorPopular({
+      creatorId: "creator-1",
+      isPopular: true,
+      campaignId: null,
+      popularNicheId: "niche-fitness",
+    });
+
+    expect(result.popularCampaignId).toBeNull();
     expect(result.popularNicheId).toBe("niche-fitness");
     expect(result.isPopular).toBe(true);
   });
@@ -173,6 +204,134 @@ describe("setCreatorPopular — popularCampaignId persistence", () => {
     // even though its niche was resolved via the master.
     expect(result.popularCampaignId).toBe("replica-1");
     expect(result.popularNicheId).toBe("niche-fitness");
+  });
+});
+
+describe("setCreatorPopular — campaign assign preserves a manual niche (bug #112)", () => {
+  // Owner 2026-07-28 (#1151) briefly made campaign-assign overwrite
+  // popularNicheId unconditionally, which clobbered a niche the admin had
+  // picked by hand via the per-row "Assign to campaign…" select — reported
+  // as bug #112. Restored here as fill-if-null, matching #1144's original
+  // fix and the SAME hasManuallySetNiche predicate the bulk-assign
+  // classifier (AdminInspirationTab.tsx) now shares.
+
+  it("campaign-assign PRESERVES a manually-set niche instead of overwriting it with the campaign's niche", async () => {
+    store.niches.set("niche-beauty", { id: "niche-beauty" });
+    store.campaigns.set("camp-food", {
+      id: "camp-food",
+      nicheId: "niche-fitness",
+      masterCampaignId: null,
+    });
+    store.creators.set("creator-1", {
+      id: "creator-1",
+      username: "testcreator",
+      platform: "INSTAGRAM",
+      isPopular: true,
+      popularNicheId: "niche-beauty",
+      popularCampaignId: null,
+      popularRank: 0,
+    });
+
+    const result = await setCreatorPopular({
+      creatorId: "creator-1",
+      isPopular: true,
+      campaignId: "camp-food",
+    });
+
+    // The manual niche (niche-beauty) survives — NOT niche-fitness (the
+    // campaign's own niche). Campaign provenance is still recorded.
+    expect(result.popularNicheId).toBe("niche-beauty");
+    expect(result.popularCampaignId).toBe("camp-food");
+    expect(result.isPopular).toBe(true);
+
+    // Non-vacuity: prove the write actually reached Prisma with the
+    // preserved niche, not merely that the in-memory return value looks
+    // right — read the row back out of the fake store directly.
+    expect(store.creators.get("creator-1")!.popularNicheId).toBe(
+      "niche-beauty",
+    );
+  });
+
+  it("campaign-assign derives niche when popularNicheId was null", async () => {
+    store.campaigns.set("camp-food", {
+      id: "camp-food",
+      nicheId: "niche-fitness",
+      masterCampaignId: null,
+    });
+    store.creators.set("creator-1", {
+      id: "creator-1",
+      username: "testcreator",
+      platform: "INSTAGRAM",
+      isPopular: true,
+      popularNicheId: null,
+      popularCampaignId: null,
+      popularRank: 0,
+    });
+
+    const result = await setCreatorPopular({
+      creatorId: "creator-1",
+      isPopular: true,
+      campaignId: "camp-food",
+    });
+
+    expect(result.popularNicheId).toBe("niche-fitness");
+    expect(result.popularCampaignId).toBe("camp-food");
+  });
+
+  it("campaign-assign rejects a niche-less campaign when the creator has no niche of its own either", async () => {
+    store.campaigns.set("camp-nicheless", {
+      id: "camp-nicheless",
+      nicheId: null,
+      masterCampaignId: null,
+    });
+    store.creators.set("creator-1", {
+      id: "creator-1",
+      username: "testcreator",
+      platform: "INSTAGRAM",
+      isPopular: true,
+      popularNicheId: null,
+      popularCampaignId: null,
+      popularRank: 0,
+    });
+
+    await expect(
+      setCreatorPopular({
+        creatorId: "creator-1",
+        isPopular: true,
+        campaignId: "camp-nicheless",
+      }),
+    ).rejects.toThrow(/no niche yet/i);
+  });
+
+  it("campaign-assign to a niche-less campaign SUCCEEDS when the creator already has a manual niche (fill-if-null rescues it)", async () => {
+    store.campaigns.set("camp-nicheless", {
+      id: "camp-nicheless",
+      nicheId: null,
+      masterCampaignId: null,
+    });
+    store.niches.set("niche-beauty", { id: "niche-beauty" });
+    store.creators.set("creator-1", {
+      id: "creator-1",
+      username: "testcreator",
+      platform: "INSTAGRAM",
+      isPopular: true,
+      popularNicheId: "niche-beauty",
+      popularCampaignId: null,
+      popularRank: 0,
+    });
+
+    const result = await setCreatorPopular({
+      creatorId: "creator-1",
+      isPopular: true,
+      campaignId: "camp-nicheless",
+    });
+
+    // The manual niche is what makes this assignable at all — the campaign
+    // itself has none. Previously (pre-#112 fix) this rejected outright,
+    // because the old code always tried to resolve the niche FROM the
+    // campaign, ignoring an existing manual pick.
+    expect(result.popularNicheId).toBe("niche-beauty");
+    expect(result.popularCampaignId).toBe("camp-nicheless");
   });
 });
 

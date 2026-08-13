@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { requireCommunityLeader } from "@/lib/community/auth";
+import { normalizeHiddenMemberBlocks } from "@/lib/org/member-blocks";
 
 /**
  * Community settings API.
@@ -33,6 +34,14 @@ const communityFields = {
   // is a community concept, so the brand route must never read or persist it
   // (codex round-2 finding 17). See prisma/schema.prisma User.opportunitiesEnabled.
   opportunitiesEnabled: true,
+  // To-Dos + Weekly Goals MASTER toggle (Settings → Features, owner
+  // 2026-08-09) — org-wide, covers the LEADER creator-detail tabs as well as
+  // the member surfaces, and 404s every org-scoped to-do/weekly-goal route when
+  // off. Defaults ON. Present on BOTH settings routes (unlike
+  // opportunitiesEnabled): the owner asked for it on the brand side too. See
+  // prisma/schema.prisma User.todosAndWeeklyGoalsEnabled,
+  // lib/org/todos-weekly-goals.ts.
+  todosAndWeeklyGoalsEnabled: true,
   // Member-dashboard visibility toggles (Settings → Features) — see
   // prisma/schema.prisma User.showMemberDashboardRoadmap/showMemberDashboardTodos.
   showMemberDashboardRoadmap: true,
@@ -44,6 +53,10 @@ const communityFields = {
   // toggle; enforced in the members-view route). See prisma/schema.prisma
   // User.showMemberCommunityAnalytics.
   showMemberCommunityAnalytics: true,
+  // Per-block member visibility (Settings → Member blocks, owner 2026-08-08) —
+  // the stable block keys a manager switched OFF for members. See
+  // prisma/schema.prisma User.hiddenMemberBlocks, lib/org/member-blocks.ts.
+  hiddenMemberBlocks: true,
 } as const;
 
 const hexColor = z
@@ -70,6 +83,12 @@ const patchSchema = z.object({
   // like roadmapEnabled/alertsEnabled (gate below). The brand settings route
   // intentionally omits this field (codex round-2 finding 17).
   opportunitiesEnabled: z.boolean().optional(),
+  // To-Dos + Weekly Goals MASTER toggle. Like roadmapEnabled/alertsEnabled and
+  // UNLIKE showMemberDashboardTodos (a dashboard-declutter preference that
+  // takes nothing out of effect), switching this off puts the whole combined
+  // feature out of effect: both leader tabs go, both member tabs go, and every
+  // org-scoped to-do/weekly-goal route 404s. Owner-only (gate below).
+  todosAndWeeklyGoalsEnabled: z.boolean().optional(),
   // Member-dashboard visibility toggles (Settings → Features): hide the
   // Roadmap tab and/or the combined To-dos + Weekly-goals tabs on MEMBER
   // dashboards. UNLIKE roadmapEnabled/alertsEnabled/opportunitiesEnabled,
@@ -91,6 +110,12 @@ const patchSchema = z.object({
   // Like the member-dashboard toggles, this hides a surface without taking any
   // feature out of effect. See prisma/schema.prisma User.showMemberCommunityAnalytics.
   showMemberCommunityAnalytics: z.boolean().optional(),
+  // Per-block member visibility (Settings → Member blocks). Owner-only (gate
+  // below). Accepted as loose strings then NORMALIZED through the shared
+  // allowlist before persisting (see normalizeHiddenMemberBlocks) — unlike
+  // hiddenNavItems, whose allowlist lives client-side, this one is a PRIVACY
+  // setting, so only keys the shared list knows about are ever written.
+  hiddenMemberBlocks: z.array(z.string().max(50)).max(50).optional(),
   brandColors: z
     .object({
       primary: hexColor,
@@ -158,10 +183,12 @@ export async function PATCH(req: NextRequest) {
     (parsed.data.roadmapEnabled !== undefined ||
       parsed.data.alertsEnabled !== undefined ||
       parsed.data.opportunitiesEnabled !== undefined ||
+      parsed.data.todosAndWeeklyGoalsEnabled !== undefined ||
       parsed.data.showMemberDashboardRoadmap !== undefined ||
       parsed.data.showMemberDashboardTodos !== undefined ||
       parsed.data.hiddenNavItems !== undefined ||
-      parsed.data.showMemberCommunityAnalytics !== undefined) &&
+      parsed.data.showMemberCommunityAnalytics !== undefined ||
+      parsed.data.hiddenMemberBlocks !== undefined) &&
     teamRole !== "OWNER"
   ) {
     return NextResponse.json(
@@ -170,11 +197,14 @@ export async function PATCH(req: NextRequest) {
     );
   }
 
-  const { brandColors, ...rest } = parsed.data;
+  const { brandColors, hiddenMemberBlocks, ...rest } = parsed.data;
 
   const data: Record<string, unknown> = { ...rest };
   if (brandColors !== undefined) {
     data.brandColors = brandColors;
+  }
+  if (hiddenMemberBlocks !== undefined) {
+    data.hiddenMemberBlocks = normalizeHiddenMemberBlocks(hiddenMemberBlocks);
   }
 
   if (Object.keys(data).length === 0) {

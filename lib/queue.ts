@@ -1,4 +1,5 @@
 import { Queue } from "bullmq";
+import { createHash } from "crypto";
 import { MIRROR_FAILURE_COOLDOWN_MS } from "@/lib/inspiration/video-mirror";
 import type { AskRetrievalContext } from "@/lib/inspiration/ask";
 import type { ReferenceVideoType } from "@prisma/client";
@@ -594,11 +595,13 @@ export interface FormatDiscoveryJobData {
 }
 
 // ─── Inspiration Ask queue (Inspiration Creators v2) ────────────────────────
-// The Claude Code CLI cannot run in a Vercel serverless function, so the Ask
-// RAG chat is async. POST /api/inspiration/ask does the pgvector retrieval,
-// creates a pending TrendAskQuery row, and enqueues a job here. The Railway
-// worker (worker/inspiration-ask.ts) shells out to `claude -p` headlessly
-// (subscription auth — no metered API spend) and writes the answer back.
+// Pasted-link transcription needs yt-dlp, which cannot run in a Vercel
+// serverless function, so the Ask RAG chat is async. POST /api/inspiration/ask
+// does the pgvector retrieval, creates a pending TrendAskQuery row, and
+// enqueues a job here. The Railway worker (worker/inspiration-ask.ts) calls
+// OpenAI Responses (`gpt-5.6-luna` @ `reasoning: { effort: "max" }` as of
+// 2026-07-31, optional `web_search` on the generative tier) and writes the
+// answer back.
 
 export const inspirationAskQueue = new Queue("inspiration-ask", {
   connection: getRedisConnection(),
@@ -615,7 +618,24 @@ export interface InspirationAskJobData {
   askQueryId: string;
   /** The user's research question. */
   question: string;
-  /** Retrieved grounding context (top-K videos) — built by the API route. */
+  /**
+   * Retrieved grounding context (top-K videos) — built by the API route.
+   *
+   * `context.widened` (lib/inspiration/ask.ts#AskRetrievalContext) is part of
+   * this payload's contract and NOT a detail the worker may ignore: it is TRUE
+   * when retrieval padded — a keyword miss that re-ran without its token
+   * predicates, a pgvector set entirely below the similarity floor, or a result
+   * set hanging on one low-signal caption word. Because retrieval widens rather
+   * than returning empty, `context.videoBlocks.length > 0` alone no longer
+   * means the corpus answered, so the worker's `hasCorpusContext` input to
+   * `classifyAskModelTier` must be
+   * `context.videoBlocks.length > 0 && !context.widened` — otherwise padded
+   * citations keep cancelling the web grant on questions the corpus genuinely
+   * cannot answer. It rides INSIDE `context` (not as a sibling field) so the
+   * flag can never drift from the citations it describes; a job enqueued before
+   * this shipped carries `undefined`, which is falsy and reads as the
+   * pre-change behaviour.
+   */
   context: AskRetrievalContext;
   /**
    * TikTok/Instagram/YouTube links detected in the question (capped to
@@ -894,6 +914,51 @@ export const VIDEO_MIRROR_FORCE_BUCKET_MS = 10 * 60 * 1000;
 const VIDEO_MIRROR_ENQUEUE_TIMEOUT_MS = 1_000;
 
 /**
+ * Race an enqueue confirmation against {@link VIDEO_MIRROR_ENQUEUE_TIMEOUT_MS},
+ * warning ONLY when the deadline genuinely wins.
+ *
+ * ═══ THE BUG THIS EXISTS TO KILL ═══════════════════════════════════════════
+ * All three enqueue helpers used to build the timeout promise inline and then
+ * `Promise.race([accepted, timedOut])` — and never cleared the timer. `race`
+ * settles on the fast path, but the pending `setTimeout` keeps its callback,
+ * so ~1s after every HEALTHY enqueue it fired anyway and logged
+ * "Redis unreachable or saturated". `resolve(false)` on an already-settled race
+ * is harmless; the `console.warn` is not.
+ *
+ * The result was an outage warning per successful job — the precise inversion
+ * of what these lines are for. The whole point of the NOT-CONFIRMED log is that
+ * it appears when, and only when, a job may never have reached a worker. A
+ * warning that fires on success trains everyone to ignore the one line that
+ * means something, and buries the real signal in noise proportional to traffic.
+ *
+ * `finally` is load-bearing: it clears the timer whichever side wins, including
+ * when `accepted` rejects.
+ */
+async function confirmEnqueue(
+  accepted: Promise<boolean>,
+  warnNotConfirmed: () => void,
+): Promise<boolean> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timedOut = new Promise<boolean>((resolve) => {
+    timer = setTimeout(() => {
+      warnNotConfirmed();
+      resolve(false);
+    }, VIDEO_MIRROR_ENQUEUE_TIMEOUT_MS);
+    // Don't hold the process (or a serverless invocation) open on this timer
+    // once the response has been sent.
+    if (typeof timer === "object" && typeof timer.unref === "function") {
+      timer.unref();
+    }
+  });
+
+  try {
+    return await Promise.race([accepted, timedOut]);
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
+}
+
+/**
  * Fire-and-forget enqueue of a background mirror. NEVER throws and never blocks
  * playback for more than {@link VIDEO_MIRROR_ENQUEUE_TIMEOUT_MS}: a Redis outage
  * must not turn a working playback response into an error OR into a slow one —
@@ -932,19 +997,25 @@ export async function enqueueVideoMirror(
         return false;
       });
 
-    const timedOut = new Promise<boolean>((resolve) => {
-      const timer = setTimeout(
-        () => resolve(false),
-        VIDEO_MIRROR_ENQUEUE_TIMEOUT_MS,
-      );
-      // Don't hold the process (or a serverless invocation) open on this timer
-      // once the response has been sent.
-      if (typeof timer === "object" && typeof timer.unref === "function") {
-        timer.unref();
-      }
+    return await confirmEnqueue(accepted, () => {
+        // THE SILENT DROP. Until this log existed, losing this race left NO
+        // trace anywhere. `.add()` only REJECTS when Redis actively refuses;
+        // the producer connection deliberately leaves ioredis's offline queue
+        // enabled and sets no `maxRetriesPerRequest` (lib/redis-connection.ts),
+        // so an UNREACHABLE Redis leaves `add()` PENDING rather than
+        // rejecting. The `.catch` above therefore never fires, this timer
+        // wins, and the caller receives a bare `false` that the play route
+        // does not inspect — while the user is told "preparing" and polls for
+        // 58 s against a job that was never queued. That failure mode is
+        // invisible in the logs AND in the DB (no `videoMirrorAttemptedAt` is
+        // stamped, because no worker ever saw a job), which is precisely the
+        // shape of "N mirrored rows and zero mirror attempts in 7 days, with
+        // nothing anywhere to look at". Warn, never throw: playback is the
+        // product, the mirror is a side-effect.
+        console.warn(
+          `[video-mirror] enqueue NOT CONFIRMED within ${VIDEO_MIRROR_ENQUEUE_TIMEOUT_MS}ms for ${data.source}/${data.videoId} — Redis unreachable or saturated; playback will report "preparing" but no worker may ever see this job`,
+        );
     });
-
-    return await Promise.race([accepted, timedOut]);
   } catch (err) {
     // Only reachable if `.add()` throws synchronously (e.g. a closed queue).
     console.warn(
@@ -1066,17 +1137,14 @@ export async function enqueueVideoMirrorWarm(
         return false;
       });
 
-    const timedOut = new Promise<boolean>((resolve) => {
-      const timer = setTimeout(
-        () => resolve(false),
-        VIDEO_MIRROR_ENQUEUE_TIMEOUT_MS,
-      );
-      if (typeof timer === "object" && typeof timer.unref === "function") {
-        timer.unref();
-      }
+    return await confirmEnqueue(accepted, () => {
+        // Same silent drop as the live queue above, same reasoning — a warm
+        // job that Redis never confirmed is the one that leaves a row
+        // unmirrored with nothing in the logs to explain why.
+        console.warn(
+          `[video-mirror-warm] enqueue NOT CONFIRMED within ${VIDEO_MIRROR_ENQUEUE_TIMEOUT_MS}ms for ${data.source}/${data.videoId} — Redis unreachable or saturated; this row may never be mirrored`,
+        );
     });
-
-    return await Promise.race([accepted, timedOut]);
   } catch (err) {
     console.warn(
       `[video-mirror-warm] enqueue failed for ${data.source}/${data.videoId}:`,
@@ -1107,6 +1175,157 @@ export const emailOutboxQueue = new Queue("email-outbox", {
 export interface EmailOutboxJobData {
   /** Override the default batch size in the worker (50). */
   batchSize?: number;
+}
+
+// ─── Lesson video transcode queue ───────────────────────────────────────────
+// A course lesson's uploaded video is re-encoded to a web-sane rendition
+// (1080p / 30fps / H.264 CRF 23 / AAC 128k / +faststart) on the Railway worker
+// and the rendition is served to students, while the original is KEPT. Enqueued
+// by the lesson PATCH route the moment a new `videoPath` is attached — which is
+// the single point BOTH upload paths (the single presigned PUT and the
+// multipart complete flow) converge on, so one hook covers both.
+//
+// Runs on the worker because it is a multi-GB download plus a CPU-bound ffmpeg
+// run: it cannot fit in a Vercel function under any timeout, and it must not
+// share a heap with the Next app. See lib/community/lesson-transcode.ts for the
+// decision core and the design rationale.
+
+export const lessonTranscodeQueue = new Queue("lesson-transcode", {
+  connection: getRedisConnection(),
+  defaultJobOptions: {
+    // TWO attempts, and the second one is for infrastructure only. The job
+    // itself classifies its failures: a media verdict (undecodable source, no
+    // video stream) is TERMINAL — the handler records FAILED and RETURNS rather
+    // than throwing, so it never reaches attempt 2. What retries is a
+    // download/upload/tool blip, which a minute of backoff genuinely fixes.
+    //
+    // More than two would be actively harmful. An attempt here can be an hour
+    // of x264 on a 5 GB source; retrying a deterministic encode failure three
+    // more times spends hours of a shared worker's CPU to arrive at the same
+    // answer, while a lesson that will not transcode is ALREADY playing fine
+    // from its original.
+    attempts: 2,
+    backoff: { type: "fixed", delay: 60_000 },
+    removeOnComplete: { count: 100 },
+    removeOnFail: { count: 200 },
+  },
+});
+
+export interface LessonTranscodeJobData {
+  /** The Lesson row to transcode for. */
+  readonly lessonId: string;
+  /**
+   * The EXACT source object key this job was enqueued for.
+   *
+   * Carried in the payload rather than re-read from the row, and that is
+   * load-bearing: the worker adopts its rendition with a CONDITIONAL update
+   * (`where: { id, videoPath: sourcePath }`). If the leader replaced the video
+   * while this job was encoding, the condition matches zero rows and the
+   * rendition is discarded instead of being attached to a lesson it does not
+   * belong to. Without the payload carrying the source, the job could not tell
+   * "the video I encoded" from "the video that is there now" — and a student
+   * would be served the wrong lesson's footage.
+   */
+  readonly videoPath: string;
+}
+
+/**
+ * Deterministic job id — idempotency layer two.
+ *
+ * Keyed on (lesson, SOURCE OBJECT), because that pair is precisely what "the
+ * same asset" means. BullMQ treats `add()` with an existing job id as a no-op
+ * (see the long note on `videoMirrorJobId` above for the shipped Lua), so:
+ *
+ *   - a leader who saves the same lesson five times enqueues ONE transcode;
+ *   - a NEW upload mints a new uuid key, hence a new id, hence a new job —
+ *     re-uploading is never wedged by the previous file's job;
+ *   - a job that exhausted its attempts is RETAINED by `removeOnFail`, so
+ *     re-attaching THE SAME failed video is a silent no-op. That is the
+ *     desired behaviour here and the opposite of the video-mirror case: there
+ *     the retained key wedged a retry users actively wanted, whereas a lesson
+ *     video that ffmpeg could not encode is already playing from its original
+ *     and re-running an hour of CPU to fail identically helps nobody. The
+ *     escape hatch is a real re-upload (new key), not a time bucket — which is
+ *     why this id deliberately has NO bucket.
+ *
+ * The source key is HASHED rather than embedded: keys contain `/` and a
+ * server-minted uuid, and bullmq 5.58.7+ rejects ids containing a colon
+ * outright. A 16-hex-char sha1 prefix is collision-free at any plausible scale
+ * and contains no separator that any layer could misparse.
+ */
+export function lessonTranscodeJobId(
+  lessonId: string,
+  videoPath: string,
+): string {
+  const digest = createHash("sha1").update(videoPath).digest("hex").slice(0, 16);
+  return `lesson-transcode-${lessonId}-${digest}`;
+}
+
+/**
+ * Fire-and-forget enqueue. NEVER throws, and never blocks the leader's save for
+ * more than {@link VIDEO_MIRROR_ENQUEUE_TIMEOUT_MS}.
+ *
+ * Same contract and same reasoning as `enqueueVideoMirror`: the producer Redis
+ * connection leaves ioredis's offline queue enabled, so during an outage
+ * `add()` does not reject — it stays pending across reconnects. Awaiting that
+ * unbounded would hang a lesson PATCH for as long as Redis is down, turning an
+ * optimisation into an outage. A `false` return costs the lesson nothing: it
+ * keeps `videoTranscodeStatus = PENDING` and plays from its original, and the
+ * backfill script re-enqueues stuck PENDING rows.
+ *
+ * ## The two `false`s are NOT the same event, and both are logged
+ *
+ * `false` means "Redis did not confirm this job", which arrives two ways:
+ *
+ *   - REJECTED — Redis answered and refused. The `.catch` warns.
+ *   - UNCONFIRMED — Redis never answered at all. `add()` is still pending when
+ *     the timer fires, so the `.catch` never runs. This path used to `resolve(
+ *     false)` with NO log of any kind, and because a dropped enqueue also
+ *     writes nothing to the DB (the row is already PENDING either way, which is
+ *     indistinguishable from "queued, not yet picked up"), the job vanished
+ *     with no trace in the logs OR the database. That is the same defect that
+ *     was fixed for `enqueueVideoMirror`/`enqueueVideoMirrorWarm`; it was left
+ *     here because this is a different subsystem. It is fixed here now.
+ *
+ * The caller sees only the boolean, so the WARN is what tells an operator
+ * which of the two happened — and the lesson PATCH route logs the `false`
+ * itself, so a stuck PENDING row can be traced to the save that caused it.
+ * Still never throws: a Redis outage must not fail a leader's save.
+ */
+export async function enqueueLessonTranscode(
+  data: LessonTranscodeJobData,
+): Promise<boolean> {
+  try {
+    const accepted = lessonTranscodeQueue
+      .add("lesson-transcode", data, {
+        jobId: lessonTranscodeJobId(data.lessonId, data.videoPath),
+      })
+      .then(() => true)
+      .catch((err: unknown) => {
+        console.warn(
+          `[lesson-transcode] enqueue failed for lesson ${data.lessonId}:`,
+          err instanceof Error ? err.message : String(err),
+        );
+        return false;
+      });
+
+    return await confirmEnqueue(accepted, () => {
+        // THE SILENT DROP, same shape as the two video-mirror enqueues. An
+        // UNREACHABLE Redis leaves `add()` PENDING rather than rejecting, so
+        // the `.catch` above never fires and this timer wins. Warn, never
+        // throw: the leader's save is the product, the transcode is an
+        // optimisation.
+        console.warn(
+          `[lesson-transcode] enqueue NOT CONFIRMED within ${VIDEO_MIRROR_ENQUEUE_TIMEOUT_MS}ms for lesson ${data.lessonId} — Redis unreachable or saturated; the lesson stays PENDING and plays from its original until scripts/enqueue-lesson-transcodes.ts re-enqueues it`,
+        );
+    });
+  } catch (err) {
+    console.warn(
+      `[lesson-transcode] enqueue failed for lesson ${data.lessonId}:`,
+      err instanceof Error ? err.message : String(err),
+    );
+    return false;
+  }
 }
 
 // ─── Drive watch queue ──────────────────────────────────────────────────────

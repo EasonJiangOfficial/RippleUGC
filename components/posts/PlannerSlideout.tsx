@@ -14,8 +14,16 @@ import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
+import {
+  Select,
+  SelectValue,
+  SelectTrigger,
+  SelectContent,
+  SelectItem,
+} from "@/components/shadcn/select";
 import { Toggle } from "@/components/ui/Toggle";
 import { useToast } from "@/lib/toast-context";
+import { uploadVideoFile, isUploadCancelled } from "@/lib/upload/video-upload";
 import { safeJson } from "@/lib/safe-json";
 import {
   UploadCloud,
@@ -43,7 +51,11 @@ import {
   Info,
   Sparkles,
 } from "lucide-react";
-import { CAPTION_DRIVE_MATCH_HINT } from "@/lib/planner/drive-fill";
+import {
+  ATTACH_VIDEO_LABEL,
+  CAPTION_DRIVE_MATCH_HINT,
+  MANUAL_FILL_HINT,
+} from "@/lib/planner/drive-fill";
 import { formatContextFor } from "@/lib/planner/format-context";
 import { normalizeScriptSentences } from "@/lib/planner/script-sentences";
 import { useRouter } from "next/navigation";
@@ -58,6 +70,7 @@ import {
 } from "@/components/posts/TikTokPostSettings";
 import { TikTokPreviewCard } from "@/components/posts/TikTokPreviewCard";
 import { ReviewLinkShare } from "@/components/posts/ReviewLinkShare";
+import { ReviewOutcomePanel } from "@/components/posts/ReviewOutcomePanel";
 import type { ReviewLinkSurface } from "@/lib/review-link/types";
 import { SetDefaultHashtagsPrompt } from "@/components/posts/SetDefaultHashtagsPrompt";
 import {
@@ -195,13 +208,62 @@ interface ExistingPost {
   hashtags: string | null;
   status: string;
   rejectionReason: string | null;
+  /**
+   * Reviewer feedback, ORTHOGONAL to the decision (ScheduledPost.reviewFeedback
+   * — returned by GET /api/posts/[id] via the `...post` spread). Unlike
+   * `rejectionReason` this is present on an APPROVAL too. Optional so older
+   * cached payloads still typecheck.
+   */
+  reviewFeedback?: string | null;
+  /**
+   * Decision PROVENANCE. Read ONLY through
+   * `lib/review-link/decision-record.ts` — these two columns are what make the
+   * "Accepted" tag a recorded fact rather than a guess from `status` (#1173).
+   */
+  reviewDecidedVia?: string | null;
+  reviewDecidedAt?: string | null;
+  /**
+   * WHICH video that decision was about (`ScheduledPost.reviewDecidedVideoId`).
+   * Read ONLY through `lib/review-link/resubmit-gate.ts`, the same predicate
+   * `PATCH /api/posts/[id]` enforces — this is what makes "resubmit requires a
+   * new cut" one rule instead of two that drift.
+   */
+  reviewDecidedVideoId?: string | null;
+  /** Raw column alongside the joined `video` below; either may be present. */
+  videoId?: string | null;
+  /** Latest decided ApprovalRecord (who/when), when one exists. */
+  approvalDecision?: {
+    status: string;
+    decidedByName: string | null;
+    decidedAt: string | null;
+  } | null;
+  /** True only for a genuine brand-sponsored post — drives the attribution. */
+  isBrandSponsored?: boolean;
   scheduledAt: string;
   createdAt: string;
   /** True only when warmup jobs were actually enqueued for this post. */
   warmupScheduled: boolean;
   video: { id: string; filename: string; sizeBytes: string; mimeType: string } | null;
   videoUrl: string | null;
-  campaign: { id: string; name: string; color: string } | null;
+  /**
+   * `brandId` decides whether a BRAND owns approval on this post's campaign —
+   * the same rule the compose form applies via the `campaigns` prop. Taken from
+   * the POST's own campaign (GET /api/posts/[id] selects and returns it) rather
+   * than looked up in the campaigns list, because the slide-out is frequently
+   * mounted without that list. Optional so older cached payloads still typecheck.
+   */
+  campaign: {
+    id: string;
+    name: string;
+    color: string;
+    brandId?: string | null;
+  } | null;
+  /**
+   * The creator's own per-post pre-publish hold, as PERSISTED. Drives both the
+   * `selfHeld` release control and the toggle below — never the compose form's
+   * default-ON state, which is about a post that does not exist yet.
+   */
+  creatorRequireApproval?: boolean | null;
   targets: Array<{
     id: string;
     status: string;
@@ -391,6 +453,10 @@ const STATUS_BADGE_VARIANT: Record<string, "default" | "success" | "warning" | "
   FAILED: "error",
   REJECTED: "error",
   POSTING: "glass",
+  // A held post is WAITING ON SOMEONE, which is neither neutral (the grey
+  // "default" it used to fall back to) nor an error. It needs to read as an
+  // action item — creators now put their own posts here on purpose.
+  PENDING_APPROVAL: "warning",
 };
 
 /**
@@ -455,6 +521,10 @@ export function PlannerSlideout({
   const [showReschedule, setShowReschedule] = useState(false);
   const [rescheduleDate, setRescheduleDate] = useState("");
   const [isRescheduling, setIsRescheduling] = useState(false);
+  const [isSelfApproving, setIsSelfApproving] = useState(false);
+  /** In-flight guard for "Resubmit for review" on a denied post. */
+  const [isResubmitting, setIsResubmitting] = useState(false);
+  const [isSavingRequireApproval, setIsSavingRequireApproval] = useState(false);
   const [isEditingCaption, setIsEditingCaption] = useState(false);
   const [editCaption, setEditCaption] = useState("");
   const [editHashtags, setEditHashtags] = useState("");
@@ -549,6 +619,13 @@ export function PlannerSlideout({
   // creator's OWN campaigns (brand campaigns own defaultHashtags — the
   // campaign PATCH strips it server-side) that have no default yet.
   const hashtagPromptCampaign = allCampaigns?.find((c) => c.id === campaignId);
+  // Does a BRAND own approval on the selected campaign? Then the brand's
+  // `requireApproval` decides and the creator's per-post flag is inert
+  // server-side (lib/approval/gate.ts — the brand branch wins and never even
+  // reads it). Rendering a creator toggle there would be a control that does
+  // nothing, so hide it. `brandId` is already carried on the campaigns prop
+  // (see the producer in app/posts/create/page.tsx) — no plumbing needed.
+  const brandApprovalManaged = !!hashtagPromptCampaign?.brandId;
   const canSetCampaignDefaultHashtags =
     !!campaignId &&
     !campaignDefaultHashtags &&
@@ -564,15 +641,16 @@ export function PlannerSlideout({
   const [loadingPost, setLoadingPost] = useState(false);
 
   // "Blank-draft mode": the slideout opened on a planner-pre-created draft row
-  // (a real ScheduledPost with no video + no targets), so we render the full
-  // create form. NOT keyed on description — so persisting a caption can't flip
-  // the row out of create-form mode. In this mode the create-form fields are
-  // autosaved to the row (see usePlannerServerDraft below) so closing without
-  // "Schedule" doesn't lose the caption / script / hashtags / campaign.
+  // (a real ScheduledPost with no targets yet), so we render the full create
+  // form. NOT keyed on description — so persisting a caption can't flip the
+  // row out of create-form mode. NOT keyed on video either: uploading a video
+  // in this form immediately attaches it to the draft (so the public brand
+  // review URL can mint), and the creator still needs the Schedule / accounts
+  // composer until targets exist. Autosave covers caption / script / hashtags /
+  // campaign (see usePlannerServerDraft below).
   const isBlankDraftMode =
     !!existingPostId &&
     !!existingPost &&
-    !existingPost.video &&
     (existingPost.targets?.length ?? 0) === 0;
 
   const {
@@ -682,6 +760,62 @@ export function PlannerSlideout({
   // 10 s minimum buffer instead of 30 s. Cleared if the user manually
   // edits scheduledAt after clicking Post now.
   const [postNowMode, setPostNowMode] = useState(false);
+  /**
+   * "Require approval before publishing" — the creator's own pre-publish hold,
+   * for a post that DOES NOT EXIST YET.
+   *
+   * DEFAULT ON, and this `useState(true)` is the ONLY place that default lives.
+   * Owner directive 2026-07-29: a creator on an open campaign is still working
+   * to a campaign manager who approves their videos before they go out, so the
+   * hold is the expected shape of the workflow rather than an opt-in extra.
+   *
+   * Deliberately NOT defaulted server-side (neither the Prisma column nor the
+   * zod schemas on POST /api/posts and PATCH /api/posts/[id] default it): the
+   * blank-draft creator, the Drive batch import, AddToPlannerSlideout, and
+   * every script post through those same routes with no human standing by to
+   * release anything.
+   *
+   * ⚠️ NEVER read this directly for a post that already exists — read
+   * `effectiveRequireApproval` below. This state has exactly one writer (the
+   * new-post branch of `handleRequireApprovalChange`) and is reset to `true` by
+   * the open-effect, so it can only ever describe a brand-new compose session.
+   */
+  const [requireApproval, setRequireApproval] = useState(true);
+  /**
+   * ─── The SINGLE source of truth for the creator hold ──────────────────────
+   *
+   * Owner bug, reported THREE times (#1198, #1199, and again on 2026-07-30):
+   * the composer's toggle rendered ON regardless of what the row actually
+   * stored, because `requireApproval` above had no writer other than the user's
+   * click. Opening the slide-out on a post the planner had already created
+   * therefore showed green while the column said `null` — and the review page
+   * correctly reported "no approval needed". The control and the data were two
+   * different things wearing the same label.
+   *
+   * They are now ONE thing. Whenever a row exists, the PERSISTED column decides
+   * what every consumer sees and sends — the toggle's `checked`, the "Publish
+   * no earlier than" relabel, the Post Now lock-out, and the submit body. The
+   * local default-ON state is consulted ONLY for a post that has no row yet.
+   *
+   * `null` and `false` both mean "no hold" (see `creatorRequireApproval` in
+   * prisma/schema.prisma), so `=== true` is the only correct read — the same
+   * comparison lib/approval/gate.ts, /self-approve, and the existing-post
+   * toggle all make.
+   *
+   * Deriving rather than syncing-with-an-effect is deliberate: there is no
+   * render in which a stale local value can be observed, so the regression
+   * cannot come back through a missed dependency or an effect ordering change.
+   */
+  const persistedRequireApproval: boolean | null = existingPost
+    ? existingPost.creatorRequireApproval === true
+    : null;
+  const effectiveRequireApproval = persistedRequireApproval ?? requireApproval;
+  /**
+   * Will THIS post actually be held? The toggle alone is not enough — on a
+   * brand-owned campaign the flag is inert (the brand's setting wins), so the
+   * schedule copy and the Post Now lock-out must key off both.
+   */
+  const creatorHoldActive = effectiveRequireApproval && !brandApprovalManaged;
   // (hidden: auto-warmup feature disabled in UI — Record Warmup confirm modal removed)
   // const [showRecordConfirm, setShowRecordConfirm] = useState(false);
 
@@ -754,6 +888,13 @@ export function PlannerSlideout({
   const [tiktokTooLongByAccount, setTiktokTooLongByAccount] = useState<
     Record<string, boolean>
   >({});
+  // Per-account "we could not read this account's TikTok capabilities" map.
+  // Separate from the too-long map because it is a DIFFERENT failure with a
+  // different remedy: trim the video vs reconnect the account. Blocks submit,
+  // because the persisted privacyLevelOptions may be stale — see the
+  // capabilityUnavailable docblock in TikTokPostSettings.
+  const [tiktokCapabilityUnavailable, setTiktokCapabilityUnavailable] =
+    useState<Record<string, boolean>>({});
   const [videoThumbUrl, setVideoThumbUrl] = useState<string | null>(null);
   const [description, setDescription] = useState("");
   const [script, setScript] = useState("");
@@ -764,11 +905,30 @@ export function PlannerSlideout({
   );
   const [isDragging, setIsDragging] = useState(false);
   const [isUploading, setIsUploading] = useState(false);
+  // Detaching the already-attached (early-attach) video via the "Remove
+  // uploaded video" button below — a real server round trip now, since the
+  // video is attached and a public review URL minted the moment the upload
+  // finishes, not deferred to Schedule submit.
+  const [isRemovingVideo, setIsRemovingVideo] = useState(false);
   const [uploadProgress, setUploadProgress] = useState(0);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [inspirationVideoId, setInspirationVideoId] = useState<string | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  // Holds the in-flight upload so the X can actually cancel it. Aborting this
+  // kills every in-flight part XHR at once and triggers the S3
+  // AbortMultipartUpload call (abandoned parts are billed until aborted).
+  const uploadAbortRef = useRef<AbortController | null>(null);
+  const cancelUpload = () => {
+    uploadAbortRef.current?.abort();
+  };
+  // Abort on unmount too: closing the slideout mid-upload would otherwise leave
+  // the request running with nothing listening, and the multipart upload
+  // uncancelled.
+  useEffect(() => {
+    return () => uploadAbortRef.current?.abort();
+  }, []);
 
   // ─── Filter valid accounts ──────────────────────────────────────────────────
 
@@ -806,6 +966,12 @@ export function PlannerSlideout({
     setInstagramSettingsByAccount({});
     setPersistedVideoId(null);
     setPersistedVideoFilename(null);
+    // Back to the default-ON new-post state. Without this, a slide-out instance
+    // reused for a second compose session inherits whatever the previous one was
+    // left on. It cannot leak into an EXISTING post either way —
+    // `effectiveRequireApproval` ignores this state once a row is loaded — but a
+    // brand-new post must always start from the documented default.
+    setRequireApproval(true);
     setShowRestoredBanner(false);
     setRestoredAt(null);
     setNeedsReattachVideo(false);
@@ -941,13 +1107,14 @@ export function PlannerSlideout({
         })
         .then((data: ExistingPost) => {
           setExistingPost(data);
-          // Blank-draft hydration: a video-less, target-less draft renders the
-          // create form. Rehydrate any previously-autosaved fields so reopening
-          // shows them, and SEED the server-draft baseline (synchronously, in
-          // this same load batch) so the hydration can't trigger a redundant
-          // PATCH or accidentally detach the campaign on the first render.
-          const blankDraft =
-            !data.video && (data.targets?.length ?? 0) === 0;
+          // Blank-draft hydration: a target-less draft renders the create form
+          // (video may already be attached — early-attach mints the review
+          // link before Schedule). Rehydrate any previously-autosaved fields
+          // so reopening shows them, and SEED the server-draft baseline
+          // (synchronously, in this same load batch) so the hydration can't
+          // trigger a redundant PATCH or accidentally detach the campaign on
+          // the first render.
+          const blankDraft = (data.targets?.length ?? 0) === 0;
           if (blankDraft) {
             // Functional updates: only fill a field the user hasn't started
             // editing in this session (don't clobber active typing).
@@ -960,6 +1127,12 @@ export function PlannerSlideout({
               setSelectedCampaignId((cur) =>
                 cur ? cur : data.campaign?.id ?? "",
               );
+            // Video already on the draft (early-attach, or reopen after one):
+            // schedule submit must reuse it instead of re-uploading.
+            if (data.video) {
+              setPersistedVideoId(data.video.id);
+              setPersistedVideoFilename(data.video.filename);
+            }
             seedServerDraftBaseline({
               description: data.description ?? "",
               script: data.script ?? null,
@@ -1066,7 +1239,29 @@ export function PlannerSlideout({
 
   const prevStatusRef = useRef(existingPost?.status);
   useEffect(() => {
-    if (!existingPost || !["PUBLISHING", "SCHEDULED"].includes(existingPost.status)) return;
+    // ── WHICH statuses keep a live stream open ──────────────────────────────
+    //
+    // Owner 2026-07-31, verbatim: "it updated but not instantly when the
+    // reviewer denied it".
+    //
+    // A post AWAITING REVIEW sits at PENDING_APPROVAL — which was not in this
+    // set, so at the exact moment a reviewer decided, this creator's slide-out
+    // had no EventSource open at all and could not have heard anything. That is
+    // half the bug; the other half is that no decision path published to the
+    // channel (fixed in lib/review-link/actions.ts).
+    //
+    // REJECTED is included as the LANDING status, not for what comes after it:
+    // a stream that closes the instant the status flips would race the refetch
+    // this handler kicks off, and a denied post is precisely the row a creator
+    // is about to act on (replace video → resubmit → back to PENDING_APPROVAL,
+    // which needs the stream open again).
+    if (
+      !existingPost ||
+      !["PUBLISHING", "SCHEDULED", "PENDING_APPROVAL", "REJECTED"].includes(
+        existingPost.status,
+      )
+    )
+      return;
 
     const eventSource = new EventSource(`/api/posts/${existingPost.id}/events`);
 
@@ -1284,6 +1479,169 @@ export function PlannerSlideout({
     }
   };
 
+  // ─── Self-approve (release a post the creator held themselves) ────────────
+  //
+  // The counterpart of the brand's Approve button. `/self-approve` refuses
+  // anything that is not the caller's OWN post carrying
+  // `creatorRequireApproval = true`, and 403s if a brand currently gates it —
+  // so this button can never release a brand-held post no matter what the
+  // client sends.
+  const handleSelfApprove = async () => {
+    if (!existingPost) return;
+    setIsSelfApproving(true);
+    try {
+      const res = await fetch(`/api/posts/${existingPost.id}/self-approve`, {
+        method: "POST",
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err.error ?? "Failed to approve");
+      }
+      toast.success("Approved — this post is scheduled to publish.");
+      const updated = await refetchExistingPost(existingPost.id);
+      if (updated) setExistingPost(updated);
+      (onPostUpdated ?? onPostCreated)();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to approve");
+    } finally {
+      setIsSelfApproving(false);
+    }
+  };
+
+  // ─── Resubmit a DENIED post for review ───────────────────────────────────
+  //
+  // Owner 2026-07-30: "The user can resubmit the video through the post planner
+  // slide out and then resubmit the video, re-copy the link of the video and
+  // send it again for review."
+  //
+  // ONE PATCH, carrying ONE field: `{ resubmitForReview: true }`.
+  //
+  // ── WHAT THIS USED TO SEND, AND WHY IT WAS WRONG (owner, 2026-07-31) ──────
+  // It used to send `{ status: "SCHEDULED", creatorRequireApproval: true }` and
+  // lean on the SECOND field to make `postNeedsApproval` bounce the post back
+  // to PENDING_APPROVAL. The re-hold was therefore EMERGENT — a side effect of
+  // a flag the client chose to include — and the door it left open was the
+  // owner's second bug: any plain `{ status: "SCHEDULED" }` PATCH moved a
+  // DENIED post straight onto the schedule with nobody re-reviewing it.
+  //
+  // `REJECTED → SCHEDULED` is no longer in `USER_TRANSITIONS` at all. The route
+  // now owns all three rules, so the client cannot get them wrong and a crafted
+  // request cannot skip them:
+  //   1. it REFUSES (409) unless the video actually changed — the button below
+  //      is disabled with the same predicate, so this is the backstop;
+  //   2. it lands the post at PENDING_APPROVAL unconditionally;
+  //   3. it guarantees an exit from that hold — persisting
+  //      `creatorRequireApproval: true` itself when no brand owns the gate
+  //      (a row parked at PENDING_APPROVAL with that column null is the
+  //      stranded shape: /self-approve 404s on it), and writing nothing when a
+  //      brand does, so the brand's /approve stays the only door.
+  const handleResubmitForReview = async () => {
+    if (!existingPost || isResubmitting) return;
+    setIsResubmitting(true);
+    try {
+      const brandGated = !!existingPost.campaign?.brandId;
+      const res = await fetch(`/api/posts/${existingPost.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ resubmitForReview: true }),
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err.error ?? "Failed to resubmit");
+      }
+      // Re-read rather than trusting the PATCH echo: whether the row landed at
+      // PENDING_APPROVAL or SCHEDULED is the GATE's decision, and the copy the
+      // creator sees next must reflect what was actually persisted.
+      const updated = await refetchExistingPost(existingPost.id);
+      if (updated) setExistingPost(updated);
+      toast.success(
+        brandGated
+          ? "Sent back to the brand for review."
+          : "Sent back for review — share the review link again.",
+      );
+      (onPostUpdated ?? onPostCreated)();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to resubmit");
+    } finally {
+      setIsResubmitting(false);
+    }
+  };
+
+  // ─── Change the creator hold on an EXISTING post ──────────────────────────
+  //
+  // The compose form's toggle only ever decided the hold for a post being
+  // CREATED. This is its counterpart for a post that already exists, and it is
+  // the whole owner bug: turning approval on afterwards used to be impossible,
+  // so the post's review page kept reporting "No approval needed".
+  //
+  // One field, one PATCH. The route owns every consequence — holding a
+  // SCHEDULED post and cancelling its live publish job, or releasing a self-held
+  // one and re-enqueueing it — and refuses (403) if a BRAND currently gates the
+  // post. Nothing is decided client-side; we re-read the row afterwards and
+  // render whatever the server persisted, so a refusal leaves the control
+  // showing the true state rather than an optimistic lie.
+  const handleToggleRequireApproval = async (next: boolean) => {
+    if (!existingPost || isSavingRequireApproval) return;
+    setIsSavingRequireApproval(true);
+    try {
+      const res = await fetch(`/api/posts/${existingPost.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ creatorRequireApproval: next }),
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err.error ?? "Failed to update approval setting");
+      }
+      toast.success(
+        next
+          ? "Approval required — this post is held until you approve it."
+          : "Approval no longer required — this post is scheduled to publish.",
+      );
+      const updated = await refetchExistingPost(existingPost.id);
+      if (updated) setExistingPost(updated);
+      (onPostUpdated ?? onPostCreated)();
+    } catch (err) {
+      toast.error(
+        err instanceof Error ? err.message : "Failed to update approval setting",
+      );
+      // Re-read so the control snaps back to the persisted value after a
+      // refusal instead of keeping the state the user just clicked.
+      const reverted = await refetchExistingPost(existingPost.id);
+      if (reverted) setExistingPost(reverted);
+    } finally {
+      setIsSavingRequireApproval(false);
+    }
+  };
+
+  /**
+   * The ONE onChange behind BOTH renderings of the creator hold.
+   *
+   * A post that already exists persists immediately, through
+   * `handleToggleRequireApproval` above — there is deliberately no second PATCH
+   * implementation here. That matters most for the shape the owner actually
+   * hit: a planner-created draft row (targets 0) renders the COMPOSE form, so
+   * before this change the only control on screen was the local-state one, and
+   * flipping it then closing the slide-out without pressing Schedule threw the
+   * change away silently.
+   *
+   * The server handles a flag-only PATCH on a target-less draft correctly in
+   * both directions: raising it holds the row (nothing to demote, no job to
+   * cancel), and dropping it releases the row WITHOUT minting a publish job —
+   * `releaseEligible` in PATCH /api/posts/[id] requires `targets > 0`, so a
+   * draft just drops the hold.
+   *
+   * A post with no row yet has nothing to PATCH; it writes local state, and the
+   * submit body carries the value.
+   */
+  const handleRequireApprovalChange = (next: boolean) => {
+    if (existingPost) {
+      void handleToggleRequireApproval(next);
+      return;
+    }
+    setRequireApproval(next);
+  };
+
   // ─── Retry single target handler ──────────────────────────────────────────
 
   const handleRetryTarget = async (targetId: string) => {
@@ -1321,28 +1679,26 @@ export function PlannerSlideout({
 
   const handleReplaceFile = async (replaceFile: File) => {
     if (!existingPost) return;
+    // Same transport for both, but a post that had no video is being
+    // ATTACHED to, not replaced — "Video replaced!" on a first attach reads
+    // like something was overwritten.
+    const wasAttach = !existingPost.video;
     setIsReplacing(true);
     setReplaceProgress(0);
+    const controller = new AbortController();
+    uploadAbortRef.current = controller;
     try {
-      const presignRes = await fetch("/api/videos/presign", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ filename: replaceFile.name, contentType: replaceFile.type, sizeBytes: replaceFile.size }),
-      });
-      if (!presignRes.ok) throw new Error("Failed to get upload URL");
-      const { videoId, uploadUrl } = await presignRes.json();
-
-      const xhr = new XMLHttpRequest();
-      await new Promise<void>((resolve, reject) => {
-        xhr.upload.addEventListener("progress", (e) => {
-          if (e.lengthComputable) setReplaceProgress(Math.round((e.loaded / e.total) * 100));
-        });
-        xhr.addEventListener("load", () => xhr.status >= 200 && xhr.status < 300 ? resolve() : reject(new Error("Upload failed")));
-        xhr.addEventListener("error", () => reject(new Error("Upload failed")));
-        xhr.open("PUT", uploadUrl);
-        xhr.setRequestHeader("Content-Type", replaceFile.type);
-        xhr.send(replaceFile);
-      });
+      // Multipart + concurrency for large files, single PUT for small ones —
+      // the shared uploader picks. Byte progress maps to 0-98 and the last 2%
+      // covers the PATCH below, so the bar can't sit at 100% while the post is
+      // still being updated.
+      const { videoId } = await uploadVideoFile(
+        replaceFile,
+        {
+          signal: controller.signal,
+          onProgress: (pct) => setReplaceProgress(Math.round(pct * 0.98)),
+        },
+      );
 
       const patchRes = await fetch(`/api/posts/${existingPost.id}`, {
         method: "PATCH",
@@ -1350,14 +1706,25 @@ export function PlannerSlideout({
         body: JSON.stringify({ videoId }),
       });
       if (!patchRes.ok) throw new Error("Failed to update post");
+      setReplaceProgress(100);
 
-      toast.success("Video replaced!");
+      toast.success(wasAttach ? "Video attached!" : "Video replaced!");
       setShowReplace(false);
       const updated = await refetchExistingPost(existingPost.id);
       if (updated) setExistingPost(updated);
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Failed to replace video");
+      // A cancel is a user action, not a failure — never toast it as an error.
+      if (!isUploadCancelled(err)) {
+        toast.error(
+          err instanceof Error
+            ? err.message
+            : wasAttach
+              ? "Failed to attach video"
+              : "Failed to replace video",
+        );
+      }
     } finally {
+      if (uploadAbortRef.current === controller) uploadAbortRef.current = null;
       setIsReplacing(false);
       setReplaceProgress(0);
     }
@@ -1365,6 +1732,7 @@ export function PlannerSlideout({
 
   const handleReplaceDrive = async () => {
     if (!replaceDriveUrl.trim() || !existingPost) return;
+    const wasAttach = !existingPost.video;
     setIsReplacing(true);
     try {
       const driveRes = await fetch("/api/videos/from-drive", {
@@ -1382,7 +1750,9 @@ export function PlannerSlideout({
       });
       if (!patchRes.ok) throw new Error("Failed to update post");
 
-      toast.success("Video replaced from Drive!");
+      toast.success(
+        wasAttach ? "Video attached from Drive!" : "Video replaced from Drive!",
+      );
       setShowReplace(false);
       setReplaceDriveUrl("");
       const updated = await refetchExistingPost(existingPost.id);
@@ -1391,6 +1761,182 @@ export function PlannerSlideout({
       toast.error(err instanceof Error ? err.message : "Failed to replace video");
     } finally {
       setIsReplacing(false);
+    }
+  };
+
+  // ─── Blank-draft early attach (mint review link under the upload) ─────────
+  // Create-form file pick used to keep the File local until Schedule submit,
+  // so syncReviewLinkForPost never ran and ReviewLinkShare had nothing to show.
+  // Mirror the replace path: upload + PATCH videoId immediately, then refetch
+  // so existingPost.reviewLink lands under the video (owner: "right underneath
+  // the video upload"). Stay in create form (isBlankDraftMode keys on targets,
+  // not video) so Schedule / accounts remain available.
+  const patchBlankDraftVideoId = async (videoId: string, filename: string | null) => {
+    if (!existingPostId) throw new Error("Missing draft post");
+    const patchRes = await fetch(`/api/posts/${existingPostId}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ videoId }),
+    });
+    if (!patchRes.ok) {
+      const err = await patchRes.json().catch(() => ({}));
+      throw new Error(
+        typeof err.error === "string" ? err.error : "Failed to attach video",
+      );
+    }
+    const patchBody = (await patchRes.json().catch(() => ({}))) as {
+      reviewLink?: ExistingPost["reviewLink"];
+    };
+    setPersistedVideoId(videoId);
+    setPersistedVideoFilename(filename);
+    setFile(null);
+    // Show the minted public URL under the upload immediately from the PATCH
+    // payload (GET strips raw columns and returns the same derived surface).
+    // Refetch still runs to hydrate full video metadata; if it fails, this
+    // optimistic state keeps ReviewLinkShare visible.
+    setExistingPost((prev) =>
+      prev
+        ? {
+            ...prev,
+            video: {
+              id: videoId,
+              filename: filename ?? prev.video?.filename ?? "Video",
+              sizeBytes: prev.video?.sizeBytes ?? "0",
+              mimeType: prev.video?.mimeType ?? "video/mp4",
+            },
+            reviewLink: patchBody.reviewLink ?? prev.reviewLink,
+          }
+        : prev,
+    );
+    const updated = await refetchExistingPost(existingPostId);
+    if (updated) setExistingPost(updated);
+    (onPostUpdated ?? onPostCreated)();
+  };
+
+  // "Remove uploaded video" (the rehydrated-upload card's X) used to only
+  // clear local state (setPersistedVideoId(null) / setPersistedVideoFilename
+  // (null)) — the video stayed attached server-side and, since the early
+  // attach above mints a public review link the moment the upload finishes,
+  // the review URL kept resolving live even though the UI showed no video.
+  // Actually detach: PATCH videoId:null so the server nulls
+  // ScheduledPost.videoId — resolveReviewLink re-checks videoId at request
+  // time (see lib/review-link/resolve.ts), so nulling it here is sufficient
+  // to make the public URL dead immediately; no lib/review-link/** change
+  // needed. Mirrors patchBlankDraftVideoId's request/refetch shape above.
+  const handleRemoveUploadedVideo = async () => {
+    if (!existingPostId || isRemovingVideo) return;
+    setIsRemovingVideo(true);
+    try {
+      const patchRes = await fetch(`/api/posts/${existingPostId}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ videoId: null }),
+      });
+      if (!patchRes.ok) {
+        const err = await patchRes.json().catch(() => ({}));
+        throw new Error(
+          typeof err.error === "string" ? err.error : "Failed to remove video",
+        );
+      }
+      const patchBody = (await patchRes.json().catch(() => ({}))) as {
+        reviewLink?: ExistingPost["reviewLink"];
+      };
+      setPersistedVideoId(null);
+      setPersistedVideoFilename(null);
+      setExistingPost((prev) =>
+        prev
+          ? { ...prev, video: null, reviewLink: patchBody.reviewLink ?? null }
+          : prev,
+      );
+      const updated = await refetchExistingPost(existingPostId);
+      if (updated) setExistingPost(updated);
+      (onPostUpdated ?? onPostCreated)();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to remove video");
+    } finally {
+      setIsRemovingVideo(false);
+    }
+  };
+
+  const handleBlankDraftFileUpload = async (uploadFile: File) => {
+    if (!existingPostId || !existingPost) return;
+    // Guard against a second pick/drop landing mid-upload (e.g. two rapid
+    // file selections before the dropzone/input below re-render disabled) —
+    // without this, both calls interleave their own
+    // presign+PUT+patchBlankDraftVideoId sequences against the same draft.
+    if (isUploading) return;
+    setFile(uploadFile);
+    setPersistedVideoId(null);
+    setPersistedVideoFilename(null);
+    setNeedsReattachVideo(false);
+    setIsUploading(true);
+    setUploadProgress(0);
+    const controller = new AbortController();
+    uploadAbortRef.current = controller;
+    try {
+      // Large files go out as concurrent multipart parts; the bar below now
+      // tracks real aggregated bytes. Byte progress maps to 0-98 (it used to be
+      // scaled by `* 90`, so a fully-transferred file showed 90%) and the last
+      // 2% is the draft PATCH that follows.
+      const { videoId } = await uploadVideoFile(
+        uploadFile,
+        {
+          signal: controller.signal,
+          onProgress: (pct) => setUploadProgress(Math.round(pct * 0.98)),
+        },
+      );
+
+      await patchBlankDraftVideoId(videoId, uploadFile.name);
+      setUploadProgress(100);
+      toast.success("Video attached");
+    } catch (err) {
+      setFile(null);
+      // Cancelling is a user action — show a neutral acknowledgement, never an
+      // error toast claiming the upload failed.
+      if (isUploadCancelled(err)) {
+        toast.info("Upload cancelled");
+      } else {
+        toast.error(err instanceof Error ? err.message : "Failed to attach video");
+      }
+    } finally {
+      if (uploadAbortRef.current === controller) uploadAbortRef.current = null;
+      setIsUploading(false);
+      setUploadProgress(0);
+    }
+  };
+
+  const handleBlankDraftDriveAttach = async () => {
+    if (!driveUrl.trim() || !existingPostId || !existingPost) return;
+    setIsUploading(true);
+    setUploadProgress(10);
+    const progressInterval = setInterval(() => {
+      setUploadProgress((prev) => Math.min(prev + 8, 85));
+    }, 500);
+    try {
+      const driveRes = await fetch("/api/videos/from-drive", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ driveUrl }),
+      });
+      if (!driveRes.ok) {
+        const d = await driveRes.json().catch(() => ({}));
+        throw new Error(d.error || "Failed to download from Google Drive");
+      }
+      const { videoId, filename } = await driveRes.json();
+      setUploadProgress(95);
+      await patchBlankDraftVideoId(
+        videoId,
+        typeof filename === "string" ? filename : "Drive video",
+      );
+      setUploadProgress(100);
+      setDriveUrl("");
+      toast.success("Video attached from Drive");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to attach video");
+    } finally {
+      clearInterval(progressInterval);
+      setIsUploading(false);
+      setUploadProgress(0);
     }
   };
 
@@ -1489,6 +2035,13 @@ export function PlannerSlideout({
     setIsDragging(false);
     const droppedFile = e.dataTransfer.files[0];
     if (droppedFile?.type.startsWith("video/")) {
+      // Blank-draft: attach immediately so the public review URL mints under
+      // the upload. Brand-new composer (no draft id) keeps the File local
+      // until Schedule submit, unchanged.
+      if (isBlankDraftMode) {
+        void handleBlankDraftFileUpload(droppedFile);
+        return;
+      }
       // Re-attaching a file invalidates the previously-uploaded reference —
       // the new file becomes the source of truth on submit.
       setPersistedVideoId(null);
@@ -1503,6 +2056,10 @@ export function PlannerSlideout({
   const handleFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
     const selectedFile = e.target.files?.[0];
     if (selectedFile?.type.startsWith("video/")) {
+      if (isBlankDraftMode) {
+        void handleBlankDraftFileUpload(selectedFile);
+        return;
+      }
       setPersistedVideoId(null);
       setPersistedVideoFilename(null);
       setNeedsReattachVideo(false);
@@ -1522,6 +2079,34 @@ export function PlannerSlideout({
     // submit until the draft finishes loading.
     if (existingPostId && !existingPost) {
       toast.info("Loading the existing draft. Try saving again in a second.");
+      return;
+    }
+
+    // Codex stop-gate: the submit must not RACE the creator-hold PATCH.
+    //
+    // On a row that already exists, the toggle persists through its own
+    // `handleToggleRequireApproval` PATCH and only refreshes `existingPost`
+    // AFTER that round-trip resolves. For the whole in-flight window
+    // `persistedRequireApproval` — and therefore `effectiveRequireApproval`,
+    // which the submit body carries — still reads the PRE-flip value. Saving in
+    // that window writes the stale flag and clobbers the flip that is still in
+    // flight, silently un-holding a post the creator had just held.
+    //
+    // That is the exact defect this feature has now been fixed for three times
+    // (#1198 → #1199 → #1201), reachable again through timing alone, so this
+    // refuses rather than races. The two toggles were already gated on
+    // `isSavingRequireApproval` (their `disabled` props); the submit was not.
+    //
+    // Guarded in the HANDLER, and deliberately NOT by disabling the submit
+    // button. Two reasons. The button's own comment (see its `disabled` prop)
+    // records a prior decision to keep it clickable so every refusal arrives as
+    // a specific toast rather than a dead control with no explanation — a
+    // silently-disabled button had left users stuck "after entering all their
+    // info". And a `<form>` submits on Enter from a focused input regardless of
+    // the button's state, so disabling it would not close the window anyway.
+    // The PATCH is one round-trip, so this is a brief and self-explaining wait.
+    if (isSavingRequireApproval) {
+      toast.info("Saving the approval setting — try again in a moment.");
       return;
     }
 
@@ -1563,6 +2148,15 @@ export function PlannerSlideout({
       if (tiktokTooLongByAccount[id]) {
         return toast.error(
           `TikTok @${acc?.username ?? id}: this video is longer than the account allows. Trim it or deselect this account.`,
+        );
+      }
+      // Capabilities could not be read, so any privacyLevelOptions still on
+      // this post are STALE — they were written by an earlier successful
+      // fetch. Refuse rather than publish against them, and name the real
+      // remedy: this is a reconnect, not a privacy choice.
+      if (tiktokCapabilityUnavailable[id]) {
+        return toast.error(
+          `TikTok @${acc?.username ?? id}: couldn't load this account's settings. Reconnect it, or deselect it for now.`,
         );
       }
     }
@@ -1632,31 +2226,24 @@ export function PlannerSlideout({
         videoId = persistedVideoId;
         setUploadProgress(85);
       } else {
-        const presignRes = await fetch("/api/videos/presign", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            filename: file!.name,
-            contentType: file!.type,
-            sizeBytes: file!.size,
-          }),
-        });
-        if (!presignRes.ok) {
-          const d = await presignRes.json();
-          throw new Error(d.error || "Failed to get upload URL");
+        // Was a plain `fetch` PUT with NO progress at all — the bar jumped
+        // 10 -> 40 -> 90 regardless of how many bytes had actually moved. Now
+        // the shared uploader reports real aggregated bytes (and uses
+        // concurrent multipart for large files). Bytes map to 0-90; the
+        // remaining 10% is the schedule POST that follows.
+        const controller = new AbortController();
+        uploadAbortRef.current = controller;
+        try {
+          ({ videoId } = await uploadVideoFile(
+            file!,
+            {
+              signal: controller.signal,
+              onProgress: (pct) => setUploadProgress(Math.round(pct * 0.9)),
+            },
+          ));
+        } finally {
+          if (uploadAbortRef.current === controller) uploadAbortRef.current = null;
         }
-        const presignData = await presignRes.json();
-        videoId = presignData.videoId;
-        const uploadUrl = presignData.uploadUrl;
-
-        setUploadProgress(40);
-
-        const uploadRes = await fetch(uploadUrl, {
-          method: "PUT",
-          headers: { "Content-Type": file!.type },
-          body: file,
-        });
-        if (!uploadRes.ok) throw new Error("Failed to upload video");
 
         // Persist the videoId NOW — before the schedule POST runs. This
         // closes the "upload succeeded, schedule failed, refresh, re-upload
@@ -1699,7 +2286,19 @@ export function PlannerSlideout({
             campaignId,
             recordWarmup: isPro && recordWarmup,
             runWarmup,
-            postNow: postNowMode,
+            // A held post ignores postNow server-side (needsLeadTime forces a
+            // 5-minute floor); send the honest value so the request matches
+            // what the UI showed.
+            postNow: postNowMode && !creatorHoldActive,
+            // Per-post creator self-hold. Sent on BOTH verbs — this one body
+            // serves `POST /api/posts` and the blank-draft
+            // `PATCH /api/posts/{id}` — because the PATCH path is the primary
+            // compose path whenever PLANNER_OPTIMISTIC_DRAFTS is on (it is, by
+            // default). Suppressed on a brand-managed campaign so the request
+            // carries no flag the server would ignore anyway.
+            ...(brandApprovalManaged
+              ? {}
+              : { creatorRequireApproval: effectiveRequireApproval }),
             // Only send tiktokSettings if any TikTok account is selected.
             // Each entry is keyed by connectedAccountId; the backend validates
             // every TIKTOK accountId has a matching entry.
@@ -1773,9 +2372,15 @@ export function PlannerSlideout({
       }
       onPostCreated();
     } catch (err: unknown) {
-      const message =
-        err instanceof Error ? err.message : "An unexpected error occurred";
-      toast.error(message);
+      // Cancelling the upload aborts the whole submit — acknowledge it, never
+      // report it as a failure.
+      if (isUploadCancelled(err)) {
+        toast.info("Upload cancelled");
+      } else {
+        const message =
+          err instanceof Error ? err.message : "An unexpected error occurred";
+        toast.error(message);
+      }
     } finally {
       setIsUploading(false);
       setIsSubmitting(false);
@@ -1798,8 +2403,40 @@ export function PlannerSlideout({
     const totalLikes = existingPost.targets.reduce((s, t) => s + (t.metrics?.likeCount ?? 0), 0);
     const totalComments = existingPost.targets.reduce((s, t) => s + (t.metrics?.commentCount ?? 0), 0);
     const isPublishing = existingPost.status === "PUBLISHING";
-    const canEdit = existingPost.status === "SCHEDULED";
+    // A post the CREATOR held themselves — as opposed to one a brand is
+    // gating. `creatorRequireApproval` is the same column the server's
+    // self-approve route requires, so this is exactly the set of rows for
+    // which the release button below will succeed. A brand-held post shows
+    // neither the button nor the edit affordances (the brand owns it).
+    const selfHeld =
+      existingPost.status === "PENDING_APPROVAL" &&
+      existingPost.creatorRequireApproval === true;
+    // R4: a held post used to be entirely uneditable with no way out — no
+    // release control, no caption edit, not even a distinct badge. Its whole
+    // point is that the creator still gets to change things before it goes.
+    const canEdit = existingPost.status === "SCHEDULED" || selfHeld;
     const canReschedule = existingPost.status === "FAILED" || canEdit;
+    // ─── Replacing the VIDEO is broader than editing the post ────────────────
+    // Owner 2026-07-30: a denied post must be re-uploadable, because "replace
+    // the video" is the whole point of a denial. `canEdit` cannot simply be
+    // widened — it also gates rescheduling, retargeting, the caption editor and
+    // the TikTok/Instagram settings forms, none of which a REJECTED post should
+    // expose. So this is its own predicate, used ONLY for the replace
+    // affordance and its panel.
+    //
+    // The server already permits it: PATCH /api/posts/[id]'s `editableStatuses`
+    // has included REJECTED all along, and a videoId change there rotates the
+    // review link through `syncReviewLinkForPost` (different video ⇒ new token,
+    // which is the owner's "re-copy the link"). Nothing new is being allowed
+    // server-side; the UI was simply never offering it.
+    const canReplaceVideo = canEdit || existingPost.status === "REJECTED";
+    // Does a BRAND own approval on THIS post's campaign? Same rule as the
+    // compose form's `brandApprovalManaged`, but read off the post's OWN
+    // campaign (GET /api/posts/[id] returns `campaign.brandId`) rather than the
+    // `campaigns` prop — the slide-out is often mounted without that list, and
+    // an existing post's campaign is not necessarily the one currently selected
+    // in the picker.
+    const existingBrandApprovalManaged = !!existingPost.campaign?.brandId;
 
     // Shared by the "Edit" button AND the tap-to-edit caption/hashtags text
     // below — clicking the text of an editable post opens the same editor.
@@ -1834,26 +2471,68 @@ export function PlannerSlideout({
           </div>
         </div>
 
-        {/* Rejection reason banner */}
-        {existingPost.status === "REJECTED" && (
-          <div className="rounded-xl bg-red-500/5 border border-red-500/30 p-4">
+        {/* ─── Held by the creator's own approval toggle ────────────────────
+            The release control. Without it this post has NO way forward: the
+            brand approve route 404s on a campaign with no brand, the brand
+            queue can't see the row, there is no timeout and no auto-release
+            anywhere, and the user transition matrix blocks
+            PENDING_APPROVAL → SCHEDULED on the PATCH route. */}
+        {selfHeld && (
+          <div
+            className="rounded-xl bg-amber-500/5 border border-amber-500/30 p-4"
+            data-testid="self-held-banner"
+          >
             <div className="flex items-center gap-2 mb-1.5">
-              <div className="w-2 h-2 rounded-full bg-red-500" />
-              <span className="text-xs font-semibold text-red-600 dark:text-red-400">
-                Rejected by {existingPost.campaign?.name ?? "the brand"}
+              <div className="w-2 h-2 rounded-full bg-amber-500" />
+              <span className="text-xs font-semibold text-amber-600 dark:text-amber-400">
+                Waiting for approval
               </span>
             </div>
-            {existingPost.rejectionReason ? (
-              <p className="text-sm text-themed leading-relaxed whitespace-pre-wrap">
-                {existingPost.rejectionReason}
-              </p>
-            ) : (
-              <p className="text-xs text-themed-dim italic">
-                No reason provided.
-              </p>
-            )}
+            <p className="text-sm text-themed leading-relaxed">
+              You asked for this post to be approved before it publishes. It
+              won&apos;t go out until you approve it here — or until someone
+              approves it through this post&apos;s review link.
+            </p>
+            {/* Stacks below ~640px: Button is `whitespace-nowrap` at a fixed
+                height, so at 390px the helper text squeezes the label until it
+                clips ("Approve & schedul"). Verified visually. */}
+            <div className="flex flex-col sm:flex-row sm:items-center gap-2 mt-3">
+              <Button
+                size="sm"
+                onClick={handleSelfApprove}
+                isLoading={isSelfApproving}
+                data-testid="self-approve-button"
+                className="shrink-0 self-start"
+              >
+                <CheckCircle2 className="w-4 h-4 mr-1.5" />
+                Approve &amp; schedule
+              </Button>
+              <span className="text-xs text-themed-dim">
+                Publishes at the scheduled time once approved.
+              </span>
+            </div>
           </div>
         )}
+
+        {/* ─── Review outcome: decision + feedback + the way forward ────────
+            Replaces the old inline "Rejection reason" banner, which showed a
+            reason but no accepted state, no way to fix the video, and no way to
+            send it back. Same component the post detail page renders — see
+            ReviewOutcomePanel for why this is deliberately not duplicated. */}
+        <ReviewOutcomePanel
+          post={existingPost}
+          brandOwnsApproval={existingBrandApprovalManaged}
+          isResubmitting={isResubmitting}
+          onResubmit={handleResubmitForReview}
+          // Opens THIS surface's existing replace panel (below the video), so
+          // the affordance sits where a denied creator is actually looking
+          // instead of being reachable only from a control that a denied post
+          // does not render.
+          onReplaceVideo={() => setShowReplace(true)}
+        />
+        {/* Denied + video-replace open: the panel lives under the video preview
+            below, which is off-screen from the banner. Nothing else to do here
+            — `canReplaceVideo` (below) is what makes it render at all. */}
 
         {/* Publishing progress */}
         {isPublishing && (
@@ -1892,7 +2571,7 @@ export function PlannerSlideout({
             </div>
             <div className="px-3 py-2 border-t border-themed flex items-center justify-between">
               <p className="text-xs text-themed-dim truncate">{existingPost.video.filename}</p>
-              {canEdit && (
+              {canReplaceVideo && (
                 <button
                   onClick={() => setShowReplace(!showReplace)}
                   className="text-[10px] text-blue-500 hover:text-blue-400 transition-colors"
@@ -1901,6 +2580,52 @@ export function PlannerSlideout({
                 </button>
               )}
             </div>
+          </div>
+        )}
+
+        {/* ── No video yet: the ATTACH affordance ─────────────────────────
+            A SCHEDULED post that HAS targets but NO video renders through
+            this branch (isBlankDraftMode is `targets.length === 0`, so the
+            create form's uploader is unreachable for it), and every other
+            video control here was gated on `existingPost.video`:
+              · the "Replace" button lives INSIDE the video-preview card,
+              · `showReplace` was otherwise only ever set by ReviewOutcomePanel,
+                which returns null unless the post was denied/accepted.
+            So this state had NO attach path in the slide-out at all — the row
+            link ("+ Attach video", removed 2026-08-02 at the owner's request)
+            was the only one, and there are real production rows in exactly
+            this state. This card is that path. It reuses the SAME replace
+            panel below (upload or Drive → PATCH videoId), no new uploader. */}
+        {!existingPost.video && canReplaceVideo && (
+          <div
+            data-testid="attach-video-empty-state"
+            // Stacks below sm: at 390px the row layout squeezed the title onto
+            // two lines and the hint onto three while the button shrank —
+            // verified visually, not guessed.
+            className="rounded-xl border border-dashed border-themed p-4 flex flex-col items-start gap-3 sm:flex-row sm:items-center"
+          >
+            <div className="flex items-start gap-3 min-w-0 flex-1 sm:items-center">
+              <div className="w-9 h-9 rounded-lg bg-blue-500/10 flex items-center justify-center shrink-0">
+                <VideoIcon className="w-4 h-4 text-blue-600 dark:text-blue-400" />
+              </div>
+              <div className="min-w-0">
+                <p className="text-sm font-medium text-themed">
+                  No video attached yet
+                </p>
+                <p className="text-xs text-themed-dim mt-0.5">
+                  {MANUAL_FILL_HINT}.
+                </p>
+              </div>
+            </div>
+            <Button
+              size="sm"
+              variant={showReplace ? "secondary" : "primary"}
+              onClick={() => setShowReplace((v) => !v)}
+              className="shrink-0 w-full justify-center sm:w-auto"
+            >
+              <UploadCloud className="w-4 h-4 mr-1.5" />
+              {ATTACH_VIDEO_LABEL}
+            </Button>
           </div>
         )}
 
@@ -1925,7 +2650,7 @@ export function PlannerSlideout({
         )}
 
         {/* Video replace panel */}
-        {showReplace && canEdit && (
+        {showReplace && canReplaceVideo && (
           <div className="rounded-xl surface-secondary border border-themed p-4 space-y-3">
             <div className="flex gap-2">
               <button
@@ -1971,7 +2696,7 @@ export function PlannerSlideout({
                   disabled={isReplacing}
                 />
                 <Button size="sm" onClick={handleReplaceDrive} isLoading={isReplacing} disabled={!replaceDriveUrl.trim()}>
-                  Replace
+                  {existingPost.video ? "Replace" : "Attach"}
                 </Button>
               </div>
             )}
@@ -2305,6 +3030,43 @@ export function PlannerSlideout({
           </div>
         )}
 
+        {/* ─── Require approval — the SAME creator hold as the compose form,
+            for a post that already exists ──────────────────────────────────
+            Sits with the scheduling controls because that is what it decides:
+            whether this post publishes at its time, or waits.
+
+            Offered on exactly `canEdit` — SCHEDULED, or PENDING_APPROVAL that
+            the creator held themselves (`selfHeld`). That set is reused, not
+            re-derived: PUBLISHED / PUBLISHING / CANCELLED have nothing to hold
+            and the PATCH route 409s them, and FAILED / REJECTED are excluded
+            because the route's hold trigger is gated on SCHEDULED — a toggle
+            there would be a control with no visible effect (their re-queue path
+            already re-derives the hold from the persisted column).
+
+            Hidden when a BRAND owns approval on the post's campaign: the brand's
+            setting decides, the flag is never read (lib/approval/gate.ts), and
+            the route refuses a release with 403 — so the control would do
+            nothing at best and mislead at worst.
+
+            `checked` and `onChange` are the SAME expressions the compose form
+            uses — `effectiveRequireApproval` (which is the persisted column
+            verbatim whenever a row exists) and `handleRequireApprovalChange`.
+            One concept, one source of truth, two placements; the split that let
+            the two controls disagree is gone. testId stays distinct from the
+            compose toggle's so a test cannot pass by finding the wrong one, and
+            the two are in mutually exclusive render branches anyway. */}
+        {canEdit && !existingBrandApprovalManaged && (
+          <Toggle
+            checked={effectiveRequireApproval}
+            onChange={handleRequireApprovalChange}
+            disabled={isSavingRequireApproval}
+            tone="emerald"
+            testId="existing-creator-require-approval-toggle"
+            label="Require approval before publishing"
+            description="Hold this post at Pending approval. It won't publish until you approve it here, or someone approves it through this post's review link."
+          />
+        )}
+
         {/* Per-target status */}
         {existingPost.targets.length > 0 && (
           <div>
@@ -2434,7 +3196,11 @@ export function PlannerSlideout({
                         className="ml-1 p-1 rounded-md text-amber-500 dark:text-amber-400 hover:bg-amber-500/10 transition-colors disabled:opacity-50 shrink-0"
                         title="Retry publishing"
                       >
-                        <RotateCcw className={`w-3.5 h-3.5 ${retryingTargetId === t.id ? "animate-spin" : ""}`} />
+                        {retryingTargetId === t.id ? (
+                          <RippleLoader variant="inline" hideLabel color="current" label="Retrying" size={14} />
+                        ) : (
+                          <RotateCcw className="w-3.5 h-3.5" />
+                        )}
                       </button>
                     )}
                   </div>
@@ -2771,6 +3537,37 @@ export function PlannerSlideout({
     const formatContext = existingPost ? formatContextFor(existingPost) : null;
     return (
       <form onSubmit={handleSubmit} className="space-y-5">
+        {/* ─── Review outcome on a TARGET-LESS row ──────────────────────────
+            THIS BRANCH IS THE OWNER'S BUG, and it is why the same panel is
+            rendered twice rather than once.
+
+            `isBlankDraftMode` is `targets.length === 0` — nothing to do with
+            whether the post is real. A planner "+ Add" row that got a video and
+            had the approval toggle raised goes to PENDING_APPROVAL, gets a
+            review link, and can be DENIED — all while still having zero
+            targets. It therefore renders THIS form, not `renderExistingPost`,
+            so the denial banner that has lived down there since forever was
+            never on screen for it: the owner asked "where does it show up on
+            the post planner slide out?" and for his row the honest answer was
+            "nowhere".
+
+            The identical omission shipped green three times running (#1198,
+            #1199, #1201) because every fixture had targets. It renders here
+            now, and the tests fixture BOTH shapes.
+
+            `onReplaceVideo` is deliberately NOT passed: this form already has
+            the upload / Drive controls inline a few hundred pixels below, so
+            pointing at a second replace panel would be the duplication the
+            panel exists to avoid. */}
+        {existingPost && (
+          <ReviewOutcomePanel
+            post={existingPost}
+            brandOwnsApproval={!!existingPost.campaign?.brandId}
+            isResubmitting={isResubmitting}
+            onResubmit={handleResubmitForReview}
+          />
+        )}
+
         {/* Restored-draft banner — only when the draft is > 1 hour old.
             Fresh drafts (the common refresh-during-edit case) silently
             rehydrate without UI noise. */}
@@ -2851,39 +3648,49 @@ export function PlannerSlideout({
               <label className="block text-sm font-medium text-themed-muted mb-2">
                 Campaign
               </label>
-              <div className="grid gap-2">
-                {postableCampaigns.map((c) => (
-                  <button
-                    key={c.id}
-                    type="button"
-                    onClick={() => {
-                      setSelectedCampaignId(c.id);
-                      setHashtags(c.defaultHashtags ?? "");
-                      setSelectedAccounts(
-                        new Set(
-                          c.connectedAccounts
-                            .filter((a) => !a.tokenExpiresAt || new Date(a.tokenExpiresAt) > new Date())
-                            .map((a) => a.id)
-                        )
-                      );
-                    }}
-                    className={`flex items-center gap-3 p-3 rounded-xl border transition-all text-left ${
-                      selectedCampaignId === c.id
-                        ? "bg-blue-600/20 border-blue-600/40"
-                        : "surface-secondary border-themed hover:bg-black/10 dark:hover:bg-white/10"
-                    }`}
-                  >
-                    <span
-                      className="w-3 h-3 rounded-full shrink-0"
-                      style={{ backgroundColor: c.color ?? "#3b82f6" }}
-                    />
-                    <span className="text-sm font-medium text-themed">{c.name}</span>
-                    {selectedCampaignId === c.id && (
-                      <CheckCircle2 className="w-4 h-4 text-blue-500 ml-auto" />
+              <Select
+                value={selectedCampaignId || undefined}
+                onValueChange={(id) => {
+                  const c = postableCampaigns.find((option) => option.id === id);
+                  if (!c) return;
+                  setSelectedCampaignId(c.id);
+                  setHashtags(c.defaultHashtags ?? "");
+                  setSelectedAccounts(
+                    new Set(
+                      c.connectedAccounts
+                        .filter((a) => !a.tokenExpiresAt || new Date(a.tokenExpiresAt) > new Date())
+                        .map((a) => a.id)
+                    )
+                  );
+                }}
+              >
+                <SelectTrigger className="w-full max-w-full">
+                  <SelectValue placeholder="Select a campaign">
+                    {selectedCampaignId && (
+                      <span className="flex items-center gap-2 min-w-0">
+                        <span
+                          className="w-3 h-3 rounded-full shrink-0"
+                          style={{ backgroundColor: campaignColor ?? "#3b82f6" }}
+                        />
+                        <span className="truncate">{campaignName}</span>
+                      </span>
                     )}
-                  </button>
-                ))}
-              </div>
+                  </SelectValue>
+                </SelectTrigger>
+                <SelectContent>
+                  {postableCampaigns.map((c) => (
+                    <SelectItem key={c.id} value={c.id}>
+                      <span className="flex items-center gap-2 min-w-0">
+                        <span
+                          className="w-3 h-3 rounded-full shrink-0"
+                          style={{ backgroundColor: c.color ?? "#3b82f6" }}
+                        />
+                        <span className="truncate">{c.name}</span>
+                      </span>
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
               {!selectedCampaignId && (
                 <p className="text-xs text-amber-600 dark:text-amber-400 mt-2">Select a campaign to continue</p>
               )}
@@ -3248,11 +4055,8 @@ export function PlannerSlideout({
                   </div>
                   <button
                     type="button"
-                    onClick={() => {
-                      setPersistedVideoId(null);
-                      setPersistedVideoFilename(null);
-                    }}
-                    disabled={isUploading}
+                    onClick={() => void handleRemoveUploadedVideo()}
+                    disabled={isUploading || isRemovingVideo}
                     className="p-1.5 rounded-full bg-themed-hover text-themed-dim hover:text-themed transition-colors disabled:opacity-50"
                     aria-label="Remove uploaded video"
                   >
@@ -3261,18 +4065,25 @@ export function PlannerSlideout({
                 </div>
               ) : !file ? (
                 <div
-                  className={`relative border-2 border-dashed rounded-2xl p-6 text-center transition-all cursor-pointer group ${
+                  className={`relative border-2 border-dashed rounded-2xl p-6 text-center transition-all group ${
+                    isUploading
+                      ? "cursor-not-allowed opacity-50 border-black/20 dark:border-white/20"
+                      : "cursor-pointer"
+                  } ${
                     isDragging
                       ? "border-blue-500 bg-blue-600/10 scale-[1.02]"
                       : "border-black/20 dark:border-white/20 hover:bg-black/5 dark:hover:bg-white/5 hover:border-blue-500/50"
                   }`}
                   onDragOver={(e) => {
                     e.preventDefault();
-                    setIsDragging(true);
+                    if (!isUploading) setIsDragging(true);
                   }}
                   onDragLeave={() => setIsDragging(false)}
-                  onDrop={handleFileDrop}
-                  onClick={() => fileInputRef.current?.click()}
+                  onDrop={isUploading ? (e) => e.preventDefault() : handleFileDrop}
+                  onClick={() => {
+                    if (isUploading) return;
+                    fileInputRef.current?.click();
+                  }}
                 >
                   <input
                     type="file"
@@ -3280,6 +4091,7 @@ export function PlannerSlideout({
                     className="hidden"
                     ref={fileInputRef}
                     onChange={handleFileSelect}
+                    disabled={isUploading}
                   />
                   <UploadCloud
                     className={`w-8 h-8 mx-auto mb-2 ${
@@ -3335,11 +4147,19 @@ export function PlannerSlideout({
                         {(file.size / (1024 * 1024)).toFixed(2)} MB
                       </p>
                     </div>
+                    {/* During an upload this is a real CANCEL, not a disabled
+                        remove button. It used to be `disabled={isUploading}`,
+                        so the one moment a user most wants out — watching a
+                        222 MB file crawl — was the one moment the X did
+                        nothing. Aborting tears down every in-flight part XHR
+                        and fires AbortMultipartUpload so the parts already
+                        sent stop being billed. */}
                     <button
                       type="button"
-                      onClick={() => !isUploading && setFile(null)}
-                      disabled={isUploading}
-                      className="p-1.5 rounded-full bg-themed-hover text-themed-dim hover:text-themed transition-colors disabled:opacity-50"
+                      onClick={() => (isUploading ? cancelUpload() : setFile(null))}
+                      aria-label={isUploading ? "Cancel upload" : "Remove selected video"}
+                      title={isUploading ? "Cancel upload" : "Remove selected video"}
+                      className="p-1.5 rounded-full bg-themed-hover text-themed-dim hover:text-themed transition-colors"
                     >
                       <X className="w-4 h-4" />
                     </button>
@@ -3355,11 +4175,26 @@ export function PlannerSlideout({
                 value={driveUrl}
                 onChange={(e) => setDriveUrl(e.target.value)}
                 className="w-full"
+                disabled={isUploading}
               />
               <p className="text-xs text-themed-dim">
                 Paste a Google Drive share link. File must be publicly
                 accessible.
               </p>
+              {/* Blank-draft: attach now (same as file pick) so the review
+                  URL mints under the upload before Schedule. Brand-new
+                  composer still waits for Schedule submit. */}
+              {isBlankDraftMode && (
+                <Button
+                  type="button"
+                  size="sm"
+                  onClick={() => void handleBlankDraftDriveAttach()}
+                  isLoading={isUploading}
+                  disabled={!driveUrl.trim() || isUploading}
+                >
+                  Attach from Drive
+                </Button>
+              )}
             </div>
           )}
 
@@ -3377,14 +4212,37 @@ export function PlannerSlideout({
               </p>
             </div>
           )}
+
+          {/* Public brand-review URL — directly under the video upload, same
+              placement as renderExistingPost. Renders nothing unless the
+              server minted an eligible link after early-attach. */}
+          {existingPost?.reviewLink && (
+            <div className="mt-3" data-testid="create-form-review-link">
+              <ReviewLinkShare
+                link={existingPost.reviewLink}
+                variant="detail"
+                postId={existingPost.id}
+              />
+            </div>
+          )}
         </div>
 
         {/* Schedule date/time */}
         <div>
           <div className="flex items-center justify-between mb-2">
-            <label className="block text-sm font-medium text-themed-muted flex items-center gap-2">
+            {/* data-testid, not the text: the copy now depends on the
+                approval hold, so tests that only care WHERE this field sits
+                must not be coupled to which of the two labels is showing. */}
+            <label
+              data-testid="schedule-label"
+              className="block text-sm font-medium text-themed-muted flex items-center gap-2"
+            >
               <Clock className="w-4 h-4" />
-              Schedule
+              {/* When the post is held, this field is no longer "when it
+                  publishes" — it is the earliest it CAN publish, and only
+                  after it is approved. Saying "Schedule" there would be the
+                  same lie the disabled Post Now toggle avoids. */}
+              {creatorHoldActive ? "Publish no earlier than" : "Schedule"}
             </label>
             {/* Post Now — short-circuits scheduling for immediate publish.
                 Useful for app-review screencasts (no waiting) and demos.
@@ -3395,16 +4253,31 @@ export function PlannerSlideout({
                     That guarantees ≥30 s clear of the backend min buffer
                     (and ≥0 s clear after truncation) in every case.
                   - Warmup needs 5 min of lead time — disable it on Post Now. */}
+            {/* R3: a held post IGNORES postNow. The server computes
+                `needsLeadTime = willRunWarmup || needsApproval` and forces a
+                5-minute floor, so with approval on, "Post now" would sit right
+                above the approval toggle and visibly not post now. Disable it
+                (and drop any prior postNow intent) instead of letting it lie. */}
             <label
               htmlFor="post-now-switch"
-              className="flex items-center gap-2 text-xs font-medium text-themed-muted cursor-pointer select-none"
+              className={`flex items-center gap-2 text-xs font-medium select-none ${
+                creatorHoldActive
+                  ? "text-themed-dim cursor-not-allowed opacity-60"
+                  : "text-themed-muted cursor-pointer"
+              }`}
               data-testid="post-now-toggle"
+              title={
+                creatorHoldActive
+                  ? "Unavailable while this post requires approval — it publishes after you approve it."
+                  : undefined
+              }
             >
               <Clock className="w-3 h-3 text-blue-500" />
               <span>Post now</span>
               <Toggle
                 id="post-now-switch"
-                checked={postNowMode}
+                disabled={creatorHoldActive}
+                checked={postNowMode && !creatorHoldActive}
                 onChange={(on) => {
                   if (on) {
                     // Round up to the next minute mark at least 15 s
@@ -3444,6 +4317,47 @@ export function PlannerSlideout({
             minLeadMinutes={runWarmup ? 5 : 0}
           />
         </div>
+
+        {/* ─── Require approval — the creator's own pre-publish hold ──────────
+            ON BY DEFAULT for a post that does not exist yet. The post is held
+            at "Pending approval" with no publish job until it is released,
+            either here in the app or by whoever holds its review link.
+
+            `checked` is `effectiveRequireApproval`, NOT the raw `requireApproval`
+            state: this form also renders for a planner-created DRAFT row
+            (`isBlankDraftMode` — a real ScheduledPost with no targets yet), and
+            that row has a persisted column. Reading the local default-ON state
+            there is the owner's three-times-reported bug — the control showed
+            green while the column said null.
+
+            onChange PATCHes immediately once a row exists (see
+            `handleRequireApprovalChange`), so closing the slide-out without
+            pressing Schedule cannot lose the change.
+
+            Hidden when a BRAND owns approval on the selected campaign: there
+            the brand's setting decides and this flag is never read
+            (lib/approval/gate.ts), so the control would do nothing.
+
+            testId is `creator-require-approval-toggle`, NOT
+            `require-approval-toggle` — that one belongs to the brand-side
+            ApprovalModeCard and is asserted in its own test. It also stays
+            distinct from the existing-post view's
+            `existing-creator-require-approval-toggle`: the two are rendered by
+            MUTUALLY EXCLUSIVE branches (see the SlideoutPanel body — a post is
+            either blank-draft/new → this form, or filled → renderExistingPost),
+            and keeping the ids apart is what stops a test from passing against
+            the control it did not mean to assert. */}
+        {!brandApprovalManaged && (
+          <Toggle
+            checked={effectiveRequireApproval}
+            onChange={handleRequireApprovalChange}
+            disabled={!!existingPost && isSavingRequireApproval}
+            tone="emerald"
+            testId="creator-require-approval-toggle"
+            label="Require approval before publishing"
+            description="Hold this post at Pending approval. It won't publish until you approve it here, or someone approves it through this post's review link."
+          />
+        )}
 
         {/* (hidden: auto-warmup feature disabled in UI — "Run warmup before
             posting" toggle removed. Original JSX preserved below for recovery;
@@ -3578,11 +4492,16 @@ export function PlannerSlideout({
                 }))
               }
               videoDurationSec={videoDurationSec}
-              onValidityChange={({ tooLong }) =>
+              onValidityChange={({ tooLong, capabilityUnavailable }) => {
                 setTiktokTooLongByAccount((prev) =>
                   prev[acc.id] === tooLong ? prev : { ...prev, [acc.id]: tooLong },
-                )
-              }
+                );
+                setTiktokCapabilityUnavailable((prev) =>
+                  prev[acc.id] === capabilityUnavailable
+                    ? prev
+                    : { ...prev, [acc.id]: capabilityUnavailable },
+                );
+              }}
             />
           ))}
 

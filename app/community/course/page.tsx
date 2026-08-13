@@ -2,16 +2,63 @@
 
 /**
  * Community leader Course builder. Create courses → modules → lessons,
- * publish, and fill each lesson's independent content slots (signed Supabase
- * upload for video/PDF, inline textarea for text). Editorial/flat styling.
+ * publish, and fill each lesson's independent content slots (signed S3 upload
+ * for video/PDF, inline textarea for text). Editorial/flat styling.
  * Backed by /api/community/courses/*.
+ *
+ * Video/PDF uploads go through `lib/upload/lesson-upload`, which picks a single
+ * presigned PUT or concurrent S3 multipart by size — so a lesson can carry a
+ * file far past the 5 GB ceiling one PUT is capped at, with real progress and a
+ * real cancel. (Storage has been S3, not Supabase, for a long time; this
+ * docblock said otherwise.)
  *
  * MULTI-FORMAT (owner 2026-07-24): a lesson is no longer ONE of video/PDF/
  * text — it may carry any combination of the three. `contentType` is gone;
  * presence is derived server-side and projected as hasVideo/hasPdf/hasText.
  */
-import { useCallback, useEffect, useState } from "react";
-import { GraduationCap, Plus, Trash2, Upload, Loader2, Eye, EyeOff, Pencil } from "lucide-react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import {
+  GraduationCap,
+  Plus,
+  Trash2,
+  Loader2,
+  Eye,
+  EyeOff,
+  Pencil,
+  GripVertical,
+  X,
+} from "lucide-react";
+import {
+  DndContext,
+  DragOverlay,
+  closestCenter,
+  PointerSensor,
+  KeyboardSensor,
+  useSensor,
+  useSensors,
+  type Announcements,
+  type DragEndEvent,
+  type DragStartEvent,
+} from "@dnd-kit/core";
+import {
+  SortableContext,
+  useSortable,
+  sortableKeyboardCoordinates,
+  verticalListSortingStrategy,
+  arrayMove,
+} from "@dnd-kit/sortable";
+import { CSS } from "@dnd-kit/utilities";
+import {
+  OrgResourcePicker,
+  useOrgResourceCatalog,
+  type OrgResourceOpt,
+} from "@/components/org/OrgResourcePicker";
+import {
+  LessonAttachmentSlot,
+  type UploadProgress,
+} from "@/components/community/LessonAttachmentSlot";
+import { uploadLessonFile } from "@/lib/upload/lesson-upload";
+import { isUploadCancelled } from "@/lib/upload/multipart-upload";
 
 interface Resource {
   label: string;
@@ -34,6 +81,7 @@ interface Lesson {
   // it gains content — a normal to-do state, not an error (24 of 35
   // production lessons are empty today).
   isEmpty: boolean;
+  orgResources?: { id: string; kind: string; title: string }[];
 }
 interface CourseModule {
   id: string;
@@ -65,10 +113,158 @@ async function api(url: string, method: string, body?: unknown) {
   return res.json();
 }
 
+/**
+ * Pure reorder math, shared by the module and lesson drags — given the
+ * CURRENTLY RENDERED order (exactly what the SortableContext's `items` list is
+ * built from) and a drag's active/over ids, return the resulting order with
+ * dense `sortOrder` (0..n-1, mirroring the server's own numbering so the
+ * optimistic state and the server agree without a refetch).
+ *
+ * Returns null for a no-op drag (dropped on itself, or either id is missing
+ * from `current` — e.g. a stale event after a reload). Callers MUST treat null
+ * as "do nothing", not as an empty order: sending an empty list would 409.
+ *
+ * Mirrors `computeStepReorder` in app/community/roadmap/page.tsx, minus the
+ * week-adoption rule — there is no cross-container move here (see
+ * `ModuleBlock`'s own DndContext), so nothing changes parent.
+ */
+export function computeReorder<T extends { id: string; sortOrder: number }>(
+  current: T[],
+  activeId: string,
+  overId: string,
+): T[] | null {
+  const oldIndex = current.findIndex((x) => x.id === activeId);
+  const newIndex = current.findIndex((x) => x.id === overId);
+  if (oldIndex === -1 || newIndex === -1 || oldIndex === newIndex) return null;
+  return arrayMove(current, oldIndex, newIndex).map((x, i) => ({ ...x, sortOrder: i }));
+}
+
+/**
+ * Order two sibling rows the way the SERVER does — `sortOrder`, then creation
+ * order as the tie-break. This is the client mirror of MODULE_ORDER_BY /
+ * LESSON_ORDER_BY in lib/community/courses.ts and exists for the same reason:
+ * `sortOrder` defaults to 0, so every row created before this feature shipped
+ * shares it, and a bare `a.sortOrder - b.sortOrder` sort leaves those rows in
+ * whatever order they happened to arrive in. Ties would then render
+ * unpredictably, and a drag computed against an unstable rendering persists an
+ * order the leader never saw.
+ *
+ * `id` is a cuid (monotonic in creation time), which is exactly what the server
+ * falls back to, so both sides break a tie identically.
+ */
+export function byDisplayOrder<T extends { id: string; sortOrder: number }>(a: T, b: T): number {
+  return a.sortOrder - b.sortOrder || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+}
+
+/**
+ * dnd-kit's DEFAULT screen-reader announcements read raw ids ("Draggable item
+ * cm123 was moved over droppable area cm456.") — meaningless to anyone not
+ * staring at the database. Substitute each row's own title. Exported (pure,
+ * items-in / Announcements-out) so the substitution is directly testable
+ * without a live screen reader. `noun` distinguishes the two lists ("section"
+ * vs "lesson") in the fallback text.
+ */
+export function announcementsFor(
+  items: { id: string; title: string }[],
+  noun: string,
+): Announcements {
+  const titleOf = (id: string | number) =>
+    items.find((x) => x.id === String(id))?.title ?? noun;
+  return {
+    onDragStart({ active }) {
+      return `Picked up "${titleOf(active.id)}". Use arrow keys to move, space to drop, escape to cancel.`;
+    },
+    onDragOver({ active, over }) {
+      if (over && over.id !== active.id) {
+        return `"${titleOf(active.id)}" is now near "${titleOf(over.id)}".`;
+      }
+      return `"${titleOf(active.id)}" is back in its original position.`;
+    },
+    onDragEnd({ active, over }) {
+      if (over) return `"${titleOf(active.id)}" was dropped near "${titleOf(over.id)}".`;
+      return `"${titleOf(active.id)}" was dropped.`;
+    },
+    onDragCancel({ active }) {
+      return `Reordering "${titleOf(active.id)}" was cancelled.`;
+    },
+  };
+}
+
+/** dnd-kit sensors shared by both lists. The PointerSensor's 6px activation
+ *  distance keeps a plain CLICK on the grip from starting a drag, and the
+ *  KeyboardSensor wires Tab + Space/Enter (pick up / drop) + arrow keys, so
+ *  reordering is never mouse-only. */
+function useReorderSensors() {
+  return useSensors(
+    useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
+    useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
+  );
+}
+
+/** The shared grip. `-m-2.5 p-2.5` grows the real tap target to ~44×44 around a
+ *  16px icon WITHOUT growing the visible row — the negative margin exactly
+ *  cancels the padding's footprint in the flex row (the roadmap builder's
+ *  convention). `touch-none` stops the browser scrolling the page instead of
+ *  starting the drag on touch. */
+function DragHandle({
+  label,
+  setActivatorNodeRef,
+  attributes,
+  listeners,
+}: {
+  label: string;
+  setActivatorNodeRef: (el: HTMLElement | null) => void;
+  attributes: React.HTMLAttributes<HTMLElement>;
+  listeners: Record<string, unknown> | undefined;
+}) {
+  return (
+    <button
+      type="button"
+      ref={setActivatorNodeRef}
+      {...attributes}
+      {...listeners}
+      aria-label={label}
+      // `text-themed-muted`, not `-dim`: this is a primary affordance the
+      // leader has to NOTICE (the roadmap builder's grip uses the same token).
+      // At `-dim` it reads as decoration on both themes.
+      className="-m-2.5 shrink-0 touch-none cursor-grab rounded p-2.5 text-themed-muted hover:text-themed active:cursor-grabbing"
+    >
+      <GripVertical className="h-4 w-4" />
+    </button>
+  );
+}
+
+/** The dismissible banner shown when a reorder's PUT fails — by the time it
+ *  renders the optimistic move has ALREADY been rolled back, so the list the
+ *  leader is looking at is the truth again. */
+function ReorderError({ message, onDismiss }: { message: string; onDismiss: () => void }) {
+  return (
+    <div
+      role="alert"
+      className="mb-3 flex items-center justify-between gap-3 rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-500"
+    >
+      <span>{message}</span>
+      <button
+        onClick={onDismiss}
+        aria-label="Dismiss reorder error"
+        className="shrink-0 rounded p-0.5 hover:opacity-70"
+      >
+        <X className="h-3.5 w-3.5" />
+      </button>
+    </div>
+  );
+}
+
 export default function CourseBuilderPage() {
   const [courses, setCourses] = useState<Course[]>([]);
   const [loading, setLoading] = useState(true);
   const [newCourse, setNewCourse] = useState("");
+  // Hoisted ONE level above every lesson row (mirrors the roadmap builder's
+  // `resourceCatalog` prop-threading, app/community/roadmap/page.tsx) — each
+  // `LessonRow` used to call `useOrgResourceCatalog()` itself, firing one
+  // `GET /api/org/resources?all=1` PER LESSON (35+ identical requests on a
+  // real course). Fetched once here and threaded down instead.
+  const { resources: resourceCatalog } = useOrgResourceCatalog();
 
   const reload = useCallback(async () => {
     try {
@@ -128,15 +324,76 @@ export default function CourseBuilderPage() {
 
       <div className="space-y-6">
         {courses.map((course) => (
-          <CourseCard key={course.id} course={course} onChange={reload} />
+          <CourseCard
+            key={course.id}
+            course={course}
+            onChange={reload}
+            resourceCatalog={resourceCatalog}
+          />
         ))}
       </div>
     </div>
   );
 }
 
-function CourseCard({ course, onChange }: { course: Course; onChange: () => void }) {
+function CourseCard({
+  course,
+  onChange,
+  resourceCatalog,
+}: {
+  course: Course;
+  onChange: () => void;
+  resourceCatalog: OrgResourceOpt[];
+}) {
   const [newModule, setNewModule] = useState("");
+  // The module order is LOCAL so a drag can repaint instantly and be rolled
+  // back if the PUT fails. Re-seeded from props whenever the parent reloads —
+  // the server stays the source of truth, this is only ever ahead of it for
+  // the duration of one in-flight request.
+  const [modules, setModules] = useState(course.modules);
+  const [reorderError, setReorderError] = useState<string | null>(null);
+  useEffect(() => setModules(course.modules), [course.modules]);
+
+  const sensors = useReorderSensors();
+  const [activeDragId, setActiveDragId] = useState<string | null>(null);
+  // Sorted defensively rather than trusting the API's order — see
+  // `byDisplayOrder`. This is what the SortableContext's `items` is built from,
+  // so the drag math and the rendering can never disagree.
+  const sorted = useMemo(() => [...modules].sort(byDisplayOrder), [modules]);
+  // Stable identity across a drag's own re-renders (activeDragId flipping for
+  // the DragOverlay). A fresh `announcements` object every render was observed
+  // on the roadmap builder to INTERRUPT an in-progress KeyboardSensor drag, so
+  // this isn't just tidiness.
+  const announcements = useMemo(() => announcementsFor(modules, "section"), [modules]);
+
+  function handleDragEnd(event: DragEndEvent) {
+    setActiveDragId(null);
+    const { active, over } = event;
+    if (!over) return;
+    const next = computeReorder(sorted, String(active.id), String(over.id));
+    if (!next) return;
+
+    const previous = modules;
+    setModules(next); // optimistic
+    setReorderError(null);
+
+    // ONE bulk write of the COMPLETE order (never N per-item PATCHes) — that
+    // completeness is what makes two leaders dragging at once resolve to one
+    // of the two orders in full rather than an interleaved third. The dense
+    // 0..n-1 numbering `computeReorder` produced is exactly what the server
+    // writes, so there is nothing to reconcile on success.
+    api("/api/community/courses/modules/reorder", "PUT", {
+      courseId: course.id,
+      moduleIds: next.map((m) => m.id),
+    }).catch((err: unknown) => {
+      setModules(previous); // roll back — never silently keep a lie on screen
+      setReorderError(
+        err instanceof Error
+          ? err.message
+          : "Couldn't save the new section order — reload and try again.",
+      );
+    });
+  }
 
   return (
     <section className="rounded-2xl surface-card p-5">
@@ -171,10 +428,63 @@ function CourseCard({ course, onChange }: { course: Course; onChange: () => void
         </div>
       </div>
 
-      <div className="mt-4 space-y-4">
-        {course.modules.map((m) => (
-          <ModuleBlock key={m.id} module={m} onChange={onChange} />
-        ))}
+      <div className="mt-4">
+        {reorderError && (
+          <ReorderError message={reorderError} onDismiss={() => setReorderError(null)} />
+        )}
+        {/* Modules get their OWN DndContext, and each module's lessons get
+            another one inside it (see ModuleBlock). Nesting the contexts —
+            rather than the roadmap builder's single flat list — is what makes
+            a lesson undraggable into a different module: the lesson sortable
+            simply isn't registered in any context that contains another
+            module's lessons. Cross-module moves are re-parenting, not
+            reordering, and were not asked for. */}
+        <DndContext
+          sensors={sensors}
+          collisionDetection={closestCenter}
+          onDragStart={(e: DragStartEvent) => setActiveDragId(String(e.active.id))}
+          onDragEnd={handleDragEnd}
+          onDragCancel={() => setActiveDragId(null)}
+          accessibility={{ announcements }}
+        >
+          <SortableContext
+            items={sorted.map((m) => m.id)}
+            strategy={verticalListSortingStrategy}
+          >
+            <div className="space-y-4">
+              {sorted.map((m) => (
+                <SortableModuleBlock
+                  key={m.id}
+                  module={m}
+                  onChange={onChange}
+                  resourceCatalog={resourceCatalog}
+                />
+              ))}
+            </div>
+          </SortableContext>
+          {/* The lifted preview that follows the pointer/keyboard focus above
+              everything else — without it the dragged block is just a faint
+              ghost blending into whatever it passes over. */}
+          <DragOverlay>
+            {activeDragId
+              ? (() => {
+                  const m = sorted.find((x) => x.id === activeDragId);
+                  return m ? (
+                    <div
+                      data-dnd-id={m.id}
+                      className="flex items-center gap-2 rounded-xl border border-themed surface-card px-4 py-3 shadow-2xl ring-1 ring-[var(--color-primary)]/50"
+                    >
+                      <GripVertical className="h-4 w-4 shrink-0 text-themed-dim" />
+                      <span className="truncate text-sm font-semibold text-themed">{m.title}</span>
+                      <span className="shrink-0 text-xs text-themed-muted">
+                        {m.lessons.length} lesson{m.lessons.length === 1 ? "" : "s"}
+                      </span>
+                    </div>
+                  ) : null;
+                })()
+              : null}
+          </DragOverlay>
+        </DndContext>
       </div>
 
       <div className="mt-4 flex gap-2">
@@ -200,7 +510,81 @@ function CourseCard({ course, onChange }: { course: Course; onChange: () => void
   );
 }
 
-function ModuleBlock({ module: mod, onChange }: { module: CourseModule; onChange: () => void }) {
+/**
+ * Wraps `ModuleBlock` with dnd-kit's sortable wiring. `setNodeRef` + the
+ * transform/transition go on the whole block (so it slides during a drag);
+ * `listeners`/`attributes` go ONLY on the dedicated grip via
+ * `setActivatorNodeRef` — dnd-kit's documented drag-handle pattern. That
+ * separation is load-bearing here: the block header already holds a rename
+ * button and a delete button, and making the whole row draggable would fight
+ * both of them.
+ */
+function SortableModuleBlock({
+  module: mod,
+  onChange,
+  resourceCatalog,
+}: {
+  module: CourseModule;
+  onChange: () => void;
+  resourceCatalog: OrgResourceOpt[];
+}) {
+  const {
+    attributes,
+    listeners,
+    setNodeRef,
+    setActivatorNodeRef,
+    transform,
+    transition,
+    isDragging,
+  } = useSortable({ id: mod.id });
+
+  return (
+    <div
+      ref={setNodeRef}
+      style={{
+        transform: CSS.Transform.toString(transform),
+        transition,
+        // The DragOverlay is the "real" visual during a drag; this is just the
+        // left-behind placeholder marking where the module WAS, so it stays
+        // faint rather than competing with the overlay.
+        opacity: isDragging ? 0.4 : 1,
+      }}
+      data-dnd-id={mod.id}
+      // `data-dnd-id` is ALSO on the DragOverlay preview (dnd-kit derives the
+      // keyboard sensor's collision rect from the overlay node, so the preview
+      // must measure as the row it previews). `data-dnd-row` is therefore what
+      // identifies a REAL row — tests read visible order from it without
+      // double-counting the in-flight preview.
+      data-dnd-row="module"
+    >
+      <ModuleBlock
+        module={mod}
+        onChange={onChange}
+        resourceCatalog={resourceCatalog}
+        dragHandle={
+          <DragHandle
+            label={`Reorder section "${mod.title}"`}
+            setActivatorNodeRef={setActivatorNodeRef}
+            attributes={attributes}
+            listeners={listeners}
+          />
+        }
+      />
+    </div>
+  );
+}
+
+function ModuleBlock({
+  module: mod,
+  onChange,
+  resourceCatalog,
+  dragHandle,
+}: {
+  module: CourseModule;
+  onChange: () => void;
+  resourceCatalog: OrgResourceOpt[];
+  dragHandle?: React.ReactNode;
+}) {
   const [newLesson, setNewLesson] = useState("");
   // Inline rename — mirrors LessonRow's edit pattern (PATCH the title, falling
   // back to the current title on an emptied/whitespace-only input so a stray
@@ -208,6 +592,41 @@ function ModuleBlock({ module: mod, onChange }: { module: CourseModule; onChange
   // empty title with 400 as a second line of defense).
   const [editing, setEditing] = useState(false);
   const [title, setTitle] = useState(mod.title);
+
+  // Lesson order is local + optimistic for exactly the same reason the module
+  // order is, one level up.
+  const [lessons, setLessons] = useState(mod.lessons);
+  const [reorderError, setReorderError] = useState<string | null>(null);
+  useEffect(() => setLessons(mod.lessons), [mod.lessons]);
+
+  const sensors = useReorderSensors();
+  const [activeDragId, setActiveDragId] = useState<string | null>(null);
+  const sorted = useMemo(() => [...lessons].sort(byDisplayOrder), [lessons]);
+  const announcements = useMemo(() => announcementsFor(lessons, "lesson"), [lessons]);
+
+  function handleLessonDragEnd(event: DragEndEvent) {
+    setActiveDragId(null);
+    const { active, over } = event;
+    if (!over) return;
+    const next = computeReorder(sorted, String(active.id), String(over.id));
+    if (!next) return;
+
+    const previous = lessons;
+    setLessons(next); // optimistic
+    setReorderError(null);
+
+    api("/api/community/courses/lessons/reorder", "PUT", {
+      moduleId: mod.id,
+      lessonIds: next.map((l) => l.id),
+    }).catch((err: unknown) => {
+      setLessons(previous); // roll back
+      setReorderError(
+        err instanceof Error
+          ? err.message
+          : "Couldn't save the new lesson order — reload and try again.",
+      );
+    });
+  }
 
   async function saveTitle() {
     await api(`/api/community/courses/modules/${mod.id}`, "PATCH", {
@@ -220,6 +639,7 @@ function ModuleBlock({ module: mod, onChange }: { module: CourseModule; onChange
   return (
     <div className="rounded-xl border border-themed p-4">
       <div className="flex items-center justify-between gap-2">
+        {dragHandle}
         {editing ? (
           <div className="flex flex-1 items-center gap-2">
             <input
@@ -277,11 +697,51 @@ function ModuleBlock({ module: mod, onChange }: { module: CourseModule; onChange
         </button>
       </div>
 
-      <ul className="mt-3 space-y-2">
-        {mod.lessons.map((l) => (
-          <LessonRow key={l.id} lesson={l} onChange={onChange} />
-        ))}
-      </ul>
+      {reorderError && (
+        <div className="mt-3">
+          <ReorderError message={reorderError} onDismiss={() => setReorderError(null)} />
+        </div>
+      )}
+      {/* This module's OWN DndContext — nested inside the course's module
+          context. Each one only ever contains its own lessons, which is what
+          structurally prevents a lesson being dropped into another module. */}
+      <DndContext
+        sensors={sensors}
+        collisionDetection={closestCenter}
+        onDragStart={(e: DragStartEvent) => setActiveDragId(String(e.active.id))}
+        onDragEnd={handleLessonDragEnd}
+        onDragCancel={() => setActiveDragId(null)}
+        accessibility={{ announcements }}
+      >
+        <SortableContext items={sorted.map((l) => l.id)} strategy={verticalListSortingStrategy}>
+          <ul className="mt-3 space-y-2">
+            {sorted.map((l) => (
+              <SortableLessonRow
+                key={l.id}
+                lesson={l}
+                onChange={onChange}
+                resourceCatalog={resourceCatalog}
+              />
+            ))}
+          </ul>
+        </SortableContext>
+        <DragOverlay>
+          {activeDragId
+            ? (() => {
+                const l = sorted.find((x) => x.id === activeDragId);
+                return l ? (
+                  <div
+                    data-dnd-id={l.id}
+                    className="flex items-center gap-2 rounded-lg surface-secondary px-3 py-3 shadow-2xl ring-1 ring-[var(--color-primary)]/50"
+                  >
+                    <GripVertical className="h-4 w-4 shrink-0 text-themed-dim" />
+                    <span className="truncate text-sm text-themed">{l.title}</span>
+                  </div>
+                ) : null;
+              })()
+            : null}
+        </DragOverlay>
+      </DndContext>
 
       <div className="mt-3 flex gap-2">
         <input
@@ -306,14 +766,111 @@ function ModuleBlock({ module: mod, onChange }: { module: CourseModule; onChange
   );
 }
 
-function LessonRow({ lesson, onChange }: { lesson: Lesson; onChange: () => void }) {
-  const [uploadingVideo, setUploadingVideo] = useState(false);
-  const [uploadingPdf, setUploadingPdf] = useState(false);
+/**
+ * Wraps `LessonRow` with dnd-kit's sortable wiring — same handle-only pattern
+ * as `SortableModuleBlock`. The row already carries a pencil and a trash
+ * button; attaching the drag listeners to the row itself would intercept both,
+ * which is exactly why the listeners live on a dedicated grip instead.
+ *
+ * The `<li>` moves here from `LessonRow` so the sortable node IS the list item
+ * (dnd-kit measures the node it refs, and a wrapper around the li would
+ * measure the wrong box).
+ */
+function SortableLessonRow({
+  lesson,
+  onChange,
+  resourceCatalog,
+}: {
+  lesson: Lesson;
+  onChange: () => void;
+  resourceCatalog: OrgResourceOpt[];
+}) {
+  const {
+    attributes,
+    listeners,
+    setNodeRef,
+    setActivatorNodeRef,
+    transform,
+    transition,
+    isDragging,
+  } = useSortable({ id: lesson.id });
+
+  return (
+    <li
+      ref={setNodeRef}
+      style={{
+        transform: CSS.Transform.toString(transform),
+        transition,
+        opacity: isDragging ? 0.4 : 1,
+      }}
+      data-dnd-id={lesson.id}
+      data-dnd-row="lesson"
+      className="space-y-2 rounded-lg surface-secondary p-3"
+    >
+      <LessonRow
+        lesson={lesson}
+        onChange={onChange}
+        resourceCatalog={resourceCatalog}
+        dragHandle={
+          <DragHandle
+            label={`Reorder lesson "${lesson.title}"`}
+            setActivatorNodeRef={setActivatorNodeRef}
+            attributes={attributes}
+            listeners={listeners}
+          />
+        }
+      />
+    </li>
+  );
+}
+
+function LessonRow({
+  lesson,
+  onChange,
+  resourceCatalog: catalog,
+  dragHandle,
+}: {
+  lesson: Lesson;
+  onChange: () => void;
+  resourceCatalog: OrgResourceOpt[];
+  dragHandle?: React.ReactNode;
+}) {
+  // An in-flight upload, or null. Carries the live percentage AND the
+  // controller that cancels it — a multi-GB upload with no feedback and no way
+  // out is unusable, and both facts belong to the same moment.
+  const [videoUpload, setVideoUpload] = useState<UploadProgress>(null);
+  const [pdfUpload, setPdfUpload] = useState<UploadProgress>(null);
   const [editing, setEditing] = useState(false);
   const [title, setTitle] = useState(lesson.title);
   const [desc, setDesc] = useState(lesson.description ?? "");
   const [text, setText] = useState(lesson.textContent ?? "");
   const [error, setError] = useState<string | null>(null);
+  const [orgResourceIds, setOrgResourceIds] = useState<string[]>(
+    (lesson.orgResources ?? []).map((r) => r.id),
+  );
+  const [savingResources, setSavingResources] = useState(false);
+
+  // Keep local selection in sync when the parent reloads the lesson tree.
+  useEffect(() => {
+    setOrgResourceIds((lesson.orgResources ?? []).map((r) => r.id));
+  }, [lesson.orgResources]);
+
+  async function saveOrgResources(ids: string[]) {
+    setOrgResourceIds(ids);
+    setSavingResources(true);
+    setError(null);
+    try {
+      await api(`/api/community/courses/lessons/${lesson.id}`, "PATCH", {
+        orgResourceIds: ids,
+      });
+      onChange();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Couldn't update resources");
+      setOrgResourceIds((lesson.orgResources ?? []).map((r) => r.id));
+    } finally {
+      setSavingResources(false);
+    }
+  }
 
   async function save() {
     setError(null);
@@ -338,27 +895,30 @@ function LessonRow({ lesson, onChange }: { lesson: Lesson; onChange: () => void 
     setError(null);
   }
 
-  // Upload a video or PDF: signed PUT to Supabase, then PATCH the matching
-  // path. The two slots are fully independent — uploading one never touches
-  // the other, and neither sends the retired `contentType` discriminator.
+  // Upload a video or PDF to S3, then PATCH the matching path onto the lesson.
+  // The two slots are fully independent — uploading one never touches the
+  // other, and neither sends the retired `contentType` discriminator.
+  //
+  // `uploadLessonFile` picks the transport by size: a small file takes the
+  // single presigned PUT this always used, while anything larger goes through
+  // concurrent S3 multipart. That is what lets a lesson carry a file far past
+  // the 5 GB ceiling a single PUT is capped at, and it is also where the
+  // progress and cancel below come from — the old plain `fetch` PUT could
+  // report neither.
   async function uploadFile(file: File, kind: "video" | "pdf") {
-    const setUploading = kind === "video" ? setUploadingVideo : setUploadingPdf;
-    setUploading(true);
+    const setUpload = kind === "video" ? setVideoUpload : setPdfUpload;
+    const controller = new AbortController();
+    setUpload({ pct: 0, controller });
     setError(null);
     try {
-      const ext = file.name.split(".").pop()?.toLowerCase();
-      const fallbackType = kind === "pdf" ? "application/pdf" : "video/mp4";
-      const { uploadUrl, path } = await api(
-        `/api/community/courses/lessons/${lesson.id}/upload-url`,
-        "POST",
-        { contentType: file.type || fallbackType, ext },
-      );
-      const put = await fetch(uploadUrl, {
-        method: "PUT",
-        body: file,
-        headers: { "Content-Type": file.type || fallbackType },
+      const { path } = await uploadLessonFile(lesson.id, file, kind, {
+        signal: controller.signal,
+        onProgress: (pct) => setUpload((s) => (s ? { ...s, pct } : s)),
+        // Last byte sent; the server is now assembling the parts. Flips the
+        // pill from a stalled "100%" to "Finishing up…" so a slow finalize
+        // reads as progress rather than a hang.
+        onFinalizing: () => setUpload((s) => (s ? { ...s, pct: 100, finalizing: true } : s)),
       });
-      if (!put.ok) throw new Error("Upload failed");
       if (kind === "video") {
         const durationSec = await readDuration(file).catch(() => null);
         await api(`/api/community/courses/lessons/${lesson.id}`, "PATCH", {
@@ -370,9 +930,14 @@ function LessonRow({ lesson, onChange }: { lesson: Lesson; onChange: () => void 
       }
       onChange();
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Upload failed");
+      // A cancel is the user getting what they asked for, not a failure. The
+      // uploader has already aborted the multipart upload server-side by the
+      // time this lands, so there is nothing to report and nothing to clean up.
+      if (!isUploadCancelled(e)) {
+        setError(e instanceof Error ? e.message : "Upload failed");
+      }
     } finally {
-      setUploading(false);
+      setUpload(null);
     }
   }
 
@@ -424,12 +989,13 @@ function LessonRow({ lesson, onChange }: { lesson: Lesson; onChange: () => void 
   // row is now ALWAYS rendered; `editing` only toggles the title input and
   // the description/text fields + Save/Cancel underneath it.
   return (
-    <li className="space-y-2 rounded-lg surface-secondary p-3">
+    <>
       {/* flex-wrap (not a single fixed row): at narrow widths the title,
           badge, and action icons can each take their own line instead of
           crushing the title down to a handful of characters via `truncate`. */}
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
+          {dragHandle}
           {editing ? (
             <input
               value={title}
@@ -508,67 +1074,27 @@ function LessonRow({ lesson, onChange }: { lesson: Lesson; onChange: () => void 
           its own (never a mutually-exclusive switch). ALWAYS visible, even
           while editing title/description/text (see note above). */}
       <div className="flex flex-wrap items-center gap-2">
-        <div className="inline-flex items-center gap-1.5 rounded-lg surface-card px-2 py-1 text-[11px]">
-          <span className="font-medium text-themed-muted">{lesson.hasVideo ? "Video ✓" : "No video"}</span>
-          <label className="inline-flex cursor-pointer items-center gap-1 text-themed-muted hover:text-themed">
-            {uploadingVideo ? (
-              <Loader2 className="h-3.5 w-3.5 animate-spin" />
-            ) : (
-              <Upload className="h-3.5 w-3.5" />
-            )}
-            {lesson.hasVideo ? "Replace" : "Upload"}
-            <input
-              type="file"
-              accept="video/*"
-              className="hidden"
-              disabled={uploadingVideo}
-              onChange={(e) => {
-                const f = e.target.files?.[0];
-                if (f) void uploadFile(f, "video");
-              }}
-            />
-          </label>
-          {lesson.hasVideo && (
-            <button
-              onClick={() => void removeVideo()}
-              className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center -my-2 rounded text-red-400/70 hover:text-red-400 focus-visible:ring-2 focus-visible:ring-[var(--color-primary)]/40"
-              aria-label="Remove video"
-            >
-              <Trash2 className="h-3 w-3" />
-            </button>
-          )}
-        </div>
+        <LessonAttachmentSlot
+          kind="video"
+          label="Video"
+          noun="video"
+          accept="video/*"
+          filled={lesson.hasVideo}
+          upload={videoUpload}
+          onPick={(f) => void uploadFile(f, "video")}
+          onRemove={() => void removeVideo()}
+        />
 
-        <div className="inline-flex items-center gap-1.5 rounded-lg surface-card px-2 py-1 text-[11px]">
-          <span className="font-medium text-themed-muted">{lesson.hasPdf ? "PDF ✓" : "No PDF"}</span>
-          <label className="inline-flex cursor-pointer items-center gap-1 text-themed-muted hover:text-themed">
-            {uploadingPdf ? (
-              <Loader2 className="h-3.5 w-3.5 animate-spin" />
-            ) : (
-              <Upload className="h-3.5 w-3.5" />
-            )}
-            {lesson.hasPdf ? "Replace" : "Upload"}
-            <input
-              type="file"
-              accept="application/pdf"
-              className="hidden"
-              disabled={uploadingPdf}
-              onChange={(e) => {
-                const f = e.target.files?.[0];
-                if (f) void uploadFile(f, "pdf");
-              }}
-            />
-          </label>
-          {lesson.hasPdf && (
-            <button
-              onClick={() => void removePdf()}
-              className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center -my-2 rounded text-red-400/70 hover:text-red-400 focus-visible:ring-2 focus-visible:ring-[var(--color-primary)]/40"
-              aria-label="Remove PDF"
-            >
-              <Trash2 className="h-3 w-3" />
-            </button>
-          )}
-        </div>
+        <LessonAttachmentSlot
+          kind="pdf"
+          label="PDF"
+          noun="PDF"
+          accept="application/pdf"
+          filled={lesson.hasPdf}
+          upload={pdfUpload}
+          onPick={(f) => void uploadFile(f, "pdf")}
+          onRemove={() => void removePdf()}
+        />
 
         <div className="inline-flex items-center gap-1.5 rounded-lg surface-card px-2 py-1 text-[11px]">
           <span className="font-medium text-themed-muted">{lesson.hasText ? "Text ✓" : "No text"}</span>
@@ -603,7 +1129,19 @@ function LessonRow({ lesson, onChange }: { lesson: Lesson; onChange: () => void 
           </button>
         </div>
       )}
-    </li>
+
+      <div className="border-t border-themed pt-2">
+        <p className="mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-themed-dim">
+          Library resources
+        </p>
+        <OrgResourcePicker
+          resources={catalog}
+          selectedIds={orgResourceIds}
+          onChange={(ids) => void saveOrgResources(ids)}
+          disabled={savingResources}
+        />
+      </div>
+    </>
   );
 }
 

@@ -106,25 +106,47 @@ export async function POST(
   }
 
   try {
-    const { jobId } = await prisma.$transaction(async (tx) => {
-      const updated = await tx.portfolio.update({
-        where: { id: portfolio.id },
+    // Compare-and-set the PENDING/GENERATING guard: the read above happens
+    // OUTSIDE any lock and `limitRegenerate` is a sliding window, not a
+    // mutex, so two concurrent regenerate calls can both pass that read.
+    // `updateMany` with the SAME status precondition re-checked atomically
+    // is the only authoritative gate — `count === 0` means another call won
+    // the race and already flipped this portfolio, so THIS call must not
+    // enqueue a second job.
+    const result = await prisma.$transaction(async (tx) => {
+      const won = await tx.portfolio.updateMany({
+        where: {
+          id: portfolio.id,
+          status: { notIn: ["PENDING", "GENERATING"] },
+        },
         data: {
           briefVersion: { increment: 1 },
           regenerationCount: { increment: 1 },
           status: "GENERATING",
         },
       });
+      if (won.count === 0) {
+        return { won: false as const };
+      }
       const job = await tx.portfolioJob.create({
         data: {
-          portfolioId: updated.id,
+          portfolioId: portfolio.id,
           type: "REGENERATION",
           status: "QUEUED",
           feedback,
         },
       });
-      return { jobId: job.id };
+      return { won: true as const, jobId: job.id };
     });
+
+    if (!result.won) {
+      // Loser of the race — the CAS matched zero rows. Never enqueue.
+      return NextResponse.json(
+        { error: "A generation is already in progress" },
+        { status: 409 },
+      );
+    }
+    const { jobId } = result;
 
     const bullJobId = await enqueuePortfolioJob({
       portfolioId: portfolio.id,

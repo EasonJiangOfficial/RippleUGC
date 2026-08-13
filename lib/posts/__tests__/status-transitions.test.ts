@@ -37,7 +37,14 @@ const USER_ALLOWED: Record<PostStatus, PostStatus[]> = {
   PARTIALLY_PUBLISHED: [],
   FAILED: ["SCHEDULED", "CANCELLED"],
   CANCELLED: [],
-  REJECTED: ["SCHEDULED"],
+  // ─── 2026-07-31: EMPTY, and that is the point ────────────────────────────
+  // Owner: "if a reviewer denied it, it shouldnt be allowed to be scheduled".
+  // `REJECTED → SCHEDULED` used to live here, which meant a bare
+  // `PATCH { status: "SCHEDULED" }` moved a denied post onto the schedule with
+  // nobody re-reviewing it — the re-hold depended entirely on the client ALSO
+  // sending `creatorRequireApproval: true`. The resubmit is now an explicit
+  // route action (`resubmitForReview`) that never consults this matrix.
+  REJECTED: [],
 };
 
 // ─── Worker matrix expectations ──────────────────────────────────────────────
@@ -59,7 +66,7 @@ const WORKER_ALLOWED: Record<PostStatus, PostStatus[]> = {
   PARTIALLY_PUBLISHED: ["PUBLISHED", "FAILED"],
   FAILED: ["SCHEDULED", "CANCELLED"], // user + worker re-enqueue (SCHEDULED) — already in user
   CANCELLED: [], // terminal
-  REJECTED: ["SCHEDULED"], // user move; no worker extras
+  REJECTED: [], // no user move (2026-07-31), and no worker extras
 };
 
 describe("status-transitions — POST_STATUSES enum", () => {
@@ -392,7 +399,13 @@ describe("isValidStatusTransition — representative pairs (regression net)", ()
     ["SCHEDULED", "CANCELLED", "user", true], // cancel
     ["FAILED", "SCHEDULED", "user", true], // retry (via reschedule path — requires new date)
     ["FAILED", "CANCELLED", "user", true], // give up
-    ["REJECTED", "SCHEDULED", "user", true], // fix-and-requeue (re-held by gate if needed)
+    // NOT a user move any more (2026-07-31). Resubmitting a denied post is an
+    // explicit route action that bypasses this matrix and always lands the post
+    // at PENDING_APPROVAL; leaving the edge here let a plain status PATCH put a
+    // denied video back on the schedule unreviewed.
+    ["REJECTED", "SCHEDULED", "user", false],
+    ["REJECTED", "SCHEDULED", "worker", false],
+    ["REJECTED", "CANCELLED", "user", false],
 
     // SECURITY — Auto Feedback (Codex F1/F2): PENDING_APPROVAL is system-owned.
     // A creator can NEVER set it (hold) nor release it (publish past the gate).

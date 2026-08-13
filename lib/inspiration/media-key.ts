@@ -198,3 +198,61 @@ export function mediaKeyFromUrl(postUrl: string): MediaKey | null {
     platform,
   };
 }
+
+// ─── Indexed candidate lookup by postUrl ────────────────────────────────────
+
+/** Toggle the trailing slash on a URL — returns `[as-is, toggled]`. */
+function withSlashVariants(url: string): string[] {
+  return url.endsWith("/") ? [url, url.slice(0, -1)] : [url, `${url}/`];
+}
+
+/**
+ * Build the small, CLOSED set of exact `postUrl` strings that could hold this
+ * media, for an `postUrl IN (...)` probe against `TrendVideo` /
+ * `PublicCreatorVideo` (both carry `@@index([postUrl])` — see the schema).
+ *
+ * WHY EXACT EQUALITY AND NOT `contains`
+ * ─────────────────────────────────────
+ * Two independent reasons, and the second is the load-bearing one:
+ *
+ *  1. Cost. An unanchored `contains` over a ~15k-row `@db.Text` column is a
+ *     full sequential scan with a substring search per row, on a request a
+ *     user is waiting on. An `IN` over ≤8 literals is an index probe.
+ *
+ *  2. CORRECTNESS. Instagram shortcodes are not self-delimiting: `ABC` is a
+ *     PREFIX of `ABCDEF`, so `postUrl contains "ABC"` happily matches
+ *     `https://www.instagram.com/reel/ABCDEF/` — a DIFFERENT video. Attaching
+ *     the wrong reference to someone's post is far worse than paying for a
+ *     scrape we didn't need to make. Exact equality on a full canonical URL
+ *     makes that class of false match structurally impossible.
+ *
+ * Callers MUST still re-verify a returned row by re-normalizing its OWN
+ * `postUrl` through {@link mediaKeyFromUrl} and requiring key equality. This
+ * list is a cheap pre-filter, never the authority: an incomplete variant list
+ * can only cost a MISS (one redundant scrape), never a wrong match.
+ *
+ * Instagram is probed across all four path kinds (`reel` / `reels` / `p` /
+ * `tv`) because which one a row stored depends on which scrape wrote it. For
+ * TikTok / YouTube the stored URL carries segments that can't be rebuilt from
+ * the id alone (TikTok's `@username`), so the REQUEST's own already-canonical
+ * `normalizedUrl` is used rather than a guess.
+ */
+export function canonicalPostUrlCandidates(
+  platform: Platform,
+  platformVideoId: string,
+  normalizedUrl: string,
+): string[] {
+  if (platform === "INSTAGRAM") {
+    const kinds = ["reel", "reels", "p", "tv"] as const;
+    return [
+      ...new Set(
+        kinds.flatMap((kind) =>
+          withSlashVariants(
+            `https://www.instagram.com/${kind}/${platformVideoId}`,
+          ),
+        ),
+      ),
+    ];
+  }
+  return [...new Set(withSlashVariants(normalizedUrl))];
+}

@@ -134,13 +134,16 @@ describe("AlertCard · actions", () => {
     ).toBe("/brand/creators/creator-a");
   });
 
-  it("links to the members page on the community variant (no per-member page exists)", () => {
+  it("deep-links to the community member page on the community variant", () => {
+    // Was `/community/creators` (the bare roster) — the id was dropped while
+    // the button still said "View Creator →". `app/community/creators/[id]`
+    // exists, so the community lens deep-links exactly like the brand one.
     render(
       <AlertCard alert={alert()} variant="community" onMarkRead={noop} onDismiss={noop} />,
     );
     expect(
       screen.getByRole("link", { name: /view creator/i }).getAttribute("href"),
-    ).toBe("/community/creators");
+    ).toBe("/community/creators/creator-a");
   });
 });
 

@@ -8,6 +8,8 @@ import {
   ExternalLink,
   Users,
   Layers,
+  Megaphone,
+  TrendingUp,
 } from "lucide-react";
 import { Badge } from "@/components/ui/Badge";
 import { TikTokIcon, YouTubeIcon } from "@/components/ui/PlatformIcon";
@@ -16,7 +18,7 @@ import {
   proxiedThumbUrl,
   selfHealingThumbUrl,
 } from "@/lib/inspiration/thumbnail-proxy";
-import { formatCompact } from "./format";
+import { formatCompact, formatRelativeDays } from "./format";
 import type {
   AskCitation,
   AskVideoCitation,
@@ -125,11 +127,22 @@ function VideoCitationCard({
             <Play className="h-6 w-6" />
           </div>
         )}
-        {/* Platform glyph overlay */}
+        {/* Platform glyph overlay.
+            `text-white drop-shadow` is correct ONLY over a real thumbnail —
+            it relies on the photo for contrast. In the fallback state the
+            backdrop is `surface-card`, which is near-white in light mode, so
+            a white glyph renders invisible (dark mode hid this: the same
+            markup looks fine on a dark card). Track the same condition the
+            image does so the glyph can never outlive the backdrop it was
+            styled for. */}
         <div className="absolute right-1.5 top-1.5">
           <PlatformGlyph
             platform={citation.platform}
-            className="h-4 w-4 text-white drop-shadow"
+            className={
+              proxied && !broken
+                ? "h-4 w-4 text-white drop-shadow"
+                : "h-4 w-4 text-themed-muted"
+            }
           />
         </div>
         {/* View count footer */}
@@ -245,11 +258,43 @@ function CreatorCitationCard({
           <span className="tabular-nums">{citation.videoCount}</span> videos
         </span>
       </div>
-      {citation.nicheName && (
-        <div>
-          <Badge variant="glass" className="!px-2 !py-0 !text-[10px]">
-            {citation.nicheName}
-          </Badge>
+      {/* Niche + campaign attachment. Both are rendered because the owner's
+          2026-07-29 report turned on exactly this: a creator card showed a
+          "Gambling" niche chip inside the answer to a Phrasly question, and
+          nothing on the card said which campaign (if any) the creator was
+          actually attached to. `campaignName` is optional on the wire — a
+          citation persisted before it shipped simply renders the niche chip
+          alone, as before. */}
+      {(citation.nicheName || citation.campaignName) && (
+        <div className="flex min-w-0 flex-wrap items-center gap-1">
+          {citation.nicheName && (
+            <Badge variant="glass" className="!px-2 !py-0 !text-[10px]">
+              {citation.nicheName}
+            </Badge>
+          )}
+          {citation.campaignName && (
+            // Deliberately NOT styled like the niche chip beside it. Two
+            // identical grey pills reading "Study" and "Phrasly" tell the user
+            // nothing about which is which, and this row exists precisely so a
+            // creator's campaign attachment is unambiguous on screen. The
+            // megaphone glyph + blue tint mark it as the campaign.
+            //
+            // `max-w-full` + `min-w-0` on the pill and `truncate` on an INNER
+            // span, not on the Badge itself: Badge renders `inline-flex`, and
+            // `text-overflow` does not apply to a flex container — a long
+            // campaign name ("Phrasly Q3 Back-To-School Push (Northern
+            // Hemisphere)") overflowed the card edge instead of ellipsizing
+            // until the truncation moved onto a child. Verified at 1440px and
+            // 390px, light and dark.
+            <Badge
+              variant="default"
+              className="!px-2 !py-0 !text-[10px] max-w-full min-w-0 gap-1 border-blue-500/30 bg-blue-500/15 text-blue-700 dark:text-blue-300"
+              title={`Attached to the ${citation.campaignName} campaign`}
+            >
+              <Megaphone className="h-2.5 w-2.5 shrink-0" />
+              <span className="truncate">{citation.campaignName}</span>
+            </Badge>
+          )}
         </div>
       )}
     </a>
@@ -275,6 +320,12 @@ function FormatCitationCard({
   citation,
   baseClasses,
 }: VariantProps<AskFormatCitation>) {
+  // Optional on the wire — citations persisted before 2026-07-31 carry
+  // neither field and simply render without the stat row, as before.
+  const trendingLabel = citation.trendingSince
+    ? formatRelativeDays(citation.trendingSince)
+    : null;
+  const peakViews = citation.peakExampleViews ?? 0;
   return (
     <div id={`cite-${citation.index}`} className={baseClasses + " w-64 shrink-0"}>
       <div className="flex items-start gap-2">
@@ -293,6 +344,28 @@ function FormatCitationCard({
           </p>
         </div>
       </div>
+      {/* Popularity evidence — the numbers a "most popular formats" answer
+          ranks by, on the card so the ranking is verifiable at a glance. */}
+      {(peakViews > 0 || trendingLabel) && (
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-themed-muted">
+          {peakViews > 0 && (
+            <span className="flex items-center gap-1">
+              <Eye className="h-3 w-3 text-themed-dim" />
+              <span className="tabular-nums">{formatCompact(peakViews)}</span>{" "}
+              peak views
+            </span>
+          )}
+          {trendingLabel && (
+            <span
+              className="flex items-center gap-1"
+              title={`Last confirmed trending ${citation.trendingSince?.slice(0, 10)}`}
+            >
+              <TrendingUp className="h-3 w-3 text-themed-dim" />
+              trending {trendingLabel}
+            </span>
+          )}
+        </div>
+      )}
       <div className="flex flex-wrap items-center gap-1">
         {citation.nicheNames.slice(0, 3).map((name) => (
           <Badge
@@ -361,9 +434,15 @@ function FormatExampleThumb({
           <Play className="h-3.5 w-3.5" />
         </div>
       )}
+      {/* Same fallback-contrast rule as the larger card above — white-on-white
+          in light mode whenever the thumbnail is missing or expired. */}
       <PlatformGlyph
         platform={video.platform}
-        className="absolute right-0.5 top-0.5 h-3 w-3 text-white drop-shadow"
+        className={
+          proxied && !broken
+            ? "absolute right-0.5 top-0.5 h-3 w-3 text-white drop-shadow"
+            : "absolute right-0.5 top-0.5 h-3 w-3 text-themed-muted"
+        }
       />
     </a>
   );

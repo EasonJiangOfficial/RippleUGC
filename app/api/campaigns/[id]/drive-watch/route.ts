@@ -22,6 +22,7 @@ import {
   FOLDER_NAME,
   type DriveFolderCheck,
 } from "@/lib/drive/watch-folder-validation";
+import { resolvePostToAccountIds } from "@/lib/drive/post-to-account-ids";
 import { z } from "zod";
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
@@ -298,7 +299,7 @@ export async function POST(
     folderId, folderName, scheduleInterval, scheduleStartTime, customTimes,
     timezone,
     rawFolderId, rawFolderName, readyFolderId, readyFolderName,
-    postToAccountIds, autoApprove,
+    postToAccountIds: submittedPostToAccountIds, autoApprove,
     youtubePrivacy, youtubeCategoryId, youtubeMadeForKids,
     tiktokPrivacyLevel, tiktokAllowComment, tiktokAllowDuet, tiktokAllowStitch,
     tiktokIsBrandOrganic, tiktokIsBrandedContent,
@@ -311,16 +312,28 @@ export async function POST(
   // publishes this campaign's imported videos onto the FOREIGN social account.
   // Mirror the ownership check the normal post routes already enforce
   // (app/api/posts/[id]/route.ts) — reject with 422 and persist NOTHING.
-  const ownedAccounts = await prisma.connectedAccount.findMany({
-    where: { id: { in: postToAccountIds }, userId: userId! },
-    select: { id: true },
+  //
+  // The lookup deliberately does NOT filter on userId: resolvePostToAccountIds
+  // has to tell a FOREIGN row (exists, someone else's → reject) apart from a
+  // GHOST id (no row at all → prune). See lib/drive/post-to-account-ids.ts.
+  const accountRows = await prisma.connectedAccount.findMany({
+    where: { id: { in: submittedPostToAccountIds } },
+    select: { id: true, userId: true },
   });
-  if (ownedAccounts.length !== postToAccountIds.length) {
-    return NextResponse.json(
-      { error: "One or more accounts not found" },
-      { status: 422 },
+  const resolvedAccounts = resolvePostToAccountIds({
+    submittedIds: submittedPostToAccountIds,
+    existingRows: accountRows,
+    callerUserId: userId!,
+  });
+  if (!resolvedAccounts.ok) {
+    return NextResponse.json({ error: resolvedAccounts.error }, { status: 422 });
+  }
+  if (resolvedAccounts.prunedIds.length > 0) {
+    console.warn(
+      `[drive-watch POST ${id}] pruned ${resolvedAccounts.prunedIds.length} stale postToAccountIds (no ConnectedAccount row): ${resolvedAccounts.prunedIds.join(", ")}`,
     );
   }
+  const postToAccountIds = resolvedAccounts.accountIds;
 
   // Build the per-platform defaults object (only include if provided)
   const platformDefaults = {
@@ -500,6 +513,79 @@ const patchSchema = z.object({
   igTrialReelType: z.enum(["manual", "performance"]).nullable().optional(),
 });
 
+// ─── PATCH refusal vocabulary + logging ───────────────────────────────────────
+//
+// PRODUCTION BUG (2026-08): a user pressed "Resume" on the Drive auto-post
+// toggle and got a red "Failed to update status." with nothing else — no code,
+// no reason, no log line. PATCH has TEN distinct refusal paths and every one of
+// them was indistinguishable from the next, from the outside AND from the
+// server's logs. The client half of that is fixed in
+// components/posts/DriveAutoPostSettings.tsx; this half makes the SERVER say
+// which path fired.
+//
+// Two separate vocabularies, on purpose:
+//
+//   `code` (in the RESPONSE body) is the coarse, client-safe tag. The two 404s
+//   — "you don't own this campaign" and "this is an org-root program campaign"
+//   — MUST share one code and one message: the whole point of the neutral 404
+//   is that it is not an enumeration oracle, and a differing `code` would hand
+//   the oracle straight back. Precedent for the field itself:
+//   lib/community/mutation-guard.ts's `read_only_session`.
+//
+//   `reason` (in the SERVER LOG only) is the precise one. It may distinguish
+//   what the response deliberately does not, because it never leaves the server.
+const PATCH_REFUSAL_CODES = {
+  campaignNotFound: "campaign_not_found",
+  watchFolderMissing: "watch_folder_missing",
+  invalidInput: "invalid_input",
+  folderNotSelected: "folder_not_selected",
+  postTargetsRejected: "post_targets_rejected",
+  driveFolderInvalid: "drive_folder_invalid",
+  credentialsChanged: "drive_credentials_changed",
+} as const;
+
+type PatchRefusalCode =
+  (typeof PATCH_REFUSAL_CODES)[keyof typeof PATCH_REFUSAL_CODES];
+
+/**
+ * Log a PATCH refusal and build its response in one call, so a new refusal
+ * path cannot be added silently: the response and the log line come from the
+ * same statement.
+ *
+ * `reason` is the server-only precise tag; `body` is returned verbatim with
+ * `code` merged in. Field NAMES from the submitted body are logged (never
+ * values) — "fields=isActive" is what identifies the pause/resume toggle among
+ * every other caller of this endpoint, and it leaks nothing.
+ */
+function refusePatch(args: {
+  campaignId: string;
+  userId: string | null;
+  status: number;
+  code: PatchRefusalCode;
+  reason: string;
+  body: Record<string, unknown>;
+  fields?: readonly string[];
+  extra?: string;
+}): NextResponse {
+  const fields =
+    args.fields && args.fields.length > 0 ? args.fields.join(",") : "none";
+  console.warn(
+    `[drive-watch PATCH ${args.campaignId}] refused reason=${args.reason} ` +
+      `code=${args.code} status=${args.status} user=${args.userId ?? "unknown"} ` +
+      `fields=${fields}${args.extra ? ` ${args.extra}` : ""}`,
+  );
+  return NextResponse.json(
+    { ...args.body, code: args.code },
+    { status: args.status },
+  );
+}
+
+/** Body keys the caller actually sent — the log's "which UI called me" signal. */
+function submittedFieldNames(body: unknown): readonly string[] {
+  if (typeof body !== "object" || body === null) return [];
+  return Object.keys(body as Record<string, unknown>);
+}
+
 export async function PATCH(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> },
@@ -509,40 +595,78 @@ export async function PATCH(
   // before body parse / mutation. DELETE stays session-only so a downgraded
   // user can still tear the folder down.
   const { userId, error } = await requireProUser();
-  if (error) return error;
+  if (error) {
+    // The plan gate builds its own response (403 "This is a Pro feature." /
+    // 401 / 404 "User not found"), so there is nothing to merge a code into —
+    // but it is the single most likely reason a "Resume" press dies, and it
+    // used to leave NO trace at all. Log it with the same shape as the rest.
+    const { id: gatedId } = await params;
+    console.warn(
+      `[drive-watch PATCH ${gatedId}] refused reason=plan_gate ` +
+        `code=none status=${error.status} user=unknown fields=none`,
+    );
+    return error;
+  }
 
   const { id } = await params;
 
   const campaign = await verifyCampaignOwnership(id, userId!);
   if (!campaign) {
-    return NextResponse.json({ error: "Campaign not found" }, { status: 404 });
+    return refusePatch({
+      campaignId: id,
+      userId,
+      status: 404,
+      code: PATCH_REFUSAL_CODES.campaignNotFound,
+      reason: "ownership_miss",
+      body: { error: "Campaign not found" },
+    });
   }
 
   // Dual-account F1 (task #75 D5): a PATCH can flip a stub row active (see the
   // BOUNDARY note below), so it is also an auto-import WRITE path — never let it
   // configure/reactivate auto-import on an org-root program campaign. Same
-  // neutral 404 as the ownership miss (no enumeration oracle).
+  // neutral 404 as the ownership miss (no enumeration oracle) — including the
+  // `code`, which is why the two branches differ only in the server-only
+  // `reason`.
   if (isOrgRootBrandCampaign(campaign)) {
-    return NextResponse.json({ error: "Campaign not found" }, { status: 404 });
+    return refusePatch({
+      campaignId: id,
+      userId,
+      status: 404,
+      code: PATCH_REFUSAL_CODES.campaignNotFound,
+      reason: "org_root_campaign",
+      body: { error: "Campaign not found" },
+    });
   }
 
   const existing = await prisma.driveWatchFolder.findUnique({
     where: { campaignId: id },
   });
   if (!existing) {
-    return NextResponse.json(
-      { error: "No Drive watch folder configured for this campaign" },
-      { status: 404 },
-    );
+    return refusePatch({
+      campaignId: id,
+      userId,
+      status: 404,
+      code: PATCH_REFUSAL_CODES.watchFolderMissing,
+      reason: "no_watch_folder_row",
+      body: { error: "No Drive watch folder configured for this campaign" },
+    });
   }
 
   const body = await req.json();
+  const submittedFields = submittedFieldNames(body);
   const parsed = patchSchema.safeParse(body);
   if (!parsed.success) {
-    return NextResponse.json(
-      { error: "Invalid input", details: parsed.error.flatten() },
-      { status: 400 },
-    );
+    return refusePatch({
+      campaignId: id,
+      userId,
+      status: 400,
+      code: PATCH_REFUSAL_CODES.invalidInput,
+      reason: "schema_rejected",
+      body: { error: "Invalid input", details: parsed.error.flatten() },
+      fields: submittedFields,
+      extra: `rejected=${Object.keys(parsed.error.flatten().fieldErrors).join(",") || "form"}`,
+    });
   }
 
   // BOUNDARY (2026-07-11 alert-storm incident): the OAuth callback creates a
@@ -574,31 +698,67 @@ export async function PATCH(
     effectiveReadyFolderId === null &&
     effectiveFolderId.trim().length === 0;
   if (effectiveIsActive && noUsableFolder) {
-    return NextResponse.json(
-      {
+    // THE 2026-08 "Failed to update status." CAUSE, most likely. The UI renders
+    // Resume off `driveWatch` alone and never checked whether the SAVED row has
+    // a folder, so a freshly-OAuth'd stub row (folderId "") — or a folder picked
+    // in the picker but never saved — offered a button that could only ever land
+    // here. The client now mirrors this exact predicate and disables Resume;
+    // this log line is how we confirm it if it ever fires again anyway.
+    return refusePatch({
+      campaignId: id,
+      userId,
+      status: 400,
+      code: PATCH_REFUSAL_CODES.folderNotSelected,
+      reason: "activate_without_folder",
+      body: {
         error:
           "Cannot activate auto-import: no Drive folder has been selected for this campaign yet. Set folderId (or readyFolderId) before activating.",
       },
-      { status: 400 },
-    );
+      fields: submittedFields,
+      extra: `storedFolderId=${JSON.stringify(existing.folderId)} storedRaw=${existing.rawFolderId === null ? "null" : "set"} storedReady=${existing.readyFolderId === null ? "null" : "set"}`,
+    });
   }
 
   // #SEC-1 (cross-tenant publish): a PATCH can REPOINT postToAccountIds. When it
   // does, every id must belong to the caller — otherwise this campaign's imported
   // videos would publish onto a foreign org's social account on the next poll.
   // Only validate when the field is present (partial update). Reject 422, no write.
+  //
+  // GHOST IDS (production bug 2026-07-29): postToAccountIds is an unconstrained
+  // String[], so a hard-deleted ConnectedAccount leaves its id behind here. The
+  // modal re-submits that id with no row to un-check, so EVERY save 422'd and
+  // the user was locked out of their own folder settings. A ghost id cannot
+  // publish anywhere, so it is pruned rather than rejected — which self-heals
+  // the stored row on the next save. See lib/drive/post-to-account-ids.ts.
   if (parsed.data.postToAccountIds !== undefined) {
-    const ids = parsed.data.postToAccountIds;
-    const ownedAccounts = await prisma.connectedAccount.findMany({
-      where: { id: { in: ids }, userId: userId! },
-      select: { id: true },
+    const accountRows = await prisma.connectedAccount.findMany({
+      where: { id: { in: parsed.data.postToAccountIds } },
+      select: { id: true, userId: true },
     });
-    if (ownedAccounts.length !== ids.length) {
-      return NextResponse.json(
-        { error: "One or more accounts not found" },
-        { status: 422 },
+    const resolvedAccounts = resolvePostToAccountIds({
+      submittedIds: parsed.data.postToAccountIds,
+      existingRows: accountRows,
+      callerUserId: userId!,
+    });
+    if (!resolvedAccounts.ok) {
+      return refusePatch({
+        campaignId: id,
+        userId,
+        status: 422,
+        code: PATCH_REFUSAL_CODES.postTargetsRejected,
+        reason: "foreign_post_target",
+        body: { error: resolvedAccounts.error },
+        fields: submittedFields,
+      });
+    }
+    if (resolvedAccounts.prunedIds.length > 0) {
+      console.warn(
+        `[drive-watch PATCH ${id}] pruned ${resolvedAccounts.prunedIds.length} stale postToAccountIds (no ConnectedAccount row): ${resolvedAccounts.prunedIds.join(", ")}`,
       );
     }
+    // Persist the PRUNED list, not the submitted one — otherwise the ghost is
+    // written straight back and the folder stays broken.
+    parsed.data.postToAccountIds = resolvedAccounts.accountIds;
   }
 
   const data: Record<string, unknown> = {};
@@ -632,13 +792,27 @@ export async function PATCH(
         : existing.readyFolderId,
   });
   if (patchAliasError) {
-    return NextResponse.json(
-      {
+    // NOTE this is computed on the EFFECTIVE (merged) row, so a legacy STORED
+    // row whose READY already aliases main/raw makes EVERY patch fail — including
+    // the bare `{ isActive }` toggle, which touches none of those fields. That is
+    // another way the old silent catch could brick the button, so the reason tag
+    // records whether the offending value came from the body or from the row.
+    return refusePatch({
+      campaignId: id,
+      userId,
+      status: 422,
+      code: PATCH_REFUSAL_CODES.driveFolderInvalid,
+      reason:
+        parsed.data.readyFolderId !== undefined
+          ? "ready_alias_in_body"
+          : "ready_alias_in_stored_row",
+      body: {
         error: "Drive folder validation failed",
         fieldErrors: { readyFolderId: patchAliasError },
       },
-      { status: 422 },
-    );
+      fields: submittedFields,
+      extra: `aliasCode=${patchAliasError.code}`,
+    });
   }
 
   // #712: verify any newly-SET ULTRA folder id (string) against Drive before
@@ -664,10 +838,19 @@ export async function PATCH(
   }
   const verification = await verifyDriveFolders(existing.id, patchChecks);
   if (!verification.ok) {
-    return NextResponse.json(
-      { error: "Drive folder validation failed", fieldErrors: verification.fieldErrors },
-      { status: 422 },
-    );
+    return refusePatch({
+      campaignId: id,
+      userId,
+      status: 422,
+      code: PATCH_REFUSAL_CODES.driveFolderInvalid,
+      reason: "drive_rejected_folder_id",
+      body: {
+        error: "Drive folder validation failed",
+        fieldErrors: verification.fieldErrors,
+      },
+      fields: submittedFields,
+      extra: `failed=${Object.keys(verification.fieldErrors).join(",")}`,
+    });
   }
 
   // #SEC-5: guard the write against a mid-save credential swap (see the POST
@@ -685,11 +868,22 @@ export async function PATCH(
     });
   } catch (err) {
     if (isRecordNotFoundError(err)) {
-      return NextResponse.json(
-        { error: "Drive account changed during save, please retry" },
-        { status: 409 },
-      );
+      return refusePatch({
+        campaignId: id,
+        userId,
+        status: 409,
+        code: PATCH_REFUSAL_CODES.credentialsChanged,
+        reason: "credential_swap_during_write",
+        body: { error: "Drive account changed during save, please retry" },
+        fields: submittedFields,
+      });
     }
+    // An unexpected throw is the ONE path with no refusal shape. Name it before
+    // it escapes so the log ties the 500 the user saw to this campaign.
+    console.error(
+      `[drive-watch PATCH ${id}] unexpected write failure user=${userId}:`,
+      err,
+    );
     throw err;
   }
 

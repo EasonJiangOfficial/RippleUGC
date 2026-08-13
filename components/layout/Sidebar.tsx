@@ -1,4 +1,5 @@
 "use client";
+import { RippleLoader } from "@/components/shadcn/ripple-loader";
 
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
@@ -16,7 +17,7 @@ import {
   // Zap, // (hidden: auto-warmup feature disabled in UI — Engagement nav removed)
   ChevronUp,
   Clapperboard,
-  Loader2,
+
   Sun,
   Moon,
   Sparkles,
@@ -30,6 +31,7 @@ import {
   Trophy,
   Brain,
   GraduationCap,
+  FolderOpen,
   Map,
   Globe,
   PanelLeftClose,
@@ -102,22 +104,26 @@ const creatorCoreNavigation: CreatorNavItem[] = [
   // Campaigns nav item is gone (/campaigns redirects into the tab), and the
   // Tools item is retired (/tools redirects to the Accounts tab).
   { name: "Auto Poster", href: "/posts/create", icon: ListVideo },
-  { name: "Analytics", href: "/dashboard", icon: LayoutDashboard },
+  // Owner directive 2026-08-01: Inspiration moved directly under Auto Poster
+  // (was third, after Analytics) — order-only swap, route/icon/proOnly gate
+  // and the onboarding-lock condition below are unchanged for both items.
   { name: "Inspiration", href: "/inspiration", icon: Sparkles, proOnly: true },
+  { name: "Analytics", href: "/dashboard", icon: LayoutDashboard },
   { name: "Finances", href: "/finances", icon: DollarSign },
 ];
 
-const creatorExtendedNavigation: CreatorNavItem[] = [
-  ...(process.env.NEXT_PUBLIC_REFERRAL_PROGRAM_ENABLED === "true"
-    ? [{ name: "Referrals", href: "/referrals", icon: Gift }]
-    : []),
-];
+// Referrals lives in the account dropdown (bottom of the sidebar), not the
+// nav list — owner directive: "move the referrals item from the nav bar into
+// this modal". Feature-flagged exactly as it was as a nav item; null when
+// disabled, which is the sole gate `showReferralsInMenu` below checks.
+const referralsNavItem: CreatorNavItem | null =
+  process.env.NEXT_PUBLIC_REFERRAL_PROGRAM_ENABLED === "true"
+    ? { name: "Referrals", href: "/referrals", icon: Gift }
+    : null;
 
-/** Full list for impersonation (all creator destinations). */
-const creatorNavigation: CreatorNavItem[] = [
-  ...creatorCoreNavigation,
-  ...creatorExtendedNavigation,
-];
+/** Full list for impersonation (all creator destinations except Referrals,
+ *  which lives in the account dropdown — see referralsNavItem above). */
+const creatorNavigation: CreatorNavItem[] = creatorCoreNavigation;
 
 // Every item carries a stable `key` (see lib/org/hideable-nav-items.ts) —
 // the identity `filterOrgNavByFeatureFlags` below consults for the org's
@@ -127,6 +133,7 @@ const brandNavigation = [
   { name: "Dashboard", href: "/brand/dashboard", icon: LayoutDashboard, key: "dashboard" },
   { name: "Creators", href: "/brand/creators", icon: Users, key: "creators" },
   { name: "Course", href: "/brand/course", icon: GraduationCap, key: "course" },
+  { name: "Resources", href: "/brand/resources", icon: FolderOpen, key: "resources" },
   { name: "Roadmap", href: "/brand/roadmap", icon: Map, key: "roadmap" },
   { name: "Alerts", href: "/brand/alerts", icon: AlertCircle, key: "alerts" },
   { name: "Creator Payments", href: "/brand/payments", icon: DollarSign, key: "payments" },
@@ -148,6 +155,7 @@ const communityNavigation = [
   // The Creators entry above is ALWAYS shown (Creator List is not flag-gated).
   { name: "Opportunities", href: "/community/opportunities", icon: Handshake, key: "opportunities" },
   { name: "Course", href: "/community/course", icon: GraduationCap, key: "course" },
+  { name: "Resources", href: "/community/resources", icon: FolderOpen, key: "resources" },
   { name: "Roadmap", href: "/community/roadmap", icon: Map, key: "roadmap" },
   { name: "Alerts", href: "/community/alerts", icon: AlertCircle, key: "alerts" },
   { name: "Leaderboard", href: "/community/leaderboard", icon: Trophy, key: "leaderboard" },
@@ -480,13 +488,33 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
   // Onboarding-locked items STAY in the nav (owner directive: grey out +
   // explain, never remove) — only the `proOnly` plan gate still filters
   // items out entirely (unchanged, out of scope for the onboarding-lock work).
-  const extendedItems: CreatorNavItem[] = creatorExtendedNavigation
-    .filter((item) => !item.proOnly || hasProAccess)
-    .map((item) => applyOnboardingLock(item, creatorRoadmap?.steps));
   const creatorCoreItems: CreatorNavItem[] = creatorCoreNavigation
     .filter((item) => !item.proOnly || hasProAccess)
     .map((item) => applyOnboardingLock(item, creatorRoadmap?.steps));
-  const creatorItems: CreatorNavItem[] = [...creatorCoreItems, ...extendedItems];
+
+  // Referrals (account-dropdown item, see referralsNavItem above): same
+  // onboarding-roadmap gate ("plan" step, NAV_RULES["/referrals"]) the old nav
+  // item carried, applied the same way — never applied while impersonating,
+  // matching creatorNavigation's existing bypass (the impersonated creator's
+  // plan/roadmap gates pages server-side, so view-as shows the raw item).
+  const referralsMenuItem: CreatorNavItem | null = referralsNavItem
+    ? impersonating
+      ? referralsNavItem
+      : applyOnboardingLock(referralsNavItem, creatorRoadmap?.steps)
+    : null;
+  // Mirrors exactly which sessions render creator nav items in navSections
+  // below: impersonating always does; coachOnlyNav never does (org-only, no
+  // creator identity); a brand/community owner only once they've opted into a
+  // creator account (ownIsCreatorEnabled); hybrid coaches and plain creators
+  // always do (both fall through to `true` here, same as navSections).
+  const hasCreatorIdentity = impersonating
+    ? true
+    : coachOnlyNav
+      ? false
+      : isBrand
+        ? ownIsCreatorEnabled
+        : true;
+  const showReferralsInMenu = hasCreatorIdentity && referralsMenuItem !== null;
 
   // Unread creator-trend-alert badges for the Alerts nav items. Polls ONLY
   // the workspace nav(s) actually shown (enabled flags) — creators and
@@ -634,20 +662,20 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
       : isCommunity
         ? ownIsCreatorEnabled
           ? [
-              { label: "Creator", items: creatorItems },
+              { label: "Creator", items: creatorCoreItems },
               { label: "Community", items: filteredCommunityNavigation },
             ]
           : [{ label: null, items: filteredCommunityNavigation }]
         : isBrand
           ? ownIsCreatorEnabled
             ? [
-                { label: "Creator", items: creatorItems },
+                { label: "Creator", items: creatorCoreItems },
                 { label: "Brand", items: filteredBrandNavigation },
               ]
             : [{ label: null, items: filteredBrandNavigation }]
           : isHybridCoach
             ? [
-                { label: "Creator", items: creatorItems },
+                { label: "Creator", items: creatorCoreItems },
                 ...(hasBrandMembership(teamMemberships)
                   ? [{ label: "Brand", items: filteredBrandNavigation }]
                   : []),
@@ -655,12 +683,7 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
                   ? [{ label: "Community", items: filteredCommunityNavigation }]
                   : []),
               ]
-            : extendedItems.length > 0
-              ? [
-                  { label: null, items: creatorCoreItems },
-                  { label: "More", items: extendedItems },
-                ]
-              : [{ label: null, items: creatorCoreItems }];
+            : [{ label: null, items: creatorCoreItems }];
 
   // Admin panel link — shown for any account whose adminRole is ADMIN, but
   // never while acting-as / impersonating another user (owner ask 2026-07-02).
@@ -976,10 +999,7 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
                   )}
                 >
                   {creatorSaving ? (
-                    <Loader2
-                      className="relative z-10 h-[18px] w-[18px] shrink-0 animate-spin text-themed-dim"
-                      aria-hidden="true"
-                    />
+                    <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={18} className="relative z-10 shrink-0 text-themed-dim" />
                   ) : (
                     <Clapperboard
                       className="relative z-10 h-[18px] w-[18px] shrink-0 text-themed-dim group-hover:text-themed-muted transition-colors"
@@ -1129,6 +1149,36 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
                 <Settings className="h-4 w-4" />
                 Settings
               </Link>
+              {showReferralsInMenu && referralsMenuItem && (
+                <Link
+                  href={referralsMenuItem.locked ? "#" : referralsMenuItem.href}
+                  onClick={
+                    referralsMenuItem.locked
+                      ? (e) => {
+                          e.preventDefault();
+                          // Hover has the native title tooltip; click/tap gets an
+                          // explicit "what unlocks this" popup (mobile has no
+                          // hover) — same pattern as the locked nav items above.
+                          toast.info(
+                            `${referralsMenuItem.name} — ${referralsMenuItem.lockReason ?? "Locked"}`,
+                          );
+                        }
+                      : () => setMenuOpen(false)
+                  }
+                  aria-disabled={referralsMenuItem.locked || undefined}
+                  title={referralsMenuItem.locked ? referralsMenuItem.lockReason : undefined}
+                  className={cn(
+                    "flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm text-themed-muted hover:bg-themed-hover hover:text-themed transition-colors",
+                    referralsMenuItem.locked && "opacity-40 cursor-not-allowed",
+                  )}
+                >
+                  <Gift className="h-4 w-4" />
+                  Referrals
+                  {referralsMenuItem.locked && (
+                    <Lock className="ml-auto h-3 w-3 shrink-0 text-themed-dim" aria-hidden="true" />
+                  )}
+                </Link>
+              )}
               {isBrand ? null : (userPlan === "PRO" || userPlan === "ADMIN") && !isExpiring ? (
                 <button
                   onClick={async () => {
