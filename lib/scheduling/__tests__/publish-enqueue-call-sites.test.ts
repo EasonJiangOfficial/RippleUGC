@@ -231,9 +231,12 @@ describe("every publish-post enqueue site is accounted for against the V2 seam",
     );
     expect(
       [...routeSrc.matchAll(/resolvePublishDestination\s*\(/g)].length,
-      "PATCH /api/posts/[id] mints a publish job in TWO places (release-from-hold " +
-        "and reschedule) and each needs its own destination resolution",
-    ).toBe(2);
+      "PATCH /api/posts/[id] resolves a destination in THREE places and each " +
+        "needs its own: the two that mint a publish job (release-from-hold and " +
+        "reschedule), plus the PROMOTION charge — which since 2026-08-12 is " +
+        "priced from a resolved destination rather than from a second, private " +
+        "derivation of premium-ness inside the credit seam",
+    ).toBe(3);
   });
 });
 

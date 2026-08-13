@@ -136,6 +136,10 @@ vi.mock("@/lib/sheets/handoff-writer", () => ({
 
 const chargeCalls = vi.hoisted(() => ({
   intents: [] as Array<Record<string, unknown>>,
+  /** The `destination` each call was given — the seam no longer derives it. */
+  destinations: [] as string[],
+  /** The post id each call was given, so "charged ONCE, for THIS post" is checkable. */
+  postIds: [] as string[],
   refuse: null as null | Error,
 }));
 
@@ -143,10 +147,14 @@ vi.mock("@/lib/scheduling/hooks", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/scheduling/hooks")>();
   return {
     ...actual,
-    recordScheduledPostPublishable: vi.fn(async (intent: Record<string, unknown>) => {
-      chargeCalls.intents.push(intent);
-      if (chargeCalls.refuse) throw chargeCalls.refuse;
-    }),
+    recordScheduledPostPublishable: vi.fn(
+      async (intent: Record<string, unknown>, postId: string, destination: string) => {
+        chargeCalls.intents.push(intent);
+        chargeCalls.postIds.push(postId);
+        chargeCalls.destinations.push(destination);
+        if (chargeCalls.refuse) throw chargeCalls.refuse;
+      },
+    ),
   };
 });
 
@@ -236,6 +244,8 @@ function writtenData(): Record<string, unknown> {
 beforeEach(() => {
   vi.clearAllMocks();
   chargeCalls.intents = [];
+  chargeCalls.destinations = [];
+  chargeCalls.postIds = [];
   chargeCalls.refuse = null;
   for (const name of HANDOFF_SHEET_ENV_VARS) delete process.env[name];
   requireSessionMock.mockResolvedValue({ userId: USER_ID, error: null });
@@ -323,6 +333,13 @@ beforeEach(() => {
         update: prismaMock.scheduledPost.update,
         updateMany: prismaMock.scheduledPost.updateMany,
       },
+      // ⬅️ 2026-08-12: the release resolves its destination AND takes its
+      // per-platform charge INSIDE this transaction, under the row lock.
+      campaign: {
+        findUnique: prismaMock.campaign.findUnique,
+        findFirst: prismaMock.campaign.findFirst,
+      },
+      user: { findUnique: prismaMock.user.findUnique },
       postTarget: {
         findMany: prismaMock.postTarget.findMany,
         updateMany: prismaMock.postTarget.updateMany,
@@ -460,8 +477,19 @@ describe("3 — the rail FREEZES once the row is publishable", () => {
   it("GUARDS THE GUARD — the SAME body DOES move the rail on an unfrozen row", async () => {
     // Without this every assertion above would pass on a route that ignored the
     // field unconditionally.
+    //
+    // ⬅️ 2026-08-12: the body now carries `postToAccountIds` as well, because
+    // turning the rail ON also requires the request to PAY for it, and
+    // draft-finalize is the shape that does. That is not a weakening of this
+    // guard — it is the shape both compose surfaces actually send, and the
+    // "ignored without a charge" case has its own describe block at the bottom
+    // of this file.
     currentRow = draftRow({ publishJobId: null, publishHandoff: null });
-    await PATCH(makeReq({ premiumRail: true, description: "edit" }), { params });
+    targetStatuses = [];
+    await PATCH(
+      makeReq({ premiumRail: true, description: "edit", postToAccountIds: ["acct-1"] }),
+      { params },
+    );
     expect(writtenData().premiumRail).toBe(true);
   });
 
@@ -586,5 +614,257 @@ describe("the editable-statuses guard covers the flag", () => {
     currentRow = draftRow({ status: "PUBLISHED", publishJobId: "post-post-1-1" });
     const res = await PATCH(makeReq({ premiumRail: true }), { params });
     expect(res.status).toBe(409);
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════════════════
+// ⛔ THE CHARGE SEAM — the two holes a PATCH could drive a free premium post
+//    through, and the invariant that closes both.
+//
+// THE INVARIANT: the debit is derived from the SAME committed snapshot as the
+// delivery decision. One resolution of premium-ness per delivery, one platform
+// count fenced to that delivery, and no debit before the request has finished
+// deciding it is going to happen at all.
+// ═══════════════════════════════════════════════════════════════════════════
+
+describe("⛔ DEFECT ① — a HELD premium post released from hold IS charged", () => {
+  /**
+   * A premium post created with `creatorRequireApproval: true` is NOT charged at
+   * creation: `willPublish: !needsApproval` is false, and the create seam
+   * requires `willPublish` precisely because a held post has no rail yet.
+   *
+   * The BRAND's `/approve` charges when it releases such a post. The CREATOR's
+   * own release — this PATCH, when their "require approval" toggle drops or the
+   * campaign moves off approval — resolved the destination, marked the row
+   * `SHEET_PENDING`, and handed the video to the partner with NO charge call
+   * anywhere in the block. The partner warmed the account up and posted; the
+   * creator paid nothing, ever. $2.00 of revenue and $0.80 of partner cost per
+   * post at the 4-platform ceiling, and nothing in the ledger to notice it by.
+   */
+  function heldPremiumRow(): Row {
+    return draftRow({
+      status: "PENDING_APPROVAL",
+      creatorRequireApproval: true,
+      premiumRail: true,
+    });
+  }
+
+  beforeEach(() => {
+    for (const name of HANDOFF_SHEET_ENV_VARS) process.env[name] = `test-${name}`;
+    currentRow = heldPremiumRow();
+    // THREE real platform targets on the row. The price is per platform, so a
+    // count of 1 would let a mispriced charge pass as a charged one.
+    targetStatuses = ["PENDING_APPROVAL", "PENDING_APPROVAL", "PENDING_APPROVAL"];
+    // Not a brand campaign, so the creator may drop their own hold.
+    prismaMock.campaign.findUnique.mockResolvedValue({
+      fulfilment: "BOOSTED",
+      brandId: null,
+      requireApproval: false,
+      approvalMode: "NONE",
+    });
+  });
+
+  it("charges ONCE, for the post's REAL platform count, on the rail it was routed to", async () => {
+    const res = await PATCH(makeReq({ creatorRequireApproval: false }), { params });
+    expect(res.status).toBe(200);
+
+    // It was released onto the PARTNER rail...
+    expect(currentRow.publishHandoff).toBe("SHEET_PENDING");
+    expect(currentRow.publishJobId).toBeNull();
+    expect(sheetWriteMock).toHaveBeenCalledTimes(1);
+
+    // ...and it was billed for exactly that, exactly once.
+    expect(
+      chargeCalls.postIds,
+      "the release handed the post to the partner without ever calling the charge seam",
+    ).toEqual([POST_ID]);
+    expect(chargeCalls.destinations).toEqual(["EXTERNAL_SHEET"]);
+
+    const intent = chargeCalls.intents[0];
+    expect(intent).toMatchObject({
+      userId: USER_ID,
+      hasVideo: true,
+      willPublish: true,
+      premiumRail: true,
+      plan: "MAX",
+    });
+    // ⛳ NO `targetCount` ON THE INTENT, AND THAT IS THE POINT. This path has no
+    // request body to count platforms from, so the seam reads the row's real
+    // `PostTarget` count — through the `tx` supplied here, inside the locked
+    // transaction that also writes the marker. An intent that carried a count
+    // from outside the lock would be pricing a set a concurrent retarget can
+    // still change.
+    expect(intent.targetCount).toBeUndefined();
+    expect(intent.tx, "the charge must ride the release's transaction").toBeTruthy();
+  });
+
+  it("a refusal rolls the WHOLE release back — 402, still held, no marker, no Sheet row", async () => {
+    chargeCalls.refuse = new ScheduleCreditsRefusedError({
+      reason: "INSUFFICIENT_CREDITS",
+      requiredCredits: 1.5,
+      balanceCredits: 0,
+      shortfallCredits: 1.5,
+      userId: USER_ID,
+      origin: "CREATOR_DRAFT",
+      message: "insufficient credits: 1.5 required, 0 available",
+    });
+
+    const res = await PATCH(makeReq({ creatorRequireApproval: false }), { params });
+
+    expect(res.status).toBe(402);
+    const body = await res.json();
+    expect(body).toMatchObject({
+      reason: "INSUFFICIENT_CREDITS",
+      requiredCredits: 1.5,
+      shortfallCredits: 1.5,
+      buyCreditsUrl: "/pricing",
+    });
+    // Nothing went out: no marker, no Sheet row, no job.
+    expect(currentRow.publishHandoff).toBeNull();
+    expect(currentRow.publishJobId).toBeNull();
+    expect(sheetWriteMock).not.toHaveBeenCalled();
+    expect(postQueueAddMock).not.toHaveBeenCalled();
+  });
+
+  it("a release onto the FREE API rail is not billed (unconfigured Sheet)", async () => {
+    // The counterweight. `releaseEligible` is unchanged, the seam is still
+    // called, and the DESTINATION is what makes it free — which is the whole
+    // shape of the fix.
+    for (const name of HANDOFF_SHEET_ENV_VARS) delete process.env[name];
+
+    const res = await PATCH(makeReq({ creatorRequireApproval: false }), { params });
+    expect(res.status).toBe(200);
+
+    expect(currentRow.publishHandoff).toBeNull();
+    expect(currentRow.publishJobId).toEqual(expect.stringContaining(`post-${POST_ID}-`));
+    expect(chargeCalls.destinations).toEqual(["PUBLISH_QUEUE"]);
+  });
+});
+
+describe("⛔ DEFECT ② — a PATCH naming accounts the creator does not own charges NOTHING", () => {
+  /**
+   * `postToAccountIds` is `z.array(z.string()).min(1).optional()` — no `max()`,
+   * no ownership constraint — and the promotion charge prices from its LENGTH.
+   * The ownership check lived ~750 lines further down, and the debit opens its
+   * OWN transaction (there is no `tx` at that point in the handler), so the
+   * sequence was: price N bogus ids → COMMIT the debit → 400. Nothing refunds
+   * it; `refundUnplaceableScheduledPost` fires on the enqueue seam, which this
+   * path never reaches.
+   *
+   * The same shape strands a real creator's credits on any legitimate 400 here,
+   * which is why the fix moves the validation rather than bounding the array.
+   */
+  beforeEach(() => {
+    for (const name of HANDOFF_SHEET_ENV_VARS) process.env[name] = `test-${name}`;
+    // Only ONE of the ids below actually belongs to this creator.
+    prismaMock.connectedAccount.findMany.mockImplementation(
+      async (a: { where?: { id?: { in?: string[] } } }) =>
+        // DEDUPED, like a real `IN (...)` query: one ROW per matching account,
+        // however many times the request names it. That is what makes the
+        // duplicate case below a 400 rather than a triple charge.
+        [...new Set(a?.where?.id?.in ?? [])]
+          .filter((id) => id === "acct-mine")
+          .map((id) => ({
+            id,
+            userId: USER_ID,
+            platform: "INSTAGRAM",
+            username: "creator",
+            tokenExpiresAt: null,
+            provider: null,
+          })),
+    );
+  });
+
+  it("400s with NO charge attempted at all", async () => {
+    const res = await PATCH(
+      makeReq({
+        premiumRail: true,
+        postToAccountIds: ["acct-mine", "acct-someone-else", "acct-made-up", "acct-nope"],
+      }),
+      { params },
+    );
+
+    expect(res.status).toBe(400);
+    expect(
+      chargeCalls.intents,
+      "the creator was debited for four platforms and then told the accounts do not exist",
+    ).toEqual([]);
+    // And the 400 arrived before ANY write, so the row is untouched too.
+    expect(prismaMock.scheduledPost.update).not.toHaveBeenCalled();
+    expect(prismaMock.scheduledPost.updateMany).not.toHaveBeenCalled();
+    expect(prismaMock.postTarget.createMany).not.toHaveBeenCalled();
+  });
+
+  it("GUARDS THE GUARD: the same request with OWNED ids does charge, per platform", async () => {
+    // Without this the assertion above passes for any request that 400s for any
+    // reason, including a schema change that stops reaching the charge at all.
+    const res = await PATCH(
+      makeReq({ premiumRail: true, postToAccountIds: ["acct-mine"] }),
+      { params },
+    );
+
+    expect(res.status).toBe(200);
+    expect(chargeCalls.destinations).toEqual(["EXTERNAL_SHEET"]);
+    expect(chargeCalls.intents[0]).toMatchObject({ targetCount: 1, premiumRail: true });
+  });
+
+  it("prices from the OWNED set, never from the raw request array", async () => {
+    // A duplicate id is the non-adversarial version of the same bug: the raw
+    // array has length 3, the creator owns one account, and `PostTarget` rows
+    // are built from the OWNED list. Pricing from the request would bill three
+    // platforms for a one-platform post.
+    const res = await PATCH(
+      makeReq({
+        premiumRail: true,
+        postToAccountIds: ["acct-mine", "acct-mine", "acct-mine"],
+      }),
+      { params },
+    );
+
+    // Duplicates collapse in the ownership read, so this is refused outright
+    // rather than mispriced — and either way, nothing is billed for three.
+    expect(res.status).toBe(400);
+    expect(chargeCalls.intents).toEqual([]);
+  });
+});
+
+describe("⛔ THE RAIL CANNOT BE TURNED ON BY A REQUEST THAT DOES NOT PAY", () => {
+  /**
+   * `railLocked` closes the opt-in window at the first `publishJobId` /
+   * `publishHandoff`. One shape slips between it and the promotion charge: a
+   * SCHEDULED row that already has a video AND targets but no job. Neither
+   * promotion shape fires there (`isDraftFinalize` needs zero targets,
+   * `gainsVideo` needs a null video), so a bare `{ premiumRail: true }` PATCH
+   * set the column with no charge — and the NEXT reschedule would re-resolve
+   * the destination from the row and hand the post to the partner for free.
+   *
+   * The column may now only become `true` on a request that also ran the
+   * charge for it.
+   */
+  beforeEach(() => {
+    for (const name of HANDOFF_SHEET_ENV_VARS) process.env[name] = `test-${name}`;
+    // Already publishable: a video AND targets, but no job yet.
+    currentRow = draftRow({ premiumRail: false });
+    targetStatuses = ["SCHEDULED", "SCHEDULED"];
+  });
+
+  it("a bare opt-in on an already-targeted row is IGNORED, and charges nothing", async () => {
+    const res = await PATCH(makeReq({ premiumRail: true }), { params });
+    expect(res.status).toBe(200);
+
+    expect(chargeCalls.intents).toEqual([]);
+    expect(
+      writtenData().premiumRail,
+      "the rail was turned on by a request that never paid for it — the next " +
+        "reschedule would hand this post to the partner for free",
+    ).toBeUndefined();
+    expect(currentRow.premiumRail).toBe(false);
+  });
+
+  it("turning it OFF is still unconditional — un-opting-in owes nobody anything", async () => {
+    currentRow = draftRow({ premiumRail: true });
+    const res = await PATCH(makeReq({ premiumRail: false }), { params });
+    expect(res.status).toBe(200);
+    expect(writtenData().premiumRail).toBe(false);
   });
 });

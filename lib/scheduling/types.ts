@@ -213,9 +213,18 @@ export interface ScheduleIntent {
    * ⛳ IS `campaignId`'s CAMPAIGN BOOSTED, RIGHT NOW? Owner, 2026-08-12: premium
    * posting only exists inside a boosted campaign — a normal campaign gets the
    * API rail and nothing else. Threaded EXACTLY like `plan`: the caller's
-   * already-resolved read, reused by both the charge (`isPremiumRailIntent`)
-   * and the destination (`resolvePublishDestination`) so the two cannot
-   * disagree about whether this post's campaign still backs a premium post.
+   * already-resolved read, used by the CREATE-time charge
+   * (`isPremiumRailIntent`) and by the destination
+   * (`resolvePublishDestination`).
+   *
+   * ⛔ IT IS NOT WHAT KEEPS THE CHARGE AND THE ROUTING IN AGREEMENT, AND IT
+   * NEVER WAS (corrected 2026-08-12). Threading this field only helps a caller
+   * that remembers to thread it; absent, each consumer re-derived the answer
+   * from its own `loadCampaignBoosted`, and a campaign un-boosted in between
+   * routed one way and billed the other. The agreement now comes from
+   * `recordScheduledPostPublishable` taking the resolved `PublishDestination`
+   * as a required argument — ONE derivation per delivery, consumed by the
+   * charge rather than repeated by it.
    *
    * `false` / `undefined` / no `campaignId` all mean "not boosted" — there is
    * no such thing as a premium post with no boosted campaign behind it. Absent,

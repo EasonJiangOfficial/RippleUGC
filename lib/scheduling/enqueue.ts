@@ -180,7 +180,19 @@ export async function enqueueScheduledPublish(
 ): Promise<EnqueuedPublishJob> {
   const { postId, scheduledAt, intent, afterEnqueue } = args;
 
-  // ⛳ CREDIT SEAM — FIRST, BEFORE EVERY WRITE AND BOTH RAILS.
+  // ⛳ ONE RESOLUTION — IT DECIDES THE RAIL *AND* THE PRICE.
+  //
+  // Destination seam (see ./destination.ts). This single call is now the ONLY
+  // place premium-ness is derived on this path: its verdict is handed to the
+  // charge below, to the split further down, and to the compensating refund, so
+  // "went to the partner" and "paid for the partner" are literally the same
+  // value rather than two derivations that agreed most of the time.
+  //
+  // Nothing has been minted, queued or appended at this line, so resolving
+  // first costs nothing and changes no ordering that matters.
+  const destination = await resolvePublishDestination(intent);
+
+  // ⛳ CREDIT SEAM — STILL BEFORE EVERY WRITE AND BOTH RAILS.
   //
   // This is the last point at which a post is still unpublishable, and that is
   // exactly why the charge goes here: `recordScheduledPostPublishable` throws
@@ -189,14 +201,16 @@ export async function enqueueScheduledPublish(
   // so the refusal leaves the post precisely as it was. Move it below either
   // branch and a refused post is already on a rail.
   //
-  // It runs ABOVE the destination split on purpose. `EXTERNAL_SHEET` is the
-  // PRO/MAX rail (spec Q4) and PRO/MAX are precisely the credit-metered plans —
-  // charging only the queue rail would make the metered tiers the free ones.
+  // ⚠️ IT NO LONGER NEEDS TO RUN ABOVE THE DESTINATION *RESOLUTION* — it needs
+  // to run above the destination's DELIVERY, which it still does. Charging only
+  // one rail would make the metered tiers the free ones; passing the resolved
+  // destination is what makes the seam charge exactly the rail that is about to
+  // be used.
   //
-  // For a post already charged at creation this is a duplicate ack that writes
-  // nothing (see the docblock on extension point 3), so the three call sites
-  // that create-and-then-enqueue pay exactly one credit in total.
-  await recordScheduledPostPublishable(intent, postId);
+  // For a post already charged at creation this returns having written nothing
+  // (see the docblock on extension point 3), so the three call sites that
+  // create-and-then-enqueue pay exactly one credit in total.
+  await recordScheduledPostPublishable(intent, postId, destination);
 
   // ⛳ THE CHARGE ABOVE HAS COMMITTED. Everything below can still throw, and the
   // callers treat an enqueue failure as NON-FATAL (they keep the row and return
@@ -204,10 +218,6 @@ export async function enqueueScheduledPublish(
   // neither rail. See `refundUnplaceableScheduledPost` for why the overdue
   // sweep does not cover the Sheet rail — the one rail PRO/MAX are billed on.
   try {
-    // ⛳ Destination seam (see ./destination.ts) — LIVE as of Ripple V2. This is
-    // the ONE consumer of the Q4 tier predicate; PRO/MAX resolve to
-    // EXTERNAL_SHEET, LITE/FREE/ADMIN to PUBLISH_QUEUE.
-    const destination = await resolvePublishDestination(intent);
     if (destination === "EXTERNAL_SHEET") {
       return await handOffToExternalSheet({ postId, scheduledAt, afterEnqueue });
     }
@@ -244,7 +254,7 @@ export async function enqueueScheduledPublish(
   } catch (err) {
     // Compensate, then rethrow UNCHANGED so every existing caller's catch sees
     // exactly the error it saw before. The refund never throws.
-    await refundUnplaceableScheduledPost(intent, postId);
+    await refundUnplaceableScheduledPost(intent, postId, destination);
     throw err;
   }
 }

@@ -120,6 +120,19 @@ vi.mock("@/lib/sheets/handoff-writer", () => ({
 }));
 // `@/lib/scheduling/destination` is deliberately NOT mocked — the routing
 // decision IS the wiring under test.
+//
+// ⛳ THE CHARGE SEAM IS (2026-08-12), and only it. Releasing a held PREMIUM post
+// now takes the per-platform debit inside the same locked transaction that
+// writes the handoff marker, so an unmocked seam would drag the whole credit
+// engine — accounts, ledger, advisory locks, kill switch — into a file whose
+// subject is the MARKER. What the seam does with an intent is proved against
+// the real engine in `lib/scheduling/__tests__/publish-charge.test.ts`; that it
+// is CALLED here, with the destination this release resolved, is proved in
+// `./patch-premium-rail.test.ts`.
+vi.mock("@/lib/scheduling/hooks", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/scheduling/hooks")>()),
+  recordScheduledPostPublishable: vi.fn(async () => {}),
+}));
 
 import { PATCH } from "@/app/api/posts/[id]/route";
 import { SHEET_HANDOFF_CLAIM_DATA } from "@/lib/scheduling/destination";
@@ -317,6 +330,18 @@ beforeEach(() => {
         deleteMany: prismaMock.postTarget.deleteMany,
         createMany: prismaMock.postTarget.createMany,
       },
+      // ⬅️ 2026-08-12: the release now resolves its destination AND takes its
+      // per-platform charge INSIDE this transaction, under the row lock, so the
+      // rail, the platform count and the debit all come from one snapshot. The
+      // double therefore has to model what a real `tx` client offers those
+      // reads — `campaign` for the boost gate, `user` for the plan fallback,
+      // and the credit ledger the charge is keyed against.
+      campaign: {
+        findUnique: prismaMock.campaign.findUnique,
+        findFirst: prismaMock.campaign.findFirst,
+      },
+      user: { findUnique: prismaMock.user.findUnique },
+      creditLedgerEntry: { findUnique: vi.fn(async () => null) },
     }),
   );
 });

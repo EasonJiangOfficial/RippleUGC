@@ -50,7 +50,7 @@ import { loadEffectivePlan } from "@/lib/credits/effective-plan";
 import { priceCredits } from "@/lib/credits/rates";
 import { resolvePublishRouting } from "@/lib/plan/publish-routing";
 import { missingHandoffSheetEnvVars } from "@/lib/sheets/handoff-config";
-import { loadCampaignBoosted } from "./destination";
+import { loadCampaignBoosted, type PublishDestination } from "./destination";
 import type { Plan } from "@prisma/client";
 import type { ScheduleIntent, ScheduleOrigin } from "./types";
 
@@ -114,9 +114,25 @@ export const PREMIUM_POST_CREDITS = priceCredits(SCHEDULED_POST_BILLABLE_ACTION,
  *     *"premium posts are boosted posts from boosted campaigns enabled, if
  *     it's a normal campaign it shouldnt allow the premium boosted posting
  *     only the api posting"*. `campaignBoosted` is the caller's resolved
- *     answer — every caller here resolves it in the SAME read as the plan, so
- *     "went to the partner" and "paid for the partner" cannot disagree about
- *     which campaign backed the decision either.
+ *     answer.
+ *
+ * ⛔ CORRECTION (2026-08-12). This docblock used to claim that "every caller
+ * here resolves it in the SAME read as the plan, so 'went to the partner' and
+ * 'paid for the partner' cannot disagree". THAT CLAIM WAS FALSE, and the shape
+ * of the falsehood is worth keeping: `campaignBoosted` is OPTIONAL on the
+ * intent, and both this predicate and `resolvePublishDestination` fell back to
+ * their OWN `loadCampaignBoosted` when a caller had not threaded one. They
+ * shared a value only when the caller remembered to pass it — and the four
+ * paths that re-resolve a rail for an EXISTING row (promotion, release,
+ * reschedule, brand approval) build their intent from the ROW and had nothing
+ * to thread. Each issued its own read, so a campaign un-boosted between them
+ * routed one way and billed the other.
+ *
+ * "Callers must remember" is not an invariant. `recordScheduledPostPublishable`
+ * now takes the resolved `PublishDestination` as a required argument, so it has
+ * no opinion left to disagree with, and THIS function survives only for the
+ * create-time charge — which runs inside the caller's transaction with both
+ * values threaded from the same request (`POST /api/posts`).
  *
  * Returns false — meaning FREE — for every post that does not OPT IN, which is
  * still the overwhelming majority and is the owner's stated default (see
@@ -528,15 +544,87 @@ export async function assertSchedulingAllowed(
  * Floored at 1: `priceCredits` throws on a non-positive `unitCount`, and a
  * throw at this seam would turn a metering gap into a 500 on the creator's
  * schedule button.
+ *
+ * ═══ ⛔ AND IT IS NEVER READ OUTSIDE A TRANSACTION (2026-08-12) ═════════════
+ * The fallback read used to run through `intent.tx ?? prisma`, so a caller with
+ * no transaction priced the post from an UNFENCED count: a concurrent retarget
+ * committing between this read and the write that commits the post's
+ * destination moved the platform set between PRICING and DELIVERY. Three
+ * platforms delivered at a two-platform price is a silent 0.5-credit leak per
+ * post, and it leaves no trace — the ledger and the Sheet simply disagree.
+ *
+ * There are now exactly TWO admissible sources, and both are fenced to the
+ * delivery they price:
+ *
+ *   · `intent.targetCount` — the caller's OWN validated set, the rows it is
+ *     about to write in this same request (`POST /api/posts` passes its
+ *     ownership-checked `accounts.length`; `PATCH`'s draft-finalize passes the
+ *     ownership-checked `postToAccountIds`). It is not merely "explicit wins":
+ *     it is the only correct answer when the targets do not exist yet.
+ *   · a count read INSIDE `intent.tx` — the transaction that also writes the
+ *     handoff marker, under the post's `FOR UPDATE` lock. A retarget takes the
+ *     same lock, so it either lands entirely before this count or entirely
+ *     after the marker.
+ *
+ * Neither ⇒ THROW. Fail closed: an unpriceable premium post refuses rather than
+ * guessing a number, for exactly the reason `ScheduleChargeUnroutableError`
+ * exists. It is unreachable from any live caller — every one supplies a count
+ * or a transaction — and it is what keeps the next one honest.
  */
 async function premiumPostUnitCount(
   intent: ScheduleIntent,
   postId: string,
 ): Promise<number> {
   if (intent.targetCount != null) return intent.targetCount;
-  const db = intent.tx ?? prisma;
-  const count = await db.postTarget.count({ where: { scheduledPostId: postId } });
+  if (!intent.tx) {
+    throw new ScheduleChargeUnroutableError(
+      intent.origin,
+      intent.userId,
+      `post ${postId} is on the PREMIUM rail but the intent carries neither a ` +
+        `targetCount nor a tx, so its platform count cannot be fenced to the ` +
+        `delivery it prices`,
+    );
+  }
+  const count = await intent.tx.postTarget.count({ where: { scheduledPostId: postId } });
   return Math.max(1, count);
+}
+
+/**
+ * ⛳ HAS THIS POST ALREADY PAID? — "THE PRICE IS FIXED AT FIRST CHARGE".
+ *
+ * ═══ THE POLICY, AND THE PRECEDENT IT FOLLOWS ══════════════════════════════
+ * A premium post is priced ONCE, at the moment its rail is first committed, and
+ * that price is never revisited. A post that is later un-boosted, retargeted
+ * DOWNWARD, or downgraded to the API rail is NOT refunded; a post retargeted
+ * UPWARD is not re-billed for the platforms it gained.
+ *
+ * That is not a new rule — it is {@link BOOSTED_CAMPAIGN_REFUND_ON_UNBOOST}
+ * (`lib/plan/boosted-campaigns.ts`, `= false`: un-boosting a campaign refunds
+ * nothing) applied to the post-level charge, and it is the same shape as
+ * `refundUnplaceableScheduledPost`, whose ONE compensating case is a post that
+ * reached NO rail at all — never one that reached a cheaper one.
+ *
+ * ═══ WHY IT HAS TO BE CHECKED HERE AND NOT LEFT TO THE DEBIT ═══════════════
+ * `debitCreditsInTx` now REFUSES to ack a replay whose amount differs (that is
+ * the fix for the replay-ack hole, lib/credits/debit.ts). This seam is called
+ * on every later re-resolution of an already-paid post — reschedule,
+ * release, approve — and a legitimate retarget between the two would hand it a
+ * different `unitCount` and turn a normal edit into a hard failure. Answering
+ * "already paid, nothing to do" BEFORE pricing is what lets the debit be strict:
+ * the only amount that ever reaches it for a given key is the FIRST one.
+ *
+ * Read through `intent.tx` when there is one, so "already paid" is answered in
+ * the same snapshot as the delivery being decided.
+ */
+async function alreadyChargedForPost(
+  intent: ScheduleIntent,
+  postId: string,
+): Promise<boolean> {
+  const db = intent.tx ?? prisma;
+  const existing = await db.creditLedgerEntry.findUnique({
+    where: { idempotencyKey: scheduledPostChargeKey(postId) },
+  });
+  return existing != null;
 }
 
 /**
@@ -683,20 +771,26 @@ export async function recordScheduledPostsCreated(
 export async function refundUnplaceableScheduledPost(
   intent: ScheduleIntent,
   postId: string,
+  destination: PublishDestination,
 ): Promise<void> {
   try {
     // Mirror the charge's own gates EXACTLY — anything the charge skipped was
     // never billed, and refunding it would mint credits from nothing.
+    //
+    // ⛳ INCLUDING THE RAIL, AND FROM THE SAME SOURCE. This takes the caller's
+    // already-resolved `destination` for the identical reason
+    // `recordScheduledPostPublishable` does: re-deriving premium-ness here
+    // could decline to refund a charge that DID commit (the campaign was
+    // un-boosted in between), which is the third split
+    // `resolvePublishDestination`'s docblock enumerates. Pass the SAME value
+    // the charge was posted against. `refundCredits` is additionally bounded by
+    // Σ DEBIT for the (refType, refId) pair, but that bound is the backstop,
+    // not the argument.
+    if (destination !== "EXTERNAL_SHEET") return;
     if (!intent.hasVideo) return;
     const plan =
       intent.plan ?? (await loadEffectivePlan(intent.userId, intent.tx ?? undefined));
     if (plan === null || !isCreditMeteredPlan(plan)) return;
-    // The rail gate too — an API-rail post was never charged, and refunding a
-    // charge that never happened is how a ledger mints credits from nothing.
-    // `refundCredits` is bounded by Σ DEBIT for the (refType, refId) pair so it
-    // could not actually over-give, but "mirror the charge's gates EXACTLY" is
-    // the rule that keeps that bound from being the only defence.
-    if (!isPremiumRailIntent(intent, plan, await resolveCampaignBoosted(intent))) return;
 
     const result = await refundCredits({
       userId: intent.userId,
@@ -759,23 +853,55 @@ export async function refundUnplaceableScheduledPost(
  *    only force callers to open one for no benefit. When a caller does have one
  *    (it does not today), it is used.
  *
- * 3. IT IS SAFE TO CALL ON AN ALREADY-CHARGED POST, and both call sites do.
- *    `scheduledPostChargeKey` is a function of the post id alone, so a post
- *    charged at creation replays as a duplicate ack here — `debitCreditsInTx`
- *    acks a known key BEFORE the kill switch, the frozen check and the balance
- *    check (lib/credits/debit.ts:135-143), so an already-paid post is never
- *    blocked from publishing by a balance that has since fallen. That is the
- *    whole reason this can be a blanket call rather than a conditional one.
+ * 3. IT IS SAFE TO CALL ON AN ALREADY-CHARGED POST, and every call site does.
+ *    `alreadyChargedForPost` answers that in one read and returns — see its
+ *    docblock for "the price is fixed at first charge" and the precedent it
+ *    follows. An already-paid post is therefore never blocked from publishing
+ *    by a balance that has since fallen, which is what lets this be a blanket
+ *    call rather than a conditional one.
+ *
+ * 4. ⛳ IT DOES NOT DECIDE WHETHER THE POST IS PREMIUM — THE CALLER'S ALREADY
+ *    RESOLVED `destination` DOES. THIS IS THE WHOLE FIX (2026-08-12).
+ *
+ *    This seam used to re-derive premium-ness itself, through
+ *    `isPremiumRailIntent` → `resolvePublishRouting`, from a plan and a
+ *    `campaignBoosted` it looked up on its own. `resolvePublishDestination`
+ *    did the SAME derivation, separately, to decide where the post actually
+ *    goes. Two derivations over mutable state is two answers:
+ *
+ *      · routed EXTERNAL_SHEET, then the campaign is un-boosted before the
+ *        charge re-reads it → the partner delivers, NOTHING is charged;
+ *      · routed PUBLISH_QUEUE, then the campaign is boosted before the charge
+ *        re-reads it → credits taken for a post that auto-published free.
+ *
+ *    Threading `campaignBoosted` on the intent only helped a caller who
+ *    remembered to. Taking the DESTINATION as a required argument means the
+ *    disagreement is not merely unlikely, it is unrepresentable: there is
+ *    exactly one derivation per delivery, it happens in
+ *    `resolvePublishDestination`, and this function consumes its verdict.
+ *    "Went to the partner" and "paid for the partner" are now the same fact.
+ *
+ *    ⚠️ Pass the destination you are ABOUT TO ACT ON, resolved in the same
+ *    snapshot (ideally the same transaction) as the write that commits it.
+ *    Re-resolving it a second time to feed this argument re-opens the hole.
  */
 export async function recordScheduledPostPublishable(
   intent: ScheduleIntent,
   postId: string,
+  destination: PublishDestination,
 ): Promise<void> {
-  // (1) Nothing to publish → free, and no credit table is touched. Deliberately
-  // NOT an origin check — see the docblock.
+  // (1) ⛳ THE RAIL, AS DECIDED — never as re-derived. The API rail is free on
+  // every plan (owner 2026-08-08), so a post going to the publish queue costs
+  // nothing and must not touch the credit tables at all.
+  if (destination !== "EXTERNAL_SHEET") return;
+
+  // (2) Nothing to publish → free, and no credit table is touched. Deliberately
+  // NOT an origin check — see the docblock. (`resolvePublishDestination` cannot
+  // return EXTERNAL_SHEET without `hasVideo` either; this is the independent
+  // second line, kept because it is the shape check this seam owns.)
   if (!intent.hasVideo) return;
 
-  // (2) The EFFECTIVE plan, fail-CLOSED on a missing user.
+  // (3) The EFFECTIVE plan, fail-CLOSED on a missing user.
   const plan =
     intent.plan ?? (await loadEffectivePlan(intent.userId, intent.tx ?? undefined));
   if (plan === null) {
@@ -786,15 +912,16 @@ export async function recordScheduledPostPublishable(
     );
   }
 
-  // (3) OWNER SPEC Q8 — LITE/FREE/ADMIN/ULTRA are outside the credit system.
+  // (4) OWNER SPEC Q8 — LITE/FREE/ADMIN/ULTRA are outside the credit system.
   if (!isCreditMeteredPlan(plan)) return;
 
-  // (3b) ⛳ THE RAIL — mirrors extension point 2 exactly. The API rail is free
-  // on every plan, so promoting an API-rail row to publishable costs nothing.
-  if (!isPremiumRailIntent(intent, plan, await resolveCampaignBoosted(intent))) return;
+  // (5) ALREADY PAID → nothing to do, and nothing to re-price. See
+  // `alreadyChargedForPost` for the policy and its precedent.
+  if (await alreadyChargedForPost(intent, postId)) return;
 
-  // (4) Charge, or replay-ack a post that already paid at creation. Uses the
-  // caller's transaction when there is one; otherwise its own.
+  // (6) Charge. Uses the caller's transaction when there is one; otherwise its
+  // own. `unitCount` comes from the caller's validated set or from a read
+  // fenced inside that transaction — never an unfenced count.
   const unitCount = await premiumPostUnitCount(intent, postId);
   const input = {
     userId: intent.userId,

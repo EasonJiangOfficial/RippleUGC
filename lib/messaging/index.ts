@@ -668,43 +668,81 @@ export async function handleApprovalDecision(
     // so skipping it changes no outcome, it only keeps the credit path off every
     // approval in the product. ⛔ IF THE API RAIL EVER COSTS CREDITS THIS GUARD
     // BECOMES A FREE RAIL: delete it and let the seam decide.
-    try {
-      if (railMatters) {
-        await recordScheduledPostPublishable(
-          {
-            ...railIntent,
-            origin: "CREATOR_API",
-            campaignId: post.campaignId,
-            hasTargets: true,
-          },
-          postId,
-        );
-      }
-    } catch (err) {
-      if (isScheduleCreditsRefusedError(err)) {
-        // The creator's balance, not the brand's problem — but the brand is who
-        // is looking at the button, so they get the sentence that says why the
-        // approval did not take and that it can be retried.
-        console.warn(
-          `[messaging] approval of ${postId} refused for credits (${err.reason}); post stays PENDING_APPROVAL`,
-        );
-        return { success: false, error: err.message };
-      }
-      throw err;
-    }
-
+    // ⛳ THE CHARGE AND THE CLAIM COMMIT TOGETHER (2026-08-12).
+    //
+    // Two things moved into this transaction, and each closes a hole:
+    //
+    //   · THE PLATFORM COUNT. The charge is priced per platform, and the seam
+    //     reads that count itself when the caller has none to give (this path
+    //     holds no `ScheduleIntent`). Read outside a transaction it was not
+    //     fenced to the delivery: a retarget committing between the count and
+    //     the claim meant N platforms handed to the partner at an (N−1)-platform
+    //     price. The `FOR UPDATE` below takes the same row lock the retarget
+    //     path takes, so one lands entirely before the other.
+    //   · THE ROLLBACK. A refusal used to leave the post un-claimed because the
+    //     charge ran first; now it leaves it un-claimed because the whole
+    //     transaction unwinds. Same guarantee, obtained structurally.
+    //
+    // `handOffToSheet` — the destination resolved above — is PASSED to the
+    // charge rather than re-derived by it. That is what makes "handed to the
+    // partner" and "billed for the partner" the same fact: this path and the
+    // seam used to each read `Campaign.fulfilment` independently, so a campaign
+    // un-boosted in between routed one way and billed the other.
+    //
+    // ⛳ AND, LIKE THE CHARGE ITSELF, THE TRANSACTION IS SCOPED BY `railMatters`.
+    // A post that never opted in cannot be billed, so wrapping EVERY approval in
+    // the product in a locked transaction would buy nothing and put a row lock
+    // on the hottest path here. Free approvals keep the bare atomic claim they
+    // have always used, byte for byte.
     // Atomic claim: only the winner transitions PENDING_APPROVAL → SCHEDULED.
     // rejectionReason is cleared so feedback from a PREVIOUS reject → re-queue
     // cycle can't linger on a now-approved post.
-    const claim = await prisma.scheduledPost.updateMany({
-      where: { id: postId, status: "PENDING_APPROVAL" },
-      data: {
-        status: "SCHEDULED",
-        rejectionReason: null,
-        ...(newScheduledAt ? { scheduledAt: newScheduledAt } : {}),
-        ...(handOffToSheet ? SHEET_HANDOFF_CLAIM_DATA : { publishJobId: jobId }),
-      },
-    });
+    const claimPost = (db: Pick<typeof prisma, "scheduledPost">) =>
+      db.scheduledPost.updateMany({
+        where: { id: postId, status: "PENDING_APPROVAL" },
+        data: {
+          status: "SCHEDULED",
+          rejectionReason: null,
+          ...(newScheduledAt ? { scheduledAt: newScheduledAt } : {}),
+          ...(handOffToSheet ? SHEET_HANDOFF_CLAIM_DATA : { publishJobId: jobId }),
+        },
+      });
+    const claim = await (railMatters
+      ? prisma.$transaction(async (tx) => {
+          await tx.$queryRaw`SELECT "id" FROM "ScheduledPost" WHERE "id" = ${postId} FOR UPDATE`;
+          await recordScheduledPostPublishable(
+            {
+              ...railIntent,
+              origin: "CREATOR_API",
+              campaignId: post.campaignId,
+              hasTargets: true,
+              tx,
+            },
+            postId,
+            handOffToSheet ? "EXTERNAL_SHEET" : "PUBLISH_QUEUE",
+          );
+          const claimed = await claimPost(tx);
+          return { count: claimed.count, refusal: null as null | string };
+        })
+      : claimPost(prisma).then((claimed) => ({
+          count: claimed.count,
+          refusal: null as null | string,
+        }))
+    )
+      .catch((err: unknown) => {
+        if (isScheduleCreditsRefusedError(err)) {
+          // The creator's balance, not the brand's problem — but the brand is who
+          // is looking at the button, so they get the sentence that says why the
+          // approval did not take and that it can be retried.
+          console.warn(
+            `[messaging] approval of ${postId} refused for credits (${err.reason}); post stays PENDING_APPROVAL`,
+          );
+          return { count: 0, refusal: err.message };
+        }
+        throw err;
+      });
+
+    if (claim.refusal) return { success: false, error: claim.refusal };
 
     if (claim.count === 0) {
       const fresh = await prisma.scheduledPost.findUnique({

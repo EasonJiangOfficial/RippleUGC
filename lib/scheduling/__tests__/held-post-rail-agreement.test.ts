@@ -169,8 +169,13 @@ describe("⛳ a HELD post is not billed for a rail that has not been chosen yet"
         premiumRail: true,
         plan: "PRO",
         campaignBoosted: true,
+        targetCount: 1,
       },
       "post_up",
+      // ⛳ NOT a second derivation — the verdict `resolvePublishDestination`
+      // just returned, threaded straight through. "Delivered to the partner"
+      // and "billed for the partner" are now the same value.
+      deliveredTo,
     );
 
     expect(
@@ -198,8 +203,9 @@ describe("the charge still lands for every post that IS being enqueued now", () 
       async () => ({ id: "post_twice" }),
     );
     await recordScheduledPostPublishable(
-      heldIntent({ willPublish: true, tx: undefined }),
+      heldIntent({ willPublish: true, tx: undefined, targetCount: 1 }),
       "post_twice",
+      "EXTERNAL_SHEET",
     );
     expect(PRO_CREDITS - balance()).toBe(PREMIUM);
   });
@@ -266,8 +272,10 @@ describe("⛳ THE CAMPAIGN GATE, THE SAME AGREEMENT (owner, 2026-08-12)", () => 
         premiumRail: true,
         plan: "PRO",
         campaignBoosted: true,
+        targetCount: 1,
       },
       "post_reboosted",
+      deliveredTo,
     );
 
     expect(

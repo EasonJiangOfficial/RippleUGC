@@ -130,6 +130,11 @@ function intent(over: Partial<ScheduleIntent> = {}): ScheduleIntent {
     // file keeps testing the refund claims it exists for, not a vacuous
     // "never charged in the first place". The negative case is its own test.
     campaignBoosted: true,
+    // ⬅️ 2026-08-12 — the per-platform count, EXPLICIT. `premiumPostUnitCount`
+    // no longer falls back to an unfenced read (a concurrent retarget could
+    // move it between pricing and delivery), so a premium intent must carry
+    // its own validated count or a transaction to read one in.
+    targetCount: 1,
     ...over,
   };
 }
@@ -218,7 +223,14 @@ describe("a post that reaches NEITHER rail is not billed", () => {
     expect(scheduledPost.update).toHaveBeenCalledTimes(1);
   });
 
-  it("QUEUE RAIL: a dead postQueue.add gives the credit back too", async () => {
+  // ⛔ REWRITTEN 2026-08-12. This used to read "QUEUE RAIL: a dead
+  // postQueue.add gives the credit back too", and it passed for the WRONG
+  // reason: the charge re-derived premium-ness for itself, so a post the
+  // destination resolver sent to the FREE queue rail was billed anyway and then
+  // refunded. Charged-then-refunded on a free rail is not a feature, it is the
+  // routing/charging split this seam now makes unrepresentable. The honest
+  // statement of the same line of code is below.
+  it("QUEUE RAIL: nothing was charged, so a dead postQueue.add gives nothing back", async () => {
     await grantCycleCredits({ userId: USER, plan: "PRO", cycleKey: "2026-08-01" });
     queue.add.mockRejectedValue(BOOM);
 
@@ -227,6 +239,11 @@ describe("a post that reaches NEITHER rail is not billed", () => {
     ).rejects.toThrow(BOOM);
 
     expect(await balance()).toBe(PRO_CREDITS);
+    // The point: not merely "the balance is whole", but that the API rail never
+    // touched the ledger at all. A DEBIT here would mean a creator paying for
+    // Post-for-Me, which no plan is metered for.
+    expect(entriesOfType("DEBIT")).toEqual([]);
+    expect(entriesOfType("REFUND")).toEqual([]);
   });
 
   it("a failure in afterEnqueue refunds as well", async () => {
@@ -235,6 +252,8 @@ describe("a post that reaches NEITHER rail is not billed", () => {
     // post id, so a later re-enqueue re-charges and the creator still pays
     // exactly once for a post that publishes.
     await grantCycleCredits({ userId: USER, plan: "PRO", cycleKey: "2026-08-01" });
+    // On the PREMIUM rail, so there is a charge for the failure to give back.
+    dest.resolve.mockReturnValue("EXTERNAL_SHEET");
 
     await expect(
       enqueueScheduledPublish({
@@ -248,6 +267,7 @@ describe("a post that reaches NEITHER rail is not billed", () => {
     ).rejects.toThrow(BOOM);
 
     expect(await balance()).toBe(PRO_CREDITS);
+    expect(entriesOfType("REFUND").length).toBe(1);
   });
 
   it("the ORIGINAL error propagates unchanged — the refund never masks it", async () => {
@@ -267,7 +287,10 @@ describe("a post that reaches NEITHER rail is not billed", () => {
     // Bounded by refType+refId so Σ REFUND can never exceed Σ DEBIT for this
     // post. A grant would have no such bound.
     await grantCycleCredits({ userId: USER, plan: "PRO", cycleKey: "2026-08-01" });
-    queue.add.mockRejectedValue(BOOM);
+    // The SHEET rail — the only rail anyone is charged for, and therefore the
+    // only rail there is anything to give back on.
+    dest.resolve.mockReturnValue("EXTERNAL_SHEET");
+    sheet.write.mockRejectedValue(BOOM);
 
     await expect(
       enqueueScheduledPublish({ postId: POST, scheduledAt: AT, intent: intent() }),
@@ -320,7 +343,8 @@ describe("the refund cannot mint credits", () => {
     // Charge -> fail -> refund, five times over. The per-reference bound is what
     // holds this at parity; without it a flapping queue would pay the creator.
     await grantCycleCredits({ userId: USER, plan: "PRO", cycleKey: "2026-08-01" });
-    queue.add.mockRejectedValue(BOOM);
+    dest.resolve.mockReturnValue("EXTERNAL_SHEET");
+    sheet.write.mockRejectedValue(BOOM);
 
     for (let i = 0; i < 5; i += 1) {
       await expect(

@@ -85,6 +85,15 @@ vi.mock("@/lib/prisma", () => {
     video: { findUnique: vi.fn(async () => null) },
     creatorApprovalChannel: { findUnique: vi.fn(async () => null) },
     campaignMessaging: { findMany: vi.fn(async () => []), findUnique: vi.fn(async () => null) },
+    // ⬅️ 2026-08-12: an OPTED-IN approval now takes the row lock and commits the
+    // per-platform charge together with the claim, so the charge is priced from
+    // a `PostTarget` count fenced to the delivery rather than from an unfenced
+    // read a concurrent retarget can move. The double runs the callback inline
+    // against this same store — there is no rollback here, which is exactly why
+    // "a refusal leaves the post held" is asserted on the ORDER (the charge runs
+    // before the claim) and not on the transaction's unwinding.
+    $queryRaw: vi.fn(async () => []),
+    $transaction: vi.fn(async (fn: any) => fn(prisma)),
   };
   return { prisma };
 });
@@ -279,8 +288,13 @@ describe("brand approve — the post is charged for the rail this approval choos
 
     expect(res.success).toBe(true);
     expect(chargeMock).toHaveBeenCalledTimes(1);
-    const [intent, postId] = chargeMock.mock.calls[0] as [any, string];
+    const [intent, postId, destination] = chargeMock.mock.calls[0] as [any, string, string];
     expect(postId).toBe("post-c1");
+    // ⛳ THE DESTINATION IS HANDED TO THE CHARGE, NOT RE-DERIVED BY IT. This
+    // approval resolved EXTERNAL_SHEET; the seam is told that verdict rather
+    // than reading `Campaign.fulfilment` a second time and possibly disagreeing
+    // with the rail the post was just put on.
+    expect(destination).toBe("EXTERNAL_SHEET");
     expect(intent).toMatchObject({
       userId: CREATOR,
       hasVideo: true,

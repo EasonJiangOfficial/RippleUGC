@@ -177,13 +177,37 @@ describe("enqueueScheduledPublish charges before both rails", () => {
     expect(chargeAt).toBeGreaterThan(-1);
   });
 
-  it("runs ABOVE the destination split", () => {
-    // ⚠️ EXTERNAL_SHEET is the PRO/MAX rail (spec Q4) and PRO/MAX are exactly
-    // the credit-metered plans. Charging below the split would make the metered
-    // tiers the free ones.
+  // ⛔ SUPERSEDED, AND BY SOMETHING STRICTLY STRONGER (2026-08-12).
+  //
+  // This used to read "runs ABOVE the destination split", because the charge
+  // decided premium-ness for ITSELF and had to run before either rail was
+  // taken. Its reason — "charging below the split would make the metered tiers
+  // the free ones" — is still exactly right; what changed is that the seam no
+  // longer has an opinion to place above or below anything. It CONSUMES the
+  // resolved destination, so the resolution must now come FIRST, and the
+  // property that carries the money is that nothing is DELIVERED before the
+  // charge.
+  //
+  // Both halves are pinned below, so this is a strengthening and not a
+  // loosening: (a) the destination is resolved once and handed to the charge,
+  // and (b) the charge still precedes every delivery on both rails.
+  it("resolves the destination ONCE and hands it to the charge", () => {
     const splitAt = BODY.indexOf("await resolvePublishDestination(");
     expect(splitAt).toBeGreaterThan(-1);
-    expect(chargeAt).toBeLessThan(splitAt);
+    expect(splitAt).toBeLessThan(chargeAt);
+    // Exactly one resolution in the body — two would be two derivations again.
+    expect([...BODY.matchAll(/resolvePublishDestination\s*\(/g)].length).toBe(1);
+    // ...and its verdict is what the charge is called with.
+    expect(BODY).toContain("recordScheduledPostPublishable(intent, postId, destination)");
+  });
+
+  it("still runs ABOVE both rails' DELIVERY — nothing goes out before it is paid", () => {
+    // ⚠️ EXTERNAL_SHEET is the PRO/MAX rail (spec Q4) and PRO/MAX are exactly
+    // the credit-metered plans. A charge below either delivery would make the
+    // metered tier the free one.
+    const sheetAt = BODY.indexOf("handOffToExternalSheet(");
+    expect(sheetAt).toBeGreaterThan(-1);
+    expect(chargeAt).toBeLessThan(sheetAt);
   });
 
   it("runs before the publishJobId write and the queue add", () => {
