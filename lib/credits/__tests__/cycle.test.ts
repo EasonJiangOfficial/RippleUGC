@@ -169,6 +169,22 @@ describe("grantCycleCredits — the monthly allotment", () => {
       grantCycleCredits({ userId: "u1", plan: "PRO", cycleKey: "", credits: 10 }),
     ).rejects.toThrow(InvalidCreditEntryError);
   });
+
+  it("a fractional creditsApplied round-trips EXACTLY through CreditCycleEvent's write and read (Decimal, not Int, since 2026-08-15)", async () => {
+    // The WRITE: an operator-override grant of a genuine half-credit amount,
+    // same as the trial grant (22.5) or any PREMIUM_POST-derived allotment.
+    await grantCycleCredits({ userId: "u1", plan: "PRO", cycleKey: "2026-07", credits: 1.5 });
+    // The READ: the duplicate path loads the row BACK via
+    // `creditCycleEvent.findUnique` — exactly the round trip a retried cron
+    // exercises. Before creditsApplied was `Decimal` this column truncated a
+    // fractional value toward zero at the database (empirically verified,
+    // see prisma/migrations/20260815090000_credit_cycle_event_decimal); 1.5
+    // would have come back as 1.
+    const again = await grantCycleCredits({ userId: "u1", plan: "PRO", cycleKey: "2026-07", credits: 1.5 });
+    expect(again.duplicate).toBe(true);
+    expect(again.grantedCredits).toBe(1.5);
+    expect(typeof again.grantedCredits).toBe("number");
+  });
 });
 
 describe("CREDITS ROLL OVER — the engine level (reverses spec Q2, 2026-07-31)", () => {
@@ -306,6 +322,33 @@ describe("expireCycleCredits — the OPERATOR capability, never the cycle policy
     expect(res.duplicate).toBe(false);
     expect(res.expiredCredits).toBe(30 - priceCredits("PREMIUM_POST"));
     expect(res.balanceCredits).toBe(0);
+  });
+
+  it("a fractional expiredCredits round-trips EXACTLY through CreditCycleEvent's write and read (Decimal, not Int, since 2026-08-15)", async () => {
+    // A genuinely fractional balance (30 - 0.5 PREMIUM_POST), same setup as
+    // "sweeps the whole remaining balance to zero" above.
+    await grantCycleCredits({ userId: "u1", plan: "PRO", cycleKey: "2026-07", credits: 30 });
+    await debitCredits({
+      userId: "u1",
+      plan: "PRO",
+      action: "PREMIUM_POST",
+      refType: "SCHEDULED_POST_GROUP",
+      refId: "g1",
+      idempotencyKey: "d1",
+    });
+    const expectedFractional = 30 - priceCredits("PREMIUM_POST");
+    expect(expectedFractional % 1).not.toBe(0); // sanity: this really is fractional
+    // The WRITE.
+    await expireCycleCredits({ userId: "u1", cycleKey: "2026-07" });
+    // The READ: the duplicate path loads the row BACK via
+    // `creditCycleEvent.findUnique`. Before creditsApplied was `Decimal` this
+    // column truncated a fractional value toward zero at the database
+    // (empirically verified — see
+    // prisma/migrations/20260815090000_credit_cycle_event_decimal).
+    const again = await expireCycleCredits({ userId: "u1", cycleKey: "2026-07" });
+    expect(again.duplicate).toBe(true);
+    expect(again.expiredCredits).toBe(expectedFractional);
+    expect(typeof again.expiredCredits).toBe("number");
   });
 
   it("expires as a real negative EXPIRY entry, NOT a direct write to the cached balance", async () => {

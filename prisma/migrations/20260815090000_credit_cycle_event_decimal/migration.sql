@@ -1,0 +1,51 @@
+-- CreditCycleEvent.creditsApplied was missed by the 2026-08-12 credit-amounts
+-- Decimal migration (20260814130000_credit_amounts_decimal). It is still
+-- `Int`, and `expireCycleCreditsInTx` (lib/credits/cycle.ts) writes
+-- `creditsApplied: toExpire` where `toExpire = account.balanceCredits.toNumber()`
+-- — now genuinely fractional (rate table v3 prices PREMIUM_POST at 0.5 credits
+-- per platform target).
+--
+-- ⚠️ EMPIRICALLY VERIFIED against this Decimal-column-Int-sibling live DB
+-- (ripple_dev, localhost:5434, 2026-08-15) — NEITHER of the two candidate
+-- failure modes named in review. Prisma does NOT reject a fractional value
+-- for an Int column, and Postgres does NOT round it. The Prisma query engine
+-- silently TRUNCATES TOWARD ZERO client-side before the value ever reaches
+-- Postgres: writing 0.5, 1.5, 2.5, 22.5, 0.7, 3.9, and -0.5 through
+-- `creditCycleEvent.create({ creditsApplied: <value> } )` against the
+-- (still-Int) column stored 0, 1, 2, 22, 0, 3, and 0 respectively — that is
+-- `Math.trunc`, not `Math.round` (round-half-to-even on 3.9 would give 4, not
+-- 3; on 2.5 would give 2 either way, but 1.5 -> 2 not 1 rules it out too).
+-- Confirmed via a rolled-back transaction against a throwaway User/
+-- CreditAccount/CreditCycleEvent row, so no data was persisted by the probe.
+--
+-- Practical effect had this shipped un-migrated: a fractional
+-- `expireCycleCredits` sweep would post the FULL fractional amount as a real
+-- negative EXPIRY ledger entry (`amountCredits` is already `Decimal`, so that
+-- write is exact) while recording a TRUNCATED, wrong `creditsApplied` on the
+-- event row — silently corrupting the audit trail with no error, no rounding
+-- artifact large enough to trip a sanity check, just a quietly wrong number.
+-- Low blast radius in practice: `expireCycleCreditsInTx` has no scheduled
+-- caller (the rollover reversal removed cron's expiry leg entirely — see
+-- lib/credits/cycle.ts's header and lib/credits/cycle-driver.ts:101), so this
+-- was latent, reachable only via the hand-invoked operator/support capability,
+-- never via cron.
+--
+-- SAFE: `CreditCycleEvent` has ZERO rows in every environment (verified here
+-- against the local clone 2026-08-15, alongside CreditAccount and
+-- CreditLedgerEntry, all zero) — same basis as the sibling migration — so
+-- this is a pure type change with no data to convert.
+--
+-- `Decimal(12,2)`, matching `CreditLedgerEntry.{amountCredits,
+-- balanceAfterCredits}` and `CreditAccount.balanceCredits` — NOT the wider
+-- `Decimal(14,2)` used for the lifetime rollups. `creditsApplied` records a
+-- SINGLE grant or expiry event, bounded by the same per-event/per-balance
+-- magnitude as those columns (an EXPIRY's `creditsApplied` is literally
+-- `balanceCredits` at the moment of the sweep), never a lifetime
+-- accumulation, so it takes the narrower sibling's precision.
+--
+-- `Int -> numeric(12,2)` is a safe, automatic Postgres cast (widening in
+-- absolute range: int4 tops out at 2,147,483,647 vs `numeric(12,2)`'s
+-- 9,999,999,999.99), so no `USING` expression is required.
+
+ALTER TABLE "CreditCycleEvent"
+  ALTER COLUMN "creditsApplied" TYPE DECIMAL(12,2);
