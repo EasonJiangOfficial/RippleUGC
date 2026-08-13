@@ -1491,6 +1491,24 @@ const SURFACES: Surface[] = [
       await page.waitForTimeout(2000);
     },
   },
+  // Owner, 2026-08-13: reposition to bottom-CENTER with an eased slide-in /
+  // slide-out. Three rapid deletes stack — proves centered stacking survives
+  // multiple cards, most recent still on top, and that none of them overflow
+  // a 390px viewport.
+  {
+    slug: "planner-delete-undo-stack",
+    path: "/review/harness/planner-targetless-status",
+    settleMs: 400,
+    action: async (page) => {
+      const deleteButton = page.getByLabel("Delete this post");
+      await deleteButton.first().click();
+      await page.waitForTimeout(200);
+      await deleteButton.first().click();
+      await page.waitForTimeout(200);
+      await deleteButton.first().click();
+      await page.waitForTimeout(400);
+    },
+  },
   {
     // The combined menu OPEN — the only frame that proves both axes are still
     // reachable, and the only one that shows the checked radio state.
