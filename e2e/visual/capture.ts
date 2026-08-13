@@ -1053,6 +1053,41 @@ const SURFACES: Surface[] = [
     path: "/review/harness/leader-attach-resources?surface=roadmap",
     settleMs: 500,
   },
+
+  // ── Leader roadmap check-off (#leader-roadmap-checkoff, 2026-08-15) ──────
+  // Owner: "on the team side I should be able to check off items on my end
+  // for my creators aswell". The real CreatorMemberOpsCard (leader
+  // creator-detail hub, Roadmap tab) and the real MemberRoadmapView (member's
+  // own page), stubbed via e2e/visual/fixtures/leader-roadmap-checkoff.ts.
+  {
+    // The leader's Roadmap tab at rest: one plain actionable step (a working
+    // "Mark done" button), one lesson-gated refused step, one required-field
+    // refused step, one leader-completed step ("done ... by Coach Sam"), and
+    // one member-self-completed step (plain "done ...", no attribution).
+    slug: "leader-roadmap-checkoff-mixed",
+    path: "/review/harness/leader-roadmap-checkoff?view=leader",
+    settleMs: 500,
+  },
+  {
+    // The headline proof: click the REAL "Mark done" button on the
+    // actionable step and it becomes done — not a second hand-fed fixture.
+    slug: "leader-roadmap-checkoff-after-mark-done",
+    path: "/review/harness/leader-roadmap-checkoff?view=leader",
+    settleMs: 500,
+    action: async (page) => {
+      await page.getByRole("button", { name: /mark done/i }).first().click();
+      await page.waitForTimeout(400);
+    },
+  },
+  {
+    // The MEMBER's own view of the exact same roadmap, unchanged by this
+    // feature — including the leader-completed step, which a member simply
+    // sees as done (no "by" line; that's leader-only information).
+    slug: "leader-roadmap-checkoff-member-view",
+    path: "/review/harness/leader-roadmap-checkoff?view=member",
+    settleMs: 500,
+  },
+
   {
     slug: "sidebar-resources-nav-community-visible",
     path: "/review/harness/sidebar-resources-nav?org=community&hidden=0",

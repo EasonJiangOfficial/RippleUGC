@@ -185,8 +185,8 @@ describe("recordRoadmapCompletion — roadmapEnabled master toggle (Settings →
     expect(r).toEqual({ newlyCompleted: true, is100: false });
     expect(txMock.roadmapStepProgress.upsert).toHaveBeenCalledWith({
       where: { stepId_userId: { stepId: "step1", userId: "member1" } },
-      update: { completedAt: NOW },
-      create: { stepId: "step1", userId: "member1", completedAt: NOW },
+      update: { completedAt: NOW, completedByUserId: null },
+      create: { stepId: "step1", userId: "member1", completedAt: NOW, completedByUserId: null },
     });
   });
 

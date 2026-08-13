@@ -84,6 +84,12 @@ export async function recordRoadmapCompletion(
   memberId: string,
   now: Date = new Date(),
   fieldResponses: FieldResponseInput[] = [],
+  // ATTRIBUTION only (RoadmapStepProgress.completedByUserId) — null (the
+  // default) means the member completed it themselves; every existing call
+  // site (the manual member check route, the lesson auto-complete path) is
+  // a self-completion and leaves this at its default. Only the leader
+  // check-off route passes the acting leader's id.
+  completedByUserId: string | null = null,
 ): Promise<CompletionResult> {
   return prisma.$transaction(async (tx) => {
     const step = await tx.roadmapStep.findUnique({
@@ -133,8 +139,8 @@ export async function recordRoadmapCompletion(
     // Record progress ALWAYS (even on a draft — preserved for publish time).
     await tx.roadmapStepProgress.upsert({
       where: { stepId_userId: { stepId, userId: memberId } },
-      update: { completedAt: now },
-      create: { stepId, userId: memberId, completedAt: now },
+      update: { completedAt: now, completedByUserId },
+      create: { stepId, userId: memberId, completedAt: now, completedByUserId },
     });
 
     const brandId = step.roadmap.brandId;
