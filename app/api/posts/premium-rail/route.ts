@@ -36,9 +36,11 @@ import { resolvePremiumRailGate } from "@/lib/plan/premium-rail-gate";
 import type { PremiumRailGate } from "@/lib/plan/premium-rail";
 
 export async function GET(): Promise<NextResponse> {
-  const { userId, plan, error } = await requireCreatorWithPlan();
+  const { userId, plan, creditMetered, error } = await requireCreatorWithPlan();
   if (error) return error;
 
-  const gate = await resolvePremiumRailGate(userId, plan);
+  // `creditMetered` comes from the session helper, which knows about the free
+  // trial; the tier alone does not (a trialing creator resolves to MAX).
+  const gate = await resolvePremiumRailGate(userId, plan, creditMetered);
   return NextResponse.json(gate satisfies PremiumRailGate);
 }

@@ -2570,11 +2570,21 @@ export default function LandingPage() {
             them up automatically across the platforms for them."*
 
             So the offer is bounded by FIVE VIDEOS, not by a clock, and the
-            onboarding is concierge. That matches what the code funds:
-            `grantTrialCredits` (lib/credits/trial-grant.ts) grants exactly 5
-            PREMIUM posts + 5 edits — premium, because auto-warm-up is the
-            partner rail — and lib/creator/partner-call.ts forces the booking
-            gate before a PRO/MAX creator can publish.
+            onboarding is concierge. That now matches what the code does
+            EXACTLY, which it did not before: the owner took the trial off the
+            credit system entirely on 2026-08-13 (*"honestly just dont even do
+            credits for the trial, just do 5 posts actually posted"*), so there
+            is no grant to describe. `lib/trial-posts.ts` counts posts that
+            ACTUALLY PUBLISHED and `TRIAL_FREE_POSTS` (5) ends the trial;
+            platform fan-out is free, so one video to four platforms is one of
+            the five. lib/creator/partner-call.ts still forces the booking gate
+            before a PRO/MAX creator can publish.
+
+            ⚠️ NOTHING ON THIS PAGE MAY PROMISE CREDITS DURING THE TRIAL. A
+            trialing account has no balance, no meter and no credit check
+            anywhere (`isCreditMeteredUser`, lib/credits/plans.ts) — copy that
+            offers "30 credits to start" would be describing a system the
+            account is not in.
 
             ⚠️ A 7-DAY CLOCK STILL EXISTS SERVER-SIDE (`lib/auth.ts` sets
             `trialEndsAt` to now + 7 days and lib/plan-entitlement.ts drops the

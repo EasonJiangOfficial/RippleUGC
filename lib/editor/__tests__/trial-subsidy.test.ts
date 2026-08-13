@@ -13,12 +13,15 @@
  * a human editor. The three failure modes this file exists to catch, each of
  * which is invisible to a constants test:
  *
- *   1. THE CAP HELD ONLY IF THE USER BEHAVED. `TRIAL_GRANT_CREDITS` (25) looks
- *      like a bound on five edits and is not one: a creator who never posts
- *      buys SIX edits with it, and the balance is not the grant anyway (credits
- *      roll over, the cycle driver tops metered accounts up, both Q14 sweeps
- *      refund spend so it can be re-spent). Every test below that spends past
- *      five does it with a LARGE balance on purpose.
+ *   1. THE CAP HELD ONLY IF THE USER BEHAVED. A credit-derived bound was never
+ *      a bound: the old `TRIAL_GRANT_CREDITS` (30) bought SEVEN edits, and the
+ *      balance was not the grant anyway (credits roll over, the cycle driver
+ *      tops metered accounts up, both Q14 sweeps refund spend so it can be
+ *      re-spent). As of 2026-08-13 a trialing account has no balance AT ALL,
+ *      which is why this cap being a COUNT is what kept it working. Every test
+ *      below that spends past five does it with a LARGE balance on purpose —
+ *      a balance a real trialer could not have, precisely to prove the count
+ *      is what binds.
  *   2. THE STAMP DRIFTING FROM THE BOUND. The column that measures the subsidy
  *      and the check that limits it must be the same verdict, or the owner's
  *      report and the owner's exposure stop describing the same thing.
@@ -70,7 +73,6 @@ import {
 } from "@/lib/editor/trial-subsidy";
 import { EDITOR_PAY_RATE_CENTS_V3 } from "@/lib/editor/earnings";
 import { TRIAL_FREE_EDITS, isTrialFunded } from "@/lib/trial-gate";
-import { TRIAL_GRANT_CREDITS } from "@/lib/credits/trial-grant";
 import { priceCredits } from "@/lib/credits/rates";
 
 const TRIALER = "u_trialer";
@@ -80,7 +82,14 @@ const FUTURE = new Date(Date.now() + 5 * 86_400_000);
 const deliveryPath = (id: string) => `${editDeliveryPrefix(id)}cut.mp4`;
 
 /** A freshly-registered trial account: MAX, no subscription, 7 days left. */
-async function seedTrialCreator(credits = TRIAL_GRANT_CREDITS) {
+/**
+ * ⚠️ THE DEFAULT BALANCE IS ARBITRARY ON PURPOSE (2026-08-13). It used to be
+ * `TRIAL_GRANT_CREDITS`, which no longer exists — a trialing account now has NO
+ * CreditAccount at all. These tests still seed one because the property under
+ * test is that the edit cap holds *whatever* the balance says; seeding a
+ * balance a real trialer could never have is the stronger version of that.
+ */
+async function seedTrialCreator(credits = 30) {
   fake.seedUser({
     id: TRIALER,
     plan: "MAX",
@@ -141,30 +150,6 @@ describe("THE NUMBERS ARE DERIVED, NOT TYPED", () => {
     expect(TRIAL_SUBSIDY_EXEMPT_STATUS).toBe(EDIT_REQUEST_STATUS.CANCELLED);
   });
 
-  it("⚠️ THE GRANT ALONE DOES NOT PROVE THE POINT — WHICH IS WHY THE CAP IS A COUNT, NOT A CREDIT BOUND", () => {
-    // The grant (5 posts × 4 platforms × 0.5 + 5 edits × 4 = 30, see
-    // lib/credits/trial-grant.ts) buys SEVEN edits (28 credits, 2 left over)
-    // against a five-edit entitlement — dramatic proof that a credit-derived
-    // bound is not the cap. This briefly read differently (2026-08-12): a
-    // bug in the trial grant priced PREMIUM_POST against a POST count instead
-    // of a PLATFORM count, which dropped the grant to 22.5 and made the floor
-    // land on exactly five by coincidence — that never was the module's real
-    // safety property, and the bug's fix (30, full platform fan-out) restores
-    // the "the grant alone is not the cap" case this test exists to prove.
-    //
-    // `THE CAP` below still enforces five DELIVERED edits by COUNT,
-    // independent of the credit balance, precisely because — as
-    // lib/credits/trial-subsidy.ts's header argues — the balance is not the
-    // grant (credits roll over, top-ups and the nightly cycle driver can add
-    // to it, and a refund restores spend). Seeding a trial account with 1000
-    // credits in the next block is what actually proves the count-based cap
-    // holds regardless of the grant's own arithmetic.
-    const editsAffordableFromTheGrant = Math.floor(
-      TRIAL_GRANT_CREDITS / priceCredits("EDIT", 1),
-    );
-    expect(editsAffordableFromTheGrant).toBeGreaterThan(TRIAL_FREE_EDITS);
-    expect(editsAffordableFromTheGrant).toBe(7);
-  });
 });
 
 // ═══════════════════════════════════════════════════════════════════════════

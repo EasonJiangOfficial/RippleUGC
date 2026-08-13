@@ -61,7 +61,6 @@ vi.mock("@/lib/ultra/dispatch-effects", () => ({ mintWarmupTasks: mintMock }));
 
 const planMocks = vi.hoisted(() => ({
   canCreatePost: vi.fn(async () => ({ allowed: true })),
-  incrementPostUsage: vi.fn(async () => {}),
   EFFECTIVE_PLAN_SELECT: {},
   // The snap gate is mocked separately, so this only needs to resolve a plan
   // string.
@@ -187,7 +186,6 @@ beforeEach(() => {
   mintMock.mockClear();
   snapMocks.isVaGridManaged.mockReset();
   snapMocks.createManagedUltraPost.mockReset();
-  planMocks.incrementPostUsage.mockClear();
   dbState.planUser = {
     id: "creator-1",
     // FREE deliberately: the plan is irrelevant to the gate (isVaGridManaged is
@@ -218,7 +216,6 @@ describe("POST /api/posts — snap wiring", () => {
 
     // Hard invariant: a conflict must NEVER persist a post or consume usage.
     expect(store.posts).toHaveLength(0);
-    expect(planMocks.incrementPostUsage).not.toHaveBeenCalled();
     expect(queueAdd).not.toHaveBeenCalled();
   });
 
@@ -236,7 +233,6 @@ describe("POST /api/posts — snap wiring", () => {
     // Same hard invariant as the conflict path: nothing persisted, no usage, no
     // enqueue — a paused campaign is a clean hold, never a raw-time success.
     expect(store.posts).toHaveLength(0);
-    expect(planMocks.incrementPostUsage).not.toHaveBeenCalled();
     expect(queueAdd).not.toHaveBeenCalled();
   });
 

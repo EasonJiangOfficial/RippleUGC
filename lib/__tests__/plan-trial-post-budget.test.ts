@@ -1,16 +1,20 @@
 /**
  * The TRIAL POST BUDGET as the app sees it (lib/plan.ts).
  *
- * Two halves of one feature, both wired through lib/plan.ts:
+ * ⚠️ 2026-08-13 — THE BUDGET IS A COUNT, NOT A COUNTER. The owner took the
+ * trial off the credit system and re-specified it as *"5 posts actually
+ * posted"*. `incrementPostUsage` (the only writer of `User.trialPostsUsed`) is
+ * DELETED, and the number now comes from `countTrialPostsPublished`
+ * (lib/trial-posts.ts) — a live count of `ScheduledPost` rows in a settled,
+ * published status.
  *
- *   1. `incrementPostUsage` is the ONLY writer of `User.trialPostsUsed`. Before
- *      this it was a documented no-op, which would have made the usage trigger in
- *      lib/trial-gate.ts permanently inert — the gate would read a counter nobody
- *      ever moved. Both live call sites (POST /api/posts, the Drive batch import)
- *      already call it exactly once per created post.
- *   2. `getPlanStatus().trial` must report used / limit / remaining in the SAME
- *      unit, so the decide page can say "you have used your 5". `postsLimit` used
- *      to be the plan's DAILY cap next to a LIFETIME counter.
+ * The suite that used to pin `incrementPostUsage`'s write is gone with it; what
+ * survives is the half that was always the real contract:
+ *
+ *   1. `getPlanStatus().trial` reports used / limit / remaining in the SAME
+ *      unit, so the decide page can say "you have posted your 5". `postsLimit`
+ *      used to be the plan's DAILY cap next to a LIFETIME counter.
+ *   2. The USAGE trigger reaches the client gate via `needsDecision`.
  *
  * ⚠️ `@/lib/trial-gate` is deliberately NOT mocked here — the point is that the
  * real gate fires through the real status object.
@@ -29,8 +33,9 @@ vi.mock("@/lib/prisma", () => ({ prisma: prismaMock }));
 vi.mock("@/lib/session", () => ({ requireSession: vi.fn() }));
 vi.mock("@/lib/stripe", () => ({ stripe: {}, planForPriceId: vi.fn() }));
 
-import { getPlanStatus, incrementPostUsage } from "@/lib/plan";
+import { getPlanStatus } from "@/lib/plan";
 import { TRIAL_FREE_POSTS } from "@/lib/trial-gate";
+import { TRIAL_COUNTED_POST_STATUSES } from "@/lib/trial-posts";
 
 const IN_SIX_DAYS = new Date(Date.now() + 6 * 24 * 60 * 60 * 1000);
 const YESTERDAY = new Date(Date.now() - 24 * 60 * 60 * 1000);
@@ -39,8 +44,19 @@ beforeEach(() => {
   vi.clearAllMocks();
   prismaMock.scheduledPost.count.mockResolvedValue(0);
   prismaMock.campaign.count.mockResolvedValue(0);
-  prismaMock.user.updateMany.mockResolvedValue({ count: 1 });
 });
+
+/**
+ * `getPlanStatus` issues TWO `scheduledPost.count` calls — today's created
+ * posts (the daily quota) and the trial's published posts. They are told apart
+ * by the `status` filter, which only the trial count carries.
+ */
+function mockPublishedPosts(published: number) {
+  prismaMock.scheduledPost.count.mockImplementation(
+    async (args: { where?: { status?: unknown } }) =>
+      args?.where?.status ? published : 0,
+  );
+}
 
 /** A trialing creator exactly as registration creates them: MAX, no Stripe. */
 function mockTrialingUser(overrides: Record<string, unknown> = {}) {
@@ -48,7 +64,6 @@ function mockTrialingUser(overrides: Record<string, unknown> = {}) {
     plan: "MAX",
     planExpiresAt: null,
     trialEndsAt: IN_SIX_DAYS,
-    trialPostsUsed: 0,
     trialCampaignsUsed: 0,
     trialDecisionMade: false,
     stripeSubscriptionId: null,
@@ -57,41 +72,47 @@ function mockTrialingUser(overrides: Record<string, unknown> = {}) {
   });
 }
 
-describe("incrementPostUsage — the counter the trial gate reads", () => {
-  it("increments trialPostsUsed by one", async () => {
-    await incrementPostUsage("u1");
+describe("the trial budget counts PUBLISHED posts, never created ones", () => {
+  it("asks Prisma only for settled, published statuses", async () => {
+    mockTrialingUser();
+    mockPublishedPosts(0);
 
-    expect(prismaMock.user.updateMany).toHaveBeenCalledTimes(1);
-    const args = prismaMock.user.updateMany.mock.calls[0][0];
-    expect(args.data).toEqual({ trialPostsUsed: { increment: 1 } });
-    expect(args.where.id).toBe("u1");
-  });
+    await getPlanStatus("u1");
 
-  it("counts ONLY posts made during an undecided trial", async () => {
-    // Otherwise the counter accumulates over a paying subscriber's whole
-    // lifetime and instantly gates them if they are later handed a fresh trial
-    // (lib/plan/creator-trial-grant.ts).
-    await incrementPostUsage("u1");
-
-    const where = prismaMock.user.updateMany.mock.calls[0][0].where;
-    expect(where).toMatchObject({
-      trialEndsAt: { not: null },
-      trialDecisionMade: false,
-      stripeSubscriptionId: null,
+    const trialCall = prismaMock.scheduledPost.count.mock.calls
+      .map((c) => c[0])
+      .find((a) => a?.where?.status);
+    expect(trialCall).toBeDefined();
+    expect(trialCall.where.status).toEqual({
+      in: [...TRIAL_COUNTED_POST_STATUSES],
     });
+    expect(trialCall.where.userId).toBe("u1");
   });
 
-  it("uses updateMany, so a missing/ineligible row is a no-op not a throw", async () => {
-    // The post is already committed when this runs — a P2025 here would 500 a
-    // successful post.
-    prismaMock.user.updateMany.mockResolvedValue({ count: 0 });
-    await expect(incrementPostUsage("gone")).resolves.toBeUndefined();
+  it("counts PUBLISHED and PARTIALLY_PUBLISHED, and nothing else", () => {
+    // The load-bearing definition. A scheduled post has not gone out; a FAILED
+    // publish is OUR failure and must never burn a trial slot.
+    expect([...TRIAL_COUNTED_POST_STATUSES].sort()).toEqual([
+      "PARTIALLY_PUBLISHED",
+      "PUBLISHED",
+    ]);
+    for (const notCounted of [
+      "PENDING_APPROVAL",
+      "SCHEDULED",
+      "PUBLISHING",
+      "FAILED",
+      "CANCELLED",
+      "REJECTED",
+    ]) {
+      expect([...TRIAL_COUNTED_POST_STATUSES]).not.toContain(notCounted);
+    }
   });
 });
 
 describe("getPlanStatus().trial — used / limit / remaining agree", () => {
   it("reports the TRIAL budget as the cap, not the plan's daily post cap", async () => {
-    mockTrialingUser({ trialPostsUsed: 2 });
+    mockTrialingUser();
+    mockPublishedPosts(2);
 
     const status = await getPlanStatus("u1");
 
@@ -102,8 +123,9 @@ describe("getPlanStatus().trial — used / limit / remaining agree", () => {
     expect(status?.trial.postsLimit).not.toBe(status?.limits.postsPerDay);
   });
 
-  it("floors remaining at 0 when the counter overshoots the cap", async () => {
-    mockTrialingUser({ trialPostsUsed: TRIAL_FREE_POSTS + 3 });
+  it("floors remaining at 0 when the count overshoots the cap", async () => {
+    mockTrialingUser();
+    mockPublishedPosts(TRIAL_FREE_POSTS + 3);
 
     const status = await getPlanStatus("u1");
 
@@ -112,14 +134,16 @@ describe("getPlanStatus().trial — used / limit / remaining agree", () => {
 });
 
 describe("getPlanStatus().needsDecision — the usage trigger reaches the client gate", () => {
-  it("is false with days left and 4 of 5 videos used", async () => {
-    mockTrialingUser({ trialPostsUsed: TRIAL_FREE_POSTS - 1 });
+  it("is false with days left and 4 of 5 videos posted", async () => {
+    mockTrialingUser();
+    mockPublishedPosts(TRIAL_FREE_POSTS - 1);
 
     expect((await getPlanStatus("u1"))?.needsDecision).toBe(false);
   });
 
-  it("is TRUE once the 5 videos are used, even with six days left", async () => {
-    mockTrialingUser({ trialPostsUsed: TRIAL_FREE_POSTS });
+  it("is TRUE once the 5 videos are posted, even with six days left", async () => {
+    mockTrialingUser();
+    mockPublishedPosts(TRIAL_FREE_POSTS);
 
     const status = await getPlanStatus("u1");
     expect(status?.needsDecision).toBe(true);
@@ -127,23 +151,60 @@ describe("getPlanStatus().needsDecision — the usage trigger reaches the client
   });
 
   it("is TRUE on an idle expired trial that posted nothing (the date trigger survives)", async () => {
-    mockTrialingUser({ trialEndsAt: YESTERDAY, trialPostsUsed: 0 });
+    mockTrialingUser({ trialEndsAt: YESTERDAY });
+    mockPublishedPosts(0);
 
     expect((await getPlanStatus("u1"))?.needsDecision).toBe(true);
   });
 
-  it("is false for a paying subscriber who used every trial video", async () => {
-    mockTrialingUser({
-      trialPostsUsed: TRIAL_FREE_POSTS + 10,
-      stripeSubscriptionId: "sub_live",
-    });
+  it("is false for a paying subscriber who posted every trial video", async () => {
+    mockTrialingUser({ stripeSubscriptionId: "sub_live" });
+    mockPublishedPosts(TRIAL_FREE_POSTS + 10);
 
     expect((await getPlanStatus("u1"))?.needsDecision).toBe(false);
   });
 
-  it("is false for an ADMIN who used every trial video", async () => {
-    mockTrialingUser({ plan: "ADMIN", trialPostsUsed: TRIAL_FREE_POSTS + 10 });
+  it("is false for an ADMIN who posted every trial video", async () => {
+    mockTrialingUser({ plan: "ADMIN" });
+    mockPublishedPosts(TRIAL_FREE_POSTS + 10);
 
     expect((await getPlanStatus("u1"))?.needsDecision).toBe(false);
+  });
+});
+
+describe("a trialing creator is INVISIBLE to the credit system", () => {
+  it("reports creditMetered: false despite resolving to MAX", async () => {
+    // The regression this exists to prevent: MAX is credit-metered, so a
+    // plan-only check reports `true`, the create page mounts a balance card for
+    // an account with no CreditAccount, and the composer renders a credit cost
+    // for something that is never charged.
+    mockTrialingUser();
+    mockPublishedPosts(1);
+
+    const status = await getPlanStatus("u1");
+
+    expect(status?.plan).toBe("MAX");
+    expect(status?.creditMetered).toBe(false);
+  });
+
+  it("still meters a MAX subscriber who is NOT on a trial", async () => {
+    mockTrialingUser({
+      trialEndsAt: YESTERDAY,
+      trialDecisionMade: true,
+      stripeSubscriptionId: "sub_live",
+    });
+    mockPublishedPosts(0);
+
+    const status = await getPlanStatus("u1");
+
+    expect(status?.plan).toBe("MAX");
+    expect(status?.creditMetered).toBe(true);
+  });
+
+  it("does not meter a trialing creator even at zero posts", async () => {
+    mockTrialingUser();
+    mockPublishedPosts(0);
+
+    expect((await getPlanStatus("u1"))?.creditMetered).toBe(false);
   });
 });

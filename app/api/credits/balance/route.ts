@@ -31,7 +31,7 @@
  */
 import { NextResponse } from "next/server";
 import { getCreditBalance } from "@/lib/credits/account";
-import { isCreditMeteredPlan, monthlyCreditAllotment } from "@/lib/credits/plans";
+import { monthlyCreditAllotment } from "@/lib/credits/plans";
 import { priceCredits } from "@/lib/credits/rates";
 import { requireCreatorWithPlan } from "@/lib/editor/creator-session";
 
@@ -97,14 +97,18 @@ export type CreditBalanceResponse =
     };
 
 export async function GET(): Promise<NextResponse> {
-  const { userId, plan, error } = await requireCreatorWithPlan();
+  const { userId, plan, creditMetered, error } = await requireCreatorWithPlan();
   if (error) return error;
 
-  if (!isCreditMeteredPlan(plan)) {
+  // `creditMetered`, NOT `isCreditMeteredPlan(plan)`: a TRIALING creator resolves
+  // to MAX but is outside the credit system (owner, 2026-08-13). Without this
+  // they would be served a balance card for an account that has no CreditAccount
+  // and is never charged. See lib/editor/creator-session.ts.
+  if (!creditMetered) {
     // ADMIN is unmetered because it is never charged, not because its tier is
     // outside the product. Say so, so the funnel is visible to an admin
     // walking it. Checked BEFORE the generic branch — ADMIN also fails
-    // `isCreditMeteredPlan`, so the order is what distinguishes them.
+    // `creditMetered`, so the order is what distinguishes them.
     if (plan === "ADMIN") {
       return NextResponse.json({
         metered: false,
@@ -122,8 +126,10 @@ export async function GET(): Promise<NextResponse> {
     metered: true,
     plan,
     balanceCredits: balance.balanceCredits,
-    // Non-null by construction: `isCreditMeteredPlan` narrowed `plan` to
-    // PRO | MAX, the only two keys in the allotment table.
+    // Non-null in practice: `creditMetered` above is only true for PRO | MAX,
+    // the two keys in the allotment table. `?? 0` because `creditMetered` is a
+    // boolean and no longer TYPE-narrows `plan` the way `isCreditMeteredPlan`
+    // did — the runtime guarantee is unchanged, the compile-time one moved.
     monthlyAllotmentCredits: monthlyCreditAllotment(plan) ?? 0,
     postCostCredits,
     editCostCredits: priceCredits("EDIT", 1),

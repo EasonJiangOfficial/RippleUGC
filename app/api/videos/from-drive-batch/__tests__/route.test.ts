@@ -23,7 +23,6 @@ const requireSessionMock = vi.fn();
 const requireProUserMock = vi.fn();
 const checkRateLimitMock = vi.fn();
 const canCreatePostMock = vi.fn();
-const incrementPostUsageMock = vi.fn();
 const uploadBufferMock = vi.fn();
 const deleteStorageObjectMock = vi.fn();
 const connectedAccountFindManyMock = vi.fn();
@@ -48,7 +47,6 @@ vi.mock("@/lib/rate-limit", () => ({
 
 vi.mock("@/lib/plan", () => ({
   canCreatePost: (...args: unknown[]) => canCreatePostMock(...args),
-  incrementPostUsage: (...args: unknown[]) => incrementPostUsageMock(...args),
   // Drive batch import is now Pro-gated server-side (requireProUser).
   requireProUser: (...args: unknown[]) => requireProUserMock(...args),
   // Used by the (transitively imported) Ultra VA warmup-reminder helper to
@@ -169,7 +167,6 @@ function expectNoSideEffects() {
   expect(scheduledPostCreateMock).not.toHaveBeenCalled();
   expect(postQueueAddMock).not.toHaveBeenCalled();
   expect(enqueuePostReminderMock).not.toHaveBeenCalled();
-  expect(incrementPostUsageMock).not.toHaveBeenCalled();
 }
 
 beforeEach(() => {
@@ -179,7 +176,6 @@ beforeEach(() => {
   requireProUserMock.mockResolvedValue({ userId: USER_ID, error: null });
   checkRateLimitMock.mockResolvedValue({ allowed: true });
   canCreatePostMock.mockResolvedValue({ allowed: true });
-  incrementPostUsageMock.mockResolvedValue(undefined);
   connectedAccountFindManyMock.mockResolvedValue([
     { id: ACCOUNT_ID, userId: USER_ID, platform: "INSTAGRAM", username: "ig_user" },
   ]);
@@ -260,7 +256,6 @@ describe("POST /api/videos/from-drive-batch — download-integrity gate", () => 
     expect(scheduledPostCreateMock).toHaveBeenCalledTimes(1);
     expect(postQueueAddMock).toHaveBeenCalledTimes(1);
     expect(enqueuePostReminderMock).toHaveBeenCalledTimes(1);
-    expect(incrementPostUsageMock).toHaveBeenCalledTimes(1);
   });
 
   it("does not consume the plan cap or upload when integrity fails", async () => {
@@ -392,7 +387,6 @@ describe("POST /api/videos/from-drive-batch — storage cleanup vs. persistence 
     // ... but the durable rows WERE committed and the plan cap consumed.
     expect(videoCreateMock).toHaveBeenCalledTimes(1);
     expect(scheduledPostCreateMock).toHaveBeenCalledTimes(1);
-    expect(incrementPostUsageMock).toHaveBeenCalledTimes(1);
     // CRITICAL (E1): the uploaded media is NOT deleted. The committed post points
     // at it and the (userId, driveFileId) dedupe marker still matches real media,
     // so a later poll neither strands the post on missing media nor re-imports it.
@@ -426,7 +420,6 @@ describe("POST /api/videos/from-drive-batch — storage cleanup vs. persistence 
     expect(uploadBufferMock).toHaveBeenCalledTimes(1);
     // Storage freed exactly once; the plan cap was NOT consumed (no durable post).
     expect(deleteStorageObjectMock).toHaveBeenCalledTimes(1);
-    expect(incrementPostUsageMock).not.toHaveBeenCalled();
   });
 });
 

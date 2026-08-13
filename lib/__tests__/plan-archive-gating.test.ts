@@ -86,7 +86,7 @@ describe("getPlanStatus — needsReconcile flag", () => {
       plan,
       planExpiresAt: null,
       trialEndsAt: null,
-      trialPostsUsed: 0,
+      trialPostsPublished: 0,
       trialCampaignsUsed: 0,
       trialDecisionMade: true,
       stripeSubscriptionId: null,

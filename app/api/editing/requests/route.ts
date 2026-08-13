@@ -136,11 +136,11 @@ const bodySchema = z.object({
 });
 
 async function getHandler() {
-  const { userId, plan, error } = await requireCreatorWithPlan();
+  const { userId, plan, creditMetered, error } = await requireCreatorWithPlan();
   if (error) return error;
 
   const [gate, requests, campaigns] = await Promise.all([
-    resolveCreatorEditRequestGate(userId!, plan!),
+    resolveCreatorEditRequestGate(userId!, plan!, creditMetered),
     listCreatorEditRequests(userId!),
     listPostableCampaigns(userId!),
   ]);
@@ -149,7 +149,7 @@ async function getHandler() {
 }
 
 async function postHandler(req: NextRequest) {
-  const { userId, plan, error } = await requireCreatorWithPlan();
+  const { userId, plan, creditMetered, error } = await requireCreatorWithPlan();
   if (error) return error;
 
   const rl = await checkRateLimit(`edit-request-submit:${userId}`, {
@@ -189,7 +189,7 @@ async function postHandler(req: NextRequest) {
   // decides. A balance can change between this check and that one; when it
   // does, the debit refuses and NOTHING is written, because the charge and the
   // insert commit as one transaction.
-  const gate = await resolveCreatorEditRequestGate(userId!, plan!);
+  const gate = await resolveCreatorEditRequestGate(userId!, plan!, creditMetered);
   const readiness = evaluateEditRequestReadiness({
     planEligible: gate.planEligible,
     creditMetered: gate.creditMetered,

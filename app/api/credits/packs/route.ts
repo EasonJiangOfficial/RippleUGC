@@ -36,7 +36,6 @@
  * Read-only either way; nothing here can charge anything.
  */
 import { NextResponse } from "next/server";
-import { isCreditMeteredPlan } from "@/lib/credits/plans";
 import { sellablePacks, toPublicPack, type PublicCreditPack } from "@/lib/credits/packs";
 import { requireCreatorWithPlan } from "@/lib/editor/creator-session";
 
@@ -52,10 +51,11 @@ export interface CreditPacksResponse {
 }
 
 export async function GET(): Promise<NextResponse> {
-  const { plan, error } = await requireCreatorWithPlan();
+  const { plan, creditMetered, error } = await requireCreatorWithPlan();
   if (error) return error;
 
-  const purchasable = isCreditMeteredPlan(plan);
+  // A trialing creator is not credit-metered, so they are never sold credits.
+  const purchasable = creditMetered;
 
   return NextResponse.json({
     purchasable,

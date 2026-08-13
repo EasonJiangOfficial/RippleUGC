@@ -98,6 +98,7 @@ import {
 import { resolvePremiumRailGate } from "@/lib/plan/premium-rail-gate";
 import { assertAutoEditingAllowed } from "@/lib/discord/auto-edit-gate";
 import { resolveCreatorEditRequestGate } from "@/lib/editor/creator-requests";
+import { isCreditMeteredUser } from "@/lib/credits/plans";
 import { assignBatchEditRequest } from "@/lib/editor/batch-edit-assign";
 import {
   batchOperationKey,
@@ -367,6 +368,11 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
     // Resolved ONCE for both paid marks. It MUST be the EFFECTIVE plan: a
     // lapsed trial still stores MAX while `effectivePlan` collapses it to FREE.
     let plan: Plan | null = null;
+    // Is this ACCOUNT credit-metered? Resolved alongside `plan` from the SAME
+    // row, because a TRIALING creator resolves to MAX and is nonetheless
+    // outside the credit system (owner, 2026-08-13) — see
+    // `isCreditMeteredUser`, lib/credits/plans.ts.
+    let creditMetered = false;
     if (premiumCount > 0 || editCount > 0) {
       const planUser = await prisma.user.findUnique({
         where: { id: userId! },
@@ -376,10 +382,11 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
         return NextResponse.json({ error: "User not found" }, { status: 404 });
       }
       plan = effectivePlan(planUser as EffectivePlanUser);
+      creditMetered = isCreditMeteredUser({ ...planUser, plan });
     }
 
     if (premiumCount > 0) {
-      const gate = await resolvePremiumRailGate(userId!, plan!);
+      const gate = await resolvePremiumRailGate(userId!, plan!, creditMetered);
       const offer = evaluateBatchPremium(gate, premiumCount);
 
       if (!offer.offered) {
@@ -482,7 +489,7 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
         );
       }
 
-      const editGate = await resolveCreatorEditRequestGate(userId!, plan!);
+      const editGate = await resolveCreatorEditRequestGate(userId!, plan!, creditMetered);
       // ⛳ VALIDATE BEFORE THE CHARGE, NOT AFTER (Codex finding). A non-blank
       // string is not a reference an editor can open — see
       // `isValidReferenceUrl`'s doc for why a scheme allowlist is the floor.

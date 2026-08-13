@@ -27,7 +27,7 @@ function user(overrides: Partial<TrialGateUser> = {}): TrialGateUser {
     stripeSubscriptionId: null,
     trialEndsAt: PAST,
     trialDecisionMade: false,
-    trialPostsUsed: 0,
+    trialPostsPublished: 0,
     ...overrides,
   };
 }
@@ -111,41 +111,41 @@ describe("needsTrialDecision — the POST-COUNT trigger (5 free videos)", () => 
   });
 
   it("does NOT gate at 4 posts — one video still free", () => {
-    expect(needsTrialDecision(trialing({ trialPostsUsed: 4 }), NOW)).toBe(false);
+    expect(needsTrialDecision(trialing({ trialPostsPublished: 4 }), NOW)).toBe(false);
   });
 
   it("GATES at exactly 5 posts — the budget is spent", () => {
-    expect(needsTrialDecision(trialing({ trialPostsUsed: 5 }), NOW)).toBe(true);
+    expect(needsTrialDecision(trialing({ trialPostsPublished: 5 }), NOW)).toBe(true);
   });
 
   it("GATES at 6 posts — the boundary is >=, not ===", () => {
     // A racing double-post can land the counter past the cap; `> 5` would let
     // such an account post free forever.
-    expect(needsTrialDecision(trialing({ trialPostsUsed: 6 }), NOW)).toBe(true);
+    expect(needsTrialDecision(trialing({ trialPostsPublished: 6 }), NOW)).toBe(true);
   });
 
   it("gates a trial with SIX DAYS LEFT once the 5 videos are used", () => {
     // The whole point of the usage trigger: time remaining is irrelevant.
-    const u = trialing({ trialPostsUsed: TRIAL_FREE_POSTS });
+    const u = trialing({ trialPostsPublished: TRIAL_FREE_POSTS });
     expect(u.trialEndsAt!.getTime()).toBeGreaterThan(NOW.getTime());
     expect(needsTrialDecision(u, NOW)).toBe(true);
   });
 
-  it("treats an ABSENT trialPostsUsed as 0 (caller did not select the column)", () => {
+  it("treats an ABSENT trialPostsPublished as 0 (caller did not select the column)", () => {
     // The field is optional so the many callers that do not select it keep
     // today's date-only behaviour instead of failing to compile.
-    const { trialPostsUsed: _omitted, ...noCount } = trialing();
+    const { trialPostsPublished: _omitted, ...noCount } = trialing();
     expect(needsTrialDecision(noCount as TrialGateUser, NOW)).toBe(false);
   });
 
-  it("treats a NULL trialPostsUsed as 0", () => {
-    expect(needsTrialDecision(trialing({ trialPostsUsed: null }), NOW)).toBe(false);
+  it("treats a NULL trialPostsPublished as 0", () => {
+    expect(needsTrialDecision(trialing({ trialPostsPublished: null }), NOW)).toBe(false);
   });
 
   it("never gates a PAYING subscriber, however many posts they have made", () => {
     expect(
       needsTrialDecision(
-        trialing({ trialPostsUsed: 500, stripeSubscriptionId: "sub_12345" }),
+        trialing({ trialPostsPublished: 500, stripeSubscriptionId: "sub_12345" }),
         NOW,
       ),
     ).toBe(false);
@@ -153,14 +153,14 @@ describe("needsTrialDecision — the POST-COUNT trigger (5 free videos)", () => 
 
   it("never gates an ADMIN, however many posts they have made", () => {
     expect(
-      needsTrialDecision(trialing({ plan: "ADMIN", trialPostsUsed: 500 }), NOW),
+      needsTrialDecision(trialing({ plan: "ADMIN", trialPostsPublished: 500 }), NOW),
     ).toBe(false);
   });
 
   it("never gates a user who already decided, however many posts they have made", () => {
     expect(
       needsTrialDecision(
-        trialing({ trialPostsUsed: 500, trialDecisionMade: true }),
+        trialing({ trialPostsPublished: 500, trialDecisionMade: true }),
         NOW,
       ),
     ).toBe(false);
@@ -171,7 +171,7 @@ describe("needsTrialDecision — the POST-COUNT trigger (5 free videos)", () => 
     // no trial budget to exhaust.
     expect(
       needsTrialDecision(
-        user({ plan: "FREE", trialEndsAt: null, trialPostsUsed: 500 }),
+        user({ plan: "FREE", trialEndsAt: null, trialPostsPublished: 500 }),
         NOW,
       ),
     ).toBe(false);
@@ -182,15 +182,15 @@ describe("needsTrialDecision — the two triggers are INDEPENDENT", () => {
   it("the DATE still gates an idle account that posted nothing", () => {
     // The regression this pins: replacing the date trigger with the count would
     // let a signup that never posts sit on MAX forever.
-    expect(needsTrialDecision(user({ trialPostsUsed: 0 }), NOW)).toBe(true);
+    expect(needsTrialDecision(user({ trialPostsPublished: 0 }), NOW)).toBe(true);
   });
 
   it("whichever budget runs out FIRST wins — both spent still gates", () => {
-    expect(needsTrialDecision(user({ trialPostsUsed: 5 }), NOW)).toBe(true);
+    expect(needsTrialDecision(user({ trialPostsPublished: 5 }), NOW)).toBe(true);
   });
 
   it("neither spent → no gate", () => {
-    expect(needsTrialDecision(trialing({ trialPostsUsed: 0 }), NOW)).toBe(false);
+    expect(needsTrialDecision(trialing({ trialPostsPublished: 0 }), NOW)).toBe(false);
   });
 });
 

@@ -432,10 +432,11 @@ export function isScheduleCreditsRefusedError(
  * This is a PROGRAMMING error, not a user-facing one, and it FAILS CLOSED on
  * purpose. The tempting alternative (skip the charge and let the post through)
  * is how a metering system quietly stops metering: every existing budget guard
- * in this repo fails OPEN on error, `lib/usage/meter.ts` is documented lossy,
- * and `incrementPostUsage` is an outright no-op with two live call sites that
- * look like real quota debits. A credit engine that joined them would be
- * indistinguishable from working.
+ * in this repo fails OPEN on error and `lib/usage/meter.ts` is documented
+ * lossy. A credit engine that joined them would be indistinguishable from
+ * working. (`incrementPostUsage`, once named here as the worst example, was
+ * DELETED on 2026-08-13 — the trial budget is a derived count now, not a
+ * counter. See lib/trial-posts.ts.)
  */
 export class ScheduleChargeUnroutableError extends Error {
   readonly name = "ScheduleChargeUnroutableError";

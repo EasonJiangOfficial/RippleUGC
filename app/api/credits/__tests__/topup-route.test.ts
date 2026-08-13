@@ -20,11 +20,20 @@ const session = vi.hoisted(() => ({
   userId: "u1" as string | null,
   plan: "PRO" as Plan | null,
   error: null as unknown,
+  /**
+   * Mirrors what `requireCreatorWithPlan` now resolves (2026-08-13): PRO/MAX
+   * are metered UNLESS the account is on a free trial. `null` means "derive it
+   * from `plan`", which is what every pre-existing test in this file wants; a
+   * test modelling a TRIALING creator sets it to `false` explicitly.
+   */
+  creditMetered: null as boolean | null,
 }));
 vi.mock("@/lib/editor/creator-session", () => ({
   requireCreatorWithPlan: vi.fn(async () => ({
     userId: session.userId,
     plan: session.plan,
+    creditMetered:
+      session.creditMetered ?? ["PRO", "MAX"].includes(session.plan as string),
     error: session.error,
   })),
 }));
@@ -68,6 +77,7 @@ beforeEach(() => {
   session.userId = "u1";
   session.plan = "PRO";
   session.error = null;
+  session.creditMetered = null;
   guard.response = null;
   process.env.NEXTAUTH_URL = "http://localhost:3000";
   process.env.STRIPE_CREDIT_TOPUP_PRICE_ID = "price_topup";

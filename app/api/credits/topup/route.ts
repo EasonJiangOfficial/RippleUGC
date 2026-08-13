@@ -31,7 +31,6 @@ import { NextRequest, NextResponse } from "next/server";
 import { recordAlert } from "@/lib/alerts/record";
 import { ALERT_CODES, ALERT_SOURCES } from "@/lib/alerts/registry";
 import { guardAdminImpersonation } from "@/lib/admin/impersonation";
-import { isCreditMeteredPlan } from "@/lib/credits/plans";
 import { CREDIT_PACKS } from "@/lib/credits/packs";
 import { requireCreatorWithPlan } from "@/lib/editor/creator-session";
 import { prisma } from "@/lib/prisma";
@@ -124,14 +123,15 @@ function resolvePack(raw: unknown): PackResolution {
 }
 
 export async function POST(req: NextRequest): Promise<NextResponse> {
-  const { userId, plan, error } = await requireCreatorWithPlan();
+  const { userId, plan, creditMetered, error } = await requireCreatorWithPlan();
   if (error) return error;
 
   // Billing mutations are blocked while an admin is acting as this account.
   const guarded = await guardAdminImpersonation();
   if (guarded) return guarded;
 
-  if (!isCreditMeteredPlan(plan)) {
+  // Trial-aware — see lib/editor/creator-session.ts.
+  if (!creditMetered) {
     return NextResponse.json(
       { error: "Your plan doesn't use credits." },
       { status: 403 },

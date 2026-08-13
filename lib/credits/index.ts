@@ -46,9 +46,12 @@
  *     about user-caused failures.
  *   - top-up PURCHASES (a Stripe webhook posts a TOPUP entry).
  *
- * ⚠️ DO NOT WIRE ANY OF THIS INTO `incrementPostUsage`. That function is an
- * explicit NO-OP with two live call sites that look exactly like real quota
- * debits. Anything hooked into it debits nothing.
+ * ⚠️ A FREE TRIAL IS OUTSIDE ALL OF THIS (owner, 2026-08-13). A trial-funded
+ * account is not metered, is granted nothing, and is never charged — see
+ * `isCreditMeteredUser` (./plans.ts) and check (0b) in ./debit.ts. Its budget
+ * is 5 posts ACTUALLY POSTED, counted from ScheduledPost rows in
+ * lib/trial-posts.ts, and its edit budget is capped in units of edits by
+ * lib/editor/trial-subsidy.ts. Neither touches a credit.
  */
 
 // ─── WHAT A CREDIT IS WORTH IN MONEY (owner, 2026-08-08: 1 credit = $1 USD) ─

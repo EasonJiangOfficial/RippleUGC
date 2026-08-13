@@ -19,7 +19,7 @@ import {
   enqueueScheduledPublish,
   ExternalSheetHandoffError,
 } from "@/lib/scheduling/enqueue";
-import { canCreatePost, incrementPostUsage, effectivePlan, EFFECTIVE_PLAN_SELECT, type EffectivePlanUser } from "@/lib/plan";
+import { canCreatePost, effectivePlan, EFFECTIVE_PLAN_SELECT, type EffectivePlanUser } from "@/lib/plan";
 import { createManagedUltraPost, isVaGridManaged } from "@/lib/ultra/snap-schedule";
 import { checkRateLimit } from "@/lib/rate-limit";
 import { getPublicUrlSafe } from "@/lib/media/safe-url";
@@ -869,7 +869,11 @@ export async function POST(req: NextRequest) {
   // `claimBatchOperation` never throws, it logs.
   if (batchOpKey) await claimBatchOperation(batchOpKey, { postId: post.id });
 
-  await incrementPostUsage(userId!);
+  // ⚠️ NO TRIAL-POST INCREMENT HERE (2026-08-13). `incrementPostUsage(userId!)`
+  // used to sit on this line. The trial budget is now a COUNT of posts that
+  // ACTUALLY PUBLISHED (lib/trial-posts.ts) — creating a post spends nothing,
+  // because a post created here may never go out. `canCreatePost` above is what
+  // refuses the sixth.
 
   // Set ONLY by the D3 branch below — a truthful, Q10-safe note that the post
   // exists but its schedule is unconfirmed. Null on every ordinary create, so

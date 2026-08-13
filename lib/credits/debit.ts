@@ -32,14 +32,24 @@
  * ScheduledPost rows, so "debited" and "scheduled" commit together and a crash
  * between them cannot bill for work that was never queued.
  *
- * DO NOT wire any of this into `incrementPostUsage`: that function is an
- * explicit NO-OP with two live call sites that LOOK like real quota debits.
- * Anything hooked into it debits nothing at all.
+ * ⚠️ THE TRIAL IS NOT METERED AT ALL (owner, 2026-08-13). `debitCreditsInTx`
+ * returns NOT_CREDIT_METERED for a trial-funded account BEFORE it reads a
+ * balance — see check (0b) below. A trialing creator resolves to MAX, so the
+ * plan check alone does NOT catch them, and since `grantTrialCredits` was
+ * deleted they have no balance to spend.
+ *
+ * (`incrementPostUsage`, once warned about here as a no-op that looked like a
+ * real quota debit, was deleted the same day. The trial's post budget is a
+ * derived count — lib/trial-posts.ts.)
  */
 import type { Plan } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { getCreditBalance } from "./account";
 import { isCreditMeteredPlan } from "./plans";
+// The same single `@/lib/trial-gate` exception `plans.ts`, `effective-plan.ts`
+// and `cycle-driver.ts` take — the module is pure (zero imports), so it carries
+// nothing across the Railway worker boundary. See __tests__/boundary.test.ts.
+import { isTrialFunded } from "@/lib/trial-gate";
 import { creditSpendRefusal } from "./kill-switch";
 import { IdempotencyPayloadMismatchError } from "./errors";
 import { postCreditEntryInTx } from "./ledger";
@@ -172,6 +182,46 @@ export async function debitCreditsInTx(
   // same in a table and behave in opposite ways.
   // ══════════════════════════════════════════════════════════════════════════
   if (!isCreditMeteredPlan(input.plan)) {
+    return {
+      ok: true,
+      metered: false,
+      reason: "NOT_CREDIT_METERED",
+      plan: input.plan,
+      chargedCredits: 0,
+      balanceCredits: 0,
+    };
+  }
+
+  // ══════════════════════════════════════════════════════════════════════════
+  // (0b) A FREE TRIAL IS OUTSIDE THE CREDIT SYSTEM TOO (owner, 2026-08-13).
+  //
+  // "honestly just dont even do credits for the trial". A trialing creator
+  // resolves to MAX — a metered tier — so check (0) above does NOT catch them,
+  // and since `grantTrialCredits` was deleted they have a ZERO balance. Without
+  // this branch every trial account would be refused INSUFFICIENT_CREDITS on
+  // its FIRST post: the trial free in name, a paywall in practice.
+  //
+  // Placed here, in the ONE function that is "the only authority" on a charge,
+  // rather than at the ~7 call sites that ask `isCreditMeteredPlan` — a guard
+  // every caller must remember is a guard some caller will forget, and the one
+  // that forgets it is a creator blocked mid-trial.
+  //
+  // ⚠️ IT COSTS ONE SMALL READ, AND ONLY ON A METERED TIER. LITE/FREE/ADMIN
+  // already returned above and never reach it, so the LITE guarantee ("never
+  // touches CreditAccount at all") is unchanged. The read is two columns from
+  // the row we are about to charge, inside the caller's transaction, so the
+  // trial state and the charge see one snapshot.
+  //
+  // ⚠️ FAIL-CLOSED ON A MISSING ROW. No user row ⇒ `isTrialFunded` is not
+  // consulted and we fall through to the normal metered path, where the absent
+  // CreditAccount refuses the charge. A missing user is a bug or a race, never
+  // a free tier.
+  // ══════════════════════════════════════════════════════════════════════════
+  const trialUser = await tx.user.findUnique({
+    where: { id: input.userId },
+    select: { stripeSubscriptionId: true, trialEndsAt: true },
+  });
+  if (trialUser && isTrialFunded(trialUser)) {
     return {
       ok: true,
       metered: false,
@@ -346,7 +396,27 @@ export async function quoteCredits(
   // Same LITE-first rule as debitCreditsInTx: a non-metered plan is ALWAYS
   // affordable, so a UI that disables the Schedule button on `!affordable`
   // never disables it for a LITE user.
+  //
+  // ⚠️ AND THE SAME TRIAL RULE (2026-08-13). A trialing creator resolves to MAX
+  // with a zero balance, so a plan-only check would report `affordable: false`
+  // and the UI would grey out Schedule and render an upsell for an account the
+  // debit path will happily let through. This read must agree with
+  // `debitCreditsInTx` or the trial is blocked by presentation instead of by
+  // policy.
   if (!isCreditMeteredPlan(plan)) {
+    return {
+      metered: false,
+      requiredCredits: 0,
+      balanceCredits: 0,
+      affordable: true,
+      shortfallCredits: 0,
+    };
+  }
+  const trialUser = await prisma.user.findUnique({
+    where: { id: userId },
+    select: { stripeSubscriptionId: true, trialEndsAt: true },
+  });
+  if (trialUser && isTrialFunded(trialUser)) {
     return {
       metered: false,
       requiredCredits: 0,

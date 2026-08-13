@@ -69,7 +69,6 @@ vi.mock("@/lib/ultra/dispatch-effects", () => ({ mintWarmupTasks: mintMock }));
 const planMocks = vi.hoisted(() => ({
   requireProUser: vi.fn(),
   canCreatePost: vi.fn(),
-  incrementPostUsage: vi.fn(),
   EFFECTIVE_PLAN_SELECT: {},
   /**
    * The route resolves the EFFECTIVE plan and hands it to the scheduling seam.
@@ -167,7 +166,6 @@ beforeEach(() => {
   store.seq = 0;
   planMocks.requireProUser.mockResolvedValue({ userId: USER_ID, error: null });
   planMocks.canCreatePost.mockResolvedValue({ allowed: true });
-  planMocks.incrementPostUsage.mockResolvedValue(undefined);
   rateLimitMock.mockResolvedValue({ allowed: true });
   db.user.findUnique.mockResolvedValue({
     id: USER_ID,
@@ -265,7 +263,6 @@ describe("from-drive-batch snap wiring", () => {
     expect(store.posts).toHaveLength(1);
     expect(store.posts[0].campaignId).toBe("camp-own");
     expect((store.posts[0].scheduledAt as Date).getTime()).toBe(new Date(ownIso).getTime());
-    expect(planMocks.incrementPostUsage).toHaveBeenCalledTimes(1);
 
     // The conflicted brand file's already-uploaded Video is UNDONE (row +
     // storage) so the same Drive file can be re-imported after resume.
@@ -371,7 +368,6 @@ describe("from-drive-batch — managed-aware 5-min buffer (E2)", () => {
     // Rejected BEFORE any snap, download, or persistence — the byte-for-byte rail.
     expect(snapMocks.createManagedUltraPost).not.toHaveBeenCalled();
     expect(store.posts).toHaveLength(0);
-    expect(planMocks.incrementPostUsage).not.toHaveBeenCalled();
   });
 });
 
@@ -392,7 +388,6 @@ describe("from-drive-batch — paused campaign hold (E3)", () => {
 
     // Nothing persisted; the plan cap is untouched and no publish job is enqueued.
     expect(store.posts).toHaveLength(0);
-    expect(planMocks.incrementPostUsage).not.toHaveBeenCalled();
     expect(queueMocks.postQueueAdd).not.toHaveBeenCalled();
 
     // The just-uploaded Video is undone (row + storage) so the SAME Drive file
