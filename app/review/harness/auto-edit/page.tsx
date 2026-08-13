@@ -8,13 +8,19 @@ import {
  * Visual-verification harness — `/auto-edit` (components/auto-edit/
  * AutoEditPageView.tsx) rendered against fixtures.
  *
- * `?case=deliveries|empty|upload|lite`
+ * `?case=deliveries|empty|upload|lite|bulk-partial`
  *
  * Gated out of production builds — see planner-edit-request's harness page
  * for the full reasoning (no reachable production URL, so no auth check is
  * needed here either).
  */
-const CASES: AutoEditPageCase[] = ["deliveries", "empty", "upload", "lite"];
+const CASES: AutoEditPageCase[] = [
+  "deliveries",
+  "empty",
+  "upload",
+  "lite",
+  "bulk-partial",
+];
 
 export default async function AutoEditHarnessPage({
   searchParams,

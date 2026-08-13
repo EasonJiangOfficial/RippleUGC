@@ -46,7 +46,12 @@ import {
   INGREDIENT_ACCEPT_ATTRIBUTE,
   MAX_INGREDIENTS_PER_REQUEST,
 } from "@/lib/editor/ingredients";
-import { isValidReferenceUrl } from "@/lib/planner/batch-plan";
+import {
+  batchSummaryLine,
+  isValidReferenceUrl,
+  summarizeBatch,
+  type BatchOutcome,
+} from "@/lib/planner/batch-plan";
 import { safeJson } from "@/lib/safe-json";
 import { useToast } from "@/lib/toast-context";
 import type { EditRequestGateDto } from "@/components/editing/edit-request-dto";
@@ -191,6 +196,9 @@ interface BulkGroup {
   description: string;
   assets: StagedIngredient[];
   uploading: boolean;
+  /** Set when the last submit reported THIS group failed to plan. Cleared on
+   *  any further edit — see `onChange` in `BulkSendForm`. */
+  submitError?: string;
 }
 
 function BulkTray({
@@ -296,6 +304,7 @@ function BulkTray({
             multiple
             accept={INGREDIENT_ACCEPT_ATTRIBUTE}
             className="hidden"
+            data-testid={`auto-edit-bulk-file-input-${index}`}
             onChange={(e) => {
               const files = e.target.files;
               if (files && files.length > 0) void handlePick(files);
@@ -305,6 +314,14 @@ function BulkTray({
         </label>
       )}
       {error && <p className="mt-1 text-xs text-[var(--color-danger)]">{error}</p>}
+      {group.submitError && (
+        <p
+          className="mt-1 text-xs text-[var(--color-danger)]"
+          data-testid="auto-edit-bulk-group-error"
+        >
+          {group.submitError}
+        </p>
+      )}
     </div>
   );
 }
@@ -350,10 +367,8 @@ function BulkSendForm({ onSent }: { onSent: () => void }) {
         }),
       });
       const body = await safeJson<{
-        outcomes?: Array<{ status: string; editFailure?: string }>;
+        outcomes?: BatchOutcome[];
         error?: unknown;
-        planned?: number;
-        failed?: number;
       }>(res);
       if (!res.ok) {
         const msg =
@@ -363,18 +378,79 @@ function BulkSendForm({ onSent }: { onSent: () => void }) {
         setError(msg);
         return;
       }
-      const editFailures = (body?.outcomes ?? []).filter((o) => o.editFailure).length;
-      if (editFailures > 0) {
-        toast.warning(
-          `${(body?.planned ?? 0) - editFailures} of ${readyGroups.length} videos went to the editors. ${editFailures} planned but couldn't be sent: retry from the planner row.`,
+
+      const outcomes = Array.isArray(body?.outcomes) ? body.outcomes : null;
+      if (outcomes === null) {
+        // Trust the server's numbers, not the client's intent — and absent
+        // numbers are not zero. Nothing here is cleared on a guess.
+        setError(
+          "Sent, but the server didn't report which videos went through. Nothing here was cleared — check the deliveries list, then retry what's missing.",
         );
-      } else {
-        toast.success(`${readyGroups.length} video${readyGroups.length === 1 ? "" : "s"} sent to the editors.`);
+        return;
       }
-      setGroups([newGroup(), newGroup()]);
-      setNotes("");
-      setReferenceUrl("");
-      onSent();
+
+      const byRef = new Map(outcomes.map((o) => [o.ref, o]));
+      // Every group actually SENT gets an accounted-for outcome — synthesize a
+      // failure for one the server's array omitted, so a truncated/malformed
+      // response can never read as success for that item.
+      const accounted: BatchOutcome[] = readyGroups.map((g) => {
+        const found = byRef.get(g.key);
+        if (found) return found;
+        return {
+          ref: g.key,
+          status: "failed",
+          phase: "plan",
+          code: "UNKNOWN_COMMIT",
+          message:
+            "The server didn't report on this one. It may or may not have gone through — check the deliveries list before retrying.",
+        };
+      });
+      const summary = summarizeBatch(accounted);
+
+      if (summary.failed === 0 && summary.editsFailed === 0) {
+        toast.success(batchSummaryLine(summary));
+        setGroups([newGroup(), newGroup()]);
+        setNotes("");
+        setReferenceUrl("");
+        // ⚠️ ONLY HERE. `onSent`'s own contract is "called after a send
+        // SUCCEEDS" (see the prop doc), and the parent (`AutoEditPageView`)
+        // acts on that by switching away from this tab — which would unmount
+        // this form and discard the survivors' storagePaths this branch just
+        // worked to keep, on the very call that reported they still need a
+        // retry. A partial or total failure must leave the creator looking
+        // at exactly what still needs fixing, not get navigated away from it.
+        onSent();
+      } else {
+        const parts = [batchSummaryLine(summary)];
+        if (summary.editsFailed > 0) {
+          parts.push(
+            summary.editsFailed === 1
+              ? "Retry it from the planner row."
+              : "Retry those from the planner row.",
+          );
+        }
+        if (summary.failed > 0) {
+          parts.push("The rest are still below — fix and retry.");
+        }
+        toast.warning(parts.join(" "));
+        // Drop only the groups that actually committed. Everything else —
+        // a genuine failure, or a tray that was never submitted at all —
+        // survives with its uploaded storagePaths intact, so retrying costs
+        // nothing.
+        setGroups((prev) => {
+          const remaining = prev.reduce<BulkGroup[]>((acc, g) => {
+            const outcome = accounted.find((o) => o.ref === g.key);
+            if (!outcome) {
+              acc.push(g);
+              return acc;
+            }
+            if (outcome.status === "planned") return acc;
+            acc.push({ ...g, submitError: outcome.message });
+            return acc;
+          }, []);
+          return remaining.length > 0 ? remaining : [newGroup(), newGroup()];
+        });
+      }
     } catch {
       setError("Couldn't reach the editing marketplace. Try again.");
     } finally {
@@ -419,7 +495,11 @@ function BulkSendForm({ onSent }: { onSent: () => void }) {
             index={i}
             removable={groups.length > 1}
             onChange={(next) =>
-              setGroups((prev) => prev.map((p) => (p.key === g.key ? next : p)))
+              setGroups((prev) =>
+                prev.map((p) =>
+                  p.key === g.key ? { ...next, submitError: undefined } : p,
+                ),
+              )
             }
             onRemove={() => setGroups((prev) => prev.filter((p) => p.key !== g.key))}
           />
