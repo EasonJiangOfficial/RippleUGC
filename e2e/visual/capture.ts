@@ -411,6 +411,38 @@ const SURFACES: Surface[] = [
       await page.waitForTimeout(700);
     },
   },
+  {
+    // Placement fix regression evidence (owner report, 2026-08-13): the
+    // calendar used to open ON TOP of the date/time text instead of below
+    // it. This is the LAST row (`.last()`), scrolled near the bottom of the
+    // 900px viewport — the case where flipping ABOVE the trigger is correct
+    // behaviour. Proves the fix didn't just force "always below" and push
+    // the panel off-screen; `computePopoverPlacement` (lib/popover-placement.ts)
+    // must still land it above without covering the trigger.
+    slug: "auto-poster-date-hover-calendar-bottom",
+    path: "/review/harness/auto-poster?tab=planner",
+    settleMs: 900,
+    viewports: ["desktop"],
+    action: async (page) => {
+      // Published rows render the date as plain text (not reschedulable), so
+      // `.last()` on the cell wrapper can land on a cell with no button at
+      // all. Query the actual triggers directly — the last one is the last
+      // SCHEDULED row's date/time control.
+      //
+      // Locator.hover() does its own "scroll into view" first, which brings
+      // the element fully into view rather than flush against the bottom
+      // edge — the opposite of what this surface needs to prove. Scroll it
+      // to the viewport's bottom edge explicitly, then move the mouse to its
+      // resulting on-screen position directly, so the trigger really does
+      // sit where `window.innerHeight` has almost no room below it.
+      const trigger = page.locator('[data-testid="planner-date-cell"] button').last();
+      await trigger.evaluate((el) => el.scrollIntoView({ block: "end" }));
+      const box = await trigger.boundingBox();
+      if (!box) throw new Error("date trigger not found for bottom-of-viewport capture");
+      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+      await page.waitForTimeout(700);
+    },
+  },
 
   {
     slug: "creator-identity-cards",
@@ -1539,6 +1571,41 @@ const SURFACES: Surface[] = [
       // focus-visible needs a keyboard modality signal, not a scripted focus.
       await page.keyboard.press("Shift+Tab");
       await page.keyboard.press("Tab");
+      await page.waitForTimeout(300);
+    },
+  },
+  {
+    // Placement fix regression evidence (owner report, 2026-08-13): the
+    // phase menu (StatusPicker) used to open ON TOP of the pill instead of
+    // below it. Driven through a real click — the menu only opens on click,
+    // not on hover (the hover affordance above is just the ring/chevron
+    // reveal). First row: plenty of room below, so this is the normal case.
+    slug: "planner-phase-picker-open",
+    path: "/review/harness/auto-poster?tab=planner",
+    settleMs: 900,
+    action: async (page) => {
+      await page.getByTestId("phase-pill").first().click();
+      await page.waitForTimeout(300);
+    },
+  },
+  {
+    // Same menu, but the LAST row — scrolled near the bottom of the 900px
+    // viewport, where flipping ABOVE the trigger is the correct behaviour.
+    // Proves the fix didn't just force "always below" and push the menu
+    // off-screen.
+    slug: "planner-phase-picker-open-bottom",
+    path: "/review/harness/auto-poster?tab=planner",
+    settleMs: 900,
+    viewports: ["desktop"],
+    action: async (page) => {
+      // Same "flush against the bottom edge" scroll as the date-picker's
+      // bottom capture above — Locator.click() would otherwise scroll the
+      // pill fully into view instead of leaving it hard against the edge.
+      const pill = page.getByTestId("phase-pill").last();
+      await pill.evaluate((el) => el.scrollIntoView({ block: "end" }));
+      const box = await pill.boundingBox();
+      if (!box) throw new Error("phase pill not found for bottom-of-viewport capture");
+      await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
       await page.waitForTimeout(300);
     },
   },
