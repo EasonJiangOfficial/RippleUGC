@@ -45,6 +45,7 @@ import {
   ChevronDown,
   AlertOctagon,
   RefreshCw,
+  CheckCircle2,
 } from "lucide-react";
 import type { ComponentType } from "react";
 import {
@@ -66,6 +67,7 @@ import type {
   OverviewCycleOption,
   OverviewPayouts,
   OverviewPlatformSplit,
+  QualifiedVideosMetric,
 } from "@/lib/brand/overview-types";
 import { cn } from "@/lib/utils";
 import { SECONDARY_BUTTON } from "./card-chrome";
@@ -79,20 +81,21 @@ export type OverviewVariant = "brand" | "community";
  *
  * Every tile is rendered UNCONDITIONALLY for its variant (a missing optional
  * payload key degrades to a zero value, it never drops the tile): brand =
- * Videos · Views · Audience · Payouts; community = Members · Videos · Views ·
- * Audience · Payouts. Keeping the three numbers tied together is what stops
- * the band from drawing N skeletons and then settling into N-1 tiles inside an
- * N-column grid (the empty trailing column bug).
+ * Videos · Views · Qualified · Audience · Payouts; community = Members ·
+ * Videos · Views · Audience · Payouts. Keeping the three numbers tied
+ * together is what stops the band from drawing N skeletons and then
+ * settling into N-1 tiles inside an N-column grid (the empty trailing
+ * column bug).
  */
 const TILE_COUNT: Readonly<Record<OverviewVariant, number>> = {
-  brand: 4,
+  brand: 5,
   community: 5,
 };
 
 /** Tailwind xl column class per lens — must stay in lockstep with
  *  {@link TILE_COUNT} (the literals are static so Tailwind can see them). */
 const GRID_COLS: Readonly<Record<OverviewVariant, string>> = {
-  brand: "xl:grid-cols-4",
+  brand: "xl:grid-cols-5",
   community: "xl:grid-cols-5",
 };
 
@@ -108,6 +111,9 @@ interface OverviewPayload {
   end: string | null;
   videos: { total: number; byPlatform: OverviewPlatformSplit };
   views: { total: number; byPlatform: OverviewPlatformSplit };
+  /** BRAND-ONLY — absent on the community payload (no single campaign to
+   *  gate on), so the Qualified tile renders only for `variant="brand"`. */
+  qualifiedVideos?: QualifiedVideosMetric;
   audience: { total: number; byPlatform: OverviewPlatformSplit };
   deltas: BrandOverviewData["deltas"];
   cycleId?: string | null;
@@ -729,6 +735,31 @@ export function BrandOverviewSection({
           >
             <PlatformChips split={data.views.byPlatform} />
           </OverviewTile>
+
+          {/* BRAND-ONLY: a video counts when it passed the campaign's view
+              minimum AND was not marked irrelevant (lib/brand/qualified-
+              videos.ts). Rendered UNCONDITIONALLY like every other tile here
+              (a missing/stale payload key degrades to the zero value, same
+              as Payouts below — it never drops the tile out of the 5-column
+              grid). No delta — this is a rule outcome, not a trend, so the
+              caption always states the rule instead of a ▲/▼ pill:
+                - a minimum IS set → "passed the N-view minimum"
+                - no minimum set (0/unset) → every relevant video qualifies,
+                  said explicitly so the number doesn't read as an accident. */}
+          {!isCommunity && (
+            <OverviewTile
+              label="Qualified"
+              value={fmtCompact(data.qualifiedVideos?.total ?? 0)}
+              icon={CheckCircle2}
+              accent={ACCENT.positive}
+              delta={null}
+              caption={
+                (data.qualifiedVideos?.viewMinimum ?? 0) > 0
+                  ? `passed the ${fmtCompact(data.qualifiedVideos!.viewMinimum)}-view minimum`
+                  : "no view minimum set — every relevant video qualifies"
+              }
+            />
+          )}
 
           {/* Audience is a point-in-time snapshot (follower history isn't
               stored) — same number on every range, so no delta. */}
