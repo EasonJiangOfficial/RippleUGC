@@ -15,7 +15,7 @@ import { createScheduledPostRow } from "@/lib/scheduling/create";
 import { isScheduleCreditsRefusedError } from "@/lib/scheduling/hooks";
 import { CREDIT_TX_OPTIONS } from "@/lib/credits/tx";
 import { enqueueScheduledPublish } from "@/lib/scheduling/enqueue";
-import { canCreatePost, incrementPostUsage, requireProUser, effectivePlan, EFFECTIVE_PLAN_SELECT, type EffectivePlanUser } from "@/lib/plan";
+import { canCreatePost, requireProUser, effectivePlan, EFFECTIVE_PLAN_SELECT, type EffectivePlanUser } from "@/lib/plan";
 import {
   MANAGED_CREATOR_SELECT,
   type ManagedCreator,
@@ -644,7 +644,11 @@ export async function POST(req: NextRequest) {
       // the caller is told about the import itself.
       await syncReviewLinkForPostSafe(post.id);
 
-      await incrementPostUsage(userId!);
+      // ⚠️ NO TRIAL-POST INCREMENT HERE (2026-08-13). `incrementPostUsage(userId!)`
+      // used to sit on this line. The trial budget is now a COUNT of posts that
+      // ACTUALLY PUBLISHED (lib/trial-posts.ts) — creating a post spends nothing,
+      // because a post created here may never go out. `canCreatePost` above is what
+      // refuses the sixth.
 
       if (needsApproval) {
         // Held post: do NOT enqueue a publish job (approve mints it later).

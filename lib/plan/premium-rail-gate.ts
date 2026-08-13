@@ -53,13 +53,26 @@ import { PREMIUM_RAIL_CREDIT_COST, type PremiumRailGate } from "./premium-rail";
 export async function resolvePremiumRailGate(
   userId: string,
   plan: Plan,
+  /**
+   * Is this ACCOUNT credit-metered? Defaults to the TIER-level answer for the
+   * callers that have not resolved it, and MUST be passed by any caller that
+   * can: a TRIALING creator resolves to MAX — a metered tier — and is
+   * nonetheless outside the credit system (owner, 2026-08-13).
+   *
+   * ⚠️ THIS GATE IS THE TRIAL'S OWN RAIL. The trial is "5 videos with
+   * autowarmup", and autowarmup IS the premium/partner rail this gate governs.
+   * A tier-level answer here would report `creditMetered: true` with a
+   * `balanceCredits: 0` for an account that has no CreditAccount at all, and
+   * the composer would render an insufficient-credits upsell over the exact
+   * feature the trial exists to demonstrate.
+   */
+  creditMetered = isCreditMeteredPlan(plan),
 ): Promise<PremiumRailGate> {
   const planEligible = isExternalHandoffPlan(plan);
   // Read even when the tier is ineligible: it is a pure env check with no I/O,
   // and reporting both downgrade conditions honestly keeps the client's two
   // hide-reasons distinguishable in a bug report.
   const railAvailable = isHandoffSheetConfigured();
-  const creditMetered = isCreditMeteredPlan(plan);
 
   if (!creditMetered) {
     return {

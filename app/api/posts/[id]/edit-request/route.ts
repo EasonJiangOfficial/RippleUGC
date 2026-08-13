@@ -39,7 +39,7 @@ async function getHandler(
   _req: NextRequest,
   ctx: { params: Promise<{ id: string }> },
 ) {
-  const { userId, plan, error } = await requireCreatorWithPlan();
+  const { userId, plan, creditMetered, error } = await requireCreatorWithPlan();
   if (error) return error;
 
   const { id } = await ctx.params;
@@ -53,7 +53,7 @@ async function getHandler(
   }
 
   const [gate, request] = await Promise.all([
-    resolveCreatorEditRequestGate(userId!, plan!),
+    resolveCreatorEditRequestGate(userId!, plan!, creditMetered),
     getEditRequestForScheduledPost(userId!, id),
   ]);
 

@@ -59,11 +59,6 @@ import { assertCreditInvariant, postCreditEntry } from "@/lib/credits/ledger";
 import { getOrCreateCreditAccount } from "@/lib/credits/account";
 import { MONTHLY_CREDIT_ALLOTMENT } from "@/lib/credits/plans";
 import { priceCredits } from "@/lib/credits/rates";
-import {
-  TRIAL_CYCLE_KEY,
-  TRIAL_GRANT_CREDITS,
-  grantTrialCredits,
-} from "@/lib/credits/trial-grant";
 
 /** Anchor day 15 — deliberately NOT the 1st, so a wall-clock key differs. */
 const ANCHOR_15 = new Date("2025-03-15T09:30:00.000Z");
@@ -130,29 +125,27 @@ describe("THE DRIVER GRANTS — the failure this unit exists to fix", () => {
     expect(await balanceOf("u_lite")).toBe(null);
   });
 
-  it("⚠️ INVERTED 2026-08-08 — an ACTIVE TRIAL is metered, and funded by the TRIAL GRANT, not MAX's allotment", async () => {
-    // ═══ WHAT THIS TEST USED TO ASSERT, AND WHY IT WAS WRONG ═══════════════
-    // It asserted `balanceOf("u_trial") === MAX's allotment`. The first half of its reason
-    // is still exactly right and is retained below: `resolveEffectivePlan`
-    // returns MAX for an active trial regardless of the stored column, so a
-    // candidate filter of `plan IN (PRO, MAX)` alone would silently skip this
-    // user, and the trial disjunct is what catches them.
+  it("⚠️ RE-INVERTED 2026-08-13 — an ACTIVE TRIAL is NOT metered and is granted NOTHING", async () => {
+    // ═══ THIS TEST HAS NOW BEEN INVERTED TWICE. READ BOTH REASONS. ═════════
+    // Originally it asserted `balanceOf("u_trial") === MAX_CREDITS`. On
+    // 2026-08-08 that was found to be a real bug — a trialing user was being
+    // handed MAX's full PAID allotment on top of the registration grant — and
+    // it was inverted to assert `TRIAL_GRANT_CREDITS` instead.
     //
-    // The AMOUNT was the bug. Registration already grants
-    // `TRIAL_GRANT_CREDITS` (exactly 5 premium posts + 5 edits) under the
-    // "trial" cycle key, so a second grant of MAX's allotment under a BILLING
-    // key did not collide with it and nothing noticed the trial silently
-    // running on the sum. An EDIT costs 4 credits and accrues REAL CASH to a
-    // human editor (EDITOR_PAY_RATE_CENTS_V3 = 350), so every extra 4 credits is
-    // another subsidised edit against the owner's intended $17.50 per trial
-    // signup — and under rollover they never expire.
+    // On 2026-08-13 the owner removed credits from the trial altogether
+    // ("honestly just dont even do credits for the trial"), so there is no
+    // grant of any size: `lib/credits/trial-grant.ts` is deleted and
+    // `rollUserCycle` skips a trial-funded user outright.
     //
-    // NOT DELETED, INVERTED: the disjunct it guards is still load-bearing, and
-    // an assertion of `null` here would pass just as well if the driver stopped
-    // seeing trialing users at all. It asserts the RIGHT number instead.
+    // ⚠️ ASSERTED ON THE SKIP, NOT JUST ON A NULL BALANCE. A bare
+    // `balanceOf === null` would pass just as happily if the driver had stopped
+    // SEEING trialing users entirely — and the difference matters, because
+    // `plan: "MAX"` is what registration actually writes, so this row MUST
+    // still be scanned and must be refused on purpose. `notMetered` is the
+    // proof that the decision was made rather than missed.
     fp.seedUser({
       id: "u_trial",
-      plan: "FREE",
+      plan: "MAX",
       createdAt: ANCHOR_15,
       trialEndsAt: new Date("2026-08-01T00:00:00.000Z"),
       stripeSubscriptionId: null,
@@ -161,19 +154,24 @@ describe("THE DRIVER GRANTS — the failure this unit exists to fix", () => {
 
     const s = await runCreditCycle({ now: MID_CYCLE });
 
-    // Still SEEN and still METERED — the disjunct works.
-    expect(s.notMetered).toBe(0);
-    expect(s.granted).toBe(1);
-    // And funded at the TRIAL amount, not the paid one.
-    expect(await balanceOf("u_trial")).toBe(TRIAL_GRANT_CREDITS);
+    // SEEN — the candidate scan still reaches this row.
+    expect(s.scanned).toBeGreaterThanOrEqual(1);
+    // And DELIBERATELY REFUSED, not granted anything.
+    expect(s.notMetered).toBe(1);
+    expect(s.granted).toBe(0);
+    expect(s.grantedCredits).toBe(0);
+    // ⚠️ THE REGRESSION THIS EXISTS TO CATCH: falling through to the paid
+    // allotment is strictly worse than the grant the owner just deleted.
+    expect(await balanceOf("u_trial")).toBe(null);
     expect(await balanceOf("u_trial")).not.toBe(MAX_CREDITS);
   });
 
-  it("the trial grant is booked under the TRIAL cycle key, so registration's grant DEDUPES it", async () => {
-    // The property that makes the change safe for the ordinary signup: the
-    // registration grant and this one are the SAME (account, cycleKey, GRANT)
-    // slot, so the nightly tick is a duplicate ack that writes nothing. Before
-    // this, the two used different keys and both landed.
+  it("a trialing account acquires NO CreditAccount and NO cycle event", async () => {
+    // The LITE rule, now applying to the trial too (lib/credits/plans.ts's
+    // header): materialising a zero-balance CreditAccount is the trap — it
+    // looks like a legitimate metered account and the first code path that
+    // debits it blocks that user forever. Absence of the row is what makes
+    // "not metered" unambiguous.
     fp.seedUser({
       id: "u_trial2",
       plan: "MAX",
@@ -182,29 +180,17 @@ describe("THE DRIVER GRANTS — the failure this unit exists to fix", () => {
       stripeSubscriptionId: null,
       trialDecisionMade: false,
     });
-    // Exactly what app/api/auth/register does.
-    await grantTrialCredits("u_trial2");
-    expect(await balanceOf("u_trial2")).toBe(TRIAL_GRANT_CREDITS);
 
-    const s = await runCreditCycle({ now: MID_CYCLE });
+    await runCreditCycle({ now: MID_CYCLE });
+    // ⚠️ AND NOT ON A SECOND NIGHT EITHER. A daily cron runs ~7 times inside a
+    // 7-day trial, so a leak here would compound rather than show up once.
+    await runCreditCycle({ now: new Date(MID_CYCLE.getTime() + 86_400_000) });
 
-    expect(s.granted).toBe(0);
-    expect(s.grantDuplicates).toBe(1);
-    expect(await balanceOf("u_trial2")).toBe(TRIAL_GRANT_CREDITS);
-
-    // ONE cycle event, and it is the TRIAL one — not a billing period this user
-    // has not entered. Asserted on the ROW, so a driver that dedup'd by luck
-    // (say, by re-deriving the same billing key twice) would still fail here.
+    expect(await balanceOf("u_trial2")).toBe(null);
     const events = [...fp.cycleEvents.values()].filter(
       (e) => e.userId === "u_trial2",
     );
-    expect(events).toHaveLength(1);
-    expect(events[0].cycleKey).toBe(TRIAL_CYCLE_KEY);
-
-    // ⚠️ AND NOT ON A SECOND NIGHT EITHER. A daily cron runs ~7 times inside a
-    // 7-day trial; a key that moved with the clock would compound.
-    await runCreditCycle({ now: new Date(MID_CYCLE.getTime() + 86_400_000) });
-    expect(await balanceOf("u_trial2")).toBe(TRIAL_GRANT_CREDITS);
+    expect(events).toHaveLength(0);
   });
 
   it("a PAYING subscriber whose trialEndsAt is still in the future keeps the FULL paid allotment", async () => {
@@ -242,26 +228,6 @@ describe("THE DRIVER GRANTS — the failure this unit exists to fix", () => {
     await runCreditCycle({ now: MID_CYCLE });
 
     expect(await balanceOf("u_comped")).toBe(MAX_CREDITS);
-  });
-
-  it("a trialing creator whose registration grant NEVER LANDED is still funded — at the trial amount", async () => {
-    // lib/credits/trial-grant.ts tells registration a failed grant is
-    // survivable because "the nightly cycle driver re-grants this creator's
-    // allotment on its next tick". That promise is now KEPT AT THE RIGHT
-    // NUMBER; it used to be kept at 20x. This is the same seed as the first
-    // test, asserted as the recovery property it actually is.
-    fp.seedUser({
-      id: "u_ungranted",
-      plan: "MAX",
-      createdAt: ANCHOR_15,
-      trialEndsAt: new Date("2026-08-01T00:00:00.000Z"),
-      stripeSubscriptionId: null,
-      trialDecisionMade: false,
-    });
-
-    await runCreditCycle({ now: MID_CYCLE });
-
-    expect(await balanceOf("u_ungranted")).toBe(TRIAL_GRANT_CREDITS);
   });
 
   it("an EXPIRED, undecided trial resolves to FREE and is NOT granted", async () => {

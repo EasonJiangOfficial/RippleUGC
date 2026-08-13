@@ -42,6 +42,7 @@
  * bug: a trialing user's stored plan is not their effective plan.
  */
 import type { Plan } from "@prisma/client";
+import { isTrialFunded, type TrialFundedUser } from "@/lib/trial-gate";
 
 /**
  * The plans Hyper Credits meter. Everything else is outside the system.
@@ -166,13 +167,67 @@ export const MONTHLY_CREDIT_ALLOTMENT: Readonly<Record<CreditMeteredPlan, number
   });
 
 /**
- * THE gate. Check this BEFORE consulting any balance.
+ * Is this PLAN TIER credit-metered? Check before consulting any balance.
  *
  * Returns false for LITE/FREE/ADMIN/ULTRA — all of which must proceed through
  * their existing (non-credit) path untouched.
+ *
+ * ⚠️ THIS IS NO LONGER THE WHOLE GATE — see {@link isCreditMeteredUser}. A
+ * TRIALING creator resolves to MAX, so this returns true for them and they are
+ * nonetheless outside the credit system. Prefer the user-level predicate on any
+ * path that has the user's trial columns; this one remains correct for the
+ * narrow question it asks and is what the user-level predicate is built from.
  */
 export function isCreditMeteredPlan(plan: Plan): plan is CreditMeteredPlan {
   return (CREDIT_METERED_PLANS as readonly string[]).includes(plan);
+}
+
+/**
+ * ═══ THE REAL GATE: IS *THIS ACCOUNT* CREDIT-METERED RIGHT NOW? ════════════
+ *
+ * `isCreditMeteredPlan` asks about a TIER. This asks about a USER, and the two
+ * differ on exactly one cohort — the free trial.
+ *
+ * Owner, 2026-08-13: *"honestly just dont even do credits for the trial"*. A
+ * trialing creator resolves to MAX (`effectivePlan` / `resolveEffectivePlan`)
+ * because MAX is the ENTITLEMENT they get, and MAX is credit-metered — so
+ * without this predicate, deleting the trial credit grant would leave every
+ * trialing account metered at MAX with a ZERO balance and `debitCredits` would
+ * refuse their very FIRST post. The trial would be free in name and a paywall
+ * in practice. That is the precise failure the file header describes for LITE
+ * ("modelling LITE as a metered plan whose allotment happens to be 0"), and the
+ * trial is now the second tenant of the same rule.
+ *
+ * TRUE requires BOTH: a metered tier AND not currently trial-funded.
+ *
+ * ⚠️ TRIAL STATE WINS OVER TIER, NOT THE OTHER WAY ROUND. `isTrialFunded`
+ * (lib/trial-gate.ts) is itself false for any account with a truthy
+ * `stripeSubscriptionId` — a real `sub_`, the `admin-override` sentinel,
+ * `dual-account-max` — so a comped or converted account is metered normally and
+ * only a genuinely unpaid, in-window trial is exempted.
+ *
+ * ⚠️ ENTITLEMENT IS DELIBERATELY UNTOUCHED. This does NOT change what plan a
+ * trialing user resolves to; they keep MAX everywhere MAX means features. The
+ * ONLY thing it changes is whether money is counted, which is what the owner
+ * removed. Making the trial resolve to LITE instead would have been a smaller
+ * diff and would have silently stripped the features the trial is selling.
+ *
+ * The `@/lib/trial-gate` import is the same single exception `effective-plan.ts`
+ * and `cycle-driver.ts` already take: that module is genuinely pure (zero
+ * imports), so it carries nothing across the Railway worker boundary that
+ * `__tests__/boundary.test.ts` enforces.
+ */
+export interface CreditMeteredUser extends TrialFundedUser {
+  /** The user's EFFECTIVE plan — never the raw `User.plan` column. */
+  plan: Plan;
+}
+
+export function isCreditMeteredUser(
+  user: CreditMeteredUser,
+  now: Date = new Date(),
+): boolean {
+  if (isTrialFunded(user, now)) return false;
+  return isCreditMeteredPlan(user.plan);
 }
 
 /**

@@ -565,12 +565,18 @@ export async function createEditRequest(
       // is the bound on how much.
       //
       // ⚠️ IT IS NOT THE CREDIT GATE, AND THE CREDIT GATE CANNOT REPLACE IT.
-      // `TRIAL_GRANT_CREDITS` (25 = 5 posts + 5 edits) is not a cap on edits:
-      // credits are fungible (25 buys SIX edits at 4 apiece if the creator
-      // never posts), they ROLL OVER, the nightly cycle driver tops metered
-      // accounts up, and both Q14 timeout sweeps refund spend so it can be
-      // re-spent. The bound has to be counted in EDITS. See
-      // lib/editor/trial-subsidy.ts.
+      // As of 2026-08-13 there is no credit gate here to replace it WITH: the
+      // owner took the trial off credits entirely, so a trialing account is not
+      // metered and `debitCreditsInTx` returns NOT_CREDIT_METERED for it. This
+      // count-based cap is now the ONLY thing bounding Ripple's editor spend on
+      // an unpaid account.
+      //
+      // It was already the only real one. The old `TRIAL_GRANT_CREDITS` (30)
+      // was never a cap on edits: credits were fungible (30 bought SEVEN edits
+      // at 4 apiece if the creator never posted), they ROLL OVER, the nightly
+      // cycle driver topped metered accounts up, and both Q14 timeout sweeps
+      // refund spend so it could be re-spent. The bound has to be counted in
+      // EDITS. See lib/editor/trial-subsidy.ts.
       //
       // ORDER IS LOAD-BEARING, THREE TIMES OVER:
       //   · the LOCK is the FIRST statement in the transaction, before the read

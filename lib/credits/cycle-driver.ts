@@ -47,22 +47,23 @@
  * answer — WHICH credits die first — and that is the dated-bucket schema change
  * cycle.ts's header warns about.
  *
- * ═══ A FREE TRIAL IS NOT A PAID MONTH ═════════════════════════════════════
- * ⚠️ 2026-08-08. A TRIAL-FUNDED user (no `stripeSubscriptionId` of any kind and
- * a trial still running) is granted `TRIAL_GRANT_CREDITS` under the `"trial"`
- * cycle key, NOT their plan's paid allotment under a billing key. Before this,
- * `resolveEffectivePlan`'s (correct) "an active trial is MAX" combined with
- * `candidateWhere`'s (correct) trial disjunct to hand every trialing signup 500
- * credits on the first nightly tick — ON TOP of the 25 registration had already
- * granted under a different key, so nothing collided and nothing noticed.
+ * ═══ A FREE TRIAL GETS NOTHING FROM THIS DRIVER ═══════════════════════════
+ * ⚠️ 2026-08-13, superseding the 2026-08-08 rule that a trial-funded user was
+ * granted `TRIAL_GRANT_CREDITS` under a `"trial"` cycle key. The owner took the
+ * trial off the credit system entirely (*"honestly just dont even do credits
+ * for the trial"*), so there is no trial grant, no trial cycle key, and
+ * `lib/credits/trial-grant.ts` is deleted. `rollUserCycle` now SKIPS a
+ * trial-funded user outright.
  *
- * That mattered because of ONE line item: an EDIT costs 4 credits and accrues
- * REAL CASH to a human editor. 500 extra credits is 125 extra edits, i.e. the
- * owner's intended $17.50 subsidy per trial signup against a possible $458.50.
- * And under rollover the surplus never expires, so it survived the trial.
- *
- * See `rollUserCycle` for why nobody is starved by this and why it makes the
- * driver KEEP the promise `lib/credits/trial-grant.ts` makes on its behalf.
+ * ⚠️ SKIPPING IS NOT THE SAME AS DOING NOTHING, AND THE DIFFERENCE IS 190
+ * CREDITS. `resolveEffectivePlan` returns MAX for an active trial regardless of
+ * the stored column, and registration stores `plan: "MAX"` besides, so a
+ * trialing row still reaches `rollUserCycle` through the ordinary PRO/MAX
+ * clause. Without the explicit skip it would fall through to its plan's PAID
+ * allotment — the same 2026-08-08 bug (then 500 credits) that took a dedicated
+ * investigation to find, because credits ROLL OVER and nothing sweeps them.
+ * Deleting the trial grant is exactly what re-arms that hazard, which is why
+ * the skip is a guard in the code and not a note in a docblock.
  *
  * ═══ IDEMPOTENCY IS STRUCTURAL, AND THE CADENCE LEANS ON IT ════════════════
  * The grant is guarded by `CreditCycleEvent`'s UNIQUE (account, cycleKey, kind),
@@ -104,11 +105,10 @@ import { billingCycleKey } from "./billing-cycle";
 import { grantCycleCreditsInTx } from "./cycle";
 import { CREDIT_EFFECTIVE_PLAN_SELECT, resolveEffectivePlan } from "./effective-plan";
 import { CREDIT_METERED_PLANS } from "./plans";
-import { TRIAL_CYCLE_KEY, TRIAL_GRANT_CREDITS } from "./trial-grant";
 import { CREDIT_TX_OPTIONS } from "./tx";
 // PURE (zero imports) — the same single exception `effective-plan.ts` and
-// `trial-grant.ts` already take. See the worker-boundary note at the foot of
-// this header.
+// `plans.ts` already take. See the worker-boundary note at the foot of this
+// header.
 import { isTrialFunded } from "@/lib/trial-gate";
 
 /**
@@ -206,9 +206,14 @@ interface CycleDriverUser {
  * code decides. Each disjunct exists for a case the others miss:
  *
  *   1. stored PRO / MAX — the ordinary metered population.
- *   2. an ACTIVE trial — `resolveEffectivePlan` returns MAX for these
- *      REGARDLESS of the stored plan, so a stored-FREE trialing user is metered
- *      and clause (1) would miss them entirely.
+ *   2. ⚠️ REMOVED 2026-08-13 — an ACTIVE trial. This disjunct existed to CATCH
+ *      trialing users so they would be granted, because `resolveEffectivePlan`
+ *      returns MAX for them regardless of the stored plan. The owner has since
+ *      taken the trial off credits entirely ("just dont even do credits for the
+ *      trial"), so a trialing account must be granted NOTHING and there is no
+ *      reason to widen the nightly scan to find them. `rollUserCycle` remains
+ *      the authority and skips any trialing row that clause (1) still admits —
+ *      which is most of them, since registration stores `plan: "MAX"`.
  *   3. HAS A CREDIT ACCOUNT — kept, but ⚠️ NO LONGER LOAD-BEARING as of
  *      2026-07-31. It existed for the DOWNGRADE sweep: a user who dropped
  *      PRO → LITE still held a balance that had to expire. Under rollover that
@@ -219,11 +224,10 @@ interface CycleDriverUser {
  *      per-account maintenance leg, cannot be silently missed. Delete it only
  *      with that trade made consciously.
  */
-function candidateWhere(now: Date) {
+function candidateWhere(_now: Date) {
   return {
     OR: [
       { plan: { in: [...CREDIT_METERED_PLANS] } },
-      { trialEndsAt: { gt: now } },
       { creditAccount: { isNot: null } },
     ],
   };
@@ -254,56 +258,55 @@ async function rollUserCycle(user: CycleDriverUser, now: Date) {
   const plan = resolveEffectivePlan(user, now);
 
   // ══════════════════════════════════════════════════════════════════════════
-  // ⚠️ A FREE TRIAL IS NOT A PAID MONTH. IT IS FUNDED BY THE TRIAL GRANT.
+  // ⚠️ A FREE TRIAL IS NOT CREDIT-METERED AT ALL. GRANT IT NOTHING.
   //
-  // `resolveEffectivePlan` returns MAX for an ACTIVE trial regardless of the
-  // stored column, and `candidateWhere`'s trial disjunct deliberately finds
-  // those users — both correct, and together they used to hand every trialing
-  // signup MAX's FULL PAID ALLOTMENT (500 credits) on the first nightly tick
-  // after registration. Registration had already granted 25
-  // (`TRIAL_GRANT_CREDITS` — exactly 5 posts + 5 edits) under a DIFFERENT cycle
-  // key, so the two never collided and the trial silently ran on 525.
+  // Owner, 2026-08-13, verbatim: *"honestly just dont even do credits for the
+  // trial, just do 5 posts actually posted"*. The trial is now metered by a
+  // COUNT of posts that actually went out (lib/trial-posts.ts) and is outside
+  // the credit system the way LITE is (`isCreditMeteredUser`,
+  // lib/credits/plans.ts). `lib/credits/trial-grant.ts` — `grantTrialCredits`,
+  // `TRIAL_GRANT_CREDITS`, `TRIAL_CYCLE_KEY` — is DELETED.
   //
-  // That is not a rounding error, it is the trial's entire premise:
-  //   · owner (2026-08-08) "they get five posts autoposted for free … I'm going
-  //     to have to subsidize [the auto-editing]". 500 extra credits is 125 more
-  //     edits, and every delivered edit accrues REAL CASH to a human editor
-  //     (EDITOR_PAY_RATE_CENTS_V3 = 350). $17.50 of intended subsidy became
-  //     $458.50 of possible liability per signup;
-  //   · credits ROLL OVER and nothing sweeps them, so a trialing user who never
-  //     paid a cent could bank 500 credits and spend them after converting.
+  // ⚠️ THIS EARLY RETURN IS LOAD-BEARING, NOT TIDINESS. `resolveEffectivePlan`
+  // returns MAX for an ACTIVE trial regardless of the stored column, and
+  // registration stores `plan: "MAX"` besides — so a trialing row sails through
+  // `candidateWhere`'s clause (1) and lands here resolved as MAX. Falling
+  // through would hand every trialing signup MAX's FULL PAID ALLOTMENT (190
+  // credits) on the first nightly tick, which is strictly WORSE than the grant
+  // the owner just deleted. That is not hypothetical: this exact path once
+  // granted 500 and it took a dedicated investigation to notice, because
+  // credits ROLL OVER and nothing sweeps them — a trialing user who never paid
+  // a cent would bank the allotment and spend it after converting.
   //
-  // So a TRIAL-FUNDED user (no subscription id of any kind, trial still
-  // running) is granted THEIR OWN allotment under THEIR OWN cycle key. Three
-  // consequences, all deliberate:
-  //   1. IT IS THE RIGHT AMOUNT. `TRIAL_GRANT_CREDITS`, the same number
-  //      registration hands out, derived from the same rate table.
-  //   2. IT IS A NO-OP FOR AN ORDINARY SIGNUP. Registration already posted the
-  //      (account, "trial", GRANT) event, so this is a duplicate ack that
-  //      writes nothing — counted in `grantDuplicates`, like every other
-  //      steady-state user.
-  //   3. IT KEEPS THE DRIVER'S PROMISE INSTEAD OF BREAKING IT.
-  //      `lib/credits/trial-grant.ts` tells its caller a failed registration
-  //      grant is survivable because "the nightly cycle driver re-grants this
-  //      creator's allotment on its next tick". It did — at 20x the intended
-  //      amount. Now it re-grants the ACTUAL trial allotment, so a creator whose
-  //      registration grant threw (and a creator handed a fresh trial by
-  //      `lib/connected-account/trial-restore.ts`, which writes no credits at
-  //      all) is still funded, and funded correctly.
+  // ⚠️ ANY truthy `stripeSubscriptionId` disqualifies the exemption — a real
+  // `sub_`, the `admin-override` sentinel, `dual-account-max`. A comped or
+  // operator-granted account is somebody's deliberate decision, not a free
+  // trial, and keeps its full paid allotment. Same truthiness test
+  // `needsTrialDecision` uses, on purpose (lib/trial-gate.ts#isTrialFunded).
   //
-  // ⚠️ ANY truthy `stripeSubscriptionId` disqualifies — a real `sub_`, the
-  // `admin-override` sentinel, `dual-account-max`. A comped or operator-granted
-  // account is somebody's deliberate decision, not a free trial, and keeps the
-  // full paid allotment. Same truthiness test `needsTrialDecision` uses, on
-  // purpose (lib/trial-gate.ts#isTrialFunded).
+  // ⚠️ NOBODY IS STARVED BY THIS. A trialing account needs no credits — nothing
+  // it can do is charged. A trial that ENDS undecided resolves to FREE and was
+  // never granted anyway; a trial that CONVERTS gets its paid allotment from
+  // `grantCreditsOnPlanActivation` on the day it converts (the Stripe webhook +
+  // checkout route), not from this cron.
   //
-  // ⚠️ NOBODY IS STARVED BY THIS. A trial that ENDS undecided resolves to FREE
-  // and was never granted anyway; a trial that converts gets its paid allotment
-  // from `grantCreditsOnPlanActivation` on the day it converts (the Stripe
-  // webhook + checkout route), not from this cron.
+  // Reported as the existing `NOT_CREDIT_METERED` skip rather than a new
+  // variant, because that is precisely what is true of the account — the same
+  // answer `grantCycleCreditsInTx` gives for LITE, for the same reason.
   // ══════════════════════════════════════════════════════════════════════════
-  const trialFunded = isTrialFunded(user, now);
-  const openingKey = trialFunded ? TRIAL_CYCLE_KEY : billingCycleKey(user, now);
+  if (isTrialFunded(user, now)) {
+    return {
+      grant: {
+        skipped: true,
+        reason: "NOT_CREDIT_METERED",
+        plan,
+        duplicate: false,
+        grantedCredits: 0,
+        balanceCredits: 0,
+        creditAccountId: null,
+      },
+    } as const;
+  }
 
   return prisma.$transaction(async (tx) => {
     // OPEN the new period. Idempotent per (account, cycleKey, GRANT) — and that
@@ -312,10 +315,9 @@ async function rollUserCycle(user: CycleDriverUser, now: Date) {
     const grant = await grantCycleCreditsInTx(tx, {
       userId: user.id,
       plan,
-      cycleKey: openingKey,
-      // Omitted for a paying seat, so the allotment still comes from the
-      // owner's table (Q7: PRO 100, MAX 500) and this driver never restates it.
-      ...(trialFunded ? { credits: TRIAL_GRANT_CREDITS } : {}),
+      cycleKey: billingCycleKey(user, now),
+      // The allotment comes from the owner's table (Q7: PRO 100, MAX 500) and
+      // this driver never restates it.
     });
 
     return { grant };
@@ -419,9 +421,7 @@ export async function runCreditCycle(
         summary.failed += 1;
         console.error(
           `[credit-cycle] roll-over FAILED for user ${user.id} ` +
-            // The key this user was ACTUALLY rolled under, so a trial-funded
-            // failure is not logged against a billing period it never touched.
-            `(cycle ${isTrialFunded(user, now) ? TRIAL_CYCLE_KEY : billingCycleKey(user, now)}): ` +
+            `(cycle ${billingCycleKey(user, now)}): ` +
             `${err instanceof Error ? err.message : String(err)} — ` +
             `continuing; this user retries on the next tick.`,
           err,

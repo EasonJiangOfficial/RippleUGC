@@ -480,7 +480,23 @@ describe("fail-closed plumbing", () => {
     expect(fp.ledgerEntries.size).toBe(0);
   });
 
-  it("an ACTIVE trial resolves to MAX and IS charged", async () => {
+  it("⚠️ INVERTED 2026-08-13 — an ACTIVE trial resolves to MAX and is NOT charged", async () => {
+    // ═══ WHAT THIS ASSERTED BEFORE, AND WHY IT MOVED ═══════════════════════
+    // It asserted `MAX_CREDITS - PREMIUM` — an active trial resolved to MAX,
+    // and MAX is credit-metered, so the trial's posts were charged against the
+    // credits registration had granted it.
+    //
+    // The owner removed credits from the trial entirely (2026-08-13): "honestly
+    // just dont even do credits for the trial, just do 5 posts actually
+    // posted". `grantTrialCredits` is deleted, so a trialing account has NO
+    // balance — charging it would refuse its FIRST post with
+    // INSUFFICIENT_CREDITS and make the free trial a paywall.
+    //
+    // ⚠️ THE BALANCE IS SEEDED ANYWAY, ON PURPOSE. A real trialing account
+    // could not have one, and that is exactly why it is here: it proves the
+    // exemption is decided by TRIAL STATE and not by an empty balance. Assert
+    // the credits are UNTOUCHED, which a "there was nothing to spend" bug
+    // could not fake.
     fp.seedUser({
       id: USER,
       plan: "FREE",
@@ -491,7 +507,8 @@ describe("fail-closed plumbing", () => {
     await grantCycleCredits({ userId: USER, plan: "MAX", cycleKey: "2026-07" });
 
     await createScheduledPostRow(intent({ plan: null }), insert());
-    expect([...fp.accounts.values()][0].balanceCredits).toBe(MAX_CREDITS - PREMIUM);
+    expect([...fp.accounts.values()][0].balanceCredits).toBe(MAX_CREDITS);
+    expect(fp.ledgerEntries.size).toBe(1); // the GRANT only — no DEBIT
   });
 });
 

@@ -131,9 +131,74 @@ describe("canCreatePost", () => {
       plan: "FREE",
       trialEndsAt: new Date(Date.now() + 60_000),
     });
-    prismaMock.scheduledPost.count.mockResolvedValue(29);
+    // ⚠️ TWO DIFFERENT COUNTS SHARE THIS MOCK (2026-08-13). `canCreatePost`
+    // now asks `scheduledPost.count` twice for a trialing user: today's created
+    // posts (the DAILY limit, no `status` filter) and the trial's PUBLISHED
+    // posts (`countTrialPostsPublished`, which filters on `status`). A flat
+    // `mockResolvedValue(29)` answered 29 to both and tripped the trial's
+    // 5-post budget, which is not what this test is about.
+    prismaMock.scheduledPost.count.mockImplementation(
+      async (args: { where?: { status?: unknown } }) =>
+        args?.where?.status ? 0 : 29,
+    );
 
     await expect(canCreatePost("u1")).resolves.toEqual({ allowed: true });
+  });
+
+  it("refuses a trialing creator who has already POSTED their five", async () => {
+    // The server-side backstop that replaces the one the credit system used to
+    // provide for free: before 2026-08-13 the sixth post was refused because
+    // the trial ran out of credits. With credits gone, this guard is the only
+    // thing between a trialing account and unlimited free posting — the client
+    // `TrialGate` is presentation, not enforcement.
+    prismaMock.user.findUnique.mockResolvedValue({
+      plan: "MAX",
+      trialEndsAt: new Date(Date.now() + 60_000),
+      stripeSubscriptionId: null,
+      trialDecisionMade: false,
+    });
+    prismaMock.scheduledPost.count.mockImplementation(
+      async (args: { where?: { status?: unknown } }) =>
+        args?.where?.status ? 5 : 0,
+    );
+
+    const result = await canCreatePost("u1");
+    expect(result.allowed).toBe(false);
+    // Narrowed by the assertion above — `reason` only exists on the refusal arm.
+    expect(result.allowed === false && result.reason).toMatch(/free trial/i);
+  });
+
+  it("still allows a trialing creator at FOUR published posts", async () => {
+    // Non-vacuity for the guard above: it must fire at the budget, not before.
+    prismaMock.user.findUnique.mockResolvedValue({
+      plan: "MAX",
+      trialEndsAt: new Date(Date.now() + 60_000),
+      stripeSubscriptionId: null,
+      trialDecisionMade: false,
+    });
+    prismaMock.scheduledPost.count.mockImplementation(
+      async (args: { where?: { status?: unknown } }) =>
+        args?.where?.status ? 4 : 0,
+    );
+
+    expect((await canCreatePost("u1")).allowed).toBe(true);
+  });
+
+  it("does NOT apply the trial budget to a PAYING subscriber", async () => {
+    // `isTrialFunded` is false for any truthy subscription id, so a converted
+    // customer carrying a future `trialEndsAt` is never budget-gated.
+    prismaMock.user.findUnique.mockResolvedValue({
+      plan: "MAX",
+      trialEndsAt: new Date(Date.now() + 60_000),
+      stripeSubscriptionId: "sub_live",
+      trialDecisionMade: true,
+    });
+    prismaMock.scheduledPost.count.mockImplementation(
+      async (args: { where?: { status?: unknown } }) =>
+        args?.where?.status ? 500 : 0,
+    );
+
+    expect((await canCreatePost("u1")).allowed).toBe(true);
   });
 });
 

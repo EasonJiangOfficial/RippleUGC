@@ -20,12 +20,21 @@ const session = vi.hoisted(() => ({
   userId: "u1" as string | null,
   plan: "PRO" as Plan | null,
   error: null as unknown,
+  /**
+   * Mirrors what `requireCreatorWithPlan` now resolves (2026-08-13): PRO/MAX
+   * are metered UNLESS the account is on a free trial. `null` means "derive it
+   * from `plan`", which is what every pre-existing test in this file wants; a
+   * test modelling a TRIALING creator sets it to `false` explicitly.
+   */
+  creditMetered: null as boolean | null,
 }));
 
 vi.mock("@/lib/editor/creator-session", () => ({
   requireCreatorWithPlan: vi.fn(async () => ({
     userId: session.userId,
     plan: session.plan,
+    creditMetered:
+      session.creditMetered ?? ["PRO", "MAX"].includes(session.plan as string),
     error: session.error,
   })),
 }));
@@ -56,6 +65,7 @@ beforeEach(() => {
   session.userId = "u1";
   session.plan = "PRO";
   session.error = null;
+  session.creditMetered = null;
   balanceReads.count = 0;
   vi.mocked(getCreditBalance).mockClear();
 });
@@ -125,6 +135,28 @@ describe("OWNER SPEC Q8 — a non-metered plan gets NO numbers", () => {
     session.plan = "PRO";
     await call();
     expect(balanceReads.count).toBe(1);
+  });
+
+  it("⚠️ A TRIALING creator gets NO numbers either — even though their tier is MAX", async () => {
+    // The trial is harder than LITE and this is where it shows. LITE is safe
+    // because its TIER is unmetered; a trialing creator resolves to MAX, which
+    // IS metered, and has no CreditAccount at all since `grantTrialCredits` was
+    // deleted (owner, 2026-08-13). A route that asked the tier-level question
+    // would read a balance for an account that has none and render a credit
+    // card to a creator who is never charged.
+    session.plan = "MAX";
+    session.creditMetered = false; // what requireCreatorWithPlan resolves mid-trial
+
+    const { status, body } = await call();
+
+    expect(status).toBe(200);
+    expect(body.metered).toBe(false);
+    expect(balanceReads.count).toBe(0);
+    expect(getCreditBalance).not.toHaveBeenCalled();
+    // No balance, no allotment, no prices — nothing numeric to render.
+    expect(body.balanceCredits).toBeUndefined();
+    expect(body.monthlyAllotmentCredits).toBeUndefined();
+    expect(JSON.stringify(body)).not.toMatch(/\d/);
   });
 });
 

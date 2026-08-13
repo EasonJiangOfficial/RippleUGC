@@ -29,25 +29,56 @@
  * is a SUM OF ROWS THAT ALREADY EXIST plus a multiplication; it creates no new
  * money concept.
  *
- * ═══ WHY THE CAP IS COUNTED IN EDITS AND NOT IN CREDITS ════════════════════
- * `TRIAL_GRANT_CREDITS` (25 = 5 posts x 1 + 5 edits x 4) LOOKS like a cap and is
- * not one, for three independent reasons — any ONE of them is fatal:
+ * ═══ WHY THE CAP IS COUNTED IN EDITS, AND WHY THAT SAVED IT ════════════════
+ * ⚠️ 2026-08-13: THE TRIAL NO LONGER HAS CREDITS AT ALL. The owner took the
+ * trial off the credit system entirely (*"honestly just dont even do credits
+ * for the trial"*) and `lib/credits/trial-grant.ts` — `grantTrialCredits`,
+ * `TRIAL_GRANT_CREDITS` — is DELETED. A trialing account now has no grant, no
+ * balance, and no credit check anywhere (`isCreditMeteredUser`,
+ * lib/credits/plans.ts).
  *
- *   1. CREDITS ARE FUNGIBLE. Nothing forces the split. A creator who never
- *      posts spends the whole 25 on SIX edits (24 credits), not five — $21.00
- *      instead of $17.50, from the same grant.
- *   2. THE BALANCE IS NOT THE GRANT. Credits ROLL OVER (2026-07-31, reversing
- *      spec Q2) and more than one thing tops an account up: the nightly cycle
+ * THIS MODULE DID NOT HAVE TO CHANGE BY ONE LINE, and that is the vindication
+ * of counting the cap in EDITS rather than in money. `assertTrialEditBudget`
+ * below reads `EditRequest` rows and `isTrialFunded` (two date/string columns).
+ * It never consulted a balance, so removing balances took nothing away from it.
+ * The bound is still `TRIAL_FREE_EDITS` (5) and `maxTrialSubsidyCents()` still
+ * computes a real, finite ceiling — currently **$17.50**.
+ *
+ * The original argument, kept because it is now the load-bearing one: the old
+ * `TRIAL_GRANT_CREDITS` (30 = 5 posts x 4 platforms x 0.5 + 5 edits x 4) LOOKED
+ * like a cap and was not one, for three independent reasons — any ONE fatal:
+ *
+ *   1. CREDITS WERE FUNGIBLE. Nothing forced the split. A creator who never
+ *      posted spent the whole 30 on SEVEN edits (28 credits), not five —
+ *      $24.50 instead of $17.50, from the same grant.
+ *   2. THE BALANCE WAS NOT THE GRANT. Credits ROLL OVER (2026-07-31, reversing
+ *      spec Q2) and more than one thing topped an account up: the nightly cycle
  *      driver, a purchased pack, an operator grant. A trialing account's
- *      balance can therefore be far above 25, and every extra 4 credits is
- *      another $3.50 of somebody else's money.
- *   3. A REFUND RESTORES SPEND. Both Q14 timeout sweeps refund the 4 credits of
- *      a request nobody delivered, so the same credits can be re-spent.
+ *      balance could be far above 30, and every extra 4 credits was another
+ *      $3.50 of somebody else's money.
+ *   3. A REFUND RESTORED SPEND. Both Q14 timeout sweeps refund the 4 credits of
+ *      a request nobody delivered, so the same credits could be re-spent.
  *
  * A bound that only holds while the user spends the way we imagined is not a
  * bound. `TRIAL_FREE_EDITS` is enforced HERE, directly, against a COUNT OF
  * REQUESTS — so the worst-case dollar exposure of one trial account is a fixed
- * number that no balance, top-up, refund or spending pattern can move.
+ * number that no balance, top-up, refund or spending pattern could move, and
+ * that the removal of the balance itself did not move either.
+ *
+ * ═══ WHY FIVE IS STILL THE RIGHT NUMBER AFTER THE CREDIT REMOVAL ═══════════
+ * The owner's 2026-08-13 sentence continues *"doesnt matter if they use or dont
+ * use editing"*. That is unambiguous about one thing — an edit must not consume
+ * one of the five POSTS — and it is now structurally true: the post budget
+ * counts settled `ScheduledPost` rows (lib/trial-posts.ts) and an `EditRequest`
+ * is not one, so the two budgets share no currency and cannot spend each other.
+ *
+ * It could ALSO be read as "unlimited edits during the trial". That reading is
+ * NOT implemented, deliberately: on an account paying nothing, at $3.50 of real
+ * editor cash per delivered job with no offsetting debit anywhere
+ * (`recordEditorEarningInTx` MINTS an `EditorEarning`), unlimited means an
+ * unbounded liability. So the trial stays bounded to its own videos — five
+ * edits for five postable videos. Flagged to the owner as an inference; if he
+ * means unlimited, `TRIAL_FREE_EDITS` is the single constant to change.
  *
  * ═══ WHY THE COUNT IS LIFETIME-PER-ACCOUNT AND HAS NO TIME WINDOW ══════════
  * The obvious shape is "at most 5 during THIS trial window", and it is worse in

@@ -86,9 +86,9 @@ export interface CreatorEditRequestGate {
 export async function resolveCreatorEditRequestGate(
   userId: string,
   plan: Plan,
+  creditMetered = isCreditMeteredPlan(plan),
 ): Promise<CreatorEditRequestGate> {
   const planEligible = isEditRequestEligiblePlan(plan);
-  const creditMetered = isCreditMeteredPlan(plan);
 
   if (!creditMetered) {
     return {
@@ -98,11 +98,24 @@ export async function resolveCreatorEditRequestGate(
       balanceCredits: 0,
       requiredCredits: EDIT_REQUEST_CREDIT_COST,
       accountStatus: null,
-      // A non-metered plan (LITE / FREE / ADMIN) is never trial-funded in the
-      // sense that matters here: the trial resolves a creator to MAX, which IS
-      // metered. Returned WITHOUT a query, in the same spirit as the balance
-      // read below — a LITE user's gate touches nothing it does not need.
-      trialEditsRemaining: null,
+      // ⚠️ THE TRIAL NOW LANDS IN THIS BRANCH, AND IT IS THE ONE CASE THAT
+      // STILL NEEDS THE QUERY (2026-08-13). It used to be true that "a
+      // non-metered plan is never trial-funded, because the trial resolves to
+      // MAX which IS metered" — the owner then took the trial off credits
+      // entirely, so a trialing creator is now non-metered AND trial-funded at
+      // the same time. Returning `null` here would tell the page the subsidy
+      // does not apply and hide "2 of your 5 free edits left" from precisely
+      // the creator it exists for.
+      //
+      // ⚠️ THIS COSTS LITE / FREE / ADMIN ONE PRIMARY-KEY READ OF `User` they
+      // did not previously pay — `remainingTrialEdits` returns null for anyone
+      // `isTrialFunded` rejects, but it has to read the row to find out. That
+      // is a deliberate trade and it does NOT weaken the Q8 guarantee, which is
+      // about the CREDIT tables: no `CreditAccount` is touched on this path for
+      // any non-metered creator, and none is materialised. Threading the trial
+      // columns down from the route to save the read would put a second copy of
+      // the trial rule in every caller.
+      trialEditsRemaining: await remainingTrialEdits(userId),
     };
   }
 

@@ -95,7 +95,6 @@ vi.mock("@/lib/session", () => ({
 const planMocks = vi.hoisted(() => ({
   requireProUser: vi.fn(),
   canCreatePost: vi.fn(),
-  incrementPostUsage: vi.fn(),
   // Inc 5b: consumed by the batch route's plan load + snap gate.
   EFFECTIVE_PLAN_SELECT: {},
   effectivePlan: vi.fn().mockReturnValue("PRO"),
@@ -228,7 +227,6 @@ describe("POST /api/videos/from-drive-batch — re-import P2002 is an already-im
     vi.clearAllMocks();
     planMocks.requireProUser.mockResolvedValue({ userId: USER_ID, error: null });
     planMocks.canCreatePost.mockResolvedValue({ allowed: true });
-    planMocks.incrementPostUsage.mockResolvedValue(undefined);
     rateLimitMock.mockResolvedValue({ allowed: true });
     db.connectedAccount.findMany.mockResolvedValue([
       { id: ACCOUNT_ID, userId: USER_ID, platform: "INSTAGRAM", username: "ig_user" },
@@ -271,7 +269,6 @@ describe("POST /api/videos/from-drive-batch — re-import P2002 is an already-im
     expect(queueMocks.postQueueAdd).not.toHaveBeenCalled();
     expect(queueMocks.enqueuePostReminder).not.toHaveBeenCalled();
     expect(warmupMock).not.toHaveBeenCalled();
-    expect(planMocks.incrementPostUsage).not.toHaveBeenCalled();
 
     // The duplicate S3 object (uploaded BEFORE the create) must be freed —
     // and it must be the exact path that was uploaded.

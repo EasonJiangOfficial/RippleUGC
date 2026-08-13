@@ -37,9 +37,15 @@ import { subscriptionBilledAmount } from "@/lib/stripe-billed-amount";
 import {
   needsTrialDecision,
   needsFreePlanUpgrade,
+  isTrialFunded,
   TRIAL_FREE_POSTS,
 } from "@/lib/trial-gate";
-import { isCreditMeteredPlan } from "@/lib/credits/plans";
+import { countTrialPostsPublished } from "@/lib/trial-posts";
+// `isCreditMeteredPlan` is still used by `impersonationViewPlanStatus`, which
+// is a SYNTHETIC status object for a leader viewing-as: there is no user row,
+// no trial, and the plan is a hardcoded MAX — so the tier-level question is the
+// right one there. Every REAL user goes through `isCreditMeteredUser`.
+import { isCreditMeteredPlan, isCreditMeteredUser } from "@/lib/credits/plans";
 import { isEditingSurfaceHiddenForPlan } from "@/lib/editor/editing-surface";
 
 /**
@@ -227,6 +233,41 @@ export async function canCreatePost(userId: string): Promise<LimitCheckResult> {
   if (!user) return { allowed: false, reason: "User not found" };
 
   const plan = effectivePlan(user as EffectivePlanUser);
+
+  // ══════════════════════════════════════════════════════════════════════════
+  // THE TRIAL'S 5-POST BUDGET — the SERVER-SIDE backstop (owner, 2026-08-13).
+  //
+  // ⚠️ THIS GUARD REPLACES ONE THE CREDIT SYSTEM USED TO PROVIDE FOR FREE, and
+  // that is why it is not optional. A trialing creator was previously stopped
+  // at five posts by running out of credits — `debitCredits` refused the sixth.
+  // Removing the trial grant removes that backstop, and the only thing left
+  // enforcing "5 posts and then the decision screen" would have been the CLIENT
+  // `TrialGate` component, which is presentation, not enforcement.
+  //
+  // Placed in `canCreatePost` rather than at the two post-creation routes for
+  // the usual reason: this is the shared gate BOTH of them already call (it is
+  // where `incrementPostUsage` used to be called from too), so one guard here
+  // cannot be forgotten by a third creation path added later.
+  //
+  // ⚠️ IT IS `needsTrialDecision`, NOT A SECOND COPY OF THE RULE. Same
+  // predicate, same constant, same "posts actually posted" count the decide
+  // page reads — so the server refuses exactly when the client would redirect,
+  // and the two can never drift into a state where the app says "choose a plan"
+  // and the API says "sure, post another one".
+  //
+  // Costs one indexed COUNT, and only for accounts that are actually mid-trial:
+  // `isTrialFunded` is two column reads and is false for everyone else.
+  // ══════════════════════════════════════════════════════════════════════════
+  if (isTrialFunded(user)) {
+    const trialPostsPublished = await countTrialPostsPublished(userId);
+    if (needsTrialDecision({ ...user, trialPostsPublished })) {
+      return {
+        allowed: false,
+        reason: `You have posted all ${TRIAL_FREE_POSTS} videos in your free trial. Choose a plan to keep posting.`,
+      };
+    }
+  }
+
   const limit = PLAN_LIMITS[plan].postsPerDay;
   if (limit === Infinity) return { allowed: true };
 
@@ -357,38 +398,27 @@ export async function canCreateCampaign(
  */
 
 /**
- * DAILY post limits are still counted from `ScheduledPost.createdAt` — this
- * function does not maintain them and never did.
+ * ⚠️ `incrementPostUsage` WAS DELETED HERE (2026-08-13). DO NOT REINTRODUCE IT.
  *
- * What it now maintains is the TRIAL post budget: the V2 trial is 5 free videos
- * OR 7 days, whichever runs out first (`TRIAL_FREE_POSTS`, lib/trial-gate.ts),
- * and `User.trialPostsUsed` is the counter that trigger reads. It had NO writer
- * anywhere in the repo before this, which would have made the usage trigger
- * permanently inert. Both live call sites (POST /api/posts and the Drive batch
- * import) already call this exactly once per created post, so this is where the
- * count belongs rather than a third call site.
+ * It was the only writer of `User.trialPostsUsed`, incrementing it once per
+ * post CREATED from POST /api/posts and the Drive batch import. The owner
+ * re-specified the trial as *"5 posts actually posted"*, and a
+ * creation-time counter cannot express that:
  *
- * ⚠️ STILL NOT A CREDIT DEBIT. Credits are charged by the scheduling seam
- * (lib/scheduling/hooks.ts → lib/credits/debit.ts) and must not be wired here —
- * see the warnings in lib/credits/debit.ts and lib/credits/index.ts.
+ *   · it burned a trial slot on a post that was scheduled and then FAILED to
+ *     publish — charging the creator for our failure;
+ *   · it could not be moved to the settle path instead, because
+ *     `runPublishOutcomeEffects` is deliberately re-entrant and would
+ *     double-count a PARTIALLY_PUBLISHED post later repaired to PUBLISHED.
  *
- * The WHERE clause is the policy: only posts made during an UNDECIDED TRIAL
- * count. That keeps the counter from accumulating over a paying subscriber's
- * lifetime and then instantly gating them if they are ever handed a fresh trial
- * (lib/plan/creator-trial-grant.ts). `updateMany` so a missing/ineligible row is
- * a no-op instead of a P2025 throw on a path where the post is already committed.
+ * The budget is now DERIVED from `ScheduledPost.status` by
+ * `countTrialPostsPublished` (lib/trial-posts.ts) — no counter, no writer, no
+ * schema change, and idempotent by construction. `User.trialPostsUsed` is a
+ * tombstone column with no reader and no writer.
+ *
+ * Daily post limits are unaffected: they were always counted from
+ * `ScheduledPost.createdAt` and this function never maintained them.
  */
-export async function incrementPostUsage(userId: string): Promise<void> {
-  await prisma.user.updateMany({
-    where: {
-      id: userId,
-      trialEndsAt: { not: null },
-      trialDecisionMade: false,
-      stripeSubscriptionId: null,
-    },
-    data: { trialPostsUsed: { increment: 1 } },
-  });
-}
 
 /** Legacy no-op: campaign limits are counted from Campaign rows. */
 export async function incrementCampaignUsage(_userId: string): Promise<void> {}
@@ -860,7 +890,9 @@ export async function getPlanStatus(userId: string) {
       plan: true,
       planExpiresAt: true,
       trialEndsAt: true,
-      trialPostsUsed: true,
+      // `trialPostsUsed` is DELIBERATELY NOT SELECTED — the column is a
+      // tombstone (lib/trial-posts.ts). The trial's post budget comes from
+      // `countTrialPostsPublished` below.
       trialCampaignsUsed: true,
       trialDecisionMade: true,
       stripeSubscriptionId: true,
@@ -903,6 +935,10 @@ export async function getPlanStatus(userId: string) {
   const trialUser = isTrialing && !user.stripeSubscriptionId;
   const limits = PLAN_LIMITS[plan];
   const postsToday = await countPostsCreatedToday(userId);
+  // The trial's USAGE budget — posts that ACTUALLY went out (lib/trial-posts.ts).
+  // Read unconditionally so `trial.postsUsed` / `postsRemaining` below are
+  // truthful on every status object, not just for accounts mid-trial.
+  const trialPostsPublished = await countTrialPostsPublished(userId);
   // Self-heal joined programs the old downgrade bug wrongly archived, BEFORE we
   // compute needsReconcile — otherwise they'd stay archived with no reactivate
   // path. Best-effort; dynamic import avoids the plan<->campaign-archive cycle.
@@ -950,8 +986,11 @@ export async function getPlanStatus(userId: string) {
         trialDecisionMade: user.trialDecisionMade,
         // The USAGE half of the trial (5 free videos). This status object is what
         // the client TrialGate reads, so passing the count here is what makes
-        // "used your 5" force the decide page as well as "ran out of days".
-        trialPostsUsed: user.trialPostsUsed,
+        // "posted your 5" force the decide page as well as "ran out of days".
+        //
+        // A live COUNT of posts that actually went out, never the tombstoned
+        // `User.trialPostsUsed` column — see lib/trial-posts.ts for why.
+        trialPostsPublished,
       },
       new Date(now),
     ) ||
@@ -975,7 +1014,15 @@ export async function getPlanStatus(userId: string) {
     // here, from the SAME effective `plan` every other field on this object
     // derives from, so the client never re-derives (and risks drifting from)
     // the rule.
-    creditMetered: isCreditMeteredPlan(plan),
+    //
+    // ⚠️ `isCreditMeteredUser`, NOT `isCreditMeteredPlan` (2026-08-13). A
+    // TRIALING creator resolves to MAX — a metered tier — and is nonetheless
+    // outside the credit system. This single field is what every credit surface
+    // in the app keys off (the create page's balance card, the composer's cost
+    // line, the editing panel), so getting it right here is what makes a
+    // trialing account credit-INVISIBLE everywhere at once rather than in five
+    // separately-remembered places.
+    creditMetered: isCreditMeteredUser({ ...user, plan }),
     // ADMIN is unmetered because it is never charged (see
     // app/api/credits/balance/route.ts). Surfaced separately from
     // `creditMetered` so the create page can mount the credit card for an
@@ -1019,9 +1066,9 @@ export async function getPlanStatus(userId: string) {
       // videos. The decide page has to be able to say "you have used your 5", so
       // the cap here is the trial's own budget and `postsRemaining` is derived
       // from it rather than recomputed by each client.
-      postsUsed: user.trialPostsUsed,
+      postsUsed: trialPostsPublished,
       postsLimit: TRIAL_FREE_POSTS,
-      postsRemaining: Math.max(0, TRIAL_FREE_POSTS - user.trialPostsUsed),
+      postsRemaining: Math.max(0, TRIAL_FREE_POSTS - trialPostsPublished),
       campaignsUsed: user.trialCampaignsUsed,
       campaignsLimit: limits.campaigns,
     },

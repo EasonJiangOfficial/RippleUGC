@@ -19,11 +19,20 @@ import type { Plan } from "@prisma/client";
 const session = vi.hoisted(() => ({
   plan: "PRO" as Plan | null,
   error: null as unknown,
+  /**
+   * Mirrors what `requireCreatorWithPlan` now resolves (2026-08-13): PRO/MAX
+   * are metered UNLESS the account is on a free trial. `null` means "derive it
+   * from `plan`", which is what every pre-existing test in this file wants; a
+   * test modelling a TRIALING creator sets it to `false` explicitly.
+   */
+  creditMetered: null as boolean | null,
 }));
 vi.mock("@/lib/editor/creator-session", () => ({
   requireCreatorWithPlan: vi.fn(async () => ({
     userId: "u1",
     plan: session.plan,
+    creditMetered:
+      session.creditMetered ?? ["PRO", "MAX"].includes(session.plan as string),
     error: session.error,
   })),
 }));
@@ -37,6 +46,7 @@ const PREV: Record<string, string | undefined> = {};
 beforeEach(() => {
   session.plan = "PRO";
   session.error = null;
+  session.creditMetered = null;
   for (const v of ALL_ENV_VARS) {
     PREV[v] ??= process.env[v];
     delete process.env[v];
@@ -47,6 +57,34 @@ async function call() {
   const res = await GET();
   return { status: res.status, body: await res.json() };
 }
+
+describe("a TRIALING creator is never sold credits", () => {
+  it("is not purchasable and is sent an EMPTY pack list", async () => {
+    // Not merely hidden by the client: a non-metered creator is never SENT the
+    // list, so no future render path can surface a Buy button to an account
+    // that is outside the credit system (owner, 2026-08-13).
+    process.env.STRIPE_CREDIT_TOPUP_PRICE_ID = "price_starter";
+    session.plan = "MAX";
+    session.creditMetered = false;
+
+    const { status, body } = await call();
+
+    expect(status).toBe(200);
+    expect(body.purchasable).toBe(false);
+    expect(body.packs).toEqual([]);
+  });
+
+  it("PROVES THE ABOVE IS NOT VACUOUS: the same MAX plan, NOT trialing, is sold packs", async () => {
+    process.env.STRIPE_CREDIT_TOPUP_PRICE_ID = "price_starter";
+    session.plan = "MAX";
+    session.creditMetered = true;
+
+    const { body } = await call();
+
+    expect(body.purchasable).toBe(true);
+    expect(body.packs).toHaveLength(1);
+  });
+});
 
 describe("only what can actually be charged for", () => {
   it("offers NOTHING when no Stripe price is configured", async () => {

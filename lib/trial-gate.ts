@@ -18,15 +18,51 @@
  * decide page". The trial is therefore TWO budgets — 5 posts and 7 days —
  * and whichever runs out first ends it.
  *
- * The credit grant that funds those 5 videos is derived from this number, not
- * from a second hardcoded 5: see `TRIAL_GRANT_CREDITS` in
- * lib/credits/trial-grant.ts.
+ * ═══ THE TRIAL IS NOT CREDIT-METERED (owner, 2026-08-13) ═══════════════════
+ * Verbatim: *"honestly just dont even do credits for the trial, just do 5 posts
+ * actually posted, doesnt matter if they use or dont use editing, they post 5
+ * with autowarmup or autoposting across all platfroms if they want and then
+ * they get the decision screen"*.
+ *
+ * The trial USED to be funded by a credit grant at registration
+ * (`grantTrialCredits`, lib/credits/trial-grant.ts — DELETED by that ruling),
+ * which made the budget a BALANCE. It is now a COUNT, and the difference is the
+ * whole design:
+ *
+ *   · NOTHING IS GRANTED. A trialing account has no CreditAccount, no balance,
+ *     no meter, and no credit check — outside the credit system exactly the way
+ *     LITE is (`isCreditMeteredUser`, lib/credits/plans.ts). Modelling the trial
+ *     as "a metered account that happens to hold 30 credits" is the same
+ *     damaging regression lib/credits/plans.ts's header forbids for LITE.
+ *   · PLATFORM FAN-OUT IS FREE. The old grant multiplied 5 posts by
+ *     `TRIAL_PLATFORM_COUNT` because each platform target cost credits. One
+ *     video to four platforms is now ONE of the five, full stop — it is one
+ *     `ScheduledPost` row.
+ *   · EDITING DOES NOT CONSUME A POST. The edit budget is a SEPARATE quantity
+ *     with its own enforcement — see {@link TRIAL_FREE_EDITS}.
+ *
+ * ═══ "POSTS ACTUALLY POSTED", AND WHY IT IS DERIVED, NOT COUNTED ═══════════
+ * The budget is spent by posts that GENUINELY WENT OUT, and it is read as a
+ * live COUNT of settled `ScheduledPost` rows — see
+ * `countTrialPostsPublished` (lib/trial-posts.ts) for the status set and the
+ * reasoning. There is deliberately NO counter column any more:
+ *
+ *   · `User.trialPostsUsed` was incremented at post CREATION, so a post that
+ *     was scheduled and then FAILED to publish burned a trial slot — charging
+ *     the creator for our failure. A derived count cannot do that.
+ *   · A counter has to be incremented exactly once. The settle path
+ *     (`runPublishOutcomeEffects`) is idempotent BY DESIGN and runs again when
+ *     a PARTIALLY_PUBLISHED post is later repaired to PUBLISHED, so an
+ *     `increment: 1` there would double-count. A count of rows cannot.
+ *   · It was measurably wrong in the wild. In the production clone, 159 of 160
+ *     trial users sat at 0 and the one non-zero row read 2 against 124
+ *     genuinely-published posts.
  */
 export const TRIAL_FREE_POSTS = 5;
 
 /**
- * How many EDITS the trial funds — and therefore how many an account may ever
- * have Ripple pay a human editor for while it is trial-funded.
+ * How many EDITS the trial includes — and therefore how many an account may
+ * ever have Ripple pay a human editor for while it is trial-funded.
  *
  * ═══ WHY THIS IS A SEPARATE CONSTANT FROM `TRIAL_FREE_POSTS` ═══════════════
  * They are the same NUMBER and they are not the same FACT, and the difference
@@ -42,19 +78,34 @@ export const TRIAL_FREE_POSTS = 5;
  *          (`EDITOR_PAY_RATE_CENTS_V3` = 350, i.e. $3.50 a job). Five of them
  *          is $17.50 of liability against $0 of revenue, PER SIGNUP.
  *
- * `lib/credits/trial-grant.ts` used to derive BOTH halves of the grant from
- * `TRIAL_FREE_POSTS`, which read as if one number governed both. It does not:
- * re-pricing the free-post budget must never silently move the amount of real
- * cash the owner subsidises. Splitting them makes the subsidised quantity a
- * thing that can be changed — and, more importantly, MEASURED — on its own.
+ * ═══ 2026-08-13: EDITING NO LONGER COSTS A POST, AND IS STILL BOUNDED ══════
+ * Owner, taking credits off the trial: *"doesnt matter if they use or dont use
+ * editing"*. Two readings, and the difference is unbounded liability:
  *
- * ⚠️ THE GRANT IS NOT THE CAP. Credits are fungible and they ROLL OVER, so a
- * balance can exceed the trial grant (the nightly cycle driver, a top-up, an
- * operator grant) and 25 credits buys SIX edits, not five-posts-and-five-edits.
- * A budget the user can re-spend on the expensive action is not a bound on the
- * expensive action. `lib/editor/trial-subsidy.ts` enforces THIS constant
- * directly, in units of edits, so the dollar exposure of one trial account is
- * fixed no matter what the balance says.
+ *   1. EDITING MUST NOT CONSUME ONE OF THE FIVE POSTS. Unambiguous, and now
+ *      structural rather than promised: the post budget is a count of SETTLED
+ *      `ScheduledPost` rows (see {@link TRIAL_FREE_POSTS}) and an edit request
+ *      is not a post, so nothing an editor does can move it. There is no shared
+ *      currency left for the two budgets to spend out of each other.
+ *
+ *   2. EDITING IS UNLIMITED DURING THE TRIAL. NOT IMPLEMENTED — deliberately.
+ *      At $3.50 an edit against $0 of revenue, an unpaid account with no cap is
+ *      an open-ended liability, and the owner's own reason for this constant
+ *      existing at all (above) is to bound "the dollar exposure of one trial
+ *      account". So the trial keeps a bound, and the bound is the trial's own
+ *      videos: FIVE, the same five it may post. A trialing account can have
+ *      every video it is entitled to post edited, for free, and cannot request
+ *      a sixth edit. That satisfies "editing doesn't cost you a post" without
+ *      betting the subsidy on nobody noticing.
+ *      ⚠️ THIS IS AN INFERENCE, NOT AN INSTRUCTION — flagged to the owner. If
+ *      he genuinely means unlimited, this is the one constant to change.
+ *
+ * ⚠️ ENFORCED IN UNITS OF EDITS, WHICH IS WHY IT SURVIVED CREDITS' REMOVAL.
+ * `lib/editor/trial-subsidy.ts` counts this creator's non-cancelled edit
+ * requests under an advisory lock and refuses the sixth — it never consulted a
+ * balance, precisely because credits were fungible and a 30-credit grant bought
+ * SEVEN edits. Deleting the credit grant therefore did not weaken this cap by
+ * one edit; it removed the only thing that could ever have exceeded it.
  */
 export const TRIAL_FREE_EDITS = 5;
 
@@ -65,18 +116,28 @@ export interface TrialGateUser {
   trialEndsAt: Date | null;
   trialDecisionMade: boolean;
   /**
-   * Posts made during the trial (`User.trialPostsUsed`, incremented by
-   * `incrementPostUsage` in lib/plan.ts).
+   * How many posts this account has ACTUALLY POSTED during the trial — a live
+   * count of settled `ScheduledPost` rows from `countTrialPostsPublished`
+   * (lib/trial-posts.ts), NOT a stored counter.
    *
-   * ⚠️ OPTIONAL ON PURPOSE. A dozen call sites build a `TrialGateUser` from a
-   * Prisma `select` (`EFFECTIVE_PLAN_SELECT`, `CREDIT_EFFECTIVE_PLAN_SELECT`,
-   * lib/va, lib/team, lib/scheduling …) and most of them do not select this
-   * column. Making it REQUIRED would not make those call sites correct — it
-   * would only make them not compile. Absent reads as 0, i.e. exactly today's
-   * date-only behaviour, so a caller that has not opted in is unchanged rather
-   * than newly wrong. Add the column to a caller's `select` to opt it in.
+   * ⚠️ RENAMED FROM `trialPostsUsed` (2026-08-13), and the rename is the point.
+   * The old name matched `User.trialPostsUsed`, a column incremented at post
+   * CREATION by `incrementPostUsage` — so it counted posts a creator had
+   * STARTED, and a post that was scheduled and then failed to publish burned a
+   * trial slot. "Used" and "posted" were quietly different facts and the name
+   * hid it. The column is now a tombstone: nothing reads it and nothing writes
+   * it (see lib/trial-posts.ts).
+   *
+   * ⚠️ STILL OPTIONAL ON PURPOSE. A dozen call sites build a `TrialGateUser`
+   * from a Prisma `select` (`EFFECTIVE_PLAN_SELECT`,
+   * `CREDIT_EFFECTIVE_PLAN_SELECT`, lib/va, lib/team, lib/scheduling …) and
+   * most cannot supply this — it is a COUNT QUERY now, not a column they can
+   * add to a `select`. Making it REQUIRED would not make those call sites
+   * correct, it would only make them not compile. Absent reads as 0, i.e. the
+   * date-only behaviour those callers already had, so a caller that has not
+   * opted in is unchanged rather than newly wrong.
    */
-  trialPostsUsed?: number | null;
+  trialPostsPublished?: number | null;
 }
 
 /**
@@ -86,7 +147,9 @@ export interface TrialGateUser {
  * The user must have a trial at all (`trialEndsAt` set), must not have decided
  * yet, and must have no real paid subscription. Given that, EITHER budget
  * running out fires the gate — whichever happens first:
- *   - USAGE: `trialPostsUsed >= TRIAL_FREE_POSTS` (the 5 free videos), or
+ *   - USAGE: `trialPostsPublished >= TRIAL_FREE_POSTS` (the 5 free videos —
+ *     posts that ACTUALLY WENT OUT, never posts merely created or scheduled),
+ *     or
  *   - TIME:  `trialEndsAt` is in the past.
  *
  * Both triggers, not one: an account that signs up and sits idle for a month
@@ -121,8 +184,8 @@ export function needsTrialDecision(
   // makes, there is no trial for it to have used up.
   if (!user.trialEndsAt) return false;
 
-  // USAGE trigger — the 5 free videos are spent. Absent column reads as 0.
-  if ((user.trialPostsUsed ?? 0) >= TRIAL_FREE_POSTS) return true;
+  // USAGE trigger — the 5 free videos are spent. Absent count reads as 0.
+  if ((user.trialPostsPublished ?? 0) >= TRIAL_FREE_POSTS) return true;
 
   // TIME trigger — the 7 days are up.
   const trialExpired = user.trialEndsAt.getTime() <= now.getTime();
