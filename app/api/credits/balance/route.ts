@@ -36,15 +36,6 @@ import { monthlyCreditAllotment } from "@/lib/credits/plans";
 import { priceCredits } from "@/lib/credits/rates";
 import { requireCreatorWithPlan } from "@/lib/editor/creator-session";
 
-/**
- * At or below this many credits the client shows the top-up nudge.
- *
- * A fixed floor rather than a percentage of the allotment: 5 credits means the
- * same thing to a PRO creator (of 100) and a MAX creator (of 500) — "about a
- * week of posting left" — whereas 5% would nag a MAX creator at 25 credits, a
- * fortnight of runway, and stop meaning anything.
- */
-
 export type CreditBalanceResponse =
   /** Owner spec Q8 — outside the credit system. No numbers, on purpose. */
   | { metered: false; plan: string }
