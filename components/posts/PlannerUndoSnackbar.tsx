@@ -251,7 +251,14 @@ export function PlannerUndoSnackbar({
                 type="button"
                 aria-label={`Undo delete of ${item.title}`}
                 onClick={() => onUndo(item.id)}
-                className="shrink-0 rounded-md p-1.5 text-themed-dim hover:bg-blue-600/10 hover:text-blue-600 dark:hover:text-blue-400 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60 transition-colors"
+                /* Tokens, not raw Tailwind blues. This component was authored
+                   on production, which has no palette guard; V2 does, and it
+                   caught these on the forward-merge. The `dark:` variant is
+                   gone on purpose — one token answers both themes, which is
+                   the reason tokens exist. Ring mix matches the 60% form used
+                   in 48 other places here, so it is the convention, not a
+                   number picked to satisfy the guard. */
+                className="shrink-0 rounded-md p-1.5 text-themed-dim hover:bg-[var(--surface-hover)] hover:text-[var(--color-primary)] focus:outline-none focus-visible:ring-2 focus-visible:ring-[color-mix(in_srgb,var(--color-primary)_60%,transparent)] transition-colors"
               >
                 <Undo2 className="h-4 w-4" />
               </button>

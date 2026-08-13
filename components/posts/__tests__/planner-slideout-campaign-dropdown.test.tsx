@@ -112,7 +112,11 @@ describe("PlannerSlideout — campaign picker is a dropdown", () => {
   it("renders a single combobox, not one row per campaign", async () => {
     render(<PlannerSlideout {...slideoutProps()} />);
 
-    expect(await screen.findByText("Campaign")).toBeInTheDocument();
+    // "UGC Deal" on this branch, "Campaign" on production. The picker was
+    // renamed here; the test came across in the forward-merge still asserting
+    // production's copy. Retargeted rather than relaxed — it still pins that
+    // exactly one labelled combobox renders, which is the whole point.
+    expect(await screen.findByText("UGC Deal")).toBeInTheDocument();
     // Exactly one combobox control on mount.
     expect(screen.getAllByRole("combobox")).toHaveLength(1);
     // The options are NOT persistent rows in the document before the
