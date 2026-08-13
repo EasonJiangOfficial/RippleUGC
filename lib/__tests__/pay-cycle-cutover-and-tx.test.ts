@@ -55,6 +55,13 @@ const mockPrisma = vi.hoisted(() => ({
     aggregate: vi.fn(),
   },
   postTarget: { findMany: vi.fn() },
+  // Durable pay claims (owner ruling 2026-08-13): the shared resolver reads
+  // this to exclude already-paid identities; the close writes it. Empty =
+  // nothing claimed, the pre-claim behaviour these tests assert.
+  payCycleVideoClaim: {
+    findMany: vi.fn(async () => []),
+    createMany: vi.fn(async () => ({ count: 0 })),
+  },
   platformPost: { findMany: vi.fn() },
   creatorPayoutInfo: { findUnique: vi.fn() },
   // Escrow epic + pay stack 3 (both landed on main AFTER this branch forked):
@@ -314,6 +321,13 @@ describe("(iv) close reads through the tx client, never the module prisma", () =
         aggregate: vi.fn(async () => ({ _sum: { totalPay: dec("0") } })),
       },
       postTarget: { findMany: vi.fn(async () => []) },
+      // Durable pay claims (owner ruling 2026-08-13): the shared resolver reads
+      // this to exclude already-paid identities; the close writes it. Empty =
+      // nothing claimed, the pre-claim behaviour these tests assert.
+      payCycleVideoClaim: {
+        findMany: vi.fn(async () => []),
+        createMany: vi.fn(async () => ({ count: 0 })),
+      },
       platformPost: { findMany: vi.fn(async () => []) },
       payment: {
         findMany: vi.fn(async () => []),

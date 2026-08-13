@@ -266,6 +266,53 @@ function canonicalPayGroupKey(row: BrandScopedVideoEarningsPostRow): string {
 }
 
 /**
+ * EVERY identity token a video group could EVER canonicalise to — the payload of
+ * the durable pay claim (`PayCycleVideoClaim`), and the set a later cycle
+ * matches against.
+ *
+ * This is NOT a second identity scheme. It is exactly the three tiers
+ * `canonicalPayGroupKey` chooses between (u:/s:/p:), collected for EVERY member
+ * of the group instead of only the winning tier of one row.
+ *
+ * WHY (the single hardest correctness point in the claim design) — A VIDEO'S
+ * CANONICAL TIER CHANGES OVER TIME. A standalone native post paid under
+ * `p:<platformPostId>` can be linked into a UnifiedVideo tomorrow (the async
+ * cross-platform matcher runs long after the post is scraped) and re-present as
+ * `u:<unifiedVideoId>`; a claimed `u:` video can be UNLINKED and fall back to
+ * `p:`; an `s:` group gains a link and becomes `u:`. Comparing only the
+ * canonical key across cycles therefore MISSES the claim and pays the same video
+ * a second time — the precise double count the owner's ruling forbids.
+ *
+ * Recording (and matching on) every constituent token closes all of those,
+ * because `selectPayCycleVideoGroupRows` always pulls a group's FULL membership:
+ *   • claimed `p:X`, later linked  → the `u:U` group still CONTAINS post X, so
+ *     its token set still contains `p:X` and the claim is found;
+ *   • claimed `u:U` {X,Y}, later unlinked → the surviving `p:X` / `p:Y` groups
+ *     were both claimed under U's token set;
+ *   • claimed `s:S`, later linked  → the `u:U` group contains S's posts, whose
+ *     tokens include `s:S` and `p:<each>`.
+ *
+ * ponytail: matching is all-or-nothing per group — one claimed token blocks the
+ * WHOLE group, so a video that later merges with a genuinely unpaid one is
+ * blocked rather than part-paid. That is the fail direction the ruling asks for
+ * (never double count); if a brand ever needs the unpaid half, the fix is a
+ * manual adjustment, not a partial-claim model.
+ */
+function payGroupIdentityKeys(
+  rows: readonly BrandScopedVideoEarningsPostRow[],
+): string[] {
+  const keys = new Set<string>();
+  for (const row of rows) {
+    const uvid = row.unifiedVideoLink?.unifiedVideoId ?? null;
+    if (uvid) keys.add(`u:${uvid}`);
+    const scheduledPostId = row.scheduledPostTarget?.scheduledPostId ?? null;
+    if (scheduledPostId) keys.add(`s:${scheduledPostId}`);
+    keys.add(`p:${row.id}`);
+  }
+  return [...keys];
+}
+
+/**
  * ONE-CYCLE-PER-GROUP assignment (fix round 2, HIGH-2) — the SHARED resolver both
  * the preview and the close run, so their inputs are identical BY CONSTRUCTION.
  *
@@ -300,6 +347,23 @@ async function selectPayCycleVideoGroupRows(params: {
   periodStart: Date;
   periodEnd: Date;
   db?: Prisma.TransactionClient;
+  /**
+   * The pay cycle these rows are being resolved FOR. Two jobs, both required:
+   *
+   *   1. it scopes the ALREADY-PAID exclusion below to claims written by OTHER
+   *      cycles, and
+   *   2. it therefore keeps a CLOSED cycle recomputable. `closePayCycle` writes
+   *      this cycle's own claims in its transaction; without the self-exclusion
+   *      every later recompute of that same cycle (the maturity-settlement delta
+   *      calls `computePayCycleEntryValues` on CLOSED cycles) would find all of
+   *      its videos "already claimed", return $0, and compute a catastrophic
+   *      negative settlement delta.
+   *
+   * Omitted (legacy/test callers that don't say which cycle they are previewing)
+   * ⇒ ALL claims apply, which is the honest fail-closed answer for an unknown
+   * cycle.
+   */
+  forPayCycleId?: string;
 }): Promise<BrandScopedVideoEarningsPostRow[]> {
   const db = params.db ?? prisma;
   const inWindow = await selectEligiblePayCyclePosts(params);
@@ -359,7 +423,7 @@ async function selectPayCycleVideoGroupRows(params: {
     else groups.set(key, [row]);
   }
 
-  const kept: BrandScopedVideoEarningsPostRow[] = [];
+  const windowed: BrandScopedVideoEarningsPostRow[][] = [];
   for (const rows of groups.values()) {
     let canonicalTs = rows[0].postedAt;
     for (const row of rows) {
@@ -368,10 +432,83 @@ async function selectPayCycleVideoGroupRows(params: {
     // Eligible ONLY in the cycle whose window contains the canonical timestamp
     // (exclusive upper bound — a boundary timestamp belongs to the next cycle).
     if (canonicalTs >= params.periodStart && canonicalTs < params.periodEnd) {
-      for (const row of rows) kept.push(row);
+      windowed.push(rows);
     }
   }
+  if (windowed.length === 0) return [];
+
+  // ─── ALREADY-PAID EXCLUSION (owner ruling 2026-08-13) ──────────────────────
+  // A video whose identity a PRIOR cycle locked in at close is never payable
+  // again — "no matter if the vid and accounts are unlinked in the future,
+  // there shouldnt be double counting". The window assignment above is derived
+  // from LIVE linkage and so cannot carry that on its own: unlink a paid
+  // multi-platform video and its members split into `p:` groups with their own
+  // (later) canonical timestamps, which lands them in a future cycle's window.
+  // The durable claim is what survives that; matching on the group's FULL token
+  // set (see payGroupIdentityKeys) is what survives a tier change.
+  //
+  // ONE extra read per resolve, and the shared resolver is the ONLY place it
+  // lives — so the preview, the roster, the snapshot and the close all exclude
+  // exactly the same groups BY CONSTRUCTION (preview == close, the invariant
+  // this whole seam is built on).
+  const tokensByGroup = windowed.map((rows) => payGroupIdentityKeys(rows));
+  const claimRows = await db.payCycleVideoClaim.findMany({
+    where: {
+      brandId: params.brandId,
+      identityKey: { in: [...new Set(tokensByGroup.flat())] },
+      ...(params.forPayCycleId
+        ? { NOT: { payCycleId: params.forPayCycleId } }
+        : {}),
+    },
+    select: { identityKey: true },
+  });
+  const claimed = new Set(claimRows.map((c) => c.identityKey));
+
+  const kept: BrandScopedVideoEarningsPostRow[] = [];
+  windowed.forEach((rows, i) => {
+    if (claimed.size > 0 && tokensByGroup[i].some((k) => claimed.has(k))) return;
+    for (const row of rows) kept.push(row);
+  });
   return kept;
+}
+
+/**
+ * Write the durable pay claims for a closing cycle — the owner ruling's
+ * "locked in" step. Called ONLY from `closePayCycle`, INSIDE its transaction and
+ * under the boundary lock, so the claims commit with the payout or not at all.
+ *
+ * Claims EVERY group the close resolved, not only the ones that produced money.
+ * A $0 group (all views below the base-pay floor, excluded, marked irrelevant)
+ * is still a video this cycle's window OWNED and evaluated; leaving it unclaimed
+ * would let a later unlink re-window it into a future cycle and pay it there —
+ * the same double count by a quieter route.
+ *
+ * NO `skipDuplicates`. The exclusion in `selectPayCycleVideoGroupRows` already
+ * removed every claimed identity from `resolvedRows`, so a unique violation here
+ * means a concurrent close claimed one between our resolve and our write (the
+ * boundary lock serialises closes per CAMPAIGN, not per BRAND). P2002 then
+ * aborts the transaction — entries rolled back, no Payment minted, no money
+ * moved. That fail-closed outcome is the point of putting the guard in the
+ * database; swallowing the conflict would silently permit the double pay.
+ */
+async function recordPayCycleVideoClaims(
+  tx: Prisma.TransactionClient,
+  brandId: string,
+  payCycleId: string,
+  resolvedRows: readonly BrandScopedVideoEarningsPostRow[],
+): Promise<void> {
+  // The union over all groups equals the union over all rows, so no regrouping
+  // is needed — and the Set means a token shared by two groups (a scheduled
+  // parent with one linked and one unlinked target) is written exactly once.
+  const identityKeys = payGroupIdentityKeys(resolvedRows);
+  if (identityKeys.length === 0) return;
+  await tx.payCycleVideoClaim.createMany({
+    data: identityKeys.map((identityKey) => ({
+      brandId,
+      payCycleId,
+      identityKey,
+    })),
+  });
 }
 
 /**
@@ -669,6 +806,11 @@ export async function calculateLivePayCycleOwedEntries(params: {
     brandId: params.brandId,
     periodStart: params.periodStart,
     periodEnd: params.periodEnd,
+    // Already-paid exclusion, scoped so this cycle's OWN claims never hide its
+    // own videos from its own preview. Every real caller passes payCycleId (see
+    // the doc above); a caller that doesn't gets the fail-closed reading where
+    // all claims apply.
+    forPayCycleId: params.payCycleId,
   });
 
   const aggregates = computePayCycleAggregatesByCreator(
@@ -893,6 +1035,10 @@ async function computePayCycleEntryValues(
       periodStart: payCycle.periodStart,
       periodEnd: payCycle.periodEnd,
       db,
+      // Videos a PRIOR cycle locked in are excluded; this cycle's own claims are
+      // not, so a CLOSED cycle still recomputes to the same total (the maturity
+      // settlement delta depends on that).
+      forPayCycleId: payCycleId,
     }));
 
   // Group by creator and run the SHARED aggregate helper — the SAME code the
@@ -1610,11 +1756,19 @@ export function assertCloseMatchesPreview(
  * whose scheduled parent also published a sibling into a prior paid cycle is
  * flagged — the real MED-6 collision.
  *
- * The check is intentionally FAIL-CLOSED and coarse (there is no per-video
- * durable pay record — PayCycleEntry stores per-creator aggregates only): it
- * throws on the first ambiguous collision and lists every one for the owner to
- * reconcile. It is a no-op for pure-native / standalone closes (no scheduled
- * parent ⇒ the old close never paid them) and issues NO extra query for them.
+ * STILL REQUIRED after the durable-claim ruling (2026-08-13), and this is the
+ * reason: `PayCycleVideoClaim` only covers cycles closed AFTER it shipped.
+ * Cycles closed BEFORE it have NO claims and CANNOT be back-filled — the only
+ * record they left is `PayCycleEntry`, which stores per-creator aggregates
+ * (videoCount / totalViews / the pay decimals) and never recorded a single
+ * video identity, so which videos they paid is unrecoverable. This coarse guard
+ * remains the ONLY cover for that historical window; deleting it once claims
+ * exist would re-open the cutover double-pay for every pre-claim cycle.
+ *
+ * The check is intentionally FAIL-CLOSED and coarse: it throws on the first
+ * ambiguous collision and lists every one for the owner to reconcile. It is a
+ * no-op for pure-native / standalone closes (no scheduled parent ⇒ the old close
+ * never paid them) and issues NO extra query for them.
  */
 async function assertNoCutoverDoublePayForClose(
   payCycle: { brandId: string },
@@ -1811,6 +1965,7 @@ export async function closePayCycle(
         periodStart: payCycle.periodStart,
         periodEnd: payCycle.periodEnd,
         db: tx,
+        forPayCycleId: payCycleId,
       });
 
       // MED-6 cutover guard: FAIL CLOSED (throw → roll back → zero side effects)
@@ -1822,6 +1977,19 @@ export async function closePayCycle(
       // is tx-aware since round 1) so they can't drift from the locked window,
       // reusing the rows resolved above (no second windowed read).
       await calculatePayCycleEntries(payCycleId, tx, resolvedRows);
+
+      // LOCK THE VIDEO IDENTITIES IN (owner ruling 2026-08-13). Same transaction
+      // as the entries above and every Payment row below, so the claims and the
+      // payout commit together or not at all — the close stays atomic and
+      // idempotent. From here on no future cycle of this brand can pay any of
+      // these videos again, however they are later unlinked, relinked or
+      // deleted, because the claim is a plain string key with no FK to cascade.
+      await recordPayCycleVideoClaims(
+        tx,
+        payCycle.brandId,
+        payCycleId,
+        resolvedRows,
+      );
 
       // Read the recomputed entries ONCE under the lock — they drive the
       // per-creator rail partition here AND the Payment materialisation below.

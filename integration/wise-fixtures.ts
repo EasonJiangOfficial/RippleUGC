@@ -196,9 +196,17 @@ export async function createWisePayment(
 /**
  * Seed one payable creator on a brand campaign so `closePayCycle` materialises exactly
  * ONE Payment for them: a ConnectedAccount + a PUBLISHED ScheduledPost + a PostTarget
- * with `publishedAt` inside the cycle window and a positive view count. No linked
- * PlatformPost (legacy target), so pay resolves from the campaign's base rate
- * (`fallbackRateFromCampaign`) — a deterministic `paymentPerVideo` per creator.
+ * with `publishedAt` inside the cycle window, plus the PlatformPost that target
+ * published. Pay resolves from the campaign's base rate (`fallbackRateFromCampaign`,
+ * the post carries no snapshot) — a deterministic `paymentPerVideo` per creator.
+ *
+ * The PlatformPost is REQUIRED, and was missing here: the "pay native posts at close"
+ * money seam pays from PlatformPost rows (`selectPayCycleVideoGroupRows`), not from
+ * `ScheduledPost.targets` as the pre-seam close did. Without it this fixture seeded a
+ * creator the close could not see, `closePayCycle` correctly minted ZERO Payments, and
+ * pay-cycle-close-race — the only real-Postgres test of the REAL close — failed on both
+ * of its assertions. `postedAt` mirrors `publishedAt` so the canonical video lands in
+ * the same cycle window the target does.
  */
 export async function seedPayableCreator(
   prisma: PrismaClient,
@@ -208,7 +216,7 @@ export async function seedPayableCreator(
     publishedAt: Date;
     viewCount?: number;
   },
-): Promise<{ creatorId: string }> {
+): Promise<{ creatorId: string; scheduledPostId: string; platformPostId: string }> {
   const creator = await createCreatorUser(prisma);
   const account = await prisma.connectedAccount.create({
     data: {
@@ -231,7 +239,7 @@ export async function seedPayableCreator(
     },
     select: { id: true },
   });
-  await prisma.postTarget.create({
+  const target = await prisma.postTarget.create({
     data: {
       scheduledPostId: post.id,
       connectedAccountId: account.id,
@@ -239,6 +247,23 @@ export async function seedPayableCreator(
       publishedAt: args.publishedAt,
       viewCount: args.viewCount ?? 1000,
     },
+    select: { id: true },
   });
-  return { creatorId: creator.id };
+  const platformPost = await prisma.platformPost.create({
+    data: {
+      connectedAccountId: account.id,
+      platformPostId: `pp-${uniqueSuffix()}`,
+      platform: "INSTAGRAM",
+      mediaType: "REEL",
+      viewCount: args.viewCount ?? 1000,
+      postedAt: args.publishedAt,
+      scheduledPostTargetId: target.id,
+    },
+    select: { id: true },
+  });
+  return {
+    creatorId: creator.id,
+    scheduledPostId: post.id,
+    platformPostId: platformPost.id,
+  };
 }

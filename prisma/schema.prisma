@@ -4068,6 +4068,43 @@ model PayCycleEntry {
   @@index([creatorId])
 }
 
+/// DURABLE PER-VIDEO PAY CLAIM — owner ruling 2026-08-13: "once a pay cycle
+/// closes the vid linking and pay gets locked in, no matter if the vid and
+/// accounts are unlinked in the future, there shouldnt be double counting".
+///
+/// One row per IDENTITY TOKEN a closing cycle locked in, written in the SAME
+/// transaction as the payout (`closePayCycle`) or not at all. PayCycleEntry
+/// stores per-CREATOR aggregates only (videoCount/totalViews/decimals) and can
+/// never answer "was THIS video paid" — this table is that record.
+///
+/// ─── WHY THERE IS NOT A SINGLE FOREIGN KEY ON THIS MODEL ────────────────────
+/// `identityKey` is a PLAIN STRING ("u:<unifiedVideoId>" | "s:<scheduledPostId>"
+/// | "p:<platformPostId>" — the tiers of `canonicalPayGroupKey`), deliberately
+/// NOT a relation to UnifiedVideo / ScheduledPost / PlatformPost. Any such
+/// relation cascades on delete, so unlinking or deleting the video would DELETE
+/// ITS CLAIM and make the video payable again — reintroducing the exact double
+/// count this table exists to prevent, down a path nobody would ever look at.
+/// The ruling's whole point is that the claim outlives what it references.
+/// `brandId` and `payCycleId` are plain strings for the same reason (PayCycle
+/// itself cascades from Campaign; a claim must survive that too).
+///
+/// `@@unique([brandId, identityKey])` is the guard, and it lives in the DATABASE
+/// rather than only in application code: a second close that tries to claim an
+/// identity this brand already paid raises P2002 INSIDE the close transaction →
+/// rollback → zero entries, zero Payment rows, no money moved. Brand-scoped
+/// (not campaign-scoped) because the eligible-post selector is brand-scoped —
+/// a campaign-scoped claim would leave a brand-level double-pay path open.
+model PayCycleVideoClaim {
+  id          String   @id @default(cuid())
+  brandId     String
+  payCycleId  String
+  identityKey String
+  claimedAt   DateTime @default(now())
+
+  @@unique([brandId, identityKey])
+  @@index([payCycleId])
+}
+
 /**
  * ONE-TIME FLAT RATE — the durable "this creator has been paid the campaign's
  * one-off flat rate" record. THIS TABLE IS THE ONCE-ONLY GUARANTEE.

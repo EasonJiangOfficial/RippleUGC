@@ -15,7 +15,13 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
 const mocks = vi.hoisted(() => ({
-  prisma: { platformPost: { findMany: vi.fn() } },
+  prisma: {
+    platformPost: { findMany: vi.fn() },
+    // Durable pay claims (owner ruling 2026-08-13): the shared resolver reads
+    // this to exclude already-paid identities. Empty = nothing claimed, so this
+    // fence-post test still measures pure window arithmetic.
+    payCycleVideoClaim: { findMany: vi.fn(async () => []) },
+  },
   store: [] as Array<{ postedAt: Date }>,
 }));
 vi.mock("@/lib/prisma", () => ({ prisma: mocks.prisma }));

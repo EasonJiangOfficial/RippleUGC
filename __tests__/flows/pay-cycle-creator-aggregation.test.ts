@@ -215,6 +215,14 @@ vi.mock("@/lib/prisma", () => {
         return updated;
       }),
     },
+    // Durable pay claims (owner ruling 2026-08-13): the shared video-group
+    // resolver reads this table to exclude already-paid identities, and the
+    // close writes it. Empty = nothing claimed yet, the pre-claim behaviour
+    // these tests were written against.
+    payCycleVideoClaim: {
+      findMany: vi.fn(async () => []),
+      createMany: vi.fn(async () => ({ count: 0 })),
+    },
     platformPost: {
       // The close now reads platformPost ONLY (the shared eligible-posts
       // selector). Derive one PlatformPost row per seeded ScheduledPost target,

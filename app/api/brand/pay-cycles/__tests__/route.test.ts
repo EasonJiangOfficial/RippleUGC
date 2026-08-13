@@ -14,6 +14,13 @@ const mocks = vi.hoisted(() => ({
     user: { findUnique: vi.fn() },
     payCycle: { findMany: vi.fn() },
     payment: { findMany: vi.fn() },
+    // Durable pay claims (owner ruling 2026-08-13): the shared resolver reads
+    // this to exclude already-paid identities; the close writes it. Empty =
+    // nothing claimed, the pre-claim behaviour these tests assert.
+    payCycleVideoClaim: {
+      findMany: vi.fn(async () => []),
+      createMany: vi.fn(async () => ({ count: 0 })),
+    },
     platformPost: { findMany: vi.fn() },
     // Round 5, FIX 2 — the CUMULATIVE settled figure is derived at read time
     // from the minted top-up rows, so the real service helper queries this.

@@ -58,8 +58,12 @@ import { closePayCycle } from "@/lib/pay-cycle-service";
 const db = makeTestPrisma();
 const TABLES = [
   "Payment",
+  "PayCycleVideoClaim",
   "PayCycleEntry",
   "PayCycle",
+  "UnifiedVideoLink",
+  "UnifiedVideo",
+  "PlatformPost",
   "PostTarget",
   "ScheduledPost",
   "ConnectedAccount",
@@ -161,5 +165,78 @@ describe("pay-cycle close race — real closePayCycle (real Postgres)", () => {
 
     const afterSecond = await db.payment.count({ where: { payCycleId: cycleId } });
     expect(afterSecond).toBe(2); // unchanged — no double-mint
+  });
+
+  /**
+   * DURABLE PAY CLAIMS end-to-end, through the REAL close (owner ruling 2026-08-13:
+   * "once a pay cycle closes the vid linking and pay gets locked in, no matter if the
+   * vid and accounts are unlinked in the future, there shouldnt be double counting").
+   *
+   * The preview-path test (pay-cycle-video-claims.integration.test.ts) proves the
+   * resolver excludes claimed identities; this proves the two halves meet — the real
+   * `closePayCycle` transaction WRITES the claims alongside the Payments, and a real
+   * second close of a later cycle then pays nothing for the same videos even after
+   * they are relinked and their accounts disconnected.
+   */
+  it("a closed cycle locks its videos in, and a LATER close cannot pay them again", async () => {
+    const seedA = await db.platformPost.findFirstOrThrow({
+      where: { connectedAccount: { userId: creatorA } },
+      select: { id: true, scheduledPostTarget: { select: { scheduledPostId: true } } },
+    });
+
+    await closePayCycle(cycleId, { route: "LEGACY_MANUAL" });
+
+    // Claims committed in the SAME transaction as the Payments: every identity
+    // token of both paid videos, stamped with the cycle that locked them in.
+    const claims = await db.payCycleVideoClaim.findMany({
+      where: { brandId },
+      select: { identityKey: true, payCycleId: true },
+    });
+    expect(claims.every((c) => c.payCycleId === cycleId)).toBe(true);
+    const keys = new Set(claims.map((c) => c.identityKey));
+    expect(keys.has(`p:${seedA.id}`)).toBe(true);
+    expect(keys.has(`s:${seedA.scheduledPostTarget!.scheduledPostId}`)).toBe(true);
+
+    // ── the future the ruling is about ──────────────────────────────────────
+    // The two paid posts are LINKED into one UnifiedVideo (canonical key moves to
+    // a `u:` that was never claimed) and their accounts are DISCONNECTED and
+    // reconnected. Every live signal the old grouping relied on has changed.
+    const paidPosts = await db.platformPost.findMany({ select: { id: true } });
+    const unified = await db.unifiedVideo.create({
+      data: { userId: creatorA },
+      select: { id: true },
+    });
+    await db.unifiedVideoLink.createMany({
+      data: paidPosts.map((p) => ({
+        unifiedVideoId: unified.id,
+        platformPostId: p.id,
+      })),
+    });
+
+    // A NEXT cycle whose window ALSO contains the merged group's canonical
+    // timestamp (its earliest member, 2026-01-03). A distinct periodStart is
+    // required — PayCycle is @@unique([campaignId, periodStart]).
+    const nextCycleId = (
+      await db.payCycle.create({
+        data: {
+          campaignId,
+          brandId,
+          frequency: "WEEKLY",
+          periodStart: new Date("2025-12-31T00:00:00.000Z"),
+          periodEnd: new Date("2026-01-08T00:00:00.000Z"),
+        },
+        select: { id: true },
+      })
+    ).id;
+
+    await closePayCycle(nextCycleId, { route: "LEGACY_MANUAL" });
+
+    // ZERO money for the second cycle, and it claimed nothing new.
+    expect(await db.payment.count({ where: { payCycleId: nextCycleId } })).toBe(0);
+    expect(
+      await db.payCycleVideoClaim.count({ where: { payCycleId: nextCycleId } }),
+    ).toBe(0);
+    // The first cycle's Payments are untouched.
+    expect(await db.payment.count({ where: { payCycleId: cycleId } })).toBe(2);
   });
 });

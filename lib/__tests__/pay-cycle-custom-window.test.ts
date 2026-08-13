@@ -26,6 +26,14 @@ const mockPrisma = vi.hoisted(() => ({
   scheduledPost: {
     findMany: vi.fn(),
   },
+  // Durable pay claims (owner ruling 2026-08-13): the shared video-group
+  // resolver reads this table to exclude already-paid identities, and the
+  // close writes it. Empty = nothing claimed yet, the pre-claim behaviour
+  // these tests were written against.
+  payCycleVideoClaim: {
+    findMany: vi.fn(async () => []),
+    createMany: vi.fn(async () => ({ count: 0 })),
+  },
   platformPost: {
     findMany: vi.fn(),
   },

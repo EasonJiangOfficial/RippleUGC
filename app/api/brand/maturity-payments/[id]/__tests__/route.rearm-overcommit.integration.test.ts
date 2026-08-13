@@ -76,6 +76,13 @@ const mockPrisma = vi.hoisted(() => {
     payCycle: { findUnique: vi.fn() },
     payCycleEntry: { findMany: vi.fn(async () => []) },
     scheduledPost: { findMany: vi.fn(async () => []) },
+    // Durable pay claims (owner ruling 2026-08-13): the shared resolver reads
+    // this to exclude already-paid identities; the close writes it. Empty =
+    // nothing claimed, the pre-claim behaviour these tests assert.
+    payCycleVideoClaim: {
+      findMany: vi.fn(async () => []),
+      createMany: vi.fn(async () => ({ count: 0 })),
+    },
     platformPost: { findMany: vi.fn(async () => []) },
     user: { findUnique: vi.fn(async () => ({ escrowEnabled: false })) },
     creatorPayoutInfo: { findUnique: vi.fn(async () => null) },

@@ -26,6 +26,13 @@ const mocks = vi.hoisted(() => ({
     connectedAccount: { findMany: vi.fn() },
     payCycleEntry: { findMany: vi.fn() },
     payment: { findMany: vi.fn() },
+    // Durable pay claims (owner ruling 2026-08-13): the shared resolver reads
+    // this to exclude already-paid identities; the close writes it. Empty =
+    // nothing claimed, the pre-claim behaviour these tests assert.
+    payCycleVideoClaim: {
+      findMany: vi.fn(async () => []),
+      createMany: vi.fn(async () => ({ count: 0 })),
+    },
     platformPost: { findMany: vi.fn(), groupBy: vi.fn() },
     // Stripe Connect models — only queried on the flag-ON path.
     payCycleFunding: { findUnique: vi.fn() },
