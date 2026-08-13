@@ -40,6 +40,10 @@ const brandFields = {
   // see the card's docblock for what a BRAND manager is actually controlling.
   // prisma/schema.prisma User.hiddenMemberBlocks, lib/org/member-blocks.ts.
   hiddenMemberBlocks: true,
+  // Editor-applications opt-in (Settings → Team) — see
+  // prisma/schema.prisma User.openToEditorApplications,
+  // lib/editor/org-applications.ts.
+  openToEditorApplications: true,
 } as const;
 
 const patchSchema = z.object({
@@ -83,6 +87,12 @@ const patchSchema = z.object({
   // allowlist before persisting — this is a privacy setting, so only known keys
   // are ever written. See lib/org/member-blocks.ts.
   hiddenMemberBlocks: z.array(z.string().max(50)).max(50).optional(),
+  // Editor-applications opt-in (Settings → Team): when true this org appears
+  // at GET /api/editor/orgs, the browsable directory an editor uses to apply
+  // to join (lib/editor/org-applications.ts). Default false — opt-IN, unlike
+  // marketplaceHidden's opt-out convention. The whole route is already
+  // OWNER-only (requireBrandOwner below), matching the master toggles above.
+  openToEditorApplications: z.boolean().optional(),
   brandColors: z
     .object({
       primary: z

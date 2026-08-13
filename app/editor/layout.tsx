@@ -25,6 +25,7 @@ import { useEffect, useMemo } from "react";
 import { useSession } from "next-auth/react";
 import { useRouter } from "next/navigation";
 import {
+  Building2,
   LayoutDashboard,
   LayoutGrid,
   ListChecks,
@@ -58,6 +59,10 @@ const EDITOR_NAV = [
   { name: "Marketplace", href: "/editor/marketplace", icon: Store },
   { name: "Queue", href: "/editor/queue", icon: ListChecks },
   { name: "Overall", href: "/editor/overall", icon: LayoutGrid },
+  // Editor-initiated "join a brand or community" (the mirror of the
+  // org-initiated invite link) — browse orgs open to applications and apply.
+  // See app/editor/orgs/page.tsx + lib/editor/org-applications.ts.
+  { name: "Join a team", href: "/editor/orgs", icon: Building2 },
   // Owner 2026-08-09 ("have them input their paypal email though"): the
   // editor's own balance + payout destination + withdrawal ask. A SEPARATE
   // entry from the job board on purpose — see app/editor/earnings/page.tsx.

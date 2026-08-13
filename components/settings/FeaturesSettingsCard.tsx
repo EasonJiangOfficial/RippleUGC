@@ -25,6 +25,7 @@ interface FeaturesShape {
   alertsEnabled?: boolean;
   opportunitiesEnabled?: boolean;
   todosAndWeeklyGoalsEnabled?: boolean;
+  openToEditorApplications?: boolean;
 }
 
 /**
@@ -58,6 +59,10 @@ export function FeaturesSettingsCard({
   // Defaults TRUE — the owner's directive is "by default it should be on".
   const [todosAndWeeklyGoalsEnabled, setTodosAndWeeklyGoalsEnabled] =
     useState(true);
+  // Defaults FALSE — opt-IN, unlike every other toggle on this card. Present
+  // on BOTH lenses (like todosAndWeeklyGoalsEnabled), unlike opportunitiesEnabled.
+  const [openToEditorApplications, setOpenToEditorApplications] =
+    useState(false);
   const [isSaving, setIsSaving] = useState(false);
 
   useEffect(() => {
@@ -70,6 +75,7 @@ export function FeaturesSettingsCard({
         setAlertsEnabled(raw.alertsEnabled ?? true);
         setOpportunitiesEnabled(raw.opportunitiesEnabled ?? true);
         setTodosAndWeeklyGoalsEnabled(raw.todosAndWeeklyGoalsEnabled ?? true);
+        setOpenToEditorApplications(raw.openToEditorApplications ?? false);
       })
       .catch(() => {
         /* leave defaults; the parent surfaces load errors for its own fields */
@@ -93,6 +99,7 @@ export function FeaturesSettingsCard({
         roadmapEnabled,
         alertsEnabled,
         todosAndWeeklyGoalsEnabled,
+        openToEditorApplications,
       };
       if (showOpportunities) {
         body.opportunitiesEnabled = opportunitiesEnabled;
@@ -113,6 +120,9 @@ export function FeaturesSettingsCard({
       setAlertsEnabled(raw.alertsEnabled ?? alertsEnabled);
       setTodosAndWeeklyGoalsEnabled(
         raw.todosAndWeeklyGoalsEnabled ?? todosAndWeeklyGoalsEnabled,
+      );
+      setOpenToEditorApplications(
+        raw.openToEditorApplications ?? openToEditorApplications,
       );
       if (showOpportunities) {
         setOpportunitiesEnabled(raw.opportunitiesEnabled ?? opportunitiesEnabled);
@@ -168,6 +178,20 @@ export function FeaturesSettingsCard({
           testId="todos-weekly-goals-enabled-toggle"
           label="To-dos & Weekly goals"
           description="On by default. Turning this off removes the To-dos and Weekly goals tabs for EVERYONE — your own creator-detail pages as well as your members' community view and sidebar — and takes them out of effect: assigned to-dos and goals stop reaching members, the daily reminder emails stop, and every to-do/weekly-goal route for this org stops answering. Members keep their OWN personal to-dos and goals, which are not yours to remove. Nothing is deleted; re-enabling instantly restores everything."
+        />
+        {/* Editor-applications opt-in. Off by default — the whole point is
+            that unsolicited applications are a product surface an org opts
+            INTO, not one exposed by default. Rendered on BOTH lenses (like
+            todosAndWeeklyGoalsEnabled). See
+            lib/editor/org-applications.ts + app/api/editor/orgs/route.ts. */}
+        <Toggle
+          checked={openToEditorApplications}
+          onChange={setOpenToEditorApplications}
+          disabled={disabled}
+          tone="blue"
+          testId="open-to-editor-applications-toggle"
+          label="Editor applications"
+          description="Off by default. Turning this on lists your org at the editor-facing 'Join a team' directory, so any Ripple editor can browse it and apply to join your team directly — you still review and accept or decline every application yourself, exactly like an invite. Turning it back off only removes your org from that directory; applications already sent are unaffected."
         />
         {/* COMMUNITY-only — the brand mount passes showOpportunities=false so
             this toggle (and its opportunitiesEnabled field) never appear on the
