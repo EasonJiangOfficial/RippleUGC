@@ -14,7 +14,7 @@ function cand(over: Partial<CandidateCampaignAlert> = {}): CandidateCampaignAler
     alertType: "UNDER_DELIVERY",
     severity: "WARN",
     period: "7d",
-    title: "Campaign X delivered 3 of 14 expected videos this week",
+    title: "X delivered 3 of 14 expected videos this week",
     message: "Behind pace",
     context: { publishedCount: 3, expectedCount: 14, dailyVideos: 2 },
     cooldownDays: 7,
