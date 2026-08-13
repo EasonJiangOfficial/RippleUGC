@@ -35,6 +35,15 @@
  * who opted in via BrandTeamMember.roadmapAlertsEnabled). On the member's LAST
  * step, also the 100% celebration (member) + a manager 100% email.
  *
+ * ATTRIBUTION (`completedByUserId`, leader check-off, 2026-08-15): every one
+ * of those four email templates BRANCHES on whether this completion was the
+ * member's own click or a leader's on their behalf (Codex stop-gate finding —
+ * they used to fire identically either way, so the team and the member were
+ * told the creator finished something a coach actually did). Self-completion
+ * keeps the ORIGINAL copy byte-identical; a leader completion never sends the
+ * self-congratulation copy and never claims the member acted — it names the
+ * leader instead, to both the member and the team.
+ *
  * Known edge (accepted, low-impact): if the member completes the FINAL TWO steps
  * in two separate requests within the same DB-commit window, each transaction's
  * count can read N-1 and neither emits the 100% celebration email (the member
@@ -84,6 +93,12 @@ export async function recordRoadmapCompletion(
   memberId: string,
   now: Date = new Date(),
   fieldResponses: FieldResponseInput[] = [],
+  // ATTRIBUTION only (RoadmapStepProgress.completedByUserId) — null (the
+  // default) means the member completed it themselves; every existing call
+  // site (the manual member check route, the lesson auto-complete path) is
+  // a self-completion and leaves this at its default. Only the leader
+  // check-off route passes the acting leader's id.
+  completedByUserId: string | null = null,
 ): Promise<CompletionResult> {
   return prisma.$transaction(async (tx) => {
     const step = await tx.roadmapStep.findUnique({
@@ -133,8 +148,8 @@ export async function recordRoadmapCompletion(
     // Record progress ALWAYS (even on a draft — preserved for publish time).
     await tx.roadmapStepProgress.upsert({
       where: { stepId_userId: { stepId, userId: memberId } },
-      update: { completedAt: now },
-      create: { stepId, userId: memberId, completedAt: now },
+      update: { completedAt: now, completedByUserId },
+      create: { stepId, userId: memberId, completedAt: now, completedByUserId },
     });
 
     const brandId = step.roadmap.brandId;
@@ -207,10 +222,19 @@ export async function recordRoadmapCompletion(
     ]);
     const is100 = totalSteps > 0 && doneSteps >= totalSteps;
 
-    const [member, { communityName, managers }] = await Promise.all([
+    const [member, { communityName, managers }, completedByUser] = await Promise.all([
       tx.user.findUnique({ where: { id: memberId }, select: { email: true, name: true } }),
       resolveRoadmapManagers(tx, brandId),
+      completedByUserId
+        ? tx.user.findUnique({ where: { id: completedByUserId }, select: { name: true } })
+        : null,
     ]);
+    // Attribution for the notification COPY (never the audience — see the
+    // email builders): null means self-completion, keeping the original
+    // copy byte-identical. A missing name (deleted account) still must not
+    // read as self-completion, so it falls back to a generic "Your coach"
+    // rather than silently reverting to the self-completed message.
+    const completedByName = completedByUserId ? (completedByUser?.name ?? "Your coach") : null;
 
     // Build the outbox rows. First-write-wins on messageKey (the member's own
     // client row is added before any manager row, so a member who is also a
@@ -239,7 +263,7 @@ export async function recordRoadmapCompletion(
       addRow(
         `roadmap-step-done:${stepId}:${memberId}:${normaliseEmail(memberEmail)}`,
         memberEmail,
-        buildStepCompletedClient({ memberName, stepTitle: step.title, communityName }),
+        buildStepCompletedClient({ memberName, stepTitle: step.title, communityName, completedByName }),
       );
     }
     // For a leader-flagged "notify team" step, the step-completion email reaches
@@ -260,6 +284,7 @@ export async function recordRoadmapCompletion(
           stepTitle: step.title,
           communityName,
           recipientName: m.name,
+          completedByName,
         }),
       );
     }
@@ -269,14 +294,19 @@ export async function recordRoadmapCompletion(
         addRow(
           `roadmap-complete:${brandId}:${memberId}:${normaliseEmail(memberEmail)}`,
           memberEmail,
-          buildRoadmapCompletedClient({ memberName, communityName }),
+          buildRoadmapCompletedClient({ memberName, communityName, completedByName }),
         );
       }
       for (const m of managers) {
         addRow(
           `roadmap-complete:${brandId}:${memberId}:${m.norm}`,
           m.email,
-          buildRoadmapCompletedManager({ memberName, communityName, recipientName: m.name }),
+          buildRoadmapCompletedManager({
+            memberName,
+            communityName,
+            recipientName: m.name,
+            completedByName,
+          }),
         );
       }
     }

@@ -185,8 +185,8 @@ describe("recordRoadmapCompletion — roadmapEnabled master toggle (Settings →
     expect(r).toEqual({ newlyCompleted: true, is100: false });
     expect(txMock.roadmapStepProgress.upsert).toHaveBeenCalledWith({
       where: { stepId_userId: { stepId: "step1", userId: "member1" } },
-      update: { completedAt: NOW },
-      create: { stepId: "step1", userId: "member1", completedAt: NOW },
+      update: { completedAt: NOW, completedByUserId: null },
+      create: { stepId: "step1", userId: "member1", completedAt: NOW, completedByUserId: null },
     });
   });
 
@@ -388,5 +388,63 @@ describe("recordRoadmapCompletion — step INPUT FIELDS (required-field gate + a
     expect(call.where).toEqual({ brandId_creatorId: { brandId: "brand1", creatorId: "member1" } });
     expect(call.where).not.toHaveProperty("brandId");
     expect(call.where).not.toHaveProperty("creatorId");
+  });
+});
+
+// ─── Leader-driven completion must NOT masquerade as the member's own ───────
+// (Codex stop-gate finding: "sends false completion emails" — the member and
+// the team were told the CREATOR finished something they did not do.)
+describe("leader-driven completion attribution — notifications must not lie about who acted", () => {
+  beforeEach(() => {
+    txMock.user.findUnique.mockImplementation(({ where }: { where: { id: string } }) => {
+      if (where.id === "member1") return Promise.resolve({ email: "Member@X.com", name: "Alice Lee" });
+      if (where.id === "brand1")
+        return Promise.resolve({
+          email: "owner@x.com",
+          name: "Coach",
+          brandName: "Cool Community",
+          roadmapEnabled: true,
+        });
+      if (where.id === "leader-1") return Promise.resolve({ name: "Coach Sam" });
+      return Promise.resolve(null);
+    });
+  });
+
+  function outboxRowTo(to: string) {
+    return txMock.emailOutbox.createMany.mock.calls
+      .flatMap((c) => c[0].data as { to: string; subject: string; htmlBody: string }[])
+      .find((r) => r.to === to);
+  }
+
+  it("does NOT send the member the self-congratulation copy when a LEADER completed the step, and names the leader instead", async () => {
+    await recordRoadmapCompletion("step1", "member1", NOW, [], "leader-1");
+    const memberRow = outboxRowTo("Member@X.com");
+    expect(memberRow).toBeDefined();
+    // "Done: <title>" / "you just completed" is the SELF-completion copy —
+    // must not appear when a leader did it.
+    expect(memberRow!.subject).not.toMatch(/^Done:/);
+    expect(memberRow!.htmlBody).not.toMatch(/you just completed/i);
+    // Every template in this file greets by FIRST name (firstName()) — "Coach
+    // Sam" → "Coach", same convention as memberName "Alice Lee" → "Alice".
+    expect(memberRow!.htmlBody).toContain("Coach");
+    expect(memberRow!.htmlBody).toContain("marked a step complete for you");
+  });
+
+  it("tells the TEAM who actually acted, not that the member self-completed", async () => {
+    await recordRoadmapCompletion("step1", "member1", NOW, [], "leader-1");
+    const managerRow = outboxRowTo("owner@x.com");
+    expect(managerRow).toBeDefined();
+    expect(managerRow!.htmlBody).not.toMatch(/just completed a roadmap step/i);
+    expect(managerRow!.htmlBody).toContain("marked a roadmap step complete for");
+    expect(managerRow!.htmlBody).toContain("Coach"); // firstName("Coach Sam")
+  });
+
+  it("a genuine SELF-completion (completedByUserId omitted) is UNCHANGED — the self-congratulation copy still fires", async () => {
+    await recordRoadmapCompletion("step1", "member1", NOW);
+    const memberRow = outboxRowTo("Member@X.com");
+    expect(memberRow!.subject).toBe("Done: Post your first video");
+    expect(memberRow!.htmlBody).toMatch(/you just completed/i);
+    const managerRow = outboxRowTo("owner@x.com");
+    expect(managerRow!.htmlBody).toMatch(/just completed a roadmap step/i);
   });
 });

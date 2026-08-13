@@ -6603,6 +6603,14 @@ model RoadmapStepProgress {
   stepId            String
   userId            String // the member (creator)
   completedAt       DateTime?
+  // WHO marked it done — ATTRIBUTION only, same spirit as
+  // CreatorReminder.createdByUserId. NULL = the member completed it
+  // themselves; non-null = a leader/manager completed it on the member's
+  // behalf (added so self- vs coach-completion stay distinguishable — see
+  // #leader-roadmap-checkoff). No User FK, by the SAME deliberate convention
+  // `userId` above already uses (mirrored on RoadmapStepFieldResponse.userId
+  // too) — this model does not relate to User at all.
+  completedByUserId String?
   dueReminderSentAt DateTime?
   overdueSentAt     DateTime?
   updatedAt         DateTime    @updatedAt
