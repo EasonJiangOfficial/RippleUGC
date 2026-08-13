@@ -266,7 +266,7 @@ export function DriveFoldersCard({ creatorId }: { creatorId: string }) {
                             aria-hidden="true"
                             className="h-[7px] w-[7px] shrink-0 bg-current"
                           />
-                          Drive not connected — saves unverified
+                          Drive not connected, saves unverified
                         </span>
                       )}
                     </p>

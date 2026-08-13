@@ -216,7 +216,7 @@ export function CreatorTodoEditor({
         <p className="mb-5 text-body-sm text-themed-muted">
           {readOnly
             ? "No personal to-dos yet."
-            : "No personal to-dos yet. Add one below — it shows up on this creator’s dashboard."}
+            : "No personal to-dos yet. Add one below: it shows up on this creator’s dashboard."}
         </p>
       )}
 

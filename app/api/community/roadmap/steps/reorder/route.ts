@@ -76,7 +76,7 @@ async function putHandler(req: NextRequest) {
     return NextResponse.json(
       {
         error:
-          "Send the complete roadmap order — every step exactly once. Reload and try again.",
+          "Send the complete roadmap order: every step exactly once. Reload and try again.",
         code: result.reason,
         expected: result.expected,
         received: result.received,

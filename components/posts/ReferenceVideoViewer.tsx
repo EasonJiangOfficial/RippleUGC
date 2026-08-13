@@ -250,7 +250,7 @@ function ReferenceVideoBody({
           );
         } else {
           let msg =
-            "Couldn't add the transcript to your script — copy it below instead.";
+            "Couldn't add the transcript to your script. Copy it below instead.";
           try {
             const body = (await res.json()) as { error?: unknown };
             if (typeof body?.error === "string" && body.error) {

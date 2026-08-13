@@ -150,7 +150,7 @@ export function AskPanelFullPage({
         <motion.div
           role="dialog"
           aria-modal="true"
-          aria-label="Research agent — full page chat"
+          aria-label="Research agent, full page chat"
           initial={{ opacity: 0, scale: 0.98 }}
           animate={{ opacity: 1, scale: 1 }}
           exit={{ opacity: 0, scale: 0.98 }}

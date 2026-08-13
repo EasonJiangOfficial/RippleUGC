@@ -97,8 +97,7 @@ export function StudentViewBanner() {
           {/* The disambiguation, spelled out on any screen wide enough. The
               narrow-screen copy below carries the same message. */}
           <span className="hidden sm:inline">
-            {" "}
-            — your own preview, not real member data.
+            , your own preview, not real member data.
           </span>
         </span>
         <span className="shrink-0 rounded-full bg-teal-950/40 px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wide">

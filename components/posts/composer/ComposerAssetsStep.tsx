@@ -240,7 +240,7 @@ export function assetsStepRefusal(input: {
         reason: "PLAN_NOT_ELIGIBLE",
         title: "Editing requests are on Pro and Max",
         detail:
-          "You can still plan this post — upgrade if you want an editor to cut it for you.",
+          "You can still plan this post. Upgrade if you want an editor to cut it for you.",
       };
     case "TRIAL_EDIT_LIMIT":
       // ⚠️ NOT A CREDIT SENTENCE, DELIBERATELY. A trialing creator who has used
@@ -411,14 +411,14 @@ export function ComposerAssetsStep({
                 <span className="mt-1 block text-control text-themed-dim">
                   Costs {gate.requiredCredits} credit
                   {gate.requiredCredits === 1 ? "" : "s"} when the post is
-                  scheduled — nothing is charged while this is off, and planning
+                  scheduled. Nothing is charged while this is off, and planning
                   the post itself is free. {EDITOR_CLAIM_WINDOW_NOTE}
                 </span>
               )}
               {/* A toggle whose OFF state is unexplained reads as broken. */}
               {!autoEdit && (
                 <span className="mt-1 block text-control text-themed-dim">
-                  Leave it off and no editor is involved — you post the video
+                  Leave it off and no editor is involved: you post the video
                   yourself, and there is nothing to upload here.
                 </span>
               )}
@@ -553,7 +553,7 @@ export function ComposerAssetsStep({
                 type nothing in this app accepted before the marketplace, so a
                 creator has no reason to assume they are allowed. */}
             <span className="text-xs text-themed-dim">
-              Photos, video clips and sound effects — up to{" "}
+              Photos, video clips and sound effects, up to{" "}
               {MAX_INGREDIENTS_PER_REQUEST} files
             </span>
           </button>
@@ -591,7 +591,7 @@ export function ComposerAssetsStep({
               data-testid="assets-material-required"
               className="text-control text-themed-muted"
             >
-              Add at least one file — an editor needs material to cut from.
+              Add at least one file: an editor needs material to cut from.
             </p>
           )}
         </>

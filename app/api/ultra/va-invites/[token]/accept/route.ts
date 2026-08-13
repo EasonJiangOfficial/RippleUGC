@@ -97,12 +97,12 @@ function crossOrgConfinedSeatError(role: ConfinedStaffRole): AcceptError {
   if (role === "VA") {
     return new AcceptError(
       409,
-      "You're already a VA on another Ripple team and can manage only one team's creators — ask the admin to resolve your seats, then retry this invite link.",
+      "You're already a VA on another Ripple team and can manage only one team's creators. Ask the admin to resolve your seats, then retry this invite link.",
     );
   }
   return new AcceptError(
     409,
-    "Your account is an editor on another Ripple team and cannot also be a VA — ask the admin to resolve your seats, then retry this invite link.",
+    "Your account is an editor on another Ripple team and cannot also be a VA. Ask the admin to resolve your seats, then retry this invite link.",
   );
 }
 
@@ -245,7 +245,7 @@ export async function POST(
         if (isVaManagedCreator(acceptor)) {
           throw new AcceptError(
             409,
-            "You're a managed creator — your account can't also be a VA, or you'd lose access to your own dashboard. Have someone else accept this invite.",
+            "You're a managed creator: your account can't also be a VA, or you'd lose access to your own dashboard. Have someone else accept this invite.",
           );
         }
 

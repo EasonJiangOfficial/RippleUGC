@@ -103,20 +103,20 @@ function scoreBand(v: number | null): { word: string; color: string } {
 /** Plain-language meaning + the lever to pull, per headline metric. */
 const METRIC_COPY: Record<string, { strong: string; weak: string }> = {
   "Hook & Hold": {
-    strong: "Strong hook that holds attention — the attention shape that tends to travel.",
-    weak: "The hook or hold is soft — sharpen the first 3s and keep attention from flat-lining. This is the signal that actually tracks reach (unlike the lens averages).",
+    strong: "Strong hook that holds attention, the attention shape that tends to travel.",
+    weak: "The hook or hold is soft. Sharpen the first 3s and keep attention from flat-lining. This is the signal that actually tracks reach (unlike the lens averages).",
   },
   "Buy intent": {
     strong: "Viewers want what you're showing.",
-    weak: "Desire is soft — make the benefit/offer land harder and sooner.",
+    weak: "Desire is soft. Make the benefit/offer land harder and sooner.",
   },
   Persuasion: {
-    strong: "Your content actually moves people to act — exactly what converts.",
-    weak: "Low pull — add proof, a sharper reason-why, and a clear CTA.",
+    strong: "Your content actually moves people to act, exactly what converts.",
+    weak: "Low pull. Add proof, a sharper reason-why, and a clear CTA.",
   },
   Overall: {
     strong: "A high-performing, conversion-ready video.",
-    weak: "Mixed signals — start with the top fix below.",
+    weak: "Mixed signals. Start with the top fix below.",
   },
 };
 
@@ -271,7 +271,7 @@ export function ScanResults({ scan, onReset }: { scan: ScanResultsData; onReset:
                 </span>
               </div>
               <p className="mt-1 text-[11px] leading-snug text-[var(--glass-text-dim)]">
-                Play or drag — the brain map and the graphs below follow the exact moment you&apos;re on.
+                Play or drag: the brain map and the graphs below follow the exact moment you&apos;re on.
               </p>
               {n > 1 && (
                 <input

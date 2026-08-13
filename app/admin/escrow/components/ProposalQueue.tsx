@@ -136,7 +136,7 @@ export function ProposalQueue({
                   onClick={() => resolve(p.id, "approve")}
                   title={
                     isProposer
-                      ? "You proposed this — a different admin must approve it"
+                      ? "You proposed this. A different admin must approve it"
                       : "Approve"
                   }
                   className="flex items-center gap-1 rounded-lg bg-[var(--color-success)] px-2.5 py-1.5 text-xs font-semibold text-white disabled:cursor-not-allowed disabled:opacity-40"
@@ -149,7 +149,7 @@ export function ProposalQueue({
                   disabled={disabled}
                   onClick={() => resolve(p.id, "reject")}
                   title={
-                    isProposer ? "You proposed this — a different admin must reject it" : "Reject"
+                    isProposer ? "You proposed this. A different admin must reject it" : "Reject"
                   }
                   className="flex items-center gap-1 rounded-lg border border-themed px-2.5 py-1.5 text-xs font-semibold text-themed-muted disabled:cursor-not-allowed disabled:opacity-40"
                 >

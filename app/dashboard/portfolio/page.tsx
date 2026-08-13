@@ -101,7 +101,7 @@ export function PortfolioContent() {
         <EmptyState
           icon={Sparkles}
           title="Build your UGC portfolio"
-          description="An AI designer builds a bespoke site from your brief — your niches, handles, viral videos and brand work — live at your own subdomain."
+          description="An AI designer builds a bespoke site from your brief (your niches, handles, viral videos and brand work), live at your own subdomain."
           action={{
             label: "Build my portfolio",
             href: "/portfolio-maker/create",
@@ -154,7 +154,7 @@ function ManageCard({
             </a>
           ) : (
             <p className="mt-1.5 text-body-sm text-themed-muted">
-              Your site is still being built — check back shortly.
+              Your site is still being built. Check back shortly.
             </p>
           )}
         </div>

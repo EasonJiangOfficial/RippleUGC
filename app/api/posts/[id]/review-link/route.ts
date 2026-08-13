@@ -110,7 +110,7 @@ const REFUSALS: Record<string, { status: number; error: string }> = {
   // and KEEPs it, so "try again" is the honest instruction, not a placeholder.
   SKIPPED_RACE: {
     status: 409,
-    error: "Something else updated this row just now — try again.",
+    error: "Something else updated this row just now. Try again.",
   },
 };
 

@@ -108,7 +108,7 @@ export function ShareableInviteLink({ apiBase }: { apiBase: string }) {
       setCopiedId(link.id);
       setTimeout(() => setCopiedId((c) => (c === link.id ? null : c)), 2000);
     } catch {
-      setError("Could not copy — select and copy the link manually.");
+      setError("Could not copy. Select and copy the link manually.");
     }
   };
 

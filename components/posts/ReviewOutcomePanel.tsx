@@ -308,7 +308,7 @@ export function ReviewOutcomePanel({
             <span className="text-xs text-themed-dim">
               {brandOwnsApproval
                 ? "Goes back to the brand for a decision."
-                : "Goes back to Pending approval — share the review link again."}
+                : "Goes back to Pending approval. Share the review link again."}
             </span>
           ) : (
             <span

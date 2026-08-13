@@ -809,7 +809,7 @@ export default function PostDetailPage() {
       toast.success(
         brandGated
           ? "Sent back to the brand for review."
-          : "Sent back for review — share the review link again.",
+          : "Sent back for review. Share the review link again.",
       );
       // Re-read rather than trusting the echo: whether the row landed at
       // PENDING_APPROVAL or SCHEDULED is the GATE's decision.
@@ -1603,7 +1603,7 @@ export default function PostDetailPage() {
                   new Date(target.autoRetryAt).getTime() > Date.now() ? (
                     <span
                       className="inline-flex shrink-0 items-center gap-1.5 font-mono text-micro uppercase text-[var(--color-warning)]"
-                      title="TikTok hit its daily posting limit — we'll retry automatically when it resets. No action needed."
+                      title="TikTok hit its daily posting limit. We'll retry automatically when it resets. No action needed."
                     >
                       <Clock className="h-3.5 w-3.5" />
                       Auto-retry {format(new Date(target.autoRetryAt), "MMM d, h:mm a")}

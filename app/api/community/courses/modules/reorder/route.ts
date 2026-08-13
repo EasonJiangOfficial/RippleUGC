@@ -57,7 +57,7 @@ async function putHandler(req: NextRequest) {
     // was written either way.
     return NextResponse.json(
       {
-        error: "Send the complete section order — every section exactly once. Reload and try again.",
+        error: "Send the complete section order: every section exactly once. Reload and try again.",
         code: result.reason,
         expected: result.expected,
         received: result.received,

@@ -163,7 +163,7 @@ export function VaManager({
       <PageHeader
         icon={Users}
         title="Virtual assistants"
-        description="Invite a VA and assign the creators whose posting & warmup schedules they manage. A VA only ever sees their assigned creators — never money."
+        description="Invite a VA and assign the creators whose posting & warmup schedules they manage. A VA only ever sees their assigned creators, never money."
       />
 
       {error && (

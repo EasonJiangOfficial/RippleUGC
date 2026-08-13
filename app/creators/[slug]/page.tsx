@@ -24,9 +24,9 @@ type Params = { params: Promise<{ slug: string }> };
 export async function generateMetadata({ params }: Params): Promise<Metadata> {
   const { slug } = await params;
   const profile = await getPublicCreatorProfile(slug);
-  if (!profile) return { title: "Creator not found — RippleUGC" };
+  if (!profile) return { title: "Creator not found | RippleUGC" };
 
-  const title = `${profile.displayName} — UGC creator on RippleUGC`;
+  const title = `${profile.displayName} | UGC creator on RippleUGC`;
   const description =
     profile.headline ??
     (profile.bio ? profile.bio.slice(0, 155) : `See ${profile.displayName}'s work, reach, and brand partnerships.`);

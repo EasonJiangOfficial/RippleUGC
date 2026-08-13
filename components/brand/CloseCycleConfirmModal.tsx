@@ -214,10 +214,10 @@ export function CloseCycleConfirmModal({
                 </span>{" "}
                 to its creators.{" "}
                 {key === "connectReady"
-                  ? "Creators on Stripe Connect are debited from your bank via ACH and paid automatically — this can't be undone."
+                  ? "Creators on Stripe Connect are debited from your bank via ACH and paid automatically. This can't be undone."
                   : key === "mixedReady"
-                    ? "Creators are paid via their own payout rail — Stripe Connect debits your bank via ACH, Wise pays from your Wise balance. This can't be undone."
-                    : "Eligible creators are paid automatically from your Wise balance — this can't be undone."}
+                    ? "Creators are paid via their own payout rail: Stripe Connect debits your bank via ACH, Wise pays from your Wise balance. This can't be undone."
+                    : "Eligible creators are paid automatically from your Wise balance. This can't be undone."}
               </>
             ) : (
               <>
@@ -225,7 +225,7 @@ export function CloseCycleConfirmModal({
                 <span className="font-semibold text-themed">
                   {formatCurrency(cycleTotalOwed ?? 0)}
                 </span>{" "}
-                is owed to its creators — review the details below before
+                is owed to its creators. Review the details below before
                 confirming.
               </>
             )}
@@ -268,8 +268,8 @@ export function CloseCycleConfirmModal({
           <div className="rounded-xl border border-[color-mix(in_srgb,var(--color-warning)_40%,transparent)] bg-[color-mix(in_srgb,var(--color-warning)_10%,transparent)] px-4 py-3 text-sm text-[var(--color-warning)]">
             <p>
               This records each creator&apos;s payment as pending.{" "}
-              <span className="font-semibold">No creators will be paid now</span>{" "}
-              — pay them manually from their configured method.{" "}
+              <span className="font-semibold">No creators will be paid now</span>
+              : pay them manually from their configured method.{" "}
               {legacyManualReason}
             </p>
           </div>
@@ -322,7 +322,7 @@ export function CloseCycleConfirmModal({
             <p>
               {wiseSplit?.balanceState === "insufficient" && availableUsd != null
                 ? `Your Wise balance is insufficient (${formatCurrency(availableUsd)} available, ${formatCurrency(requiredUsd)} required).`
-                : "Your Wise balance is unknown — we couldn't confirm it."}{" "}
+                : "Your Wise balance is unknown. We couldn't confirm it."}{" "}
               Top up Wise and refresh before paying this cycle.
             </p>
             <button
@@ -387,7 +387,7 @@ export function CloseCycleConfirmModal({
                   <span>{formatCurrency(connectPreview.totalDebitCents / 100)}</span>
                 </div>
                 <p className="pt-1 text-[11px] leading-snug text-themed-dim">
-                  FX is an estimate — Stripe applies the real rate at payout.
+                  FX is an estimate: Stripe applies the real rate at payout.
                   Cross-border &amp; FX apply only to creators paid outside the US.
                 </p>
               </div>

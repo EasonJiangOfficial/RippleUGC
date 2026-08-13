@@ -76,7 +76,7 @@ const STATE_META: Record<
     tone: "text-primary",
     note: (r) =>
       r.deliveryDeadlineAt
-        ? `An editor claimed this — due back by ${shortDate(r.deliveryDeadlineAt)}.`
+        ? `An editor claimed this, due back by ${shortDate(r.deliveryDeadlineAt)}.`
         : "An editor claimed this and is working on it.",
   },
   DELIVERED: {
@@ -88,7 +88,7 @@ const STATE_META: Record<
         : "Your edit is ready.",
   },
   TIMED_OUT_UNCLAIMED: {
-    label: "Refunded — nobody claimed it",
+    label: "Refunded: nobody claimed it",
     tone: "text-[var(--color-warning)]",
     note: (r) =>
       r.creditsCharged > 0
@@ -96,7 +96,7 @@ const STATE_META: Record<
         : "No editor picked this up in time, so it was cancelled.",
   },
   TIMED_OUT_UNDELIVERED: {
-    label: "Refunded — editor didn't deliver",
+    label: "Refunded: editor didn't deliver",
     tone: "text-[var(--color-warning)]",
     note: (r) =>
       r.creditsCharged > 0
@@ -530,7 +530,7 @@ function RequestState({
           </Button>
           {!campaignId && (
             <p className="mt-2 text-xs text-themed-dim">
-              Pick a campaign for this post first — it decides where the video
+              Pick a campaign for this post first: it decides where the video
               publishes.
             </p>
           )}

@@ -240,15 +240,15 @@ const CAMPAIGN_TABS: ReadonlyArray<{ id: PickerTab; label: string }> = [
 const TAB_HINTS: Record<PickerTab, string> = {
   campaign: "Videos scraped from the inspiration accounts added to this campaign.",
   niche:
-    "Everything in the library that shares this campaign's niche — not only the accounts it tracks.",
+    "Everything in the library that shares this campaign's niche, not only the accounts it tracks.",
   all: "Everything in the inspiration library, newest first and spread across creators.",
   trend:
-    "The fastest-moving videos right now — ranked by views per hour, same as Trending Now on the Inspiration page.",
+    "The fastest-moving videos right now, ranked by views per hour, same as Trending Now on the Inspiration page.",
 };
 
 /** The hint once the campaign's niche is known — says WHICH niche, by name. */
 export function nicheHint(nicheName: string): string {
-  return `Everything in the library tagged “${nicheName}” — this campaign's niche, not only the accounts it tracks.`;
+  return `Everything in the library tagged “${nicheName}”: this campaign's niche, not only the accounts it tracks.`;
 }
 
 const PAGE_SIZE = 24;
@@ -1620,7 +1620,7 @@ function CampaignTabContent({
       {/* Add an inspiration source */}
       <form onSubmit={onAddSource} className="space-y-2">
         <p className="text-[11px] text-themed-dim">
-          Add a creator to pull their recent videos — then attach one as a
+          Add a creator to pull their recent videos, then attach one as a
           reference or use its transcript.
         </p>
         <div className="flex items-center gap-2">
@@ -1924,7 +1924,7 @@ function CampaignPreview({
       {!card.canAttach && (
         <p className="text-[11px] text-themed-dim">
           This video has no shareable link, so it can&apos;t be attached as a
-          reference{card.transcript ? " — but you can use its transcript." : "."}
+          reference{card.transcript ? ", but you can use its transcript." : "."}
         </p>
       )}
 

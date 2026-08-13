@@ -276,7 +276,7 @@ export function PartnerCallCard() {
       }
       const data = await safeJson<PartnerCallStatus>(res);
       if (data !== null) setStatus(data);
-      toast.success("Thanks — see you on the call");
+      toast.success("Thanks, see you on the call");
     } catch {
       toast.error("Couldn't save that — please try again.");
     } finally {

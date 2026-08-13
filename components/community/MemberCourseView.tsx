@@ -379,7 +379,7 @@ function pingToneClass(failure: PingFailure | null): string {
  */
 const PING_ERROR_COPY: Record<PingFailure, string> = {
   transient:
-    "We can’t reach the server to save your progress. Check your connection — Finish stays locked until it saves.",
+    "We can’t reach the server to save your progress. Check your connection. Finish stays locked until it saves.",
   // Not an error, and deliberately not phrased as one: the ONLY people who ever
   // see this are a leader/admin previewing the course as a student, and their
   // writes are refused on purpose. Saying "something went wrong" would send them
@@ -405,7 +405,7 @@ const PING_ERROR_COPY: Record<PingFailure, string> = {
  * cause and give the one instruction that works.
  */
 const RETRY_SAVED_STILL_LOCKED_COPY =
-  "Saved — but the watch time we couldn’t send while the connection was down wasn’t recorded, so Finish is still locked. Play the video through once more to unlock it.";
+  "Saved, but the watch time we couldn’t send while the connection was down wasn’t recorded, so Finish is still locked. Play the video through once more to unlock it.";
 
 /**
  * The disabled Finish button's hover/focus tooltip (owner-specified, verbatim
@@ -743,10 +743,10 @@ function LessonPlayer({ lesson }: { lesson: Lesson }) {
         setCanFinish(false);
         setFinishError("Keep watching to the end of the video, then hit Finish again.");
       } else {
-        setFinishError(data?.error ?? "Couldn't mark this lesson finished — try again.");
+        setFinishError(data?.error ?? "Couldn't mark this lesson finished. Try again.");
       }
     } catch {
-      setFinishError("Couldn't mark this lesson finished — try again.");
+      setFinishError("Couldn't mark this lesson finished. Try again.");
     } finally {
       finishInFlight.current = false;
       setFinishing(false);
@@ -895,7 +895,7 @@ function LessonPlayer({ lesson }: { lesson: Lesson }) {
               <VideoOff className="h-7 w-7 text-themed-dim" />
               <p className="text-sm">Video unavailable</p>
               <p className="text-xs text-themed-dim">
-                It may still be processing — try again in a moment.
+                It may still be processing. Try again in a moment.
               </p>
             </div>
           ) : (
@@ -998,7 +998,7 @@ function LessonPlayer({ lesson }: { lesson: Lesson }) {
             </>
           ) : pdfState === "error" ? (
             <p className="text-sm text-themed-muted">
-              This PDF is unavailable — it may still be processing.
+              This PDF is unavailable: it may still be processing.
             </p>
           ) : (
             <div className="flex h-32 items-center justify-center border border-[var(--hairline)] bg-[var(--surface-secondary)]">

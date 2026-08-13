@@ -81,7 +81,7 @@ export function MemberTodoView({ communityId }: { communityId: string }) {
       <EmptyState
         icon={ListChecks}
         title="No to-dos yet"
-        description="When your coach assigns you something, it lands here with its dates — and you tick it off from this page."
+        description="When your coach assigns you something, it lands here with its dates, and you tick it off from this page."
       />
     );
   }

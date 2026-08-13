@@ -157,7 +157,7 @@ export function MemberBlocksSettingsCard({
         <p className="-mt-2 text-xs text-themed-dim">
           Choose which blocks your members see on the community page. Everything
           you switch off is withheld on the server, so the data never reaches
-          their browser — it is not just hidden from view. A member always keeps
+          their browser; it is not just hidden from view. A member always keeps
           their own standing line.
         </p>
 
@@ -167,7 +167,7 @@ export function MemberBlocksSettingsCard({
             className="border border-[var(--hairline)] bg-[var(--surface-secondary)] px-3 py-2 text-xs text-themed-muted"
           >
             Your creators reach you through a campaign, which has its own
-            leaderboard — there is no member view into a brand yet. These
+            leaderboard. There is no member view into a brand yet. These
             settings save, but they take effect only on a community.
           </p>
         )}

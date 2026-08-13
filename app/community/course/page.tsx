@@ -425,7 +425,7 @@ function CourseCard({
       setReorderError(
         err instanceof Error
           ? err.message
-          : "Couldn't save the new section order — reload and try again.",
+          : "Couldn't save the new section order. Reload and try again.",
       );
     });
   }
@@ -663,7 +663,7 @@ function ModuleBlock({
       setReorderError(
         err instanceof Error
           ? err.message
-          : "Couldn't save the new lesson order — reload and try again.",
+          : "Couldn't save the new lesson order. Reload and try again.",
       );
     });
   }

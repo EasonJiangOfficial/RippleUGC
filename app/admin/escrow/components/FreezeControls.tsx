@@ -48,7 +48,7 @@ export function FreezeControls({ brandId, status, outstandingDebtCents, onChange
       setReason("");
       setRoutedMessage(
         body?.routedToProposal
-          ? "This account has outstanding debt — unfreezing needs a second admin's approval. Submitted to the proposal queue below."
+          ? "This account has outstanding debt. Unfreezing needs a second admin's approval. Submitted to the proposal queue below."
           : null,
       );
       onChanged();
@@ -93,8 +93,8 @@ export function FreezeControls({ brandId, status, outstandingDebtCents, onChange
       </p>
       {isFrozen && outstandingDebtCents > 0 && (
         <p className="mb-2 rounded-lg bg-[color-mix(in_srgb,var(--color-warning)_10%,transparent)] p-2 text-xs text-[var(--color-warning)]">
-          This account has {formatUsd(outstandingDebtCents)} of outstanding brand debt —
-          unfreezing will be routed to a second admin for approval instead of applied
+          This account has {formatUsd(outstandingDebtCents)} of outstanding brand debt.
+          Unfreezing will be routed to a second admin for approval instead of applied
           immediately.
         </p>
       )}

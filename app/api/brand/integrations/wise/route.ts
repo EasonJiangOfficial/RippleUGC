@@ -97,7 +97,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json(
       {
         error:
-          "This is a live deployment — connect live Wise credentials (sandbox mode is not allowed here).",
+          "This is a live deployment. Connect live Wise credentials (sandbox mode is not allowed here).",
       },
       { status: 400 },
     );

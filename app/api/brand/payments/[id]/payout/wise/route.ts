@@ -170,7 +170,7 @@ export async function POST(
     return NextResponse.json(
       {
         error:
-          "This pay cycle is paid out via Stripe Connect — Wise payout is disabled for it.",
+          "This pay cycle is paid out via Stripe Connect. Wise payout is disabled for it.",
       },
       { status: 409 },
     );
@@ -283,7 +283,7 @@ export async function POST(
         error:
           reservation.reason === "unknown_balance"
             ? "We couldn't confirm your Wise balance, so no payout was sent. Check your Wise connection and try again."
-            : `Your available Wise balance is short of the $${requiredUsd} needed for this payout. No money was sent — top up your Wise balance and try again.`,
+            : `Your available Wise balance is short of the $${requiredUsd} needed for this payout. No money was sent. Top up your Wise balance and try again.`,
         reason: reservation.reason,
       },
       { status: 409 },

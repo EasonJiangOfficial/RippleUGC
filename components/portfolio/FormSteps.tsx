@@ -150,7 +150,7 @@ export function IdentityStep({ draft, update, errors, editMode }: StepProps) {
         disabled={editMode}
         hint={
           editMode
-            ? "Locked — this is the email your manage link belongs to."
+            ? "Locked: this is the email your manage link belongs to."
             : "We'll email you a private link to manage your portfolio."
         }
       />
@@ -175,7 +175,7 @@ export function IdentityStep({ draft, update, errors, editMode }: StepProps) {
         disabled={editMode}
         hint={
           editMode
-            ? `Locked — your live site stays at ${draft.preferredSlug || "yourname"}.rippleugc.com.`
+            ? `Locked: your live site stays at ${draft.preferredSlug || "yourname"}.rippleugc.com.`
             : `Your site: ${draft.preferredSlug || "yourname"}.rippleugc.com`
         }
         maxLength={40}

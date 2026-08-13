@@ -188,7 +188,7 @@ export function AlertRoutingMatrix() {
         <h2 className="text-heading-3 text-themed">Auto-ping routing</h2>
       </div>
       <p className="mb-4 text-body text-themed-muted">
-        Automatically post alerts to Discord. Off by default — turn on only the
+        Automatically post alerts to Discord. Off by default: turn on only the
         ones you want. Wins go to a shared channel; creator alerts go to each
         creator&apos;s own channel.
       </p>

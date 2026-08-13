@@ -209,7 +209,7 @@ export function EditorDashboardView({ initialData = null }: EditorDashboardViewP
     <div className="space-y-6">
       <PageHeader
         title={`${greeting()}, ${displayName.split(" ")[0]}`}
-        description="Your editing workspace — throughput and queue at a glance."
+        description="Your editing workspace: throughput and queue at a glance."
         actions={<WorkspacePeriodTabs value={period} onChange={setPeriod} />}
       />
 

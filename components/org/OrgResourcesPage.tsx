@@ -292,7 +292,7 @@ export default function OrgResourcesPage() {
         headers: { "Content-Type": contentType },
       });
       if (!putRes.ok) {
-        throw new Error("Upload to storage failed — please try again.");
+        throw new Error("Upload to storage failed. Please try again.");
       }
 
       // Only now does a row exist; an abandoned PUT leaves nothing behind.

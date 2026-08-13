@@ -508,7 +508,7 @@ const PLATFORM_CARDS: readonly PlatformCardSpec[] = [
     emptyLabel: "No Facebook pages linked",
     emptyNote: (
       <>
-        Facebook connects through a <span className="font-medium text-themed">Page you admin</span> — a
+        Facebook connects through a <span className="font-medium text-themed">Page you admin</span>. A
         personal profile won&apos;t work. Sign in as the Page admin, then tick the Page and allow every
         permission on Meta&apos;s screen.
       </>
@@ -2503,7 +2503,7 @@ export default function CampaignDetailPage() {
                   </p>
                   <p className="mt-1 text-body-sm text-themed-muted">
                     {campaign?.archivedAt
-                      ? "No new daily rows and hidden from active surfaces. Past posts & earnings are kept — reactivate anytime."
+                      ? "No new daily rows and hidden from active surfaces. Past posts & earnings are kept. Reactivate anytime."
                       : "Deactivating stops new daily planner rows and hides this campaign from active surfaces. Earnings & past posts stay intact; it's reversible."}
                   </p>
                 </div>
@@ -2793,7 +2793,7 @@ export default function CampaignDetailPage() {
             {hiddenPostCount > 0 && (
               <span
                 className="ml-1 text-[var(--color-warning)]"
-                title="This list is at its display limit. The oldest, most overdue posts are shown first — the rest are hidden."
+                title="This list is at its display limit. The oldest, most overdue posts are shown first; the rest are hidden."
               >
                 · {hiddenPostCount} hidden
               </span>

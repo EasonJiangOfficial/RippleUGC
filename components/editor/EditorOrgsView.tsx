@@ -189,7 +189,7 @@ export function EditorOrgsView() {
       };
       return { ok: false, error: (data?.error && messages[data.error]) || data?.error };
     } catch {
-      return { ok: false, error: "Network error — please try again." };
+      return { ok: false, error: "Network error. Please try again." };
     }
   }, []);
 
@@ -208,7 +208,7 @@ export function EditorOrgsView() {
     <div className="mx-auto flex w-full max-w-3xl flex-col gap-6 p-4 sm:p-6">
       <PageHeader
         title="Join a team"
-        description="Orgs listed here have opted in to receive applications. Apply directly — an owner or manager reviews it and, if accepted, you're added to their team the same way an invite would add you."
+        description="Orgs listed here have opted in to receive applications. Apply directly: an owner or manager reviews it and, if accepted, you're added to their team the same way an invite would add you."
       />
 
       {loadError && (

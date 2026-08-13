@@ -54,7 +54,7 @@ export function FootageWorkflowActions({
           footageApprovedAt: data.footageApprovedAt ?? footageApprovedAt ?? null,
         });
       } catch {
-        setError("Network error — try again");
+        setError("Network error. Try again");
       } finally {
         setPending(null);
       }

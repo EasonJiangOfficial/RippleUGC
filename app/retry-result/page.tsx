@@ -36,28 +36,28 @@ function outcomeFor(status: RetryResultStatus): Outcome {
       return {
         emoji: "✓",
         heading: "Re-posted",
-        body: "We re-published your post. You can close this tab — it's live now.",
+        body: "We re-published your post. You can close this tab. It's live now.",
         accent: "#059669",
       };
     case "already":
       return {
         emoji: "✓",
         heading: "Already published",
-        body: "This post is already live — no retry was needed. You're all set.",
+        body: "This post is already live: no retry was needed. You're all set.",
         accent: "#059669",
       };
     case "processing":
       return {
         emoji: "⏳",
         heading: "Still publishing",
-        body: "Your previous attempt is still being processed. No retry is needed — it should finish shortly.",
+        body: "Your previous attempt is still being processed. No retry is needed. It should finish shortly.",
         accent: "#2563eb",
       };
     case "cap":
       return {
         emoji: "⏱",
         heading: "TikTok daily cap reached",
-        body: "TikTok limits how many posts can publish in a 24-hour window. This resets within 24 hours — try again then.",
+        body: "TikTok limits how many posts can publish in a 24-hour window. This resets within 24 hours. Try again then.",
         accent: "#d97706",
       };
     case "invalid":

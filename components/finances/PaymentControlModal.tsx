@@ -303,7 +303,7 @@ export function PaymentControlModal({
               className="-mt-2 mb-4 text-body-sm text-[var(--color-warning)]"
               role="note"
             >
-              Your brand set this payout amount — ask them to change it.
+              Your brand set this payout amount. Ask them to change it.
             </p>
           )}
 

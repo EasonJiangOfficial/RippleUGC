@@ -581,7 +581,7 @@ export function PayStructureForm({
           className="flex items-center gap-1.5 text-[11px] text-themed-dim rounded-lg border border-themed border-dashed px-2.5 py-1.5"
         >
           <Lock className="w-3 h-3 shrink-0" />
-          View only — this pay structure isn&apos;t editable from here.
+          View only: this pay structure isn&apos;t editable from here.
         </p>
       )}
       {/* A disabled fieldset natively disables EVERY nested control (inputs,
@@ -743,7 +743,7 @@ export function PayStructureForm({
                 </div>
                 {draftCpmTiers.length === 0 ? (
                   <p className="text-[11px] text-themed-dim leading-snug">
-                    No rate tiers — every view pays the flat CPM rate above.
+                    No rate tiers: every view pays the flat CPM rate above.
                   </p>
                 ) : (
                   draftCpmTiers.map((tier, i) => (
@@ -817,12 +817,12 @@ export function PayStructureForm({
                       ["PER_VIDEO", "Per video", "Each video's own views walk the tiers."],
                       [
                         "COMBINED_BRACKETED",
-                        "Combined — brackets",
+                        "Combined: brackets",
                         "Total period views walk the tiers like tax brackets.",
                       ],
                       [
                         "COMBINED_FLAT",
-                        "Combined — flat",
+                        "Combined: flat",
                         "Crossing a tier reprices ALL views at that rate.",
                       ],
                     ] as const
@@ -870,7 +870,7 @@ export function PayStructureForm({
               three stacked lines ("+" / "Add" / "tier"). */}
           <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
             <span className="text-xs text-themed-dim">
-              View bonuses — blank pay skips a tier
+              View bonuses: blank pay skips a tier
             </span>
             <button type="button" onClick={() => setDraftTiers((t) => [...t, { views: 0, bonus: 0 }])} className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap text-xs text-[var(--color-primary)] hover:text-[var(--color-primary-hover)] transition-colors">
               <Plus className="w-3 h-3 shrink-0" />
@@ -1022,7 +1022,7 @@ export function PayStructureForm({
               distinguishes this lane from the retainer directly above it, and
               a brand who misreads it over-commits real money. */}
           <p className="text-[11px] text-themed-dim leading-snug">
-            Paid <strong className="font-medium">once</strong> to each active roster member — on
+            Paid <strong className="font-medium">once</strong> to each active roster member, on
             their first pay cycle, then never again. Not per cycle, not per video.
           </p>
         </div>

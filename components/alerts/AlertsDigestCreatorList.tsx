@@ -111,7 +111,7 @@ interface AlertsDigestCreatorListProps {
 const REASON_MSG: Record<string, string> = {
   not_connected: "Connect Discord in Settings → Messaging first.",
   no_channel: "Map a Discord channel for this creator first.",
-  send_failed: "Discord didn't accept the message — check the connection.",
+  send_failed: "Discord didn't accept the message. Check the connection.",
 };
 
 export function AlertsDigestCreatorList({

@@ -352,7 +352,7 @@ function AddToPlannerBody({
         typeof linked?.script === "string" && linked.script.trim().length > 0;
       toast.success(
         `Added to ${selectedCampaign.name}${
-          scriptFilled ? " — script auto-filled from the video" : ""
+          scriptFilled ? ", script auto-filled from the video" : ""
         }`,
       );
       onClose();

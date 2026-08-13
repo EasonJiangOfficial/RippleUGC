@@ -196,7 +196,7 @@ export function CreditBalanceCard({
             ) : balance.balanceCredits < balance.postCostCredits ? (
               <>
                 You&apos;re out of credits. A post costs{" "}
-                {credits(balance.postCostCredits)} — top up to keep scheduling.
+                {credits(balance.postCostCredits)}. Top up to keep scheduling.
               </>
             ) : balance.lowBalance ? (
               <>
@@ -246,7 +246,7 @@ export function CreditBalanceCard({
           if you change the rollover policy, change this line in the same
           commit. */}
       <p className="mt-3 text-xs text-themed-dim">
-        Unused credits roll over — next month&apos;s allowance is added on top of
+        Unused credits roll over: next month&apos;s allowance is added on top of
         your balance.
       </p>
 

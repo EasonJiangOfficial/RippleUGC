@@ -119,7 +119,7 @@ export function MyDashboardVisibilityCard({
           disabled={savingFields.has("hideDashboardRoadmap")}
           testId="show-my-dashboard-roadmap-toggle"
           label="Show the roadmap on my dashboard"
-          description="The Roadmap tab and its community/brand next-up card. Turning this off only hides the block from your own dashboard — nothing is deleted. If your community/brand has hidden it, it stays hidden regardless of this setting."
+          description="The Roadmap tab and its community/brand next-up card. Turning this off only hides the block from your own dashboard; nothing is deleted. If your community/brand has hidden it, it stays hidden regardless of this setting."
         />
         <Toggle
           checked={!hidden.hideDashboardTodos}
@@ -128,7 +128,7 @@ export function MyDashboardVisibilityCard({
           disabled={savingFields.has("hideDashboardTodos")}
           testId="show-my-dashboard-todos-toggle"
           label="Show to-dos & weekly goals on my dashboard"
-          description="The To-dos and Weekly goals tabs on your own dashboard. Turning this off only hides the tabs from your dashboard — you can still manage them from the community page, and your community/brand's setting still applies."
+          description="The To-dos and Weekly goals tabs on your own dashboard. Turning this off only hides the tabs from your dashboard; you can still manage them from the community page, and your community/brand's setting still applies."
         />
       </div>
     </Card>

@@ -82,7 +82,7 @@ const PANELS: readonly TourPanel[] = [
   {
     icon: HardDrive,
     title: "Google Drive",
-    body: "Completely optional. If you'd rather not upload one at a time, link Google Drive and drop videos into a folder — Ripple schedules and posts them for you automatically. You can skip this and link it any time later.",
+    body: "Completely optional. If you'd rather not upload one at a time, link Google Drive and drop videos into a folder. Ripple schedules and posts them for you automatically. You can skip this and link it any time later.",
   },
   {
     icon: DollarSign,
@@ -162,7 +162,7 @@ export function StepTour({ campaign, onFinish, finishing, onBack }: StepTourProp
       if (errorReason) {
         setDriveConnecting(false);
         setDriveError(
-          "Drive didn't link — you can connect it anytime from the Auto Poster.",
+          "Drive didn't link. You can connect it anytime from the Auto Poster.",
         );
         return;
       }
@@ -254,7 +254,7 @@ export function StepTour({ campaign, onFinish, finishing, onBack }: StepTourProp
         icon={Sparkles}
         kicker="Step 6"
         title="Tour the essentials"
-        sub="Four places you'll use every day — that's the whole tour."
+        sub="Four places you'll use every day. That's the whole tour."
       />
 
       {/* Panel rail */}
@@ -307,7 +307,7 @@ export function StepTour({ campaign, onFinish, finishing, onBack }: StepTourProp
                           gate exists — see the module docblock), so that line
                           invented a requirement. It now states what linking
                           actually does. */}
-                      <CheckCircle2 className="h-4 w-4" /> Google Drive linked — drop videos in the folder and Ripple takes it from there.
+                      <CheckCircle2 className="h-4 w-4" /> Google Drive linked: drop videos in the folder and Ripple takes it from there.
                     </span>
                   ) : driveConnecting ? (
                     <span className="inline-flex items-center gap-2 text-body-sm text-themed-muted">
@@ -322,7 +322,7 @@ export function StepTour({ campaign, onFinish, finishing, onBack }: StepTourProp
                     </span>
                   ) : drive !== null && !drive.canConnect ? (
                     <p className="text-body-sm text-themed-muted">
-                      Drive auto-post is a Pro feature — you can link it later from
+                      Drive auto-post is a Pro feature. You can link it later from
                       the Auto Poster. Uploading videos yourself works on every plan.
                     </p>
                   ) : (

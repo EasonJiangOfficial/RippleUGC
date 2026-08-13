@@ -105,7 +105,7 @@ export function MemberOpportunityCard({
         type="button"
         onClick={onOpenDetail}
         aria-haspopup="dialog"
-        aria-label={`View details — ${opp.title}`}
+        aria-label={`View details: ${opp.title}`}
         // Focus is the global :focus-visible outline (2px accent, 2px offset,
         // everywhere, no exceptions) — no bespoke ring.
         className="flex-1 p-4 text-left transition-colors duration-state ease-state hover:bg-[var(--surface-hover)]"

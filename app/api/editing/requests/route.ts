@@ -348,7 +348,7 @@ function blockerMessage(blocker: string): string {
     case "NO_REFERENCE_VIDEO":
       return "Attach a reference video before sending this request to the editors.";
     case "AUTO_EDIT_WITHOUT_MATERIAL":
-      return "Add at least one clip, photo or sound effect — an editor needs material to cut from.";
+      return "Add at least one clip, photo or sound effect: an editor needs material to cut from.";
     case "MATERIAL_WITHOUT_AUTO_EDIT":
       return "Turn on editing to send this material, or remove the files first.";
     case "TOO_MANY_INGREDIENTS":

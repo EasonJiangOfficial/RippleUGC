@@ -90,7 +90,7 @@ export function AccountReconnectBanner({ logs }: { logs: readonly PostLogLike[] 
           body={
             <>
               Meta paused publishing to this Facebook Page until the person who manages
-              it confirms their identity. Your connection is fine — reconnecting the
+              it confirms their identity. Your connection is fine. Reconnecting the
               account will NOT clear this. Open Meta Account Quality, complete the
               identity confirmation Meta is asking for, then retry the failed target.
             </>
@@ -114,15 +114,15 @@ export function AccountReconnectBanner({ logs }: { logs: readonly PostLogLike[] 
           body={
             isMissingPagePermission ? (
               <>
-                Facebook had trouble confirming Page permissions for this post — this is
+                Facebook had trouble confirming Page permissions for this post. This is
                 usually temporary and often clears on its own. Try Retry first; if it
                 keeps failing, reconnect the account and approve ALL requested
-                permissions — make sure your Facebook Page is selected.
+                permissions. Make sure your Facebook Page is selected.
               </>
             ) : (
               <>
                 {label}&apos;s login session expired or was invalidated by Meta. Reconnect the
-                account, then retry the failed target — your other platforms are unaffected.
+                account, then retry the failed target; your other platforms are unaffected.
               </>
             )
           }

@@ -129,7 +129,7 @@ function CommunityCard({ summary: s }: { summary: Summary }) {
 
       {complete ? (
         <p className="mt-4 text-sm font-medium text-[var(--color-success)]">
-          🎉 Roadmap complete — nice work!
+          🎉 Roadmap complete, nice work!
         </p>
       ) : (
         <ul className="mt-4 space-y-1.5">

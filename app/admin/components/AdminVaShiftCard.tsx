@@ -187,7 +187,7 @@ export function AdminVaShiftCard({ vaUserId, vaLabel }: AdminVaShiftCardProps) {
       <AdminSectionHeader
         eyebrow="Managed creators"
         title={<><em>Shift</em> &amp; capacity</>}
-        description={`Set ${vaLabel}'s timezone + working hours. Dispatch reads this fresh on every approval — changing a shift changes all future grids.`}
+        description={`Set ${vaLabel}'s timezone + working hours. Dispatch reads this fresh on every approval: changing a shift changes all future grids.`}
         icon={Clock}
         accent="blue"
         meta={

@@ -489,7 +489,7 @@ export function StepAccounts({ campaign, onNext, onBack }: StepAccountsProps) {
         icon={Share2}
         kicker="Step 5"
         title="Connect your accounts"
-        sub="Link the Instagram and TikTok accounts this campaign posts to. Use warmed-up accounts — you can always add more later from the Accounts page."
+        sub="Link the Instagram and TikTok accounts this campaign posts to. Use warmed-up accounts: you can always add more later from the Accounts page."
       />
 
       {requiredPlatforms.length > 0 && (
@@ -523,7 +523,7 @@ export function StepAccounts({ campaign, onNext, onBack }: StepAccountsProps) {
                       PLATFORM_LABELS[p as keyof typeof PLATFORM_LABELS] ?? p,
                   )
                   .join(", ")}
-                . Connecting is optional here — you can also connect later
+                . Connecting is optional here: you can also connect later
                 from the Accounts page.
                 {missingElsewhere.length > 0 && (
                   <>
@@ -536,7 +536,7 @@ export function StepAccounts({ campaign, onNext, onBack }: StepAccountsProps) {
                           ] ?? p,
                       )
                       .join(" and ")}{" "}
-                    isn&apos;t connectable on this step — add it from the
+                    isn&apos;t connectable on this step. Add it from the
                     Accounts page.
                   </>
                 )}

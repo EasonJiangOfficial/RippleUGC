@@ -120,7 +120,7 @@ export default function AdminEscrowOverviewPage() {
         <div>
           <h1 className="text-2xl font-bold text-themed">Escrow</h1>
           <p className="mt-1 text-sm text-themed-muted">
-            Fund-first brand escrow — balances, rollout, and ledger activity across every brand.
+            Fund-first brand escrow: balances, rollout, and ledger activity across every brand.
           </p>
         </div>
         <button

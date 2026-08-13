@@ -761,7 +761,7 @@ export async function POST(req: NextRequest) {
       await releaseOpKey();
       return NextResponse.json(
         {
-          error: "No available VA posting slot for this campaign — capacity/backlog.",
+          error: "No available VA posting slot for this campaign: capacity/backlog.",
           reason: "no-slot",
         },
         { status: 409 },
@@ -774,7 +774,7 @@ export async function POST(req: NextRequest) {
       await releaseOpKey();
       return NextResponse.json(
         {
-          error: "Campaign is paused — resume it to schedule this post.",
+          error: "Campaign is paused. Resume it to schedule this post.",
           reason: "campaign-paused",
         },
         { status: 409 },
@@ -1003,7 +1003,7 @@ export async function POST(req: NextRequest) {
       scheduleWarning =
         "This post was saved, but we could not confirm its publishing " +
         "schedule. Our team has been alerted and it will be retried " +
-        "automatically — please check back before its scheduled time.";
+        "automatically. Please check back before its scheduled time.";
     } else {
       // Post was created — queue/warmup failures are non-fatal
       console.error("[posts] Failed to enqueue jobs (post was still created):", queueErr);

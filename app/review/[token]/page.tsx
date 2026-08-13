@@ -285,7 +285,7 @@ export default function PublicReviewPage({
           tone="neutral"
           icon={<AlertCircle className="h-7 w-7" />}
           title="This review link isn't valid"
-          body="Double-check the link you were sent — it may have been copied incompletely. If it still doesn't work, ask for a fresh one."
+          body="Double-check the link you were sent. It may have been copied incompletely. If it still doesn't work, ask for a fresh one."
         />
       </Centered>
     );
@@ -298,7 +298,7 @@ export default function PublicReviewPage({
           tone="warning"
           icon={<Clock className="h-7 w-7" />}
           title="This review link has expired"
-          body="Review links stay active for 7 days. Nothing has happened to the video — ask whoever sent it to generate a new link."
+          body="Review links stay active for 7 days. Nothing has happened to the video. Ask whoever sent it to generate a new link."
         />
       </Centered>
     );
@@ -324,7 +324,7 @@ export default function PublicReviewPage({
           tone="neutral"
           icon={<Ban className="h-7 w-7" />}
           title="Public review isn't enabled for this video"
-          body="Link reviews have been switched off for this video. Nothing has happened to it — please review it another way."
+          body="Link reviews have been switched off for this video. Nothing has happened to it. Please review it another way."
         />
       </Centered>
     );
@@ -413,7 +413,7 @@ export default function PublicReviewPage({
                 tone="success"
                 icon={<CheckCircle2 className="h-7 w-7" />}
                 title="Approved"
-                body="Thanks — this video has been approved and is scheduled to publish. Nothing else is needed from you."
+                body="Thanks. This video has been approved and is scheduled to publish. Nothing else is needed from you."
               />
               {/* An APPROVAL can now carry a note, so a revisit has to show it
                   back — otherwise the reviewer has no way to confirm the thing
@@ -450,7 +450,7 @@ export default function PublicReviewPage({
             <MessageCard
               tone="neutral"
               icon={<CalendarClock className="h-7 w-7" />}
-              title="Scheduled — no approval needed"
+              title="Scheduled: no approval needed"
               body="This video didn't require review before publishing, so it's on its way as scheduled. Nothing else is needed from you."
             />
           )}
@@ -579,7 +579,7 @@ export default function PublicReviewPage({
                     rows={4}
                     maxLength={1000}
                     disabled={submitting}
-                    placeholder="Anything you'd like the creator to know — with an approval or a denial."
+                    placeholder="Anything you'd like the creator to know, with an approval or a denial."
                     className="mt-2 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-slate-400 focus:outline-none focus:ring-2 focus:ring-slate-200 disabled:opacity-60 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:ring-slate-700"
                   />
                 </div>

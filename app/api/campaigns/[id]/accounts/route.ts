@@ -139,14 +139,14 @@ async function postHandler(req: NextRequest, { params }: Params) {
       const result = await reconcileBrandInspiration(previousCampaign.brandId);
       if (!result.ok) {
         warnings.push(
-          "Inspiration cleanup for the previous campaign failed — stale Same-Campaign Creators may remain until the daily reconcile.",
+          "Inspiration cleanup for the previous campaign failed. Stale Same-Campaign Creators may remain until the daily reconcile.",
         );
       }
     } else if (previousCampaign?.masterCampaignId) {
       const result = await reconcileGroupInspiration(previousCampaign.masterCampaignId);
       if (!result.ok) {
         warnings.push(
-          "Inspiration cleanup for the previous campaign group failed — stale Same-Campaign Creators may remain until the daily reconcile.",
+          "Inspiration cleanup for the previous campaign group failed. Stale Same-Campaign Creators may remain until the daily reconcile.",
         );
       }
     }

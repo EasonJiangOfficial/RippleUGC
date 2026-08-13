@@ -283,7 +283,7 @@ const LAPSE_META: Record<
 > = {
   // warn — Day #8A5A00 5.68:1, Night #E2C14B 11.34:1.
   CLAIM_TIMEOUT: {
-    label: "Expired — nobody claimed it",
+    label: "Expired: nobody claimed it",
     text: "text-[var(--color-warning)]",
     edge: "shadow-[inset_2px_0_0_var(--color-warning)]",
     icon: Hourglass,
@@ -292,7 +292,7 @@ const LAPSE_META: Record<
   },
   // danger — Day #BE123C 6.02:1, Night #F26D7E 6.89:1.
   DELIVERY_TIMEOUT: {
-    label: "Dropped — claimed, never delivered",
+    label: "Dropped: claimed, never delivered",
     text: "text-[var(--color-danger)]",
     edge: "shadow-[inset_2px_0_0_var(--color-danger)]",
     icon: UserX,
@@ -524,7 +524,7 @@ export function EditorMarketplaceBoard({
     >
       <PageHeader
         title="Editing marketplace"
-        description="Every request here is open to all editors in your scope. The first editor to claim a job owns it — then upload the finished cut here to deliver it."
+        description="Every request here is open to all editors in your scope. The first editor to claim a job owns it. Then upload the finished cut here to deliver it."
         actions={scope ? <ScopeBadge scope={scope} /> : undefined}
       />
 
@@ -562,7 +562,7 @@ export function EditorMarketplaceBoard({
             // its shielded body plate — the surface changed, the words did not,
             // so the "an empty pool explains itself" test still reads it.
             emptyTitle="No open jobs right now"
-            emptyText="New requests appear here the moment a creator sends one — and the first editor to claim one owns it."
+            emptyText="New requests appear here the moment a creator sends one, and the first editor to claim one owns it."
             emptyIsPoster
           >
             {available.map((r) => (
@@ -714,8 +714,8 @@ function CapacityStrip({ capacity }: { capacity: EditorCapacityDto }) {
       </span>
       <p className="min-w-0 text-body-sm text-themed-muted">
         {atCapacity
-          ? `You're at the limit of ${maxActiveClaims} active jobs. Deliver one to free a slot — open jobs stay in the pool, but another editor can claim them first.`
-          : `You can claim ${remaining} more ${remaining === 1 ? "job" : "jobs"}. Delivered jobs don't count — once you hand a cut back, the slot is free.`}
+          ? `You're at the limit of ${maxActiveClaims} active jobs. Deliver one to free a slot: open jobs stay in the pool, but another editor can claim them first.`
+          : `You can claim ${remaining} more ${remaining === 1 ? "job" : "jobs"}. Delivered jobs don't count: once you hand a cut back, the slot is free.`}
       </p>
     </div>
   );
@@ -738,7 +738,7 @@ function InactiveScopeCard() {
       </div>
       <p className="max-w-2xl text-body-sm text-themed-muted">
         Marketplace access is granted by a Ripple admin, not requested from here.
-        Your existing per-creator editing work is unaffected — only the shared
+        Your existing per-creator editing work is unaffected. Only the shared
         request pool is gated.
       </p>
     </div>
@@ -873,7 +873,7 @@ function ScheduledLine({
         className="inline-flex items-center gap-1.5 text-body-sm text-themed-muted"
       >
         <CalendarClock className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-        No scheduled post time yet — the creator hasn&apos;t picked one.
+        No scheduled post time yet: the creator hasn&apos;t picked one.
       </p>
     );
   }
@@ -893,7 +893,7 @@ function ScheduledLine({
       {past ? (
         <>
           Creator had this scheduled for{" "}
-          <span className="font-mono tabular-nums">{localInstant(valid)}</span> — that
+          <span className="font-mono tabular-nums">{localInstant(valid)}</span>; that
           time has passed, so the post is held until the edit lands and the creator
           re-times it.
         </>
@@ -938,7 +938,7 @@ function BindingDeadline({
       className="inline-flex items-start gap-1.5 text-body-sm text-[var(--color-warning)]"
     >
       <Hourglass className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-      The creator&apos;s post time comes first — aim for that, not the delivery
+      The creator&apos;s post time comes first: aim for that, not the delivery
       deadline. Land it late and the post is held rather than published late.
     </p>
   );
@@ -1062,7 +1062,7 @@ function PoolRow({
           {remaining === null
             ? "Claim window unknown"
             : remaining <= 0
-              ? "Claim window closed — this is about to expire"
+              ? "Claim window closed: this is about to expire"
               : `${formatDuration(remaining)} left to claim`}
         </span>
         {request.reclaimCount > 0 && (
@@ -1071,7 +1071,7 @@ function PoolRow({
             className={cn(TAG, "text-[var(--color-danger)]")}
           >
             <RotateCcw className="h-3 w-3 shrink-0" aria-hidden="true" /> Back in the
-            pool — a previous editor didn&apos;t deliver
+            pool: a previous editor didn&apos;t deliver
           </span>
         )}
       </div>
@@ -1116,7 +1116,7 @@ function PoolRow({
           className="inline-flex items-start gap-1.5 text-body-sm text-[var(--color-warning)]"
         >
           <Layers className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-          You&apos;re at your limit of {capacity.maxActiveClaims} active jobs — this
+          You&apos;re at your limit of {capacity.maxActiveClaims} active jobs. This
           one is still in the pool for whenever you have a free slot.
         </p>
       )}
@@ -1179,7 +1179,7 @@ function ClaimedRow({
           {remaining === null
             ? "In progress"
             : overdue
-              ? "Past due — this returns to the pool"
+              ? "Past due: this returns to the pool"
               : `${formatDuration(remaining)} to deliver`}
         </span>
       </div>

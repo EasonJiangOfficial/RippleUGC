@@ -156,7 +156,7 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
   });
   if (!rl.allowed) {
     return NextResponse.json(
-      { error: "Too many staff accounts created — try again later." },
+      { error: "Too many staff accounts created. Try again later." },
       { status: 429 },
     );
   }
@@ -243,7 +243,7 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
         return NextResponse.json(
           {
             error:
-              "This person already holds a VA or editor seat on another team. A VA can staff only one team — resolve their existing seat first.",
+              "This person already holds a VA or editor seat on another team. A VA can staff only one team. Resolve their existing seat first.",
           },
           { status: 409 },
         );
@@ -394,7 +394,7 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
   });
   if (!rl.allowed) {
     return NextResponse.json(
-      { error: "Too many requests — try again shortly." },
+      { error: "Too many requests. Try again shortly." },
       { status: 429 },
     );
   }
@@ -482,7 +482,7 @@ export async function DELETE(req: NextRequest): Promise<NextResponse> {
   });
   if (!rl.allowed) {
     return NextResponse.json(
-      { error: "Too many revoke attempts — try again later." },
+      { error: "Too many revoke attempts. Try again later." },
       { status: 429 },
     );
   }
@@ -557,7 +557,7 @@ export async function DELETE(req: NextRequest): Promise<NextResponse> {
     // 500.
     if (isRetryableWrite(e)) {
       return NextResponse.json(
-        { error: "This seat is being modified concurrently — please retry." },
+        { error: "This seat is being modified concurrently. Please retry." },
         { status: 409 },
       );
     }

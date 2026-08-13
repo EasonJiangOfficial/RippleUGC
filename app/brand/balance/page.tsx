@@ -204,7 +204,7 @@ export default function BrandBalancePage() {
       }
       toast.success(
         method === "ACH_DEBIT"
-          ? "Bank transfer started — funds will show as Pending until they settle."
+          ? "Bank transfer started. Funds will show as Pending until they settle."
           : "Card payment submitted.",
       );
       await refreshBalance();
@@ -231,7 +231,7 @@ export default function BrandBalancePage() {
         toast.error(data?.error ?? "Still short — top up and try again.");
         return;
       }
-      toast.success("Cycle closed — payouts are on their way.");
+      toast.success("Cycle closed. Payouts are on their way.");
       await refreshBalance();
     } catch {
       toast.error("Failed to retry the close");

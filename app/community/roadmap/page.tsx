@@ -474,7 +474,7 @@ export default function RoadmapBuilderPage() {
         <EmptyState
           icon={MapIcon}
           title="Roadmap is turned off"
-          description="Roadmap is disabled in your settings — it's hidden from the nav and your members can't see it. Turn it back on to keep building."
+          description="Roadmap is disabled in your settings: it's hidden from the nav and your members can't see it. Turn it back on to keep building."
           action={{ label: "Go to Settings", href: "/settings" }}
         />
       </div>
@@ -531,7 +531,7 @@ export default function RoadmapBuilderPage() {
       .catch((err: unknown) => {
         setSteps(previousSteps); // roll back the optimistic reorder
         setReorderError(
-          err instanceof Error ? err.message : "Couldn't save the new order — reload and try again.",
+          err instanceof Error ? err.message : "Couldn't save the new order. Reload and try again.",
         );
       });
   }
@@ -631,8 +631,8 @@ export default function RoadmapBuilderPage() {
         <div className="space-y-2">
           <p className={HELP}>
             {kind === "LESSON"
-              ? "Lessons — ALL must be finished to complete this step"
-              : "Linked lessons (optional) — must be finished before this step can be checked off"}
+              ? "Lessons: ALL must be finished to complete this step"
+              : "Linked lessons (optional): must be finished before this step can be checked off"}
           </p>
           <LessonPicker lessons={lessons} selectedIds={lessonIds} onChange={setLessonIds} />
           <div className="mt-4">
@@ -1155,8 +1155,8 @@ function StepRow({
         <div className="space-y-2 border border-[var(--hairline)] p-3">
           <p className={HELP}>
             {isLessonStep
-              ? `Linked lessons (${lessonIds.length}) — ALL must be finished to complete this step`
-              : `Linked lessons (${lessonIds.length}, optional) — must be finished before this step can be checked off`}
+              ? `Linked lessons (${lessonIds.length}): ALL must be finished to complete this step`
+              : `Linked lessons (${lessonIds.length}, optional): must be finished before this step can be checked off`}
           </p>
           <LessonPicker lessons={lessons} selectedIds={lessonIds} onChange={setLessonIds} />
         </div>

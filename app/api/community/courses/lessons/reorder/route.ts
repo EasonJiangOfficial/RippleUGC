@@ -53,7 +53,7 @@ async function putHandler(req: NextRequest) {
   if (!result.ok) {
     return NextResponse.json(
       {
-        error: "Send the complete lesson order — every lesson exactly once. Reload and try again.",
+        error: "Send the complete lesson order: every lesson exactly once. Reload and try again.",
         code: result.reason,
         expected: result.expected,
         received: result.received,

@@ -90,7 +90,7 @@ export function VaShiftCard() {
     return (
       <section className="surface-card p-5">
         <p className="text-body-sm text-themed-muted">
-          {error ?? "No shift set yet — your admin will configure your hours."}
+          {error ?? "No shift set yet. Your admin will configure your hours."}
         </p>
       </section>
     );

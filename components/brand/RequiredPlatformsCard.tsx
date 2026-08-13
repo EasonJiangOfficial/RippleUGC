@@ -119,8 +119,8 @@ export function RequiredPlatformsCard() {
 
       <div className="space-y-4">
         <p className="text-sm text-themed-muted">
-          Creators are nudged to connect and post to every required platform —
-          this is a visibility prompt, not a hard block. Leave none selected
+          Creators are nudged to connect and post to every required platform.
+          This is a visibility prompt, not a hard block. Leave none selected
           for no requirement (today&apos;s default).
         </p>
 

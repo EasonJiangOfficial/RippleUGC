@@ -40,14 +40,14 @@ export function EscrowHeldBanner({
         <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-[var(--color-warning)]" />
         <div className="flex-1 min-w-0">
           <p className="font-semibold text-themed">
-            Fund your balance to release payouts — short by{" "}
+            Fund your balance to release payouts, short by{" "}
             {formatCents(totalShortfall, currency)}
           </p>
           <p className="mt-0.5 text-sm text-themed-muted">
             {heldCycles.length === 1
               ? "1 pay cycle is waiting on funds."
               : `${heldCycles.length} pay cycles are waiting on funds.`}{" "}
-            Earnings still show as estimates — nothing has been paid or
+            Earnings still show as estimates. Nothing has been paid or
             charged.
           </p>
         </div>

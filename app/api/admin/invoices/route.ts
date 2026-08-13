@@ -150,7 +150,7 @@ export async function POST(req: NextRequest) {
   if (!created) {
     console.error("[admin/invoices] failed to allocate an invoice number after retries", lastError);
     return NextResponse.json(
-      { error: "Failed to allocate an invoice number — please retry" },
+      { error: "Failed to allocate an invoice number. Please retry" },
       { status: 409 },
     );
   }

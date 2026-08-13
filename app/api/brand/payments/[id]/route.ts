@@ -121,7 +121,7 @@ export async function PATCH(
     return NextResponse.json(
       {
         error:
-          "This pay cycle is paid out via Stripe Connect — manual status changes are disabled for it.",
+          "This pay cycle is paid out via Stripe Connect. Manual status changes are disabled for it.",
       },
       { status: 409 },
     );
@@ -206,7 +206,7 @@ export async function PATCH(
       return NextResponse.json(
         {
           error:
-            "This payment cannot be updated to that status — it is either paid out via Stripe Connect or no longer in a state that allows this change.",
+            "This payment cannot be updated to that status: it is either paid out via Stripe Connect or no longer in a state that allows this change.",
         },
         { status: 409 },
       );

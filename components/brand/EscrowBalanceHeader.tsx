@@ -23,7 +23,7 @@ const BUCKETS: BucketDef[] = [
   {
     key: "available",
     label: "Available",
-    explainer: "Ready to fund payouts right now — top up here anytime.",
+    explainer: "Ready to fund payouts right now. Top up here anytime.",
     icon: Wallet,
     accent: "text-[var(--color-success)]",
   },
@@ -37,7 +37,7 @@ const BUCKETS: BucketDef[] = [
   {
     key: "reserved",
     label: "Reserved",
-    explainer: "Already earmarked for a closed pay cycle — paying out to creators.",
+    explainer: "Already earmarked for a closed pay cycle, paying out to creators.",
     icon: Lock,
     accent: "text-[var(--color-primary)]",
   },

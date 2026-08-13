@@ -521,7 +521,7 @@ export function CampaignsPageContent({
                 </p>
                 <p className="text-body-sm text-themed-dim">
                   Have an invite code from a brand? Use &ldquo;Join brand
-                  campaign&rdquo; instead — or create your own.
+                  campaign&rdquo; instead, or create your own.
                 </p>
               </div>
             ) : (() => {
@@ -614,7 +614,7 @@ export function CampaignsPageContent({
               </p>
               <p className="mx-auto max-w-sm text-body-sm text-themed-muted">
                 Name and color, default hashtags, daily posting cadence,
-                pay structure, and connected accounts — one screen at a
+                pay structure, and connected accounts, one screen at a
                 time. You can change any of it later.
               </p>
             </div>

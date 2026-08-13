@@ -100,7 +100,7 @@ export function PreviewRoleBanner() {
       <span className="truncate">
         Viewing as{" "}
         <span className="font-semibold">{status.name ?? "team member"}</span> (
-        {roleLabel(status.role)}) — read-only
+        {roleLabel(status.role)}), read-only
       </span>
       <button
         type="button"

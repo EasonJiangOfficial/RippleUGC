@@ -65,8 +65,8 @@ export function CreatorAccountCard() {
       toast.success(
         next
           ? placedOnMax
-            ? "Creator account enabled — you're on the MAX plan."
-            : "Creator account enabled — your creator dashboard is ready."
+            ? "Creator account enabled. You're on the MAX plan."
+            : "Creator account enabled. Your creator dashboard is ready."
           : "Creator account disabled. Your creator data is untouched.",
       );
     } else {
@@ -76,9 +76,9 @@ export function CreatorAccountCard() {
       toast.success(
         next
           ? placedOnMax
-            ? "Creator account enabled — you're on the MAX plan. Access may take a few minutes to activate."
-            : "Creator account enabled — access may take a few minutes to activate."
-          : "Creator account disabled — the change may take a few minutes to apply.",
+            ? "Creator account enabled. You're on the MAX plan. Access may take a few minutes to activate."
+            : "Creator account enabled. Access may take a few minutes to activate."
+          : "Creator account disabled. The change may take a few minutes to apply.",
       );
     }
   };
@@ -100,7 +100,7 @@ export function CreatorAccountCard() {
           </p>
           <p className="mt-0.5 text-body-sm text-themed-muted">
             Film, post, and join campaigns under this same account. You keep full
-            brand access — this only adds the creator dashboard. Turning it off
+            brand access. This only adds the creator dashboard. Turning it off
             re-locks the creator pages and never deletes anything.
           </p>
         </div>

@@ -326,7 +326,7 @@ export function AlertsPageClient({ variant }: AlertsPageClientProps) {
         <EmptyState
           icon={Settings}
           title="Alerts is turned off"
-          description="Alerts is disabled in your settings — trend evaluation, digest emails, and Discord pings are all paused. Turn it back on to resume."
+          description="Alerts is disabled in your settings: trend evaluation, digest emails, and Discord pings are all paused. Turn it back on to resume."
           action={{ label: "Go to Settings", href: "/settings" }}
         />
       </div>

@@ -113,7 +113,7 @@ export function DaysOfMonthPicker({
         ) : (
           "Pick the days you pay on (e.g. 10, 20, 30)."
         )}{" "}
-        Days past a month&apos;s length use its last day — Feb has no 30th, so
+        Days past a month&apos;s length use its last day: Feb has no 30th, so
         it pays on the 28th/29th.
       </p>
     </div>

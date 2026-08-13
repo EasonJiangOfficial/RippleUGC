@@ -105,7 +105,7 @@ async function postHandler(req: NextRequest, { params }: Params): Promise<NextRe
     }
     if (err instanceof StaleEscrowVersionError) {
       return NextResponse.json(
-        { error: "The account changed concurrently — please retry." },
+        { error: "The account changed concurrently. Please retry." },
         { status: 409 },
       );
     }

@@ -291,16 +291,16 @@ function describeAnomaly(a: AnomalyRow): string {
     const last = num(ctx.lastHourCount);
     const base = num(ctx.baseline);
     if (last !== null && base !== null && base > 0) {
-      return `${area} — ${(last / base).toFixed(1)}× baseline`;
+      return `${area}: ${(last / base).toFixed(1)}× baseline`;
     }
-    return `${area} — spike`;
+    return `${area}: spike`;
   }
-  if (a.code === "ANOMALY_OUTAGE") return `${area} — sustained outage`;
+  if (a.code === "ANOMALY_OUTAGE") return `${area}: sustained outage`;
   if (a.code === "ANOMALY_INFLUX") {
     const total = num(ctx.total);
     const mean = num(ctx.hourlyMean24h);
     if (total !== null && mean !== null && mean > 0) {
-      return `global influx — ${(total / mean).toFixed(1)}× hourly mean`;
+      return `global influx: ${(total / mean).toFixed(1)}× hourly mean`;
     }
     return "global alert influx";
   }

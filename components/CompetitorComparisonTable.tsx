@@ -173,7 +173,7 @@ export function CompetitorComparisonTable() {
       <div className="mb-10 text-center">
         <h3 className="text-heading-2 text-themed">How we stack up</h3>
         <p className="mt-2 text-body-sm text-themed-muted">
-          Built for UGC creators and brand deals — not just another scheduler.
+          Built for UGC creators and brand deals, not just another scheduler.
         </p>
       </div>
 

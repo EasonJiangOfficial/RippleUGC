@@ -248,7 +248,7 @@ function refreshOutcomeLine(o: RefreshOutcome): {
   if (o.failed > 0) parts.push(`${o.failed} failed`);
   if (o.notFound > 0) parts.push(`${o.notFound} not found`);
   return {
-    text: `Refreshed ${o.ok} of ${total} accounts — ${parts.join(", ")}`,
+    text: `Refreshed ${o.ok} of ${total} accounts: ${parts.join(", ")}`,
     // Rate-limited ≠ broken: the per-account refresh cap is 5/hour, so the
     // right advice is "wait", distinct from hard failures.
     hint:
@@ -314,11 +314,11 @@ const RAIL_WARNING_COPY: Record<
   NonNullable<PayoutRailInfo["warning"]>,
   string
 > = {
-  STRIPE_UNAVAILABLE: "Stripe unavailable — will pay manually",
-  STRIPE_NOT_ONBOARDED: "Stripe onboarding incomplete — will pay manually",
-  WISE_UNAVAILABLE: "Wise disabled — will pay manually",
-  WISE_NOT_CONNECTED: "Connect Wise first — will pay manually",
-  WISE_NO_EMAIL: "No Wise email on file — will pay manually",
+  STRIPE_UNAVAILABLE: "Stripe unavailable, will pay manually",
+  STRIPE_NOT_ONBOARDED: "Stripe onboarding incomplete, will pay manually",
+  WISE_UNAVAILABLE: "Wise disabled, will pay manually",
+  WISE_NOT_CONNECTED: "Connect Wise first, will pay manually",
+  WISE_NO_EMAIL: "No Wise email on file, will pay manually",
 };
 
 const PAYOUT_METHOD_LABEL: Record<"STRIPE_CONNECT" | "PAYPAL" | "WISE", string> = {

@@ -79,7 +79,7 @@ export function KeepLiveForm({ portfolioId }: KeepLiveFormProps) {
       if (res.status === 202) {
         setMessage(
           data.message ??
-            "Your portfolio is still building. It's included free — nothing to pay.",
+            "Your portfolio is still building. It's included free: nothing to pay.",
         );
         return;
       }

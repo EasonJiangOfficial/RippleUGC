@@ -310,7 +310,7 @@ export function CreatorProfileView({
       <section id="contact" className="mt-14 scroll-mt-8 rounded-3xl border border-themed surface-card p-6 sm:p-8">
         <SectionHeading>Work with {firstName}</SectionHeading>
         <p className="mt-2 text-sm text-themed-muted">
-          Send a message — it goes straight to {firstName}&apos;s inbox.
+          Send a message. It goes straight to {firstName}&apos;s inbox.
         </p>
         <div className="mt-5">
           <InquiryForm slug={profile.slug} creatorName={profile.displayName} />

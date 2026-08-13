@@ -8,7 +8,7 @@
 import { InboxClient } from "@/components/marketplace/InboxClient";
 
 export const metadata = {
-  title: "Inbox — RippleUGC",
+  title: "Inbox | RippleUGC",
 };
 
 export default function DashboardInboxPage() {

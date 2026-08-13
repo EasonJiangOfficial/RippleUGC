@@ -408,7 +408,7 @@ export default function AdminPage() {
     // never silently downgrade a paying customer and cancel their Stripe sub.
     const newPlan = nextAdminPlan(currentPlan);
     if (!newPlan) {
-      alert(`Unknown plan "${currentPlan}" — not cycling.`);
+      alert(`Unknown plan "${currentPlan}", not cycling.`);
       return;
     }
     setTogglingPlanId(userId);

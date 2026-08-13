@@ -349,7 +349,7 @@ export function MarketplaceClient({ initial, initialParams }: MarketplaceClientP
               ? "You haven't saved any creators yet. Tap the bookmark on a card to start a shortlist."
               : debouncedQ || platform
                 ? "No creators match those filters yet."
-                : "No creators are listed yet — check back soon."}
+                : "No creators are listed yet. Check back soon."}
           </p>
         ) : (
           <div

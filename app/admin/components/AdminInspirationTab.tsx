@@ -149,7 +149,7 @@ function popularState(c: AdminCreator): {
     return {
       label: "Removed",
       title:
-        "You removed this creator. It will never be suggested again — promoting it here is the only way back.",
+        "You removed this creator. It will never be suggested again. Promoting it here is the only way back.",
       className: "bg-[color-mix(in_srgb,var(--color-danger)_15%,transparent)] text-[var(--color-danger)] border-[color-mix(in_srgb,var(--color-danger)_30%,transparent)]",
     };
   }
@@ -775,7 +775,7 @@ function PopularCreatorsView({ niches }: { niches: Niche[] }) {
         override === "PROMOTE"
           ? `@${creator.username} is now a Popular Creator.`
           : override === "DEMOTE"
-            ? `@${creator.username} is no longer popular. It stays in the library — promote it again any time.`
+            ? `@${creator.username} is no longer popular. It stays in the library. Promote it again any time.`
             : `@${creator.username} removed. It won't be suggested for review again.`,
       );
     } catch (err) {
@@ -825,7 +825,7 @@ function PopularCreatorsView({ niches }: { niches: Niche[] }) {
           creator.popularNicheId ?? creator.derivedNicheId ?? null;
         if (!nicheToKeep) {
           throw new Error(
-            "Pick a niche first — clearing the campaign still needs one so they stay on Inspiration.",
+            "Pick a niche first: clearing the campaign still needs one so they stay on Inspiration.",
           );
         }
         body.popularNicheId = nicheToKeep;
@@ -874,7 +874,7 @@ function PopularCreatorsView({ niches }: { niches: Niche[] }) {
       );
       if (!nextCampaignId) {
         toast.success(
-          `@${creator.username} unassigned from campaign — still popular under their niche.`,
+          `@${creator.username} unassigned from campaign, still popular under their niche.`,
         );
         return;
       }
@@ -963,7 +963,7 @@ function PopularCreatorsView({ niches }: { niches: Niche[] }) {
   const removeFromInspiration = async (creator: AdminCreator) => {
     if (
       !confirm(
-        `Remove @${creator.username}?\n\nThey come off the Inspiration page AND stop being suggested for review — permanently, until you promote them by hand.\n\nIf you only want them off the page for now, use Demote instead.`,
+        `Remove @${creator.username}?\n\nThey come off the Inspiration page AND stop being suggested for review, permanently, until you promote them by hand.\n\nIf you only want them off the page for now, use Demote instead.`,
       )
     ) {
       return false;
@@ -1182,7 +1182,7 @@ function PopularCreatorsView({ niches }: { niches: Niche[] }) {
                 bulkAssignSkipped.notPromoted +
                 bulkAssignSkipped.manualNiche +
                 bulkAssignSkipped.campaignNotJoinable
-              } more have a derived campaign but are excluded — not promoted, a manual niche, or the campaign isn't currently open.)`
+              } more have a derived campaign but are excluded: not promoted, a manual niche, or the campaign isn't currently open.)`
             : ""}
         </p>
         <button
@@ -1191,7 +1191,7 @@ function PopularCreatorsView({ niches }: { niches: Niche[] }) {
           title={
             bulkAssignEligible.length === 0
               ? "No promoted creator currently has an unassigned, open derived campaign."
-              : "Assign every eligible creator to the campaign Ripple already derived for them — same as picking it by hand in the campaign dropdown."
+              : "Assign every eligible creator to the campaign Ripple already derived for them, same as picking it by hand in the campaign dropdown."
           }
           className="inline-flex shrink-0 items-center gap-1.5 rounded-lg glass-button-primary px-3 py-1.5 text-xs font-medium disabled:cursor-not-allowed disabled:opacity-40"
         >
@@ -1210,7 +1210,7 @@ function PopularCreatorsView({ niches }: { niches: Niche[] }) {
           he could not tell what the single existing button would do. */}
       <div className="rounded-lg border border-themed surface-secondary px-3 py-2.5 text-[11px] leading-relaxed text-themed-muted">
         <span className="font-semibold text-themed">Demote</span> takes a
-        creator off the Inspiration page but keeps them in your library — you
+        creator off the Inspiration page but keeps them in your library. You
         can promote them again whenever you like.{" "}
         <span className="font-semibold text-themed">Remove</span> does that{" "}
         <em>and</em> blocks them: they will never appear in{" "}
@@ -1292,7 +1292,7 @@ function PopularCreatorsView({ niches }: { niches: Niche[] }) {
                     {c.platform} · {c.videoCount} videos ·{" "}
                     <span
                       className="tabular-nums"
-                      title={`Best single video's view count. Crossing ${POPULAR_VIEW_THRESHOLD_DISPLAY.toLocaleString()} is what puts a creator in "To review" — it never promotes anyone on its own.`}
+                      title={`Best single video's view count. Crossing ${POPULAR_VIEW_THRESHOLD_DISPLAY.toLocaleString()} is what puts a creator in "To review". It never promotes anyone on its own.`}
                     >
                       {c.maxVideoViews.toLocaleString()} top views
                     </span>{" "}
@@ -1313,8 +1313,8 @@ function PopularCreatorsView({ niches }: { niches: Niche[] }) {
                       }`}
                       title={
                         c.derivedCampaignKind === "COMMUNITY"
-                          ? `Already tracked by the community programme "${c.derivedCampaignName}". A community is not a campaign — this does NOT assign the creator to anything. Use the campaign dropdown for that.`
-                          : `This handle's connected account is attached to open campaign "${c.derivedCampaignName}". Auto-assign uses only that attachment — not other campaigns the same Ripple user joined.`
+                          ? `Already tracked by the community programme "${c.derivedCampaignName}". A community is not a campaign. This does NOT assign the creator to anything. Use the campaign dropdown for that.`
+                          : `This handle's connected account is attached to open campaign "${c.derivedCampaignName}". Auto-assign uses only that attachment, not other campaigns the same Ripple user joined.`
                       }
                     >
                       {c.derivedCampaignKind === "COMMUNITY"
@@ -1346,8 +1346,8 @@ function PopularCreatorsView({ niches }: { niches: Niche[] }) {
                           !c.isPopular
                             ? "Promote this creator first, then assign a campaign."
                             : derived
-                              ? "Campaign auto-derived from this creator's inspiration link — not yet persisted. Pick it (or another) to save the assignment."
-                              : "Assign a campaign (sets niche from it) or No campaign to clear — they stay popular under their niche"
+                              ? "Campaign auto-derived from this creator's inspiration link, not yet persisted. Pick it (or another) to save the assignment."
+                              : "Assign a campaign (sets niche from it) or No campaign to clear. They stay popular under their niche"
                         }
                         className={`surface-secondary border rounded-lg px-2 py-1.5 text-xs text-themed disabled:opacity-40 ${
                           derived ? "border-[color-mix(in_srgb,var(--color-primary)_40%,transparent)]" : "border-themed"
@@ -1368,7 +1368,7 @@ function PopularCreatorsView({ niches }: { niches: Niche[] }) {
                   disabled={busyId === c.id || !c.isPopular}
                   title={
                     !c.isPopular
-                      ? "Promote this creator first — the niche only decides who sees them on the Inspiration page."
+                      ? "Promote this creator first: the niche only decides who sees them on the Inspiration page."
                       : !c.popularNicheId && c.derivedNicheId
                         ? "Niche auto-derived from the campaign this creator inspires. Pick a niche to override."
                         : undefined
@@ -1643,7 +1643,7 @@ function PopularReviewQueueView({
             Every creator over{" "}
             {POPULAR_VIEW_THRESHOLD_DISPLAY.toLocaleString()} views has already
             been approved or rejected. New ones appear here on their own as they
-            cross the line — there is nothing to do until then.
+            cross the line. There is nothing to do until then.
           </p>
         </div>
       ) : (
@@ -1711,7 +1711,7 @@ function PopularReviewQueueView({
                   {c.placeholderHandle && (
                     <span
                       className="rounded-full border border-[color-mix(in_srgb,var(--color-warning)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-warning)_10%,transparent)] px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-[var(--color-warning)]"
-                      title="This creator's real handle hasn't been resolved yet, so there's no profile to open. Safe to leave for now — it'll come back with a proper handle once it's fixed."
+                      title="This creator's real handle hasn't been resolved yet, so there's no profile to open. Safe to leave for now. It'll come back with a proper handle once it's fixed."
                     >
                       Handle unresolved
                     </span>
@@ -2500,7 +2500,7 @@ function CorpusToolsPanel({ niches }: { niches: Niche[] }) {
       </div>
 
       <p className="text-[11px] leading-relaxed text-themed/40">
-        This happens by itself once a day — the button just makes it happen now,
+        This happens by itself once a day. The button just makes it happen now,
         which is worth it right after you add or approve creators. You can only
         press it once a minute. Everything else (transcribing new videos,
         keeping view counts fresh) is fully automatic and has no button.
@@ -2588,7 +2588,7 @@ function CorpusToolsPanel({ niches }: { niches: Niche[] }) {
             <p className="text-[11px] text-themed/40">
               Copies a niche&apos;s popular-creator videos into the searchable
               trends index, so the AI assistant can quote them. Safe to run
-              again — duplicates are skipped.
+              again: duplicates are skipped.
             </p>
           </div>
         </div>

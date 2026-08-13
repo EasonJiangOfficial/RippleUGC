@@ -48,7 +48,7 @@ export default function GlobalError({
           <p className="mb-6 text-body text-themed-muted">
             {chunk
               ? "The app was updated in the background. Reload to get the latest version."
-              : "We've logged this automatically. Your saved work is safe — but the app won't work until it clears, so please try again, then reload the page if that doesn't help."}
+              : "We've logged this automatically. Your saved work is safe, but the app won't work until it clears, so please try again, then reload the page if that doesn't help."}
           </p>
           <button
             onClick={chunk ? () => window.location.reload() : reset}

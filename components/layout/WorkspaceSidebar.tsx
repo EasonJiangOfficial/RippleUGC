@@ -169,7 +169,7 @@ export const WorkspaceSidebarContent = ({
     if (result.sessionRefreshed) {
       toast.success(
         placedOnMax
-          ? "Creator account enabled — you're on the MAX plan."
+          ? "Creator account enabled. You're on the MAX plan."
           : "Creator account enabled.",
       );
       // Only jump once the session claim reflects the flag — otherwise
@@ -178,8 +178,8 @@ export const WorkspaceSidebarContent = ({
     } else {
       toast.success(
         placedOnMax
-          ? "Creator account enabled — you're on the MAX plan. Access may take a few minutes to activate."
-          : "Creator account enabled — access may take a few minutes to activate.",
+          ? "Creator account enabled. You're on the MAX plan. Access may take a few minutes to activate."
+          : "Creator account enabled. Access may take a few minutes to activate.",
       );
     }
   };
@@ -196,7 +196,7 @@ export const WorkspaceSidebarContent = ({
     toast.success(
       result.sessionRefreshed
         ? "Creator account disabled. Your creator data is untouched."
-        : "Creator account disabled — the change may take a few minutes to apply.",
+        : "Creator account disabled. The change may take a few minutes to apply.",
     );
   };
 

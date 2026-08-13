@@ -282,7 +282,7 @@ export function AdminStaffAssignmentsCard() {
         <p className="text-sm text-themed-muted">Loading staff…</p>
       ) : staff.length === 0 ? (
         <p className="text-xs text-themed-dim">
-          No editor or VA seats yet — create staff above first.
+          No editor or VA seats yet. Create staff above first.
         </p>
       ) : (
         <>
@@ -337,7 +337,7 @@ export function AdminStaffAssignmentsCard() {
           {isVa && (
             <p className="text-xs text-themed-muted tabular-nums">
               {vaSlotsUsed} of {vaCap} VA slots used
-              {vaAtCapacity ? " — at capacity, unassign a creator first." : ""}
+              {vaAtCapacity ? " (at capacity, unassign a creator first)." : ""}
             </p>
           )}
 

@@ -85,7 +85,7 @@ export function OpportunityApplicationsPanel({
       if (res.status === 409) {
         const data = (await res.json().catch(() => ({}))) as { error?: string };
         if (data.error === "slots_full") {
-          toast.warning("All slots are full — close it or raise the slot count first.");
+          toast.warning("All slots are full. Close it or raise the slot count first.");
         } else {
           toast.error("Couldn't update this application.");
         }

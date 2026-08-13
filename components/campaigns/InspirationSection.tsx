@@ -601,7 +601,7 @@ export function InspirationSection({ campaignId, compact = false, onUseTranscrip
                 </p>
                 {manualSources.length === 0 ? (
                   <p className="text-xs text-themed/40">
-                    Add a competitor username above — your campaign-mates appear below.
+                    Add a competitor username above. Your campaign-mates appear below.
                   </p>
                 ) : (
                   <div className="flex flex-wrap gap-2">
@@ -636,7 +636,7 @@ export function InspirationSection({ campaignId, compact = false, onUseTranscrip
                     Same-Campaign Creators
                   </p>
                   <p className="text-[10px] text-themed/40">
-                    Auto-synced from campaign members and admin-assigned popular creators — managed by sync, not removable here.
+                    Auto-synced from campaign members and admin-assigned popular creators, managed by sync, not removable here.
                   </p>
                   <div className="flex flex-wrap gap-2">
                     {visibleCampaign.map((source) =>

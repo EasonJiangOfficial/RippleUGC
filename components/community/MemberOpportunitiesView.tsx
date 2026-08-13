@@ -401,7 +401,7 @@ export function MemberOpportunitiesView({ communityId }: { communityId: string }
         onClose={applying ? () => {} : () => setApplyTarget(null)}
         title={
           applyTarget
-            ? `${applyTarget.kind === "REFERRAL" ? "Apply via referral" : "Apply"} — ${applyTarget.title}`
+            ? `${applyTarget.kind === "REFERRAL" ? "Apply via referral" : "Apply"}: ${applyTarget.title}`
             : "Apply"
         }
       >
@@ -423,7 +423,7 @@ export function MemberOpportunitiesView({ communityId }: { communityId: string }
             <p className="text-body-sm text-themed-muted">
               {isHttpUrl(applyTarget.externalLink)
                 ? "This is a member referral, so the brief lives off-platform. Open it and follow the poster's steps, then send this application so your community leaders can track it."
-                : "This is a member referral — another member surfaced this gig and your leaders approved it. Send this application so they can track it."}
+                : "This is a member referral: another member surfaced this gig and your leaders approved it. Send this application so they can track it."}
             </p>
           )}
 

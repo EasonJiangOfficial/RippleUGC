@@ -112,7 +112,7 @@ async function postHandler(
     return NextResponse.json(
       {
         error:
-          "This post is awaiting brand approval — only the brand can release it.",
+          "This post is awaiting brand approval: only the brand can release it.",
       },
       { status: 403 },
     );

@@ -190,13 +190,13 @@ function pfmFailureCopy(
   if (detail === "cancelled") return "Connection was cancelled.";
   if (detail === "no_valid_accounts") {
     if (platform === "facebook") {
-      return "No connectable Facebook Page was found — make sure this Facebook login manages a Facebook Page and grant Page access during login.";
+      return "No connectable Facebook Page was found. Make sure this Facebook login manages a Facebook Page and grant Page access during login.";
     }
     if (platform === "instagram") {
-      return "No professional Instagram account was found — reconnect using an Instagram Business or Creator account, then grant permission during login.";
+      return "No professional Instagram account was found. Reconnect using an Instagram Business or Creator account, then grant permission during login.";
     }
     if (platform === "tiktok") {
-      return "No TikTok account could be linked — please try connecting again.";
+      return "No TikTok account could be linked. Please try connecting again.";
     }
     return "No connectable account was found for that login. Please try again.";
   }
@@ -231,7 +231,7 @@ function connectErrorMessage(
  */
 const CONNECT_NOTICE_MESSAGES: Readonly<Record<string, string>> = {
   trial_recycled:
-    "This account was used on a previous RippleUGC account, so your free trial doesn't carry over — you're on the Free plan. Upgrade anytime to unlock Pro/Max.",
+    "This account was used on a previous RippleUGC account, so your free trial doesn't carry over. You're on the Free plan. Upgrade anytime to unlock Pro/Max.",
 };
 
 function connectNoticeMessage(code: string | null | undefined): string | null {
@@ -1012,7 +1012,7 @@ export function JoinStepConnect({
         icon={Share2}
         kicker="Step 5"
         title="Connect accounts"
-        sub="Pick which of your accounts this campaign posts from, or connect a new one. Only the accounts you pick here attach when you finish — anything already posting for another campaign stays where it is."
+        sub="Pick which of your accounts this campaign posts from, or connect a new one. Only the accounts you pick here attach when you finish. Anything already posting for another campaign stays where it is."
       />
 
       {errorMsg && (
@@ -1057,7 +1057,7 @@ export function JoinStepConnect({
       </div>
 
       <p className="mt-4 text-xs text-themed-dim">
-        Picking is optional — you can add or remove accounts anytime later from
+        Picking is optional: you can add or remove accounts anytime later from
         the campaign page. Nothing here is attached until you finish, and an
         account posting for another campaign is never moved.
       </p>

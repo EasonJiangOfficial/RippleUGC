@@ -124,7 +124,7 @@ export async function POST(req: NextRequest) {
   const platformOrgId = await resolvePlatformOrgId();
   if (!platformOrgId) {
     return NextResponse.json(
-      { error: "No in-house org yet — create staff first." },
+      { error: "No in-house org yet. Create staff first." },
       { status: 409 },
     );
   }
