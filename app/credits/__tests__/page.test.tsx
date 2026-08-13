@@ -44,7 +44,7 @@ vi.mock("next/navigation", () => ({
 
 import CreditsPage from "@/app/credits/page";
 import { priceCredits } from "@/lib/credits/rates";
-import { CREDIT_PACKS } from "@/lib/credits/packs";
+import { CREDIT_PACKS, DEFAULT_PLATFORM_COUNT } from "@/lib/credits/packs";
 import type { CreditBalanceView } from "@/components/credits/use-credit-balance";
 
 const METERED: CreditBalanceView = {
@@ -363,10 +363,22 @@ describe("sizing", () => {
     stubFetch({ balance: METERED });
     render(<CreditsPage />);
     await waitFor(() => expect(screen.getByTestId("credits-estimate")).toBeTruthy());
-    // Page defaults: 8 videos, 4 edited.
-    const expected = 8 * priceCredits("PREMIUM_POST") + 4 * priceCredits("EDIT");
+    // Page defaults: 8 videos, 4 edited, DEFAULT_PLATFORM_COUNT (3) platforms —
+    // v3 prices PREMIUM_POST per platform, so the quote must multiply by the
+    // assumed fan-out, not the old implicit single-platform unitCount.
+    const expected =
+      8 * priceCredits("PREMIUM_POST", DEFAULT_PLATFORM_COUNT) + 4 * priceCredits("EDIT");
     expect(screen.getByTestId("credits-estimate").textContent).toBe(
       `${expected} credits / month`,
+    );
+  });
+
+  it("labels the platform assumption so the quote isn't silently single-platform", async () => {
+    stubFetch({ balance: METERED });
+    render(<CreditsPage />);
+    await waitFor(() => expect(screen.getByTestId("credits-estimate")).toBeTruthy());
+    expect(screen.getByTestId("credits-estimate-assumption").textContent).toContain(
+      `${DEFAULT_PLATFORM_COUNT} platforms`,
     );
   });
 });

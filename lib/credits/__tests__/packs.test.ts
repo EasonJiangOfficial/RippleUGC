@@ -11,6 +11,8 @@ import { describe, it, expect } from "vitest";
 import { priceCredits } from "@/lib/credits/rates";
 import {
   CREDIT_PACKS,
+  DEFAULT_PLATFORM_COUNT,
+  MAX_PLATFORMS_PER_POST,
   MAX_VIDEOS_PER_MONTH,
   allActionsPriced,
   estimateCredits,
@@ -20,7 +22,7 @@ import {
 
 describe("estimateCredits", () => {
   it("prices through the ledger's own table, not a copy", () => {
-    const post = priceCredits("PREMIUM_POST");
+    const post = priceCredits("PREMIUM_POST", DEFAULT_PLATFORM_COUNT);
     const edit = priceCredits("EDIT");
     const e = estimateCredits(10, 4);
     expect(e.postCredits).toBe(10 * post);
@@ -31,7 +33,9 @@ describe("estimateCredits", () => {
   it("charges warmup NOTHING extra — PREMIUM_POST is ONE coupled action", () => {
     // Owner 2026-08-08: "posting + autowarmup should be coupled together and
     // cost 2 in total". A separate warmup line would quote every creator high.
-    expect(estimateCredits(5, 0).totalCredits).toBe(5 * priceCredits("PREMIUM_POST"));
+    expect(estimateCredits(5, 0).totalCredits).toBe(
+      5 * priceCredits("PREMIUM_POST", DEFAULT_PLATFORM_COUNT),
+    );
   });
 
   it("⛔ SIZES THE PREMIUM RAIL ONLY — free API posting must never appear in a quote", () => {
@@ -40,7 +44,9 @@ describe("estimateCredits", () => {
     // never uses the partner rail needs no pack at all. Quoting free posts as
     // billable would sell people something they do not need. The proof is that
     // the quote is built from PREMIUM_POST and that POST is unpriceable.
-    expect(estimateCredits(10, 0).postCredits).toBe(10 * priceCredits("PREMIUM_POST"));
+    expect(estimateCredits(10, 0).postCredits).toBe(
+      10 * priceCredits("PREMIUM_POST", DEFAULT_PLATFORM_COUNT),
+    );
     expect(() => priceCredits("POST" as never)).toThrow();
   });
 
@@ -48,8 +54,33 @@ describe("estimateCredits", () => {
     const e = estimateCredits(3, 99);
     expect(e.edited).toBe(3);
     expect(e.totalCredits).toBe(
-      3 * priceCredits("PREMIUM_POST") + 3 * priceCredits("EDIT"),
+      3 * priceCredits("PREMIUM_POST", DEFAULT_PLATFORM_COUNT) + 3 * priceCredits("EDIT"),
     );
+  });
+
+  it("defaults to the measured median platform fan-out (3) when no count is given", () => {
+    expect(estimateCredits(1, 0).platforms).toBe(3);
+    expect(estimateCredits(1, 0).platforms).toBe(DEFAULT_PLATFORM_COUNT);
+  });
+
+  it("pins the arithmetic at 1, 3, and 4 platforms — the exact numbers the slider shows", () => {
+    // v3: PREMIUM_POST is 0.5 credits PER PLATFORM (rates.ts). 10 videos:
+    expect(estimateCredits(10, 0, 1).postCredits).toBe(5); // 10 * 0.5 * 1
+    expect(estimateCredits(10, 0, 3).postCredits).toBe(15); // 10 * 0.5 * 3
+    expect(estimateCredits(10, 0, 4).postCredits).toBe(20); // 10 * 0.5 * 4
+    expect(estimateCredits(10, 0, 1).platforms).toBe(1);
+    expect(estimateCredits(10, 0, 3).platforms).toBe(3);
+    expect(estimateCredits(10, 0, 4).platforms).toBe(4);
+  });
+
+  it("clamps platforms to [1, MAX_PLATFORMS_PER_POST] and falls back to the default", () => {
+    expect(estimateCredits(1, 0, 0).platforms).toBe(DEFAULT_PLATFORM_COUNT);
+    expect(estimateCredits(1, 0, -2).platforms).toBe(DEFAULT_PLATFORM_COUNT);
+    expect(estimateCredits(1, 0, Number.NaN).platforms).toBe(DEFAULT_PLATFORM_COUNT);
+    expect(estimateCredits(1, 0, MAX_PLATFORMS_PER_POST + 5).platforms).toBe(
+      MAX_PLATFORMS_PER_POST,
+    );
+    expect(estimateCredits(1, 0, 2.9).platforms).toBe(2);
   });
 
   it("clamps to the slider ceiling and to non-negative integers", () => {
