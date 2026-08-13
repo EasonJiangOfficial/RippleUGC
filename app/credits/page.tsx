@@ -50,6 +50,7 @@ import { cn } from "@/lib/utils";
 import { useToast } from "@/lib/toast-context";
 import { priceCredits } from "@/lib/credits/rates";
 import {
+  DEFAULT_PLATFORM_COUNT,
   MAX_VIDEOS_PER_MONTH,
   estimateCredits,
   recommendPack,
@@ -239,10 +240,10 @@ function CreditsPageInner() {
         </Link>
         <h1 className="mt-3 text-2xl font-semibold text-themed">Buy credits</h1>
         <p className="mt-1 text-body-sm text-themed-muted">
-          Credits cover the premium rail — a post plus its auto-warmup across
-          every platform costs {credits(postCost)}, and having an editor cut a
-          video costs {credits(editCost)}. Posting through the API is free on
-          every plan.
+          Credits cover the premium rail — a post plus its auto-warmup costs{" "}
+          {credits(postCost)} per platform you publish to, and having an
+          editor cut a video costs {credits(editCost)}. Posting through the
+          API is free on every plan.
         </p>
       </div>
 
@@ -346,6 +347,12 @@ function CreditsPageInner() {
             {estimate.totalCredits} credits / month
           </div>
         </div>
+        <p className="mt-2 text-body-sm text-themed-dim" data-testid="credits-estimate-assumption">
+          Assumes {estimate.platforms} platform{estimate.platforms === 1 ? "" : "s"}{" "}
+          per post — the typical fan-out. Posting to fewer platforms costs
+          less; your real charge is based on the platforms you actually
+          select.
+        </p>
       </section>
 
       {/* ─── The packs ─── */}

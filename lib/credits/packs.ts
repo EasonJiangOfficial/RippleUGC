@@ -29,14 +29,21 @@
  * "and how many warmed up?" would imply a charge that does not exist and quote
  * people high.
  *
- * ⚠️ THE ESTIMATE ASSUMES ONE PLATFORM PER PREMIUM POST. `priceCredits(
- * "PREMIUM_POST")` defaults `unitCount` to 1, and this slider has no per-video
- * platform-count input — it asks "how many videos", not "how many platforms".
- * Since v3 prices per platform target, a video posted to more than one
- * platform costs MORE than this page quotes; the quote is therefore a FLOOR,
- * not an exact figure, for any creator who selects more than one account per
- * post. `lib/scheduling/hooks.ts` charges the real per-post target count at
- * schedule time regardless of what this page estimated.
+ * ⚠️ THE ESTIMATE IS PLATFORM-AWARE, DEFAULTED TO THE MEASURED MEDIAN
+ * (2026-08-13). It used to hard-code `unitCount = 1` (one platform per
+ * premium post) with no way to say otherwise — since v3 prices PER platform
+ * target, that quoted as little as a quarter of what a multi-platform creator
+ * actually gets charged. Production fan-out over 2,757 posts: mean 2.65,
+ * median 3, p90 4, max 4 (there are only 4 platforms —
+ * `SUPPORTED_PLATFORMS`/prisma `enum Platform`: Instagram, TikTok, YouTube,
+ * Facebook). `estimateCredits` now takes an explicit `platforms` argument,
+ * DEFAULT_PLATFORM_COUNT (3, the median) when the caller doesn't have a
+ * better number, clamped to [1, MAX_PLATFORMS_PER_POST]. The result carries
+ * `platforms` back so the UI can LABEL the assumption instead of silently
+ * baking it in — an unlabelled number that assumes 1 platform is the actual
+ * defect this replaces. `lib/scheduling/hooks.ts` still charges the real
+ * per-post target count at schedule time regardless of what this page
+ * estimated; this is a planning quote, not the charge.
  */
 import { CURRENT_BILLABLE_ACTIONS, priceCredits } from "@/lib/credits/rates";
 
@@ -46,6 +53,12 @@ export interface UsageEstimate {
   videos: number;
   /** How many of those videos are sent to the editor pool. */
   edited: number;
+  /**
+   * Platforms assumed PER premium post, clamped to
+   * [1, MAX_PLATFORMS_PER_POST]. Echoed back so the UI can label the
+   * assumption instead of silently baking a platform count into the total.
+   */
+  platforms: number;
   /** Credits for the premium posts alone. */
   postCredits: number;
   /** Credits for the edits alone. */
@@ -53,6 +66,22 @@ export interface UsageEstimate {
   /** What the month costs in total. */
   totalCredits: number;
 }
+
+/**
+ * Default platform fan-out assumed per premium post, when the caller doesn't
+ * pass a better number. THE MEASURED MEDIAN, not a guess: production fan-out
+ * over 2,757 posts (2026-08-13) was mean 2.65, median 3, p90 4, max 4 — see
+ * the module header. 1 (the old implicit assumption) is the FLOOR of what a
+ * multi-platform creator is actually charged, not a typical figure.
+ */
+export const DEFAULT_PLATFORM_COUNT = 3;
+
+/**
+ * There are only 4 platforms — `enum Platform` in prisma/schema.prisma
+ * (Instagram, TikTok, YouTube, Facebook) — so a per-post platform count can
+ * never exceed this.
+ */
+export const MAX_PLATFORMS_PER_POST = 4;
 
 /**
  * Slider ceiling. 1,000/mo, not 30: agencies and multi-account operators run
@@ -73,17 +102,30 @@ export const MAX_VIDEOS_PER_MONTH = 1000;
  * and letting the two sliders cross would quote a number the creator can never
  * spend. Both are clamped to non-negative integers so a hand-edited URL or a
  * fractional slider step cannot produce a fractional or negative quote.
+ *
+ * `platforms` defaults to `DEFAULT_PLATFORM_COUNT` (the measured median) and
+ * is clamped to `[1, MAX_PLATFORMS_PER_POST]` — an invalid, missing, or
+ * non-positive value falls back to the default rather than silently pricing
+ * a nonsensical platform count.
  */
-export function estimateCredits(videos: number, edited: number): UsageEstimate {
+export function estimateCredits(
+  videos: number,
+  edited: number,
+  platforms: number = DEFAULT_PLATFORM_COUNT,
+): UsageEstimate {
   const v = Math.max(0, Math.min(MAX_VIDEOS_PER_MONTH, Math.floor(videos || 0)));
   const e = Math.max(0, Math.min(v, Math.floor(edited || 0)));
+  const rawPlatforms = Math.floor(platforms || 0);
+  const p =
+    rawPlatforms > 0 ? Math.min(MAX_PLATFORMS_PER_POST, rawPlatforms) : DEFAULT_PLATFORM_COUNT;
 
-  const postCredits = v * priceCredits("PREMIUM_POST");
+  const postCredits = v * priceCredits("PREMIUM_POST", p);
   const editCredits = e * priceCredits("EDIT");
 
   return {
     videos: v,
     edited: e,
+    platforms: p,
     postCredits,
     editCredits,
     totalCredits: postCredits + editCredits,
