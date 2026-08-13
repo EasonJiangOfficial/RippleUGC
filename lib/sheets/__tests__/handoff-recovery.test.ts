@@ -401,6 +401,15 @@ describe("recoverPendingSheetHandoffs — ALERTING (owner decision D6)", () => {
     // looks alarming (a scheduled post that will never publish itself) and an
     // operator who misreads it might "fix" it by clearing the marker.
     expect(stale?.message).toMatch(/will NOT auto-publish/i);
+    // ⛳ AND THE MONEY (2026-08-13). A premium row is CHARGED at the handoff
+    // seam and is deliberately NOT refunded when the append fails — the row
+    // reached the rail, so `refundUnplaceableScheduledPost` leaves it alone and
+    // this sweep is what delivers it. That makes THIS alert the only place a
+    // human learns the credits are still held, and cancelling instead of
+    // placing the post is what obliges them to give the credits back. An alert
+    // that omits it turns a deliberate policy into a silent overcharge.
+    expect(stale?.message).toMatch(/credit/i);
+    expect(stale?.message).toMatch(/refund/i);
     expect(recorded()[0].source).toBe(ALERT_SOURCES.CRON_SHEET_HANDOFF_RECOVERY);
   });
 
