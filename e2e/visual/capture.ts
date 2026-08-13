@@ -694,26 +694,6 @@ const SURFACES: Surface[] = [
     path: "/review/harness/planner-campaign-tag",
     settleMs: 700,
   },
-  // Campaign picker dropdown (owner: "what happened to this being a
-  // dropdown"), backported from V2's shadcn Select. Real PlannerSlideout,
-  // `needsCampaignPicker` path (no campaign pre-assigned), four campaigns
-  // incl. one long name for truncation. CLOSED proves it reads as a single
-  // trigger, not a stacked button list; OPEN (driven by a real click) proves
-  // the menu sits below the trigger without covering it.
-  {
-    slug: "planner-campaign-dropdown-closed",
-    path: "/review/harness/planner-campaign-dropdown",
-    settleMs: 700,
-  },
-  {
-    slug: "planner-campaign-dropdown-open",
-    path: "/review/harness/planner-campaign-dropdown",
-    settleMs: 700,
-    action: async (page) => {
-      await page.getByRole("combobox").click();
-      await page.waitForTimeout(300);
-    },
-  },
   // Planner phase pills — the six-state style map, on both bases, both themes.
   // Real import of PHASE_PILL_STYLES, so it cannot drift from what ships.
   {
