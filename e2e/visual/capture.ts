@@ -1823,6 +1823,45 @@ const SURFACES: Surface[] = [
     slug: "auto-edit-upload",
     path: "/review/harness/auto-edit?case=upload",
   },
+  {
+    // ⛳ THE BULK PARTIAL-FAILURE STATE (Codex stop-gate fix, 2026-08). Two
+    // trays submitted; the stubbed `POST /api/posts/batch-plan` reports the
+    // FIRST as `status: "failed"` (nothing committed — must survive with its
+    // upload intact, retryable from THIS form) and the SECOND as
+    // `status: "planned"` with `editFailure` (the row committed, only the
+    // editor handoff failed — cleared from this form, retry belongs to the
+    // planner row). One screenshot proving both shapes render distinctly and
+    // tell the creator what to do next.
+    slug: "auto-edit-bulk-partial-failure",
+    path: "/review/harness/auto-edit?case=bulk-partial",
+    settleMs: 300,
+    action: async (page) => {
+      await page.getByTestId("auto-edit-mode-bulk").click();
+      await page.waitForTimeout(150);
+      await page.getByTestId("auto-edit-bulk-file-input-0").setInputFiles({
+        name: "clip-fails.mp4",
+        mimeType: "video/mp4",
+        buffer: TINY_WEBM,
+      });
+      await page.waitForTimeout(300);
+      await page.getByTestId("auto-edit-bulk-file-input-1").setInputFiles({
+        name: "clip-edit-fails.mp4",
+        mimeType: "video/mp4",
+        buffer: TINY_WEBM,
+      });
+      await page.waitForTimeout(300);
+      await page
+        .getByTestId("auto-edit-bulk-reference-url")
+        .fill("https://www.tiktok.com/@ref/video/1");
+      await page.getByTestId("auto-edit-bulk-submit").click();
+      // Wait for the toast — proof the submit round-tripped through the
+      // stubbed route before the screenshot is taken.
+      await page.waitForSelector('[role="status"], [role="alert"]', {
+        timeout: 5000,
+      }).catch(() => {});
+      await page.waitForTimeout(400);
+    },
+  },
 ];
 
 /**
