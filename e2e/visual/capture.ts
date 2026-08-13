@@ -1429,6 +1429,36 @@ const SURFACES: Surface[] = [
     path: "/review/harness/planner-targetless-status",
     settleMs: 400,
   },
+  // ═══ Row-delete undo popup (owner, 2026-08-13) ══════════════════════════
+  // Click the real row-level X (delete) icon, then wait 2s of the 5s undo
+  // window — leaves the countdown ring visibly PARTIAL (not full, not
+  // empty), which is the only frame that proves it reads as a countdown at
+  // all. The harness's stubbed fetch resolves any /api/posts/* call
+  // instantly, so nothing here is a real DELETE.
+  {
+    slug: "planner-delete-undo-popup",
+    path: "/review/harness/planner-targetless-status",
+    settleMs: 400,
+    action: async (page) => {
+      await page.getByLabel("Delete this post").first().click();
+      await page.waitForTimeout(2000);
+    },
+  },
+  // Same interaction under `prefers-reduced-motion: reduce` — the ring must
+  // still show a genuine (stepped) countdown, never a spinning animation.
+  // Desktop only: the reduced-motion branch is about the ring's own motion,
+  // not layout, so one viewport is enough to prove the swap happened.
+  {
+    slug: "planner-delete-undo-popup-reduced-motion",
+    path: "/review/harness/planner-targetless-status",
+    settleMs: 400,
+    viewports: ["desktop"],
+    reducedMotion: true,
+    action: async (page) => {
+      await page.getByLabel("Delete this post").first().click();
+      await page.waitForTimeout(2000);
+    },
+  },
   {
     // The combined menu OPEN — the only frame that proves both axes are still
     // reachable, and the only one that shows the checked radio state.
