@@ -36,6 +36,7 @@ import {
   Shield,
   Gift,
   Lock,
+  Scissors,
 } from "lucide-react";
 import { useSession } from "next-auth/react";
 import { fullLogout } from "@/lib/auth/logout";
@@ -194,26 +195,61 @@ const creatorCoreNavigation: CreatorNavItem[] = [
   // Owner directive 2026-08-01: Inspiration moved directly under Auto Poster
   // (was third, after Analytics) — order-only swap, route/icon/proOnly gate
   // and the onboarding-lock condition below are unchanged for both items.
+  // PINNED: components/layout/__tests__/sidebar-referrals-menu.test.tsx
+  // asserts Inspiration sits at exactly `autoPosterIdx + 1` — Auto Editing
+  // below therefore goes AFTER Inspiration, not between them, so it does not
+  // regress that adjacency.
   //
   // MERGE NOTE (V2 <- main): V2 had put "Editing" in this slot. That was an
   // agent's placement; "Inspiration directly under Auto Poster" is an explicit
   // owner directive, so the directive keeps the slot and Editing follows it.
   { name: "Inspiration", href: "/inspiration", icon: Sparkles, proOnly: true },
-  // ⚠️ THERE IS NO "Editing" ITEM, AND ITS ABSENCE IS THE FEATURE.
-  // Owner, 2026-08-08: "editing shouldnt be it's own page. this should be built
-  // into the plan post flow and also the auto poster slideout when I click on a
-  // row." The edit-request marketplace (owner spec Q12.5) now lives INSIDE Auto
-  // Poster — the composer's Plan path raises the request, the row slideout
-  // shows its state and puts the finished cut on the post — so a nav entry
-  // would point at a destination that no longer holds the feature. `/editing`
-  // itself is kept as a REDIRECT into Auto Poster, because notification links
-  // already sitting in inboxes cannot be recalled (app/editing/page.tsx).
+  // ═══ THE Editing NAV ITEM — TWO REVERSALS, IN ORDER ═════════════════════
+  // Full history + the gating rationale below are pinned by
+  // components/layout/__tests__/sidebar-editing-nav.test.tsx (also twice-
+  // inverted — read its docblock for the render-level proof).
   //
-  // The PRO gate did NOT move with the feature: `isEditRequestEligiblePlan`
-  // (PRO/MAX, off the EFFECTIVE plan) still decides server-side in
-  // `resolveCreatorEditRequestGate`, and the slideout section renders the plan
-  // refusal instead of an uploader. Removing a `proOnly` nav item therefore
-  // widened nothing. Pinned by components/layout/__tests__/sidebar-editing-nav.test.tsx.
+  //   1. REMOVED (owner, 2026-08-08): "editing shouldnt be it's own page.
+  //      this should be built into the plan post flow and also the auto
+  //      poster slideout when I click on a row." The edit-request
+  //      marketplace (owner spec Q12.5) moved INSIDE Auto Poster — the
+  //      composer's Plan path raises the request, the row slideout shows its
+  //      state and puts the finished cut on the post — so a nav entry would
+  //      have pointed at a destination that no longer held the feature.
+  //      `/editing` itself was kept as a REDIRECT into Auto Poster, because
+  //      notification links already sitting in inboxes cannot be recalled
+  //      (app/editing/page.tsx).
+  //
+  //   2. RE-ADDED (owner, 2026-08-13): the condition reversal (1) depended on
+  //      no longer holds. `/auto-edit` (app/auto-edit/page.tsx) is now a real
+  //      destination with content that lives NOWHERE else — delivered edits
+  //      grouped into batch folders, download, add-to-planner — reachable
+  //      only from a contextual link buried in the row slideout. This is not
+  //      overturning reversal (1)'s logic; the destination it said didn't
+  //      exist now does.
+  //
+  // Placed next to Auto Poster in the CREATOR section — "the two halves of
+  // the same loop" (owner) — right after Inspiration rather than directly
+  // under Auto Poster ONLY because the pinned adjacency note above claims
+  // that slot; still ahead of Analytics/Finances.
+  //
+  // THE PLAN GATE STILL DID NOT MOVE: `isEditRequestEligiblePlan` (PRO/MAX/
+  // ADMIN, off the EFFECTIVE plan) still decides server-side in
+  // `resolveCreatorEditRequestGate`, and `/auto-edit` itself renders the plan
+  // refusal for an ineligible session rather than the deliveries library.
+  // `proOnly` below reuses the SAME `hasProAccess` every other proOnly item
+  // here already uses (PRO/MAX/ADMIN/trialing) — trialing is included on
+  // purpose: a trialing creator resolves to MAX and the trial exists partly
+  // to demonstrate auto-editing. It is NOT gated on credit balance (the trial
+  // no longer carries credits — metered by 5 actually-posted posts instead),
+  // which would hide this from exactly the accounts it's meant to convert.
+  // LITE and FREE fall out of `hasProAccess` the same way Inspiration's gate
+  // already excludes them — no new predicate needed. (This is deliberately
+  // NOT `isEditingSurfaceHiddenForPlan`, lib/editor/editing-surface.ts: that
+  // predicate answers "is the editing UI live in the composer/slideout FLOW"
+  // — LITE hidden, FREE still shown with a refusal — a different question
+  // from "does the permanent nav entry appear", which excludes both.)
+  { name: "Auto Editing", href: "/auto-edit", icon: Scissors, proOnly: true },
   { name: "Analytics", href: "/dashboard", icon: LayoutDashboard },
   { name: "Finances", href: "/finances", icon: DollarSign },
 ];

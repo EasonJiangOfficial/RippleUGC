@@ -428,11 +428,12 @@ function RequestState({
         </p>
       )}
 
-      {/* One low-risk entry point into the deliveries library — NOT a nav
-          item (components/layout/Sidebar.tsx pins that editing has no nav
-          destination of its own, owner 2026-08-08). This is the same kind of
-          contextual link the composer already carries, discoverable exactly
-          where a creator is already looking at this request's state. */}
+      {/* A contextual entry point into the deliveries library, discoverable
+          exactly where a creator is already looking at this request's state
+          — same as the composer's own link. `/auto-edit` also has a sidebar
+          nav item now ("Auto Editing", owner 2026-08-13,
+          components/layout/Sidebar.tsx); this one predates it and stays for
+          creators who never leave the slideout. */}
       <a
         href="/auto-edit"
         data-testid="post-edit-request-view-deliveries"

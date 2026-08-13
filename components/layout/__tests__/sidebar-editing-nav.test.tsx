@@ -1,29 +1,43 @@
 // @vitest-environment jsdom
 /**
- * Sidebar · there is NO "Editing" nav item, and that is the assertion.
+ * Sidebar · there IS an "Auto Editing" nav item, and eligibility is the
+ * assertion.
  *
- * ═══ THIS FILE WAS INVERTED, NOT DELETED (2026-08-08) ══════════════════════
- * It used to pin the OPPOSITE: `/editing` (the standalone creator edit-request
- * board, owner spec Q12.5) had been built and linked from nowhere, so this test
- * pinned a `proOnly` nav item — PRESENT for PRO/MAX/trialing/ADMIN, ABSENT for
- * FREE/LITE — pointing at `/editing`.
+ * ═══ THIS FILE WAS INVERTED TWICE — READ BOTH REVERSALS BEFORE TOUCHING IT ═
  *
- * Owner, 2026-08-08, reversing that: *"editing shouldnt be it's own page. this
- * should be built into the plan post flow and also the auto poster slideout
- * when I click on a row."* The feature moved into Auto Poster (the composer's
- * Plan path raises the request; the row slideout shows its state and puts the
- * finished cut on the post), so a nav entry would now point at a destination
- * that no longer holds it. `/editing` survives ONLY as a redirect for links
- * already sitting in inboxes.
+ *   1. 2026-08-08 — this file pinned the OPPOSITE: NO Editing nav item at
+ *      all. Before that date, `/editing` (the standalone creator edit-request
+ *      board, owner spec Q12.5) had been built and linked from nowhere, so
+ *      this test pinned a `proOnly` nav item — PRESENT for PRO/MAX/trialing/
+ *      ADMIN, ABSENT for FREE/LITE — pointing at `/editing`. Owner,
+ *      2026-08-08, reversing that: *"editing shouldnt be it's own page. this
+ *      should be built into the plan post flow and also the auto poster
+ *      slideout when I click on a row."* The feature moved into Auto Poster
+ *      (the composer's Plan path raises the request; the row slideout shows
+ *      its state and puts the finished cut on the post), so a nav entry would
+ *      have pointed at a destination that no longer held it. `/editing`
+ *      survived only as a redirect for links already sitting in inboxes.
  *
- * ⚠️ THE PLAN GATE DID NOT MOVE WITH THE FEATURE, so this file still tests it —
- * from the other end. Removing a `proOnly` item must not hand editing to a FREE
- * creator: `isEditRequestEligiblePlan` (PRO/MAX, off the EFFECTIVE plan) still
- * decides in `resolveCreatorEditRequestGate`, which every edit-request route
- * calls, and the slideout's section renders the plan refusal instead of an
- * uploader. That server-side half is pinned by
- * `lib/editor/__tests__/creator-request-link.test.ts` and the panel's own test;
- * what is pinned HERE is that no nav surface offers `/editing` to anybody.
+ *   2. 2026-08-13 — reversed again, back to PRESENT. The condition reversal
+ *      (1) depended on no longer holds: `/auto-edit` (app/auto-edit/page.tsx)
+ *      is now a real destination with content that lives nowhere else —
+ *      delivered edits in batch folders, download, add-to-planner — reachable
+ *      only from a contextual link buried in the row slideout. This is not
+ *      overturning (1)'s logic; the destination it said didn't exist now
+ *      does. So this file pins the item PRESENT again, at `/auto-edit`
+ *      (never `/editing` — that route is still just the redirect).
+ *
+ * ⚠️ THE PLAN GATE DID NOT MOVE WITH THE FEATURE (true in both reversals), so
+ * this file still tests it from the render side: `isEditRequestEligiblePlan`
+ * (PRO/MAX/ADMIN, off the EFFECTIVE plan) still decides in
+ * `resolveCreatorEditRequestGate`, which every edit-request route calls, and
+ * `/auto-edit` itself renders the plan refusal instead of the deliveries
+ * library for an ineligible session. What is pinned HERE is that the nav
+ * item's OWN gate (`hasProAccess` in Sidebar.tsx, mirroring the same
+ * PRO/MAX/ADMIN/trialing set) matches: eligible plans see it, LITE and FREE
+ * do not — asserted in BOTH directions, and trialing is asserted separately
+ * since the trial no longer carries credits and must not be mistaken for a
+ * credit-balance gate.
  *
  * framer-motion is mocked with a CACHED per-tag proxy (uncached proxies
  * remount subtrees per render — a known flake source, matches the other
@@ -82,7 +96,7 @@ const fetchMock = vi.fn((url: RequestInfo | URL) => {
   return Promise.resolve({ ok: true, json: () => Promise.resolve({}) });
 });
 
-function stubPlan(plan: string) {
+function stubPlan(plan: string, opts: { trialing?: boolean } = {}) {
   fetchMock.mockImplementation((url: RequestInfo | URL) => {
     if (String(url).includes("/api/user/plan")) {
       return Promise.resolve({
@@ -90,8 +104,12 @@ function stubPlan(plan: string) {
         json: () =>
           Promise.resolve({
             plan,
-            trialUser: false,
-            trial: { isTrialing: false, trialExpired: false, daysLeft: 0 },
+            trialUser: opts.trialing ?? false,
+            trial: {
+              isTrialing: opts.trialing ?? false,
+              trialExpired: false,
+              daysLeft: opts.trialing ? 5 : 0,
+            },
           }),
       });
     }
@@ -118,61 +136,67 @@ beforeEach(() => {
 
 import { SidebarContent } from "@/components/layout/Sidebar";
 
-describe("Sidebar · the Editing destination is gone (owner 2026-08-08)", () => {
-  it.each(["FREE", "LITE", "PRO", "MAX"])(
-    "renders no Editing nav item for a %s creator",
+async function renderAndAwaitPlan() {
+  const utils = render(<SidebarContent />);
+  await waitFor(() =>
+    expect(
+      fetchMock.mock.calls.some((c) => String(c[0]).includes("/api/user/plan")),
+    ).toBe(true),
+  );
+  return utils;
+}
+
+describe("Sidebar · Auto Editing nav item eligibility (owner 2026-08-13, reversal #2)", () => {
+  it.each(["PRO", "MAX", "ADMIN"])(
+    "renders the Auto Editing nav item, pointing at /auto-edit, for a %s creator",
     async (plan) => {
       stubPlan(plan);
-      render(<SidebarContent />);
+      await renderAndAwaitPlan();
 
-      // Wait for the plan fetch to settle, so "absent" is a resolved state and
-      // not merely "the nav has not finished deciding yet".
-      await waitFor(() =>
-        expect(
-          fetchMock.mock.calls.some((c) => String(c[0]).includes("/api/user/plan")),
-        ).toBe(true),
-      );
-      expect(screen.queryByRole("link", { name: "Editing" })).toBeNull();
+      const link = await screen.findByRole("link", { name: "Auto Editing" });
+      expect(link).not.toBeNull();
+      expect(link.getAttribute("href")).toBe("/auto-edit");
     },
   );
 
-  it.each(["PRO", "MAX"])(
-    "renders no link to /editing anywhere in the nav for a %s creator",
+  it("renders the Auto Editing nav item for a trialing creator, with no credit-balance dependency", async () => {
+    // Stored plan FREE + isTrialing true is exactly the shape a trial account
+    // resolves to server-side — the trial is metered by 5 actually-posted
+    // posts now, not credits, so this stub deliberately carries no balance.
+    stubPlan("FREE", { trialing: true });
+    await renderAndAwaitPlan();
+
+    const link = await screen.findByRole("link", { name: "Auto Editing" });
+    expect(link).not.toBeNull();
+    expect(link.getAttribute("href")).toBe("/auto-edit");
+  });
+
+  it.each(["FREE", "LITE"])(
+    "renders NO Auto Editing nav item for a %s (non-trialing) creator",
     async (plan) => {
       stubPlan(plan);
-      const { container } = render(<SidebarContent />);
+      const { container } = await renderAndAwaitPlan();
 
-      await waitFor(() =>
-        expect(
-          fetchMock.mock.calls.some((c) => String(c[0]).includes("/api/user/plan")),
-        ).toBe(true),
-      );
-      // The PRO nav is the one that used to carry it — a `proOnly` item is
-      // invisible to FREE either way, so FREE alone could never catch a
-      // regression here.
-      await waitFor(() =>
-        expect(
-          screen.queryByRole("link", { name: "Inspiration" }),
-        ).not.toBeNull(),
-      );
+      expect(screen.queryByRole("link", { name: "Auto Editing" })).toBeNull();
       const hrefs = Array.from(container.querySelectorAll("a")).map((a) =>
         a.getAttribute("href"),
       );
-      expect(hrefs).not.toContain("/editing");
+      expect(hrefs).not.toContain("/auto-edit");
     },
   );
 });
 
-describe("Sidebar source · the nav table itself no longer names /editing", () => {
+describe("Sidebar source · the nav table names /auto-edit, never the retired /editing route", () => {
   /**
    * The rendered assertions above can only see what the CURRENT plan stub
-   * makes visible. This reads the nav table itself, so a re-added item behind
-   * some other condition (an admin branch, a feature flag) still trips.
+   * makes visible. This reads the nav table itself, so a re-added/removed
+   * item behind some other condition (an admin branch, a feature flag) still
+   * trips.
    *
    * COMMENTS ARE STRIPPED FIRST: Sidebar.tsx explains at length WHY the item
-   * is gone and names `/editing` while doing so. Punishing a file for
-   * documenting the rule it obeys is the failure mode this repo has shipped
-   * four times.
+   * is present and names both `/editing` and `/auto-edit` while doing so.
+   * Punishing a file for documenting the rule it obeys is the failure mode
+   * this repo has shipped four times.
    */
   const source = readFileSync(
     path.join(process.cwd(), "components/layout/Sidebar.tsx"),
@@ -182,7 +206,11 @@ describe("Sidebar source · the nav table itself no longer names /editing", () =
     .replace(/\/\*[\s\S]*?\*\//g, "")
     .replace(/(^|[^:])\/\/.*$/gm, "$1");
 
-  it("has no /editing href", () => {
+  it("has an /auto-edit href", () => {
+    expect(codeOnly).toMatch(/["'`]\/auto-edit["'`]/);
+  });
+
+  it("never points a nav item at the retired /editing redirect", () => {
     expect(codeOnly).not.toMatch(/["'`]\/editing["'`]/);
   });
 
