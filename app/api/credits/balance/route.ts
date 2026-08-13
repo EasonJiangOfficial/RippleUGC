@@ -30,6 +30,7 @@
  * loading a page can never materialise a billing row.
  */
 import { NextResponse } from "next/server";
+import { LOW_BALANCE_THRESHOLD_CREDITS } from "@/lib/credits/low-balance";
 import { getCreditBalance } from "@/lib/credits/account";
 import { monthlyCreditAllotment } from "@/lib/credits/plans";
 import { priceCredits } from "@/lib/credits/rates";
@@ -43,7 +44,6 @@ import { requireCreatorWithPlan } from "@/lib/editor/creator-session";
  * week of posting left" — whereas 5% would nag a MAX creator at 25 credits, a
  * fortnight of runway, and stop meaning anything.
  */
-export const LOW_BALANCE_THRESHOLD_CREDITS = 5;
 
 export type CreditBalanceResponse =
   /** Owner spec Q8 — outside the credit system. No numbers, on purpose. */

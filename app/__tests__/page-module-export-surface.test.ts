@@ -153,7 +153,6 @@ const ROUTE_KNOWN = new Set([
   "app/api/campaigns/[id]/inspiration/route.ts:INVALID_INSPIRATION_HANDLE_ERROR",
   "app/api/campaigns/[id]/inspiration/route.ts:addSourceSchema",
   "app/api/community/creators/route.ts:COMMUNITY_ROSTER_MEMBERSHIP_SELECT",
-  "app/api/credits/balance/route.ts:LOW_BALANCE_THRESHOLD_CREDITS",
   "app/api/dashboard/posting-consistency/route.ts:buildConsistencyResponse",
   "app/api/help/screenshot/route.ts:MAX_SCREENSHOT_BYTES",
   "app/api/oauth/discord/link/route.ts:discordLinkRedirectUri",

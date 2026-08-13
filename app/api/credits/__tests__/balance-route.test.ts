@@ -56,7 +56,8 @@ vi.mock("@/lib/credits/account", () => ({
   }),
 }));
 
-import { GET, LOW_BALANCE_THRESHOLD_CREDITS } from "../balance/route";
+import { GET } from "../balance/route";
+import { LOW_BALANCE_THRESHOLD_CREDITS } from "@/lib/credits/low-balance";
 import { getCreditBalance } from "@/lib/credits/account";
 import { MONTHLY_CREDIT_ALLOTMENT } from "@/lib/credits/plans";
 import { priceCredits } from "@/lib/credits/rates";
