@@ -24,15 +24,28 @@ export default function PlannerTargetlessStatusHarness() {
           </h1>
           <p className="mt-1 text-xs text-themed/50">
             The real <code>PostPlannerTable</code>. Row 1 has a finished video
-            and zero targets — the 2026-07-30 production-incident class — and
-            must show a red &ldquo;Incomplete&rdquo; marker with an actionable
-            reason, never a bare SCHEDULED promise. Row 2 is videoless and
-            targetless too, but carries a live campaign (exactly
-            lib/posts/ensure-daily-rows.ts&apos;s daily planner-grid slot
-            shape) — it must NOT be mislabeled Incomplete; it carries no marker
-            at all. (Its attach affordance moved into the slide-out on
-            2026-08-02 — see the <code>planner-attach-video</code> harness.)
-            Row 3 has a target attached and renders with no marker at all.
+            and zero targets — the 2026-07-30 production-incident class. It
+            must carry <strong>no marker at all</strong>. The owner removed the
+            red &ldquo;Incomplete&rdquo; pill on 2026-08-03, asked twice
+            (&ldquo;there shouldn&apos;t be this incomplete thing... on the
+            rows&rdquo;), so this page exists to prove it has not crept back —
+            do not read a missing pill here as a regression, and do not re-add
+            one. The planner surface shows this state to the creator{" "}
+            <em>nowhere</em> now; the row is caught server-side instead, by{" "}
+            <code>lib/posts/recover-scheduled.ts</code>&apos;s sweep. The
+            honest <code>NOT SCHEDULED</code> label (
+            <code>TARGETLESS_STATUS_LABEL</code> in{" "}
+            <code>lib/posts/targetless-status.ts</code>) belongs to the
+            surfaces that DO print a status badge —{" "}
+            <code>PostCard</code>, <code>PostCalendar</code>{" "}
+            and the post-detail page — and is judged on their own harnesses, not
+            here. Rows 2 and 3 carry no marker either: row 2 is videoless and
+            targetless but has a
+            live campaign (exactly lib/posts/ensure-daily-rows.ts&apos;s daily
+            planner-grid slot shape, the mid-pipeline exception), and row 3 has
+            a target attached. (Row 2&apos;s attach affordance moved into the
+            slide-out on 2026-08-02 — see the{" "}
+            <code>planner-attach-video</code> harness.)
           </p>
         </div>
         <PlannerTargetlessStatusRows />

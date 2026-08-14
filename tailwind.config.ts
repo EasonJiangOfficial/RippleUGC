@@ -9,6 +9,14 @@ const config: Config = {
   content: [
     "./app/**/*.{js,ts,jsx,tsx,mdx}",
     "./components/**/*.{js,ts,jsx,tsx,mdx}",
+    // The visual harness's own rendering components. Not scanned before this
+    // line existed, so any class used ONLY inside a harness component was
+    // purged and the surface screenshotted unstyled — the harness silently
+    // reporting a defect it had itself created. Dev-only either way: the
+    // whole `/review/harness/*` tree `notFound()`s under NODE_ENV=production,
+    // so this adds nothing to a deployed bundle beyond classes real app code
+    // already uses.
+    "./e2e/visual/harness-components/**/*.{js,ts,jsx,tsx}",
   ],
   // lib/spotlight.ts (useSpotlightTarget) computes its flash class name at
   // runtime (`reducedMotion ? "spotlight-ring-static" : "spotlight-flash"`)
