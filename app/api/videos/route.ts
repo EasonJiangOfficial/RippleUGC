@@ -8,6 +8,7 @@ import { prisma } from "@/lib/prisma";
 import { deleteStorageObject } from "@/lib/storage";
 import { routeHandler } from "@/lib/api/json-boundary";
 import { revokeReviewLinksForVideo } from "@/lib/review-link/token";
+import { TRIAL_COUNTED_POST_STATUSES } from "@/lib/trial-posts";
 
 export async function GET(_req: NextRequest) {
   const { userId, error } = await requireSession();
@@ -46,6 +47,32 @@ async function deleteHandler(req: NextRequest) {
     select: { id: true, storagePath: true, thumbnailPath: true },
   });
   if (!video) return NextResponse.json({ error: "Not found" }, { status: 404 });
+
+  // ── A SETTLED POST IS NOT DELETABLE THROUGH ITS VIDEO ───────────────────
+  // `DELETE /api/posts/[id]` already 409s on PUBLISHED / PARTIALLY_PUBLISHED.
+  // `ScheduledPost.video` is `onDelete: Cascade`, so without this check the
+  // video route is an unguarded back door around that refusal: the settled row
+  // goes with the video. That row is the trial's ONLY meter — a live COUNT
+  // (lib/trial-posts.ts), not a counter — so a trialing creator could delete
+  // their five published videos and start the 5-post allowance over, forever.
+  // It is also the pay-cycle basis (lib/pay-cycle-service.ts selects the same
+  // two statuses). Runs BEFORE the revoke and the storage deletes so a refusal
+  // costs nothing.
+  const settledPosts = await prisma.scheduledPost.count({
+    where: {
+      videoId: video.id,
+      status: { in: [...TRIAL_COUNTED_POST_STATUSES] },
+    },
+  });
+  if (settledPosts > 0) {
+    return NextResponse.json(
+      {
+        error:
+          "Published posts cannot be deleted. Remove live targets from the post detail page if needed.",
+      },
+      { status: 409 },
+    );
+  }
 
   // ── REVOKE THE PUBLIC REVIEW LINKS FIRST ────────────────────────────────
   // Owner-reported: deleting a video left its public review link live, still
