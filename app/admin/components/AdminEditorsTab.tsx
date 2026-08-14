@@ -785,7 +785,14 @@ interface WithdrawalRow {
   editorUserId: string;
   amountCents: number;
   amountCredits: string;
+  /** The STORED value — REQUESTED / SETTLED / CANCELLED. Drives behaviour. */
   status: string;
+  /**
+   * The word to SHOW — "Pending" / "Paid" / "Cancelled" (owner 2026-08-14).
+   * Derived on the SERVER by the same helper the editor's own route uses, so
+   * this queue and the editor's card always call one row the same thing.
+   */
+  statusLabel: string;
   /** MASKED. The real address only ever went to the owner's notification email. */
   paypalEmailMasked: string;
   requestedAt: string;
@@ -959,7 +966,13 @@ function EditorWithdrawalsSection() {
                                 : "bg-[var(--surface-secondary)] text-themed-dim"
                           }`}
                         >
-                          {isOpen ? "Waiting" : row.status === "SETTLED" ? "Paid by hand" : "Cancelled"}
+                          {/* ⚠️ THE SERVER'S LABEL, NOT A LOCAL MAPPING.
+                              Owner 2026-08-14 reads "Pending"/"Paid"; the
+                              stored values are still REQUESTED/SETTLED. This
+                              used to derive its own words here, which is
+                              exactly how this screen and the editor's own card
+                              would come to disagree about one row. */}
+                          {row.statusLabel}
                         </span>
                       </td>
                       <td className="py-2.5 pr-4 text-right">

@@ -40,6 +40,29 @@ vi.mock("@/lib/encrypt", () => ({
 }));
 vi.mock("@/lib/prisma", () => ({ prisma: {} }));
 
+/**
+ * ⚠️ THE DISCORD PING (owner 2026-08-14). Faked at the MODULE boundary, so this
+ * suite cannot reach Discord even by accident, and so the assertions below are
+ * about WHEN and WITH WHAT it is called — the destination rules themselves are
+ * `lib/discord/__tests__/owner-alert.test.ts`.
+ */
+type PingResult =
+  | { sent: true; channelId: string }
+  | { sent: false; reason: string; detail: string };
+const discordMock = vi.hoisted(() => ({
+  pingOwnerAboutWithdrawal: vi.fn(
+    async (_alert: {
+      requestId: string;
+      editorName: string | null;
+      editorEmail: string;
+      paypalEmail: string;
+      amountCents: number;
+      amountCredits: string;
+    }): Promise<PingResult> => ({ sent: true, channelId: "111111111111111111" }),
+  ),
+}));
+vi.mock("@/lib/discord/owner-alert", () => discordMock);
+
 import { notifyOwnerOfWithdrawalRequest } from "../withdrawal-notify";
 
 const INPUT = {
@@ -220,5 +243,85 @@ describe("no second mail path was introduced", () => {
     expect(code).not.toMatch(/resend|nodemailer|@aws-sdk|direct-send/i);
     expect(code).not.toMatch(/lib\/email\/providers/);
     expect(code).toMatch(/enqueueEmail/);
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════════════════
+/**
+ * THE DISCORD PING — owner 2026-08-14: *"when the editor hits the request
+ * button it should ping me in the discord, their paypal email, and how much I
+ * owe them"*.
+ *
+ * Three properties: it carries the three facts, it fires EXACTLY ONCE per
+ * request, and it neither blocks nor is blocked by the email.
+ */
+describe("the Discord ping to the owner", () => {
+  beforeEach(() => {
+    discordMock.pingOwnerAboutWithdrawal.mockResolvedValue({
+      sent: true,
+      channelId: "111111111111111111",
+    });
+  });
+
+  it("fires EXACTLY ONCE per request, with the address and the amount", async () => {
+    const result = await notifyOwnerOfWithdrawalRequest(INPUT);
+
+    expect(discordMock.pingOwnerAboutWithdrawal).toHaveBeenCalledTimes(1);
+    const arg = discordMock.pingOwnerAboutWithdrawal.mock.calls[0][0];
+    expect(arg.requestId).toBe(INPUT.requestId);
+    // ⚠️ THE AMOUNT COMES OFF THE ROW, NOT FROM A FRESH BALANCE READ. The ping,
+    // the email and the record therefore cannot disagree about what was asked.
+    expect(arg.amountCents).toBe(INPUT.amountCents);
+    expect(arg.amountCredits).toBe("10.50");
+    // The decrypted address — the thing the owner types into PayPal.
+    expect(arg.paypalEmail).toBe("ed.itor@paypal.example.com");
+    expect(result.discordPinged).toBe(true);
+  });
+
+  it("the request id is the idempotency key, so a retry is the SAME ping", async () => {
+    await notifyOwnerOfWithdrawalRequest(INPUT);
+    await notifyOwnerOfWithdrawalRequest(INPUT);
+    const [a, b] = discordMock.pingOwnerAboutWithdrawal.mock.calls;
+    // Same key both times — `owner-alert` sends it to Discord as an
+    // `enforce_nonce` nonce, so the second is rejected there rather than
+    // becoming a second message about the same money.
+    expect(a[0].requestId).toBe(b[0].requestId);
+  });
+
+  it("a FAILED ping does not stop the email, and is REPORTED not swallowed", async () => {
+    discordMock.pingOwnerAboutWithdrawal.mockResolvedValue({
+      sent: false,
+      reason: "NO_OWNER_CHANNEL",
+      detail: "DISCORD_OWNER_ALERT_CHANNEL_ID is unset or is not a snowflake.",
+    });
+    const result = await notifyOwnerOfWithdrawalRequest(INPUT);
+
+    // The email still went out — two independent paths to the same owner.
+    expect(result.notified).toBe(true);
+    expect(outboxMock.enqueueEmail).toHaveBeenCalled();
+    // …and the miss is visible rather than silent.
+    expect(result.discordPinged).toBe(false);
+    expect(result.discordReason).toBe("NO_OWNER_CHANNEL");
+  });
+
+  it("no recipients configured does not stop the PING either", async () => {
+    recipientsMock.adminRecipients.mockResolvedValue([]);
+    const result = await notifyOwnerOfWithdrawalRequest(INPUT);
+    expect(result.notified).toBe(false);
+    expect(result.reason).toBe("NO_RECIPIENTS");
+    // The owner may still be reachable in Discord. Neither channel is allowed
+    // to suppress the other.
+    expect(discordMock.pingOwnerAboutWithdrawal).toHaveBeenCalledTimes(1);
+    expect(result.discordPinged).toBe(true);
+  });
+
+  it("an UNREADABLE destination pings nothing — there is nothing to pay to", async () => {
+    const result = await notifyOwnerOfWithdrawalRequest({
+      ...INPUT,
+      paypalEmailCiphertext: "not-decryptable",
+    });
+    expect(result.reason).toBe("DESTINATION_UNREADABLE");
+    expect(result.discordPinged).toBe(false);
+    expect(discordMock.pingOwnerAboutWithdrawal).not.toHaveBeenCalled();
   });
 });

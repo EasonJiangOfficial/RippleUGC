@@ -17,6 +17,7 @@ import {
   createGuildChannel,
   postChannelMessage,
   postChannelEmbed,
+  addGuildMemberRole,
   createMessageThread,
   postThreadMessage,
   fetchChannelMessage,
@@ -353,5 +354,64 @@ describe("fetchChannelMessage — U3 (reconciliation read for an ambiguous send)
     const out = await fetchChannelMessage("t", "999", "msg1");
     if (out.ok) throw new Error("unreachable");
     expect(out.failure.kind).toBe("not_found");
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════════════════
+/**
+ * `addGuildMemberRole` — owner 2026-08-14, *"an automation that assigns them an
+ * editor role"*.
+ */
+describe("addGuildMemberRole", () => {
+  it("PUTs to the member's role path with the bot token", async () => {
+    fetchMock.mockResolvedValue(res(null, 204));
+    const out = await addGuildMemberRole("bot-token", "g1", "u1", "r1");
+
+    expect(out.ok).toBe(true);
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(url).toBe(`${DISCORD_API}/guilds/g1/members/u1/roles/r1`);
+    expect(init.method).toBe("PUT");
+    expect(init.headers.Authorization).toBe("Bot bot-token");
+  });
+
+  it("reports a 403 as `forbidden` — an OPERATOR problem, not a member problem", async () => {
+    // The realistic failure: the bot's own role sits BELOW the editor role in
+    // the guild hierarchy. That must never be confused with "this person is not
+    // in the guild" (`not_found`), which is a statement about the human.
+    fetchMock.mockResolvedValue(res({ message: "Missing Permissions" }, 403));
+    const out = await addGuildMemberRole("bot-token", "g1", "u1", "r1");
+    expect(out.ok).toBe(false);
+    if (out.ok) throw new Error("unreachable");
+    expect(out.failure.kind).toBe("forbidden");
+  });
+
+  it("never throws — a network failure comes back as `unavailable`", async () => {
+    fetchMock.mockRejectedValue(new Error("socket hang up"));
+    const out = await addGuildMemberRole("bot-token", "g1", "u1", "r1");
+    expect(out.ok).toBe(false);
+    if (out.ok) throw new Error("unreachable");
+    expect(out.failure.kind).toBe("unavailable");
+  });
+});
+
+describe("postChannelMessage — the optional nonce", () => {
+  it("sends NO nonce by default, so every existing call site is byte-identical", async () => {
+    fetchMock.mockResolvedValue(res({ id: "m1" }));
+    await postChannelMessage("bot-token", "c1", "hi");
+    const body = JSON.parse(fetchMock.mock.calls[0][1].body);
+    expect(body).not.toHaveProperty("nonce");
+    expect(body).not.toHaveProperty("enforce_nonce");
+    // The mention allowlist is unconditional and unchanged.
+    expect(body.allowed_mentions).toEqual({ parse: [], users: [] });
+  });
+
+  it("sends `enforce_nonce` WITH the nonce, so Discord itself rejects a repeat", async () => {
+    fetchMock.mockResolvedValue(res({ id: "m1" }));
+    await postChannelMessage("bot-token", "c1", "hi", ["u1"], "wr_1");
+    const body = JSON.parse(fetchMock.mock.calls[0][1].body);
+    expect(body.nonce).toBe("wr_1");
+    expect(body.enforce_nonce).toBe(true);
+    // A nonce must not quietly disable the mention allowlist.
+    expect(body.allowed_mentions).toEqual({ parse: [], users: ["u1"] });
   });
 });

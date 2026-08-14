@@ -51,6 +51,19 @@ function summary(
     hasTaxForm: true,
     taxFormLabel: "W-8BEN",
     taxFormFiledAt: "2026-08-10T00:00:00.000Z",
+    // The DISCORD gate (owner 2026-08-14) defaults to SATISFIED for exactly the
+    // reason the tax gate above does: it is a new blocker in front of every
+    // pre-existing assertion in this file, and defaulting it closed would
+    // convert all of them into tests of the blocked state. Its own behaviour —
+    // "not a member" vs "we could not check" — has its own describe block.
+    discord: {
+      allowed: true,
+      reason: "member",
+      message: "You're in the Ripple Discord, so withdrawals are open to you.",
+      joinUrl: "https://discord.gg/KCC4QztBh",
+      actionLabel: "Open Discord",
+      userActionable: false,
+    },
     openRequest: null,
     ...overrides,
   };
@@ -282,7 +295,11 @@ describe("⛔ the copy never implies money is sending", () => {
             id: "wr_1",
             amountCents: 1050,
             amountCredits: "10.50",
+            // STORED vs SHOWN — the owner reads "Pending" (2026-08-14) while
+            // the database still holds REQUESTED. The label is serialised by
+            // the route, never re-derived in the component.
             status: "REQUESTED",
+            statusLabel: "Pending",
             paypalEmailMasked: "ed****@example.com",
             requestedAt: "2026-08-09T12:00:00.000Z",
           },
@@ -641,5 +658,270 @@ describe("the tax form card", () => {
     ).toBeTruthy();
     // The old certificate is still recorded — payments were made under it.
     expect(screen.getByText(/W-8BEN on file/i)).toBeTruthy();
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════════════════
+/**
+ * THE DISCORD GATE ON SCREEN (owner 2026-08-14).
+ *
+ * The property under test is NOT "a blocked editor sees a message" — it is that
+ * the screen says the RIGHT one. "Join the Discord" shown to somebody who has
+ * already joined, because OUR bot token is missing, is a false accusation
+ * attached to their pay, and a "Join" button they can click changes nothing.
+ */
+describe("the Discord gate", () => {
+  const NOT_A_MEMBER = {
+    allowed: false,
+    reason: "not_in_guild",
+    message: "Join the Ripple Discord with the account you connected, then request your withdrawal.",
+    joinUrl: "https://discord.gg/KCC4QztBh",
+    actionLabel: "Join the Discord",
+    userActionable: true,
+  };
+  const CANNOT_CHECK = {
+    allowed: false,
+    reason: "not_configured",
+    message: "Withdrawals are temporarily unavailable: the Discord check isn't set up on our side yet. Nothing you did.",
+    joinUrl: "https://discord.gg/KCC4QztBh",
+    actionLabel: "Join the Discord",
+    userActionable: false,
+  };
+
+  it("is INVISIBLE when the editor is in the guild", async () => {
+    stubFetch({ summary: () => summary() });
+    render(<EditorEarningsView />);
+    await screen.findByText("Available to withdraw");
+    expect(
+      screen.queryByTestId("editor-withdrawal-discord-gate"),
+    ).not.toBeInTheDocument();
+  });
+
+  it("blocks the button and offers the JOIN link to a non-member", async () => {
+    stubFetch({
+      summary: () => summary({ canRequest: false, discord: NOT_A_MEMBER }),
+    });
+    render(<EditorEarningsView />);
+    const gate = await screen.findByTestId("editor-withdrawal-discord-gate");
+    expect(gate).toHaveTextContent("Join the Ripple Discord");
+    // A real link they can act on…
+    const cta = screen.getByRole("link", { name: "Join the Discord" });
+    expect(cta).toHaveAttribute("href", "https://discord.gg/KCC4QztBh");
+    // …and the request button is off.
+    expect(screen.getByRole("button", { name: /Request \$/ })).toBeDisabled();
+  });
+
+  it("⚠️ SAYS 'WE COULD NOT CHECK' AND OFFERS NO BUTTON WHEN IT IS OUR FAULT", async () => {
+    stubFetch({
+      summary: () => summary({ canRequest: false, discord: CANNOT_CHECK }),
+    });
+    render(<EditorEarningsView />);
+    const gate = await screen.findByTestId("editor-withdrawal-discord-gate");
+
+    expect(gate).toHaveTextContent("temporarily unavailable");
+    expect(gate).toHaveTextContent("Nothing you did");
+    // ⛔ NO ACCUSATION, and nothing to click — clicking "Join" would not help
+    // somebody whose only problem is our missing bot token.
+    expect(gate).not.toHaveTextContent("Join the Ripple Discord with");
+    expect(screen.queryByRole("link", { name: "Join the Discord" })).toBeNull();
+    expect(gate).toHaveAttribute("data-user-actionable", "false");
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════════════════
+/**
+ * THE AMOUNT INPUT (owner 2026-08-14: *"also allow them to choose the amount
+ * the editor can withdrawl"*).
+ *
+ * The screen used to be all-or-nothing: one button reading "Request $0.00".
+ * The contract now is that the box DEFAULTS to everything (so the old
+ * behaviour is still one click), the BUTTON LABEL FOLLOWS THE BOX, and what is
+ * posted is the STRING the editor typed — never a number, never clamped here.
+ */
+describe("choosing the amount", () => {
+  it("defaults to the whole available balance", async () => {
+    stubFetch({ summary: () => summary() });
+    render(<EditorEarningsView />);
+    const input = (await screen.findByLabelText(
+      "How much (credits)",
+    )) as HTMLInputElement;
+    expect(input.value).toBe("14.00");
+    expect(screen.getByRole("button", { name: /Request \$14\.00/ })).toBeEnabled();
+  });
+
+  it("the BUTTON LABEL follows the box — they can never disagree", async () => {
+    stubFetch({ summary: () => summary() });
+    render(<EditorEarningsView />);
+    const input = await screen.findByLabelText("How much (credits)");
+    fireEvent.change(input, { target: { value: "10.50" } });
+    // A button that says one number while the box says another is how somebody
+    // asks for the wrong amount.
+    expect(screen.getByRole("button", { name: /Request \$10\.50/ })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Request \$14\.00/ })).toBeNull();
+  });
+
+  it("POSTS THE TYPED STRING — not a number, and not clamped in the browser", async () => {
+    const { calls } = stubFetch({
+      summary: () => summary(),
+      postWithdrawal: {
+        status: 201,
+        body: {
+          request: {
+            id: "wr_1",
+            amountCents: 1050,
+            amountCredits: "10.50",
+            status: "REQUESTED",
+            paypalEmailMasked: "ed****@example.com",
+            requestedAt: "2026-08-14T12:00:00.000Z",
+          },
+          ownerNotified: true,
+        },
+      },
+    });
+    render(<EditorEarningsView />);
+    const input = await screen.findByLabelText("How much (credits)");
+    fireEvent.change(input, { target: { value: "10.50" } });
+    fireEvent.click(screen.getByRole("button", { name: /Request \$10\.50/ }));
+
+    await waitFor(() => {
+      const post = calls.find((c) => c.method === "POST");
+      expect(post?.body).toEqual({ amountCredits: "10.50" });
+      // ⚠️ A STRING. `{ amountCredits: 10.5 }` would be a float on the wire,
+      // which the server refuses on purpose.
+      expect(typeof (post?.body as { amountCredits: unknown }).amountCredits).toBe(
+        "string",
+      );
+    });
+  });
+
+  it("does NOT clamp an over-ceiling figure — the server's refusal is the message", async () => {
+    // A browser that silently rewrote 999 to 14.00 would hide the reason the
+    // editor actually needs to read.
+    const { calls } = stubFetch({
+      summary: () => summary(),
+      postWithdrawal: {
+        status: 400,
+        body: {
+          error: "You asked for 999.00 credits but only 14.00 is available right now.",
+          refusal: "ABOVE_AVAILABLE",
+          ...summary(),
+        },
+      },
+    });
+    render(<EditorEarningsView />);
+    const input = await screen.findByLabelText("How much (credits)");
+    fireEvent.change(input, { target: { value: "999" } });
+    fireEvent.click(screen.getByRole("button", { name: /Request \$999/ }));
+
+    await waitFor(() => {
+      expect(calls.find((c) => c.method === "POST")?.body).toEqual({
+        amountCredits: "999",
+      });
+    });
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "only 14.00 is available",
+    );
+  });
+
+  it("the input is DISABLED while the gate is shut", async () => {
+    stubFetch({
+      summary: () =>
+        summary({
+          canRequest: false,
+          discord: {
+            allowed: false,
+            reason: "not_in_guild",
+            message: "Join the Ripple Discord.",
+            joinUrl: "https://discord.gg/KCC4QztBh",
+            actionLabel: "Join the Discord",
+            userActionable: true,
+          },
+        }),
+    });
+    render(<EditorEarningsView />);
+    expect(await screen.findByLabelText("How much (credits)")).toBeDisabled();
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════════════════
+/**
+ * AN OPEN REQUEST READS "Pending" (owner 2026-08-14).
+ *
+ * The word comes from the SERVER (`statusLabel`), never from a mapping in this
+ * component — that is what stops this card and the admin queue calling one row
+ * two different things. The stored value stays REQUESTED.
+ */
+describe("the pending request", () => {
+  function pending(over: Record<string, unknown> = {}) {
+    return summary({
+      availableCents: 2500,
+      availableCredits: "25.00",
+      recordedCents: 4000,
+      committedCents: 1500,
+      canRequest: false,
+      openRequest: {
+        id: "wr_1",
+        amountCents: 1500,
+        amountCredits: "15.00",
+        status: "REQUESTED",
+        statusLabel: "Pending",
+        paypalEmailMasked: "ed****@example.com",
+        requestedAt: "2026-08-14T12:00:00.000Z",
+      },
+      ...over,
+    });
+  }
+
+  it("shows the SERVER's label, not a word of its own", async () => {
+    stubFetch({ summary: () => pending() });
+    render(<EditorEarningsView />);
+    const panel = await screen.findByTestId("editor-withdrawal-open-request");
+    expect(panel).toHaveTextContent("Pending");
+    // ⛔ The STORED value is never shown to a human.
+    expect(panel).not.toHaveTextContent("REQUESTED");
+  });
+
+  it("renders whatever label the server sends — it does not re-derive it", async () => {
+    // Proof the component is not mapping REQUESTED -> "Pending" locally: change
+    // only the label and the screen follows.
+    stubFetch({
+      summary: () =>
+        pending({
+          openRequest: {
+            id: "wr_1",
+            amountCents: 1500,
+            amountCredits: "15.00",
+            status: "REQUESTED",
+            statusLabel: "Awaiting payment",
+            paypalEmailMasked: "ed****@example.com",
+            requestedAt: "2026-08-14T12:00:00.000Z",
+          },
+        }),
+    });
+    render(<EditorEarningsView />);
+    expect(
+      await screen.findByTestId("editor-withdrawal-open-request"),
+    ).toHaveTextContent("Awaiting payment");
+  });
+
+  it("shows what is HELD BACK and what is still available", async () => {
+    stubFetch({ summary: () => pending() });
+    render(<EditorEarningsView />);
+    const panel = await screen.findByTestId("editor-withdrawal-open-request");
+    // The honest arithmetic: 40 earned, 15 committed, 25 left.
+    expect(panel).toHaveTextContent("$15.00 of your balance is held");
+    expect(panel).toHaveTextContent("$25.00 is available");
+  });
+
+  it("⚠️ OFFERS NO SECOND REQUEST, and says WHY — not a dead button", async () => {
+    stubFetch({ summary: () => pending() });
+    render(<EditorEarningsView />);
+    const panel = await screen.findByTestId("editor-withdrawal-open-request");
+
+    expect(panel).toHaveTextContent("only have one request open at a time");
+    // The form is REPLACED, not disabled beside it: a greyed-out button with no
+    // explanation reads as a broken product.
+    expect(screen.queryByLabelText("How much (credits)")).toBeNull();
+    expect(screen.queryByRole("button", { name: /Request \$/ })).toBeNull();
   });
 });

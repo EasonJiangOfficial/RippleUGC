@@ -188,3 +188,58 @@ export const DISCORD_COMMAND_DEFINITIONS: readonly DiscordCommandDefinition[] = 
     dm_permission: false,
   },
 ] as const;
+
+// ═══════════════════════════════════════════════════════════════════════════
+/**
+ * ─── `/paid` — A SEPARATE SURFACE, ON PURPOSE ──────────────────────────────
+ *
+ * Owner, 2026-08-14: *"when they hit request turn it to pending until I've done
+ * a slash paid command in the discord channel with the editor"*, and — the
+ * scoping decision that makes this its own array — *"remind and note are on
+ * community and brand side only and those work, /paid is only for the ripple
+ * ugc discord server"*.
+ *
+ * ⛔ IT IS DELIBERATELY **NOT** IN `DISCORD_COMMAND_DEFINITIONS` ABOVE.
+ * Registration is a bulk PUT of a whole array to one target, and those three
+ * commands are registered against BRAND and COMMUNITY guilds. Adding `/paid` to
+ * that array would publish a payout-settlement command into every server the
+ * bot is in — in front of every brand and every community — which is precisely
+ * the failure this split prevents. `/remind` and `/note` work today and their
+ * registration is untouched by this file's addition.
+ *
+ * ⚠️ REGISTRATION SCOPE IS NOT AUTHORISATION. Keeping the command out of other
+ * guilds' pickers only controls VISIBILITY. Nothing stops a crafted interaction
+ * arriving from elsewhere, so `lib/discord/commands/paid.ts` independently
+ * re-checks the guild, the caller's Ripple admin rights, and the channel
+ * mapping on every single call. This array is defence in depth, not the fence.
+ *
+ * NO `creator:`-style option, and no editor option at all: WHO is being paid
+ * comes from the CHANNEL (the private editor channel the provisioning sweep
+ * created), never from something the caller types. An option would be a way to
+ * name somebody else's withdrawal.
+ */
+export const PAID_COMMAND_NAME = "paid";
+/** `/paid`'s optional free-text reference (a PayPal transaction id, a date). */
+export const REFERENCE_OPTION = "reference";
+
+export const RIPPLE_ONLY_COMMAND_DEFINITIONS: readonly DiscordCommandDefinition[] = [
+  {
+    name: PAID_COMMAND_NAME,
+    description: "Mark this editor's pending withdrawal as paid (owner only)",
+    type: APPLICATION_COMMAND_TYPE_CHAT_INPUT,
+    options: [
+      {
+        type: COMMAND_OPTION_TYPE_STRING,
+        name: REFERENCE_OPTION,
+        description: "Optional: PayPal transaction id or a note for the record",
+        required: false,
+        max_length: 200,
+      },
+    ],
+    // `dm_permission: false` for the same reason `/trending` sets it: the
+    // editor is resolved FROM THE CHANNEL, and a DM has no editor channel to
+    // resolve. A DM invocation would refuse anyway; this keeps it out of the
+    // picker there too.
+    dm_permission: false,
+  },
+] as const;

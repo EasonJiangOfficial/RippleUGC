@@ -183,6 +183,68 @@ export function discordCommunityInviteUrl(): string {
 }
 
 /**
+ * ─── The EDITOR half (owner 2026-08-14) ────────────────────────────────────
+ *
+ * Owner, verbatim: *"there should be an automation that assigns them an editor
+ * role and creates a private chat under the editor category"*.
+ *
+ * BOTH are ids only an operator knows, so BOTH are config and NEITHER has a
+ * default. Absent = that half of the automation is skipped and says so; it
+ * never guesses a snowflake, because a wrong role id is a permission grant to
+ * the wrong people and a wrong category id files private channels somewhere
+ * the wrong people can read.
+ *
+ * They are deliberately NOT in DISCORD_PROVISIONING_ENV_VARS: the member
+ * support/editing channels must keep working on a deployment that has not set
+ * up an editor role yet. This is an ADDITIVE upgrade to the sweep, not a new
+ * precondition for it.
+ */
+export function discordEditorRoleId(): string | null {
+  const raw = readTrimmed("DISCORD_EDITOR_ROLE_ID");
+  return isSnowflake(raw) ? raw : null;
+}
+
+/** Category (channel type 4) that editor channels are filed under. */
+export function discordEditorCategoryId(): string | null {
+  const raw = readTrimmed("DISCORD_EDITOR_CATEGORY_ID");
+  return isSnowflake(raw) ? raw : null;
+}
+
+/**
+ * ─── The OWNER-ONLY alert channel (owner 2026-08-14) ───────────────────────
+ *
+ * Owner, verbatim: *"when the editor hits the request button it should ping me
+ * in the discord, their paypal email, and how much I owe them"*.
+ *
+ * ⚠️ THIS CHANNEL RECEIVES AN EDITOR'S REAL PAYPAL ADDRESS. That is PII, and
+ * the destination is therefore an EXPLICIT operator decision with NO default
+ * and NO fallback. There is no "well, post it in the community channel" path:
+ * unset means the ping is skipped and the omission is reported, because the
+ * only thing worse than the owner missing a Discord ping is several hundred
+ * editors reading each other's payout addresses. The owner still gets the
+ * email (`lib/editor/withdrawal-notify.ts`) either way.
+ *
+ * ⛔ NOTHING IN THIS REPO CAN VERIFY A DISCORD CHANNEL'S PERMISSIONS OFFLINE.
+ * What CAN be verified is that the operator has not pointed it at a channel
+ * this product itself creates for members — see
+ * `lib/discord/owner-alert.ts`'s `assertNotAMemberVisibleChannel`.
+ */
+export function discordOwnerAlertChannelId(): string | null {
+  const raw = readTrimmed("DISCORD_OWNER_ALERT_CHANNEL_ID");
+  return isSnowflake(raw) ? raw : null;
+}
+
+/**
+ * The owner's own Discord user id, so the ping is an actual @mention rather
+ * than a message he has to notice. OPTIONAL: without it the message still
+ * lands in the owner-only channel, it just does not light up his client.
+ */
+export function discordOwnerUserId(): string | null {
+  const raw = readTrimmed("DISCORD_OWNER_USER_ID");
+  return isSnowflake(raw) ? raw : null;
+}
+
+/**
  * ─── The PER-USER identity link (a THIRD config set) ───────────────────────
  *
  * The two sets above answer "can the bot look a member up?" and "can it

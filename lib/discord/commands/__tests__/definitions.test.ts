@@ -243,3 +243,60 @@ describe("registration ↔ handler agreement (derived from the definitions)", ()
     }
   });
 });
+
+// ═══════════════════════════════════════════════════════════════════════════
+/**
+ * ⛔ THE TWO SURFACES STAY SEPARATE.
+ *
+ * Owner, 2026-08-14: *"remind and note are on community and brand side only and
+ * those work, /paid is only for the ripple ugc discord server"*. The split is
+ * load-bearing: registration is a bulk PUT per target, so merging the arrays
+ * would publish a payout-settlement command to every brand and community.
+ */
+describe("the Ripple-only surface", () => {
+  it("holds /paid, and the shared surface does NOT", async () => {
+    const { RIPPLE_ONLY_COMMAND_DEFINITIONS, PAID_COMMAND_NAME } = await import(
+      "../definitions"
+    );
+    expect(RIPPLE_ONLY_COMMAND_DEFINITIONS.map((d) => d.name)).toEqual([
+      PAID_COMMAND_NAME,
+    ]);
+    expect(DISCORD_COMMAND_DEFINITIONS.map((d) => d.name)).not.toContain(
+      PAID_COMMAND_NAME,
+    );
+  });
+
+  it("the two arrays share NO command name at all", async () => {
+    const { RIPPLE_ONLY_COMMAND_DEFINITIONS } = await import("../definitions");
+    const shared = new Set(DISCORD_COMMAND_DEFINITIONS.map((d) => d.name));
+    for (const d of RIPPLE_ONLY_COMMAND_DEFINITIONS) {
+      expect(shared.has(d.name), `${d.name} is in BOTH arrays`).toBe(false);
+    }
+  });
+
+  it("its commands obey the same Discord rules as the shared ones", async () => {
+    const { RIPPLE_ONLY_COMMAND_DEFINITIONS } = await import("../definitions");
+    for (const d of RIPPLE_ONLY_COMMAND_DEFINITIONS) {
+      expect(d.name).toMatch(/^[a-z][a-z0-9_-]{0,31}$/);
+      expect(d.description.length).toBeGreaterThan(0);
+      expect(d.description.length).toBeLessThanOrEqual(100);
+      // Required options must precede optional ones or Discord rejects the PUT.
+      const firstOptional = d.options.findIndex((o) => !o.required);
+      if (firstOptional !== -1) {
+        expect(d.options.slice(firstOptional).every((o) => !o.required)).toBe(true);
+      }
+    }
+  });
+
+  it("takes NO editor/creator option — WHO is paid comes from the channel", async () => {
+    const { RIPPLE_ONLY_COMMAND_DEFINITIONS } = await import("../definitions");
+    const names = RIPPLE_ONLY_COMMAND_DEFINITIONS.flatMap((d) =>
+      d.options.map((o) => o.name),
+    );
+    // An option naming the payee would be a way to settle SOMEONE ELSE'S
+    // withdrawal from a channel you are allowed to stand in.
+    expect(names).not.toContain("creator");
+    expect(names).not.toContain("editor");
+    expect(names).not.toContain("user");
+  });
+});

@@ -38,9 +38,25 @@
  * suffix is what keeps dedupe correct across several admins (one shared key
  * would deliver to only the first).
  *
+ * ═══ AND A DISCORD PING, ALONGSIDE THE EMAIL (owner 2026-08-14) ════════════
+ * Verbatim: *"when the editor hits the request button it should ping me in the
+ * discord, their paypal email, and how much I owe them"*.
+ *
+ * It is an ADDITION, not a replacement: the email stays exactly as it was, so a
+ * deployment with no Discord config loses nothing. Both carry the same three
+ * facts, and both read `input.amountCents` — the figure SNAPSHOTTED ON THE ROW
+ * by `requestEditorWithdrawal`, never a freshly-derived balance, so the ping,
+ * the email and the record cannot disagree about what the editor asked for.
+ *
+ * ⚠️ THE PING CARRIES THE SAME PLAINTEXT PAYPAL ADDRESS THE EMAIL DOES, so it
+ * is subject to the same rule and a stricter destination: an owner-only channel
+ * that an operator names explicitly, with NO default and NO fallback. All of
+ * that lives in `lib/discord/owner-alert.ts`; this file only decides WHEN.
+ *
  * ⚠️ NOTHING IN THIS FILE MOVES MONEY, and it imports no payout rail.
  */
 import { enqueueEmail } from "@/lib/email/outbox";
+import { pingOwnerAboutWithdrawal } from "@/lib/discord/owner-alert";
 import { adminRecipients } from "@/lib/admin-recipients";
 import { notifyAdminsInApp } from "@/lib/notify-admins";
 import { appUrl } from "@/lib/email/app-url";
@@ -68,6 +84,14 @@ export interface NotifyOwnerOfWithdrawalResult {
   readonly recipientCount: number;
   /** Present when `notified` is false — why the owner was not emailed. */
   readonly reason?: "NO_RECIPIENTS" | "ENQUEUE_FAILED" | "DESTINATION_UNREADABLE";
+  /**
+   * Whether the Discord ping went out. INDEPENDENT of `notified`: the two
+   * channels fail for different reasons and either one arriving is enough for
+   * the owner to act, so neither is allowed to suppress the other.
+   */
+  readonly discordPinged: boolean;
+  /** Present when `discordPinged` is false — why not. */
+  readonly discordReason?: string;
 }
 
 /**
@@ -97,10 +121,34 @@ export async function notifyOwnerOfWithdrawalRequest(
       notified: false,
       recipientCount: 0,
       reason: "DESTINATION_UNREADABLE",
+      // No address means nothing useful to ping WITH — the owner cannot pay
+      // somebody without a destination, and a Discord message saying so would
+      // just be a second copy of a log line he cannot act on.
+      discordPinged: false,
+      discordReason: "DESTINATION_UNREADABLE",
     };
   }
 
-  const recipients = await adminRecipients().catch(() => [] as string[]);
+  // Both notification channels start together. The Discord ping never throws
+  // (see lib/discord/owner-alert.ts) and never blocks the email: they are
+  // independent paths to the same owner, and one being misconfigured must not
+  // cost him the other.
+  const [recipients, discord] = await Promise.all([
+    adminRecipients().catch(() => [] as string[]),
+    pingOwnerAboutWithdrawal({
+      requestId: input.requestId,
+      editorName: input.editorName,
+      editorEmail: input.editorEmail,
+      paypalEmail,
+      // THE COMMITTED FIGURE off the request row — see the header. Not a
+      // balance, not a re-derivation.
+      amountCents: input.amountCents,
+      amountCredits: formatCredits(input.amountCents),
+    }),
+  ]);
+  const discordOutcome = discord.sent
+    ? { discordPinged: true as const }
+    : { discordPinged: false as const, discordReason: discord.reason };
 
   // The in-app notification is raised regardless of the email outcome — it is
   // the fallback signal when no recipient address resolves. Best-effort by
@@ -121,7 +169,7 @@ export async function notifyOwnerOfWithdrawalRequest(
   if (recipients.length === 0) {
     // `adminRecipients()` already logs the misconfiguration. Reported rather
     // than thrown: the request row exists and the admin queue still shows it.
-    return { notified: false, recipientCount: 0, reason: "NO_RECIPIENTS" };
+    return { notified: false, recipientCount: 0, reason: "NO_RECIPIENTS", ...discordOutcome };
   }
 
   const { subject, html } = buildEditorWithdrawalRequestEmail({
@@ -162,7 +210,8 @@ export async function notifyOwnerOfWithdrawalRequest(
       notified: false,
       recipientCount: recipients.length,
       reason: "ENQUEUE_FAILED",
+      ...discordOutcome,
     };
   }
-  return { notified: true, recipientCount: enqueued };
+  return { notified: true, recipientCount: enqueued, ...discordOutcome };
 }

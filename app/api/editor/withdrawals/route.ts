@@ -16,10 +16,22 @@
  *
  * ═══ SCOPED TO THE SESSION EDITOR ══════════════════════════════════════════
  * `requireEditor()` resolves the acting editor from the SESSION and that id is
- * the only one used. There is no request body on POST at all — nothing a caller
- * sends can change WHO is paid or HOW MUCH (the amount is the derived balance,
- * not a client figure). An editor cannot request a different amount than they
- * have earned, because the amount is never an input.
+ * the only one used. Nothing a caller sends can change WHO is paid.
+ *
+ * ⚠️ HOW MUCH *IS* NOW AN INPUT (owner 2026-08-14: *"also allow them to choose
+ * the amount the editor can withdrawl"*), and that changes the threat model of
+ * this handler, so it is stated plainly: `amountCredits` is a CLIENT FIGURE and
+ * is treated as one. It is not trusted, it is not clamped, and it is not
+ * rounded. It is handed to `requestEditorWithdrawal`, which re-reads the
+ * balance from the database and re-checks the floor, the ceiling and the
+ * precision on the server before anything is written — the input box on the
+ * screen is a convenience, and this route is not where the rules live. An
+ * editor still cannot request more than they have earned, because the CEILING
+ * is the derived balance and never the posted number.
+ *
+ * ⚠️ AND IT IS A STRING, NOT A NUMBER. `{"amountCredits":"15.50"}`. JSON parses
+ * a bare 15.50 into a float, and this lane refuses to launder one — see
+ * `parseWithdrawalAmountCredits`.
  *
  * ═══ RATE LIMIT ════════════════════════════════════════════════════════════
  * A modest per-editor cap on POST. It is NOT a money guard — the money guards
@@ -35,8 +47,10 @@ import { requireEditor } from "@/lib/editor/auth";
 import { routeHandler } from "@/lib/api/json-boundary";
 import { checkRateLimit } from "@/lib/rate-limit";
 import {
+  editorWithdrawalStatusLabel,
   getEditorWithdrawalSummary,
   requestEditorWithdrawal,
+  type EditorWithdrawalRefusal,
 } from "@/lib/editor/withdrawal";
 import { notifyOwnerOfWithdrawalRequest } from "@/lib/editor/withdrawal-notify";
 
@@ -66,12 +80,33 @@ function summaryBody(
     hasTaxForm: summary.hasTaxForm,
     taxFormLabel: summary.taxFormLabel,
     taxFormFiledAt: summary.taxFormFiledAt?.toISOString() ?? null,
+    // ⚠️ THE DISCORD GATE, WHOLE. `allowed` alone would make the screen say
+    // "join the Discord" to an editor who HAS joined but whose membership we
+    // could not check — `reason` + `userActionable` are what let the card say
+    // "this is on us" instead. No token, no guild id, no ids of any kind: the
+    // payload is a decision, a sentence, and a public invite link.
+    discord: {
+      allowed: summary.discord.allowed,
+      reason: summary.discord.reason,
+      message: summary.discord.message,
+      joinUrl: summary.discord.joinUrl,
+      actionLabel: summary.discord.actionLabel,
+      userActionable: summary.discord.userActionable,
+    },
     openRequest: summary.openRequest
       ? {
           id: summary.openRequest.id,
           amountCents: summary.openRequest.amountCents,
           amountCredits: summary.openRequest.amountCredits,
           status: summary.openRequest.status,
+          // ⚠️ THE LABEL IS DERIVED SERVER-SIDE, ONCE. Owner 2026-08-14 wants
+          // to read "Pending"/"Paid"; the STORED values stay REQUESTED/SETTLED
+          // (a CHECK constraint bounds them). Serialising the label rather than
+          // letting each screen map it is what stops the editor's card and the
+          // admin queue showing different words for the same row — and it keeps
+          // lib/editor/withdrawal.ts (which imports prisma) out of the browser
+          // bundle.
+          statusLabel: editorWithdrawalStatusLabel(summary.openRequest.status),
           paypalEmailMasked: summary.openRequest.paypalEmailMasked,
           requestedAt: summary.openRequest.requestedAt.toISOString(),
         }
@@ -105,14 +140,32 @@ async function postHandler(req: Request) {
       { status: 429, headers: { "Retry-After": String(limit.retryAfterSec) } },
     );
   }
-  // The request body is deliberately never read. See the header.
-  void req;
+  // ONE field is read, and only one. A body that is absent, empty, or not JSON
+  // is not an error: it means "the whole balance", which is what this endpoint
+  // did before the amount existed and what every older client still sends.
+  let amountCredits: string | null = null;
+  try {
+    const body: unknown = await req.json();
+    if (body && typeof body === "object") {
+      const raw = (body as { amountCredits?: unknown }).amountCredits;
+      // Only a STRING is accepted. A number is REFUSED rather than coerced:
+      // `JSON.parse('{"amountCredits":10.005}')` has already produced a float
+      // by the time it reaches here, so `String(raw)` would be laundering it.
+      // `parseWithdrawalAmountCredits` gives the editor the real reason.
+      if (raw !== undefined && raw !== null) amountCredits = typeof raw === "string" ? raw : "";
+    }
+  } catch {
+    // No body / malformed JSON -> the whole balance. See above.
+  }
 
-  const result = await requestEditorWithdrawal(userId);
+  const result = await requestEditorWithdrawal(userId, { amountCredits });
   if (!result.ok) {
-    // 409 for "you already asked" (a state conflict); 400 for the three the
-    // editor can fix themselves — no destination, no tax form, not enough yet.
-    const status = result.refusal === "ALREADY_OPEN" ? 409 : 400;
+    // 409 for "you already asked" (a state CONFLICT the editor cannot fix by
+    // editing the request); 400 for everything else, all of which is either
+    // something the editor can fix (destination, tax form, Discord, a bad
+    // amount) or something they must wait out.
+    const CONFLICT: readonly EditorWithdrawalRefusal[] = ["ALREADY_OPEN"];
+    const status = CONFLICT.includes(result.refusal) ? 409 : 400;
     return NextResponse.json(
       {
         error: result.error,
@@ -150,10 +203,15 @@ async function postHandler(req: Request) {
         amountCents: result.request.amountCents,
         amountCredits: result.request.amountCredits,
         status: result.request.status,
+        statusLabel: editorWithdrawalStatusLabel(result.request.status),
         paypalEmailMasked: result.request.paypalEmailMasked,
         requestedAt: result.request.requestedAt.toISOString(),
       },
       ownerNotified: notified.notified,
+      // Reported for the same reason `ownerNotified` is: "the owner never saw
+      // it" must be visible rather than silent. The editor's request is
+      // committed either way — this is diagnostics, not a status they act on.
+      ownerPingedOnDiscord: notified.discordPinged,
       ...summaryBody(summary),
     },
     { status: 201 },
