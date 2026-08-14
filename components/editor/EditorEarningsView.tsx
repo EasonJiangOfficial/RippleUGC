@@ -165,13 +165,21 @@ export function EditorEarningsView() {
    * is enough — no token is needed, because there is no newer request to lose
    * a race to, only a dead component to avoid writing into.
    */
+  /**
+   * ⚠️ THE SETUP LINE IS LOAD-BEARING, NOT NOISE. React Strict Mode runs every
+   * effect mount -> unmount -> remount in development. A teardown-only effect
+   * (`() => () => { mounted.current = false }`) latches FALSE on that simulated
+   * unmount and nothing ever restores it, so `load()` would silently never
+   * commit and this page would sit on its spinner forever in dev. Re-arming on
+   * every mount is what makes the flag survive the double-invoke.
+   */
   const mounted = useRef(true);
-  useEffect(
-    () => () => {
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
       mounted.current = false;
-    },
-    [],
-  );
+    };
+  }, []);
 
   const load = useCallback(async () => {
     try {
