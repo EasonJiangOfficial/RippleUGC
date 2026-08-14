@@ -3,8 +3,16 @@
 /**
  * EditorQueueView — the /editor/queue surface (Ultra Inc 6b). Two sections:
  *   1. "Available to claim" — the org-wide pool, each row an Uber-accept button.
- *   2. "My active edits"    — this editor's claimed tasks, a "Done — uploaded to
- *      READY" button, and the persisted VA revision note when present.
+ *   2. "My active pool edits" — this editor's claimed tasks, a "Done — uploaded
+ *      to READY" button, and the persisted VA revision note when present.
+ *
+ * ⚠️ "POOL" IS LOAD-BEARING IN THAT NAME, NOT DECORATION. This surface counts
+ * `EditTask` rows ONLY. An editor can simultaneously hold `EditRequest` jobs
+ * from /editor/marketplace — a different table, a different lifecycle, a
+ * different delivery mechanism — and this page will report zero while the
+ * marketplace reports two. Both are correct. The section that used to be called
+ * "My active edits" read as a claim about ALL of an editor's work, which is the
+ * exact confusion the owner hit; see the comment at that section.
  *
  * MONEY-FREE: renders only the pool-queue whitelist. The RAW clip lives in the
  * creator's Drive RAW folder (never imported) — the row links to the editor
@@ -32,6 +40,8 @@ import { AlertTriangle, Clapperboard, ExternalLink, Film, Inbox } from "lucide-r
 import { Button } from "@/components/ui/Button";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
+import { EditorClaimedJobsPanel } from "@/components/editor/EditorMarketplaceBoard";
+import { useEditorRequests } from "@/components/editor/EditorMarketplaceView";
 import type { EditorPoolQueue, EditorPoolRow } from "@/lib/editor/pool-queue";
 
 type PendingMap = Record<string, boolean>;
@@ -39,6 +49,14 @@ type PendingMap = Record<string, boolean>;
 export function EditorQueueView() {
   const [queue, setQueue] = useState<EditorPoolQueue | null>(null);
   const [loading, setLoading] = useState(true);
+  /**
+   * ⚠️ A SECOND, SEPARATE QUERY — ON PURPOSE, NOT AN OVERSIGHT.
+   * `EditTask` (this page's original pool) and `EditRequest` (the marketplace)
+   * are different tables with different lifecycles and different delivery
+   * mechanisms. Owner asked for both on one PAGE; that is not the same as one
+   * LIST, and merging the reads is what would start blurring them.
+   */
+  const marketplace = useEditorRequests();
   const [pending, setPending] = useState<PendingMap>({});
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
@@ -94,8 +112,10 @@ export function EditorQueueView() {
       <header>
         <h1 className="text-heading-1 text-themed">Editor queue</h1>
         <p className="mt-2 max-w-2xl text-body text-themed-muted">
-          Claim a video from the shared pool, edit it, then upload the cut to the
-          Drive READY folder.
+          Everything you have in flight, in one place. Assigned work is delivered
+          to the creator&apos;s Drive folder; marketplace jobs are delivered by
+          uploading the cut here. The two are different kinds of work and are
+          kept apart below.
         </p>
       </header>
 
@@ -126,12 +146,40 @@ export function EditorQueueView() {
         )}
       </section>
 
-      <section className="flex flex-col gap-3">
-        <SectionHead label="My active edits" count={claimed.length} />
+      <section data-testid="editor-queue-assigned" className="flex flex-col gap-3">
+        {/*
+          ⚠️ "ASSIGNED WORK", NOT "MY ACTIVE EDITS" — AND THE NAME WAS THE WHOLE
+          BUG. Owner screenshotted this page reading "MY ACTIVE EDITS (0) — You
+          have no active edits" at the same moment /editor/marketplace read
+          "2 OF 6 ACTIVE JOBS". Both numbers were correct; they count DIFFERENT
+          TABLES, and the old name claimed a scope it did not have.
+
+          Owner's ruling: *"que shows both of them"*. So both now render on this
+          page — as TWO SECTIONS, never one list:
+
+            THIS section    `EditTask` (lib/editor/pool-queue.ts →
+                            prisma.editTask). Cron-minted from planner rows,
+                            delivered by dropping a file into the creator's
+                            Drive READY folder, MONEY-FREE. ⚠️ NO upload
+                            affordance and NO countdown belong here: nothing can
+                            take one of these away from the editor on a timer.
+            NEXT section    `EditRequest` (lib/editor/request-queue.ts →
+                            prisma.editRequest). The creator PAID 4 credits, it
+                            is delivered by presigned upload, and a Q14 timeout
+                            CAN cancel it and refund them.
+
+          The section names must stay hard to confuse — "Assigned work" vs
+          "Marketplace jobs" — because two similar names is the failure mode
+          this whole change exists to fix.
+        */}
+        <SectionHead label="Assigned work" count={claimed.length} />
         {claimed.length === 0 ? (
-          <div className="surface-card flex items-center gap-3 p-5 text-body-sm text-themed-muted">
+          <div
+            data-testid="editor-queue-assigned-empty"
+            className="surface-card flex items-center gap-3 p-5 text-body-sm text-themed-muted"
+          >
             <Film className="h-5 w-5 shrink-0" aria-hidden="true" />
-            You have no active edits.
+            No assigned work right now. Claim one from the pool above.
           </div>
         ) : (
           claimed.map((row) => (
@@ -145,6 +193,19 @@ export function EditorQueueView() {
           ))
         )}
       </section>
+
+      {/* THE MARKETPLACE HALF. A separate component over a separate query, with
+          its own heading, its own empty state and its own delivery contract —
+          see `EditorClaimedJobsPanel`. */}
+      <EditorClaimedJobsPanel
+        rows={marketplace.queue?.claimed ?? []}
+        capacity={marketplace.queue?.capacity}
+        loading={marketplace.loading}
+        loadError={marketplace.loadError}
+        onDeliver={marketplace.onDeliver}
+        onLoadAssets={marketplace.onLoadAssets}
+        onRefresh={marketplace.refresh}
+      />
     </div>
   );
 }

@@ -46,6 +46,7 @@ vi.mock("@/lib/toast-context", () => ({
 import { ComposerAssetsStep } from "@/components/posts/composer/ComposerAssetsStep";
 import type { EditRequestGateDto } from "@/components/editing/edit-request-dto";
 import {
+  EditorClaimedJobsPanel,
   EditorMarketplaceBoard,
   type EditorMarketplaceQueueDto,
   type EditorRequestDto,
@@ -496,6 +497,23 @@ const BUNDLE = {
   ],
 };
 
+/**
+ * ⚠️ THE MATERIAL, THE BRIEF AND THE DELIVERY ALL MOVED INTO THE JOB SLIDE-OUT.
+ *
+ * Owner asked for a slide-out that shows the reference video AND "a place to
+ * upload the final video"; putting the downloads on the card and the upload in
+ * the panel would have split one task across two surfaces, and left two upload
+ * affordances to keep in step. So the claimed CARD is now compact and every
+ * working control lives one click away, in the panel.
+ *
+ * Nothing about WHAT is asserted below changed — only that the job is opened
+ * first. The security rule is unchanged and still asserted: a POOL row offers
+ * no download control at all, in the panel or out of it.
+ */
+async function openJob(user: ReturnType<typeof userEvent.setup>) {
+  await user.click(screen.getAllByTestId("editor-open-job")[0]!);
+}
+
 describe("the editor downloads the material ONLY once they hold the job", () => {
   it("offers no download control on a POOL row", () => {
     // "when they take the job" is the security requirement, and the UI must not
@@ -520,8 +538,8 @@ describe("the editor downloads the material ONLY once they hold the job", () => 
     const user = userEvent.setup();
     const onLoadAssets = vi.fn(async () => BUNDLE);
     render(
-      <EditorMarketplaceBoard
-        queue={queue({ claimed: [editorRow()] })}
+      <EditorClaimedJobsPanel
+        rows={[editorRow()]}
         onLoadAssets={onLoadAssets}
       />,
     );
@@ -529,6 +547,7 @@ describe("the editor downloads the material ONLY once they hold the job", () => 
     expect(onLoadAssets).not.toHaveBeenCalled();
     expect(screen.queryByTestId("editor-asset-download")).toBeNull();
 
+    await openJob(user);
     await user.click(screen.getByTestId("editor-assets-load"));
     await waitFor(() => expect(onLoadAssets).toHaveBeenCalledWith("er_1"));
 
@@ -542,11 +561,12 @@ describe("the editor downloads the material ONLY once they hold the job", () => 
   it("shows kind, filename and size BEFORE the download", async () => {
     const user = userEvent.setup();
     render(
-      <EditorMarketplaceBoard
-        queue={queue({ claimed: [editorRow()] })}
+      <EditorClaimedJobsPanel
+        rows={[editorRow()]}
         onLoadAssets={vi.fn(async () => BUNDLE)}
       />,
     );
+    await openJob(user);
     await user.click(screen.getByTestId("editor-assets-load"));
     await screen.findAllByTestId("editor-asset-row");
 
@@ -559,11 +579,12 @@ describe("the editor downloads the material ONLY once they hold the job", () => 
   it("offers ONE 'download all' action and states the expiry", async () => {
     const user = userEvent.setup();
     render(
-      <EditorMarketplaceBoard
-        queue={queue({ claimed: [editorRow()] })}
+      <EditorClaimedJobsPanel
+        rows={[editorRow()]}
         onLoadAssets={vi.fn(async () => BUNDLE)}
       />,
     );
+    await openJob(user);
     await user.click(screen.getByTestId("editor-assets-load"));
 
     const all = await screen.findByTestId("editor-assets-download-all");
@@ -577,8 +598,8 @@ describe("the editor downloads the material ONLY once they hold the job", () => 
     // The `getPublicUrl`-throwing-inside-a-map failure, at the UI layer.
     const user = userEvent.setup();
     render(
-      <EditorMarketplaceBoard
-        queue={queue({ claimed: [editorRow()] })}
+      <EditorClaimedJobsPanel
+        rows={[editorRow()]}
         onLoadAssets={vi.fn(async () => ({
           ...BUNDLE,
           assets: [
@@ -588,6 +609,7 @@ describe("the editor downloads the material ONLY once they hold the job", () => 
         }))}
       />,
     );
+    await openJob(user);
     await user.click(screen.getByTestId("editor-assets-load"));
 
     expect(await screen.findAllByTestId("editor-asset-download")).toHaveLength(1);
@@ -599,12 +621,14 @@ describe("the editor downloads the material ONLY once they hold the job", () => 
   });
 
   it("says so plainly when the creator attached nothing", async () => {
+    const user = userEvent.setup();
     render(
-      <EditorMarketplaceBoard
-        queue={queue({ claimed: [editorRow({ assetCount: 0 })] })}
+      <EditorClaimedJobsPanel
+        rows={[editorRow({ assetCount: 0 })]}
         onLoadAssets={vi.fn()}
       />,
     );
+    await openJob(user);
     expect(screen.getByTestId("editor-assets-none")).toBeTruthy();
     expect(screen.queryByTestId("editor-assets-load")).toBeNull();
   });
@@ -618,13 +642,12 @@ describe("the editor downloads the material ONLY once they hold the job", () => 
     // claimed the job, which is exactly when they need it. A brief you can read
     // while deciding and not while working is a decorative field.
     render(
-      <EditorMarketplaceBoard
-        queue={queue({
-          claimed: [editorRow({ notes: "Punchy first 3s.\nNo music." })],
-        })}
+      <EditorClaimedJobsPanel
+        rows={[editorRow({ notes: "Punchy first 3s.\nNo music." })]}
         onLoadAssets={vi.fn()}
       />,
     );
+    await openJob(userEvent.setup());
     const brief = screen.getByTestId("editor-creator-brief");
     expect(brief.textContent).toContain("Punchy first 3s.");
     expect(brief.textContent).toContain("No music.");
@@ -632,11 +655,12 @@ describe("the editor downloads the material ONLY once they hold the job", () => 
 
   it("does not render an empty brief block when the creator wrote none", async () => {
     render(
-      <EditorMarketplaceBoard
-        queue={queue({ claimed: [editorRow({ notes: null })] })}
+      <EditorClaimedJobsPanel
+        rows={[editorRow({ notes: null })]}
         onLoadAssets={vi.fn()}
       />,
     );
+    await openJob(userEvent.setup());
     expect(screen.queryByTestId("editor-creator-brief")).toBeNull();
   });
 
@@ -659,11 +683,12 @@ describe("the editor downloads the material ONLY once they hold the job", () => 
     unmount();
 
     render(
-      <EditorMarketplaceBoard
-        queue={queue({ claimed: [editorRow({ notes })] })}
+      <EditorClaimedJobsPanel
+        rows={[editorRow({ notes })]}
         onLoadAssets={vi.fn()}
       />,
     );
+    await openJob(userEvent.setup());
     expect(screen.getByTestId("editor-creator-brief").className).not.toContain(
       "line-clamp",
     );
@@ -672,11 +697,12 @@ describe("the editor downloads the material ONLY once they hold the job", () => 
   it("reports a refusal without pretending it succeeded", async () => {
     const user = userEvent.setup();
     render(
-      <EditorMarketplaceBoard
-        queue={queue({ claimed: [editorRow()] })}
+      <EditorClaimedJobsPanel
+        rows={[editorRow()]}
         onLoadAssets={vi.fn(async () => null)}
       />,
     );
+    await openJob(user);
     await user.click(screen.getByTestId("editor-assets-load"));
     expect(await screen.findByText(/aren't available to you/i)).toBeTruthy();
     expect(screen.queryByTestId("editor-asset-download")).toBeNull();

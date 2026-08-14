@@ -24,6 +24,7 @@
  */
 import { useState } from "react";
 import {
+  EditorClaimedJobsPanel,
   EditorMarketplaceBoard,
   type EditorMarketplaceQueueDto,
 } from "@/components/editor/EditorMarketplaceBoard";
@@ -187,6 +188,23 @@ export function EditorMarketplaceStates({ kase }: { kase: string }) {
   });
 
   if (kase === "live") return <EditorMarketplaceView />;
+
+  // ⚠️ CLAIMED JOBS ARE NOT ON /editor/marketplace ANY MORE. Owner: *"que shows
+  // both of them"* — they render on /editor/queue through
+  // `EditorClaimedJobsPanel`, beside the assigned Drive pool. The `claimed`
+  // case therefore captures THAT component, which is where the card, the
+  // slide-out and the delivery upload now live.
+  if (kase === "claimed") {
+    return (
+      <EditorClaimedJobsPanel
+        rows={CLAIMED_ONLY_QUEUE.claimed}
+        capacity={CLAIMED_ONLY_QUEUE.capacity}
+        now={NOW}
+        onDeliver={async () => ({ ok: true, status: 200 })}
+        onRefresh={() => {}}
+      />
+    );
+  }
 
   if (kase === "error") {
     return (

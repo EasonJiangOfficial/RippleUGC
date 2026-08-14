@@ -56,7 +56,8 @@
  * That is now two named fields, so the row edge and the tag colour are
  * declared rather than reconstructed.
  */
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import Link from "next/link";
 import {
   AlertTriangle,
   CalendarClock,
@@ -64,21 +65,31 @@ import {
   Clock,
   Download,
   ExternalLink,
+  Film,
   FileVideo,
   Globe,
   Hourglass,
   Inbox,
   Layers,
-  Paperclip,
+  Play,
   RotateCcw,
   ShieldAlert,
   Upload,
   UserX,
+  X,
 } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
+import { SlideoutPanel } from "@/components/ui/SlideoutPanel";
+import { VideoDetailBody } from "@/components/inspiration/VideoDetailBody";
+import { PostThumbnail } from "@/components/posts/PostThumbnail";
+import { selfHealingThumbUrl } from "@/lib/inspiration/thumbnail-proxy";
+import {
+  safeExternalHref,
+  toPlayerPlatform,
+} from "@/lib/planner/reference-video";
 import { cn } from "@/lib/utils";
 
 /**
@@ -119,7 +130,32 @@ export interface EditorRequestDto {
   title: string | null;
   caption: string | null;
   notes: string | null;
+  /**
+   * ⚠️ A STORAGE/ROW ID. NEVER RENDER IT. It is the join key for the reference
+   * preview below, and for `/api/thumbnail`. Owner, on seeing
+   * `Reference: f06qrxz7qjahi990i9bp70ks` on a job card: the editor's whole
+   * decision rests on SEEING the reference, and an opaque id is the one thing
+   * on the card that carries no information at all. `readReference()` is the
+   * only sanctioned consumer.
+   */
   referenceVideoId: string;
+  /**
+   * `TREND_VIDEO` | `PUBLIC_CREATOR_VIDEO` | null. Already on the wire — the
+   * route returns `getEditorRequestQueue`'s rows verbatim — and OPTIONAL here
+   * only so an older cached payload (and the pre-existing harness fixtures)
+   * still type-check. `null`/absent means the reference cannot be played
+   * inline: there is no model to fetch insights or media from. See
+   * `readReference`.
+   */
+  referenceVideoType?: string | null;
+  /**
+   * The `{title, thumbnailUrl, videoUrl, postUrl, platform}` snapshot the
+   * creator's attach path persisted (`lib/planner/reference-video.ts`). `unknown`
+   * because it is JSON on the wire and this component is the boundary that
+   * validates it — see `readReference`, which mirrors `readReference` in
+   * lib/editor/pool-queue.ts field for field.
+   */
+  referenceVideoSnapshot?: unknown;
   assetCount: number;
   status: string;
   /** Q14 — `CLAIM_TIMEOUT` | `DELIVERY_TIMEOUT` | `CREATOR` | null. */
@@ -181,6 +217,13 @@ export interface EditorMarketplaceQueueDto {
   capacity: EditorCapacityDto;
 }
 
+/** Progress + cancellation for one delivery upload. See `onDeliver`. */
+export interface DeliverOptions {
+  /** 0-100, real bytes transferred. Never a timed animation. */
+  readonly onProgress?: (percent: number) => void;
+  readonly signal?: AbortSignal;
+}
+
 export type ActionResult = {
   ok: boolean;
   status?: number;
@@ -231,10 +274,20 @@ export interface EditorMarketplaceBoardProps {
    *  are rendered on their row, never here. */
   loadError?: string | null;
   onClaim?: (id: string) => Promise<ActionResult>;
+  /**
+   * The THREE-HOP delivery (presign → direct PUT → mark delivered) lives in
+   * `EditorMarketplaceView`; this component only collects the file and the note.
+   *
+   * `options` is OPTIONAL and additive: `onProgress` receives real
+   * bytes-transferred percentages from the PUT, and `signal` cancels it. A
+   * caller that ignores both still works — which is what the visual harness and
+   * several tests do.
+   */
   onDeliver?: (
     id: string,
     file: File,
     note: string | null,
+    options?: DeliverOptions,
   ) => Promise<ActionResult>;
   /**
    * Mint download links for one request's ingredients (owner: *"on the editor
@@ -403,17 +456,49 @@ function toTime(iso: string | null): number | null {
   return Number.isNaN(t) ? null : t;
 }
 
-export function EditorMarketplaceBoard({
-  queue,
-  loading = false,
-  loadError = null,
+/**
+ * ═══ ONE STATE MACHINE, TWO SURFACES ═══════════════════════════════════════
+ * Owner picked "que shows both of them": /editor/queue is now the single place
+ * for work in flight, so the CLAIMED marketplace rows render there while the
+ * pool stays on /editor/marketplace. Two surfaces, two queries, two row
+ * components — but the same per-row busy/error/lost/capped bookkeeping and the
+ * same slide-out.
+ *
+ * ⚠️ THIS HOOK IS THE SHARED PART, AND IT IS THE *ONLY* SHARED PART. The two
+ * sections deliberately do NOT share a row renderer: an `EditTask` is delivered
+ * by dropping a file in a Drive folder and cannot be refunded out from under
+ * the editor; an `EditRequest` is delivered by presigned upload, costs the
+ * creator 4 credits and CAN vanish on a Q14 deadline. The moment one component
+ * renders both, those differences start leaking (see
+ * app/editor/marketplace/page.tsx's docblock for the full argument).
+ *
+ * `onClaim`/`onDeliver` are each optional because the two consumers need
+ * different halves: the pool board claims and never delivers, the queue's
+ * marketplace section delivers and never claims.
+ */
+export function useJobBoard({
   onClaim,
   onDeliver,
-  onLoadAssets,
   onRefresh,
-  now,
-}: EditorMarketplaceBoardProps) {
-  const clock = now ?? new Date();
+}: {
+  onClaim?: (id: string) => Promise<ActionResult>;
+  onDeliver?: (
+    id: string,
+    file: File,
+    note: string | null,
+    options?: DeliverOptions,
+  ) => Promise<ActionResult>;
+  onRefresh?: () => void;
+}) {
+  /**
+   * The open slide-out, held as an ID rather than as a row object so the panel
+   * always renders the CURRENT payload: a claim or a delivery calls
+   * `onRefresh`, the parent refetches, and the row this id resolves to moves
+   * bucket (available → claimed → delivered) underneath the open panel. Holding
+   * the object would pin the pre-claim copy on screen and offer a Claim button
+   * for a job the editor already owns.
+   */
+  const [openJobId, setOpenJobId] = useState<string | null>(null);
   const [rowState, setRowState] = useState<
     Record<
       string,
@@ -473,16 +558,26 @@ export function EditorMarketplaceBoard({
   );
 
   const deliver = useCallback(
-    async (id: string, file: File, note: string | null) => {
+    async (
+      id: string,
+      file: File,
+      note: string | null,
+      options: DeliverOptions,
+    ) => {
       if (!onDeliver) return;
       setRow(id, { busy: true, error: undefined });
       try {
-        const res = await onDeliver(id, file, note);
+        const res = await onDeliver(id, file, note, options);
         if (res.ok) {
           setRow(id, { done: true });
           onRefresh?.();
           return;
         }
+        // The editor pressing X is not a failure and must not wear the failure
+        // tone — same discipline as the 409 race above. The transport reports
+        // it as a machine-readable reason rather than as prose, so this cannot
+        // start depending on a message string.
+        if (res.reason === "CANCELLED") return;
         setRow(id, { error: res.error ?? "Could not deliver this job." });
       } finally {
         setRow(id, { busy: false });
@@ -490,6 +585,26 @@ export function EditorMarketplaceBoard({
     },
     [onDeliver, onRefresh, setRow],
   );
+
+  return { openJobId, setOpenJobId, rowState, claim, deliver };
+}
+
+export function EditorMarketplaceBoard({
+  queue,
+  loading = false,
+  loadError = null,
+  onClaim,
+  onDeliver,
+  onLoadAssets,
+  onRefresh,
+  now,
+}: EditorMarketplaceBoardProps) {
+  const clock = now ?? new Date();
+  const { openJobId, setOpenJobId, rowState, claim, deliver } = useJobBoard({
+    onClaim,
+    onDeliver,
+    onRefresh,
+  });
 
   if (loading) {
     return (
@@ -516,6 +631,16 @@ export function EditorMarketplaceBoard({
   const claimed = queue?.claimed ?? [];
   const delivered = queue?.delivered ?? [];
   const lapsed = queue?.lapsed ?? [];
+
+  // Resolved fresh on every render, across the buckets a job can legitimately
+  // move between while the panel is open. `undefined` ⇒ the row is gone (a lost
+  // race drops it from the pool), and the panel simply does not render.
+  const openJob =
+    openJobId === null
+      ? null
+      : ([...available, ...claimed, ...delivered].find(
+          (r) => r.id === openJobId,
+        ) ?? null);
 
   return (
     <div
@@ -572,6 +697,7 @@ export function EditorMarketplaceBoard({
                 now={clock}
                 state={rowState[r.id] ?? {}}
                 onClaim={() => claim(r.id)}
+                onOpen={() => setOpenJobId(r.id)}
                 // TWO independent conditions, and they are NOT the same thing:
                 // `onClaim` is "this surface can claim at all" (the harness
                 // renders without it), `atCapacity` is "you personally may not
@@ -583,26 +709,17 @@ export function EditorMarketplaceBoard({
             ))}
           </Section>
 
-          <Section
-            testId="editor-marketplace-claimed"
-            title="Your active jobs"
-            count={claimed.length}
-            emptyIcon={FileVideo}
-            emptyText="You have not claimed anything yet. Claim a job above to start editing."
-          >
-            {claimed.map((r) => (
-              <ClaimedRow
-                key={r.id}
-                request={r}
-                now={clock}
-                state={rowState[r.id] ?? {}}
-                onDeliver={(file, note) => deliver(r.id, file, note)}
-                onLoadAssets={onLoadAssets}
-                deliverable={Boolean(onDeliver)}
-              />
-            ))}
-          </Section>
+          {/* ⚠️ "YOUR ACTIVE JOBS" IS NOT RENDERED HERE ANY MORE. Owner, after
+              seeing this page report "2 of 6 active jobs" while /editor/queue
+              reported "MY ACTIVE EDITS (0)": *"que shows both of them"*. The
+              editor's work in flight — assigned Drive edits AND claimed
+              marketplace jobs — now lives in one place, /editor/queue, in two
+              clearly separated sections. See `EditorClaimedJobsPanel`.
 
+              This page is the POOL: what you can take. The capacity strip stays
+              because it is a constraint on CLAIMING, which is what happens
+              here — it is the reason a Claim button is disabled, not a summary
+              of work done elsewhere. */}
           {delivered.length > 0 && (
             <Section
               testId="editor-marketplace-delivered"
@@ -633,7 +750,202 @@ export function EditorMarketplaceBoard({
           )}
         </>
       )}
+
+      {/* ONE slide-out for the whole board, not one per row: it is a portal to
+          document.body either way, and mounting a `VideoDetailBody` per card
+          would start an insights fetch and a media probe for every job in the
+          pool. */}
+      {openJob && (
+        <EditorJobSlideout
+          request={openJob}
+          now={clock}
+          state={rowState[openJob.id] ?? {}}
+          capacity={capacity}
+          onClose={() => setOpenJobId(null)}
+          onClaim={() => claim(openJob.id)}
+          onDeliver={(file, note, options) =>
+            deliver(openJob.id, file, note, options)
+          }
+          onLoadAssets={onLoadAssets}
+          claimable={Boolean(onClaim)}
+          deliverable={Boolean(onDeliver)}
+        />
+      )}
     </div>
+  );
+}
+
+/**
+ * ═══ THE MARKETPLACE HALF OF /editor/queue ═════════════════════════════════
+ * Owner: *"que shows both of them"*. This renders the editor's CLAIMED
+ * `EditRequest` rows — plus the job slide-out and the whole delivery flow — as
+ * ONE SECTION of the queue page, beside (never mixed into) the assigned
+ * `EditTask` pool.
+ *
+ * ⚠️ TWO SECTIONS, TWO QUERIES, TWO ROW COMPONENTS — and no shared row
+ * renderer. That separation is the entire reason this was safe to do:
+ *
+ *   ASSIGNED (`EditTask`)     delivered by dropping a file in the creator's
+ *                             Drive READY folder. Money-free. CANNOT be taken
+ *                             back from the editor on a timer.
+ *   MARKETPLACE (`EditRequest`) delivered by presigned upload, here. The
+ *                             creator paid 4 credits, and a Q14 delivery
+ *                             timeout CAN cancel it out from under the editor
+ *                             and refund them.
+ *
+ * That asymmetry is made visible rather than smoothed over: only these rows
+ * carry `Countdown`, because only these rows have a clock that can take the
+ * work away. A cosmetic countdown on an assigned row, added to make the two
+ * sections look symmetrical, would be a lie about what happens at zero.
+ *
+ * ⚠️ IT OWNS NO TRANSPORT. `useEditorRequests` (EditorMarketplaceView.tsx)
+ * supplies both this and the pool board from ONE fetch of
+ * `/api/editor/requests`, which is what stops this section's row count and the
+ * marketplace's capacity strip drifting apart — the exact mismatch the owner
+ * reported.
+ */
+export function EditorClaimedJobsPanel({
+  rows,
+  capacity,
+  loading = false,
+  loadError = null,
+  onDeliver,
+  onLoadAssets,
+  onRefresh,
+  now,
+}: {
+  rows: EditorRequestDto[];
+  /** The SERVER's count. Shown here so this page and the marketplace's strip
+   *  quote the same numerator, from the same payload. */
+  capacity?: EditorCapacityDto;
+  loading?: boolean;
+  loadError?: string | null;
+  onDeliver?: EditorMarketplaceBoardProps["onDeliver"];
+  onLoadAssets?: (id: string) => Promise<EditorAssetBundleDto | null>;
+  onRefresh?: () => void;
+  now?: Date;
+}) {
+  const clock = now ?? new Date();
+  const { openJobId, setOpenJobId, rowState, deliver } = useJobBoard({
+    onDeliver,
+    onRefresh,
+  });
+  const openJob = openJobId === null
+    ? null
+    : (rows.find((r) => r.id === openJobId) ?? null);
+
+  return (
+    <section data-testid="editor-queue-marketplace" className="flex flex-col gap-3">
+      <div>
+        <h2 className="font-mono text-micro uppercase text-themed-muted">
+          Marketplace jobs <span className="tabular-nums">({rows.length})</span>
+        </h2>
+        <p className="mt-1.5 max-w-2xl text-body-sm text-themed-muted">
+          Jobs you claimed from the{" "}
+          <Link
+            href="/editor/marketplace"
+            className="font-medium text-[var(--color-primary)] hover:underline"
+          >
+            editing marketplace
+          </Link>
+          . You deliver these by uploading the finished cut here, and each one
+          has a deadline: miss it and the job returns to the pool and the
+          creator is refunded.
+          {capacity && (
+            <>
+              {" "}
+              <span
+                data-testid="editor-queue-marketplace-capacity"
+                data-active-claims={capacity.activeClaims}
+                data-max-active-claims={capacity.maxActiveClaims}
+                className="font-mono tabular-nums"
+              >
+                {capacity.activeClaims} of {capacity.maxActiveClaims} active jobs.
+              </span>
+            </>
+          )}
+        </p>
+      </div>
+
+      {loadError && (
+        <div
+          data-testid="editor-queue-marketplace-error"
+          className="flex items-start gap-2 border border-[var(--color-danger)] px-4 py-3 text-body-sm text-[var(--color-danger)]"
+        >
+          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+          <span>{loadError}</span>
+        </div>
+      )}
+
+      {loading ? (
+        <div
+          data-testid="editor-queue-marketplace-loading"
+          className="surface-card flex items-center justify-center p-8"
+        >
+          <RippleLoader
+            variant="inline"
+            hideLabel
+            label="Loading your marketplace jobs"
+            size={24}
+          />
+        </div>
+      ) : rows.length === 0 ? (
+        // ⚠️ ITS OWN EMPTY STATE. "No assigned work" and "no claimed
+        // marketplace jobs" are DIFFERENT facts, and a single page-level empty
+        // message would hide which half is empty — an editor with four Drive
+        // edits and no marketplace jobs must not be told they have no work.
+        <div
+          data-testid="editor-queue-marketplace-empty"
+          className="surface-card flex items-center gap-3 p-5 text-body-sm text-themed-muted"
+        >
+          <FileVideo className="h-5 w-5 shrink-0" aria-hidden="true" />
+          You have not claimed any marketplace jobs.{" "}
+          <Link
+            href="/editor/marketplace"
+            className="font-medium text-[var(--color-primary)] hover:underline"
+          >
+            Browse the open pool
+          </Link>
+        </div>
+      ) : (
+        rows.map((r) => (
+          <ClaimedRow
+            key={r.id}
+            request={r}
+            now={clock}
+            state={rowState[r.id] ?? {}}
+            onOpen={() => setOpenJobId(r.id)}
+          />
+        ))
+      )}
+
+      {openJob && (
+        <EditorJobSlideout
+          request={openJob}
+          now={clock}
+          state={rowState[openJob.id] ?? {}}
+          // No claiming happens on this page — these rows are already yours —
+          // so a full/empty capacity here would change nothing. The fallback is
+          // still the CLOSED one, on the same fail-closed reasoning as the
+          // board's.
+          capacity={
+            capacity ?? {
+              activeClaims: DEFAULT_MAX_ACTIVE_CLAIMS,
+              maxActiveClaims: DEFAULT_MAX_ACTIVE_CLAIMS,
+              atCapacity: true,
+            }
+          }
+          onClose={() => setOpenJobId(null)}
+          onClaim={() => {}}
+          onDeliver={(file, note, options) =>
+            deliver(openJob.id, file, note, options)
+          }
+          onLoadAssets={onLoadAssets}
+          claimable={false}
+          deliverable={Boolean(onDeliver)}
+        />
+      )}
+    </section>
   );
 }
 
@@ -800,29 +1112,87 @@ function Section({
   );
 }
 
+/**
+ * ═══ THE WHOLE CARD OPENS THE JOB ══════════════════════════════════════════
+ * Owner: *"when I click on these cards in the marketplace it should open up the
+ * slideout"*. The target is the card, not a thumbnail or a chevron.
+ *
+ * ⚠️ EVERY ACTION BUTTON INSIDE A CLICKABLE CARD MUST STOP PROPAGATION. Without
+ * it, "Claim this job" both claims AND opens the panel — one press, two
+ * outcomes, one of which the editor did not ask for.
+ *
+ * ⚠️ DELIBERATELY NOT `role="button"` + `tabIndex`. That would make the card a
+ * tab stop that CONTAINS other tab stops, and announce a "button" whose own
+ * content is three more buttons — worse for a keyboard or screen-reader user
+ * than what is here now. The keyboard path is the explicit "Watch & read the
+ * brief" control inside every card, which is a real `<button>` doing the same
+ * thing; the card click is a pointer convenience layered on top of it, never
+ * the only way in.
+ */
 function RowShell({
   children,
   className,
   testId,
+  onClick,
 }: {
   children: React.ReactNode;
   className?: string;
   testId?: string;
+  onClick?: () => void;
 }) {
   return (
     <div
       data-testid={testId}
-      className={cn("surface-card flex flex-col gap-3 p-4 sm:p-5", className)}
+      onClick={onClick}
+      className={cn(
+        "surface-card flex flex-col gap-3 p-4 sm:p-5",
+        onClick && "cursor-pointer",
+        className,
+      )}
     >
       {children}
     </div>
   );
 }
 
-function RequestHeading({ request }: { request: EditorRequestDto }) {
+/** Run a card action without also triggering the card's own open-the-job click. */
+function stopAnd(run: () => void) {
+  return (e: React.MouseEvent) => {
+    e.stopPropagation();
+    run();
+  };
+}
+
+/**
+ * ═══ THE ONE PRIMARY, THE ONE SECONDARY ════════════════════════════════════
+ * Owner, twice, about both card states: *"there's not enough visual hierarchy
+ * in these cards or emphasis on certain parts."* Everything on the card was
+ * `text-body-sm` in one of two greys, so nothing was primary.
+ *
+ * `prominent` steps the job title up to `text-heading-3` on the two card states
+ * the owner named. The retrospective rows (delivered / lapsed) keep the compact
+ * heading: they are history, and giving an archived row the same weight as live
+ * work is how the hierarchy gets spent twice on one screen.
+ *
+ * "no ingredients attached" is kept as an explicit, honest phrase rather than
+ * being hidden — a card that silently omits it reads as "unknown".
+ */
+function RequestHeading({
+  request,
+  prominent = false,
+}: {
+  request: EditorRequestDto;
+  prominent?: boolean;
+}) {
   return (
     <div className="min-w-0">
-      <p className="truncate text-body-sm font-medium text-themed">
+      <p
+        data-testid="editor-request-title"
+        className={cn(
+          "truncate text-themed",
+          prominent ? "text-heading-3" : "text-body-sm font-medium",
+        )}
+      >
         {request.title || request.caption || "Untitled edit request"}
       </p>
       <p className="mt-1 truncate text-body-sm text-themed-muted">
@@ -944,38 +1314,291 @@ function BindingDeadline({
   );
 }
 
-function ReferenceLink({ request }: { request: EditorRequestDto }) {
-  const href = /^https?:\/\//i.test(request.referenceVideoId)
-    ? request.referenceVideoId
+// ═══════════════════════════════════════════════════════════════════════════
+// THE REFERENCE VIDEO — A THING YOU LOOK AT, NOT AN ID YOU READ
+// ═══════════════════════════════════════════════════════════════════════════
+
+/**
+ * ═══ WHY THIS EXISTS ═══════════════════════════════════════════════════════
+ * Owner, on the open-jobs list and then again on the active-jobs list:
+ * *"there's not enough visual hierarchy ... the editor should be able to see
+ * what the reference video looks like"* — and, one message later, *"and play
+ * it"*.
+ *
+ * This board used to render `Reference: f06qrxz7qjahi990i9bp70ks` — a raw row
+ * id, in a monospace font, to a human. It is the join key for a snapshot the
+ * creator's attach path already persisted, so the title and the thumbnail were
+ * on the wire the whole time and simply were not read.
+ *
+ * ⚠️ THE ID IS NEVER RENDERED, ON ANY BRANCH OF THIS FUNCTION — including the
+ * degraded ones. `editor-marketplace-reference.component.test.tsx` scans the
+ * board's entire rendered text for it.
+ *
+ * ═══ WHAT MAKES A REFERENCE PLAYABLE ═══════════════════════════════════════
+ * `VideoDetailBody` (the ONE shared inspiration slide-out body — see its module
+ * doc) needs a `source`, which is the backing Prisma model. An EditRequest's
+ * `referenceVideoType` is `TREND_VIDEO | PUBLIC_CREATOR_VIDEO | null`, and the
+ * first two are exactly two of the three `VideoInsightsSource` values. So:
+ *
+ *   type known  ⇒ playable. `InlineVideoPlayer` resolves and plays it on
+ *                 RippleUGC (TikTok is mirrored to our own storage first —
+ *                 never hot-linked, never a third-party iframe).
+ *   type null   ⇒ NOT playable, and said so plainly. `lib/editor/
+ *                 batch-edit-assign.ts` writes a bare URL into
+ *                 `referenceVideoId` with `referenceVideoType: null` and no
+ *                 snapshot at all; there is no model behind it to fetch media
+ *                 or insights from. Those degrade to "open the original",
+ *                 never to a dead player.
+ *
+ * YOUTUBE is a third, narrower degrade that is NOT handled here: the type is
+ * known so the panel opens, but `InlineVideoPlayer` reports YouTube as
+ * permanently unsupported (no playable-media path exists anywhere in this repo)
+ * and renders its own "Open on YouTube" fallback. That is the same honest dead
+ * end the creator side has, reached through the same component.
+ *
+ * ═══ NO SERVER-SIDE MEDIA RESOLUTION IS ADDED HERE ═════════════════════════
+ * `thumbnailUrl` / `videoUrl` are strings the snapshot already carries; nothing
+ * on this path calls `getPublicUrl`, so there is no throw for
+ * `getPublicUrlSafe` to catch and no way for one bad reference to blank the
+ * list. Playable media is resolved LATER and PER-VIDEO, by the play route the
+ * inline player calls when the slide-out is open — one job at a time, never
+ * across the list.
+ */
+export type EditorReferenceSource = "TREND_VIDEO" | "PUBLIC_CREATOR_VIDEO";
+
+export interface EditorReferenceView {
+  /** The backing model, or null when there is none to play. */
+  readonly source: EditorReferenceSource | null;
+  /** Human title. NEVER the id — falls back to a platform phrase. */
+  readonly title: string;
+  /** Poster for the tile and the player shell. */
+  readonly posterUrl: string | null;
+  /** Self-heal endpoint for a row whose stored thumbnail is missing/expired. */
+  readonly healUrl: string | null;
+  /** "Open the original" escape hatch, or null. Always http(s). */
+  readonly externalHref: string | null;
+  readonly platform: string | null;
+  /** TRUE ⇒ `VideoDetailBody` can play it inline. */
+  readonly playable: boolean;
+}
+
+function snapshotString(snapshot: unknown, key: string): string | null {
+  if (typeof snapshot !== "object" || snapshot === null) return null;
+  const v = (snapshot as Record<string, unknown>)[key];
+  return typeof v === "string" && v.trim().length > 0 ? v.trim() : null;
+}
+
+export function readReference(request: EditorRequestDto): EditorReferenceView {
+  const snap = request.referenceVideoSnapshot;
+  const source: EditorReferenceSource | null =
+    request.referenceVideoType === "TREND_VIDEO" ||
+    request.referenceVideoType === "PUBLIC_CREATOR_VIDEO"
+      ? request.referenceVideoType
+      : null;
+
+  const platform = snapshotString(snap, "platform");
+  const title =
+    snapshotString(snap, "title") ??
+    (platform ? `${platform} reference video` : "Reference video");
+
+  // `selfHealingThumbUrl` needs a model to heal against. Without one, the
+  // stored URL is all there is — PostThumbnail falls through to its placeholder
+  // if it 404s rather than showing a broken image.
+  const rawThumb = snapshotString(snap, "thumbnailUrl");
+  const posterUrl = source
+    ? selfHealingThumbUrl(request.referenceVideoId, source, rawThumb)
+    : rawThumb;
+  const healUrl = source
+    ? `/api/thumbnail?id=${encodeURIComponent(request.referenceVideoId)}&type=${source}`
     : null;
-  // Q12.3 makes the reference video a HARD precondition on the creator's side,
-  // so every row has one and it is the single most useful thing an editor opens
-  // first. It is given first-class placement, not buried in a details drawer.
-  //
-  // ⚠️ COLOURED WITH `--color-primary`, NOT `--accent`. `--accent` is a SURFACE
-  // token (`--accent: var(--surface-hover)` in app/globals.css:29), so
-  // `text-[var(--accent)]` paints link text in the hover-background colour —
-  // near-invisible in BOTH themes. Caught in the visual capture. The same
-  // mistake existed in `EditorQueueView.tsx` (the rugc-code badge and its own
-  // Reference video link) and is now fixed there too, with a visual harness at
-  // /review/harness/editor-queue proving both themes.
-  return href ? (
-    <a
-      href={href}
-      target="_blank"
-      rel="noreferrer"
-      data-testid="editor-request-reference"
-      className="inline-flex items-center gap-1.5 text-body-sm font-medium text-[var(--color-primary)] hover:underline"
+
+  return {
+    source,
+    title,
+    posterUrl,
+    healUrl,
+    externalHref: safeExternalHref(
+      snapshotString(snap, "postUrl") ??
+        snapshotString(snap, "videoUrl") ??
+        // The bare-URL case (batch-edit-assign). Passed through the SAME
+        // http(s) validator, so a `javascript:` value can never become an href.
+        request.referenceVideoId,
+    ),
+    platform,
+    playable: source !== null,
+  };
+}
+
+/**
+ * The card's reference tile: a 9:16 poster that IS the button that opens the
+ * slide-out. The thumbnail is the primary information on the card — an editor
+ * decides whether they want a job by looking at the video, so it is the first
+ * thing in the reading order and the only image on the row.
+ */
+function JobThumb({
+  reference,
+  onOpen,
+}: {
+  reference: EditorReferenceView;
+  onOpen: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={stopAnd(onOpen)}
+      data-testid="editor-job-thumb"
+      aria-label={`Open ${reference.title}`}
+      className="group relative aspect-[9/16] w-14 shrink-0 overflow-hidden border border-[var(--hairline)] bg-black focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-primary)] sm:w-[4.5rem]"
     >
-      <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" /> Reference video
-    </a>
-  ) : (
+      <PostThumbnail
+        src={reference.posterUrl}
+        healUrl={reference.healUrl}
+        alt=""
+        imgClassName="h-full w-full object-cover"
+        fallback={
+          <span className="flex h-full w-full items-center justify-center text-white/40">
+            <Film className="h-5 w-5" aria-hidden="true" />
+          </span>
+        }
+      />
+      {/* A play affordance, only where playing is actually possible. */}
+      {reference.playable && (
+        <span className="absolute inset-0 flex items-center justify-center bg-black/30 opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100">
+          <Play className="h-4 w-4 fill-white text-white" aria-hidden="true" />
+        </span>
+      )}
+    </button>
+  );
+}
+
+/**
+ * The reference's NAME, next to its thumbnail — the line that used to print an
+ * id. A button, not a link: it opens the in-app slide-out that plays the video,
+ * which is the whole point of the owner's *"and play it"*.
+ *
+ * ⚠️ COLOURED WITH `--color-primary`, NOT `--accent`. `--accent` is a SURFACE
+ * token, so `text-[var(--accent)]` paints link text in the hover-background
+ * colour — near-invisible in BOTH themes. Caught in a visual capture once
+ * already; do not "simplify" it back.
+ */
+function ReferenceLine({
+  reference,
+  onOpen,
+}: {
+  reference: EditorReferenceView;
+  onOpen: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={stopAnd(onOpen)}
+      data-testid="editor-request-reference"
+      data-reference-playable={reference.playable ? "true" : "false"}
+      className="inline-flex max-w-full items-center gap-1.5 text-left text-body-sm font-medium text-[var(--color-primary)] hover:underline"
+    >
+      {reference.playable ? (
+        <Play className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+      ) : (
+        <ExternalLink className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+      )}
+      <span className="truncate">{reference.title}</span>
+    </button>
+  );
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// THE COUNTDOWN — ONE COMPONENT, BOTH CLOCKS, ESCALATING
+// ═══════════════════════════════════════════════════════════════════════════
+
+/**
+ * ═══ TIME PRESSURE HAS TO LOOK LIKE TIME PRESSURE ══════════════════════════
+ * Owner: the deadline *"should read as time pressure"*, and a job with 23h left
+ * and one with 40m left *"currently look identical"*. They did: both rendered
+ * at `text-micro` in the muted tone, and only a single 4-hour threshold changed
+ * the colour.
+ *
+ * Three bands now, and the escalation is SIZE + WEIGHT as well as colour — a
+ * colour-only alarm is invisible to a colour-blind editor and nearly invisible
+ * in a glanced-at list either way:
+ *
+ *   normal  > 4h        micro mono, muted.
+ *   warn    1h – 4h     warn token, stepped up to body copy, semibold.
+ *   danger  ≤ 1h / past danger token, same step-up, plus a 2px inset edge on
+ *                       the whole card so the row reads as urgent from the
+ *                       scroll position, not just from the corner.
+ *
+ * Both tokens are the existing semantic ones (warn: Day #8A5A00 5.68:1 / Night
+ * #E2C14B 11.34:1; danger: Day #BE123C 6.02:1 / Night #F26D7E 6.89:1). No new
+ * colour is introduced.
+ *
+ * ⚠️ ONE COMPONENT FOR BOTH CLOCKS, deliberately. "Left to claim" and "to
+ * deliver" are the same fact — how long until this job is taken away from you —
+ * and they were previously two separate renderings that escalated differently
+ * (the claim clock had a 4h threshold; the delivery clock had none at all and
+ * sat in Klein until it was already past due). A second countdown is how they
+ * drift apart again.
+ */
+export type DeadlineUrgency = "normal" | "warn" | "danger";
+
+export function urgencyOf(remainingMs: number | null): DeadlineUrgency {
+  if (remainingMs === null) return "normal";
+  if (remainingMs <= 3600_000) return "danger";
+  if (remainingMs < 4 * 3600_000) return "warn";
+  return "normal";
+}
+
+const URGENCY_TEXT: Record<DeadlineUrgency, string> = {
+  normal: "text-themed-muted",
+  warn: "text-[var(--color-warning)]",
+  danger: "text-[var(--color-danger)]",
+};
+
+/** The card's 2px status edge. Must be an inset box-shadow, never a
+ *  `border-l-2` — `.surface-card` sets the border SHORTHAND from a later
+ *  `@layer utilities` rule and would silently overwrite it. */
+const URGENCY_EDGE: Record<DeadlineUrgency, string> = {
+  normal: "",
+  warn: "shadow-[inset_2px_0_0_var(--color-warning)]",
+  danger: "shadow-[inset_2px_0_0_var(--color-danger)]",
+};
+
+function Countdown({
+  testId,
+  remainingMs,
+  kind,
+}: {
+  testId: string;
+  remainingMs: number | null;
+  kind: "claim" | "deliver";
+}) {
+  const urgency = urgencyOf(remainingMs);
+  const label =
+    remainingMs === null
+      ? kind === "claim"
+        ? "Claim window unknown"
+        : "In progress"
+      : remainingMs <= 0
+        ? kind === "claim"
+          ? "Claim window closed: this is about to expire"
+          : "Past due: this returns to the pool"
+        : `${formatDuration(remainingMs)} ${kind === "claim" ? "left to claim" : "to deliver"}`;
+
+  return (
     <span
-      data-testid="editor-request-reference"
-      className="inline-flex items-center gap-1.5 text-body-sm text-themed-muted"
+      data-testid={testId}
+      data-urgency={urgency}
+      className={cn(
+        // `max-w-full`, no `shrink-0`: the past-due labels are full sentences
+        // and this sits in a flex row beside a `min-w-0` heading. Held at
+        // max-content width they ran straight off the card edge at 390px — the
+        // page did not scroll, the label was simply cut in half.
+        "inline-flex max-w-full items-center gap-1.5 font-mono uppercase tabular-nums",
+        urgency === "normal" ? "text-micro" : "text-body-sm font-semibold",
+        URGENCY_TEXT[urgency],
+      )}
     >
-      <Paperclip className="h-3.5 w-3.5" aria-hidden="true" />
-      Reference: <span className="font-mono">{request.referenceVideoId}</span>
+      <Clock className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+      {label}
     </span>
   );
 }
@@ -984,11 +1607,36 @@ function ReferenceLink({ request }: { request: EditorRequestDto }) {
 // ROWS
 // ═══════════════════════════════════════════════════════════════════════════
 
+/**
+ * ═══ THE CARD, REBUILT AROUND WHAT AN EDITOR ACTUALLY DECIDES WITH ═════════
+ * Owner: *"there's not enough visual hierarchy"*, and there is *"a lot of dead
+ * horizontal space between the text block and the button"*.
+ *
+ * The old card was a single column of same-weight lines with the Claim button
+ * floated hard right, so a wide viewport put ~40% of the row's width between
+ * the text and the only control. It now reads in three deliberate registers:
+ *
+ *   PRIMARY    the reference thumbnail + the job title. What is this job?
+ *   SECONDARY  the creator, the ingredient count, the creator's plan.
+ *   URGENT     the countdown — the one element allowed to shout, and the only
+ *              thing that escalates (see `Countdown`).
+ *
+ * The dead space is gone because the row is now two columns, not one: a fixed
+ * poster column and a fluid content column whose own last line carries the
+ * controls. The button sits at the end of the content, not at the far edge of
+ * the card.
+ *
+ * `PoolRow` and `ClaimedRow` are deliberately the SAME shape. The owner sent
+ * the identical complaint about both lists ("*again* the editor should be able
+ * to see what the reference video looks like"), so they are two states of one
+ * card and share `JobThumb`, `RequestHeading`, `ReferenceLine` and `Countdown`.
+ */
 function PoolRow({
   request,
   now,
   state,
   onClaim,
+  onOpen,
   claimable,
   atCapacity,
   capacity,
@@ -997,90 +1645,147 @@ function PoolRow({
   now: Date;
   state: { busy?: boolean; error?: string; lost?: boolean; capped?: boolean };
   onClaim: () => void;
+  onOpen: () => void;
   claimable: boolean;
   /** THE SERVER's verdict, never a local tally. See `CapacityStrip`. */
   atCapacity: boolean;
   capacity: EditorCapacityDto;
 }) {
   const remaining = msUntil(request.claimDeadlineAt, now);
+  const reference = readReference(request);
   return (
-    <RowShell testId="editor-pool-row">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <RequestHeading request={request} />
-        <Button
-          type="button"
-          size="sm"
-          onClick={onClaim}
-          // `atCapacity` joins the disabled set rather than replacing the
-          // control, so the row still reads as claimable-later. The server
-          // refuses it anyway (429) — this only stops the editor discovering
-          // that by being told no.
-          disabled={!claimable || atCapacity || state.busy || state.lost}
-          data-testid="editor-claim-button"
-          data-disabled-reason={
-            atCapacity ? "AT_CAPACITY" : state.lost ? "LOST_RACE" : undefined
-          }
-          title={
-            atCapacity
-              ? `You're at your limit of ${capacity.maxActiveClaims} active jobs.`
-              : undefined
-          }
-          className="shrink-0"
-        >
-          {state.busy ? (
-            <span className="inline-flex items-center gap-2">
-              <RippleLoader
-                variant="inline"
-                hideLabel
-                color="current"
-                label="Claiming"
-                size={14}
-              />
-              Claiming…
-            </span>
-          ) : (
-            "Claim this job"
+    <RowShell
+      testId="editor-pool-row"
+      onClick={onOpen}
+      className={URGENCY_EDGE[urgencyOf(remaining)]}
+    >
+      <div className="flex gap-3 sm:gap-4">
+        <JobThumb reference={reference} onOpen={onOpen} />
+
+        <div className="flex min-w-0 flex-1 flex-col gap-2">
+          <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-1">
+            <RequestHeading request={request} prominent />
+            <Countdown
+              testId="editor-claim-deadline"
+              remainingMs={remaining}
+              kind="claim"
+            />
+          </div>
+
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+            <ReferenceLine reference={reference} onOpen={onOpen} />
+            {request.reclaimCount > 0 && (
+              <span
+                data-testid="editor-reoffered-badge"
+                className={cn(TAG, "text-[var(--color-danger)]")}
+              >
+                <RotateCcw className="h-3 w-3 shrink-0" aria-hidden="true" /> Back in
+                the pool: a previous editor didn&apos;t deliver
+              </span>
+            )}
+          </div>
+
+          {/* THE CREATOR'S SCHEDULED TIME, ON AN UNCLAIMED JOB. The owner asked
+              for it here specifically so an editor can judge BEFORE committing
+              a slot — which matters much more now that slots are capped at
+              six. */}
+          <ScheduledLine request={request} now={now} />
+
+          {/* The creator's brief, CLAMPED on a pool row: this is a preview to
+              help an editor decide whether to take the job, and ten unclamped
+              briefs would bury the ten Claim buttons. The FULL text is in the
+              slide-out — see `CreatorBrief`. */}
+          {request.notes && (
+            <p
+              data-testid="editor-pool-notes"
+              className="surface-secondary line-clamp-3 whitespace-pre-wrap px-3 py-2 text-body-sm text-themed-muted"
+            >
+              {request.notes}
+            </p>
           )}
-        </Button>
+
+          {/* The action row: the controls end the content column instead of
+              floating to the card's right edge. */}
+          <div className="mt-auto flex flex-wrap items-center justify-between gap-2 pt-1">
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              data-testid="editor-open-job"
+              onClick={stopAnd(onOpen)}
+            >
+              <span className="inline-flex items-center gap-2">
+                <Play className="h-3.5 w-3.5" aria-hidden="true" /> Watch &amp; read
+                the brief
+              </span>
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              onClick={stopAnd(onClaim)}
+              // `atCapacity` joins the disabled set rather than replacing the
+              // control, so the row still reads as claimable-later. The server
+              // refuses it anyway (429) — this only stops the editor
+              // discovering that by being told no.
+              disabled={!claimable || atCapacity || state.busy || state.lost}
+              data-testid="editor-claim-button"
+              data-disabled-reason={
+                atCapacity ? "AT_CAPACITY" : state.lost ? "LOST_RACE" : undefined
+              }
+              title={
+                atCapacity
+                  ? `You're at your limit of ${capacity.maxActiveClaims} active jobs.`
+                  : undefined
+              }
+            >
+              {state.busy ? (
+                <span className="inline-flex items-center gap-2">
+                  <RippleLoader
+                    variant="inline"
+                    hideLabel
+                    color="current"
+                    label="Claiming"
+                    size={14}
+                  />
+                  Claiming…
+                </span>
+              ) : (
+                "Claim this job"
+              )}
+            </Button>
+          </div>
+        </div>
       </div>
 
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-        <ReferenceLink request={request} />
-        {/* A countdown is a figure: mono, tabular. Under four hours it takes
-            the warn token (Day #8A5A00 5.68:1 / Night #E2C14B 11.34:1) — the
-            colour is the alarm, the shape never changes. */}
-        <span
-          data-testid="editor-claim-deadline"
-          className={cn(
-            "inline-flex items-center gap-1.5 font-mono text-micro uppercase tabular-nums",
-            remaining !== null && remaining < 4 * 3600_000
-              ? "text-[var(--color-warning)]"
-              : "text-themed-muted",
-          )}
-        >
-          <Clock className="h-3.5 w-3.5" aria-hidden="true" />
-          {remaining === null
-            ? "Claim window unknown"
-            : remaining <= 0
-              ? "Claim window closed: this is about to expire"
-              : `${formatDuration(remaining)} left to claim`}
-        </span>
-        {request.reclaimCount > 0 && (
-          <span
-            data-testid="editor-reoffered-badge"
-            className={cn(TAG, "text-[var(--color-danger)]")}
-          >
-            <RotateCcw className="h-3 w-3 shrink-0" aria-hidden="true" /> Back in the
-            pool: a previous editor didn&apos;t deliver
-          </span>
-        )}
-      </div>
+      <ClaimOutcomes state={state} atCapacity={atCapacity} capacity={capacity} />
+    </RowShell>
+  );
+}
 
-      {/* THE CREATOR'S SCHEDULED TIME, ON AN UNCLAIMED JOB. The owner asked for
-          it here specifically so an editor can judge BEFORE committing a slot —
-          which matters much more now that slots are capped at six. */}
-      <ScheduledLine request={request} now={now} />
-
+/**
+ * The three ways a claim ends, rendered identically wherever it was pressed.
+ *
+ * ⚠️ TWO of these are NORMAL OUTCOMES, and neither may wear the failure tone.
+ * A 429 is the CAP ("not right now, and here is why"); a 409 is the RACE ("bad
+ * luck, try the next row"). Rendering either in the red used for real failures
+ * teaches editors the product is broken when it is working exactly as
+ * specified — the race in particular will happen to every editor in a
+ * first-to-claim pool.
+ *
+ * Extracted so the card and the slide-out cannot disagree about that: the
+ * slide-out claims through the same `claim()` and reads the same `rowState`.
+ */
+function ClaimOutcomes({
+  state,
+  atCapacity,
+  capacity,
+}: {
+  state: { error?: string; lost?: boolean; capped?: boolean };
+  atCapacity: boolean;
+  capacity: EditorCapacityDto;
+}) {
+  return (
+    <>
       {atCapacity && (
         <p
           data-testid="editor-claim-capped"
@@ -1092,24 +1797,6 @@ function PoolRow({
         </p>
       )}
 
-      {/* The creator's brief, CLAMPED on a pool row: this is a preview to help
-          an editor decide whether to take the job, and ten unclamped briefs
-          would bury the ten Claim buttons. The FULL text is on the claimed row
-          — see `CreatorBrief`. */}
-      {request.notes && (
-        <p
-          data-testid="editor-pool-notes"
-          className="surface-secondary line-clamp-3 whitespace-pre-wrap px-3 py-2 text-body-sm text-themed-muted"
-        >
-          {request.notes}
-        </p>
-      )}
-
-      {/* THE CAP REFUSAL, RENDERED AS ITSELF. A 429 from the server is NOT the
-          409 race below: one says "not right now, and here is why", the other
-          says "bad luck, try the next row". Showing either in the red error
-          tone used for real failures would teach editors the product is broken
-          when it is working exactly as specified. */}
       {state.capped && (
         <p
           data-testid="editor-claim-refused-cap"
@@ -1121,7 +1808,7 @@ function PoolRow({
         </p>
       )}
 
-      {/* The RACE, rendered as a normal outcome. */}
+      {/* The RACE, rendered as a normal outcome — muted, not danger. */}
       {state.lost && (
         <p
           data-testid="editor-claim-lost"
@@ -1132,146 +1819,115 @@ function PoolRow({
         </p>
       )}
       {state.error && <RowError message={state.error} />}
-    </RowShell>
+    </>
   );
 }
 
+/**
+ * The ACTIVE-job card. Same two-column shape as `PoolRow` by construction.
+ *
+ * ═══ THE DELIVER FLOW MOVED INTO THE SLIDE-OUT ═════════════════════════════
+ * Owner's original ask was a slide-out with *"a place to upload the final
+ * video"*, and the card's inline version was a bare native `<input type=file>`
+ * ("Choose File | no file selected") with no drag-and-drop, no filename, no
+ * size check and no progress.
+ *
+ * It is now ONE implementation, in the slide-out, where the reference video,
+ * the brief, the creator's material and the upload sit together — which is the
+ * order the work actually happens in. The card keeps a single "Deliver the cut"
+ * button that opens it. Shipping the panel in both places would have meant two
+ * upload affordances to keep in step; the whole reason the old one was wrong is
+ * that nobody was keeping it in step with anything.
+ */
 function ClaimedRow({
   request,
   now,
   state,
-  onDeliver,
-  onLoadAssets,
-  deliverable,
+  onOpen,
 }: {
   request: EditorRequestDto;
   now: Date;
   state: { busy?: boolean; error?: string; done?: boolean };
-  onDeliver: (file: File, note: string | null) => void;
-  onLoadAssets?: (id: string) => Promise<EditorAssetBundleDto | null>;
-  deliverable: boolean;
+  onOpen: () => void;
 }) {
-  const inputRef = useRef<HTMLInputElement>(null);
-  const [file, setFile] = useState<File | null>(null);
-  const [note, setNote] = useState("");
   const remaining = useMemo(
     () => msUntil(request.deliveryDeadlineAt, now),
     [request.deliveryDeadlineAt, now],
   );
-  const overdue = remaining !== null && remaining <= 0;
+  const reference = readReference(request);
 
   return (
-    <RowShell testId="editor-claimed-row">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <RequestHeading request={request} />
-        {/* The delivery clock was a violet pill, the only violet in the app and
-            not a token at all. It is now the same typographic status as the
-            claim clock: Klein while it runs, danger once it is past due. */}
-        <span
-          data-testid="editor-delivery-deadline"
-          className={cn(
-            TAG,
-            "tabular-nums",
-            overdue ? "text-[var(--color-danger)]" : "text-[var(--color-primary)]",
-          )}
-        >
-          <Clock className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-          {remaining === null
-            ? "In progress"
-            : overdue
-              ? "Past due: this returns to the pool"
-              : `${formatDuration(remaining)} to deliver`}
-        </span>
-      </div>
+    <RowShell
+      testId="editor-claimed-row"
+      onClick={onOpen}
+      className={URGENCY_EDGE[urgencyOf(remaining)]}
+    >
+      <div className="flex gap-3 sm:gap-4">
+        <JobThumb reference={reference} onOpen={onOpen} />
 
-      <ReferenceLink request={request} />
+        <div className="flex min-w-0 flex-1 flex-col gap-2">
+          <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-1">
+            <RequestHeading request={request} prominent />
+            {/* The SAME countdown component as the pool card. It was a separate
+                rendering that sat in Klein until it was already past due, so a
+                job with 40 minutes left looked exactly like one with a day and
+                a half. */}
+            <Countdown
+              testId="editor-delivery-deadline"
+              remainingMs={remaining}
+              kind="deliver"
+            />
+          </div>
 
-      {/* Both clocks, on a job the editor now owns. `ScheduledLine` is the
-          creator's plan; `BindingDeadline` fires only when that plan is TIGHTER
-          than the SLA badge above, which is the case the editor would otherwise
-          have to work out from two timestamps. */}
-      <ScheduledLine request={request} now={now} />
-      <BindingDeadline request={request} now={now} />
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+            <ReferenceLine reference={reference} onOpen={onOpen} />
+          </div>
 
-      {/* ⚠️ THE CREATOR'S DIRECTIONS, ON THE ROW WHERE THE WORK HAPPENS.
-          `EditRequest.notes` was already on the wire and already rendered on
-          the POOL row — and then VANISHED the moment an editor claimed the job,
-          which is precisely when they need it. A brief you can read while
-          deciding and not while working is a decorative field. Unclamped here
-          (the pool preview is clamped), above the downloads, so the screen
-          reads: what they want → their material → your delivery. */}
-      <CreatorBrief request={request} />
+          {/* Both clocks. `ScheduledLine` is the creator's plan;
+              `BindingDeadline` fires only when that plan is TIGHTER than the
+              countdown above, which is the case the editor would otherwise have
+              to work out from two timestamps. */}
+          <ScheduledLine request={request} now={now} />
+          <BindingDeadline request={request} now={now} />
 
-      {/* THE JOB IS TAKEN, SO THE MATERIAL IS AVAILABLE. This sits ABOVE the
-          deliver form on purpose: you download the source, then you upload the
-          cut, and the screen reads in that order. It appears ONLY on a claimed
-          row — the pool row deliberately has no downloads, because the whole
-          authorization rule is "when they take the job". */}
-      <AssetDownloads request={request} onLoadAssets={onLoadAssets} />
-
-      {state.done ? (
-        <p
-          data-testid="editor-deliver-done"
-          className="inline-flex items-center gap-1.5 text-body-sm font-medium text-[var(--color-success)]"
-        >
-          <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" /> Delivered.
-          The creator has been notified.
-        </p>
-      ) : (
-        <div
-          data-testid="editor-deliver-form"
-          className="flex flex-col gap-2 border border-[var(--hairline)] p-3"
-        >
-          <label className="font-mono text-micro uppercase text-themed-muted">
-            Deliver the finished cut
-          </label>
-          {/* The file button is a hard-edged secondary control, not a filled
-              chip: 1px load-bearing border (3.4:1+), radius 0, no fill. */}
-          <input
-            ref={inputRef}
-            type="file"
-            accept="video/*"
-            data-testid="editor-deliver-file"
-            onChange={(e) => setFile(e.target.files?.[0] ?? null)}
-            className="block w-full text-body-sm text-themed-muted file:mr-3 file:rounded-none file:border file:border-[var(--border-strong)] file:bg-transparent file:px-3 file:py-1.5 file:text-body-sm file:font-medium file:text-themed"
-          />
-          <textarea
-            rows={2}
-            value={note}
-            onChange={(e) => setNote(e.target.value)}
-            placeholder="Optional note for the creator (versions, hook choices…)"
-            data-testid="editor-deliver-note"
-            className="glass-input w-full resize-none px-3 py-2 text-body-sm"
-          />
-          <div className="flex items-center justify-end">
+          <div className="mt-auto flex flex-wrap items-center justify-between gap-2 pt-1">
             <Button
               type="button"
               size="sm"
-              variant="secondary"
-              data-testid="editor-deliver-button"
-              disabled={!deliverable || !file || state.busy}
-              onClick={() => file && onDeliver(file, note.trim() || null)}
+              variant="ghost"
+              data-testid="editor-open-job"
+              onClick={stopAnd(onOpen)}
             >
-              {state.busy ? (
-                <span className="inline-flex items-center gap-2">
-                  <RippleLoader
-                    variant="inline"
-                    hideLabel
-                    color="current"
-                    label="Delivering"
-                    size={14}
-                  />
-                  Uploading…
-                </span>
-              ) : (
-                <span className="inline-flex items-center gap-2">
-                  <Upload className="h-3.5 w-3.5" /> Deliver
-                </span>
-              )}
+              <span className="inline-flex items-center gap-2">
+                <Play className="h-3.5 w-3.5" aria-hidden="true" /> Watch &amp; read
+                the brief
+              </span>
             </Button>
+            {state.done ? (
+              <p
+                data-testid="editor-deliver-done"
+                className="inline-flex items-center gap-1.5 text-body-sm font-medium text-[var(--color-success)]"
+              >
+                <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" />{" "}
+                Delivered. The creator has been notified.
+              </p>
+            ) : (
+              <Button
+                type="button"
+                size="sm"
+                variant="secondary"
+                data-testid="editor-open-deliver"
+                onClick={stopAnd(onOpen)}
+              >
+                <span className="inline-flex items-center gap-2">
+                  <Upload className="h-3.5 w-3.5" aria-hidden="true" /> Deliver the
+                  cut
+                </span>
+              </Button>
+            )}
           </div>
         </div>
-      )}
+      </div>
 
       {state.error && <RowError message={state.error} />}
     </RowShell>
@@ -1515,6 +2171,471 @@ function formatAssetBytes(bytes: number): string {
   if (bytes >= 1024 * 1024) return `${Math.round(bytes / (1024 * 1024))} MB`;
   if (bytes >= 1024) return `${Math.round(bytes / 1024)} KB`;
   return `${bytes} B`;
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// THE JOB SLIDE-OUT — WATCH THE REFERENCE, READ THE BRIEF, HAND BACK THE CUT
+// ═══════════════════════════════════════════════════════════════════════════
+
+/**
+ * ═══ WHAT THE OWNER ASKED FOR ══════════════════════════════════════════════
+ * *"there should be kinda like a slideout similar to what's on the creator side
+ * that allows the editor to watch the reference video, and a place to upload
+ * the final video"* — then, separately, *"and play it"*.
+ *
+ * ═══ IT IS THE CREATOR SIDE'S SLIDE-OUT, NOT A LOOKALIKE ═══════════════════
+ * "Similar to what's on the creator side" is honoured by USING the creator
+ * side's components, not by re-implementing their look:
+ *
+ *   `SlideoutPanel`    the same portal, backdrop, ref-counted body scroll-lock
+ *                      and right-edge spring as `PlannerSlideout` and
+ *                      `VideoPreviewSlideout`. Escape is wired here because
+ *                      the panel deliberately does not listen for it itself —
+ *                      the identical four-line effect `VideoPreviewSlideout`
+ *                      and `ReferenceVideoViewer` each carry.
+ *   `VideoDetailBody`  the ONE shared "look at a video" body (commit d3f85bf2
+ *                      unified four surfaces onto it so a fifth could not
+ *                      diverge). It brings the inline player, the insights
+ *                      column and the full-width script for free, and it is
+ *                      what makes the video actually PLAY on RippleUGC —
+ *                      TikTok mirrored to our own storage, no third-party
+ *                      iframe, no link-out on the working path.
+ *
+ * This surface passes NO optional slots to it, exactly like
+ * `VideoPreviewSlideout` — the editor-specific controls are siblings below the
+ * body, not overrides inside it.
+ *
+ * ═══ WHO MAY SEE WHAT, AND WHY IT IS THE STATUS THAT DECIDES ═══════════════
+ * Three affordances, three separate gates:
+ *
+ *   CLAIM     only on an `AVAILABLE` row. Disabled — with the reason stated,
+ *             not merely greyed — when the server says the editor is at their
+ *             six-job cap, so a control that would certainly 429 is never
+ *             offered as live.
+ *   MATERIAL  only on the editor's OWN claim. Presigned GETs are bearer tokens
+ *             and the whole authorization rule is "when they take the job".
+ *   DELIVER   only on the editor's own `CLAIMED` row (`mine && CLAIMED`).
+ *             ⚠️ `mine` alone is NOT enough and neither is `CLAIMED` alone: a
+ *             DELIVERED row is also `mine`, and a row claimed by someone else
+ *             is also `CLAIMED`. Offering an upload on either is offering an
+ *             action the server will refuse.
+ */
+function EditorJobSlideout({
+  request,
+  now,
+  state,
+  capacity,
+  onClose,
+  onClaim,
+  onDeliver,
+  onLoadAssets,
+  claimable,
+  deliverable,
+}: {
+  request: EditorRequestDto;
+  now: Date;
+  state: {
+    busy?: boolean;
+    error?: string;
+    lost?: boolean;
+    done?: boolean;
+    capped?: boolean;
+  };
+  capacity: EditorCapacityDto;
+  onClose: () => void;
+  onClaim: () => void;
+  onDeliver: (file: File, note: string | null, options: DeliverOptions) => void;
+  onLoadAssets?: (id: string) => Promise<EditorAssetBundleDto | null>;
+  claimable: boolean;
+  deliverable: boolean;
+}) {
+  const reference = readReference(request);
+  const atCapacity = capacity.atCapacity;
+  const isOpenJob = request.status === "AVAILABLE";
+  // See the docblock: BOTH conditions, every time.
+  const canDeliver = request.mine && request.status === "CLAIMED";
+  const claimRemaining = msUntil(request.claimDeadlineAt, now);
+  const deliverRemaining = msUntil(request.deliveryDeadlineAt, now);
+
+  // Escape — `SlideoutPanel` does not listen for it (see its docblock on why
+  // `aria-modal` is deliberately absent).
+  useEffect(() => {
+    const handler = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", handler);
+    return () => window.removeEventListener("keydown", handler);
+  }, [onClose]);
+
+  return (
+    <SlideoutPanel
+      open
+      onClose={onClose}
+      title={request.title || request.caption || "Edit request"}
+      width="max-w-5xl"
+    >
+      <div data-testid="editor-job-slideout" className="flex flex-col gap-5">
+        {/* ── The reference video ───────────────────────────────────────── */}
+        {reference.playable ? (
+          // Keyed by the reference id so opening a DIFFERENT job resets the
+          // inline player's probe/retry state even if the panel never closed.
+          <VideoDetailBody
+            key={request.referenceVideoId}
+            id={request.referenceVideoId}
+            source={reference.source!}
+            platform={toPlayerPlatform(reference.platform)}
+            posterUrl={reference.posterUrl}
+            postUrl={reference.externalHref ?? undefined}
+            title={reference.title}
+            subtitle={
+              <>
+                <span className="uppercase tracking-wider">
+                  {reference.platform ?? "—"}
+                </span>
+                {reference.externalHref && (
+                  <a
+                    href={reference.externalHref}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 underline"
+                  >
+                    Open the original
+                    <ExternalLink className="h-3 w-3" aria-hidden="true" />
+                  </a>
+                )}
+              </>
+            }
+          />
+        ) : (
+          // HONEST DEAD END, NOT A DEAD PLAYER. No backing model ⇒ nothing to
+          // fetch media or insights from, so say which and offer the original.
+          <div
+            data-testid="editor-reference-unplayable"
+            className="flex flex-col gap-3 border border-[var(--hairline)] p-4 sm:flex-row sm:items-start"
+          >
+            <div className="aspect-[9/16] w-24 shrink-0 overflow-hidden border border-[var(--hairline)] bg-black">
+              <PostThumbnail
+                src={reference.posterUrl}
+                alt=""
+                imgClassName="h-full w-full object-cover"
+                fallback={
+                  <span className="flex h-full w-full items-center justify-center text-white/40">
+                    <Film className="h-6 w-6" aria-hidden="true" />
+                  </span>
+                }
+              />
+            </div>
+            <div className="flex min-w-0 flex-col gap-1.5">
+              <p className="text-body-sm font-medium text-themed">
+                {reference.title}
+              </p>
+              <p className="text-body-sm text-themed-muted">
+                This reference was attached as a plain link, so there is no video
+                on Ripple to play. Open the original to watch it.
+              </p>
+              {reference.externalHref && (
+                <a
+                  href={reference.externalHref}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 text-body-sm font-medium text-[var(--color-primary)] hover:underline"
+                >
+                  <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" /> Open the
+                  original
+                </a>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* ── The brief ─────────────────────────────────────────────────── */}
+        <div className="flex flex-col gap-3 border-t border-themed pt-5">
+          <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-2">
+            <RequestHeading request={request} prominent />
+            <Countdown
+              testId={
+                isOpenJob
+                  ? "editor-slideout-claim-deadline"
+                  : "editor-slideout-delivery-deadline"
+              }
+              remainingMs={isOpenJob ? claimRemaining : deliverRemaining}
+              kind={isOpenJob ? "claim" : "deliver"}
+            />
+          </div>
+
+          {request.caption && (
+            <div
+              data-testid="editor-job-caption"
+              className="surface-secondary flex flex-col gap-1 px-3 py-2"
+            >
+              <span className="font-mono text-micro uppercase text-themed-muted">
+                Caption
+              </span>
+              <p className="whitespace-pre-wrap text-body-sm text-themed">
+                {request.caption}
+              </p>
+            </div>
+          )}
+
+          <CreatorBrief request={request} />
+          <ScheduledLine request={request} now={now} />
+          <BindingDeadline request={request} now={now} />
+        </div>
+
+        {/* ── Claim ─────────────────────────────────────────────────────── */}
+        {isOpenJob && (
+          <div className="flex flex-col gap-2 border-t border-themed pt-5">
+            <div className="flex flex-wrap items-center justify-end gap-2">
+              <Button
+                type="button"
+                onClick={onClaim}
+                disabled={!claimable || atCapacity || state.busy || state.lost}
+                data-testid="editor-slideout-claim-button"
+                data-disabled-reason={
+                  atCapacity
+                    ? "AT_CAPACITY"
+                    : state.lost
+                      ? "LOST_RACE"
+                      : undefined
+                }
+                title={
+                  atCapacity
+                    ? `You're at your limit of ${capacity.maxActiveClaims} active jobs.`
+                    : undefined
+                }
+              >
+                {state.busy ? (
+                  <span className="inline-flex items-center gap-2">
+                    <RippleLoader
+                      variant="inline"
+                      hideLabel
+                      color="current"
+                      label="Claiming"
+                      size={14}
+                    />
+                    Claiming…
+                  </span>
+                ) : (
+                  "Claim this job"
+                )}
+              </Button>
+            </div>
+            <ClaimOutcomes
+              state={state}
+              atCapacity={atCapacity}
+              capacity={capacity}
+            />
+          </div>
+        )}
+
+        {/* ── Your material, then your delivery — in that order ──────────── */}
+        {canDeliver && (
+          <div className="flex flex-col gap-3 border-t border-themed pt-5">
+            <AssetDownloads request={request} onLoadAssets={onLoadAssets} />
+            {state.done ? (
+              <p
+                data-testid="editor-deliver-done"
+                className="inline-flex items-center gap-1.5 text-body-sm font-medium text-[var(--color-success)]"
+              >
+                <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" />{" "}
+                Delivered. The creator has been notified.
+              </p>
+            ) : (
+              <DeliverPanel
+                busy={Boolean(state.busy)}
+                deliverable={deliverable}
+                onDeliver={onDeliver}
+              />
+            )}
+            {state.error && <RowError message={state.error} />}
+          </div>
+        )}
+      </div>
+    </SlideoutPanel>
+  );
+}
+
+/**
+ * ═══ THE DELIVERY UPLOAD ═══════════════════════════════════════════════════
+ * Owner: the old control was a bare native `<input type="file">` rendering as
+ * "Choose File | no file selected" — off-language against everything else in
+ * the product, with no drag-and-drop, no filename, no size, and no progress.
+ *
+ * ⚠️ THIS IS A UI REPLACEMENT, NOT A SECOND UPLOAD PATH. The transport is
+ * unchanged and still the only one: presign → direct PUT → mark delivered, in
+ * `EditorMarketplaceView.onDeliver`. What changed is that step 2's PUT now runs
+ * through `xhrPut` from `lib/upload/multipart-upload.ts` — the repo's existing
+ * progress+cancel primitive — instead of a bare `fetch`, which cannot report
+ * request-body progress in any shipping browser. Same endpoint, same
+ * server-derived key, same three hops.
+ *
+ * ⚠️ NO CLIENT-SIDE SIZE LIMIT IS DECLARED HERE, DELIBERATELY. The cap is
+ * `MAX_DELIVERY_BYTES` in `lib/editor/requests.ts`, which imports Prisma and so
+ * cannot be reached from a client component. Restating "4 GB" as a second
+ * literal is precisely the client-drifts-from-server failure this file's
+ * `DEFAULT_MAX_ACTIVE_CLAIMS` docblock exists to prevent: the presign call is
+ * the FIRST hop and refuses an oversized file before a single byte is sent, and
+ * its message is surfaced verbatim. The file's size is shown so the editor can
+ * see what they picked.
+ *
+ * ⛔ No spinner class — the banned idiom is repo-wide (guard:
+ * `app/__tests__/boot-path-ripple-loader.test.tsx`, a TEXTUAL scan, which is
+ * why this paragraph describes it rather than quoting it). The busy state is
+ * `RippleLoader` plus a REAL bytes-transferred bar, the same honest-progress
+ * pattern as `LessonAttachmentSlot`.
+ */
+function DeliverPanel({
+  busy,
+  deliverable,
+  onDeliver,
+}: {
+  busy: boolean;
+  deliverable: boolean;
+  onDeliver: (file: File, note: string | null, options: DeliverOptions) => void;
+}) {
+  const [file, setFile] = useState<File | null>(null);
+  const [note, setNote] = useState("");
+  const [dragging, setDragging] = useState(false);
+  const [pct, setPct] = useState(0);
+  const controllerRef = useRef<AbortController | null>(null);
+
+  const pick = useCallback((next: File | null) => {
+    // A dropped file bypasses `accept`, so the same video-only filter is
+    // applied by hand. Cheap, and it stops a 4 GB .zip starting a transfer that
+    // the deliver route would reject at the end of it.
+    if (next && !next.type.startsWith("video/")) return;
+    setFile(next);
+  }, []);
+
+  const start = useCallback(() => {
+    if (!file) return;
+    const controller = new AbortController();
+    controllerRef.current = controller;
+    setPct(0);
+    onDeliver(file, note.trim() || null, {
+      onProgress: setPct,
+      signal: controller.signal,
+    });
+  }, [file, note, onDeliver]);
+
+  return (
+    <div
+      data-testid="editor-deliver-form"
+      className="flex flex-col gap-3 border border-[var(--hairline)] p-4"
+    >
+      <span className="font-mono text-micro uppercase text-themed-muted">
+        Deliver the finished cut
+      </span>
+
+      {/* The drop target. A `<label>` so a click opens the picker with no JS,
+          and the real input stays in the DOM (hidden, not removed) so it is
+          still reachable by keyboard and by tests. */}
+      <label
+        data-testid="editor-deliver-dropzone"
+        data-dragging={dragging ? "true" : "false"}
+        onDragOver={(e) => {
+          e.preventDefault();
+          setDragging(true);
+        }}
+        onDragLeave={() => setDragging(false)}
+        onDrop={(e) => {
+          e.preventDefault();
+          setDragging(false);
+          pick(e.dataTransfer?.files?.[0] ?? null);
+        }}
+        className={cn(
+          "flex cursor-pointer flex-col items-center gap-1.5 border border-dashed px-4 py-6 text-center transition-colors",
+          dragging
+            ? "border-[var(--color-primary)] text-themed"
+            : "border-[var(--border-strong)] text-themed-muted hover:text-themed",
+        )}
+      >
+        <Upload className="h-5 w-5" aria-hidden="true" />
+        <span className="text-body-sm font-medium text-themed">
+          {file ? file.name : "Drop the finished cut here, or choose a file"}
+        </span>
+        <span className="font-mono text-micro uppercase tabular-nums text-themed-muted">
+          {file ? formatAssetBytes(file.size) : "MP4, MOV or any video file"}
+        </span>
+        <input
+          type="file"
+          accept="video/*"
+          className="hidden"
+          data-testid="editor-deliver-file"
+          onChange={(e) => {
+            pick(e.target.files?.[0] ?? null);
+            // Reset so picking the SAME file twice in a row still fires change.
+            e.target.value = "";
+          }}
+        />
+      </label>
+
+      <textarea
+        rows={2}
+        value={note}
+        onChange={(e) => setNote(e.target.value)}
+        placeholder="Optional note for the creator (versions, hook choices…)"
+        data-testid="editor-deliver-note"
+        className="glass-input w-full resize-none px-3 py-2 text-body-sm"
+      />
+
+      {busy ? (
+        <div
+          data-testid="editor-deliver-progress"
+          className="flex flex-wrap items-center gap-3"
+        >
+          <RippleLoader
+            variant="inline"
+            hideLabel
+            color="current"
+            label="Uploading the cut"
+            size={14}
+          />
+          {/* REAL bytes transferred, straight from the PUT — not an animation. */}
+          <span
+            role="progressbar"
+            aria-label="Delivery upload progress"
+            aria-valuenow={pct}
+            aria-valuemin={0}
+            aria-valuemax={100}
+            className="h-1.5 min-w-0 flex-1 overflow-hidden bg-black/10 dark:bg-white/15"
+          >
+            <span
+              className="block h-full bg-[var(--color-primary)] transition-[width] duration-200"
+              style={{ width: `${pct}%` }}
+            />
+          </span>
+          <span className="font-mono text-micro tabular-nums text-themed-muted">
+            {pct}%
+          </span>
+          <button
+            type="button"
+            data-testid="editor-deliver-cancel"
+            onClick={() => controllerRef.current?.abort()}
+            aria-label="Cancel the upload"
+            className="inline-flex items-center justify-center p-1 text-themed-muted hover:text-themed"
+          >
+            <X className="h-4 w-4" aria-hidden="true" />
+          </button>
+        </div>
+      ) : (
+        <div className="flex items-center justify-end">
+          <Button
+            type="button"
+            size="sm"
+            variant="secondary"
+            data-testid="editor-deliver-button"
+            disabled={!deliverable || !file}
+            onClick={start}
+          >
+            <span className="inline-flex items-center gap-2">
+              <Upload className="h-3.5 w-3.5" aria-hidden="true" /> Deliver
+            </span>
+          </Button>
+        </div>
+      )}
+    </div>
+  );
 }
 
 function DeliveredRow({ request }: { request: EditorRequestDto }) {

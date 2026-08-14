@@ -82,7 +82,23 @@ function base(over: Partial<EditorRequestDto>): EditorRequestDto {
     title: null,
     caption: null,
     notes: null,
-    referenceVideoId: "https://www.tiktok.com/@nova/video/7412998877",
+    // ⚠️ AN OPAQUE ROW ID, exactly as production sends it. It is NOT a URL and
+    // it is NOT renderable — the board must resolve it into a thumbnail + a
+    // title through the snapshot below and must never print it. The fixture
+    // used to hold a tidy TikTok permalink, which quietly hid the defect the
+    // owner actually hit ("Reference: f06qrxz7qjahi990i9bp70ks"): with a URL in
+    // this field the old card rendered a "Reference video" hyperlink instead of
+    // the raw id, so no screenshot ever showed the broken state.
+    referenceVideoId: "f06qrxz7qjahi990i9bp70ks",
+    referenceVideoType: "TREND_VIDEO",
+    referenceVideoSnapshot: {
+      title: "POV: the gym bag that actually fits everything",
+      thumbnailUrl: "https://cdn.example.com/ref/nova-gym-bag.jpg",
+      videoUrl: null,
+      postUrl: "https://www.tiktok.com/@nova/video/7412998877",
+      platform: "TIKTOK",
+      createdAt: "2026-07-30T09:00:00.000Z",
+    },
     assetCount: 0,
     status: "AVAILABLE",
     cancelReason: null,
@@ -118,8 +134,10 @@ export const OPEN_JOBS: EditorRequestDto[] = [
     title: "Morning routine b-roll",
     creatorName: "Ilya K.",
     assetCount: 2,
-    // Under 4h ⇒ the deadline turns amber. A pool with an expiring job in it is
-    // the state Q16 says to watch, so it has to be legible at a glance.
+    // 1h–4h ⇒ the WARN band: the countdown steps up from micro-mono to
+    // semibold body copy in the warn token, and the card takes a warn inset
+    // edge. A pool with an expiring job in it is the state Q16 says to watch,
+    // so it has to be legible at a glance — see `urgencyOf`.
     claimDeadlineAt: at(3 * HOUR),
     createdAt: at(-21 * HOUR),
     // Owner, 2026-08-08 — the creator's post time on an UNCLAIMED job, so an
@@ -131,6 +149,14 @@ export const OPEN_JOBS: EditorRequestDto[] = [
     title: "Cold plunge routine",
     creatorName: "Marta Reyes",
     assetCount: 6,
+    // ⚠️ THE UNPLAYABLE DEGRADE. `lib/editor/batch-edit-assign.ts` writes a
+    // bare URL into `referenceVideoId` with `referenceVideoType: null` and NO
+    // snapshot — there is no backing model, so nothing can be played inline and
+    // no thumbnail exists. The slide-out must say which, and offer the
+    // original, rather than opening a dead player.
+    referenceVideoId: "https://www.instagram.com/reel/C8xQwErtYuI/",
+    referenceVideoType: null,
+    referenceVideoSnapshot: null,
     // Q14 — this one has already been abandoned once and re-offered.
     reclaimCount: 1,
     claimDeadlineAt: at(23 * HOUR),

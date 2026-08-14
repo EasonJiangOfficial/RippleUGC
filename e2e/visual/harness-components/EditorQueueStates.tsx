@@ -31,6 +31,10 @@
 import { useState } from "react";
 import { EditorQueueView } from "@/components/editor/EditorQueueView";
 import {
+  HEADROOM_CAPACITY,
+  MY_CLAIMED,
+} from "@/e2e/visual/fixtures/editor-marketplace";
+import {
   EMPTY_QUEUE,
   POPULATED_QUEUE,
 } from "@/e2e/visual/fixtures/editor-queue";
@@ -69,6 +73,29 @@ function installFetchStub(kase: string): void {
         status: 200,
         headers: { "content-type": "application/json" },
       });
+    }
+
+    // ⚠️ THE SECOND ENDPOINT. Owner: *"que shows both of them"* — this page now
+    // reads `EditTask` (above) AND `EditRequest` (here), as two separate
+    // queries feeding two separate sections. Stubbing only the first would make
+    // the harness throw, which is exactly the loud failure this stub is for.
+    if (url === "/api/editor/requests") {
+      return new Response(
+        JSON.stringify({
+          available: [],
+          // The populated capture must show BOTH sections with rows in them —
+          // that pairing IS the screenshot's whole point.
+          claimed: kase === "empty" || kase === "error" ? [] : MY_CLAIMED,
+          delivered: [],
+          lapsed: [],
+          scope: { globalScope: true, active: true, actingBrandId: "org_nova" },
+          capacity:
+            kase === "empty" || kase === "error"
+              ? { activeClaims: 0, maxActiveClaims: 6, atCapacity: false }
+              : HEADROOM_CAPACITY,
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
     }
 
     throw new Error(`[editor-queue harness] unstubbed request: ${url}`);
