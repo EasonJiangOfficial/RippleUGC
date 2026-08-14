@@ -610,3 +610,74 @@ describe("the guard's guard — a post that DID reach a rail keeps its charge", 
     expect(netCharged()).toBe(PREMIUM_PER_PLATFORM);
   });
 });
+
+/**
+ * ⛳ THE RECORDED DEFECT: a `gainsVideo` PATCH — a targeted, SCHEDULED row
+ * receiving its first video, WITHOUT `postToAccountIds` — charges the
+ * promotion (same seam as every case above) and returns 200 (nothing failed,
+ * nothing is held for approval), so `settlePromotionCharge` never runs
+ * (`!res.ok` is false) and the "guard's guard" correctly leaves the charge in
+ * place. But `effectiveScheduledAt` is populated by a fallback
+ * (`route.ts` ~2993, "if (updated.status === SCHEDULED && ... === undefined)")
+ * that sits INSIDE `if (postToAccountIds) { ... }` — and this shape never
+ * sends `postToAccountIds` (its targets already exist). So `canEnqueue`
+ * (`Boolean(effectiveScheduledAt)`) is false, NEITHER rail below it runs (no
+ * `postQueue.add`, no Sheet handoff), and the row sits SCHEDULED with a video,
+ * targets, and a real `scheduledAt` — paid for, and going nowhere. This is
+ * not an overcharge (the ledger is net-correct) — it's a paid post parked
+ * with no rail until `recoverOverdueScheduledPosts` eventually rescues it.
+ *
+ * This is the SAME shape as "parent CAS 409 (route.ts:~2941)" above, minus
+ * the concurrent-writer stale read — the parent CAS succeeds normally here.
+ */
+describe("the recorded defect — a gains-video promotion succeeds (200) but reaches no rail", () => {
+  function seedGainsVideoRow() {
+    currentRow = draftRow({ videoId: null });
+    targets = [
+      {
+        id: "pt-1",
+        status: "SCHEDULED",
+        connectedAccountId: "acct-1",
+        connectedAccount: {
+          id: "acct-1",
+          platform: "INSTAGRAM",
+          username: "creator",
+        },
+      },
+    ];
+  }
+
+  it("charges the promotion AND places the post on a rail in the same request", async () => {
+    seedGainsVideoRow();
+    const res = await PATCH(makeReq({ videoId: "vid-1" }), { params });
+
+    expect(res.status).toBe(200);
+    // The charge committed and stays net-paid — this was never an overcharge.
+    expect(entriesFor("DEBIT")).toHaveLength(1);
+    expect(netCharged()).toBe(PREMIUM_PER_PLATFORM);
+    // ⛳ THE ASSERTION THAT WAS RED PRE-FIX: a 200 with the charge committed
+    // must mean the row reached SOME rail (a queued job or a Sheet handoff)
+    // — never neither. Pre-fix this was `publishJobId: null, publishHandoff:
+    // null` — a paid post on no rail.
+    expect(
+      currentRow.publishJobId !== null || currentRow.publishHandoff !== null,
+    ).toBe(true);
+  });
+
+  it("does not charge twice — a second PATCH with no new video is a no-op on the ledger", async () => {
+    seedGainsVideoRow();
+    await PATCH(makeReq({ videoId: "vid-1" }), { params });
+    expect(entriesFor("DEBIT")).toHaveLength(1);
+
+    // The row already has its video (`gainsVideo` requires `post.videoId ==
+    // null`), so a second, unrelated edit must not re-fire the promotion
+    // charge — `publishJobId` is now non-null too, which alone would already
+    // block `promotesToPublishable`'s `post.publishJobId == null` gate.
+    const res2 = await PATCH(makeReq({ description: "tweaked caption" }), {
+      params,
+    });
+    expect(res2.status).toBe(200);
+    expect(entriesFor("DEBIT")).toHaveLength(1);
+    expect(netCharged()).toBe(PREMIUM_PER_PLATFORM);
+  });
+});

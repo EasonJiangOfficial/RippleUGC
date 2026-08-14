@@ -2995,6 +2995,29 @@ async function patchHandler(
     }
   }
 
+  // ⛳ THE GAINS-VIDEO RAIL FIX (recorded defect, 2026-08-13). `gainsVideo`
+  // charges the SAME promotion above, but never carries `postToAccountIds`
+  // (its targets already exist — see `gainsVideo`'s docblock at the top of
+  // this handler), so the fallback just above never runs for it. Without
+  // this, a `gainsVideo` PATCH could charge the promotion, return 200 (the
+  // approval-hold guard in the PATCH export only refunds a non-2xx), and
+  // leave `effectiveScheduledAt` undefined — so `canEnqueue` below is false
+  // and NEITHER rail (queue or Sheet) runs. Not an overcharge — paid-ness is
+  // still answered NET — but the row sits SCHEDULED, paid, and un-placed
+  // until `recoverOverdueScheduledPosts` eventually rescues it.
+  //
+  // Mirrors the retarget fallback exactly, keyed on `gainsVideo` instead of
+  // `postToAccountIds` so it fires ONLY on this one-time promotion (gated by
+  // `post.publishJobId == null` upstream) — never on an ordinary edit to an
+  // already-placed post, which must not be silently re-enqueued.
+  if (
+    gainsVideo &&
+    updated.status === "SCHEDULED" &&
+    effectiveScheduledAt === undefined
+  ) {
+    effectiveScheduledAt = updated.scheduledAt ?? undefined;
+  }
+
   // Settings-only update path. When the caller sends tiktokSettings /
   // youtubeSettings / instagramSettings WITHOUT changing accounts
   // (postToAccountIds undefined), update the per-target settings in place on
