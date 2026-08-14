@@ -360,7 +360,7 @@ export function EditorEarningsView() {
               {/* The honest arithmetic: what is held back, and what is left. */}
               ${summary.openRequest.amountCredits} of your balance is held for
               this request, so ${summary.availableCredits} is available. You can
-              only have one request open at a time — once this one is paid or
+              only have one request open at a time: once this one is paid or
               cancelled you can ask for the rest.
             </p>
           </div>

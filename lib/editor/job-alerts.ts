@@ -107,24 +107,8 @@ export async function getEditorJobAlert(
   };
 }
 
-/**
- * Flip the job-digest email for one editor. Returns FALSE when there is no
- * `EditorProfile` to write — the preference is a property of the EDITOR ROLE
- * (see the column's docblock), so this must never CREATE a profile: that would
- * hand marketplace participation to somebody an admin never granted it to.
- */
-export async function setEditorJobEmails(
-  editorUserId: string,
-  enabled: boolean,
-): Promise<boolean> {
-  const existing = await prisma.editorProfile.findUnique({
-    where: { userId: editorUserId },
-    select: { emailOnNewJobs: true },
-  });
-  if (!existing) return false;
-  await prisma.editorProfile.update({
-    where: { userId: editorUserId },
-    data: { emailOnNewJobs: enabled },
-  });
-  return true;
-}
+// `setEditorJobEmails` MOVED to lib/editor/provisioning.ts.
+// Not a style choice: __tests__/admin-only-provisioning.test.ts forbids ANY
+// file outside that module from writing `editorProfile`, and its docblock
+// says to route the write there rather than allowlist the new file.
+export { setEditorJobEmails } from "./provisioning";

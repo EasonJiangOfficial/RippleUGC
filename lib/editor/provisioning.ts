@@ -410,3 +410,36 @@ async function ensurePlatformEditorSeat(
   });
   return seat.id;
 }
+
+/**
+ * Flip the job-digest email for one editor.
+ *
+ * ═══ WHY THIS LIVES HERE AND NOT NEXT TO THE FEATURE ══════════════════════
+ * It is a preference, not an access grant — but it is a WRITE against
+ * `editorProfile`, and `__tests__/admin-only-provisioning.test.ts` enforces a
+ * deliberately CRUDE rule: no file outside this module writes that table at
+ * all. Its docblock says so, and says the fix for a violation is to route the
+ * write through here rather than widen the allowlist. That crudeness is the
+ * point — a guard that tried to distinguish "access field" from "preference
+ * field" is a guard somebody could out-clever later by adding `active` to the
+ * "preferences" list. So the preference write comes to the audited module.
+ *
+ * Returns FALSE when there is no `EditorProfile` to write. It must never
+ * CREATE one: that would hand marketplace participation to somebody an admin
+ * never granted it to, which is exactly the Q15 rule this file exists to hold.
+ */
+export async function setEditorJobEmails(
+  editorUserId: string,
+  enabled: boolean,
+): Promise<boolean> {
+  const existing = await prisma.editorProfile.findUnique({
+    where: { userId: editorUserId },
+    select: { emailOnNewJobs: true },
+  });
+  if (!existing) return false;
+  await prisma.editorProfile.update({
+    where: { userId: editorUserId },
+    data: { emailOnNewJobs: enabled },
+  });
+  return true;
+}

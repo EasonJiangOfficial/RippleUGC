@@ -111,6 +111,14 @@ interface WithdrawalRow {
   amountCents: number;
   amountCredits: string;
   status: string;
+  /**
+   * The DISPLAY word, serialised by the route rather than derived per screen.
+   * Stored `REQUESTED`/`SETTLED` (CHECK-constrained, so renaming them would be
+   * a migration); shown as "Pending"/"Paid". The admin tab and the editor's own
+   * payout card both read THIS field, which is what stops one row being
+   * described two different ways on two surfaces.
+   */
+  statusLabel: string;
   paypalEmailMasked: string;
   requestedAt: string;
   settledAt: string | null;
@@ -125,6 +133,7 @@ function makeWithdrawal(overrides: Partial<WithdrawalRow> = {}): WithdrawalRow {
     amountCents: 1050,
     amountCredits: "10.50",
     status: "REQUESTED",
+    statusLabel: "Pending",
     paypalEmailMasked: "ja****@example.com",
     requestedAt: "2026-08-09T12:00:00.000Z",
     settledAt: null,
@@ -578,7 +587,10 @@ describe("AdminEditorsTab — editor withdrawal requests", () => {
     expect(screen.getByText("10.50 credits")).toBeTruthy();
     // MASKED. The real address only ever went to the owner's email.
     expect(screen.getByText("ja****@example.com")).toBeTruthy();
-    expect(screen.getByText("Waiting")).toBeTruthy();
+    // "Pending"/"Paid", not the old local "Waiting"/"Paid by hand": the tab now
+    // renders the SHARED editorWithdrawalStatusLabel that the editor side also
+    // uses, so the two surfaces cannot describe one row differently.
+    expect(screen.getByText("Pending")).toBeTruthy();
   });
 
   it("says plainly that Ripple sends nothing automatically", async () => {
@@ -656,12 +668,12 @@ describe("AdminEditorsTab — editor withdrawal requests", () => {
     stubFetch({
       listEditors: () => [],
       listWithdrawals: () => [
-        makeWithdrawal({ status: "SETTLED", settledAt: "2026-08-10T09:00:00.000Z" }),
+        makeWithdrawal({ status: "SETTLED", statusLabel: "Paid", settledAt: "2026-08-10T09:00:00.000Z" }),
       ],
     });
     render(<AdminEditorsTab />);
 
-    expect(await screen.findByText("Paid by hand")).toBeTruthy();
+    expect(await screen.findByText("Paid")).toBeTruthy();
     expect(screen.queryByRole("button", { name: /i paid this/i })).toBeNull();
     expect(screen.queryByRole("button", { name: /^cancel$/i })).toBeNull();
   });
