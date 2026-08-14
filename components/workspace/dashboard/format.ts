@@ -1,3 +1,18 @@
+import type { WorkspacePeriod } from "@/lib/workspace/period";
+
+/**
+ * Suffix a tile or chart title with the window it actually covers.
+ *
+ * ⚠️ ONE formatter for every windowed label on this page, on purpose. A prior
+ * version hardcoded "Earned (30d)" while the VALUE followed the 7d/30d/90d
+ * selector, so a 7-day figure rendered under a false "30d" heading (caught in
+ * independent review). Every windowed title goes through here so a hardcoded
+ * window cannot be reintroduced one label at a time.
+ */
+export function withPeriod(label: string, period: WorkspacePeriod): string {
+  return `${label} (${period})`;
+}
+
 /** Time-of-day greeting. One copy — the editor and VA dashboards shared it verbatim. */
 export function greeting(): string {
   const h = new Date().getHours();

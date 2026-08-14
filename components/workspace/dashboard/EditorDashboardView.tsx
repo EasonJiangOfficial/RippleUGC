@@ -29,18 +29,32 @@ import { ReadOnlyPostDetail } from "@/components/posts/ReadOnlyPostDetail";
 import { EditorJobAlertCard } from "@/components/editor/EditorJobAlertCard";
 import type { ViewerPlannerPost } from "@/lib/planner/viewer-post";
 import type { EditorDashboardResponse, WorkspaceActivityItem } from "./types";
-import { formatDurationMs, greeting } from "./format";
+import { formatDurationMs, greeting, withPeriod } from "./format";
+
+const CHART_FALLBACK = (
+  <div className="surface-card flex h-[280px] items-center justify-center">
+    <Spinner size="md" />
+  </div>
+);
 
 const WorkspaceTrendChart = dynamic(
   () =>
     import("./WorkspaceTrendChart").then((m) => m.WorkspaceTrendChart),
   {
     ssr: false,
-    loading: () => (
-      <div className="surface-card flex h-[280px] items-center justify-center">
-        <Spinner size="md" />
-      </div>
-    ),
+    loading: () => CHART_FALLBACK,
+  },
+);
+
+// Same lazy split as the trend chart — recharts stays out of the first paint.
+// Both distribution cards are ONE component with different buckets, so this is
+// one extra chunk, not two.
+const WorkspaceDistributionChart = dynamic(
+  () =>
+    import("./WorkspaceDistributionChart").then((m) => m.WorkspaceDistributionChart),
+  {
+    ssr: false,
+    loading: () => CHART_FALLBACK,
   },
 );
 
@@ -266,7 +280,7 @@ export function EditorDashboardView({ initialData = null }: EditorDashboardViewP
       // the bug independent review caught. Reuses `formatCredits` (1 credit =
       // $1.00, lib/credits/cash-value.ts) rather than a second formatter.
       {
-        label: `Earned (${period})`,
+        label: withPeriod("Earned", period),
         value: `$${formatCredits(earnedCentsForPeriod)}`,
         icon: DollarSign,
       },
@@ -287,6 +301,29 @@ export function EditorDashboardView({ initialData = null }: EditorDashboardViewP
   const pagedActivity = activity.slice(
     (clampedActivityPage - 1) * ACTIVITY_PAGE_SIZE,
     clampedActivityPage * ACTIVITY_PAGE_SIZE,
+  );
+
+  /**
+   * Money stays in WHOLE CENTS all the way to the display formatter — the
+   * chart's y-domain is cents, `formatCredits` renders them as dollars. No
+   * float ever holds an amount, which is the repo's money rule, and it means
+   * the bars and the "Earned" tile are formatted from the same integer.
+   *
+   * `Math.round` guards the formatter, not the data: recharts can hand a
+   * tick formatter an interpolated fractional value, and `formatCredits`
+   * THROWS on a non-integer rather than rounding it.
+   */
+  const earningsPoints = useMemo(
+    () =>
+      (dashboard?.earningsSeries ?? []).map((p) => ({
+        date: p.date,
+        count: p.cents,
+      })),
+    [dashboard],
+  );
+  const formatCents = useCallback(
+    (cents: number) => `$${formatCredits(Math.round(cents))}`,
+    [],
   );
 
   const people = useMemo(
@@ -343,27 +380,84 @@ export function EditorDashboardView({ initialData = null }: EditorDashboardViewP
           reopen the unclosed-grid-edge bug the tile work just fixed. */}
       <WorkspaceOverviewTiles tiles={overviewTiles} loading={loading} columns={overviewColumns} />
 
+      {/* ⛳ EVERY TITLE BELOW GOES THROUGH `withPeriod`. These cards all follow
+          the 7d/30d/90d selector, and a chart heading that names a fixed
+          window while its data follows the selector is the same defect the
+          "Earned (30d)" tile shipped and review caught. */}
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
         <WorkspaceTrendChart
           data={dashboard?.trend ?? []}
-          label="Edits completed"
+          label={withPeriod("Edits completed", period)}
           loading={loading}
         />
         <WorkspacePersonBreakdown
-          title="By client"
+          title={withPeriod("By client", period)}
           rows={dashboard?.byStudent ?? []}
           loading={loading}
           // Deliberately NOT "No clients assigned yet" — that string is the
           // assigned-clients CARD's empty title below, and this panel is
           // throughput (edit activity), not the relationship declaration.
+          // A share-of-work donut sits ABOVE this card's ruled list, never
+          // instead of it — the per-client counts stay readable without a
+          // hover. It self-suppresses when a share would be meaningless (one
+          // contributor, or no work at all); see WorkspacePersonBreakdown.
           emptyMessage="No client activity yet"
         />
       </div>
+
+      {/* The two distributions that give the "Avg edit time" and "Avg
+          revisions" tiles a shape. Both are bucketed server-side from the SAME
+          rows those tiles average (lib/editor/dashboard.ts
+          `buildEditDistributions`), so neither can contradict its tile. */}
+      {(dashboard?.editTimeDistribution || dashboard?.revisionDistribution) && (
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+          {dashboard?.editTimeDistribution && (
+            <WorkspaceDistributionChart
+              // "Net of breaks" is load-bearing, not a caveat: the tile's
+              // average is `editNetMs` (gross minus paused time) and a reader
+              // comparing a 2h wall-clock session against a "1-2h" bar
+              // deserves to know which number this is.
+              title={withPeriod("Edit time spread — net of breaks", period)}
+              distribution={dashboard.editTimeDistribution}
+              loading={loading}
+            />
+          )}
+          {dashboard?.revisionDistribution && (
+            <WorkspaceDistributionChart
+              title={withPeriod("Revisions per edit", period)}
+              distribution={dashboard.revisionDistribution}
+              loading={loading}
+            />
+          )}
+        </div>
+      )}
+
+      {/* Earnings over time — pairs with the "Earned" tile, which is literally
+          the sum of these bars (one server aggregation feeds both; see the
+          route). Rendered only when the payload actually carries a series: the
+          degraded /api/editor/performance fallback has a TOTAL but no daily
+          breakdown, and an empty chart beside a non-zero tile would read as a
+          contradiction rather than as a missing feature. */}
+      {dashboard?.earningsSeries && (
+        <WorkspaceTrendChart
+          data={earningsPoints}
+          label={withPeriod("Earned", period)}
+          subtitle={`${formatCents(earnedCentsForPeriod)} total`}
+          color="var(--chart-earnings)"
+          valueFormatter={formatCents}
+          loading={loading}
+        />
+      )}
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
         {/* No footer link to /editor/overall — that page now redirects back
             HERE (merged below via PlannerViewerBoard), so a "view overall
             queue" link pointing at this same page would just bounce. */}
+        {/* ⚠️ NO `withPeriod` here, deliberately. The queue is a LIVE snapshot
+            of what sits in EDITING right now — `lib/editor/dashboard.ts`
+            scopes it by creative phase with no `since` at all — so a "(30d)"
+            suffix would be the very lie `withPeriod` exists to prevent, just
+            pointing the other way. Same for the activity feed beside it. */}
         <WorkspaceQueueBars
           title="Queue snapshot"
           bars={dashboard?.queue ?? []}

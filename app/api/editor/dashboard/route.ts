@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { requireEditor } from "@/lib/editor/auth";
 import { getEditorDashboard, type EditorDashboard } from "@/lib/editor/dashboard";
-import { getEditorEarningsTotalSince } from "@/lib/editor/earnings";
+import { getEditorEarningsSeriesSince } from "@/lib/editor/earnings";
 import {
   EDITOR_QUEUE_META,
   EDITOR_QUEUE_STATES,
@@ -52,6 +52,10 @@ function toResponse(dashboard: EditorDashboard): EditorDashboardResponse {
       ],
     })),
     queue,
+    // Bucketed on the server (lib/editor/dashboard.ts) from the SAME rows the
+    // overview tiles are computed from — the client reduces nothing.
+    editTimeDistribution: dashboard.editTimeDistribution,
+    revisionDistribution: dashboard.revisionDistribution,
     activity: dashboard.recentActivity.map((activity) => {
       const subtitle = [activity.campaignName, activity.studentName]
         .filter((part): part is string => Boolean(part))
@@ -88,14 +92,18 @@ export async function GET(req: Request) {
   // — that module is explicitly MONEY-FREE by contract (see its header). The
   // route composing the money-visible response is the right seam for a money
   // field, not the money-free data layer it calls.
-  const [dashboard, earnedCentsForPeriod] = await Promise.all([
+  const [dashboard, earnings] = await Promise.all([
     getEditorDashboard(userId, creatorUserIds, { since, period }),
-    getEditorEarningsTotalSince(userId, since),
+    getEditorEarningsSeriesSince(userId, since),
   ]);
 
   return NextResponse.json({
     ...toResponse(dashboard),
     hasOrgRelationship,
-    earnedCentsForPeriod,
+    // ONE aggregation feeds both the "Earned" tile and the earnings chart:
+    // `totalCents` IS the sum of `points`, so the tile cannot read a different
+    // number than the chart draws. See getEditorEarningsSeriesSince.
+    earnedCentsForPeriod: earnings.totalCents,
+    earningsSeries: earnings.points,
   });
 }
