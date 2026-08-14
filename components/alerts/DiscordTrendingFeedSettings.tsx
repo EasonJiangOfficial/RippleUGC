@@ -160,7 +160,7 @@ export function DiscordTrendingFeedSettings() {
       </div>
       <p className="text-sm text-white/60">
         Automatically post trending videos (with scripts, when available) into a channel of your
-        choosing. Off by default — nothing posts until you turn it on below.
+        choosing. Off by default: nothing posts until you turn it on below.
       </p>
 
       {!connected ? (
@@ -242,8 +242,8 @@ export function DiscordTrendingFeedSettings() {
           </button>
 
           {config?.blockedAt || (config?.blockedDeliveryCount ?? 0) > 0 ? (
-            <div className="rounded-md border border-red-400/30 bg-red-400/10 p-3 space-y-2">
-              <p className="text-sm text-red-200">
+            <div className="rounded-md border border-[color-mix(in_srgb,var(--color-danger)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-danger)_10%,transparent)] p-3 space-y-2">
+              <p className="text-sm text-[var(--color-danger)]">
                 {config?.blockedAt
                   ? `Blocked: ${config.blockedReason ?? "a permission or token problem"}`
                   : `${config?.blockedDeliveryCount} drop${config?.blockedDeliveryCount === 1 ? "" : "s"} blocked by a permission problem`}
