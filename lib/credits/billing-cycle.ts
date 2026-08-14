@@ -45,11 +45,24 @@
  *
  * `trialEndsAt` looks like the natural anchor — a trial converts to paid on that
  * date, which IS Stripe's billing anchor for the standard signup→subscribe path.
- * It is NOT usable: `app/api/stripe/webhook/route.ts:347` sets `trialEndsAt` to
- * NULL the moment the subscription activates, i.e. precisely when the user
- * becomes credit-metered. An anchor that vanishes on the transition into the
- * credit system is worse than no anchor at all — it would move every metered
- * user's cycle boundary exactly once, minting one free extra grant each.
+ * It is still NOT usable, but ⚠️ 2026-08-13 — **NOT FOR THE REASON THIS
+ * PARAGRAPH USED TO GIVE, WHICH WAS FALSE AND MASKED A LIVE MONEY BUG.** It
+ * claimed `app/api/stripe/webhook/route.ts:347` nulls `trialEndsAt` "the moment
+ * the subscription activates". It does not, and never did: the ONLY
+ * `trialEndsAt: null` write in that file is in `deactivatePro` (route.ts:384),
+ * on CANCELLATION. `activatePro` writes `plan`, `stripeSubscriptionId` and
+ * `trialDecisionMade` and LEAVES `trialEndsAt` ALONE.
+ *
+ * That mistake cost real money elsewhere. Anyone reading this file believed a
+ * converted subscriber could not carry a future `trialEndsAt` — so
+ * `resolveEffectivePlan`'s "any active trial ⇒ MAX" rule looked unreachable on
+ * the paid path, and BOTH grant sites sized a $149 PRO subscriber's allotment at
+ * MAX's 190. The fix is `allotmentPlan` (./effective-plan.ts); this correction
+ * is here so the next reader is not talked out of the bug a second time.
+ *
+ * The REAL reason `trialEndsAt` is not the anchor: it is null for every user who
+ * never had a trial (operator- and team-provisioned accounts, legacy rows), and
+ * a nullable anchor cannot name a period for them at all.
  *
  * So the anchor is `User.createdAt`: ANNIVERSARY BILLING off the signup day.
  * It is the only per-user date on the row that is immutable (no write path in

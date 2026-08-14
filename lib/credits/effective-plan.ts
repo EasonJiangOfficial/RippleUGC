@@ -108,6 +108,60 @@ export function resolveEffectivePlan(
   return trialActive ? "MAX" : plan;
 }
 
+/** A REAL Stripe subscription id. `admin-override` and `dual-account-max` are
+ *  sentinels, not invoices, and must not re-size an operator's decision. */
+function hasPaidSubscription(user: CreditEffectivePlanUser): boolean {
+  return Boolean(user.stripeSubscriptionId?.startsWith("sub_"));
+}
+
+/**
+ * The plan a CREDIT ALLOTMENT is sized from — i.e. the one being PAID FOR.
+ *
+ * ═══ WHY THIS IS NOT `resolveEffectivePlan` ════════════════════════════════
+ * `activatePro` (app/api/stripe/webhook/route.ts) writes `plan`,
+ * `stripeSubscriptionId` and `trialDecisionMade`, and does NOT clear
+ * `trialEndsAt` — the only write that nulls it on that file is `deactivatePro`.
+ * So a creator who converts on day 3 of a 7-day trial carries a FUTURE
+ * `trialEndsAt` alongside a live `sub_…` for the rest of the window, and
+ * `resolveEffectivePlan` returns MAX for them regardless of the plan they
+ * actually bought. Sizing the grant off that handed a $149 PRO subscriber
+ * MAX's 190 credits — 100 of permanent excess (~$87.50 of real COGS at the
+ * worst-case EDIT valuation, lib/credits/plans.ts) — on EVERY trial→PRO
+ * conversion, on the primary conversion path, through BOTH grant sites.
+ * ⚠️ Credits ROLL OVER with no cap and no expiry sweep, so it never washed out;
+ * worse, the 190 BLOCKED the correct 90 for that period, because the top-up
+ * delta (activation.ts) goes negative and posts nothing.
+ *
+ * ═══ ENTITLEMENT KEEPS RETURNING MAX. ONLY THE ALLOTMENT FOLLOWS THE MONEY ═
+ * This is deliberately NOT a change to `resolveEffectivePlan`, and the split is
+ * the whole design: a converted-mid-trial user SHOULD keep MAX **features** for
+ * the rest of their trial window (that is what they were promised), and every
+ * feature gate must go on reading `resolveEffectivePlan`. What must not be
+ * generous is the COUNT OF CREDITS, because that is money leaving the business
+ * permanently. Two questions, two functions.
+ *
+ * ⚠️ ONLY A REAL `sub_…` OVERRIDES. Any other truthy `stripeSubscriptionId` is
+ * an operator sentinel (`admin-override`, `dual-account-max`) — a comped seat is
+ * somebody's deliberate decision and falls back to the effective plan, exactly
+ * as `isTrialFunded` treats it (lib/trial-gate.ts). An unpaid ACTIVE trial has
+ * no subscription at all, so it falls back too and still resolves to MAX.
+ *
+ * ⚠️ USE IT AT EVERY GRANT SITE OR NOT AT ALL. There are exactly two —
+ * `grantCreditsOnPlanActivation` (lib/credits/activation.ts) and `rollUserCycle`
+ * (lib/credits/cycle-driver.ts). The nightly cron reproduces the bug on its own:
+ * its trial exemption is `isTrialFunded`, which returns false for ANY truthy
+ * subscription id, so a converted-but-still-trialing row sails straight past it.
+ */
+export function allotmentPlan(
+  user: CreditEffectivePlanUser,
+  now: Date = new Date(),
+): Plan {
+  // The STORED column is the tier Stripe just billed. `planTierFromDb` still
+  // narrows the ULTRA tombstone, exactly as `resolveEffectivePlan` does.
+  if (hasPaidSubscription(user)) return planTierFromDb(user.plan);
+  return resolveEffectivePlan(user, now);
+}
+
 /**
  * Read a user's effective plan through an arbitrary Prisma client.
  *

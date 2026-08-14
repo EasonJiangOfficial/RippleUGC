@@ -81,9 +81,18 @@ describe("first activation — the day-one grant", () => {
     expect(res.kind).toBe("CYCLE_GRANT");
     expect(res.creditedNow).toBe(PRO_CREDITS);
     expect(res.balanceCredits).toBe(PRO_CREDITS);
-    // The key is ANNIVERSARY-anchored, not the calendar month — a "2026-08" key
-    // here would mint a second allotment on the 15th.
-    expect(res.cycleKey).toBe("2026-07-15");
+    // The key is ANNIVERSARY-anchored and a DATE, not a calendar month — a
+    // "2026-08" key could not name a period that straddles two months.
+    //
+    // ⬅️ 2026-08-13 (U06): the FIRST grant of a subscription is now keyed to the
+    // period that is about to OPEN, not the one the payer is standing in. This
+    // user pays on 08-03 inside a period that opened 07-15 — 19 days before a
+    // cent changed hands — so keying 07-15 handed them that period free AND let
+    // the 08-15 cron open the next one: two allotments, one charge, permanent
+    // (credits roll over). The credits still land NOW; only the key moved. See
+    // lib/credits/activation.ts#activationCycleKey and
+    // __tests__/u06-credit-allotment.test.ts.
+    expect(res.cycleKey).toBe("2026-08-15");
   });
 
   it("grants MAX's full allotment to a MAX subscriber", async () => {
@@ -186,13 +195,36 @@ describe("REPLAY — the property that matters", () => {
     fp.seedUser({ id: "u1", plan: "PRO", createdAt: ANCHOR_15 });
 
     await grantCreditsOnPlanActivation("u1", NOW);
+    // ⬅️ 2026-08-13 (U06): 09-15, not 08-15. The first grant is keyed to the
+    // period about to open (08-15) rather than to the unpaid stub the payer was
+    // standing in, so 08-15 is the period they ALREADY HOLD — granting it again
+    // is precisely the double allotment U06 removed. The property this test
+    // names is unchanged and still genuine: a LATER period grants again.
     const next = await grantCreditsOnPlanActivation(
       "u1",
-      new Date("2026-08-15T04:00:00.000Z"),
+      new Date("2026-09-15T04:00:00.000Z"),
     );
 
     expect(next.creditedNow).toBe(PRO_CREDITS);
     expect(await balanceOf("u1")).toBe(2 * PRO_CREDITS); // credits roll over
+  });
+
+  it("the period ALREADY PAID FOR at activation is not re-granted on its anniversary", async () => {
+    // The same rule stated as money: the 08-15 allotment was delivered on 08-03
+    // when they paid. Neither a webhook nor the cron may hand it over again when
+    // 08-15 actually arrives.
+    fp.seedUser({ id: "u1", plan: "PRO", createdAt: ANCHOR_15 });
+
+    await grantCreditsOnPlanActivation("u1", NOW);
+    const anniversary = await grantCreditsOnPlanActivation(
+      "u1",
+      new Date("2026-08-15T04:00:00.000Z"),
+    );
+    await runCreditCycle({ now: new Date("2026-08-15T03:00:00.000Z") });
+
+    expect(anniversary.creditedNow).toBe(0);
+    expect(await balanceOf("u1")).toBe(PRO_CREDITS);
+    expect(entriesFor("u1")).toHaveLength(1);
   });
 });
 
