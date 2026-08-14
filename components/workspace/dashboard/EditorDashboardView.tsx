@@ -209,6 +209,27 @@ export function EditorDashboardView({ initialData = null }: EditorDashboardViewP
     void load();
   }, [load, initialData]);
 
+  /**
+   * ⛳ UNMOUNT INVALIDATES EVERY IN-FLIGHT LOAD.
+   *
+   * The token above only goes stale when a NEWER load overtakes it. Nothing
+   * bumps it on unmount, so a request still in flight when this component goes
+   * away is by definition the current one — `isStale()` returns false and it
+   * writes state into a dead tree. Switching period and navigating away is the
+   * ordinary way to hit it: the fetch outlives the page.
+   *
+   * Bumping the token here makes every outstanding token stale at once. It has
+   * to be its OWN effect with an empty dep array — folding it into the effect
+   * above would fire the teardown on every `period` change, which is the case
+   * the token already handles correctly.
+   */
+  useEffect(
+    () => () => {
+      loadToken.current += 1;
+    },
+    [],
+  );
+
   const overviewTiles = useMemo(() => {
     const o = dashboard?.overview;
     return [

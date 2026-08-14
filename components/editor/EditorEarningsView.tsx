@@ -157,18 +157,39 @@ export function EditorEarningsView() {
    */
   const [amountInput, setAmountInput] = useState<string | null>(null);
 
+  /**
+   * ⛳ Same unmount hazard as the editor dashboard's loader, and reachable the
+   * same way: `requestWithdrawal` awaits `load()` AFTER its POST, so an editor
+   * who asks to be paid and immediately navigates away leaves this refetch in
+   * flight. Nothing here is keyed on a changing input, so a plain mounted flag
+   * is enough — no token is needed, because there is no newer request to lose
+   * a race to, only a dead component to avoid writing into.
+   */
+  const mounted = useRef(true);
+  useEffect(
+    () => () => {
+      mounted.current = false;
+    },
+    [],
+  );
+
   const load = useCallback(async () => {
     try {
       const [wRes, tRes] = await Promise.all([
         fetch("/api/editor/withdrawals", { cache: "no-store" }),
         fetch("/api/editor/tax-form", { cache: "no-store" }),
       ]);
-      if (wRes.ok) setSummary((await wRes.json()) as EditorWithdrawalSummaryDto);
-      if (tRes.ok) setTax((await tRes.json()) as EditorTaxFormStatusDto);
+      const [w, t] = await Promise.all([
+        wRes.ok ? (wRes.json() as Promise<EditorWithdrawalSummaryDto>) : null,
+        tRes.ok ? (tRes.json() as Promise<EditorTaxFormStatusDto>) : null,
+      ]);
+      if (!mounted.current) return;
+      if (w) setSummary(w);
+      if (t) setTax(t);
     } catch {
       // leave whatever was there (or the loading state) in place
     } finally {
-      setLoading(false);
+      if (mounted.current) setLoading(false);
     }
   }, []);
 
