@@ -356,10 +356,20 @@ async function deactivatePro(customerId: string, subscriptionId: string) {
   // single-winner write: if the event's sub id is NOT the user's current sub,
   // updateMany matches 0 rows and we skip (the live sub survives).
   //
-  // We also pin `plan IN (PRO, MAX)`: a subscription.deleted for a user who is
-  // ALREADY on FREE (a redelivery, or a user who downgraded via another path)
-  // should be a no-op, not a redundant write that re-nulls already-null fields.
-  // count=0 then means "nothing to downgrade" — logged and skipped, idempotent.
+  // We also pin `plan IN (LITE, PRO, MAX)` — every SOLD tier. This excludes
+  // exactly two plans and only those two: FREE (a subscription.deleted for a
+  // user already on FREE — a redelivery, or a user who downgraded via another
+  // path — should be a no-op, not a redundant write that re-nulls already-null
+  // fields) and ADMIN (comped, never billed). count=0 then means "nothing to
+  // downgrade" — logged and skipped, idempotent.
+  //
+  // LITE MUST BE IN THIS SET. It was omitted, and after the V2 launch migration
+  // (prisma/manual/20260814120000_v2_all_users_to_lite.sql puts every non-ADMIN
+  // row on LITE, ~60 of them holding a live subscription id) that made EVERY
+  // cancellation match 0 rows: the row kept plan='LITE' plus a dead
+  // stripeSubscriptionId, and the ex-customer kept full paid access forever.
+  // There is no other downgrade path and no cron reconcile. If a tier is ever
+  // sold, it belongs here.
   //
   // OWNER DECISION: a real cancellation/downgrade also clears trialEndsAt — a
   // canceled subscriber drops to FREE immediately, with no trial-granted MAX
@@ -369,7 +379,7 @@ async function deactivatePro(customerId: string, subscriptionId: string) {
     where: {
       id: users[0].id,
       stripeSubscriptionId: subscriptionId,
-      plan: { in: ["PRO", "MAX"] },
+      plan: { in: ["LITE", "PRO", "MAX"] },
     },
     data: {
       plan: "FREE",
@@ -386,10 +396,13 @@ async function deactivatePro(customerId: string, subscriptionId: string) {
   });
 
   if (count === 0) {
-    // The canceled subscription is not the user's current one (a different,
-    // still-active sub is live). Log and skip rather than downgrading.
+    // Either the canceled subscription is not the user's current one (a
+    // different, still-active sub is live) or the user is already on a
+    // non-sold plan (FREE/ADMIN). Both are no-ops. Do NOT read this as
+    // "a second sub survives" alone — that misreading is what hid the LITE
+    // hole above for a whole launch migration.
     console.warn(
-      `[stripe/webhook] deactivatePro skipped — sub ${subscriptionId} is not the current subscription for customer ${customerId} (a second active sub likely survives)`,
+      `[stripe/webhook] deactivatePro skipped — sub ${subscriptionId} is not the current subscription for customer ${customerId}, or the user is already on FREE/ADMIN`,
     );
   }
 }

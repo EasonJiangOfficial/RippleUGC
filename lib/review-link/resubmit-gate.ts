@@ -68,6 +68,18 @@ export function attachedVideoIdOf(post: ResubmitGateInput): string | null {
  * exactly one) and rows whose decision was superseded by a video swap, which
  * clears the anchor precisely because the video demonstrably changed. Refusing
  * on NULL would instead punish a creator who HAS already replaced their video.
+ *
+ * ⚠️ THAT LIST WAS ONCE WRONG, AND IT MADE THIS GATE VACUOUS FOR EVERY BRAND
+ * REJECTION (fixed 2026-08-13). The anchor's only writer used to be the
+ * anonymous public link, so EVERY authenticated denial — in-app, the VA
+ * brand-decision route, the Discord and Slack webhooks, all of which route
+ * through `handleApprovalDecision` — left NULL here and this function answered
+ * `allowed: true` on the untouched cut: the owner's original bug report,
+ * verbatim, still live. `handleApprovalDecision` now stamps the anchor inside
+ * both of its atomic claims (lib/messaging/index.ts), so NULL again means only
+ * what the paragraph above says. IF A NEW DECISION PATH IS EVER ADDED, IT MUST
+ * STAMP THE ANCHOR — this gate cannot detect a decision that did not record
+ * what it was about, and it fails OPEN.
  */
 export function resubmitGateFor(post: ResubmitGateInput): ResubmitGate {
   const videoId = attachedVideoIdOf(post);

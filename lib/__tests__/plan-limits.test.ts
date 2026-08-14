@@ -176,9 +176,15 @@ describe("canCreatePost", () => {
       stripeSubscriptionId: null,
       trialDecisionMade: false,
     });
+    // ⚠️ THREE counts share this mock since the in-flight half landed: settled
+    // (filters on PUBLISHED), queued (SCHEDULED/PENDING_APPROVAL/PUBLISHING),
+    // and today's created rows (no status filter). 4 settled + 0 queued = 4.
     prismaMock.scheduledPost.count.mockImplementation(
-      async (args: { where?: { status?: unknown } }) =>
-        args?.where?.status ? 4 : 0,
+      async (args: { where?: { status?: { in?: string[] } } }) => {
+        const statuses = args?.where?.status?.in;
+        if (!statuses) return 0;
+        return statuses.includes("PUBLISHED") ? 4 : 0;
+      },
     );
 
     expect((await canCreatePost("u1")).allowed).toBe(true);

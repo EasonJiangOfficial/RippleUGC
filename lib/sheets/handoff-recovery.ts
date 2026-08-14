@@ -98,8 +98,57 @@ export const HANDOFF_PENDING_GRACE_MS = 5 * 60 * 1000;
  */
 const SWEEP_BATCH = 50;
 
+/**
+ * How long a row must have sat SHEET_PENDING before the ALERT may name it.
+ *
+ * Deliberately MUCH shorter than the append grace above, because the two guard
+ * different things. The append grace must clear the whole in-flight request
+ * (two 8s Google calls) AND stay clear of the request that owns the row.
+ * Alerting only has to avoid calling a live handoff "stranded", so ~2x that
+ * 16s ceiling is enough — and a shorter window is what makes the incident
+ * survive a creator who keeps editing the post: every edit pushes `updatedAt`
+ * forward, and at a 5-minute window a row edited every four minutes is invisible
+ * to the count, so the sweep RESOLVES the incident under a post that is charged
+ * and absent from the Sheet.
+ */
+const HANDOFF_STRANDED_ALERT_GRACE_MS = 30 * 1000;
+
+/**
+ * The only status a stranded row may still be PLACED under.
+ *
+ * ⛔ WITHOUT THIS THE SWEEP PUBLISHES CANCELLED WORK. Nothing in the repo ever
+ * writes `publishHandoff` back to `null` — the marker is set at handoff and only
+ * ever moves forward to SHEET_WRITTEN / SHEET_PUBLISHED. So a row whose append
+ * failed keeps SHEET_PENDING through a creator cancel (`PATCH {status:
+ * "CANCELLED"}`), through a DELETE, and through every demotion back to
+ * PENDING_APPROVAL (approval rising edge, resubmit, superseded-video re-hold).
+ * Scanning on the marker alone therefore hands a human a video the creator
+ * called off, or one nobody approved — irreversible once published.
+ *
+ * This is the same rule `handoff-writeback.ts` already enforces on the way back
+ * (`SETTLEABLE_POST_STATUSES`); it is not duplicated by import because that set
+ * also admits PUBLISHED / PARTIALLY_PUBLISHED for settle RE-ENTRY, which are not
+ * things to place in front of staff a second time.
+ *
+ * An unplaceable row is NOT dropped: it stays SHEET_PENDING and is counted by
+ * the STALE alert below, whose text names the credits still held on it.
+ */
+const PLACEABLE_POST_STATUS = "SCHEDULED" as const;
+
 /** Bounded id sample folded into an alert. The `count` carries the true total. */
 const ALERT_SAMPLE_IDS = 20;
+
+/**
+ * Every row that is charged, marked SHEET_PENDING and not plausibly in flight —
+ * regardless of status, and regardless of the append window. This is the ALERT
+ * set, deliberately WIDER than the set the sweep may place.
+ */
+function strandedWhereAt(now: number) {
+  return {
+    publishHandoff: "SHEET_PENDING" as const,
+    updatedAt: { lte: new Date(now - HANDOFF_STRANDED_ALERT_GRACE_MS) },
+  };
+}
 
 export interface HandoffRecoveryResult {
   /** Rows past the grace window this tick examined. */
@@ -110,6 +159,8 @@ export interface HandoffRecoveryResult {
   reWritten: number;
   /** Rows the sweep tried and could not place. Still SHEET_PENDING. */
   stillPending: number;
+  /** Rows whose append threw outright. Counted, never fatal to the batch. */
+  appendErrors: number;
   /**
    * Why the sweep could not even try, when it could not. `null` on a tick that
    * ran (including one with nothing to do).
@@ -128,6 +179,7 @@ const EMPTY: HandoffRecoveryResult = {
   confirmedAlreadyWritten: 0,
   reWritten: 0,
   stillPending: 0,
+  appendErrors: 0,
   blocked: null,
   placedIds: [],
 };
@@ -152,9 +204,11 @@ export async function recoverPendingSheetHandoffs(
   // edit to the row pushes `updatedAt` forward and DELAYS the retry by another
   // grace window; that is the safe direction (never early, never a race with
   // the request that owns the row) and it is why the alert below counts what is
-  // still pending rather than trusting this window to be exhaustive.
+  // still pending rather than trusting this window to be exhaustive (see
+  // `strandedWhereAt`, which is what actually makes that sentence true).
   const pendingWhere = {
     publishHandoff: "SHEET_PENDING" as const,
+    status: PLACEABLE_POST_STATUS,
     updatedAt: { lte: cutoff },
   };
 
@@ -162,21 +216,27 @@ export async function recoverPendingSheetHandoffs(
     where: pendingWhere,
     orderBy: { scheduledAt: "asc" },
     take: SWEEP_BATCH,
-    select: { id: true, scheduledAt: true },
+    select: { id: true, scheduledAt: true, status: true },
   });
 
   if (pending.length === 0) {
-    // Nothing pending anywhere: close both incidents so a later recurrence
-    // reopens fresh rather than deduping into a stale row.
-    await resolveAlert({
-      source: ALERT_SOURCES.CRON_SHEET_HANDOFF_RECOVERY,
-      code: ALERT_CODES.SHEET_HANDOFF_PENDING_STALE,
+    // Nothing this tick may PLACE. That is not the same as "nothing is
+    // stranded": a CANCELLED / PENDING_APPROVAL row keeps the marker and keeps
+    // its charged credits, and a row edited inside the grace window is merely
+    // deferred. Count those before closing anything, or the incident is
+    // resolved out from under a post that is paid for and not in the Sheet.
+    const idle: HandoffRecoveryResult = { ...EMPTY };
+    idle.stillPending = await prisma.scheduledPost.count({
+      where: strandedWhereAt(now),
     });
     await resolveAlert({
       source: ALERT_SOURCES.CRON_SHEET_HANDOFF_RECOVERY,
       code: ALERT_CODES.SHEET_HANDOFF_SWEEP_BLOCKED,
     });
-    return { ...EMPTY };
+    // Resolves STALE itself when the count is 0, so a later recurrence reopens
+    // fresh rather than deduping into a stale row.
+    await alertStillPending(idle, now);
+    return idle;
   }
 
   const result: HandoffRecoveryResult = {
@@ -221,36 +281,49 @@ export async function recoverPendingSheetHandoffs(
   }
 
   for (const post of pending) {
-    const key = handoffSheetRowKey(post.id, post.scheduledAt);
-    if (existing.value.has(key)) {
-      // The earlier append DID land; only the marker (or the response) was
-      // lost. Correcting the marker is the entire remedy — appending here is
-      // what would put the same post in front of staff twice.
-      const claimed = await confirmHandoffSheetRow(post.id, at);
-      if (claimed > 0) {
-        result.confirmedAlreadyWritten += 1;
-        result.placedIds.push(post.id);
+    // One row must never cost the other 49 their tick. `appendScheduledPostRow`
+    // documents that it never throws, but a breach of that (or of the two
+    // prisma writes here) would otherwise abort the loop AND skip the alerting
+    // at the tail — leaving the batch neither placed nor reported.
+    try {
+      const key = handoffSheetRowKey(post.id, post.scheduledAt);
+      if (existing.value.has(key)) {
+        // The earlier append DID land; only the marker (or the response) was
+        // lost. Correcting the marker is the entire remedy — appending here is
+        // what would put the same post in front of staff twice.
+        const claimed = await confirmHandoffSheetRow(post.id, at);
+        if (claimed > 0) {
+          result.confirmedAlreadyWritten += 1;
+          result.placedIds.push(post.id);
+        }
+        continue;
       }
-      continue;
-    }
 
-    const written = await appendScheduledPostRow({
-      postId: post.id,
-      config: config.value,
-      now: at,
-      accessToken: token.value,
-    });
-    if (written.ok) {
-      result.reWritten += 1;
-      result.placedIds.push(post.id);
-    } else if (written.kind === "POST_UNAVAILABLE") {
-      // The row was deleted between the scan and the append. Nothing to place
-      // and nothing stranded — it is not counted as a failure.
-      continue;
-    } else {
+      const written = await appendScheduledPostRow({
+        postId: post.id,
+        config: config.value,
+        now: at,
+        accessToken: token.value,
+      });
+      if (written.ok) {
+        result.reWritten += 1;
+        result.placedIds.push(post.id);
+      } else if (written.kind === "POST_UNAVAILABLE") {
+        // The row was deleted between the scan and the append. Nothing to place
+        // and nothing stranded — it is not counted as a failure.
+        continue;
+      } else {
+        console.error(
+          `[sheet-handoff-recovery] post ${post.id} could not be placed in the ` +
+            `staff Sheet (${written.kind}): ${written.error}`,
+        );
+      }
+    } catch (err) {
+      result.appendErrors += 1;
       console.error(
-        `[sheet-handoff-recovery] post ${post.id} could not be placed in the ` +
-          `staff Sheet (${written.kind}): ${written.error}`,
+        `[sheet-handoff-recovery] post ${post.id} threw while being placed; the ` +
+          `rest of the batch continues and the row stays SHEET_PENDING: ` +
+          (err instanceof Error ? err.message : String(err)),
       );
     }
   }
@@ -266,9 +339,12 @@ export async function recoverPendingSheetHandoffs(
   // ── What is STILL pending? ────────────────────────────────────────────────
   // A fresh COUNT rather than arithmetic on the loop: the batch cap, a row that
   // was edited mid-tick, and a concurrent handoff all make the count the only
-  // honest total. Windowed identically to the scan so a handoff legitimately in
-  // flight right now is never reported as stranded.
-  result.stillPending = await prisma.scheduledPost.count({ where: pendingWhere });
+  // honest total. Counted over the WIDER stranded set, not the placeable one —
+  // a row this sweep may not place (cancelled, held, freshly edited) is exactly
+  // the row a human must be told about, credits and all.
+  result.stillPending = await prisma.scheduledPost.count({
+    where: strandedWhereAt(now),
+  });
   await alertStillPending(result, now);
   return result;
 }
@@ -348,10 +424,7 @@ async function alertStillPending(
     knownSample ??
     sampleIdsOf(
       await prisma.scheduledPost.findMany({
-        where: {
-          publishHandoff: "SHEET_PENDING",
-          updatedAt: { lte: new Date(now - HANDOFF_PENDING_GRACE_MS) },
-        },
+        where: strandedWhereAt(now),
         orderBy: { scheduledAt: "asc" },
         take: ALERT_SAMPLE_IDS,
         select: { id: true },
@@ -384,7 +457,10 @@ async function alertStillPending(
       `staff Sheet but never confirmed written. Each is excluded from every recovery ` +
       `sweep and blocked at the publish worker, so it will NOT auto-publish, and spec ` +
       `Q10 means the creator has not been told. Each needs a human to place it in the ` +
-      `Sheet (or to cancel it). ⚠️ A premium row was CHARGED its PREMIUM_POST credits ` +
+      `Sheet (or to cancel it). ⛔ CHECK THE STATUS FIRST: a row that is CANCELLED or ` +
+      `PENDING_APPROVAL keeps this marker forever (nothing clears it) and must NOT be ` +
+      `placed — the creator called it off or nobody approved it; it only needs the ` +
+      `refund. ⚠️ A premium row was CHARGED its PREMIUM_POST credits ` +
       `at handoff and was NOT refunded — the row reached the rail, so this sweep is ` +
       `what delivers it (see refundUnplaceableScheduledPost). If you CANCEL one ` +
       `instead of placing it, refund those credits by hand: SCHEDULED_POST/<post id>.`,
