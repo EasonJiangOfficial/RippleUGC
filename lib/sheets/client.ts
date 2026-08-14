@@ -200,6 +200,78 @@ export async function appendHandoffSheetRow(
 }
 
 /**
+ * Overwrite ONE already-existing range via `values:update` (HTTP PUT).
+ *
+ * ═══ WHY A WRITE THAT IS NOT AN APPEND EXISTS ══════════════════════════════
+ * `values:append` can only ADD rows, so a row that stops being true — a post
+ * rescheduled to a different slot — stayed in front of staff forever, reading
+ * the old time with a blank "Posted at". Staff published the old row AND the
+ * new one: the same video posted twice. Retracting the stale row needs a write
+ * addressed at a ROW that already exists, which only `values:update` can do.
+ *
+ * `valueInputOption=RAW` for the same reason as the append: never let a cell we
+ * write be evaluated as a formula.
+ *
+ * ⛔ The caller decides the range, and it must NEVER be one of the two STAFF
+ * columns — the write-back reads those, and overwriting one would either forge
+ * a publication or erase a real one.
+ */
+export async function updateHandoffSheetRange(
+  config: HandoffSheetConfig,
+  accessToken: string,
+  range: string,
+  values: readonly (string | number)[][],
+): Promise<SheetsResult<AppendedRow>> {
+  const url =
+    `${SHEETS_API_BASE}/${encodeURIComponent(config.spreadsheetId)}` +
+    `/values/${encodeURIComponent(range)}` +
+    `?valueInputOption=RAW`;
+
+  let res: Response;
+  try {
+    res = await fetchWithTimeout(url, {
+      method: "PUT",
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ values }),
+    });
+  } catch (err) {
+    return {
+      ok: false,
+      kind: "TRANSIENT",
+      error: `Sheets update request failed: ${describe(err)}`,
+    };
+  }
+
+  const body = (await res.json().catch(() => null)) as {
+    updatedRange?: unknown;
+    error?: { message?: unknown };
+  } | null;
+
+  if (!res.ok) {
+    const message =
+      typeof body?.error?.message === "string"
+        ? body.error.message
+        : `HTTP ${res.status}`;
+    const kind: SheetsFailureKind =
+      res.status === 401 || res.status === 403
+        ? "AUTH"
+        : res.status === 404
+          ? "NOT_FOUND"
+          : "TRANSIENT";
+    return { ok: false, kind, error: `Sheets update rejected: ${message}` };
+  }
+
+  const updatedRange = body?.updatedRange;
+  return {
+    ok: true,
+    value: { updatedRange: typeof updatedRange === "string" ? updatedRange : "" },
+  };
+}
+
+/**
  * Read a rectangular range back out of the configured sheet via `values:get`.
  *
  * ═══ WHY A READ EXISTS AT ALL ══════════════════════════════════════════════

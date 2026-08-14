@@ -56,7 +56,16 @@ function clearAllHandoffEnv(): void {
   delete process.env.HANDOFF_SHEET_TAB;
 }
 
-/** Google's two responses in the happy path: token, then append. */
+/**
+ * Google's three responses in the happy path: token, the identity read, then
+ * the append.
+ *
+ * The READ is not optional and not a detail. `values:append` has no
+ * append-if-absent, so a re-handoff — a PATCH that only removes a platform
+ * re-runs the whole handoff at the SAME instant — used to put a SECOND
+ * identical row in front of staff and get the video published twice. The writer
+ * now looks before it writes, for every caller.
+ */
 function stubHappyGoogle(): void {
   fetchMock
     .mockResolvedValueOnce({
@@ -67,8 +76,20 @@ function stubHappyGoogle(): void {
     .mockResolvedValueOnce({
       ok: true,
       status: 200,
+      json: async () => ({ values: [["Post ID", "Owner email", "Scheduled for (UTC)"]] }),
+    })
+    .mockResolvedValueOnce({
+      ok: true,
+      status: 200,
       json: async () => ({ updates: { updatedRange: "Scheduled!A7:J7" } }),
     });
+}
+
+/** The append request, found by URL so a new call in front cannot shift it. */
+function appendCall(): [string, RequestInit] {
+  const call = fetchMock.mock.calls.find(([url]) => String(url).includes(":append"));
+  if (!call) throw new Error("no values:append request was made");
+  return call as [string, RequestInit];
 }
 
 const POST_ROW = {
@@ -187,7 +208,7 @@ describe("writeScheduledPostToHandoffSheet — the happy path", () => {
     if (!result.ok) throw new Error("unreachable");
     expect(result.updatedRange).toBe("Scheduled!A7:J7");
 
-    const [, appendInit] = fetchMock.mock.calls[1] as [string, RequestInit];
+    const [, appendInit] = appendCall();
     const body = JSON.parse(String(appendInit.body)) as { values: unknown[][] };
     expect(body.values).toHaveLength(1);
     // Column count must match the header staff typed once, or every value
@@ -221,7 +242,7 @@ describe("writeScheduledPostToHandoffSheet — the happy path", () => {
     stubHappyGoogle();
     await writeScheduledPostToHandoffSheet("post-1", NOW);
 
-    const [, appendInit] = fetchMock.mock.calls[1] as [string, RequestInit];
+    const [, appendInit] = appendCall();
     const body = JSON.parse(String(appendInit.body)) as { values: unknown[][] };
     expect(body.values[0]).toHaveLength(HANDOFF_SHEET_COLUMNS.length);
     // And the header a human types is genuinely WIDER than what we send.
@@ -229,7 +250,10 @@ describe("writeScheduledPostToHandoffSheet — the happy path", () => {
       HANDOFF_SHEET_COLUMNS.length,
     );
     expect(
-      HANDOFF_SHEET_HEADER_ROW.slice(HANDOFF_SHEET_COLUMNS.length),
+      HANDOFF_SHEET_HEADER_ROW.slice(
+        HANDOFF_SHEET_COLUMNS.length,
+        HANDOFF_SHEET_COLUMNS.length + HANDOFF_SHEET_STAFF_COLUMNS.length,
+      ),
     ).toEqual([...HANDOFF_SHEET_STAFF_COLUMNS]);
   });
 
@@ -238,7 +262,7 @@ describe("writeScheduledPostToHandoffSheet — the happy path", () => {
     // would evaluate `=IMPORTXML(...)` in a cell.
     stubHappyGoogle();
     await writeScheduledPostToHandoffSheet("post-1", NOW);
-    const [appendUrl] = fetchMock.mock.calls[1] as [string];
+    const [appendUrl] = appendCall();
     expect(appendUrl).toContain("valueInputOption=RAW");
     expect(appendUrl).not.toContain("USER_ENTERED");
     expect(appendUrl).toContain("insertDataOption=INSERT_ROWS");
