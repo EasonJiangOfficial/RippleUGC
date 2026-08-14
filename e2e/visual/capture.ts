@@ -1541,11 +1541,16 @@ const SURFACES: Surface[] = [
     },
   },
   {
-    // HOVER on the phase pill. Driven through the real pointer rather than a
-    // forced class, because the whole point is that `:hover` produces a
-    // visible change — a fixture with the styles baked in would prove nothing.
-    // Desktop only: there is no hover on a touch viewport, which is precisely
-    // why the same affordance is also captured on FOCUS below.
+    // HOVER on the phase pill — the ring/chevron reveal fires almost
+    // instantly. Driven through the real pointer rather than a forced class,
+    // because the whole point is that `:hover` produces a visible change — a
+    // fixture with the styles baked in would prove nothing. Desktop only:
+    // there is no hover on a touch viewport, which is precisely why the same
+    // affordance is also captured on FOCUS below. NOTE: 300ms of hover
+    // exceeds `HOVER_OPEN_DELAY_MS` (140ms), so this frame also shows the
+    // menu open by the time of capture — the dedicated
+    // `planner-phase-picker-hover-open` surface below is what actually
+    // proves and checks that open; this one is just the ring/chevron reveal.
     slug: "planner-phase-pill-hover",
     path: "/review/harness/planner-targetless-status",
     settleMs: 400,
@@ -1575,11 +1580,75 @@ const SURFACES: Surface[] = [
     },
   },
   {
+    // Owner report (2026-08-13): "the hover on the status row isn't
+    // displaying a thing for the other options" — hovering the phase pill
+    // only ever revealed the ring/chevron affordance (see
+    // `planner-phase-pill-hover` above); the menu itself required a click.
+    // Driving the real pointer is the point — a fixture cannot prove that
+    // hovering opens anything, only that click does (which is what
+    // `planner-phase-picker-open` below already proved). Desktop only:
+    // there is no hover on a touch viewport.
+    slug: "planner-phase-picker-hover-open",
+    path: "/review/harness/auto-poster?tab=planner",
+    settleMs: 900,
+    viewports: ["desktop"],
+    action: async (page) => {
+      const pill = page.getByTestId("phase-pill").first();
+      await pill.hover();
+      // HOVER_OPEN_DELAY_MS (140ms) plus settle for the framer-motion
+      // entrance and the position-measurement layout effect.
+      await page.waitForTimeout(700);
+      const menu = page.getByRole("menu");
+      await menu.waitFor({ state: "visible", timeout: 2000 });
+
+      // Checkable, not eyeballed: the menu must open BELOW the chip, never
+      // over it — the #1297/#1298/#1299 invisible/overlapping-popover class
+      // of bug returning here would be exactly this silently passing.
+      const pillBox = await pill.boundingBox();
+      const menuBox = await menu.boundingBox();
+      if (!pillBox || !menuBox) {
+        throw new Error(
+          "planner-phase-picker-hover-open: pill or menu bounding box missing",
+        );
+      }
+      if (menuBox.y < pillBox.y + pillBox.height) {
+        throw new Error(
+          `planner-phase-picker-hover-open: menu top (${menuBox.y}) is above the chip's bottom edge (${pillBox.y + pillBox.height}) — it is covering the chip, not opening below it.`,
+        );
+      }
+
+      // The first option must be a real, hit-testable element inside the
+      // menu — proof the menu rendered POPULATED rather than empty or
+      // behind the row.
+      const firstOption = menu.getByRole("menuitem").first();
+      const optBox = await firstOption.boundingBox();
+      if (!optBox) {
+        throw new Error(
+          "planner-phase-picker-hover-open: first menu option has no bounding box",
+        );
+      }
+      const cx = optBox.x + optBox.width / 2;
+      const cy = optBox.y + optBox.height / 2;
+      const hitsMenu = await page.evaluate(
+        ({ cx, cy }) => {
+          const el = document.elementFromPoint(cx, cy);
+          return el ? el.closest('[role="menu"]') !== null : false;
+        },
+        { cx, cy },
+      );
+      if (!hitsMenu) {
+        throw new Error(
+          "planner-phase-picker-hover-open: first option's centre does not hit-test inside the menu",
+        );
+      }
+    },
+  },
+  {
     // Placement fix regression evidence (owner report, 2026-08-13): the
     // phase menu (StatusPicker) used to open ON TOP of the pill instead of
-    // below it. Driven through a real click — the menu only opens on click,
-    // not on hover (the hover affordance above is just the ring/chevron
-    // reveal). First row: plenty of room below, so this is the normal case.
+    // below it. Driven through a real click, which is the OTHER way in
+    // (hover-open is proven by `planner-phase-picker-hover-open` above).
+    // First row: plenty of room below, so this is the normal case.
     slug: "planner-phase-picker-open",
     path: "/review/harness/auto-poster?tab=planner",
     settleMs: 900,
