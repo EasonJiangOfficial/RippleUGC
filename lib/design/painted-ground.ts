@@ -53,24 +53,79 @@ export function readPaintedGround(backgroundColor: string): PaintedGround {
     return { ok: false, reason: `"${raw || "(empty)"}" paints no ground` };
   }
 
-  const parts = raw.match(/-?\d+(?:\.\d+)?/g) ?? [];
-  if (parts.length < 3) {
-    return { ok: false, reason: `"${raw}" is not an rgb()/rgba() colour` };
+  // ⚠️ DO NOT go back to scraping numbers with /-?\d+(\.\d+)?/g. That cannot
+  // tell WHICH number it found, and it split scientific notation: the alpha in
+  // `rgba(0, 0, 0, 1e-7)` became the two tokens "1" and "7", so the 4th number
+  // read as exactly 1 and a fully transparent ground was banked as opaque.
+  // It also happily read `color(srgb 1 1 1)` — white — as three 0-255 channels
+  // near zero, i.e. as DARK, which is precisely the mix-up this gate exists to
+  // catch. Parse the two forms we actually accept, and REFUSE anything else
+  // rather than guess: "cannot verify" must never degrade into "looks dark".
+  const fn = raw.match(/^rgba?\((.*)\)$/i);
+  if (!fn) {
+    return {
+      ok: false,
+      reason: `"${raw}" is not an rgb()/rgba() colour — this gate refuses colour syntaxes it cannot parse exactly rather than guess at them`,
+    };
   }
 
-  const [r, g, b] = parts.slice(0, 3).map(Number);
-  // A 4th component is alpha. Absent means opaque; present must be exactly 1.
-  // Anything partly transparent lets the surface behind it through, so the
-  // pixel in the screenshot is not the token's colour.
-  const alpha = parts.length >= 4 ? Number(parts[3]) : 1;
+  const body = fn[1].trim();
+  // Legacy `rgb(r, g, b, a)` and modern `rgb(r g b / a)` both occur.
+  const [channelPart, ...alphaParts] = body.split("/");
+  if (alphaParts.length > 1) {
+    return { ok: false, reason: `"${raw}" has more than one alpha component` };
+  }
+  const channelTokens = channelPart.trim().split(/[\s,]+/).filter(Boolean);
+  const alphaToken =
+    alphaParts.length === 1
+      ? alphaParts[0].trim()
+      : channelTokens.length === 4
+        ? channelTokens.pop()!
+        : null;
 
-  if (!Number.isFinite(alpha) || alpha !== 1) {
+  if (channelTokens.length !== 3) {
+    return {
+      ok: false,
+      reason: `"${raw}" does not have exactly three colour channels`,
+    };
+  }
+
+  // One token -> one number. A token that is not wholly numeric (or a
+  // percentage) is refused, so notation this parser does not understand can
+  // never be silently truncated into a plausible value.
+  const readNumber = (token: string, scale: number): number | null => {
+    const pct = token.endsWith("%");
+    const numeric = pct ? token.slice(0, -1) : token;
+    if (!/^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$/.test(numeric)) return null;
+    const value = Number(numeric);
+    if (!Number.isFinite(value)) return null;
+    return pct ? (value / 100) * scale : value;
+  };
+
+  const channels = channelTokens.map((t) => readNumber(t, 255));
+  if (channels.some((c) => c === null)) {
+    return { ok: false, reason: `"${raw}" has a channel this parser cannot read` };
+  }
+  const [r, g, b] = channels as number[];
+
+  // Absent alpha means opaque; present must be exactly 1. Anything partly
+  // transparent lets the surface behind it through, so the pixel in the
+  // screenshot is not the token's colour.
+  let alpha = 1;
+  if (alphaToken !== null) {
+    const parsed = readNumber(alphaToken, 1);
+    if (parsed === null) {
+      return { ok: false, reason: `"${raw}" has an alpha this parser cannot read` };
+    }
+    alpha = parsed;
+  }
+  if (alpha !== 1) {
     return {
       ok: false,
       reason: `"${raw}" is not fully opaque (alpha ${alpha}) — the ground is see-through, so the captured pixels are not this colour`,
     };
   }
-  if (![r, g, b].every((c) => Number.isFinite(c) && c >= 0 && c <= 255)) {
+  if (![r, g, b].every((c) => c >= 0 && c <= 255)) {
     return { ok: false, reason: `"${raw}" has out-of-range channels` };
   }
 

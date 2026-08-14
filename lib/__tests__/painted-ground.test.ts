@@ -39,8 +39,62 @@ describe("readPaintedGround refuses anything that is not a painted ground", () =
     expect(readPaintedGround("rgba(7, 9, 16, 0.999)").ok).toBe(false);
   });
 
+  /* REGRESSION (2026-08-14, second pass). The first fix scraped numbers with
+     /-?\d+(\.\d+)?/g, which SPLIT scientific notation: the alpha of
+     `rgba(0, 0, 0, 1e-7)` became the tokens "1" and "7", so the 4th number
+     read as exactly 1, the colour passed as fully opaque, and a transparent
+     ground was banked as dark evidence anyway. A regex that scrapes numbers
+     cannot tell which number it found. */
+  it("REFUSES a transparent ground whose alpha is in scientific notation", () => {
+    const result = readPaintedGround("rgba(0, 0, 0, 1e-7)");
+    expect(
+      result.ok,
+      "1e-7 alpha is transparent — a number-scraping parser reads it as alpha 1",
+    ).toBe(false);
+  });
+
+  /* Same root cause, opposite direction: `color(srgb 1 1 1)` is WHITE, but its
+     channels are 0-1 floats. Read as 0-255 they measure luminance ~0.0003 and
+     the gate called it dark — the exact light-rendered-as-dark mix-up it
+     exists to catch. Colour spaces this parser does not understand are refused
+     outright: "cannot verify" must never degrade into "looks dark". */
+  it("REFUSES colour syntaxes it cannot parse instead of misreading them", () => {
+    for (const exotic of [
+      "color(srgb 1 1 1)",
+      "color(srgb 0 0 0)",
+      "color(srgb 0 0 0 / 0)",
+      "hsla(0, 0%, 0%, 0)",
+      "lab(0 0 0 / 0)",
+      "oklch(0 0 0 / 0)",
+      "#00000000",
+      "#0000",
+    ]) {
+      expect(
+        readPaintedGround(exotic).ok,
+        `"${exotic}" must be refused, not guessed at`,
+      ).toBe(false);
+    }
+  });
+
+  it("ACCEPTS the modern space-separated syntax, alpha and all", () => {
+    const opaque = readPaintedGround("rgb(7 9 16)");
+    expect(opaque.ok && opaque.isDark).toBe(true);
+    expect(readPaintedGround("rgb(7 9 16 / 1)").ok).toBe(true);
+    expect(readPaintedGround("rgb(7 9 16 / 0.5)").ok).toBe(false);
+    expect(readPaintedGround("rgb(0 0 0 / 0)").ok).toBe(false);
+  });
+
   it("REFUSES junk rather than guessing", () => {
-    for (const junk of ["", "   ", "none", "rgb(7, 9)", "not-a-colour"]) {
+    for (const junk of [
+      "",
+      "   ",
+      "none",
+      "rgb(7, 9)",
+      "not-a-colour",
+      "rgb(7, 9, 16, 1, 1)",
+      "rgb(a, b, c)",
+      "rgb(7 9 16 / 1 / 1)",
+    ]) {
       expect(readPaintedGround(junk).ok, `"${junk}" should be refused`).toBe(false);
     }
   });
