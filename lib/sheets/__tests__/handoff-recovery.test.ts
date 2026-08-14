@@ -108,7 +108,17 @@ function stubToken(): void {
   });
 }
 
-/** A `values:get` answer. Rows are `[postId, ownerEmail, scheduledAtIso]`. */
+/**
+ * A `values:get` answer. Rows are `[postId, ownerEmail, scheduledAtIso]`.
+ *
+ * ⚠️ TWO of these are queued wherever the sweep goes on to APPEND. The sweep's
+ * own read answers "which rows are already there"; `appendScheduledPostRow`
+ * then re-reads for itself, because it is shared with the delivery path — where
+ * a re-handoff that appended unconditionally put the same post in front of
+ * staff twice and got the video published twice. See the identity read in
+ * `../handoff-writer.ts`. Hand the rows through from here to drop the second
+ * read (it takes the wider `fetchHandoffSheetRows`, not the A:C key set).
+ */
 function stubRead(rows: string[][]): void {
   fetchMock.mockResolvedValueOnce({
     ok: true,
@@ -122,6 +132,15 @@ function stubAppendOk(): void {
     ok: true,
     status: 200,
     json: async () => ({ updates: { updatedRange: "Scheduled!A9:J9" } }),
+  });
+}
+
+/** A `values:update` answer — the writer retracting a superseded row. */
+function stubUpdateOk(): void {
+  fetchMock.mockResolvedValueOnce({
+    ok: true,
+    status: 200,
+    json: async () => ({ updatedRange: "Scheduled!M2" }),
   });
 }
 
@@ -235,6 +254,7 @@ describe("recoverPendingSheetHandoffs — IDEMPOTENCY (the reason this is a swee
   it("DOES append when the row is genuinely absent from the sheet", async () => {
     stubToken();
     stubRead([["Post ID", "Owner email", "Scheduled for (UTC)"]]);
+    stubRead([["Post ID", "Owner email", "Scheduled for (UTC)"]]);
     stubAppendOk();
 
     const result = await recoverPendingSheetHandoffs(NOW);
@@ -256,6 +276,10 @@ describe("recoverPendingSheetHandoffs — IDEMPOTENCY (the reason this is a swee
     // shows up as a mistimed post.
     stubToken();
     stubRead([["post-1", "creator@example.com", "2026-07-30T09:00:00.000Z"]]);
+    // The writer's own read sees the OLD row too — and retracts it, so staff
+    // stop seeing an instruction for a slot this post no longer has.
+    stubRead([["post-1", "creator@example.com", "2026-07-30T09:00:00.000Z"]]);
+    stubUpdateOk();
     stubAppendOk();
 
     const result = await recoverPendingSheetHandoffs(NOW);
@@ -273,6 +297,7 @@ describe("recoverPendingSheetHandoffs — IDEMPOTENCY (the reason this is a swee
     // identity check compares against into whatever a staff member last picked.
     configure({ ...FULL_ENV, HANDOFF_SHEET_TAB: "Fulfilment" });
     stubToken();
+    stubRead([]);
     stubRead([]);
     stubAppendOk();
 
@@ -303,7 +328,7 @@ describe("recoverPendingSheetHandoffs — IDEMPOTENCY (the reason this is a swee
     expect(calls().some((c) => c.url.includes(":append"))).toBe(false);
   });
 
-  it("mints ONE token and does ONE read for a whole batch", async () => {
+  it("mints ONE token and does ONE BATCH read for a whole batch", async () => {
     db.scheduledPost.findMany.mockResolvedValue([
       { id: "post-1", scheduledAt: SLOT },
       { id: "post-2", scheduledAt: SLOT },
@@ -314,15 +339,22 @@ describe("recoverPendingSheetHandoffs — IDEMPOTENCY (the reason this is a swee
     }));
     stubToken();
     stubRead([]);
+    stubRead([]);
     stubAppendOk();
+    stubRead([]);
     stubAppendOk();
 
     const result = await recoverPendingSheetHandoffs(NOW);
 
     expect(result.reWritten).toBe(2);
     const methods = calls();
+    // ONE token for the whole batch, still — that is the expensive one.
     expect(methods.filter((c) => c.url.includes("oauth2")).length).toBe(1);
-    expect(methods.filter((c) => c.method === "GET").length).toBe(1);
+    // ONE read serves the batch's own identity check. The extra GETs are the
+    // shared writer re-reading before each append, which is what stops a
+    // re-handoff putting the same post in front of staff twice; pass the rows
+    // through to `appendScheduledPostRow` to drop them.
+    expect(methods.filter((c) => c.method === "GET").length).toBe(3);
     expect(methods.filter((c) => c.url.includes(":append")).length).toBe(2);
   });
 });
@@ -419,6 +451,7 @@ describe("recoverPendingSheetHandoffs — ALERTING (owner decision D6)", () => {
     db.scheduledPost.findMany.mockResolvedValue([PENDING_ROW]);
     stubToken();
     stubRead([]);
+    stubRead([]);
     stubAppendOk();
     db.scheduledPost.count.mockResolvedValue(0);
 
@@ -485,6 +518,7 @@ describe("GUARDS THE GUARD", () => {
     configure(FULL_ENV);
     db.scheduledPost.findMany.mockResolvedValue([PENDING_ROW]);
     stubToken();
+    stubRead([[], ["post-1"], ["", "", ""]]);
     stubRead([[], ["post-1"], ["", "", ""]]);
     stubAppendOk();
 

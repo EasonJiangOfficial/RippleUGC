@@ -36,6 +36,7 @@ import {
   appendHandoffSheetRow,
   getHandoffAccessToken,
   getHandoffSheetValues,
+  updateHandoffSheetRange,
   type SheetsFailureKind,
   type SheetsResult,
 } from "./client";
@@ -107,14 +108,37 @@ export const HANDOFF_SHEET_STAFF_COLUMNS = [
 ] as const;
 
 /**
- * The COMPLETE header row the owner types once, in order. Derived from the two
- * arrays rather than written out a third time, so the header can never drift
- * from what the writer sends or from what the write-back reads.
+ * ═══ THE RETRACTION COLUMN — RIPPLE-OWNED, WRITTEN AFTER THE FACT ═══════════
+ *
+ * A–J is what Ripple writes when it APPENDS a row; K–L is what staff write
+ * back. This one (M) is the only cell Ripple ever writes into a row that
+ * already exists, and it exists because a row can stop being true: a post
+ * rescheduled from Friday to Saturday left its Friday row sitting in the queue,
+ * blank "Posted at", reading the old time — so staff published it on Friday AND
+ * again on Saturday. Blank means "this row is live". Non-blank means "do not
+ * publish this row", with the reason typed in full.
+ *
+ * ⛔ LAST, AFTER THE STAFF COLUMNS, AND THAT IS NOT A STYLE CHOICE — the same
+ * rule as K/L one block up. A sheet that predates this column comes back with
+ * ten or twelve cells and every reader here indexes with `?? ""`, so widening
+ * the header is additive; INSERTING it anywhere earlier would shift "Posted at"
+ * under a different heading and silently re-point the identity read.
+ */
+export const HANDOFF_SHEET_STATUS_COLUMNS = ["Ripple status"] as const;
+
+/**
+ * The COMPLETE header row the owner types once, in order. Derived from the
+ * three arrays rather than written out a fourth time, so the header can never
+ * drift from what the writer sends or from what the write-back reads.
  */
 export const HANDOFF_SHEET_HEADER_ROW = [
   ...HANDOFF_SHEET_COLUMNS,
   ...HANDOFF_SHEET_STAFF_COLUMNS,
+  ...HANDOFF_SHEET_STATUS_COLUMNS,
 ] as const;
+
+/** The prefix a retracted row's status cell carries. Pinned so a test can read it. */
+export const HANDOFF_ROW_SUPERSEDED = "SUPERSEDED";
 
 const POSTED_AT_COLUMN =
   HANDOFF_SHEET_COLUMNS.length +
@@ -122,16 +146,35 @@ const POSTED_AT_COLUMN =
 const POST_URLS_COLUMN =
   HANDOFF_SHEET_COLUMNS.length +
   HANDOFF_SHEET_STAFF_COLUMNS.indexOf("Post URLs");
+const RIPPLE_STATUS_COLUMN =
+  HANDOFF_SHEET_COLUMNS.length + HANDOFF_SHEET_STAFF_COLUMNS.length;
 
 export type HandoffFailureKind =
   /** Required environment variables are absent or blank. See `missing`. */
   | "NOT_CONFIGURED"
   /** The post row vanished, or has nothing to hand off. */
   | "POST_UNAVAILABLE"
+  /**
+   * Prisma threw — the database was unreachable mid-handoff. A KIND rather than
+   * an escaped exception because the docblock on `appendScheduledPostRow`
+   * promises it never throws, and every caller's error handling
+   * (`ExternalSheetHandoffError` → customer warning + operator alert) branches
+   * on the RESULT. An exception here skipped both.
+   */
+  | "DB_UNAVAILABLE"
   | SheetsFailureKind;
 
 export type HandoffResult =
-  | { readonly ok: true; readonly updatedRange: string }
+  | {
+      readonly ok: true;
+      readonly updatedRange: string;
+      /**
+       * TRUE when the row was ALREADY in the sheet and nothing was appended —
+       * a re-handoff at the same slot, or a retry of one whose response was
+       * lost. `updatedRange` is then "" because Google was not asked to write.
+       */
+      readonly alreadyPresent?: boolean;
+    }
   | {
       readonly ok: false;
       readonly kind: HandoffFailureKind;
@@ -173,7 +216,7 @@ export function handoffSheetIdentityRange(tab: string): string {
 
 /**
  * A1 letter for a 0-based column index. Only ever called with the indices of
- * the pinned header, which is 12 columns wide — single-letter territory — so
+ * the pinned header, which is 13 columns wide — single-letter territory — so
  * anything past Z is a programming error rather than a case to support, and
  * saying so is better than emitting a silently wrong `[` range.
  */
@@ -206,12 +249,33 @@ export function handoffSheetWritebackRange(tab: string): string {
 }
 
 /**
+ * THE ONE PLACE a sheet row's identity cells are read. Both readers below go
+ * through it, because they drifted once and the drift was a duplicate post:
+ * the identity read took columns A and C RAW while the write-back read TRIMMED
+ * them, so a leading space a human typed into A survived into the key, could
+ * never equal `handoffSheetRowKey(post.id, post.scheduledAt)`, and the row was
+ * judged "never appended" and appended a SECOND time.
+ *
+ * Returns null for any row that cannot be one of ours — which skips the header
+ * someone typed once for free, and skips a blank spacer row.
+ */
+function readRowIdentity(
+  row: readonly string[],
+): { postId: string; scheduledAt: string } | null {
+  // Sheets omits TRAILING empty cells, so a row staff have not touched comes
+  // back short. Every access is `?? ""`.
+  const postId = (row[POST_ID_COLUMN] ?? "").trim();
+  const scheduledAt = (row[SCHEDULED_AT_COLUMN] ?? "").trim();
+  if (postId.length === 0 || scheduledAt.length === 0) return null;
+  return { postId, scheduledAt };
+}
+
+/**
  * Read back the identity of EVERY row already in the staff sheet.
  *
- * Used only by the recovery sweep (`lib/sheets/handoff-recovery.ts`) — the
- * normal delivery path appends unconditionally, because at that moment nothing
- * can have been written yet. Returning a Set means one read serves a whole
- * batch of pending rows instead of one read per row.
+ * Used by the recovery sweep (`lib/sheets/handoff-recovery.ts`), which reads
+ * ONCE for a whole batch. The delivery path needs the same answer but also
+ * needs the stale rows, so it goes through {@link fetchHandoffSheetRows}.
  */
 export async function fetchHandoffSheetRowKeys(
   config: HandoffSheetConfig,
@@ -226,12 +290,9 @@ export async function fetchHandoffSheetRowKeys(
 
   const keys = new Set<string>();
   for (const row of read.value) {
-    const postId = row[POST_ID_COLUMN] ?? "";
-    const scheduledAt = row[SCHEDULED_AT_COLUMN] ?? "";
-    // Skips the header row someone typed once ("Post ID" / "Scheduled for
-    // (UTC)") for free: it produces a key no ScheduledPost can ever match.
-    if (postId.length > 0 && scheduledAt.length > 0) {
-      keys.add(handoffSheetRowKey(postId, scheduledAt));
+    const identity = readRowIdentity(row);
+    if (identity) {
+      keys.add(handoffSheetRowKey(identity.postId, identity.scheduledAt));
     }
   }
   return { ok: true, value: keys };
@@ -247,12 +308,18 @@ export async function fetchHandoffSheetRowKeys(
 export interface HandoffSheetStaffRow {
   /** `handoffSheetRowKey(postId, scheduledFor)` — the same key the sweep uses. */
   readonly key: string;
+  /** Column A, trimmed. Needed to find a post's OTHER (now stale) rows. */
+  readonly postId: string;
+  /** Column C, trimmed — the slot this row tells staff to publish at. */
+  readonly scheduledAt: string;
   /** Column J, raw. "" when Sheets omitted it (trailing-empty). */
   readonly handedOffAt: string;
   /** Column K, raw. "" = staff have NOT said this went out. */
   readonly postedAt: string;
   /** Column L, raw. "" = no permalink supplied. */
   readonly postUrls: string;
+  /** Column M, raw. "" = this row is LIVE; anything else = do not publish it. */
+  readonly rippleStatus: string;
   /** 1-based sheet row number, for the alert an operator has to go and look at. */
   readonly rowNumber: number;
 }
@@ -287,6 +354,31 @@ export async function fetchHandoffSheetStaffRows(
   config: HandoffSheetConfig,
   accessToken: string,
 ): Promise<SheetsResult<Map<string, HandoffSheetStaffRow>>> {
+  const rows = await fetchHandoffSheetRows(config, accessToken);
+  if (!rows.ok) return rows;
+
+  const byKey = new Map<string, HandoffSheetStaffRow>();
+  for (const candidate of rows.value) {
+    const held = byKey.get(candidate.key);
+    if (!held || beatsHeldStaffRow(candidate, held)) {
+      byKey.set(candidate.key, candidate);
+    }
+  }
+  return { ok: true, value: byKey };
+}
+
+/**
+ * EVERY row of the staff sheet, in sheet order, with nothing collapsed.
+ *
+ * The un-collapsed twin of {@link fetchHandoffSheetStaffRows}. The write-back
+ * wants one winner per key; the DELIVERY path wants the opposite — every row
+ * this post ever got, because the ones at a slot the post no longer has are the
+ * rows it has to retract before appending a new one.
+ */
+export async function fetchHandoffSheetRows(
+  config: HandoffSheetConfig,
+  accessToken: string,
+): Promise<SheetsResult<HandoffSheetStaffRow[]>> {
   const read = await getHandoffSheetValues(
     config,
     accessToken,
@@ -294,30 +386,24 @@ export async function fetchHandoffSheetStaffRows(
   );
   if (!read.ok) return read;
 
-  const byKey = new Map<string, HandoffSheetStaffRow>();
+  const rows: HandoffSheetStaffRow[] = [];
   read.value.forEach((row, index) => {
-    // Sheets omits TRAILING empty cells, so a row staff have not touched comes
-    // back with fewer than 12 entries. Every access is `?? ""`.
-    const postId = (row[POST_ID_COLUMN] ?? "").trim();
-    const scheduledAt = (row[SCHEDULED_AT_COLUMN] ?? "").trim();
-    if (postId.length === 0 || scheduledAt.length === 0) return;
-
-    const candidate: HandoffSheetStaffRow = {
-      key: handoffSheetRowKey(postId, scheduledAt),
+    const identity = readRowIdentity(row);
+    if (!identity) return;
+    rows.push({
+      key: handoffSheetRowKey(identity.postId, identity.scheduledAt),
+      postId: identity.postId,
+      scheduledAt: identity.scheduledAt,
       handedOffAt: (row[HANDED_OFF_AT_COLUMN] ?? "").trim(),
       postedAt: (row[POSTED_AT_COLUMN] ?? "").trim(),
       postUrls: (row[POST_URLS_COLUMN] ?? "").trim(),
-      // The read starts at row 1 of the tab (unbounded `A:L`), so the sheet's
+      rippleStatus: (row[RIPPLE_STATUS_COLUMN] ?? "").trim(),
+      // The read starts at row 1 of the tab (unbounded `A:M`), so the sheet's
       // own row number is the index + 1 — including the header at row 1.
       rowNumber: index + 1,
-    };
-
-    const held = byKey.get(candidate.key);
-    if (!held || beatsHeldStaffRow(candidate, held)) {
-      byKey.set(candidate.key, candidate);
-    }
+    });
   });
-  return { ok: true, value: byKey };
+  return { ok: true, value: rows };
 }
 
 /** The duplicate tie-break in {@link fetchHandoffSheetStaffRows}, written once. */
@@ -410,26 +496,20 @@ export async function appendScheduledPostRow(args: {
   now: Date;
   /** A token the caller already minted. One is minted here when absent. */
   accessToken?: string;
+  /**
+   * EVERY row already in the sheet, if the caller has just read them for a
+   * batch. Absent means "read them here" — never "assume the sheet is empty".
+   */
+  rows?: readonly HandoffSheetStaffRow[];
 }): Promise<HandoffResult> {
   const { postId, config, now } = args;
 
-  const post = await prisma.scheduledPost.findUnique({
-    where: { id: postId },
-    select: {
-      id: true,
-      description: true,
-      hashtags: true,
-      firstComment: true,
-      scheduledAt: true,
-      user: { select: { email: true } },
-      video: { select: { filename: true, storagePath: true } },
-      targets: {
-        select: {
-          connectedAccount: { select: { platform: true, username: true } },
-        },
-      },
-    },
-  });
+  let post: Awaited<ReturnType<typeof readPostForHandoff>>;
+  try {
+    post = await readPostForHandoff(postId);
+  } catch (err) {
+    return dbUnavailable(postId, "reading the post to hand off", err);
+  }
   if (!post) {
     return {
       ok: false,
@@ -444,6 +524,65 @@ export async function appendScheduledPostRow(args: {
     if (!token.ok) return token;
     accessToken = token.value;
   }
+
+  // ═══ LOOK BEFORE YOU WRITE — FOR EVERY CALLER, NOT JUST THE SWEEP ═════════
+  // This used to append unconditionally, on the argument that "nothing can have
+  // been written yet". That is true of a FIRST handoff and false of every
+  // RE-handoff: a PATCH that only changes the platforms re-runs the whole
+  // handoff at the SAME instant, so the sheet got a second row carrying the
+  // identical (Post ID, Scheduled for) pair and staff published the video
+  // twice — invisibly, because the write-back collapses duplicates to one
+  // winner per key. `values:append` has no append-if-absent, so reading is the
+  // only way to make the question answerable.
+  //
+  // A FAILED read is "we do not know", never "not present" — the latter is
+  // exactly the assumption that appends the duplicate.
+  //
+  // A batch caller that has just read the sheet passes `rows` and pays for one
+  // read, not one per row. ponytail: `lib/sheets/handoff-recovery.ts` does read
+  // first but reads the NARROW identity range, so it cannot pass them yet and
+  // pays the extra `values:get` per stranded row — switch its
+  // `fetchHandoffSheetRowKeys` call to `fetchHandoffSheetRows` and hand the
+  // result straight through if that ever costs anything.
+  const existing = args.rows
+    ? { ok: true as const, value: args.rows }
+    : await fetchHandoffSheetRows(config, accessToken);
+  if (!existing.ok) return existing;
+
+  const key = handoffSheetRowKey(post.id, post.scheduledAt);
+  if (existing.value.some((row) => row.key === key)) {
+    // The row IS there; only the marker (or an earlier response) was lost.
+    // Correcting the marker is the entire remedy — appending here is what puts
+    // the same post in front of staff twice. Same remedy the recovery sweep
+    // applies at `lib/sheets/handoff-recovery.ts`.
+    try {
+      await confirmHandoffSheetRow(postId, now);
+    } catch (err) {
+      return dbUnavailable(postId, "confirming a row already in the Sheet", err);
+    }
+    return { ok: true, updatedRange: "", alreadyPresent: true };
+  }
+
+  // ═══ RETRACT THE ROWS THIS POST NO LONGER HAS ════════════════════════════
+  // A reschedule appends a row for the NEW slot; without this the OLD row sat
+  // in the queue reading the old time, blank "Posted at", and staff published
+  // both. Anything staff have already answered is left exactly as it is — the
+  // marker would be a lie, and their answer is the only record that the post
+  // went out.
+  const retracted = await retractSupersededRows({
+    config,
+    accessToken,
+    postId: post.id,
+    liveKey: key,
+    liveSlot: post.scheduledAt,
+    rows: existing.value,
+    now,
+  });
+  // Fail CLOSED: a stale row we could not retract plus a new row we did append
+  // is the double-post this whole function exists to prevent. The post stays
+  // SHEET_PENDING and the recovery sweep retries — every step here is
+  // idempotent on a second pass.
+  if (!retracted.ok) return retracted;
 
   // `platform (@username)` per target, deduped and sorted — staff need to know
   // WHICH account, not just which network, because a creator can hold several
@@ -474,7 +613,100 @@ export async function appendScheduledPostRow(args: {
 
   // Confirmed written. See `confirmHandoffSheetRow` for why the CAS narrows to
   // SHEET_PENDING.
-  await confirmHandoffSheetRow(postId, now);
+  try {
+    await confirmHandoffSheetRow(postId, now);
+  } catch (err) {
+    // The ROW IS IN THE SHEET and only the marker is behind, so the honest
+    // answer is a failure the caller can warn and alert on — the row stays
+    // SHEET_PENDING and the recovery sweep confirms it on the next tick
+    // WITHOUT re-appending, because of the identity read above.
+    return dbUnavailable(postId, "confirming the appended row", err);
+  }
 
   return { ok: true, updatedRange: appended.value.updatedRange };
+}
+
+/** The post read, split out so its result type can be named in a try/catch. */
+function readPostForHandoff(postId: string) {
+  return prisma.scheduledPost.findUnique({
+    where: { id: postId },
+    select: {
+      id: true,
+      description: true,
+      hashtags: true,
+      firstComment: true,
+      scheduledAt: true,
+      user: { select: { email: true } },
+      video: { select: { filename: true, storagePath: true } },
+      targets: {
+        select: {
+          connectedAccount: { select: { platform: true, username: true } },
+        },
+      },
+    },
+  });
+}
+
+/** Every Prisma failure in this module, worded the same way. */
+function dbUnavailable(
+  postId: string,
+  during: string,
+  err: unknown,
+): HandoffResult {
+  const message = err instanceof Error ? `${err.name}: ${err.message}` : String(err);
+  return {
+    ok: false,
+    kind: "DB_UNAVAILABLE",
+    error:
+      `The database was unreachable while ${during} for post ${postId} ` +
+      `(${message}). The row stays SHEET_PENDING and the recovery sweep will ` +
+      `place or confirm it on the next tick.`,
+  };
+}
+
+/**
+ * Mark every LIVE row this post has at a slot it no longer holds, so staff stop
+ * seeing an instruction that is no longer true.
+ *
+ * Writes the Ripple-owned status column (M) and nothing else — never K or L,
+ * which the write-back reads. Rows a staff member has already answered, and
+ * rows already retracted, are left untouched.
+ *
+ * ponytail: only the RE-HANDOFF path retracts. A post CANCELLED while
+ * SHEET_WRITTEN still sits in the staff queue forever — the same one call fixes
+ * it, but its only caller is the cancel handler in `app/api/posts/[id]/route.ts`
+ * (owned elsewhere this wave), so wire it there.
+ */
+async function retractSupersededRows(args: {
+  config: HandoffSheetConfig;
+  accessToken: string;
+  postId: string;
+  liveKey: string;
+  liveSlot: Date;
+  rows: readonly HandoffSheetStaffRow[];
+  now: Date;
+}): Promise<SheetsResult<number>> {
+  const { config, accessToken, postId, liveKey, liveSlot, rows, now } = args;
+  const column = columnLetter(RIPPLE_STATUS_COLUMN);
+  let marked = 0;
+
+  for (const row of rows) {
+    if (row.postId !== postId || row.key === liveKey) continue;
+    if (row.rippleStatus.length > 0 || row.postedAt.length > 0) continue;
+
+    const written = await updateHandoffSheetRange(
+      config,
+      accessToken,
+      `${config.tab}!${column}${row.rowNumber}`,
+      [
+        [
+          `${HANDOFF_ROW_SUPERSEDED} ${now.toISOString()} — do NOT publish this ` +
+            `row; this post moved to ${liveSlot.toISOString()}.`,
+        ],
+      ],
+    );
+    if (!written.ok) return written;
+    marked += 1;
+  }
+  return { ok: true, value: marked };
 }
