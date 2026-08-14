@@ -55,7 +55,16 @@ describe("retryAfterMs — Discord sends SECONDS, not milliseconds", () => {
     expect(retryAfterMs({ retry_after: "soon" })).toBe(1000);
     expect(retryAfterMs({ retry_after: -5 })).toBe(1000);
   });
-  it("clamps an absurd value so a tick cannot be wedged for hours", () => {
+  it("passes through a real, long Discord retry-after UNCLAMPED", () => {
+    // The bug this pins: a caller (e.g. a negative-membership cache TTL) must
+    // see the FULL interval Discord asked for, not an early-truncated one —
+    // truncating it makes the caller retry Discord before the real bucket
+    // reset, which is the early-retry that compounds the rate-limit penalty.
+    expect(retryAfterMs({ retry_after: 900 })).toBe(900_000); // 15 minutes
+    expect(retryAfterMs({ retry_after: 1800 })).toBe(1_800_000); // 30 minutes
+  });
+
+  it("still clamps a garbled/hostile value at the sanity ceiling", () => {
     expect(retryAfterMs({ retry_after: 86_400 })).toBe(MAX_RETRY_AFTER_MS);
   });
 });
@@ -71,6 +80,21 @@ describe("classifyDiscordError", () => {
     expect(f.kind).toBe("rate_limited");
     if (f.kind !== "rate_limited") throw new Error("unreachable");
     expect(f.retryAfterMs).toBe(1500);
+    expect(f.global).toBe(false);
+  });
+
+  it("distinguishes a GLOBAL 429 (whole token) from a route-scoped one", () => {
+    const scoped = classifyDiscordError(
+      new MessagingApiError("x", 429, { retry_after: 1, global: false }),
+    );
+    const global = classifyDiscordError(
+      new MessagingApiError("x", 429, { retry_after: 1, global: true }),
+    );
+    if (scoped.kind !== "rate_limited" || global.kind !== "rate_limited") {
+      throw new Error("unreachable");
+    }
+    expect(scoped.global).toBe(false);
+    expect(global.global).toBe(true);
   });
   it("treats a 500 and a raw network error alike as 'unavailable'", () => {
     expect(classifyDiscordError(new MessagingApiError("x", 500)).kind).toBe("unavailable");

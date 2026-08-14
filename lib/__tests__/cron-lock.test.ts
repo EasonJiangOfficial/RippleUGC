@@ -13,7 +13,7 @@
 import "dotenv/config";
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import IORedis from "ioredis";
-import { withCronLock, closeCronLock } from "@/lib/cron-lock";
+import { withCronLock, closeCronLock, getRetryDeadline, setRetryDeadline } from "@/lib/cron-lock";
 
 /** Probe Redis once so we can skip cleanly when it is not available. */
 async function redisReachable(): Promise<boolean> {
@@ -250,5 +250,39 @@ describe("withCronLock — Redis distributed lock (integration)", () => {
     await expect(
       withCronLock(name, 5_000, async () => 42),
     ).resolves.toEqual({ ran: true, result: 42 });
+  });
+});
+
+describe("getRetryDeadline / setRetryDeadline — persisted 'do not retry before X' (integration)", () => {
+  it("round-trips a deadline through real Redis, and 0 means unset", async () => {
+    if (!available) return;
+    const name = uniqueName("deadline");
+    expect(await getRetryDeadline(name)).toBe(0);
+
+    const until = Date.now() + 60_000;
+    await setRetryDeadline(name, until);
+    expect(await getRetryDeadline(name)).toBe(until);
+  });
+
+  it("is namespaced separately from the mutual-exclusion lock of the same name", async () => {
+    if (!available) return;
+    const name = uniqueName("shared-name");
+    await withCronLock(name, 5_000, async () => "ran");
+    // The lock released after fn — its own key must be gone...
+    expect(await inspector.get(`lock:cron:${name}`)).toBeNull();
+    // ...and a deadline under the SAME logical name is a totally different
+    // key, unaffected by the lock ever having existed.
+    expect(await getRetryDeadline(name)).toBe(0);
+    await setRetryDeadline(name, Date.now() + 5_000);
+    expect(await inspector.get(`deadline:cron:${name}`)).not.toBeNull();
+  });
+
+  it("the stored key expires on its own (Redis TTL), matching the deadline", async () => {
+    if (!available) return;
+    const name = uniqueName("ttl");
+    await setRetryDeadline(name, Date.now() + 1_000);
+    const ttl = await inspector.ttl(`deadline:cron:${name}`);
+    expect(ttl).toBeGreaterThan(0);
+    expect(ttl).toBeLessThanOrEqual(2); // ~1s deadline, rounded up
   });
 });

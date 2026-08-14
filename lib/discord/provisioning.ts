@@ -42,6 +42,7 @@
  * NO next/*, NO next-auth, NO react — the Railway worker imports this.
  */
 import { prisma } from "@/lib/prisma";
+import { getRetryDeadline, setRetryDeadline } from "@/lib/cron-lock";
 import {
   getDiscordProvisioningConfig,
   type DiscordProvisioningConfig,
@@ -80,6 +81,18 @@ export const MAX_PROVISIONS_PER_TICK = 20;
 
 /** Bounded pagination — 20 pages x 1000 = 20k members, far past any real need. */
 const MAX_MEMBER_PAGES = 20;
+
+/**
+ * Redis deadline name for "do not hit Discord again before X" — same logical
+ * name as the `safeWithCronLock("discord-member-provision", …)` lock this
+ * sweep already runs under, in a separate `deadline:cron:` namespace so the
+ * two never collide. A rate limit does not sleep the tick (a worker tick
+ * budget is not something to burn on a wait): it PERSISTS the deadline Discord
+ * asked for and ends the tick, so the run 10 minutes from now — on whichever
+ * replica's node-cron fires it — skips instead of re-hitting Discord early
+ * and compounding the penalty.
+ */
+const RATE_LIMIT_DEADLINE_NAME = "discord-member-provision";
 
 export interface ProvisionSummary {
   /** Members the guild listing returned. */
@@ -347,7 +360,24 @@ export async function runDiscordMemberProvisioning(
     return { ...EMPTY_SUMMARY, stoppedReason: `not configured: ${config.missing.join(", ")}` };
   }
 
+  // A previous tick (possibly on a different replica) already got rate
+  // limited and persisted a deadline — honour it rather than re-hitting
+  // Discord before the interval it actually asked for has elapsed.
+  const deadline = await getRetryDeadline(RATE_LIMIT_DEADLINE_NAME);
+  if (deadline > now.getTime()) {
+    return {
+      ...EMPTY_SUMMARY,
+      stoppedReason: `waiting out a Discord rate limit until ${new Date(deadline).toISOString()}`,
+    };
+  }
+
   const listing = await fetchAllGuildMembers(config.value.botToken, config.value.guildId);
+  if (listing.failure?.kind === "rate_limited") {
+    await setRetryDeadline(
+      RATE_LIMIT_DEADLINE_NAME,
+      now.getTime() + listing.failure.retryAfterMs,
+    );
+  }
   if (listing.members.length === 0 && !listing.complete) {
     return {
       ...EMPTY_SUMMARY,
@@ -375,9 +405,10 @@ export async function runDiscordMemberProvisioning(
       // through the remaining members collecting 429s. Stop the tick; the next
       // one resumes exactly where this left off.
       if (result.failure.kind === "rate_limited") {
+        await setRetryDeadline(RATE_LIMIT_DEADLINE_NAME, now.getTime() + result.failure.retryAfterMs);
         stoppedReason = `rate limited by Discord (retry after ~${Math.ceil(
           result.failure.retryAfterMs / 1000,
-        )}s)`;
+        )}s${result.failure.global ? ", global — whole token paused" : ""})`;
         break;
       }
       // Likewise a bad token / missing intent is not going to fix itself
