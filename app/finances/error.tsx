@@ -58,16 +58,16 @@ export default function FinancesError({
             ? "The app was updated in the background. Reload to get the latest version."
             : "This glitch was reported to us automatically. There's nothing you need to do. Try again, or head back to your dashboard."}
         </p>
-        <div className="flex justify-center gap-3">
+        <div className="flex flex-col sm:flex-row justify-center gap-3">
           <button
             onClick={chunk ? () => window.location.reload() : reset}
-            className="glass-button-primary h-9 px-6 text-body-sm font-semibold"
+            className="glass-button-primary w-full sm:w-auto min-h-11 h-auto py-2 px-6 text-body-sm font-semibold"
           >
             {chunk ? "Reload" : "Try Again"}
           </button>
           <button
             onClick={() => (window.location.href = "/dashboard")}
-            className="glass-button h-9 px-6 text-body-sm font-medium text-themed"
+            className="glass-button w-full sm:w-auto min-h-11 h-auto py-2 px-6 text-body-sm font-medium text-themed"
           >
             Go to Dashboard
           </button>
