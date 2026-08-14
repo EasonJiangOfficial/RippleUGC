@@ -562,6 +562,20 @@ export async function handleApprovalDecision(
       }
       // Winner: dispatch already claimed the row + scheduled + enqueued + minted
       // tasks + fired reminders. Fall through to the shared winner-only tail.
+      //
+      // ⛳ THE DECISION ANCHOR, for this arm too. `dispatchUltraPost` owns the
+      // claim and does not stamp it, so without this write a VA-managed
+      // creator's brand approval leaves `reviewDecidedVideoId` NULL — exactly
+      // the hole the other two claims above close, for a whole population.
+      // PINNED to the cut we read (dispatch's own claim pins the same id): if
+      // the video moved, this stamps NOTHING rather than naming a cut the brand
+      // never saw. ponytail: a separate statement, not part of the claim, only
+      // because the claim lives in lib/ultra/dispatch.ts — fold it into that
+      // `updateMany`'s `data` when that file is next touched and delete this.
+      await prisma.scheduledPost.updateMany({
+        where: { id: postId, videoId: post.videoId },
+        data: { reviewDecidedVideoId: post.videoId },
+      });
     } catch (err) {
       console.error(
         `[messaging] ultra dispatch threw unexpectedly for post ${postId} (decision not applied):`,
@@ -712,10 +726,34 @@ export async function handleApprovalDecision(
     // cycle can't linger on a now-approved post.
     const claimPost = (db: Pick<typeof prisma, "scheduledPost">) =>
       db.scheduledPost.updateMany({
-        where: { id: postId, status: "PENDING_APPROVAL" },
+        // ⛳ THE VIDEO IS PINNED — see the anchor note on `data` below. Strictly
+        // stronger than a status-only claim: a cut swapped between the read
+        // above and this write makes the claim match 0 rows, so the approval is
+        // REFUSED rather than releasing (and anchoring) a video the brand never
+        // saw. Mirrors lib/review-link/actions.ts's stamp precondition.
+        where: { id: postId, status: "PENDING_APPROVAL", videoId: post.videoId },
         data: {
           status: "SCHEDULED",
           rejectionReason: null,
+          // ⛳ WHICH CUT THIS DECISION WAS ABOUT, in the SAME atomic statement.
+          // Without it the row leaves here SCHEDULED, with a live publishJobId
+          // and a NULL anchor — and NULL is what defeats every guard that stops
+          // an unreviewed cut from publishing: `supersedesPriorDecision` (PATCH
+          // /api/posts/[id]) re-holds only when this is non-null, and G3
+          // (lib/posts/edit-gates.ts) blocks only when it names a DIFFERENT
+          // video. The creator could swap the video afterwards and the original
+          // delayed job published a cut no reviewer had ever seen.
+          //
+          // NOT `reviewDecidedVia` / `reviewDecidedAt`. Those two are the PUBLIC
+          // LINK's provenance: the link path stamps them BEFORE calling this
+          // handler and rolls them back keyed on the exact `reviewDecidedAt` it
+          // wrote (lib/review-link/actions.ts), so overwriting either from here
+          // would strand a PUBLIC_LINK stamp on a failed decision — the
+          // confidentiality bug that rollback exists to prevent. The schema's
+          // own contract is that `reviewDecidedVia` is NULL for an
+          // authenticated decision. Only the anchor is missing, so only the
+          // anchor is added.
+          reviewDecidedVideoId: post.videoId,
           ...(newScheduledAt ? { scheduledAt: newScheduledAt } : {}),
           ...(handOffToSheet ? SHEET_HANDOFF_CLAIM_DATA : { publishJobId: jobId }),
         },
@@ -855,8 +893,18 @@ export async function handleApprovalDecision(
     // reasonless reject explicitly nulls it so a stale reason from a previous
     // cycle never masquerades as this decision's feedback.
     const claim = await prisma.scheduledPost.updateMany({
-      where: { id: postId, status: "PENDING_APPROVAL" },
-      data: { status: "REJECTED", rejectionReason: reason },
+      // `videoId` pinned, and the anchor stamped, for the same two reasons as
+      // the APPROVED claim above — here it is what makes "Resubmit for review"
+      // refusable. Owner 2026-07-31: "I just hit resubmit without doing
+      // anything and it worked". `resubmitGateFor` compares the attached video
+      // against this column; a NULL anchor made that comparison vacuous and let
+      // the identical denied cut go straight back into the reviewer's queue.
+      where: { id: postId, status: "PENDING_APPROVAL", videoId: post.videoId },
+      data: {
+        status: "REJECTED",
+        rejectionReason: reason,
+        reviewDecidedVideoId: post.videoId,
+      },
     });
 
     if (claim.count === 0) {
