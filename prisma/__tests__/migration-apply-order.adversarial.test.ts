@@ -19,6 +19,24 @@
  * caught it. The existing guards cover stray directories (P3015) and RLS; NONE
  * covered apply-order. This one does.
  *
+ * EXTENDED — a SECOND, DIFFERENT defect it did NOT catch (2026-08-13, V2
+ * branch, `feat/ripple-v2-hyper-credits`): the ordering check above only
+ * tracks whether a REQUIRED table exists yet; it never tracked whether an
+ * object being CREATED already exists. `20260803090000_discord_member_
+ * provisioning` adds `User.discordUserId`/`discordLinkedAt` with
+ * `IF NOT EXISTS`. `20260809140000_discord_user_link` (sorts and applies
+ * AFTER it) added the SAME two columns plus their unique index
+ * UNCONDITIONALLY. An empty-database replay of all 96 migrations hit
+ * 20260803's guarded ADD COLUMN first (succeeds), then 20260809's unguarded
+ * one failed with `42701 column "discordUserId" of relation "User" already
+ * exists`. Found by replaying the full chain against a disposable Postgres —
+ * `prisma migrate diff` does not catch this either, since it only diffs
+ * schema *state*, not the *replay path* to get there. The "duplicate object"
+ * check below (`no migration unconditionally re-creates a table, index, or
+ * column an earlier migration already created`) closes that gap: it tracks
+ * every CREATE TABLE / CREATE INDEX / ADD COLUMN across the whole chain and
+ * flags any later, unguarded recreation of the same object.
+ *
  * This is a STATIC parse of every migration.sql — it runs no database. It is
  * deliberately cheap so it can live in the default unit suite.
  *
@@ -78,6 +96,47 @@ function tablesRequired(sql: string): Map<string, string> {
   return out;
 }
 
+/**
+ * Objects this migration CREATEs, each tagged with whether the creating
+ * statement was idempotence-guarded (`IF NOT EXISTS`). Covers the three
+ * shapes seen in this repo's migrations: `CREATE TABLE`, `CREATE [UNIQUE]
+ * INDEX`, and `ALTER TABLE ... ADD COLUMN` (including a single ALTER TABLE
+ * statement that lists several ADD COLUMN clauses across multiple lines —
+ * Prisma's own generator writes it that way, so "current table" is tracked
+ * line by line rather than assuming one clause per statement).
+ */
+function objectsCreated(
+  sql: string,
+): { kind: "table" | "index" | "column"; name: string; guarded: boolean }[] {
+  const out: { kind: "table" | "index" | "column"; name: string; guarded: boolean }[] = [];
+
+  for (const m of sql.matchAll(
+    /CREATE\s+TABLE\s+(IF\s+NOT\s+EXISTS\s+)?(?:"public"\s*\.\s*)?"([^"]+)"/gi,
+  )) {
+    out.push({ kind: "table", name: m[2], guarded: !!m[1] });
+  }
+
+  for (const m of sql.matchAll(
+    /CREATE\s+(?:UNIQUE\s+)?INDEX\s+(IF\s+NOT\s+EXISTS\s+)?"([^"]+)"\s+ON/gi,
+  )) {
+    out.push({ kind: "index", name: m[2], guarded: !!m[1] });
+  }
+
+  let currentTable: string | null = null;
+  for (const line of sql.split("\n")) {
+    const alterMatch = line.match(
+      /ALTER\s+TABLE\s+(?:ONLY\s+)?(?:IF\s+EXISTS\s+)?(?:"public"\s*\.\s*)?"([^"]+)"/i,
+    );
+    if (alterMatch) currentTable = alterMatch[1];
+    if (!currentTable) continue;
+    for (const m of line.matchAll(/ADD\s+COLUMN\s+(IF\s+NOT\s+EXISTS\s+)?"([^"]+)"/gi)) {
+      out.push({ kind: "column", name: `${currentTable}.${m[2]}`, guarded: !!m[1] });
+    }
+  }
+
+  return out;
+}
+
 describe("prisma/migrations — apply-order integrity (lexicographic)", () => {
   it("no migration references a table that only a later-sorting migration creates", () => {
     const dirs = migrationDirsInApplyOrder();
@@ -104,6 +163,38 @@ describe("prisma/migrations — apply-order integrity (lexicographic)", () => {
       }
 
       for (const t of creates) createdByEarlierOrSelf.add(t);
+    }
+
+    expect(violations, violations.join("\n")).toEqual([]);
+  });
+
+  it("no migration unconditionally re-creates a table, index, or column an earlier migration already created", () => {
+    // Regression guard for the 2026-08-13 defect (see file header): an object
+    // (table / index / column) created twice across the chain, where the
+    // SECOND creation is not IF-NOT-EXISTS-guarded, fails an empty-database
+    // replay with "already exists" (42P07 / 42701 / 42P... class errors) even
+    // though every individual migration is independently well-formed.
+    const dirs = migrationDirsInApplyOrder();
+    const createdBy = new Map<string, string>(); // "kind:name" -> dir that first created it
+    const violations: string[] = [];
+
+    for (const dir of dirs) {
+      const sql = stripSqlComments(
+        readFileSync(path.join(MIG_ROOT, dir, "migration.sql"), "utf8"),
+      );
+
+      for (const obj of objectsCreated(sql)) {
+        const key = `${obj.kind}:${obj.name}`;
+        const earlierDir = createdBy.get(key);
+        if (earlierDir && !obj.guarded) {
+          violations.push(
+            `${dir}: unconditionally (re)creates ${obj.kind} "${obj.name}", already created by ` +
+              `${earlierDir} — an empty-database replay fails with "already exists" unless this ` +
+              `statement uses IF NOT EXISTS`,
+          );
+        }
+        if (!createdBy.has(key)) createdBy.set(key, dir);
+      }
     }
 
     expect(violations, violations.join("\n")).toEqual([]);
