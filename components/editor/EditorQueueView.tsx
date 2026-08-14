@@ -40,7 +40,10 @@ import { AlertTriangle, Clapperboard, ExternalLink, Film, Inbox } from "lucide-r
 import { Button } from "@/components/ui/Button";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
-import { EditorClaimedJobsPanel } from "@/components/editor/EditorMarketplaceBoard";
+import {
+  EditorClaimedJobsPanel,
+  EditorDeliveredJobsPanel,
+} from "@/components/editor/EditorMarketplaceBoard";
 import { useEditorRequests } from "@/components/editor/EditorMarketplaceView";
 import type { EditorPoolQueue, EditorPoolRow } from "@/lib/editor/pool-queue";
 
@@ -204,6 +207,17 @@ export function EditorQueueView() {
         loadError={marketplace.loadError}
         onDeliver={marketplace.onDeliver}
         onLoadAssets={marketplace.onLoadAssets}
+        onRefresh={marketplace.refresh}
+      />
+
+      {/* THE THIRD, TERMINAL SECTION. Owner: *"this should be in que if it
+          isnt and also remove it from marketplace"* — moved off
+          /editor/marketplace (the open pool) onto this page, after both live
+          sections, collapsed by default. Renders nothing when there is
+          nothing delivered yet — see `EditorDeliveredJobsPanel`. */}
+      <EditorDeliveredJobsPanel
+        rows={marketplace.queue?.delivered ?? []}
+        onLoadPerformance={marketplace.onLoadPerformance}
         onRefresh={marketplace.refresh}
       />
     </div>

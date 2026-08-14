@@ -25,6 +25,7 @@
 import { useState } from "react";
 import {
   EditorClaimedJobsPanel,
+  EditorDeliveredJobsPanel,
   EditorMarketplaceBoard,
   type EditorMarketplaceQueueDto,
 } from "@/components/editor/EditorMarketplaceBoard";
@@ -201,6 +202,22 @@ export function EditorMarketplaceStates({ kase }: { kase: string }) {
         capacity={CLAIMED_ONLY_QUEUE.capacity}
         now={NOW}
         onDeliver={async () => ({ ok: true, status: 200 })}
+        onRefresh={() => {}}
+      />
+    );
+  }
+
+  // ⚠️ DELIVERED ROWS ARE NOT ON /editor/marketplace ANY MORE EITHER. Owner:
+  // *"this should be in que if it isnt and also remove it from marketplace"*
+  // — same move as `claimed` above, to `EditorDeliveredJobsPanel` on
+  // /editor/queue. Q17's performance affordance has nothing to load from a
+  // static fixture, so the capture shows the collapsed section and the row;
+  // opening it live is covered by the component tests, not a screenshot.
+  if (kase === "delivered") {
+    return (
+      <EditorDeliveredJobsPanel
+        rows={DELIVERED_ONLY_QUEUE.delivered}
+        now={NOW}
         onRefresh={() => {}}
       />
     );

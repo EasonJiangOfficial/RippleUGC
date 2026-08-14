@@ -72,6 +72,13 @@ export interface AppShellFrameProps {
   onMobileOpenChange: (open: boolean) => void;
   /** Right-hand slot in the mobile top bar (e.g. a notification inbox). */
   topBarActions?: ReactNode;
+  /**
+   * Optional tag rendered beside the wordmark in the MOBILE top bar (below
+   * `lg`), e.g. the org-staff workspace's role pill. Absent by default, so
+   * every caller that does not pass it — every shell but one, as of the
+   * editor's EDITOR pill — renders this bar byte-identically to before.
+   */
+  badge?: ReactNode;
   /** Fixed-position chrome that sits outside the scroll container. */
   overlays?: ReactNode;
   children: ReactNode;
@@ -85,6 +92,7 @@ export function AppShellFrame({
   mobileOpen,
   onMobileOpenChange,
   topBarActions,
+  badge,
   overlays,
   children,
 }: AppShellFrameProps) {
@@ -92,17 +100,28 @@ export function AppShellFrame({
     <div className="flex h-screen flex-col overflow-hidden">
       {/* Mobile top bar — visible below lg. One hairline under it: V2.1 depth
           is structural, so no panel border, no blur, no plate. */}
-      <div className="flex h-14 shrink-0 items-center gap-3 border-b border-themed bg-[var(--surface)] px-4 lg:hidden">
+      <div
+        data-testid="app-shell-mobile-bar"
+        className="flex h-14 shrink-0 items-center gap-3 border-b border-themed bg-[var(--surface)] px-4 lg:hidden"
+      >
         <button
           type="button"
           onClick={() => onMobileOpenChange(true)}
-          className="inline-flex h-11 w-11 items-center justify-center text-themed-muted transition-colors duration-state ease-state hover:bg-[var(--surface-hover)] hover:text-themed"
+          className="inline-flex h-11 w-11 shrink-0 items-center justify-center text-themed-muted transition-colors duration-state ease-state hover:bg-[var(--surface-hover)] hover:text-themed"
           aria-label="Open menu"
         >
           <Menu className="h-5 w-5" />
         </button>
-        <RippleWordmark href={homeHref} />
-        {topBarActions ? <div className="ml-auto">{topBarActions}</div> : null}
+        {/* `min-w-0` so the WORDMARK is what clips first on a genuinely tight
+            bar (it already carries its own `overflow-hidden`) — the badge is
+            fixed-size and `shrink-0` so it is never the thing that gives. */}
+        <div className="flex min-w-0 items-center gap-2">
+          <RippleWordmark href={homeHref} />
+          {badge}
+        </div>
+        {topBarActions ? (
+          <div className="ml-auto shrink-0">{topBarActions}</div>
+        ) : null}
       </div>
 
       {/* Mobile slide-out — shadcn Sheet. Same nav entries and behavior as

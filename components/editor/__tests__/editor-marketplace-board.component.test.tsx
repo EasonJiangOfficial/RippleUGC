@@ -328,10 +328,23 @@ describe("scope and empty states", () => {
     expect(screen.queryByTestId("editor-marketplace-delivered")).toBeNull();
   });
 
-  it("renders a delivered-only queue without offering a deliver form", () => {
+  // ⚠️ DELIVERED ROWS NO LONGER RENDER ON THE MARKETPLACE AT ALL. Owner:
+  // *"this should be in que if it isnt and also remove it from marketplace"*.
+  // The marketplace is the open pool — what an editor could still take — and
+  // a delivered row is the opposite of that; it moved to /editor/queue as its
+  // own terminal section (`EditorDeliveredJobsPanel`, covered by
+  // editor-queue-delivered-section.component.test.tsx).
+  it("a delivered-only queue renders NOTHING extra on the marketplace — not the section, not the rows", () => {
     renderBoard({ queue: DELIVERED_ONLY_QUEUE });
-    expect(screen.getAllByTestId("editor-delivered-row")).toHaveLength(1);
+    expect(screen.queryByTestId("editor-marketplace-delivered")).toBeNull();
+    expect(screen.queryByTestId("editor-delivered-row")).toBeNull();
     expect(screen.queryByTestId("editor-deliver-form")).toBeNull();
+    // Reads as the same empty pool a fresh editor sees — no dangling section.
+    expect(
+      within(screen.getByTestId("editor-marketplace-available")).getByText(
+        /no open jobs right now/i,
+      ),
+    ).toBeTruthy();
   });
 
   it("a load failure is shown at page level, not as a silent empty pool", () => {

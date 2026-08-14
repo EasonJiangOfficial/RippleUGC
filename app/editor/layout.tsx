@@ -148,6 +148,20 @@ export default function EditorLayout({ children }: { children: React.ReactNode }
         // "top" so VA (app/va/layout.tsx, which does not pass this) is
         // unaffected.
         assigneeNavPosition="bottom"
+        // Owner, verbatim: "for the editor tag in nav bar it's on mobile view
+        // with the hamburger menu where it's not showing up" — the desktop
+        // sidebar already carries this as `roleLabel`'s own tag
+        // (`workspace-role-badge`); this is the SAME tag, same tokens, for the
+        // mobile top bar the owner was actually looking at. EDITOR-ONLY — VA
+        // (app/va/layout.tsx, which does not pass `mobileBadge`) is unaffected.
+        mobileBadge={
+          <span
+            data-testid="editor-mobile-role-badge"
+            className="shrink-0 rounded-sm border border-current px-1.5 py-0.5 font-mono text-micro uppercase text-themed-muted"
+          >
+            {isHeadEditor ? "Head editor" : "Editor"}
+          </span>
+        }
       >
         {children}
       </WorkspaceShell>

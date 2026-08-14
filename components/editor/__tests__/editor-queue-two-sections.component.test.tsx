@@ -104,6 +104,14 @@ const CAPACITY = { activeClaims: 2, maxActiveClaims: 6, atCapacity: false };
 function stubEndpoints({
   tasks = { available: [], claimed: [] as unknown[] },
   requests = { available: [], claimed: [] as EditorRequestDto[], capacity: CAPACITY },
+}: {
+  tasks?: { available: unknown[]; claimed: unknown[] };
+  requests?: {
+    available: EditorRequestDto[];
+    claimed: EditorRequestDto[];
+    delivered?: EditorRequestDto[];
+    capacity: typeof CAPACITY;
+  };
 } = {}) {
   const calls: string[] = [];
   vi.stubGlobal(
@@ -248,6 +256,81 @@ describe("the two delivery contracts do not bleed into each other", () => {
       within(marketplace).getByTestId("editor-delivery-deadline"),
     ).toBeTruthy();
     expect(marketplace.textContent).toMatch(/returns to the pool|to deliver/i);
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════════════════
+/**
+ * THE THIRD SECTION. Owner: *"this should be in que if it isnt and also
+ * remove it from marketplace"* — the delivered rows the marketplace board
+ * used to show under "Delivered by you" render here instead, and they must
+ * NOT move the active-job cap: "Delivered jobs don't count" is live copy on
+ * this very page (`EditorClaimedJobsPanel`'s capacity strip).
+ */
+describe("the third section — delivered work, moved off the marketplace", () => {
+  it("renders on /editor/queue, after the two live sections", async () => {
+    stubEndpoints({
+      tasks: { available: [], claimed: [] },
+      requests: {
+        available: [],
+        claimed: [],
+        delivered: [marketplaceJob({ id: "d1", status: "DELIVERED", deliveredAt: at(-1 * HOUR) })],
+        capacity: CAPACITY,
+      },
+    });
+    render(<EditorQueueView />);
+
+    const delivered = await screen.findByTestId("editor-queue-delivered");
+    expect(delivered.textContent).toMatch(/delivered by you/i);
+    const marketplace = screen.getByTestId("editor-queue-marketplace");
+    // Structural order: assigned, then marketplace, then delivered.
+    expect(
+      marketplace.compareDocumentPosition(delivered) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+  });
+
+  it("does not render at all when nothing has been delivered", async () => {
+    stubEndpoints({
+      tasks: { available: [], claimed: [] },
+      requests: { available: [], claimed: [], delivered: [], capacity: CAPACITY },
+    });
+    render(<EditorQueueView />);
+    await screen.findByTestId("editor-queue-marketplace-empty");
+    expect(screen.queryByTestId("editor-queue-delivered")).toBeNull();
+  });
+
+  it("⚠️ a populated delivered bucket does NOT move the 6-job cap reading", async () => {
+    // Same capacity, same claimed list, in BOTH renders — the only variable
+    // is whether `delivered` is empty or has rows in it. If a future change
+    // tallied delivered rows into the cap, this would be the render where the
+    // numbers stop matching.
+    stubEndpoints({
+      tasks: { available: [], claimed: [] },
+      requests: { available: [], claimed: [marketplaceJob()], capacity: CAPACITY },
+    });
+    const { unmount } = render(<EditorQueueView />);
+    const before = await screen.findByTestId("editor-queue-marketplace-capacity");
+    expect(before.getAttribute("data-active-claims")).toBe("2");
+    unmount();
+
+    stubEndpoints({
+      tasks: { available: [], claimed: [] },
+      requests: {
+        available: [],
+        claimed: [marketplaceJob()],
+        delivered: [
+          marketplaceJob({ id: "d1", status: "DELIVERED" }),
+          marketplaceJob({ id: "d2", status: "DELIVERED" }),
+          marketplaceJob({ id: "d3", status: "DELIVERED" }),
+        ],
+        capacity: CAPACITY,
+      },
+    });
+    render(<EditorQueueView />);
+    const after = await screen.findByTestId("editor-queue-marketplace-capacity");
+    expect(after.getAttribute("data-active-claims")).toBe("2");
+    expect(after.getAttribute("data-max-active-claims")).toBe("6");
   });
 });
 

@@ -33,11 +33,13 @@ vi.mock("@/components/layout/WorkspaceShell", () => ({
     roleLabel,
     navItems,
     assigneeNav,
+    mobileBadge,
     children,
   }: {
     roleLabel: string;
     navItems: { name: string; href: string }[];
     assigneeNav?: { sectionLabel: string };
+    mobileBadge?: React.ReactNode;
     children: React.ReactNode;
   }) => (
     <div data-testid="workspace-shell" data-role={roleLabel}>
@@ -49,6 +51,7 @@ vi.mock("@/components/layout/WorkspaceShell", () => ({
           </a>
         ))}
       </nav>
+      <div data-testid="mobile-badge-slot">{mobileBadge}</div>
       {children}
     </div>
   ),
@@ -97,5 +100,23 @@ describe("EditorLayout", () => {
       earningsLink.compareDocumentPosition(courseLink) &
         Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
+  });
+
+  // Owner, verbatim: "for the editor tag in nav bar it's on mobile view with
+  // the hamburger menu where it's not showing up". This proves the EDITOR
+  // layout actually PASSES a mobile-bar badge into WorkspaceShell — the DOM
+  // wiring from WorkspaceShell's `mobileBadge` prop into the real mobile top
+  // bar is covered separately (WorkspaceShell.mobile-badge.component.test.tsx,
+  // AppShellFrame.badge.component.test.tsx), and VA's layout (which never
+  // passes `mobileBadge`) is proven unaffected there too.
+  it("passes an EDITOR mobile-bar badge into WorkspaceShell", () => {
+    render(
+      <EditorLayout>
+        <div>child</div>
+      </EditorLayout>,
+    );
+    expect(screen.getByTestId("mobile-badge-slot").textContent).toMatch(
+      /editor/i,
+    );
   });
 });
