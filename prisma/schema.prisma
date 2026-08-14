@@ -2214,6 +2214,17 @@ model SiteSettings {
   // it ALLOWING on an absent settings row.
   paypalAllSendsEnabled Boolean @default(true)
 
+  // Platform kill switch for Discord trending-video drops (plan §1.2, §7).
+  // Default FALSE — the feature must be switched ON deliberately, unlike
+  // paypalAllSendsEnabled above: this is a launch gate, not a brake on an
+  // already-working send path. Checked FRESH ({ fresh: true }) at the point
+  // of send by getTrendingDropsEnabled (lib/site-settings.ts) — the same
+  // "read fresh at the money/content seam" posture as the Wise/PayPal
+  // switches. FAILS CLOSED on an absent settings row (absentRowFailClosedSettings),
+  // deliberately the OPPOSITE of escrow's fail-open default: skipping one
+  // trending drop on a DB blip costs nothing, so the cheap direction is safe.
+  trendingDropsEnabled Boolean @default(false)
+
   // Per-brand Wise-launch allowlist (spec 3.1). A brand may use any Wise rail ONLY
   // when its id is present here — an EMPTY allowlist (the seeded default) means
   // NOBODY is launched (fail-closed). Consulted by lib/payout/launch-gate.ts. PayPal
@@ -3669,6 +3680,168 @@ model DiscordMemberProvision {
   @@unique([guildId, discordUserId])
   @@index([userId])
   @@index([guildId, provisionedAt])
+}
+
+// ─── Discord trending-video drops (scheduled + /trending) ───────────────────
+// See tmp/PLAN-discord-trending-drops.md for the full design. Two models:
+// the per-org feed config (what to post and where) and the delivery ledger
+// (the idempotency key AND the durable resume state for one video's post).
+
+/// One org's trending-drop feed. The guild is NOT stored here — it comes from
+/// the org's existing CampaignMessaging Discord connection
+/// (resolveOrgDiscordConnection), or, when brandId is null, from
+/// DISCORD_COMMUNITY_GUILD_ID (lib/discord/community-config.ts). Duplicating
+/// it here would drift on token resolution and disconnect (plan §5.2).
+model DiscordTrendingFeedConfig {
+  id String @id @default(cuid())
+
+  /// Owning org (User.id, == BrandMembership.brandId). NULL = the
+  /// platform-default Ripple-server feed, seeded from env rather than from
+  /// an org row (plan decision #4). No FK relation, matching this schema's
+  /// existing brandId convention (e.g. BrandMembership.brandId).
+  brandId String?
+
+  /// Target channel. UNIQUE: one feed per channel. Two DIFFERENT configs
+  /// pointed at the same channel could each post the same video once — a
+  /// visible duplicate. This constraint is cheaper and more honest than
+  /// keying deliveries on channelId, which would replay a whole backlog into
+  /// a channel the moment an admin re-points a feed (plan §5.1).
+  channelId   String  @unique
+  channelName String?
+
+  /// Opt-in. Default OFF: shipping this migration must not start posting
+  /// into any server — a config row must be created deliberately by an org
+  /// admin (plan §1.2).
+  enabled Boolean @default(false)
+
+  /// DAILY | WEEKDAYS | WEEKLY. UTC day-index cadence, no timezone column —
+  /// see plan §11 inference I-4 (mirrors daily-discord-digest.ts's dayIndex).
+  cadence String @default("DAILY")
+
+  maxPerDrop  Int @default(3)
+  /// Passed straight to getTrendingFeed({ recencyDays }).
+  recencyDays Int @default(14)
+
+  /// UTC day index of the last SCHEDULED drop. Written ONLY by the scheduled
+  /// sweep — see the column doc on DiscordTrendDelivery for why /trending
+  /// structurally cannot write this (plan §4.1).
+  lastDropDay Int?
+  lastDropAt  DateTime?
+
+  /// Set on a 401 (bad/revoked token) — an org-scoped circuit breaker,
+  /// independent of the platform kill switch. Cleared by the admin
+  /// "Retry now" action after a successful test (plan §7, §9.1).
+  blockedAt     DateTime?
+  blockedReason String?
+
+  createdByUserId String?
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  deliveries DiscordTrendDelivery[]
+
+  /// The sweep's selector: enabled feeds, least-recently-served first
+  /// (mirrors daily-discord-digest.ts's [enabled, sentDay] ordering).
+  @@index([enabled, lastDropDay])
+  @@index([brandId])
+}
+
+/// See plan §4.2 for the full transition table and §4.3 for claim-then-send.
+/// `status` is for humans and queries; the RESUME authority is the three
+/// progress columns on DiscordTrendDelivery (discordMessageId, threadId,
+/// chunksSent) — delivery code must branch on those, never on `status`.
+enum DiscordTrendDeliveryStatus {
+  /// Row inserted, nothing sent yet. The claim commits before any network call.
+  CLAIMED
+  /// Embed posted; discordMessageId recorded.
+  EMBED_SENT
+  /// Embed is live, no transcript yet, ASR enqueued; retry at nextAttemptAt.
+  AWAITING_TRANSCRIPT
+  /// threadId recorded; chunks in flight, resume at chunksSent.
+  THREAD_CREATED
+  /// All chunkCount chunks landed. Terminal.
+  COMPLETE
+  /// 429 / 5xx / network failure; nextAttemptAt set. Auto-retried by the
+  /// resume sweep — the claim is NEVER released for this outcome.
+  RETRYABLE
+  /// 403 / 404 at some phase. No auto-retry — cleared only by the admin
+  /// "Retry now" action, so a permission failure never becomes an
+  /// every-tick retry loop.
+  BLOCKED_PERMISSION
+  /// Attempt ceiling hit, or ASR gave up after the 24h deadline. Terminal;
+  /// any embed already sent stays up.
+  FAILED_TERMINAL
+  /// The send request left the process but the outcome is unknown (e.g. an
+  /// ambiguous timeout). Retried ONCE with the same enforced nonce, then
+  /// reconciled — never blindly retried, since a duplicate would double-post.
+  UNKNOWN_SEND_RESULT
+}
+
+/// The delivery ledger — one row per (feedConfigId, mediaIdentity), and the
+/// ONLY "already handled" filter for selection (plan §6.1: no lastPostedAt
+/// cursor). Shared by BOTH triggers (scheduled sweep, /trending), which is
+/// what makes cadence structurally separate from delivery: this table is the
+/// idempotency key, DiscordTrendingFeedConfig.lastDropDay is cadence, and
+/// only the scheduled sweep is ever given a code path that writes the latter.
+model DiscordTrendDelivery {
+  id           String @id @default(cuid())
+  feedConfigId String
+
+  /// `${Platform}:${urlDerivedVideoId}` — lib/inspiration/media-key.ts's
+  /// mediaKeyFromUrl(postUrl).key, the SAME value space as
+  /// TranscriptCache.mediaKey. Deliberately NOT a row id or the
+  /// platformVideoId column (float64 precision loss created 5,500 duplicate
+  /// rows once — see media-key.ts's docstring) — a mediaIdentity survives a
+  /// TrendVideo row delete/recreate and bridges TrendVideo +
+  /// PublicCreatorVideo onto one identity so the same real post posted from
+  /// either table is posted once (plan §3).
+  mediaIdentity String
+
+  /// Provenance only, NEVER part of any key. TREND_VIDEO | PUBLIC_CREATOR_VIDEO.
+  sourceType String
+  sourceId   String
+  postUrl    String @db.Text
+
+  /// SCHEDULED | MANUAL — analytics + operator forensics only. Both triggers
+  /// share this table; the trigger value never changes delivery behaviour
+  /// (plan §4.1).
+  trigger String
+
+  status DiscordTrendDeliveryStatus @default(CLAIMED)
+  /// EMBED | THREAD | TRANSCRIPT — which phase stopped. Operator-facing only;
+  /// delivery code branches on the progress columns below, never on this.
+  failedPhase String?
+
+  /// Stable ≤16-char base36 Discord nonce, minted at claim, never rotated.
+  /// The embed sends `nonce`; chunk i sends `${nonce}${i.toString(36)}`,
+  /// staying inside Discord's 25-char nonce ceiling (plan §4.4).
+  nonce String
+
+  // ── The RESUME authority. Delivery code branches on these, never on `status`. ──
+  discordMessageId String?
+  threadId         String?
+  chunkCount       Int?
+  chunksSent       Int     @default(0)
+
+  attempts      Int       @default(0)
+  nextAttemptAt DateTime?
+  lastErrorKind String?
+  lastErrorCode Int?
+  lastErrorAt   DateTime?
+
+  claimedAt   DateTime  @default(now())
+  completedAt DateTime?
+
+  config DiscordTrendingFeedConfig @relation(fields: [feedConfigId], references: [id], onDelete: Cascade)
+
+  /// THE idempotency key. feedConfigId (not channelId) so "already seen"
+  /// survives a config being re-pointed at a different channel — see the
+  /// @@unique([channelId]) comment on DiscordTrendingFeedConfig for why the
+  /// alternative (keying on channelId) would replay the whole backlog into a
+  /// newly-pointed channel (plan §5.1).
+  @@unique([feedConfigId, mediaIdentity])
+  /// The resume sweep's selector.
+  @@index([status, nextAttemptAt])
 }
 
 // ─── Drive Watch Folders (Google Drive auto-schedule) ───────────────────────
