@@ -25,6 +25,10 @@ import { prisma } from "@/lib/prisma";
 import { resolveActingUserId } from "@/lib/community/acting-user";
 import { resolveStudentView } from "@/lib/community/student-view";
 import {
+  approvedEditorSince,
+  isPlatformCourseOrg,
+} from "@/lib/editor/course-access";
+import {
   isMemberBlockHidden,
   type MemberBlockKey,
 } from "@/lib/org/member-blocks";
@@ -97,6 +101,27 @@ export interface RequireCommunityMemberOptions {
    * its exact query profile.
    */
   block?: MemberBlockKey;
+  /**
+   * Admit an APPROVED, ACTIVE Ripple editor as a member — of THE PLATFORM ORG
+   * AND NOTHING ELSE (owner, 2026-08-14: the editor-training course).
+   *
+   * The editor course is a `Course` row on the platform org, and the learner
+   * surfaces (member course tree, lesson play, playhead progress, finish) all
+   * funnel through this one guard — so admitting the editor HERE is what makes
+   * all four work, instead of forking four handlers.
+   *
+   * ⚠️ WHY THIS CANNOT LEAK A CUSTOMER ORG. The branch first requires
+   * `communityId` to be the platform org (`isPlatformOrg = true`). For every
+   * other org id it is a NO-OP, byte-identical to omitting the flag — so the
+   * routes that pass it unconditionally (they receive the org id from the
+   * lesson, not the client) still refuse an editor on a brand's or community's
+   * course exactly as before. And it is OPT-IN, so no other member surface
+   * (roadmap, opportunities, leaderboards) admits editors at all.
+   *
+   * Ordering: checked only AFTER a real `BrandMembership` misses, and the block
+   * gate is applied to it just like a real member's.
+   */
+  allowPlatformEditor?: boolean;
 }
 
 export async function requireCommunityMember(
@@ -163,7 +188,27 @@ export async function requireCommunityMember(
     };
   }
 
-  // No live membership. BEFORE 403-ing, allow exactly one narrow, explicitly
+  // No live membership. The Ripple editor-training course lives on the PLATFORM
+  // org, whose "members" are its approved editors rather than BrandMembership
+  // rows. Opt-in per call site and gated on `isPlatformOrg`, so this is a no-op
+  // for every customer org (see `allowPlatformEditor`).
+  if (options?.allowPlatformEditor && (await isPlatformCourseOrg(communityId))) {
+    const approvedAt = await approvedEditorSince(acting.actingUserId);
+    if (approvedAt) {
+      const blocked = await blockGate();
+      if (blocked) {
+        return { memberId: null, joinedAt: null, preview: false, error: blocked };
+      }
+      return {
+        memberId: acting.actingUserId,
+        joinedAt: approvedAt,
+        preview: false,
+        error: null,
+      };
+    }
+  }
+
+  // BEFORE 403-ing, allow exactly one narrow, explicitly
   // entered exception: a live "Student view" preview held by the LIVE session
   // user for THIS community, which they own or staff. Everything about the
   // refusal above is unchanged for everyone else — with no `rc_student_view`

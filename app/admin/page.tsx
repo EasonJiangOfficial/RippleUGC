@@ -18,6 +18,7 @@ import {
   Crown,
   FileText,
   Film,
+  GraduationCap,
 } from "lucide-react";
 import type {
   AdminStats,
@@ -38,6 +39,7 @@ import AdminPortfolioBuilderTab from "./components/AdminPortfolioBuilderTab";
 import AdminSystemHealthTab from "./components/AdminSystemHealthTab";
 import AdminUltraTab from "./components/AdminUltraTab";
 import AdminEditorsTab from "./components/AdminEditorsTab";
+import AdminEditorCourseTab from "./components/AdminEditorCourseTab";
 import { AdminNav, type AdminNavItem } from "./components/AdminNav";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
@@ -721,6 +723,8 @@ export default function AdminPage() {
     // the roster it named is not).
     { id: "ultra-managed", label: "Managed Creators", icon: Crown },
     { id: "editors", label: "Editors", icon: Film },
+    // Ripple's own editor-training course. The learner half is /editor/course.
+    { id: "editor-course", label: "Editor Course", icon: GraduationCap },
     {
       id: "system-health",
       label: "System Health",
@@ -840,6 +844,8 @@ export default function AdminPage() {
             <AdminUltraTab />
           ) : activeTab === "editors" ? (
             <AdminEditorsTab />
+          ) : activeTab === "editor-course" ? (
+            <AdminEditorCourseTab />
           ) : activeTab === "system-health" ? (
             <AdminSystemHealthTab />
           ) : null}

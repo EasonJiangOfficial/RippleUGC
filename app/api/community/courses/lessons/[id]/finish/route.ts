@@ -60,7 +60,7 @@ async function postHandler(
   // (owner, 2026-08-08; see lib/org/member-blocks.ts).
   const { memberId, error } = await requireCommunityMember(
     lesson.module.course.brandId,
-    { block: "course" },
+    { block: "course", allowPlatformEditor: true },
   );
   if (error) return error;
 

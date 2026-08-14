@@ -26,9 +26,19 @@ const mocks = vi.hoisted(() => ({
     },
   },
   requireOrgSession: vi.fn(),
+  // requireOrgLeader now consults this AFTER requireOrgSession has refused, to
+  // resolve THE PLATFORM ORG for a platform admin (the editor-training course).
+  // Defaults to "not an admin" in beforeEach, so every case below describes the
+  // same behaviour it always did.
+  requireAdmin: vi.fn(),
+  getOrCreatePlatformOrg: vi.fn(),
 }));
 
 vi.mock("@/lib/prisma", () => ({ prisma: mocks.prisma }));
+vi.mock("@/lib/admin-auth", () => ({ requireAdmin: mocks.requireAdmin }));
+vi.mock("@/lib/platform-org", () => ({
+  getOrCreatePlatformOrg: mocks.getOrCreatePlatformOrg,
+}));
 vi.mock("@/lib/brand-auth", () => ({
   requireOrgSession: mocks.requireOrgSession,
 }));
@@ -226,6 +236,12 @@ describe("lib/community/auth — requireCommunityLeader", () => {
 describe("lib/community/auth — requireOrgLeader (shared Course/Roadmap guard)", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    // Not an admin unless a case says so — the platform-org fallback stays off.
+    mocks.requireAdmin.mockResolvedValue({
+      userId: null,
+      error: NextResponse.json({ error: "Forbidden" }, { status: 403 }),
+    });
+    mocks.getOrCreatePlatformOrg.mockResolvedValue({ id: "platform-org", isPlatformOrg: true });
   });
 
   it("resolves the org WITHOUT an org-kind filter (brand-preferred, mirrors home workspace)", async () => {
@@ -332,6 +348,10 @@ describe("lib/community/auth — requireOrgLeader (shared Course/Roadmap guard)"
 describe("lib/community/auth — requireOrgManager (raw-role staff-management guard)", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mocks.requireAdmin.mockResolvedValue({
+      userId: null,
+      error: NextResponse.json({ error: "Forbidden" }, { status: 403 }),
+    });
     // Default org row so requireOrgLeader resolves; role decision is separate.
     mocks.prisma.user.findUnique.mockResolvedValue({
       orgType: "COMMUNITY",
