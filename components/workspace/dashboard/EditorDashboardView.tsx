@@ -310,6 +310,11 @@ export function EditorDashboardView({ initialData = null }: EditorDashboardViewP
           title="Queue snapshot"
           bars={dashboard?.queue ?? []}
           loading={loading}
+          // Matches WorkspaceTrendChart's empty-state wording — the owner
+          // has already seen "No data for this period" elsewhere on this
+          // exact page; a second, differently-worded empty state here would
+          // read as a different (and less honest) kind of "nothing".
+          emptyMessage="No data for this period"
         />
         <div className="space-y-2">
           <WorkspaceActivityFeed

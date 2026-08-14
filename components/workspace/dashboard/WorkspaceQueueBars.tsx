@@ -12,6 +12,7 @@
 
 import Link from "next/link";
 import { ArrowRight } from "lucide-react";
+import { Donut, type DonutSlice } from "@/app/community/dashboard/charts/chart-kit";
 import type { WorkspaceQueueBar } from "./types";
 
 export interface WorkspaceQueueBarsProps {
@@ -21,6 +22,12 @@ export interface WorkspaceQueueBarsProps {
   footerHref?: string;
   footerLabel?: string;
   emptyMessage?: string;
+  /**
+   * Center caption under the donut's total (e.g. "Queue total"). Only
+   * rendered alongside the donut, which itself is skipped when there is
+   * nothing to chart — a pie of zero would be a lie, not an empty state.
+   */
+  chartCenterLabel?: string;
 }
 
 /** The ramp wraps — 4 steps is more segments than any real queue has. */
@@ -35,8 +42,15 @@ export function WorkspaceQueueBars({
   footerHref,
   footerLabel,
   emptyMessage = "Queue is empty",
+  chartCenterLabel = "Queue total",
 }: WorkspaceQueueBarsProps) {
   const total = bars.reduce((n, b) => n + b.count, 0);
+  const slices: DonutSlice[] = bars.map((bar, i) => ({
+    id: bar.label,
+    label: bar.label,
+    value: bar.count,
+    color: segmentColor(i),
+  }));
 
   return (
     <section className="surface-card p-5">
@@ -59,6 +73,22 @@ export function WorkspaceQueueBars({
         <p className="mt-4 text-body-sm text-themed-muted">{emptyMessage}</p>
       ) : (
         <>
+          {/* The pie/composition view (owner: "should be represented in pie
+              charts and graphs, similar to the student analytics page") —
+              same `Donut` primitive + `--chart-*` tokens that page uses
+              (app/community/dashboard/charts/chart-kit.tsx), reused rather
+              than a second implementation. AUGMENTS the strip + numbered
+              list below, never replaces them — the raw counts stay the
+              source of truth. `hideLegend`: the list below IS the legend,
+              so the donut doesn't repeat it. */}
+          <div className="relative mt-4 h-[160px]">
+            <Donut
+              slices={slices}
+              centerValue={String(total)}
+              centerLabel={chartCenterLabel}
+              hideLegend
+            />
+          </div>
           {/* Segments are separated STRUCTURALLY — a 1px cut in the card's own
               fill — not by hue. Two steps of a monochrome ramp can land close
               enough to read as one segment (Night's `--chart-1` vs `--chart-3`
