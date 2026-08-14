@@ -39,6 +39,7 @@ import {
   type DeliverOptions,
   type EditorAssetBundleDto,
   type EditorMarketplaceQueueDto,
+  type EditorRequestPerformanceDto,
 } from "@/components/editor/EditorMarketplaceBoard";
 import { isUploadCancelled, xhrPut } from "@/lib/upload/multipart-upload";
 
@@ -249,6 +250,29 @@ export function useEditorRequests() {
     [],
   );
 
+  /**
+   * Q17 — "can the editor see how the delivered cut did?" ONE HOP, ON PRESS,
+   * NEVER WITH THE QUEUE — same discipline as `onLoadAssets` above: this
+   * reads `PostViewSnapshot`/`PlatformPost` rows on request rather than
+   * pre-computing performance for every delivered row on every page load.
+   * `null` on ANY refusal (network error, 404) — the caller renders one
+   * "couldn't load" message rather than trying to tell those apart.
+   */
+  const onLoadPerformance = useCallback(
+    async (id: string): Promise<EditorRequestPerformanceDto | null> => {
+      try {
+        const res = await fetch(`/api/editor/requests/${id}/performance`, {
+          cache: "no-store",
+        });
+        if (!res.ok) return null;
+        return (await res.json()) as EditorRequestPerformanceDto;
+      } catch {
+        return null;
+      }
+    },
+    [],
+  );
+
   return {
     queue,
     loading,
@@ -256,6 +280,7 @@ export function useEditorRequests() {
     onClaim,
     onDeliver,
     onLoadAssets,
+    onLoadPerformance,
     refresh: useCallback(() => void load(), [load]),
   };
 }

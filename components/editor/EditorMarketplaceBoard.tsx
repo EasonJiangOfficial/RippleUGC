@@ -85,6 +85,10 @@ import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { SlideoutPanel } from "@/components/ui/SlideoutPanel";
 import { VideoDetailBody } from "@/components/inspiration/VideoDetailBody";
 import { PostThumbnail } from "@/components/posts/PostThumbnail";
+import {
+  ViewsOverTimeChart,
+  type ViewHistorySeriesInput,
+} from "@/components/posts/ViewsOverTimeChart";
 import { selfHealingThumbUrl } from "@/lib/inspiration/thumbnail-proxy";
 import {
   safeExternalHref,
@@ -216,6 +220,32 @@ export interface EditorMarketplaceQueueDto {
   scope: EditorScopeDto;
   capacity: EditorCapacityDto;
 }
+
+/**
+ * ═══ Q17 — "CAN THE EDITOR SEE HOW THE DELIVERED CUT DID?" ═════════════════
+ * Owner, verbatim: *"for the posts delivered it should allow the editor to
+ * click on it and see the performance if the post was posted."*
+ *
+ * THREE STATES, so the number's ABSENCE never reads as the editor's own
+ * failure — never collapsed to "no data", never defaulted to a zero:
+ *
+ *   NO_POST     — never scheduled at all (or the planner row that once linked
+ *                 it is gone). There is nothing to report on yet.
+ *   NOT_POSTED  — a planner row exists, but the creator has not published it.
+ *                 The edit is done; the number just isn't there yet.
+ *   LIVE        — actually published. `series` is the EXACT shape
+ *                 `ViewsOverTimeChart` already renders on the creator's own
+ *                 post page and the brand's video page — reused here rather
+ *                 than a second performance view.
+ *
+ * ⚠️ Money-free BY CONSTRUCTION, not by omission: no branch of this type has
+ * anywhere to put a pay/earnings/credits field, so there is nothing to
+ * accidentally leak and nothing to remember to strip.
+ */
+export type EditorRequestPerformanceDto =
+  | { state: "NO_POST" }
+  | { state: "NOT_POSTED" }
+  | { state: "LIVE"; series: ViewHistorySeriesInput[] };
 
 /** Progress + cancellation for one delivery upload. See `onDeliver`. */
 export interface DeliverOptions {
@@ -629,18 +659,20 @@ export function EditorMarketplaceBoard({
   };
   const available = queue?.available ?? [];
   const claimed = queue?.claimed ?? [];
-  const delivered = queue?.delivered ?? [];
   const lapsed = queue?.lapsed ?? [];
 
   // Resolved fresh on every render, across the buckets a job can legitimately
   // move between while the panel is open. `undefined` ⇒ the row is gone (a lost
   // race drops it from the pool), and the panel simply does not render.
+  //
+  // ⚠️ `delivered` IS DELIBERATELY NOT IN THIS LOOKUP. Delivered rows no
+  // longer render on THIS page at all — see the note where the section used
+  // to live, just below — they render (and open their own slide-out) on
+  // /editor/queue via `EditorDeliveredJobsPanel`.
   const openJob =
     openJobId === null
       ? null
-      : ([...available, ...claimed, ...delivered].find(
-          (r) => r.id === openJobId,
-        ) ?? null);
+      : ([...available, ...claimed].find((r) => r.id === openJobId) ?? null);
 
   return (
     <div
@@ -720,19 +752,14 @@ export function EditorMarketplaceBoard({
               because it is a constraint on CLAIMING, which is what happens
               here — it is the reason a Claim button is disabled, not a summary
               of work done elsewhere. */}
-          {delivered.length > 0 && (
-            <Section
-              testId="editor-marketplace-delivered"
-              title="Delivered by you"
-              count={delivered.length}
-              emptyIcon={CheckCircle2}
-              emptyText=""
-            >
-              {delivered.map((r) => (
-                <DeliveredRow key={r.id} request={r} />
-              ))}
-            </Section>
-          )}
+          {/* ⚠️ "DELIVERED BY YOU" IS NOT RENDERED HERE EITHER, as of the same
+              ruling extended to its logical end. Owner: *"this should be in
+              que if it isnt and also remove it from marketplace"*. Delivered
+              work is the MOST finished thing there is — the marketplace is
+              the open pool, what you could still take, and a delivered row is
+              the opposite of that. It renders on /editor/queue instead, as
+              its own terminal, collapsed-by-default section AFTER the two
+              live ones — see `EditorDeliveredJobsPanel`, below. */}
 
           {lapsed.length > 0 && (
             <Section
@@ -946,6 +973,109 @@ export function EditorClaimedJobsPanel({
         />
       )}
     </section>
+  );
+}
+
+/**
+ * ═══ THE THIRD, TERMINAL SECTION OF /editor/queue ══════════════════════════
+ * Owner, verbatim: *"this should be in que if it isnt and also remove it from
+ * marketplace"* — screenshotting the "DELIVERED BY YOU (9)" section that used
+ * to live on /editor/marketplace.
+ *
+ * Same reasoning as `EditorClaimedJobsPanel`'s move, one step further: the
+ * marketplace is the OPEN POOL — work you could still take. A delivered row
+ * is the single most finished thing there is, so "remove it from the pool
+ * page" is not a style choice, it is the same rule already applied to
+ * claimed jobs, extended to its logical end.
+ *
+ * ⚠️ A THIRD TOP-LEVEL SECTION, NOT A SUB-SECTION OF "Marketplace jobs" —
+ * decided and stated, not left implicit. Delivered `EditRequest` rows ARE
+ * marketplace-lane work, so folding them under that heading is defensible.
+ * But "Marketplace jobs" is the list an editor reads to answer "what do I
+ * still owe?", and a terminal, already-handed-back row mixed into that same
+ * list is exactly how that question stops being answerable at a glance —
+ * the owner's rule for keeping ASSIGNED and MARKETPLACE apart applies with
+ * equal force to keeping live and terminal apart. So this is its own
+ * `<section>`, placed AFTER both live sections, and — because a working
+ * editor accumulates many of these — collapsed by default via a native
+ * `<details>` rather than a second state variable to wire up.
+ *
+ * ⚠️ DOES NOT RENDER WHEN EMPTY. Unlike the two live sections above (which
+ * explain an empty pool/queue so the page never reads as broken), a fresh
+ * editor with nothing delivered yet needs no third empty card telling them
+ * so — "nothing delivered" is not a fact worth a whole section for.
+ *
+ * Clicking a row opens the SAME `EditorJobSlideout` the live sections use —
+ * Q17, owner: *"for the posts delivered it should allow the editor to click
+ * on it and see the performance if the post was posted."* No claim/deliver
+ * affordance is possible on a delivered row, so `onClaim`/`onDeliver` are
+ * inert no-ops (the same pattern `EditorClaimedJobsPanel` already uses for
+ * the claim side above), and only `onLoadPerformance` does anything.
+ */
+export function EditorDeliveredJobsPanel({
+  rows,
+  onLoadPerformance,
+  onRefresh,
+  now,
+}: {
+  rows: EditorRequestDto[];
+  onLoadPerformance?: (
+    id: string,
+  ) => Promise<EditorRequestPerformanceDto | null>;
+  onRefresh?: () => void;
+  now?: Date;
+}) {
+  const clock = now ?? new Date();
+  const { openJobId, setOpenJobId } = useJobBoard({ onRefresh });
+  const openJob =
+    openJobId === null ? null : (rows.find((r) => r.id === openJobId) ?? null);
+
+  if (rows.length === 0) return null;
+
+  return (
+    <details data-testid="editor-queue-delivered" className="flex flex-col gap-3">
+      {/* ⚠️ NO `uppercase` HERE, unlike every other section heading in this
+          file — `<summary>` is an interactive control (it toggles the
+          `<details>`), and the design guard bans caps on a control regardless
+          of size (`__tests__/design/typography-hierarchy.test.ts`, "never
+          sets an interactive control in caps"; its own rule is to fix the
+          code, never grow the allowlist). */}
+      <summary className="cursor-pointer font-mono text-micro text-themed-muted">
+        Delivered by you <span className="tabular-nums">({rows.length})</span>
+      </summary>
+      <p className="max-w-2xl text-body-sm text-themed-muted">
+        Finished cuts you handed back. Delivered jobs don&apos;t count toward
+        your active-job limit — once you hand a cut back, the slot is free.
+        Open one to see how it performed once the creator posts it.
+      </p>
+      <div className="flex flex-col gap-3">
+        {rows.map((r) => (
+          <DeliveredRow key={r.id} request={r} onOpen={() => setOpenJobId(r.id)} />
+        ))}
+      </div>
+
+      {openJob && (
+        <EditorJobSlideout
+          request={openJob}
+          now={clock}
+          state={{}}
+          // No claiming happens from a delivered row's slide-out either — the
+          // same fail-closed fallback the claimed panel uses above, for the
+          // same reason (nothing here reads it, but it must never lie open).
+          capacity={{
+            activeClaims: DEFAULT_MAX_ACTIVE_CLAIMS,
+            maxActiveClaims: DEFAULT_MAX_ACTIVE_CLAIMS,
+            atCapacity: true,
+          }}
+          onClose={() => setOpenJobId(null)}
+          onClaim={() => {}}
+          onDeliver={() => {}}
+          onLoadPerformance={onLoadPerformance}
+          claimable={false}
+          deliverable={false}
+        />
+      )}
+    </details>
   );
 }
 
@@ -2229,6 +2359,7 @@ function EditorJobSlideout({
   onClaim,
   onDeliver,
   onLoadAssets,
+  onLoadPerformance,
   claimable,
   deliverable,
 }: {
@@ -2246,6 +2377,10 @@ function EditorJobSlideout({
   onClaim: () => void;
   onDeliver: (file: File, note: string | null, options: DeliverOptions) => void;
   onLoadAssets?: (id: string) => Promise<EditorAssetBundleDto | null>;
+  /** Q17 — present only when opened from a DELIVERED row. See `DeliveredPerformance`. */
+  onLoadPerformance?: (
+    id: string,
+  ) => Promise<EditorRequestPerformanceDto | null>;
   claimable: boolean;
   deliverable: boolean;
 }) {
@@ -2450,8 +2585,127 @@ function EditorJobSlideout({
             {state.error && <RowError message={state.error} />}
           </div>
         )}
+
+        {/* ── Q17: how did the delivered cut do? ──────────────────────────── */}
+        {request.status === "DELIVERED" && (
+          <div className="flex flex-col gap-3 border-t border-themed pt-5">
+            <DeliveredPerformance
+              request={request}
+              onLoadPerformance={onLoadPerformance}
+            />
+          </div>
+        )}
       </div>
     </SlideoutPanel>
+  );
+}
+
+/**
+ * ═══ THE THREE STATES, RENDERED — SEE `EditorRequestPerformanceDto` ════════
+ * Fetches lazily, on open, exactly like `AssetDownloads`' capability minting
+ * — never with the queue list. A MONOTONIC TOKEN, not a boolean `mounted`
+ * flag (four earlier attempts at a guard like this were burned getting that
+ * wrong elsewhere in this codebase — see
+ * `editor-strict-mode-guards.component.test.tsx`): Strict Mode's simulated
+ * unmount→remount would either latch a teardown-only flag false forever, or,
+ * if re-armed on mount, let an abandoned first fetch commit anyway. A token
+ * that only ever increases needs neither trick — the request that fires
+ * checks its OWN number against the current one before writing state.
+ *
+ * ⚠️ NO CALLBACK ⇒ RENDERS NOTHING, not a guess. A harness or a caller that
+ * never wires `onLoadPerformance` gets silence here, never a default state —
+ * "never scheduled" is a CLAIM about the data, and this component makes it
+ * only once it has actually asked.
+ */
+function DeliveredPerformance({
+  request,
+  onLoadPerformance,
+}: {
+  request: EditorRequestDto;
+  onLoadPerformance?: (
+    id: string,
+  ) => Promise<EditorRequestPerformanceDto | null>;
+}) {
+  const [result, setResult] = useState<EditorRequestPerformanceDto | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const loadToken = useRef(0);
+  useEffect(() => () => { loadToken.current += 1; }, []);
+
+  useEffect(() => {
+    if (!onLoadPerformance) return;
+    const token = ++loadToken.current;
+    const isStale = () => token !== loadToken.current;
+    setLoading(true);
+    setError(null);
+    onLoadPerformance(request.id)
+      .then((next) => {
+        if (isStale()) return;
+        if (!next) {
+          setError("Couldn't load performance for this job.");
+          return;
+        }
+        setResult(next);
+      })
+      .catch(() => {
+        if (!isStale()) setError("Couldn't load performance for this job.");
+      })
+      .finally(() => {
+        if (!isStale()) setLoading(false);
+      });
+  }, [onLoadPerformance, request.id]);
+
+  if (!onLoadPerformance) return null;
+
+  return (
+    <div data-testid="editor-delivered-performance" className="flex flex-col gap-3">
+      <span className="font-mono text-micro uppercase text-themed-muted">
+        Performance
+      </span>
+      {loading ? (
+        <div
+          data-testid="editor-performance-loading"
+          className="flex items-center gap-2 text-body-sm text-themed-muted"
+        >
+          <RippleLoader
+            variant="inline"
+            hideLabel
+            color="current"
+            label="Checking performance"
+            size={16}
+          />
+          Checking whether this has been posted…
+        </div>
+      ) : error ? (
+        <p
+          data-testid="editor-performance-error"
+          className="text-body-sm text-[var(--color-danger)]"
+        >
+          {error}
+        </p>
+      ) : result?.state === "LIVE" ? (
+        <ViewsOverTimeChart series={result.series} />
+      ) : result?.state === "NOT_POSTED" ? (
+        // ⚠️ NEVER a zero-valued chart here — this is exactly that. The edit
+        // is done; the creator simply has not posted it, and that is not the
+        // editor's shortfall to wear.
+        <p
+          data-testid="editor-performance-not-posted"
+          className="text-body-sm text-themed-muted"
+        >
+          Delivered — the creator has not posted this yet. Performance shows
+          up here once they publish it.
+        </p>
+      ) : (
+        <p
+          data-testid="editor-performance-no-post"
+          className="text-body-sm text-themed-muted"
+        >
+          This delivery was never scheduled to post, so there is nothing to
+          report yet.
+        </p>
+      )}
+    </div>
   );
 }
 
@@ -2638,9 +2892,17 @@ function DeliverPanel({
   );
 }
 
-function DeliveredRow({ request }: { request: EditorRequestDto }) {
+function DeliveredRow({
+  request,
+  onOpen,
+}: {
+  request: EditorRequestDto;
+  /** Q17 — the whole card opens the slide-out, same interaction as the live
+   *  rows (see `RowShell`'s docblock). */
+  onOpen?: () => void;
+}) {
   return (
-    <RowShell testId="editor-delivered-row">
+    <RowShell testId="editor-delivered-row" onClick={onOpen}>
       <div className="flex flex-wrap items-start justify-between gap-3">
         <RequestHeading request={request} />
         <span className={cn(TAG, "tabular-nums text-[var(--color-success)]")}>
@@ -2655,6 +2917,23 @@ function DeliveredRow({ request }: { request: EditorRequestDto }) {
           <span className="font-mono text-micro uppercase text-themed">Your note: </span>
           {request.deliveryNote}
         </p>
+      )}
+      {/* Explicit keyboard path — see `RowShell`'s docblock on why the card
+          itself is deliberately not a `role="button"` tab stop. */}
+      {onOpen && (
+        <div className="pt-1">
+          <Button
+            type="button"
+            size="sm"
+            variant="ghost"
+            data-testid="editor-open-delivered"
+            onClick={stopAnd(onOpen)}
+          >
+            <span className="inline-flex items-center gap-2">
+              <Play className="h-3.5 w-3.5" aria-hidden="true" /> See performance
+            </span>
+          </Button>
+        </div>
       )}
     </RowShell>
   );

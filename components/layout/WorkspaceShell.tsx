@@ -17,7 +17,7 @@
  * This shell is the ONLY chrome they see.
  */
 
-import React, { useCallback, useState } from "react";
+import React, { useCallback, useState, type ReactNode } from "react";
 import { NotificationInbox } from "@/components/notifications/NotificationInbox";
 import { useSidebarCollapse } from "@/components/layout/useSidebarCollapse";
 import { AppShellFrame } from "./AppShellFrame";
@@ -54,6 +54,13 @@ interface WorkspaceShellProps {
    * pushed down by it.
    */
   assigneeNavPosition?: WorkspaceAssigneeNavPosition;
+  /**
+   * Tag rendered beside the wordmark in the MOBILE top bar only (the desktop
+   * sidebar already carries `roleLabel` as its own tag — see
+   * `WorkspaceSidebar`'s `workspace-role-badge`). Omitted by every caller
+   * except the editor layout's EDITOR pill, so VA's mobile bar is unchanged.
+   */
+  mobileBadge?: ReactNode;
   children: React.ReactNode;
 }
 
@@ -63,6 +70,7 @@ export const WorkspaceShell = ({
   navItems,
   assigneeNav,
   assigneeNavPosition,
+  mobileBadge,
   children,
 }: WorkspaceShellProps) => {
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -79,6 +87,7 @@ export const WorkspaceShell = ({
       mobileOpen={mobileOpen}
       onMobileOpenChange={setMobileOpen}
       sidebarCollapsed={sidebarCollapsed}
+      badge={mobileBadge}
       topBarActions={<NotificationInbox />}
       overlays={
         <div className="fixed right-3 top-2.5 z-40 hidden lg:block">
