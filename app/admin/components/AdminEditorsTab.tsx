@@ -345,15 +345,45 @@ export default function AdminEditorsTab() {
         ) : editors.length === 0 ? (
           <p className="py-6 text-center text-sm text-themed-muted">No editors yet.</p>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-sm">
+          <div
+            className="overflow-x-auto"
+            /* macOS draws no scrollbar at rest, so the table has to SAY it
+               scrolls. Two right-edge layers: a `local` cover that scrolls
+               WITH the content, over a `scroll` cue pinned to the visible
+               edge. They only line up when there is nothing left to scroll —
+               so the cue hides itself at the end of the scroll AND when the
+               table already fits. No JS, no media query, nothing to keep in
+               sync. Replace with the shared `.scroll-cue-x` utility once
+               U08 lands it in globals.css.
+
+               The cover is OPAQUE, not a mirrored fade: two gradients of the
+               same shape leave a residue (cue × (1 − cover) peaks mid-band),
+               which rendered as a grey smudge over the ACTIONS column at
+               1280/1440 where nothing scrolls at all. A flat band of the card
+               colour over the card colour is invisible — and it is a
+               BACKGROUND, so the buttons still paint on top of it. */
+            style={{
+              backgroundImage:
+                "linear-gradient(var(--surface), var(--surface)), linear-gradient(to left, var(--hairline), transparent)",
+              backgroundSize: "28px 100%",
+              backgroundPosition: "right",
+              backgroundRepeat: "no-repeat",
+              backgroundAttachment: "local, scroll",
+            }}
+          >
+            {/* `w-full` alone gave `overflow-x-auto` nothing to scroll: the
+                table can never exceed its container, so a narrow card was
+                resolved by CRUSHING columns — the pills broke mid-word and
+                Approve/Decline fell off the right edge unreachable. A
+                min-width makes the overflow real. */}
+            <table className="w-full min-w-[720px] text-sm">
               <thead>
                 <tr className="border-b border-themed text-left text-xs font-medium uppercase tracking-wide text-themed-dim">
                   <th className="py-2 pr-4">Editor</th>
-                  <th className="py-2 pr-4">Scope</th>
-                  <th className="py-2 pr-4">Status</th>
-                  <th className="py-2 pr-4">Granted</th>
-                  <th className="py-2 pr-4 text-right">Actions</th>
+                  <th className="w-px py-2 pr-4">Scope</th>
+                  <th className="w-px py-2 pr-4">Status</th>
+                  <th className="w-px py-2 pr-4">Granted</th>
+                  <th className="w-px py-2 pr-4 text-right">Actions</th>
                 </tr>
               </thead>
               <tbody>
@@ -366,7 +396,7 @@ export default function AdminEditorsTab() {
                         <div className="font-medium text-themed">{row.user.name || row.user.email}</div>
                         <div className="text-xs text-themed-dim">{row.user.email}</div>
                       </td>
-                      <td className="py-2.5 pr-4">
+                      <td className="w-px py-2.5 pr-4">
                         <button
                           type="button"
                           onClick={() => handleSetScope(row, !row.globalScope)}
@@ -375,7 +405,7 @@ export default function AdminEditorsTab() {
                           // the toggle would silently let someone in.
                           disabled={rowBusy || !row.active || state === "pending"}
                           title="Click to flip scope"
-                          className="inline-flex items-center gap-1.5 rounded-full border border-themed px-2.5 py-1 text-xs font-medium text-themed-muted transition-colors hover:text-themed disabled:cursor-not-allowed disabled:opacity-50"
+                          className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border border-themed px-2.5 py-1 text-xs font-medium text-themed-muted transition-colors hover:text-themed disabled:cursor-not-allowed disabled:opacity-50"
                         >
                           {row.globalScope ? (
                             <>
@@ -390,10 +420,10 @@ export default function AdminEditorsTab() {
                           )}
                         </button>
                       </td>
-                      <td className="py-2.5 pr-4">
+                      <td className="w-px py-2.5 pr-4">
                         <span
                           data-testid={`editor-status-${row.id}`}
-                          className={`rounded-full px-2 py-0.5 text-xs font-medium ${
+                          className={`whitespace-nowrap rounded-full px-2 py-0.5 text-xs font-medium ${
                             state === "active"
                               ? "bg-[color-mix(in_srgb,var(--color-success)_15%,transparent)] text-[var(--color-success)]"
                               : state === "pending"
@@ -408,7 +438,7 @@ export default function AdminEditorsTab() {
                               : "Revoked"}
                         </span>
                       </td>
-                      <td className="py-2.5 pr-4 text-themed-muted">
+                      <td className="w-px whitespace-nowrap py-2.5 pr-4 text-themed-muted">
                         {/* A pending row has no grant date to show — `grantedAt`
                             defaults to the row's creation and would read as
                             though an admin had already acted. */}
@@ -416,7 +446,7 @@ export default function AdminEditorsTab() {
                           ? `Applied ${new Date(row.grantedAt).toLocaleDateString()}`
                           : new Date(row.grantedAt).toLocaleDateString()}
                       </td>
-                      <td className="py-2.5 pr-4 text-right">
+                      <td className="w-px whitespace-nowrap py-2.5 pr-4 text-right">
                         {state === "pending" ? (
                           <div className="inline-flex items-center gap-2">
                             <button
