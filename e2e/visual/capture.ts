@@ -2205,26 +2205,65 @@ async function main() {
           // mode — the file name would still say `--dark`. Assert the painted
           // background instead of trusting the seed: bail loudly rather than
           // bank a mislabelled image as evidence.
-          const bg = await page.evaluate(
-            () => getComputedStyle(document.body).backgroundColor,
-          );
-          // The two painted `body` backgrounds of the app shell, measured (NOT
-          // guessed) against the CURRENT tokens (app/globals.css `--background`):
-          // `#0B0905` in dark, `#FAFAFA` in light. Pinning the real values is
-          // the point; a lenient check would pass on the very mix-up it exists
-          // to catch.
+          // ⚠️ KEEP THIS evaluate() TRIVIAL — no helper functions inside it.
+          // This file runs under tsx/esbuild, which annotates nested function
+          // declarations with a `__name(...)` helper that does NOT exist in the
+          // page context; a luminance helper declared in here dies with
+          // "ReferenceError: __name is not defined" and takes every capture
+          // with it. Read the two raw values here, do the arithmetic in Node.
+          const painted = await page.evaluate(() => ({
+            bg: getComputedStyle(document.body).backgroundColor,
+            rootClass: document.documentElement.className,
+          }));
+          const channels = (painted.bg.match(/\d+(?:\.\d+)?/g) ?? [])
+            .slice(0, 3)
+            .map(Number);
+          // WCAG relative luminance — the same measure the palette guard uses.
+          const luminance =
+            channels.length === 3 && channels.every((c) => Number.isFinite(c))
+              ? channels.reduce((sum, c, i) => {
+                  const s = c / 255;
+                  const l = s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+                  return sum + [0.2126, 0.7152, 0.0722][i] * l;
+                }, 0)
+              : null;
+
+          // ⚠️ DO NOT PUT A COLOUR LITERAL BACK HERE. This assertion has gone
+          // stale TWICE from exactly that, and each time it did not fail loudly
+          // in a useful way — it failed on EVERY surface, so the harness stopped
+          // producing evidence at all until someone noticed:
+          //   · 2026-08-11 — V2.1 Signal/Grid (f5af3e57) repainted both grounds
+          //     and orphaned `rgb(9, 9, 11)` / `rgb(247, 247, 248)`.
+          //   · 2026-08-14 — V2.2.1 cooled the Night ground `#0B0905` -> `#070910`
+          //     (a HUE change that held luminance), orphaning `rgb(11, 9, 5)`.
+          // A pinned literal couples this gate to the palette, so every routine
+          // retune breaks the tool that is supposed to verify the retune.
           //
-          // UPDATED 2026-08-11: the V2.1 "Signal/Grid" redesign
-          // (f5af3e57, retiring Paper/Ink) repainted both tokens — the OLD
-          // literals here (`rgb(9, 9, 11)` / `rgb(247, 247, 248)`) went stale
-          // the moment that landed, and every surface in this file has been
-          // failing this assertion (not producing evidence) since, regardless
-          // of which surface's change triggered the capture run.
-          const expected =
-            theme === "dark" ? "rgb(11, 9, 5)" : "rgb(250, 250, 250)";
-          if (bg !== expected) {
+          // What this check actually exists for is ONE failure mode: theming is
+          // CLASS-based (`.dark` on <html>), so Playwright's `colorScheme` is a
+          // no-op and a "dark" capture can silently render light while the file
+          // name still says `--dark`. So assert THAT, directly — the applied
+          // class, plus a ground whose luminance is on the right side of the
+          // divide. Both are immune to hue and shade moves and neither is
+          // lenient about the mix-up: the two grounds sit at opposite ends of
+          // the scale (Night ~0.005, Day ~0.94), nowhere near this bound.
+          const themeClassApplied = new RegExp(`(^|\\s)${theme}(\\s|$)`).test(
+            painted.rootClass,
+          );
+          if (!themeClassApplied) {
             throw new Error(
-              `[visual] ${surface.slug} ${viewport.name} ${theme}: body background is ${bg}, expected ${expected} — the ${theme} theme did not apply, so this capture is not evidence.`,
+              `[visual] ${surface.slug} ${viewport.name} ${theme}: <html> class is "${painted.rootClass}" and carries no "${theme}" — the theme did not apply, so this capture is not evidence.`,
+            );
+          }
+          if (luminance === null) {
+            throw new Error(
+              `[visual] ${surface.slug} ${viewport.name} ${theme}: body background "${painted.bg}" is not an opaque colour, so the ground cannot be verified.`,
+            );
+          }
+          const groundIsDark = luminance < 0.2;
+          if (groundIsDark !== (theme === "dark")) {
+            throw new Error(
+              `[visual] ${surface.slug} ${viewport.name} ${theme}: body background is ${painted.bg} (luminance ${luminance.toFixed(4)}), which is a ${groundIsDark ? "dark" : "light"} ground — the ${theme} theme did not paint, so this capture is not evidence.`,
             );
           }
           const filename = `${surface.slug}--${viewport.name}--${theme}.png`;

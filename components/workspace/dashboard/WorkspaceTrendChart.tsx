@@ -9,6 +9,7 @@
  * numerals on the axes, and a hard-edged tooltip. Callers no longer pass a
  * bespoke hex; `color` stays for the odd chart that needs a second series.
  */
+import { useId } from "react";
 import {
   Area,
   AreaChart,
@@ -63,6 +64,14 @@ export function WorkspaceTrendChart({
     tick: formatDayTick(d.date),
   }));
   const format = valueFormatter ?? ((v: number) => String(v));
+  // PER-INSTANCE gradient id. SVG ids are document-global, so a module-level
+  // constant made every trend chart on a page share one <linearGradient> —
+  // and the stops are keyed off `color`, which is per-instance. The editor
+  // dashboard renders two (Edits completed on --chart-1, Earned on
+  // --chart-earnings); the second was drawing the first one's fill.
+  // useId is SSR-safe; the colons it emits are stripped because they are not
+  // valid inside a url(#…) reference.
+  const fillId = `workspaceTrendFill-${useId().replace(/:/g, "")}`;
 
   return (
     <section className="surface-card p-5">
@@ -84,7 +93,7 @@ export function WorkspaceTrendChart({
         <ResponsiveContainer width="100%" height={220}>
           <AreaChart data={chartData} margin={{ top: 4, right: 4, left: -20, bottom: 0 }}>
             <defs>
-              <linearGradient id="workspaceTrendFill" x1="0" y1="0" x2="0" y2="1">
+              <linearGradient id={fillId} x1="0" y1="0" x2="0" y2="1">
                 <stop offset="0%" stopColor={color} stopOpacity={0.28} />
                 <stop offset="100%" stopColor={color} stopOpacity={0.02} />
               </linearGradient>
@@ -124,7 +133,7 @@ export function WorkspaceTrendChart({
               dataKey="count"
               stroke={color}
               strokeWidth={1.5}
-              fill="url(#workspaceTrendFill)"
+              fill={`url(#${fillId})`}
               dot={false}
             />
           </AreaChart>
