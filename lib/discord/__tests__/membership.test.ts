@@ -219,4 +219,57 @@ describe("caching — one lookup, not one per render", () => {
     await checkDiscordMembershipForUser("u1", T0 + 1000);
     expect(prismaMock.user.findUnique).toHaveBeenCalledTimes(2);
   });
+
+  it("honours a retry-after LONGER than the old 5-minute clamp — the full interval, exactly", async () => {
+    // This is the bug: a clamped TTL would re-check Discord 5 minutes into a
+    // (say) 20-minute penalty — an early retry that compounds it. The TTL
+    // must be the FULL interval Discord asked for.
+    const twentyMinutesMs = 20 * 60_000;
+    fetchGuildMemberMock.mockResolvedValue(
+      failure("rate_limited", { retryAfterMs: twentyMinutesMs, global: false }),
+    );
+    await checkDiscordMembershipForUser("u1", T0);
+    await checkDiscordMembershipForUser("u1", T0 + twentyMinutesMs - 1_000);
+    expect(fetchGuildMemberMock).toHaveBeenCalledTimes(1); // still within the real window
+    await checkDiscordMembershipForUser("u1", T0 + twentyMinutesMs + 1_000);
+    expect(fetchGuildMemberMock).toHaveBeenCalledTimes(2); // real window elapsed
+  });
+});
+
+describe("a GLOBAL 429 pauses the whole token, not just the user being checked", () => {
+  it("a global 429 for one user blocks a DIFFERENT user's check without calling Discord again", async () => {
+    fetchGuildMemberMock.mockResolvedValueOnce(
+      failure("rate_limited", { retryAfterMs: 30_000, global: true }),
+    );
+    const alice = await checkDiscordMembershipForUser("alice", T0);
+    expect(alice).toEqual({ member: false, reason: "rate_limited", retryAfterMs: 30_000 });
+
+    // A second, DIFFERENT Discord user id — not the one that got the 429 — is
+    // asked about immediately after. It must not reach Discord at all: the
+    // whole bot token is paused.
+    prismaMock.user.findUnique.mockResolvedValue({ discordUserId: "999999999999999999" });
+    const bob = await checkDiscordMembershipForUser("bob", T0 + 1_000);
+    expect(bob.member).toBe(false);
+    expect(bob.reason).toBe("rate_limited");
+    expect(fetchGuildMemberMock).toHaveBeenCalledTimes(1); // only Alice's original call
+
+    // Past the pause window, checks resume normally.
+    fetchGuildMemberMock.mockResolvedValue(member());
+    const bobAfter = await checkDiscordMembershipForUser("bob", T0 + 31_000);
+    expect(fetchGuildMemberMock).toHaveBeenCalledTimes(2);
+    expect(bobAfter.member).toBe(true);
+  });
+
+  it("a ROUTE-SCOPED (non-global) 429 does NOT pause a different user's check", async () => {
+    fetchGuildMemberMock.mockResolvedValueOnce(
+      failure("rate_limited", { retryAfterMs: 30_000, global: false }),
+    );
+    await checkDiscordMembershipForUser("alice", T0);
+
+    prismaMock.user.findUnique.mockResolvedValue({ discordUserId: "999999999999999999" });
+    fetchGuildMemberMock.mockResolvedValueOnce(member());
+    const bob = await checkDiscordMembershipForUser("bob", T0 + 1_000);
+    expect(fetchGuildMemberMock).toHaveBeenCalledTimes(2); // Bob's check reached Discord
+    expect(bob.member).toBe(true);
+  });
 });

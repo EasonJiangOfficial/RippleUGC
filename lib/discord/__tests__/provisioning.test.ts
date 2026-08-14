@@ -129,6 +129,18 @@ vi.mock("../rest", async (importOriginal) => ({
   postChannelMessage: restMock.postChannelMessage,
 }));
 
+// A fake, in-memory stand-in for the Redis-backed deadline in lib/cron-lock —
+// NO real Redis connection from this suite. Behaves like the real thing
+// (0 = no deadline) so runDiscordMemberProvisioning's gating logic is
+// exercised exactly as it runs in production.
+const cronLock = vi.hoisted(() => ({ deadline: 0 }));
+vi.mock("@/lib/cron-lock", () => ({
+  getRetryDeadline: vi.fn(async () => cronLock.deadline),
+  setRetryDeadline: vi.fn(async (_name: string, untilMs: number) => {
+    cronLock.deadline = untilMs;
+  }),
+}));
+
 import {
   runDiscordMemberProvisioning,
   provisionMemberChannels,
@@ -138,6 +150,7 @@ import {
   MAX_PROVISIONS_PER_TICK,
 } from "../provisioning";
 import { getDiscordProvisioningConfig } from "../community-config";
+import { getRetryDeadline, setRetryDeadline } from "@/lib/cron-lock";
 
 const GUILD = "111111111111111111";
 const ALICE = "222222222222222222";
@@ -165,6 +178,7 @@ beforeEach(() => {
   store.users = [];
   store.seq = 0;
   channelSeq = 0;
+  cronLock.deadline = 0;
   savedEnv = {
     DISCORD_BOT_TOKEN: process.env.DISCORD_BOT_TOKEN,
     DISCORD_COMMUNITY_GUILD_ID: process.env.DISCORD_COMMUNITY_GUILD_ID,
@@ -460,6 +474,79 @@ describe("the sweep", () => {
     const summary = await runDiscordMemberProvisioning(NOW);
     expect(summary.provisioned).toBe(MAX_PROVISIONS_PER_TICK);
     expect(summary.stoppedReason).toMatch(/per-tick cap/);
+  });
+});
+
+describe("the persisted rate-limit deadline — never retry before Discord's real interval", () => {
+  it("PERSISTS a deadline for the full retry-after when a member 429s, and ENDS the tick without sleeping", async () => {
+    restMock.listGuildMembers.mockResolvedValue({ ok: true, value: [member(ALICE)] });
+    restMock.createGuildChannel.mockResolvedValue({
+      ok: false,
+      failure: { kind: "rate_limited", retryAfterMs: 20 * 60_000, global: false, message: "429" },
+    });
+    const start = Date.now();
+    const summary = await runDiscordMemberProvisioning(NOW);
+    // No real sleep happened — the tick returned immediately.
+    expect(Date.now() - start).toBeLessThan(1000);
+    expect(summary.stoppedReason).toMatch(/rate limited/i);
+    expect(setRetryDeadline).toHaveBeenCalledWith(
+      "discord-member-provision",
+      NOW.getTime() + 20 * 60_000,
+    );
+  });
+
+  it("a SUBSEQUENT tick before the deadline skips Discord entirely — no early re-check", async () => {
+    restMock.listGuildMembers.mockResolvedValue({ ok: true, value: [member(ALICE)] });
+    restMock.createGuildChannel.mockResolvedValue({
+      ok: false,
+      failure: { kind: "rate_limited", retryAfterMs: 20 * 60_000, global: false, message: "429" },
+    });
+    await runDiscordMemberProvisioning(NOW); // sets the deadline
+    restMock.listGuildMembers.mockClear();
+
+    // 10 minutes later (the cron's own tick interval) — still inside the
+    // 20-minute window Discord actually asked for.
+    const tenMinutesLater = new Date(NOW.getTime() + 10 * 60_000);
+    const summary = await runDiscordMemberProvisioning(tenMinutesLater);
+    expect(summary.stoppedReason).toMatch(/waiting out a Discord rate limit/i);
+    expect(restMock.listGuildMembers).not.toHaveBeenCalled();
+
+    // Past the deadline, the tick resumes normally.
+    restMock.createGuildChannel.mockResolvedValue({ ok: true, value: { id: "chan-x" } });
+    const afterDeadline = new Date(NOW.getTime() + 21 * 60_000);
+    const resumed = await runDiscordMemberProvisioning(afterDeadline);
+    expect(restMock.listGuildMembers).toHaveBeenCalledTimes(1);
+    expect(resumed.stoppedReason).toBeUndefined();
+  });
+
+  it("a rate-limited (partial) member LISTING also persists a deadline, not just a per-member 429", async () => {
+    restMock.listGuildMembers.mockResolvedValue({
+      ok: false,
+      failure: { kind: "rate_limited", retryAfterMs: 15 * 60_000, global: true, message: "429" },
+    });
+    await runDiscordMemberProvisioning(NOW);
+    expect(setRetryDeadline).toHaveBeenCalledWith(
+      "discord-member-provision",
+      NOW.getTime() + 15 * 60_000,
+    );
+  });
+
+  it("a GLOBAL 429 is called out in the stopped reason distinctly from a route-scoped one", async () => {
+    restMock.listGuildMembers.mockResolvedValue({ ok: true, value: [member(ALICE)] });
+    restMock.createGuildChannel.mockResolvedValue({
+      ok: false,
+      failure: { kind: "rate_limited", retryAfterMs: 1000, global: true, message: "429" },
+    });
+    const summary = await runDiscordMemberProvisioning(NOW);
+    expect(summary.stoppedReason).toMatch(/global/i);
+  });
+
+  it("checks the deadline before touching Discord at all", async () => {
+    cronLock.deadline = NOW.getTime() + 60_000;
+    const summary = await runDiscordMemberProvisioning(NOW);
+    expect(getRetryDeadline).toHaveBeenCalled();
+    expect(restMock.listGuildMembers).not.toHaveBeenCalled();
+    expect(summary.stoppedReason).toMatch(/waiting out a Discord rate limit/i);
   });
 });
 

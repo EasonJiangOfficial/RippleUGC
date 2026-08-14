@@ -107,10 +107,21 @@ function writeCache(key: string, result: MembershipCheck, ttlMs: number, now: nu
   cache.set(key, { result, expiresAt: now + ttlMs });
 }
 
+/**
+ * When Discord answers with `global: true` on a 429, the whole bot TOKEN is
+ * limited — not just the one member being checked. Every membership check
+ * must pause until this deadline, not just the cache key that happened to be
+ * looked up when the 429 landed. Per-process, same as `cache` above: a
+ * stampede damper on this replica, not a cross-lambda guarantee (an honest
+ * limitation this module already documents for the per-key cache).
+ */
+let tokenPausedUntilMs = 0;
+
 /** Drop every memoised membership answer. Exported for tests and for the link
  *  callback, which must not leave a stale "not_linked" behind. */
 export function clearDiscordMembershipCache(): void {
   cache.clear();
+  tokenPausedUntilMs = 0;
 }
 
 /** Map a transport failure onto a fail-closed check result. */
@@ -151,6 +162,13 @@ export async function checkDiscordMembershipForDiscordUser(
     return { member: false, reason: "not_configured", missingConfig: config.missing };
   }
 
+  // A prior GLOBAL 429 pauses every check on this token, regardless of which
+  // user is being asked about — see `tokenPausedUntilMs`. Checked before the
+  // per-key cache so a paused token never even considers a stale cache entry.
+  if (tokenPausedUntilMs > now) {
+    return { member: false, reason: "rate_limited", retryAfterMs: tokenPausedUntilMs - now };
+  }
+
   const key = cacheKey(config.value.guildId, discordUserId);
   const cached = readCache(key, now);
   if (cached) return cached;
@@ -160,6 +178,10 @@ export async function checkDiscordMembershipForDiscordUser(
     config.value.guildId,
     discordUserId,
   );
+
+  if (!lookup.ok && lookup.failure.kind === "rate_limited" && lookup.failure.global) {
+    tokenPausedUntilMs = Math.max(tokenPausedUntilMs, now + lookup.failure.retryAfterMs);
+  }
 
   const result: MembershipCheck = lookup.ok
     ? { member: true, reason: "member" }

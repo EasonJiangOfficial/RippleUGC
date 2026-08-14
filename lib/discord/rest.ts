@@ -19,8 +19,20 @@
  * where `retry_after` is SECONDS (a float, e.g. 0.75) — NOT milliseconds, and
  * NOT the same units as the `Retry-After` header on some other APIs. Reading
  * it as ms is the classic bug: it turns a 750 ms backoff into 750 ms of
- * hammering. `retryAfterMs` below does the conversion once, clamps it to a
- * sane ceiling, and every caller honours it.
+ * hammering. `retryAfterMs` below does the conversion once, and every caller
+ * honours it AS GIVEN — this module never sleeps or retries on its own, it
+ * just reports the failure, so a low ceiling here does not protect anything
+ * inside this file. It used to be clamped to 5 minutes on the theory that a
+ * caller might sleep for it; no caller does. `MAX_RETRY_AFTER_MS` is now only
+ * a sanity ceiling against a garbled/hostile value (defense in depth, not a
+ * real Discord scenario) — every genuine `retry_after` Discord sends is
+ * passed through untouched, and each caller decides for itself how to spend
+ * that wait (cache TTL, persisted deadline, …).
+ *
+ * `global: true` means the whole bot TOKEN is limited, not just this route's
+ * bucket — `classifyDiscordError` carries that flag through `DiscordFailure`
+ * so a caller can pause everything it does with this token, not just retry
+ * the one call that got the 429.
  *
  * NO next/*, NO next-auth, NO react: the Railway worker imports this.
  * SECRETS: the bot token is only ever an Authorization header. It is never
@@ -34,15 +46,28 @@ export const DISCORD_API = "https://discord.com/api/v10";
 /** Discord channel type 0 — a normal guild text channel. */
 export const CHANNEL_TYPE_GUILD_TEXT = 0;
 
-/** Upper bound on an honoured retry-after, so a hostile/garbled value can't
- *  wedge a worker tick for hours. 5 minutes is far beyond any real Discord
- *  bucket reset and well under the 10-minute cron lock TTL. */
-export const MAX_RETRY_AFTER_MS = 5 * 60_000;
+/**
+ * Sanity ceiling on an honoured retry-after — NOT calibrated to any caller's
+ * tick length (nothing in this module sleeps, so there is no tick to wedge).
+ * It exists only so a garbled or hostile `retry_after` (a malformed response,
+ * a compromised/misbehaving endpoint) cannot pin a caller's backoff — a cache
+ * TTL, a persisted "retry not before" deadline — open-endedly. 1 hour is far
+ * beyond any `retry_after` Discord's own docs show (even severe global limits
+ * are documented in minutes, not hours), so it never clips a real value.
+ */
+export const MAX_RETRY_AFTER_MS = 60 * 60_000;
 
 /** Why a Discord call did not succeed. Exhaustive by construction. */
 export type DiscordFailure =
-  /** 429 — back off for `retryAfterMs` before the next call. */
-  | { readonly kind: "rate_limited"; readonly retryAfterMs: number; readonly message: string }
+  /** 429 — back off for `retryAfterMs` before the next call. `global` means
+   *  the whole bot token is limited, not just this route's bucket: a caller
+   *  should pause everything it does with this token, not just this call. */
+  | {
+      readonly kind: "rate_limited";
+      readonly retryAfterMs: number;
+      readonly global: boolean;
+      readonly message: string;
+    }
   /** 401 — the bot token is wrong/revoked. Operator action, not user action. */
   | { readonly kind: "unauthorized"; readonly message: string }
   /** 403 — the bot is in the guild but lacks a permission or a privileged intent. */
@@ -71,6 +96,13 @@ export function retryAfterMs(body: unknown): number {
   return Math.min(Math.ceil(seconds * 1000), MAX_RETRY_AFTER_MS);
 }
 
+/** Discord's `global` flag on a 429 body — the whole bot token is limited. */
+function isGlobalRateLimit(body: unknown): boolean {
+  return (
+    typeof body === "object" && body !== null && (body as { global?: unknown }).global === true
+  );
+}
+
 /**
  * Map a caught transport error onto a {@link DiscordFailure}. Never rethrows,
  * never includes credentials (the transport already strips query strings and
@@ -83,6 +115,7 @@ export function classifyDiscordError(err: unknown): DiscordFailure {
         return {
           kind: "rate_limited",
           retryAfterMs: retryAfterMs(err.body),
+          global: isGlobalRateLimit(err.body),
           message: "Discord is rate limiting us.",
         };
       case 401:
