@@ -59,7 +59,10 @@ import {
   resolvePublishDestination,
   SHEET_HANDOFF_CLAIM_DATA,
 } from "@/lib/scheduling/destination";
-import { writeScheduledPostToHandoffSheet } from "@/lib/sheets/handoff-writer";
+import {
+  writeScheduledPostToHandoffSheet,
+  retractHandoffSheetRowsForPost,
+} from "@/lib/sheets/handoff-writer";
 import {
   isVaGridManaged,
   rescheduleManagedUltraPost,
@@ -1051,6 +1054,75 @@ class ConcurrentPublishConflictError extends Error {
  * post changed underneath the request (most likely it just published). The
  * client should refetch — it must not silently retry the same stale write.
  */
+/**
+ * ═══ THE KILL SWITCH FOR THE HUMAN RAIL, WIRED TO EVERY EXIT ════════════════
+ *
+ * A post handed to the staff Sheet leaves the schedule by FOUR routes — cancel,
+ * hard delete, re-hold for approval, and video detach — and until now not one of
+ * them touched the Sheet. The row stayed LIVE with a blank `rippleStatus`, so a
+ * human published a post the creator had withdrawn, to their real audience.
+ * (Hard delete was the worst: it also deletes the storage object the row points
+ * at, so staff are left holding an instruction for a video that no longer
+ * exists.)
+ *
+ * Written down ONCE because the four call sites must not drift: the RULE is the
+ * same everywhere, and only the CONSEQUENCE of a failure differs (best-effort
+ * for the three that leave the row in the database and therefore visible to the
+ * write-back sweep; a hard 409 for the delete, which does not).
+ *
+ * ⛔ NEVER SILENT. A retraction that did not happen is exactly the class of bug
+ * this seam has now shipped twice, so every failure alerts CRITICAL with the
+ * post id an operator has to strike out of the Sheet by hand, and the boolean
+ * this returns is the honest answer, never a shrug.
+ *
+ * `handoff == null` (`!=`, not `!==` — an absent column means "we do not know of
+ * a handoff") short-circuits with `true`: an ordinary post has no Sheet row, and
+ * making every cancel pay a Google round-trip would be a tax on the hot path.
+ */
+async function retractStaffSheetRow(
+  postId: string,
+  handoff: string | null | undefined,
+  reason: string,
+): Promise<{ ok: boolean; kind?: string; error?: string }> {
+  if (handoff == null) return { ok: true };
+
+  let result: Awaited<ReturnType<typeof retractHandoffSheetRowsForPost>>;
+  try {
+    result = await retractHandoffSheetRowsForPost(postId, reason);
+  } catch (err) {
+    // The writer promises never to throw; if that ever stops being true, an
+    // escaped exception must not become a 500 that hides a live Sheet row.
+    result = {
+      ok: false,
+      kind: "DB_UNAVAILABLE",
+      error: err instanceof Error ? `${err.name}: ${err.message}` : String(err),
+    };
+  }
+  if (result.ok) return { ok: true };
+
+  console.error(
+    `[posts] FAILED to retract the staff-Sheet row for ${postId} ` +
+      `(${result.kind}): ${result.error}`,
+  );
+  await recordAlert({
+    severity: "CRITICAL",
+    source: ALERT_SOURCES.API_POSTS_UPDATE,
+    code: ALERT_CODES.SHEET_HANDOFF_RETRACTION_FAILED,
+    entityType: "ScheduledPost",
+    entityId: postId,
+    message:
+      `Post ${postId} left the schedule (${reason}) but its staff-Sheet row could ` +
+      `NOT be marked "do not publish" (${result.kind}). The row is STILL LIVE in ` +
+      `front of staff with a blank Ripple-status cell — a human may publish a post ` +
+      `the creator withdrew, to their real audience. Nothing sweeps this: find the ` +
+      `row by Post ID and fill its "Ripple status" column by hand.`,
+    context: { postId, handoff, reason, kind: result.kind },
+  }).catch((err) =>
+    console.error(`[posts] the retraction alert itself failed for ${postId}:`, err),
+  );
+  return { ok: false, kind: result.kind, error: result.error };
+}
+
 function concurrentPublishConflictResponse(): NextResponse {
   return NextResponse.json(
     {
@@ -3423,6 +3495,24 @@ async function patchHandler(
         /* job may be gone/active — publishJobId mismatch guard aborts it */
       }
     }
+    // ⛳ THE THIRD EXIT (2026-08-14). A re-hold takes the post OFF the schedule —
+    // it clears `publishJobId` and demotes every target to PENDING_APPROVAL — and
+    // did nothing about the Sheet row, which stayed LIVE at a go-live time the
+    // post no longer has. Staff would publish a post that is back in front of an
+    // approver. The row is retracted rather than edited: a later release
+    // (`releaseFromHold`, ~200 lines below) re-marks the row SHEET_PENDING and
+    // appends a FRESH row, which is the same append-a-new-row-per-slot rule the
+    // reschedule path follows.
+    //
+    // Best-effort, and placed AFTER the locked transaction committed: the row is
+    // already unpublishable by Ripple, so a Google failure here must not roll the
+    // hold back — it must be loud, which the alert makes it.
+    await retractStaffSheetRow(
+      id,
+      post.publishHandoff,
+      "this post went back for approval and is no longer scheduled.",
+    );
+
     // TOMBSTONE (2026-08-08): re-holding an approved Ultra post used to also
     // cancel its dispatched VA warmup reminders here. The in-app warmup product
     // is gone, so only the stale publish job needs clearing.
@@ -4080,12 +4170,72 @@ async function patchHandler(
         // skip the enqueue and let the winner own it. It is no longer reachable
         // on the ordinary, un-raced path, which is what made it a silent
         // "rescheduled" over an un-moved Sheet row.
-        ...(rescheduleToSheet ? {} : { publishHandoff: null }),
+        // ⛳ AND THE SHEET ARM PINS THE MARKER IT READ (2026-08-14). The arm used
+        // to carry NO `publishHandoff` term at all, and its own write changes
+        // neither `status` nor `publishJobId` (both are already what the
+        // predicate asks for), so a DOUBLE-SUBMITTED reschedule — a double-click,
+        // a client retry — had BOTH requests match, both reach
+        // `writeScheduledPostToHandoffSheet`, and both append. The writer reads
+        // before it appends, but that read is a TOCTOU: if B reads before A
+        // appends, both find the key absent and staff get the same video twice.
+        //
+        // Pinning the marker makes the write self-invalidating: A flips
+        // SHEET_WRITTEN → SHEET_PENDING, so B's predicate no longer matches, B
+        // gets 0 rows, and the `count === 0` branch below answers 409 instead of
+        // reaching Google.
+        //
+        // ponytail: a row that was ALREADY `SHEET_PENDING` writes the same value
+        // back, so two concurrent reschedules of an UNCONFIRMED row can still
+        // both match. Bounded — such a row is by definition not yet in front of
+        // staff, and `fetchHandoffSheetStaffRows` collapses same-key duplicates —
+        // but not closed. Closing it needs a monotonic version column on
+        // ScheduledPost (or a `SELECT … FOR UPDATE` held across the Google
+        // round-trip, which trades a double-post for a transaction timeout);
+        // add the column if this ever bites.
+        ...(rescheduleToSheet
+          ? { publishHandoff: updated.publishHandoff }
+          : { publishHandoff: null }),
       },
       data: rescheduleToSheet
         ? { ...SHEET_HANDOFF_CLAIM_DATA }
         : { publishJobId: newJobId },
     });
+    // ⛳ A CAS THAT MATCHED NOTHING IS NOT A RESCHEDULE (2026-08-14). Every
+    // branch below is gated on `count === 1`, and there was no `count === 0`
+    // branch anywhere — so a losing request performed NO queue side effect and
+    // NO Sheet write, then fell through and answered 200 reporting the new time.
+    // Two concurrent reschedules of an ordinary post: A wins and mints job JA at
+    // T1, B is told T2 while BullMQ holds only JA at T1. The database and the
+    // queue disagree and the response backs the wrong one.
+    //
+    // ⚠️ BUT ONLY FOR THE RACE THAT IS ACTUALLY WRONG. Two different losses land
+    // on `count === 0` and they do NOT deserve the same answer:
+    //
+    //   · LOST TO A CONCURRENT PUBLISH — the row is now PUBLISHING/PUBLISHED/
+    //     PARTIALLY_PUBLISHED. The comment above is right about this one: the
+    //     publish wins the row, the enqueue is correctly skipped, and the parent
+    //     write that already committed is a legitimate edit. This is a decided,
+    //     tested behaviour (`patch-parent-cas.test.ts`, "no leaked job"), so it
+    //     stays 200.
+    //   · LOST TO A CONCURRENT RESCHEDULE / RE-HANDOFF — the row is still
+    //     schedulable, another writer simply took it, and NOTHING was done for
+    //     this request. Answering 200 reports a time that no job and no Sheet row
+    //     owns. That is the defect.
+    //
+    // One extra read, on a path that only executes when a race already happened.
+    if (jobCas.count === 0) {
+      const lost = await prisma.scheduledPost.findUnique({
+        where: { id },
+        select: { status: true },
+      });
+      const publishTookIt =
+        lost?.status === "PUBLISHING" ||
+        lost?.status === "PUBLISHED" ||
+        lost?.status === "PARTIALLY_PUBLISHED";
+      // A vanished row counts as "someone else took it" — 409, never a 200 that
+      // reports a schedule for a post that no longer exists.
+      if (!publishTookIt) return concurrentPublishConflictResponse();
+    }
     // ⛳ ADOPT WHAT THE CAS ACTUALLY WROTE (2026-08-14). `updated` is the
     // PRE-CAS row — the `updateMany` above writes columns straight to the
     // database and never refreshes it — so the response body (`{ ...updated }`,
@@ -4126,8 +4276,64 @@ async function patchHandler(
       if (!written.ok) {
         console.error(
           `[posts] staff-Sheet handoff failed on reschedule for ${id} ` +
-            `(${written.kind}): ${written.error} — row stays SHEET_PENDING; the ` +
-            `handoff recovery sweep owns it from here.`,
+            `(${written.kind}): ${written.error}`,
+        );
+
+        // ⛳ STAFF HAVE ALREADY PUBLISHED IT — PUT THE ROW BACK (2026-08-14).
+        //
+        // The writer refuses to append when the Sheet shows a filled "Posted at"
+        // for this post at another slot (see its ALREADY_PUBLISHED guard). By the
+        // time we learn that, this request has already committed the NEW time and
+        // re-marked the row SHEET_PENDING — and BOTH of those writes destroy the
+        // record of the publish that DID happen: the write-back keys on the row's
+        // CURRENT `scheduledAt` (lib/sheets/handoff-writeback.ts), so a row moved
+        // to T1 can never again match the answered T0 row, and `SHEET_PENDING` is
+        // not in the write-back's scan set at all. The post would stay SCHEDULED
+        // forever with SCHEDULED targets, no PlatformPost, and no earnings, for a
+        // video that is live on the creator's account.
+        //
+        // Restoring the exact pre-request triple puts it back in the write-back's
+        // path, so the next 60s tick settles the T0 publish normally. CAS'd on
+        // SHEET_PENDING so a concurrent winner is never clobbered.
+        if (written.kind === "ALREADY_PUBLISHED") {
+          await prisma.scheduledPost.updateMany({
+            where: { id, publishHandoff: "SHEET_PENDING" },
+            data: {
+              scheduledAt: post.scheduledAt,
+              publishHandoff: post.publishHandoff,
+              publishHandoffAt: post.publishHandoffAt,
+            },
+          });
+          return NextResponse.json(
+            {
+              error:
+                "This post has already been published, so its time cannot be " +
+                "changed. Refresh to see its published state.",
+              reason: "already-published",
+              scheduledAt: post.scheduledAt.toISOString(),
+            },
+            { status: 409 },
+          );
+        }
+
+        // ⛳ AND EVERY OTHER FAILURE STOPS BEING A 200 (2026-08-14). This used to
+        // log and fall through, so the creator was told the new time while staff
+        // kept a LIVE row at the OLD one — the writer returns before
+        // `retractSupersededRows` on a token or read failure, so the old row is
+        // neither retracted nor replaced. That is the same "SILENT LIE" this
+        // block's own comment names 100 lines up, left standing on the failure
+        // path. The row is genuinely SHEET_PENDING and the recovery sweep owns it;
+        // the response now says so instead of claiming the move landed.
+        return NextResponse.json(
+          {
+            error:
+              "The new time was saved but our publishing partner could not be " +
+              "told about it yet, so this post is on hold until it is. Try again " +
+              "in a few minutes.",
+            reason: "handoff-write-failed",
+            publishHandoff: "SHEET_PENDING",
+          },
+          { status: 502 },
         );
       }
     } else if (jobCas.count === 1) {
@@ -4188,6 +4394,23 @@ async function patchHandler(
     // non-pool (non-Ultra) row matches 0 rows, and a failure never fails cancel.
     await voidPoolTaskForCancelledPost(id).catch((err) =>
       console.warn(`[posts] Failed to void pool task on cancel for ${id}:`, err),
+    );
+
+    // ⛳ AND TAKE IT OUT OF THE STAFF SHEET (2026-08-14). Cancelling a handed-off
+    // post cancelled the reminder and voided the pool task and did NOTHING about
+    // the row a human is holding: it stayed LIVE with a blank Ripple-status cell,
+    // and staff published a post the creator had called off. The write-back
+    // already calls that outcome "a real incident" — but only AFTER the video is
+    // on the creator's account. This is the before half.
+    //
+    // Best-effort by design: refusing the cancel would leave the creator unable
+    // to call their own post off, which is worse, and the row survives in the
+    // database so the write-back still catches a publish that slips through. The
+    // alert inside `retractStaffSheetRow` is what makes a failure loud.
+    await retractStaffSheetRow(
+      id,
+      updated.publishHandoff,
+      "the creator cancelled this post.",
     );
   }
 
@@ -4280,6 +4503,23 @@ async function patchHandler(
     videoId === null && post.videoId != null ? post.videoId : null;
   if (detachedVideoId) {
     await revokeReviewLinksForVideo(detachedVideoId);
+
+    // ⛳ THE FOURTH EXIT (2026-08-14). A detach disarms the MACHINE rail — the
+    // review link, `publishJobId`, the queued job — and left the HUMAN rail
+    // untouched: the Sheet row still names the video file and its storage path,
+    // still reads blank in the Ripple-status column, and a staff member would
+    // publish content the creator has taken off the post. Same call, same
+    // best-effort contract as cancel.
+    //
+    // NOT re-appended on a later re-attach, and that is the safe direction: a
+    // retracted row plus a `SHEET_WRITTEN` marker means the post does not go out
+    // and the write-back's OVERDUE alert says so, whereas a live row for a video
+    // that was swapped means a human publishes the wrong content.
+    await retractStaffSheetRow(
+      id,
+      post.publishHandoff,
+      "the creator removed the video from this post.",
+    );
 
     if (post.publishJobId) {
       const disarmed = await prisma.scheduledPost.updateMany({
@@ -4509,6 +4749,46 @@ async function deleteHandler(_req: NextRequest, { params }: Params) {
     }
     // stale — the row moved since the read; the client should refetch and retry.
     return concurrentPublishConflictResponse();
+  }
+
+  // ⛳ THE SECOND EXIT, AND THE ONLY ONE THAT FAILS CLOSED (2026-08-14).
+  //
+  // A hard delete is the worst of the four: it removes the post row — so the
+  // write-back sweep, which scans `ScheduledPost`, can never again notice that
+  // staff published it — AND it deletes the storage object the Sheet row's
+  // "Video storage path" points at. Staff are left holding a live instruction
+  // for a video that no longer exists, and Ripple has no record it ever asked.
+  //
+  // So this one BLOCKS. `SHEET_WRITTEN` is proof a row was appended (the marker
+  // only reaches that state after Google acknowledged the append), so a failed
+  // retraction there means a LIVE row we know about and cannot mark — exactly
+  // the fail-closed direction `retractSupersededRows` already takes inside the
+  // writer. 409 and the delete is retryable: the retraction is idempotent, and
+  // the cancel gate above has already made the row unpublishable BY RIPPLE, so
+  // waiting costs nothing but the row.
+  //
+  // `SHEET_PENDING` does NOT block: that marker is written BEFORE the append, so
+  // a row may never have existed, and an unconfigured service (a real state for
+  // a pending row — the config can be absent when the marker is written) would
+  // otherwise make its posts undeletable forever. It alerts instead.
+  const retraction = await retractStaffSheetRow(
+    id,
+    post.publishHandoff,
+    "the creator deleted this post.",
+  );
+  if (!retraction.ok && post.publishHandoff === "SHEET_WRITTEN") {
+    return NextResponse.json(
+      {
+        error:
+          "This post has been cancelled and will not publish, but we could not " +
+          "withdraw it from our publishing partner yet. Retry the delete in a few " +
+          "minutes — until it succeeds the video must stay put.",
+        reason: "handoff-retraction-failed",
+        cancelled: true,
+        status: "CANCELLED",
+      },
+      { status: 409 },
+    );
   }
 
   // Remove queued publish job (non-fatal if Redis is down)

@@ -835,6 +835,15 @@ export const ALERT_CODES = {
   // they published without filling the column (so Ripple will never know). Both
   // need the same human, and without this code both are perfectly silent.
   SHEET_WRITEBACK_OVERDUE: "SHEET_WRITEBACK_OVERDUE",
+  // RETRACTION FAILED: a handed-off post LEFT the schedule — cancelled, hard
+  // deleted, sent back for approval, or stripped of its video — and Ripple could
+  // NOT write the "do not publish" marker into its Sheet row. The row is still
+  // LIVE in front of staff with a blank `rippleStatus`, so a human may publish a
+  // post the creator withdrew, to their real audience, irreversibly. There is no
+  // sweep that repairs this: the row is Ripple's to retract and the post may no
+  // longer exist to retry from. CRITICAL, entity-scoped, and it names the post
+  // id an operator must go and strike out of the Sheet by hand.
+  SHEET_HANDOFF_RETRACTION_FAILED: "SHEET_HANDOFF_RETRACTION_FAILED",
   // API routes
   ROUTE_UNHANDLED_ERROR: "ROUTE_UNHANDLED_ERROR",
   ROUTE_VALIDATION_FAILED: "ROUTE_VALIDATION_FAILED",
