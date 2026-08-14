@@ -3,8 +3,16 @@
 /**
  * EditorQueueView — the /editor/queue surface (Ultra Inc 6b). Two sections:
  *   1. "Available to claim" — the org-wide pool, each row an Uber-accept button.
- *   2. "My active edits"    — this editor's claimed tasks, a "Done — uploaded to
- *      READY" button, and the persisted VA revision note when present.
+ *   2. "My active pool edits" — this editor's claimed tasks, a "Done — uploaded
+ *      to READY" button, and the persisted VA revision note when present.
+ *
+ * ⚠️ "POOL" IS LOAD-BEARING IN THAT NAME, NOT DECORATION. This surface counts
+ * `EditTask` rows ONLY. An editor can simultaneously hold `EditRequest` jobs
+ * from /editor/marketplace — a different table, a different lifecycle, a
+ * different delivery mechanism — and this page will report zero while the
+ * marketplace reports two. Both are correct. The section that used to be called
+ * "My active edits" read as a claim about ALL of an editor's work, which is the
+ * exact confusion the owner hit; see the comment at that section.
  *
  * MONEY-FREE: renders only the pool-queue whitelist. The RAW clip lives in the
  * creator's Drive RAW folder (never imported) — the row links to the editor
@@ -127,11 +135,46 @@ export function EditorQueueView() {
       </section>
 
       <section className="flex flex-col gap-3">
-        <SectionHead label="My active edits" count={claimed.length} />
+        {/*
+          ⚠️ "MY ACTIVE EDITS" WAS A LIE BY IMPLICATION, AND THE NAME IS THE
+          WHOLE BUG. Owner screenshotted this page reading "MY ACTIVE EDITS (0)
+          — You have no active edits" at the same moment /editor/marketplace
+          read "2 OF 6 ACTIVE JOBS". Both numbers were correct; they count
+          DIFFERENT TABLES.
+
+          This page is the ULTRA `EditTask` pool (lib/editor/pool-queue.ts →
+          `prisma.editTask`): minted from planner rows by a cron, delivered by
+          dropping a file into the creator's Drive READY folder, MONEY-FREE.
+          The marketplace is `EditRequest` (lib/editor/request-queue.ts →
+          `prisma.editRequest`): a creator PAYS for it, it carries Q14 refund
+          timers, and it is delivered by a presigned upload. A third surface,
+          the editor dashboard, reads `prisma.scheduledPost` by
+          `editedByUserId`. Three systems, three counts.
+
+          `app/editor/marketplace/page.tsx`'s docblock argues at length that the
+          first two must stay apart — "'deliver' means two different physical
+          actions" — so the fix is NOT to merge the lists here. It is to stop
+          this section's name claiming a scope it does not have, and to say
+          where the other work lives. Renaming is the whole change: nothing
+          about what is queried moved.
+        */}
+        <SectionHead label="My active pool edits" count={claimed.length} />
         {claimed.length === 0 ? (
-          <div className="surface-card flex items-center gap-3 p-5 text-body-sm text-themed-muted">
-            <Film className="h-5 w-5 shrink-0" aria-hidden="true" />
-            You have no active edits.
+          <div className="surface-card flex flex-col gap-1.5 p-5 text-body-sm text-themed-muted">
+            <span className="inline-flex items-center gap-3">
+              <Film className="h-5 w-5 shrink-0" aria-hidden="true" />
+              You have no active edits from this pool.
+            </span>
+            <span>
+              Jobs you claimed in the{" "}
+              <Link
+                href="/editor/marketplace"
+                className="font-medium text-[var(--color-primary)] hover:underline"
+              >
+                editing marketplace
+              </Link>{" "}
+              are separate work and are counted there.
+            </span>
           </div>
         ) : (
           claimed.map((row) => (

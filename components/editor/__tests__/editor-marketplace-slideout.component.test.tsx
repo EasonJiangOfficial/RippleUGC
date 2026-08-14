@@ -209,6 +209,33 @@ describe("2 — opening a card opens the slide-out, with the video in it", () =>
     expect(screen.getByTestId("video-detail-body")).toBeTruthy();
   });
 
+  it("the WHOLE CARD is the target, on both card states", () => {
+    // Owner: *"when I click on these cards in the marketplace it should open up
+    // the slideout"* — the card, not a thumbnail or a chevron.
+    const { unmount } = renderBoard({ queue: queue({ available: [job()] }) });
+    fireEvent.click(screen.getByTestId("editor-pool-row"));
+    expect(screen.getByTestId("editor-job-slideout")).toBeTruthy();
+    unmount();
+
+    renderBoard({
+      queue: queue({ claimed: [job({ status: "CLAIMED", mine: true })] }),
+    });
+    fireEvent.click(screen.getByTestId("editor-claimed-row"));
+    expect(screen.getByTestId("editor-job-slideout")).toBeTruthy();
+  });
+
+  it("⚠️ CLAIMING DOES NOT ALSO OPEN THE PANEL", async () => {
+    // A claim button inside a clickable card fires both handlers unless it
+    // stops propagation — one press, two outcomes, one of them unasked for.
+    const onClaim = vi.fn(async () => ({ ok: true, status: 200 }));
+    renderBoard({ queue: queue({ available: [job()] }), onClaim });
+
+    fireEvent.click(screen.getByTestId("editor-claim-button"));
+
+    await waitFor(() => expect(onClaim).toHaveBeenCalledTimes(1));
+    expect(screen.queryByTestId("editor-job-slideout")).toBeNull();
+  });
+
   it("the reference TITLE also opens it, and Escape closes it", () => {
     renderBoard({ queue: queue({ available: [job()] }) });
 

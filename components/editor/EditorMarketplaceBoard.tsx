@@ -901,23 +901,55 @@ function Section({
   );
 }
 
+/**
+ * ═══ THE WHOLE CARD OPENS THE JOB ══════════════════════════════════════════
+ * Owner: *"when I click on these cards in the marketplace it should open up the
+ * slideout"*. The target is the card, not a thumbnail or a chevron.
+ *
+ * ⚠️ EVERY ACTION BUTTON INSIDE A CLICKABLE CARD MUST STOP PROPAGATION. Without
+ * it, "Claim this job" both claims AND opens the panel — one press, two
+ * outcomes, one of which the editor did not ask for.
+ *
+ * ⚠️ DELIBERATELY NOT `role="button"` + `tabIndex`. That would make the card a
+ * tab stop that CONTAINS other tab stops, and announce a "button" whose own
+ * content is three more buttons — worse for a keyboard or screen-reader user
+ * than what is here now. The keyboard path is the explicit "Watch & read the
+ * brief" control inside every card, which is a real `<button>` doing the same
+ * thing; the card click is a pointer convenience layered on top of it, never
+ * the only way in.
+ */
 function RowShell({
   children,
   className,
   testId,
+  onClick,
 }: {
   children: React.ReactNode;
   className?: string;
   testId?: string;
+  onClick?: () => void;
 }) {
   return (
     <div
       data-testid={testId}
-      className={cn("surface-card flex flex-col gap-3 p-4 sm:p-5", className)}
+      onClick={onClick}
+      className={cn(
+        "surface-card flex flex-col gap-3 p-4 sm:p-5",
+        onClick && "cursor-pointer",
+        className,
+      )}
     >
       {children}
     </div>
   );
+}
+
+/** Run a card action without also triggering the card's own open-the-job click. */
+function stopAnd(run: () => void) {
+  return (e: React.MouseEvent) => {
+    e.stopPropagation();
+    run();
+  };
 }
 
 /**
@@ -1202,7 +1234,7 @@ function JobThumb({
   return (
     <button
       type="button"
-      onClick={onOpen}
+      onClick={stopAnd(onOpen)}
       data-testid="editor-job-thumb"
       aria-label={`Open ${reference.title}`}
       className="group relative aspect-[9/16] w-14 shrink-0 overflow-hidden border border-[var(--hairline)] bg-black focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-primary)] sm:w-[4.5rem]"
@@ -1248,7 +1280,7 @@ function ReferenceLine({
   return (
     <button
       type="button"
-      onClick={onOpen}
+      onClick={stopAnd(onOpen)}
       data-testid="editor-request-reference"
       data-reference-playable={reference.playable ? "true" : "false"}
       className="inline-flex max-w-full items-center gap-1.5 text-left text-body-sm font-medium text-[var(--color-primary)] hover:underline"
@@ -1413,6 +1445,7 @@ function PoolRow({
   return (
     <RowShell
       testId="editor-pool-row"
+      onClick={onOpen}
       className={URGENCY_EDGE[urgencyOf(remaining)]}
     >
       <div className="flex gap-3 sm:gap-4">
@@ -1468,7 +1501,7 @@ function PoolRow({
               size="sm"
               variant="ghost"
               data-testid="editor-open-job"
-              onClick={onOpen}
+              onClick={stopAnd(onOpen)}
             >
               <span className="inline-flex items-center gap-2">
                 <Play className="h-3.5 w-3.5" aria-hidden="true" /> Watch &amp; read
@@ -1478,7 +1511,7 @@ function PoolRow({
             <Button
               type="button"
               size="sm"
-              onClick={onClaim}
+              onClick={stopAnd(onClaim)}
               // `atCapacity` joins the disabled set rather than replacing the
               // control, so the row still reads as claimable-later. The server
               // refuses it anyway (429) — this only stops the editor
@@ -1615,6 +1648,7 @@ function ClaimedRow({
   return (
     <RowShell
       testId="editor-claimed-row"
+      onClick={onOpen}
       className={URGENCY_EDGE[urgencyOf(remaining)]}
     >
       <div className="flex gap-3 sm:gap-4">
@@ -1651,7 +1685,7 @@ function ClaimedRow({
               size="sm"
               variant="ghost"
               data-testid="editor-open-job"
-              onClick={onOpen}
+              onClick={stopAnd(onOpen)}
             >
               <span className="inline-flex items-center gap-2">
                 <Play className="h-3.5 w-3.5" aria-hidden="true" /> Watch &amp; read
@@ -1672,7 +1706,7 @@ function ClaimedRow({
                 size="sm"
                 variant="secondary"
                 data-testid="editor-open-deliver"
-                onClick={onOpen}
+                onClick={stopAnd(onOpen)}
               >
                 <span className="inline-flex items-center gap-2">
                   <Upload className="h-3.5 w-3.5" aria-hidden="true" /> Deliver the
