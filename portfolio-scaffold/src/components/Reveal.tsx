@@ -90,6 +90,18 @@ const EASE: [number, number, number, number] = [0.16, 1, 0.3, 1];
 
 /**
  * Standalone scroll-reveal. Animates when it scrolls into view, once.
+ *
+ * Server (Astro's static build, no `window`) and client MUST render the
+ * same element tree here. `useReducedMotion()` is `null`/falsy at build
+ * time but resolves synchronously on the client's very first render, so a
+ * JS branch that swapped `motion.div` for a plain `div` diverged between
+ * the statically-built HTML and the client's first paint — a hydration
+ * mismatch React does not patch up (it will not rewrite a mismatched
+ * `style` attribute), leaving reduced-motion users stuck at the build's
+ * `opacity: 0` forever. Always render `MotionTag`; `reduceMotion` only
+ * picks the transition duration (a value, not the tree shape). The
+ * `.reveal-fx` rule in global.css is the CSS-level guarantee that content
+ * is visible even before any JS has hydrated.
  */
 export default function Reveal(props: RevealProps) {
   const {
@@ -108,14 +120,9 @@ export default function Reveal(props: RevealProps) {
   const offset = offsetFor(direction, travel);
   const MotionTag = motion[as];
 
-  if (reduceMotion) {
-    const Tag = as;
-    return <Tag className={className}>{children}</Tag>;
-  }
-
   return (
     <MotionTag
-      className={className}
+      className={className ? `reveal-fx ${className}` : "reveal-fx"}
       initial={{
         opacity: 0,
         ...offset,
@@ -130,7 +137,9 @@ export default function Reveal(props: RevealProps) {
         filter: blur > 0 ? "blur(0px)" : undefined,
       }}
       viewport={{ once: true, margin: "-72px" }}
-      transition={{ duration, delay, ease: EASE }}
+      transition={
+        reduceMotion ? { duration: 0 } : { duration, delay, ease: EASE }
+      }
     >
       {children}
     </MotionTag>
@@ -168,6 +177,18 @@ const groupVariants = (stagger: number, delay: number): Variants => ({
  * Reveal.Group — a parent that orchestrates a staggered cascade for its
  * `Reveal.Item` children. Use for grids and lists so cards reveal in a
  * waterfall rather than snapping in together.
+ *
+ * Unlike `Reveal` and `Reveal.Item` above, `Group`'s own `hidden` variant
+ * (`groupVariants`) sets no properties on itself — it only orchestrates
+ * `staggerChildren`/`delayChildren` timing for its `Item` descendants. So
+ * `Group`'s own element never carries a hiding inline style, and its
+ * `if (reduceMotion)` early return below is NOT the reduced-motion
+ * visibility bug fixed elsewhere in this file — it stays as an early
+ * return on purpose, both because it's harmless and because
+ * `portfolio-scaffold-reveal-groups.test.ts` pins this exact block (a
+ * DIFFERENT, unrelated contract: forwarding the `style` prop that
+ * `About.astro`'s grid recipe depends on) on both this path and the motion
+ * path below.
  */
 function Group(props: GroupProps) {
   const { children, stagger = 0.08, delay = 0, as = "div", style } = props;
@@ -232,6 +253,14 @@ const itemVariants = (
 /**
  * Reveal.Item — a single cascade member. Must be a descendant of a
  * `Reveal.Group`; it inherits the group's stagger timing.
+ *
+ * Same server/client tree-shape rule as standalone `Reveal` above (see its
+ * docblock): `itemVariants`'s `hidden` state sets `opacity: 0`, so an early
+ * return to a plain `<Tag>` under reduced motion diverges from the
+ * build-time `motion.div` tree and strands the item invisible after
+ * hydration. Always render `MotionTag`; zero the transition duration
+ * instead, and let `.reveal-fx` (global.css) force visibility at the CSS
+ * layer regardless of hydration timing.
  */
 function Item(props: ItemProps) {
   const {
@@ -248,19 +277,14 @@ function Item(props: ItemProps) {
   const duration = readToken("--reveal-duration", 0.7);
   const MotionTag = motion[as];
 
-  if (reduceMotion) {
-    const Tag = as;
-    return <Tag className={className}>{children}</Tag>;
-  }
-
   return (
     <MotionTag
-      className={className}
+      className={className ? `reveal-fx ${className}` : "reveal-fx"}
       variants={itemVariants(
         offsetFor(direction, travel),
         scale,
         blur,
-        duration,
+        reduceMotion ? 0 : duration,
       )}
     >
       {children}
