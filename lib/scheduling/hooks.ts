@@ -43,7 +43,7 @@
  * safe and is what keeps the worker able to load this module.
  */
 import { prisma } from "@/lib/prisma";
-import { isCreditMeteredPlan } from "@/lib/credits/plans";
+import { isCreditMeteredPlan, isCreditMeteredUser } from "@/lib/credits/plans";
 import {
   debitCredits,
   debitCreditsInTx,
@@ -51,7 +51,11 @@ import {
 } from "@/lib/credits/debit";
 import { refundCredits, refundableCredits } from "@/lib/credits/refund";
 import type { PrismaTx } from "@/lib/credits/tx";
-import { loadEffectivePlan } from "@/lib/credits/effective-plan";
+import {
+  CREDIT_EFFECTIVE_PLAN_SELECT,
+  loadEffectivePlan,
+  resolveEffectivePlan,
+} from "@/lib/credits/effective-plan";
 import { priceCredits } from "@/lib/credits/rates";
 import { resolvePublishRouting } from "@/lib/plan/publish-routing";
 import { missingHandoffSheetEnvVars } from "@/lib/sheets/handoff-config";
@@ -675,6 +679,28 @@ async function scheduledPostChargeState(
  * `app/api/posts/[id]/route.ts`, which re-hands a post to the staff Sheet
  * without charging, on the assumption that it already paid. That assumption is
  * exactly this predicate, so it should read it rather than restate it.
+ *
+ * ⚠️ `paid` MEANS "NOTHING IS OUTSTANDING", NOT "A DEBIT ROW EXISTS" (2026-08-13).
+ * The NET reading below is the right arithmetic for an account the credit system
+ * meters. For an account it does NOT meter there is no arithmetic to do: a
+ * TRIAL-FUNDED creator resolves to MAX, is offered the premium rail — the trial
+ * IS "5 videos with autowarmup" (lib/plan/premium-rail-gate.ts) — and then
+ * `debitCreditsInTx` check (0b) returns `{ ok: true, metered: false }` and writes
+ * NO ledger entry. Summing that to 0 and reporting `paid: false` said "unpaid"
+ * about a post that was CORRECTLY free, and the reschedule seam downgraded it
+ * off the partner rail onto the free API rail — for the DOMINANT population
+ * (lib/scheduling/destination.ts: 135 of production's 140 MAX rows are
+ * trial-created), and inconsistently, since every re-resolution that routes
+ * through `recordScheduledPostPublishable` places on `destination` alone and
+ * kept handing the very same post to the Sheet.
+ *
+ * So a not-credit-metered account owes nothing and reads NET-PAID. `paid: true`
+ * is safe at all three call sites: `scheduledPostChargeState` only skips a debit
+ * that is already a `metered: false` no-op for these users,
+ * `refundUnplaceableScheduledPost` reads the key and never `paid`, and the
+ * reschedule seam is the one being corrected. THE KEY IS UNTOUCHED — it stays a
+ * pure function of the post id (plus the refunded total), so the charge key and
+ * `${key}:unplaceable-refund` are byte-identical to what they always were.
  */
 export async function premiumPostChargeState(
   userId: string,
@@ -686,7 +712,25 @@ export async function premiumPostChargeState(
   // No account ⇒ nothing was ever charged. Mirrors `refundCredits`' own
   // plan-agnostic reading: the LEDGER is the authority, not the tier.
   const account = await db.creditAccount.findUnique({ where: { userId } });
-  if (!account) return { paid: false, idempotencyKey };
+  if (!account) {
+    // ...UNLESS THE LEDGER IS NOT WHERE THIS USER'S MONEY LIVES. An account
+    // outside the credit system never gets a `CreditAccount` (`grantCycleCredits`
+    // skips trial-funded users, lib/credits/cycle-driver.ts), so "no account" is
+    // the shape of BOTH "never charged" and "never chargeable" — only the user
+    // row tells them apart. `isCreditMeteredUser` is the same predicate
+    // `debitCredits` check (0b) refuses to charge on, so the two sides agree.
+    //
+    // Fail-CLOSED on a missing user, exactly as `loadEffectivePlan` requires:
+    // no row ⇒ fall through to `paid: false`. A missing user is a bug or a
+    // race, never a free tier.
+    const user = await db.user.findUnique({
+      where: { id: userId },
+      select: CREDIT_EFFECTIVE_PLAN_SELECT,
+    });
+    const notMetered =
+      user !== null && !isCreditMeteredUser({ ...user, plan: resolveEffectivePlan(user) });
+    return { paid: notMetered, idempotencyKey };
+  }
 
   const { chargedCredits, alreadyRefundedCredits } = await refundableCredits(
     db,
