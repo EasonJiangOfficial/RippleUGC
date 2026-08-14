@@ -20,6 +20,7 @@ import { chromium, type Browser, type BrowserContext, type Page } from "playwrig
 import { spawn, type ChildProcess } from "node:child_process";
 import { mkdirSync } from "node:fs";
 import path from "node:path";
+import { readPaintedGround } from "../../lib/design/painted-ground";
 
 /**
  * Arbitrary, unlikely to collide with a dev server on 3000.
@@ -2215,18 +2216,7 @@ async function main() {
             bg: getComputedStyle(document.body).backgroundColor,
             rootClass: document.documentElement.className,
           }));
-          const channels = (painted.bg.match(/\d+(?:\.\d+)?/g) ?? [])
-            .slice(0, 3)
-            .map(Number);
-          // WCAG relative luminance — the same measure the palette guard uses.
-          const luminance =
-            channels.length === 3 && channels.every((c) => Number.isFinite(c))
-              ? channels.reduce((sum, c, i) => {
-                  const s = c / 255;
-                  const l = s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
-                  return sum + [0.2126, 0.7152, 0.0722][i] * l;
-                }, 0)
-              : null;
+          const ground = readPaintedGround(painted.bg);
 
           // ⚠️ DO NOT PUT A COLOUR LITERAL BACK HERE. This assertion has gone
           // stale TWICE from exactly that, and each time it did not fail loudly
@@ -2246,7 +2236,13 @@ async function main() {
           // class, plus a ground whose luminance is on the right side of the
           // divide. Both are immune to hue and shade moves and neither is
           // lenient about the mix-up: the two grounds sit at opposite ends of
-          // the scale (Night ~0.005, Day ~0.94), nowhere near this bound.
+          // the scale (Night ~0.003, Day ~0.956), nowhere near the bound.
+          //
+          // The ground half lives in lib/design/painted-ground.ts BECAUSE
+          // e2e/** is excluded from vitest — inline, it could never be tested,
+          // and it shipped wrong three times. It also refuses a TRANSPARENT
+          // body, which an earlier version read as black and banked as a valid
+          // dark capture. See lib/__tests__/painted-ground.test.ts.
           const themeClassApplied = new RegExp(`(^|\\s)${theme}(\\s|$)`).test(
             painted.rootClass,
           );
@@ -2255,15 +2251,14 @@ async function main() {
               `[visual] ${surface.slug} ${viewport.name} ${theme}: <html> class is "${painted.rootClass}" and carries no "${theme}" — the theme did not apply, so this capture is not evidence.`,
             );
           }
-          if (luminance === null) {
+          if (!ground.ok) {
             throw new Error(
-              `[visual] ${surface.slug} ${viewport.name} ${theme}: body background "${painted.bg}" is not an opaque colour, so the ground cannot be verified.`,
+              `[visual] ${surface.slug} ${viewport.name} ${theme}: body background ${ground.reason}, so this capture is not evidence.`,
             );
           }
-          const groundIsDark = luminance < 0.2;
-          if (groundIsDark !== (theme === "dark")) {
+          if (ground.isDark !== (theme === "dark")) {
             throw new Error(
-              `[visual] ${surface.slug} ${viewport.name} ${theme}: body background is ${painted.bg} (luminance ${luminance.toFixed(4)}), which is a ${groundIsDark ? "dark" : "light"} ground — the ${theme} theme did not paint, so this capture is not evidence.`,
+              `[visual] ${surface.slug} ${viewport.name} ${theme}: body background is ${painted.bg} (luminance ${ground.luminance.toFixed(4)}), which is a ${ground.isDark ? "dark" : "light"} ground — the ${theme} theme did not paint, so this capture is not evidence.`,
             );
           }
           const filename = `${surface.slug}--${viewport.name}--${theme}.png`;
