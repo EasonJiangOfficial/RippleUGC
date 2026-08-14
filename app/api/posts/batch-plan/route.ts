@@ -53,6 +53,12 @@
  *     rows land and three are reported deferred; refusing all twenty because
  *     the eighteenth did not fit is the failure this whole design is against.
  *
+ *   TRIAL BUDGET SPENT → 403, NOTHING CREATED (only for items carrying video).
+ *     `canCreatePost`'s trial half, which `remainingPostsToday` cannot see: a
+ *     trialing creator resolves to MAX, so the day cap answers 100 to someone
+ *     who has already posted all five free videos. Whole-batch, because no
+ *     amount of waiting makes it pass — see the guard below the day cap.
+ *
  *   EDITOR ASSIGNMENT NOT ALLOWED / NOT AFFORDABLE → 403 / 402, NOTHING CREATED.
  *     Added 2026-08 for the owner's third leg (*"assigning vids for auto
  *     editing"*). The SAME argument as the premium refusal and then some: an
@@ -91,6 +97,7 @@ import { PLANNER_OPTIMISTIC_DRAFTS } from "@/lib/feature-flags";
 import { isOrgRootBrandCampaign } from "@/lib/campaigns/creator-scope";
 import {
   EFFECTIVE_PLAN_SELECT,
+  canCreatePost,
   effectivePlan,
   remainingPostsToday,
   type EffectivePlanUser,
@@ -579,6 +586,34 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
       remaining: allowance.remaining,
     });
     const deniedByCap = new Set(capped.denied.map((i) => videoedIndices[i]));
+
+    // ── The TRIAL's 5-post budget — the refusal the day cap cannot make ────
+    // `remainingPostsToday` reads `PLAN_LIMITS[effectivePlan].postsPerDay` and
+    // nothing else, and a trialing creator resolves to MAX — so it answers 100
+    // to someone who has already posted all five of their free videos. This is
+    // the SHARED gate `POST /api/posts`, the PATCH and `from-drive-batch` all
+    // call, not a second copy of the rule.
+    //
+    // ⚠️ IT IS A WHOLE-BATCH REFUSAL. Not a per-item deferral like the day cap:
+    // nothing the creator waits for makes it pass, so trimming the batch to
+    // "as many as fit" would silently plan zero rows and report a cap.
+    //
+    // The two conditions narrow `canCreatePost` to exactly its trial half:
+    //   • video only — a videoless planner shell has never metered on ANY path
+    //     (`POST /api/posts/draft` does not call this gate at all), and the
+    //     PATCH that later attaches its video runs the gate itself.
+    //   • day-cap room only — the OTHER refusal inside `canCreatePost` is the
+    //     day cap, already applied per item above, and losing the whole batch
+    //     to it is the failure this route is designed against.
+    if (videoedIndices.length > 0 && allowance.remaining > 0) {
+      const trialGate = await canCreatePost(userId!);
+      if (!trialGate.allowed) {
+        return NextResponse.json(
+          { error: trialGate.reason, upgradeRequired: true },
+          { status: 403 },
+        );
+      }
+    }
 
     // ── Create, one row at a time, each failure its own ────────────────────
     const outcomes: BatchOutcome[] = [];

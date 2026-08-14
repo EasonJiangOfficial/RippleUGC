@@ -77,6 +77,10 @@ vi.mock("@/lib/plan", () => ({
   EFFECTIVE_PLAN_SELECT: {},
   effectivePlan: () => "PRO",
   remainingPostsToday: async () => ({ limit: 100, usedToday: 0, remaining: 100 }),
+  // A PRO creator, not a trialing one — the trial's 5-post budget is not this
+  // file's subject. It is pinned over the REAL `canCreatePost` in
+  // `__tests__/u05-batch-plan-trial-cap.test.ts`.
+  canCreatePost: async () => ({ allowed: true }),
 }));
 vi.mock("@/lib/discord/auto-edit-gate", () => ({
   assertAutoEditingAllowed: async () => ({ allowed: true }),
