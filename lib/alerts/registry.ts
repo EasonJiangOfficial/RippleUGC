@@ -60,6 +60,10 @@ export const ALERT_SOURCES = {
   // URL, so a provider outage is ONE row no matter how many users paste.
   API_REFERENCE_ATTACH: "api/reference-attach",
   CRON_STRIPE_RECONCILIATION: "cron/stripe-reconciliation",
+  // Discord trending-drops (tmp/PLAN-discord-trending-drops.md, U7) — the
+  // scheduled sweep, the resume sweep, and the per-delivery send job all
+  // share this one source; `code` + `context` carry the specifics.
+  CRON_DISCORD_TREND_DROP: "cron/discord-trend-drop",
   CRON_HEALTH_ALERT_DIGEST: "cron/health-alert-digest",
   CRON_CAPACITY_CHECK: "cron/capacity-check",
   CRON_CREATOR_TREND_ALERTS: "cron/creator-trend-alerts",
@@ -955,6 +959,18 @@ export const ALERT_CODES = {
   // self-healing: un-released deposits stay SETTLED_HELD and are retried next
   // tick; already-committed releases before the failure are not lost).
   ESCROW_DEPOSIT_RELEASE_FAILED: "ESCROW_DEPOSIT_RELEASE_FAILED",
+  // Discord trending-drops (U7, plan §4.2/§7/§15). A 403/404 at any delivery
+  // phase — no auto-retry until an admin clears it via "Retry now" (U9).
+  DISCORD_TREND_DROP_BLOCKED: "DISCORD_TREND_DROP_BLOCKED",
+  // A 401 on the org's bot token — the ORG-scoped circuit breaker
+  // (DiscordTrendingFeedConfig.blockedAt), independent of the platform kill
+  // switch. CRITICAL: this org's feed is now fully stopped.
+  DISCORD_TREND_DROP_ORG_BLOCKED: "DISCORD_TREND_DROP_ORG_BLOCKED",
+  // The known weak seam (plan §15 item 1): a /trending confirmation could not
+  // be sent because the queue was backed up past Discord's 15-minute
+  // interaction-token window (or the follow-up PATCH itself failed). The
+  // PUBLIC drop, if any, still posted — only this private ack was lost.
+  DISCORD_TREND_DROP_FOLLOWUP_EXPIRED: "DISCORD_TREND_DROP_FOLLOWUP_EXPIRED",
 } as const;
 
 export type AlertCode = (typeof ALERT_CODES)[keyof typeof ALERT_CODES];

@@ -50,6 +50,16 @@ export const DISCORD_RESPONSE_PONG = 1;
  * new message. Paired with {@link DISCORD_FLAG_EPHEMERAL} for a private reply.
  */
 export const DISCORD_RESPONSE_MESSAGE = 4;
+/**
+ * Discord interaction response type: DEFERRED_CHANNEL_MESSAGE_WITH_SOURCE —
+ * "<bot> is thinking..." shown immediately; the real content follows via a
+ * PATCH to `/webhooks/{app}/{token}/messages/@original` within 15 minutes.
+ * Used by exactly one command (`/trending`,
+ * tmp/PLAN-discord-trending-drops.md §8.3) whose work cannot reliably fit
+ * inside Discord's 3-second window — see
+ * lib/discord/commands/interaction.ts's `deferredEphemeralReply`.
+ */
+export const DISCORD_RESPONSE_DEFERRED_CHANNEL_MESSAGE = 5;
 /** Discord interaction response type: UPDATE_MESSAGE (edit the source message). */
 export const DISCORD_RESPONSE_UPDATE_MESSAGE = 7;
 /** Discord interaction response type: APPLICATION_COMMAND_AUTOCOMPLETE_RESULT. */

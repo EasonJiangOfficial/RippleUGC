@@ -90,6 +90,10 @@ import {
   parseReminderBody,
 } from "@/lib/org/creator-reminders";
 import { parseLogBody, parseEntryDate } from "@/lib/org/progress-log";
+import { getTrendingDropsEnabled } from "@/lib/site-settings";
+import { getPublisher } from "@/lib/redis-pubsub";
+import { enqueueTrendManualTrigger } from "@/lib/queue";
+import { getDiscordMembershipConfig } from "@/lib/discord/community-config";
 import { resolveCreatorFromChannel } from "./channel-map";
 import {
   STAFF_ROLE_ENV,
@@ -100,6 +104,7 @@ import {
   CREATOR_OPTION,
   NOTE_COMMAND_NAME,
   REMIND_COMMAND_NAME,
+  TRENDING_COMMAND_NAME,
   TEXT_OPTION,
   WHAT_OPTION,
   WHEN_OPTION,
@@ -108,6 +113,7 @@ import {
   autocompleteReply,
   commandActorId,
   commandName,
+  deferredEphemeralReply,
   ephemeralReply,
   focusedOption,
   stringOption,
@@ -553,6 +559,130 @@ async function handleNote(
   );
 }
 
+// ═══════════════════════════════════════════════════════════════════════
+// `/trending` — U8 of tmp/PLAN-discord-trending-drops.md, plan §8.3.
+//
+// A DELIBERATELY DIFFERENT authorization shape from /remind and /note: this
+// command has NOTHING to do with the roster or `requireActor`'s
+// guild-resolves-an-org model. It resolves by CHANNEL (channelId is
+// @unique on DiscordTrendingFeedConfig, so this is exactly one config or
+// none — resolveOrgFromGuild is deliberately NOT used here, see plan I-8),
+// and its authority check is the SAME staff-role gate /remind and /note
+// fall back to when there's no linked Ripple account — reused verbatim,
+// not re-implemented.
+//
+// This route does the CHEAP checks only (kill switch, staff role, config
+// lookup, cooldown — all DB/Redis reads, no Discord HTTP calls) and then
+// hands the real work (selection + claim + per-video enqueue + the
+// interaction follow-up) to the worker via `discordTrendDropQueue`,
+// returning a type-5 DEFERRED reply immediately. See lib/queue.ts's queue
+// doc comment and worker/trending-drops.ts's `runManualTrigger` for why:
+// even though the selection/claim work is normally fast, it is NOT
+// guaranteed to fit Discord's 3-second window on a cold Lambda + cold
+// Prisma connection (plan §8.3), and — more importantly — a route handler
+// cannot reliably keep running after it returns a response, so anything
+// that must happen AFTER a deferred ack has to live in a durable queue.
+// ═══════════════════════════════════════════════════════════════════════
+
+/** Redis `SET ... EX ... NX` cooldown window (plan §8.3 step 4) — the same
+ *  primitive lib/transcribe-budget.ts's once-per-day alert dedupe uses. Stops
+ *  one staff member burning ASR budget and rate-limit headroom on repeat
+ *  invocations. */
+const TRENDING_COOLDOWN_SECONDS = 300;
+
+/** Resolve just the GUILD ID backing a feed config, for the defense-in-depth
+ *  cross-guild comparison (plan §8.3 step 3: "should never fire" — snowflakes
+ *  are globally unique). Deliberately does NOT decrypt a bot token or make
+ *  any Discord call; it only needs the guild id to compare. */
+async function resolveTrendingFeedGuildId(
+  config: { readonly brandId: string | null },
+): Promise<string | null> {
+  if (config.brandId) {
+    const row = await prisma.campaignMessaging.findFirst({
+      where: {
+        platform: "DISCORD",
+        campaign: { brandId: config.brandId, userId: config.brandId, archivedAt: null },
+      },
+      select: { guildId: true },
+    });
+    return row?.guildId ?? null;
+  }
+  const membership = getDiscordMembershipConfig();
+  return membership.configured ? membership.value.guildId : null;
+}
+
+async function handleTrending(interaction: CommandInteraction): Promise<InteractionResponse> {
+  // 1) Kill switch — fresh, before anything else (plan §8.3 step 1).
+  const dropsEnabled = await getTrendingDropsEnabled({ fresh: true });
+  if (!dropsEnabled) {
+    return ephemeralReply("Trending drops are turned off right now.");
+  }
+
+  // 2) Authorization — the SAME staff-role gate /remind and /note fall back
+  // to (checkStaffRole, guild-org.ts). Guild membership is NEVER
+  // authorization on its own — see that file's docstring.
+  const staff = checkStaffRole(interaction);
+  if (staff.kind === "unconfigured") return staffRoleUnconfiguredReply();
+  if (staff.kind === "not-staff") return notStaffReply();
+
+  const channelId = interaction.channel_id;
+  if (!channelId) {
+    return ephemeralReply("I can't tell which channel this is, so I haven't queued anything.");
+  }
+
+  // 3) Config resolution — BY CHANNEL. channelId is @unique, so this is
+  // exactly one config or none (plan §8.3 step 3, I-8).
+  const config = await prisma.discordTrendingFeedConfig.findFirst({
+    where: { channelId, enabled: true },
+  });
+  if (!config) {
+    return ephemeralReply(
+      "This channel doesn't have a trending-drops feed set up. Ask an admin to add one in Discord settings.",
+    );
+  }
+  if (config.blockedAt) {
+    return ephemeralReply(
+      "This feed is currently blocked (a permission or token problem) — ask an admin to check Discord settings and retry.",
+    );
+  }
+  const configGuildId = await resolveTrendingFeedGuildId(config);
+  if (configGuildId && interaction.guild_id && configGuildId !== interaction.guild_id) {
+    // Defense-in-depth only — should never fire (plan §8.3 step 3).
+    return ephemeralReply("This channel's trending feed doesn't belong to this server.");
+  }
+
+  // 4) Cooldown (plan §8.3 step 4).
+  const claimed = await getPublisher().set(
+    `trending:cooldown:${channelId}`,
+    "1",
+    "EX",
+    TRENDING_COOLDOWN_SECONDS,
+    "NX",
+  );
+  if (claimed !== "OK") {
+    return ephemeralReply("A drop is already queued for this channel — give it a few minutes.");
+  }
+
+  // 5) Hand off + defer. This route NEVER selects, claims, or writes
+  // lastDropDay — see prisma/__tests__/discord-trending-drops-spine-migration.test.ts.
+  const applicationId =
+    interaction.application_id || process.env.DISCORD_APP_ID || process.env.DISCORD_CLIENT_ID;
+  const interactionToken = interaction.token;
+  if (!applicationId || !interactionToken) {
+    console.error("[discord/trending] missing application_id or interaction token on the payload");
+    return ephemeralReply("Something's misconfigured on my end — try again in a bit.");
+  }
+
+  await enqueueTrendManualTrigger({
+    feedConfigId: config.id,
+    interactionToken,
+    applicationId,
+    requestedAt: new Date().toISOString(),
+  });
+
+  return deferredEphemeralReply();
+}
+
 /**
  * Handle an APPLICATION_COMMAND (type 2). Unknown command names are answered
  * politely rather than ignored — an unregistered-but-invoked command means the
@@ -562,6 +692,12 @@ export async function handleDiscordCommand(
   interaction: CommandInteraction,
 ): Promise<InteractionResponse> {
   const name = commandName(interaction);
+
+  // /trending has its OWN authorization model (channel + staff role, not
+  // requireActor's guild-resolves-an-org roster model) — handled before
+  // requireActor is ever called.
+  if (name === TRENDING_COMMAND_NAME) return handleTrending(interaction);
+
   if (name !== REMIND_COMMAND_NAME && name !== NOTE_COMMAND_NAME) {
     return ephemeralReply("I don't know that command.");
   }

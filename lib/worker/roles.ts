@@ -177,6 +177,9 @@ export const ROLE_QUEUES: Record<WorkerRole, readonly string[]> = {
     "media-url-backfill",
     "email-outbox",
     "lesson-transcode",
+    // Discord trending-drops (U7, tmp/PLAN-discord-trending-drops.md §6.2) —
+    // concurrency-1 worker shared by both the scheduled sweep and /trending.
+    "discord-trend-drop",
   ],
 };
 

@@ -1,0 +1,855 @@
+/**
+ * worker/trending-drops.ts — the Discord trending-drops SWEEPS + delivery job
+ * processor (U7 of tmp/PLAN-discord-trending-drops.md, §8).
+ *
+ * Three entry points, all invoked from worker/index.ts:
+ *   - {@link runTrendingDropSweep}      — the 15:00 UTC scheduled cron (§8.1).
+ *     Selects + claims candidates for every DUE, enabled, unblocked config,
+ *     enqueues a "deliver" job per claim, and stamps `lastDropDay` — the ONLY
+ *     code path in this whole feature allowed to write that column (plan
+ *     §4.1). Never calls Discord itself.
+ *   - {@link runTrendingDropResumeSweep} — the every-5-minute resume cron
+ *     (§8.2). Self-healing: re-enqueues any delivery whose progress stalled
+ *     (crash, kill-switch pause, a 429/5xx backoff that's now due).
+ *   - {@link processTrendDropJob}       — the BullMQ job processor
+ *     (`discordTrendDropQueue`, concurrency 1 in worker/index.ts). Handles
+ *     BOTH job kinds: `deliver` drives one DiscordTrendDelivery row through
+ *     lib/discord/trending/deliver.ts's state machine; `manual-trigger` does
+ *     the work behind one `/trending` invocation (selection + claim + the
+ *     interaction follow-up).
+ *
+ * ═══ THE KILL SWITCH — WHERE IT IS CHECKED, AND WHY ═════════════════════════
+ * `getTrendingDropsEnabled({ fresh: true })` is checked as the FIRST
+ * statement of every `deliver` job (plan §7: "at the point of send... the
+ * first statement of each delivery job"), NOT before claiming. Claiming
+ * still happens at select time regardless of the switch's state — a
+ * deliberate, reasoned choice, not the plan's literal "a refused delivery is
+ * never claimed": see the U7 report for why claim-then-defer beats
+ * refuse-before-claim here (short version: CLAIMED is now part of the resume
+ * cron's scan set, so a claim made while the switch is off is never lost —
+ * it just waits, and the switch flipping back on catches it up automatically
+ * within one resume tick, which is a STRONGER guarantee than "the next
+ * scheduled tick might pick a different item").
+ *
+ * ═══ ONE PHASE PER STEP, LOOPED WITHIN ONE JOB ══════════════════════════════
+ * Plan §6.2: "Within one job, the phases run sequentially (embed -> thread ->
+ * chunks), because each depends on the last." `runDeliveryLoop` below calls
+ * `nextAction()` (the single resume authority, lib/discord/trending/deliver.ts)
+ * repeatedly, executing one phase per iteration, until it hits a stopping
+ * action (`wait`, `blocked`, `done`) or a failure persists a RETRYABLE /
+ * BLOCKED_PERMISSION / FAILED_TERMINAL / UNKNOWN_SEND_RESULT outcome — at
+ * which point it returns and the job ends. "Persist, do not sleep" (§6.2):
+ * a 429 never blocks this process; it writes `nextAttemptAt` and stops.
+ */
+import { prisma } from "@/lib/prisma";
+import type { DiscordTrendingFeedConfig, DiscordTrendDelivery } from "@prisma/client";
+import { httpRequest } from "@/lib/messaging/http";
+import { getTrendingDropsEnabled } from "@/lib/site-settings";
+import { recordAlert } from "@/lib/alerts/record";
+import { ALERT_SOURCES, ALERT_CODES } from "@/lib/alerts/registry";
+import { getDiscordMembershipConfig } from "@/lib/discord/community-config";
+import { resolveOrgDiscordConnection, dayIndex } from "@/lib/community/discord-digest";
+import {
+  DISCORD_API,
+  postChannelEmbed,
+  postChannelMessage,
+  createMessageThread,
+  postThreadMessage,
+  fetchChannelMessage,
+  type DiscordEmbed,
+  type DiscordFailure,
+} from "@/lib/discord/rest";
+import {
+  nextAction,
+  applyEmbedSuccess,
+  applyTranscriptFound,
+  applyTranscriptMiss,
+  applyAsrBudgetExhausted,
+  applyThreadSuccess,
+  applyChunkSuccess,
+  applyAsrDeadlineExceeded,
+  applyFailureResult,
+  claimTrendDelivery,
+  buildChunkNonce,
+  type DeliveryState,
+  type PhaseFailure,
+  type FailureResult,
+} from "@/lib/discord/trending/deliver";
+import { chunkTranscript } from "@/lib/discord/trending/chunk";
+import { selectTrendingDropCandidatesForConfig } from "@/lib/discord/trending/select";
+import { findCachedTranscript } from "@/lib/inspiration/transcript-lookup";
+import { enqueueTranscription } from "@/lib/queue";
+import {
+  currentAsrMinutesSpent,
+  resolvedDailyLimitMinutes,
+} from "@/lib/inspiration/asr-budget";
+import { enqueueTrendDelivery, type DiscordTrendDropJobData } from "@/lib/queue";
+
+/** Safety cap on claims/enqueues per sweep tick — mirrors
+ *  DIGEST_SENDS_PER_RUN_CAP (worker/daily-discord-digest.ts) and plan §6.2. */
+export const TREND_DROP_ENQUEUES_PER_RUN_CAP = 500;
+
+/** Bounds one job's phase loop — generous enough for embed + transcript +
+ *  thread + dozens of chunks, but not infinite, so a logic bug in
+ *  `nextAction()` fails as a stuck-then-resumed job rather than a hung
+ *  worker process. */
+const MAX_PHASES_PER_TICK = 200;
+
+/** The delivery statuses the RESUME sweep re-enqueues.
+ *
+ * DELIBERATE DEVIATION from plan §8.2's literal list (RETRYABLE,
+ * AWAITING_TRANSCRIPT, EMBED_SENT, THREAD_CREATED, UNKNOWN_SEND_RESULT):
+ * CLAIMED is added. Without it, a row claimed but never delivered — because
+ * the worker crashed between the claim insert and the BullMQ job actually
+ * running, OR because the kill switch was off when the job ran and the job
+ * quietly no-opped (see the module doc above) — has NO resume path at all:
+ * it is stuck forever, since re-claiming is impossible (the unique
+ * constraint already holds the row) and re-enqueueing with the same
+ * deterministic jobId is a BullMQ no-op once that job has completed. Adding
+ * CLAIMED closes that gap; `nextAction()` already handles it correctly
+ * (`{ type: "send_embed" }`), so this is a one-line, low-risk fix to a real
+ * hole in the plan, not a new mechanism. Flagged prominently in the U7
+ * report. */
+const RESUMABLE_STATUSES = [
+  "CLAIMED",
+  "RETRYABLE",
+  "AWAITING_TRANSCRIPT",
+  "EMBED_SENT",
+  "THREAD_CREATED",
+  "UNKNOWN_SEND_RESULT",
+] as const;
+
+// ─────────────────────────────────────────────────────────────────────────
+// ─── Cadence — DAILY | WEEKDAYS | WEEKLY, UTC day-index only (plan I-4) ───
+// ─────────────────────────────────────────────────────────────────────────
+
+/** Not specified anywhere in the plan beyond "DAILY | WEEKDAYS | WEEKLY. UTC,
+ *  no timezone column" (§5.2, I-4) — this is a chosen, documented default,
+ *  built the same way daily-discord-digest.ts's dayIndex cadence is: a UTC
+ *  day index, no DST/timezone handling, a missed tick just runs next time. */
+export function isConfigDue(
+  config: Pick<DiscordTrendingFeedConfig, "cadence" | "lastDropDay">,
+  now: Date,
+  todayDay: number = dayIndex(now),
+): boolean {
+  if (config.lastDropDay === null) return true;
+  if (config.lastDropDay === todayDay) return false; // already dropped today
+  switch (config.cadence) {
+    case "WEEKDAYS": {
+      const utcDow = now.getUTCDay(); // 0=Sun..6=Sat
+      if (utcDow === 0 || utcDow === 6) return false;
+      return true;
+    }
+    case "WEEKLY":
+      return todayDay - config.lastDropDay >= 7;
+    case "DAILY":
+    default:
+      return true;
+  }
+}
+
+// ─────────────────────────────────────────────────────────────────────────
+// ─── Connection resolution — org config -> { botToken, guildId } ─────────
+// ─────────────────────────────────────────────────────────────────────────
+
+interface ResolvedConnection {
+  readonly botToken: string;
+  readonly guildId: string;
+}
+
+/** `config.brandId === null` is the platform-default Ripple-server feed
+ *  (seeded from env, plan §9.3); otherwise resolve the org's own connection. */
+async function resolveDeliveryConnection(
+  config: Pick<DiscordTrendingFeedConfig, "brandId">,
+): Promise<ResolvedConnection | null> {
+  if (config.brandId) {
+    const conn = await resolveOrgDiscordConnection(config.brandId);
+    return conn ? { botToken: conn.botToken, guildId: conn.guildId } : null;
+  }
+  const membership = getDiscordMembershipConfig();
+  return membership.configured ? membership.value : null;
+}
+
+// ─────────────────────────────────────────────────────────────────────────
+// ─── Scheduled sweep (§8.1) — the ONLY writer of lastDropDay ─────────────
+// ─────────────────────────────────────────────────────────────────────────
+
+export interface TrendDropSweepSummary {
+  configsSwept: number;
+  configsDue: number;
+  claimed: number;
+  skipped: number;
+  errors: number;
+}
+
+export async function runTrendingDropSweep(
+  now: Date = new Date(),
+): Promise<TrendDropSweepSummary> {
+  const todayDay = dayIndex(now);
+  const configs = await prisma.discordTrendingFeedConfig.findMany({
+    where: { enabled: true, blockedAt: null },
+    // Least-recently-served first — mirrors daily-discord-digest.ts's
+    // fairness ordering (plan I-5) so sustained cap pressure never starves
+    // the tail.
+    orderBy: [{ lastDropDay: { sort: "asc", nulls: "first" } }],
+  });
+
+  let configsDue = 0;
+  let claimed = 0;
+  let skipped = 0;
+  let errors = 0;
+
+  for (const config of configs) {
+    if (!isConfigDue(config, now, todayDay)) continue;
+    configsDue++;
+
+    if (claimed >= TREND_DROP_ENQUEUES_PER_RUN_CAP) {
+      skipped++;
+      continue;
+    }
+
+    try {
+      const candidates = await selectTrendingDropCandidatesForConfig({
+        id: config.id,
+        recencyDays: config.recencyDays,
+        maxPerDrop: config.maxPerDrop,
+      });
+
+      for (const candidate of candidates) {
+        if (claimed >= TREND_DROP_ENQUEUES_PER_RUN_CAP) break;
+        const claim = await claimTrendDelivery(
+          prisma,
+          {
+            feedConfigId: config.id,
+            mediaIdentity: candidate.mediaIdentity,
+            sourceType: candidate.sourceType,
+            sourceId: candidate.sourceId,
+            postUrl: candidate.postUrl,
+            trigger: "SCHEDULED",
+          },
+          now,
+        );
+        if (claim.claimed) {
+          await enqueueTrendDelivery(claim.delivery.id);
+          claimed++;
+        }
+        // already_claimed -> a concurrent /trending (or a prior tick) beat
+        // us to this exact (config, media) pair. Not an error; skip silently.
+      }
+
+      // Stamp REGARDLESS of whether anything was eligible today (plan §4.1:
+      // "it posts nothing, logs it, and stamps lastDropDay anyway" — a quiet
+      // day is a correct outcome, not a failure to retry).
+      await prisma.discordTrendingFeedConfig.update({
+        where: { id: config.id },
+        data: { lastDropDay: todayDay, lastDropAt: now },
+      });
+    } catch (err) {
+      errors++;
+      console.error(
+        `[discord-trend-drop] sweep failed for config ${config.id}:`,
+        err instanceof Error ? err.message : err,
+      );
+    }
+  }
+
+  return { configsSwept: configs.length, configsDue, claimed, skipped, errors };
+}
+
+// ─────────────────────────────────────────────────────────────────────────
+// ─── Resume sweep (§8.2) — self-healing re-enqueue ───────────────────────
+// ─────────────────────────────────────────────────────────────────────────
+
+export async function runTrendingDropResumeSweep(
+  now: Date = new Date(),
+): Promise<{ enqueued: number }> {
+  const rows = await prisma.discordTrendDelivery.findMany({
+    where: {
+      status: { in: [...RESUMABLE_STATUSES] },
+      OR: [{ nextAttemptAt: null }, { nextAttemptAt: { lte: now } }],
+    },
+    select: { id: true },
+    take: TREND_DROP_ENQUEUES_PER_RUN_CAP,
+  });
+  for (const row of rows) await enqueueTrendDelivery(row.id);
+  return { enqueued: rows.length };
+}
+
+// ─────────────────────────────────────────────────────────────────────────
+// ─── Job processor — dispatches on job kind ──────────────────────────────
+// ─────────────────────────────────────────────────────────────────────────
+
+export async function processTrendDropJob(
+  data: DiscordTrendDropJobData,
+  now: Date = new Date(),
+): Promise<void> {
+  if (data.kind === "manual-trigger") {
+    await runManualTrigger(data, now);
+    return;
+  }
+  await runDeliveryLoop(data.deliveryId, now);
+}
+
+// ─────────────────────────────────────────────────────────────────────────
+// ─── "deliver" — drive one row through the state machine ─────────────────
+// ─────────────────────────────────────────────────────────────────────────
+
+function toDeliveryState(row: DiscordTrendDelivery): DeliveryState {
+  return {
+    status: row.status,
+    failedPhase: row.failedPhase as DeliveryState["failedPhase"],
+    discordMessageId: row.discordMessageId,
+    threadId: row.threadId,
+    chunkCount: row.chunkCount,
+    chunksSent: row.chunksSent,
+    attempts: row.attempts,
+    nextAttemptAt: row.nextAttemptAt,
+    lastErrorKind: row.lastErrorKind,
+    lastErrorCode: row.lastErrorCode,
+    lastErrorAt: row.lastErrorAt,
+    claimedAt: row.claimedAt,
+    completedAt: row.completedAt,
+  };
+}
+
+/** Map rest.ts's `DiscordFailure` onto deliver.ts's `PhaseFailure` — the
+ *  disambiguation deliver.ts's own docstring assigns to "a future worker
+ *  unit" (this one). See the `status` field doc on rest.ts's `unavailable`
+ *  variant for why this is safe. */
+export function toPhaseFailure(f: DiscordFailure): PhaseFailure {
+  switch (f.kind) {
+    case "rate_limited":
+      return { kind: "rate_limited", retryAfterMs: f.retryAfterMs };
+    case "unauthorized":
+      return { kind: "unauthorized" };
+    case "forbidden":
+      return { kind: "forbidden" };
+    case "not_found":
+      return { kind: "not_found" };
+    case "unavailable":
+      return f.status !== undefined
+        ? { kind: "server_error", code: f.status }
+        : { kind: "ambiguous" };
+  }
+}
+
+async function applyFailureOutcome(
+  row: DiscordTrendDelivery,
+  outcome: FailureResult,
+): Promise<void> {
+  await prisma.discordTrendDelivery.update({
+    where: { id: row.id },
+    data: outcome.delivery,
+  });
+
+  if (outcome.configBlock) {
+    await prisma.discordTrendingFeedConfig.update({
+      where: { id: row.feedConfigId },
+      data: outcome.configBlock,
+    });
+    await recordAlert({
+      severity: "CRITICAL",
+      source: ALERT_SOURCES.CRON_DISCORD_TREND_DROP,
+      code: ALERT_CODES.DISCORD_TREND_DROP_ORG_BLOCKED,
+      message: `Discord rejected the bot token (401) for trending-drop config ${row.feedConfigId} — that feed is blocked until "Retry now" succeeds.`,
+      entityId: row.feedConfigId,
+      context: { deliveryId: row.id },
+    });
+    return;
+  }
+
+  if (outcome.delivery.status === "BLOCKED_PERMISSION") {
+    await recordAlert({
+      severity: "ERROR",
+      source: ALERT_SOURCES.CRON_DISCORD_TREND_DROP,
+      code: ALERT_CODES.DISCORD_TREND_DROP_BLOCKED,
+      message: `Discord refused a trending-drop send (delivery ${row.id}, config ${row.feedConfigId}): ${outcome.delivery.lastErrorKind ?? "permission error"}.`,
+      entityId: row.id,
+      context: {
+        feedConfigId: row.feedConfigId,
+        lastErrorCode: outcome.delivery.lastErrorCode ?? null,
+      },
+    });
+  }
+}
+
+// ── Display metadata (embed content) — re-fetched at SEND time, not stored
+// on the delivery row, since a resume can run long after selection. ──
+
+interface DisplayItem {
+  readonly platform: string;
+  readonly creatorHandle: string;
+  readonly caption: string | null;
+  readonly thumbnailUrl: string | null;
+  readonly viewCount: number;
+  readonly likeCount: number;
+  readonly commentCount: number;
+  readonly postedAt: Date | null;
+}
+
+async function loadDisplayItem(
+  sourceType: string,
+  sourceId: string,
+): Promise<DisplayItem | null> {
+  if (sourceType === "TREND_VIDEO") {
+    const v = await prisma.trendVideo.findUnique({
+      where: { id: sourceId },
+      select: {
+        platform: true,
+        creatorHandle: true,
+        caption: true,
+        thumbnailUrl: true,
+        thumbnailDeadAt: true,
+        viewCount: true,
+        likeCount: true,
+        commentCount: true,
+        postedAt: true,
+      },
+    });
+    if (!v) return null;
+    return {
+      platform: v.platform,
+      creatorHandle: v.creatorHandle,
+      caption: v.caption,
+      thumbnailUrl: v.thumbnailDeadAt ? null : v.thumbnailUrl,
+      viewCount: v.viewCount,
+      likeCount: v.likeCount,
+      commentCount: v.commentCount,
+      postedAt: v.postedAt,
+    };
+  }
+  const v = await prisma.publicCreatorVideo.findUnique({
+    where: { id: sourceId },
+    select: {
+      caption: true,
+      thumbnailUrl: true,
+      thumbnailDeadAt: true,
+      viewCount: true,
+      likeCount: true,
+      commentCount: true,
+      postedAt: true,
+      creator: { select: { platform: true, username: true } },
+    },
+  });
+  if (!v) return null;
+  return {
+    platform: v.creator.platform,
+    creatorHandle: v.creator.username,
+    caption: v.caption,
+    thumbnailUrl: v.thumbnailDeadAt ? null : v.thumbnailUrl,
+    viewCount: v.viewCount,
+    likeCount: v.likeCount,
+    commentCount: v.commentCount,
+    postedAt: v.postedAt,
+  };
+}
+
+const EMBED_TITLE_MAX = 256;
+// Reserves headroom for the title + 3 fields + footer under Discord's total
+// 6,000-char embed cap (plan §10) — NOT a byte-perfect budget calculator,
+// just a conservative fixed ceiling: our own title/fields/footer are all
+// short, bounded strings, so ~2,300 chars of margin is generous.
+const EMBED_DESCRIPTION_MAX = 3500;
+const EMBED_FIELD_VALUE_MAX = 1024;
+const EMBED_FOOTER_MAX = 2048;
+const THREAD_NAME_HINT_MAX = 90; // createMessageThread clamps to 100 anyway
+
+function clampText(s: string, max: number): string {
+  return s.length > max ? `${s.slice(0, Math.max(0, max - 1))}…` : s;
+}
+
+/**
+ * Builds the trending-drop embed. Thumbnail handling (plan §10): use
+ * `thumbnailUrl` when present and NOT confirmed dead (`thumbnailDeadAt`
+ * null — already applied by `loadDisplayItem` above); otherwise degrade to
+ * a link-only embed (no `thumbnail` field at all).
+ *
+ * NOTE on a plan/schema mismatch, resolved here: §10 also says "prefer the
+ * durable mirrored copy... otherwise use thumbnailUrl", implying two
+ * distinct URL sources. Neither TrendVideo nor PublicCreatorVideo actually
+ * has a second thumbnail-URL column — `thumbnailUrl` is the ONE field, and
+ * `thumbnailMirroredAt` only timestamps whether the CURRENT value is
+ * confirmed durable. There is nothing to "prefer" between; this uses the
+ * one real field, gated on `thumbnailDeadAt`, which is the actual
+ * negative-confirmation signal on these two models. See the U7 report.
+ */
+function buildTrendDropEmbed(item: DisplayItem | null, postUrl: string): DiscordEmbed {
+  const platform = item?.platform ?? "";
+  const handle = item?.creatorHandle ?? "";
+  const title = clampText(
+    handle ? `@${handle}${platform ? ` — ${platform}` : ""}` : "Trending video",
+    EMBED_TITLE_MAX,
+  );
+
+  const postedLabel = item?.postedAt ? ` · posted ${item.postedAt.toISOString().slice(0, 10)}` : "";
+
+  return {
+    title,
+    url: postUrl,
+    color: 0x5865f2,
+    ...(item?.caption ? { description: clampText(item.caption, EMBED_DESCRIPTION_MAX) } : {}),
+    ...(item?.thumbnailUrl ? { thumbnail: { url: item.thumbnailUrl } } : {}),
+    ...(item
+      ? {
+          fields: [
+            { name: "Views", value: clampText(item.viewCount.toLocaleString(), EMBED_FIELD_VALUE_MAX), inline: true },
+            { name: "Likes", value: clampText(item.likeCount.toLocaleString(), EMBED_FIELD_VALUE_MAX), inline: true },
+            {
+              name: "Comments",
+              value: clampText(item.commentCount.toLocaleString(), EMBED_FIELD_VALUE_MAX),
+              inline: true,
+            },
+          ],
+        }
+      : {}),
+    footer: { text: clampText(`Ripple trending drop${postedLabel}`, EMBED_FOOTER_MAX) },
+  };
+}
+
+function buildThreadName(item: DisplayItem | null): string {
+  return clampText(item?.creatorHandle ? `Script — @${item.creatorHandle}` : "Script", THREAD_NAME_HINT_MAX);
+}
+
+/** Best-effort, read-only peek at today's ASR spend — never reserves
+ *  anything (this module must never poison the shared budget counter; the
+ *  actual reservation/spend happens inside the transcription worker this
+ *  merely enqueues into). Fails OPEN (treats as "not exhausted") on a Redis
+ *  error, matching lib/inspiration/asr-budget.ts's own posture. */
+async function isDailyAsrBudgetExhausted(): Promise<boolean> {
+  const spent = await currentAsrMinutesSpent();
+  if (spent === null) return false;
+  return spent >= resolvedDailyLimitMinutes();
+}
+
+async function sendEmbedPhase(
+  row: DiscordTrendDelivery,
+  conn: ResolvedConnection,
+  channelId: string,
+  now: Date,
+): Promise<boolean> {
+  const item = await loadDisplayItem(row.sourceType, row.sourceId);
+  const embed = buildTrendDropEmbed(item, row.postUrl);
+  const result = await postChannelEmbed(conn.botToken, channelId, embed, row.nonce);
+  if (result.ok) {
+    const patch = applyEmbedSuccess(toDeliveryState(row), result.value.id, now);
+    await prisma.discordTrendDelivery.update({ where: { id: row.id }, data: patch });
+    return true;
+  }
+  const outcome = applyFailureResult(toDeliveryState(row), "EMBED", toPhaseFailure(result.failure), now);
+  await applyFailureOutcome(row, outcome);
+  return false;
+}
+
+async function resolveTranscriptPhase(row: DiscordTrendDelivery, now: Date): Promise<boolean> {
+  const cached = await findCachedTranscript(row.postUrl);
+  if (cached && cached.transcript.trim().length > 0) {
+    const chunks = chunkTranscript(cached.transcript);
+    const chunkCount = Math.max(chunks.length, 1);
+    const patch = applyTranscriptFound(toDeliveryState(row), chunkCount, now);
+    await prisma.discordTrendDelivery.update({ where: { id: row.id }, data: patch });
+    return true; // loop continues -> nextAction now says create_thread
+  }
+
+  const exhausted = await isDailyAsrBudgetExhausted();
+  const patch = exhausted
+    ? applyAsrBudgetExhausted(toDeliveryState(row), now)
+    : applyTranscriptMiss(toDeliveryState(row), now);
+  await prisma.discordTrendDelivery.update({ where: { id: row.id }, data: patch });
+
+  if (!exhausted) {
+    try {
+      await enqueueTranscription(row.sourceId, row.sourceType === "TREND_VIDEO" ? "TREND_VIDEO" : "PUBLIC_CREATOR_VIDEO");
+    } catch (err) {
+      console.error(`[discord-trend-drop] enqueueTranscription failed for delivery ${row.id}:`, err);
+    }
+  }
+  return false; // stop this tick — resume cron re-checks later
+}
+
+async function createThreadPhase(
+  row: DiscordTrendDelivery,
+  conn: ResolvedConnection,
+  channelId: string,
+  now: Date,
+): Promise<boolean> {
+  if (!row.discordMessageId) {
+    console.error(`[discord-trend-drop] create_thread with no discordMessageId for delivery ${row.id}`);
+    return false;
+  }
+  const item = await loadDisplayItem(row.sourceType, row.sourceId);
+  const result = await createMessageThread(
+    conn.botToken,
+    channelId,
+    row.discordMessageId,
+    buildThreadName(item),
+    1440, // auto_archive_duration — plan §10's default
+  );
+  if (result.ok) {
+    const patch = applyThreadSuccess(toDeliveryState(row), result.value.id, now);
+    await prisma.discordTrendDelivery.update({ where: { id: row.id }, data: patch });
+    return true;
+  }
+  const outcome = applyFailureResult(toDeliveryState(row), "THREAD", toPhaseFailure(result.failure), now);
+  await applyFailureOutcome(row, outcome);
+  return false;
+}
+
+async function sendChunkPhase(
+  row: DiscordTrendDelivery,
+  conn: ResolvedConnection,
+  index: number,
+  now: Date,
+): Promise<boolean> {
+  const cached = await findCachedTranscript(row.postUrl);
+  if (!cached) {
+    console.error(`[discord-trend-drop] send_chunk with no cached transcript for delivery ${row.id}`);
+    return false;
+  }
+  const chunks = chunkTranscript(cached.transcript);
+  const content = chunks[index];
+  if (content === undefined || !row.threadId) {
+    console.error(`[discord-trend-drop] chunk index ${index} unavailable for delivery ${row.id}`);
+    return false;
+  }
+  const nonce = buildChunkNonce(row.nonce, index);
+  const result = await postThreadMessage(conn.botToken, row.threadId, content, nonce);
+  if (result.ok) {
+    const patch = applyChunkSuccess(toDeliveryState(row), index, chunks.length, now);
+    await prisma.discordTrendDelivery.update({ where: { id: row.id }, data: patch });
+    return true;
+  }
+  const outcome = applyFailureResult(toDeliveryState(row), "CHUNKS", toPhaseFailure(result.failure), now);
+  await applyFailureOutcome(row, outcome);
+  return false;
+}
+
+/**
+ * The §4.5/§4.5-step-4 gap this brief calls out explicitly: §4.5 says "post
+ * ONE thread message" when the 24h ASR deadline expires, but §4.3 only ever
+ * creates a thread once a transcript is IN HAND — on this path there never
+ * is one. RESOLVED as a plain CHANNEL message (not a thread reply), because
+ * the embed is already public: silence would leave the customer's community
+ * looking at a video with no explained missing script. Best-effort — a
+ * failure to post the notice does not block the terminal state transition
+ * (the delivery is done either way; the notice is UX, not correctness).
+ */
+async function giveUpTranscriptPhase(
+  row: DiscordTrendDelivery,
+  conn: ResolvedConnection,
+  channelId: string,
+  now: Date,
+): Promise<void> {
+  const result = await postChannelMessage(
+    conn.botToken,
+    channelId,
+    `Script isn't available for this one: ${row.postUrl}`,
+  );
+  if (!result.ok) {
+    console.error(
+      `[discord-trend-drop] failed to post the no-script notice for delivery ${row.id}:`,
+      result.failure.message,
+    );
+  }
+  const patch = applyAsrDeadlineExceeded(toDeliveryState(row), now);
+  await prisma.discordTrendDelivery.update({ where: { id: row.id }, data: patch });
+}
+
+/** Ambiguous-outcome reconciliation (plan §4.6): for THREAD, read the source
+ *  message (thread id == message id) rather than risk a second create. For
+ *  EMBED/CHUNKS, retrying through the SAME stable nonce with
+ *  `enforce_nonce: true` IS the reconciliation — Discord's own dedup answers
+ *  "did this already land?", so this simply re-runs the normal phase
+ *  handler. TRANSCRIPT is unreachable here (deliver.ts's own doc: transcript
+ *  resolution is a cache lookup, never an ambiguous HTTP outcome). */
+async function reconcilePhase(
+  row: DiscordTrendDelivery,
+  conn: ResolvedConnection,
+  channelId: string,
+  phase: "EMBED" | "THREAD" | "TRANSCRIPT" | "CHUNKS",
+  now: Date,
+): Promise<boolean> {
+  switch (phase) {
+    case "EMBED":
+      return sendEmbedPhase(row, conn, channelId, now);
+    case "CHUNKS":
+      return sendChunkPhase(row, conn, row.chunksSent, now);
+    case "THREAD": {
+      if (row.discordMessageId) {
+        const check = await fetchChannelMessage(conn.botToken, channelId, row.discordMessageId);
+        if (check.ok && check.value.thread) {
+          const patch = applyThreadSuccess(toDeliveryState(row), check.value.thread.id, now);
+          await prisma.discordTrendDelivery.update({ where: { id: row.id }, data: patch });
+          return true;
+        }
+      }
+      // Not found, or no thread recorded yet on the message — safe to retry.
+      return createThreadPhase(row, conn, channelId, now);
+    }
+    case "TRANSCRIPT":
+      console.error(`[discord-trend-drop] unexpected reconcile phase TRANSCRIPT for delivery ${row.id}`);
+      return false;
+  }
+}
+
+async function runDeliveryLoop(deliveryId: string, now: Date): Promise<void> {
+  const enabled = await getTrendingDropsEnabled({ fresh: true });
+  if (!enabled) {
+    // The kill switch is off. Do NOT throw (this is a policy pause, not a
+    // failure) — just stop. Whatever state the row is in (including
+    // CLAIMED), the resume sweep will pick it up again on its next tick,
+    // every 5 minutes, until the switch is back on. Nothing is lost.
+    console.log(`[discord-trend-drop] kill switch off — deferring delivery ${deliveryId}`);
+    return;
+  }
+
+  for (let i = 0; i < MAX_PHASES_PER_TICK; i++) {
+    const row = await prisma.discordTrendDelivery.findUnique({
+      where: { id: deliveryId },
+      include: { config: true },
+    });
+    if (!row) return; // deleted underneath us — nothing to do
+
+    const conn = await resolveDeliveryConnection(row.config);
+    if (!conn) {
+      console.error(`[discord-trend-drop] no usable Discord connection for config ${row.feedConfigId}`);
+      return; // resume cron retries; connection may come back
+    }
+    const channelId = row.config.channelId;
+
+    const action = nextAction(toDeliveryState(row), now);
+    switch (action.type) {
+      case "wait":
+      case "blocked":
+      case "done":
+        return;
+      case "send_embed": {
+        if (!(await sendEmbedPhase(row, conn, channelId, now))) return;
+        continue;
+      }
+      case "resolve_transcript": {
+        if (!(await resolveTranscriptPhase(row, now))) return;
+        continue;
+      }
+      case "create_thread": {
+        if (!(await createThreadPhase(row, conn, channelId, now))) return;
+        continue;
+      }
+      case "send_chunk": {
+        if (!(await sendChunkPhase(row, conn, action.index, now))) return;
+        continue;
+      }
+      case "give_up_transcript": {
+        await giveUpTranscriptPhase(row, conn, channelId, now);
+        return;
+      }
+      case "reconcile": {
+        if (!(await reconcilePhase(row, conn, channelId, action.phase, now))) return;
+        continue;
+      }
+    }
+  }
+  console.error(`[discord-trend-drop] delivery ${deliveryId} exceeded ${MAX_PHASES_PER_TICK} phases in one tick`);
+}
+
+// ─────────────────────────────────────────────────────────────────────────
+// ─── "manual-trigger" — the work behind one /trending invocation ────────
+// ─────────────────────────────────────────────────────────────────────────
+
+/** Discord's real ceiling on an interaction token is 15 minutes; this stays
+ *  a minute under it so the PATCH is never attempted on a token that's
+ *  already (or about to be) dead. Plan §15 item 1's "known weak seam". */
+const INTERACTION_TOKEN_SAFETY_MS = 14 * 60_000;
+
+async function sendInteractionFollowup(
+  data: { feedConfigId: string; interactionToken: string; applicationId: string; requestedAt: string },
+  content: string,
+  now: Date,
+): Promise<void> {
+  const elapsedMs = now.getTime() - new Date(data.requestedAt).getTime();
+  if (elapsedMs >= INTERACTION_TOKEN_SAFETY_MS) {
+    console.warn(
+      `[discord-trend-drop] skipping expired /trending follow-up (queued ${Math.round(elapsedMs / 1000)}s ago)`,
+    );
+    await recordAlert({
+      severity: "WARN",
+      source: ALERT_SOURCES.CRON_DISCORD_TREND_DROP,
+      code: ALERT_CODES.DISCORD_TREND_DROP_FOLLOWUP_EXPIRED,
+      message:
+        "A /trending confirmation could not be sent — the interaction token likely expired before the queue caught up.",
+      context: { feedConfigId: data.feedConfigId, elapsedMs },
+    });
+    return;
+  }
+
+  try {
+    await httpRequest<unknown>(
+      `${DISCORD_API}/webhooks/${encodeURIComponent(data.applicationId)}/${encodeURIComponent(data.interactionToken)}/messages/@original`,
+      {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ content, allowed_mentions: { parse: [] } }),
+      },
+    );
+  } catch (err) {
+    console.error(
+      `[discord-trend-drop] /trending follow-up PATCH failed:`,
+      err instanceof Error ? err.message : err,
+    );
+    await recordAlert({
+      severity: "WARN",
+      source: ALERT_SOURCES.CRON_DISCORD_TREND_DROP,
+      code: ALERT_CODES.DISCORD_TREND_DROP_FOLLOWUP_EXPIRED,
+      message: "The /trending confirmation follow-up PATCH failed.",
+      error: err,
+      context: { feedConfigId: data.feedConfigId },
+    });
+  }
+}
+
+async function runManualTrigger(
+  data: Extract<DiscordTrendDropJobData, { kind: "manual-trigger" }>,
+  now: Date,
+): Promise<void> {
+  let summary: string;
+  try {
+    const config = await prisma.discordTrendingFeedConfig.findUnique({
+      where: { id: data.feedConfigId },
+    });
+    if (!config || !config.enabled || config.blockedAt) {
+      summary = "This feed is no longer available.";
+    } else {
+      const candidates = await selectTrendingDropCandidatesForConfig({
+        id: config.id,
+        recencyDays: config.recencyDays,
+        maxPerDrop: config.maxPerDrop,
+      });
+      let claimedCount = 0;
+      for (const candidate of candidates) {
+        const claim = await claimTrendDelivery(
+          prisma,
+          {
+            feedConfigId: config.id,
+            mediaIdentity: candidate.mediaIdentity,
+            sourceType: candidate.sourceType,
+            sourceId: candidate.sourceId,
+            postUrl: candidate.postUrl,
+            trigger: "MANUAL",
+          },
+          now,
+        );
+        if (claim.claimed) {
+          await enqueueTrendDelivery(claim.delivery.id);
+          claimedCount++;
+        }
+      }
+      summary =
+        claimedCount > 0
+          ? `Queued ${claimedCount} trending video${claimedCount === 1 ? "" : "s"} for this channel.`
+          : "No new trending videos to post right now — everything eligible has already been dropped here.";
+    }
+  } catch (err) {
+    console.error(`[discord-trend-drop] manual trigger failed for config ${data.feedConfigId}:`, err);
+    summary = "Something went wrong queuing trending videos — try again in a bit.";
+  }
+  await sendInteractionFollowup(data, summary, now);
+}

@@ -27,6 +27,15 @@ vi.mock("@/lib/prisma", () => ({
   },
 }));
 
+// /trending (U8) checks the platform kill switch as its FIRST statement,
+// before touching prisma or Redis at all — mocking it `false` here is
+// enough for the registration↔handler agreement test below to reach a real
+// reply without needing to also stub discordTrendingFeedConfig/Redis, which
+// are that command's own concern (see trending-command.test.ts).
+vi.mock("@/lib/site-settings", () => ({
+  getTrendingDropsEnabled: vi.fn().mockResolvedValue(false),
+}));
+
 const resolveDiscordActor = vi.fn();
 const searchRosterCreators = vi.fn();
 vi.mock("../roster", async (importOriginal) => {
@@ -44,7 +53,14 @@ import {
   APPLICATION_COMMAND_TYPE_CHAT_INPUT,
   COMMAND_OPTION_TYPE_STRING,
   CREATOR_OPTION,
+  REMIND_COMMAND_NAME,
+  NOTE_COMMAND_NAME,
 } from "../definitions";
+
+/** The roster-style commands — the only ones the creator-option contract
+ *  below applies to. `/trending` (U8) is deliberately NOT one: it targets a
+ *  CHANNEL, not a roster creator, and takes no options at all (plan §8.3). */
+const ROSTER_COMMAND_NAMES: readonly string[] = [REMIND_COMMAND_NAME, NOTE_COMMAND_NAME];
 import { handleDiscordCommand, handleDiscordAutocomplete } from "../handle";
 
 const SNOWFLAKE = "123456789012345678";
@@ -177,8 +193,9 @@ describe("registration ↔ handler agreement (derived from the definitions)", ()
     expect(res.data?.choices).toEqual([]);
   });
 
-  it("every command takes the SAME creator option (one picker, not two forks)", () => {
+  it("every ROSTER command takes the SAME creator option (one picker, not two forks)", () => {
     for (const def of DISCORD_COMMAND_DEFINITIONS) {
+      if (!ROSTER_COMMAND_NAMES.includes(def.name)) continue;
       const creator = def.options.find((o) => o.name === CREATOR_OPTION);
       expect(creator, `/${def.name} has no ${CREATOR_OPTION} option`).toBeDefined();
       // INVERTED (owner, 2026-08-09: "depending on the discord channel im in it
@@ -193,11 +210,13 @@ describe("registration ↔ handler agreement (derived from the definitions)", ()
     }
   });
 
-  it("creator is LAST on every command — Discord rejects an optional option before a required one", () => {
+  it("creator is LAST on every ROSTER command — Discord rejects an optional option before a required one", () => {
     // Not cosmetic: this ordering rule is enforced by Discord's own bulk PUT,
     // so getting it wrong registers NOTHING and the owner sees no commands at
     // all. It became load-bearing the moment `creator` turned optional.
+    // /trending has no options at all, so the rule is vacuous for it.
     for (const def of DISCORD_COMMAND_DEFINITIONS) {
+      if (!ROSTER_COMMAND_NAMES.includes(def.name)) continue;
       expect(
         def.options[def.options.length - 1]?.name,
         `/${def.name} must list ${CREATOR_OPTION} last`,
@@ -205,12 +224,19 @@ describe("registration ↔ handler agreement (derived from the definitions)", ()
     }
   });
 
-  it("registers no scope/permission fields — the one array must stay valid for BOTH global and guild registration", () => {
+  it("registers no scope/permission fields beyond dm_permission — the array must stay valid for BOTH global and guild registration", () => {
+    // CORRECTION (U8, verified against discord/discord-api-docs via find-docs):
+    // `dm_permission` IS a documented, optional field on
+    // `PUT /applications/{app}/guilds/{guild}/commands` (guild-scoped
+    // registration) — it does NOT 400 there. The "invalid on a guild-scoped
+    // command" belief this test used to encode does not hold for
+    // `dm_permission` specifically (it's the newer `contexts` field, used for
+    // the BOT_DM interaction context, that guild commands don't support).
+    // `/trending` sets `dm_permission: false` deliberately (a feed is a
+    // channel thing; a DM has no config, plan §8.3) — everything else stays
+    // banned.
     for (const def of DISCORD_COMMAND_DEFINITIONS) {
       const keys = Object.keys(def);
-      // `dm_permission` is invalid on a guild-scoped command, so pinning it
-      // would make guild registration (the safe first step) fail.
-      expect(keys).not.toContain("dm_permission");
       expect(keys).not.toContain("contexts");
       expect(keys).not.toContain("integration_types");
       expect(keys).not.toContain("default_member_permissions");

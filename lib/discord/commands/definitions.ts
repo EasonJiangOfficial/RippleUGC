@@ -74,6 +74,10 @@ export const COMMAND_OPTION_TYPE_STRING = 3;
 export const REMIND_COMMAND_NAME = "remind";
 /** `/note` — append a note to one roster creator's progress log. */
 export const NOTE_COMMAND_NAME = "note";
+/** `/trending` — on-demand trending-video drop for THIS channel (U8 of
+ *  tmp/PLAN-discord-trending-drops.md). No options: the channel it is run
+ *  in IS the target, resolved via DiscordTrendingFeedConfig.channelId. */
+export const TRENDING_COMMAND_NAME = "trending";
 
 /** The option every command uses to pick a creator (autocompleted). */
 export const CREATOR_OPTION = "creator";
@@ -101,6 +105,11 @@ export interface DiscordCommandDefinition {
   readonly description: string;
   readonly type: number;
   readonly options: readonly DiscordCommandOption[];
+  /** Omitted (Discord defaults to usable-in-DM) on `/remind` and `/note` —
+   *  see this file's "NOT SET HERE" note above. `/trending` sets this
+   *  explicitly `false`: its whole authorization model is "which channel",
+   *  which a DM has none of. */
+  readonly dm_permission?: boolean;
 }
 
 /**
@@ -167,5 +176,15 @@ export const DISCORD_COMMAND_DEFINITIONS: readonly DiscordCommandDefinition[] = 
       },
       creatorOption,
     ],
+  },
+  {
+    name: TRENDING_COMMAND_NAME,
+    description: "Drop a trending video into this channel now (staff only)",
+    type: APPLICATION_COMMAND_TYPE_CHAT_INPUT,
+    options: [],
+    // `dm_permission: false` — a feed is a channel thing; a DM has no config
+    // to resolve. Set HERE (unlike /remind, /note) because this command's
+    // authorization is channel-bound by construction — see U8's handler.
+    dm_permission: false,
   },
 ] as const;

@@ -74,8 +74,23 @@ export type DiscordFailure =
   | { readonly kind: "forbidden"; readonly message: string }
   /** 404 — the thing does not exist. For a member lookup this means NOT A MEMBER. */
   | { readonly kind: "not_found"; readonly message: string }
-  /** Network failure, 5xx, or anything unclassified. */
-  | { readonly kind: "unavailable"; readonly message: string };
+  /**
+   * Network failure, 5xx, or anything unclassified.
+   *
+   * `status` distinguishes a DEFINITE non-2xx HTTP response (a real
+   * `MessagingApiError` with a status code — e.g. a genuine 500) from a
+   * request whose outcome is unknown (a thrown network/timeout error, which
+   * carries no status at all). This is exactly the ambiguity
+   * lib/discord/trending/deliver.ts's docstring calls out as unresolved by
+   * this module alone: "a definite 5xx is safe to retry the SAME way 429
+   * is, but a timeout where the request may have already reached Discord is
+   * not." The trending-drops delivery worker (worker/trending-drops.ts)
+   * reads this field to pick `server_error` (status defined) vs `ambiguous`
+   * (status undefined) — every OTHER existing caller of this module ignores
+   * the new field, so this is additive and does not change any current
+   * classification.
+   */
+  | { readonly kind: "unavailable"; readonly message: string; readonly status?: number };
 
 export type DiscordResult<T> =
   | { readonly ok: true; readonly value: T }
@@ -130,9 +145,19 @@ export function classifyDiscordError(err: unknown): DiscordFailure {
       case 404:
         return { kind: "not_found", message: "Discord returned not found." };
       default:
-        return { kind: "unavailable", message: "Discord is unreachable right now." };
+        // A DEFINITE response from Discord with a real (non-4xx/429) status
+        // code — e.g. a genuine 500. Distinct from the network-throw branch
+        // below, which has no status at all.
+        return {
+          kind: "unavailable",
+          message: "Discord is unreachable right now.",
+          status: err.status,
+        };
     }
   }
+  // No MessagingApiError at all — a network failure, timeout, or abort. The
+  // request's fate is UNKNOWN (it may have already reached Discord), which is
+  // why `status` is omitted here and present above.
   return { kind: "unavailable", message: "Discord is unreachable right now." };
 }
 
