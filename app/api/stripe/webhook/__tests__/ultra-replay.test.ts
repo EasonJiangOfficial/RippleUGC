@@ -13,7 +13,8 @@
  *   1. an activation replay now WRITES the mapped plan; for a residual ULTRA row
  *      that means it lands on a real tier instead of an unrepresentable one;
  *   2. deactivatePro's plan pin is UNCHANGED — the guarded updateMany WHERE
- *      pins plan IN (PRO, MAX), so a residual ULTRA row still matches 0 rows on
+ *      pins plan IN (LITE, PRO, MAX) — every SOLD tier — so a residual ULTRA row
+ *      still matches 0 rows on
  *      a customer.subscription.deleted replay and is never downgraded by one;
  *   3. (syncPlanFromStripe's matching change is pinned in
  *      lib/__tests__/sync-plan-from-stripe.test.ts.)
@@ -172,7 +173,7 @@ describe("POST /api/stripe/webhook — ULTRA replay never clobbers the plan", ()
     expect(data.plan).toBe("MAX");
   });
 
-  it("customer.subscription.deleted replay matches 0 rows — the WHERE pins plan PRO/MAX", async () => {
+  it("customer.subscription.deleted replay matches 0 rows — the WHERE pins the SOLD tiers", async () => {
     mockConstructEvent.mockReturnValue({
       id: "evt_ultra_del",
       type: "customer.subscription.deleted",
@@ -193,7 +194,7 @@ describe("POST /api/stripe/webhook — ULTRA replay never clobbers the plan", ()
     expect(where).toMatchObject({
       id: "u_ultra",
       stripeSubscriptionId: "sub_legacy",
-      plan: { in: ["PRO", "MAX"] },
+      plan: { in: ["LITE", "PRO", "MAX"] },
     });
     // count === 0 is logged and skipped — no downgrade write ever lands.
     expect(mockUserUpdate).not.toHaveBeenCalled();
@@ -220,7 +221,7 @@ describe("POST /api/stripe/webhook — ULTRA replay never clobbers the plan", ()
     const { where } = mockUserUpdateMany.mock.calls[0][0] as {
       where: Record<string, unknown>;
     };
-    expect(where).toMatchObject({ plan: { in: ["PRO", "MAX"] } });
+    expect(where).toMatchObject({ plan: { in: ["LITE", "PRO", "MAX"] } });
     expect(mockUserUpdate).not.toHaveBeenCalled();
   });
 });

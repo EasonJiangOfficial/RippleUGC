@@ -244,6 +244,13 @@ const mockPrisma = vi.hoisted(() => ({
       },
     ),
   },
+  // (U09) The org's per-creator editor assignments, torn down with the
+  // membership. This fake DB models no assignment table, so the delegate only
+  // has to exist; the behaviour is asserted in
+  // `__tests__/u09-leader-overview-cross-org.test.ts`.
+  editorAssignment: {
+    deleteMany: vi.fn(async () => ({ count: 0 })),
+  },
   creatorPayoutInfo: {
     deleteMany: vi.fn(
       async ({

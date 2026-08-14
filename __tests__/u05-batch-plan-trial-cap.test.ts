@@ -30,6 +30,13 @@ const store = vi.hoisted(() => ({
   seq: 0,
   /** `ScheduledPost` rows with a PUBLISHED-class status — the trial's meter. */
   trialPostsPublished: 0,
+  /**
+   * Rows that are SCHEDULED / PENDING_APPROVAL / PUBLISHING — a slot SPOKEN FOR
+   * but not yet spent. A DISJOINT set from `trialPostsPublished`: a row is in
+   * exactly one of the two, so answering both counts with one number would
+   * double-charge the budget and refuse a creator who still has slots.
+   */
+  trialPostsInFlight: 0,
   /** Today's created-with-a-video count — the DAY cap's meter. */
   postsCreatedToday: 0,
   /** The user row every `user.findUnique` answers with. */
@@ -96,13 +103,22 @@ vi.mock("@/lib/prisma", async () => {
       ),
     },
     scheduledPost: {
-      // ⚠️ ONE DELEGATE, TWO DIFFERENT COUNTS. `countTrialPostsPublished`
-      // filters on `status`; `countPostsCreatedToday` filters on `videoId` +
-      // `createdAt`. Answering both with one number is how a test meant to be
-      // about the trial ends up tripping the day cap instead.
-      count: vi.fn(async (args: any) =>
-        args?.where?.status ? store.trialPostsPublished : store.postsCreatedToday,
-      ),
+      // ⚠️ ONE DELEGATE, THREE DIFFERENT COUNTS — tell them apart by their
+      // WHERE, never by call order. `countTrialPostsPublished` asks for the
+      // PUBLISHED-class set; the budget's in-flight half asks for the
+      // SCHEDULED/PENDING_APPROVAL/PUBLISHING set; `countPostsCreatedToday`
+      // filters on `videoId` + `createdAt` and no status at all. Answering the
+      // first two with one number double-counts the budget (a creator with 4
+      // published reads as 8 and is refused with a slot to spare); answering
+      // the third with a status number trips the DAY cap in a test about the
+      // trial.
+      count: vi.fn(async (args: any) => {
+        const statuses: string[] | undefined = args?.where?.status?.in;
+        if (!statuses) return store.postsCreatedToday;
+        return statuses.includes("PUBLISHED")
+          ? store.trialPostsPublished
+          : store.trialPostsInFlight;
+      }),
       create: vi.fn(async ({ data }: any) => {
         const row = { id: `row-${++store.seq}`, ...data };
         store.rows.push(row);
@@ -155,6 +171,7 @@ beforeEach(() => {
   store.rows.length = 0;
   store.seq = 0;
   store.trialPostsPublished = 0;
+  store.trialPostsInFlight = 0;
   store.postsCreatedToday = 0;
   store.user = { ...TRIALING_USER };
   kv.clear();
@@ -191,6 +208,20 @@ describe("POST /api/posts/batch-plan — the trial's 5-post budget", () => {
       body.outcomes.filter((o: { status: string }) => o.status === "planned"),
     ).toHaveLength(50);
     expect(store.rows).toHaveLength(50);
+  });
+
+  it("counts a QUEUED post against the budget too — 3 published + 2 scheduled is spent", async () => {
+    // The seam between this unit and U03. Nothing has published five times, so
+    // a route reading only the PUBLISHED meter admits the batch; the five slots
+    // are nonetheless spoken for, and the rows this route mints carry their
+    // `videoId`, so the PATCH that promotes them skips its own gate.
+    store.trialPostsPublished = 3;
+    store.trialPostsInFlight = 2;
+
+    const res = await route.POST(planReq({ items: fiftyVideoedItems() }));
+
+    expect(store.rows).toHaveLength(0);
+    expect(res.status).toBe(403);
   });
 
   it("still plans VIDEOLESS shells for a used-up trial — they have never metered on any path", async () => {

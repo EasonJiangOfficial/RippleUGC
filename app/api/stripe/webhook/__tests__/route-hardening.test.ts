@@ -111,13 +111,14 @@ describe("POST /api/stripe/webhook — hardening", () => {
     expect(res.status).toBe(200);
 
     // The downgrade is gated on the event's subscription id AND that the user
-    // is currently PRO/MAX (a downgrade for an already-FREE user is a no-op).
+    // is currently on a SOLD tier — LITE/PRO/MAX (a downgrade for an already-
+    // FREE or comped-ADMIN user is a no-op).
     expect(mockUserUpdateMany).toHaveBeenCalledWith(
       expect.objectContaining({
         where: {
           id: "user_1",
           stripeSubscriptionId: "sub_A",
-          plan: { in: ["PRO", "MAX"] },
+          plan: { in: ["LITE", "PRO", "MAX"] },
         },
         data: expect.objectContaining({ plan: "FREE" }),
       }),
@@ -145,7 +146,7 @@ describe("POST /api/stripe/webhook — hardening", () => {
         where: {
           id: "user_1",
           stripeSubscriptionId: "sub_A",
-          plan: { in: ["PRO", "MAX"] },
+          plan: { in: ["LITE", "PRO", "MAX"] },
         },
       }),
     );
@@ -193,7 +194,7 @@ describe("POST /api/stripe/webhook — hardening", () => {
         where: {
           id: "user_1",
           stripeSubscriptionId: "sub_A",
-          plan: { in: ["PRO", "MAX"] },
+          plan: { in: ["LITE", "PRO", "MAX"] },
         },
         data: expect.objectContaining({ plan: "FREE", trialEndsAt: null }),
       }),
@@ -361,19 +362,19 @@ describe("POST /api/stripe/webhook — hardening", () => {
       type: "customer.subscription.deleted",
       data: { object: { id: "sub_A", customer: "cus_1", status: "canceled" } },
     });
-    // The user is already FREE → the `plan IN (PRO,MAX)` guard matches 0 rows.
+    // The user is already FREE → the `plan IN (LITE,PRO,MAX)` guard matches 0 rows.
     mockUserUpdateMany.mockResolvedValue({ count: 0 });
 
     const res = await POST(makeReq());
     expect(res.status).toBe(200);
-    // The downgrade WHERE pins the sub id AND plan IN (PRO,MAX) so a redundant
+    // The downgrade WHERE pins the sub id AND plan IN (LITE,PRO,MAX) so a redundant
     // re-null of an already-FREE user never happens.
     expect(mockUserUpdateMany).toHaveBeenCalledWith(
       expect.objectContaining({
         where: {
           id: "user_1",
           stripeSubscriptionId: "sub_A",
-          plan: { in: ["PRO", "MAX"] },
+          plan: { in: ["LITE", "PRO", "MAX"] },
         },
       }),
     );
