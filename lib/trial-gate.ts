@@ -265,20 +265,28 @@ export function isTrialFunded(
  * outstanding?"). This predicate answers a different, unconditional question
  * ("is the free plan itself still valid?") and callers OR the two together.
  *
- * ⚠️ `trialEndsAt !== null` IS THE COACHING-ACCOUNT GUARD, on purpose.
- * `lib/team/provision.ts` auto-provisions org staff (coaches) on the FREE
- * default with NO trial ever set — "a coach is an org-side role, not a
- * creator subscription, so it must never consume or require a plan tier."
- * Only an account that actually went through (or is mid-) the creator trial
- * can have a non-null `trialEndsAt`, so this excludes coaching seats exactly
- * the same way `needsTrialDecision` already does (see its own `trialEndsAt`
- * check) without duplicating that whole function's date/usage logic.
+ * ⚠️ THE COACHING CARVE-OUT KEYS ON `isCoachingAccount`, THE COLUMN THAT NAMES
+ * IT — never on `trialEndsAt !== null` again. `lib/team/provision.ts`
+ * auto-provisions org staff (coaches) on the FREE default with no trial ever
+ * set — "a coach is an org-side role, not a creator subscription, so it must
+ * never consume or require a plan tier" — and `trialEndsAt: null` LOOKED like a
+ * proxy for that. It is not: BOTH live writers of a FREE creator row NULL the
+ * same column, so the date test exempted exactly the two cohorts the wall is
+ * for and nobody else.
+ *   · `deactivatePro` (app/api/stripe/webhook/route.ts) writes
+ *     `{ plan: "FREE", trialEndsAt: null }` for a CANCELLED EX-CUSTOMER.
+ *   · the anti-recycle guard (lib/connected-account/trial-fingerprint.ts)
+ *     writes `{ plan: "FREE", trialEndsAt: null, trialDecisionMade: true }`
+ *     for a CAUGHT TRIAL-RECYCLER.
+ * Both then also short-circuit `needsTrialDecision` at its own `!trialEndsAt`
+ * check, so nothing else was left to gate them: FREE, 3 posts/day, forever.
  */
 export interface FreePlanUser {
   plan: string;
-  trialEndsAt: Date | null;
+  /** `User.isCoachingAccount` — an org-side seat, never a creator subscription. */
+  isCoachingAccount: boolean;
 }
 
 export function needsFreePlanUpgrade(user: FreePlanUser): boolean {
-  return user.plan === "FREE" && user.trialEndsAt !== null;
+  return user.plan === "FREE" && !user.isCoachingAccount;
 }
