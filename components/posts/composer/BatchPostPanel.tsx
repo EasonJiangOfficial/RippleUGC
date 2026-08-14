@@ -960,7 +960,14 @@ export function BatchPostPanel({
                 <span className="mb-1.5 block text-control text-themed-muted">
                   First one at
                 </span>
-                <DateTimePicker value={startAt} onChange={setStartAt} />
+                {/* `w-full` so the trigger fills its grid cell like the number
+                    input beside it — its intrinsic width otherwise left a
+                    ragged gap mid-row. */}
+                <DateTimePicker
+                  value={startAt}
+                  onChange={setStartAt}
+                  className="w-full"
+                />
               </div>
               <label className="block">
                 <span className="mb-1.5 block text-control text-themed-muted">
@@ -1081,7 +1088,13 @@ export function BatchPostPanel({
               </div>
             )}
 
-            <ul className="max-h-72 divide-y divide-[var(--hairline)] overflow-y-auto rounded-xl border border-themed">
+            {/* NO height cap. A `max-h-72` here clipped the third row mid
+                filename and hid every row after it: macOS overlay scrollbars
+                draw nothing at rest, so `overflow-y-auto` read as a broken
+                list, and the per-video caption/deal of most of the batch was
+                unreachable. The panel already sits in a scrolling page — let
+                that scroll. */}
+            <ul className="divide-y divide-[var(--hairline)] rounded-xl border border-themed">
               {items.map((item, i) => (
                 <li key={item.ref} className="p-3">
                   <div className="flex items-baseline justify-between gap-2">
