@@ -35,12 +35,17 @@
  *
  * ═══ BOTH DIRECTIONS ARE PINNED, DELIBERATELY ══════════════════════════════
  * "reached no rail ⇒ compensate" is only half. `describe("the guard's guard")`
- * asserts the other half — a post that DID reach the Sheet, and a post
- * deliberately HELD for approval, must keep their charge. A fix that refunds
- * whenever the marker is absent satisfies the first half and re-opens the
- * free-premium-post hole that `refundUnplaceableScheduledPost`'s
- * `publishHandoff` gate was added to close: a held post is placed later by
- * `handleApprovalDecision`, which does not re-charge a post that already paid.
+ * asserts the other half — a post that DID reach the Sheet must KEEP its
+ * charge. A fix that refunds whenever the marker is absent satisfies the first
+ * half and re-opens the free-premium-post hole that
+ * `refundUnplaceableScheduledPost`'s `publishHandoff` gate was added to close.
+ *
+ * ⚠️ THE HELD POST IS NO LONGER AN INSTANCE OF THAT (2026-08-13). It used to be
+ * listed here as "charged on purpose, keeps its charge" — which was the money
+ * defect `describe("defect 2 …")` at the foot of this file records. A held post
+ * is now never charged by this handler at all (`willPublish: !reHoldForApproval`),
+ * so there is nothing for settlement to protect: it pays at
+ * `handleApprovalDecision`, against the rail that is real by then.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { NextRequest } from "next/server";
@@ -592,12 +597,22 @@ describe("the guard's guard — a post that DID reach a rail keeps its charge", 
     expect(entriesFor("REFUND")).toHaveLength(0);
   });
 
-  it("HELD FOR APPROVAL (200, no marker) ⇒ NOTHING is refunded", async () => {
-    // ⛔ THE SHARPEST GUARD. A draft finalize the approval gate holds is charged
-    // here ON PURPOSE and deliberately reaches no rail: `canEnqueue` is gated on
-    // `!reHoldForApproval`, and `handleApprovalDecision` mints the handoff later
-    // WITHOUT re-charging a post that already paid. "No marker ⇒ refund" refunds
-    // this post and hands the creator a premium delivery for nothing.
+  it("HELD FOR APPROVAL (200, no marker) ⇒ NOTHING is refunded, because NOTHING was charged", async () => {
+    // ⛔ THE SHARPEST GUARD, AND ITS PREMISE WAS THE BUG (2026-08-13).
+    //
+    // This case used to assert that a held draft-finalize is charged HERE and
+    // keeps its charge. That is what `willPublish: true` made happen, and it is
+    // the money defect `describe("approval-gated premium…")` below records: the
+    // hold was not even RESOLVED until ~200 lines after the charge, so the
+    // charge could not have known. `willPublish: !reHoldForApproval` now says
+    // what the create route has always said — a held post has no destination
+    // yet, so there is no rail to bill for.
+    //
+    // The guard the case exists for is UNCHANGED and, if anything, stronger: a
+    // held post must still come out of this handler with the creator NOT down
+    // any credits. It gets there by never charging rather than by charging and
+    // then declining to refund, which means an approval that never arrives (a
+    // rejection) can no longer strand a debit with no refund path.
     postNeedsApprovalMock.mockReturnValue(true);
     const res = await PATCH(makeReq({ ...FINALIZE, premiumRail: true }), {
       params,
@@ -605,9 +620,9 @@ describe("the guard's guard — a post that DID reach a rail keeps its charge", 
     expect(res.status).toBe(200);
     expect(currentRow.status).toBe("PENDING_APPROVAL");
     expect(currentRow.publishHandoff).toBeNull();
-    expect(entriesFor("DEBIT")).toHaveLength(1);
+    expect(entriesFor("DEBIT")).toHaveLength(0);
     expect(entriesFor("REFUND")).toHaveLength(0);
-    expect(netCharged()).toBe(PREMIUM_PER_PLATFORM);
+    expect(netCharged()).toBe(0);
   });
 });
 
@@ -808,11 +823,14 @@ describe("the three legitimate deferrals stay untouched under unconditional sett
     expect(entriesFor("REFUND")).toHaveLength(0);
   });
 
-  it("reHoldForApproval: the held draft-finalize charge is kept — handleApprovalDecision places it later", async () => {
-    // Same shape as the pre-existing "guard's guard" HELD test above, run
-    // again here to pin it against THIS change specifically: unconditional
-    // settlement must still skip a charge `receipt.legitimatelyDeferred`
-    // marks as held.
+  it("reHoldForApproval: nothing is charged AND nothing is refunded — the ledger is untouched", async () => {
+    // Same shape as the "guard's guard" HELD case above, run again here to pin
+    // it against THIS change specifically: unconditional settlement must not
+    // manufacture a REFUND for a post that never had a DEBIT. Both counts are
+    // asserted because a fix that refunded here would leave the ledger net-0
+    // too — and net-0 by DEBIT+REFUND is a different, worse thing than net-0 by
+    // never touching the credit tables (it claims an idempotency key the later
+    // `handleApprovalDecision` charge would then have to work around).
     postNeedsApprovalMock.mockReturnValue(true);
     const res = await PATCH(makeReq({ ...FINALIZE, premiumRail: true }), {
       params,
@@ -821,9 +839,9 @@ describe("the three legitimate deferrals stay untouched under unconditional sett
     expect(currentRow.status).toBe("PENDING_APPROVAL");
     expect(currentRow.publishHandoff).toBeNull();
     expect(currentRow.publishJobId).toBeNull();
-    expect(entriesFor("DEBIT")).toHaveLength(1);
+    expect(entriesFor("DEBIT")).toHaveLength(0);
     expect(entriesFor("REFUND")).toHaveLength(0);
-    expect(netCharged()).toBe(PREMIUM_PER_PLATFORM);
+    expect(netCharged()).toBe(0);
   });
 
   it("releaseFromHold: its OWN charge + placement (route.ts ~3444) survive settlement — no refund", async () => {
@@ -859,6 +877,245 @@ describe("the three legitimate deferrals stay untouched under unconditional sett
     expect(currentRow.publishHandoff).toBe("SHEET_PENDING");
     expect(entriesFor("DEBIT")).toHaveLength(1);
     expect(entriesFor("REFUND")).toHaveLength(0);
+    expect(netCharged()).toBe(PREMIUM_PER_PLATFORM);
+  });
+});
+
+/**
+ * ⛳ DEFECT 1 (2026-08-13 — MONEY): THE `[Tutorial] ` CAPTION ESCAPE HATCH.
+ *
+ * The handler asks "is this a tutorial post?" TWICE, of TWO DIFFERENT SOURCES:
+ *
+ *   route.ts ~1239  isExistingTutorialPost = post.description   … (PRE-write)
+ *   route.ts ~3188  isTutorialPost         = updated.description … (POST-write)
+ *
+ * The first gates the CHARGE (`promotesToPublishable`). The second gated
+ * ENQUEUE — and, until this fix, the SETTLEMENT RECEIPT. `patchSchema`'s
+ * `description` is a bare `z.string().max(2200)` with no prefix validation, so
+ * ONE request could make the two disagree:
+ *
+ *   PATCH { videoId, postToAccountIds: [a, b], premiumRail: true,
+ *           description: "[Tutorial] my clip" }
+ *
+ * on a SCHEDULED, targetless, videoless draft under a boosted campaign.
+ *   · `isExistingTutorialPost` reads the OLD caption → false → the tutorial 403
+ *     never fires and `promotesToPublishable` holds → DEBITED, receipt armed;
+ *   · the new caption is persisted;
+ *   · `isTutorialPost` reads the NEW caption → true → `legitimatelyDeferred`,
+ *     and `canEnqueue` is false, so the row reaches NO rail;
+ *   · 200. `if (!res.ok || !receipt.legitimatelyDeferred)` is false on BOTH
+ *     arms, so `settlePromotionCharge` never runs.
+ *
+ * Credits taken, no rail, no refund — and `recoverOverdueScheduledPosts` has no
+ * tutorial exclusion, so the row is eventually republished on the FREE rail.
+ * The true harm is not a stranded post: it is PAID PREMIUM, GOT FREE.
+ *
+ * Fixed on both halves. The BOUNDARY half (asserted below) refuses to let a
+ * creator write a prefix the system owns, so the two sources can no longer
+ * diverge at all. The RECEIPT half (route.ts ~3198) derives the exception from
+ * `isExistingTutorialPost` — the same value the charge gate used — so the
+ * invariant survives even if the boundary guard is ever relaxed.
+ */
+describe("defect 1 — a PATCH cannot mint a '[Tutorial] ' row it did not start as", () => {
+  /** The attack, verbatim: promote a draft AND rename it in one request. */
+  const ATTACK = {
+    videoId: "vid-1",
+    postToAccountIds: ["acct-1", "acct-2"],
+    premiumRail: true,
+    description: "[Tutorial] my clip",
+  };
+
+  function seedTargetlessVideolessDraft() {
+    currentRow = draftRow({
+      videoId: null,
+      description: "Serum routine, take 3",
+      status: "SCHEDULED",
+    });
+    targets = [];
+  }
+
+  it("the ledger never moves — no debit, no refund, no rail", async () => {
+    seedTargetlessVideolessDraft();
+    const res = await PATCH(makeReq(ATTACK), { params });
+
+    // ⛳ THE MONEY CLAIM FIRST, because it is the claim. PRE-FIX this was
+    // `DEBIT × 1`, `REFUND × 0`, `netCharged === 2 × PREMIUM_PER_PLATFORM` —
+    // two platforms' worth of credits gone, on a 200, for a post on no rail.
+    expect(entriesFor("DEBIT")).toHaveLength(0);
+    expect(entriesFor("REFUND")).toHaveLength(0);
+    expect(netCharged()).toBe(0);
+    const acct = await fp.client.creditAccount.findUnique({
+      where: { userId: USER_ID },
+    });
+    expect(acct!.balanceCredits.toNumber()).toBe(MAX_CREDITS);
+
+    // Neither rail — pre-fix this held too, which is what made it a LOSS
+    // rather than an overcharge that some later placement would justify.
+    expect(currentRow.publishJobId).toBeNull();
+    expect(currentRow.publishHandoff).toBeNull();
+
+    // ⛳ RED PRE-FIX: this was a 200.
+    expect(res.status).toBe(400);
+    await expect(res.json()).resolves.toMatchObject({
+      error: expect.stringContaining("[Tutorial] "),
+    });
+    // Nothing was written either — the refusal lands before the parent write.
+    expect(currentRow.videoId).toBeNull();
+    expect(currentRow.description).toBe("Serum routine, take 3");
+  });
+
+  it("a retry of the same attack is still free — no charge accumulates", async () => {
+    seedTargetlessVideolessDraft();
+    await PATCH(makeReq(ATTACK), { params });
+    const res2 = await PATCH(makeReq(ATTACK), { params });
+    expect(res2.status).toBe(400);
+    expect(entriesFor("DEBIT")).toHaveLength(0);
+    expect(netCharged()).toBe(0);
+  });
+
+  it("NON-VACUITY: the identical request with an ordinary caption still charges AND lands on a rail", async () => {
+    // Without this, the case above would pass on a handler that 400s
+    // everything. It also pins that the guard is about the PREFIX and nothing
+    // else — same body, same promotion, one word different.
+    seedTargetlessVideolessDraft();
+    const res = await PATCH(
+      makeReq({ ...ATTACK, description: "my clip" }),
+      { params },
+    );
+    expect(res.status).toBe(200);
+    expect(entriesFor("DEBIT")).toHaveLength(1);
+    expect(netCharged()).toBe(PREMIUM_PER_PLATFORM * 2);
+    expect(
+      currentRow.publishJobId !== null || currentRow.publishHandoff !== null,
+    ).toBe(true);
+  });
+
+  it("a caption that merely CONTAINS the word is not the prefix, and is allowed", async () => {
+    seedTargetlessVideolessDraft();
+    const res = await PATCH(
+      makeReq({ description: "a [Tutorial] on serums" }),
+      { params },
+    );
+    expect(res.status).toBe(200);
+    expect(currentRow.description).toBe("a [Tutorial] on serums");
+  });
+
+  it("a GENUINE tutorial row keeping its own prefix still takes the 403, not the 400", async () => {
+    // The pre-existing guard owns this case and its message is what the UI
+    // shows. The new 400 must not shadow it.
+    currentRow = draftRow({ description: "[Tutorial] Demo", videoId: null });
+    targets = [];
+    const res = await PATCH(
+      makeReq({ ...FINALIZE, description: "[Tutorial] Demo edited" }),
+      { params },
+    );
+    expect(res.status).toBe(403);
+    expect(entriesFor("DEBIT")).toHaveLength(0);
+    expect(entriesFor("REFUND")).toHaveLength(0);
+  });
+});
+
+/**
+ * ⛳ DEFECT 2 (2026-08-13 — MONEY): AN APPROVAL-GATED PREMIUM FINALIZE WAS
+ * CHARGED BEFORE ANYONE ASKED WHETHER IT WAS BEING HELD.
+ *
+ * The promotion intent hardcoded `willPublish: true` and charged at route.ts
+ * ~1877, while `reHoldForApproval` was not resolved until ~2094 — about 200
+ * lines LATER. So a premium draft-finalize onto an approval-gated campaign was
+ * DEBITED, landed PENDING_APPROVAL with no rail, and had its settlement
+ * suppressed by `legitimatelyDeferred`. Then, either way the hold resolved:
+ *
+ *   · the brand REJECTS → the reject branch writes only `{ status: "REJECTED" }`.
+ *     No refund path exists for a scheduled post outside
+ *     `refundUnplaceableScheduledPost`, which this handler no longer owns by
+ *     then. The creator paid for a post that goes nowhere, ever.
+ *   · the brand APPROVES after the campaign is un-boosted or the plan lapses →
+ *     the destination resolves `PUBLISH_QUEUE`, and
+ *     `recordScheduledPostPublishable` returns at its FIRST line — without
+ *     charging AND without refunding. Paid premium, delivered free.
+ *
+ * `POST /api/posts` never had this bug: it passes `willPublish: !needsApproval`
+ * (app/api/posts/route.ts:686). The identical business event — a premium post
+ * created straight into an approval-gated campaign — was FREE there and BILLED
+ * here, and `isChargeableScheduleIntent`'s docblock (lib/scheduling/hooks.ts
+ * ~318) names these two harms as the entire reason `willPublish` exists.
+ *
+ * The fix hoists the hold gate above the charge and passes
+ * `willPublish: !reHoldForApproval` to BOTH the destination and the intent, so
+ * the held post pays at `handleApprovalDecision` — which resolves the rail from
+ * what is true THEN and charges NET under `FOR UPDATE`.
+ */
+describe("defect 2 — an approval-gated premium finalize is not billed before the hold is known", () => {
+  it("held: 200, PENDING_APPROVAL, no rail — and the creator's balance is untouched", async () => {
+    postNeedsApprovalMock.mockReturnValue(true);
+    const res = await PATCH(makeReq({ ...FINALIZE, premiumRail: true }), {
+      params,
+    });
+
+    expect(res.status).toBe(200);
+    expect(currentRow.status).toBe("PENDING_APPROVAL");
+    expect(currentRow.publishJobId).toBeNull();
+    expect(currentRow.publishHandoff).toBeNull();
+    // ⛳ RED PRE-FIX: one DEBIT, zero REFUND, netCharged === PREMIUM_PER_PLATFORM
+    // — money taken for a rail that had not been chosen and might never be.
+    expect(entriesFor("DEBIT")).toHaveLength(0);
+    expect(entriesFor("REFUND")).toHaveLength(0);
+    expect(netCharged()).toBe(0);
+    const acct = await fp.client.creditAccount.findUnique({
+      where: { userId: USER_ID },
+    });
+    expect(acct!.balanceCredits.toNumber()).toBe(MAX_CREDITS);
+  });
+
+  it("the hold gate is RESOLVED before the charge, not merely after it", async () => {
+    // The ordering IS the fix, so it is asserted directly rather than inferred
+    // from the balance: `postNeedsApproval` must have been consulted by the
+    // time the ledger could have moved. A future edit that re-lowers the gate
+    // below the charge fails here even if it happens to leave the net at 0.
+    postNeedsApprovalMock.mockReturnValue(true);
+    await PATCH(makeReq({ ...FINALIZE, premiumRail: true }), { params });
+    expect(postNeedsApprovalMock).toHaveBeenCalled();
+    expect(entriesFor("DEBIT")).toHaveLength(0);
+  });
+
+  it("multi-platform: a held 2-target finalize is not billed 2 credits either", async () => {
+    // The charge is per platform, so an ordering bug costs a multiple of the
+    // unit price. Pinning the plural case stops a fix that only zeroes the
+    // single-target path.
+    postNeedsApprovalMock.mockReturnValue(true);
+    const res = await PATCH(
+      makeReq({ postToAccountIds: ["acct-1", "acct-2"], premiumRail: true }),
+      { params },
+    );
+    expect(res.status).toBe(200);
+    expect(currentRow.status).toBe("PENDING_APPROVAL");
+    expect(entriesFor("DEBIT")).toHaveLength(0);
+    expect(netCharged()).toBe(0);
+  });
+
+  it("does not double-charge, and does not accumulate, across a retried finalize", async () => {
+    postNeedsApprovalMock.mockReturnValue(true);
+    await PATCH(makeReq({ ...FINALIZE, premiumRail: true }), { params });
+    const res2 = await PATCH(makeReq({ description: "tweaked caption" }), {
+      params,
+    });
+    expect(res2.status).toBe(200);
+    expect(entriesFor("DEBIT")).toHaveLength(0);
+    expect(entriesFor("REFUND")).toHaveLength(0);
+    expect(netCharged()).toBe(0);
+  });
+
+  it("NON-VACUITY: the SAME finalize with no hold still charges and still reaches a rail", async () => {
+    // `postNeedsApproval` returns false (the beforeEach default). If the fix
+    // had zeroed the promotion charge outright rather than deferring it, this
+    // is the case that goes red.
+    const res = await PATCH(makeReq({ ...FINALIZE, premiumRail: true }), {
+      params,
+    });
+    expect(res.status).toBe(200);
+    expect(currentRow.status).toBe("SCHEDULED");
+    expect(currentRow.publishHandoff).toBe("SHEET_PENDING");
+    expect(entriesFor("DEBIT")).toHaveLength(1);
     expect(netCharged()).toBe(PREMIUM_PER_PLATFORM);
   });
 });

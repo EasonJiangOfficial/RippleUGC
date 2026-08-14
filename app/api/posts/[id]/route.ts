@@ -1120,14 +1120,33 @@ function concurrentPublishConflictResponse(): NextResponse {
  * a verified no-op. The one thing it CANNOT know on its own is that a
  * railless, charged, 200-returning row was left that way ON PURPOSE:
  *
- *   · `isTutorialPost` — never reaches this receipt at all (`promotesToPublishable`
- *     excludes tutorial rows from the charge outright), listed here only so the
- *     guard is a complete mirror of `canEnqueue`'s own exclusions.
- *   · `reHoldForApproval` — charged on purpose, placed later by the brand's
- *     `/approve` → `handleApprovalDecision`, which does NOT re-charge a post
- *     that already paid. Refunding here would make that later call see
- *     "unpaid" and either re-bill (double the ledger churn for one delivery)
- *     or, worse, hand out a premium rail nothing currently billed.
+ *   · `isExistingTutorialPost` — never reaches this receipt at all
+ *     (`promotesToPublishable` excludes tutorial rows from the charge
+ *     outright), listed here only so the guard is a complete mirror of
+ *     `canEnqueue`'s own exclusions.
+ *     ⚠️ THE WORD "EXISTING" IS THE WHOLE OF IT (2026-08-13 — MONEY). This
+ *     claim is true ONLY of a row that was ALREADY a tutorial row when the
+ *     request arrived, because that is the value `promotesToPublishable`
+ *     reads. It was written here as plain "isTutorialPost", and the guard was
+ *     built from `updated.description` to match — the POST-write value. So a
+ *     PATCH that promoted a targetless draft AND set
+ *     `description: "[Tutorial] …"` in one body was charged (the pre-write
+ *     description is ordinary, so `promotesToPublishable` held), then had its
+ *     settlement suppressed (the post-write description is a tutorial one, so
+ *     the receipt exempted it), and reached no rail. Credits gone, nothing
+ *     delivered, nothing refunded — and `recoverOverdueScheduledPosts` has no
+ *     tutorial exclusion, so the row was eventually republished on the FREE
+ *     rail: paid premium, got free. An exception listed here may ONLY be
+ *     derived from the same value the charge gate used.
+ *   · `reHoldForApproval` — reaches this receipt with NOTHING TO SETTLE
+ *     (2026-08-13). The promotion intent now passes
+ *     `willPublish: !reHoldForApproval`, so a held finalize resolves to
+ *     `PUBLISH_QUEUE` and `recordScheduledPostPublishable` returns at its
+ *     first line without charging; the receipt is never armed. It pays later,
+ *     at `handleApprovalDecision`, against the rail that is real THEN. Kept in
+ *     this list as defence-in-depth: if some future path ever does charge and
+ *     then hold, refunding here would make that later call see "unpaid" and
+ *     either re-bill or hand out a premium rail nothing currently bills.
  *   · `releaseFromHold` — has its OWN charge + placement, resolved and
  *     committed together under the row's `FOR UPDATE` lock a few hundred
  *     lines below (see that block). By the time this handler returns, that
@@ -1138,8 +1157,9 @@ function concurrentPublishConflictResponse(): NextResponse {
  *     already accounted for.
  *
  * `receipt.legitimatelyDeferred` is set ONCE, after all three are known
- * (`patchHandler` computes them in order: `reHoldForApproval`, then
- * `releaseFromHold`, then `isTutorialPost`), and is consulted ONLY on the
+ * (`patchHandler` computes them in order: `isExistingTutorialPost` — before the
+ * body is even parsed — then `reHoldForApproval`, hoisted above the charge so
+ * the charge can see it, then `releaseFromHold`), and is consulted ONLY on the
  * `res.ok` branch — a non-2xx or a throw still settles unconditionally,
  * matching the pre-existing behaviour exactly (a deferred charge that then
  * hits an unrelated later error is not this invariant's concern; the row's
@@ -1420,6 +1440,32 @@ async function patchHandler(
     return NextResponse.json(
       { error: "Tutorial posts cannot be edited or published. Use the tutorial cleanup to remove them." },
       { status: 403 },
+    );
+  }
+
+  // ⛳ `[Tutorial] ` IS A SYSTEM-OWNED PREFIX — a creator may not mint one
+  // (2026-08-13 — MONEY). `patchSchema.description` is a bare
+  // `z.string().max(2200)`, so any caption could claim it, and the whole file
+  // treats the prefix as a FACT ABOUT THE ROW that two predicates read from two
+  // different sources: `isExistingTutorialPost` from `post.description` (the
+  // pre-write value, which gates the CHARGE) and `isTutorialPost` from
+  // `updated.description` (the post-write value, which gates ENQUEUE and used
+  // to gate the settlement receipt). A single PATCH that both promoted a row
+  // and renamed it `[Tutorial] …` made them disagree — charged by the first,
+  // deferred by the second, refunded by neither.
+  // Rejecting the write is the boundary half of that fix: after this, the two
+  // sources cannot diverge, because the prefix can only ever be introduced by
+  // the tutorial seeder that owns it. A tutorial row keeping its own prefix is
+  // untouched (`isExistingTutorialPost` is already true there, and the 403
+  // above owns that case).
+  if (
+    !isExistingTutorialPost &&
+    typeof description === "string" &&
+    description.startsWith("[Tutorial] ")
+  ) {
+    return NextResponse.json(
+      { error: "Captions cannot start with \"[Tutorial] \" — that prefix is reserved for the onboarding demo." },
+      { status: 400 },
     );
   }
 
@@ -1817,158 +1863,14 @@ async function patchHandler(
     return NextResponse.json({ error: "One or more accounts not found" }, { status: 400 });
   }
 
-  const gainsVideo = videoId != null && post.videoId == null;
-  // ⛳ THE PROMOTION CHARGE'S PER-PLATFORM UNIT COUNT (2026-08-12). Only
-  // evaluated when `gainsVideo` is true — same laziness as before, just with
-  // the count captured instead of discarded, so `promotesToPublishable` and
-  // the debit below read the SAME query result rather than two.
-  const gainsVideoTargetCount = gainsVideo
-    ? await prisma.postTarget.count({ where: { scheduledPostId: id } })
-    : 0;
-  const promotesToPublishable =
-    !isExistingTutorialPost &&
-    post.publishJobId == null &&
-    effectiveVideoId != null &&
-    (isDraftFinalize || (gainsVideo && gainsVideoTargetCount > 0));
-  // The row's OWN target count at the moment of promotion:
-  //   isDraftFinalize — targets do not exist yet (that is the definition of
-  //     the shape); they are ABOUT to be written from `postToAccountIds`,
-  //     validated `min(1)` by the request schema, so its length is exact.
-  //   gainsVideo — targets already exist; `gainsVideoTargetCount` is that
-  //     count, queried above.
-  // Falls back to 1 so a shape neither branch recognises still prices a
-  // positive integer rather than handing `debitCreditsInTx` a 0/undefined —
-  // `promotesToPublishable` gates whether this is even read.
-  //
-  // ⛳ THE OWNERSHIP-VALIDATED SET, NEVER THE RAW REQUEST. `ownedAccountsForRetarget`
-  // is the result of the `userId`-scoped `findMany` above, so its length counts
-  // only accounts this creator actually owns — and it is the SAME list the
-  // `PostTarget` rows are built from further down. Pricing from
-  // `postToAccountIds.length` (the raw, unbounded, unowned-tolerant request
-  // array) is what made the debit attacker-controlled.
-  const promotionTargetCount = isDraftFinalize
-    ? (ownedAccountsForRetarget?.length ?? 1)
-    : gainsVideoTargetCount || 1;
-
-  // ⛳ ONE RESOLUTION FOR THE PROMOTION: THE RAIL *AND* ITS PRICE.
-  //
-  // The promotion charge used to re-derive premium-ness inside the seam, from
-  // its own plan read and its own `campaignBoosted` read, while
-  // `resolvePublishDestination` — the function that decides where the post
-  // actually goes — derived it separately further down the same handler. This
-  // resolves it ONCE and hands the verdict to the charge, so a campaign
-  // un-boosted mid-request can no longer route one way and bill the other.
-  //
-  // Resolved only when something is actually being promoted: an ordinary
-  // caption edit must not pay for a `campaign` lookup.
-  const promotionDestination = promotesToPublishable
-    ? await resolvePublishDestination({
-        origin: "CREATOR_DRAFT",
-        userId: post.userId,
-        hasVideo: true,
-        willPublish: true,
-        premiumRail: effectivePremiumRail,
-        campaignId:
-          nextCampaignId !== undefined ? nextCampaignId : post.campaignId,
-        plan: await requestEffectivePlan(),
-      })
-    : "PUBLISH_QUEUE";
-
-  if (promotesToPublishable) {
-    try {
-      // ⛳ HOISTED OUT OF THE CALL so the compensation can be posted against the
-      // IDENTICAL intent the charge was posted against.
-      // `refundUnplaceableScheduledPost` mirrors the charge's gates (rail,
-      // shape, plan), and re-typing them from a second read could decline to
-      // refund a debit that DID commit — the third split
-      // `resolvePublishDestination`'s docblock enumerates. Annotated rather than
-      // inferred: out of argument position the literal loses its contextual
-      // type and `origin: string` no longer satisfies `ScheduleOrigin`.
-      const promotionIntent: ScheduleIntent = {
-        // Names the SEAM (a draft-shaped row being finalized), not the row's
-        // birth origin — which this handler does not know and does not need
-        // to. Origin is deliberately NOT consulted by the publish seam's
-        // charge decision; it reaches only the ledger memo and the 402 below.
-        origin: "CREATOR_DRAFT",
-        // The ROW OWNER, not the acting session user. They are the same here
-        // (the `findFirst` at the top matches on `userId`), but the credit
-        // belongs to whoever owns the post.
-        userId: post.userId,
-        // ⛳ THE FINAL campaign — `nextCampaignId` when THIS request is also
-        // reassigning it, else the row's own. Using `post.campaignId`
-        // unconditionally here (the pre-2026-08-12 shape) would charge/route
-        // a simultaneous campaign move against the OLD campaign's boost
-        // status instead of the one the post is actually about to belong to.
-        campaignId:
-          nextCampaignId !== undefined ? nextCampaignId : post.campaignId,
-        hasVideo: true,
-        hasTargets: true,
-        // ⛳ PER-PLATFORM PRICING (2026-08-12) — see `promotionTargetCount`
-        // above. Without this the promotion charge would default to 1
-        // credit regardless of how many platforms the row actually targets.
-        targetCount: promotionTargetCount,
-        willPublish: true,
-        // ⛳ THE RAIL, AND IT IS WHAT MAKES THIS CHARGE NON-ZERO AT ALL.
-        //
-        // Until this line the intent omitted `premiumRail`, so
-        // `isPremiumRailIntent` was false for every promotion and this whole
-        // block charged NOTHING — correct while no UI could opt in, and a
-        // free partner rail the moment one could. `effectivePremiumRail` is
-        // the post-write value (this request's flag when the window is still
-        // open, else the row's), so the request that OPTS IN is the request
-        // that pays.
-        //
-        // The eligibility and Sheet-availability halves are NOT re-derived
-        // here — `recordScheduledPostPublishable` resolves the effective plan
-        // itself and routes through `resolvePublishRouting`, the same
-        // predicate the DESTINATION uses. A downgraded opt-in therefore
-        // costs nothing here AND lands on the publish queue there, which is
-        // the invariant that stops a creator paying for a rail they did not
-        // get.
-        premiumRail: effectivePremiumRail,
-        // ⛳ THE ONE DECISION. Supplying it stops this charge and the two
-        // `resolvePublishDestination` calls further down this same handler
-        // from each reading the plan independently — see
-        // `requestEffectivePlan` at the top of `patchHandler`.
-        plan: await requestEffectivePlan(),
-      };
-      const { charged } = await recordScheduledPostPublishable(
-        promotionIntent,
-        id,
-        // ⛳ THE RESOLVED RAIL — see `promotionDestination` above. The seam no
-        // longer decides this for itself.
-        promotionDestination,
-      );
-      // ⛳ ARM THE COMPENSATION — see `PromotionChargeReceipt` at the top of
-      // this file. From here to the handoff marker ~1,900 lines below, ANY
-      // non-2xx exit (or throw) hands the credits back, and only if the row
-      // reached no rail. `charged` is what keeps this honest: an "already paid"
-      // no-op must never arm it, or a failure here would refund a debit an
-      // EARLIER, still-live delivery is carrying.
-      if (charged) {
-        receipt.refundIfUnplaced = () =>
-          refundUnplaceableScheduledPost(promotionIntent, id, promotionDestination);
-      }
-    } catch (err) {
-      // Owner spec Q6: block, and hand the UI every number the buy-top-ups
-      // upsell needs as typed fields. Same shape as POST /api/posts.
-      if (isScheduleCreditsRefusedError(err)) {
-        return NextResponse.json(
-          {
-            error: err.message,
-            reason: err.reason,
-            requiredCredits: err.requiredCredits,
-            balanceCredits: err.balanceCredits,
-            shortfallCredits: err.shortfallCredits,
-            buyCreditsUrl: "/pricing",
-          },
-          { status: 402 },
-        );
-      }
-      throw err;
-    }
-  }
-
+  // ⛳ HOISTED ABOVE THE PROMOTION CHARGE (2026-08-13). This gate used to sit
+  // ~200 lines BELOW the charge, so the charge could not know whether the post
+  // it was billing was about to be parked at PENDING_APPROVAL. See the
+  // `willPublish` argument on `promotionDestination` / `promotionIntent` below,
+  // and `isChargeableScheduleIntent`s docblock (lib/scheduling/hooks.ts ~318),
+  // which names the two harms that ordering caused. It is a PURE READ (one
+  // `campaign.findUnique`) whose every input is resolved above this point, so
+  // moving it earlier changes nothing but what the charge can see.
   // ─── CREATOR FLAG RAISE — the fourth hold trigger ─────────────────────────
   //
   // Owner bug 2026-07-30: #1198 shipped the creator "Require approval before
@@ -2113,6 +2015,183 @@ async function patchHandler(
       forcedCreatorHold = !brandOwnsGate;
     }
   }
+
+  const gainsVideo = videoId != null && post.videoId == null;
+  // ⛳ THE PROMOTION CHARGE'S PER-PLATFORM UNIT COUNT (2026-08-12). Only
+  // evaluated when `gainsVideo` is true — same laziness as before, just with
+  // the count captured instead of discarded, so `promotesToPublishable` and
+  // the debit below read the SAME query result rather than two.
+  const gainsVideoTargetCount = gainsVideo
+    ? await prisma.postTarget.count({ where: { scheduledPostId: id } })
+    : 0;
+  const promotesToPublishable =
+    !isExistingTutorialPost &&
+    post.publishJobId == null &&
+    effectiveVideoId != null &&
+    (isDraftFinalize || (gainsVideo && gainsVideoTargetCount > 0));
+  // The row's OWN target count at the moment of promotion:
+  //   isDraftFinalize — targets do not exist yet (that is the definition of
+  //     the shape); they are ABOUT to be written from `postToAccountIds`,
+  //     validated `min(1)` by the request schema, so its length is exact.
+  //   gainsVideo — targets already exist; `gainsVideoTargetCount` is that
+  //     count, queried above.
+  // Falls back to 1 so a shape neither branch recognises still prices a
+  // positive integer rather than handing `debitCreditsInTx` a 0/undefined —
+  // `promotesToPublishable` gates whether this is even read.
+  //
+  // ⛳ THE OWNERSHIP-VALIDATED SET, NEVER THE RAW REQUEST. `ownedAccountsForRetarget`
+  // is the result of the `userId`-scoped `findMany` above, so its length counts
+  // only accounts this creator actually owns — and it is the SAME list the
+  // `PostTarget` rows are built from further down. Pricing from
+  // `postToAccountIds.length` (the raw, unbounded, unowned-tolerant request
+  // array) is what made the debit attacker-controlled.
+  const promotionTargetCount = isDraftFinalize
+    ? (ownedAccountsForRetarget?.length ?? 1)
+    : gainsVideoTargetCount || 1;
+
+  // ⛳ ONE RESOLUTION FOR THE PROMOTION: THE RAIL *AND* ITS PRICE.
+  //
+  // The promotion charge used to re-derive premium-ness inside the seam, from
+  // its own plan read and its own `campaignBoosted` read, while
+  // `resolvePublishDestination` — the function that decides where the post
+  // actually goes — derived it separately further down the same handler. This
+  // resolves it ONCE and hands the verdict to the charge, so a campaign
+  // un-boosted mid-request can no longer route one way and bill the other.
+  //
+  // Resolved only when something is actually being promoted: an ordinary
+  // caption edit must not pay for a `campaign` lookup.
+  const promotionDestination = promotesToPublishable
+    ? await resolvePublishDestination({
+        origin: "CREATOR_DRAFT",
+        userId: post.userId,
+        hasVideo: true,
+        // ⛳ NOT A HARDCODED `true` ANY MORE — see `promotionIntent.willPublish`
+        // below. The destination and the charge must answer "is a rail being
+        // chosen for this post RIGHT NOW" with the SAME value, or a held post
+        // routes one way and bills the other.
+        willPublish: !reHoldForApproval,
+        premiumRail: effectivePremiumRail,
+        campaignId:
+          nextCampaignId !== undefined ? nextCampaignId : post.campaignId,
+        plan: await requestEffectivePlan(),
+      })
+    : "PUBLISH_QUEUE";
+
+  if (promotesToPublishable) {
+    try {
+      // ⛳ HOISTED OUT OF THE CALL so the compensation can be posted against the
+      // IDENTICAL intent the charge was posted against.
+      // `refundUnplaceableScheduledPost` mirrors the charge's gates (rail,
+      // shape, plan), and re-typing them from a second read could decline to
+      // refund a debit that DID commit — the third split
+      // `resolvePublishDestination`'s docblock enumerates. Annotated rather than
+      // inferred: out of argument position the literal loses its contextual
+      // type and `origin: string` no longer satisfies `ScheduleOrigin`.
+      const promotionIntent: ScheduleIntent = {
+        // Names the SEAM (a draft-shaped row being finalized), not the row's
+        // birth origin — which this handler does not know and does not need
+        // to. Origin is deliberately NOT consulted by the publish seam's
+        // charge decision; it reaches only the ledger memo and the 402 below.
+        origin: "CREATOR_DRAFT",
+        // The ROW OWNER, not the acting session user. They are the same here
+        // (the `findFirst` at the top matches on `userId`), but the credit
+        // belongs to whoever owns the post.
+        userId: post.userId,
+        // ⛳ THE FINAL campaign — `nextCampaignId` when THIS request is also
+        // reassigning it, else the row's own. Using `post.campaignId`
+        // unconditionally here (the pre-2026-08-12 shape) would charge/route
+        // a simultaneous campaign move against the OLD campaign's boost
+        // status instead of the one the post is actually about to belong to.
+        campaignId:
+          nextCampaignId !== undefined ? nextCampaignId : post.campaignId,
+        hasVideo: true,
+        hasTargets: true,
+        // ⛳ PER-PLATFORM PRICING (2026-08-12) — see `promotionTargetCount`
+        // above. Without this the promotion charge would default to 1
+        // credit regardless of how many platforms the row actually targets.
+        targetCount: promotionTargetCount,
+        // ⛳ THE HOLD, AND IT IS WHY THIS CHARGE IS NOT ALWAYS TAKEN HERE
+        // (2026-08-13). This was a hardcoded `true` while `reHoldForApproval`
+        // was still ~200 lines BELOW it, so an approval-gated premium finalize
+        // was DEBITED, landed PENDING_APPROVAL with no rail, and had its
+        // settlement suppressed by `legitimatelyDeferred` — then lost the money
+        // either way the hold resolved:
+        //   · the brand REJECTS → the reject branch writes only
+        //     `{ status: "REJECTED" }`; no refund path exists for a scheduled
+        //     post outside `refundUnplaceableScheduledPost`. Paid for nothing.
+        //   · the brand APPROVES after the campaign is un-boosted or the plan
+        //     lapses → the destination resolves `PUBLISH_QUEUE`, and
+        //     `recordScheduledPostPublishable` returns at its FIRST line
+        //     without charging AND without refunding. Paid premium, got free.
+        // `isChargeableScheduleIntent`s docblock (lib/scheduling/hooks.ts ~318)
+        // names both of those as the reason `willPublish` exists at all, and
+        // `POST /api/posts` has always passed `willPublish: !needsApproval`
+        // (app/api/posts/route.ts:686) — the identical business event was free
+        // there and billed here. A held post has no destination yet; it pays at
+        // `handleApprovalDecision` (lib/messaging/index.ts ~726), which resolves
+        // the rail from what is true THEN and charges NET under `FOR UPDATE`.
+        willPublish: !reHoldForApproval,
+        // ⛳ THE RAIL, AND IT IS WHAT MAKES THIS CHARGE NON-ZERO AT ALL.
+        //
+        // Until this line the intent omitted `premiumRail`, so
+        // `isPremiumRailIntent` was false for every promotion and this whole
+        // block charged NOTHING — correct while no UI could opt in, and a
+        // free partner rail the moment one could. `effectivePremiumRail` is
+        // the post-write value (this request's flag when the window is still
+        // open, else the row's), so the request that OPTS IN is the request
+        // that pays.
+        //
+        // The eligibility and Sheet-availability halves are NOT re-derived
+        // here — `recordScheduledPostPublishable` resolves the effective plan
+        // itself and routes through `resolvePublishRouting`, the same
+        // predicate the DESTINATION uses. A downgraded opt-in therefore
+        // costs nothing here AND lands on the publish queue there, which is
+        // the invariant that stops a creator paying for a rail they did not
+        // get.
+        premiumRail: effectivePremiumRail,
+        // ⛳ THE ONE DECISION. Supplying it stops this charge and the two
+        // `resolvePublishDestination` calls further down this same handler
+        // from each reading the plan independently — see
+        // `requestEffectivePlan` at the top of `patchHandler`.
+        plan: await requestEffectivePlan(),
+      };
+      const { charged } = await recordScheduledPostPublishable(
+        promotionIntent,
+        id,
+        // ⛳ THE RESOLVED RAIL — see `promotionDestination` above. The seam no
+        // longer decides this for itself.
+        promotionDestination,
+      );
+      // ⛳ ARM THE COMPENSATION — see `PromotionChargeReceipt` at the top of
+      // this file. From here to the handoff marker ~1,900 lines below, ANY
+      // non-2xx exit (or throw) hands the credits back, and only if the row
+      // reached no rail. `charged` is what keeps this honest: an "already paid"
+      // no-op must never arm it, or a failure here would refund a debit an
+      // EARLIER, still-live delivery is carrying.
+      if (charged) {
+        receipt.refundIfUnplaced = () =>
+          refundUnplaceableScheduledPost(promotionIntent, id, promotionDestination);
+      }
+    } catch (err) {
+      // Owner spec Q6: block, and hand the UI every number the buy-top-ups
+      // upsell needs as typed fields. Same shape as POST /api/posts.
+      if (isScheduleCreditsRefusedError(err)) {
+        return NextResponse.json(
+          {
+            error: err.message,
+            reason: err.reason,
+            requiredCredits: err.requiredCredits,
+            balanceCredits: err.balanceCredits,
+            shortfallCredits: err.shortfallCredits,
+            buyCreditsUrl: "/pricing",
+          },
+          { status: 402 },
+        );
+      }
+      throw err;
+    }
+  }
+
   // Bugbot (MEDIUM — "Campaign move leaves held posts stuck"): the SYMMETRIC
   // case of the re-hold gate. A creator can MOVE an already-HELD post
   // (PENDING_APPROVAL) onto a campaign that NO LONGER needs approval — an own
@@ -3181,13 +3260,27 @@ async function patchHandler(
     updated.description.startsWith("[Tutorial] ");
 
   // ⛳ THE BOUNDARY INVARIANT'S ONLY EXCEPTION LIST — see `PromotionChargeReceipt`
-  // at the top of this file. `reHoldForApproval` and `releaseFromHold` are both
-  // known by now (computed above); `isTutorialPost` just landed. All three name
+  // at the top of this file. All three inputs are known by now — and all three
+  // are read from the SAME values their own mechanisms use, which is the fix
+  // recorded below. All three name
   // an EXISTING mechanism that places (or intentionally never places) a charged
   // post — everything else that can leave `canEnqueue` false below is, by
   // construction, something `settlePromotionCharge` should attempt to unwind.
+  // ⛳ `isExistingTutorialPost`, NOT `isTutorialPost` (2026-08-13 — MONEY).
+  // These two predicates ask the same question of DIFFERENT SOURCES:
+  // `isExistingTutorialPost` reads `post.description` (the OLD value, what the
+  // CHARGE GATE `promotesToPublishable` used ~1,300 lines above);
+  // `isTutorialPost` reads `updated.description` (the NEW value). A PATCH that
+  // ADDED the `[Tutorial] ` prefix in the same request that promoted the row
+  // made them disagree, and the disagreement was worth real money: the charge
+  // gate saw a normal row and DEBITED, then this line saw a tutorial row and
+  // suppressed the settlement of that debit. Credits taken, no rail, no refund.
+  // An exception to the settlement invariant may only ever be derived from the
+  // SAME value the charge itself was gated on. (The 400 next to the tutorial
+  // 403 above now stops the two from diverging at the boundary as well; this is
+  // the half that stays correct even if that guard is ever relaxed.)
   receipt.legitimatelyDeferred =
-    isTutorialPost || reHoldForApproval || releaseFromHold;
+    isExistingTutorialPost || reHoldForApproval || releaseFromHold;
 
   // Auto Feedback re-hold (Codex F2): when a re-queue RE-ENTERED
   // PENDING_APPROVAL (reHoldForApproval), the post is HELD again — it must NOT
