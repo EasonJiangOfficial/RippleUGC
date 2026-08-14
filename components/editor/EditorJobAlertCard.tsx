@@ -110,7 +110,13 @@ export function EditorJobAlertCard() {
           <Inbox className="h-5 w-5" />
         </div>
 
-        <div className="min-w-0 flex-1">
+        {/* basis-64, not bare flex-1: with `min-w-0 flex-1` alone this block
+            shrinks toward zero instead of wrapping, so at 390px the headline
+            broke onto four lines beside a squeezed button. A basis makes the
+            row run out of space and send the link to its own line, which is
+            what flex-wrap is here for. Desktop is unchanged — flex-1 still
+            grows past the basis whenever there is room. */}
+        <div className="min-w-0 flex-1 basis-64">
           <p className="text-base font-semibold text-themed">{headline}</p>
           <p className="mt-0.5 text-xs text-themed-muted">{detail}</p>
         </div>
