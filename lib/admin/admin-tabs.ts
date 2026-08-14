@@ -34,6 +34,9 @@ export const ADMIN_TABS = [
   "system-health",
   "ultra-managed",
   "editors",
+  // Ripple's own editor-training course (owner 2026-08-14). Authored here,
+  // watched at /editor/course.
+  "editor-course",
 ] as const;
 
 export type AdminTab = (typeof ADMIN_TABS)[number];

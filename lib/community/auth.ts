@@ -19,6 +19,8 @@ import { prisma } from "@/lib/prisma";
 import { requireOrgSession } from "@/lib/brand-auth";
 import { COMMUNITY_ORG_TYPE } from "@/lib/community/gating";
 import { canManageTeamInvites } from "@/lib/team/invite-link-http";
+import { requireAdmin } from "@/lib/admin-auth";
+import { getOrCreatePlatformOrg } from "@/lib/platform-org";
 
 type TeamRole = "OWNER" | "MANAGER";
 
@@ -162,6 +164,43 @@ function orgLeaderError(error: NextResponse): OrgLeaderError {
 }
 
 /**
+ * A platform ADMIN acting on THE Ripple platform org, or null for everyone else.
+ * See the call site in {@link requireOrgLeader} for why this exists and why it
+ * cannot widen anyone's reach.
+ */
+async function resolvePlatformOrgForAdmin(): Promise<OrgLeaderSuccess | null> {
+  // FAIL-CLOSED on a throw, not just on a refusal. This runs on a request that
+  // has ALREADY been refused, so its only jobs are "upgrade an admin" or "stay
+  // out of the way" — turning someone else's clean 401/403 into a 500 (a
+  // missing request scope, a session-store blip) is never acceptable.
+  const { userId, error } = await requireAdmin().catch(() => ({
+    userId: null,
+    error: true as const,
+  }));
+  if (error || !userId) return null;
+
+  // The single "which org is Ripple?" decision (lib/platform-org.ts). Creation
+  // is lazy and one-time; in practice the row already exists — every global
+  // editor is seated in it by `ensurePlatformEditorSeat`.
+  const platform = await getOrCreatePlatformOrg(prisma);
+  const row = await prisma.user.findUnique({
+    where: { id: platform.id },
+    select: { orgType: true, brandName: true, roadmapEnabled: true },
+  });
+
+  return {
+    userId,
+    orgId: platform.id,
+    orgName: row?.brandName ?? null,
+    orgType: row?.orgType ?? "BRAND",
+    teamRole: "OWNER",
+    // Same fail-closed default as the normal path.
+    roadmapEnabled: row?.roadmapEnabled ?? false,
+    error: null,
+  };
+}
+
+/**
  * Resolve the acting org-leader for the SHARED Course + Roadmap surfaces, which
  * are available to BOTH community and brand orgs.
  *
@@ -180,6 +219,29 @@ function orgLeaderError(error: NextResponse): OrgLeaderError {
 export async function requireOrgLeader(): Promise<OrgLeaderResult> {
   const org = await requireOrgSession();
   if (org.error) {
+    // PLATFORM ADMIN → THE RIPPLE ORG (owner, 2026-08-14: the editor-training
+    // course). A platform admin owns no org and holds no team seat, so
+    // `requireOrgSession` refuses them — which would leave the editor course
+    // with no author. Rather than fork admin-only copies of eight course
+    // handlers, authorization is EXTENDED here: the ONE shared guard resolves
+    // "Ripple" for an admin, and every route keeps its single `brandId`-scoped
+    // query untouched.
+    //
+    // Cannot widen anyone's reach:
+    //   - it runs ONLY on a request that already 401/403'd, so no existing
+    //     caller's result changes;
+    //   - it returns the PLATFORM org id and nothing else, so an admin reaches
+    //     Ripple's own content and never a customer org's through this path;
+    //   - staff-only seats (EDITOR/HEAD_EDITOR/VA) are refused by
+    //     `requireOrgSession` and are not admins, so an editor still cannot
+    //     mutate the course they are meant to watch.
+    //
+    // `requireAdmin` reads the RAW session, so an admin who is "logged in as"
+    // an org still resolves that org above (this branch is unreachable for
+    // them); logged in as a creator they land on Ripple, which is what an admin
+    // is entitled to see anyway.
+    const asPlatformAdmin = await resolvePlatformOrgForAdmin();
+    if (asPlatformAdmin) return asPlatformAdmin;
     return orgLeaderError(org.error);
   }
 

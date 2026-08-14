@@ -47,6 +47,9 @@ export async function GET(
   // a non-member never learns the block state. See lib/org/member-blocks.ts.
   const { error } = await requireCommunityMember(lesson.module.course.brandId, {
     block: "course",
+    // The Ripple editor-training course lives on the platform org; approved
+    // editors are its members. No-op for every other org id.
+    allowPlatformEditor: true,
   });
   if (error) {
     // J3-2: collapse EVERY 404 requireCommunityMember can return into the SAME
