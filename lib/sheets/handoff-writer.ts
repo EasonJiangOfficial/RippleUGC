@@ -140,6 +140,17 @@ export const HANDOFF_SHEET_HEADER_ROW = [
 /** The prefix a retracted row's status cell carries. Pinned so a test can read it. */
 export const HANDOFF_ROW_SUPERSEDED = "SUPERSEDED";
 
+/**
+ * The prefix for the OTHER reason a row stops being true: the post left the
+ * schedule entirely — cancelled, deleted, sent back for approval, or stripped of
+ * its video. `SUPERSEDED` says "publish the newer row instead"; this one says
+ * "there is no newer row, do not publish this at all".
+ *
+ * Both are non-blank, so column M's contract ("blank = live") is unchanged and a
+ * staff member who only reads the first word still gets the right answer.
+ */
+export const HANDOFF_ROW_RETRACTED = "RETRACTED";
+
 const POSTED_AT_COLUMN =
   HANDOFF_SHEET_COLUMNS.length +
   HANDOFF_SHEET_STAFF_COLUMNS.indexOf("Posted at (UTC)");
@@ -162,6 +173,12 @@ export type HandoffFailureKind =
    * on the RESULT. An exception here skipped both.
    */
   | "DB_UNAVAILABLE"
+  /**
+   * A STAFF MEMBER HAS ALREADY PUBLISHED THIS POST, and the caller is asking for
+   * a row at a slot that is not the one they answered. Refused, never appended —
+   * see the guard in {@link appendScheduledPostRow}.
+   */
+  | "ALREADY_PUBLISHED"
   | SheetsFailureKind;
 
 export type HandoffResult =
@@ -563,20 +580,57 @@ export async function appendScheduledPostRow(args: {
     return { ok: true, updatedRange: "", alreadyPresent: true };
   }
 
+  // ═══ A HUMAN HAS ALREADY PUBLISHED THIS VIDEO — NEVER ASK THEM AGAIN ══════
+  // The window needs no concurrency and no exotic timing: staff publish the T0
+  // row and fill "Posted at"; the write-back runs on a 60s tick, so for up to a
+  // minute the database still reads SCHEDULED / SHEET_WRITTEN. A creator
+  // dragging the post to T1 inside that minute reached here, and the retract
+  // below CORRECTLY skipped the answered row (their answer is the only record
+  // that the post went out) — and then this function appended a second live row
+  // anyway. Staff hold a fresh instruction to publish the same video again.
+  //
+  // The answered row is right here in `existing.value`; it was simply never
+  // consulted. Refusing is the only safe answer: a second instruction in front
+  // of a human is not undoable, and the caller can still tell the creator the
+  // truth. The post stays SHEET_PENDING, so the recovery sweep re-reads the
+  // Sheet each tick and refuses again — surfacing as SHEET_HANDOFF_PENDING_STALE
+  // for a human to reconcile, which is exactly what that alert is for.
+  //
+  // Rows at the LIVE key are already handled above (`alreadyPresent`), so this
+  // only ever fires for a slot staff are not being asked about. `rippleStatus`
+  // is deliberately NOT part of the test: a row someone published DESPITE a
+  // retraction is still a published video.
+  const answered = existing.value.find(
+    (row) => row.postId === post.id && row.key !== key && row.postedAt.length > 0,
+  );
+  if (answered) {
+    return {
+      ok: false,
+      kind: "ALREADY_PUBLISHED",
+      error:
+        `Post ${postId} was ALREADY PUBLISHED by staff — sheet row ` +
+        `${answered.rowNumber} carries "Posted at (UTC)" = ${answered.postedAt} ` +
+        `for the ${answered.scheduledAt} slot. Nothing was appended: a second ` +
+        `live row would have the same video published twice. Reconcile row ` +
+        `${answered.rowNumber} by hand; the post is not re-schedulable.`,
+    };
+  }
+
   // ═══ RETRACT THE ROWS THIS POST NO LONGER HAS ════════════════════════════
   // A reschedule appends a row for the NEW slot; without this the OLD row sat
   // in the queue reading the old time, blank "Posted at", and staff published
   // both. Anything staff have already answered is left exactly as it is — the
   // marker would be a lie, and their answer is the only record that the post
   // went out.
-  const retracted = await retractSupersededRows({
+  const retracted = await retractLiveRows({
     config,
     accessToken,
     postId: post.id,
-    liveKey: key,
-    liveSlot: post.scheduledAt,
+    exceptKey: key,
     rows: existing.value,
-    now,
+    note:
+      `${HANDOFF_ROW_SUPERSEDED} ${now.toISOString()} — do NOT publish this ` +
+      `row; this post moved to ${post.scheduledAt.toISOString()}.`,
   });
   // Fail CLOSED: a stale row we could not retract plus a new row we did append
   // is the double-post this whole function exists to prevent. The post stays
@@ -665,48 +719,118 @@ function dbUnavailable(
 }
 
 /**
- * Mark every LIVE row this post has at a slot it no longer holds, so staff stop
- * seeing an instruction that is no longer true.
+ * Mark every LIVE row this post has, so staff stop seeing an instruction that is
+ * no longer true.
  *
  * Writes the Ripple-owned status column (M) and nothing else — never K or L,
  * which the write-back reads. Rows a staff member has already answered, and
- * rows already retracted, are left untouched.
+ * rows already retracted, are left untouched: their answer is the only record
+ * that the post went out, and overwriting it would be a lie.
  *
- * ponytail: only the RE-HANDOFF path retracts. A post CANCELLED while
- * SHEET_WRITTEN still sits in the staff queue forever — the same one call fixes
- * it, but its only caller is the cancel handler in `app/api/posts/[id]/route.ts`
- * (owned elsewhere this wave), so wire it there.
+ * `exceptKey` is the row the caller is keeping — the slot it is about to append,
+ * or absent when the post is leaving the schedule altogether.
  */
-async function retractSupersededRows(args: {
+async function retractLiveRows(args: {
   config: HandoffSheetConfig;
   accessToken: string;
   postId: string;
-  liveKey: string;
-  liveSlot: Date;
   rows: readonly HandoffSheetStaffRow[];
-  now: Date;
+  note: string;
+  exceptKey?: string;
 }): Promise<SheetsResult<number>> {
-  const { config, accessToken, postId, liveKey, liveSlot, rows, now } = args;
+  const { config, accessToken, postId, rows, note, exceptKey } = args;
   const column = columnLetter(RIPPLE_STATUS_COLUMN);
   let marked = 0;
 
   for (const row of rows) {
-    if (row.postId !== postId || row.key === liveKey) continue;
+    if (row.postId !== postId || row.key === exceptKey) continue;
     if (row.rippleStatus.length > 0 || row.postedAt.length > 0) continue;
 
     const written = await updateHandoffSheetRange(
       config,
       accessToken,
       `${config.tab}!${column}${row.rowNumber}`,
-      [
-        [
-          `${HANDOFF_ROW_SUPERSEDED} ${now.toISOString()} — do NOT publish this ` +
-            `row; this post moved to ${liveSlot.toISOString()}.`,
-        ],
-      ],
+      [[note]],
     );
     if (!written.ok) return written;
     marked += 1;
   }
   return { ok: true, value: marked };
+}
+
+/** What {@link retractHandoffSheetRowsForPost} answers. */
+export type HandoffRetractionResult =
+  | {
+      readonly ok: true;
+      /** How many LIVE rows were marked. `0` is a legitimate answer. */
+      readonly retracted: number;
+    }
+  | {
+      readonly ok: false;
+      readonly kind: HandoffFailureKind;
+      readonly error: string;
+      /** Present only for NOT_CONFIGURED. */
+      readonly missing?: readonly string[];
+    };
+
+/**
+ * ═══ THE KILL SWITCH FOR THE HUMAN RAIL ════════════════════════════════════
+ *
+ * The machine rail has TWO independent locks on a post that must not go out —
+ * the `publishHandoff` marker and a null `publishJobId` — and
+ * `lib/sheets/handoff-recovery.ts` even refuses to PLACE a cancelled
+ * `SHEET_PENDING` row. `SHEET_WRITTEN` had no analog at all: every exit path of
+ * a handed-off post (cancel, hard delete, re-hold for approval, video detach)
+ * left its Sheet row LIVE with a blank `rippleStatus`, so a human published a
+ * post the creator had withdrawn — to their real audience, irreversibly. The
+ * write-back at `lib/sheets/handoff-writeback.ts` already calls that outcome
+ * "a real incident", but only detects it after the fact.
+ *
+ * This is the before-the-fact half, and it is the SAME write
+ * {@link retractLiveRows} already performed for a reschedule — it simply had no
+ * entry point that a route could call.
+ *
+ * ⛔ NEVER REPORT SUCCESS FOR A RETRACTION THAT DID NOT HAPPEN. Every failure
+ * comes back as a kind the caller must react to (alert, and refuse the
+ * irreversible half of the exit); an `ok: true` here means Google acknowledged
+ * every write. NOT_CONFIGURED is a FAILURE, not a shrug: a `SHEET_WRITTEN` row
+ * only exists because the Sheet WAS configured when it was appended, so an
+ * unconfigured service holding one means the row is stranded and live.
+ */
+export async function retractHandoffSheetRowsForPost(
+  postId: string,
+  reason: string,
+  now: Date = new Date(),
+): Promise<HandoffRetractionResult> {
+  const config = getHandoffSheetConfig();
+  if (!config.configured) {
+    return {
+      ok: false,
+      kind: "NOT_CONFIGURED",
+      missing: config.missing,
+      error:
+        `The staff handoff Sheet is not configured on this service ` +
+        `(${config.missing.join(", ")} missing or blank), so post ${postId}'s ` +
+        `row could NOT be retracted. If a row exists it is still LIVE and staff ` +
+        `may publish it. Set ${HANDOFF_SHEET_ENV_VARS.join(" / ")} and retry.`,
+    };
+  }
+
+  const token = await getHandoffAccessToken(config.value);
+  if (!token.ok) return token;
+
+  // A failed read is "we do not know", never "there is no row" — the same rule
+  // the append path states. Not knowing must never look like a retraction.
+  const rows = await fetchHandoffSheetRows(config.value, token.value);
+  if (!rows.ok) return rows;
+
+  const marked = await retractLiveRows({
+    config: config.value,
+    accessToken: token.value,
+    postId,
+    rows: rows.value,
+    note: `${HANDOFF_ROW_RETRACTED} ${now.toISOString()} — do NOT publish this row; ${reason}`,
+  });
+  if (!marked.ok) return marked;
+  return { ok: true, retracted: marked.value };
 }
