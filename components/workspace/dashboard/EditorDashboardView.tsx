@@ -22,6 +22,7 @@ import { WorkspacePersonBreakdown } from "./WorkspacePersonBreakdown";
 import { WorkspaceActivityFeed } from "./WorkspaceActivityFeed";
 import { WorkspaceQueueBars } from "./WorkspaceQueueBars";
 import { ReadOnlyPostDetail } from "@/components/posts/ReadOnlyPostDetail";
+import { EditorJobAlertCard } from "@/components/editor/EditorJobAlertCard";
 import type { ViewerPlannerPost } from "@/lib/planner/viewer-post";
 import type { EditorDashboardResponse, WorkspaceActivityItem } from "./types";
 import { formatDurationMs, greeting } from "./format";
@@ -212,6 +213,11 @@ export function EditorDashboardView({ initialData = null }: EditorDashboardViewP
         description="Your editing workspace: throughput and queue at a glance."
         actions={<WorkspacePeriodTabs value={period} onChange={setPeriod} />}
       />
+
+      {/* Marketplace work waiting on this editor. Self-hiding (renders null
+          while unknown, on error, and for an editor whose scope reaches
+          nothing), so it never displaces the tiles below with a wrong number. */}
+      <EditorJobAlertCard />
 
       <WorkspaceOverviewTiles tiles={overviewTiles} loading={loading} columns={7} />
 
