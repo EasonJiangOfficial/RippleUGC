@@ -221,6 +221,18 @@ export async function removeCreatorFromOrg(
     //     no warmup work left to strand.
     await cleanupCreatorPoolTasks(tx, { creatorUserId: creatorId, brandId: orgId });
 
+    // 4c. (U09) Drop this org's per-creator EditorAssignment rows. The creator's
+    //     User survives a removal, so the schema's onDelete cascade never fires
+    //     and the assignment outlives the membership. The leader reads now
+    //     intersect with BrandMembership so a leftover row cannot leak, but the
+    //     row itself is meaningless once the creator is off the roster — and it
+    //     re-arms the moment a future read forgets the intersection.
+    //     ORG-SCOPED: an assignment the creator holds with another org is
+    //     untouched. Side-effect teardown — not part of the reported counts.
+    await tx.editorAssignment.deleteMany({
+      where: { brandId: orgId, creatorUserId: creatorId },
+    });
+
     // 5. Bidirectional inspiration cleanup, scoped to this org.
     const removedInspirationSources = await cleanupBrandInspiration(
       tx,
