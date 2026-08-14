@@ -92,7 +92,10 @@ export default function EditorLayout({ children }: { children: React.ReactNode }
   );
   const assigneeNav = useMemo<WorkspaceAssigneeNavConfig>(
     () => ({
-      sectionLabel: "Assigned clients",
+      // Owner, verbatim: "it should be your clients not students" — this is
+      // the NAV section label specifically (distinct from the dashboard
+      // card's "Assigned clients" heading, which is a separate string).
+      sectionLabel: "Your clients",
       listEndpoint: "/api/editor/videos",
       responseKey: "students",
       hrefFor: (id) => `/editor/${id}`,
@@ -131,6 +134,11 @@ export default function EditorLayout({ children }: { children: React.ReactNode }
         homeHref={EDITOR_HOME}
         navItems={navItems}
         assigneeNav={assigneeNav}
+        // Owner: the client list is reference material and belongs after the
+        // page links, not above them. EDITOR-ONLY — the prop defaults to
+        // "top" so VA (app/va/layout.tsx, which does not pass this) is
+        // unaffected.
+        assigneeNavPosition="bottom"
       >
         {children}
       </WorkspaceShell>

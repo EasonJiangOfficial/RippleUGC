@@ -99,8 +99,13 @@ export interface EditorDashboardResponse {
    * Optional so pre-existing fixtures that predate the field still type-check.
    */
   hasOrgRelationship?: boolean;
-  /** Editor's own earnings accrued in the requested period, whole cents. */
-  earnedCents30d?: number;
+  /**
+   * Editor's own earnings accrued in the SELECTED period (whatever `period`
+   * above is — 7d/30d/90d), whole cents. Named for-period, not "30d": a
+   * fixed name here is what let the tile label go stale independent of the
+   * actual window in a prior version.
+   */
+  earnedCentsForPeriod?: number;
 }
 
 /*

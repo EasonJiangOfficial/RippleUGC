@@ -17,6 +17,7 @@ import { Spinner } from "@/components/ui/Spinner";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { AssignedPersonGrid } from "@/components/workspace/AssignedPersonGrid";
 import { PlannerViewerBoard } from "@/components/posts/PlannerViewerBoard";
+import { ScheduledPostsPagination } from "@/components/posts/ScheduledPostsPagination";
 import type { WorkspacePeriod } from "@/lib/workspace/period";
 import { formatCredits } from "@/lib/credits/cash-value";
 import { WorkspacePeriodTabs } from "./WorkspacePeriodTabs";
@@ -55,6 +56,10 @@ function formatAvgRevisions(value: number | null | undefined): string {
   return value.toFixed(1);
 }
 
+// Owner: the activity feed ran ~10 rows off the page unbroken. Reuses the
+// repo's existing pager (ScheduledPostsPagination) rather than a second one.
+const ACTIVITY_PAGE_SIZE = 5;
+
 export interface EditorDashboardViewProps {
   /** Optional injected data for tests / storybook. */
   initialData?: EditorDashboardResponse | null;
@@ -71,12 +76,17 @@ export function EditorDashboardView({ initialData = null }: EditorDashboardViewP
   const [hasOrgRelationship, setHasOrgRelationship] = useState(
     initialData?.hasOrgRelationship ?? false,
   );
-  const [earnedCents30d, setEarnedCents30d] = useState(
-    initialData?.earnedCents30d ?? 0,
+  // NOT "30d" — this is whatever `period` is currently selected (7d/30d/90d).
+  // A prior version hardcoded the tile label to "Earned (30d)" while the
+  // VALUE correctly followed the selector, so a 7-day or 90-day figure
+  // rendered under a false "30d" label (caught in independent review).
+  const [earnedCentsForPeriod, setEarnedCentsForPeriod] = useState(
+    initialData?.earnedCentsForPeriod ?? 0,
   );
   const [loading, setLoading] = useState(!initialData);
   const [error, setError] = useState<string | null>(null);
   const [selectedPost, setSelectedPost] = useState<ViewerPlannerPost | null>(null);
+  const [activityPage, setActivityPage] = useState(1);
 
   // Requirement H: an activity row click opens the SAME read-only detail as the
   // planner board — reusing the money-free viewer, not a bespoke one. Only rows
@@ -120,7 +130,7 @@ export function EditorDashboardView({ initialData = null }: EditorDashboardViewP
             avgRevisionsPerVideo?: number | null;
           };
           hasOrgRelationship?: boolean;
-          earnedCents30d?: number;
+          earnedCentsForPeriod?: number;
         };
         const p = perfData.performance;
         const inEditing = studentList.reduce((n, s) => n + s.videos.length, 0);
@@ -147,16 +157,20 @@ export function EditorDashboardView({ initialData = null }: EditorDashboardViewP
           queue: [{ label: "Not started editing", count: inEditing }],
           activity: [],
           hasOrgRelationship: perfData.hasOrgRelationship,
-          earnedCents30d: perfData.earnedCents30d,
+          earnedCentsForPeriod: perfData.earnedCentsForPeriod,
         };
       }
 
       setDashboard(dash);
       setStudents(studentList);
+      // A new period fetch is a new activity list — start back at page 1
+      // rather than stranding the viewer on a page number the new data may
+      // not have.
+      setActivityPage(1);
       setHasOrgRelationship(
         dash.hasOrgRelationship ?? videosData.hasOrgRelationship ?? false,
       );
-      setEarnedCents30d(dash.earnedCents30d ?? 0);
+      setEarnedCentsForPeriod(dash.earnedCentsForPeriod ?? 0);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Something went wrong");
     } finally {
@@ -198,22 +212,35 @@ export function EditorDashboardView({ initialData = null }: EditorDashboardViewP
         tone: "ok" as const,
       },
       // Every other tile is throughput; this is the one money figure an
-      // editor actually cares about, same 30-day window as "Videos edited".
-      // Reuses `formatCredits` (1 credit = $1.00, lib/credits/cash-value.ts)
-      // rather than a second cents→string formatter.
+      // editor actually cares about, same window as every other tile on this
+      // band. The label follows `period` (7d/30d/90d) — NEVER hardcoded —
+      // because the VALUE already does (it's fetched with `?period=${period}`),
+      // and a fixed "30d" label lying about a 7- or 90-day figure is exactly
+      // the bug independent review caught. Reuses `formatCredits` (1 credit =
+      // $1.00, lib/credits/cash-value.ts) rather than a second formatter.
       {
-        label: "Earned (30d)",
-        value: `$${formatCredits(earnedCents30d)}`,
+        label: `Earned (${period})`,
+        value: `$${formatCredits(earnedCentsForPeriod)}`,
         icon: DollarSign,
       },
     ];
-  }, [dashboard, hasOrgRelationship, earnedCents30d]);
+  }, [dashboard, hasOrgRelationship, earnedCentsForPeriod, period]);
   // 7 or 8 tiles depending on the org gate. 8 divides evenly at every
   // WorkspaceOverviewTiles breakpoint (2/4/8), so the org case never shows a
   // ragged row; the no-org 7-tile case still can at the 2- and 4-col
   // breakpoints, which is exactly what WorkspaceOverviewTiles' hairline-fill
   // container (not a per-tile hardcoded border) closes regardless of count.
   const overviewColumns: 7 | 8 = overviewTiles.length === 8 ? 8 : 7;
+
+  const activity = dashboard?.activity ?? [];
+  // Honest count: derived from the ACTUAL array length every render, never a
+  // stored/estimated total.
+  const activityPageCount = Math.max(1, Math.ceil(activity.length / ACTIVITY_PAGE_SIZE));
+  const clampedActivityPage = Math.min(activityPage, activityPageCount);
+  const pagedActivity = activity.slice(
+    (clampedActivityPage - 1) * ACTIVITY_PAGE_SIZE,
+    clampedActivityPage * ACTIVITY_PAGE_SIZE,
+  );
 
   const people = useMemo(
     () =>
@@ -265,10 +292,13 @@ export function EditorDashboardView({ initialData = null }: EditorDashboardViewP
           loading={loading}
         />
         <WorkspacePersonBreakdown
-          title="By student"
+          title="By client"
           rows={dashboard?.byStudent ?? []}
           loading={loading}
-          emptyMessage="No assigned students yet"
+          // Deliberately NOT "No clients assigned yet" — that string is the
+          // assigned-clients CARD's empty title below, and this panel is
+          // throughput (edit activity), not the relationship declaration.
+          emptyMessage="No client activity yet"
         />
       </div>
 
@@ -281,11 +311,19 @@ export function EditorDashboardView({ initialData = null }: EditorDashboardViewP
           bars={dashboard?.queue ?? []}
           loading={loading}
         />
-        <WorkspaceActivityFeed
-          items={dashboard?.activity ?? []}
-          loading={loading}
-          onSelect={onSelectActivity}
-        />
+        <div className="space-y-2">
+          <WorkspaceActivityFeed
+            items={pagedActivity}
+            loading={loading}
+            onSelect={onSelectActivity}
+          />
+          <ScheduledPostsPagination
+            page={clampedActivityPage}
+            pageCount={activityPageCount}
+            onPageChange={setActivityPage}
+            ariaLabel="Recent activity pagination"
+          />
+        </div>
       </div>
 
       <ReadOnlyPostDetail

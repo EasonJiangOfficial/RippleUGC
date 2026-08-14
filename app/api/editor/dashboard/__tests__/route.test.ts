@@ -120,7 +120,7 @@ describe("GET /api/editor/dashboard", () => {
     });
     expect(body.activity[0].post.id).toBe("post-1");
     expect(body.hasOrgRelationship).toBe(true);
-    expect(body.earnedCents30d).toBe(3150);
+    expect(body.earnedCentsForPeriod).toBe(3150);
     expect(mockGetEditorDashboard).toHaveBeenCalledWith(
       "ed1",
       ["cA"],

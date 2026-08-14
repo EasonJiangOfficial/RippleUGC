@@ -67,6 +67,15 @@ import {
 
 export type { WorkspaceAssigneeNavConfig };
 
+/**
+ * Where the assignee list renders relative to `navItems`. "top" (the
+ * pre-existing, still-default position — VA) puts it above the page links;
+ * "bottom" (editor) puts it after them, since a reference list should not
+ * push primary navigation down/off-screen. This is the ONE ordering
+ * authority — a caller sets the prop, nobody reorders via CSS.
+ */
+export type WorkspaceAssigneeNavPosition = "top" | "bottom";
+
 export interface WorkspaceNavItem {
   name: string;
   href: string;
@@ -82,6 +91,8 @@ interface WorkspaceSidebarContentProps {
   navItems: readonly WorkspaceNavItem[];
   /** Optional nested assignee list (students / creators). */
   assigneeNav?: WorkspaceAssigneeNavConfig;
+  /** @default "top" */
+  assigneeNavPosition?: WorkspaceAssigneeNavPosition;
   onNavigate?: () => void;
   /** Toggles the desktop icon-rail collapse (desktop shell only). */
   onToggleCollapse?: () => void;
@@ -96,6 +107,7 @@ export const WorkspaceSidebarContent = ({
   homeHref,
   navItems,
   assigneeNav,
+  assigneeNavPosition = "top",
   onNavigate,
   onToggleCollapse,
   collapsed = false,
@@ -252,8 +264,13 @@ export const WorkspaceSidebarContent = ({
         <LayoutGroup>
           {/* Nested assignee (students/creators) list — hidden in the icon rail
               (it is a labeled expandable sub-list with no icon-only form). It is
-              reachable by expanding the sidebar. */}
-          {assigneeNav && !collapsed && (
+              reachable by expanding the sidebar. Position is the caller's
+              call (assigneeNavPosition), not CSS order: "top" (default, VA)
+              renders it here; "bottom" (editor) renders it after the page
+              links below. When hidden (the assignee list's own `shouldShow`
+              gate, or simply omitted), this renders nothing — no reserved
+              gap or divider at either position. */}
+          {assigneeNav && !collapsed && assigneeNavPosition === "top" && (
             <WorkspaceAssigneeNav
               {...assigneeNav}
               onNavigate={onNavigate}
@@ -319,6 +336,12 @@ export const WorkspaceSidebarContent = ({
               linkEl
             );
           })}
+          {assigneeNav && !collapsed && assigneeNavPosition === "bottom" && (
+            <WorkspaceAssigneeNav
+              {...assigneeNav}
+              onNavigate={onNavigate}
+            />
+          )}
         </LayoutGroup>
 
         {!collapsed && (canEnableCreator || canSwitchToCreator || canDisableCreator) && (
@@ -487,6 +510,8 @@ interface WorkspaceSidebarProps {
   homeHref: string;
   navItems: readonly WorkspaceNavItem[];
   assigneeNav?: WorkspaceAssigneeNavConfig;
+  /** @default "top" */
+  assigneeNavPosition?: WorkspaceAssigneeNavPosition;
   onToggleCollapse?: () => void;
   collapsed?: boolean;
 }
@@ -496,6 +521,7 @@ export const WorkspaceSidebar = ({
   homeHref,
   navItems,
   assigneeNav,
+  assigneeNavPosition,
   onToggleCollapse,
   collapsed = false,
 }: WorkspaceSidebarProps) => {
@@ -511,6 +537,7 @@ export const WorkspaceSidebar = ({
         homeHref={homeHref}
         navItems={navItems}
         assigneeNav={assigneeNav}
+        assigneeNavPosition={assigneeNavPosition}
         onToggleCollapse={onToggleCollapse}
         collapsed={collapsed}
       />

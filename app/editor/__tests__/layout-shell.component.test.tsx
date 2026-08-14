@@ -68,9 +68,10 @@ describe("EditorLayout", () => {
       "data-role",
       "Editor",
     );
-    // Renamed from "Your students" (owner: "asigned clients" — the correct
-    // spelling is "Assigned clients").
-    expect(screen.getByText("Assigned clients")).toBeInTheDocument();
+    // Renamed from "Your students" — owner, verbatim: "it should be your
+    // clients not students" (the NAV section label specifically; the
+    // dashboard card uses the separate "Assigned clients" string).
+    expect(screen.getByText("Your clients")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Dashboard" })).toHaveAttribute(
       "href",
       "/editor/dashboard",

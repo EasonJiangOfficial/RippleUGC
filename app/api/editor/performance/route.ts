@@ -8,9 +8,9 @@ export async function GET(req: Request) {
   if (error) return error;
   const period = new URL(req.url).searchParams.get("period") ?? "30d";
   const since = period === "7d" ? subDays(new Date(), 7) : period === "90d" ? subDays(new Date(), 90) : subDays(new Date(), 30);
-  const [performance, earnedCents30d] = await Promise.all([
+  const [performance, earnedCentsForPeriod] = await Promise.all([
     getEditorSelfPerformance(userId, creatorUserIds, { since }),
     getEditorEarningsTotalSince(userId, since),
   ]);
-  return NextResponse.json({ performance, period, hasOrgRelationship, earnedCents30d });
+  return NextResponse.json({ performance, period, hasOrgRelationship, earnedCentsForPeriod });
 }

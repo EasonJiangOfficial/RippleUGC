@@ -88,7 +88,7 @@ export async function GET(req: Request) {
   // — that module is explicitly MONEY-FREE by contract (see its header). The
   // route composing the money-visible response is the right seam for a money
   // field, not the money-free data layer it calls.
-  const [dashboard, earnedCents30d] = await Promise.all([
+  const [dashboard, earnedCentsForPeriod] = await Promise.all([
     getEditorDashboard(userId, creatorUserIds, { since, period }),
     getEditorEarningsTotalSince(userId, since),
   ]);
@@ -96,6 +96,6 @@ export async function GET(req: Request) {
   return NextResponse.json({
     ...toResponse(dashboard),
     hasOrgRelationship,
-    earnedCents30d,
+    earnedCentsForPeriod,
   });
 }

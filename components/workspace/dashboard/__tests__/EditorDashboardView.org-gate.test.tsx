@@ -11,7 +11,8 @@
  *   - an editor with NO org relationship sees NEITHER — absent, not an
  *     empty card / a zeroed tile;
  *   - no surviving "Your students" / "No students assigned yet" copy;
- *   - the merged-in "Earned (30d)" tile renders a currency-formatted figure.
+ *   - the merged-in "Earned" tile renders a currency-formatted figure with a
+ *     label that names the actual selected period.
  */
 import { describe, it, expect, vi, afterEach } from "vitest";
 import { render, screen, waitFor, cleanup } from "@testing-library/react";
@@ -78,7 +79,7 @@ function stubFetch(hasOrgRelationship: boolean) {
             queue: [],
             activity: [],
             hasOrgRelationship,
-            earnedCents30d: 3150,
+            earnedCentsForPeriod: 3150,
           }),
         } as Response;
       }

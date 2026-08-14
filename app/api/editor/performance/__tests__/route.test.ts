@@ -53,7 +53,7 @@ describe("GET /api/editor/performance", () => {
     expect(body.period).toBe("30d");
     expect(body.performance.videosEdited).toBe(3);
     expect(body.hasOrgRelationship).toBe(false);
-    expect(body.earnedCents30d).toBe(0);
+    expect(body.earnedCentsForPeriod).toBe(0);
     expect(mockGetEditorSelfPerformance).toHaveBeenCalledWith(
       "ed1",
       ["cA"],
