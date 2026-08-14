@@ -61,6 +61,10 @@ function defaultSiteSettings(): SiteSettings {
     // PayPal payouts platform-wide, which is exactly the regression the owner
     // ruled out when they asked for a kill switch and not a launch gate.
     paypalAllSendsEnabled: true,
+    // Platform kill switch for Discord trending-video drops (U6 owns the
+    // getter; U1 owns this schema default). Mirrors the schema
+    // `@default(false)` — off until an admin opts in (plan §1.2, §7).
+    trendingDropsEnabled: false,
     payoutLaunchAllowlist: [],
     // Platform default for cycle payout maturity (pay stack 3) — CYCLE_ONLY
     // is the byte-identical-to-today behavior; new brand campaigns opt in
