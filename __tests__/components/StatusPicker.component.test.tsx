@@ -261,3 +261,91 @@ describe('<StatusPicker /> — a hover-opened (unpinned) menu must not hijack ke
     expect(onSelect).toHaveBeenCalledWith('FILMING');
   });
 });
+
+describe('<StatusPicker /> — a hover-opened (unpinned) menu must not hijack Escape', () => {
+  // #1302 gated Arrow/Enter on `pinnedRef`, but left the Escape branch ABOVE
+  // that guard — it ran unconditionally whenever `isOpen`, including a menu
+  // opened merely by a pointer resting on the trigger for 140ms. Two
+  // consequences: (1) it steals focus from whatever the user was actually
+  // interacting with, and (2) its unconditional `preventDefault()` marks the
+  // event handled, so an outer Escape consumer (a modal, a slideout) never
+  // sees it. Neither should happen for a menu the user never asked to open.
+
+  it('hover-open, focus elsewhere, Escape closes the menu WITHOUT moving focus to the trigger', async () => {
+    const user = userEvent.setup();
+    render(
+      <div>
+        <input data-testid="elsewhere" />
+        <StatusPicker current="NOT_STARTED" onSelect={() => {}}>
+          <span>Not started</span>
+        </StatusPicker>
+      </div>,
+    );
+
+    await user.hover(screen.getByRole('button'));
+    await waitFor(() => expect(screen.getByRole('menu')).toBeInTheDocument());
+
+    const elsewhere = screen.getByTestId('elsewhere');
+    elsewhere.focus();
+    expect(document.activeElement).toBe(elsewhere);
+
+    fireEvent.keyDown(document, { key: 'Escape' });
+
+    expect(screen.queryByRole('menu')).not.toBeInTheDocument();
+    // Focus must stay exactly where it was — not on the trigger.
+    expect(document.activeElement).toBe(elsewhere);
+  });
+
+  it('hover-open, Escape does NOT preventDefault — an outer Escape consumer still sees the key', async () => {
+    const user = userEvent.setup();
+    render(
+      <StatusPicker current="NOT_STARTED" onSelect={() => {}}>
+        <span>Not started</span>
+      </StatusPicker>,
+    );
+
+    await user.hover(screen.getByRole('button'));
+    await waitFor(() => expect(screen.getByRole('menu')).toBeInTheDocument());
+
+    // `dispatchEvent`'s return is `false` only when a handler called
+    // preventDefault() on a cancelable event — `true` proves it stayed live.
+    expect(fireEvent.keyDown(document, { key: 'Escape' })).toBe(true);
+  });
+
+  it('no regression, pinned (click to open): Escape closes the menu, returns focus to the trigger, and preventDefaults', async () => {
+    const user = userEvent.setup();
+    render(
+      <StatusPicker current="NOT_STARTED" onSelect={() => {}}>
+        <span>Not started</span>
+      </StatusPicker>,
+    );
+
+    const trigger = screen.getByRole('button');
+    await user.click(trigger);
+    await screen.findByRole('menu');
+
+    expect(fireEvent.keyDown(document, { key: 'Escape' })).toBe(false);
+
+    expect(screen.queryByRole('menu')).not.toBeInTheDocument();
+    expect(document.activeElement).toBe(trigger);
+  });
+
+  it('no regression, keyboard-pinned (Enter on the focused trigger): Escape returns focus to the trigger', async () => {
+    const user = userEvent.setup();
+    render(
+      <StatusPicker current="NOT_STARTED" onSelect={() => {}}>
+        <span>Not started</span>
+      </StatusPicker>,
+    );
+
+    const trigger = screen.getByRole('button');
+    trigger.focus();
+    await user.keyboard('{Enter}');
+    await screen.findByRole('menu');
+
+    fireEvent.keyDown(document, { key: 'Escape' });
+
+    expect(screen.queryByRole('menu')).not.toBeInTheDocument();
+    expect(document.activeElement).toBe(trigger);
+  });
+});
