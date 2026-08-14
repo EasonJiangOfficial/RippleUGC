@@ -135,7 +135,11 @@ export function EditorJobAlertCard() {
           disabled={saving}
           onChange={(e) => void toggleEmail(e.target.checked)}
           aria-label="Email me a summary of new jobs"
-          className="h-5 w-5 shrink-0 cursor-pointer accent-blue-600 disabled:opacity-50"
+          // `accent-[var(--link)]`, not `accent-blue-600`: the V2.1 palette guard
+          // (__tests__/design/no-hardcoded-palette.test.ts) bans raw Tailwind
+          // palette classes in new code, and --link is the token that already
+          // carries this blue in BOTH themes.
+          className="h-5 w-5 shrink-0 cursor-pointer accent-[var(--link)] disabled:opacity-50"
         />
       </label>
     </Card>
