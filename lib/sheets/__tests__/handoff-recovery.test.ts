@@ -160,6 +160,7 @@ describe("recoverPendingSheetHandoffs — the empty world (every environment tod
       confirmedAlreadyWritten: 0,
       reWritten: 0,
       stillPending: 0,
+      appendErrors: 0,
       blocked: null,
       placedIds: [],
     });
