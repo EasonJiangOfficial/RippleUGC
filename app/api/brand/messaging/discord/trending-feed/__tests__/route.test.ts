@@ -20,6 +20,7 @@ const findFirstMessaging = vi.fn();
 const findFirstConfig = vi.fn();
 const updateConfig = vi.fn();
 const createConfig = vi.fn();
+const countDelivery = vi.fn();
 vi.mock("@/lib/prisma", () => ({
   prisma: {
     campaignMessaging: { findFirst: (...a: unknown[]) => findFirstMessaging(...a) },
@@ -27,6 +28,9 @@ vi.mock("@/lib/prisma", () => ({
       findFirst: (...a: unknown[]) => findFirstConfig(...a),
       update: (...a: unknown[]) => updateConfig(...a),
       create: (...a: unknown[]) => createConfig(...a),
+    },
+    discordTrendDelivery: {
+      count: (...a: unknown[]) => countDelivery(...a),
     },
   },
 }));
@@ -51,6 +55,7 @@ beforeEach(() => {
   findFirstMessaging.mockResolvedValue({ id: "m1", guildId: "guild1", botAccessToken: "enc(tok)" });
   findFirstConfig.mockResolvedValue(null);
   fetchChannels.mockResolvedValue([{ id: "chan1", name: "general" }]);
+  countDelivery.mockResolvedValue(0);
 });
 
 describe("GET", () => {
@@ -59,6 +64,30 @@ describe("GET", () => {
     requireBrandSession.mockResolvedValue({ brandId: null, userId: null, teamRole: null, error: err });
     const res = await GET();
     expect(res).toBe(err as unknown as Response);
+  });
+
+  it("surfaces blockedDeliveryCount for a plain 403 even when blockedAt (the 401 org circuit breaker) is null — inventory-leak fix, codex stop-gate 2026-08-14", async () => {
+    findFirstConfig.mockResolvedValue({
+      id: "cfg1",
+      channelId: "chan1",
+      channelName: "general",
+      enabled: true,
+      cadence: "DAILY",
+      maxPerDrop: 3,
+      recencyDays: 14,
+      blockedAt: null,
+      blockedReason: null,
+    });
+    countDelivery.mockResolvedValue(2);
+
+    const res = await GET();
+    const json = await res.json();
+
+    expect(countDelivery).toHaveBeenCalledWith({
+      where: { feedConfigId: "cfg1", status: "BLOCKED_PERMISSION" },
+    });
+    expect(json.config.blockedAt).toBeNull();
+    expect(json.config.blockedDeliveryCount).toBe(2);
   });
 
   it("connected: false when Discord isn't connected", async () => {

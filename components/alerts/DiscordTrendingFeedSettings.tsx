@@ -25,6 +25,11 @@ interface FeedConfig {
   recencyDays: number;
   blockedAt: string | null;
   blockedReason: string | null;
+  /** Count of this feed's own BLOCKED_PERMISSION deliveries — separate from
+   *  `blockedAt` (the ORG-level 401 circuit breaker). A plain 403/404 on one
+   *  delivery never sets `blockedAt`, so gating "Retry now" on that alone
+   *  would hide it for the most common permission failure. */
+  blockedDeliveryCount: number;
 }
 
 interface TrendingFeedResponse {
@@ -236,10 +241,12 @@ export function DiscordTrendingFeedSettings() {
             {saving ? "Saving…" : "Save"}
           </button>
 
-          {config?.blockedAt ? (
+          {config?.blockedAt || (config?.blockedDeliveryCount ?? 0) > 0 ? (
             <div className="rounded-md border border-red-400/30 bg-red-400/10 p-3 space-y-2">
               <p className="text-sm text-red-200">
-                Blocked: {config.blockedReason ?? "a permission or token problem"}
+                {config?.blockedAt
+                  ? `Blocked: ${config.blockedReason ?? "a permission or token problem"}`
+                  : `${config?.blockedDeliveryCount} drop${config?.blockedDeliveryCount === 1 ? "" : "s"} blocked by a permission problem`}
               </p>
               <p className="text-xs text-white/50">
                 The bot needs: {REQUIRED_PERMISSIONS}. `Send Messages` alone does not permit

@@ -15,7 +15,13 @@ const { prismaMock, getTrendingDropsEnabledMock, restMocks, httpRequestMock, sel
   vi.hoisted(() => ({
     prismaMock: {
       discordTrendingFeedConfig: { findMany: vi.fn(), update: vi.fn(), findUnique: vi.fn() },
-      discordTrendDelivery: { findMany: vi.fn(), findUnique: vi.fn(), update: vi.fn(), create: vi.fn() },
+      discordTrendDelivery: {
+        findMany: vi.fn(),
+        findUnique: vi.fn(),
+        update: vi.fn(),
+        create: vi.fn(),
+        delete: vi.fn(),
+      },
       trendVideo: { findUnique: vi.fn().mockResolvedValue(null) },
       publicCreatorVideo: { findUnique: vi.fn().mockResolvedValue(null) },
     },
@@ -82,6 +88,7 @@ import {
   TREND_DROP_ENQUEUES_PER_RUN_CAP,
 } from "@/worker/trending-drops";
 import { dayIndex } from "@/lib/community/discord-digest";
+import { claimTrendDelivery, MAX_PHASE_ATTEMPTS } from "@/lib/discord/trending/deliver";
 
 const NOW = new Date("2026-08-15T15:00:00.000Z"); // a Saturday
 const TODAY = dayIndex(NOW);
@@ -384,5 +391,179 @@ describe("processTrendDropJob — manual-trigger", () => {
     expect(recordAlertMock).toHaveBeenCalledWith(
       expect.objectContaining({ code: "DISCORD_TREND_DROP_FOLLOWUP_EXPIRED" }),
     );
+  });
+});
+
+// ─── Inventory-leak fix (codex stop-gate, 2026-08-14) ────────────────────
+//
+// `@@unique([feedConfigId, mediaIdentity])` makes a DiscordTrendDelivery
+// row's mere EXISTENCE the "already handled" signal for selection
+// (select.ts's findDeliveredMediaIdentitiesReal — same query shape asserted
+// against directly below, since these tests mock select.ts's own producer
+// function elsewhere in this file). A row that reaches FAILED_TERMINAL
+// before ever posting an embed would otherwise hold that key FOREVER with
+// no resume path — pure, invisible data loss. These tests use a STATEFUL
+// fake table (not the usual one-shot mockResolvedValue) so create/update/
+// delete/findMany all observe the SAME row across multiple
+// processTrendDropJob ticks, exactly like the real database would.
+describe("inventory-leak fix — FAILED_TERMINAL without a post releases the claim", () => {
+  function fakeDeliveryTable(configId: string) {
+    const table = new Map<string, Record<string, unknown>>();
+    const CONFIG = { id: configId, brandId: null, channelId: "chan1" };
+
+    prismaMock.discordTrendDelivery.create.mockImplementation(
+      async ({ data }: { data: Record<string, unknown> }) => {
+        const dup = [...table.values()].some(
+          (r) => r.feedConfigId === data.feedConfigId && r.mediaIdentity === data.mediaIdentity,
+        );
+        if (dup) {
+          const err = Object.assign(new Error("Unique constraint failed"), { code: "P2002" });
+          throw err;
+        }
+        const row = {
+          attempts: 0,
+          chunksSent: 0,
+          discordMessageId: null,
+          threadId: null,
+          chunkCount: null,
+          failedPhase: null,
+          lastErrorKind: null,
+          lastErrorCode: null,
+          lastErrorAt: null,
+          completedAt: null,
+          nextAttemptAt: null,
+          claimedAt: NOW,
+          id: `del-${table.size + 1}`,
+          ...data,
+        };
+        table.set(row.id as string, row);
+        return row;
+      },
+    );
+    prismaMock.discordTrendDelivery.findUnique.mockImplementation(
+      async ({ where }: { where: { id: string } }) => {
+        const row = table.get(where.id);
+        return row ? { ...row, config: CONFIG } : null;
+      },
+    );
+    prismaMock.discordTrendDelivery.update.mockImplementation(
+      async ({ where, data }: { where: { id: string }; data: Record<string, unknown> }) => {
+        const row = table.get(where.id);
+        if (!row) throw new Error(`no row ${where.id}`);
+        Object.assign(row, data);
+        return row;
+      },
+    );
+    prismaMock.discordTrendDelivery.delete.mockImplementation(
+      async ({ where }: { where: { id: string } }) => {
+        table.delete(where.id);
+        return {};
+      },
+    );
+    prismaMock.discordTrendDelivery.findMany.mockImplementation(
+      async ({ where }: { where: { feedConfigId: string; mediaIdentity: { in: string[] } } }) =>
+        [...table.values()].filter(
+          (r) =>
+            r.feedConfigId === where.feedConfigId &&
+            where.mediaIdentity.in.includes(r.mediaIdentity as string),
+        ),
+    );
+    return table;
+  }
+
+  it("an embed that never sends (repeated definite 5xx) deletes the row — the media is selectable again", async () => {
+    const table = fakeDeliveryTable("cfg1");
+    restMocks.postChannelEmbed.mockResolvedValue({
+      ok: false,
+      failure: { kind: "unavailable", message: "down", status: 500 },
+    });
+
+    const claim = await claimTrendDelivery(
+      prismaMock as never,
+      {
+        feedConfigId: "cfg1",
+        mediaIdentity: "INSTAGRAM:a",
+        sourceType: "TREND_VIDEO",
+        sourceId: "tv1",
+        postUrl: "https://x/a",
+        trigger: "SCHEDULED",
+      },
+      NOW,
+    );
+    if (!claim.claimed) throw new Error("claim unexpectedly refused");
+    const deliveryId = claim.delivery.id as string;
+
+    // Each tick's failure persists a RETRYABLE backoff and stops (§6.2:
+    // "persist, do not sleep") — drive enough real ticks, each far enough
+    // apart to clear the previous backoff+jitter, to exhaust the ceiling.
+    let now = NOW;
+    for (let i = 0; i <= MAX_PHASE_ATTEMPTS; i++) {
+      await processTrendDropJob({ kind: "deliver", deliveryId }, now);
+      now = new Date(now.getTime() + 24 * 60 * 60 * 1000);
+    }
+
+    expect(table.has(deliveryId)).toBe(false);
+    expect(recordAlertMock).toHaveBeenCalledWith(
+      expect.objectContaining({ code: "DISCORD_TREND_DROP_EMBED_ABANDONED" }),
+    );
+
+    // THE real question (per the coordinator): can this media ever be
+    // dropped again? Assert against the SAME query select.ts's
+    // findDeliveredMediaIdentitiesReal issues to decide "already handled".
+    const stillTreatedAsDelivered = await prismaMock.discordTrendDelivery.findMany({
+      where: { feedConfigId: "cfg1", mediaIdentity: { in: ["INSTAGRAM:a"] } },
+    });
+    expect(stillTreatedAsDelivered).toEqual([]);
+  });
+
+  it("a plain 403 (BLOCKED_PERMISSION, not a 401) is NOT auto-released — it stays excluded until an explicit retry, and the SAME row recovers", async () => {
+    const table = fakeDeliveryTable("cfg1");
+    restMocks.postChannelEmbed.mockResolvedValue({
+      ok: false,
+      failure: { kind: "forbidden", message: "missing permission" },
+    });
+
+    const claim = await claimTrendDelivery(
+      prismaMock as never,
+      {
+        feedConfigId: "cfg1",
+        mediaIdentity: "INSTAGRAM:b",
+        sourceType: "TREND_VIDEO",
+        sourceId: "tv2",
+        postUrl: "https://x/b",
+        trigger: "SCHEDULED",
+      },
+      NOW,
+    );
+    if (!claim.claimed) throw new Error("claim unexpectedly refused");
+    const deliveryId = claim.delivery.id as string;
+
+    await processTrendDropJob({ kind: "deliver", deliveryId }, NOW);
+    expect(table.get(deliveryId)?.status).toBe("BLOCKED_PERMISSION");
+
+    // Correctly still excluded — deleting here would re-select this media on
+    // the very next sweep and hit the SAME still-broken permission again,
+    // exactly the every-tick retry noise BLOCKED_PERMISSION exists to avoid
+    // (plan §4.2). It is preserved for an explicit admin "Retry now".
+    const excludedWhileBlocked = await prismaMock.discordTrendDelivery.findMany({
+      where: { feedConfigId: "cfg1", mediaIdentity: { in: ["INSTAGRAM:b"] } },
+    });
+    expect(excludedWhileBlocked).toHaveLength(1);
+
+    // Simulate the U9 "Retry now" action (app/api/.../trending-feed/retry) —
+    // flips status back to RETRYABLE, preserving failedPhase — then a fresh
+    // attempt that now succeeds (the admin fixed the permission in Discord).
+    await prismaMock.discordTrendDelivery.update({
+      where: { id: deliveryId },
+      data: { status: "RETRYABLE", nextAttemptAt: null },
+    });
+    restMocks.postChannelEmbed.mockResolvedValue({ ok: true, value: { id: "msg1" } });
+    findCachedTranscriptMock.mockResolvedValue(null); // stop right after the embed for this test
+
+    await processTrendDropJob({ kind: "deliver", deliveryId }, NOW);
+
+    const finalRow = table.get(deliveryId);
+    expect(finalRow?.status).not.toBe("FAILED_TERMINAL");
+    expect(finalRow?.discordMessageId).toBe("msg1");
   });
 });

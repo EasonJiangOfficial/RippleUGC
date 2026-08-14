@@ -337,6 +337,40 @@ async function applyFailureOutcome(
   row: DiscordTrendDelivery,
   outcome: FailureResult,
 ): Promise<void> {
+  // INVENTORY-LEAK FIX (codex stop-gate, 2026-08-14): `@@unique([feedConfigId,
+  // mediaIdentity])` makes a delivery row's mere EXISTENCE the "already
+  // handled" signal for selection (select.ts). FAILED_TERMINAL has no
+  // resume/retry path anywhere (unlike BLOCKED_PERMISSION, which the admin
+  // "Retry now" action — U9 — can revive), so a row that reaches
+  // FAILED_TERMINAL while `discordMessageId` is still null represents a
+  // video that was NEVER POSTED and can now NEVER BE SELECTED AGAIN — pure
+  // data loss, invisible to the customer's server and to Ripple alike. The
+  // ONLY way to reach FAILED_TERMINAL with no message id is the EMBED
+  // phase's own attempt-ceiling (10 straight 429/5xx failures on the very
+  // first network call this delivery ever makes) — `applyAsrDeadlineExceeded`
+  // and a THREAD/CHUNKS ceiling both require EMBED_SENT to have happened
+  // first, so `discordMessageId` is always set by the time either of THOSE
+  // paths can produce FAILED_TERMINAL, and those rows correctly stay
+  // dedup'd forever (the embed IS public — deleting would let a future sweep
+  // re-post the SAME video as a visible duplicate).
+  //
+  // So: DELETE instead of UPDATE here, releasing the unique-key claim so the
+  // next scheduled sweep's selection query treats this media as never
+  // attempted — exactly the "quiet day, try again later" semantics a
+  // sustained Discord outage should have, with no admin action needed.
+  if (outcome.delivery.status === "FAILED_TERMINAL" && row.discordMessageId === null) {
+    await prisma.discordTrendDelivery.delete({ where: { id: row.id } });
+    await recordAlert({
+      severity: "ERROR",
+      source: ALERT_SOURCES.CRON_DISCORD_TREND_DROP,
+      code: ALERT_CODES.DISCORD_TREND_DROP_EMBED_ABANDONED,
+      message: `Trending-drop embed never sent after ${outcome.delivery.attempts ?? row.attempts} attempts (delivery ${row.id}, config ${row.feedConfigId}) — releasing the claim so this video can be re-selected.`,
+      entityId: row.id,
+      context: { feedConfigId: row.feedConfigId, mediaIdentity: row.mediaIdentity },
+    });
+    return;
+  }
+
   await prisma.discordTrendDelivery.update({
     where: { id: row.id },
     data: outcome.delivery,

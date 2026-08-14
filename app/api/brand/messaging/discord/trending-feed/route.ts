@@ -46,17 +46,20 @@ async function resolveDiscordConnection(brandId: string) {
   });
 }
 
-function serializeConfig(config: {
-  id: string;
-  channelId: string;
-  channelName: string | null;
-  enabled: boolean;
-  cadence: string;
-  maxPerDrop: number;
-  recencyDays: number;
-  blockedAt: Date | null;
-  blockedReason: string | null;
-}) {
+function serializeConfig(
+  config: {
+    id: string;
+    channelId: string;
+    channelName: string | null;
+    enabled: boolean;
+    cadence: string;
+    maxPerDrop: number;
+    recencyDays: number;
+    blockedAt: Date | null;
+    blockedReason: string | null;
+  },
+  blockedDeliveryCount: number,
+) {
   return {
     id: config.id,
     channelId: config.channelId,
@@ -67,6 +70,17 @@ function serializeConfig(config: {
     recencyDays: config.recencyDays,
     blockedAt: config.blockedAt ? config.blockedAt.toISOString() : null,
     blockedReason: config.blockedReason,
+    // Inventory-leak fix (codex stop-gate, 2026-08-14): `blockedAt` is the
+    // ORG-level circuit breaker, set ONLY on a 401 (bad token). A plain
+    // 403/404 on ONE delivery (e.g. the bot lost SEND_MESSAGES_IN_THREADS in
+    // this specific channel) sets that delivery's status to
+    // BLOCKED_PERMISSION WITHOUT ever touching `blockedAt` — so a "Retry
+    // now" button gated on `blockedAt` alone would never show for the most
+    // common permission failure, even though the retry endpoint already
+    // handles it (it re-enqueues every BLOCKED_PERMISSION row for this
+    // config regardless of `blockedAt`). This count is what the UI gates on
+    // instead.
+    blockedDeliveryCount,
   };
 }
 
@@ -79,7 +93,12 @@ export async function GET(): Promise<NextResponse> {
     prisma.discordTrendingFeedConfig.findFirst({ where: { brandId } }),
   ]);
 
-  const configJson = config ? serializeConfig(config) : null;
+  const blockedDeliveryCount = config
+    ? await prisma.discordTrendDelivery.count({
+        where: { feedConfigId: config.id, status: "BLOCKED_PERMISSION" },
+      })
+    : 0;
+  const configJson = config ? serializeConfig(config, blockedDeliveryCount) : null;
 
   if (!connection?.botAccessToken || !connection.guildId) {
     return NextResponse.json({ connected: false, channels: [], config: configJson });
@@ -219,7 +238,10 @@ export async function PUT(req: NextRequest): Promise<NextResponse> {
             recencyDays,
           },
         });
-    return NextResponse.json({ success: true, config: serializeConfig(saved) });
+    const blockedDeliveryCount = await prisma.discordTrendDelivery.count({
+      where: { feedConfigId: saved.id, status: "BLOCKED_PERMISSION" },
+    });
+    return NextResponse.json({ success: true, config: serializeConfig(saved, blockedDeliveryCount) });
   } catch (err) {
     if (isUniqueViolation(err)) {
       return NextResponse.json(

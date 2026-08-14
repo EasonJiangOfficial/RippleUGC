@@ -971,6 +971,13 @@ export const ALERT_CODES = {
   // interaction-token window (or the follow-up PATCH itself failed). The
   // PUBLIC drop, if any, still posted — only this private ack was lost.
   DISCORD_TREND_DROP_FOLLOWUP_EXPIRED: "DISCORD_TREND_DROP_FOLLOWUP_EXPIRED",
+  // Inventory-leak fix (codex stop-gate, 2026-08-14): the embed itself never
+  // sent (10 straight 429/5xx failures) — discordMessageId is still null, so
+  // NOTHING was posted. The claim row is DELETED (not left FAILED_TERMINAL)
+  // so `@@unique([feedConfigId, mediaIdentity])` releases the video for
+  // reselection instead of permanently swallowing it. ERROR, not CRITICAL —
+  // self-healing (the next sweep just picks it up again).
+  DISCORD_TREND_DROP_EMBED_ABANDONED: "DISCORD_TREND_DROP_EMBED_ABANDONED",
 } as const;
 
 export type AlertCode = (typeof ALERT_CODES)[keyof typeof ALERT_CODES];
