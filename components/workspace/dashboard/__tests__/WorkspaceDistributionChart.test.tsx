@@ -49,7 +49,7 @@ describe("WorkspaceDistributionChart — populated", () => {
   it("prints every bucket's RAW count alongside the bars", () => {
     render(
       <WorkspaceDistributionChart
-        title="Edit time spread — net of breaks (30d)"
+        title="Edit time spread, net of breaks (30d)"
         distribution={FULL}
       />,
     );

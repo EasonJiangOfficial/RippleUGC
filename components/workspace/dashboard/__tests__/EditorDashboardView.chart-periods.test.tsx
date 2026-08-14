@@ -117,7 +117,7 @@ function windowedTitles(period: string): string[] {
   return [
     `Edits completed (${period})`,
     `By client (${period})`,
-    `Edit time spread — net of breaks (${period})`,
+    `Edit time spread, net of breaks (${period})`,
     `Revisions per edit (${period})`,
     `Earned (${period})`,
   ];

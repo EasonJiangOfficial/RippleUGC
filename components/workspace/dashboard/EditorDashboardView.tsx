@@ -417,7 +417,7 @@ export function EditorDashboardView({ initialData = null }: EditorDashboardViewP
               // average is `editNetMs` (gross minus paused time) and a reader
               // comparing a 2h wall-clock session against a "1-2h" bar
               // deserves to know which number this is.
-              title={withPeriod("Edit time spread — net of breaks", period)}
+              title={withPeriod("Edit time spread, net of breaks", period)}
               distribution={dashboard.editTimeDistribution}
               loading={loading}
             />
