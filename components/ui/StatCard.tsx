@@ -78,7 +78,11 @@ export function StatCard({
   className,
 }: StatCardProps) {
   const frame = cn(
-    bare ? "p-4" : "border border-[var(--hairline)] bg-[var(--surface)] p-5",
+    // `bare` still drops the standalone card frame (a strip-of-tiles caller
+    // owns the outer border), but needs its OWN opaque fill: the strip draws
+    // its dividers as a hairline background behind gap-separated cells, which
+    // only reads as a divider if each cell is opaque over it.
+    bare ? "bg-[var(--surface)] p-4" : "border border-[var(--hairline)] bg-[var(--surface)] p-5",
     className,
   );
 

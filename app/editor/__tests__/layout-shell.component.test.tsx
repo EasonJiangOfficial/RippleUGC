@@ -57,7 +57,7 @@ vi.mock("@/components/layout/WorkspaceShell", () => ({
 import EditorLayout from "../layout";
 
 describe("EditorLayout", () => {
-  it("renders WorkspaceShell with students section, Dashboard, and Overall", () => {
+  it("renders WorkspaceShell with the assigned-clients section and Dashboard, and no Overall link", () => {
     render(
       <EditorLayout>
         <div>child</div>
@@ -68,15 +68,16 @@ describe("EditorLayout", () => {
       "data-role",
       "Editor",
     );
-    expect(screen.getByText("Your students")).toBeInTheDocument();
+    // Renamed from "Your students" (owner: "asigned clients" — the correct
+    // spelling is "Assigned clients").
+    expect(screen.getByText("Assigned clients")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Dashboard" })).toHaveAttribute(
       "href",
       "/editor/dashboard",
     );
-    expect(screen.getByRole("link", { name: "Overall" })).toHaveAttribute(
-      "href",
-      "/editor/overall",
-    );
+    // "Overall" was merged into Dashboard (2026-08-14) — the nav no longer
+    // offers it. /editor/overall still resolves, as a redirect.
+    expect(screen.queryByRole("link", { name: "Overall" })).toBeNull();
     expect(screen.getByText("child")).toBeInTheDocument();
   });
 });

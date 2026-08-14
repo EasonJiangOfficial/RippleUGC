@@ -34,6 +34,18 @@ export interface EditorSessionSuccess {
   creatorUserIds: string[];
   /** True when the acting membership is HEAD_EDITOR. */
   isHeadEditor: boolean;
+  /**
+   * True when the acting seat is a REAL brand/community org (`isPlatformOrg:
+   * false`) rather than the "Ripple" platform pool every global-scope editor
+   * is auto-seated into as a floor (`ensurePlatformEditorSeat`,
+   * lib/editor/provisioning.ts). THE single "does this editor belong to a
+   * brand/community" predicate — every UI surface that gates on that question
+   * (the dashboard's assigned-clients card, the sidebar nav block, the
+   * "Assigned clients" overview tile) reads THIS field via the API routes
+   * that call `requireEditor()`, rather than re-deriving it, so the three
+   * surfaces cannot drift out of sync with each other.
+   */
+  hasOrgRelationship: boolean;
   error: null;
 }
 
@@ -42,6 +54,7 @@ export interface EditorSessionError {
   brandId: null;
   creatorUserIds: null;
   isHeadEditor: null;
+  hasOrgRelationship: null;
   error: NextResponse;
 }
 
@@ -53,6 +66,7 @@ function editorError(status: 401 | 403, message: string): EditorSessionError {
     brandId: null,
     creatorUserIds: null,
     isHeadEditor: null,
+    hasOrgRelationship: null,
     error: NextResponse.json({ error: message }, { status }),
   };
 }
@@ -94,7 +108,7 @@ export async function requireEditor(): Promise<EditorSessionResult> {
   // Two queries, not one, and deliberately: the first IS the pre-existing query
   // plus one predicate, so a brand/community editor still resolves in a single
   // round trip and the fallback only runs for a pool-only editor.
-  const editorMembership = await prisma.brandTeamMember
+  const realOrgSeat = await prisma.brandTeamMember
     .findFirst({
       where: {
         userId,
@@ -104,24 +118,27 @@ export async function requireEditor(): Promise<EditorSessionResult> {
       orderBy: [{ invitedAt: "asc" }, { id: "asc" }],
       select: { brandId: true, role: true },
     })
-    .catch(() => null)
-    .then(
-      async (seat) =>
-        seat ??
-        (await prisma.brandTeamMember
-          .findFirst({
-            where: { userId, role: { in: [...EDITOR_STAFF_ROLES] } },
-            orderBy: [{ invitedAt: "asc" }, { id: "asc" }],
-            select: { brandId: true, role: true },
-          })
-          .catch(() => null)),
-    );
+    .catch(() => null);
+
+  const editorMembership =
+    realOrgSeat ??
+    (await prisma.brandTeamMember
+      .findFirst({
+        where: { userId, role: { in: [...EDITOR_STAFF_ROLES] } },
+        orderBy: [{ invitedAt: "asc" }, { id: "asc" }],
+        select: { brandId: true, role: true },
+      })
+      .catch(() => null));
 
   if (!editorMembership) {
     return editorError(403, "Editor access required");
   }
 
   const brandId = editorMembership.brandId;
+  // Real seat resolved on the FIRST (isPlatformOrg:false) query — the second
+  // query only ever runs/wins for a pool-only editor, so its resolving means
+  // the acting org is the platform pool, not a brand/community relationship.
+  const hasOrgRelationship = realOrgSeat !== null;
 
   // DOUBLE scope (mirrors requireVa): assigned to this editor in this org AND
   // the student is STILL a member (BrandMembership) of this org. A stale
@@ -143,6 +160,7 @@ export async function requireEditor(): Promise<EditorSessionResult> {
     brandId,
     creatorUserIds: assignments.map((a) => a.creatorUserId),
     isHeadEditor: editorMembership.role === HEAD_EDITOR_TEAM_ROLE,
+    hasOrgRelationship,
     error: null,
   };
 }

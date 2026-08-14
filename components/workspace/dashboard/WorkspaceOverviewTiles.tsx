@@ -64,7 +64,13 @@ export function WorkspaceOverviewTiles({
 
   return (
     <div className={cn("surface-card overflow-hidden", className)}>
-      <div className={cn("grid", COL_CLASS[columns], "divide-x divide-y divide-[var(--hairline)]")}>
+      {/* Hairline-filled container + opaque cells (not `divide-x/y`, which
+          only draws a line BETWEEN existing children — a ragged last row
+          then trails into blank space with no divider closing it, reading as
+          a missing border). The container's own background shows through
+          any unfilled trailing grid cell as a hairline-toned block instead,
+          so the band is enclosed on every edge regardless of tile count. */}
+      <div className={cn("grid gap-px bg-[var(--hairline)]", COL_CLASS[columns])}>
         {loading
           ? Array.from({ length: skeletonCount }).map((_, i) => (
               <StatCard

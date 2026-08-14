@@ -92,6 +92,15 @@ export interface EditorDashboardResponse {
   byStudent: WorkspacePersonRow[];
   queue: WorkspaceQueueBar[];
   activity: WorkspaceActivityItem[];
+  /**
+   * True when the editor belongs to a real (non-platform-pool) brand or
+   * community org — the shared gate for the "Assigned clients" card, the
+   * sidebar nav block, and this same tile band's "Assigned clients" tile.
+   * Optional so pre-existing fixtures that predate the field still type-check.
+   */
+  hasOrgRelationship?: boolean;
+  /** Editor's own earnings accrued in the requested period, whole cents. */
+  earnedCents30d?: number;
 }
 
 /*

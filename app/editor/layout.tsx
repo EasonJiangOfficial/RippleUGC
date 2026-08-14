@@ -27,7 +27,6 @@ import { useRouter } from "next/navigation";
 import {
   Building2,
   LayoutDashboard,
-  LayoutGrid,
   ListChecks,
   Store,
   UserCog,
@@ -58,7 +57,11 @@ const EDITOR_NAV = [
   // verb, different subsystems — see app/editor/marketplace/page.tsx.
   { name: "Marketplace", href: "/editor/marketplace", icon: Store },
   { name: "Queue", href: "/editor/queue", icon: ListChecks },
-  { name: "Overall", href: "/editor/overall", icon: LayoutGrid },
+  // "Overall" was removed 2026-08-14 — its content (four stat tiles +
+  // PlannerViewerBoard) is now merged into the Dashboard page itself
+  // (components/workspace/dashboard/EditorDashboardView.tsx); the route
+  // still resolves as a redirect (app/editor/overall/page.tsx) so nothing
+  // that already links there 404s.
   // Editor-initiated "join a brand or community" (the mirror of the
   // org-initiated invite link) — browse orgs open to applications and apply.
   // See app/editor/orgs/page.tsx + lib/editor/org-applications.ts.
@@ -89,10 +92,15 @@ export default function EditorLayout({ children }: { children: React.ReactNode }
   );
   const assigneeNav = useMemo<WorkspaceAssigneeNavConfig>(
     () => ({
-      sectionLabel: "Your students",
+      sectionLabel: "Assigned clients",
       listEndpoint: "/api/editor/videos",
       responseKey: "students",
       hrefFor: (id) => `/editor/${id}`,
+      // Same shared gate as the dashboard card + overview tile
+      // (lib/editor/auth.ts `hasOrgRelationship`, carried on this same
+      // endpoint's response) — hidden entirely for an editor with no
+      // brand/community relationship, not shown with "None assigned".
+      shouldShow: (json) => json.hasOrgRelationship === true,
     }),
     [],
   );

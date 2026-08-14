@@ -9,6 +9,12 @@ vi.mock("@/lib/editor/analytics", () => ({
 const mockRequireEditor = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/editor/auth", () => ({ requireEditor: () => mockRequireEditor() }));
 
+const mockGetEditorEarningsTotalSince = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/editor/earnings", () => ({
+  getEditorEarningsTotalSince: (...args: unknown[]) =>
+    mockGetEditorEarningsTotalSince(...args),
+}));
+
 import { GET } from "../route";
 
 beforeEach(() => {
@@ -16,8 +22,10 @@ beforeEach(() => {
   mockRequireEditor.mockResolvedValue({
     userId: "ed1",
     creatorUserIds: ["cA"],
+    hasOrgRelationship: false,
     error: null,
   });
+  mockGetEditorEarningsTotalSince.mockResolvedValue(0);
   mockGetEditorSelfPerformance.mockResolvedValue({
     videosEdited: 3,
     avgEditMs: 600_000,
@@ -44,6 +52,8 @@ describe("GET /api/editor/performance", () => {
     const body = await res.json();
     expect(body.period).toBe("30d");
     expect(body.performance.videosEdited).toBe(3);
+    expect(body.hasOrgRelationship).toBe(false);
+    expect(body.earnedCents30d).toBe(0);
     expect(mockGetEditorSelfPerformance).toHaveBeenCalledWith(
       "ed1",
       ["cA"],

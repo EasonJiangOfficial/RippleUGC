@@ -1,0 +1,34 @@
+/**
+ * getEditorEarningsTotalSince — the windowed aggregation backing the
+ * dashboard's "Earned (30d)" tile. One aggregation, reused rather than a
+ * second hand-rolled sum over EditorEarning that could disagree with it.
+ */
+import { describe, it, expect, vi } from "vitest";
+import { getEditorEarningsTotalSince } from "@/lib/editor/earnings";
+
+describe("getEditorEarningsTotalSince", () => {
+  it("sums amountCents for the editor's rows recorded since the given date", async () => {
+    const aggregate = vi.fn(async () => ({ _sum: { amountCents: 3150 } }));
+    const client = { editorEarning: { aggregate } } as unknown as Parameters<
+      typeof getEditorEarningsTotalSince
+    >[2];
+
+    const since = new Date("2026-07-15T00:00:00.000Z");
+    const total = await getEditorEarningsTotalSince("editor-1", since, client);
+
+    expect(total).toBe(3150);
+    expect(aggregate).toHaveBeenCalledWith({
+      where: { editorUserId: "editor-1", recordedAt: { gte: since } },
+      _sum: { amountCents: true },
+    });
+  });
+
+  it("returns 0 rather than null/undefined when the editor has no rows in the window", async () => {
+    const client = {
+      editorEarning: { aggregate: vi.fn(async () => ({ _sum: { amountCents: null } })) },
+    } as unknown as Parameters<typeof getEditorEarningsTotalSince>[2];
+
+    const total = await getEditorEarningsTotalSince("editor-1", new Date(), client);
+    expect(total).toBe(0);
+  });
+});

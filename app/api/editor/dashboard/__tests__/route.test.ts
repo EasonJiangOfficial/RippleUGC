@@ -9,6 +9,12 @@ vi.mock("@/lib/editor/dashboard", () => ({
 const mockRequireEditor = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/editor/auth", () => ({ requireEditor: () => mockRequireEditor() }));
 
+const mockGetEditorEarningsTotalSince = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/editor/earnings", () => ({
+  getEditorEarningsTotalSince: (...args: unknown[]) =>
+    mockGetEditorEarningsTotalSince(...args),
+}));
+
 import { GET } from "../route";
 
 beforeEach(() => {
@@ -16,8 +22,10 @@ beforeEach(() => {
   mockRequireEditor.mockResolvedValue({
     userId: "ed1",
     creatorUserIds: ["cA"],
+    hasOrgRelationship: true,
     error: null,
   });
+  mockGetEditorEarningsTotalSince.mockResolvedValue(3150);
   mockGetEditorDashboard.mockResolvedValue({
     period: "30d",
     overview: {
@@ -111,6 +119,8 @@ describe("GET /api/editor/dashboard", () => {
       thumbnailUrl: "https://cdn.example.com/thumbs/vid-1.jpg",
     });
     expect(body.activity[0].post.id).toBe("post-1");
+    expect(body.hasOrgRelationship).toBe(true);
+    expect(body.earnedCents30d).toBe(3150);
     expect(mockGetEditorDashboard).toHaveBeenCalledWith(
       "ed1",
       ["cA"],
