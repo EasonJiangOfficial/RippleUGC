@@ -13,7 +13,7 @@
  * The second contract is the RACE: losing a claim is a normal outcome of a
  * first-to-claim pool, so a 409 must not render in the failure tone.
  */
-import { describe, it, expect, vi } from "vitest";
+import { afterEach, beforeEach, describe, it, expect, vi } from "vitest";
 import { render, screen, within, waitFor, fireEvent } from "@testing-library/react";
 import { EditorMarketplaceBoard } from "@/components/editor/EditorMarketplaceBoard";
 import {
@@ -31,6 +31,21 @@ import {
 vi.mock("@/components/ImpersonationBanner", () => ({
   useImpersonation: () => ({ readOnly: false }),
 }));
+
+/**
+ * The job slide-out mounts `VideoDetailBody`, whose two children fetch on their
+ * own (insights, and the player's media probe). Neither is under test here, and
+ * an unstubbed relative-URL fetch in jsdom rejects OUTSIDE any assertion — the
+ * teardown-error class that exits 1 with zero failed tests. One inert stub, so
+ * both settle into their own handled failure paths.
+ */
+beforeEach(() => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () => new Response("{}", { status: 500 })),
+  );
+});
+afterEach(() => vi.unstubAllGlobals());
 
 function renderBoard(props: Partial<Parameters<typeof EditorMarketplaceBoard>[0]> = {}) {
   return render(
@@ -144,9 +159,23 @@ describe("Q12.2 — claiming, and losing the race", () => {
 });
 
 // ═══════════════════════════════════════════════════════════════════════════
+/**
+ * ⚠️ THE DELIVER PANEL MOVED INTO THE SLIDE-OUT and is no longer on the card.
+ * Owner's ask was a slide-out with *"a place to upload the final video"*, and
+ * shipping the panel in BOTH places would have meant two upload affordances to
+ * keep in step — the exact failure that left a bare native `<input type=file>`
+ * on the card for as long as it was there. So every test below opens the job
+ * first. What is asserted about the panel itself is unchanged.
+ */
+function openDeliverPanel() {
+  fireEvent.click(screen.getByTestId("editor-open-deliver"));
+  return screen.getByTestId("editor-deliver-form");
+}
+
 describe("the deliver flow", () => {
   it("Deliver stays inert until a file is attached", () => {
     renderBoard({ queue: CLAIMED_ONLY_QUEUE, onDeliver: vi.fn() });
+    openDeliverPanel();
     const button = screen.getByTestId("editor-deliver-button") as HTMLButtonElement;
     expect(button.disabled).toBe(true);
   });
@@ -154,6 +183,7 @@ describe("the deliver flow", () => {
   it("passes the chosen file and the note through to the caller", async () => {
     const onDeliver = vi.fn(async () => ({ ok: true, status: 200 }));
     renderBoard({ queue: CLAIMED_ONLY_QUEUE, onDeliver });
+    openDeliverPanel();
 
     const file = new File(["cut"], "final-cut.mp4", { type: "video/mp4" });
     const input = screen.getByTestId("editor-deliver-file") as HTMLInputElement;
@@ -167,10 +197,13 @@ describe("the deliver flow", () => {
     fireEvent.click(button);
 
     await waitFor(() => expect(onDeliver).toHaveBeenCalledTimes(1));
+    // The 4th argument is the progress/cancel handle — additive, and the
+    // reason the bare `fetch` PUT became `xhrPut`.
     expect(onDeliver).toHaveBeenCalledWith(
       "r4",
       file,
       "Second version has the slower hook.",
+      expect.objectContaining({ signal: expect.anything() }),
     );
   });
 
@@ -182,6 +215,7 @@ describe("the deliver flow", () => {
       }),
     );
     renderBoard({ queue: CLAIMED_ONLY_QUEUE, onDeliver });
+    openDeliverPanel();
 
     const file = new File(["cut"], "final-cut.mp4", { type: "video/mp4" });
     fireEvent.change(screen.getByTestId("editor-deliver-file"), {
@@ -196,15 +230,23 @@ describe("the deliver flow", () => {
   it("confirms delivery in place, and stops offering the form again", async () => {
     const onDeliver = vi.fn(async () => ({ ok: true, status: 200 }));
     renderBoard({ queue: CLAIMED_ONLY_QUEUE, onDeliver });
+    openDeliverPanel();
 
     fireEvent.change(screen.getByTestId("editor-deliver-file"), {
       target: { files: [new File(["c"], "c.mp4", { type: "video/mp4" })] },
     });
     fireEvent.click(screen.getByTestId("editor-deliver-button"));
 
-    await waitFor(() => expect(screen.getByTestId("editor-deliver-done")).toBeTruthy());
+    // TWO confirmations, deliberately: the open slide-out AND the card behind
+    // it. The card is where the editor looks next, and leaving it still
+    // offering "Deliver the cut" for a job that is already delivered is the
+    // stale state the refresh exists to avoid.
+    await waitFor(() =>
+      expect(screen.getAllByTestId("editor-deliver-done")).toHaveLength(2),
+    );
     expect(screen.queryByTestId("editor-deliver-form")).toBeNull();
-    expect(screen.getByTestId("editor-deliver-done").textContent).toMatch(
+    expect(screen.queryByTestId("editor-open-deliver")).toBeNull();
+    expect(screen.getAllByTestId("editor-deliver-done")[0].textContent).toMatch(
       /the creator has been notified/i,
     );
   });

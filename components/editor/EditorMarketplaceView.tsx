@@ -13,7 +13,10 @@
  *   1. POST /api/editor/requests/[id]/upload-url → a presigned PUT whose KEY IS
  *      SERVER-DERIVED (`edit-deliveries/{requestId}/…`) and whose length and
  *      content type are INSIDE the signature.
- *   2. PUT the bytes straight to storage. They never transit our server.
+ *   2. PUT the bytes straight to storage. They never transit our server. The
+ *      PUT runs through `xhrPut` (lib/upload/multipart-upload.ts) rather than
+ *      `fetch`, which cannot report request-body progress in any shipping
+ *      browser — same hop, same URL, now observable and cancellable.
  *   3. POST /api/editor/requests/[id]/deliver with the server-issued key.
  *
  * The client never chooses the key. That matters because the delivered path
@@ -33,9 +36,11 @@ import { useCallback, useEffect, useState } from "react";
 import {
   EditorMarketplaceBoard,
   type ActionResult,
+  type DeliverOptions,
   type EditorAssetBundleDto,
   type EditorMarketplaceQueueDto,
 } from "@/components/editor/EditorMarketplaceBoard";
+import { isUploadCancelled, xhrPut } from "@/lib/upload/multipart-upload";
 
 export function EditorMarketplaceView() {
   const [queue, setQueue] = useState<EditorMarketplaceQueueDto | null>(null);
@@ -99,7 +104,12 @@ export function EditorMarketplaceView() {
   }, []);
 
   const onDeliver = useCallback(
-    async (id: string, file: File, note: string | null): Promise<ActionResult> => {
+    async (
+      id: string,
+      file: File,
+      note: string | null,
+      options?: DeliverOptions,
+    ): Promise<ActionResult> => {
       try {
         // ── 1. A server-derived, length-bound upload target. ────────────────
         const presign = await fetch(`/api/editor/requests/${id}/upload-url`, {
@@ -128,17 +138,41 @@ export function EditorMarketplaceView() {
         };
 
         // ── 2. The bytes go straight to storage. ────────────────────────────
-        const put = await fetch(target.uploadUrl, {
-          method: "PUT",
-          headers: { "Content-Type": target.contentType },
-          body: file,
-        });
-        if (!put.ok) {
-          return {
-            ok: false,
-            status: put.status,
-            error: "The upload did not complete. Try again.",
-          };
+        //
+        // ⚠️ `xhrPut` (lib/upload/multipart-upload.ts), NOT `fetch`. This is the
+        // SAME hop to the SAME presigned URL — the change is that `fetch` still
+        // cannot report request-body progress in any shipping browser, so a
+        // multi-GB delivery gave the editor no way to tell a stalled upload
+        // from a slow one and no way out of a mistake short of reloading. That
+        // primitive already exists here for exactly this reason; a second one
+        // is not written.
+        //
+        // `Content-Length` is deliberately never set by hand — the browser sets
+        // it from the blob, which is the value the presigned URL's signature
+        // binds.
+        try {
+          await xhrPut({
+            url: target.uploadUrl,
+            body: file,
+            contentType: target.contentType,
+            onProgress: (loaded) =>
+              options?.onProgress?.(
+                file.size > 0
+                  ? Math.min(100, Math.round((loaded / file.size) * 100))
+                  : 0,
+              ),
+            signal: options?.signal,
+          });
+        } catch (err) {
+          // ⚠️ EITHER WAY, STEP 3 NEVER RUNS — which is the property the
+          // three-hop order was chosen for: a failed or cancelled upload can
+          // never mark a job delivered.
+          //
+          // The editor pressing cancel is a NORMAL outcome, not a failure, so
+          // it is reported as a machine-readable reason (never as prose the
+          // board would have to parse) and the board renders it neutrally.
+          if (isUploadCancelled(err)) return { ok: false, reason: "CANCELLED" };
+          return { ok: false, error: "The upload did not complete. Try again." };
         }
 
         // ── 3. Only now is the job marked delivered. ────────────────────────

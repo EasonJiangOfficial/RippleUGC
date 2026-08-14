@@ -1647,15 +1647,36 @@ const SURFACES: Surface[] = [
   {
     // The delivery CONFIRMATION, driven through the real file input and the
     // real Deliver button over the stubbed presign → PUT → deliver chain.
+    //
+    // ⚠️ The deliver panel now lives in the JOB SLIDE-OUT, not on the card —
+    // owner's ask was a slide-out with "a place to upload the final video", and
+    // one upload affordance rather than two. So the run opens the job first.
     slug: "editor-marketplace-delivered-confirmation",
     path: "/review/harness/editor-marketplace?case=claimed",
     action: async (page) => {
+      await page.getByTestId("editor-open-deliver").first().click();
+      await page.getByTestId("editor-deliver-form").waitFor({ timeout: 5000 });
       await page.getByTestId("editor-deliver-file").setInputFiles([
         { name: "final-cut.mp4", mimeType: "video/mp4", buffer: Buffer.alloc(4096) },
       ]);
       await page.getByTestId("editor-deliver-button").click();
-      await page.getByTestId("editor-deliver-done").waitFor({ timeout: 5000 });
+      await page.getByTestId("editor-deliver-done").first().waitFor({ timeout: 5000 });
       await page.waitForTimeout(200);
+    },
+  },
+  {
+    // THE SLIDE-OUT ITSELF, open on an unclaimed job: the reference video, the
+    // brief, and the claim. Captured at the default width AND at 390 — a
+    // `fixed` panel that runs past the viewport is CLIPPED, not scrolled, so a
+    // page-level overflow check reads `scrollWidth - clientWidth === 0` and
+    // cannot see it. It has to be looked at open, at mobile width.
+    slug: "editor-marketplace-job-slideout",
+    path: "/review/harness/editor-marketplace?case=populated",
+    settleMs: 600,
+    action: async (page) => {
+      await page.getByTestId("editor-job-thumb").first().click();
+      await page.getByTestId("editor-job-slideout").waitFor({ timeout: 5000 });
+      await page.waitForTimeout(300);
     },
   },
   {
