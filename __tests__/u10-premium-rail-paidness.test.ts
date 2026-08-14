@@ -163,7 +163,22 @@ describe("premiumPostChargeState — a METERED account is unchanged, and fail-cl
     expect(state.idempotencyKey).toBe(KEY);
   });
 
-  it("does not read the User at all when a CreditAccount exists — the ledger answers", async () => {
+  /**
+   * ⛳ THE FAST PATH, PINNED BY ITS REAL PRECONDITION (revised 2026-08-14).
+   *
+   * This used to read "does not read the User at all when a CreditAccount
+   * EXISTS", and the existence of the row was the wrong precondition — a
+   * TRIAL-FUNDED creator who buys a credit pack gets one
+   * (`lib/stripe/credit-topup.ts:158` materialises an account for any user id in
+   * a paid session's metadata) and then sums 0, so answering them from the
+   * ledger alone downgraded them off the rail their trial pays for.
+   *
+   * The precondition that actually holds is the NET POSITION, not the row: when
+   * Σ DEBIT − Σ REFUND > 0, money was taken and not given back, so the post has
+   * paid regardless of who the user turns out to be — and THAT is why the second
+   * read is skippable. Same skipped read, stated for the reason that is true.
+   */
+  it("a NET-POSITIVE ledger answers alone — the User is never read", async () => {
     db.creditAccount.findUnique.mockResolvedValue({ id: "acct_1" });
 
     const state = await premiumPostChargeState(USER, POST);
@@ -182,8 +197,39 @@ describe("premiumPostChargeState — a METERED account is unchanged, and fail-cl
       refundableCredits: 0,
     });
 
+    // The ledger is NOT net-positive, so the User decides — and there is no row,
+    // which is fail-CLOSED.
     const state = await premiumPostChargeState(USER, POST);
     expect(state.paid).toBe(false);
+    expect(db.user.findUnique).toHaveBeenCalledTimes(1);
+    expect(state.idempotencyKey).toBe(`${KEY}@r2`);
+  });
+
+  /**
+   * ⛔ THE KEY IS DERIVED FROM THE LEDGER ON **EVERY** PATH, INCLUDING THE
+   * NOT-METERED ONE. A shape that answered "not metered ⇒ paid" *before* reading
+   * the ledger had to return the BARE key, because it had not counted the
+   * refunds yet — and `refundUnplaceableScheduledPost` builds
+   * `${key}:unplaceable-refund` from this value. A post carrying refunds would
+   * then be refunded and re-charged under a key two characters different from
+   * the one the ledger already claimed. Nothing in the code forbids a
+   * not-metered account from carrying entries (it can have been metered when
+   * they were written), so this is asserted rather than assumed.
+   */
+  it("a NOT-metered creator's key still carries the refund it is sitting on", async () => {
+    db.creditAccount.findUnique.mockResolvedValue({ id: "acct_1" });
+    db.user.findUnique.mockResolvedValue(user());
+    refundableCreditsMock.mockResolvedValue({
+      chargedCredits: 2,
+      alreadyRefundedCredits: 2,
+      refundableCredits: 0,
+    });
+
+    const state = await premiumPostChargeState(USER, POST);
+
+    // Owes nothing — nothing is outstanding for an account the system does not
+    // meter — but the key is the LEDGER's, never the bare one.
+    expect(state.paid).toBe(true);
     expect(state.idempotencyKey).toBe(`${KEY}@r2`);
   });
 });

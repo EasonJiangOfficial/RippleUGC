@@ -28,8 +28,18 @@
  * nothing to do with the question.
  *
  * The metering check is the same predicate `debitCredits` check (0b) refuses on,
- * so asking it FIRST is what keeps the two sides of the money in agreement no
- * matter which rows exist.
+ * so asking it is what keeps the two sides of the money in agreement no matter
+ * which rows exist.
+ *
+ * ⛳ IT IS ASKED SECOND, NOT FIRST (revised 2026-08-14). Asking it ahead of the
+ * ledger bought a `user.findUnique` on EVERY call — including the hot path where
+ * a real DEBIT already settles the question — and had to answer before the
+ * refunds were counted, so it returned the BARE idempotency key for a
+ * not-metered account that was sitting on refunds. `premiumPostChargeState` now
+ * reads the ledger first and only consults the `User` when Σ DEBIT − Σ REFUND is
+ * NOT positive, which is the only case where a 0 can lie about an unmetered
+ * creator. Same answer for every case below, one fewer read on the paid path,
+ * and the key is derived from the ledger on every path.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 

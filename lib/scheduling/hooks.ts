@@ -709,58 +709,65 @@ export async function premiumPostChargeState(
 ): Promise<{ paid: boolean; idempotencyKey: string }> {
   const idempotencyKey = scheduledPostChargeKey(postId);
 
-  // ⛳ IS THE LEDGER EVEN WHERE THIS USER'S MONEY LIVES? ASKED **FIRST**
-  // (2026-08-14). An account outside the credit system owes nothing by
-  // construction: `debitCredits` check (0b) returns `{ ok: true, metered: false }`
-  // and writes NO entry, so summing their entries can only ever produce 0 — and
-  // reading that 0 as "unpaid" is what downgraded a TRIAL-FUNDED creator off
-  // the partner rail at the reschedule seam. `isCreditMeteredUser` is the SAME
-  // predicate the debit refuses on, so asking it here is what keeps the two
-  // sides of the money in agreement.
+  // ⛳ THE LEDGER IS ASKED FIRST, AND A NET-POSITIVE LEDGER ANSWERS ALONE.
+  // No account ⇒ nothing was ever charged ⇒ the sum is 0, exactly as if the
+  // account existed and was empty. The two cases are the SAME question, so they
+  // stopped being two branches (2026-08-14).
+  const account = await db.creditAccount.findUnique({ where: { userId } });
+  const { chargedCredits, alreadyRefundedCredits } = account
+    ? await refundableCredits(db, account.id, SCHEDULED_POST_REF_TYPE, postId)
+    : { chargedCredits: 0, alreadyRefundedCredits: 0 };
+
+  // THE KEY IS A PURE FUNCTION OF THE LEDGER, ON EVERY PATH. It is derived once,
+  // here, above every `return` — `refundUnplaceableScheduledPost` builds the
+  // REFUND key from it (`${key}:unplaceable-refund`) and
+  // `recordScheduledPostPublishable` charges under it, so a path that returned
+  // the bare key while refunds existed would strand both. Byte-identical to
+  // what it has always been.
+  const idempotencyKeyForLedger =
+    alreadyRefundedCredits === 0
+      ? idempotencyKey
+      : `${idempotencyKey}@r${alreadyRefundedCredits}`;
+
+  // ⛳ Σ DEBIT − Σ REFUND > 0 ⇒ PAID, WITHOUT READING THE USER. This is the hot
+  // path (a metered creator whose post really was billed) and the one case where
+  // the plan cannot change the answer: money was taken and not given back, so
+  // the post has paid whoever the user turns out to be. Asking the `User` here
+  // would be a `user.findUnique` on every reschedule that buys nothing.
+  if (chargedCredits > alreadyRefundedCredits) {
+    return { paid: true, idempotencyKey: idempotencyKeyForLedger };
+  }
+
+  // ⛔ ONLY A NOT-PAID LEDGER CAN LIE, SO ONLY IT PAYS FOR THE SECOND READ.
+  // An account outside the credit system owes nothing by construction:
+  // `debitCredits` check (0b) returns `{ ok: true, metered: false }` and writes
+  // NO entry, so summing their entries can only ever produce 0. Reading that 0
+  // as "unpaid" is what downgraded a TRIAL-FUNDED creator off the partner rail
+  // at the reschedule seam. `isCreditMeteredUser` is the SAME predicate the
+  // debit refuses on, so asking it here is what keeps the two sides of the money
+  // in agreement.
   //
-  // ⛔ IT USED TO BE ASKED ONLY INSIDE `if (!account)`, AND THAT WAS THE GAP.
-  // The monthly cycle driver does skip trial-funded users
+  // ⚠️ IT MUST NOT BE ASKED BEHIND `if (!account)` — that was the 2026-08-13 gap.
+  // The monthly cycle driver skips trial-funded users
   // (lib/credits/cycle-driver.ts ~305), so "no account" covers the dominant
-  // population — but `lib/stripe/credit-topup.ts` (~156) materialises a
-  // `CreditAccount` for ANY user who buys a credit pack, deliberately and for
-  // unrelated reasons. A trialing creator who bought one fell out of that branch
-  // and was answered from an empty ledger, so an accident of which rows exist
-  // decided their rail. The question has nothing to do with the account row, so
-  // it is no longer asked behind one.
+  // population — but `lib/stripe/credit-topup.ts` (~158) materialises a
+  // `CreditAccount` for ANY user id in a paid session's metadata, deliberately
+  // and for unrelated reasons ("safe even for a plan that is no longer
+  // metered"). Whether a row happens to exist has nothing to do with whether the
+  // credit system meters the account, so it no longer decides the rail.
   //
   // Fail-CLOSED on a missing user, exactly as `loadEffectivePlan` requires: no
-  // row ⇒ fall through. A missing user is a bug or a race, never a free tier.
-  //
-  // THE KEY IS UNTOUCHED. These users have no entries for the post, so
-  // `alreadyRefundedCredits` is 0 and the key below would be the bare
-  // `scheduledPostChargeKey(postId)` anyway — returning early is byte-identical,
-  // not a second key.
+  // row is a bug or a race, never a free tier.
   const user = await db.user.findUnique({
     where: { id: userId },
     select: CREDIT_EFFECTIVE_PLAN_SELECT,
   });
-  if (user !== null && !isCreditMeteredUser({ ...user, plan: resolveEffectivePlan(user) })) {
-    return { paid: true, idempotencyKey };
-  }
-
-  // No account ⇒ nothing was ever charged. Mirrors `refundCredits`' own
-  // plan-agnostic reading: the LEDGER is the authority, not the tier.
-  const account = await db.creditAccount.findUnique({ where: { userId } });
-  if (!account) return { paid: false, idempotencyKey };
-
-  const { chargedCredits, alreadyRefundedCredits } = await refundableCredits(
-    db,
-    account.id,
-    SCHEDULED_POST_REF_TYPE,
-    postId,
-  );
 
   return {
-    paid: chargedCredits > alreadyRefundedCredits,
-    idempotencyKey:
-      alreadyRefundedCredits === 0
-        ? idempotencyKey
-        : `${idempotencyKey}@r${alreadyRefundedCredits}`,
+    paid:
+      user !== null &&
+      !isCreditMeteredUser({ ...user, plan: resolveEffectivePlan(user) }),
+    idempotencyKey: idempotencyKeyForLedger,
   };
 }
 
