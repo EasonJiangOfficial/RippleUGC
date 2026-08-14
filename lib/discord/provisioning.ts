@@ -372,11 +372,26 @@ export async function runDiscordMemberProvisioning(
   }
 
   const listing = await fetchAllGuildMembers(config.value.botToken, config.value.guildId);
+  // ⛳ A RATE LIMIT ENDS THE TICK — IT DOES NOT MERELY GET RECORDED (2026-08-13).
+  // This used to set the deadline and then fall through to the exit below,
+  // which only returns when the listing came back COMPLETELY EMPTY. A PARTIAL
+  // listing (page 1 returns 1000 members, page 2 takes the 429) therefore
+  // persisted "Discord told us to back off until T" and then immediately made
+  // up to `MAX_PROVISIONS_PER_TICK` channel-create calls against the very token
+  // that was told to stop — the per-member loop below breaks correctly on a
+  // 429, but nothing stopped the loop from STARTING under one. Partial members
+  // are not worth violating the interval; the next tick resumes from here.
   if (listing.failure?.kind === "rate_limited") {
     await setRetryDeadline(
       RATE_LIMIT_DEADLINE_NAME,
       now.getTime() + listing.failure.retryAfterMs,
     );
+    return {
+      ...EMPTY_SUMMARY,
+      stoppedReason: `rate limited by Discord while listing members (retry after ~${Math.ceil(
+        listing.failure.retryAfterMs / 1000,
+      )}s${listing.failure.global ? ", global — whole token paused" : ""})`,
+    };
   }
   if (listing.members.length === 0 && !listing.complete) {
     return {

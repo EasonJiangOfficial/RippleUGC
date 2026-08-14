@@ -550,6 +550,115 @@ describe("the persisted rate-limit deadline — never retry before Discord's rea
   });
 });
 
+/**
+ * ⛳ THE HOLE THE DEADLINE ALONE DID NOT CLOSE (2026-08-13, Codex).
+ *
+ * `runDiscordMemberProvisioning` recorded a listing rate limit and then decided
+ * whether to STOP with a SEPARATE, WEAKER test:
+ *
+ *   if (listing.failure?.kind === "rate_limited") { await setRetryDeadline(…) }
+ *   if (listing.members.length === 0 && !listing.complete) { return … }
+ *
+ * The stop only fired on a listing that came back COMPLETELY EMPTY. A PARTIAL
+ * one — page 1 returns a full 1000 members, page 2 takes the 429 — recorded the
+ * deadline and then fell straight through into the provisioning loop, making up
+ * to `MAX_PROVISIONS_PER_TICK` channel-create calls against the exact token
+ * Discord had just told us to stop using. The per-member loop's own 429 break
+ * (tested above) cannot help: it stops a tick that has already started, and this
+ * is the tick that should never have started.
+ *
+ * The tests above cannot see it — every one of them either has an EMPTY listing
+ * (so the weak guard happens to fire) or a SUCCESSFUL listing with a per-member
+ * 429 (a different branch entirely). The partial listing is the only shape that
+ * separates "deadline recorded" from "tick stopped", which is why it is pinned
+ * here as its own case.
+ */
+describe("a PARTIAL listing that ended in a 429 stops the tick, not just the clock (2026-08-13)", () => {
+  /** A full first page — anything short of 1000 makes `fetchAllGuildMembers`
+   *  report `complete` and never ask for page 2. Ids are fixed-width and
+   *  ascending so the `after` cursor genuinely advances. */
+  const fullPage = () =>
+    Array.from({ length: 1000 }, (_, i) =>
+      member(String(200000000000000000 + i), `m${i}`),
+    );
+
+  it("makes ZERO channel-create calls on a token under a fresh backoff", async () => {
+    restMock.listGuildMembers
+      .mockResolvedValueOnce({ ok: true, value: fullPage() })
+      .mockResolvedValueOnce({
+        ok: false,
+        failure: {
+          kind: "rate_limited",
+          retryAfterMs: 30 * 60_000,
+          global: false,
+          message: "429",
+        },
+      });
+
+    const summary = await runDiscordMemberProvisioning(NOW);
+
+    // ⛳ THE DEFECT. Pre-fix this was `MAX_PROVISIONS_PER_TICK * 2` create calls
+    // (two channels per member) against a token inside its backoff window.
+    expect(restMock.createGuildChannel).not.toHaveBeenCalled();
+    expect(restMock.postChannelMessage).not.toHaveBeenCalled();
+    expect(summary.provisioned).toBe(0);
+    expect(summary.failed).toBe(0);
+    expect(store.rows).toHaveLength(0);
+
+    // The clock half still works — it was never the broken half.
+    expect(setRetryDeadline).toHaveBeenCalledWith(
+      "discord-member-provision",
+      NOW.getTime() + 30 * 60_000,
+    );
+    expect(summary.stoppedReason).toMatch(/rate limited/i);
+    // A partial listing must never be read as "everyone else left".
+    expect(summary.departed).toBe(0);
+  });
+
+  it("a GLOBAL listing 429 is named as such, and the next tick still waits it out", async () => {
+    restMock.listGuildMembers
+      .mockResolvedValueOnce({ ok: true, value: fullPage() })
+      .mockResolvedValueOnce({
+        ok: false,
+        failure: {
+          kind: "rate_limited",
+          retryAfterMs: 30 * 60_000,
+          global: true,
+          message: "429",
+        },
+      });
+    const summary = await runDiscordMemberProvisioning(NOW);
+    expect(summary.stoppedReason).toMatch(/global/i);
+
+    // The deadline the stopped tick persisted is what the NEXT tick honours —
+    // proving the early return did not skip the write it returns after.
+    restMock.listGuildMembers.mockClear();
+    const soon = await runDiscordMemberProvisioning(
+      new Date(NOW.getTime() + 10 * 60_000),
+    );
+    expect(restMock.listGuildMembers).not.toHaveBeenCalled();
+    expect(soon.stoppedReason).toMatch(/waiting out a Discord rate limit/i);
+  });
+
+  it("a partial listing that did NOT rate limit still provisions — the stop is 429-specific", async () => {
+    // NON-VACUITY. If the new return fired on any incomplete listing, this case
+    // would silently stop too and the assertion above would prove nothing about
+    // rate limiting in particular.
+    restMock.listGuildMembers
+      .mockResolvedValueOnce({ ok: true, value: fullPage() })
+      .mockResolvedValueOnce({
+        ok: false,
+        failure: { kind: "unavailable", message: "502" },
+      });
+    const summary = await runDiscordMemberProvisioning(NOW);
+    expect(summary.provisioned).toBe(MAX_PROVISIONS_PER_TICK);
+    expect(restMock.createGuildChannel).toHaveBeenCalledTimes(
+      MAX_PROVISIONS_PER_TICK * 2,
+    );
+    expect(setRetryDeadline).not.toHaveBeenCalled();
+  });
+});
+
 describe("fetchAllGuildMembers pagination", () => {
   it("stops on a short page and reports complete", async () => {
     restMock.listGuildMembers.mockResolvedValueOnce({ ok: true, value: [member(ALICE)] });
