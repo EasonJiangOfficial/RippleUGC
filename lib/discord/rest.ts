@@ -279,3 +279,194 @@ export async function postChannelMessage(
     return { ok: false, failure: classifyDiscordError(err) };
   }
 }
+
+// ─────────────────────────────────────────────────────────────────────────
+// ─── Discord trending-drops additions (U3, plan §4.3, §9.1, §10) ─────────
+// ─────────────────────────────────────────────────────────────────────────
+// Four calls the delivery state machine (lib/discord/trending/deliver.ts,
+// already merged) needs: embed send, thread create, thread message send, and
+// a reconciliation read for an UNKNOWN_SEND_RESULT outcome (plan §4.6 —
+// "the thread id equals the source message id, so an ambiguous create is
+// recovered by reading the message rather than by creating a second thread").
+// Nonce minting (`mintNonce`/`buildChunkNonce`) already lives in deliver.ts —
+// this module only SENDS whatever nonce the caller passes, exactly like
+// postChannelMessage above never generates its own content.
+
+/** A Discord embed object, kept to the fields this feature's message needs
+ *  (thumbnail, platform/creator/metrics fields, a link) — not the full
+ *  Discord embed schema. Every text field here is attacker-influenced (a
+ *  creator's caption/handle), so plan §10's clamps (title <=256, description
+ *  <=4096, field value <=1024, footer <=2048, total <=6000) are the
+ *  CALLER'S responsibility (the embed-building unit, not this transport). */
+export interface DiscordEmbed {
+  readonly title?: string;
+  readonly description?: string;
+  readonly url?: string;
+  readonly color?: number;
+  readonly timestamp?: string;
+  readonly thumbnail?: { readonly url: string };
+  readonly image?: { readonly url: string };
+  readonly fields?: readonly { readonly name: string; readonly value: string; readonly inline?: boolean }[];
+  readonly footer?: { readonly text: string };
+}
+
+/**
+ * POST /channels/{channel}/messages — an embed, with `nonce` +
+ * `enforce_nonce: true` (plan §4.4: lets a resume after a crash recognize
+ * "did this already land?" instead of blindly re-posting) and
+ * `allowed_mentions: { parse: [] }` (plan §10 — a creator's display name or
+ * caption containing `@everyone` must not ping the server).
+ */
+export async function postChannelEmbed(
+  botToken: string,
+  channelId: string,
+  embed: DiscordEmbed,
+  nonce: string,
+): Promise<DiscordResult<{ id: string }>> {
+  try {
+    const message = await httpRequest<{ id: string }>(
+      `${DISCORD_API}/channels/${encodeURIComponent(channelId)}/messages`,
+      {
+        method: "POST",
+        headers: botAuth(botToken),
+        body: JSON.stringify({
+          embeds: [embed],
+          nonce,
+          enforce_nonce: true,
+          allowed_mentions: { parse: [] },
+        }),
+      },
+    );
+    if (!message || typeof message.id !== "string" || message.id.length === 0) {
+      return { ok: false, failure: { kind: "unavailable", message: "Discord returned no message id." } };
+    }
+    return { ok: true, value: message };
+  } catch (err) {
+    return { ok: false, failure: classifyDiscordError(err) };
+  }
+}
+
+/** Discord's documented valid values for `auto_archive_duration` (minutes) —
+ *  60 / 1440 / 4320 / 10080 only (plan §10). Any other value is a REQUEST
+ *  SHAPE BUG on the caller's part, not a Discord failure, so
+ *  `createMessageThread` throws rather than sending a doomed request. */
+export const VALID_THREAD_AUTO_ARCHIVE_DURATIONS = [60, 1440, 4320, 10080] as const;
+export type ThreadAutoArchiveDuration = (typeof VALID_THREAD_AUTO_ARCHIVE_DURATIONS)[number];
+
+/** Discord's thread-name cap. */
+const THREAD_NAME_MAX_LENGTH = 100;
+
+/**
+ * POST /channels/{channel}/messages/{message}/threads — start a public
+ * thread FROM an existing message. Requires `CREATE_PUBLIC_THREADS` AND
+ * `SEND_MESSAGES_IN_THREADS` on the bot — `SEND_MESSAGES` alone does not
+ * grant sending inside the thread this creates (plan §9.1). A message can
+ * hold only one thread, and the created thread's id EQUALS the source
+ * message's id (plan §4.3 step 4) — that identity is what makes
+ * `fetchChannelMessage` below a safe reconciliation path instead of a
+ * second thread-create attempt.
+ *
+ * `name` is clamped to Discord's 100-char thread-name cap here (defense in
+ * depth — the caller should already be clamping an attacker-influenced
+ * creator handle/caption before it reaches this far).
+ */
+export async function createMessageThread(
+  botToken: string,
+  channelId: string,
+  messageId: string,
+  name: string,
+  autoArchiveDuration: ThreadAutoArchiveDuration,
+): Promise<DiscordResult<{ id: string }>> {
+  if (!(VALID_THREAD_AUTO_ARCHIVE_DURATIONS as readonly number[]).includes(autoArchiveDuration)) {
+    throw new Error(
+      `createMessageThread: invalid auto_archive_duration ${String(autoArchiveDuration)} — must be one of ${VALID_THREAD_AUTO_ARCHIVE_DURATIONS.join(", ")}`,
+    );
+  }
+  try {
+    const thread = await httpRequest<{ id: string }>(
+      `${DISCORD_API}/channels/${encodeURIComponent(channelId)}/messages/${encodeURIComponent(messageId)}/threads`,
+      {
+        method: "POST",
+        headers: botAuth(botToken),
+        body: JSON.stringify({
+          name: name.slice(0, THREAD_NAME_MAX_LENGTH),
+          auto_archive_duration: autoArchiveDuration,
+        }),
+      },
+    );
+    if (!thread || typeof thread.id !== "string" || thread.id.length === 0) {
+      return { ok: false, failure: { kind: "unavailable", message: "Discord returned no thread id." } };
+    }
+    return { ok: true, value: thread };
+  } catch (err) {
+    return { ok: false, failure: classifyDiscordError(err) };
+  }
+}
+
+/**
+ * POST /channels/{thread}/messages — a transcript chunk, sent INTO a thread
+ * (a thread channel accepts the same create-message endpoint as any other
+ * channel). Same nonce/enforce_nonce/allowed_mentions posture as
+ * `postChannelEmbed`, per chunk (plan §4.4, §10).
+ */
+export async function postThreadMessage(
+  botToken: string,
+  threadId: string,
+  content: string,
+  nonce: string,
+): Promise<DiscordResult<{ id: string }>> {
+  try {
+    const message = await httpRequest<{ id: string }>(
+      `${DISCORD_API}/channels/${encodeURIComponent(threadId)}/messages`,
+      {
+        method: "POST",
+        headers: botAuth(botToken),
+        body: JSON.stringify({
+          content,
+          nonce,
+          enforce_nonce: true,
+          allowed_mentions: { parse: [] },
+        }),
+      },
+    );
+    return { ok: true, value: message ?? { id: "" } };
+  } catch (err) {
+    return { ok: false, failure: classifyDiscordError(err) };
+  }
+}
+
+/** The subset of GET /channels/{channel}/messages/{message}'s response this
+ *  feature reads. `thread` is present when the message already started a
+ *  thread — Discord's own record of the fact, which is what makes this a
+ *  trustworthy reconciliation read instead of a guess. */
+export interface DiscordMessageWithThread {
+  readonly id: string;
+  readonly thread?: { readonly id: string };
+}
+
+/**
+ * GET /channels/{channel}/messages/{message} — the reconciliation read for
+ * an `UNKNOWN_SEND_RESULT` outcome (plan §4.6: "an ambiguous create is
+ * recovered by reading the message rather than by creating a second
+ * thread"). A 404 means the original send never actually landed — reported
+ * as the clean `not_found` answer, not thrown, so a caller can tell "it
+ * never happened, retry" from "we don't know" (a genuine `unavailable`).
+ */
+export async function fetchChannelMessage(
+  botToken: string,
+  channelId: string,
+  messageId: string,
+): Promise<DiscordResult<DiscordMessageWithThread>> {
+  try {
+    const message = await httpRequest<DiscordMessageWithThread>(
+      `${DISCORD_API}/channels/${encodeURIComponent(channelId)}/messages/${encodeURIComponent(messageId)}`,
+      { method: "GET", headers: botAuth(botToken) },
+    );
+    if (!message || typeof message.id !== "string" || message.id.length === 0) {
+      return { ok: false, failure: { kind: "unavailable", message: "Discord returned no message." } };
+    }
+    return { ok: true, value: message };
+  } catch (err) {
+    return { ok: false, failure: classifyDiscordError(err) };
+  }
+}

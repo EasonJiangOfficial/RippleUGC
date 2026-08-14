@@ -16,6 +16,11 @@ import {
   listGuildMembers,
   createGuildChannel,
   postChannelMessage,
+  postChannelEmbed,
+  createMessageThread,
+  postThreadMessage,
+  fetchChannelMessage,
+  VALID_THREAD_AUTO_ARCHIVE_DURATIONS,
   MAX_RETRY_AFTER_MS,
   DISCORD_API,
 } from "../rest";
@@ -226,5 +231,127 @@ describe("postChannelMessage", () => {
     fetchMock.mockResolvedValueOnce(res({ message: "Missing Permissions" }, 403));
     const out = await postChannelMessage("t", "999", "hi");
     expect(out.ok).toBe(false);
+  });
+});
+
+describe("postChannelEmbed — U3 (nonce + enforce_nonce + allowed_mentions)", () => {
+  it("sends nonce, enforce_nonce:true, and allowed_mentions:{parse:[]} on every send", async () => {
+    fetchMock.mockResolvedValueOnce(res({ id: "msg1" }));
+    const out = await postChannelEmbed("t", "999", { title: "A trending video" }, "abc123");
+    expect(out.ok).toBe(true);
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(url).toBe(`${DISCORD_API}/channels/999/messages`);
+    expect(init.method).toBe("POST");
+    const body = JSON.parse(init.body as string);
+    expect(body.nonce).toBe("abc123");
+    expect(body.enforce_nonce).toBe(true);
+    expect(body.allowed_mentions).toEqual({ parse: [] });
+    expect(body.embeds).toEqual([{ title: "A trending video" }]);
+  });
+
+  it("treats a 200 with no message id as a failure, not a success", async () => {
+    fetchMock.mockResolvedValueOnce(res({}));
+    const out = await postChannelEmbed("t", "999", { title: "x" }, "n1");
+    expect(out.ok).toBe(false);
+  });
+
+  it("returns (not throws) a rate_limited failure with the retry-after on 429", async () => {
+    fetchMock.mockResolvedValueOnce(res({ retry_after: 1.2, global: false }, 429));
+    const out = await postChannelEmbed("t", "999", { title: "x" }, "n1");
+    if (out.ok) throw new Error("unreachable");
+    expect(out.failure.kind).toBe("rate_limited");
+    if (out.failure.kind !== "rate_limited") throw new Error("unreachable");
+    expect(out.failure.retryAfterMs).toBe(1200);
+  });
+
+  it("classifies 401/403/404 without throwing", async () => {
+    for (const status of [401, 403, 404] as const) {
+      fetchMock.mockResolvedValueOnce(res({ message: "x" }, status));
+      const out = await postChannelEmbed("t", "999", { title: "x" }, "n1");
+      if (out.ok) throw new Error("unreachable");
+      expect(out.failure.kind).toBe(
+        status === 401 ? "unauthorized" : status === 403 ? "forbidden" : "not_found",
+      );
+    }
+  });
+});
+
+describe("createMessageThread — U3 (auto_archive_duration validity)", () => {
+  it("accepts every documented auto_archive_duration value", () => {
+    expect(VALID_THREAD_AUTO_ARCHIVE_DURATIONS).toEqual([60, 1440, 4320, 10080]);
+  });
+
+  it("POSTs the thread name (clamped to 100 chars) and a valid auto_archive_duration", async () => {
+    fetchMock.mockResolvedValueOnce(res({ id: "thread1" }));
+    const out = await createMessageThread("t", "999", "msg1", "a".repeat(150), 1440);
+    expect(out.ok).toBe(true);
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(url).toBe(`${DISCORD_API}/channels/999/messages/msg1/threads`);
+    const body = JSON.parse(init.body as string);
+    expect(body.name.length).toBe(100);
+    expect(body.auto_archive_duration).toBe(1440);
+  });
+
+  it("throws (a programmer error, not a Discord failure) on an invalid auto_archive_duration", async () => {
+    // @ts-expect-error — deliberately passing an invalid value to prove the guard fires.
+    await expect(createMessageThread("t", "999", "msg1", "n", 90)).rejects.toThrow(
+      /invalid auto_archive_duration/,
+    );
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("treats a 200 with no thread id as a failure", async () => {
+    fetchMock.mockResolvedValueOnce(res({}));
+    const out = await createMessageThread("t", "999", "msg1", "n", 60);
+    expect(out.ok).toBe(false);
+  });
+
+  it("classifies a 403 (guild-wide active-thread cap / missing perms) without throwing", async () => {
+    fetchMock.mockResolvedValueOnce(res({ message: "Missing Permissions" }, 403));
+    const out = await createMessageThread("t", "999", "msg1", "n", 60);
+    if (out.ok) throw new Error("unreachable");
+    expect(out.failure.kind).toBe("forbidden");
+  });
+});
+
+describe("postThreadMessage — U3", () => {
+  it("sends nonce, enforce_nonce, and allowed_mentions:{parse:[]}", async () => {
+    fetchMock.mockResolvedValueOnce(res({ id: "chunk1" }));
+    await postThreadMessage("t", "thread1", "chunk text", "abc1230");
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(url).toBe(`${DISCORD_API}/channels/thread1/messages`);
+    const body = JSON.parse(init.body as string);
+    expect(body.content).toBe("chunk text");
+    expect(body.nonce).toBe("abc1230");
+    expect(body.enforce_nonce).toBe(true);
+    expect(body.allowed_mentions).toEqual({ parse: [] });
+  });
+
+  it("classifies a 429 without throwing", async () => {
+    fetchMock.mockResolvedValueOnce(res({ retry_after: 3 }, 429));
+    const out = await postThreadMessage("t", "thread1", "x", "n");
+    if (out.ok) throw new Error("unreachable");
+    expect(out.failure.kind).toBe("rate_limited");
+  });
+});
+
+describe("fetchChannelMessage — U3 (reconciliation read for an ambiguous send)", () => {
+  it("GETs the message and returns its thread info if present", async () => {
+    fetchMock.mockResolvedValueOnce(res({ id: "msg1", thread: { id: "thread1" } }));
+    const out = await fetchChannelMessage("t", "999", "msg1");
+    expect(out.ok).toBe(true);
+    if (!out.ok) throw new Error("unreachable");
+    expect(out.value.id).toBe("msg1");
+    expect(out.value.thread?.id).toBe("thread1");
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(url).toBe(`${DISCORD_API}/channels/999/messages/msg1`);
+    expect(init.method).toBe("GET");
+  });
+
+  it("reports a 404 (message never landed) as not_found, not a thrown error", async () => {
+    fetchMock.mockResolvedValueOnce(res({ message: "Unknown Message" }, 404));
+    const out = await fetchChannelMessage("t", "999", "msg1");
+    if (out.ok) throw new Error("unreachable");
+    expect(out.failure.kind).toBe("not_found");
   });
 });
