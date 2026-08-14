@@ -409,6 +409,25 @@ export async function getEditorEarningsSummary(
   };
 }
 
+/**
+ * Same total as `getEditorEarningsSummary`, scoped to a `since` window —
+ * for a PERIOD figure (the dashboard's "Earned (30d)" tile) rather than the
+ * lifetime total. One aggregation, reusable by every windowed caller, so a
+ * second hand-rolled sum over `EditorEarning` never has a chance to disagree
+ * with this one.
+ */
+export async function getEditorEarningsTotalSince(
+  editorUserId: string,
+  since: Date,
+  client: PrismaOrTx = prisma,
+): Promise<number> {
+  const agg = await client.editorEarning.aggregate({
+    where: { editorUserId, recordedAt: { gte: since } },
+    _sum: { amountCents: true },
+  });
+  return agg._sum.amountCents ?? 0;
+}
+
 function isUniqueViolation(err: unknown): boolean {
   return (
     typeof err === "object" &&

@@ -25,12 +25,17 @@ import {
   WorkspaceSidebar,
   WorkspaceSidebarContent,
   type WorkspaceAssigneeNavConfig,
+  type WorkspaceAssigneeNavPosition,
   type WorkspaceNavItem,
 } from "./WorkspaceSidebar";
 
 // Re-exported so the /editor + /va layouts can pull both the shell and its
 // nav-item type from a single module.
-export type { WorkspaceNavItem, WorkspaceAssigneeNavConfig };
+export type {
+  WorkspaceNavItem,
+  WorkspaceAssigneeNavConfig,
+  WorkspaceAssigneeNavPosition,
+};
 
 interface WorkspaceShellProps {
   /** Role indicator shown in the sidebar (e.g. "Editor", "VA"). */
@@ -41,6 +46,14 @@ interface WorkspaceShellProps {
   navItems: readonly WorkspaceNavItem[];
   /** Optional nested assignee list rendered above nav items. */
   assigneeNav?: WorkspaceAssigneeNavConfig;
+  /**
+   * Where the assignee list sits relative to `navItems`. Defaults to "top"
+   * (unchanged, pre-existing behaviour — every caller that omits this,
+   * currently VA, is byte-identical to before). Editor opts into "bottom":
+   * the client list is reference material and the page links should not be
+   * pushed down by it.
+   */
+  assigneeNavPosition?: WorkspaceAssigneeNavPosition;
   children: React.ReactNode;
 }
 
@@ -49,6 +62,7 @@ export const WorkspaceShell = ({
   homeHref,
   navItems,
   assigneeNav,
+  assigneeNavPosition,
   children,
 }: WorkspaceShellProps) => {
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -77,6 +91,7 @@ export const WorkspaceShell = ({
           homeHref={homeHref}
           navItems={navItems}
           assigneeNav={assigneeNav}
+          assigneeNavPosition={assigneeNavPosition}
           onNavigate={closeMobile}
         />
       }
@@ -86,6 +101,7 @@ export const WorkspaceShell = ({
           homeHref={homeHref}
           navItems={navItems}
           assigneeNav={assigneeNav}
+          assigneeNavPosition={assigneeNavPosition}
           collapsed={sidebarCollapsed}
           onToggleCollapse={toggleSidebar}
         />

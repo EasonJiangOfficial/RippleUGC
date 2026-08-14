@@ -482,6 +482,74 @@ describe("WorkspaceSidebar · creator opt-in affordance (GAP A)", () => {
   });
 });
 
+describe("WorkspaceSidebar · assignee-list position", () => {
+  // Owner: "move that nav bar item to the bottom of the ordering" (editor
+  // only). Position is a prop (`assigneeNavPosition`), not CSS order — these
+  // assert the real DOM order the same way sidebar-combined-nav.test.tsx
+  // does for its own section ordering.
+  const ASSIGNEE_NAV = {
+    sectionLabel: "Your clients",
+    listEndpoint: "/api/editor/videos",
+    responseKey: "students",
+    hrefFor: (id: string) => `/editor/${id}`,
+  };
+
+  it('editor "bottom": the assignee section renders AFTER the page links', () => {
+    const { container } = render(
+      <WorkspaceSidebarContent
+        roleLabel="Editor"
+        homeHref="/editor"
+        navItems={EDITOR_NAV}
+        assigneeNav={ASSIGNEE_NAV}
+        assigneeNavPosition="bottom"
+      />,
+    );
+
+    const dashboardLink = screen.getByRole("link", { name: /dashboard/i });
+    const assigneeLabel = screen.getByText("Your clients");
+    expect(
+      dashboardLink.compareDocumentPosition(assigneeLabel) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(container.textContent).not.toMatch(/your students/i);
+  });
+
+  it('VA (no position prop) keeps the DEFAULT "top" — assignee section renders BEFORE the page links, unchanged', () => {
+    const { container } = render(
+      <WorkspaceSidebarContent
+        roleLabel="VA"
+        homeHref="/va"
+        navItems={VA_NAV}
+        assigneeNav={{ ...ASSIGNEE_NAV, sectionLabel: "Your creators", hrefFor: (id) => `/va/${id}` }}
+      />,
+    );
+
+    const dashboardLink = screen.getByRole("link", { name: /dashboard/i });
+    const assigneeLabel = screen.getByText("Your creators");
+    // The assignee label comes FIRST — dashboardLink follows it.
+    expect(
+      assigneeLabel.compareDocumentPosition(dashboardLink) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    void container;
+  });
+
+  it('editor "bottom" with the assignee list hidden (shouldShow false) leaves no gap/stray element at the bottom', () => {
+    render(
+      <WorkspaceSidebarContent
+        roleLabel="Editor"
+        homeHref="/editor"
+        navItems={EDITOR_NAV}
+        assigneeNav={{ ...ASSIGNEE_NAV, shouldShow: () => false }}
+        assigneeNavPosition="bottom"
+      />,
+    );
+    // Hidden before its gating fetch even resolves (fail-closed default) —
+    // nothing named "Your clients" renders at all.
+    expect(screen.queryByText("Your clients")).toBeNull();
+  });
+});
+
 describe("WorkspaceSidebar · profile menu", () => {
   it("signs out to /login (preserving the workspace's sign-out target)", () => {
     render(

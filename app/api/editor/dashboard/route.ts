@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { requireEditor } from "@/lib/editor/auth";
 import { getEditorDashboard, type EditorDashboard } from "@/lib/editor/dashboard";
+import { getEditorEarningsTotalSince } from "@/lib/editor/earnings";
 import {
   EDITOR_QUEUE_META,
   EDITOR_QUEUE_STATES,
@@ -75,17 +76,26 @@ function toResponse(dashboard: EditorDashboard): EditorDashboardResponse {
 }
 
 export async function GET(req: Request) {
-  const { userId, creatorUserIds, error } = await requireEditor();
+  const { userId, creatorUserIds, hasOrgRelationship, error } =
+    await requireEditor();
   if (error) return error;
 
   const { period, since } = parseWorkspacePeriod(
     new URL(req.url).searchParams.get("period"),
   );
 
-  const dashboard = await getEditorDashboard(userId, creatorUserIds, {
-    since,
-    period,
-  });
+  // Deliberately NOT routed through `getEditorDashboard`/lib/editor/dashboard.ts
+  // — that module is explicitly MONEY-FREE by contract (see its header). The
+  // route composing the money-visible response is the right seam for a money
+  // field, not the money-free data layer it calls.
+  const [dashboard, earnedCentsForPeriod] = await Promise.all([
+    getEditorDashboard(userId, creatorUserIds, { since, period }),
+    getEditorEarningsTotalSince(userId, since),
+  ]);
 
-  return NextResponse.json(toResponse(dashboard));
+  return NextResponse.json({
+    ...toResponse(dashboard),
+    hasOrgRelationship,
+    earnedCentsForPeriod,
+  });
 }

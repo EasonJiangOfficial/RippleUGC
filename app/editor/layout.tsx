@@ -26,8 +26,8 @@ import { useSession } from "next-auth/react";
 import { useRouter } from "next/navigation";
 import {
   Building2,
+  GraduationCap,
   LayoutDashboard,
-  LayoutGrid,
   ListChecks,
   Store,
   UserCog,
@@ -58,7 +58,11 @@ const EDITOR_NAV = [
   // verb, different subsystems — see app/editor/marketplace/page.tsx.
   { name: "Marketplace", href: "/editor/marketplace", icon: Store },
   { name: "Queue", href: "/editor/queue", icon: ListChecks },
-  { name: "Overall", href: "/editor/overall", icon: LayoutGrid },
+  // "Overall" was removed 2026-08-14 — its content (four stat tiles +
+  // PlannerViewerBoard) is now merged into the Dashboard page itself
+  // (components/workspace/dashboard/EditorDashboardView.tsx); the route
+  // still resolves as a redirect (app/editor/overall/page.tsx) so nothing
+  // that already links there 404s.
   // Editor-initiated "join a brand or community" (the mirror of the
   // org-initiated invite link) — browse orgs open to applications and apply.
   // See app/editor/orgs/page.tsx + lib/editor/org-applications.ts.
@@ -67,6 +71,14 @@ const EDITOR_NAV = [
   // editor's own balance + payout destination + withdrawal ask. A SEPARATE
   // entry from the job board on purpose — see app/editor/earnings/page.tsx.
   { name: "Earnings", href: "/editor/earnings", icon: Wallet },
+  // LAST page link, deliberately: reference/onboarding material, not daily
+  // work — after every job-board/money entry, but still before the clients
+  // block (assigneeNavPosition="bottom" below renders that after ALL of
+  // EDITOR_NAV, so being last here already puts Course right above it).
+  // Built on v2/editor-course (commit 45372477) — that agent was correctly
+  // forbidden from touching this file, so the route existed with no nav
+  // entry until now.
+  { name: "Course", href: "/editor/course", icon: GraduationCap },
 ] as const;
 
 export default function EditorLayout({ children }: { children: React.ReactNode }) {
@@ -89,10 +101,18 @@ export default function EditorLayout({ children }: { children: React.ReactNode }
   );
   const assigneeNav = useMemo<WorkspaceAssigneeNavConfig>(
     () => ({
-      sectionLabel: "Your students",
+      // Owner, verbatim: "it should be your clients not students" — this is
+      // the NAV section label specifically (distinct from the dashboard
+      // card's "Assigned clients" heading, which is a separate string).
+      sectionLabel: "Your clients",
       listEndpoint: "/api/editor/videos",
       responseKey: "students",
       hrefFor: (id) => `/editor/${id}`,
+      // Same shared gate as the dashboard card + overview tile
+      // (lib/editor/auth.ts `hasOrgRelationship`, carried on this same
+      // endpoint's response) — hidden entirely for an editor with no
+      // brand/community relationship, not shown with "None assigned".
+      shouldShow: (json) => json.hasOrgRelationship === true,
     }),
     [],
   );
@@ -123,6 +143,11 @@ export default function EditorLayout({ children }: { children: React.ReactNode }
         homeHref={EDITOR_HOME}
         navItems={navItems}
         assigneeNav={assigneeNav}
+        // Owner: the client list is reference material and belongs after the
+        // page links, not above them. EDITOR-ONLY — the prop defaults to
+        // "top" so VA (app/va/layout.tsx, which does not pass this) is
+        // unaffected.
+        assigneeNavPosition="bottom"
       >
         {children}
       </WorkspaceShell>

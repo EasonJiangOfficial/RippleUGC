@@ -102,6 +102,10 @@ describe("requireEditor resolves the acting org", () => {
     const result = await requireEditor();
     expect(result.error).toBeNull();
     expect(result.brandId).toBe(BRAND);
+    // The shared "belongs to a brand/community" predicate — true for a real
+    // org seat, the gate every UI surface (dashboard card, nav, overview
+    // tile) reads via the API routes.
+    expect(result.hasOrgRelationship).toBe(true);
   });
 
   it("falls back to the PLATFORM seat for a pool-only editor", async () => {
@@ -118,6 +122,11 @@ describe("requireEditor resolves the acting org", () => {
     const result = await requireEditor();
     expect(result.error).toBeNull();
     expect(result.brandId).toBe(PLATFORM);
+    // A pool-only editor's floor seat is the platform org, NOT a real
+    // brand/community relationship — this is the exact case the owner's bug
+    // report describes ("this shouldnt show up unless the editor is apart
+    // of a community or brand").
+    expect(result.hasOrgRelationship).toBe(false);
   });
 
   it("keeps the OLDEST-seat rule among real org seats (unchanged behaviour)", async () => {
@@ -148,5 +157,6 @@ describe("requireEditor resolves the acting org", () => {
     const result = await requireEditor();
     expect(result.error).not.toBeNull();
     expect(result.brandId).toBeNull();
+    expect(result.hasOrgRelationship).toBeNull();
   });
 });

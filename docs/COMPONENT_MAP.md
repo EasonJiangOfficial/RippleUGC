@@ -96,9 +96,9 @@ Sides covered: **Creator, Brand, Editor, VA, Community, Admin, Auth/Onboarding, 
 | Route (file) | Renders (path — classification) |
 |---|---|
 | `/editor` | redirect → /editor/dashboard |
-| `/editor/dashboard` | EditorDashboardView `components/workspace/dashboard/EditorDashboardView.tsx` `[editor-only]` wrapper built from `[shared:editor,va]` primitives: AssignedPersonGrid `[shared:brand,editor,va]`, WorkspacePeriodTabs/WorkspaceOverviewTiles/WorkspacePersonBreakdown/WorkspaceActivityFeed/WorkspaceQueueBars `[shared:editor,va]`, ReadOnlyPostDetail `[shared:brand,editor]`. **The model brand/dashboard should follow (§3F).** |
+| `/editor/dashboard` | EditorDashboardView `components/workspace/dashboard/EditorDashboardView.tsx` `[editor-only]` wrapper built from `[shared:editor,va]` primitives: AssignedPersonGrid `[shared:brand,editor,va]`, WorkspacePeriodTabs/WorkspaceOverviewTiles/WorkspacePersonBreakdown/WorkspaceActivityFeed/WorkspaceQueueBars `[shared:editor,va]`, ReadOnlyPostDetail `[shared:brand,editor]`, PlannerViewerBoard `components/posts/PlannerViewerBoard.tsx` `[shared:editor,va]` (merged in 2026-08-14 from the retired `/editor/overall`). **The model brand/dashboard should follow (§3F).** |
 | `/editor/queue` | EditorQueueView `components/editor/EditorQueueView.tsx` `[editor-only]`; GlassCard/Spinner `[shared]`. **NOT a post-approval surface** (task-claim queue) — see §5 / §4. |
-| `/editor/overall` | PlannerViewerBoard `components/posts/PlannerViewerBoard.tsx` `[shared:editor,va]`; WorkspaceCompactOverview `[shared:editor,va]` |
+| `/editor/overall` | RETIRED 2026-08-14 — redirects to `/editor/dashboard` (content merged there; the nav no longer links here, kept as a redirect so old links don't 404). |
 | `/editor/assignments` (head-editor) | EditorManager `[shared:brand,community,editor]` |
 | `/editor/[creatorId]` | PlannerViewerBoard `[shared:editor,va]`; DriveFoldersCard `components/editor/DriveFoldersCard.tsx` `[editor-only]`; WorkspacePersonStatsBand `[shared:editor,va]`; GlassCard/Spinner `[shared]` |
 

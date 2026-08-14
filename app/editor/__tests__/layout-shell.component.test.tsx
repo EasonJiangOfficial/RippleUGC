@@ -57,7 +57,7 @@ vi.mock("@/components/layout/WorkspaceShell", () => ({
 import EditorLayout from "../layout";
 
 describe("EditorLayout", () => {
-  it("renders WorkspaceShell with students section, Dashboard, and Overall", () => {
+  it("renders WorkspaceShell with the assigned-clients section and Dashboard, and no Overall link", () => {
     render(
       <EditorLayout>
         <div>child</div>
@@ -68,15 +68,34 @@ describe("EditorLayout", () => {
       "data-role",
       "Editor",
     );
-    expect(screen.getByText("Your students")).toBeInTheDocument();
+    // Renamed from "Your students" — owner, verbatim: "it should be your
+    // clients not students" (the NAV section label specifically; the
+    // dashboard card uses the separate "Assigned clients" string).
+    expect(screen.getByText("Your clients")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Dashboard" })).toHaveAttribute(
       "href",
       "/editor/dashboard",
     );
-    expect(screen.getByRole("link", { name: "Overall" })).toHaveAttribute(
-      "href",
-      "/editor/overall",
-    );
+    // "Overall" was merged into Dashboard (2026-08-14) — the nav no longer
+    // offers it. /editor/overall still resolves, as a redirect.
+    expect(screen.queryByRole("link", { name: "Overall" })).toBeNull();
     expect(screen.getByText("child")).toBeInTheDocument();
+  });
+
+  it("adds a Course link (v2/editor-course, no route assertion — that branch isn't merged here) placed after Earnings", () => {
+    render(
+      <EditorLayout>
+        <div>child</div>
+      </EditorLayout>,
+    );
+
+    const courseLink = screen.getByRole("link", { name: "Course" });
+    expect(courseLink).toHaveAttribute("href", "/editor/course");
+
+    const earningsLink = screen.getByRole("link", { name: "Earnings" });
+    expect(
+      earningsLink.compareDocumentPosition(courseLink) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
   });
 });

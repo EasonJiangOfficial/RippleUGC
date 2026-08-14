@@ -92,6 +92,20 @@ export interface EditorDashboardResponse {
   byStudent: WorkspacePersonRow[];
   queue: WorkspaceQueueBar[];
   activity: WorkspaceActivityItem[];
+  /**
+   * True when the editor belongs to a real (non-platform-pool) brand or
+   * community org — the shared gate for the "Assigned clients" card, the
+   * sidebar nav block, and this same tile band's "Assigned clients" tile.
+   * Optional so pre-existing fixtures that predate the field still type-check.
+   */
+  hasOrgRelationship?: boolean;
+  /**
+   * Editor's own earnings accrued in the SELECTED period (whatever `period`
+   * above is — 7d/30d/90d), whole cents. Named for-period, not "30d": a
+   * fixed name here is what let the tile label go stale independent of the
+   * actual window in a prior version.
+   */
+  earnedCentsForPeriod?: number;
 }
 
 /*

@@ -18,6 +18,16 @@ export interface WorkspaceAssigneeNavConfig {
   responseKey: string;
   hrefFor: (id: string) => string;
   onNavigate?: () => void;
+  /**
+   * Optional visibility gate evaluated against the SAME `listEndpoint`
+   * response the row list itself comes from — no second fetch. Omitted
+   * (every non-editor caller today) means always visible, unchanged from
+   * before this prop existed. When provided, the block renders NOTHING
+   * (not an empty list) until the fetch resolves and the predicate is true —
+   * fail-closed, so a slow/errored fetch never flashes content that should
+   * have stayed hidden.
+   */
+  shouldShow?: (json: Record<string, unknown>) => boolean;
 }
 
 function labelFor(row: WorkspaceAssigneeRow): string {
@@ -30,9 +40,13 @@ export function WorkspaceAssigneeNav({
   responseKey,
   hrefFor,
   onNavigate,
+  shouldShow,
 }: WorkspaceAssigneeNavConfig) {
   const pathname = usePathname();
   const [assignees, setAssignees] = useState<WorkspaceAssigneeRow[] | null>(null);
+  // No gate ⇒ visible immediately (byte-identical to every pre-existing
+  // caller). A gate ⇒ hidden until the fetch proves it should show.
+  const [visible, setVisible] = useState(!shouldShow);
 
   useEffect(() => {
     let active = true;
@@ -43,6 +57,7 @@ export function WorkspaceAssigneeNav({
       })
       .then((json) => {
         if (!active) return;
+        if (shouldShow) setVisible(shouldShow(json));
         const rows = (json[responseKey] ?? []) as WorkspaceAssigneeRow[];
         setAssignees(
           [...rows].sort((a, b) =>
@@ -53,12 +68,18 @@ export function WorkspaceAssigneeNav({
         );
       })
       .catch(() => {
-        if (active) setAssignees([]);
+        if (!active) return;
+        // Fail-closed: an errored fetch never confirmed the gate, so a
+        // gated block stays hidden rather than risk showing on bad data.
+        if (shouldShow) setVisible(false);
+        setAssignees([]);
       });
     return () => {
       active = false;
     };
-  }, [listEndpoint, responseKey]);
+  }, [listEndpoint, responseKey, shouldShow]);
+
+  if (!visible) return null;
 
   const sectionActive =
     assignees?.some((a) => {
