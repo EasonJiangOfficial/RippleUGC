@@ -17,6 +17,8 @@ import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
 import { routeHandler } from "@/lib/api/json-boundary";
 import { TRIAL_COUNTED_POST_STATUSES } from "@/lib/trial-posts";
+import { premiumPostChargeState, SCHEDULED_POST_REF_TYPE } from "@/lib/scheduling/hooks";
+import { refundCredits } from "@/lib/credits/refund";
 
 const TUTORIAL_PREFIX = "[Tutorial] ";
 
@@ -76,6 +78,42 @@ async function postHandler() {
     select: { id: true },
   });
   const postIds = tutorialPosts.map((p) => p.id);
+
+  // ⛳ REFUND BEFORE DELETE (MONEY, 2026-08-14). A tutorial row can carry a
+  // real PREMIUM_POST charge if it slipped past `POST /api/posts`'s door
+  // before that door gained its own tutorial-prefix guard (belt-and-braces:
+  // see the sibling fix + `tutorial-prefix-post-door.test.ts`), or from any
+  // future door this file's own header warns might exist. Deleting a paid
+  // row outright turned "charged, no rail" into "charged, then deleted, no
+  // refund" — same money, a third door.
+  //
+  // `premiumPostChargeState` reads the SAME NET ledger position
+  // (Σ DEBIT − Σ REFUND) the PATCH charge gate and its settlement receipt
+  // use (lib/scheduling/hooks.ts) — never a "was a key claimed" check, which
+  // would miss a row that was charged, refunded, then re-charged. An unpaid
+  // row (the overwhelming common case — nothing mints a NEW "[Tutorial] "
+  // row today) costs nothing extra: `refundCredits` no-ops when nothing is
+  // refundable, and no CreditAccount is created for a user who never had one.
+  //
+  // This route is documented idempotent (`app/onboarding/page.tsx` fires it
+  // fire-and-forget on every finish), and so is the refund it now issues:
+  // `refundCredits` is bounded by Σ DEBIT for the `(SCHEDULED_POST, postId)`
+  // reference, so a retry — even one that somehow re-reached an
+  // already-deleted post's id — can never refund twice.
+  for (const postId of postIds) {
+    const { paid, idempotencyKey } = await premiumPostChargeState(userId!, postId, prisma);
+    if (!paid) continue;
+    await refundCredits({
+      userId: userId!,
+      refType: SCHEDULED_POST_REF_TYPE,
+      refId: postId,
+      // Distinct from the DEBIT's key (claimed on the ledger forever) and
+      // from the unplaceable-post refund's `:unplaceable-refund` suffix —
+      // still a pure function of the ledger, so a retry is a no-op duplicate.
+      idempotencyKey: `${idempotencyKey}:tutorial-cleanup-refund`,
+      memo: "Refund: tutorial demo post removed by cleanup janitor",
+    });
+  }
 
   // Delete in order respecting foreign keys (most dependent first)
 
