@@ -1,0 +1,373 @@
+/**
+ * ⛔ DEFECT B — A POST ALREADY HANDED TO THE STAFF SHEET MUST NEVER ALSO GET A
+ *    PUBLISH JOB. (recorded defect, 2026-08-14)
+ *
+ * ═══ THE HOLE ══════════════════════════════════════════════════════════════
+ * The reschedule block's `jobCas` (route.ts ~3988) has TWO arms, chosen by
+ * `rescheduleToSheet`:
+ *   · true  → `SHEET_HANDOFF_CLAIM_DATA` — RE-hands the post off. Safe, and it
+ *             is the fix bypass site 2 already landed.
+ *   · false → `{ publishJobId: newJobId }` — the silent DOWNGRADE to the free
+ *             API rail.
+ *
+ * The CAS predicate is `publishJobId: post.publishJobId`, and a handed-off row
+ * carries `publishJobId = NULL`, so it MATCHES. Nothing in the downgrade arm
+ * looks at `publishHandoff`. So a post sitting in the staff Sheet, in front of a
+ * human, gets a queue job minted on it and the worker's `job.id ===
+ * publishJobId` claim then succeeds: the human publishes it, and so do we.
+ *
+ * That is the double-post bypass this repo has closed twice. It is reachable
+ * whenever `rescheduleToSheet` goes false on an already-handed-off row:
+ *   · the campaign was un-boosted after the handoff (destination → PUBLISH_QUEUE);
+ *   · the charge was refunded, so `rescheduleNetPaid` is false.
+ *
+ * ⚠️ Fix-wave unit U10 (lib/scheduling/hooks.ts) removed the TRIAL-USER route
+ * into this branch — `premiumPostChargeState` now answers `paid: true` for an
+ * unmetered account. It did NOT close the branch itself, and the two routes
+ * above do not go through that predicate at all.
+ *
+ * THE RULE: the downgrade arm is for posts that never reached the partner. A
+ * handed-off row is the Sheet's (and the recovery sweep's) business — leave it
+ * alone rather than arming a second publisher.
+ *
+ * ⚠️ PARTIAL MOCK of `@/lib/scheduling/hooks`, exactly as
+ * `patch-premium-rail.test.ts` does it: `netPaid` is a dial so these tests stay
+ * about ROUTING. The ledger arithmetic behind that answer is pinned by
+ * `lib/scheduling/__tests__/unplaceable-post-refund.test.ts`.
+ */
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { NextRequest } from "next/server";
+
+const {
+  requireSessionMock,
+  prismaMock,
+  postQueueAddMock,
+  postQueueGetJobMock,
+  enqueuePostReminderMock,
+  sheetWriteMock,
+} = vi.hoisted(() => ({
+  requireSessionMock: vi.fn(),
+  postQueueAddMock: vi.fn(),
+  postQueueGetJobMock: vi.fn(),
+  enqueuePostReminderMock: vi.fn(),
+  sheetWriteMock: vi.fn(),
+  prismaMock: {
+    scheduledPost: {
+      findFirst: vi.fn(),
+      findUnique: vi.fn(),
+      findMany: vi.fn(),
+      count: vi.fn(),
+      update: vi.fn(),
+      updateMany: vi.fn(),
+    },
+    campaign: { findFirst: vi.fn(), findUnique: vi.fn() },
+    connectedAccount: { findMany: vi.fn() },
+    postTarget: {
+      findMany: vi.fn(),
+      updateMany: vi.fn(),
+      count: vi.fn(),
+      deleteMany: vi.fn(),
+      createMany: vi.fn(),
+    },
+    postLog: { create: vi.fn() },
+    engagementSession: { findMany: vi.fn(), updateMany: vi.fn() },
+    user: { findUnique: vi.fn() },
+    video: { findFirst: vi.fn() },
+    $transaction: vi.fn(),
+  },
+}));
+
+vi.mock("@/lib/session", () => ({ requireSession: requireSessionMock }));
+vi.mock("@/lib/community", () => ({ resolveActingUserId: vi.fn() }));
+vi.mock("@/lib/prisma", () => ({ prisma: prismaMock }));
+vi.mock("@/lib/queue", () => ({
+  postQueue: { add: postQueueAddMock, getJob: postQueueGetJobMock },
+  engagementQueue: { add: vi.fn(), getJob: vi.fn() },
+  cancelWarmupJobs: vi.fn(),
+  cancelPostReminderJob: vi.fn(),
+  enqueuePostReminder: enqueuePostReminderMock,
+}));
+vi.mock("@/lib/va/warmup-reminder", () => ({
+  cancelVaWarmupReminderJobs: vi.fn(),
+  scheduleVaWarmupRemindersForUltraPost: vi.fn(),
+}));
+vi.mock("@/lib/redis-pubsub", () => ({ publishPostEvent: vi.fn() }));
+vi.mock("@/lib/review-link/token", () => ({
+  revokeReviewLinksForVideo: vi.fn(),
+  buildReviewLinkUrl: (t: string) => `https://app.test/review/${t}`,
+}));
+vi.mock("@/lib/storage", () => ({
+  createSignedDownloadUrl: vi.fn(),
+  deleteStorageObject: vi.fn(),
+  getPublicUrl: vi.fn(),
+}));
+vi.mock("@/lib/plan", () => ({
+  canCreatePost: vi.fn(async () => ({ allowed: true })),
+  EFFECTIVE_PLAN_SELECT: {},
+  effectivePlan: (u: { plan?: string } | null | undefined) => u?.plan ?? "FREE",
+}));
+vi.mock("@/lib/ultra/snap-schedule", () => ({
+  isVaGridManaged: vi.fn(() => false),
+  rescheduleManagedUltraPost: vi.fn(),
+}));
+vi.mock("@/lib/messaging", () => ({
+  notifyApprovalRequest: vi.fn(async () => ({ sent: [], skipped: [], failed: [] })),
+  handleApprovalDecision: vi.fn(async () => ({ success: true })),
+}));
+vi.mock("@/lib/rate-limit", () => ({
+  checkRateLimit: vi.fn(async () => ({ allowed: true })),
+}));
+vi.mock("@/lib/notification-service", () => ({
+  notifyEditorsRevisionRequested: vi.fn(),
+  notifyEditorsVideoHandedOff: vi.fn(),
+  notifyVaVideoScheduled: vi.fn(),
+  createNotification: vi.fn(async () => undefined),
+}));
+vi.mock("@/lib/alerts/record", () => ({ recordAlert: vi.fn(), resolveAlert: vi.fn() }));
+vi.mock("@/lib/sheets/handoff-writer", () => ({
+  writeScheduledPostToHandoffSheet: (id: string) => sheetWriteMock(id),
+}));
+
+const chargeCalls = vi.hoisted(() => ({ netPaid: true }));
+
+vi.mock("@/lib/scheduling/hooks", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/scheduling/hooks")>();
+  return {
+    ...actual,
+    premiumPostChargeState: vi.fn(async (_userId: string, postId: string) => ({
+      paid: chargeCalls.netPaid,
+      idempotencyKey: `scheduled-post:${postId}:POST`,
+    })),
+    recordScheduledPostPublishable: vi.fn(async () => ({ charged: false })),
+  };
+});
+
+import { PATCH } from "@/app/api/posts/[id]/route";
+import { HANDOFF_SHEET_ENV_VARS } from "@/lib/sheets/handoff-config";
+
+const USER_ID = "user-1";
+const POST_ID = "post-1";
+
+type Row = Record<string, unknown> & {
+  id: string;
+  userId: string;
+  status: string;
+  videoId: string | null;
+  publishJobId: string | null;
+  publishHandoff: "SHEET_PENDING" | "SHEET_WRITTEN" | null;
+  premiumRail: boolean;
+};
+
+const PAID_MAX = {
+  id: USER_ID,
+  plan: "MAX",
+  trialEndsAt: null,
+  stripeSubscriptionId: "sub_live_max",
+  trialDecisionMade: true,
+  name: "Creator",
+};
+
+let currentRow: Row;
+let targetStatuses: string[];
+const ORIGINAL_ENV = { ...process.env };
+
+/**
+ * The shape at issue: a premium post ALREADY handed to the staff Sheet.
+ * `publishJobId` is NULL (the handoff nulls it) and `publishHandoff` is the only
+ * column that says a human owns this post.
+ */
+function handedOffRow(over: Partial<Row> = {}): Row {
+  return {
+    id: POST_ID,
+    userId: USER_ID,
+    status: "SCHEDULED",
+    description: "Serum routine, take 3",
+    videoId: "vid-1",
+    campaignId: "camp-boosted",
+    scheduledAt: new Date(Date.now() + 24 * 60 * 60 * 1000),
+    publishJobId: null,
+    creatorRequireApproval: null,
+    creativePhase: "IDEA",
+    sortOrder: 0,
+    footageApprovedAt: null,
+    manualPostUrls: null,
+    publishHandoff: "SHEET_WRITTEN",
+    publishHandoffAt: new Date(),
+    premiumRail: true,
+    ...over,
+  };
+}
+
+function makeReq(body: unknown): NextRequest {
+  return new NextRequest(`http://localhost/api/posts/${POST_ID}`, {
+    method: "PATCH",
+    body: JSON.stringify(body),
+    headers: { "Content-Type": "application/json" },
+  });
+}
+const params = Promise.resolve({ id: POST_ID });
+
+const reschedule = () =>
+  PATCH(
+    makeReq({ scheduledAt: new Date(Date.now() + 48 * 60 * 60 * 1000).toISOString() }),
+    { params },
+  );
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  chargeCalls.netPaid = true;
+  for (const name of HANDOFF_SHEET_ENV_VARS) process.env[name] = `test-${name}`;
+  requireSessionMock.mockResolvedValue({ userId: USER_ID, error: null });
+  currentRow = handedOffRow();
+  targetStatuses = ["SCHEDULED", "SCHEDULED", "SCHEDULED"];
+
+  prismaMock.scheduledPost.findFirst.mockImplementation(async () => ({ ...currentRow }));
+  prismaMock.scheduledPost.findUnique.mockImplementation(async () => ({
+    ...currentRow,
+    campaign: null,
+  }));
+  prismaMock.scheduledPost.update.mockImplementation(
+    async (a: { data: Record<string, unknown> }) => {
+      currentRow = { ...currentRow, ...a.data } as Row;
+      return { ...currentRow };
+    },
+  );
+  prismaMock.scheduledPost.updateMany.mockImplementation(
+    async (a: { where: Record<string, unknown>; data: Record<string, unknown> }) => {
+      const { where, data } = a;
+      // ⚠️ EVALUATES `publishHandoff` FOR REAL. The fix is a CAS TERM, so a fake
+      // that silently ignores unknown `where` keys would report the defect fixed
+      // no matter what the route does — the whole test would be vacuous.
+      const match =
+        where.id === currentRow.id &&
+        (!("status" in where) || where.status === currentRow.status) &&
+        (!("publishJobId" in where) || where.publishJobId === currentRow.publishJobId) &&
+        (!("publishHandoff" in where) ||
+          where.publishHandoff === currentRow.publishHandoff);
+      if (!match) return { count: 0 };
+      currentRow = { ...currentRow, ...data } as Row;
+      return { count: 1 };
+    },
+  );
+  prismaMock.scheduledPost.findMany.mockResolvedValue([]);
+  prismaMock.scheduledPost.count.mockResolvedValue(0);
+  prismaMock.postLog.create.mockResolvedValue({});
+  prismaMock.campaign.findFirst.mockResolvedValue({
+    id: "camp-boosted",
+    userId: USER_ID,
+    brandId: null,
+    fulfilment: "BOOSTED",
+  });
+  prismaMock.campaign.findUnique.mockResolvedValue({ fulfilment: "BOOSTED" });
+  prismaMock.connectedAccount.findMany.mockResolvedValue([]);
+  prismaMock.postTarget.findMany.mockResolvedValue([]);
+  prismaMock.postTarget.updateMany.mockResolvedValue({ count: 0 });
+  prismaMock.postTarget.deleteMany.mockResolvedValue({ count: 0 });
+  prismaMock.postTarget.createMany.mockResolvedValue({ count: 0 });
+  prismaMock.postTarget.count.mockImplementation(async () => targetStatuses.length);
+  prismaMock.engagementSession.findMany.mockResolvedValue([]);
+  prismaMock.engagementSession.updateMany.mockResolvedValue({ count: 0 });
+  prismaMock.user.findUnique.mockResolvedValue(PAID_MAX);
+  prismaMock.video.findFirst.mockResolvedValue({ id: "vid-1", userId: USER_ID });
+  postQueueAddMock.mockResolvedValue(undefined);
+  postQueueGetJobMock.mockResolvedValue(null);
+  enqueuePostReminderMock.mockResolvedValue(undefined);
+  sheetWriteMock.mockResolvedValue({ ok: true, updatedRange: "Scheduled!A7:J7" });
+
+  prismaMock.$transaction.mockImplementation(async (fn: (tx: unknown) => Promise<unknown>) =>
+    fn({
+      $queryRaw: vi.fn(async () => []),
+      scheduledPost: {
+        findUnique: prismaMock.scheduledPost.findUnique,
+        update: prismaMock.scheduledPost.update,
+        updateMany: prismaMock.scheduledPost.updateMany,
+      },
+      campaign: {
+        findUnique: prismaMock.campaign.findUnique,
+        findFirst: prismaMock.campaign.findFirst,
+      },
+      user: { findUnique: prismaMock.user.findUnique },
+      postTarget: {
+        findMany: prismaMock.postTarget.findMany,
+        updateMany: prismaMock.postTarget.updateMany,
+        count: prismaMock.postTarget.count,
+        deleteMany: prismaMock.postTarget.deleteMany,
+        createMany: prismaMock.postTarget.createMany,
+      },
+    }),
+  );
+});
+
+afterEach(() => {
+  process.env = { ...ORIGINAL_ENV };
+});
+
+describe("⛔ a HANDED-OFF post is never downgraded onto the publish queue", () => {
+  it("REFUNDED charge: the reschedule must NOT mint a publishJobId on a Sheet row", async () => {
+    // `rescheduleNetPaid` is false, so `rescheduleToSheet` is false and the
+    // downgrade arm runs — on a row a human is already holding.
+    chargeCalls.netPaid = false;
+
+    const res = await reschedule();
+    expect(res.status).toBe(200);
+
+    expect(
+      currentRow.publishJobId,
+      "a post already in the staff Sheet was given a queue job too — the worker " +
+        "and a human can now both publish it",
+    ).toBeNull();
+    expect(currentRow.publishHandoff).toBe("SHEET_WRITTEN");
+    expect(postQueueAddMock).not.toHaveBeenCalled();
+  });
+
+  it("UN-BOOSTED campaign: same rule, the other route into the downgrade arm", async () => {
+    // `rescheduleWantsSheet` is false because the destination no longer resolves
+    // to the partner. `rescheduleNetPaid` never even gets consulted, so U10's
+    // trial fix cannot cover this route.
+    prismaMock.campaign.findUnique.mockResolvedValue({ fulfilment: "NORMAL" });
+
+    const res = await reschedule();
+    expect(res.status).toBe(200);
+
+    expect(currentRow.publishJobId).toBeNull();
+    expect(currentRow.publishHandoff).toBe("SHEET_WRITTEN");
+    expect(postQueueAddMock).not.toHaveBeenCalled();
+  });
+
+  it("SHEET_PENDING is covered too — the marker lands before the append", async () => {
+    currentRow = handedOffRow({ publishHandoff: "SHEET_PENDING" });
+    chargeCalls.netPaid = false;
+
+    const res = await reschedule();
+    expect(res.status).toBe(200);
+
+    expect(currentRow.publishJobId).toBeNull();
+    expect(postQueueAddMock).not.toHaveBeenCalled();
+  });
+
+  it("GUARDS THE GUARD — a NEVER-handed-off post still downgrades onto the queue", async () => {
+    // Without this, "no job on a downgrade" would pass on a route that stopped
+    // enqueueing entirely. This is `patch-premium-rail.test.ts`'s refunded-post
+    // case: same downgrade, but `publishHandoff` is NULL, so it is the correct
+    // and only place for the post to go.
+    currentRow = handedOffRow({ publishHandoff: null, publishHandoffAt: null });
+    chargeCalls.netPaid = false;
+
+    const res = await reschedule();
+    expect(res.status).toBe(200);
+
+    expect(currentRow.publishJobId).toEqual(expect.stringContaining(`post-${POST_ID}-`));
+    expect(postQueueAddMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("GUARDS THE GUARD — a paid, still-premium handed-off post is RE-handed off, not left stale", async () => {
+    // The `rescheduleToSheet === true` arm is unchanged: a fresh Sheet row
+    // carrying the corrected go-live time.
+    const res = await reschedule();
+    expect(res.status).toBe(200);
+
+    expect(currentRow.publishHandoff).toBe("SHEET_PENDING");
+    expect(currentRow.publishJobId).toBeNull();
+    expect(sheetWriteMock).toHaveBeenCalledTimes(1);
+  });
+});

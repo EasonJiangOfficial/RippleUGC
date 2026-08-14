@@ -2029,25 +2029,37 @@ async function patchHandler(
     post.publishJobId == null &&
     effectiveVideoId != null &&
     (isDraftFinalize || (gainsVideo && gainsVideoTargetCount > 0));
-  // The row's OWN target count at the moment of promotion:
-  //   isDraftFinalize — targets do not exist yet (that is the definition of
-  //     the shape); they are ABOUT to be written from `postToAccountIds`,
-  //     validated `min(1)` by the request schema, so its length is exact.
-  //   gainsVideo — targets already exist; `gainsVideoTargetCount` is that
-  //     count, queried above.
-  // Falls back to 1 so a shape neither branch recognises still prices a
-  // positive integer rather than handing `debitCreditsInTx` a 0/undefined —
-  // `promotesToPublishable` gates whether this is even read.
+  // The platform count this promotion is priced at. There are exactly TWO
+  // admissible sources, and `premiumPostUnitCount` (lib/scheduling/hooks.ts
+  // ~564) names both: the caller's OWN validated set, or a count read INSIDE
+  // the charge's transaction. This picks between them and never invents a
+  // third.
   //
   // ⛳ THE OWNERSHIP-VALIDATED SET, NEVER THE RAW REQUEST. `ownedAccountsForRetarget`
   // is the result of the `userId`-scoped `findMany` above, so its length counts
   // only accounts this creator actually owns — and it is the SAME list the
   // `PostTarget` rows are built from further down. Pricing from
   // `postToAccountIds.length` (the raw, unbounded, unowned-tolerant request
-  // array) is what made the debit attacker-controlled.
-  const promotionTargetCount = isDraftFinalize
-    ? (ownedAccountsForRetarget?.length ?? 1)
-    : gainsVideoTargetCount || 1;
+  // array) is what made the debit attacker-controlled. The length is exact by
+  // then: the check directly above 400s unless every requested id resolved.
+  //
+  // ⛔ AND IT IS THE SET THIS REQUEST IS ABOUT TO **WRITE**, NOT THE ONE IT IS
+  // ABOUT TO THROW AWAY (2026-08-14 — MONEY, AND NO RACE IS NEEDED TO SEE IT).
+  // This used to read `gainsVideoTargetCount` — an UNFENCED `postTarget.count`
+  // of the row's OLD targets — whenever `isDraftFinalize` was false. But
+  // `isDraftFinalize` requires ZERO existing targets, so the ordinary composer
+  // PATCH that carries BOTH a `videoId` (→ `gainsVideo`) and `postToAccountIds`
+  // took that branch and priced the targets the retarget block ~1,000 lines
+  // below was about to DELETE. A one-target shell finalized onto four platforms
+  // billed 0.5 credits and handed four platforms to the partner: 1.5 credits
+  // short, ~$0.60 of partner cost unbilled, every time.
+  //
+  // Passing that stale number as `intent.targetCount` also defeated the fence on
+  // purpose — an explicit count short-circuits the in-transaction read that
+  // exists so the price and the delivery cannot disagree. So when this request
+  // writes no target set of its own it now passes NOTHING and lets the seam read
+  // the count under the row lock (see the transaction on the charge below).
+  const promotionTargetCount = ownedAccountsForRetarget?.length;
 
   // ⛳ ONE RESOLUTION FOR THE PROMOTION: THE RAIL *AND* ITS PRICE.
   //
@@ -2109,6 +2121,8 @@ async function patchHandler(
         // ⛳ PER-PLATFORM PRICING (2026-08-12) — see `promotionTargetCount`
         // above. Without this the promotion charge would default to 1
         // credit regardless of how many platforms the row actually targets.
+        // `undefined` when this request writes no target set of its own, which
+        // routes the count to the fenced in-transaction read instead.
         targetCount: promotionTargetCount,
         // ⛳ THE HOLD, AND IT IS WHY THIS CHARGE IS NOT ALWAYS TAKEN HERE
         // (2026-08-13). This was a hardcoded `true` while `reHoldForApproval`
@@ -2155,13 +2169,31 @@ async function patchHandler(
         // `requestEffectivePlan` at the top of `patchHandler`.
         plan: await requestEffectivePlan(),
       };
-      const { charged } = await recordScheduledPostPublishable(
-        promotionIntent,
-        id,
-        // ⛳ THE RESOLVED RAIL — see `promotionDestination` above. The seam no
-        // longer decides this for itself.
-        promotionDestination,
-      );
+      // ⛳ THE CHARGE RIDES A TRANSACTION, UNDER THE ROW LOCK (2026-08-14).
+      //
+      // Without a `tx` and without a `targetCount`, `premiumPostUnitCount`
+      // fails CLOSED — it refuses to price a premium post from a count it
+      // cannot fence to the delivery. That is the contract, and this is the
+      // side of it this call site owes: the count is read inside the same
+      // transaction the debit commits in, holding the SAME `FOR UPDATE` lock
+      // the retarget block takes, so a concurrent retarget lands entirely
+      // before the price or entirely after it.
+      //
+      // ⚠️ THE `tx` GOES ON THE CHARGE'S COPY ONLY. `promotionIntent` stays
+      // transaction-free because `refundIfUnplaced` below is posted against it
+      // AFTER this transaction has committed — a dead handle there would break
+      // the compensation. Nothing else about the intent differs, so the refund
+      // still mirrors the charge's gates exactly (rail, shape, plan).
+      const { charged } = await prisma.$transaction(async (tx) => {
+        await tx.$queryRaw`SELECT "id" FROM "ScheduledPost" WHERE "id" = ${id} FOR UPDATE`;
+        return recordScheduledPostPublishable(
+          { ...promotionIntent, tx },
+          id,
+          // ⛳ THE RESOLVED RAIL — see `promotionDestination` above. The seam no
+          // longer decides this for itself.
+          promotionDestination,
+        );
+      });
       // ⛳ ARM THE COMPENSATION — see `PromotionChargeReceipt` at the top of
       // this file. From here to the handoff marker ~1,900 lines below, ANY
       // non-2xx exit (or throw) hands the credits back, and only if the row
@@ -3986,7 +4018,33 @@ async function patchHandler(
     // The Sheet arm uses the IDENTICAL predicate — only the `data` differs — so
     // a concurrent publish still wins the row and the handoff is skipped.
     const jobCas = await prisma.scheduledPost.updateMany({
-      where: { id, status: updated.status, publishJobId: post.publishJobId },
+      where: {
+        id,
+        status: updated.status,
+        publishJobId: post.publishJobId,
+        // ⛳ BYPASS SITE 2, THE OTHER HALF (2026-08-14). The RE-handoff arm above
+        // is safe. The DOWNGRADE arm below is not: its predicate is
+        // `publishJobId: post.publishJobId`, and a post ALREADY handed to the
+        // staff Sheet carries `publishJobId = NULL` (SHEET_HANDOFF_CLAIM_DATA
+        // nulls it), so it MATCHED — minting a queue job on a row a human is
+        // holding. The worker's `job.id === publishJobId` claim then succeeds
+        // and BOTH publish it. That is the exact double-post this file has
+        // closed twice, re-opened through the downgrade instead of the re-mint.
+        //
+        // Reachable whenever `rescheduleToSheet` goes false on a handed-off row:
+        // the campaign was un-boosted after the handoff (→ PUBLISH_QUEUE), or
+        // the charge was refunded (`rescheduleNetPaid` false). Fix-wave U10
+        // closed the TRIAL-USER route into this branch inside
+        // `premiumPostChargeState`; neither of those two goes through it.
+        //
+        // The downgrade is for a post that reached NO rail, and `publishHandoff`
+        // is the schema's own column for "where the post actually got to". So it
+        // is a CAS term, not a JS check on `updated`: a handoff that commits
+        // between the read and this write loses the row too, and `count === 0`
+        // then falls through both arms — no job, no queue entry, the Sheet and
+        // `recoverPendingSheetHandoffs` keep sole ownership.
+        ...(rescheduleToSheet ? {} : { publishHandoff: null }),
+      },
       data: rescheduleToSheet
         ? { ...SHEET_HANDOFF_CLAIM_DATA }
         : { publishJobId: newJobId },
@@ -4449,8 +4507,28 @@ async function deleteHandler(_req: NextRequest, { params }: Params) {
       await deleteStorageObject(post.video.storagePath);
     } catch (err) {
       console.error(`[posts] Failed to delete storage object ${post.video.storagePath}, aborting delete:`, err);
+      // ⛳ SAY WHAT ACTUALLY HAPPENED (2026-08-14). The cancel gate above has
+      // ALREADY committed `status: CANCELLED, publishJobId: null`, the BullMQ
+      // publish job is gone, the reminder is cancelled and the review link is
+      // revoked. Only the storage object is left. A bare "please try again"
+      // reads as "nothing happened", so the client puts the row back and the
+      // creator sees a live post the server has killed — and a refetch cannot
+      // correct it, because `GET /api/posts` still returns the row and the
+      // planner groups on `creativePhase`, not `PostStatus`.
+      //
+      // Rolling the gate back is NOT the fix: the queue job and the review
+      // token cannot be un-revoked, so a row restored to SCHEDULED would be a
+      // post that claims it will publish and cannot. The row is genuinely
+      // cancelled; the response and the SSE event now report that.
+      publishPostEvent(id, { status: "CANCELLED" });
       return NextResponse.json(
-        { error: "Could not delete the video file from storage. Please try again." },
+        {
+          error:
+            "This post has been cancelled and will not publish, but its video file " +
+            "could not be removed from storage. Retry the delete to remove the post.",
+          cancelled: true,
+          status: "CANCELLED",
+        },
         { status: 502 },
       );
     }

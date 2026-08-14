@@ -709,28 +709,44 @@ export async function premiumPostChargeState(
 ): Promise<{ paid: boolean; idempotencyKey: string }> {
   const idempotencyKey = scheduledPostChargeKey(postId);
 
+  // ⛳ IS THE LEDGER EVEN WHERE THIS USER'S MONEY LIVES? ASKED **FIRST**
+  // (2026-08-14). An account outside the credit system owes nothing by
+  // construction: `debitCredits` check (0b) returns `{ ok: true, metered: false }`
+  // and writes NO entry, so summing their entries can only ever produce 0 — and
+  // reading that 0 as "unpaid" is what downgraded a TRIAL-FUNDED creator off
+  // the partner rail at the reschedule seam. `isCreditMeteredUser` is the SAME
+  // predicate the debit refuses on, so asking it here is what keeps the two
+  // sides of the money in agreement.
+  //
+  // ⛔ IT USED TO BE ASKED ONLY INSIDE `if (!account)`, AND THAT WAS THE GAP.
+  // The monthly cycle driver does skip trial-funded users
+  // (lib/credits/cycle-driver.ts ~305), so "no account" covers the dominant
+  // population — but `lib/stripe/credit-topup.ts` (~156) materialises a
+  // `CreditAccount` for ANY user who buys a credit pack, deliberately and for
+  // unrelated reasons. A trialing creator who bought one fell out of that branch
+  // and was answered from an empty ledger, so an accident of which rows exist
+  // decided their rail. The question has nothing to do with the account row, so
+  // it is no longer asked behind one.
+  //
+  // Fail-CLOSED on a missing user, exactly as `loadEffectivePlan` requires: no
+  // row ⇒ fall through. A missing user is a bug or a race, never a free tier.
+  //
+  // THE KEY IS UNTOUCHED. These users have no entries for the post, so
+  // `alreadyRefundedCredits` is 0 and the key below would be the bare
+  // `scheduledPostChargeKey(postId)` anyway — returning early is byte-identical,
+  // not a second key.
+  const user = await db.user.findUnique({
+    where: { id: userId },
+    select: CREDIT_EFFECTIVE_PLAN_SELECT,
+  });
+  if (user !== null && !isCreditMeteredUser({ ...user, plan: resolveEffectivePlan(user) })) {
+    return { paid: true, idempotencyKey };
+  }
+
   // No account ⇒ nothing was ever charged. Mirrors `refundCredits`' own
   // plan-agnostic reading: the LEDGER is the authority, not the tier.
   const account = await db.creditAccount.findUnique({ where: { userId } });
-  if (!account) {
-    // ...UNLESS THE LEDGER IS NOT WHERE THIS USER'S MONEY LIVES. An account
-    // outside the credit system never gets a `CreditAccount` (`grantCycleCredits`
-    // skips trial-funded users, lib/credits/cycle-driver.ts), so "no account" is
-    // the shape of BOTH "never charged" and "never chargeable" — only the user
-    // row tells them apart. `isCreditMeteredUser` is the same predicate
-    // `debitCredits` check (0b) refuses to charge on, so the two sides agree.
-    //
-    // Fail-CLOSED on a missing user, exactly as `loadEffectivePlan` requires:
-    // no row ⇒ fall through to `paid: false`. A missing user is a bug or a
-    // race, never a free tier.
-    const user = await db.user.findUnique({
-      where: { id: userId },
-      select: CREDIT_EFFECTIVE_PLAN_SELECT,
-    });
-    const notMetered =
-      user !== null && !isCreditMeteredUser({ ...user, plan: resolveEffectivePlan(user) });
-    return { paid: notMetered, idempotencyKey };
-  }
+  if (!account) return { paid: false, idempotencyKey };
 
   const { chargedCredits, alreadyRefundedCredits } = await refundableCredits(
     db,
