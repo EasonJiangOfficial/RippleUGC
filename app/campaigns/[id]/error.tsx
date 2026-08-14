@@ -57,20 +57,20 @@ export default function CampaignDetailError({
             ? "The app was updated in the background. Reload to get the latest version."
             : "This glitch was reported to us automatically. There's nothing you need to do. Try again, or head back to your campaigns."}
         </p>
-        <div className="flex justify-center gap-3">
+        <div className="flex flex-col sm:flex-row justify-center gap-3">
           {/* The canonical button pair (app/globals.css), same as the other five
               error cards. This used to hand-roll the accent-fill button and
               hardcode `hover:border-[#7C96FF]` — a raw hex that is the Night
               value of --link, so the hover edge was wrong in Day. */}
           <button
             onClick={chunk ? () => window.location.reload() : reset}
-            className="glass-button-primary h-9 px-6 text-body-sm font-semibold"
+            className="glass-button-primary w-full sm:w-auto min-h-11 h-auto py-2 px-6 text-body-sm font-semibold"
           >
             {chunk ? "Reload" : "Try Again"}
           </button>
           <button
             onClick={() => (window.location.href = "/campaigns")}
-            className="glass-button h-9 px-6 text-body-sm font-medium text-themed"
+            className="glass-button w-full sm:w-auto min-h-11 h-auto py-2 px-6 text-body-sm font-medium text-themed"
           >
             Back to Campaigns
           </button>
