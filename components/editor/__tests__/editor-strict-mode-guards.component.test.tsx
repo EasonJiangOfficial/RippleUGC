@@ -112,6 +112,55 @@ describe("Strict Mode double-invoke does not poison the unmount guards", () => {
     });
   });
 
+  it("the ABANDONED first load never commits, even though the remount re-arms", async () => {
+    // The trap a re-armed boolean falls into: load#1 is dropped at Strict
+    // Mode's simulated unmount, the remount makes the guard permissive again,
+    // and load#1 then paints its now-stale answer over load#2's.
+    //
+    // Distinct balances per call make that provable rather than coincidental —
+    // with one shared fixture both loads write the same thing and the bug is
+    // invisible. Call #1 also resolves SLOWER, so it lands last if unguarded.
+    let call = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: unknown) => {
+        const u = String(url);
+        if (u.includes("/api/editor/withdrawals")) {
+          call += 1;
+          const first = call === 1;
+          if (first) await new Promise((r) => setTimeout(r, 30));
+          return {
+            ok: true,
+            json: async () => ({
+              ...WITHDRAWAL_SUMMARY,
+              // 99.99 = the abandoned request. It must never reach the screen.
+              availableCredits: first ? "99.99" : "31.50",
+            }),
+          } as unknown as Response;
+        }
+        return {
+          ok: true,
+          json: async () => ({ usPerson: false, onFile: true, satisfied: true, forms: [], allowedFormTypes: [] }),
+        } as unknown as Response;
+      }),
+    );
+
+    render(
+      <StrictMode>
+        <EditorEarningsView />
+      </StrictMode>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getAllByText(/31\.50/).length).toBeGreaterThan(0);
+    });
+
+    // Give the slow abandoned response time to land before asserting absence —
+    // otherwise this passes for the wrong reason (it simply had not arrived).
+    await new Promise((r) => setTimeout(r, 60));
+    expect(screen.queryAllByText(/99\.99/)).toHaveLength(0);
+  });
+
   it("EditorDashboardView's token guard survives a remount (it is not the same pattern)", async () => {
     vi.stubGlobal(
       "fetch",

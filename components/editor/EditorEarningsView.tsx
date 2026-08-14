@@ -166,22 +166,35 @@ export function EditorEarningsView() {
    * a race to, only a dead component to avoid writing into.
    */
   /**
-   * ⚠️ THE SETUP LINE IS LOAD-BEARING, NOT NOISE. React Strict Mode runs every
-   * effect mount -> unmount -> remount in development. A teardown-only effect
-   * (`() => () => { mounted.current = false }`) latches FALSE on that simulated
-   * unmount and nothing ever restores it, so `load()` would silently never
-   * commit and this page would sit on its spinner forever in dev. Re-arming on
-   * every mount is what makes the flag survive the double-invoke.
+   * ⛳ A MONOTONIC TOKEN, NOT A BOOLEAN. Three attempts got this wrong, so the
+   * reasoning is written down.
+   *
+   *   - teardown-only flag  -> Strict Mode's simulated unmount latches it FALSE
+   *                            and nothing restores it; the page never loads.
+   *   - flag re-armed on mount -> fixes that, but REVIVES the abandoned first
+   *                            request: load#1 was dropped at the simulated
+   *                            unmount, the remount sets the flag true again,
+   *                            and load#1 then commits. A boolean cannot tell
+   *                            "this component is mounted" apart from "MY
+   *                            request is still the current one".
+   *
+   * A token answers the second question, which is the one that matters. Every
+   * invocation takes a fresh number; unmount bumps it so nothing outstanding
+   * is current. It never needs re-arming, because it is never restored to a
+   * previous value — which is exactly why the dashboard's identical guard was
+   * immune to the Strict Mode trap this component fell into.
    */
-  const mounted = useRef(true);
-  useEffect(() => {
-    mounted.current = true;
-    return () => {
-      mounted.current = false;
-    };
-  }, []);
+  const loadToken = useRef(0);
+  useEffect(
+    () => () => {
+      loadToken.current += 1;
+    },
+    [],
+  );
 
   const load = useCallback(async () => {
+    const token = ++loadToken.current;
+    const isStale = () => token !== loadToken.current;
     try {
       const [wRes, tRes] = await Promise.all([
         fetch("/api/editor/withdrawals", { cache: "no-store" }),
@@ -191,13 +204,13 @@ export function EditorEarningsView() {
         wRes.ok ? (wRes.json() as Promise<EditorWithdrawalSummaryDto>) : null,
         tRes.ok ? (tRes.json() as Promise<EditorTaxFormStatusDto>) : null,
       ]);
-      if (!mounted.current) return;
+      if (isStale()) return;
       if (w) setSummary(w);
       if (t) setTax(t);
     } catch {
       // leave whatever was there (or the loading state) in place
     } finally {
-      if (mounted.current) setLoading(false);
+      if (!isStale()) setLoading(false);
     }
   }, []);
 
