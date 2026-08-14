@@ -43,7 +43,10 @@
  */
 import { prisma } from "@/lib/prisma";
 import { getRetryDeadline, setRetryDeadline } from "@/lib/cron-lock";
+import { EDITOR_STAFF_ROLES } from "@/lib/editor/session";
 import {
+  discordEditorCategoryId,
+  discordEditorRoleId,
   getDiscordProvisioningConfig,
   type DiscordProvisioningConfig,
 } from "./community-config";
@@ -54,6 +57,7 @@ import {
   type ProvisionedChannelKind,
 } from "./channel-plan";
 import {
+  addGuildMemberRole,
   createGuildChannel,
   listGuildMembers,
   postChannelMessage,
@@ -107,6 +111,13 @@ export interface ProvisionSummary {
   readonly departed: number;
   /** Set when the tick stopped early; a human-readable reason. */
   readonly stoppedReason?: string;
+  /**
+   * Editors handed the Discord editor role on this tick. OPTIONAL, so every
+   * existing construction of this type (including the worker's catch-all) keeps
+   * compiling — and absent means "the role half is not configured", which is a
+   * different statement from `0`.
+   */
+  readonly editorRolesGranted?: number;
 }
 
 const EMPTY_SUMMARY: ProvisionSummary = {
@@ -171,19 +182,112 @@ export async function fetchAllGuildMembers(
 }
 
 /**
+ * Every Ripple EDITOR who has linked a Discord account, as
+ * `discordUserId -> Ripple userId`.
+ *
+ * ⚠️ ONE QUERY PER TICK, NOT ONE PER MEMBER. The sweep walks the whole guild —
+ * up to 20k members — and asking "is this one an editor?" per member would be
+ * 20k round trips every ten minutes to answer a question about a few dozen
+ * people. Editors are a tiny set, so the small side is the one to load.
+ *
+ * An EDITOR is a `BrandTeamMember` whose role is in `EDITOR_STAFF_ROLES` — the
+ * SAME definition `lib/editor/auth.ts` gates every editor surface on, imported
+ * from the pure `lib/editor/session` (no next-auth, no server imports), so the
+ * worker can use it and the two can never drift into two different ideas of
+ * who an editor is.
+ */
+export async function loadRippleEditorsByDiscordId(): Promise<Map<string, string>> {
+  const out = new Map<string, string>();
+  try {
+    const rows = await prisma.brandTeamMember.findMany({
+      where: {
+        role: { in: [...EDITOR_STAFF_ROLES] },
+        user: { discordUserId: { not: null } },
+      },
+      select: { user: { select: { id: true, discordUserId: true } } },
+    });
+    for (const row of rows) {
+      const discordUserId = row.user?.discordUserId;
+      if (typeof discordUserId === "string" && discordUserId.length > 0) {
+        out.set(discordUserId, row.user.id);
+      }
+    }
+  } catch {
+    // An EMPTY map, not a throw. The consequence is that this tick files
+    // editor channels under the ordinary member category and grants no roles —
+    // both self-heal on the next tick, and neither is destructive. Failing the
+    // whole sweep over it would also stop the support channels everyone needs.
+  }
+  return out;
+}
+
+/**
+ * Give one editor the Discord editor role.
+ *
+ * Owner, 2026-08-14: *"there should be an automation that assigns them an
+ * editor role"*.
+ *
+ * ⚠️ RUN FOR EDITORS ON EVERY TICK, INCLUDING ONES WHOSE CHANNELS ALREADY
+ * EXIST, and that is deliberate rather than sloppy. Somebody becomes an editor
+ * LONG AFTER they join the Discord — that is the normal case, not the edge one
+ * — and a role granted only during first provisioning would never reach them.
+ * The call is idempotent at Discord (adding a role a member already has answers
+ * 204), and the set it runs over is the editors, not the guild, so this is a
+ * few dozen calls per tick and not tens of thousands.
+ *
+ * ⚠️ NEVER FAILS A PROVISION. A missing DISCORD_EDITOR_ROLE_ID means the owner
+ * has not created the role yet; a 403 means the bot's own role sits below it in
+ * the hierarchy. Both are operator problems, and neither is a reason to deny
+ * somebody the support channel they came for.
+ *
+ * `ponytail: no "already granted" bookkeeping — that would need a column on
+ * DiscordMemberProvision, and re-PUTting an idempotent role for a few dozen
+ * people every 10 minutes is cheaper than a migration. Add one if the editor
+ * roster ever reaches the thousands.`
+ */
+async function grantEditorRole(
+  config: DiscordProvisioningConfig,
+  discordUserId: string,
+): Promise<boolean> {
+  const roleId = discordEditorRoleId();
+  if (!roleId) return false;
+  const res = await addGuildMemberRole(
+    config.botToken,
+    config.guildId,
+    discordUserId,
+    roleId,
+  );
+  if (!res.ok) {
+    console.error(
+      `[discord/provisioning] could not grant the editor role to ${discordUserId}: ` +
+        `${res.failure.kind}. Check DISCORD_EDITOR_ROLE_ID and that the bot's own ` +
+        "role is ABOVE it in the guild's role list.",
+    );
+    return false;
+  }
+  return true;
+}
+
+/**
  * Ensure ONE member has both channels. Returns what happened. Never throws.
  *
  * `now` is injected so tests can assert timestamps without faking the clock.
+ *
+ * `editors` is the map from {@link loadRippleEditorsByDiscordId}. Omitted =
+ * nobody is treated as an editor, which is the safe direction: the worst case
+ * is an ordinary member channel and no role, never a role granted to somebody
+ * who should not have one.
  */
 export async function provisionMemberChannels(
   config: DiscordProvisioningConfig,
   member: DiscordGuildMember,
   now: Date = new Date(),
+  editors: ReadonlyMap<string, string> = new Map(),
 ): Promise<
-  | { status: "created" }
-  | { status: "already" }
-  | { status: "skipped"; reason: string }
-  | { status: "failed"; failure: DiscordFailure }
+  | { status: "created"; editorRoleGranted?: boolean }
+  | { status: "already"; editorRoleGranted?: boolean }
+  | { status: "skipped"; reason: string; editorRoleGranted?: boolean }
+  | { status: "failed"; failure: DiscordFailure; editorRoleGranted?: boolean }
 > {
   const discordUserId = member.user?.id;
   if (typeof discordUserId !== "string" || discordUserId.length === 0) {
@@ -211,6 +315,15 @@ export async function provisionMemberChannels(
     },
   })) as ProvisionRow;
 
+  // ── 1b. THE EDITOR ROLE. Owner 2026-08-14. Deliberately BEFORE the
+  //        "already provisioned" exit below: an existing member who is
+  //        promoted to editor next month must still get the role, and that
+  //        member's channels already exist. See `grantEditorRole`.
+  const isEditor = editors.has(discordUserId);
+  const editorRoleGranted = isEditor
+    ? await grantEditorRole(config, discordUserId)
+    : false;
+
   // ── 2. Already done? Nothing to do — this is the rejoin / duplicate path.
   if (row.supportChannelId && row.editingChannelId) {
     if (!row.provisionedAt) {
@@ -219,11 +332,15 @@ export async function provisionMemberChannels(
         data: { provisionedAt: now, failedAttempts: 0, lastError: null },
       });
     }
-    return { status: "already" };
+    return { status: "already", editorRoleGranted };
   }
 
   if (row.failedAttempts >= MAX_PROVISION_ATTEMPTS) {
-    return { status: "skipped", reason: `parked after ${row.failedAttempts} failed attempts` };
+    return {
+      status: "skipped",
+      reason: `parked after ${row.failedAttempts} failed attempts`,
+      editorRoleGranted,
+    };
   }
 
   const displayName = memberDisplayName(member);
@@ -246,14 +363,22 @@ export async function provisionMemberChannels(
         discordUserId,
         displayName,
         staffRoleIds: config.staffRoleIds,
-        categoryId: config.categoryId,
+        // ⚠️ AN EDITOR'S PRIVATE CHANNELS ARE FILED UNDER THE EDITOR CATEGORY.
+        // Owner 2026-08-14: *"creates a private chat under the editor
+        // category"*. Falls back to the ordinary member category when
+        // DISCORD_EDITOR_CATEGORY_ID is unset, because a channel in the wrong
+        // category is cosmetic while a channel that was never created is not —
+        // the PRIVACY of the channel comes from its permission overwrites
+        // (`buildPrivateChannelOverwrites`), never from where it is filed.
+        categoryId:
+          (isEditor ? discordEditorCategoryId() : null) ?? config.categoryId,
         botUserId: config.botUserId,
       }),
     );
 
     if (!created.ok) {
       await recordFailure(row.id, created.failure);
-      return { status: "failed", failure: created.failure };
+      return { status: "failed", failure: created.failure, editorRoleGranted };
     }
 
     row[step.field] = created.value.id;
@@ -281,7 +406,7 @@ export async function provisionMemberChannels(
   // one. Best-effort: an unlinked member still keeps their channels.
   await attachRippleUser(row.id, discordUserId);
 
-  return { status: "created" };
+  return { status: "created", editorRoleGranted };
 }
 
 /** Bump the failure counter and record WHY, without leaking anything sensitive. */
@@ -400,9 +525,13 @@ export async function runDiscordMemberProvisioning(
     };
   }
 
+  // ONE query for the whole tick — see loadRippleEditorsByDiscordId.
+  const editors = await loadRippleEditorsByDiscordId();
+
   let provisioned = 0;
   let alreadyProvisioned = 0;
   let failed = 0;
+  let editorRolesGranted = 0;
   let stoppedReason: string | undefined;
 
   for (const member of listing.members) {
@@ -411,7 +540,8 @@ export async function runDiscordMemberProvisioning(
       break;
     }
 
-    const result = await provisionMemberChannels(config.value, member, now);
+    const result = await provisionMemberChannels(config.value, member, now, editors);
+    if (result.editorRoleGranted) editorRolesGranted++;
     if (result.status === "created") provisioned++;
     else if (result.status === "already") alreadyProvisioned++;
     else if (result.status === "failed") {
@@ -450,6 +580,7 @@ export async function runDiscordMemberProvisioning(
     alreadyProvisioned,
     failed,
     departed,
+    editorRolesGranted,
     ...(stoppedReason ? { stoppedReason } : {}),
   };
 }

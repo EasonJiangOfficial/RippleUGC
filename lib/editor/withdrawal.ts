@@ -77,13 +77,62 @@
  * ⛔ NO TAX POSITION IS TAKEN ANYWHERE IN THIS FILE. No withholding, no
  * year-to-date accumulator, no 1099 — see lib/editor/tax-form.ts.
  *
- * lib-only + WORKER-SAFE: Prisma only (plus two pure helpers). No Next imports.
+ * ═══ THE DISCORD MEMBERSHIP GATE IS THE THIRD, EQUALLY HARD ONE ════════════
+ * Owner, 2026-08-14: *"the editor should be forced to join the discord … only
+ * if theyre on the discord they should be able to be paid out"*.
+ *
+ * Same shape as the other two: a REFUSAL (`NO_DISCORD`) that sits beside them,
+ * not a banner an editor scrolls past. The check itself is NOT written here —
+ * it is `lib/discord/payout-gate.ts`, which calls the ONE membership check this
+ * repo has (`checkDiscordMembershipForUser`), the same one the creator-side
+ * auto-editing gate uses. No second implementation, no second cache.
+ *
+ * ⚠️ "NOT A MEMBER" AND "WE COULD NOT CHECK" ARE BOTH REFUSALS AND ARE NOT THE
+ * SAME SENTENCE. An unset DISCORD_BOT_TOKEN, a 429, or a Discord outage all
+ * close the gate (fail CLOSED — a gate that opens on an error is not a gate),
+ * but the message says it is OUR problem and the summary carries
+ * `discord.userActionable: false` so the surface can say "temporarily
+ * unavailable" rather than accusing an editor who has in fact joined.
+ *
+ * ═══ THE EDITOR CHOOSES THE AMOUNT (owner 2026-08-14) ══════════════════════
+ * *"also allow them to choose the amount the editor can withdrawl"*. Previously
+ * the amount was ALWAYS the whole available balance and there was no input at
+ * all. Now `options.amountCredits` names a partial amount and the balance is
+ * only the DEFAULT.
+ *
+ * ⚠️ WHAT MAKES PARTIALS SAFE IS THE COMMITMENT MODEL THAT WAS ALREADY HERE,
+ * NOT NEW BOOKKEEPING. `available` already subtracts every REQUESTED|SETTLED
+ * amount, so a partial request reduces the balance by exactly what it asked for
+ * and the next request sees the smaller figure. Two partials can no more
+ * exceed the balance than one could. Nothing was added for this; the derivation
+ * was already the right one.
+ *
+ * ⚠️ NO FLOATS ANYWHERE ON THE PATH. The client sends a CREDITS STRING
+ * ("15.00") and `parseWithdrawalAmountCredits` turns it into whole cents with
+ * integer arithmetic, refusing a third decimal place instead of rounding it —
+ * silently rounding an amount somebody typed is how a payout disagrees with the
+ * number the person meant.
+ *
+ * ⚠️ STILL ONE OPEN REQUEST AT A TIME, and that is the DATABASE's decision, not
+ * a choice made here: `EditorWithdrawalRequest_one_open_per_editor_idx` is a
+ * partial unique index on (editorUserId WHERE status='REQUESTED'). So an editor
+ * who withdraws 15 of their 40 credits must wait for that one to be settled or
+ * cancelled before asking for the other 25. Allowing N open requests would mean
+ * dropping that index — a migration, deliberately not taken here, because the
+ * index is also the ONLY thing that stops a double-click from emailing the
+ * owner twice for the same money.
+ *
+ * lib-only + WORKER-SAFE: Prisma + the Discord gate (fetch). No Next imports.
  */
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 // PURE (no Prisma, no I/O). THE one place credits meet dollars — owner
 // 2026-08-08, "One credit is $1 USD".
 import { CREDIT_CENTS, formatCredits } from "@/lib/credits/cash-value";
+import {
+  assertEditorPayoutAllowed,
+  type EditorPayoutDiscordGate,
+} from "@/lib/discord/payout-gate";
 import { getEditorPayoutAccountView } from "./payout-account";
 import { getEditorTaxFormStatus, getFiledEditorTaxFormId } from "./tax-form";
 
@@ -102,6 +151,62 @@ type PrismaOrTx = typeof prisma | Prisma.TransactionClient;
 export const EDITOR_WITHDRAWAL_MINIMUM_CREDITS = 10;
 export const EDITOR_WITHDRAWAL_MINIMUM_CENTS =
   EDITOR_WITHDRAWAL_MINIMUM_CREDITS * CREDIT_CENTS;
+
+/**
+ * Parse a CREDITS amount the editor typed into whole CENTS. PURE.
+ *
+ * Owner, 2026-08-14: *"also allow them to choose the amount"*. This is the one
+ * place a human's number becomes money, so it is deliberately strict:
+ *
+ *   "15"      -> 1500      "15.5"  -> 1550      "15.50"  -> 1550
+ *   "10.005"  -> REFUSED (three decimal places — see below)
+ *   "-5" "1e3" "  " "12,50" "Infinity" -> REFUSED
+ *
+ * ⚠️ NO `parseFloat`, NO `Number()`, NO `Math.round`. The whole part and the
+ * fraction are read as separate INTEGER strings and combined as
+ * `whole * 100 + fraction`, so the result is exact for every input the regex
+ * accepts. `Number("10.005") * 100` is 1000.4999999999999 — rounding that gives
+ * 1000, i.e. silently paying somebody $10.00 when they asked for $10.005. The
+ * fix is to refuse the input, not to pick a rounding direction on their behalf:
+ * a credit's subunit IS the cent (lib/credits/cash-value.ts), so a third
+ * decimal place is not a representable amount of money in this system.
+ *
+ * The 9-digit cap on the whole part keeps `whole * 100` inside a safe integer
+ * with room to spare; no real balance is anywhere near it, and the ceiling
+ * check refuses long before it matters.
+ */
+export type ParsedWithdrawalAmount =
+  | { readonly ok: true; readonly cents: number }
+  | { readonly ok: false; readonly error: string };
+
+const AMOUNT_CREDITS_PATTERN = /^(\d{1,9})(?:\.(\d{1,2}))?$/;
+
+export function parseWithdrawalAmountCredits(raw: unknown): ParsedWithdrawalAmount {
+  if (typeof raw !== "string") {
+    return {
+      ok: false,
+      error: "Enter the amount you want to withdraw, in credits (for example 15.00).",
+    };
+  }
+  const trimmed = raw.trim();
+  const match = AMOUNT_CREDITS_PATTERN.exec(trimmed);
+  if (!match) {
+    // ⚠️ NAME THE RULE. "Invalid amount" makes somebody guess; "at most two
+    // decimal places" is the entire content of the message.
+    return {
+      ok: false,
+      error:
+        `"${trimmed.slice(0, 32)}" is not an amount we can pay. Use digits with ` +
+        `at most two decimal places, like 15 or 15.50 — a credit's smallest ` +
+        `piece is a cent, so a third decimal place is not an amount of money.`,
+    };
+  }
+  const whole = Number(match[1]);
+  // `padEnd`, not `padStart`: ".5" is FIFTY cents, not five. Getting this
+  // backwards is a 10x error on somebody's pay.
+  const fraction = Number((match[2] ?? "0").padEnd(2, "0"));
+  return { ok: true, cents: whole * CREDIT_CENTS + fraction };
+}
 
 /** The one open state. Everything else is terminal. */
 export const EDITOR_WITHDRAWAL_OPEN_STATUS = "REQUESTED" as const;
@@ -161,6 +266,14 @@ export interface EditorWithdrawalSummary {
   /** "W-8BEN" / "W-9" — the human spelling, or null when nothing is on file. */
   readonly taxFormLabel: string | null;
   readonly taxFormFiledAt: Date | null;
+  /**
+   * ⚠️ DISCORD — the third hard gate (owner 2026-08-14). Carried WHOLE rather
+   * than flattened to a boolean, because `allowed: false` alone cannot tell the
+   * surface whether to say "join the server" or "this is our fault, try again":
+   * `reason` and `userActionable` are what make that difference sayable, and
+   * `message` is already written to be true in every case.
+   */
+  readonly discord: EditorPayoutDiscordGate;
 }
 
 export type EditorWithdrawalRefusal =
@@ -174,8 +287,38 @@ export type EditorWithdrawalRefusal =
    * exhaustively handle.
    */
   | "NO_TAX_FORM"
-  /** Under 10 credits. The refusal names the shortfall. */
+  /**
+   * NOT IN THE RIPPLE DISCORD — or we could not find out. Deliberately ONE
+   * refusal covering both, for exactly the reason `NO_TAX_FORM` is one refusal
+   * covering two missing things: the money is equally not requestable either
+   * way, and the surface distinguishes the cases from `summary.discord`
+   * (`reason` + `userActionable`), which is richer than a second code would be.
+   *
+   * ⚠️ It is NOT an assertion that the editor failed to join. See the header.
+   */
+  | "NO_DISCORD"
+  /**
+   * Under 10 credits. The refusal names the shortfall — and says WHICH of the
+   * two things is short, because "your balance is $4 below the floor" and "you
+   * typed an amount below the floor while holding $40" are different problems
+   * with different fixes.
+   */
   | "BELOW_MINIMUM"
+  /**
+   * The editor asked for more than they have available. Distinct from
+   * BELOW_MINIMUM because the fix is the opposite direction, and distinct from
+   * a validation error because the number was well-formed — it was just too
+   * big for their balance THIS INSTANT (an open request commits its amount, so
+   * the ceiling moves).
+   */
+  | "ABOVE_AVAILABLE"
+  /**
+   * The amount was not a payable figure at all — not a number, negative, or
+   * carrying a third decimal place. Separate from BELOW_MINIMUM/ABOVE_AVAILABLE
+   * so the surface can fix the INPUT rather than telling the editor to change
+   * how much they want.
+   */
+  | "INVALID_AMOUNT"
   /** A request is already open. One at a time — see the partial unique index. */
   | "ALREADY_OPEN";
 
@@ -241,7 +384,7 @@ export async function getEditorWithdrawalSummary(
   editorUserId: string,
   client: PrismaOrTx = prisma,
 ): Promise<EditorWithdrawalSummary> {
-  const [recorded, committed, openRow, destination, tax] = await Promise.all([
+  const [recorded, committed, openRow, destination, tax, discord] = await Promise.all([
     client.editorEarning.aggregate({
       where: { editorUserId, status: "RECORDED" },
       _sum: { amountCents: true },
@@ -259,6 +402,14 @@ export async function getEditorWithdrawalSummary(
     }),
     getEditorPayoutAccountView(editorUserId, client),
     getEditorTaxFormStatus(editorUserId, client),
+    // ⚠️ IN THE SAME `Promise.all` AS THE DATABASE READS, not before them: the
+    // Discord lookup is the only network hop on this path and serialising it
+    // would add its whole latency to every render of the payout screen. It is
+    // memoised for 5 minutes per process inside `lib/discord/membership.ts`, so
+    // a real editor's repeated page loads make ONE Discord call, not one each.
+    // It never throws (see `assertEditorPayoutAllowed`), so it cannot reject
+    // this `Promise.all` and turn a summary read into a 500.
+    assertEditorPayoutAllowed(editorUserId),
   ]);
 
   const recordedCents = recorded._sum.amountCents ?? 0;
@@ -284,6 +435,11 @@ export async function getEditorWithdrawalSummary(
       // button that is enabled and then refuses is a button that teaches an
       // editor the product is broken.
       tax.satisfied &&
+      // ⚠️ AND THE DISCORD GATE, for the same reason the tax gate is here: a
+      // button that is enabled and then refuses teaches an editor the product
+      // is broken. `allowed` is true ONLY on a confirmed membership, so a
+      // Discord outage disables the button and the surface explains why.
+      discord.allowed &&
       shortfallCents === 0 &&
       openRow === null,
     hasDestination: destination.configured,
@@ -293,6 +449,7 @@ export async function getEditorWithdrawalSummary(
     hasTaxForm: tax.filed !== null,
     taxFormLabel: tax.filed?.label ?? null,
     taxFormFiledAt: tax.filed?.uploadedAt ?? null,
+    discord,
   };
 }
 
@@ -351,8 +508,21 @@ function isUniqueViolation(err: unknown): boolean {
  * provider reference and no CAS watching, because the duplicate has moved out
  * of the code and into a person.
  */
+export interface RequestEditorWithdrawalOptions {
+  /**
+   * How much, in CREDITS, as the editor typed it ("15", "15.5", "15.50").
+   *
+   * OMITTED or null = the whole available balance, which is what this function
+   * has always done and is what the input defaults to on the screen. A STRING
+   * and not a number on purpose: a number has already been through a float by
+   * the time it gets here, and this lane refuses to launder one.
+   */
+  readonly amountCredits?: string | null;
+}
+
 export async function requestEditorWithdrawal(
   editorUserId: string,
+  options: RequestEditorWithdrawalOptions = {},
   client: PrismaOrTx = prisma,
 ): Promise<RequestEditorWithdrawalResult> {
   const summary = await getEditorWithdrawalSummary(editorUserId, client);
@@ -379,6 +549,23 @@ export async function requestEditorWithdrawal(
       summary,
     };
   }
+  // ⚠️ THE DISCORD GATE SITS HERE — AFTER the two checks that cost nothing and
+  // BEFORE everything else. Owner 2026-08-14: *"only if theyre on the discord
+  // they should be able to be paid out"*. The ordering is not cosmetic: this is
+  // the only check on the path that makes a NETWORK call, so an editor who has
+  // not added a PayPal address yet is told that without a Discord round trip,
+  // while nobody reaches the insert without a confirmed membership.
+  if (!summary.discord.allowed) {
+    return {
+      ok: false,
+      refusal: "NO_DISCORD",
+      // Written by the gate, per outcome. On `not_configured` / `unreachable`
+      // this says the check is on US and the balance is untouched — it must
+      // never read as "you did not join" when the truth is "we could not ask".
+      error: summary.discord.message,
+      summary,
+    };
+  }
   if (summary.openRequest) {
     return {
       ok: false,
@@ -386,23 +573,55 @@ export async function requestEditorWithdrawal(
       error:
         `You already have a withdrawal request for ` +
         `${formatCredits(summary.openRequest.amountCents)} credits waiting to ` +
-        `be paid. Only one can be open at a time.`,
+        `be paid. Only one can be open at a time — once it's paid or cancelled ` +
+        `you can ask for the rest.`,
       summary,
     };
   }
-  if (summary.shortfallCents > 0) {
-    // ⚠️ NAME THE SHORTFALL. "Below the minimum" makes the editor go and work
-    // out how much more they need; the number is the whole content of the
-    // message. Both units, because the confusion between credits and dollars is
-    // a live hazard on this feature.
+
+  // ═══ HOW MUCH? The editor's figure if they gave one, else the whole balance.
+  const parsed: ParsedWithdrawalAmount =
+    options.amountCredits == null
+      ? { ok: true, cents: summary.availableCents }
+      : parseWithdrawalAmountCredits(options.amountCredits);
+  if (!parsed.ok) {
+    return { ok: false, refusal: "INVALID_AMOUNT", error: parsed.error, summary };
+  }
+  const amountCents = parsed.cents;
+
+  if (amountCents < EDITOR_WITHDRAWAL_MINIMUM_CENTS) {
+    // ⚠️ NAME THE SHORTFALL, AND SAY WHICH THING IS SHORT. Two messages behind
+    // one refusal code (the `NO_TAX_FORM` pattern): "you have not earned enough
+    // yet" and "you typed less than the floor while holding plenty" are the
+    // same rule but completely different next actions. Both units, because the
+    // confusion between credits and dollars is a live hazard on this feature.
+    const floor = formatCredits(EDITOR_WITHDRAWAL_MINIMUM_CENTS);
     return {
       ok: false,
       refusal: "BELOW_MINIMUM",
       error:
-        `You need ${formatCredits(EDITOR_WITHDRAWAL_MINIMUM_CENTS)} credits ` +
-        `($${formatCredits(EDITOR_WITHDRAWAL_MINIMUM_CENTS)}) to withdraw. ` +
-        `You have ${summary.availableCredits}, ` +
-        `${formatCredits(summary.shortfallCents)} more to go.`,
+        summary.shortfallCents > 0
+          ? `You need ${floor} credits ($${floor}) to withdraw. You have ` +
+            `${summary.availableCredits}, ` +
+            `${formatCredits(summary.shortfallCents)} more to go.`
+          : `The smallest withdrawal is ${floor} credits ($${floor}). You asked ` +
+            `for ${formatCredits(amountCents)} — ask for at least ${floor}. You ` +
+            `have ${summary.availableCredits} available.`,
+      summary,
+    };
+  }
+
+  if (amountCents > summary.availableCents) {
+    // The ceiling is the DERIVED balance, so it already accounts for every
+    // amount an earlier request committed. Naming both numbers, because "too
+    // much" without the ceiling makes the editor guess.
+    return {
+      ok: false,
+      refusal: "ABOVE_AVAILABLE",
+      error:
+        `You asked for ${formatCredits(amountCents)} credits but only ` +
+        `${summary.availableCredits} is available right now. Anything already ` +
+        `requested or paid is held back until it's settled.`,
       summary,
     };
   }
@@ -451,7 +670,14 @@ export async function requestEditorWithdrawal(
     const row = await client.editorWithdrawalRequest.create({
       data: {
         editorUserId,
-        amountCents: summary.availableCents,
+        // ⚠️ THE COMMITTED FIGURE, and the ONE place it is decided. Everything
+        // downstream — the owner's email, the Discord ping, the admin queue —
+        // reads it back off this row rather than re-deriving it, so the record
+        // and the notifications can never disagree about what was asked for.
+        // Always <= availableCents and >= the floor: both were just checked, and
+        // the DB CHECK `EditorWithdrawalRequest_meets_minimum` re-states the
+        // floor underneath in case a future writer forgets.
+        amountCents,
         status: EDITOR_WITHDRAWAL_OPEN_STATUS,
         // SNAPSHOT: what the owner will actually be shown, frozen now, so a
         // later edit of the destination cannot rewrite history.

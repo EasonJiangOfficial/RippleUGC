@@ -19,6 +19,10 @@ import {
   DEFAULT_DISCORD_COMMUNITY_INVITE_URL,
   DISCORD_MEMBERSHIP_ENV_VARS,
   DISCORD_PROVISIONING_ENV_VARS,
+  discordEditorRoleId,
+  discordEditorCategoryId,
+  discordOwnerAlertChannelId,
+  discordOwnerUserId,
 } from "../community-config";
 
 const ALL_NAMES = [
@@ -202,5 +206,87 @@ describe("invite url", () => {
   it("is overridable without a redeploy", () => {
     process.env.DISCORD_COMMUNITY_INVITE_URL = "https://discord.gg/rotated";
     expect(discordCommunityInviteUrl()).toBe("https://discord.gg/rotated");
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════════════════
+/**
+ * THE EDITOR + OWNER-ALERT IDS (owner 2026-08-14).
+ *
+ * Same contract as everything above: absent, blank and whitespace-only are all
+ * "not configured", and a value that is not a snowflake counts as MISSING
+ * rather than being passed to Discord as a path segment. That last rule is what
+ * stops `#owner-alerts` (a channel NAME, pasted from the client) becoming a URL
+ * the bot posts a PayPal address to.
+ */
+describe("the editor and owner-alert ids", () => {
+  const KEYS = [
+    "DISCORD_EDITOR_ROLE_ID",
+    "DISCORD_EDITOR_CATEGORY_ID",
+    "DISCORD_OWNER_ALERT_CHANNEL_ID",
+    "DISCORD_OWNER_USER_ID",
+  ] as const;
+  const saved: Record<string, string | undefined> = {};
+
+  beforeEach(() => {
+    for (const k of KEYS) {
+      saved[k] = process.env[k];
+      delete process.env[k];
+    }
+  });
+  afterEach(() => {
+    for (const k of KEYS) {
+      if (saved[k] === undefined) delete process.env[k];
+      else process.env[k] = saved[k] as string;
+    }
+  });
+
+  it("is null when unset, blank, or whitespace-only", () => {
+    expect(discordEditorRoleId()).toBeNull();
+    expect(discordEditorCategoryId()).toBeNull();
+    expect(discordOwnerAlertChannelId()).toBeNull();
+    expect(discordOwnerUserId()).toBeNull();
+
+    for (const k of KEYS) process.env[k] = "   ";
+    expect(discordEditorRoleId()).toBeNull();
+    expect(discordEditorCategoryId()).toBeNull();
+    expect(discordOwnerAlertChannelId()).toBeNull();
+    expect(discordOwnerUserId()).toBeNull();
+  });
+
+  it("REFUSES a non-snowflake rather than handing it to Discord", () => {
+    // The realistic paste: a channel name, a role mention, a URL fragment.
+    for (const bad of ["#owner-alerts", "<@&123>", "abc", "123", "https://discord.com/x"]) {
+      for (const k of KEYS) process.env[k] = bad;
+      expect(discordEditorRoleId(), bad).toBeNull();
+      expect(discordEditorCategoryId(), bad).toBeNull();
+      expect(discordOwnerAlertChannelId(), bad).toBeNull();
+      expect(discordOwnerUserId(), bad).toBeNull();
+    }
+  });
+
+  it("reads a real snowflake, trimmed", () => {
+    for (const k of KEYS) process.env[k] = "  111111111111111111  ";
+    expect(discordEditorRoleId()).toBe("111111111111111111");
+    expect(discordEditorCategoryId()).toBe("111111111111111111");
+    expect(discordOwnerAlertChannelId()).toBe("111111111111111111");
+    expect(discordOwnerUserId()).toBe("111111111111111111");
+  });
+
+  it("⛔ HAS NO DEFAULT — unlike the invite url, which does", () => {
+    // The invite link is public and safe to default. A channel that will
+    // receive a PayPal address is not, so there is deliberately no
+    // `DEFAULT_DISCORD_OWNER_ALERT_CHANNEL_ID` to fall back to.
+    expect(discordCommunityInviteUrl().length).toBeGreaterThan(0);
+    expect(discordOwnerAlertChannelId()).toBeNull();
+  });
+
+  it("does NOT become a precondition for the existing provisioning feature", () => {
+    // The support/editing channels must keep working on a deployment that has
+    // not created an editor role yet. This is an additive upgrade, not a new
+    // requirement.
+    expect([...DISCORD_PROVISIONING_ENV_VARS]).not.toContain("DISCORD_EDITOR_ROLE_ID");
+    expect([...DISCORD_PROVISIONING_ENV_VARS]).not.toContain("DISCORD_EDITOR_CATEGORY_ID");
+    expect([...DISCORD_MEMBERSHIP_ENV_VARS]).not.toContain("DISCORD_OWNER_ALERT_CHANNEL_ID");
   });
 });

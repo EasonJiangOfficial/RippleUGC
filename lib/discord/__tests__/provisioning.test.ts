@@ -34,6 +34,8 @@ interface Row {
 const store = vi.hoisted(() => ({
   rows: [] as unknown[],
   users: [] as unknown[],
+  /** Ripple EDITORS with a linked Discord account (owner 2026-08-14). */
+  editors: [] as { userId: string; discordUserId: string }[],
   seq: 0,
 }));
 
@@ -102,6 +104,15 @@ const { prismaMock, restMock } = vi.hoisted(() => {
           return { count };
         }),
       },
+      brandTeamMember: {
+        // `loadRippleEditorsByDiscordId` asks for EDITOR-role memberships whose
+        // user has a linked Discord id, and reads `{ user: { id, discordUserId } }`.
+        findMany: vi.fn(async () =>
+          store.editors.map((e) => ({
+            user: { id: e.userId, discordUserId: e.discordUserId },
+          })),
+        ),
+      },
       user: {
         findUnique: vi.fn(async ({ where }: never) => {
           const w = where as { discordUserId?: string };
@@ -117,6 +128,10 @@ const { prismaMock, restMock } = vi.hoisted(() => {
       listGuildMembers: vi.fn(),
       createGuildChannel: vi.fn(),
       postChannelMessage: vi.fn(),
+      // ⚠️ MUST BE MOCKED. `vi.mock("../rest")` below spreads the REAL module,
+      // so a call this suite forgot to override would reach the live Discord
+      // API through the real `fetch`.
+      addGuildMemberRole: vi.fn(),
     },
   };
 });
@@ -127,6 +142,7 @@ vi.mock("../rest", async (importOriginal) => ({
   listGuildMembers: restMock.listGuildMembers,
   createGuildChannel: restMock.createGuildChannel,
   postChannelMessage: restMock.postChannelMessage,
+  addGuildMemberRole: restMock.addGuildMemberRole,
 }));
 
 // A fake, in-memory stand-in for the Redis-backed deadline in lib/cron-lock —
@@ -176,6 +192,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   store.rows = [];
   store.users = [];
+  store.editors = [];
   store.seq = 0;
   channelSeq = 0;
   cronLock.deadline = 0;
@@ -184,17 +201,22 @@ beforeEach(() => {
     DISCORD_COMMUNITY_GUILD_ID: process.env.DISCORD_COMMUNITY_GUILD_ID,
     DISCORD_COMMUNITY_STAFF_ROLE_IDS: process.env.DISCORD_COMMUNITY_STAFF_ROLE_IDS,
     DISCORD_COMMUNITY_MEMBER_CATEGORY_ID: process.env.DISCORD_COMMUNITY_MEMBER_CATEGORY_ID,
+    DISCORD_EDITOR_ROLE_ID: process.env.DISCORD_EDITOR_ROLE_ID,
+    DISCORD_EDITOR_CATEGORY_ID: process.env.DISCORD_EDITOR_CATEGORY_ID,
   };
   process.env.DISCORD_BOT_TOKEN = "bot-tok";
   process.env.DISCORD_COMMUNITY_GUILD_ID = GUILD;
   process.env.DISCORD_COMMUNITY_STAFF_ROLE_IDS = STAFF;
   delete process.env.DISCORD_COMMUNITY_MEMBER_CATEGORY_ID;
+  delete process.env.DISCORD_EDITOR_ROLE_ID;
+  delete process.env.DISCORD_EDITOR_CATEGORY_ID;
 
   restMock.createGuildChannel.mockImplementation(async () => ({
     ok: true,
     value: { id: `chan-${++channelSeq}` },
   }));
   restMock.postChannelMessage.mockResolvedValue({ ok: true, value: { id: "m1" } });
+  restMock.addGuildMemberRole.mockResolvedValue({ ok: true, value: null });
   restMock.listGuildMembers.mockResolvedValue({ ok: true, value: [] });
 });
 
@@ -208,7 +230,7 @@ afterEach(() => {
 describe("a first-time member gets exactly two private channels", () => {
   it("creates a support channel and an editing channel", async () => {
     const out = await provisionMemberChannels(configured(), member(ALICE), NOW);
-    expect(out).toEqual({ status: "created" });
+    expect(out).toEqual({ status: "created", editorRoleGranted: false });
     expect(restMock.createGuildChannel).toHaveBeenCalledTimes(2);
 
     const names = restMock.createGuildChannel.mock.calls.map((c) => c[2].name);
@@ -259,7 +281,7 @@ describe("IDEMPOTENCY — the property this whole model exists for", () => {
     restMock.createGuildChannel.mockClear();
 
     const again = await provisionMemberChannels(configured(), member(ALICE), NOW);
-    expect(again).toEqual({ status: "already" });
+    expect(again).toEqual({ status: "already", editorRoleGranted: false });
     expect(restMock.createGuildChannel).not.toHaveBeenCalled();
     expect(store.rows).toHaveLength(1);
   });
@@ -311,7 +333,7 @@ describe("IDEMPOTENCY — the property this whole model exists for", () => {
       member(ALICE),
       new Date("2026-08-05T00:00:00.000Z"),
     );
-    expect(rejoin).toEqual({ status: "already" });
+    expect(rejoin).toEqual({ status: "already", editorRoleGranted: false });
     expect(restMock.createGuildChannel).not.toHaveBeenCalled();
     expect(row.leftAt).toBeNull();
     expect(row.supportChannelId).toBe("chan-1");
@@ -713,5 +735,104 @@ describe("fetchAllGuildMembers pagination", () => {
     const out = await fetchAllGuildMembers("t", GUILD);
     expect(out.complete).toBe(false);
     expect(out.members).toEqual([]);
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════════════════
+/**
+ * THE EDITOR HALF — owner 2026-08-14: *"there should be an automation that
+ * assigns them an editor role and creates a private chat under the editor
+ * category"*.
+ *
+ * Two properties beyond "it works": it must not grant the role to people who
+ * are not editors, and it MUST still reach an editor whose channels already
+ * exist — being promoted months after joining is the normal case.
+ */
+const EDITOR_ROLE = "555555555555555555";
+const EDITOR_CATEGORY = "666666666666666666";
+const MEMBER_CATEGORY = "888888888888888888";
+
+describe("the editor role and the editor category", () => {
+  beforeEach(() => {
+    process.env.DISCORD_EDITOR_ROLE_ID = EDITOR_ROLE;
+    process.env.DISCORD_EDITOR_CATEGORY_ID = EDITOR_CATEGORY;
+    process.env.DISCORD_COMMUNITY_MEMBER_CATEGORY_ID = MEMBER_CATEGORY;
+    store.editors = [{ userId: "ed_1", discordUserId: ALICE }];
+  });
+
+  const editors = () => new Map([[ALICE, "ed_1"]]);
+
+  it("grants the role to an editor and files their channels under the EDITOR category", async () => {
+    const out = await provisionMemberChannels(configured(), member(ALICE), NOW, editors());
+
+    expect(out).toEqual({ status: "created", editorRoleGranted: true });
+    expect(restMock.addGuildMemberRole).toHaveBeenCalledWith(
+      "bot-tok",
+      GUILD,
+      ALICE,
+      EDITOR_ROLE,
+    );
+    for (const call of restMock.createGuildChannel.mock.calls) {
+      expect(call[2].parent_id).toBe(EDITOR_CATEGORY);
+    }
+  });
+
+  it("grants NOTHING to a member who is not a Ripple editor", async () => {
+    const out = await provisionMemberChannels(configured(), member(BOB), NOW, editors());
+
+    expect(out).toEqual({ status: "created", editorRoleGranted: false });
+    expect(restMock.addGuildMemberRole).not.toHaveBeenCalled();
+    // …and their channels stay in the ordinary member category.
+    for (const call of restMock.createGuildChannel.mock.calls) {
+      expect(call[2].parent_id).toBe(MEMBER_CATEGORY);
+    }
+  });
+
+  it("⚠️ STILL GRANTS THE ROLE TO AN EDITOR WHOSE CHANNELS ALREADY EXIST", async () => {
+    // Somebody joins the Discord in March and is made an editor in August. The
+    // provisioning half has nothing left to do for them — and a role granted
+    // only during first provisioning would never reach them at all.
+    await provisionMemberChannels(configured(), member(ALICE), NOW, new Map());
+    expect(restMock.addGuildMemberRole).not.toHaveBeenCalled();
+
+    const out = await provisionMemberChannels(configured(), member(ALICE), NOW, editors());
+    expect(out).toEqual({ status: "already", editorRoleGranted: true });
+    expect(restMock.addGuildMemberRole).toHaveBeenCalledTimes(1);
+  });
+
+  it("does nothing at all when DISCORD_EDITOR_ROLE_ID is unset — never guesses", async () => {
+    delete process.env.DISCORD_EDITOR_ROLE_ID;
+    const out = await provisionMemberChannels(configured(), member(ALICE), NOW, editors());
+    expect(out).toEqual({ status: "created", editorRoleGranted: false });
+    expect(restMock.addGuildMemberRole).not.toHaveBeenCalled();
+  });
+
+  it("a FAILED role grant does not cost the editor their channels", async () => {
+    // The realistic failure: the bot's role sits below the editor role, so
+    // Discord answers 403 forever. That is an operator problem and must not
+    // deny somebody the support channel they came for.
+    restMock.addGuildMemberRole.mockResolvedValue({
+      ok: false,
+      failure: { kind: "forbidden", message: "Missing Permissions" },
+    });
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const out = await provisionMemberChannels(configured(), member(ALICE), NOW, editors());
+
+    expect(out).toEqual({ status: "created", editorRoleGranted: false });
+    expect(restMock.createGuildChannel).toHaveBeenCalledTimes(2);
+  });
+
+  it("the SWEEP loads the editor set once and reports how many were granted", async () => {
+    restMock.listGuildMembers.mockResolvedValueOnce({
+      ok: true,
+      value: [member(ALICE), member(BOB)],
+    });
+    restMock.listGuildMembers.mockResolvedValue({ ok: true, value: [] });
+
+    const summary = await runDiscordMemberProvisioning(NOW);
+    expect(summary.provisioned).toBe(2);
+    expect(summary.editorRolesGranted).toBe(1);
+    // ONE query for the whole tick, not one per member.
+    expect(prismaMock.brandTeamMember.findMany).toHaveBeenCalledTimes(1);
   });
 });

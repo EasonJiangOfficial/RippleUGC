@@ -39,12 +39,64 @@ const db = vi.hoisted(() => ({
 }));
 vi.mock("@/lib/prisma", () => ({ prisma: db }));
 
+/**
+ * ⚠️ THE DISCORD GATE DEFAULTS TO OPEN, for the same reason the tax gate
+ * defaults to satisfied: it is a NEW blocker (owner 2026-08-14) sitting in
+ * front of every pre-existing assertion in this file, and defaulting it CLOSED
+ * would silently convert all of them into tests of the blocked state. Its own
+ * behaviour has its own describe block at the bottom.
+ *
+ * The MODULE is faked rather than the network underneath it, because
+ * `lib/discord/payout-gate.ts` reaches Discord through `./membership` and this
+ * suite must not make — or even be capable of making — a network call.
+ */
+const discordGate = vi.hoisted(() => ({
+  current: {
+    allowed: true,
+    reason: "member" as string,
+    message: "You're in the Ripple Discord, so withdrawals are open to you.",
+    joinUrl: "https://discord.gg/KCC4QztBh",
+    actionLabel: "Open Discord",
+    userActionable: false,
+  },
+}));
+vi.mock("@/lib/discord/payout-gate", () => ({
+  assertEditorPayoutAllowed: vi.fn(async () => discordGate.current),
+}));
+
+/** Put the gate in a named state for one test. Reset in `beforeEach`. */
+const DISCORD_MEMBER = {
+  allowed: true,
+  reason: "member",
+  message: "You're in the Ripple Discord, so withdrawals are open to you.",
+  joinUrl: "https://discord.gg/KCC4QztBh",
+  actionLabel: "Open Discord",
+  userActionable: false,
+};
+const DISCORD_NOT_A_MEMBER = {
+  allowed: false,
+  reason: "not_in_guild",
+  message: "Join the Ripple Discord with the account you connected, then request your withdrawal. Your balance is safe and is waiting for you.",
+  joinUrl: "https://discord.gg/KCC4QztBh",
+  actionLabel: "Join the Discord",
+  userActionable: true,
+};
+const DISCORD_CANNOT_CHECK = {
+  allowed: false,
+  reason: "not_configured",
+  message: "Withdrawals are temporarily unavailable: the Discord check isn't set up on our side yet. Nothing you did, and your balance is untouched — we're on it.",
+  joinUrl: "https://discord.gg/KCC4QztBh",
+  actionLabel: "Join the Discord",
+  userActionable: false,
+};
+
 import {
   EDITOR_WITHDRAWAL_MINIMUM_CENTS,
   EDITOR_WITHDRAWAL_COMMITTED_STATUSES,
   cancelEditorWithdrawalRequest,
   getEditorWithdrawalSummary,
   listEditorWithdrawalRequests,
+  parseWithdrawalAmountCredits,
   requestEditorWithdrawal,
   settleEditorWithdrawalRequest,
 } from "../withdrawal";
@@ -112,6 +164,7 @@ function seed({
 
 beforeEach(() => {
   vi.clearAllMocks();
+  discordGate.current = { ...DISCORD_MEMBER };
   seed({});
 });
 
@@ -394,7 +447,11 @@ describe("what the created request records", () => {
     expect(data.destinationVersion).toBe(1);
   });
 
-  it("commits the WHOLE available balance — the amount is never a client input", async () => {
+  it("commits the WHOLE available balance when no amount is given", async () => {
+    // ⚠️ THIS USED TO SAY "the amount is never a client input". Since
+    // 2026-08-14 it can be (owner: *"also allow them to choose the amount"*),
+    // so what survives is the DEFAULT: omit it and you get everything, which
+    // is what every caller written before the input still does.
     await requestEditorWithdrawal("ed_1");
     expect(db.editorWithdrawalRequest.create.mock.calls[0][0].data.amountCents).toBe(
       1400,
@@ -686,5 +743,259 @@ describe("a signed tax form is required before anything can be asked for", () =>
     for (const call of db.editorTaxForm.findFirst.mock.calls) {
       expect(call[0].where.userId).toBe("ed_2");
     }
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════════════════
+/**
+ * THE DISCORD GATE — the third hard refusal.
+ *
+ * Owner, 2026-08-14, verbatim: *"the editor should be forced to join the
+ * discord … only if theyre on the discord they should be able to be paid out"*.
+ *
+ * The property that matters most is NOT "a non-member is refused" — that is the
+ * easy half. It is that a refusal caused by OUR OWN missing bot token must not
+ * be delivered to the editor as "you did not join". A false accusation attached
+ * to somebody's pay is the specific failure this gate is designed around.
+ */
+describe("the Discord membership gate", () => {
+  beforeEach(() => {
+    // Comfortably over the floor and fully set up, so the ONLY thing being
+    // tested below is the Discord answer.
+    seed({ recordedCents: 5000 });
+  });
+
+  it("refuses an editor who is NOT in the guild", async () => {
+    discordGate.current = { ...DISCORD_NOT_A_MEMBER };
+    const result = await requestEditorWithdrawal("ed_1");
+
+    expect(result.ok).toBe(false);
+    if (result.ok) throw new Error("unreachable");
+    expect(result.refusal).toBe("NO_DISCORD");
+    // DISTINCT from the two refusals it sits beside. If these ever collapsed
+    // into one code the surface could not tell the editor what to do.
+    expect(result.refusal).not.toBe("BELOW_MINIMUM");
+    expect(result.refusal).not.toBe("NO_TAX_FORM");
+    expect(result.error).toContain("Join the Ripple Discord");
+
+    // ⛔ AND NOTHING WAS WRITTEN. No row, no commitment, no email.
+    expect(db.editorWithdrawalRequest.create).not.toHaveBeenCalled();
+  });
+
+  it("ALLOWS an editor who IS in the guild, over the floor, with a form filed", async () => {
+    discordGate.current = { ...DISCORD_MEMBER };
+    db.editorWithdrawalRequest.create.mockResolvedValue({
+      id: "wr_1",
+      amountCents: 5000,
+      status: "REQUESTED",
+      paypalEmailMasked: "ed****@example.com",
+      requestedAt: new Date("2026-08-14T12:00:00Z"),
+      settledAt: null,
+      cancelledAt: null,
+    });
+    const result = await requestEditorWithdrawal("ed_1");
+    expect(result.ok).toBe(true);
+    if (!result.ok) throw new Error("unreachable");
+    expect(result.request.amountCents).toBe(5000);
+  });
+
+  it("⚠️ 'WE COULD NOT CHECK' IS NOT 'YOU ARE NOT A MEMBER'", async () => {
+    // The realistic case: DISCORD_BOT_TOKEN is unset on this deployment. The
+    // editor may well be in the server. Refuse — fail CLOSED — but do NOT say
+    // they failed to join.
+    discordGate.current = { ...DISCORD_CANNOT_CHECK };
+    const result = await requestEditorWithdrawal("ed_1");
+
+    expect(result.ok).toBe(false);
+    if (result.ok) throw new Error("unreachable");
+    expect(result.refusal).toBe("NO_DISCORD");
+    expect(result.error).toContain("temporarily unavailable");
+    // THE ACCUSATION MUST BE ABSENT, not merely softened.
+    expect(result.error).not.toMatch(/you (are not|haven't|have not)/i);
+    expect(result.error).not.toContain("Join the Ripple Discord with the account");
+    // And the surface is told this is OURS to fix, so it hides the join CTA.
+    expect(result.summary.discord.userActionable).toBe(false);
+    expect(result.summary.discord.reason).toBe("not_configured");
+    expect(db.editorWithdrawalRequest.create).not.toHaveBeenCalled();
+  });
+
+  it("`canRequest` is FALSE while the gate is shut — the button must not lie", async () => {
+    discordGate.current = { ...DISCORD_NOT_A_MEMBER };
+    expect((await getEditorWithdrawalSummary("ed_1")).canRequest).toBe(false);
+    discordGate.current = { ...DISCORD_CANNOT_CHECK };
+    expect((await getEditorWithdrawalSummary("ed_1")).canRequest).toBe(false);
+    discordGate.current = { ...DISCORD_MEMBER };
+    expect((await getEditorWithdrawalSummary("ed_1")).canRequest).toBe(true);
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════════════════
+/**
+ * THE EDITOR CHOOSES THE AMOUNT (owner 2026-08-14: *"also allow them to choose
+ * the amount the editor can withdrawl"*).
+ *
+ * Four rules, all enforced on the SERVER against a balance re-read from the
+ * database: the floor still applies to the AMOUNT, the ceiling is the derived
+ * balance, the precision is two decimal places, and nothing is rounded.
+ */
+describe("parseWithdrawalAmountCredits — a human's number becomes money", () => {
+  it("reads whole credits, one decimal place, and two", () => {
+    expect(parseWithdrawalAmountCredits("15")).toEqual({ ok: true, cents: 1500 });
+    // ⚠️ ".5" IS FIFTY CENTS, NOT FIVE. Getting this backwards is a 10x error.
+    expect(parseWithdrawalAmountCredits("15.5")).toEqual({ ok: true, cents: 1550 });
+    expect(parseWithdrawalAmountCredits("15.50")).toEqual({ ok: true, cents: 1550 });
+    expect(parseWithdrawalAmountCredits(" 15.05 ")).toEqual({ ok: true, cents: 1505 });
+  });
+
+  it("REFUSES a third decimal place instead of rounding it", () => {
+    const parsed = parseWithdrawalAmountCredits("10.005");
+    expect(parsed.ok).toBe(false);
+    if (parsed.ok) throw new Error("unreachable");
+    expect(parsed.error).toContain("two decimal places");
+    // Non-vacuity, and the whole reason this is a refusal rather than a round:
+    // the float route does not even produce an exact half-cent to round, so
+    // "just round it" silently picks a direction from IEEE-754 noise rather
+    // than from any rule anybody wrote down.
+    expect(Number("10.005") * 100).not.toBe(1000.5);
+  });
+
+  it("refuses everything that is not a plain positive decimal", () => {
+    for (const bad of ["", "  ", "-5", "1e3", "12,50", "Infinity", "NaN", "$15", "15.", "abc"]) {
+      expect(parseWithdrawalAmountCredits(bad).ok, bad).toBe(false);
+    }
+    // A NUMBER is refused too: by the time one exists it has been through a
+    // float, and this lane does not launder floats.
+    expect(parseWithdrawalAmountCredits(15).ok).toBe(false);
+    expect(parseWithdrawalAmountCredits(null).ok).toBe(false);
+  });
+});
+
+describe("a PARTIAL withdrawal", () => {
+  /** 40 credits recorded, nothing committed. */
+  function withForty() {
+    seed({ recordedCents: 4000 });
+    db.editorWithdrawalRequest.create.mockResolvedValue({
+      id: "wr_1",
+      amountCents: 1500,
+      status: "REQUESTED",
+      paypalEmailMasked: "ed****@example.com",
+      requestedAt: new Date("2026-08-14T12:00:00Z"),
+      settledAt: null,
+      cancelledAt: null,
+    });
+  }
+
+  it("an editor holding 40 credits can ask for 15", async () => {
+    withForty();
+    const result = await requestEditorWithdrawal("ed_1", { amountCredits: "15" });
+    expect(result.ok).toBe(true);
+    // THE COMMITTED FIGURE IS WHAT THEY TYPED, not the balance.
+    expect(db.editorWithdrawalRequest.create.mock.calls[0][0].data.amountCents).toBe(
+      1500,
+    );
+  });
+
+  it("and their available balance then drops to 25 — the commitment does it", async () => {
+    // ⚠️ NO NEW BOOKKEEPING. `available` already subtracts every REQUESTED or
+    // SETTLED amount, so the 15 that was just committed is simply gone from the
+    // balance the NEXT read derives. This test states that the pre-existing
+    // derivation is what makes partials safe.
+    seed({ recordedCents: 4000, committedCents: 1500 });
+    const summary = await getEditorWithdrawalSummary("ed_1");
+    expect(summary.availableCents).toBe(2500);
+    expect(summary.availableCredits).toBe("25.00");
+  });
+
+  it("refuses 3 credits — the FLOOR applies to the AMOUNT, not just the balance", async () => {
+    withForty();
+    const result = await requestEditorWithdrawal("ed_1", { amountCredits: "3" });
+    expect(result.ok).toBe(false);
+    if (result.ok) throw new Error("unreachable");
+    expect(result.refusal).toBe("BELOW_MINIMUM");
+    // ⚠️ AND IT SAYS WHICH THING IS SHORT. This editor has plenty; telling them
+    // "you have 3.00, 7.00 more to go" would be false — they have 40.
+    expect(result.error).toContain("The smallest withdrawal is 10.00");
+    expect(result.error).toContain("40.00");
+    expect(result.error).not.toContain("more to go");
+    expect(db.editorWithdrawalRequest.create).not.toHaveBeenCalled();
+  });
+
+  it("still says 'more to go' when it is the BALANCE that is short", async () => {
+    seed({ recordedCents: 700 });
+    const result = await requestEditorWithdrawal("ed_1");
+    if (result.ok) throw new Error("unreachable");
+    expect(result.refusal).toBe("BELOW_MINIMUM");
+    expect(result.error).toContain("more to go");
+  });
+
+  it("refuses 50 with 40 available — the CEILING is the derived balance", async () => {
+    withForty();
+    const result = await requestEditorWithdrawal("ed_1", { amountCredits: "50" });
+    expect(result.ok).toBe(false);
+    if (result.ok) throw new Error("unreachable");
+    expect(result.refusal).toBe("ABOVE_AVAILABLE");
+    expect(result.error).toContain("50.00");
+    expect(result.error).toContain("40.00");
+    expect(db.editorWithdrawalRequest.create).not.toHaveBeenCalled();
+  });
+
+  it("refuses 10.005 on PRECISION — it is not rounded to 10.00", async () => {
+    withForty();
+    const result = await requestEditorWithdrawal("ed_1", { amountCredits: "10.005" });
+    expect(result.ok).toBe(false);
+    if (result.ok) throw new Error("unreachable");
+    expect(result.refusal).toBe("INVALID_AMOUNT");
+    expect(db.editorWithdrawalRequest.create).not.toHaveBeenCalled();
+  });
+
+  it("⚠️ TWO PARTIALS CANNOT TOGETHER EXCEED THE ORIGINAL BALANCE", async () => {
+    // First: 15 of 40, committed. Then the owner settles it, so no request is
+    // OPEN — but a SETTLED amount stays committed forever, so the ceiling for
+    // the second ask is 25, not 40. Asking for 30 is refused.
+    seed({ recordedCents: 4000, committedCents: 1500 });
+    const second = await requestEditorWithdrawal("ed_1", { amountCredits: "30" });
+    expect(second.ok).toBe(false);
+    if (second.ok) throw new Error("unreachable");
+    expect(second.refusal).toBe("ABOVE_AVAILABLE");
+    expect(second.summary.availableCents).toBe(2500);
+    // 25 — everything that is left — IS allowed.
+    db.editorWithdrawalRequest.create.mockResolvedValue({
+      id: "wr_2",
+      amountCents: 2500,
+      status: "REQUESTED",
+      paypalEmailMasked: "ed****@example.com",
+      requestedAt: new Date("2026-08-14T13:00:00Z"),
+      settledAt: null,
+      cancelledAt: null,
+    });
+    expect((await requestEditorWithdrawal("ed_1", { amountCredits: "25" })).ok).toBe(true);
+    // 15 + 25 = 40. The original balance, never a cent more.
+    expect(db.editorWithdrawalRequest.create.mock.calls[0][0].data.amountCents).toBe(
+      2500,
+    );
+  });
+
+  it("a SECOND OPEN request is still refused — one at a time is the DB's rule", async () => {
+    // The partial-amount feature does NOT relax the partial unique index. An
+    // editor who asks for 15 of 40 waits for it to be paid or cancelled before
+    // asking for the rest, and is told so.
+    seed({
+      recordedCents: 4000,
+      committedCents: 1500,
+      openRequest: {
+        id: "wr_1",
+        amountCents: 1500,
+        status: "REQUESTED",
+        paypalEmailMasked: "ed****@example.com",
+        requestedAt: new Date("2026-08-14T12:00:00Z"),
+        settledAt: null,
+        cancelledAt: null,
+      },
+    });
+    const result = await requestEditorWithdrawal("ed_1", { amountCredits: "25" });
+    expect(result.ok).toBe(false);
+    if (result.ok) throw new Error("unreachable");
+    expect(result.refusal).toBe("ALREADY_OPEN");
+    expect(result.error).toContain("ask for the rest");
   });
 });

@@ -57,6 +57,18 @@ const SUMMARY = {
   hasTaxForm: true,
   taxFormLabel: "W-8BEN",
   taxFormFiledAt: new Date("2026-08-10T09:00:00Z"),
+  // ⚠️ THE DISCORD GATE, OPEN BY DEFAULT (owner 2026-08-14) — same argument as
+  // the tax gate above: a new blocker in front of every pre-existing assertion
+  // here, so defaulting it CLOSED would silently turn them all into tests of
+  // the blocked state. It has its own describe block below.
+  discord: {
+    allowed: true,
+    reason: "member",
+    message: "You're in the Ripple Discord, so withdrawals are open to you.",
+    joinUrl: "https://discord.gg/KCC4QztBh",
+    actionLabel: "Open Discord",
+    userActionable: false,
+  },
   openRequest: null,
 };
 
@@ -142,9 +154,17 @@ describe("auth", () => {
     // The realistic attack: withdraw somebody else's balance. There is no path
     // for it — the only id the route ever passes is the session's.
     await POST(postRequest({ editorUserId: "victim", userId: "victim" }));
-    expect(withdrawalMock.requestEditorWithdrawal).toHaveBeenCalledWith(
+    // ⚠️ THE FIRST ARGUMENT IS THE WHOLE POINT. Since 2026-08-14 the body CAN
+    // carry an amount, so this asserts the id positionally rather than
+    // asserting the call took one argument: WHO is paid still comes only from
+    // the session, and `editorUserId` / `userId` in the body are read by
+    // nothing.
+    expect(withdrawalMock.requestEditorWithdrawal.mock.calls[0][0]).toBe(
       "ed_session",
     );
+    expect(withdrawalMock.requestEditorWithdrawal.mock.calls[0][1]).toEqual({
+      amountCredits: null,
+    });
   });
 });
 
@@ -184,19 +204,51 @@ describe("POST — raising the ask", () => {
     expect(body.request.amountCredits).toBe("14.00");
   });
 
-  it("⛔ THE AMOUNT IS NOT A CLIENT INPUT — a body asking for more is ignored", async () => {
-    await POST(postRequest({ amountCents: 999999, amount: 999999 }));
-    // The lib is called with the editor id and NOTHING else; the amount is the
-    // derived balance, computed server-side.
+  /**
+   * ⚠️ THIS TEST CHANGED MEANING ON 2026-08-14, AND THE OLD MEANING IS WORTH
+   * WRITING DOWN. It used to assert that the amount was NOT a client input at
+   * all — the route read no body and always committed the whole balance. The
+   * owner then asked for the opposite: *"also allow them to choose the amount
+   * the editor can withdrawl"*.
+   *
+   * So the amount IS now a client input, and the property that replaces "it is
+   * ignored" is "it is FORWARDED VERBATIM and validated on the server". The
+   * route must not clamp it, must not round it, and must not decide it is
+   * fine — `requestEditorWithdrawal` re-reads the balance and re-checks the
+   * floor, the ceiling and the precision. A route that pre-clamped would hide
+   * the refusal message that tells the editor what was actually wrong.
+   */
+  it("FORWARDS the client amount verbatim — it never clamps or rounds it", async () => {
+    await POST(postRequest({ amountCredits: "999999.00" }));
     expect(withdrawalMock.requestEditorWithdrawal).toHaveBeenCalledWith(
       "ed_session",
+      { amountCredits: "999999.00" },
     );
     expect(withdrawalMock.requestEditorWithdrawal).toHaveBeenCalledTimes(1);
   });
 
-  it("works with NO body at all — nothing is required from the client", async () => {
+  it("REFUSES a JSON number instead of coercing it — floats are not laundered", async () => {
+    // `JSON.parse('{"amountCredits":10.005}')` has ALREADY produced a float by
+    // the time the handler sees it, so `String(raw)` would be laundering a
+    // number the editor never typed. The empty string reaches the parser, which
+    // answers with the real reason.
+    await POST(postRequest({ amountCredits: 10.005 }));
+    expect(withdrawalMock.requestEditorWithdrawal).toHaveBeenCalledWith(
+      "ed_session",
+      { amountCredits: "" },
+    );
+  });
+
+  it("works with NO body at all — that still means the WHOLE balance", async () => {
     const res = await POST(postRequest());
     expect(res.status).toBe(201);
+    // `null`, not a number: the lib reads that as "the whole available
+    // balance", which is exactly what this endpoint did before the input
+    // existed. Every older client keeps working unchanged.
+    expect(withdrawalMock.requestEditorWithdrawal).toHaveBeenCalledWith(
+      "ed_session",
+      { amountCredits: null },
+    );
   });
 
   it("EMAILS THE OWNER, with the id and the ciphertext the lib handed back", async () => {

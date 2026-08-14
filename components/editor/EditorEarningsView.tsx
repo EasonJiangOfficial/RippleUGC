@@ -20,6 +20,33 @@
  * A bare number is read in whichever unit the reader already had in mind. Every
  * amount below is rendered `$10.50` with `10.50 credits` beside it.
  *
+ * ═══ THE DISCORD GATE IS SHOWN, NOT HIDDEN (owner 2026-08-14) ══════════════
+ * *"the editor should be forced to join the discord … only if theyre on the
+ * discord they should be able to be paid out"*. So when the gate is closed the
+ * button is DISABLED and the reason sits above it with the action that fixes
+ * it — never a disabled button with no explanation, which reads as a bug.
+ *
+ * ⚠️ AND THE REASON IS THE SERVER'S SENTENCE, RENDERED VERBATIM. This component
+ * does NOT compose its own copy from `discord.reason`, because "you have not
+ * joined" and "we could not check" are the two cases that must never be
+ * confused, and the honest wording for each already exists once in
+ * `lib/discord/payout-gate.ts`. `userActionable` only decides whether the CTA
+ * button is shown at all — there is nothing for an editor to click when the
+ * problem is our bot token.
+ *
+ * ═══ THE EDITOR CHOOSES THE AMOUNT (owner 2026-08-14) ══════════════════════
+ * *"also allow them to choose the amount the editor can withdrawl"*. The input
+ * DEFAULTS to the whole available balance — the old all-or-nothing behaviour is
+ * still one click — and the button label follows the input, so what you press
+ * always says what you are about to ask for.
+ *
+ * ⚠️ THE INPUT IS A CONVENIENCE, NOT THE RULE. The floor, the ceiling and the
+ * two-decimal-place limit are all re-checked on the server
+ * (`requestEditorWithdrawal`) against a balance re-read from the database. This
+ * file deliberately does no clamping and no rounding: a client that silently
+ * "fixed" the number would hide the server's refusal message, which is the only
+ * place the real reason is written.
+ *
  * ═══ THE ADDRESS IS SHOWN MASKED, INCLUDING TO ITS OWNER ═══════════════════
  * The server only ever returns `ed****@example.com` (the ciphertext is not even
  * selected). The domain survives so an editor can tell WHICH of their addresses
@@ -46,6 +73,17 @@ export interface EditorWithdrawalSummaryDto {
   hasTaxForm: boolean;
   taxFormLabel: string | null;
   taxFormFiledAt: string | null;
+  /** The Discord payout gate, as `lib/discord/payout-gate.ts` decided it. */
+  discord: {
+    allowed: boolean;
+    reason: string;
+    /** Already written to be true in every case. Rendered verbatim. */
+    message: string;
+    joinUrl: string;
+    actionLabel: string;
+    /** False = WE could not check. Do not offer a "join" button for that. */
+    userActionable: boolean;
+  };
   openRequest: {
     id: string;
     amountCents: number;
@@ -105,6 +143,12 @@ export function EditorEarningsView() {
   const [emailInput, setEmailInput] = useState("");
   const [saving, setSaving] = useState(false);
   const [requesting, setRequesting] = useState(false);
+  /**
+   * What the editor typed, in CREDITS. `null` = untouched, which renders as the
+   * whole available balance. Kept as the STRING they typed — not a number —
+   * because a float round-trip is exactly what the server refuses to accept.
+   */
+  const [amountInput, setAmountInput] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -156,11 +200,17 @@ export function EditorEarningsView() {
     }
   }
 
-  async function requestWithdrawal() {
+  async function requestWithdrawal(amountCredits: string) {
     if (requesting) return;
     setRequesting(true);
     try {
-      const res = await fetch("/api/editor/withdrawals", { method: "POST" });
+      const res = await fetch("/api/editor/withdrawals", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        // A STRING, always. `JSON.stringify({ amountCredits: 15.5 })` would put
+        // a float on the wire and the server refuses those on purpose.
+        body: JSON.stringify({ amountCredits }),
+      });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
         showBanner(`Error: ${data.error ?? "Could not send that request"}`);
@@ -173,6 +223,8 @@ export function EditorEarningsView() {
           `you. You will be paid to ${data.request.paypalEmailMasked} by hand, ` +
           `so it is not instant.`,
       );
+      // Back to "the whole balance", which is now smaller by what was asked.
+      setAmountInput(null);
       await load();
     } catch {
       showBanner("Error: network problem, nothing was requested.");
@@ -200,6 +252,9 @@ export function EditorEarningsView() {
   }
 
   const masked = summary.paypalEmailMasked;
+  // Untouched input = the whole balance. The old all-or-nothing behaviour is
+  // therefore still exactly one click, which is what most editors will do.
+  const amount = amountInput ?? summary.availableCredits;
 
   return (
     <div className="space-y-6">
@@ -240,6 +295,33 @@ export function EditorEarningsView() {
           </p>
         )}
 
+        {/* ⚠️ THE DISCORD GATE. Rendered whenever it is CLOSED, above the
+            button it disables, using the server's own sentence — see the
+            header. `userActionable` is the ONLY thing decided here: when the
+            block is our bot token or a Discord outage there is nothing for the
+            editor to click, and offering "Join the Discord" to somebody who is
+            already in it is the accusation this whole design avoids. */}
+        {!summary.discord.allowed && (
+          <div
+            data-testid="editor-withdrawal-discord-gate"
+            data-discord-reason={summary.discord.reason}
+            data-user-actionable={summary.discord.userActionable ? "true" : "false"}
+            className="rounded-xl border border-themed bg-[var(--surface-secondary)] p-4"
+          >
+            <p className="text-sm text-themed">{summary.discord.message}</p>
+            {summary.discord.userActionable && (
+              <a
+                href={summary.discord.joinUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="mt-3 inline-flex h-9 items-center rounded-lg glass-button-primary px-3 text-sm font-medium"
+              >
+                {summary.discord.actionLabel}
+              </a>
+            )}
+          </div>
+        )}
+
         {summary.openRequest ? (
           <div className="rounded-xl border border-themed bg-[var(--surface-secondary)] p-4">
             <p className="text-sm font-medium text-themed">
@@ -250,21 +332,54 @@ export function EditorEarningsView() {
               {new Date(summary.openRequest.requestedAt).toLocaleDateString()} ·
               going to {summary.openRequest.paypalEmailMasked}. Ripple pays this
               by hand, so it is not instant. You can only have one request open
-              at a time.
+              at a time — once it is paid or cancelled you can ask for the rest.
             </p>
           </div>
         ) : (
-          <button
-            type="button"
-            onClick={() => void requestWithdrawal()}
-            disabled={!summary.canRequest || requesting}
-            className="inline-flex h-10 items-center gap-1.5 rounded-lg glass-button-primary px-4 text-sm font-medium disabled:cursor-not-allowed disabled:opacity-50"
-          >
-            {requesting && (
-              <RippleLoader variant="inline" hideLabel color="current" label="Requesting" size={14} />
-            )}
-            Request ${summary.availableCredits}
-          </button>
+          <div className="flex flex-wrap items-end gap-3">
+            <div className="min-w-[160px]">
+              <label
+                htmlFor="editor-withdrawal-amount"
+                className="mb-1 block text-xs font-medium text-themed-muted"
+              >
+                How much (credits)
+              </label>
+              {/* `inputMode="decimal"` gives a phone the right keypad without
+                  making this a `type="number"`, whose browser-normalised value
+                  would hand the server a figure the editor never typed. */}
+              <input
+                id="editor-withdrawal-amount"
+                type="text"
+                inputMode="decimal"
+                value={amount}
+                onChange={(e) => setAmountInput(e.target.value)}
+                disabled={!summary.canRequest || requesting}
+                aria-describedby="editor-withdrawal-amount-hint"
+                className="h-10 w-full rounded-lg border border-themed bg-[var(--surface-secondary)] px-3 text-sm text-themed disabled:cursor-not-allowed disabled:opacity-50"
+              />
+            </div>
+            <button
+              type="button"
+              onClick={() => void requestWithdrawal(amount)}
+              disabled={!summary.canRequest || requesting || amount.trim() === ""}
+              className="inline-flex h-10 items-center gap-1.5 rounded-lg glass-button-primary px-4 text-sm font-medium disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              {requesting && (
+                <RippleLoader variant="inline" hideLabel color="current" label="Requesting" size={14} />
+              )}
+              {/* The label FOLLOWS the input. A button that says one number
+                  while the box says another is how somebody asks for the wrong
+                  amount. */}
+              Request ${amount.trim() || "0.00"}
+            </button>
+            <p
+              id="editor-withdrawal-amount-hint"
+              className="w-full text-xs text-themed-dim"
+            >
+              Up to ${summary.availableCredits}, at least $
+              {credits(summary.minimumCents)}. Two decimal places, no more.
+            </p>
+          </div>
         )}
 
         <p className="text-xs text-themed-dim">
