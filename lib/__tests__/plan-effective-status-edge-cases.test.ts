@@ -208,6 +208,11 @@ describe("getPlanStatus", () => {
       trialCampaignsUsed: 0,
       trialDecisionMade: false,
       stripeSubscriptionId: null,
+      // The V2 free-plan wall's ONLY carve-out (needsFreePlanUpgrade). Keyed on
+      // this column, never on `trialEndsAt: null` — both live writers of a FREE
+      // creator row NULL that date, so it exempted cancelled ex-customers and
+      // caught trial-recyclers instead of coaches.
+      isCoachingAccount: false,
       // The staff-fulfilment roster relation getPlanStatus selects. Null =
       // unrostered, which is what every production row is today.
       managedByVa: null,
@@ -457,16 +462,37 @@ describe("getPlanStatus", () => {
       expect(status!.needsDecision).toBe(true);
     });
 
-    it("does NOT gate a coaching account: FREE plan, trialEndsAt null, never decided", async () => {
+    it("does NOT gate a coaching account: FREE plan, isCoachingAccount, never decided", async () => {
       // lib/team/provision.ts's exact shape. Must reach the org workspace, not
       // /pricing/decide — a coach is not a creator subscription.
       mockUserFindUnique.mockResolvedValue(
-        userRow({ plan: "FREE", trialEndsAt: null, trialDecisionMade: false }),
+        userRow({
+          plan: "FREE",
+          isCoachingAccount: true,
+          trialEndsAt: null,
+          trialDecisionMade: false,
+        }),
       );
 
       const status = await getPlanStatus("u1");
 
       expect(status!.needsDecision).toBe(false);
+    });
+
+    it("DOES gate a cancelled ex-customer on FREE with a null trialEndsAt", async () => {
+      // The cohort the old `trialEndsAt !== null` carve-out silently exempted:
+      // `deactivatePro` writes exactly this shape, and `needsTrialDecision`
+      // short-circuits on the null date, so nothing else was left to gate them.
+      mockUserFindUnique.mockResolvedValue(
+        userRow({
+          plan: "FREE",
+          isCoachingAccount: false,
+          trialEndsAt: null,
+          trialDecisionMade: true,
+        }),
+      );
+
+      expect((await getPlanStatus("u1"))!.needsDecision).toBe(true);
     });
 
     it("does not gate LITE — the V2 migration target for former PRO/MAX", async () => {

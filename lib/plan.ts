@@ -9,7 +9,12 @@
  * (`User.isCoachingAccount`) stay on FREE with no trial gate; their org role
  * grants workspace access independently of creator plan tiers.
  */
-import type { Plan as PrismaPlan, PrismaClient } from "@prisma/client";
+import { Prisma } from "@prisma/client";
+import type {
+  Plan as PrismaPlan,
+  PostStatus,
+  PrismaClient,
+} from "@prisma/client";
 import { NextResponse } from "next/server";
 import { getServerSession } from "next-auth";
 
@@ -41,6 +46,7 @@ import {
   TRIAL_FREE_POSTS,
 } from "@/lib/trial-gate";
 import { countTrialPostsPublished } from "@/lib/trial-posts";
+import type { PrismaTx } from "@/lib/credits/tx";
 // `isCreditMeteredPlan` is still used by `impersonationViewPlanStatus`, which
 // is a SYNTHETIC status object for a leader viewing-as: there is no user row,
 // no trial, and the plan is a hardcoded MAX — so the tier-level question is the
@@ -225,6 +231,68 @@ async function countPostsCreatedToday(userId: string): Promise<number> {
  * `canCreateWarmupSession` (below). Both went with the in-app warmup product.
  */
 
+/**
+ * The statuses that mean "this creator has already COMMITTED one of their five
+ * videos" — queued, awaiting review, or mid-publish.
+ *
+ * ⚠️ DELIBERATELY NOT IN lib/trial-posts.ts, and deliberately not merged into
+ * `TRIAL_COUNTED_POST_STATUSES`. That set answers "did this video GO OUT?" and
+ * is shared with `lib/pay-cycle-service.ts`, where money depends on it meaning
+ * exactly that. This set answers a different question — "is a slot spoken
+ * for?" — and only the ADMISSION gate may ask it. Settling is still counted by
+ * the shared helper alone, so a post that FAILS or is CANCELLED leaves BOTH
+ * sets and frees its slot again: we never charge a creator for our failure.
+ */
+const TRIAL_IN_FLIGHT_POST_STATUSES = [
+  "SCHEDULED",
+  "PENDING_APPROVAL",
+  "PUBLISHING",
+] as const satisfies readonly PostStatus[];
+
+/** Own namespace — shares `hashtextextended` keyspace with the credit/editor locks. */
+function trialPostBudgetLockKey(userId: string): string {
+  return `trial-post-budget:${userId}`;
+}
+
+/**
+ * How much of the trial's 5-post budget is SPENT OR SPOKEN FOR.
+ *
+ * Settled posts alone cannot cap admissions: on day 1 nothing has published, so
+ * a creator could POST /api/posts a hundred times, every call reading 0, and the
+ * worker would then publish all hundred. Nothing downstream re-checks the trial
+ * (`assertSchedulingAllowed` is inert by design), so this is the only place the
+ * commitment can be seen.
+ *
+ * Both halves are read in ONE transaction under a per-creator advisory lock, the
+ * same shape `assertTrialEditBudget` uses for the analogous edit cap. The
+ * transaction is not decoration: without it a post that flips SCHEDULED →
+ * PUBLISHED between the two counts is missed by BOTH.
+ *
+ * ponytail: the lock serialises the READ, not the read-and-insert — the caller
+ * creates the post row outside this transaction, so two simultaneous creates can
+ * still both observe 4. Closing that last window means calling this INSIDE the
+ * creation transaction (app/api/posts/*), which is a caller change, not one here.
+ */
+async function countTrialPostBudgetUsed(userId: string): Promise<number> {
+  const read = async (client: PrismaTx) =>
+    (await countTrialPostsPublished(userId, client)) +
+    (await client.scheduledPost.count({
+      where: { userId, status: { in: [...TRIAL_IN_FLIGHT_POST_STATUSES] } },
+    }));
+
+  // A client without `$transaction` / `$executeRaw` is a light unit-test double,
+  // matching the precedent in lib/editor/trial-subsidy.ts. Not a prod fallback.
+  if (typeof prisma.$transaction !== "function") return read(prisma);
+  return prisma.$transaction(async (tx) => {
+    if (typeof (tx as { $executeRaw?: unknown }).$executeRaw === "function") {
+      await tx.$executeRaw(
+        Prisma.sql`SELECT pg_advisory_xact_lock(hashtextextended(${trialPostBudgetLockKey(userId)}, 0))`,
+      );
+    }
+    return read(tx);
+  });
+}
+
 export async function canCreatePost(userId: string): Promise<LimitCheckResult> {
   const user = await prisma.user.findUnique({
     where: { id: userId },
@@ -255,17 +323,28 @@ export async function canCreatePost(userId: string): Promise<LimitCheckResult> {
   // and the two can never drift into a state where the app says "choose a plan"
   // and the API says "sure, post another one".
   //
-  // Costs one indexed COUNT, and only for accounts that are actually mid-trial:
-  // `isTrialFunded` is two column reads and is false for everyone else.
+  // ⚠️ EVALUATED UNCONDITIONALLY — `isTrialFunded` MUST NOT WRAP IT. It is false
+  // the moment `trialEndsAt` passes, i.e. for exactly the population that owes a
+  // decision, so wrapping the refusal in it skipped the lapsed-trial cohort
+  // entirely: they fell through to `PLAN_LIMITS.free.postsPerDay` and scripted 3
+  // posts a day forever, on a tier V2 says no longer exists, while the client
+  // `TrialGate` was redirecting them to /pricing/decide. That is precisely the
+  // client/server drift the note above forbids.
+  //
+  // `isTrialFunded` still gates the COUNT — the two indexed reads are only
+  // meaningful mid-trial, and the TIME trigger needs no count at all.
   // ══════════════════════════════════════════════════════════════════════════
-  if (isTrialFunded(user)) {
-    const trialPostsPublished = await countTrialPostsPublished(userId);
-    if (needsTrialDecision({ ...user, trialPostsPublished })) {
-      return {
-        allowed: false,
-        reason: `You have posted all ${TRIAL_FREE_POSTS} videos in your free trial. Choose a plan to keep posting.`,
-      };
-    }
+  const trialBudgetUsed = isTrialFunded(user)
+    ? await countTrialPostBudgetUsed(userId)
+    : 0;
+  if (needsTrialDecision({ ...user, trialPostsPublished: trialBudgetUsed })) {
+    return {
+      allowed: false,
+      reason:
+        trialBudgetUsed >= TRIAL_FREE_POSTS
+          ? `You have posted all ${TRIAL_FREE_POSTS} videos in your free trial. Choose a plan to keep posting.`
+          : "Your free trial has ended. Choose a plan to keep posting.",
+    };
   }
 
   const limit = PLAN_LIMITS[plan].postsPerDay;
@@ -646,7 +725,13 @@ export async function syncPlanFromStripe(userId: string): Promise<SyncPlanResult
           );
         }
       }
-    } else if (user.plan === "PRO" || user.plan === "MAX") {
+      // ⚠️ EVERY PAID TIER, NOT `PRO || MAX`. LITE never entered this branch, so
+      // a cancelled LITE subscriber was never downgraded by the backstop — this
+      // is its ONLY caller (GET /api/user/plan) and it returned success without
+      // writing. Expressed as "anything but FREE" so the next sold tier is
+      // covered on the day it is added rather than the day someone notices.
+      // ADMIN is already gone — it returns at the top of this function.
+    } else if (user.plan !== "FREE") {
       const trialingSubs = await stripe.subscriptions.list({
         customer: user.stripeCustomerId,
         status: "trialing",
@@ -896,6 +981,10 @@ export async function getPlanStatus(userId: string) {
       trialCampaignsUsed: true,
       trialDecisionMade: true,
       stripeSubscriptionId: true,
+      // The coaching carve-out for the V2 free-plan wall (needsFreePlanUpgrade).
+      // Read from the column that NAMES it — `trialEndsAt: null` was the old
+      // proxy and it exempted cancelled ex-customers instead of coaches.
+      isCoachingAccount: true,
       // MEMBERSHIP, not entitlement. `isVaManaged` below is the staff-fulfilment
       // roster flag that replaced the old `isUltra` plan flag (spec Q17 deleted
       // the tier). `VaAssignment.creatorUserId` is @unique, so this optional
@@ -999,7 +1088,10 @@ export async function getPlanStatus(userId: string) {
     // a made trial decision keeps meaning what it always meant, while a
     // genuinely-FREE creator (raw `user.plan`, not the trial-adjusted
     // `plan` local below) is walled off at /pricing/decide regardless.
-    needsFreePlanUpgrade({ plan: user.plan, trialEndsAt: user.trialEndsAt });
+    needsFreePlanUpgrade({
+      plan: user.plan,
+      isCoachingAccount: user.isCoachingAccount,
+    });
 
   return {
     plan,

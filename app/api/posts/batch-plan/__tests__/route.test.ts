@@ -66,6 +66,11 @@ vi.mock("@/lib/plan", async (importOriginal) => {
   return {
     ...actual,
     remainingPostsToday: (...a: unknown[]) => mockRemaining(...a),
+    // A PRO creator, not a trialing one — the trial's 5-post budget is not this
+    // file's subject. The REAL `canCreatePost` is pinned over a fake Prisma in
+    // `__tests__/u05-batch-plan-trial-cap.test.ts`; here it would only reach
+    // for delegates (`scheduledPost.count`) this stub deliberately omits.
+    canCreatePost: async () => ({ allowed: true }),
   };
 });
 vi.mock("@/lib/plan/premium-rail-gate", () => ({

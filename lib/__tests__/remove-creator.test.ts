@@ -41,6 +41,12 @@ const mockPrisma = vi.hoisted(() => {
     creatorPayoutInfo: {
       deleteMany: vi.fn(),
     },
+    // (U09) The org's per-creator editor assignments, torn down with the
+    // membership. Side-effect teardown — asserted in
+    // `__tests__/u09-leader-overview-cross-org.test.ts`, not in the counts here.
+    editorAssignment: {
+      deleteMany: vi.fn(),
+    },
     publicCreator: {
       findMany: vi.fn(),
     },

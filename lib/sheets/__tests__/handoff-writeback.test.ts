@@ -246,16 +246,20 @@ describe("the sheet's column contract — the header a human types ONCE", () => 
     expect(HEADER_ROW.slice(0, HANDOFF_SHEET_COLUMNS.length)).toEqual([
       ...HANDOFF_SHEET_COLUMNS,
     ]);
-    expect(HEADER_ROW).toHaveLength(12);
+    expect(HEADER_ROW).toHaveLength(13);
     // K and L. Stated as letters because that is what the owner sees.
     expect(HEADER_ROW[10]).toBe("Posted at (UTC)");
     expect(HEADER_ROW[11]).toBe("Post URLs");
+    // M is Ripple's again — the retraction marker. It sits AFTER the staff
+    // columns so widening the header cannot shift "Posted at" under a
+    // different heading in a sheet that predates it.
+    expect(HEADER_ROW[12]).toBe("Ripple status");
   });
 
-  it("widens the read to A:L while leaving the identity read at A:C", () => {
-    expect(handoffSheetWritebackRange("Scheduled")).toBe("Scheduled!A:L");
+  it("widens the read to A:M while leaving the identity read at A:C", () => {
+    expect(handoffSheetWritebackRange("Scheduled")).toBe("Scheduled!A:M");
     expect(handoffSheetIdentityRange("Scheduled")).toBe("Scheduled!A:C");
-    expect(handoffSheetWritebackRange("Fulfilment")).toBe("Fulfilment!A:L");
+    expect(handoffSheetWritebackRange("Fulfilment")).toBe("Fulfilment!A:M");
   });
 });
 

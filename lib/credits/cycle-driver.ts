@@ -103,7 +103,7 @@ import { billingCycleKey } from "./billing-cycle";
 // over (2026-07-31, reverses spec Q2); expiry is an operator capability with no
 // scheduled caller. See the header.
 import { grantCycleCreditsInTx } from "./cycle";
-import { CREDIT_EFFECTIVE_PLAN_SELECT, resolveEffectivePlan } from "./effective-plan";
+import { allotmentPlan, CREDIT_EFFECTIVE_PLAN_SELECT } from "./effective-plan";
 import { CREDIT_METERED_PLANS } from "./plans";
 import { CREDIT_TX_OPTIONS } from "./tx";
 // PURE (zero imports) — the same single exception `effective-plan.ts` and
@@ -255,7 +255,15 @@ function candidateWhere(_now: Date) {
  * something, you are re-adding cycle expiry. Read the file header.
  */
 async function rollUserCycle(user: CycleDriverUser, now: Date) {
-  const plan = resolveEffectivePlan(user, now);
+  // ⚠️ THE ALLOTMENT FOLLOWS THE MONEY, NOT THE ENTITLEMENT — and this driver
+  // reproduces the bug ON ITS OWN, which is why the call is here and not only
+  // in `grantCreditsOnPlanActivation`. The trial exemption below is
+  // `isTrialFunded`, which returns false for ANY truthy `stripeSubscriptionId`,
+  // so a creator who converted to PRO mid-trial sails past it and would then be
+  // resolved as MAX (an active `trialEndsAt` that `activatePro` never clears) —
+  // 190 credits a month to a $149 subscriber, every month, permanently, because
+  // credits roll over. See `allotmentPlan` (./effective-plan.ts).
+  const plan = allotmentPlan(user, now);
 
   // ══════════════════════════════════════════════════════════════════════════
   // ⚠️ A FREE TRIAL IS NOT CREDIT-METERED AT ALL. GRANT IT NOTHING.
@@ -309,13 +317,55 @@ async function rollUserCycle(user: CycleDriverUser, now: Date) {
   }
 
   return prisma.$transaction(async (tx) => {
+    const cycleKey = billingCycleKey(user, now);
+
+    // ══════════════════════════════════════════════════════════════════════════
+    // ⚠️ ACTIVATION MAY ALREADY HAVE PAID FOR A LATER PERIOD. DO NOT RE-OPEN
+    // THE ONE BEHIND IT.
+    //
+    // `grantCreditsOnPlanActivation` defers the FIRST grant of a subscription to
+    // the period that is about to open, because the one the payer is standing in
+    // opened before they paid (lib/credits/activation.ts#activationCycleKey). The
+    // CreditCycleEvent guard cannot see that on its own: the containing period's
+    // key is genuinely unclaimed, so without this the cron would grant it too —
+    // exactly the second allotment the deferral exists to prevent.
+    //
+    // `currentCycleKey` is written ONLY by a cycle grant (cycle.ts's
+    // `setCurrentCycleKey`, in the same CAS write as the ledger entry), and keys
+    // are `YYYY-MM-DD`, so a string comparison is chronological.
+    //
+    // ⚠️ STRICTLY GREATER, NOT `>=`, AND THAT IS LOAD-BEARING. The EQUAL case is
+    // the ordinary duplicate and must keep flowing through
+    // `grantCycleCreditsInTx`, which decides it against the CreditCycleEvent
+    // itself — the durable record. A half-written grant (ledger entry posted, the
+    // event's write lost) leaves `currentCycleKey` set with no event, and only
+    // the engine's own check knows the retry is still owed.
+    //
+    // ⚠️ THIS IS NOT A SWEEP. The file header warns against reading the account
+    // here to decide whether to expire something; nothing below reads a BALANCE
+    // and nothing writes a negative entry. It reads which period was last
+    // granted, and can only ever make the driver do LESS.
+    // ══════════════════════════════════════════════════════════════════════════
+    const account = await tx.creditAccount.findUnique({ where: { userId: user.id } });
+    if (account?.currentCycleKey && account.currentCycleKey > cycleKey) {
+      return {
+        grant: {
+          skipped: false,
+          duplicate: true,
+          grantedCredits: 0,
+          balanceCredits: account.balanceCredits.toNumber(),
+          creditAccountId: account.id,
+        },
+      } as const;
+    }
+
     // OPEN the new period. Idempotent per (account, cycleKey, GRANT) — and that
     // guard is now the ONLY thing standing between a redelivered tick and a
     // permanent double allotment, because nothing sweeps it back.
     const grant = await grantCycleCreditsInTx(tx, {
       userId: user.id,
       plan,
-      cycleKey: billingCycleKey(user, now),
+      cycleKey,
       // The allotment comes from the owner's table (Q7: PRO 100, MAX 500) and
       // this driver never restates it.
     });

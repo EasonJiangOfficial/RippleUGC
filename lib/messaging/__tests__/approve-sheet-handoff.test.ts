@@ -226,9 +226,18 @@ describe("brand approve — a PRO/MAX post goes to the staff Sheet, not the queu
     const claim = (prisma.scheduledPost.updateMany as any).mock.calls
       .map((c: any[]) => c[0])
       .find((a: any) => a.where?.id === "post-2");
-    expect(claim.where).toEqual({ id: "post-2", status: "PENDING_APPROVAL" });
+    // `videoId` joined the claim's precondition 2026-08-13 (U07): the claim now
+    // also stamps `reviewDecidedVideoId`, and pinning the cut is what makes that
+    // stamp provably the video the brand decided on. Still an exact match —
+    // the point of this assertion is that the claim is ONE statement.
+    expect(claim.where).toEqual({
+      id: "post-2",
+      status: "PENDING_APPROVAL",
+      videoId: "vid-1",
+    });
     expect(claim.data).toMatchObject({
       status: "SCHEDULED",
+      reviewDecidedVideoId: "vid-1",
       ...SHEET_HANDOFF_CLAIM_DATA,
     });
   });

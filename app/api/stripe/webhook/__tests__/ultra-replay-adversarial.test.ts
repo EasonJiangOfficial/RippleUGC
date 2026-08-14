@@ -23,7 +23,7 @@
  *     replays re-stamp billing metadata AND the mapped `plan`, asserted with
  *     toEqual so the exact payload is pinned;
  *   - subscription.deleted / updated-CANCELED replays still only write through
- *     an updateMany whose WHERE pins plan IN (PRO, MAX) + the exact sub id —
+ *     an updateMany whose WHERE pins plan IN (LITE, PRO, MAX) + the exact sub id —
  *     UNCHANGED, and a residual ULTRA row still matches 0 rows there;
  *   - a redelivered event whose ledger row already succeeded short-circuits
  *     BEFORE any Stripe retrieve or user write (true replay idempotency).
@@ -258,7 +258,7 @@ describe("replayed activation events for the canceled legacy sub keep ULTRA", ()
 });
 
 describe("replayed cancellation events for the legacy sub can never downgrade ULTRA", () => {
-  it("customer.subscription.deleted: downgrade goes through ONE guarded updateMany pinning plan PRO/MAX + the sub id", async () => {
+  it("customer.subscription.deleted: downgrade goes through ONE guarded updateMany pinning the SOLD tiers + the sub id", async () => {
     mockConstructEvent.mockReturnValue({
       id: "evt_replay_deleted",
       type: "customer.subscription.deleted",
@@ -281,7 +281,7 @@ describe("replayed cancellation events for the legacy sub can never downgrade UL
       where: {
         id: "u_ultra",
         stripeSubscriptionId: "sub_legacy_123",
-        plan: { in: ["PRO", "MAX"] },
+        plan: { in: ["LITE", "PRO", "MAX"] },
       },
       data: {
         plan: "FREE",
@@ -322,7 +322,7 @@ describe("replayed cancellation events for the legacy sub can never downgrade UL
       where: {
         id: "u_ultra",
         stripeSubscriptionId: "sub_legacy_123",
-        plan: { in: ["PRO", "MAX"] },
+        plan: { in: ["LITE", "PRO", "MAX"] },
       },
       data: {
         plan: "FREE",

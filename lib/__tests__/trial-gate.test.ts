@@ -302,69 +302,70 @@ describe("isTrialFunded — trialDecisionMade is DELIBERATELY not read", () => {
 //
 // Unconditional, UNLIKE needsTrialDecision: a made trial decision does NOT
 // exempt a genuinely-stored-FREE creator. The one thing it must still respect
-// is the coaching-account carve-out (`trialEndsAt: null` forever), because
-// that population is documented (lib/team/provision.ts) to "never consume or
-// require a plan tier".
+// is the coaching-account carve-out, because that population is documented
+// (lib/team/provision.ts) to "never consume or require a plan tier".
+//
+// ⚠️ THE CARVE-OUT KEYS ON `isCoachingAccount`, NOT ON `trialEndsAt === null`.
+// The date used to stand in for the column, and it exempted the wrong people:
+// `deactivatePro` (a CANCELLED EX-CUSTOMER) and the anti-recycle guard in
+// lib/connected-account/trial-fingerprint.ts (a CAUGHT TRIAL-RECYCLER) BOTH
+// write `{ plan: "FREE", trialEndsAt: null }`, so those two cohorts were the
+// only FREE creators in the product that never met the upgrade wall.
 describe("needsFreePlanUpgrade — gate fires", () => {
   it("gates a stored-FREE creator who already made a trial decision", () => {
     // The population this predicate exists for: declined-trial / legacy FREE
     // rows that `needsTrialDecision` alone would never re-gate again.
     expect(
-      needsFreePlanUpgrade({ plan: "FREE", trialEndsAt: new Date("2026-01-01") }),
+      needsFreePlanUpgrade({ plan: "FREE", isCoachingAccount: false }),
     ).toBe(true);
   });
 
-  it("gates a stored-FREE creator with an undecided, long-expired trial", () => {
+  it("gates a cancelled ex-customer — deactivatePro NULLs trialEndsAt", () => {
     expect(
-      needsFreePlanUpgrade({ plan: "FREE", trialEndsAt: new Date("2020-01-01") }),
+      needsFreePlanUpgrade({ plan: "FREE", isCoachingAccount: false }),
     ).toBe(true);
   });
 
-  it("gates regardless of how far in the past or future trialEndsAt is, as long as it is set", () => {
+  it("gates a caught trial-recycler — the fingerprint guard NULLs it too", () => {
     expect(
-      needsFreePlanUpgrade({
-        plan: "FREE",
-        trialEndsAt: new Date("2099-01-01"),
-      }),
+      needsFreePlanUpgrade({ plan: "FREE", isCoachingAccount: false }),
     ).toBe(true);
   });
 });
 
 describe("needsFreePlanUpgrade — gate does NOT fire", () => {
-  it("never gates a coaching account (FREE plan, no trial ever set)", () => {
+  it("never gates a coaching account (the FREE org-side seat)", () => {
     // Pins the exact invariant lib/team/provision.ts documents: the FREE
-    // default with a null trialEndsAt must never consume/require a plan tier.
-    expect(needsFreePlanUpgrade({ plan: "FREE", trialEndsAt: null })).toBe(
+    // default on a coaching seat must never consume/require a plan tier.
+    expect(needsFreePlanUpgrade({ plan: "FREE", isCoachingAccount: true })).toBe(
       false,
     );
   });
 
   it("does not gate LITE (the V2 migration target for former PRO/MAX)", () => {
     expect(
-      needsFreePlanUpgrade({ plan: "LITE", trialEndsAt: new Date("2026-01-01") }),
+      needsFreePlanUpgrade({ plan: "LITE", isCoachingAccount: false }),
     ).toBe(false);
   });
 
   it("does not gate PRO", () => {
     expect(
-      needsFreePlanUpgrade({ plan: "PRO", trialEndsAt: new Date("2026-01-01") }),
+      needsFreePlanUpgrade({ plan: "PRO", isCoachingAccount: false }),
     ).toBe(false);
   });
 
   it("does not gate MAX (still mid-trial or a real subscriber)", () => {
     expect(
-      needsFreePlanUpgrade({ plan: "MAX", trialEndsAt: new Date("2026-01-01") }),
+      needsFreePlanUpgrade({ plan: "MAX", isCoachingAccount: false }),
     ).toBe(false);
   });
 
   it("does not gate ADMIN — admin plans stay admin (owner, verbatim)", () => {
     expect(
-      needsFreePlanUpgrade({ plan: "ADMIN", trialEndsAt: null }),
+      needsFreePlanUpgrade({ plan: "ADMIN", isCoachingAccount: false }),
     ).toBe(false);
-    // Even in the pathological shape of an ADMIN row that somehow carries a
-    // trialEndsAt, the plan check alone already excludes it (plan !== "FREE").
     expect(
-      needsFreePlanUpgrade({ plan: "ADMIN", trialEndsAt: new Date("2020-01-01") }),
+      needsFreePlanUpgrade({ plan: "ADMIN", isCoachingAccount: true }),
     ).toBe(false);
   });
 });

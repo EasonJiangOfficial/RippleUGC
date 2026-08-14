@@ -16,6 +16,7 @@ import { NextResponse } from "next/server";
 import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
 import { routeHandler } from "@/lib/api/json-boundary";
+import { TRIAL_COUNTED_POST_STATUSES } from "@/lib/trial-posts";
 
 const TUTORIAL_PREFIX = "[Tutorial] ";
 
@@ -35,13 +36,42 @@ async function postHandler() {
     where: { userId: userId!, filename: { startsWith: TUTORIAL_PREFIX } },
     select: { id: true },
   });
-  const videoIds = tutorialVideos.map((v) => v.id);
+
+  // ⛔ NEVER TOUCH A POST THAT ACTUALLY WENT OUT.
+  // Both prefixes this janitor matches on are USER-CONTROLLED: `description` is
+  // the creator's caption and `filename` is chosen at upload. A PUBLISHED /
+  // PARTIALLY_PUBLISHED row is the trial's ONLY meter — a live COUNT
+  // (lib/trial-posts.ts), not a counter — and the pay-cycle basis
+  // (lib/pay-cycle-service.ts). Unfiltered, a trialing creator resets their own
+  // 5-post allowance by captioning every post "[Tutorial] " and replaying this
+  // route, which /onboarding fires and which is documented as idempotent.
+  // The video arm needs the same guard: `ScheduledPost.video` is
+  // `onDelete: Cascade`, so deleting a "[Tutorial] "-named video would take the
+  // settled post with it.
+  const settledVideoIds = new Set<string | null>(
+    tutorialVideos.length === 0
+      ? []
+      : (
+          await prisma.scheduledPost.findMany({
+            where: {
+              userId: userId!,
+              videoId: { in: tutorialVideos.map((v) => v.id) },
+              status: { in: [...TRIAL_COUNTED_POST_STATUSES] },
+            },
+            select: { videoId: true },
+          })
+        ).map((p) => p.videoId),
+  );
+  const videoIds = tutorialVideos
+    .map((v) => v.id)
+    .filter((id) => !settledVideoIds.has(id));
 
   // Find tutorial posts (by description prefix or linked to tutorial accounts)
   const tutorialPosts = await prisma.scheduledPost.findMany({
     where: {
       userId: userId!,
       description: { startsWith: TUTORIAL_PREFIX },
+      status: { notIn: [...TRIAL_COUNTED_POST_STATUSES] },
     },
     select: { id: true },
   });

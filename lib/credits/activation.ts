@@ -63,12 +63,12 @@
  * WORKER BOUNDARY: Prisma + sibling credit modules only (see boundary.test.ts).
  */
 import { prisma } from "@/lib/prisma";
-import { billingCycleKey } from "./billing-cycle";
+import { billingPeriodStart, formatCycleKey, type BillingAnchorUser } from "./billing-cycle";
 import { grantCycleCreditsInTx } from "./cycle";
-import { CREDIT_EFFECTIVE_PLAN_SELECT, resolveEffectivePlan } from "./effective-plan";
+import { allotmentPlan, CREDIT_EFFECTIVE_PLAN_SELECT } from "./effective-plan";
 import { postCreditEntryInTx } from "./ledger";
 import { monthlyCreditAllotment } from "./plans";
-import { CREDIT_TX_OPTIONS } from "./tx";
+import { CREDIT_TX_OPTIONS, type PrismaTx } from "./tx";
 
 export interface PlanActivationGrantResult {
   /** Nothing was written — see `reason`. */
@@ -85,6 +85,80 @@ export interface PlanActivationGrantResult {
   cycleKey: string | null;
   balanceCredits: number;
   creditAccountId: string | null;
+}
+
+/**
+ * WHICH PERIOD does an at-activation grant pay for?
+ *
+ * ═══ THE PERIOD YOU ARE STANDING IN OPENED BEFORE YOU PAID ═════════════════
+ * `billingCycleKey` is anchored on `User.createdAt` — anniversary billing off
+ * the SIGNUP day — because Stripe's `current_period_start` is not persisted
+ * anywhere on `User` (billing-cycle.ts's header sets out why, and names
+ * `billingAnchorDay` as the ONE swap point if it ever is). So a creator who has
+ * been on LITE since 2025 and buys PRO on the 14th, with an anchor day of the
+ * 15th, lands inside a period that opened 30 days before a cent changed hands.
+ * Granting that period in full and then letting the anniversary cron open the
+ * next one ~9 hours later is TWO full allotments for ONE charge — permanent,
+ * because credits roll over with no cap and no expiry sweep.
+ *
+ * So the first grant of a subscription pays for the period that is about to
+ * OPEN, not the stub the user did not buy: the credits land IMMEDIATELY (the
+ * day-one churn event this module exists to close is untouched), and the cron's
+ * next anniversary finds the key already taken and correctly does nothing.
+ *
+ * ═══ THE THREE CASES, AND WHY EACH IS THE KEY IT IS ════════════════════════
+ *   1. the period opened TODAY → no unpaid stub exists, so the containing key
+ *      is exactly right. This is the ordinary renewal/anniversary alignment.
+ *   2. the containing period ALREADY HAS A GRANT → this is the mid-cycle
+ *      upgrade / webhook-replay path and it is CORRECT as written
+ *      (`credit-plan-topup:…`, below). Untouched.
+ *   3. otherwise → the NEXT period's key.
+ *
+ * ⚠️ IT MUST STAY A FUNCTION OF (user, now, what is already granted), AND
+ * NOTHING ELSE. `activatePro` runs on `customer.subscription.updated` too, which
+ * Stripe fires for reasons that are not payments at all, and redelivers for up
+ * to 3 days. A rule like "grant the first unclaimed key" would mint a fresh
+ * allotment on every one of those. Here, a replay re-derives the SAME key — the
+ * containing period stays unclaimed, so case 3 keeps returning the same next
+ * key — and the structural (account, cycleKey, GRANT) guard acks it.
+ *
+ * ponytail: this defers the grant by up to one period-remainder rather than
+ * matching Stripe's real period. Persisting `current_period_start` and swapping
+ * `billingAnchorDay` to it is the exact upgrade path, and it needs a schema
+ * change this unit does not own.
+ */
+async function activationCycleKey(
+  tx: PrismaTx,
+  userId: string,
+  user: BillingAnchorUser,
+  now: Date,
+): Promise<string> {
+  const containingKey = formatCycleKey(billingPeriodStart(user, now));
+
+  // (1) Both are `YYYY-MM-DD` UTC, so this is a plain day comparison.
+  if (containingKey === formatCycleKey(now)) return containingKey;
+
+  // (2) No account ⇒ nothing has ever been granted ⇒ certainly not this period.
+  const account = await tx.creditAccount.findUnique({ where: { userId } });
+  if (account) {
+    const already = await tx.creditCycleEvent.findUnique({
+      where: {
+        creditAccountId_cycleKey_kind: {
+          creditAccountId: account.id,
+          cycleKey: containingKey,
+          kind: "GRANT",
+        },
+      },
+    });
+    if (already) return containingKey;
+  }
+
+  // (3) The anchor day is clamped to 1..28 (billing-cycle.ts), so +1 month is
+  // exact and cannot spill into a neighbouring month.
+  const start = billingPeriodStart(user, now);
+  return formatCycleKey(
+    new Date(Date.UTC(start.getUTCFullYear(), start.getUTCMonth() + 1, start.getUTCDate())),
+  );
 }
 
 const NOTHING = (reason: PlanActivationGrantResult["reason"]): PlanActivationGrantResult => ({
@@ -117,12 +191,16 @@ export async function grantCreditsOnPlanActivation(
   // A missing user is a bug or a race, never a free grant.
   if (!user) return NOTHING("USER_NOT_FOUND");
 
-  // The EFFECTIVE plan, exactly as the cron resolves it — a stored column can
-  // say MAX for a lapsed trial that the product treats as FREE.
-  const plan = resolveEffectivePlan(user, now);
-  const cycleKey = billingCycleKey(user, now);
+  // ⚠️ THE ALLOTMENT FOLLOWS THE MONEY, NOT THE ENTITLEMENT. NOT
+  // `resolveEffectivePlan`: that returns MAX for any future `trialEndsAt`, which
+  // `activatePro` does NOT clear on conversion — so it sized a $149 PRO
+  // subscriber's grant at MAX's 190. See `allotmentPlan` (./effective-plan.ts)
+  // for the full argument; the cron uses the same function, on purpose.
+  const plan = allotmentPlan(user, now);
 
   return prisma.$transaction(async (tx) => {
+    // ⚠️ Derived INSIDE the transaction: it reads what has already been granted.
+    const cycleKey = await activationCycleKey(tx, userId, user, now);
     const grant = await grantCycleCreditsInTx(tx, { userId, plan, cycleKey });
 
     if (grant.skipped) return NOTHING("NOT_CREDIT_METERED");
