@@ -115,7 +115,15 @@ const h = vi.hoisted(() => {
       deleteMany: async () => ({ count: 0 }),
     },
     platformPost: { deleteMany: async () => ({ count: 0 }) },
-    user: { update: async () => ({}) },
+    // Read by `premiumPostChargeState` (lib/scheduling/hooks.ts), which the
+    // "[Tutorial] " refund-before-delete fix (2026-08-14) now calls before
+    // every tutorial-post delete. No test post here ever carries a real
+    // charge, so `null` on both reads is the correct fake: no CreditAccount
+    // row means nothing was ever charged, and the fail-closed "no User row"
+    // branch resolves straight to `paid: false` without evaluating the plan
+    // — see the docblock above `premiumPostChargeState`'s return statement.
+    creditAccount: { findUnique: async () => null },
+    user: { update: async () => ({}), findUnique: async () => null },
   };
 
   return { store, prismaFake };
