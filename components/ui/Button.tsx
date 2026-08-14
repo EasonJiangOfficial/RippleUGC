@@ -34,12 +34,58 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
       // color rule (--color-primary-foreground) — do NOT hardcode
       // text-white here, it wins the cascade over the class and breaks
       // contrast on light/cream brand primaries (community report).
-      primary: "glass-button-primary font-semibold disabled:opacity-50",
-      secondary: "glass-button text-themed hover:text-themed disabled:opacity-50",
-      ghost: "text-themed-muted hover:text-themed bg-themed-hover rounded-xl disabled:opacity-50",
+      primary: "glass-button-primary font-semibold",
+      secondary: "glass-button text-themed hover:text-themed",
+      ghost: "text-themed-muted hover:text-themed bg-themed-hover rounded-xl",
       danger:
-        "bg-[color-mix(in_srgb,var(--color-danger)_15%,transparent)] hover:bg-[color-mix(in_srgb,var(--color-danger)_25%,transparent)] text-[var(--color-danger)] border border-[color-mix(in_srgb,var(--color-danger)_30%,transparent)] rounded-xl disabled:opacity-50",
+        "bg-[color-mix(in_srgb,var(--color-danger)_15%,transparent)] hover:bg-[color-mix(in_srgb,var(--color-danger)_25%,transparent)] text-[var(--color-danger)] border border-[color-mix(in_srgb,var(--color-danger)_30%,transparent)] rounded-xl",
     };
+
+    /**
+     * DISABLED IS A RECIPE, NOT A FADE (2026-08-14).
+     *
+     * Every variant used to end in `disabled:opacity-50`. One opacity on the
+     * whole element multiplies the FILL and the LABEL together, so the label
+     * does not dim — it disappears. Measured on /review/harness/batch-plan,
+     * the disabled "Continue" (the only forward action on that screen) came out
+     * at 1.43:1 in Day and 1.78:1 in Night — label against its own faded fill,
+     * not against the page ground. Every other muted string on the same page
+     * measures ~5.5:1, so this was the disabled state, not a theme token.
+     *
+     * Instead: a FLAT fill (the same faint plate `.glass-button` already uses)
+     * with the muted text token at FULL opacity — 6.9:1 light, 8.0:1 dark,
+     * both clear of 4.5:1 — plus a border so the control still reads as a
+     * control. `disabled:pointer-events-none` in baseStyles stays; note that
+     * it also suppresses `cursor-not-allowed`, which is kept below for the
+     * (rare) call site that overrides pointer-events back on.
+     *
+     * `!` is load-bearing on primary: `.light .glass-button-primary:disabled`
+     * (app/globals.css) is a 2-class selector and outranks a plain
+     * `disabled:*` utility. It is applied uniformly so all four variants land
+     * on one recipe; tailwind-merge still lets a caller's own `disabled:*` in
+     * `className` win, important or not, because it merges by group.
+     */
+    const disabledStyles =
+      "disabled:cursor-not-allowed disabled:!bg-[var(--surface-secondary)] disabled:!text-[var(--glass-text-muted)] disabled:!border-[var(--glass-border)]";
+
+    /**
+     * LOADING IS NOT DISABLED (2026-08-14).
+     *
+     * `isLoading` still rides the `disabled` ATTRIBUTE below — that is what
+     * blocks the second click, from the mouse and from the keyboard alike —
+     * but it must not inherit the disabled LOOK. It used to: primary
+     * "Save changes" measured 1.43:1 light / 1.78:1 dark mid-save, so a user
+     * who had just clicked could not tell working from broken. The live fill
+     * and label stay at full contrast and `aria-busy` carries the state.
+     *
+     * Only primary needs an explicit override: `.glass-button-primary:disabled`
+     * in globals.css greys the fill on the attribute alone. `.glass-button`
+     * has no `:disabled` rule, so secondary/ghost/danger simply get no
+     * disabled recipe while loading.
+     */
+    const loadingStyles = isPrimary
+      ? "disabled:!bg-[var(--color-primary)] disabled:!text-[var(--color-primary-foreground,#ffffff)] disabled:!border-transparent"
+      : "";
 
     /**
      * THE TYPE SCALE, NOT RAW TAILWIND (owner 2026-08-08: "I dont like the
@@ -74,19 +120,35 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
      *                            submits in PlannerSlideout.
      *   icon  h-9 w-9         — a square that must line up beside an `md`
      *                            button, so it tracks md's height.
+     *
+     * TOUCH FLOOR, DESKTOP UNTOUCHED. The heights above are correct on a
+     * mouse and WRONG under a finger — 32px `sm` renders "Claim this job",
+     * "Claim this edit" and "Done: uploaded to READY" below the 44px target
+     * on a phone. `[@media(pointer:coarse)]` is the right lever precisely
+     * because no desktop viewport matches it at any width, so the owner's
+     * 2026-08-08 scale above is untouched. `min-height` beats `height`, so
+     * `h-8` + `min-h-11` renders 44px on touch and 32px everywhere else.
+     * `icon` takes the width too, or the square becomes a 36x44 rectangle.
      */
     const sizes = {
-      sm: "h-8 px-3 text-control",
-      md: "h-9 px-4 text-control",
+      sm: "h-8 px-3 text-control [@media(pointer:coarse)]:min-h-11",
+      md: "h-9 px-4 text-control [@media(pointer:coarse)]:min-h-11",
       lg: "h-11 px-6 text-control",
-      icon: "h-9 w-9 text-control",
+      icon: "h-9 w-9 text-control [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:min-w-11",
     };
 
     return (
       <button
         ref={ref}
-        className={cn(baseStyles, variants[variant], sizes[size], className)}
+        className={cn(
+          baseStyles,
+          variants[variant],
+          sizes[size],
+          isLoading ? loadingStyles : disabledStyles,
+          className
+        )}
         disabled={disabled || isLoading || readOnlyDisabled}
+        aria-busy={isLoading ? true : undefined}
         title={
           readOnlyDisabled
             ? "Disabled while viewing as a member"
