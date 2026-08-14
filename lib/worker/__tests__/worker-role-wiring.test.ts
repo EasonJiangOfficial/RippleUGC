@@ -113,7 +113,9 @@ describe("worker/index.ts — new Worker( sites are gated per ROLE_QUEUES", () =
     // 7 -> 6 (2026-08-08): the `va-warmup-reminder` Worker was deleted with the
     // in-app warmup product, along with its queue in lib/queue.ts and its entry
     // in ROLE_QUEUES.publish.
-    expect(sites.length).toBe(6);
+    // 6 -> 7 (U7, tmp/PLAN-discord-trending-drops.md): added the
+    // "discord-trend-drop" Worker (housekeeping), ROLE_QUEUES.housekeeping.
+    expect(sites.length).toBe(7);
   });
 
   it("every site resolved a queue name (parse sanity)", () => {
@@ -252,7 +254,12 @@ describe("worker/index.ts — cron.schedule( sites are role-gated", () => {
     // without it every boosted campaign renews free forever. See
     // lib/plan/boosted-campaign-billing.ts and its GRANT-FIRST invariant for
     // why the 03:20 slot (after the 03:00 grant) is belt rather than braces.
-    expect(cronLineIdxs.length).toBe(48);
+    //
+    // 48 -> 50 (U7, tmp/PLAN-discord-trending-drops.md §8): TWO crons added —
+    // "discord-trending-drops" ("0 15 * * *", the scheduled sweep) and
+    // "discord-trend-drop-resume" ("*/5 * * * *", the self-healing resume
+    // sweep), both role `housekeeping`.
+    expect(cronLineIdxs.length).toBe(50);
   });
 
   it("every cron.schedule( site is role-gated — either inline on the same line (`if (roles.has(\"role\")) cron.schedule(`) or wrapped by an `if (publishActive) {` / `if (roles.has(\"role\")) {` block opener within the preceding 15 lines", () => {

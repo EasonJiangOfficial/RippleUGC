@@ -150,27 +150,38 @@ describe("Discord trending-drops schema spine (U1)", () => {
 
   describe("lastDropDay is structurally cadence-only — no /trending write path", () => {
     // The plan's structural claim (§4.1) is that /trending has NO code path
-    // that writes lastDropDay. U8 (the /trending command) doesn't exist yet
-    // in this repo, so there is nothing to scan today — this test exists so
-    // that when U8 lands, a `grep`-shaped regression (any write to
-    // lastDropDay outside the scheduled-sweep module) is caught immediately
-    // rather than relying on code review to notice. It asserts the CURRENT
-    // state (no writers at all outside this migration) and documents the
-    // invariant U7/U8 must preserve.
-    it("no lib/discord or app/api source file assigns lastDropDay today", () => {
+    // that writes lastDropDay. U7 (worker/trending-drops.ts's scheduled
+    // sweep, runTrendingDropSweep) is now the ONE deliberate writer — see
+    // that module's doc comment. Everything else scanned here — every other
+    // file under lib/discord, app/api, and worker (INCLUDING U8's /trending
+    // command, lib/discord/commands/handle.ts) — must still show zero
+    // writes. This is not a broadened exception: it names the single real
+    // owner explicitly rather than turning the check off, so a write
+    // introduced anywhere else (including a future U8 regression) is still
+    // caught immediately.
+    it("no source file OTHER than the scheduled sweep assigns lastDropDay", () => {
       const roots = [
         path.resolve(PRISMA_DIR, "..", "lib", "discord"),
         path.resolve(PRISMA_DIR, "..", "app", "api"),
         path.resolve(PRISMA_DIR, "..", "worker"),
       ];
+      // THE ONE legitimate writer (plan §4.1 / §8.1) — named explicitly so
+      // this allowlist can never silently grow to cover a second file.
+      const ALLOWED_WRITER = path.resolve(PRISMA_DIR, "..", "worker", "trending-drops.ts");
       const offenders: string[] = [];
       const walk = (dir: string) => {
         if (!existsSync(dir)) return;
         for (const entry of readdirSync(dir, { withFileTypes: true })) {
           const full = path.join(dir, entry.name);
           if (entry.isDirectory()) {
+            // Test files legitimately ASSERT on lastDropDay (e.g. "the sweep
+            // stamped lastDropDay: TODAY") without being a production write
+            // site — this guard is about real code paths, not about test
+            // expectations that happen to name the field.
+            if (entry.name === "__tests__") continue;
             walk(full);
-          } else if (/\.(ts|tsx)$/.test(entry.name)) {
+          } else if (/\.(ts|tsx)$/.test(entry.name) && !/\.test\.(ts|tsx)$/.test(entry.name)) {
+            if (full === ALLOWED_WRITER) continue;
             const contents = readFileSync(full, "utf8");
             if (/lastDropDay\s*[:=]/.test(contents)) offenders.push(full);
           }
@@ -179,9 +190,17 @@ describe("Discord trending-drops schema spine (U1)", () => {
       for (const r of roots) walk(r);
       expect(
         offenders,
-        `lastDropDay must be written ONLY by the scheduled sweep (not built yet). ` +
+        `lastDropDay must be written ONLY by the scheduled sweep (worker/trending-drops.ts). ` +
           `Found a write in: ${offenders.join(", ")}`,
       ).toEqual([]);
+    });
+
+    it("the scheduled sweep module itself still writes lastDropDay (sanity — the allowlist isn't stale)", () => {
+      const contents = readFileSync(
+        path.resolve(PRISMA_DIR, "..", "worker", "trending-drops.ts"),
+        "utf8",
+      );
+      expect(/lastDropDay\s*[:=]/.test(contents)).toBe(true);
     });
   });
 

@@ -174,6 +174,9 @@ describe("coverage invariant — every worker/ BullMQ queue is owned exactly onc
     // it is CPU-bound x264 and must not share cores with the user-facing mirror
     // pools. See lib/worker/roles.ts#ROLE_QUEUES.
     "lesson-transcode",
+    // Discord trending-drops (U7, tmp/PLAN-discord-trending-drops.md §6.2) —
+    // ONE queue, concurrency 1, shared by the scheduled sweep AND /trending.
+    "discord-trend-drop",
     // separate entrypoints
     "generate-portfolio",
   ];
@@ -188,8 +191,9 @@ describe("coverage invariant — every worker/ BullMQ queue is owned exactly onc
   // ROLE_QUEUES.publish with the in-app warmup product. The `warmup` ROLE stays
   // a valid token (it now owns zero queues AND zero crons) because the deployed
   // Railway env still sets it and parseWorkerRoles fails loud on an unknown one.
-  it("index.ts registers exactly 21 queues across ROLE_QUEUES", () => {
-    expect(flatRoleQueues.length).toBe(21);
+  // 21 → 22 (U7): "discord-trend-drop" added to ROLE_QUEUES.housekeeping.
+  it("index.ts registers exactly 22 queues across ROLE_QUEUES", () => {
+    expect(flatRoleQueues.length).toBe(22);
   });
 
   it("every known queue is owned by exactly one place (no orphan)", () => {

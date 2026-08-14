@@ -1257,3 +1257,92 @@ export const driveWatchQueue = new Queue("drive-watch", {
     removeOnFail: { count: 100 },
   },
 });
+
+// ─── Discord trending-drops queue (U7, tmp/PLAN-discord-trending-drops.md §6.2) ─
+//
+// ONE queue, `concurrency: 1` on the worker side (worker/trending-drops.ts) —
+// the plan's ENTIRE cross-guild rate-limit bound and shared-bot-token
+// limiter: "It needs no Redis token bucket and no X-RateLimit-Bucket
+// bookkeeping." Shared by BOTH triggers (the scheduled sweep and /trending),
+// which is exactly why `concurrency: 1` alone is sufficient — everything that
+// could ever call Discord for this feature funnels through this one queue.
+//
+// Two job "kinds" share the queue (mirrors StripeConnectPayoutJobData's
+// discriminated-union pattern in this same file) rather than two queues,
+// because they must serialize against EACH OTHER too — a scheduled drop and
+// a `/trending` selection racing on the same config's Discord calls is
+// exactly the concurrency the plan bounds to 1:
+//   - "deliver"       — drive ONE DiscordTrendDelivery row through
+//                        lib/discord/trending/deliver.ts's state machine
+//                        (embed -> transcript -> thread -> chunks).
+//                        `jobId = deliveryId` — a re-enqueue (the resume
+//                        cron, or a retried claim) is a BullMQ no-op while a
+//                        job for that id is still pending/active, the same
+//                        `enqueueTranscription` dedup pattern used above.
+//   - "manual-trigger" — the WORK behind one `/trending` invocation
+//                        (selection + claim + per-video "deliver" enqueues),
+//                        moved OFF the Discord webhook route entirely because
+//                        it returns a type-5 deferral (lib/discord/commands/
+//                        handle.ts) and the actual work — plus the
+//                        interaction follow-up PATCH — has to happen
+//                        somewhere durable. No deterministic jobId: each
+//                        command invocation is its own one-off unit of work,
+//                        and idempotency is already guaranteed downstream by
+//                        claimTrendDelivery's unique-constraint claim.
+export interface DiscordTrendDropDeliverJobData {
+  readonly kind: "deliver";
+  readonly deliveryId: string;
+}
+
+export interface DiscordTrendDropManualTriggerJobData {
+  readonly kind: "manual-trigger";
+  readonly feedConfigId: string;
+  /** The Discord interaction token — needed for the follow-up PATCH
+   *  (plan §8.3, §15 item 1). Opaque; never logged in full. */
+  readonly interactionToken: string;
+  readonly applicationId: string;
+  /** ISO timestamp of when the SLASH COMMAND was invoked (not when this job
+   *  started) — the clock the 15-minute interaction-token ceiling runs
+   *  against, so a queue backlog is measured from the right origin. */
+  readonly requestedAt: string;
+}
+
+export type DiscordTrendDropJobData =
+  | DiscordTrendDropDeliverJobData
+  | DiscordTrendDropManualTriggerJobData;
+
+export const discordTrendDropQueue = new Queue<DiscordTrendDropJobData>("discord-trend-drop", {
+  connection: getRedisConnection(),
+  defaultJobOptions: {
+    // Persist-and-end handles RETRYABLE outcomes at the delivery-state level
+    // (deliver.ts sets nextAttemptAt + the resume cron re-enqueues) — BullMQ's
+    // own retry is only a second line of defense against the job THROWING
+    // (an unexpected error, a dropped DB connection), not the normal
+    // 429/5xx path, which the job handles itself and returns from cleanly.
+    attempts: 3,
+    backoff: { type: "exponential", delay: 30_000 },
+    removeOnComplete: { count: 500 },
+    removeOnFail: { count: 500 },
+  },
+});
+
+/** Enqueue one delivery-drive job. `jobId = deliveryId` — see the queue's
+ *  doc comment above for why that alone is the dedup key. */
+export async function enqueueTrendDelivery(deliveryId: string): Promise<void> {
+  await discordTrendDropQueue.add(
+    "discord-trend-drop",
+    { kind: "deliver", deliveryId } satisfies DiscordTrendDropDeliverJobData,
+    { jobId: deliveryId },
+  );
+}
+
+/** Enqueue one `/trending` manual-trigger job (selection + claim + the
+ *  interaction follow-up). No jobId — see the type's doc comment. */
+export async function enqueueTrendManualTrigger(
+  data: Omit<DiscordTrendDropManualTriggerJobData, "kind">,
+): Promise<void> {
+  await discordTrendDropQueue.add("discord-trend-drop", {
+    kind: "manual-trigger",
+    ...data,
+  } satisfies DiscordTrendDropManualTriggerJobData);
+}

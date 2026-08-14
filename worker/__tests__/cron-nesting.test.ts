@@ -139,6 +139,10 @@ describe("worker — no cron is registered inside another cron's callback (#76)"
     // feature in the same sense the 46->47 note above describes: without the
     // tick, every boosted campaign renews free forever. See
     // lib/plan/boosted-campaign-billing.ts.
-    expect(sites.length).toBe(48);
+    //
+    // 48 -> 50 (U7, tmp/PLAN-discord-trending-drops.md §8): "discord-trending-drops"
+    // ("0 15 * * *") + "discord-trend-drop-resume" ("*/5 * * * *"), both
+    // gated on roles.has("housekeeping").
+    expect(sites.length).toBe(50);
   });
 });

@@ -39,6 +39,7 @@
 import { MessagingSettingsCard } from "@/components/brand/messaging/MessagingSettingsCard";
 import { AlertsDigestToggle } from "./AlertsDigestToggle";
 import { AlertRoutingMatrix } from "./AlertRoutingMatrix";
+import { DiscordTrendingFeedSettings } from "./DiscordTrendingFeedSettings";
 import type { AlertsVariant } from "./useUnreadAlerts";
 
 interface AlertsDiscordCardProps {
@@ -53,6 +54,8 @@ export function AlertsDiscordCard({ variant }: AlertsDiscordCardProps) {
       <AlertsDigestToggle variant={variant} />
 
       <AlertRoutingMatrix />
+
+      <DiscordTrendingFeedSettings />
     </div>
   );
 }

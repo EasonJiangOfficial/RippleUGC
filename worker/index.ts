@@ -155,6 +155,8 @@ import {
   stripeConnectPayoutQueue,
   wiseBatchPayoutQueue,
   type StripeConnectPayoutJobData,
+  discordTrendDropQueue,
+  type DiscordTrendDropJobData,
 } from "@/lib/queue";
 // Shared scheduling layer. Prisma-only by construction (enforced by
 // lib/scheduling/__tests__/import-boundary.test.ts), so importing it here does
@@ -258,6 +260,11 @@ import { runCreatorTodoReminders } from "./creator-todo-reminders";
 import { runWeeklyGoalReminders } from "./weekly-goal-reminders";
 import { runDailyDiscordDigest } from "./daily-discord-digest";
 import { runDiscordMemberProvisioningSweep } from "./discord-member-provision";
+import {
+  runTrendingDropSweep,
+  runTrendingDropResumeSweep,
+  processTrendDropJob,
+} from "./trending-drops";
 import { mintPoolTasksForOpenUltraRows } from "@/lib/editor/pool-mint";
 import { sweepStalePoolTasks } from "@/lib/editor/stale-nudge";
 import { sweepEditRequestTimeouts } from "@/lib/editor/request-sweep";
@@ -2640,6 +2647,54 @@ if (roles.has("housekeeping")) cron.schedule("*/10 * * * *", () => {
       );
     }
   });
+});
+
+// ─── Discord trending-drops — U7, tmp/PLAN-discord-trending-drops.md §8 ─────
+// Two crons (scheduled sweep, resume sweep) + a shared concurrency-1 queue
+// worker. Full design in worker/trending-drops.ts's module doc.
+
+// 15:00 UTC daily — selects + claims candidates for every DUE, enabled,
+// unblocked feed config and enqueues one "deliver" job per claim. This is
+// the ONLY code path allowed to write DiscordTrendingFeedConfig.lastDropDay
+// (plan §4.1) — never calls Discord itself.
+if (roles.has("housekeeping")) cron.schedule("0 15 * * *", () => {
+  void safeWithCronLock("discord-trending-drops", 10 * 60 * 1000, async () => {
+    const summary = await runTrendingDropSweep();
+    console.log(
+      `[cron] discord trend drop sweep: ${summary.configsDue}/${summary.configsSwept} due, ` +
+        `${summary.claimed} claimed, ${summary.skipped} skipped, ${summary.errors} error(s)`,
+    );
+  });
+});
+
+// Every 5 minutes — re-enqueues any delivery whose progress stalled (a
+// crash, a kill-switch pause, or a 429/5xx backoff whose nextAttemptAt has
+// passed). What makes a mid-sequence crash self-healing (plan §8.2).
+if (roles.has("housekeeping")) cron.schedule("*/5 * * * *", () => {
+  void safeWithCronLock("discord-trend-drop-resume", 4 * 60 * 1000, async () => {
+    const summary = await runTrendingDropResumeSweep();
+    if (summary.enqueued > 0) {
+      console.log(`[cron] discord trend drop resume: ${summary.enqueued} re-enqueued`);
+    }
+  });
+});
+
+// The shared queue worker — concurrency 1 is the ENTIRE cross-guild
+// rate-limit bound (plan §6.2), driving both the "deliver" and
+// "manual-trigger" job kinds through worker/trending-drops.ts's dispatcher.
+const discordTrendDropWorker = roles.has("housekeeping") ? new Worker<DiscordTrendDropJobData>(
+  "discord-trend-drop",
+  withWorkerAlerts<DiscordTrendDropJobData, void>(
+    { source: ALERT_SOURCES.CRON_DISCORD_TREND_DROP },
+    (job: Job<DiscordTrendDropJobData>) => processTrendDropJob(job.data),
+  ),
+  { connection: getRedisConnection(), concurrency: 1, stalledInterval: 5 * 60 * 1000, maxStalledCount: 2 },
+) : null;
+
+if (discordTrendDropWorker) attachWorkerEventAlerts(discordTrendDropWorker, ALERT_SOURCES.CRON_DISCORD_TREND_DROP);
+
+discordTrendDropWorker?.on("failed", (job, err) => {
+  console.error(`[discord-trend-drop] job ${job?.id} failed:`, err.message);
 });
 
 // ─── TOMBSTONE (2026-08-08): the VA daily warmup queue cron lived here ───────
