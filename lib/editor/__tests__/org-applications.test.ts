@@ -23,6 +23,7 @@ const mocks = vi.hoisted(() => ({
   tx: {
     editorOrgApplication: { updateMany: vi.fn() },
     brandTeamMember: { findUnique: vi.fn(), create: vi.fn() },
+    teamInvite: { findUnique: vi.fn(), updateMany: vi.fn(), update: vi.fn() },
   },
   userFindUnique: vi.fn(),
   brandTeamMemberFindUnique: vi.fn(),
@@ -52,6 +53,7 @@ vi.mock("@/lib/team/seat-conflict", () => ({
 import {
   applyToOrg,
   decideOrgApplication,
+  redeemTeamInviteCode,
   isOrgApplicationHttpError,
 } from "@/lib/editor/org-applications";
 
@@ -251,5 +253,152 @@ describe("decideOrgApplication", () => {
     expect(err).toMatchObject({ status: 409, code: "cross_org_staff_conflict" });
     expect(mocks.tx.brandTeamMember.create).not.toHaveBeenCalled();
     expect(mocks.findCrossOrgConfinedSeatTx).toHaveBeenCalledWith(mocks.tx, ORG, EDITOR);
+  });
+});
+
+describe("redeemTeamInviteCode", () => {
+  const TOKEN = "a-valid-token-1234567890";
+
+  function stubInvite(overrides: Record<string, unknown> = {}) {
+    mocks.tx.teamInvite.findUnique.mockResolvedValue({
+      id: "invite-1",
+      role: "EDITOR",
+      brandId: ORG,
+      revokedAt: null,
+      expiresAt: null,
+      maxUses: null,
+      useCount: 0,
+      brand: { brandName: "Acme Creators", name: null },
+      ...overrides,
+    });
+  }
+
+  it("404s invalid_code for an unknown token — never confirms/denies an org exists", async () => {
+    mocks.tx.teamInvite.findUnique.mockResolvedValue(null);
+    await expect(redeemTeamInviteCode(EDITOR, TOKEN)).rejects.toMatchObject({
+      status: 404,
+      code: "invalid_code",
+    });
+    expect(mocks.tx.brandTeamMember.create).not.toHaveBeenCalled();
+  });
+
+  it("404s invalid_code for a code shorter than 8 chars, without ever querying the DB", async () => {
+    await expect(redeemTeamInviteCode(EDITOR, "short")).rejects.toMatchObject({
+      status: 404,
+      code: "invalid_code",
+    });
+    expect(mocks.tx.teamInvite.findUnique).not.toHaveBeenCalled();
+  });
+
+  it("409s code_expired for an expired token", async () => {
+    stubInvite({ expiresAt: new Date(Date.now() - 1000) });
+    await expect(redeemTeamInviteCode(EDITOR, TOKEN)).rejects.toMatchObject({
+      status: 409,
+      code: "code_expired",
+    });
+    expect(mocks.tx.brandTeamMember.create).not.toHaveBeenCalled();
+  });
+
+  it("409s code_revoked for a revoked token", async () => {
+    stubInvite({ revokedAt: new Date() });
+    await expect(redeemTeamInviteCode(EDITOR, TOKEN)).rejects.toMatchObject({
+      status: 409,
+      code: "code_revoked",
+    });
+  });
+
+  it("SECURITY: a valid MANAGER-role token is refused with the SAME invalid_code response as an unknown token — a caller can never learn a valid manager/VA code exists via this door", async () => {
+    stubInvite({ role: "MANAGER" });
+    const err = await redeemTeamInviteCode(EDITOR, TOKEN).catch((e) => e);
+    expect(isOrgApplicationHttpError(err)).toBe(true);
+    expect(err).toMatchObject({ status: 404, code: "invalid_code" });
+    expect(mocks.tx.brandTeamMember.create).not.toHaveBeenCalled();
+  });
+
+  it("SECURITY: a valid VA-role token is refused the same way", async () => {
+    stubInvite({ role: "VA" });
+    await expect(redeemTeamInviteCode(EDITOR, TOKEN)).rejects.toMatchObject({
+      status: 404,
+      code: "invalid_code",
+    });
+    expect(mocks.tx.brandTeamMember.create).not.toHaveBeenCalled();
+  });
+
+  it("409s already_member when the editor already holds a seat in that org", async () => {
+    stubInvite();
+    mocks.tx.brandTeamMember.findUnique.mockResolvedValue({ id: "seat-existing" });
+    await expect(redeemTeamInviteCode(EDITOR, TOKEN)).rejects.toMatchObject({
+      status: 409,
+      code: "already_member",
+    });
+    expect(mocks.tx.brandTeamMember.create).not.toHaveBeenCalled();
+    expect(mocks.tx.teamInvite.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("409s cross_org_staff_conflict — honours the one-confined-seat-per-editor rule, and grants nothing", async () => {
+    stubInvite();
+    mocks.tx.brandTeamMember.findUnique.mockResolvedValue(null);
+    mocks.findCrossOrgConfinedSeatTx.mockResolvedValue("EDITOR");
+    await expect(redeemTeamInviteCode(EDITOR, TOKEN)).rejects.toMatchObject({
+      status: 409,
+      code: "cross_org_staff_conflict",
+    });
+    expect(mocks.tx.brandTeamMember.create).not.toHaveBeenCalled();
+    expect(mocks.findCrossOrgConfinedSeatTx).toHaveBeenCalledWith(mocks.tx, ORG, EDITOR);
+  });
+
+  it("409s code_exhausted when a concurrent redemption wins the use-count race (rolls back the whole transaction)", async () => {
+    stubInvite({ maxUses: 1, useCount: 0 });
+    mocks.tx.brandTeamMember.findUnique.mockResolvedValue(null);
+    mocks.findCrossOrgConfinedSeatTx.mockResolvedValue(null);
+    mocks.tx.teamInvite.updateMany.mockResolvedValue({ count: 0 });
+    await expect(redeemTeamInviteCode(EDITOR, TOKEN)).rejects.toMatchObject({
+      status: 409,
+      code: "code_exhausted",
+    });
+    expect(mocks.tx.brandTeamMember.create).not.toHaveBeenCalled();
+  });
+
+  it("happy path: EDITOR-role token grants an EDITOR seat — never OWNER/MANAGER, and consumes one use", async () => {
+    stubInvite();
+    mocks.tx.brandTeamMember.findUnique.mockResolvedValue(null);
+    mocks.findCrossOrgConfinedSeatTx.mockResolvedValue(null);
+    mocks.tx.teamInvite.updateMany.mockResolvedValue({ count: 1 });
+
+    const result = await redeemTeamInviteCode(EDITOR, TOKEN);
+
+    expect(result).toEqual({ orgName: "Acme Creators", role: "EDITOR" });
+    // Role comes STRAIGHT from the token row, never from the caller.
+    expect(mocks.tx.brandTeamMember.create).toHaveBeenCalledWith({
+      data: { brandId: ORG, userId: EDITOR, role: "EDITOR" },
+    });
+    expect(mocks.tx.teamInvite.updateMany).toHaveBeenCalled();
+  });
+
+  it("happy path: a HEAD_EDITOR-role token grants a HEAD_EDITOR seat", async () => {
+    stubInvite({ role: "HEAD_EDITOR" });
+    mocks.tx.brandTeamMember.findUnique.mockResolvedValue(null);
+    mocks.findCrossOrgConfinedSeatTx.mockResolvedValue(null);
+    mocks.tx.teamInvite.updateMany.mockResolvedValue({ count: 1 });
+
+    const result = await redeemTeamInviteCode(EDITOR, TOKEN);
+
+    expect(result).toEqual({ orgName: "Acme Creators", role: "HEAD_EDITOR" });
+    expect(mocks.tx.brandTeamMember.create).toHaveBeenCalledWith({
+      data: { brandId: ORG, userId: EDITOR, role: "HEAD_EDITOR" },
+    });
+  });
+
+  it("accepts a pasted full /team-invite/<token> URL, not just the bare token", async () => {
+    stubInvite();
+    mocks.tx.brandTeamMember.findUnique.mockResolvedValue(null);
+    mocks.findCrossOrgConfinedSeatTx.mockResolvedValue(null);
+    mocks.tx.teamInvite.updateMany.mockResolvedValue({ count: 1 });
+
+    await redeemTeamInviteCode(EDITOR, `https://ripple.app/team-invite/${TOKEN}`);
+
+    expect(mocks.tx.teamInvite.findUnique).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { token: TOKEN } }),
+    );
   });
 });

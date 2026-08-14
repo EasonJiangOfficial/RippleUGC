@@ -35,6 +35,12 @@ import {
   findCrossOrgConfinedSeatTx,
   CROSS_ORG_STAFF_ERROR,
 } from "@/lib/team/seat-conflict";
+import {
+  teamInviteState,
+  extractInviteToken,
+  claimTeamInviteUse,
+  TeamInviteExhaustedError,
+} from "@/lib/team/invite-link";
 
 /** A mapped HTTP failure raised from inside this module. Mirrors the
  * lib/community/opportunities/errors.ts OpportunityHttpError convention. */
@@ -294,6 +300,131 @@ export async function decideOrgApplication(
   });
 
   return { status: newStatus };
+}
+
+export interface RedeemedInvite {
+  orgName: string;
+  role: "EDITOR" | "HEAD_EDITOR";
+}
+
+/**
+ * THIRD door onto the same BrandTeamMember grant: an editor redeems a team
+ * CODE — the token of a TeamInvite link (lib/team/invite-link.ts) — instead
+ * of browsing/applying. This is the exact mechanism org owners already use to
+ * invite staff (components/team/ShareableInviteLink.tsx generates these,
+ * `/api/team-invite/[token]/accept` redeems them for a brand-new registrant);
+ * this function just lets an ALREADY-AUTHENTICATED editor spend one directly
+ * from the /editor/orgs page, for the case browse-and-apply can't cover: no
+ * org has opted into `openToEditorApplications`, or the editor already holds
+ * a code and shouldn't have to wait for a manual accept.
+ *
+ * Reuses, never reimplements:
+ *   - `teamInviteState` — the SAME lifecycle check the public accept route
+ *     and its metadata GET use.
+ *   - `claimTeamInviteUse` — the SAME guarded use-counter compare-and-set the
+ *     accept route performs, extracted there so both spend uses identically.
+ *   - `findCrossOrgConfinedSeatTx` — the SAME cross-org confined-seat guard
+ *     `decideOrgApplication` above calls. The public accept route does NOT
+ *     call it (see lib/team/seat-conflict.ts's docblock: that route is a
+ *     brand-new registrant's FIRST seat, so there is nothing to conflict
+ *     with). Every caller reaching this function already holds a confined
+ *     EDITOR/HEAD_EDITOR seat by construction (requireEditor gates the whole
+ *     /editor/orgs surface), so a second confined seat here is exactly the
+ *     silent "workspace resolves to the wrong org" failure that guard exists
+ *     to refuse — skipping it would be a genuine gap, not a shortcut.
+ *
+ * SECURITY — role is NEVER taken from the caller, and this door additionally
+ * NARROWS which TeamInvite rows it will act on: only `role === "EDITOR" |
+ * "HEAD_EDITOR"`. A VA or MANAGER link is a valid token but is refused here
+ * with the SAME `invalid_code` response as an unknown token — this is an
+ * editor-joins-as-editor door, not a general link redeemer, and folding
+ * "right token, wrong role" into the same response as "no such token" means a
+ * caller can never learn that a valid MANAGER/VA code exists from this
+ * endpoint's response shape. (A MANAGER/VA link is still redeemable the
+ * normal way at /team-invite/[token] — that pre-existing surface is
+ * unchanged.)
+ *
+ * Distinct, non-leaky refusals: `invalid_code` (unknown token OR right token/
+ * wrong role — never distinguished), `code_expired` / `code_revoked` /
+ * `code_exhausted` (the token is real and the caller already holds it, so
+ * revealing ITS state leaks nothing about which org it belongs to),
+ * `already_member`, `cross_org_staff_conflict`.
+ */
+export async function redeemTeamInviteCode(
+  editorUserId: string,
+  code: string,
+): Promise<RedeemedInvite> {
+  const token = extractInviteToken(code);
+  if (!token || token.length < 8) throw notFound("invalid_code");
+
+  const result = await prisma.$transaction(async (tx) => {
+    const invite = await tx.teamInvite.findUnique({
+      where: { token },
+      select: {
+        id: true,
+        role: true,
+        brandId: true,
+        revokedAt: true,
+        expiresAt: true,
+        maxUses: true,
+        useCount: true,
+        brand: { select: { brandName: true, name: true } },
+      },
+    });
+    if (!invite) return { kind: "not-found" as const };
+
+    const state = teamInviteState(invite);
+    if (state !== "valid") return { kind: "invalid" as const, state };
+
+    // Right token, wrong role — see docblock: deliberately folded into the
+    // SAME response as "not-found" by the caller below.
+    if (invite.role !== "EDITOR" && invite.role !== "HEAD_EDITOR") {
+      return { kind: "not-found" as const };
+    }
+
+    const existingSeat = await tx.brandTeamMember.findUnique({
+      where: { brandId_userId: { brandId: invite.brandId, userId: editorUserId } },
+      select: { id: true },
+    });
+    if (existingSeat) return { kind: "already-member" as const };
+
+    const conflictSeat = await findCrossOrgConfinedSeatTx(tx, invite.brandId, editorUserId);
+    if (conflictSeat) return { kind: "cross-org-conflict" as const };
+
+    try {
+      await claimTeamInviteUse(tx, invite);
+    } catch (err) {
+      if (err instanceof TeamInviteExhaustedError) {
+        return { kind: "invalid" as const, state: "exhausted" as const };
+      }
+      throw err;
+    }
+
+    await tx.brandTeamMember.create({
+      data: { brandId: invite.brandId, userId: editorUserId, role: invite.role },
+    });
+
+    return {
+      kind: "joined" as const,
+      orgName: invite.brand.brandName ?? invite.brand.name ?? "the team",
+      role: invite.role as "EDITOR" | "HEAD_EDITOR",
+    };
+  });
+
+  switch (result.kind) {
+    case "not-found":
+      throw notFound("invalid_code");
+    case "invalid":
+      // expired | revoked | exhausted — safe to disclose to a caller who
+      // already holds the code (see docblock).
+      throw conflict(`code_${result.state}`);
+    case "already-member":
+      throw conflict("already_member");
+    case "cross-org-conflict":
+      throw new OrgApplicationHttpError(409, "cross_org_staff_conflict");
+    case "joined":
+      return { orgName: result.orgName, role: result.role };
+  }
 }
 
 export { CROSS_ORG_STAFF_ERROR };

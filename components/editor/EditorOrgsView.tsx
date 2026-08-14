@@ -8,17 +8,121 @@
  * for the authorization seam this reuses — acceptance happens org-side
  * (components/team/EditorOrgApplicationsPanel.tsx), never here.
  *
+ * Also hosts the JOIN-BY-CODE door (owner, 2026-08-14: "theres usually a
+ * code... there should be a spot on this editor page to enter the team code
+ * to join") — `POST /api/editor/orgs/join-by-code`, for the gap the browse
+ * list can't cover: no org has opted into applications, so the list (and its
+ * empty state below) has nothing to show, yet a valid code still works. Sits
+ * ABOVE the browse list so it renders regardless of that list's contents.
+ *
  * V2.1 (Signal · Grid · Klein): hairline cards, mono status tags, radius 0,
  * RippleLoader for every busy state (the `animate-spin` idiom is banned
  * repo-wide).
  */
 import { useCallback, useEffect, useState } from "react";
-import { Building2 } from "lucide-react";
+import { Building2, KeyRound } from "lucide-react";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { Button } from "@/components/ui/Button";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { cn } from "@/lib/utils";
+
+const JOIN_CODE_ERROR_MESSAGES: Record<string, string> = {
+  invalid_code: "That code isn't valid. Double-check it with your team.",
+  code_expired: "This code has expired — ask your team for a new one.",
+  code_revoked: "This code is no longer active — ask your team for a new one.",
+  code_exhausted: "This code has already reached its use limit.",
+  already_member: "You're already a member of that team.",
+  cross_org_staff_conflict:
+    "You already have a seat on another Ripple team and can hold only one editor workspace. Ask an admin to resolve your seats first.",
+};
+
+function JoinByCodeCard({
+  onJoined,
+}: {
+  onJoined: (orgName: string) => void;
+}) {
+  const [code, setCode] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const submit = useCallback(
+    async (e: React.FormEvent) => {
+      e.preventDefault();
+      const trimmed = code.trim();
+      if (!trimmed || busy) return;
+      setBusy(true);
+      setError(null);
+      try {
+        const res = await fetch("/api/editor/orgs/join-by-code", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ code: trimmed }),
+        });
+        const data = (await res.json().catch(() => null)) as
+          | { org?: { orgName: string }; error?: string }
+          | null;
+        if (res.ok && data?.org) {
+          setCode("");
+          onJoined(data.org.orgName);
+          return;
+        }
+        setError(
+          (data?.error && JOIN_CODE_ERROR_MESSAGES[data.error]) ||
+            data?.error ||
+            "Could not join with that code. Try again.",
+        );
+      } catch {
+        setError("Network error. Please try again.");
+      } finally {
+        setBusy(false);
+      }
+    },
+    [code, busy, onJoined],
+  );
+
+  return (
+    <div className="border border-[var(--hairline)] p-4 sm:p-5">
+      <div className="flex items-start gap-3">
+        <div className="flex h-9 w-9 shrink-0 items-center justify-center border border-[var(--hairline)] bg-[var(--surface)]">
+          <KeyRound className="h-4 w-4 text-themed-dim" aria-hidden="true" />
+        </div>
+        <div className="min-w-0">
+          <h2 className="text-body font-medium text-themed">Have a team code?</h2>
+          <p className="mt-0.5 text-body-sm text-themed-muted">
+            Enter the code your brand or community gave you to join their team directly.
+          </p>
+        </div>
+      </div>
+      <form
+        onSubmit={(e) => void submit(e)}
+        className="mt-4 flex flex-col gap-2 sm:flex-row"
+      >
+        <label htmlFor="editor-join-code" className="sr-only">
+          Team code
+        </label>
+        <input
+          id="editor-join-code"
+          value={code}
+          onChange={(e) => setCode(e.target.value)}
+          placeholder="Team code"
+          autoComplete="off"
+          className="min-w-0 flex-1 border border-[var(--hairline)] bg-[var(--surface)] p-2.5 text-body-sm text-themed placeholder:text-themed-dim focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--focus)]"
+        />
+        <Button
+          type="submit"
+          size="sm"
+          isLoading={busy}
+          disabled={busy || !code.trim()}
+          className="shrink-0"
+        >
+          Join
+        </Button>
+      </form>
+      {error && <p className="mt-2 text-body-sm text-[var(--color-danger)]">{error}</p>}
+    </div>
+  );
+}
 
 interface OrgDto {
   id: string;
@@ -147,6 +251,7 @@ export function EditorOrgsView() {
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [joinedOrgName, setJoinedOrgName] = useState<string | null>(null);
 
   const load = useCallback(async (targetPage: number, append: boolean) => {
     append ? setLoadingMore(true) : setLoading(true);
@@ -193,54 +298,63 @@ export function EditorOrgsView() {
     }
   }, []);
 
-  if (loading) {
-    return (
-      <div
-        data-testid="editor-orgs-loading"
-        className="flex min-h-[40vh] items-center justify-center"
-      >
-        <RippleLoader variant="inline" hideLabel label="Loading orgs" size={28} />
-      </div>
-    );
-  }
-
   return (
     <div className="mx-auto flex w-full max-w-3xl flex-col gap-6 p-4 sm:p-6">
       <PageHeader
         title="Join a team"
-        description="Orgs listed here have opted in to receive applications. Apply directly: an owner or manager reviews it and, if accepted, you're added to their team the same way an invite would add you."
+        description="Enter a team code to join directly, or browse orgs open to applications below."
       />
 
-      {loadError && (
-        <div className="border border-[var(--color-danger)] px-4 py-3 text-body-sm text-[var(--color-danger)]">
-          {loadError}
+      {joinedOrgName && (
+        <div className="border border-[var(--hairline)] bg-[var(--surface)] px-4 py-3 text-body-sm text-themed">
+          You&apos;ve joined <span className="font-medium">{joinedOrgName}</span>. Your
+          active workspace stays your original org unless an admin switches it.
         </div>
       )}
 
-      {orgs && orgs.length === 0 ? (
-        <EmptyState
-          icon={Building2}
-          title="No orgs are open right now"
-          description="When a brand or community opts in to receiving editor applications, it will show up here."
-        />
-      ) : (
-        <div className="flex flex-col gap-3">
-          {(orgs ?? []).map((org) => (
-            <OrgCard key={org.id} org={org} onApply={onApply} />
-          ))}
-        </div>
-      )}
+      <JoinByCodeCard onJoined={setJoinedOrgName} />
 
-      {hasMore && (
-        <Button
-          variant="secondary"
-          size="sm"
-          className="self-center"
-          onClick={() => void load(page + 1, true)}
-          isLoading={loadingMore}
+      {loading ? (
+        <div
+          data-testid="editor-orgs-loading"
+          className="flex min-h-[30vh] items-center justify-center"
         >
-          Load more
-        </Button>
+          <RippleLoader variant="inline" hideLabel label="Loading orgs" size={28} />
+        </div>
+      ) : (
+        <>
+          {loadError && (
+            <div className="border border-[var(--color-danger)] px-4 py-3 text-body-sm text-[var(--color-danger)]">
+              {loadError}
+            </div>
+          )}
+
+          {orgs && orgs.length === 0 ? (
+            <EmptyState
+              icon={Building2}
+              title="No orgs are open right now"
+              description="When a brand or community opts in to receiving editor applications, it will show up here. Already have a team code? Use the field above instead."
+            />
+          ) : (
+            <div className="flex flex-col gap-3">
+              {(orgs ?? []).map((org) => (
+                <OrgCard key={org.id} org={org} onApply={onApply} />
+              ))}
+            </div>
+          )}
+
+          {hasMore && (
+            <Button
+              variant="secondary"
+              size="sm"
+              className="self-center"
+              onClick={() => void load(page + 1, true)}
+              isLoading={loadingMore}
+            >
+              Load more
+            </Button>
+          )}
+        </>
       )}
     </div>
   );
