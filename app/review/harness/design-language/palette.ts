@@ -176,7 +176,7 @@ const DAY_SPEC: readonly SwatchSpec[] = [
 ];
 
 const NIGHT_SPEC: readonly SwatchSpec[] = [
-  { name: "night", role: "ground (warm near-black)", token: "--background" },
+  { name: "night", role: "ground (cool near-black)", token: "--background" },
   { name: "night-raised", role: "cards · tables", token: "--surface", against: "--foreground" },
   { name: "elevated", role: "modals · popovers", token: "--elevated", against: "--foreground" },
   { name: "chalk", role: "text", token: "--foreground", against: "--background" },

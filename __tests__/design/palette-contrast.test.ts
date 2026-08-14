@@ -297,6 +297,20 @@ describe("V2.2 palette — the documented ratios are not stale", () => {
       theme: "Day",
       claims: [{ a: "--danger-fill-label", b: "--danger-fill" }],
     },
+    /* V2.2.1's dark-cooling note. Each entry is written `historical→live:1`
+       and only the LIVE number carries the `:1` the extractor matches, so
+       these pair against the current tokens — which is the point: the note
+       claims the hue rotation held luminance, and the guard re-derives it. */
+    {
+      find: "(16.26→16.26:1, 8.58→8.58:1",
+      theme: "Night",
+      claims: [
+        { a: "--foreground", b: "--background" },
+        { a: "--glass-text-muted", b: "--background" },
+        { a: "--glass-text-dim", b: "--background" },
+        { a: "--border-strong", b: "--background" },
+      ],
+    },
     {
       find: "the structural ratios 3.43:1 on bg / 3.47:1 on raised",
       theme: "Day",
@@ -493,10 +507,15 @@ describe("V2.2 palette — the owner's two complaints cannot silently regress", 
      lets it back in. DO NOT relax this back to a signed comparison; that is
      precisely the "fix" that reintroduces bone.
 
-     NIGHT IS DIFFERENT ON PURPOSE. Its near-black ground is warm by design
-     ("warm near-black", the whole Night identity), so it is asserted
-     STRICTLY WARM here — which also stops this pair of tests from being
-     satisfiable by making everything neutral. */
+     NIGHT IS DIFFERENT ON PURPOSE, and its direction REVERSED in V2.2.1.
+     V2.2 shipped a warm near-black (#0B0905) and this guard asserted
+     STRICTLY WARM. The owner then rejected it outright: "for darkmode on v2
+     I dont like how warm it is, it should have a slight tint of blue not
+     this yellowish thing". So Night is now asserted STRICTLY COOL — the
+     assertion is INVERTED, not deleted, because the reason it exists is
+     unchanged: Night must have a deliberate cast of its own, which also
+     stops this pair of tests from being satisfiable by making everything
+     neutral. Day stays neutral; Night leans blue. */
   const DAY_GROUND_MAX_CHROMA = 1;
 
   it("Day ground is NEUTRAL — no warm cast and no cool cast", () => {
@@ -529,10 +548,16 @@ describe("V2.2 palette — the owner's two complaints cannot silently regress", 
     expect(Math.max(r, g, b) - Math.min(r, g, b)).toBeLessThanOrEqual(DAY_GROUND_MAX_CHROMA);
   });
 
-  it("Night ground stays WARM near-black — its identity, not a dimmed Day", () => {
+  it("Night ground stays COOL near-black — its identity, not a dimmed Day", () => {
     const [r, g, b] = parseHex(NIGHT["--background"]) as RGB;
-    expect(r, `Night --background ${NIGHT["--background"]} lost its warm cast`).toBeGreaterThan(b);
-    expect(g).toBeGreaterThan(b);
+    expect(
+      b,
+      `Night --background ${NIGHT["--background"]} lost its blue cast — the owner rejected the warm/yellow near-black`,
+    ).toBeGreaterThan(r);
+    expect(b).toBeGreaterThan(g);
+    // A "slight tint", not a navy: bound the cast so a future pass cannot
+    // answer "more blue" by shipping a blue-grey surface.
+    expect(b - r, "Night --background is tinted past a slight cast").toBeLessThanOrEqual(16);
     expect(luminance([r, g, b]), "Night --background is not near-black").toBeLessThan(0.02);
   });
 
@@ -622,10 +647,19 @@ describe("V2.2 palette — the owner's two complaints cannot silently regress", 
     expect(NIGHT["--accent-fill"].toLowerCase()).toBe("#002fa7");
   });
 
-  /* Every alpha tint must be keyed off a WARM base, or the warm ground goes
-     muddy under it — the exact failure the cool rgba(27,42,74,a) base caused. */
+  /* Every alpha tint must be keyed off a base that MATCHES ITS GROUND, or the
+     ground goes muddy under it — the exact failure the cool rgba(27,42,74,a)
+     base caused on the warm Day ground.
+
+     The direction is therefore PER-THEME, not global. Day is tinted warm
+     (rgba(47,41,31,a)). Night was too until V2.2.1, when the owner rejected
+     the yellow cast; a warm tint over the new blue-leading ground is the same
+     muddiness in the other direction, so Night's tints are asserted COOL. */
+  const TINT_IS_WARM: Record<string, boolean> = { Day: true, Night: false };
+
   for (const [themeName, theme] of THEMES) {
-    it(`${themeName} alpha tints use a warm base`, () => {
+    const wantWarm = TINT_IS_WARM[themeName];
+    it(`${themeName} alpha tints use a ${wantWarm ? "warm" : "cool"} base`, () => {
       const tinted = [
         "--surface-secondary",
         "--surface-hover",
@@ -641,7 +675,11 @@ describe("V2.2 palette — the owner's two complaints cannot silently regress", 
         const v = parseRgba(theme[t]);
         expect(v, `${themeName} ${t} should be an rgba() tint (got ${theme[t]})`).not.toBeNull();
         const [r, , b] = (v as { rgb: RGB }).rgb;
-        expect(r, `${themeName} ${t} is tinted with a COOL base (${theme[t]})`).toBeGreaterThan(b);
+        if (wantWarm) {
+          expect(r, `${themeName} ${t} is tinted with a COOL base (${theme[t]})`).toBeGreaterThan(b);
+        } else {
+          expect(b, `${themeName} ${t} is tinted with a WARM base (${theme[t]})`).toBeGreaterThan(r);
+        }
       }
     });
   }
@@ -891,19 +929,21 @@ describe("V2.2 palette — the visual spec agrees with the CSS", () => {
         { a: "--border-strong", b: "--surface" },
       ],
     },
+    /* V2.2's Night warming prose used to restate four Night ratios inline.
+       V2.2.1 reversed that warming, so those numbers became history dressed
+       as measurements — the paragraph now defers to the Night table and
+       states none of its own. What remains registered here is the V2.2.1
+       correction sentence, whose two numbers ARE current: they are the only
+       Night ratios the hue rotation moved. */
     {
-      find: "token's luminance, so every documented Night ratio is preserved",
-      theme: "Night",
-      claims: [{ a: "--foreground", b: "--background" }],
-    },
-    {
-      find: "border 3.50",
+      find: "two, which moved because the ground beneath them did",
       theme: "Night",
       claims: [
-        { a: "--glass-text-muted", b: "--background" },
-        { a: "--glass-text-dim", b: "--background" },
         { a: "--border-strong", b: "--background" },
-        { a: "--link", b: "--background" },
+        // `sel` is a translucent tint: composite it over the ground, exactly
+        // as the Night table's own `sel` row does, or this measures the raw
+        // pigment against chalk (1.11:1) instead of the selected row.
+        { a: "--foreground", b: "--sel", bOver: "--background" },
       ],
     },
     {

@@ -180,7 +180,7 @@ const ELEVATED_ALPHA_ON_DARK = 0.14;
  * (Night) and `--accent-fill`.
  */
 export const DEFAULT_DAY_GROUND = "#FAFAFA";
-export const DEFAULT_NIGHT_GROUND = "#0B0905";
+export const DEFAULT_NIGHT_GROUND = "#070910";
 export const DEFAULT_ACCENT_PIGMENT = "#002FA7";
 
 /* ── EVERY SURFACE A LINK CAN LAND ON ──────────────────────────────────────
@@ -211,10 +211,10 @@ export const DEFAULT_DAY_SURFACES: Readonly<Record<string, string>> = {
 };
 export const DEFAULT_NIGHT_SURFACES: Readonly<Record<string, string>> = {
   "--background": DEFAULT_NIGHT_GROUND,
-  "--surface": "#16120A",
-  "--surface-solid": "#16120A",
-  "--glass-bg": "#16120A",
-  "--elevated": "#342918",
+  "--surface": "#11121A",
+  "--surface-solid": "#11121A",
+  "--glass-bg": "#11121A",
+  "--elevated": "#292A35",
 };
 
 /** WCAG 2.x contrast ratio between two hex colors (symmetric). */
@@ -506,11 +506,11 @@ function accentTokensCss(pigment: string, background?: string | null): string {
  * exact same alphas so the accent derivation measures the surfaces that
  * actually render:
  *   - globals.css ships --surface-solid IDENTICAL to --surface in both themes
- *     (Day #FFFFFF/#FFFFFF, Night #16120A/#16120A) — it is the opaque twin of
+ *     (Day #FFFFFF/#FFFFFF, Night #11121A/#11121A) — it is the opaque twin of
  *     --surface, not a separate colour. The old fixed `#18181b` broke that
  *     invariant, putting a neutral zinc plate next to a ground-tinted card.
- *   - --elevated was not overridden AT ALL, so a themed org kept Night's warm
- *     brown #342918 for modals and popovers. On a LIGHT org ground that block
+ *   - --elevated was not overridden AT ALL, so a themed org kept Night's own
+ *     plate #292A35 for modals and popovers. On a LIGHT org ground that block
  *     also gets --foreground #111111, i.e. dark ink on a dark brown plate at
  *     1.41:1, and no link colour can be AA on both a light ground and a dark
  *     modal. It now follows the ground like every other surface here.

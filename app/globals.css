@@ -210,55 +210,61 @@
   }
 
   /* ══ NIGHT (dark) — its own identity, not a dimmed Day ═══════════════
-     WARM near-black ground, warm chalk type. Night is warmed by the same
-     rule as Day but with its OWN hexes, never Day's: the ground, the raised
-     surface and the tint base are re-solved at hue ~37.5° (the paper's hue)
-     while HOLDING each token's luminance, so every documented ratio is
-     preserved or improved (16.23→16.26:1, 8.59→8.58:1, 5.86→5.85:1,
-     3.50→3.53:1 — the arrow's LEFT number is the historical value, the right
-     one is live and is re-derived by the palette guard).
-     The tint base is rgba(234, 232, 228, α) — warm chalk, not the old cool
-     rgba(230, 232, 236, α). The pigment does not change in the dark — only
+     COOL near-black ground, cool chalk type. V2.2 warmed Night to hue ~37.5°
+     (the paper's hue) and the owner rejected the result — "I dont like how
+     warm it is, it should have a slight tint of blue not this yellowish
+     thing". Day was de-warmed to a neutral off-white two commits earlier; this
+     finishes the same job on the other side. Every dark NEUTRAL — ground,
+     raised surface, elevated plate, the muted/faint type and the tint base —
+     is re-solved with the BLUE channel leading (B > G > R by a few levels,
+     a tint and not a navy theme) while HOLDING each token's luminance to
+     within 1e-4, so the whole contrast table survives the hue move: every
+     documented ratio is unchanged to two decimals except one
+     (16.26→16.26:1, 8.58→8.58:1, 5.85→5.85:1, 3.53→3.52:1 — the arrow's LEFT
+     number is the historical value, the right one is live and is re-derived
+     by the palette guard).
+     The tint base is rgba(231, 232, 237, α) — cool chalk, not the warm
+     rgba(234, 232, 228, α). The pigment does not change in the dark — only
      its READABLE uses lift to #7C96FF, which is unchanged at 7.26:1 and is
-     what keeps the warm room techno rather than sepia. Must come after
+     what keeps the cool room techno rather than clinical. Must come after
      :root so it overrides. */
   .dark {
-    --background: #0B0905;            /* spec: bg — warm near-black */
-    --foreground: #EAE8E4;            /* spec: text — warm chalk, 16.26:1 on bg */
+    --background: #070910;            /* spec: bg — cool near-black */
+    --foreground: #E7E8ED;            /* spec: text — cool chalk, 16.26:1 on bg */
 
     /* surface system */
     /* Opaque: --surface is the shared background for every overlay
        (.surface-card, bg-[var(--surface)] dropdowns/popovers/the notifications
        panel). A translucent value lets the page bleed through floating
        overlays. */
-    --surface: #16120A;               /* spec: raised — chalk on it 15.25:1 */
-    --surface-secondary: rgba(234, 232, 228, 0.04);
-    --surface-hover: rgba(234, 232, 228, 0.08);
-    --surface-solid: #16120A;
+    --surface: #11121A;               /* spec: raised — chalk on it 15.25:1 */
+    --surface-secondary: rgba(231, 232, 237, 0.04);
+    --surface-hover: rgba(231, 232, 237, 0.08);
+    --surface-solid: #11121A;
 
     /* glass tokens — names kept, glass retired (see the Day block). */
-    --glass-bg: #16120A;
-    --glass-border: rgba(234, 232, 228, 0.13);  /* spec: hairline */
+    --glass-bg: #11121A;
+    --glass-border: rgba(231, 232, 237, 0.13);  /* spec: hairline */
     --glass-highlight: rgba(255, 255, 255, 0.04);
-    --glass-hover: rgba(234, 232, 228, 0.08);
-    --glass-text: #EAE8E4;
-    --glass-text-muted: #B3A99A;                /* spec: muted — 8.58:1 on bg */
-    --glass-text-dim: #948A7A;                  /* spec: faint — 5.85:1 on bg */
+    --glass-hover: rgba(231, 232, 237, 0.08);
+    --glass-text: #E7E8ED;
+    --glass-text-muted: #A8A9BB;                /* spec: muted — 8.58:1 on bg */
+    --glass-text-dim: #878B98;                  /* spec: faint — 5.85:1 on bg */
 
     /* ── V2.1 structural tokens ────────────────────────────── */
-    --hairline: rgba(234, 232, 228, 0.13);
-    --border-strong: rgba(234, 232, 228, 0.42); /* 3.53:1 on bg */
+    --hairline: rgba(231, 232, 237, 0.13);
+    --border-strong: rgba(231, 232, 237, 0.42); /* 3.52:1 on bg */
     --sel: rgba(124, 150, 255, 0.14);
     --link: #7C96FF;                            /* Klein, lifted — 7.26:1 on bg */
     --focus: #7C96FF;
-    --elevated: #342918;                        /* warm modals — chalk 11.62:1 */
+    --elevated: #292A35;                        /* cool modals — chalk 11.62:1 */
     --loud: #0C1428;                            /* shared with Day */
     --loud-text: #E6E8EE;
     --loud-muted: #A3AABF;
     --loud-hairline: rgba(230, 232, 238, 0.16);
     --loud-link: #7C96FF;                       /* shared with Day */
     --loud-border: rgba(124, 150, 255, 0.45);   /* shared with Day */
-    --gridline: rgba(234, 232, 228, 0.08);
+    --gridline: rgba(231, 232, 237, 0.08);
     --scrim: rgba(0, 0, 0, 0.60);
     /* The pigment does not change in the dark. The FILL stays true Klein and
        is only 1.86:1 against the ground, so it MUST carry --accent-fill-border:
@@ -314,22 +320,22 @@
     --chart-members: #7C96FF;  /* Klein    — 7.26:1 */
     --chart-positive: #3FCFA4; /* semantic success (trend up) — kept green */
     --chart-negative: #F26D7E; /* semantic danger (trend down) — kept red */
-    --chart-neutral: #948A7A;
+    --chart-neutral: #878B98;
 
     --chart-instagram: #f0588f;
     --chart-tiktok: #22d3ee;
     --chart-youtube: #f87171;
     --chart-facebook: #5e9bf7;
 
-    --chart-grid: rgba(234, 232, 228, 0.08);
-    --chart-axis: #948A7A;
+    --chart-grid: rgba(231, 232, 237, 0.08);
+    --chart-axis: #878B98;
 
     /* input */
-    --input-bg: #16120A;
-    --input-border: rgba(234, 232, 228, 0.42);  /* 3.57:1 on raised */
+    --input-bg: #11121A;
+    --input-border: rgba(231, 232, 237, 0.42);  /* 3.57:1 on raised */
     --input-focus-border: #7C96FF;
-    --input-text: #EAE8E4;
-    --input-placeholder: #948A7A;               /* 5.49:1 on input bg */
+    --input-text: #E7E8ED;
+    --input-placeholder: #878B98;               /* 5.49:1 on input bg */
   }
 
   /* Fluid root font size — scales proportionally with viewport width.
@@ -365,7 +371,7 @@
   }
   .dark ::selection {
     background: rgba(124, 150, 255, 0.35);
-    color: #EAE8E4;
+    color: #E7E8ED;
   }
 }
 

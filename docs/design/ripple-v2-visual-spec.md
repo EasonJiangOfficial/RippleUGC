@@ -25,11 +25,31 @@ the load-bearing border goes actively BLUE on paper. The new base is **`rgba(47,
 is achromatic `#FAFAFA` and has no hue at all — it is the SHADE, so shading reads as "less light
 on the same paper". It lands on the structural ratios 3.43:1 on bg / 3.47:1 on raised, so this is also free.
 
-**Night is warmed by the same rule but with its own hexes, never Day's.** The ground, the raised
-surface, the elevated surface and the tint base were re-solved at hue ~37.5° while HOLDING each
-token's luminance, so every documented Night ratio is preserved or improved (16.23→16.26:1,
-8.59→8.58:1, 5.86→5.85:1, border 3.50→3.53:1). `link`/`focus` stay `#7C96FF` at 7.26:1 — the lifted
-Klein is what keeps a warm room techno rather than sepia.
+**Night was warmed by the same rule but with its own hexes, never Day's** — and that warming was
+REVERSED in V2.2.1; see below. The ground, the raised surface, the elevated surface and the tint
+base were re-solved at hue ~37.5° while HOLDING each token's luminance, so every documented Night
+ratio survived that move — the live numbers are in the Night table below, not restated here.
+`link`/`focus` stay `#7C96FF` — the lifted Klein is what keeps the room techno rather than sepia.
+
+## The correction (V2.2 → V2.2.1): Night leans blue, Day is untouched
+
+Owner, 2026-08-14: *"for darkmode on v2 I dont like how warm it is, it should have a slight tint
+of blue not this yellowish thing."*
+
+V2.2 warmed BOTH themes. Day was the theme the original complaint was about, and Day stays exactly
+as V2.2 left it. Night went too far: at hue ~37.5° the near-black read yellow rather than warm.
+Night's neutrals are re-solved at a blue-leading hue with **luminance held again**, so the whole
+correction is a hue rotation and costs nothing. Every documented Night ratio is unchanged except
+two, which moved because the ground beneath them did: border 3.52:1 and selected-row chalk 13.66:1.
+
+- ground `#0B0905` → **`#070910`**, raised `#16120A` → **`#11121A`**, elevated `#342918` → **`#292A35`**
+- chalk `#EAE8E4` → **`#E7E8ED`**, muted `#B3A99A` → **`#A8A9BB`**, faint `#948A7A` → **`#878B98`**
+- every Night alpha tint re-keyed `rgba(234,232,228,α)` → **`rgba(231,232,237,α)`**
+
+Semantic and brand hues are deliberately NOT rotated — danger red, Instagram pink, warning amber
+and the chart accents stay warm, because their warmth carries meaning rather than mood. The guard
+in `__tests__/design/palette-contrast.test.ts` was INVERTED to match (Night asserted strictly cool,
+bounded so "more blue" cannot later be answered with a navy), not deleted.
 
 Klein `#002FA7` is untouched as the primary/link/accent-fill pigment: this is a warming and
 enlivening pass, **not a rebrand**. Structure stays hairlines + frames + flat surfaces — no
@@ -106,18 +126,18 @@ In the dark, the pigment does not change — only its *readable* uses lift to `#
 
 | Token | Value | Use | Measured contrast |
 | --- | --- | --- | --- |
-| `bg` | `#0B0905` | ground (warm near-black) | — |
-| `raised` | `#16120A` | cards, table frames | chalk on it 15.25:1 |
-| `elevated` | `#342918` | modals, popovers (warm) | chalk 11.62:1 |
-| `text` | `#EAE8E4` | chalk (warm) | 16.26:1 on bg |
-| `muted` | `#B3A99A` | secondary | 8.58:1 on bg, 8.05:1 on raised |
-| `faint` | `#948A7A` | captions | 5.85:1 on bg, 5.49:1 on raised |
+| `bg` | `#070910` | ground (cool near-black) | — |
+| `raised` | `#11121A` | cards, table frames | chalk on it 15.25:1 |
+| `elevated` | `#292A35` | modals, popovers (cool) | chalk 11.62:1 |
+| `text` | `#E7E8ED` | chalk (cool) | 16.26:1 on bg |
+| `muted` | `#A8A9BB` | secondary | 8.58:1 on bg, 8.05:1 on raised |
+| `faint` | `#878B98` | captions | 5.85:1 on bg, 5.49:1 on raised |
 | `accent` (fill) | `#002FA7` | primary button fill — **must carry** `1px solid rgba(124,150,255,0.45)` border: the fill is only 1.86:1 vs bg, the border + label define the shape | white label 10.69:1 |
 | `accent-hover` | `#003BD1` | primary hover | white label ≥8:1 |
 | `link` / `focus` | `#7C96FF` | links, focus ring, active nav, selection edge (Klein, lifted) | 7.26:1 on bg, 5.19:1 on elevated |
-| `hairline` | `rgba(234,232,228,0.13)` | rules | decorative |
-| `border` | `rgba(234,232,228,0.42)` | inputs | 3.53:1 on bg (≥3:1) |
-| `sel` | `rgba(124,150,255,0.14)` | selected row | chalk on tint 13.70:1 |
+| `hairline` | `rgba(231,232,237,0.13)` | rules | decorative |
+| `border` | `rgba(231,232,237,0.42)` | inputs | 3.52:1 on bg (≥3:1) |
+| `sel` | `rgba(124,150,255,0.14)` | selected row | chalk on tint 13.66:1 |
 | `loud` | `#0C1428` | display surfaces (shared with Day) | as above |
 | `gridline` | `rgba(234,232,228,0.08)` | the graticule on night panels | decorative |
 | `ok` | `#3FCFA4` | posted | 10.11:1 on bg |
@@ -135,7 +155,7 @@ themes — an instrument screen does not change with the room lights.
 V2.1 spent all eight slots on lightness steps of ONE navy, so every dashboard rendered
 monochrome — the owner's "unsaturated" complaint (2026-08-08). V2.2 keeps Klein as the anchor
 and gives the other seven genuine hues. Day ratios are measured on the off-white ground
-`#FAFAFA`; Night ratios on the warm near-black `#0B0905`.
+`#FAFAFA`; Night ratios on the cool near-black `#070910`.
 
 | Slot | Day | Day ratio | Night | Night ratio | Note |
 | --- | --- | --- | --- | --- | --- |
@@ -164,7 +184,7 @@ are already spent as text (e.g. `CostPerDownloadTile` colours a figure with `--c
 | `--chart-earnings` | `#0F7C86` teal | 4.74:1 | `#10ACBB` | 7.24:1 |
 | `--chart-positive` | `#077453` green | 5.54:1 | `#3FCFA4` | 10.11:1 |
 | `--chart-negative` | `#BE123C` red | 6.02:1 | `#F26D7E` | 6.88:1 |
-| `--chart-neutral` | `#5E6883` | 5.32:1 | `#948A7A` | 5.85:1 |
+| `--chart-neutral` | `#5E6883` | 5.32:1 | `#878B98` | 5.85:1 |
 
 `--chart-positive`/`--chart-negative` are SEMANTIC (trend up/down), never decorative — coral is
 deliberately not used for a neutral metric. The platform hues (`instagram` `#e1306c`, `tiktok`
