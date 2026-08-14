@@ -3998,7 +3998,46 @@ async function patchHandler(
       })) === "EXTERNAL_SHEET";
     const rescheduleNetPaid =
       rescheduleWantsSheet && (await premiumPostChargeState(updated.userId, id)).paid;
-    if (rescheduleWantsSheet && !rescheduleNetPaid) {
+    // ⛳ ...UNLESS THE PARTNER ALREADY HAS IT (2026-08-14). BOTH GATES ABOVE ASK
+    // "SHOULD THIS POST BE PLACED ON THE PARTNER RAIL?" — AND FOR A ROW THAT IS
+    // ALREADY THERE, THAT IS NOT THE QUESTION.
+    //
+    // `resolvePublishDestination` takes no `publishHandoff` argument: it
+    // re-derives the rail from the campaign's CURRENT boost state and the
+    // creator's CURRENT plan, both of which can move after a post has been
+    // handed to staff. `premiumPostChargeState` likewise answers a placement
+    // question. So a handed-off row whose campaign was later un-boosted (or
+    // that reads net-unpaid) fell to the DOWNGRADE arm.
+    //
+    // ⛔ AND THE `publishHandoff: null` CAS TERM BELOW THEN TURNED THAT INTO A
+    // SILENT LIE, WHICH IS WORSE THAN THE DOUBLE-POST IT PREVENTED. Zero rows
+    // matched, neither arm ran, and the handler still answered 200: the creator
+    // saw "rescheduled", the Sheet kept the ORIGINAL go-live time, and staff
+    // published at the old instant with nothing surfacing until after the fact.
+    //
+    // The design answer already exists a few lines up — "Rescheduling a
+    // handed-off post therefore RE-HANDS IT OFF: back to SHEET_PENDING, and a
+    // fresh Sheet row carrying the corrected go-live time." That path is simply
+    // never reached, so this makes the marker itself the entitlement it already
+    // is in fact.
+    //
+    // ⚠️ IT CANNOT DOUBLE-CHARGE, AND IT CANNOT BUY A FREE PREMIUM POST:
+    //   · This arm takes NO charge at all — that is precisely why the paid-ness
+    //     gate was added instead of a debit — so the append-only ledger is not
+    //     touched and NET paid-ness is unchanged.
+    //   · The state the paid-ness gate exists for is unreachable here.
+    //     `refundUnplaceableScheduledPost` is the ONLY refund site for
+    //     `SCHEDULED_POST_REF_TYPE`, and it returns without refunding whenever
+    //     `publishHandoff !== null` ("the ONE compensating case is a post that
+    //     reached NO rail"). A handed-off row cannot have been refunded.
+    //   · Refusing would not un-deliver the post either. It is already in front
+    //     of a human; declining only decides whether they see the RIGHT time.
+    // `!= null`, NOT `!== null`: "handed off" must mean a REAL marker value.
+    // An absent/undefined column (a partial select, a fixture) means "we do not
+    // know of a handoff", and treating that as one would route every ordinary
+    // post to the Sheet arm and silence the publish queue entirely.
+    const alreadyHandedOff = updated.publishHandoff != null;
+    if (rescheduleWantsSheet && !rescheduleNetPaid && !alreadyHandedOff) {
       console.warn(
         `[posts] post ${id} is opted in to the PREMIUM (partner) rail but has NOT ` +
           `net-paid for it (its PREMIUM_POST charge was refunded). Rescheduling it ` +
@@ -4006,7 +4045,7 @@ async function patchHandler(
           `deliver a premium post for free, and no charge falls on this path.`,
       );
     }
-    const rescheduleToSheet = rescheduleNetPaid;
+    const rescheduleToSheet = alreadyHandedOff || rescheduleNetPaid;
     // CAS the fresh publishJobId onto the row BEFORE touching BullMQ (requirement:
     // no queue side effect precedes a successful compare-and-set). The predicate
     // is the status this PATCH wrote plus the publishJobId it preserved from the
@@ -4022,33 +4061,52 @@ async function patchHandler(
         id,
         status: updated.status,
         publishJobId: post.publishJobId,
-        // ⛳ BYPASS SITE 2, THE OTHER HALF (2026-08-14). The RE-handoff arm above
-        // is safe. The DOWNGRADE arm below is not: its predicate is
-        // `publishJobId: post.publishJobId`, and a post ALREADY handed to the
-        // staff Sheet carries `publishJobId = NULL` (SHEET_HANDOFF_CLAIM_DATA
-        // nulls it), so it MATCHED — minting a queue job on a row a human is
-        // holding. The worker's `job.id === publishJobId` claim then succeeds
-        // and BOTH publish it. That is the exact double-post this file has
-        // closed twice, re-opened through the downgrade instead of the re-mint.
+        // ⛳ BYPASS SITE 2, THE OTHER HALF (2026-08-14). The DOWNGRADE arm's
+        // predicate is `publishJobId: post.publishJobId`, and a post ALREADY
+        // handed to the staff Sheet carries `publishJobId = NULL`
+        // (SHEET_HANDOFF_CLAIM_DATA nulls it), so it MATCHED — minting a queue
+        // job on a row a human is holding, whose `job.id === publishJobId`
+        // claim then succeeds so BOTH publish it.
         //
-        // Reachable whenever `rescheduleToSheet` goes false on a handed-off row:
-        // the campaign was un-boosted after the handoff (→ PUBLISH_QUEUE), or
-        // the charge was refunded (`rescheduleNetPaid` false). Fix-wave U10
-        // closed the TRIAL-USER route into this branch inside
-        // `premiumPostChargeState`; neither of those two goes through it.
+        // ⚠️ THIS IS NOW A RACE BACKSTOP, NOT THE PRIMARY GUARD. `alreadyHandedOff`
+        // above routes every handed-off row to the RE-handoff arm, so in this
+        // request's own snapshot `!rescheduleToSheet` already implies a null
+        // marker. What is left for this term is the window between that read and
+        // this write: a concurrent handoff committing in between would otherwise
+        // still be clobbered with a job id.
         //
-        // The downgrade is for a post that reached NO rail, and `publishHandoff`
-        // is the schema's own column for "where the post actually got to". So it
-        // is a CAS term, not a JS check on `updated`: a handoff that commits
-        // between the read and this write loses the row too, and `count === 0`
-        // then falls through both arms — no job, no queue entry, the Sheet and
-        // `recoverPendingSheetHandoffs` keep sole ownership.
+        // A zero match here therefore means another writer took the row, which
+        // is the SAME verdict the `status` / `publishJobId` terms already give —
+        // skip the enqueue and let the winner own it. It is no longer reachable
+        // on the ordinary, un-raced path, which is what made it a silent
+        // "rescheduled" over an un-moved Sheet row.
         ...(rescheduleToSheet ? {} : { publishHandoff: null }),
       },
       data: rescheduleToSheet
         ? { ...SHEET_HANDOFF_CLAIM_DATA }
         : { publishJobId: newJobId },
     });
+    // ⛳ ADOPT WHAT THE CAS ACTUALLY WROTE (2026-08-14). `updated` is the
+    // PRE-CAS row — the `updateMany` above writes columns straight to the
+    // database and never refreshes it — so the response body (`{ ...updated }`,
+    // ~200 lines below) reported the marker and job id this request had just
+    // replaced. Exactly the reasoning the release-rollback block above states
+    // for itself: "re-derive it from what we actually wrote — otherwise the
+    // response body and the SSE event both report a release that no longer
+    // exists." A client that reads `publishHandoff` to decide whether staff own
+    // the post would be told SHEET_WRITTEN about a row now SHEET_PENDING.
+    if (jobCas.count === 1) {
+      updated = {
+        ...updated,
+        ...(rescheduleToSheet
+          ? {
+              publishHandoff: "SHEET_PENDING" as const,
+              publishHandoffAt: null,
+              publishJobId: null,
+            }
+          : { publishJobId: newJobId }),
+      };
+    }
     if (jobCas.count === 1 && rescheduleToSheet) {
       // Remove the pre-existing delayed job (if any) FIRST: the row is now
       // jobless, so a surviving Redis job would be neutralised by the worker's

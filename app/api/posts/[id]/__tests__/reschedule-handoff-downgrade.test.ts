@@ -169,6 +169,13 @@ const PAID_MAX = {
 
 let currentRow: Row;
 let targetStatuses: string[];
+/**
+ * The row's `scheduledAt` AS IT STOOD at each `writeScheduledPostToHandoffSheet`
+ * call. The real writer reads the row to build the Sheet line, so this is what
+ * the staff member would actually see — and "the Sheet still carries the OLD
+ * go-live time" is not observable from a call count alone.
+ */
+let sheetWrittenAt: Array<Date | null>;
 const ORIGINAL_ENV = { ...process.env };
 
 /**
@@ -207,11 +214,46 @@ function makeReq(body: unknown): NextRequest {
 }
 const params = Promise.resolve({ id: POST_ID });
 
+/** The corrected go-live time the creator drags the post to. */
+const NEW_TIME = new Date(Date.now() + 48 * 60 * 60 * 1000);
+
 const reschedule = () =>
-  PATCH(
-    makeReq({ scheduledAt: new Date(Date.now() + 48 * 60 * 60 * 1000).toISOString() }),
-    { params },
-  );
+  PATCH(makeReq({ scheduledAt: NEW_TIME.toISOString() }), { params });
+
+/**
+ * Every claim the coordinator's regression report turns on, in one place:
+ * the post is still the Sheet's, the queue never got a job, and the Sheet has
+ * been given a FRESH row carrying the corrected time.
+ */
+async function expectReHandedOff(res: Response): Promise<void> {
+  expect(res.status).toBe(200);
+
+  // (1) The row: back to SHEET_PENDING for the recovery sweep, still jobless.
+  expect(currentRow.publishHandoff).toBe("SHEET_PENDING");
+  expect(
+    currentRow.publishJobId,
+    "a post already in the staff Sheet was given a queue job too — the worker " +
+      "and a human can now both publish it",
+  ).toBeNull();
+  expect(postQueueAddMock).not.toHaveBeenCalled();
+
+  // (2) The Sheet: a fresh row, at the NEW time. A reschedule that leaves the
+  // partner holding the ORIGINAL time is the silent lie — staff publish at the
+  // old instant and nothing surfaces until the post has already gone out wrong.
+  expect(
+    sheetWrittenAt,
+    "the reschedule returned success without re-appending to the Sheet — staff " +
+      "still hold the ORIGINAL go-live time",
+  ).toHaveLength(1);
+  expect(sheetWrittenAt[0]?.toISOString()).toBe(NEW_TIME.toISOString());
+
+  // (3) The RESPONSE BODY, not just the status. "returns 200" was the defect.
+  const body = await res.json();
+  expect(body.scheduledAt).toBeTruthy();
+  expect(new Date(body.scheduledAt).toISOString()).toBe(NEW_TIME.toISOString());
+  expect(body.publishHandoff).toBe("SHEET_PENDING");
+  expect(body.publishJobId).toBeNull();
+}
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -272,7 +314,13 @@ beforeEach(() => {
   postQueueAddMock.mockResolvedValue(undefined);
   postQueueGetJobMock.mockResolvedValue(null);
   enqueuePostReminderMock.mockResolvedValue(undefined);
-  sheetWriteMock.mockResolvedValue({ ok: true, updatedRange: "Scheduled!A7:J7" });
+  sheetWrittenAt = [];
+  sheetWriteMock.mockImplementation(async () => {
+    // The real writer builds the Sheet line FROM THE ROW, so capture the row's
+    // time at the moment of the append.
+    sheetWrittenAt.push((currentRow.scheduledAt as Date | null) ?? null);
+    return { ok: true, updatedRange: "Scheduled!A7:J7" };
+  });
 
   prismaMock.$transaction.mockImplementation(async (fn: (tx: unknown) => Promise<unknown>) =>
     fn({
@@ -302,47 +350,57 @@ afterEach(() => {
   process.env = { ...ORIGINAL_ENV };
 });
 
-describe("⛔ a HANDED-OFF post is never downgraded onto the publish queue", () => {
-  it("REFUNDED charge: the reschedule must NOT mint a publishJobId on a Sheet row", async () => {
-    // `rescheduleNetPaid` is false, so `rescheduleToSheet` is false and the
-    // downgrade arm runs — on a row a human is already holding.
+describe("⛳ a HANDED-OFF post is RE-HANDED OFF, never downgraded and never silently skipped", () => {
+  it("REFUNDED / never-charged: re-appends to the Sheet at the corrected time", async () => {
+    // `rescheduleNetPaid` is false, so `rescheduleToSheet` used to be false and
+    // the DOWNGRADE arm ran — on a row a human is already holding.
+    //
+    // ⚠️ THE PAID-NESS GATE CANNOT EVEN SEE THIS STATE ARRIVE HONESTLY.
+    // `refundUnplaceableScheduledPost` refunds ONLY when `publishHandoff` is
+    // NULL (lib/scheduling/hooks.ts, "the ONE compensating case is a post that
+    // reached NO rail"), and it is the only refund site for
+    // `SCHEDULED_POST_REF_TYPE`. So the scenario that gate exists for — charged,
+    // refunded, still opted in — is unreachable on a handed-off row.
     chargeCalls.netPaid = false;
 
-    const res = await reschedule();
-    expect(res.status).toBe(200);
-
-    expect(
-      currentRow.publishJobId,
-      "a post already in the staff Sheet was given a queue job too — the worker " +
-        "and a human can now both publish it",
-    ).toBeNull();
-    expect(currentRow.publishHandoff).toBe("SHEET_WRITTEN");
-    expect(postQueueAddMock).not.toHaveBeenCalled();
+    await expectReHandedOff(await reschedule());
   });
 
-  it("UN-BOOSTED campaign: same rule, the other route into the downgrade arm", async () => {
-    // `rescheduleWantsSheet` is false because the destination no longer resolves
-    // to the partner. `rescheduleNetPaid` never even gets consulted, so U10's
-    // trial fix cannot cover this route.
+  it("UN-BOOSTED campaign: same rule, the other route in", async () => {
+    // `rescheduleWantsSheet` is false because `resolvePublishDestination`
+    // re-derives the rail from mutable state and the campaign lost its boost.
+    // But the post is not being PLACED — it is already with the partner.
     prismaMock.campaign.findUnique.mockResolvedValue({ fulfilment: "NORMAL" });
 
-    const res = await reschedule();
-    expect(res.status).toBe(200);
-
-    expect(currentRow.publishJobId).toBeNull();
-    expect(currentRow.publishHandoff).toBe("SHEET_WRITTEN");
-    expect(postQueueAddMock).not.toHaveBeenCalled();
+    await expectReHandedOff(await reschedule());
   });
 
   it("SHEET_PENDING is covered too — the marker lands before the append", async () => {
     currentRow = handedOffRow({ publishHandoff: "SHEET_PENDING" });
     chargeCalls.netPaid = false;
 
-    const res = await reschedule();
-    expect(res.status).toBe(200);
+    await expectReHandedOff(await reschedule());
+  });
 
-    expect(currentRow.publishJobId).toBeNull();
-    expect(postQueueAddMock).not.toHaveBeenCalled();
+  it("⛔ NEVER a success response with nothing done — no job AND no Sheet append", async () => {
+    // The regression this file's first version shipped: the CAS matched 0 rows,
+    // both arms were skipped, and the handler answered 200 anyway. The creator
+    // saw "rescheduled"; the Sheet kept the old time; staff published at the
+    // original instant. This asserts the two silent outcomes cannot co-occur,
+    // independently of WHICH arm ran — so it still holds if the routing changes
+    // again.
+    chargeCalls.netPaid = false;
+    prismaMock.campaign.findUnique.mockResolvedValue({ fulfilment: "NORMAL" });
+
+    const res = await reschedule();
+
+    const didSomething =
+      sheetWriteMock.mock.calls.length > 0 || postQueueAddMock.mock.calls.length > 0;
+    expect(
+      didSomething,
+      `the reschedule answered ${res.status} having neither queued the post nor ` +
+        `re-appended it to the Sheet — the new time exists only in our database`,
+    ).toBe(true);
   });
 
   it("GUARDS THE GUARD — a NEVER-handed-off post still downgrades onto the queue", async () => {
