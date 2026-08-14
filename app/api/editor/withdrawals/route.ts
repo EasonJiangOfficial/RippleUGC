@@ -47,6 +47,7 @@ import { requireEditor } from "@/lib/editor/auth";
 import { routeHandler } from "@/lib/api/json-boundary";
 import { checkRateLimit } from "@/lib/rate-limit";
 import {
+  editorWithdrawalStatusLabel,
   getEditorWithdrawalSummary,
   requestEditorWithdrawal,
   type EditorWithdrawalRefusal,
@@ -98,6 +99,14 @@ function summaryBody(
           amountCents: summary.openRequest.amountCents,
           amountCredits: summary.openRequest.amountCredits,
           status: summary.openRequest.status,
+          // ⚠️ THE LABEL IS DERIVED SERVER-SIDE, ONCE. Owner 2026-08-14 wants
+          // to read "Pending"/"Paid"; the STORED values stay REQUESTED/SETTLED
+          // (a CHECK constraint bounds them). Serialising the label rather than
+          // letting each screen map it is what stops the editor's card and the
+          // admin queue showing different words for the same row — and it keeps
+          // lib/editor/withdrawal.ts (which imports prisma) out of the browser
+          // bundle.
+          statusLabel: editorWithdrawalStatusLabel(summary.openRequest.status),
           paypalEmailMasked: summary.openRequest.paypalEmailMasked,
           requestedAt: summary.openRequest.requestedAt.toISOString(),
         }
@@ -194,6 +203,7 @@ async function postHandler(req: Request) {
         amountCents: result.request.amountCents,
         amountCredits: result.request.amountCredits,
         status: result.request.status,
+        statusLabel: editorWithdrawalStatusLabel(result.request.status),
         paypalEmailMasked: result.request.paypalEmailMasked,
         requestedAt: result.request.requestedAt.toISOString(),
       },

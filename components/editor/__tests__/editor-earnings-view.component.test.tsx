@@ -295,7 +295,11 @@ describe("⛔ the copy never implies money is sending", () => {
             id: "wr_1",
             amountCents: 1050,
             amountCredits: "10.50",
+            // STORED vs SHOWN — the owner reads "Pending" (2026-08-14) while
+            // the database still holds REQUESTED. The label is serialised by
+            // the route, never re-derived in the component.
             status: "REQUESTED",
+            statusLabel: "Pending",
             paypalEmailMasked: "ed****@example.com",
             requestedAt: "2026-08-09T12:00:00.000Z",
           },
@@ -836,5 +840,88 @@ describe("choosing the amount", () => {
     });
     render(<EditorEarningsView />);
     expect(await screen.findByLabelText("How much (credits)")).toBeDisabled();
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════════════════
+/**
+ * AN OPEN REQUEST READS "Pending" (owner 2026-08-14).
+ *
+ * The word comes from the SERVER (`statusLabel`), never from a mapping in this
+ * component — that is what stops this card and the admin queue calling one row
+ * two different things. The stored value stays REQUESTED.
+ */
+describe("the pending request", () => {
+  function pending(over: Record<string, unknown> = {}) {
+    return summary({
+      availableCents: 2500,
+      availableCredits: "25.00",
+      recordedCents: 4000,
+      committedCents: 1500,
+      canRequest: false,
+      openRequest: {
+        id: "wr_1",
+        amountCents: 1500,
+        amountCredits: "15.00",
+        status: "REQUESTED",
+        statusLabel: "Pending",
+        paypalEmailMasked: "ed****@example.com",
+        requestedAt: "2026-08-14T12:00:00.000Z",
+      },
+      ...over,
+    });
+  }
+
+  it("shows the SERVER's label, not a word of its own", async () => {
+    stubFetch({ summary: () => pending() });
+    render(<EditorEarningsView />);
+    const panel = await screen.findByTestId("editor-withdrawal-open-request");
+    expect(panel).toHaveTextContent("Pending");
+    // ⛔ The STORED value is never shown to a human.
+    expect(panel).not.toHaveTextContent("REQUESTED");
+  });
+
+  it("renders whatever label the server sends — it does not re-derive it", async () => {
+    // Proof the component is not mapping REQUESTED -> "Pending" locally: change
+    // only the label and the screen follows.
+    stubFetch({
+      summary: () =>
+        pending({
+          openRequest: {
+            id: "wr_1",
+            amountCents: 1500,
+            amountCredits: "15.00",
+            status: "REQUESTED",
+            statusLabel: "Awaiting payment",
+            paypalEmailMasked: "ed****@example.com",
+            requestedAt: "2026-08-14T12:00:00.000Z",
+          },
+        }),
+    });
+    render(<EditorEarningsView />);
+    expect(
+      await screen.findByTestId("editor-withdrawal-open-request"),
+    ).toHaveTextContent("Awaiting payment");
+  });
+
+  it("shows what is HELD BACK and what is still available", async () => {
+    stubFetch({ summary: () => pending() });
+    render(<EditorEarningsView />);
+    const panel = await screen.findByTestId("editor-withdrawal-open-request");
+    // The honest arithmetic: 40 earned, 15 committed, 25 left.
+    expect(panel).toHaveTextContent("$15.00 of your balance is held");
+    expect(panel).toHaveTextContent("$25.00 is available");
+  });
+
+  it("⚠️ OFFERS NO SECOND REQUEST, and says WHY — not a dead button", async () => {
+    stubFetch({ summary: () => pending() });
+    render(<EditorEarningsView />);
+    const panel = await screen.findByTestId("editor-withdrawal-open-request");
+
+    expect(panel).toHaveTextContent("only have one request open at a time");
+    // The form is REPLACED, not disabled beside it: a greyed-out button with no
+    // explanation reads as a broken product.
+    expect(screen.queryByLabelText("How much (credits)")).toBeNull();
+    expect(screen.queryByRole("button", { name: /Request \$/ })).toBeNull();
   });
 });

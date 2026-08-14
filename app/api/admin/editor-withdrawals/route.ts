@@ -34,6 +34,7 @@ import { requireAdmin } from "@/lib/admin-auth";
 import { routeHandler } from "@/lib/api/json-boundary";
 import {
   cancelEditorWithdrawalRequest,
+  editorWithdrawalStatusLabel,
   listEditorWithdrawalRequests,
   settleEditorWithdrawalRequest,
   type AdminEditorWithdrawalRow,
@@ -45,6 +46,13 @@ export interface AdminEditorWithdrawalDto {
   amountCents: number;
   amountCredits: string;
   status: string;
+  /**
+   * The word the OWNER reads — "Pending" / "Paid" / "Cancelled" (owner
+   * 2026-08-14). Derived from  by the SAME function the editor's own
+   * route uses, so the two screens cannot end up calling one row two things.
+   * The stored value is still ; this is presentation, not state.
+   */
+  statusLabel: string;
   /** MASKED. Never the real address — that only ever went to the owner's email. */
   paypalEmailMasked: string;
   requestedAt: string;
@@ -60,6 +68,7 @@ function toDto(row: AdminEditorWithdrawalRow): AdminEditorWithdrawalDto {
     amountCents: row.amountCents,
     amountCredits: row.amountCredits,
     status: row.status,
+    statusLabel: editorWithdrawalStatusLabel(row.status),
     paypalEmailMasked: row.paypalEmailMasked,
     requestedAt: row.requestedAt.toISOString(),
     settledAt: row.settledAt?.toISOString() ?? null,

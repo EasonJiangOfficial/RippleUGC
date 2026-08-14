@@ -100,9 +100,11 @@ import {
   checkStaffRole,
   resolveOrgFromGuild,
 } from "./guild-org";
+import { handlePaid } from "./paid";
 import {
   CREATOR_OPTION,
   NOTE_COMMAND_NAME,
+  PAID_COMMAND_NAME,
   REMIND_COMMAND_NAME,
   TRENDING_COMMAND_NAME,
   TEXT_OPTION,
@@ -697,6 +699,15 @@ export async function handleDiscordCommand(
   // requireActor's guild-resolves-an-org roster model) — handled before
   // requireActor is ever called.
   if (name === TRENDING_COMMAND_NAME) return handleTrending(interaction);
+
+  // ⚠️ /paid LIKEWISE BYPASSES requireActor, AND THAT IS NOT A LOOSENING.
+  // requireActor grants authority from ORG membership or a guild STAFF ROLE —
+  // both of which an editor or a brand manager can hold. Settling a payout
+  // needs strictly more than that: Ripple `adminRole === "ADMIN"`, in the
+  // Ripple guild, in a mapped editor channel. lib/discord/commands/paid.ts
+  // checks all three itself, so routing it through requireActor first would
+  // add a WEAKER gate in front of a stronger one, not a second one.
+  if (name === PAID_COMMAND_NAME) return handlePaid(interaction);
 
   if (name !== REMIND_COMMAND_NAME && name !== NOTE_COMMAND_NAME) {
     return ephemeralReply("I don't know that command.");

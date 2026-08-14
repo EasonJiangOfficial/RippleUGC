@@ -165,3 +165,91 @@ describe("--global needs a second confirmation", () => {
     expect(planRegistration(["--yes", "--global"], FULL_ENV).kind).toBe("dry-run");
   });
 });
+
+// ═══════════════════════════════════════════════════════════════════════════
+/**
+ * ⛔ `/paid` MUST NOT LEAVE THE RIPPLE SERVER.
+ *
+ * Owner, 2026-08-14: *"remind and note are on community and brand side only and
+ * those work, /paid is only for the ripple ugc discord server"*.
+ *
+ * A PUT is a bulk overwrite of ONE target's whole set, so "which commands" and
+ * "which guild" are one decision. The failure this guards is publishing a
+ * payout-settlement command into every brand and community the bot is in — and
+ * the second failure, just as real, is REGRESSING `/remind` and `/note`, which
+ * work today and are the reason the default path must stay untouched.
+ */
+describe("--ripple registers /paid, into the Ripple server, and nowhere else", () => {
+  const RIPPLE_GUILD = "1521288715736055808";
+  const BRAND_GUILD = "777777777777777777";
+  const env = {
+    DISCORD_APP_ID: "app_1",
+    DISCORD_BOT_TOKEN: "bot_1",
+    DISCORD_GUILD_ID: BRAND_GUILD,
+    DISCORD_COMMUNITY_GUILD_ID: RIPPLE_GUILD,
+  };
+
+  it("sends ONLY /paid", () => {
+    const plan = planRegistration(["--ripple"], env);
+    if (plan.kind === "refuse") throw new Error("unreachable");
+    expect(plan.definitions.map((d) => d.name)).toEqual(["paid"]);
+  });
+
+  it("targets DISCORD_COMMUNITY_GUILD_ID, NOT the brand DISCORD_GUILD_ID", () => {
+    // Two variables on purpose: sharing one is how /paid eventually lands in a
+    // brand's server.
+    const plan = planRegistration(["--ripple"], env);
+    if (plan.kind === "refuse") throw new Error("unreachable");
+    expect(plan.url).toContain(`/guilds/${RIPPLE_GUILD}/commands`);
+    expect(plan.url).not.toContain(BRAND_GUILD);
+    expect(plan.scope).toContain("ONLY");
+  });
+
+  it("⛔ NO FLAG COMBINATION PUBLISHES /paid GLOBALLY", () => {
+    for (const argv of [
+      ["--ripple", "--global"],
+      ["--ripple", "--global", "--yes", "--execute"],
+      ["--global", "--ripple", "--execute"],
+    ]) {
+      const plan = planRegistration(argv, env);
+      expect(plan.kind, argv.join(" ")).toBe("refuse");
+    }
+  });
+
+  it("names the RIGHT missing variable when the Ripple guild is unset", () => {
+    const plan = planRegistration(["--ripple"], {
+      ...env,
+      DISCORD_COMMUNITY_GUILD_ID: undefined,
+    });
+    if (plan.kind !== "dry-run") throw new Error("unreachable");
+    expect(plan.missing).toContain("DISCORD_COMMUNITY_GUILD_ID");
+    // …and not the one that IS set.
+    expect(plan.missing).not.toContain("DISCORD_GUILD_ID");
+  });
+
+  it("is DRY-RUN by default, exactly like every other mode", () => {
+    expect(planRegistration(["--ripple"], env).kind).toBe("dry-run");
+  });
+
+  // ── AND THE HALF THAT MUST NOT MOVE ─────────────────────────────────────
+  it("⚠️ THE DEFAULT PATH IS UNCHANGED — /remind and /note still register as they did", () => {
+    const plan = planRegistration([], env);
+    if (plan.kind === "refuse") throw new Error("unreachable");
+    // The working commands, at the working target.
+    expect(plan.definitions.map((d) => d.name)).toEqual([
+      "remind",
+      "note",
+      "trending",
+    ]);
+    expect(plan.url).toContain(`/guilds/${BRAND_GUILD}/commands`);
+    // ⛔ AND /paid IS NOT AMONG THEM. This is the assertion that fails if
+    // somebody "tidies up" by merging the two arrays.
+    expect(plan.definitions.map((d) => d.name)).not.toContain("paid");
+  });
+
+  it("a GLOBAL registration still carries only the brand/community set", () => {
+    const plan = planRegistration(["--global"], env);
+    if (plan.kind === "refuse") throw new Error("unreachable");
+    expect(plan.definitions.map((d) => d.name)).not.toContain("paid");
+  });
+});

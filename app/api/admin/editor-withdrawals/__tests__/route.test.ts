@@ -21,6 +21,19 @@ const withdrawalMock = vi.hoisted(() => ({
   listEditorWithdrawalRequests: vi.fn(),
   settleEditorWithdrawalRequest: vi.fn(),
   cancelEditorWithdrawalRequest: vi.fn(),
+  /**
+   * ⚠️ THE REAL MAPPING, not `vi.fn()`. The owner reads "Pending"/"Paid" while
+   * the database still stores REQUESTED/SETTLED (owner 2026-08-14), and the
+   * whole point of serialising the label from the server is that this queue and
+   * the editor's own card cannot drift. A stub returning `undefined` would let
+   * that drift through green tests, so the fake reproduces the mapping and the
+   * assertions below check the actual words.
+   */
+  editorWithdrawalStatusLabel: vi.fn(
+    (status: string) =>
+      ({ REQUESTED: "Pending", SETTLED: "Paid", CANCELLED: "Cancelled" })[status] ??
+      status,
+  ),
 }));
 vi.mock("@/lib/editor/withdrawal", () => withdrawalMock);
 

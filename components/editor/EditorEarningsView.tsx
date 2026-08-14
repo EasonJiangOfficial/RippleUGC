@@ -88,7 +88,14 @@ export interface EditorWithdrawalSummaryDto {
     id: string;
     amountCents: number;
     amountCredits: string;
+    /** The STORED value — "REQUESTED". Not shown to anyone. */
     status: string;
+    /**
+     * The word to SHOW — "Pending" (owner 2026-08-14). Derived on the server by
+     * the one shared helper, so this card and the admin queue cannot call the
+     * same row two different things. Never re-derived here.
+     */
+    statusLabel: string;
     paypalEmailMasked: string;
     requestedAt: string;
   } | null;
@@ -323,16 +330,38 @@ export function EditorEarningsView() {
         )}
 
         {summary.openRequest ? (
-          <div className="rounded-xl border border-themed bg-[var(--surface-secondary)] p-4">
-            <p className="text-sm font-medium text-themed">
-              You have asked for ${summary.openRequest.amountCredits}.
-            </p>
+          /* ⚠️ THE OPEN REQUEST REPLACES THE FORM ENTIRELY — it is not a
+             disabled button next to it. One request at a time is the rule
+             (owner 2026-08-14, "yeah do 1 withdrawal at a time"), and a dead
+             button with no explanation reads as a broken product. The editor
+             sees THAT one is open, for HOW MUCH, and WHY they cannot raise a
+             second. */
+          <div
+            data-testid="editor-withdrawal-open-request"
+            className="rounded-xl border border-themed bg-[var(--surface-secondary)] p-4"
+          >
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="rounded-full bg-[color-mix(in_srgb,var(--color-warning)_18%,transparent)] px-2 py-0.5 text-xs font-medium text-[var(--color-warning)]">
+                {summary.openRequest.statusLabel}
+              </span>
+              <p className="text-sm font-medium text-themed">
+                You have asked for ${summary.openRequest.amountCredits}.
+              </p>
+            </div>
             <p className="mt-1 text-xs text-themed-dim">
               Requested{" "}
               {new Date(summary.openRequest.requestedAt).toLocaleDateString()} ·
               going to {summary.openRequest.paypalEmailMasked}. Ripple pays this
-              by hand, so it is not instant. You can only have one request open
-              at a time — once it is paid or cancelled you can ask for the rest.
+              by hand, so it is not instant. It stays{" "}
+              {summary.openRequest.statusLabel.toLowerCase()} until someone marks
+              it paid.
+            </p>
+            <p className="mt-2 text-xs text-themed-dim">
+              {/* The honest arithmetic: what is held back, and what is left. */}
+              ${summary.openRequest.amountCredits} of your balance is held for
+              this request, so ${summary.availableCredits} is available. You can
+              only have one request open at a time — once this one is paid or
+              cancelled you can ask for the rest.
             </p>
           </div>
         ) : (

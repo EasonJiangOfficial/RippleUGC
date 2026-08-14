@@ -7773,8 +7773,36 @@ model EditorWithdrawalRequest {
   id           String @id @default(cuid())
   editorUserId String
 
-  /// Whole cents. Integer — never a float for money. Equals the editor's whole
-  /// available balance at request time (there is no partial-withdrawal UI).
+  /// Whole cents. Integer — never a float for money.
+  ///
+  /// ⚠️ THE EDITOR CHOOSES THIS (owner 2026-08-14: *"also allow them to choose
+  /// the amount the editor can withdrawl"*). It used to be the editor's WHOLE
+  /// available balance, and this comment used to say so; it is now whatever
+  /// they asked for, bounded on both sides by `lib/editor/withdrawal.ts`:
+  ///   FLOOR   `EDITOR_WITHDRAWAL_MINIMUM_CREDITS` (10 credits = 1000 cents),
+  ///           re-stated underneath by the CHECK
+  ///           `EditorWithdrawalRequest_meets_minimum` so a script cannot walk
+  ///           past it;
+  ///   CEILING the DERIVED available balance at request time.
+  /// Parsed from a credits STRING with integer arithmetic, so a third decimal
+  /// place is REFUSED rather than rounded — a cent is a credit's subunit, so
+  /// 10.005 is not a representable amount of money here.
+  ///
+  /// ⛔ DO NOT ADD AN `availableCents` / `balanceCents` COLUMN TO MAKE THE
+  /// CEILING CHEAP TO READ. The ceiling is DERIVED —
+  ///     available = Σ(RECORDED EditorEarning) − Σ(REQUESTED|SETTLED amounts)
+  /// — and that derivation is the ONLY thing preventing a double-spend across
+  /// several partial requests: each open or settled row keeps subtracting its
+  /// own `amountCents`, so two partials can no more exceed the balance than one
+  /// could. A stored balance would be a second source of truth that drifts the
+  /// first time any writer forgets to decrement it, and the drift would be
+  /// money. `payout-write-ownership.test.ts` is the matching guard: this lane
+  /// never writes `EditorEarning`, so there is nothing to keep in step.
+  ///
+  /// ONE OPEN REQUEST AT A TIME is enforced by the partial unique index
+  /// `EditorWithdrawalRequest_one_open_per_editor_idx` (owner 2026-08-14,
+  /// *"yeah do 1 withdrawal at a time"*), which is also the only thing stopping
+  /// a double-click from notifying the owner twice for the same money.
   amountCents Int
   currency    String @default("USD")
 

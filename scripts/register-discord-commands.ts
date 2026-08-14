@@ -26,6 +26,32 @@
  *   npx dotenv -e .env.local -- \
  *     npx tsx scripts/register-discord-commands.ts --execute --global --yes
  *
+ *   # 4. `/paid` ONLY, into the RIPPLE UGC SERVER ONLY. Separate on purpose.
+ *   npx dotenv -e .env.local -- \
+ *     npx tsx scripts/register-discord-commands.ts --ripple --execute
+ *
+ * ─── ⛔ WHY `--ripple` IS A SEPARATE MODE AND NOT ANOTHER ENTRY IN THE ARRAY ─
+ * Owner, 2026-08-14: *"remind and note are on community and brand side only and
+ * those work, /paid is only for the ripple ugc discord server"*.
+ *
+ * A PUT is a BULK OVERWRITE of one target's whole command set, so "which
+ * commands" and "which guild" are the same decision. `/remind` and `/note` are
+ * registered against BRAND and COMMUNITY guilds and WORK TODAY; `/paid` settles
+ * payouts and must exist in exactly one server. Putting them in one array would
+ * either publish `/paid` to every brand and community, or drop `/remind` and
+ * `/note` from the servers that use them. So the modes are separate, the
+ * default path is byte-for-byte what it was, and `--ripple`:
+ *   · sends `RIPPLE_ONLY_COMMAND_DEFINITIONS` (just `/paid`),
+ *   · targets DISCORD_COMMUNITY_GUILD_ID — the Ripple guild, NOT the general
+ *     DISCORD_GUILD_ID the default mode uses, so the two cannot be confused,
+ *   · and REFUSES `--global` outright. There is no flag combination that
+ *     publishes `/paid` everywhere.
+ *
+ * ⚠️ AND REGISTRATION IS STILL NOT AUTHORISATION. lib/discord/commands/paid.ts
+ * re-checks the guild, the caller's Ripple admin rights and the channel mapping
+ * on every call, so a mis-registration cannot make the command effective
+ * anywhere. This mode controls the picker, nothing more.
+ *
  * DRY-RUN IS THE DEFAULT, and that is deliberate: this is a bulk overwrite of a
  * third-party surface, so the flagless invocation — the one someone types from
  * memory, or an agent runs while exploring — must not be able to mutate
@@ -51,6 +77,7 @@
  */
 import {
   DISCORD_COMMAND_DEFINITIONS,
+  RIPPLE_ONLY_COMMAND_DEFINITIONS,
   type DiscordCommandDefinition,
 } from "@/lib/discord/commands/definitions";
 
@@ -69,6 +96,8 @@ export interface RegistrationEnv {
   readonly DISCORD_CLIENT_ID?: string;
   readonly DISCORD_BOT_TOKEN?: string;
   readonly DISCORD_GUILD_ID?: string;
+  /** The RIPPLE UGC server. `--ripple` targets this and only this. */
+  readonly DISCORD_COMMUNITY_GUILD_ID?: string;
   readonly [key: string]: string | undefined;
 }
 
@@ -87,12 +116,15 @@ export type RegistrationPlan =
       readonly url: string;
       readonly scope: string;
       readonly missing: readonly string[];
+      /** WHICH set this invocation would send. See `--ripple` above. */
+      readonly definitions: readonly DiscordCommandDefinition[];
     }
   | {
       readonly kind: "execute";
       readonly url: string;
       readonly scope: string;
       readonly botToken: string;
+      readonly definitions: readonly DiscordCommandDefinition[];
     }
   | { readonly kind: "refuse"; readonly message: string };
 
@@ -107,12 +139,33 @@ export function planRegistration(
   argv: readonly string[],
   env: RegistrationEnv,
 ): RegistrationPlan {
+  const ripple = argv.includes("--ripple");
   const global = argv.includes("--global");
   const execute = argv.includes("--execute") && !argv.includes("--dry-run");
 
+  // ⛔ NO FLAG COMBINATION PUBLISHES `/paid` EVERYWHERE. Checked before
+  // anything else so it cannot be reached past a missing-credential message.
+  if (ripple && global) {
+    return {
+      kind: "refuse",
+      message:
+        "--ripple and --global are contradictory. /paid settles payouts and belongs " +
+        "in the Ripple UGC server ONLY; --global would put it in front of every brand " +
+        "and community this bot is in. Nothing was sent to Discord.",
+    };
+  }
+
   const appId = env.DISCORD_APP_ID || env.DISCORD_CLIENT_ID;
   const botToken = env.DISCORD_BOT_TOKEN;
-  const guildId = env.DISCORD_GUILD_ID;
+  // ⚠️ TWO DIFFERENT VARIABLES ON PURPOSE. The default mode targets whichever
+  // brand/community server the operator names in DISCORD_GUILD_ID; --ripple
+  // targets the Ripple guild, which is the one the membership gate and the
+  // provisioning sweep already know. Sharing one variable is how /paid would
+  // eventually land in a brand's server.
+  const guildId = ripple ? env.DISCORD_COMMUNITY_GUILD_ID : env.DISCORD_GUILD_ID;
+  const definitions = ripple
+    ? RIPPLE_ONLY_COMMAND_DEFINITIONS
+    : DISCORD_COMMAND_DEFINITIONS;
 
   // Hoisted, NOT inlined into the template below. The permanent sentinel in
   // lib/discord/commands/__tests__/no-runtime-registration.guard.test.ts finds
@@ -120,11 +173,14 @@ export function planRegistration(
   // proves itself against THIS file — so a `?? "<placeholder>"` inside the URL
   // template blinds the guard that exists to keep registration out of the app.
   const appIdForUrl = appId ?? "<DISCORD_APP_ID>";
-  const guildIdForUrl = guildId ?? "<DISCORD_GUILD_ID>";
+  const guildIdForUrl =
+    guildId ?? (ripple ? "<DISCORD_COMMUNITY_GUILD_ID>" : "<DISCORD_GUILD_ID>");
 
   const scope = global
     ? "GLOBAL (every server this bot is in; up to ~1 hour to appear)"
-    : `GUILD ${guildIdForUrl} (appears immediately)`;
+    : ripple
+      ? `RIPPLE GUILD ${guildIdForUrl} ONLY — /paid, nowhere else (appears immediately)`
+      : `GUILD ${guildIdForUrl} (appears immediately)`;
 
   const url = global
     ? `${DISCORD_API}/applications/${appIdForUrl}/commands`
@@ -135,9 +191,11 @@ export function planRegistration(
   const missing: string[] = [];
   if (!appId) missing.push("DISCORD_APP_ID (or DISCORD_CLIENT_ID)");
   if (!botToken) missing.push("DISCORD_BOT_TOKEN");
-  if (!global && !guildId) missing.push("DISCORD_GUILD_ID");
+  if (!global && !guildId) {
+    missing.push(ripple ? "DISCORD_COMMUNITY_GUILD_ID" : "DISCORD_GUILD_ID");
+  }
 
-  if (!execute) return { kind: "dry-run", url, scope, missing };
+  if (!execute) return { kind: "dry-run", url, scope, missing, definitions };
 
   if (missing.length > 0) {
     return {
@@ -158,7 +216,13 @@ export function planRegistration(
   }
 
   // `missing` is empty here, so botToken is set — narrow it for the type.
-  return { kind: "execute", url, scope, botToken: botToken as string };
+  return {
+    kind: "execute",
+    url,
+    scope,
+    botToken: botToken as string,
+    definitions,
+  };
 }
 
 /** Human-readable command list, the way it will look in Discord's picker. */
@@ -183,8 +247,13 @@ export function describeCommands(
 async function main(): Promise<void> {
   const plan = planRegistration(process.argv.slice(2), process.env);
 
+  // The plan decides WHICH set; printing the constant would show `/remind` and
+  // `/note` on a `--ripple` run and hide what is actually about to be sent.
+  const defs =
+    plan.kind === "refuse" ? DISCORD_COMMAND_DEFINITIONS : plan.definitions;
+
   console.log("\nCommands to register:\n");
-  console.log(describeCommands(DISCORD_COMMAND_DEFINITIONS));
+  console.log(describeCommands(defs));
   console.log("");
 
   if (plan.kind === "refuse") {
@@ -199,6 +268,9 @@ async function main(): Promise<void> {
     console.error(
       "  npx tsx scripts/register-discord-commands.ts --execute --global --yes",
     );
+    console.error(
+      "  npx tsx scripts/register-discord-commands.ts --ripple --execute   # /paid, Ripple server only",
+    );
     process.exit(1);
   }
 
@@ -206,7 +278,7 @@ async function main(): Promise<void> {
   console.log(`Scope: ${plan.scope}\n`);
 
   if (plan.kind === "dry-run") {
-    console.log(JSON.stringify(DISCORD_COMMAND_DEFINITIONS, null, 2));
+    console.log(JSON.stringify(plan.definitions, null, 2));
     console.log("\n--- DRY RUN (the default) — nothing was sent to Discord. ---");
     if (plan.missing.length > 0) {
       console.log(`Not set: ${plan.missing.join(", ")}`);
@@ -229,7 +301,7 @@ async function main(): Promise<void> {
       Authorization: `Bot ${plan.botToken}`,
       "Content-Type": "application/json",
     },
-    body: JSON.stringify(DISCORD_COMMAND_DEFINITIONS),
+    body: JSON.stringify(plan.definitions),
   });
 
   const text = await res.text();

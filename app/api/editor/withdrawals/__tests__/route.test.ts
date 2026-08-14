@@ -27,6 +27,18 @@ vi.mock("@/lib/rate-limit", () => rateLimitMock);
 const withdrawalMock = vi.hoisted(() => ({
   getEditorWithdrawalSummary: vi.fn(),
   requestEditorWithdrawal: vi.fn(),
+  /**
+   * ⚠️ THE REAL MAPPING, not a bare `vi.fn()`. The owner reads "Pending"/"Paid"
+   * while the database still stores REQUESTED/SETTLED (owner 2026-08-14), and
+   * the reason the label is derived server-side at all is so this route and
+   * `/api/admin/editor-withdrawals` cannot call one row two things. A stub
+   * returning `undefined` would let exactly that drift through a green suite.
+   */
+  editorWithdrawalStatusLabel: vi.fn(
+    (status: string) =>
+      ({ REQUESTED: "Pending", SETTLED: "Paid", CANCELLED: "Cancelled" })[status] ??
+      status,
+  ),
 }));
 vi.mock("@/lib/editor/withdrawal", () => withdrawalMock);
 
@@ -237,6 +249,16 @@ describe("POST — raising the ask", () => {
       "ed_session",
       { amountCredits: "" },
     );
+  });
+
+  it("serialises the STATUS LABEL the editor reads, not just the stored value", async () => {
+    // Owner 2026-08-14: a pending request reads "Pending". The word is derived
+    // HERE, by the same helper the admin queue uses, so the editor's card
+    // cannot drift from the owner's list — and so lib/editor/withdrawal.ts
+    // (which imports prisma) never has to be imported by a browser bundle.
+    const body = await (await POST(postRequest())).json();
+    expect(body.request.status).toBe("REQUESTED");
+    expect(body.request.statusLabel).toBe("Pending");
   });
 
   it("works with NO body at all — that still means the WHOLE balance", async () => {
