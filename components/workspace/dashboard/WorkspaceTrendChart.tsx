@@ -26,6 +26,21 @@ export interface WorkspaceTrendChartProps {
   label: string;
   color?: string;
   loading?: boolean;
+  /**
+   * Renders the y-axis ticks and the tooltip figure. Default: the raw number.
+   * Exists so a MONEY series ($3.50/day) can reuse this chart instead of a
+   * second area-chart implementation — the alternative was a near-copy whose
+   * axis said "350" for $3.50.
+   */
+  valueFormatter?: (value: number) => string;
+  /**
+   * Counts are whole, so the default y-axis suppresses decimal ticks (a
+   * 3-edit day must not draw a "1.5" gridline). Money is not whole — a
+   * $3.50 series with integer-only ticks collapses to a useless axis.
+   */
+  allowDecimals?: boolean;
+  /** Optional line under the title, e.g. the raw total the chart sums to. */
+  subtitle?: string;
 }
 
 const TICK = {
@@ -39,15 +54,26 @@ export function WorkspaceTrendChart({
   label,
   color = "var(--chart-1)",
   loading,
+  valueFormatter,
+  allowDecimals = false,
+  subtitle,
 }: WorkspaceTrendChartProps) {
   const chartData = data.map((d) => ({
     ...d,
     tick: formatDayTick(d.date),
   }));
+  const format = valueFormatter ?? ((v: number) => String(v));
 
   return (
     <section className="surface-card p-5">
-      <h2 className="mb-4 text-heading-3 text-themed">{label}</h2>
+      <div className="mb-4">
+        <h2 className="text-heading-3 text-themed">{label}</h2>
+        {subtitle && (
+          <p className="mt-1 font-mono text-micro uppercase text-themed-muted">
+            {subtitle}
+          </p>
+        )}
+      </div>
       {loading ? (
         <div className="h-[220px] bg-[var(--surface-secondary)]" aria-busy="true" />
       ) : chartData.length === 0 ? (
@@ -72,10 +98,11 @@ export function WorkspaceTrendChart({
               interval="preserveStartEnd"
             />
             <YAxis
-              allowDecimals={false}
+              allowDecimals={allowDecimals}
               tick={TICK}
               axisLine={false}
               tickLine={false}
+              tickFormatter={(v) => format(Number(v ?? 0))}
             />
             <Tooltip
               cursor={{ stroke: "var(--border-strong)", strokeWidth: 1 }}
@@ -90,7 +117,7 @@ export function WorkspaceTrendChart({
                 const row = payload?.[0]?.payload as { date?: string } | undefined;
                 return row?.date ? formatDayLabel(row.date) : "";
               }}
-              formatter={(value) => [String(value ?? 0), label]}
+              formatter={(value) => [format(Number(value ?? 0)), label]}
             />
             <Area
               type="monotone"

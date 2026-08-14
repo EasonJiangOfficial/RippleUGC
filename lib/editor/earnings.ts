@@ -60,6 +60,7 @@ import { prisma } from "@/lib/prisma";
 // not drag the whole credit engine in behind it.
 import { CREDIT_CENTS, formatCredits } from "@/lib/credits/cash-value";
 import { CREDIT_RATE_VERSION, priceCredits } from "@/lib/credits/rates";
+import { dayKeysInWindow, toDateKey } from "@/lib/workspace/date-keys";
 
 type PrismaOrTx = typeof prisma | Prisma.TransactionClient;
 
@@ -426,6 +427,78 @@ export async function getEditorEarningsTotalSince(
     _sum: { amountCents: true },
   });
   return agg._sum.amountCents ?? 0;
+}
+
+/** One UTC day of accrued editor pay. Whole cents — never a float for money. */
+export interface EditorEarningsPoint {
+  /** "YYYY-MM-DD" (UTC), the same day-key vocabulary the edit trend uses. */
+  date: string;
+  cents: number;
+}
+
+export interface EditorEarningsSeries {
+  /**
+   * Total for the window. This is the SUM OF `points`, computed from it — not
+   * a second aggregate that happens to match. See the docblock below.
+   */
+  totalCents: number;
+  points: EditorEarningsPoint[];
+}
+
+/**
+ * Editor pay accrued since `since`, as a daily series PLUS its total.
+ *
+ * ═══ WHY ONE FUNCTION AND NOT TWO ══════════════════════════════════════════
+ * The dashboard shows this money twice — the "Earned (period)" tile and the
+ * earnings chart. Backing them with `getEditorEarningsTotalSince` (a SQL SUM)
+ * and a separate bucketing query would be two aggregations over one quantity,
+ * and they can drift: a row `recordedAt` outside the day-key span (a
+ * future-dated stamp, a clock-skewed worker) counts in the SUM and lands in no
+ * bucket, so the tile reads more than the chart adds up to and nothing is
+ * obviously wrong.
+ *
+ * So the series is authoritative and the total is DERIVED from it. Every row is
+ * placed in a bucket — out-of-span stamps clamp to the nearest edge day rather
+ * than vanishing — and `totalCents` is then the sum of the rendered bars. The
+ * tile is arithmetically the chart's total, by construction, not by agreement.
+ *
+ * `getEditorEarningsTotalSince` stays for GET /api/editor/performance, which
+ * has no chart to keep in step.
+ */
+export async function getEditorEarningsSeriesSince(
+  editorUserId: string,
+  since: Date,
+  client: PrismaOrTx = prisma,
+): Promise<EditorEarningsSeries> {
+  const rows = await client.editorEarning.findMany({
+    where: { editorUserId, recordedAt: { gte: since } },
+    select: { amountCents: true, recordedAt: true },
+  });
+
+  const keys = dayKeysInWindow(since);
+  if (keys.length === 0) {
+    // `since` is always in the past in practice; if it ever is not, report an
+    // empty series honestly rather than inventing a bucket to hold the money.
+    return { totalCents: 0, points: [] };
+  }
+
+  const byDay = new Map<string, number>(keys.map((k) => [k, 0]));
+  const first = keys[0];
+  const last = keys[keys.length - 1];
+
+  for (const row of rows) {
+    const key = toDateKey(row.recordedAt);
+    // Clamp, never drop: money that is in the window's SUM must be in one of
+    // the window's bars, or the two disagree.
+    const bucket = byDay.has(key) ? key : key < first ? first : last;
+    byDay.set(bucket, (byDay.get(bucket) ?? 0) + row.amountCents);
+  }
+
+  const points = keys.map((date) => ({ date, cents: byDay.get(date) ?? 0 }));
+  return {
+    totalCents: points.reduce((sum, p) => sum + p.cents, 0),
+    points,
+  };
 }
 
 function isUniqueViolation(err: unknown): boolean {

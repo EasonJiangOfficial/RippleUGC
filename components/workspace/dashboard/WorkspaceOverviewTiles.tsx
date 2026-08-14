@@ -21,14 +21,26 @@ export interface WorkspaceOverviewTilesProps {
 
 // Each option reflows INTENTIONALLY at narrow widths (a clean 2-/4-wide grid)
 // instead of orphaning a single tile onto a second row with a truncated label.
-// 7 and 8 only reach a single row at xl so long labels get their full width.
+//
+// ⚠️ 7 AND 8 CAP AT FOUR WIDE, AND THAT IS THE POINT (owner: "it's too
+// cramped"). They used to reach a single `xl:grid-cols-8` row, which at 1440
+// leaves each tile roughly 150px — LESS after the icon and padding — so the
+// band failed three ways at once: labels broke mid-phrase ("AVG EDIT / TIME",
+// "COMPLETED / THIS / WEEK"), the figure "1h 38m" wrapped under its own label,
+// and the widest tile ("EARNED (30D)  $31.50") ran past the right edge.
+//
+// The fix is the WRAP, never shorter labels: "Earned (30d)" has to keep saying
+// which window it covers, because an implicit window is the exact defect an
+// external review already caught on this page. Eight tiles at four wide is a
+// clean 4x2; seven is 4+3, whose ragged trailing cell the container's own
+// hairline fill closes (see the grid comment below and this file's test).
 const COL_CLASS: Record<NonNullable<WorkspaceOverviewTilesProps["columns"]>, string> = {
   2: "grid-cols-2",
   3: "grid-cols-2 sm:grid-cols-3",
   4: "grid-cols-2 sm:grid-cols-4",
   6: "grid-cols-2 sm:grid-cols-3 lg:grid-cols-6",
-  7: "grid-cols-2 sm:grid-cols-4 xl:grid-cols-7",
-  8: "grid-cols-2 sm:grid-cols-4 xl:grid-cols-8",
+  7: "grid-cols-2 sm:grid-cols-3 lg:grid-cols-4",
+  8: "grid-cols-2 sm:grid-cols-4",
 };
 
 /**

@@ -9,10 +9,10 @@ vi.mock("@/lib/editor/dashboard", () => ({
 const mockRequireEditor = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/editor/auth", () => ({ requireEditor: () => mockRequireEditor() }));
 
-const mockGetEditorEarningsTotalSince = vi.hoisted(() => vi.fn());
+const mockGetEditorEarningsSeriesSince = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/editor/earnings", () => ({
-  getEditorEarningsTotalSince: (...args: unknown[]) =>
-    mockGetEditorEarningsTotalSince(...args),
+  getEditorEarningsSeriesSince: (...args: unknown[]) =>
+    mockGetEditorEarningsSeriesSince(...args),
 }));
 
 import { GET } from "../route";
@@ -25,7 +25,16 @@ beforeEach(() => {
     hasOrgRelationship: true,
     error: null,
   });
-  mockGetEditorEarningsTotalSince.mockResolvedValue(3150);
+  // ONE aggregation feeds the tile AND the chart, and its `totalCents` is by
+  // construction the sum of its `points` — the fixture keeps that true so a
+  // route that started reading them from two places would fail here.
+  mockGetEditorEarningsSeriesSince.mockResolvedValue({
+    totalCents: 3150,
+    points: [
+      { date: "2026-07-05", cents: 1000 },
+      { date: "2026-07-06", cents: 2150 },
+    ],
+  });
   mockGetEditorDashboard.mockResolvedValue({
     period: "30d",
     overview: {
@@ -58,6 +67,23 @@ beforeEach(() => {
     queueSnapshot: {
       NOT_STARTED: 1,
       IN_PROGRESS: 1,
+    },
+    editTimeDistribution: {
+      buckets: [
+        { label: "< 1h", count: 2 },
+        { label: "1–2h", count: 1 },
+        { label: "2–3h", count: 0 },
+        { label: "3h+", count: 0 },
+      ],
+      sampleCount: 3,
+    },
+    revisionDistribution: {
+      buckets: [
+        { label: "No revisions", count: 1 },
+        { label: "1 revision", count: 1 },
+        { label: "2+ revisions", count: 1 },
+      ],
+      sampleCount: 3,
     },
     recentActivity: [
       {
@@ -121,6 +147,22 @@ describe("GET /api/editor/dashboard", () => {
     expect(body.activity[0].post.id).toBe("post-1");
     expect(body.hasOrgRelationship).toBe(true);
     expect(body.earnedCentsForPeriod).toBe(3150);
+    // The tile's number IS the chart's total. Asserted as a relationship, not
+    // as two independently-correct literals — two literals that agree today
+    // are exactly how a chart and its tile drift apart later.
+    expect(
+      body.earningsSeries.reduce(
+        (n: number, p: { cents: number }) => n + p.cents,
+        0,
+      ),
+    ).toBe(body.earnedCentsForPeriod);
+    // Distributions are passed through from the server-side bucketing, not
+    // re-derived here (and never shipped as rows for the client to reduce).
+    expect(body.editTimeDistribution.sampleCount).toBe(3);
+    expect(body.editTimeDistribution.buckets.map((b: { count: number }) => b.count)).toEqual([
+      2, 1, 0, 0,
+    ]);
+    expect(body.revisionDistribution.sampleCount).toBe(3);
     expect(mockGetEditorDashboard).toHaveBeenCalledWith(
       "ed1",
       ["cA"],

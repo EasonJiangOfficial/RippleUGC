@@ -24,6 +24,29 @@ export interface WorkspaceTrendPoint {
   count: number;
 }
 
+/** One bar of a distribution chart. Mirrors `lib/editor/edit-distribution`. */
+export interface WorkspaceDistributionBucket {
+  label: string;
+  count: number;
+}
+
+export interface WorkspaceDistribution {
+  buckets: WorkspaceDistributionBucket[];
+  /**
+   * Observations the buckets partition. The chart compares this against
+   * `MIN_DISTRIBUTION_SAMPLES` to decide between a chart and an honest
+   * "not enough data yet" — a four-bar histogram of three edits is noise
+   * drawn as insight.
+   */
+  sampleCount: number;
+}
+
+/** One UTC day of accrued editor pay, in whole cents. */
+export interface WorkspaceEarningsPoint {
+  date: string;
+  cents: number;
+}
+
 export interface WorkspacePersonMetric {
   label: string;
   value: string | number;
@@ -104,8 +127,21 @@ export interface EditorDashboardResponse {
    * above is — 7d/30d/90d), whole cents. Named for-period, not "30d": a
    * fixed name here is what let the tile label go stale independent of the
    * actual window in a prior version.
+   *
+   * ALWAYS equal to the sum of `earningsSeries` below — the route derives one
+   * from the other (`getEditorEarningsSeriesSince`) rather than aggregating
+   * the same money twice.
    */
   earnedCentsForPeriod?: number;
+  /**
+   * Daily accrued pay across the selected period. Optional so fixtures that
+   * predate the field still type-check; absent renders the chart's empty state.
+   */
+  earningsSeries?: WorkspaceEarningsPoint[];
+  /** Spread of per-edit durations behind `overview.avgEditMs` (net of breaks). */
+  editTimeDistribution?: WorkspaceDistribution;
+  /** Spread of revision rounds behind `overview.avgRevisionsPerVideo`. */
+  revisionDistribution?: WorkspaceDistribution;
 }
 
 /*

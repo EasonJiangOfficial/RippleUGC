@@ -11,6 +11,7 @@
 
 import Link from "next/link";
 import { Avatar } from "@/components/ui/Avatar";
+import { Donut, type DonutSlice } from "@/app/community/dashboard/charts/chart-kit";
 import type { WorkspacePersonRow } from "./types";
 import { formatDurationMs } from "./format";
 
@@ -21,6 +22,11 @@ export interface WorkspacePersonBreakdownProps {
   emptyMessage?: string;
 }
 
+/** The ramp wraps — legible past more clients than a list this size shows. */
+function shareColor(index: number): string {
+  return `var(--chart-${(index % 4) + 1})`;
+}
+
 export function WorkspacePersonBreakdown({
   title,
   rows,
@@ -28,6 +34,26 @@ export function WorkspacePersonBreakdown({
   emptyMessage = "No data yet",
 }: WorkspacePersonBreakdownProps) {
   const maxCount = rows.reduce((m, r) => Math.max(m, r.count), 0);
+  const total = rows.reduce((n, r) => n + r.count, 0);
+  const contributing = rows.filter((r) => r.count > 0);
+  // A "share" of one contributor is a full ring stating 100% — a shape with no
+  // comparison in it — and a share of zero work is an empty ring, which reads
+  // as a broken chart rather than as "nothing happened". Both cases fall back
+  // to the list alone, which still carries every count.
+  //
+  // No opt-in flag: this component has exactly one caller, and a boolean prop
+  // that is always passed the same value is configuration for a constant.
+  const showDonut = total > 0 && contributing.length >= 2;
+  const slices: DonutSlice[] = contributing.map((row, i) => ({
+    id: row.id,
+    label: row.name ?? row.email,
+    value: row.count,
+    color: shareColor(i),
+  }));
+  // The list is the donut's legend, so the row swatch and the arc must be the
+  // same colour. Keyed by id off `contributing` — indexing `rows` instead would
+  // shift every colour the moment one client has no work in the window.
+  const colorById = new Map(slices.map((s) => [s.id, s.color]));
 
   return (
     <section className="surface-card p-5">
@@ -43,11 +69,37 @@ export function WorkspacePersonBreakdown({
       ) : rows.length === 0 ? (
         <p className="mt-4 text-body-sm text-themed-muted">{emptyMessage}</p>
       ) : (
-        <ul className="mt-4 divide-y divide-[var(--hairline)] border-y border-[var(--hairline)]">
+        <>
+          {showDonut && (
+            // Same `Donut` primitive + `--chart-*` tokens as the student
+            // analytics page and the queue snapshot, reused rather than a
+            // second implementation. `hideLegend`: the ruled list below IS the
+            // legend and carries the raw counts, so the donut never repeats it.
+            <div className="relative mt-4 h-[160px]">
+              <Donut
+                slices={slices}
+                centerValue={String(total)}
+                centerLabel="Total"
+                hideLegend
+              />
+            </div>
+          )}
+          <ul className="mt-4 divide-y divide-[var(--hairline)] border-y border-[var(--hairline)]">
           {rows.map((row) => {
             const pct = maxCount > 0 ? Math.round((row.count / maxCount) * 100) : 0;
+            const swatch = showDonut ? colorById.get(row.id) : undefined;
             const inner = (
               <div className="flex items-center gap-3 px-1 py-2.5">
+                {showDonut && (
+                  // Legend marker: the spec's 7px square dot, matching the arc.
+                  // Rendered (transparent) even for a zero-work row so every
+                  // name stays on one baseline grid instead of jogging left.
+                  <span
+                    aria-hidden="true"
+                    className="inline-block h-[7px] w-[7px] shrink-0"
+                    style={{ background: swatch ?? "transparent" }}
+                  />
+                )}
                 <Avatar name={row.name} fallback={row.email} src={row.image} size={32} />
                 <div className="min-w-0 flex-1">
                   <p className="truncate text-body-sm font-medium text-themed">
@@ -96,7 +148,8 @@ export function WorkspacePersonBreakdown({
               </li>
             );
           })}
-        </ul>
+          </ul>
+        </>
       )}
     </section>
   );
