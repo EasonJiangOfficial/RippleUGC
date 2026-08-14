@@ -548,6 +548,13 @@ export interface OrgDiscordConn {
   /** True for a COMMUNITY org → unscoped global views + day-over-day delta.
    *  False for a BRAND org → brand-scoped views, no delta. */
   isCommunity: boolean;
+  /** The Discord guild (server) this connection is for. Added for the
+   *  Discord trending-drops feature (tmp/PLAN-discord-trending-drops.md §9.1,
+   *  §9.3): channel validation needs the guild to scope `fetchChannels` and
+   *  to defend against cross-guild IDOR. Strictly additive — was already
+   *  selected below and simply discarded before this change; every existing
+   *  caller ignores an unused object field. */
+  guildId: string;
 }
 
 /** Resolve + decrypt an org's DISCORD connection (its master campaign's
@@ -589,6 +596,7 @@ export async function resolveOrgDiscordConnection(
     botToken,
     orgName: org?.brandName ?? org?.name ?? "Your community",
     isCommunity: org?.orgType === COMMUNITY_ORG_TYPE,
+    guildId: integration.guildId,
   };
 }
 
