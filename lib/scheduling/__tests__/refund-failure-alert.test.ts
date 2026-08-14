@@ -66,6 +66,19 @@ vi.mock("@/lib/prisma", () => ({
     // Read by `premiumPostChargeState`. A missing account short-circuits to
     // "never charged", which would skip the ledger read this test needs.
     creditAccount: { findUnique: vi.fn(async () => ({ id: "acct_1" })) },
+    // ⬅️ 2026-08-14, and it is the read the docblock above predicted.
+    // `premiumPostChargeState` now asks "is this user credit-metered at all?"
+    // FIRST, so that an unmetered creator is not judged from an empty ledger.
+    // A PAYING PRO — genuinely metered — so the flow still falls through to the
+    // ledger read both tests depend on.
+    user: {
+      findUnique: vi.fn(async () => ({
+        plan: "PRO",
+        trialEndsAt: null,
+        stripeSubscriptionId: "sub_live_pro",
+        trialDecisionMade: true,
+      })),
+    },
   },
 }));
 

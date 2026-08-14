@@ -2029,25 +2029,37 @@ async function patchHandler(
     post.publishJobId == null &&
     effectiveVideoId != null &&
     (isDraftFinalize || (gainsVideo && gainsVideoTargetCount > 0));
-  // The row's OWN target count at the moment of promotion:
-  //   isDraftFinalize — targets do not exist yet (that is the definition of
-  //     the shape); they are ABOUT to be written from `postToAccountIds`,
-  //     validated `min(1)` by the request schema, so its length is exact.
-  //   gainsVideo — targets already exist; `gainsVideoTargetCount` is that
-  //     count, queried above.
-  // Falls back to 1 so a shape neither branch recognises still prices a
-  // positive integer rather than handing `debitCreditsInTx` a 0/undefined —
-  // `promotesToPublishable` gates whether this is even read.
+  // The platform count this promotion is priced at. There are exactly TWO
+  // admissible sources, and `premiumPostUnitCount` (lib/scheduling/hooks.ts
+  // ~564) names both: the caller's OWN validated set, or a count read INSIDE
+  // the charge's transaction. This picks between them and never invents a
+  // third.
   //
   // ⛳ THE OWNERSHIP-VALIDATED SET, NEVER THE RAW REQUEST. `ownedAccountsForRetarget`
   // is the result of the `userId`-scoped `findMany` above, so its length counts
   // only accounts this creator actually owns — and it is the SAME list the
   // `PostTarget` rows are built from further down. Pricing from
   // `postToAccountIds.length` (the raw, unbounded, unowned-tolerant request
-  // array) is what made the debit attacker-controlled.
-  const promotionTargetCount = isDraftFinalize
-    ? (ownedAccountsForRetarget?.length ?? 1)
-    : gainsVideoTargetCount || 1;
+  // array) is what made the debit attacker-controlled. The length is exact by
+  // then: the check directly above 400s unless every requested id resolved.
+  //
+  // ⛔ AND IT IS THE SET THIS REQUEST IS ABOUT TO **WRITE**, NOT THE ONE IT IS
+  // ABOUT TO THROW AWAY (2026-08-14 — MONEY, AND NO RACE IS NEEDED TO SEE IT).
+  // This used to read `gainsVideoTargetCount` — an UNFENCED `postTarget.count`
+  // of the row's OLD targets — whenever `isDraftFinalize` was false. But
+  // `isDraftFinalize` requires ZERO existing targets, so the ordinary composer
+  // PATCH that carries BOTH a `videoId` (→ `gainsVideo`) and `postToAccountIds`
+  // took that branch and priced the targets the retarget block ~1,000 lines
+  // below was about to DELETE. A one-target shell finalized onto four platforms
+  // billed 0.5 credits and handed four platforms to the partner: 1.5 credits
+  // short, ~$0.60 of partner cost unbilled, every time.
+  //
+  // Passing that stale number as `intent.targetCount` also defeated the fence on
+  // purpose — an explicit count short-circuits the in-transaction read that
+  // exists so the price and the delivery cannot disagree. So when this request
+  // writes no target set of its own it now passes NOTHING and lets the seam read
+  // the count under the row lock (see the transaction on the charge below).
+  const promotionTargetCount = ownedAccountsForRetarget?.length;
 
   // ⛳ ONE RESOLUTION FOR THE PROMOTION: THE RAIL *AND* ITS PRICE.
   //
@@ -2109,6 +2121,8 @@ async function patchHandler(
         // ⛳ PER-PLATFORM PRICING (2026-08-12) — see `promotionTargetCount`
         // above. Without this the promotion charge would default to 1
         // credit regardless of how many platforms the row actually targets.
+        // `undefined` when this request writes no target set of its own, which
+        // routes the count to the fenced in-transaction read instead.
         targetCount: promotionTargetCount,
         // ⛳ THE HOLD, AND IT IS WHY THIS CHARGE IS NOT ALWAYS TAKEN HERE
         // (2026-08-13). This was a hardcoded `true` while `reHoldForApproval`
@@ -2155,13 +2169,31 @@ async function patchHandler(
         // `requestEffectivePlan` at the top of `patchHandler`.
         plan: await requestEffectivePlan(),
       };
-      const { charged } = await recordScheduledPostPublishable(
-        promotionIntent,
-        id,
-        // ⛳ THE RESOLVED RAIL — see `promotionDestination` above. The seam no
-        // longer decides this for itself.
-        promotionDestination,
-      );
+      // ⛳ THE CHARGE RIDES A TRANSACTION, UNDER THE ROW LOCK (2026-08-14).
+      //
+      // Without a `tx` and without a `targetCount`, `premiumPostUnitCount`
+      // fails CLOSED — it refuses to price a premium post from a count it
+      // cannot fence to the delivery. That is the contract, and this is the
+      // side of it this call site owes: the count is read inside the same
+      // transaction the debit commits in, holding the SAME `FOR UPDATE` lock
+      // the retarget block takes, so a concurrent retarget lands entirely
+      // before the price or entirely after it.
+      //
+      // ⚠️ THE `tx` GOES ON THE CHARGE'S COPY ONLY. `promotionIntent` stays
+      // transaction-free because `refundIfUnplaced` below is posted against it
+      // AFTER this transaction has committed — a dead handle there would break
+      // the compensation. Nothing else about the intent differs, so the refund
+      // still mirrors the charge's gates exactly (rail, shape, plan).
+      const { charged } = await prisma.$transaction(async (tx) => {
+        await tx.$queryRaw`SELECT "id" FROM "ScheduledPost" WHERE "id" = ${id} FOR UPDATE`;
+        return recordScheduledPostPublishable(
+          { ...promotionIntent, tx },
+          id,
+          // ⛳ THE RESOLVED RAIL — see `promotionDestination` above. The seam no
+          // longer decides this for itself.
+          promotionDestination,
+        );
+      });
       // ⛳ ARM THE COMPENSATION — see `PromotionChargeReceipt` at the top of
       // this file. From here to the handoff marker ~1,900 lines below, ANY
       // non-2xx exit (or throw) hands the credits back, and only if the row
@@ -3966,7 +3998,46 @@ async function patchHandler(
       })) === "EXTERNAL_SHEET";
     const rescheduleNetPaid =
       rescheduleWantsSheet && (await premiumPostChargeState(updated.userId, id)).paid;
-    if (rescheduleWantsSheet && !rescheduleNetPaid) {
+    // ⛳ ...UNLESS THE PARTNER ALREADY HAS IT (2026-08-14). BOTH GATES ABOVE ASK
+    // "SHOULD THIS POST BE PLACED ON THE PARTNER RAIL?" — AND FOR A ROW THAT IS
+    // ALREADY THERE, THAT IS NOT THE QUESTION.
+    //
+    // `resolvePublishDestination` takes no `publishHandoff` argument: it
+    // re-derives the rail from the campaign's CURRENT boost state and the
+    // creator's CURRENT plan, both of which can move after a post has been
+    // handed to staff. `premiumPostChargeState` likewise answers a placement
+    // question. So a handed-off row whose campaign was later un-boosted (or
+    // that reads net-unpaid) fell to the DOWNGRADE arm.
+    //
+    // ⛔ AND THE `publishHandoff: null` CAS TERM BELOW THEN TURNED THAT INTO A
+    // SILENT LIE, WHICH IS WORSE THAN THE DOUBLE-POST IT PREVENTED. Zero rows
+    // matched, neither arm ran, and the handler still answered 200: the creator
+    // saw "rescheduled", the Sheet kept the ORIGINAL go-live time, and staff
+    // published at the old instant with nothing surfacing until after the fact.
+    //
+    // The design answer already exists a few lines up — "Rescheduling a
+    // handed-off post therefore RE-HANDS IT OFF: back to SHEET_PENDING, and a
+    // fresh Sheet row carrying the corrected go-live time." That path is simply
+    // never reached, so this makes the marker itself the entitlement it already
+    // is in fact.
+    //
+    // ⚠️ IT CANNOT DOUBLE-CHARGE, AND IT CANNOT BUY A FREE PREMIUM POST:
+    //   · This arm takes NO charge at all — that is precisely why the paid-ness
+    //     gate was added instead of a debit — so the append-only ledger is not
+    //     touched and NET paid-ness is unchanged.
+    //   · The state the paid-ness gate exists for is unreachable here.
+    //     `refundUnplaceableScheduledPost` is the ONLY refund site for
+    //     `SCHEDULED_POST_REF_TYPE`, and it returns without refunding whenever
+    //     `publishHandoff !== null` ("the ONE compensating case is a post that
+    //     reached NO rail"). A handed-off row cannot have been refunded.
+    //   · Refusing would not un-deliver the post either. It is already in front
+    //     of a human; declining only decides whether they see the RIGHT time.
+    // `!= null`, NOT `!== null`: "handed off" must mean a REAL marker value.
+    // An absent/undefined column (a partial select, a fixture) means "we do not
+    // know of a handoff", and treating that as one would route every ordinary
+    // post to the Sheet arm and silence the publish queue entirely.
+    const alreadyHandedOff = updated.publishHandoff != null;
+    if (rescheduleWantsSheet && !rescheduleNetPaid && !alreadyHandedOff) {
       console.warn(
         `[posts] post ${id} is opted in to the PREMIUM (partner) rail but has NOT ` +
           `net-paid for it (its PREMIUM_POST charge was refunded). Rescheduling it ` +
@@ -3974,7 +4045,7 @@ async function patchHandler(
           `deliver a premium post for free, and no charge falls on this path.`,
       );
     }
-    const rescheduleToSheet = rescheduleNetPaid;
+    const rescheduleToSheet = alreadyHandedOff || rescheduleNetPaid;
     // CAS the fresh publishJobId onto the row BEFORE touching BullMQ (requirement:
     // no queue side effect precedes a successful compare-and-set). The predicate
     // is the status this PATCH wrote plus the publishJobId it preserved from the
@@ -3986,11 +4057,56 @@ async function patchHandler(
     // The Sheet arm uses the IDENTICAL predicate — only the `data` differs — so
     // a concurrent publish still wins the row and the handoff is skipped.
     const jobCas = await prisma.scheduledPost.updateMany({
-      where: { id, status: updated.status, publishJobId: post.publishJobId },
+      where: {
+        id,
+        status: updated.status,
+        publishJobId: post.publishJobId,
+        // ⛳ BYPASS SITE 2, THE OTHER HALF (2026-08-14). The DOWNGRADE arm's
+        // predicate is `publishJobId: post.publishJobId`, and a post ALREADY
+        // handed to the staff Sheet carries `publishJobId = NULL`
+        // (SHEET_HANDOFF_CLAIM_DATA nulls it), so it MATCHED — minting a queue
+        // job on a row a human is holding, whose `job.id === publishJobId`
+        // claim then succeeds so BOTH publish it.
+        //
+        // ⚠️ THIS IS NOW A RACE BACKSTOP, NOT THE PRIMARY GUARD. `alreadyHandedOff`
+        // above routes every handed-off row to the RE-handoff arm, so in this
+        // request's own snapshot `!rescheduleToSheet` already implies a null
+        // marker. What is left for this term is the window between that read and
+        // this write: a concurrent handoff committing in between would otherwise
+        // still be clobbered with a job id.
+        //
+        // A zero match here therefore means another writer took the row, which
+        // is the SAME verdict the `status` / `publishJobId` terms already give —
+        // skip the enqueue and let the winner own it. It is no longer reachable
+        // on the ordinary, un-raced path, which is what made it a silent
+        // "rescheduled" over an un-moved Sheet row.
+        ...(rescheduleToSheet ? {} : { publishHandoff: null }),
+      },
       data: rescheduleToSheet
         ? { ...SHEET_HANDOFF_CLAIM_DATA }
         : { publishJobId: newJobId },
     });
+    // ⛳ ADOPT WHAT THE CAS ACTUALLY WROTE (2026-08-14). `updated` is the
+    // PRE-CAS row — the `updateMany` above writes columns straight to the
+    // database and never refreshes it — so the response body (`{ ...updated }`,
+    // ~200 lines below) reported the marker and job id this request had just
+    // replaced. Exactly the reasoning the release-rollback block above states
+    // for itself: "re-derive it from what we actually wrote — otherwise the
+    // response body and the SSE event both report a release that no longer
+    // exists." A client that reads `publishHandoff` to decide whether staff own
+    // the post would be told SHEET_WRITTEN about a row now SHEET_PENDING.
+    if (jobCas.count === 1) {
+      updated = {
+        ...updated,
+        ...(rescheduleToSheet
+          ? {
+              publishHandoff: "SHEET_PENDING" as const,
+              publishHandoffAt: null,
+              publishJobId: null,
+            }
+          : { publishJobId: newJobId }),
+      };
+    }
     if (jobCas.count === 1 && rescheduleToSheet) {
       // Remove the pre-existing delayed job (if any) FIRST: the row is now
       // jobless, so a surviving Redis job would be neutralised by the worker's
@@ -4449,8 +4565,28 @@ async function deleteHandler(_req: NextRequest, { params }: Params) {
       await deleteStorageObject(post.video.storagePath);
     } catch (err) {
       console.error(`[posts] Failed to delete storage object ${post.video.storagePath}, aborting delete:`, err);
+      // ⛳ SAY WHAT ACTUALLY HAPPENED (2026-08-14). The cancel gate above has
+      // ALREADY committed `status: CANCELLED, publishJobId: null`, the BullMQ
+      // publish job is gone, the reminder is cancelled and the review link is
+      // revoked. Only the storage object is left. A bare "please try again"
+      // reads as "nothing happened", so the client puts the row back and the
+      // creator sees a live post the server has killed — and a refetch cannot
+      // correct it, because `GET /api/posts` still returns the row and the
+      // planner groups on `creativePhase`, not `PostStatus`.
+      //
+      // Rolling the gate back is NOT the fix: the queue job and the review
+      // token cannot be un-revoked, so a row restored to SCHEDULED would be a
+      // post that claims it will publish and cannot. The row is genuinely
+      // cancelled; the response and the SSE event now report that.
+      publishPostEvent(id, { status: "CANCELLED" });
       return NextResponse.json(
-        { error: "Could not delete the video file from storage. Please try again." },
+        {
+          error:
+            "This post has been cancelled and will not publish, but its video file " +
+            "could not be removed from storage. Retry the delete to remove the post.",
+          cancelled: true,
+          status: "CANCELLED",
+        },
         { status: 502 },
       );
     }

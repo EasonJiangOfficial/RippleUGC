@@ -317,6 +317,30 @@ describe("the routing decision is resolved ONCE and threaded, not re-read per la
    * Deliberately ONE hop and no further. `const x = y` chains are not followed:
    * a sentinel that resolves arbitrarily far is a sentinel nobody can predict.
    */
+  /**
+   * ⛳ FOLLOW `{ ...base, … }` TO WHERE `base` WAS BUILT (2026-08-14).
+   *
+   * The identifier branch below already resolves `f(intent, …)` to the
+   * `const intent = { … }` literal. A call site that adds ONE field to an
+   * already-built intent — `f({ ...intent, tx }, …)`, which is how the PATCH
+   * promotion charge hands the seam its transaction — is the same threading,
+   * written differently, and a scan that stops at the spread reports the plan
+   * as missing when it is right there in `intent`.
+   *
+   * So append the spread source's text rather than give up on it. This
+   * STRENGTHENS the guard (the fields are still checked, at their real origin);
+   * it does not admit a call site that threads nothing — a spread of an
+   * identifier with no `const … = {` binding still resolves to nothing and the
+   * field assertions still fail.
+   */
+  function withSpreadSources(src: string, lit: string, depth = 0): string {
+    const spread = /^\{\s*\.\.\.\s*([A-Za-z_$][\w$]*)\b/.exec(lit);
+    if (!spread || depth >= 3) return lit;
+    const binding = new RegExp(`\\bconst ${spread[1]}\\b[^=]*=\\s*\\{`).exec(src);
+    if (!binding) return lit;
+    return lit + withSpreadSources(src, objectAt(src, binding.index), depth + 1);
+  }
+
   function callLiterals(relPath: string, call: string): string[] {
     const src = stripComments(fs.readFileSync(path.join(ROOT, relPath), "utf8"));
     const out: string[] = [];
@@ -330,10 +354,10 @@ describe("the routing decision is resolved ONCE and threaded, not re-read per la
           `${relPath}: '${call}' is handed the identifier '${ident[1]}', but no ` +
             `'const ${ident[1]} = { … }' literal was found to resolve it`,
         ).not.toBeNull();
-        out.push(objectAt(src, binding!.index));
+        out.push(withSpreadSources(src, objectAt(src, binding!.index)));
         continue;
       }
-      out.push(objectAt(src, argsAt));
+      out.push(withSpreadSources(src, objectAt(src, argsAt)));
     }
     return out;
   }
