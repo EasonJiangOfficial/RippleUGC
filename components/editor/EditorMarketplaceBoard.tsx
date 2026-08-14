@@ -1045,7 +1045,7 @@ export function EditorDeliveredJobsPanel({
       </summary>
       <p className="max-w-2xl text-body-sm text-themed-muted">
         Finished cuts you handed back. Delivered jobs don&apos;t count toward
-        your active-job limit — once you hand a cut back, the slot is free.
+        your active-job limit: once you hand a cut back, the slot is free.
         Open one to see how it performed once the creator posts it.
       </p>
       <div className="flex flex-col gap-3">
@@ -2693,7 +2693,7 @@ function DeliveredPerformance({
           data-testid="editor-performance-not-posted"
           className="text-body-sm text-themed-muted"
         >
-          Delivered — the creator has not posted this yet. Performance shows
+          Delivered. The creator has not posted this yet. Performance shows
           up here once they publish it.
         </p>
       ) : (
