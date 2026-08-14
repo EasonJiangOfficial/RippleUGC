@@ -26,6 +26,7 @@ import { useSession } from "next-auth/react";
 import { useRouter } from "next/navigation";
 import {
   Building2,
+  GraduationCap,
   LayoutDashboard,
   ListChecks,
   Store,
@@ -70,6 +71,14 @@ const EDITOR_NAV = [
   // editor's own balance + payout destination + withdrawal ask. A SEPARATE
   // entry from the job board on purpose — see app/editor/earnings/page.tsx.
   { name: "Earnings", href: "/editor/earnings", icon: Wallet },
+  // LAST page link, deliberately: reference/onboarding material, not daily
+  // work — after every job-board/money entry, but still before the clients
+  // block (assigneeNavPosition="bottom" below renders that after ALL of
+  // EDITOR_NAV, so being last here already puts Course right above it).
+  // Built on v2/editor-course (commit 45372477) — that agent was correctly
+  // forbidden from touching this file, so the route existed with no nav
+  // entry until now.
+  { name: "Course", href: "/editor/course", icon: GraduationCap },
 ] as const;
 
 export default function EditorLayout({ children }: { children: React.ReactNode }) {

@@ -81,4 +81,21 @@ describe("EditorLayout", () => {
     expect(screen.queryByRole("link", { name: "Overall" })).toBeNull();
     expect(screen.getByText("child")).toBeInTheDocument();
   });
+
+  it("adds a Course link (v2/editor-course, no route assertion — that branch isn't merged here) placed after Earnings", () => {
+    render(
+      <EditorLayout>
+        <div>child</div>
+      </EditorLayout>,
+    );
+
+    const courseLink = screen.getByRole("link", { name: "Course" });
+    expect(courseLink).toHaveAttribute("href", "/editor/course");
+
+    const earningsLink = screen.getByRole("link", { name: "Earnings" });
+    expect(
+      earningsLink.compareDocumentPosition(courseLink) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+  });
 });
