@@ -204,12 +204,6 @@ export function StatusPicker({
   useEffect(() => {
     if (!isOpen) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.preventDefault();
-        closeMenu();
-        triggerRef.current?.focus();
-        return;
-      }
       // A hover-opened menu is a PREVIEW, not a deliberate open — it must not
       // capture Arrow/Enter, or a pointer merely resting over the pill for
       // 140ms lets stray keystrokes typed anywhere on the page (e.g. in an
@@ -217,6 +211,20 @@ export function StatusPicker({
       // PINNED (click, or Enter/Space on the trigger) menu gets keyboard
       // nav. Read via ref, not state, so this listener doesn't need to be
       // torn down/re-added on pin.
+      if (e.key === "Escape") {
+        // Unpinned: the user never asked for this menu, so Escape wasn't
+        // aimed at it either — just close the preview and let the key keep
+        // travelling (no preventDefault, no focus move) to whatever it was
+        // actually meant for.
+        if (!pinnedRef.current) {
+          closeMenu();
+          return;
+        }
+        e.preventDefault();
+        closeMenu();
+        triggerRef.current?.focus();
+        return;
+      }
       if (!pinnedRef.current) return;
       if (e.key === "ArrowDown") {
         e.preventDefault();
