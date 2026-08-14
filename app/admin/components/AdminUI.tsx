@@ -137,6 +137,12 @@ export interface SiteSettingsData {
   // brand-credentialed PayPal send within one payment. See lib/site-settings.ts
   // getPayPalAllSendsEnabled for the read semantics.
   paypalAllSendsEnabled: boolean;
+  // Discord trending-drops PLATFORM kill switch (SiteSettings.trendingDropsEnabled,
+  // U6 of tmp/PLAN-discord-trending-drops.md). Default OFF, fail-closed on an
+  // absent row — the OPPOSITE posture from the PayPal switch above: skipping one
+  // trending-video drop costs nothing, so the safe direction is closed. See
+  // lib/site-settings.ts's getTrendingDropsEnabled.
+  trendingDropsEnabled: boolean;
   inspirationAutoRefresh: boolean;
   inspirationRefreshHour: number;
   inspirationMaxScrapePerRun: number;

@@ -49,6 +49,7 @@ function baseForm(overrides: Partial<SiteSettingsData> = {}): SiteSettingsData {
     wiseAutoBatchEnabled: true,
     wiseAllSendsEnabled: false,
     paypalAllSendsEnabled: true,
+    trendingDropsEnabled: false,
     payoutLaunchAllowlist: [],
     inspirationAutoRefresh: true,
     inspirationRefreshHour: 4,

@@ -52,6 +52,7 @@ function baseForm(overrides: Partial<SiteSettingsData> = {}): SiteSettingsData {
     // Schema default (@default(true)) — PayPal sends are ALLOWED unless an
     // operator has explicitly pulled the brake.
     paypalAllSendsEnabled: true,
+    trendingDropsEnabled: false,
     inspirationAutoRefresh: true,
     inspirationRefreshHour: 4,
     inspirationMaxScrapePerRun: 50,

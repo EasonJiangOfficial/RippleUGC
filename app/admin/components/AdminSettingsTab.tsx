@@ -1011,6 +1011,36 @@ export default function AdminSettingsTab({
                 default.
               </p>
             </SettingsGroup>
+
+            <SettingsGroup
+              icon={Banknote}
+              iconBg="bg-[var(--surface-secondary)]"
+              iconColor="text-themed-muted"
+              title="Discord trending drops"
+              hint="Platform kill switch for automated + /trending video drops into Discord servers"
+              className="lg:col-span-2"
+            >
+              <AdminToggle
+                checked={settingsForm.trendingDropsEnabled}
+                onChange={(next) =>
+                  onSetSettingsForm({
+                    ...settingsForm,
+                    trendingDropsEnabled: next,
+                  })
+                }
+                label="Allow Discord trending drops"
+                description={
+                  settingsForm.trendingDropsEnabled
+                    ? "ON: enabled org feeds may post trending videos to their Discord channel, checked fresh at the point of every send."
+                    : "OFF: no trending-video drop is posted anywhere, scheduled or /trending, right now. Fails closed by default: this must be turned on deliberately."
+                }
+              />
+              <p className="mt-2 text-xs leading-relaxed text-themed-muted">
+                Global switch for the whole feature. Seeded OFF: shipping this
+                does not start posting into any server. Per-org feeds also
+                need their own opt-in before anything is delivered.
+              </p>
+            </SettingsGroup>
           </div>
 
           {/* Save action */}

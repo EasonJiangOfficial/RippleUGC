@@ -264,6 +264,34 @@ export async function getPayPalAllSendsEnabled(opts?: {
 }
 
 /**
+ * Returns the Discord trending-drops PLATFORM kill switch
+ * (`SiteSettings.trendingDropsEnabled`, default OFF). U6 of
+ * tmp/PLAN-discord-trending-drops.md, plan §7.
+ *
+ * ⚠️ DELIBERATELY THE OPPOSITE POSTURE from the Wise/PayPal payout
+ * switches: this FAILS CLOSED (`false`) on an absent SiteSettings row —
+ * `absentRowFailClosedSettings` doesn't need to override it because
+ * `defaultSiteSettings()` already seeds `trendingDropsEnabled: false`, so
+ * "row missing" and "row present but never opted in" read identically.
+ * That is the correct inversion of `getPayPalAllSendsEnabled`'s fail-OPEN
+ * reasoning: skipping one trending-video drop costs nothing, so the safe
+ * direction is closed, not open — same reasoning as
+ * `getWiseAllSendsEnabled`'s fail-closed default, just for a content feed
+ * instead of money.
+ *
+ * ⚠️ KILL-SWITCH FRESHNESS: callers MUST pass `{ fresh: true }` at the
+ * point of send (the first statement of each delivery job), not once per
+ * sweep — an operator flipping this off must stop posting within one
+ * video, not up to 30s later (plan §7).
+ */
+export async function getTrendingDropsEnabled(opts?: {
+  fresh?: boolean;
+}): Promise<boolean> {
+  const settings = await getSiteSettings(opts);
+  return settings.trendingDropsEnabled;
+}
+
+/**
  * Returns the per-brand Wise-launch allowlist (`SiteSettings.payoutLaunchAllowlist`,
  * default EMPTY). This is an OPTIONAL restriction, NOT a required opt-in list (owner
  * decision 2026-07-22): an EMPTY allowlist means ALL brands are allowed on the Wise rails

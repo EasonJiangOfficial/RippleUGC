@@ -414,6 +414,50 @@ describe("PATCH /api/admin/settings — paypalAllSendsEnabled emergency stop", (
   });
 });
 
+// Discord trending-drops PLATFORM kill switch (U6 of
+// tmp/PLAN-discord-trending-drops.md, plan §7) — SiteSettings.trendingDropsEnabled,
+// default OFF, fail-closed on an absent row (opposite posture from paypalAllSendsEnabled).
+describe("PATCH /api/admin/settings — trendingDropsEnabled kill switch", () => {
+  it("admin opts IN → persisted on both branches + cache invalidated", async () => {
+    asAdmin();
+    const res = await PATCH(patchReq({ trendingDropsEnabled: true }), undefined);
+    expect(res.status).toBe(200);
+    expect(upsert.mock.calls[0][0].update.trendingDropsEnabled).toBe(true);
+    expect(upsert.mock.calls[0][0].create.trendingDropsEnabled).toBe(true);
+    expect(siteSettingsMock.invalidateSettingsCache).toHaveBeenCalledTimes(1);
+    const json = await res.json();
+    expect(json.trendingDropsEnabled).toBe(true);
+  });
+
+  it("admin flips it back OFF → persisted", async () => {
+    asAdmin();
+    const res = await PATCH(patchReq({ trendingDropsEnabled: false }), undefined);
+    expect(res.status).toBe(200);
+    expect(upsert.mock.calls[0][0].update.trendingDropsEnabled).toBe(false);
+  });
+
+  it("rejects a non-boolean value → 400, no DB write", async () => {
+    asAdmin();
+    const res = await PATCH(patchReq({ trendingDropsEnabled: "on" }), undefined);
+    expect(res.status).toBe(400);
+    expect(upsert).not.toHaveBeenCalled();
+  });
+
+  it("non-admin can NOT edit it → 403, no DB write", async () => {
+    asNonAdmin();
+    const res = await PATCH(patchReq({ trendingDropsEnabled: true }), undefined);
+    expect(res.status).toBe(403);
+    expect(upsert).not.toHaveBeenCalled();
+  });
+
+  it("leaves it untouched when omitted (can never silently switch itself on)", async () => {
+    asAdmin();
+    const res = await PATCH(patchReq({ maxFreeRefreshes: 3 }), undefined);
+    expect(res.status).toBe(200);
+    expect("trendingDropsEnabled" in upsert.mock.calls[0][0].update).toBe(false);
+  });
+});
+
 // Pay stack 3 (cycle payout maturity window): the "View tracking" settings group
 // gained a platform-default toggle (cyclePayoutMode) + days input (maturityWindowDays)
 // a campaign inherits when it has no override of its own (lib/pay-cycle-maturity.ts).

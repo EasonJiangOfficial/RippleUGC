@@ -107,6 +107,11 @@ const patchSchema = z.object({
   // key (e.g. the admin panel's full-form save, which does not yet render a toggle
   // for it) leaves the stored value untouched and can never clobber an engaged stop.
   paypalAllSendsEnabled: z.boolean().optional(),
+  // Discord trending-drops PLATFORM kill switch (U6, plan §7). Default OFF,
+  // fail-closed on an absent row (opposite posture from the PayPal switch
+  // above — see getTrendingDropsEnabled). `.optional()` so an admin-panel
+  // save that never renders this toggle yet leaves the stored value alone.
+  trendingDropsEnabled: z.boolean().optional(),
   // Per-brand Wise-launch allowlist (spec 3.1): a BOUNDED array of brand ids. Empty ⇒
   // nobody launched (fail-closed). Entries are trimmed, de-duped, and capped on write.
   payoutLaunchAllowlist: z
