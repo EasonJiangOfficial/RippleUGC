@@ -714,6 +714,33 @@ const SURFACES: Surface[] = [
       await page.waitForTimeout(300);
     },
   },
+  // An ALREADY-ASSIGNED campaign is now the SAME live dropdown, not a dead
+  // static tag (owner: "if it's set to a campaign I should be able to click
+  // on it to change it"). CLOSED proves it's pre-selected to the current
+  // campaign; OPEN (driven by a real click) proves the menu opens populated
+  // with the other postable campaigns over it, not blank (the #1297 bug).
+  {
+    slug: "planner-campaign-reassign-closed",
+    path: "/review/harness/planner-campaign-reassign",
+    settleMs: 700,
+  },
+  {
+    slug: "planner-campaign-reassign-open",
+    path: "/review/harness/planner-campaign-reassign",
+    settleMs: 700,
+    action: async (page) => {
+      await page.getByRole("combobox").click();
+      await page.waitForTimeout(300);
+    },
+  },
+  // Deliberately non-interactive case: only one postable campaign exists, so
+  // there is nothing to switch to. Falls back to the static tag — but with a
+  // visible reason, not a silently-dead chip.
+  {
+    slug: "planner-campaign-reassign-locked",
+    path: "/review/harness/planner-campaign-reassign?case=locked",
+    settleMs: 700,
+  },
   // Planner phase pills — the six-state style map, on both bases, both themes.
   // Real import of PHASE_PILL_STYLES, so it cannot drift from what ships.
   {
