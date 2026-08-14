@@ -255,7 +255,15 @@ export function ChartCard({
       className={className}
     >
       <div className="chart-card h-full flex flex-col p-5 sm:p-6">
-        <div className="mb-5 flex items-center gap-3 shrink-0">
+        {/* `flex-wrap` + a title FLOOR (`basis-48`) + a SHRINKABLE action
+            group. Without all three the header was one non-wrapping row whose
+            only shrinkable item was the title block (`min-w-0`), so a wide
+            `action` (Top videos' Day/Week/Month/All/Custom tabs over a
+            Views/Newest toggle) ate the title down to ZERO width — the card
+            rendered with no name at 390 — and then still overflowed the card's
+            right border. Now the title keeps 12rem before anything gives, and
+            the action wraps to its own line instead of pushing past the edge. */}
+        <div className="mb-5 flex flex-wrap items-center gap-3 shrink-0">
           <span
             aria-hidden
             className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg"
@@ -266,17 +274,17 @@ export function ChartCard({
           >
             <Icon className="h-[18px] w-[18px]" />
           </span>
-          <div className="min-w-0">
+          <div className="min-w-0 flex-1 basis-48">
             <h3 className="truncate text-[15px] font-semibold tracking-tight text-themed">
               {title}
             </h3>
             {subtitle && (
-              <p className="mt-0.5 truncate text-xs text-themed-dim">
+              <p className="mt-0.5 line-clamp-2 text-xs text-themed-dim">
                 {subtitle}
               </p>
             )}
           </div>
-          {action && <div className="ml-auto shrink-0">{action}</div>}
+          {action && <div className="ml-auto min-w-0">{action}</div>}
         </div>
         {/* ONE code path for both height modes — never a branch that changes
             the wrapper depth. Callers may switch `height` between a number

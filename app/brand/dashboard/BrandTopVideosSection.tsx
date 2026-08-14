@@ -473,9 +473,10 @@ export function BrandTopVideos({
         />
       ) : (
         <>
-          {/* Ranked rows (owner-requested layout): rank · thumbnail · handle/
-              email/platform/age/caption · views+likes. Rank is the position in
-              the ranked list, so page 2 continues 6, 7… */}
+          {/* Ranked rows (owner-requested layout): rank · thumbnail · caption
+              over a muted handle/email/platform/age meta line · views+likes.
+              Rank is the position in the ranked list, so page 2 continues
+              6, 7… */}
           {/* Hairline row rules, no zebra (spec § Tables) — the rows abut so
               the rules read as structure rather than as floating pills. */}
           <ol>
@@ -553,8 +554,11 @@ function PlatformInline({ platform }: { platform: DashboardPlatform }) {
 
 /**
  * One BRAND Top-Videos row (owner-requested ranked-list layout): rank number ·
- * vertical thumbnail · @handle / creator email / platform + age / caption ·
- * right-aligned views + likes. The community dashboard keeps the thumbnail
+ * vertical thumbnail · the CAPTION as the primary line over one muted
+ * @handle / email / platform / age meta line · right-aligned views + likes.
+ * (The caption leads because the card is "Top videos" — the video is the
+ * subject; it used to render last, quieter than the creator's handle and
+ * email.) The community dashboard keeps the thumbnail
  * GRID ({@link TopVideoCard}); this row layout is the brand variant only.
  *
  * CLICK-THROUGHS (owner: "I'd want to click on the video or the tiktok logo
@@ -637,34 +641,47 @@ function TopVideoRankedRow({
         thumbnail
       )}
 
-      {/* Identity + byline + caption. The @handle keeps the creator-page
-          destination (their platform profile) — the thumbnail/chip promise
-          the VIDEO and never substitute the profile. */}
+      {/* Caption FIRST, then one muted meta line. This card is "Top videos":
+          the video has to read as the subject. It used to rank the @handle as
+          the row's loudest text with the creator's email on a line of its own,
+          so the caption — the only thing that identifies the actual video —
+          came last, smaller and dimmer than the person who posted it.
+          The @handle keeps the creator-page destination (their platform
+          profile); the thumbnail/chip promise the VIDEO and never substitute
+          the profile. */}
       <div className="min-w-0 flex-1">
-        {/* Handles are the data voice — mono, like every other identifier. */}
-        <p className="truncate font-mono text-body-sm font-medium text-themed">
-          {video.username && profileUrl ? (
-            <a
-              href={profileUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              aria-label={`Open @${video.username}'s ${PLATFORM_LABELS[video.platform]} profile`}
-              className="transition-colors duration-state ease-state hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)]"
-            >
-              @{video.username}
-            </a>
-          ) : video.username ? (
-            `@${video.username}`
-          ) : (
-            video.creatorName ?? "Unknown creator"
-          )}
+        <p className="truncate text-body-sm font-medium text-themed">
+          {video.caption?.trim() || "No caption"}
         </p>
-        {video.creatorEmail && (
-          <p className="truncate font-mono text-micro normal-case text-themed-muted">
-            {video.creatorEmail}
-          </p>
-        )}
-        <p className="mt-0.5 flex items-center gap-1.5 text-micro normal-case">
+        {/* Who / where / when — one quiet line. `flex-wrap` because at the
+            half-width card's 390px form factor this cannot fit on one. */}
+        <p className="mt-0.5 flex flex-wrap items-center gap-x-1.5 text-micro normal-case text-themed-dim">
+          <span className="min-w-0 max-w-full truncate font-mono">
+            {video.username && profileUrl ? (
+              <a
+                href={profileUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                aria-label={`Open @${video.username}'s ${PLATFORM_LABELS[video.platform]} profile`}
+                className="transition-colors duration-state ease-state hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)]"
+              >
+                @{video.username}
+              </a>
+            ) : video.username ? (
+              `@${video.username}`
+            ) : (
+              video.creatorName ?? "Unknown creator"
+            )}
+          </span>
+          {video.creatorEmail && (
+            <>
+              <span aria-hidden>·</span>
+              <span className="min-w-0 max-w-full truncate font-mono">
+                {video.creatorEmail}
+              </span>
+            </>
+          )}
+          <span aria-hidden>·</span>
           {postUrl ? (
             <a
               href={postUrl}
@@ -687,13 +704,8 @@ function TopVideoRankedRow({
               for those legacy rows instead of rendering "56 years ago"
               (Codex). */}
           {!video.postedAt.startsWith("1970-01-01") && (
-            <span className="font-mono text-themed-muted">
-              · {timeAgo(video.postedAt)}
-            </span>
+            <span className="font-mono">· {timeAgo(video.postedAt)}</span>
           )}
-        </p>
-        <p className="mt-0.5 truncate text-body-sm text-themed-muted">
-          {video.caption?.trim() || "No caption"}
         </p>
       </div>
 
