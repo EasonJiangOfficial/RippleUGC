@@ -42,7 +42,28 @@ import {
 } from "@/components/editor/EditorMarketplaceBoard";
 import { isUploadCancelled, xhrPut } from "@/lib/upload/multipart-upload";
 
-export function EditorMarketplaceView() {
+/**
+ * ═══ ONE FETCH, TWO PAGES ══════════════════════════════════════════════════
+ * Owner picked "que shows both of them", so the CLAIMED marketplace rows moved
+ * to /editor/queue while the pool stayed on /editor/marketplace. Both surfaces
+ * need the SAME payload, and this is the hook that gives it to them.
+ *
+ * ⚠️ THAT IS NOT A TIDINESS POINT — IT IS THE FIX FOR WHAT THE OWNER REPORTED.
+ * Two pages issuing two independent reads of the same endpoint can show two
+ * different numbers for one fact, which is precisely the "queue says 0,
+ * marketplace says 2 of 6" confusion. `capacity` (the server's count, which the
+ * claim gate enforces against) and `claimed` (the scope-filtered, page-capped
+ * bucket) come out of ONE response here, so wherever each is rendered they
+ * describe the same instant.
+ *
+ * ⚠️ `capacity.activeClaims` IS STILL NOT `claimed.length`, AND MUST NOT BE
+ * MADE SO. The bucket is scope-filtered and capped; the cap counts every
+ * CLAIMED row with this editor's id on it, in scope or out (see
+ * lib/editor/request-queue.ts). Deriving the strip from the list would make the
+ * client MORE PERMISSIVE than the server — a bug this repo has already shipped
+ * once. One source, two honestly different numbers.
+ */
+export function useEditorRequests() {
   const [queue, setQueue] = useState<EditorMarketplaceQueueDto | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -228,6 +249,22 @@ export function EditorMarketplaceView() {
     [],
   );
 
+  return {
+    queue,
+    loading,
+    loadError,
+    onClaim,
+    onDeliver,
+    onLoadAssets,
+    refresh: useCallback(() => void load(), [load]),
+  };
+}
+
+/** /editor/marketplace — the OPEN POOL. Claimed jobs live on /editor/queue. */
+export function EditorMarketplaceView() {
+  const { queue, loading, loadError, onClaim, onDeliver, onLoadAssets, refresh } =
+    useEditorRequests();
+
   return (
     <EditorMarketplaceBoard
       queue={queue}
@@ -236,7 +273,7 @@ export function EditorMarketplaceView() {
       onClaim={onClaim}
       onDeliver={onDeliver}
       onLoadAssets={onLoadAssets}
-      onRefresh={() => void load()}
+      onRefresh={refresh}
     />
   );
 }

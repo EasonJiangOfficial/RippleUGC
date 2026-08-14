@@ -29,6 +29,7 @@
 import { afterEach, beforeEach, describe, it, expect, vi } from "vitest";
 import { render, screen, waitFor, fireEvent } from "@testing-library/react";
 import {
+  EditorClaimedJobsPanel,
   EditorMarketplaceBoard,
   readReference,
   urgencyOf,
@@ -115,6 +116,27 @@ function renderBoard(props: Partial<Parameters<typeof EditorMarketplaceBoard>[0]
   );
 }
 
+/**
+ * ⚠️ CLAIMED ROWS NO LONGER LIVE ON /editor/marketplace. Owner: *"que shows
+ * both of them"* — the editor's work in flight moved to /editor/queue, where
+ * `EditorClaimedJobsPanel` renders it beside (never merged into) the assigned
+ * Drive pool. The card, the slide-out and the upload are the SAME components;
+ * only the page they sit on changed, so every contract below is asserted
+ * against the panel instead of the board.
+ */
+function renderClaimedPanel(
+  props: Partial<Parameters<typeof EditorClaimedJobsPanel>[0]> = {},
+) {
+  return render(
+    <EditorClaimedJobsPanel
+      rows={[job({ status: "CLAIMED", mine: true })]}
+      capacity={{ activeClaims: 1, maxActiveClaims: 6, atCapacity: false }}
+      now={NOW}
+      {...props}
+    />,
+  );
+}
+
 // ═══════════════════════════════════════════════════════════════════════════
 describe("1 — a raw storage id is never shown to a human", () => {
   it("renders a thumbnail and the reference's TITLE on an open job", () => {
@@ -127,19 +149,17 @@ describe("1 — a raw storage id is never shown to a human", () => {
   });
 
   it("renders a thumbnail and a title on an ACTIVE job too — the same card", () => {
-    renderBoard({
-      queue: queue({
-        claimed: [
-          job({
-            id: "j2",
-            title: "In progress #2",
-            status: "CLAIMED",
-            mine: true,
-            claimedAt: at(-6 * HOUR),
-            deliveryDeadlineAt: at(35 * HOUR),
-          }),
-        ],
-      }),
+    renderClaimedPanel({
+      rows: [
+        job({
+          id: "j2",
+          title: "In progress #2",
+          status: "CLAIMED",
+          mine: true,
+          claimedAt: at(-6 * HOUR),
+          deliveryDeadlineAt: at(35 * HOUR),
+        }),
+      ],
     });
 
     expect(screen.getByTestId("editor-job-thumb")).toBeTruthy();
@@ -152,7 +172,6 @@ describe("1 — a raw storage id is never shown to a human", () => {
     const { container } = renderBoard({
       queue: queue({
         available: [job()],
-        claimed: [job({ id: "j2", status: "CLAIMED", mine: true })],
         delivered: [
           job({ id: "j3", status: "DELIVERED", mine: true, hasDelivery: true }),
         ],
@@ -217,9 +236,7 @@ describe("2 — opening a card opens the slide-out, with the video in it", () =>
     expect(screen.getByTestId("editor-job-slideout")).toBeTruthy();
     unmount();
 
-    renderBoard({
-      queue: queue({ claimed: [job({ status: "CLAIMED", mine: true })] }),
-    });
+    renderClaimedPanel();
     fireEvent.click(screen.getByTestId("editor-claimed-row"));
     expect(screen.getByTestId("editor-job-slideout")).toBeTruthy();
   });
@@ -287,10 +304,8 @@ describe("3 — only the claiming editor is offered the upload", () => {
   it("is ABSENT on a job claimed by ANOTHER editor", () => {
     // `mine: false` on a CLAIMED row. The status alone is not the gate — a row
     // claimed by someone else is CLAIMED too.
-    renderBoard({
-      queue: queue({
-        claimed: [job({ status: "CLAIMED", mine: false, claimedAt: at(-HOUR) })],
-      }),
+    renderClaimedPanel({
+      rows: [job({ status: "CLAIMED", mine: false, claimedAt: at(-HOUR) })],
       onDeliver: vi.fn(),
     });
     fireEvent.click(screen.getByTestId("editor-job-thumb"));
@@ -299,29 +314,14 @@ describe("3 — only the claiming editor is offered the upload", () => {
     expect(screen.queryByTestId("editor-deliver-form")).toBeNull();
   });
 
-  it("is WITHDRAWN the moment the job becomes DELIVERED under the open panel", () => {
-    // `mine` alone is not the gate either — a delivered row is also `mine`.
-    // This is the live version of that: the panel is open on the editor's own
-    // claim, the delivery lands, the parent refetches, and the row moves bucket
-    // underneath it. The panel must follow the row rather than keep offering a
-    // second upload for work already handed back.
-    const claimed = job({ status: "CLAIMED", mine: true });
-    const { rerender } = renderBoard({
-      queue: queue({ claimed: [claimed] }),
+  it("is ABSENT once the job is DELIVERED — `mine` alone is not the gate", () => {
+    // A delivered row is `mine` too. Both halves of `mine && CLAIMED` are load
+    // bearing, and this is the half a `mine`-only check would get wrong.
+    renderClaimedPanel({
+      rows: [job({ status: "DELIVERED", mine: true, hasDelivery: true })],
       onDeliver: vi.fn(),
     });
-    fireEvent.click(screen.getByTestId("editor-open-deliver"));
-    expect(screen.getByTestId("editor-deliver-form")).toBeTruthy();
-
-    rerender(
-      <EditorMarketplaceBoard
-        queue={queue({
-          delivered: [{ ...claimed, status: "DELIVERED", hasDelivery: true }],
-        })}
-        now={NOW}
-        onDeliver={vi.fn()}
-      />,
-    );
+    fireEvent.click(screen.getByTestId("editor-job-thumb"));
 
     expect(screen.getByTestId("editor-job-slideout")).toBeTruthy();
     expect(screen.queryByTestId("editor-deliver-form")).toBeNull();
@@ -336,17 +336,15 @@ describe("3 — only the claiming editor is offered the upload", () => {
         _options?: DeliverOptions,
       ) => ({ ok: true, status: 200 }),
     );
-    renderBoard({
-      queue: queue({
-        claimed: [
-          job({
-            status: "CLAIMED",
-            mine: true,
-            claimedAt: at(-6 * HOUR),
-            deliveryDeadlineAt: at(35 * HOUR),
-          }),
-        ],
-      }),
+    renderClaimedPanel({
+      rows: [
+        job({
+          status: "CLAIMED",
+          mine: true,
+          claimedAt: at(-6 * HOUR),
+          deliveryDeadlineAt: at(35 * HOUR),
+        }),
+      ],
       onDeliver,
     });
     fireEvent.click(screen.getByTestId("editor-open-deliver"));
@@ -371,10 +369,7 @@ describe("3 — only the claiming editor is offered the upload", () => {
   });
 
   it("refuses a non-video drop instead of starting a doomed transfer", () => {
-    renderBoard({
-      queue: queue({ claimed: [job({ status: "CLAIMED", mine: true })] }),
-      onDeliver: vi.fn(),
-    });
+    renderClaimedPanel({ onDeliver: vi.fn() });
     fireEvent.click(screen.getByTestId("editor-open-deliver"));
 
     fireEvent.drop(screen.getByTestId("editor-deliver-dropzone"), {
@@ -502,16 +497,14 @@ describe("the deadline reads as time pressure", () => {
   });
 
   it("uses the SAME countdown on an active job's delivery clock", () => {
-    renderBoard({
-      queue: queue({
-        claimed: [
-          job({
-            status: "CLAIMED",
-            mine: true,
-            deliveryDeadlineAt: at(40 * 60 * 1000),
-          }),
-        ],
-      }),
+    renderClaimedPanel({
+      rows: [
+        job({
+          status: "CLAIMED",
+          mine: true,
+          deliveryDeadlineAt: at(40 * 60 * 1000),
+        }),
+      ],
     });
 
     expect(

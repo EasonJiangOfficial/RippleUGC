@@ -46,6 +46,7 @@ vi.mock("@/lib/toast-context", () => ({
 import { ComposerAssetsStep } from "@/components/posts/composer/ComposerAssetsStep";
 import type { EditRequestGateDto } from "@/components/editing/edit-request-dto";
 import {
+  EditorClaimedJobsPanel,
   EditorMarketplaceBoard,
   type EditorMarketplaceQueueDto,
   type EditorRequestDto,
@@ -537,8 +538,8 @@ describe("the editor downloads the material ONLY once they hold the job", () => 
     const user = userEvent.setup();
     const onLoadAssets = vi.fn(async () => BUNDLE);
     render(
-      <EditorMarketplaceBoard
-        queue={queue({ claimed: [editorRow()] })}
+      <EditorClaimedJobsPanel
+        rows={[editorRow()]}
         onLoadAssets={onLoadAssets}
       />,
     );
@@ -560,8 +561,8 @@ describe("the editor downloads the material ONLY once they hold the job", () => 
   it("shows kind, filename and size BEFORE the download", async () => {
     const user = userEvent.setup();
     render(
-      <EditorMarketplaceBoard
-        queue={queue({ claimed: [editorRow()] })}
+      <EditorClaimedJobsPanel
+        rows={[editorRow()]}
         onLoadAssets={vi.fn(async () => BUNDLE)}
       />,
     );
@@ -578,8 +579,8 @@ describe("the editor downloads the material ONLY once they hold the job", () => 
   it("offers ONE 'download all' action and states the expiry", async () => {
     const user = userEvent.setup();
     render(
-      <EditorMarketplaceBoard
-        queue={queue({ claimed: [editorRow()] })}
+      <EditorClaimedJobsPanel
+        rows={[editorRow()]}
         onLoadAssets={vi.fn(async () => BUNDLE)}
       />,
     );
@@ -597,8 +598,8 @@ describe("the editor downloads the material ONLY once they hold the job", () => 
     // The `getPublicUrl`-throwing-inside-a-map failure, at the UI layer.
     const user = userEvent.setup();
     render(
-      <EditorMarketplaceBoard
-        queue={queue({ claimed: [editorRow()] })}
+      <EditorClaimedJobsPanel
+        rows={[editorRow()]}
         onLoadAssets={vi.fn(async () => ({
           ...BUNDLE,
           assets: [
@@ -622,8 +623,8 @@ describe("the editor downloads the material ONLY once they hold the job", () => 
   it("says so plainly when the creator attached nothing", async () => {
     const user = userEvent.setup();
     render(
-      <EditorMarketplaceBoard
-        queue={queue({ claimed: [editorRow({ assetCount: 0 })] })}
+      <EditorClaimedJobsPanel
+        rows={[editorRow({ assetCount: 0 })]}
         onLoadAssets={vi.fn()}
       />,
     );
@@ -641,10 +642,8 @@ describe("the editor downloads the material ONLY once they hold the job", () => 
     // claimed the job, which is exactly when they need it. A brief you can read
     // while deciding and not while working is a decorative field.
     render(
-      <EditorMarketplaceBoard
-        queue={queue({
-          claimed: [editorRow({ notes: "Punchy first 3s.\nNo music." })],
-        })}
+      <EditorClaimedJobsPanel
+        rows={[editorRow({ notes: "Punchy first 3s.\nNo music." })]}
         onLoadAssets={vi.fn()}
       />,
     );
@@ -656,8 +655,8 @@ describe("the editor downloads the material ONLY once they hold the job", () => 
 
   it("does not render an empty brief block when the creator wrote none", async () => {
     render(
-      <EditorMarketplaceBoard
-        queue={queue({ claimed: [editorRow({ notes: null })] })}
+      <EditorClaimedJobsPanel
+        rows={[editorRow({ notes: null })]}
         onLoadAssets={vi.fn()}
       />,
     );
@@ -684,8 +683,8 @@ describe("the editor downloads the material ONLY once they hold the job", () => 
     unmount();
 
     render(
-      <EditorMarketplaceBoard
-        queue={queue({ claimed: [editorRow({ notes })] })}
+      <EditorClaimedJobsPanel
+        rows={[editorRow({ notes })]}
         onLoadAssets={vi.fn()}
       />,
     );
@@ -698,8 +697,8 @@ describe("the editor downloads the material ONLY once they hold the job", () => 
   it("reports a refusal without pretending it succeeded", async () => {
     const user = userEvent.setup();
     render(
-      <EditorMarketplaceBoard
-        queue={queue({ claimed: [editorRow()] })}
+      <EditorClaimedJobsPanel
+        rows={[editorRow()]}
         onLoadAssets={vi.fn(async () => null)}
       />,
     );

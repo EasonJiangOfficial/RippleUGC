@@ -57,6 +57,7 @@
  * declared rather than reconstructed.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import Link from "next/link";
 import {
   AlertTriangle,
   CalendarClock,
@@ -455,17 +456,40 @@ function toTime(iso: string | null): number | null {
   return Number.isNaN(t) ? null : t;
 }
 
-export function EditorMarketplaceBoard({
-  queue,
-  loading = false,
-  loadError = null,
+/**
+ * ═══ ONE STATE MACHINE, TWO SURFACES ═══════════════════════════════════════
+ * Owner picked "que shows both of them": /editor/queue is now the single place
+ * for work in flight, so the CLAIMED marketplace rows render there while the
+ * pool stays on /editor/marketplace. Two surfaces, two queries, two row
+ * components — but the same per-row busy/error/lost/capped bookkeeping and the
+ * same slide-out.
+ *
+ * ⚠️ THIS HOOK IS THE SHARED PART, AND IT IS THE *ONLY* SHARED PART. The two
+ * sections deliberately do NOT share a row renderer: an `EditTask` is delivered
+ * by dropping a file in a Drive folder and cannot be refunded out from under
+ * the editor; an `EditRequest` is delivered by presigned upload, costs the
+ * creator 4 credits and CAN vanish on a Q14 deadline. The moment one component
+ * renders both, those differences start leaking (see
+ * app/editor/marketplace/page.tsx's docblock for the full argument).
+ *
+ * `onClaim`/`onDeliver` are each optional because the two consumers need
+ * different halves: the pool board claims and never delivers, the queue's
+ * marketplace section delivers and never claims.
+ */
+export function useJobBoard({
   onClaim,
   onDeliver,
-  onLoadAssets,
   onRefresh,
-  now,
-}: EditorMarketplaceBoardProps) {
-  const clock = now ?? new Date();
+}: {
+  onClaim?: (id: string) => Promise<ActionResult>;
+  onDeliver?: (
+    id: string,
+    file: File,
+    note: string | null,
+    options?: DeliverOptions,
+  ) => Promise<ActionResult>;
+  onRefresh?: () => void;
+}) {
   /**
    * The open slide-out, held as an ID rather than as a row object so the panel
    * always renders the CURRENT payload: a claim or a delivery calls
@@ -561,6 +585,26 @@ export function EditorMarketplaceBoard({
     },
     [onDeliver, onRefresh, setRow],
   );
+
+  return { openJobId, setOpenJobId, rowState, claim, deliver };
+}
+
+export function EditorMarketplaceBoard({
+  queue,
+  loading = false,
+  loadError = null,
+  onClaim,
+  onDeliver,
+  onLoadAssets,
+  onRefresh,
+  now,
+}: EditorMarketplaceBoardProps) {
+  const clock = now ?? new Date();
+  const { openJobId, setOpenJobId, rowState, claim, deliver } = useJobBoard({
+    onClaim,
+    onDeliver,
+    onRefresh,
+  });
 
   if (loading) {
     return (
@@ -665,24 +709,17 @@ export function EditorMarketplaceBoard({
             ))}
           </Section>
 
-          <Section
-            testId="editor-marketplace-claimed"
-            title="Your active jobs"
-            count={claimed.length}
-            emptyIcon={FileVideo}
-            emptyText="You have not claimed anything yet. Claim a job above to start editing."
-          >
-            {claimed.map((r) => (
-              <ClaimedRow
-                key={r.id}
-                request={r}
-                now={clock}
-                state={rowState[r.id] ?? {}}
-                onOpen={() => setOpenJobId(r.id)}
-              />
-            ))}
-          </Section>
+          {/* ⚠️ "YOUR ACTIVE JOBS" IS NOT RENDERED HERE ANY MORE. Owner, after
+              seeing this page report "2 of 6 active jobs" while /editor/queue
+              reported "MY ACTIVE EDITS (0)": *"que shows both of them"*. The
+              editor's work in flight — assigned Drive edits AND claimed
+              marketplace jobs — now lives in one place, /editor/queue, in two
+              clearly separated sections. See `EditorClaimedJobsPanel`.
 
+              This page is the POOL: what you can take. The capacity strip stays
+              because it is a constraint on CLAIMING, which is what happens
+              here — it is the reason a Claim button is disabled, not a summary
+              of work done elsewhere. */}
           {delivered.length > 0 && (
             <Section
               testId="editor-marketplace-delivered"
@@ -735,6 +772,180 @@ export function EditorMarketplaceBoard({
         />
       )}
     </div>
+  );
+}
+
+/**
+ * ═══ THE MARKETPLACE HALF OF /editor/queue ═════════════════════════════════
+ * Owner: *"que shows both of them"*. This renders the editor's CLAIMED
+ * `EditRequest` rows — plus the job slide-out and the whole delivery flow — as
+ * ONE SECTION of the queue page, beside (never mixed into) the assigned
+ * `EditTask` pool.
+ *
+ * ⚠️ TWO SECTIONS, TWO QUERIES, TWO ROW COMPONENTS — and no shared row
+ * renderer. That separation is the entire reason this was safe to do:
+ *
+ *   ASSIGNED (`EditTask`)     delivered by dropping a file in the creator's
+ *                             Drive READY folder. Money-free. CANNOT be taken
+ *                             back from the editor on a timer.
+ *   MARKETPLACE (`EditRequest`) delivered by presigned upload, here. The
+ *                             creator paid 4 credits, and a Q14 delivery
+ *                             timeout CAN cancel it out from under the editor
+ *                             and refund them.
+ *
+ * That asymmetry is made visible rather than smoothed over: only these rows
+ * carry `Countdown`, because only these rows have a clock that can take the
+ * work away. A cosmetic countdown on an assigned row, added to make the two
+ * sections look symmetrical, would be a lie about what happens at zero.
+ *
+ * ⚠️ IT OWNS NO TRANSPORT. `useEditorRequests` (EditorMarketplaceView.tsx)
+ * supplies both this and the pool board from ONE fetch of
+ * `/api/editor/requests`, which is what stops this section's row count and the
+ * marketplace's capacity strip drifting apart — the exact mismatch the owner
+ * reported.
+ */
+export function EditorClaimedJobsPanel({
+  rows,
+  capacity,
+  loading = false,
+  loadError = null,
+  onDeliver,
+  onLoadAssets,
+  onRefresh,
+  now,
+}: {
+  rows: EditorRequestDto[];
+  /** The SERVER's count. Shown here so this page and the marketplace's strip
+   *  quote the same numerator, from the same payload. */
+  capacity?: EditorCapacityDto;
+  loading?: boolean;
+  loadError?: string | null;
+  onDeliver?: EditorMarketplaceBoardProps["onDeliver"];
+  onLoadAssets?: (id: string) => Promise<EditorAssetBundleDto | null>;
+  onRefresh?: () => void;
+  now?: Date;
+}) {
+  const clock = now ?? new Date();
+  const { openJobId, setOpenJobId, rowState, deliver } = useJobBoard({
+    onDeliver,
+    onRefresh,
+  });
+  const openJob = openJobId === null
+    ? null
+    : (rows.find((r) => r.id === openJobId) ?? null);
+
+  return (
+    <section data-testid="editor-queue-marketplace" className="flex flex-col gap-3">
+      <div>
+        <h2 className="font-mono text-micro uppercase text-themed-muted">
+          Marketplace jobs <span className="tabular-nums">({rows.length})</span>
+        </h2>
+        <p className="mt-1.5 max-w-2xl text-body-sm text-themed-muted">
+          Jobs you claimed from the{" "}
+          <Link
+            href="/editor/marketplace"
+            className="font-medium text-[var(--color-primary)] hover:underline"
+          >
+            editing marketplace
+          </Link>
+          . You deliver these by uploading the finished cut here, and each one
+          has a deadline: miss it and the job returns to the pool and the
+          creator is refunded.
+          {capacity && (
+            <>
+              {" "}
+              <span
+                data-testid="editor-queue-marketplace-capacity"
+                data-active-claims={capacity.activeClaims}
+                data-max-active-claims={capacity.maxActiveClaims}
+                className="font-mono tabular-nums"
+              >
+                {capacity.activeClaims} of {capacity.maxActiveClaims} active jobs.
+              </span>
+            </>
+          )}
+        </p>
+      </div>
+
+      {loadError && (
+        <div
+          data-testid="editor-queue-marketplace-error"
+          className="flex items-start gap-2 border border-[var(--color-danger)] px-4 py-3 text-body-sm text-[var(--color-danger)]"
+        >
+          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+          <span>{loadError}</span>
+        </div>
+      )}
+
+      {loading ? (
+        <div
+          data-testid="editor-queue-marketplace-loading"
+          className="surface-card flex items-center justify-center p-8"
+        >
+          <RippleLoader
+            variant="inline"
+            hideLabel
+            label="Loading your marketplace jobs"
+            size={24}
+          />
+        </div>
+      ) : rows.length === 0 ? (
+        // ⚠️ ITS OWN EMPTY STATE. "No assigned work" and "no claimed
+        // marketplace jobs" are DIFFERENT facts, and a single page-level empty
+        // message would hide which half is empty — an editor with four Drive
+        // edits and no marketplace jobs must not be told they have no work.
+        <div
+          data-testid="editor-queue-marketplace-empty"
+          className="surface-card flex items-center gap-3 p-5 text-body-sm text-themed-muted"
+        >
+          <FileVideo className="h-5 w-5 shrink-0" aria-hidden="true" />
+          You have not claimed any marketplace jobs.{" "}
+          <Link
+            href="/editor/marketplace"
+            className="font-medium text-[var(--color-primary)] hover:underline"
+          >
+            Browse the open pool
+          </Link>
+        </div>
+      ) : (
+        rows.map((r) => (
+          <ClaimedRow
+            key={r.id}
+            request={r}
+            now={clock}
+            state={rowState[r.id] ?? {}}
+            onOpen={() => setOpenJobId(r.id)}
+          />
+        ))
+      )}
+
+      {openJob && (
+        <EditorJobSlideout
+          request={openJob}
+          now={clock}
+          state={rowState[openJob.id] ?? {}}
+          // No claiming happens on this page — these rows are already yours —
+          // so a full/empty capacity here would change nothing. The fallback is
+          // still the CLOSED one, on the same fail-closed reasoning as the
+          // board's.
+          capacity={
+            capacity ?? {
+              activeClaims: DEFAULT_MAX_ACTIVE_CLAIMS,
+              maxActiveClaims: DEFAULT_MAX_ACTIVE_CLAIMS,
+              atCapacity: true,
+            }
+          }
+          onClose={() => setOpenJobId(null)}
+          onClaim={() => {}}
+          onDeliver={(file, note, options) =>
+            deliver(openJob.id, file, note, options)
+          }
+          onLoadAssets={onLoadAssets}
+          claimable={false}
+          deliverable={Boolean(onDeliver)}
+        />
+      )}
+    </section>
   );
 }
 

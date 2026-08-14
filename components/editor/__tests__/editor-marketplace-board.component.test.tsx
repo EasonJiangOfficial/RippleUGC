@@ -15,10 +15,14 @@
  */
 import { afterEach, beforeEach, describe, it, expect, vi } from "vitest";
 import { render, screen, within, waitFor, fireEvent } from "@testing-library/react";
-import { EditorMarketplaceBoard } from "@/components/editor/EditorMarketplaceBoard";
+import {
+  EditorClaimedJobsPanel,
+  EditorMarketplaceBoard,
+} from "@/components/editor/EditorMarketplaceBoard";
 import {
   AT_CAPACITY_QUEUE,
   CLAIMED_ONLY_QUEUE,
+  MY_CLAIMED,
   DELIVERED_ONLY_QUEUE,
   EMPTY_QUEUE,
   INACTIVE_QUEUE,
@@ -160,6 +164,25 @@ describe("Q12.2 — claiming, and losing the race", () => {
 
 // ═══════════════════════════════════════════════════════════════════════════
 /**
+ * ⚠️ CLAIMED JOBS MOVED OFF THIS PAGE ENTIRELY. Owner: *"que shows both of
+ * them"* — /editor/queue is now the one place for work in flight, so
+ * `EditorClaimedJobsPanel` renders these rows there, beside the assigned Drive
+ * pool. Same card, same slide-out, same upload; different page.
+ */
+function renderClaimedPanel(
+  props: Partial<Parameters<typeof EditorClaimedJobsPanel>[0]> = {},
+) {
+  return render(
+    <EditorClaimedJobsPanel
+      rows={CLAIMED_ONLY_QUEUE.claimed}
+      capacity={CLAIMED_ONLY_QUEUE.capacity}
+      now={NOW}
+      {...props}
+    />,
+  );
+}
+
+/**
  * ⚠️ THE DELIVER PANEL MOVED INTO THE SLIDE-OUT and is no longer on the card.
  * Owner's ask was a slide-out with *"a place to upload the final video"*, and
  * shipping the panel in BOTH places would have meant two upload affordances to
@@ -174,7 +197,7 @@ function openDeliverPanel() {
 
 describe("the deliver flow", () => {
   it("Deliver stays inert until a file is attached", () => {
-    renderBoard({ queue: CLAIMED_ONLY_QUEUE, onDeliver: vi.fn() });
+    renderClaimedPanel({ onDeliver: vi.fn() });
     openDeliverPanel();
     const button = screen.getByTestId("editor-deliver-button") as HTMLButtonElement;
     expect(button.disabled).toBe(true);
@@ -182,7 +205,7 @@ describe("the deliver flow", () => {
 
   it("passes the chosen file and the note through to the caller", async () => {
     const onDeliver = vi.fn(async () => ({ ok: true, status: 200 }));
-    renderBoard({ queue: CLAIMED_ONLY_QUEUE, onDeliver });
+    renderClaimedPanel({ onDeliver });
     openDeliverPanel();
 
     const file = new File(["cut"], "final-cut.mp4", { type: "video/mp4" });
@@ -214,7 +237,7 @@ describe("the deliver flow", () => {
         status: 200,
       }),
     );
-    renderBoard({ queue: CLAIMED_ONLY_QUEUE, onDeliver });
+    renderClaimedPanel({ onDeliver });
     openDeliverPanel();
 
     const file = new File(["cut"], "final-cut.mp4", { type: "video/mp4" });
@@ -229,7 +252,7 @@ describe("the deliver flow", () => {
 
   it("confirms delivery in place, and stops offering the form again", async () => {
     const onDeliver = vi.fn(async () => ({ ok: true, status: 200 }));
-    renderBoard({ queue: CLAIMED_ONLY_QUEUE, onDeliver });
+    renderClaimedPanel({ onDeliver });
     openDeliverPanel();
 
     fireEvent.change(screen.getByTestId("editor-deliver-file"), {
@@ -252,7 +275,7 @@ describe("the deliver flow", () => {
   });
 
   it("a past-due claim says it is about to go back to the pool", () => {
-    renderBoard();
+    renderClaimedPanel({ rows: MY_CLAIMED });
     const deadlines = screen
       .getAllByTestId("editor-delivery-deadline")
       .map((n) => n.textContent ?? "");
@@ -295,11 +318,11 @@ describe("scope and empty states", () => {
         /no open jobs right now/i,
       ),
     ).toBeTruthy();
-    expect(
-      within(screen.getByTestId("editor-marketplace-claimed")).getByText(
-        /you have not claimed anything yet/i,
-      ),
-    ).toBeTruthy();
+    // ⚠️ NO CLAIMED SECTION IS ASSERTED HERE ANY MORE — it is not on this page.
+    // Its own empty state ("You have not claimed any marketplace jobs") lives
+    // on /editor/queue and is covered by
+    // editor-queue-two-sections.component.test.tsx.
+    expect(screen.queryByTestId("editor-marketplace-claimed")).toBeNull();
     // Nothing to show ⇒ no retrospective sections at all.
     expect(screen.queryByTestId("editor-marketplace-lapsed")).toBeNull();
     expect(screen.queryByTestId("editor-marketplace-delivered")).toBeNull();
@@ -477,14 +500,16 @@ describe("the creator's scheduled time and the binding deadline", () => {
   });
 
   it("when the creator's time is TIGHTER than the SLA, the row says the post time binds", () => {
-    renderBoard({ queue: CLAIMED_ONLY_QUEUE });
+    // A claimed row — so it renders through the queue page's panel now.
+    renderClaimedPanel();
     const binding = screen.getByTestId("editor-binding-deadline");
     expect(binding).toHaveAttribute("data-binding", "SCHEDULED");
     expect(binding.textContent).toMatch(/creator's post time comes first/i);
   });
 
   it("⚠️ a PASSED post time says HELD, never 'expired' — the job is still worth finishing", () => {
-    renderBoard({ queue: POPULATED_QUEUE });
+    // r5 carries the passed post time, and it is a CLAIMED row.
+    renderClaimedPanel({ rows: MY_CLAIMED });
     const past = screen
       .getAllByTestId("editor-scheduled-time")
       .find((l) => /that time has passed/i.test(l.textContent ?? ""));
