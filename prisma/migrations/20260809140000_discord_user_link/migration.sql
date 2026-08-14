@@ -28,11 +28,20 @@
 -- (prisma/__tests__/rls-new-table-guard.test.ts) does not apply: "User" is a
 -- baseline table and already has row-level security enabled.
 --
--- WRITTEN, NOT APPLIED (no database is reachable from this worktree).
+-- ⚠️ CORRECTED 2026-08-13: made idempotent (IF NOT EXISTS on both the ADD
+-- COLUMN clauses and the index), matching the sibling migration
+-- 20260803090000_discord_member_provisioning. That file ALSO adds
+-- "User"."discordUserId"/"discordLinkedAt" (it sorts BEFORE this one, so it
+-- applies first), which made this file's original unconditional ADD COLUMN
+-- fail with 42701 "column already exists" on any empty-database replay —
+-- caught by replaying all 96 migrations against a disposable Postgres. This
+-- branch has never been pushed anywhere (`git ls-remote --heads origin` has
+-- no ripple-v2-hyper-credits branch), so editing history here carries no
+-- checksum-drift risk beyond developers' own local databases.
 
 -- AlterTable
-ALTER TABLE "User" ADD COLUMN     "discordUserId" TEXT,
-ADD COLUMN     "discordLinkedAt" TIMESTAMP(3);
+ALTER TABLE "User" ADD COLUMN IF NOT EXISTS "discordUserId" TEXT,
+ADD COLUMN IF NOT EXISTS "discordLinkedAt" TIMESTAMP(3);
 
 -- CreateIndex
-CREATE UNIQUE INDEX "User_discordUserId_key" ON "User"("discordUserId");
+CREATE UNIQUE INDEX IF NOT EXISTS "User_discordUserId_key" ON "User"("discordUserId");
