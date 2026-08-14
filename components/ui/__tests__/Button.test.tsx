@@ -120,3 +120,121 @@ describe("Button — what the resize must not regress", () => {
     expect(cls("Join")).toContain("whitespace-nowrap");
   });
 });
+
+/**
+ * DISABLED AND LOADING — the 2026-08-14 lane.
+ *
+ * All four variants ended in `disabled:opacity-50`. One opacity on the whole
+ * element multiplies fill and label TOGETHER, so the label does not dim, it
+ * vanishes: the disabled "Continue" on /review/harness/batch-plan measured
+ * 1.43:1 light / 1.78:1 dark against ~5.5:1 for every other muted string on
+ * the same page. And because `isLoading` rides the same `disabled` attribute,
+ * every loading button in the app — and every button the impersonation
+ * read-only gate blocks — was faded the same way.
+ */
+describe("Button — disabled is a recipe, loading is not disabled", () => {
+  const ALL = ["primary", "secondary", "ghost", "danger"] as const;
+
+  it("never fades the whole control — no variant carries disabled:opacity-50", () => {
+    render(
+      <>
+        {ALL.map((v) => (
+          <Button key={v} variant={v} disabled>
+            {v}
+          </Button>
+        ))}
+      </>,
+    );
+    for (const v of ALL) {
+      expect(cls(v), `${v} must not fade`).not.toContain("disabled:opacity-50");
+    }
+  });
+
+  it("gives a disabled button an explicit fill AND label, not a fade", () => {
+    render(
+      <>
+        {ALL.map((v) => (
+          <Button key={v} variant={v} disabled>
+            {v}
+          </Button>
+        ))}
+      </>,
+    );
+    for (const v of ALL) {
+      // The `!` is load-bearing on primary: `.light .glass-button-primary:disabled`
+      // in globals.css is a 2-class selector and outranks a plain utility.
+      expect(cls(v), `${v} fill`).toContain(
+        "disabled:!bg-[var(--surface-secondary)]",
+      );
+      expect(cls(v), `${v} label`).toContain(
+        "disabled:!text-[var(--glass-text-muted)]",
+      );
+      expect(cls(v), `${v} cursor`).toContain("disabled:cursor-not-allowed");
+    }
+  });
+
+  it("keeps a LOADING button live-looking: busy, blocked, and never greyed", () => {
+    render(
+      <Button isLoading>Save changes</Button>,
+    );
+    const btn = screen.getByRole("button", { name: /Save changes/ });
+    // Still blocks the second click — from the mouse and the keyboard.
+    expect(btn).toBeDisabled();
+    expect(btn).toHaveAttribute("aria-busy", "true");
+    // …but must NOT wear the disabled recipe, or "saving" reads as "broken".
+    expect(btn.className).not.toContain("disabled:!bg-[var(--surface-secondary)]");
+    expect(btn.className).not.toContain("disabled:!text-[var(--glass-text-muted)]");
+    // Primary re-asserts the live fill over globals.css's `:disabled` rule.
+    expect(btn.className).toContain("disabled:!bg-[var(--color-primary)]");
+  });
+
+  it("does not mark a plain disabled button busy", () => {
+    render(<Button disabled>Continue</Button>);
+    expect(screen.getByRole("button", { name: "Continue" })).not.toHaveAttribute(
+      "aria-busy",
+    );
+  });
+});
+
+describe("Button — a 44px touch floor that cannot reach the desktop", () => {
+  // The owner's 2026-08-08 h-8/h-9/h-11 desktop scale is fixed. `pointer: coarse`
+  // is the correct lever precisely because no desktop viewport matches it at any
+  // width, and `min-height` beats `height` so h-8 renders 44px under a finger.
+  it("floors sm / md / icon at 44px on a coarse pointer only", () => {
+    render(
+      <>
+        <Button size="sm">a</Button>
+        <Button size="md">b</Button>
+        <Button size="lg">c</Button>
+        <Button size="icon" aria-label="d" />
+      </>,
+    );
+    for (const name of ["a", "b", "d"]) {
+      expect(cls(name), `${name} touch floor`).toContain(
+        "[@media(pointer:coarse)]:min-h-11",
+      );
+    }
+    // `icon` must stay square, not become a 36x44 rectangle.
+    expect(cls("d")).toContain("[@media(pointer:coarse)]:min-w-11");
+    // `lg` is already 44px; a floor there would be noise.
+    expect(cls("c")).not.toContain("min-h-11");
+  });
+
+  it("leaves the desktop heights and the type step exactly where they were", () => {
+    render(
+      <>
+        <Button size="sm">a</Button>
+        <Button size="md">b</Button>
+        <Button size="lg">c</Button>
+        <Button size="icon" aria-label="d" />
+      </>,
+    );
+    expect(cls("a")).toContain("h-8");
+    expect(cls("b")).toContain("h-9");
+    expect(cls("c")).toContain("h-11");
+    expect(cls("d")).toContain("h-9");
+    for (const n of ["a", "b", "c", "d"]) {
+      expect(cls(n)).toContain("text-control");
+    }
+  });
+});
