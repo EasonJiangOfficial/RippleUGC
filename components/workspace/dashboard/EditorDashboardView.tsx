@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import { useSession } from "next-auth/react";
 import {
@@ -96,7 +96,26 @@ export function EditorDashboardView({ initialData = null }: EditorDashboardViewP
     if (item.post) setSelectedPost(item.post);
   }, []);
 
+  /**
+   * ⛳ LAST-WRITE-WINS GUARD. `load` is re-created per `period` and re-fired by
+   * the effect below, so switching 7d -> 30d -> 90d quickly puts three fetches
+   * in flight at once. Responses are NOT ordered: a slow 7-day reply can land
+   * after the 90-day one and repaint the page with 7-day numbers under a "90
+   * days" selection.
+   *
+   * That is the SAME defect class as the mislabelled earnings tile this unit
+   * already fixed — the figure and the label disagreeing — so a stale-response
+   * guard is the other half of that fix, not a separate nicety. It also stops
+   * the setState-after-unmount that firing this and navigating away produced.
+   *
+   * A monotonic token beats an AbortController here: we want to IGNORE a stale
+   * reply, not cancel a request whose result may already be cached.
+   */
+  const loadToken = useRef(0);
+
   const load = useCallback(async () => {
+    const token = ++loadToken.current;
+    const isStale = () => token !== loadToken.current;
     setLoading(true);
     setError(null);
     try {
@@ -162,6 +181,7 @@ export function EditorDashboardView({ initialData = null }: EditorDashboardViewP
         };
       }
 
+      if (isStale()) return;
       setDashboard(dash);
       setStudents(studentList);
       // A new period fetch is a new activity list — start back at page 1
@@ -173,9 +193,14 @@ export function EditorDashboardView({ initialData = null }: EditorDashboardViewP
       );
       setEarnedCentsForPeriod(dash.earnedCentsForPeriod ?? 0);
     } catch (e) {
+      // A superseded request that fails must not paint an error over the
+      // newer period's good data.
+      if (isStale()) return;
       setError(e instanceof Error ? e.message : "Something went wrong");
     } finally {
-      setLoading(false);
+      // Only the newest request owns the spinner; an older one finishing must
+      // not clear it while the current fetch is still running.
+      if (!isStale()) setLoading(false);
     }
   }, [period]);
 

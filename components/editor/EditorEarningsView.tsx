@@ -53,7 +53,7 @@
  * is on file — the thing they actually need to check — without the full address
  * sitting in a screenshot, a screen-share, or a support thread.
  */
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Card } from "@/components/shadcn/card";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
 
@@ -176,9 +176,33 @@ export function EditorEarningsView() {
     void load();
   }, [load]);
 
+  /**
+   * ⛳ The 8s auto-dismiss timer used to be fire-and-forget. Two defects:
+   *   1. it fired `setBanner` after unmount — and the most likely moment to
+   *      leave this page is right after requesting a withdrawal, which is
+   *      exactly when a banner is showing;
+   *   2. banners STACKED their timers, so an older one could clear a NEWER
+   *      message early. On a money screen that means the confirmation of a
+   *      real request can vanish a second after it appears.
+   * One ref holds the live timer: a new banner cancels the previous one, and
+   * the effect below cancels whatever is outstanding on unmount.
+   */
+  const bannerTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(
+    () => () => {
+      if (bannerTimer.current) clearTimeout(bannerTimer.current);
+    },
+    [],
+  );
+
   function showBanner(message: string) {
+    if (bannerTimer.current) clearTimeout(bannerTimer.current);
     setBanner(message);
-    setTimeout(() => setBanner(null), 8000);
+    bannerTimer.current = setTimeout(() => {
+      bannerTimer.current = null;
+      setBanner(null);
+    }, 8000);
   }
 
   async function saveDestination(e: React.FormEvent) {
