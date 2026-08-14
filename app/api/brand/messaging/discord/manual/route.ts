@@ -39,6 +39,15 @@ const DISCORD_API = "https://discord.com/api/v10";
 /** Same permissions integer as the OAuth start route (app/api/oauth/discord). */
 const BOT_PERMISSIONS = "19456";
 
+/**
+ * Same scope as the OAuth start route (app/api/oauth/discord) — `bot` joins
+ * the guild, `applications.commands` registers its slash commands. Dropping
+ * either reproduces the 2026-08-10 bug: the bot posts fine but the command
+ * picker is empty. Encoded by hand where used below (%20, per Discord's docs)
+ * rather than via URLSearchParams.set(), which encodes the space as `+`.
+ */
+const DISCORD_BOT_SCOPE = "bot applications.commands";
+
 /** Discord snowflake: 17–20 digits. */
 const SNOWFLAKE_RE = /^\d{17,20}$/;
 
@@ -55,10 +64,10 @@ function buildInviteUrl(guildId?: string): string | null {
 
   const url = new URL("https://discord.com/oauth2/authorize");
   url.searchParams.set("client_id", clientId);
-  url.searchParams.set("scope", "bot");
   url.searchParams.set("permissions", BOT_PERMISSIONS);
   if (guildId) url.searchParams.set("guild_id", guildId);
-  return url.toString();
+  // Appended by hand (not .set()) so the space is %20, not URLSearchParams' `+`.
+  return `${url.toString()}&scope=${encodeURIComponent(DISCORD_BOT_SCOPE)}`;
 }
 
 /** Strip whitespace and surrounding quotes/backticks from a pasted id. */
