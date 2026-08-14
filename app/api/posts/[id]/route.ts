@@ -1104,25 +1104,60 @@ function concurrentPublishConflictResponse(): NextResponse {
  * `recoverOverdueScheduledPosts` would then publish for free.
  *
  * ═══ WHAT IS AND IS NOT COMPENSATED ════════════════════════════════════════
- * Two conditions, and BOTH are needed — either one alone is a fresh money bug:
+ * Settlement is attempted on EVERY exit — a `res.ok` 200 no longer buys a
+ * free pass. `canEnqueue` (the block that actually places the row on a rail,
+ * ~1,900 lines below) gates on SEVEN conditions, and `!res.ok` only ever
+ * covered the paths where one of them made the handler THROW or 4xx.
+ * Nothing previously covered a request that satisfied every OTHER guard,
+ * returned 200, and still failed one of `canEnqueue`'s conditions — a
+ * `gainsVideo` PATCH with `effectiveScheduledAt` left `undefined` was exactly
+ * that shape (fixed narrowly below; this receipt is the general form so the
+ * next unnamed condition doesn't reopen the same hole).
  *
- *   1. THE REQUEST FAILED (non-2xx, or threw). A 2xx means the handler did what
- *      was asked. That is not always a rail: an approval-gated finalize is
- *      charged here ON PURPOSE and deliberately reaches no rail (`canEnqueue` is
- *      gated on `!reHoldForApproval`), because `handleApprovalDecision` mints
- *      the handoff later and does not re-charge a post that already paid.
- *      Refunding that post buys the creator a premium delivery for nothing.
- *   2. THE ROW REACHED NO RAIL. Enforced inside
- *      `refundUnplaceableScheduledPost`, which re-reads `publishHandoff`
- *      through the global client — committed state, never a stale snapshot.
- *      A 4xx raised after the marker landed refunds nothing.
+ * Settlement is always SAFE to attempt, because `refundUnplaceableScheduledPost`
+ * re-derives "did it actually land" from the committed row (`publishHandoff`),
+ * never from the response — so calling it on a row that DID reach the Sheet is
+ * a verified no-op. The one thing it CANNOT know on its own is that a
+ * railless, charged, 200-returning row was left that way ON PURPOSE:
+ *
+ *   · `isTutorialPost` — never reaches this receipt at all (`promotesToPublishable`
+ *     excludes tutorial rows from the charge outright), listed here only so the
+ *     guard is a complete mirror of `canEnqueue`'s own exclusions.
+ *   · `reHoldForApproval` — charged on purpose, placed later by the brand's
+ *     `/approve` → `handleApprovalDecision`, which does NOT re-charge a post
+ *     that already paid. Refunding here would make that later call see
+ *     "unpaid" and either re-bill (double the ledger churn for one delivery)
+ *     or, worse, hand out a premium rail nothing currently billed.
+ *   · `releaseFromHold` — has its OWN charge + placement, resolved and
+ *     committed together under the row's `FOR UPDATE` lock a few hundred
+ *     lines below (see that block). By the time this handler returns, that
+ *     block has already either placed the row or left it in a state a NAMED
+ *     mechanism owns (`recoverPendingSheetHandoffs` for a pending Sheet
+ *     write, the re-hold rollback, or the overdue sweep for a dropped queue
+ *     job). Settling again here would double-refund a charge that block
+ *     already accounted for.
+ *
+ * `receipt.legitimatelyDeferred` is set ONCE, after all three are known
+ * (`patchHandler` computes them in order: `reHoldForApproval`, then
+ * `releaseFromHold`, then `isTutorialPost`), and is consulted ONLY on the
+ * `res.ok` branch — a non-2xx or a throw still settles unconditionally,
+ * matching the pre-existing behaviour exactly (a deferred charge that then
+ * hits an unrelated later error is not this invariant's concern; the row's
+ * `publishHandoff` gate is what keeps that safe too).
  *
  * And the charge must be THIS REQUEST'S: `recordScheduledPostPublishable`
  * reports `{ charged }`, so an "already paid" no-op never arms the receipt.
- * Without that, a failure here would refund a debit some earlier, still-live
+ * Without that, settling here would refund a debit some earlier, still-live
  * delivery is carrying.
  */
-type PromotionChargeReceipt = { refundIfUnplaced?: () => Promise<void> };
+type PromotionChargeReceipt = {
+  refundIfUnplaced?: () => Promise<void>;
+  // ⛳ See the docblock above. Defaults to falsy (undefined), which is the
+  // FAIL-SAFE direction: an exit this file's author never anticipated still
+  // gets settlement attempted, and `refundUnplaceableScheduledPost`'s own row
+  // read is what keeps that a no-op when the row actually did land.
+  legitimatelyDeferred?: boolean;
+};
 
 async function settlePromotionCharge(
   receipt: PromotionChargeReceipt,
@@ -3145,6 +3180,15 @@ async function patchHandler(
     typeof updated.description === "string" &&
     updated.description.startsWith("[Tutorial] ");
 
+  // ⛳ THE BOUNDARY INVARIANT'S ONLY EXCEPTION LIST — see `PromotionChargeReceipt`
+  // at the top of this file. `reHoldForApproval` and `releaseFromHold` are both
+  // known by now (computed above); `isTutorialPost` just landed. All three name
+  // an EXISTING mechanism that places (or intentionally never places) a charged
+  // post — everything else that can leave `canEnqueue` false below is, by
+  // construction, something `settlePromotionCharge` should attempt to unwind.
+  receipt.legitimatelyDeferred =
+    isTutorialPost || reHoldForApproval || releaseFromHold;
+
   // Auto Feedback re-hold (Codex F2): when a re-queue RE-ENTERED
   // PENDING_APPROVAL (reHoldForApproval), the post is HELD again — it must NOT
   // get a publish job here (canEnqueue is gated below), and the targets are
@@ -4085,6 +4129,16 @@ async function patchHandler(
  * INSIDE the JSON boundary, not outside it, so a throw is settled BEFORE the
  * boundary converts it into a 500 — otherwise a 500 would look like a response
  * this wrapper never saw and the credits would stay taken.
+ *
+ * ⛔ NOT `if (!res.ok)` ANY MORE. A 200 is not proof of a rail — `canEnqueue`
+ * (~1,900 lines into `patchHandler`) gates placement on seven conditions, and
+ * a request can clear every OTHER guard in the handler, satisfy none of the
+ * three named `legitimatelyDeferred` exceptions, and still return 200 with
+ * the row parked on neither rail (the recorded `gainsVideo` defect was one
+ * instance of this shape; `canEnqueue`'s other conditions are the same class
+ * of bug waiting to happen). Settlement now runs on EVERY exit and is a
+ * verified no-op whenever the row actually landed or was legitimately
+ * deferred — see the docblock above `PromotionChargeReceipt`.
  */
 export const PATCH = routeHandler(
   "posts/[id] PATCH",
@@ -4092,10 +4146,9 @@ export const PATCH = routeHandler(
     const receipt: PromotionChargeReceipt = {};
     try {
       const res = await patchHandler(req, ctx, receipt);
-      // ⛔ `res.ok` (2xx), NOT "did the marker land". A 200 that deliberately
-      // leaves the post HELD for approval is not an overcharge — it is placed
-      // later by `handleApprovalDecision`, which does not re-charge a paid post.
-      if (!res.ok) await settlePromotionCharge(receipt);
+      if (!res.ok || !receipt.legitimatelyDeferred) {
+        await settlePromotionCharge(receipt);
+      }
       return res;
     } catch (err) {
       await settlePromotionCharge(receipt);

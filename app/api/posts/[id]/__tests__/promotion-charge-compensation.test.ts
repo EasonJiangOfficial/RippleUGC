@@ -681,3 +681,184 @@ describe("the recorded defect — a gains-video promotion succeeds (200) but rea
     expect(netCharged()).toBe(PREMIUM_PER_PLATFORM);
   });
 });
+
+/**
+ * ⛳ THE BOUNDARY INVARIANT (2026-08-13) — Codex correctly flagged that the
+ * `gainsVideo` fix above patches exactly ONE of `canEnqueue`'s SEVEN
+ * conditions (`Boolean(effectiveScheduledAt)`), and only for the shape that
+ * was reported. `canEnqueue` (route.ts ~3782) is:
+ *
+ *   !isTutorialPost && !reHoldForApproval && !releaseFromHold &&
+ *   Boolean(effectiveScheduledAt) &&
+ *   (updated.status === "SCHEDULED" || isReschedule) &&
+ *   Boolean(updated.videoId) &&
+ *   (targetCount > 0)
+ *
+ * Every one of the other six is an untouched route to "charged, 200, no
+ * rail" for a request shape nobody has hit yet. Rather than patch condition
+ * 5, then 6, then 7 (the pattern that produced the `gainsVideo` bug in the
+ * first place), settlement now runs on EVERY exit — see
+ * `PromotionChargeReceipt` at the top of route.ts — and is a verified no-op
+ * whenever the row actually reached a rail OR one of the three NAMED
+ * mechanisms (`isTutorialPost`, `reHoldForApproval`, `releaseFromHold`) will
+ * place it later.
+ *
+ * The test below is a DIFFERENT instance of the SAME class the `gainsVideo`
+ * fix does not cover: condition 5 (`updated.status === "SCHEDULED" ||
+ * isReschedule`). `gainsVideo` has no `post.status` precondition of its own
+ * (only `post.videoId == null`), so a REJECTED row — never FAILED, so
+ * `isReschedule` is false too — that gains its first video keeps
+ * `updated.status === "REJECTED"` (nothing moves it), fails condition 5, and
+ * — pre-boundary-fix — was charged, 200'd, and stranded exactly like the
+ * recorded defect, except the a7a6e90a `gainsVideo` fallback (which is
+ * itself gated on `updated.status === "SCHEDULED"`) does not reach it.
+ */
+describe("the boundary invariant — settlement runs on every exit, not just !res.ok (2026-08-13)", () => {
+  it("gainsVideo on a REJECTED (non-SCHEDULED, non-FAILED) row: charged, 200, no rail — refunded", async () => {
+    currentRow = draftRow({ status: "REJECTED", videoId: null });
+    targets = [
+      {
+        id: "pt-1",
+        status: "REJECTED",
+        connectedAccountId: "acct-1",
+        connectedAccount: {
+          id: "acct-1",
+          platform: "INSTAGRAM",
+          username: "creator",
+        },
+      },
+    ];
+    const res = await PATCH(makeReq({ videoId: "vid-1" }), { params });
+
+    expect(res.status).toBe(200);
+    // The charge committed...
+    expect(entriesFor("DEBIT")).toHaveLength(1);
+    // ...the row reached NEITHER rail (condition 5 of `canEnqueue` failed:
+    // "REJECTED" is neither SCHEDULED nor a reschedule)...
+    expect(currentRow.publishJobId).toBeNull();
+    expect(currentRow.publishHandoff).toBeNull();
+    // ...and this is not a tutorial post, not held for approval, and not a
+    // release — none of the three named deferrals apply, so the boundary
+    // invariant must give the credits back rather than leave a paid,
+    // railless post for the overdue sweep alone to find.
+    expect(entriesFor("REFUND")).toHaveLength(1);
+    expect(netCharged()).toBe(0);
+    const acct = await fp.client.creditAccount.findUnique({
+      where: { userId: USER_ID },
+    });
+    expect(acct!.balanceCredits.toNumber()).toBe(MAX_CREDITS);
+  });
+
+  it("does not double-charge on a retry after the refund", async () => {
+    currentRow = draftRow({ status: "REJECTED", videoId: null });
+    targets = [
+      {
+        id: "pt-1",
+        status: "REJECTED",
+        connectedAccountId: "acct-1",
+        connectedAccount: {
+          id: "acct-1",
+          platform: "INSTAGRAM",
+          username: "creator",
+        },
+      },
+    ];
+    const res1 = await PATCH(makeReq({ videoId: "vid-1" }), { params });
+    expect(res1.status).toBe(200);
+    expect(entriesFor("DEBIT")).toHaveLength(1);
+    expect(entriesFor("REFUND")).toHaveLength(1);
+    expect(netCharged()).toBe(0);
+
+    // The row is still REJECTED with a video now, so `gainsVideo` is false on
+    // a retry (`post.videoId` is no longer null) — an unrelated edit must not
+    // re-fire the promotion charge on a post that already net-refunded.
+    const res2 = await PATCH(makeReq({ description: "tweaked caption" }), {
+      params,
+    });
+    expect(res2.status).toBe(200);
+    expect(entriesFor("DEBIT")).toHaveLength(1);
+    expect(entriesFor("REFUND")).toHaveLength(1);
+    expect(netCharged()).toBe(0);
+  });
+});
+
+/**
+ * ⛳ THE THREE NAMED EXCEPTIONS — proof that the unconditional settlement
+ * above does NOT reach into the legitimate deferrals `PromotionChargeReceipt`
+ * carves out. Each names the mechanism that owns placement instead.
+ */
+describe("the three legitimate deferrals stay untouched under unconditional settlement (2026-08-13)", () => {
+  it("isTutorialPost: never even reaches the charge — zero ledger entries, no rail", async () => {
+    // `isExistingTutorialPost` (route.ts ~1239) 403s a tutorial post BEFORE the
+    // promotion charge for any edit that could make it real (videoId,
+    // postToAccountIds, scheduledAt, status). The receipt is never armed —
+    // `canEnqueue`'s own `!isTutorialPost` gate is defence-in-depth for a
+    // charge that structurally cannot happen through this seam.
+    currentRow = draftRow({
+      description: "[Tutorial] Demo",
+      videoId: null,
+      status: "SCHEDULED",
+    });
+    targets = [];
+    const res = await PATCH(makeReq({ ...FINALIZE, premiumRail: true }), {
+      params,
+    });
+    expect(res.status).toBe(403);
+    expect(entriesFor("DEBIT")).toHaveLength(0);
+    expect(entriesFor("REFUND")).toHaveLength(0);
+  });
+
+  it("reHoldForApproval: the held draft-finalize charge is kept — handleApprovalDecision places it later", async () => {
+    // Same shape as the pre-existing "guard's guard" HELD test above, run
+    // again here to pin it against THIS change specifically: unconditional
+    // settlement must still skip a charge `receipt.legitimatelyDeferred`
+    // marks as held.
+    postNeedsApprovalMock.mockReturnValue(true);
+    const res = await PATCH(makeReq({ ...FINALIZE, premiumRail: true }), {
+      params,
+    });
+    expect(res.status).toBe(200);
+    expect(currentRow.status).toBe("PENDING_APPROVAL");
+    expect(currentRow.publishHandoff).toBeNull();
+    expect(currentRow.publishJobId).toBeNull();
+    expect(entriesFor("DEBIT")).toHaveLength(1);
+    expect(entriesFor("REFUND")).toHaveLength(0);
+    expect(netCharged()).toBe(PREMIUM_PER_PLATFORM);
+  });
+
+  it("releaseFromHold: its OWN charge + placement (route.ts ~3444) survive settlement — no refund", async () => {
+    // A PENDING_APPROVAL row, already carrying its video and targets (NOT
+    // gaining anything — `promotesToPublishable` is false here, so the ONLY
+    // charge in this request is the release block's own), moved off its
+    // approval-gating campaign onto a non-approval one.
+    currentRow = draftRow({
+      status: "PENDING_APPROVAL",
+      campaignId: "camp-held",
+      videoId: "vid-1",
+    });
+    targets = [
+      {
+        id: "pt-1",
+        status: "PENDING_APPROVAL",
+        connectedAccountId: "acct-1",
+        connectedAccount: {
+          id: "acct-1",
+          platform: "INSTAGRAM",
+          username: "creator",
+        },
+      },
+    ];
+    const res = await PATCH(makeReq({ campaignId: "camp-boosted" }), {
+      params,
+    });
+    expect(res.status).toBe(200);
+    expect(currentRow.status).toBe("SCHEDULED");
+    // Placed on the Sheet rail BY THE RELEASE BLOCK ITSELF, inside the same
+    // locked transaction as its charge — see the docblock at route.ts
+    // ~3295-3369.
+    expect(currentRow.publishHandoff).toBe("SHEET_PENDING");
+    expect(entriesFor("DEBIT")).toHaveLength(1);
+    expect(entriesFor("REFUND")).toHaveLength(0);
+    expect(netCharged()).toBe(PREMIUM_PER_PLATFORM);
+  });
+});
