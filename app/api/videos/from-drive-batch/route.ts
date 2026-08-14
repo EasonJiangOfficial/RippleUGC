@@ -46,7 +46,17 @@ const MAX_SCHEDULE_HORIZON_MS = 365 * 24 * 60 * 60 * 1000; // 1 year
 const fileSchema = z.object({
   driveFileId: z.string().regex(/^[a-zA-Z0-9_-]{10,80}$/, "Invalid Drive file ID"),
   filename: z.string().min(1),
-  description: z.string().max(2200).optional().default(""),
+  // ⛳ `[Tutorial] ` IS A SYSTEM-OWNED PREFIX HERE TOO (2026-08-14). This route
+  // never sets `premiumRail` (only `POST /api/posts`'s composer UI does), so
+  // `isPremiumRailIntent` never charges it despite `DRIVE_BATCH_IMPORT` being
+  // a chargeable origin — no money is at risk here. It could still MINT the
+  // prefix `PATCH /api/posts/[id]`'s tutorial guard and the cleanup janitor
+  // both treat as a fact about the row. Same rule, same message, as every
+  // other door.
+  description: z.string().max(2200).optional().default("").refine(
+    (val) => !val.startsWith("[Tutorial] "),
+    { message: "Captions cannot start with \"[Tutorial] \" — that prefix is reserved for the onboarding demo." },
+  ),
   hashtags: z.string().max(2200).optional(),
   scheduledAt: z.string().datetime(),
   campaignId: z.string().min(1),

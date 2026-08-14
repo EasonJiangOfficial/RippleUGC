@@ -99,8 +99,21 @@ const bodySchema = z.object({
   referenceVideoType: z.enum(["TREND_VIDEO", "PUBLIC_CREATOR_VIDEO"]).nullish(),
   referenceVideoSnapshot: z.unknown().nullish(),
   campaignId: z.string().max(255).nullish(),
-  title: z.string().max(300).nullish(),
-  caption: z.string().max(5000).nullish(),
+  // ⛳ `[Tutorial] ` IS A SYSTEM-OWNED PREFIX HERE TOO (2026-08-14). Neither
+  // field is charged toward a ScheduledPost — this request's own 4-credit
+  // EDIT debit is unrelated — but `addDeliveredEditToPlanner`
+  // (lib/editor/creator-requests.ts) writes `caption ?? title ?? ""` verbatim
+  // as the resulting planner row's `description`, and BOTH the PATCH
+  // promotion guard and the tutorial-cleanup janitor treat that prefix as a
+  // fact about the row. Same rule, same message, as every other door.
+  title: z.string().max(300).nullish().refine(
+    (val) => !val || !val.startsWith("[Tutorial] "),
+    { message: "Titles cannot start with \"[Tutorial] \" — that prefix is reserved for the onboarding demo." },
+  ),
+  caption: z.string().max(5000).nullish().refine(
+    (val) => !val || !val.startsWith("[Tutorial] "),
+    { message: "Captions cannot start with \"[Tutorial] \" — that prefix is reserved for the onboarding demo." },
+  ),
   notes: z.string().max(5000).nullish(),
   /**
    * SERVER-MINTED KEYS ONLY — the client sends nothing else about a file.

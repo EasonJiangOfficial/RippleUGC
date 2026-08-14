@@ -79,8 +79,24 @@ const createSchema = z.object({
   batchItemRef: z.string().min(1).max(128).optional(),
   videoId: z.string().min(1),
   // Caption is optional — a post may be published with no caption at all
-  // (empty string allowed). Only the length ceiling is enforced.
-  description: z.string().max(2200),
+  // (empty string allowed). Only the length ceiling is enforced beyond the
+  // system-owned prefix below.
+  //
+  // ⛳ `[Tutorial] ` IS A SYSTEM-OWNED PREFIX HERE TOO (2026-08-14 — MONEY).
+  // `PATCH /api/posts/[id]` already 400s any request that introduces this
+  // prefix (route.ts, "the two sources cannot diverge") — it is what freezes
+  // a tutorial row (`isExistingTutorialPost`) against real publishing/charging
+  // and what `POST /api/tutorial/cleanup` reads to find legacy demo data to
+  // delete. This door had zero tutorial awareness: a creator could POST a
+  // brand-new premium, boosted-campaign post captioned "[Tutorial] …", get
+  // charged normally at creation (nothing in `recordScheduledPostsCreated`
+  // reads the description), and the row would then be frozen by PATCH's guard
+  // and deleted outright by cleanup — charged, then deleted, no refund. Same
+  // rule as PATCH, same message, so the prefix is system-owned at every door.
+  description: z.string().max(2200).refine(
+    (val) => !val.startsWith("[Tutorial] "),
+    { message: "Captions cannot start with \"[Tutorial] \" — that prefix is reserved for the onboarding demo." },
+  ),
   script: z.string().max(5000).optional(),
   scheduledAt: z.string().datetime(), // ISO 8601
   accountIds: z.array(z.string()).min(1, "Select at least one account"),

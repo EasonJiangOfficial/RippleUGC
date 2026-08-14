@@ -149,8 +149,23 @@ const itemSchema = z.object({
    * cheapest possible thing this endpoint can do.
    */
   videoId: z.string().min(1).optional(),
-  /** The row's caption. Empty is fine; `lib/planner/post-title.ts` names it. */
-  description: z.string().max(2200).optional(),
+  /**
+   * The row's caption. Empty is fine; `lib/planner/post-title.ts` names it.
+   *
+   * ⛳ `[Tutorial] ` IS A SYSTEM-OWNED PREFIX HERE TOO (2026-08-14). This
+   * route is FREE at creation by shape (`BATCH_PLAN` is absent from
+   * `CHARGEABLE_SCHEDULE_ORIGINS` — see the header), so it cannot reproduce
+   * the "charged, no rail, no refund" money defect on its own. It could
+   * still MINT the prefix the PATCH promotion guard and the tutorial-cleanup
+   * janitor both treat as a fact about the row, permanently freezing a
+   * planner shell the creator can never finalize. Same rule, same message,
+   * as `POST /api/posts` and `PATCH /api/posts/[id]` — the prefix stays
+   * system-owned at every door, not just the chargeable ones.
+   */
+  description: z.string().max(2200).optional().refine(
+    (val) => val === undefined || !val.startsWith("[Tutorial] "),
+    { message: "Captions cannot start with \"[Tutorial] \" — that prefix is reserved for the onboarding demo." },
+  ),
   scheduledAt: z.string().datetime(),
   /**
    * ⛳ THIS ROW'S UGC DEAL, overriding the batch's (owner, 2026-08-10:
