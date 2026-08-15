@@ -67,6 +67,12 @@ import {
   countActiveClaims,
 } from "@/lib/editor/capacity";
 import {
+  EDITOR_ONBOARDING_BLOCKS_CLAIMING,
+  editorOnboardingRefusalMessage,
+  getEditorOnboardingRoadmap,
+  isEditorOnboardingComplete,
+} from "@/lib/editor/onboarding";
+import {
   acquireTrialSubsidyLock,
   assertTrialEditBudget,
 } from "@/lib/editor/trial-subsidy";
@@ -733,6 +739,13 @@ export const CLAIM_REFUSAL = {
   ALREADY_CLAIMED: "ALREADY_CLAIMED",
   /** The editor is already holding EDITOR_MAX_ACTIVE_CLAIMS jobs. */
   AT_CAPACITY: "AT_CAPACITY",
+  /**
+   * Owner, 2026-08-14: Discord + PayPal + a signed tax form come "before
+   * they're able to accept jobs". `lib/editor/onboarding.ts` is the one
+   * predicate; see `EDITOR_ONBOARDING_BLOCKS_CLAIMING` there for the on/off
+   * switch.
+   */
+  NOT_ONBOARDED: "NOT_ONBOARDED",
 } as const;
 
 export type ClaimRefusal = (typeof CLAIM_REFUSAL)[keyof typeof CLAIM_REFUSAL];
@@ -828,6 +841,23 @@ export async function claimEditRequest(
       message:
         "Your editor account is not active in the Ripple editing marketplace.",
     };
+  }
+
+  // ⚠️ THE ONBOARDING GATE — BEFORE the transaction, and OUTSIDE the lock: a
+  // refusal here touches nothing, exactly like the scope check above. See
+  // `lib/editor/onboarding.ts` for the flag and the three-step composition
+  // (Discord, PayPal destination, signed tax form). A client-side hidden
+  // button is NOT this gate — this is the one that actually refuses.
+  if (EDITOR_ONBOARDING_BLOCKS_CLAIMING) {
+    const onboarding = await getEditorOnboardingRoadmap(editorUserId);
+    if (!isEditorOnboardingComplete(onboarding)) {
+      return {
+        ok: false,
+        status: 403,
+        reason: CLAIM_REFUSAL.NOT_ONBOARDED,
+        message: editorOnboardingRefusalMessage(onboarding),
+      };
+    }
   }
 
   const now = new Date();

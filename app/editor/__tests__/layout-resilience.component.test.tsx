@@ -33,6 +33,23 @@ vi.mock("next-auth/react", () => ({
 
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ replace }),
+  // A non-exempt path — this suite is about the admin act-as gate, not the
+  // onboarding lock (see the mock below, which keeps that lock's effect from
+  // ever firing regardless of pathname).
+  usePathname: () => "/editor/dashboard",
+}));
+
+// This suite is entirely about the admin-act-as resilience gate — see the
+// module docblock. Mocked to a CONFIRMED complete roadmap so the SEPARATE
+// onboarding-lock effect never fires and this file stays network-free; the
+// onboarding lock itself is covered by
+// layout-onboarding-lock.component.test.tsx.
+vi.mock("@/components/editor/useEditorOnboardingRoadmap", () => ({
+  useEditorOnboardingRoadmap: () => ({
+    status: "ready",
+    roadmap: { complete: true, steps: [], trail: [], done: 0, total: 0, pct: 100 },
+    refresh: vi.fn(),
+  }),
 }));
 
 vi.mock("@/lib/admin/use-admin-impersonation", () => ({

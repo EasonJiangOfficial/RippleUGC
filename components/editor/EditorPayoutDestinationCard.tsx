@@ -1,0 +1,133 @@
+"use client";
+
+/**
+ * components/editor/EditorPayoutDestinationCard.tsx — "Where you get paid":
+ * the editor's PayPal destination card.
+ *
+ * Extracted verbatim from `EditorEarningsView.tsx` (v2/editor-discord-join) so
+ * the editor ONBOARDING roadmap (`EditorOnboardingView.tsx`) can embed the
+ * SAME control rather than rebuild it — owner: "do not rebuild the PayPal
+ * card". No markup or behaviour changed by the move; `EditorEarningsView.tsx`
+ * now imports this instead of defining the form + local state inline.
+ *
+ * Owner, 2026-08-09, verbatim: *"have them input their paypal email though"*.
+ *
+ * ═══ THE ADDRESS IS SHOWN MASKED, INCLUDING TO ITS OWNER ═══════════════════
+ * The server only ever returns `ed****@example.com` (the ciphertext is not
+ * even selected). The domain survives so an editor can tell WHICH of their
+ * addresses is on file — the thing they actually need to check — without the
+ * full address sitting in a screenshot, a screen-share, or a support thread.
+ */
+import { useState } from "react";
+import { Card } from "@/components/shadcn/card";
+import { RippleLoader } from "@/components/shadcn/ripple-loader";
+
+export function EditorPayoutDestinationCard({
+  masked,
+  onChanged,
+  onBanner,
+}: {
+  /** `summary.paypalEmailMasked` — MASKED, never the real address. */
+  masked: string | null;
+  onChanged: () => Promise<void>;
+  onBanner: (message: string) => void;
+}) {
+  const [editing, setEditing] = useState(false);
+  const [emailInput, setEmailInput] = useState("");
+  const [saving, setSaving] = useState(false);
+
+  async function saveDestination(e: React.FormEvent) {
+    e.preventDefault();
+    if (saving) return;
+    setSaving(true);
+    try {
+      const res = await fetch("/api/editor/payout-account", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ paypalEmail: emailInput.trim() }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        onBanner(`Error: ${data.error ?? "Could not save that address"}`);
+        return;
+      }
+      onBanner(`Saved. Payments will be sent to ${data.paypalEmailMasked}.`);
+      setEditing(false);
+      setEmailInput("");
+      await onChanged();
+    } catch {
+      onBanner("Error: network problem, nothing was saved.");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <Card className="p-6 space-y-3">
+      <h2 className="text-lg font-semibold text-themed">Where you get paid</h2>
+      {masked && !editing ? (
+        <div className="flex flex-wrap items-center gap-3">
+          <span className="rounded-lg border border-themed bg-[var(--surface-secondary)] px-3 py-1.5 text-sm text-themed">
+            {masked}
+          </span>
+          <button
+            type="button"
+            onClick={() => {
+              setEditing(true);
+              setEmailInput("");
+            }}
+            className="rounded-lg border border-themed px-3 py-1.5 text-xs font-medium text-themed-muted transition-colors hover:text-themed"
+          >
+            Change
+          </button>
+        </div>
+      ) : (
+        <form onSubmit={saveDestination} className="flex flex-wrap items-end gap-3">
+          <div className="flex-1 min-w-[240px]">
+            <label
+              htmlFor="editor-paypal-email"
+              className="mb-1 block text-xs font-medium text-themed-muted"
+            >
+              Your PayPal email
+            </label>
+            <input
+              id="editor-paypal-email"
+              type="email"
+              value={emailInput}
+              onChange={(e) => setEmailInput(e.target.value)}
+              placeholder="you@example.com"
+              required
+              className="h-10 w-full rounded-lg border border-themed bg-[var(--surface-secondary)] px-3 text-sm text-themed"
+            />
+          </div>
+          <button
+            type="submit"
+            disabled={saving || !emailInput.trim()}
+            className="inline-flex h-10 items-center gap-1.5 rounded-lg glass-button-primary px-4 text-sm font-medium disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            {saving && (
+              <RippleLoader variant="inline" hideLabel color="current" label="Saving" size={14} />
+            )}
+            Save
+          </button>
+          {masked && (
+            <button
+              type="button"
+              onClick={() => setEditing(false)}
+              className="h-10 rounded-lg border border-themed px-3 text-sm font-medium text-themed-muted"
+            >
+              Cancel
+            </button>
+          )}
+        </form>
+      )}
+      <p className="text-xs text-themed-dim">
+        {/* The mask is shown even to its owner; the domain is what makes it
+            recognisable without putting the whole address on screen. */}
+        Only ever shown partly hidden, including to you. Make sure it is the
+        PayPal address you actually use: payments are sent by hand and a typo
+        means somebody else gets your money.
+      </p>
+    </Card>
+  );
+}

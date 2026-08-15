@@ -21,11 +21,26 @@ vi.mock("@/lib/admin/use-admin-impersonation", () => ({
 
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ replace: vi.fn() }),
+  // Any non-exempt path — this suite is about nav rendering, not the
+  // onboarding lock, so the onboarding hook below is mocked to a CONFIRMED
+  // complete roadmap and the lock effect never fires either way.
+  usePathname: () => "/editor/dashboard",
 }));
 
 vi.mock("@/lib/editor/session", () => ({
   sessionIsEditor: () => true,
   sessionIsHeadEditor: () => false,
+}));
+
+// This suite renders a session-carried editor and asserts on the shell/nav —
+// not on onboarding. A CONFIRMED complete roadmap keeps the (unrelated)
+// onboarding-lock effect from firing and keeps this file network-free.
+vi.mock("@/components/editor/useEditorOnboardingRoadmap", () => ({
+  useEditorOnboardingRoadmap: () => ({
+    status: "ready",
+    roadmap: { complete: true, steps: [], trail: [], done: 0, total: 0, pct: 100 },
+    refresh: vi.fn(),
+  }),
 }));
 
 vi.mock("@/components/layout/WorkspaceShell", () => ({

@@ -157,6 +157,38 @@ export interface FakeBrandTeamMemberRow {
   invitedAt: Date;
 }
 
+/**
+ * ═══ ADDED FOR THE ONBOARDING GATE (v2/editor-discord-join) ════════════════
+ * `claimEditRequest` now reads `getEditorPayoutAccountView` +
+ * `getEditorTaxFormStatus` (see lib/editor/onboarding.ts) before it will let
+ * an editor claim anything. `seedEditor` defaults every seeded editor to
+ * FULLY ONBOARDED (paypal + tax on file) below — see its `onboarded` option —
+ * so this is additive: every pre-existing test that calls `seedEditor` without
+ * knowing this gate exists keeps passing, and only a test that explicitly
+ * seeds `{ onboarded: false }` (or answers/upload individually) exercises the
+ * refusal.
+ */
+export interface FakeEditorPayoutAccountRow {
+  id: string;
+  userId: string;
+  paypalEmailMasked: string;
+  version: number;
+  usPerson: boolean | null;
+  updatedAt: Date;
+}
+
+export interface FakeEditorTaxFormRow {
+  id: string;
+  userId: string;
+  formType: string;
+  status: string;
+  contentType: string;
+  sizeBytes: number;
+  uploadedAt: Date | null;
+  supersededAt: Date | null;
+  createdAt: Date;
+}
+
 function p2002(target: string): Prisma.PrismaClientKnownRequestError {
   return new Prisma.PrismaClientKnownRequestError(
     `Unique constraint failed on the fields: (\`${target}\`)`,
@@ -267,6 +299,8 @@ export function createFakeMarketplacePrisma() {
   const earningsByRequest = new Map<string, string>();
   const users = new Map<string, FakeUserRow>();
   const teamMembers = new Map<string, FakeBrandTeamMemberRow>();
+  const editorPayoutAccounts = new Map<string, FakeEditorPayoutAccountRow>();
+  const editorTaxForms = new Map<string, FakeEditorTaxFormRow>();
 
   /**
    * Resolve the RELATION keys a `select` asked for.
@@ -729,6 +763,93 @@ export function createFakeMarketplacePrisma() {
     },
   };
 
+  /** `getEditorPayoutAccountView` — `findUnique({ where: { userId }, select })`. */
+  const editorPayoutAccount = {
+    async findUnique({
+      where,
+      select,
+    }: {
+      where: { userId: string };
+      select?: Record<string, unknown>;
+    }) {
+      const row = editorPayoutAccounts.get(where.userId);
+      if (!row) return null;
+      if (!select) return { ...row };
+      const out: Record<string, unknown> = {};
+      for (const k of Object.keys(select)) {
+        out[k] = (row as unknown as Record<string, unknown>)[k];
+      }
+      return out;
+    },
+  };
+
+  /** `getEditorTaxFormStatus` — `findFirst({ where, orderBy: { uploadedAt: "desc" }, select })`. */
+  const editorTaxForm = {
+    async findFirst({
+      where,
+      select,
+    }: {
+      where: Record<string, unknown>;
+      orderBy?: unknown;
+      select?: Record<string, unknown>;
+    }) {
+      const rows = [...editorTaxForms.values()]
+        .filter((r) => matches(r as unknown as Record<string, unknown>, where))
+        .sort(
+          (a, b) => (b.uploadedAt?.getTime() ?? 0) - (a.uploadedAt?.getTime() ?? 0),
+        );
+      const row = rows[0];
+      if (!row) return null;
+      if (!select) return { ...row };
+      const out: Record<string, unknown> = {};
+      for (const k of Object.keys(select)) {
+        out[k] = (row as unknown as Record<string, unknown>)[k];
+      }
+      return out;
+    },
+  };
+
+  /** See `seedEditorOnboarding`'s public docblock below — this is the shared
+   *  implementation `seedEditor` and the public method both call. */
+  function seedEditorOnboardingImpl(
+    userId: string,
+    opts: { destination?: boolean; taxForm?: boolean } = {},
+  ) {
+    const now = new Date();
+    if (opts.destination ?? true) {
+      editorPayoutAccounts.set(userId, {
+        id: nextId("epa"),
+        userId,
+        paypalEmailMasked: "ed****@example.test",
+        version: 1,
+        usPerson: true,
+        updatedAt: now,
+      });
+    } else {
+      editorPayoutAccounts.delete(userId);
+    }
+    if (opts.taxForm ?? true) {
+      const taxId = nextId("etf");
+      editorTaxForms.set(taxId, {
+        id: taxId,
+        userId,
+        // "W9" is `allowedTaxFormTypes(true)`'s one entry — matches
+        // `usPerson: true` above, so `filedFormMismatch` never fires here.
+        formType: "W9",
+        status: "FILED",
+        contentType: "application/pdf",
+        sizeBytes: 1024,
+        uploadedAt: now,
+        supersededAt: null,
+        createdAt: now,
+      });
+    } else {
+      for (const [id, row] of editorTaxForms) {
+        if (row.userId === userId) editorTaxForms.delete(id);
+      }
+    }
+  }
+
   const client: Record<string, unknown> = {
     editRequest,
     editorProfile,
@@ -737,6 +858,8 @@ export function createFakeMarketplacePrisma() {
     editorEarning,
     user,
     brandTeamMember,
+    editorPayoutAccount,
+    editorTaxForm,
     editRequestAsset: {
       async findMany({ where = {} }: { where?: Record<string, unknown> } = {}) {
         const out: Record<string, unknown>[] = [];
@@ -852,6 +975,19 @@ export function createFakeMarketplacePrisma() {
          * assertion in this suite means by "an editor".
          */
         approved?: boolean;
+        /**
+         * Pass `false` to seed an editor who has NOT completed onboarding
+         * (no PayPal destination, no filed tax form) — the fixture the
+         * `NOT_ONBOARDED` claim refusal is asserted against. Defaults TRUE:
+         * every pre-existing caller of `seedEditor` predates the onboarding
+         * gate and means "an editor who can claim work", so the default
+         * seeds a fully onboarded one. (Discord is a separate matter — see
+         * `seedEditorOnboarding`'s docblock: with no
+         * `DISCORD_BOT_TOKEN`/`DISCORD_COMMUNITY_GUILD_ID` set in any test
+         * env, that step is always SKIPPED, never blocking, regardless of
+         * this flag.)
+         */
+        onboarded?: boolean;
       } = {},
     ) {
       const id = nextId("ep");
@@ -880,7 +1016,32 @@ export function createFakeMarketplacePrisma() {
           invitedAt: now,
         });
       }
+      if (opts.onboarded ?? true) {
+        seedEditorOnboardingImpl(userId);
+      }
       return row;
+    },
+
+    /**
+     * Seed (or replace) an editor's onboarding state directly — the PayPal
+     * destination + filed tax form `getEditorOnboardingRoadmap` reads.
+     * `seedEditor` calls this automatically unless `{ onboarded: false }` is
+     * passed; call it directly to CLEAR a specific editor's onboarding
+     * (`seedEditorOnboarding(id, { destination: false })`) without touching
+     * their profile/seat.
+     *
+     * Discord is NEVER seeded here — `DISCORD_BOT_TOKEN` /
+     * `DISCORD_COMMUNITY_GUILD_ID` are absent in every test env, so
+     * `assertEditorPayoutAllowed` always answers `not_configured`, which the
+     * roadmap SKIPS (see lib/editor/onboarding-roadmap-shared.ts). A test that
+     * needs to exercise the Discord step itself mocks
+     * `@/lib/discord/payout-gate` directly.
+     */
+    seedEditorOnboarding(
+      userId: string,
+      opts: { destination?: boolean; taxForm?: boolean } = {},
+    ) {
+      seedEditorOnboardingImpl(userId, opts);
     },
 
     /** Give a user a credit balance via the REAL credit fake. */
@@ -911,6 +1072,8 @@ export function createFakeMarketplacePrisma() {
       earningsByRequest.clear();
       users.clear();
       teamMembers.clear();
+      editorPayoutAccounts.clear();
+      editorTaxForms.clear();
       scheduledPosts.clear();
       outboxRows.clear();
       outboxByKey.clear();
