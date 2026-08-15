@@ -402,7 +402,7 @@ export function AskPanelFullPage({
                     value={input}
                     onChange={(e) => onInputChange(e.target.value)}
                     onKeyDown={handleComposerKeyDown}
-                    placeholder="Ask about hooks, formats, creators, or what's trending… (Shift+Enter for a new line)"
+                    placeholder="Ask about hooks, formats, creators, or paste a TikTok or Instagram link for its script… (Shift+Enter for a new line)"
                     // Deliberately NOT disabled during a wait — see AskPanel's
                     // composer for why. The send button still holds.
                     style={{ fieldSizing: "content" as never, maxHeight: 200 }}

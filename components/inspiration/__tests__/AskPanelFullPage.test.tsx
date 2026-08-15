@@ -81,8 +81,11 @@ function contextFetchResponse(url: string): ReturnType<typeof jsonResponse> | nu
 // full-page thread call it on every turns/loading change.
 Element.prototype.scrollTo = vi.fn();
 
+// The COMPACT bar's placeholder (components/inspiration/AskPanel.tsx), not the
+// overlay's — this constant is what the tests click to OPEN the full page. The
+// overlay composer is matched separately, by regex, further down.
 const COMPOSER_PLACEHOLDER =
-  "Ask about hooks, formats, creators, or what's trending…";
+  "Ask anything, or paste a TikTok or Instagram link for its script…";
 
 let fetchMock: ReturnType<typeof vi.fn>;
 

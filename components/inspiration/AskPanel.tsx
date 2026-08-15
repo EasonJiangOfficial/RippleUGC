@@ -952,7 +952,7 @@ export function AskPanel() {
                 value={input}
                 onChange={(e) => setInput(e.target.value)}
                 onFocus={expandToFullPage}
-                placeholder="Ask about hooks, formats, creators, or what's trending…"
+                placeholder="Ask anything, or paste a TikTok or Instagram link for its script…"
                 // NOT disabled while an answer is in flight — a wait can run
                 // 18 minutes and there is no reason the next question can't be
                 // drafted meanwhile. The send button still holds (and submit()
