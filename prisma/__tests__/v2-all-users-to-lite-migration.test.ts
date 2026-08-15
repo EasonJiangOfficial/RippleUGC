@@ -266,3 +266,39 @@ describe("v2_all_users_to_lite — it CANNOT run with the deploy", () => {
     expect(SQL).toContain("V2-DEPLOY-RUNBOOK.md");
   });
 });
+
+describe("v2_all_users_to_lite — SUPERSEDED 2026-08-14 (owner: trial, not LITE)", () => {
+  /**
+   * Owner ruling, verbatim: "transition all of them to the trial not lite
+   * then." This file is retired in favour of
+   * scripts/migrate-pre-v2-users-to-trial.ts, which reuses
+   * decideCreatorTrialGrant (lib/plan/creator-trial-grant.ts) instead of
+   * writing plan='LITE'.
+   *
+   * This is an ADDITION, not a replacement for anything above: every
+   * assertion above still describes real, currently-true properties of this
+   * file's actual SQL content (predicate shape, atomicity, lock-timeout
+   * bound, location) and would still fail if that content regressed. Nothing
+   * here is left able to pass no matter what the file says — this block adds
+   * ONE more thing that must stay true: that a human reading this file is
+   * told, unmissably, never to run it.
+   */
+  it("carries an unmissable SUPERSEDED marker at the top of the file", () => {
+    expect(SQL).toMatch(/SUPERSEDED/);
+    expect(SQL).toMatch(/DO NOT RUN THIS FILE/i);
+  });
+
+  it("points at the replacement script by name", () => {
+    expect(SQL).toContain("scripts/migrate-pre-v2-users-to-trial.ts");
+  });
+
+  it("the SUPERSEDED banner sits BEFORE the UPDATE statement, not after", () => {
+    // A human applying this by hand reads top to bottom; a warning after the
+    // statement it warns about is not a warning.
+    const bannerAt = SQL.indexOf("SUPERSEDED");
+    const updateAt = SQL.indexOf('UPDATE "User"');
+    expect(bannerAt).toBeGreaterThan(-1);
+    expect(updateAt).toBeGreaterThan(-1);
+    expect(bannerAt).toBeLessThan(updateAt);
+  });
+});
