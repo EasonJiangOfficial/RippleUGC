@@ -40,6 +40,16 @@ export const ADMIN_TABS = [
   // Ripple's own editor onboarding roadmap. Authored here, worked at
   // /editor/roadmap — same builder + same learner surface as brand/community.
   "editor-roadmap",
+  // The platform org's resource library (images/PDFs/videos/links attached to
+  // the editor course/roadmap). A THIRD admin tab, not a navigation to
+  // /community/resources — an admin account with no org at all is refused by
+  // that route's layout guard before any API call runs, and a query param
+  // carrying admin intent onto that page cannot survive a second in-page
+  // action (folder open, breadcrumb, refresh). Staying on /admin the whole
+  // time means the SAME pathname-based signal that already works for
+  // editor-course/editor-roadmap just works here too — nothing to carry,
+  // nothing to lose. See lib/community/admin-platform-scope.ts.
+  "editor-resources",
 ] as const;
 
 export type AdminTab = (typeof ADMIN_TABS)[number];

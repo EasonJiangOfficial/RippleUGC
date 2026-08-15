@@ -65,6 +65,7 @@ import {
   useOrgResourceCatalog,
   type OrgResourceOpt,
 } from "@/components/org/OrgResourcePicker";
+import { adminPlatformScopeHeader } from "@/lib/community/admin-platform-scope";
 
 type FieldType = "TEXT" | "NUMBER" | "URL" | "PHONE" | "EMAIL";
 type FieldMapping = "NONE" | "PORTFOLIO_URL" | "PHONE";
@@ -175,7 +176,10 @@ interface ProgressMember {
 async function api(url: string, method: string, body?: unknown) {
   const res = await fetch(url, {
     method,
-    headers: body ? { "Content-Type": "application/json" } : undefined,
+    headers: {
+      ...(body ? { "Content-Type": "application/json" } : {}),
+      ...adminPlatformScopeHeader(),
+    },
     body: body ? JSON.stringify(body) : undefined,
   });
   if (!res.ok) throw new Error((await res.json().catch(() => ({})))?.error ?? "Request failed");
@@ -363,7 +367,9 @@ export default function RoadmapBuilderPage() {
       // Fetch the roadmap FIRST, standalone (not in the Promise.all below) so
       // a "disabled in settings" 404 can be distinguished from a genuine
       // error and short-circuit before the courses/progress calls.
-      const rmRes = await fetch("/api/community/roadmap");
+      const rmRes = await fetch("/api/community/roadmap", {
+        headers: adminPlatformScopeHeader(),
+      });
       if (!rmRes.ok) {
         const body = await rmRes.json().catch(() => ({}));
         if (rmRes.status === 404 && body?.error === "roadmap_disabled") {

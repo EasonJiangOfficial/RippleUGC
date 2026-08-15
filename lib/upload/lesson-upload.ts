@@ -23,6 +23,7 @@
  * byte progress and a working cancel, which that path never had.
  */
 import { shouldUseMultipart, aggregateProgress } from "@/lib/upload/part-plan";
+import { adminPlatformScopeHeader } from "@/lib/community/admin-platform-scope";
 import {
   UploadCancelledError,
   readError,
@@ -89,7 +90,7 @@ async function uploadSinglePut(
   const contentType = resolveContentType(file, kind);
   const res = await deps.fetch(`/api/community/courses/lessons/${lessonId}/upload-url`, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", ...adminPlatformScopeHeader() },
     body: JSON.stringify({ contentType, ext: safeExt(file.name), sizeBytes: file.size }),
   });
   if (!res.ok) throw new Error(await readError(res, "Failed to get upload URL"));
@@ -132,7 +133,7 @@ async function uploadMultipart(
 
   const createRes = await deps.fetch(`${base}/create`, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", ...adminPlatformScopeHeader() },
     body: JSON.stringify({ contentType, ext: safeExt(file.name), sizeBytes: file.size }),
   });
   if (!createRes.ok) throw new Error(await readError(createRes, "Failed to start upload"));
@@ -146,7 +147,7 @@ async function uploadMultipart(
     signParts: async (fromPartNumber, count) => {
       const res = await deps.fetch(`${base}/sign`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", ...adminPlatformScopeHeader() },
         body: JSON.stringify({
           path,
           uploadId,
@@ -163,7 +164,7 @@ async function uploadMultipart(
     complete: async (completedParts: readonly UploadedPart[], signal?: AbortSignal) => {
       const res = await deps.fetch(`${base}/complete`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", ...adminPlatformScopeHeader() },
         body: JSON.stringify({ path, uploadId, parts: completedParts }),
         signal,
       });
@@ -174,7 +175,7 @@ async function uploadMultipart(
     abort: async () => {
       await deps.fetch(`${base}/abort`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", ...adminPlatformScopeHeader() },
         body: JSON.stringify({ path, uploadId }),
       });
     },

@@ -20,6 +20,7 @@ import {
   ChevronRight,
 } from "lucide-react";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
+import { adminPlatformScopeHeader } from "@/lib/community/admin-platform-scope";
 
 type ResourceKind = "IMAGE" | "PDF" | "VIDEO" | "LINK";
 
@@ -84,6 +85,20 @@ async function readError(res: Response): Promise<string> {
   return (data as { error?: string })?.error ?? "Request failed";
 }
 
+/**
+ * Every fetch this page makes to OUR OWN API — never to a presigned S3 PUT
+ * URL (see `uploadFile` below), which must not carry it: it isn't part of
+ * what the presigned URL's signature covers. One chokepoint so a future call
+ * site can't silently miss the admin-platform-scope header the way the
+ * create/upload legs here originally did.
+ */
+function apiFetch(url: string, init?: RequestInit): Promise<Response> {
+  return fetch(url, {
+    ...init,
+    headers: { ...init?.headers, ...adminPlatformScopeHeader() },
+  });
+}
+
 interface AttachedCounts {
   lessons: number;
   steps: number;
@@ -142,7 +157,7 @@ export default function OrgResourcesPage() {
     setError(null);
     try {
       const qs = id ? `?folderId=${encodeURIComponent(id)}` : "";
-      const res = await fetch(`/api/org/resources${qs}`);
+      const res = await apiFetch(`/api/org/resources${qs}`);
       if (!res.ok) throw new Error(await readError(res));
       const data = (await res.json()) as Contents;
       setContents(data);
@@ -164,7 +179,7 @@ export default function OrgResourcesPage() {
     setBusy(true);
     setError(null);
     try {
-      const res = await fetch("/api/org/resources/folders", {
+      const res = await apiFetch("/api/org/resources/folders", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ name, parentId: folderId }),
@@ -186,7 +201,7 @@ export default function OrgResourcesPage() {
     setBusy(true);
     setError(null);
     try {
-      const res = await fetch(`/api/org/resources/folders/${id}`, {
+      const res = await apiFetch(`/api/org/resources/folders/${id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ name }),
@@ -214,13 +229,13 @@ export default function OrgResourcesPage() {
     try {
       // Phase 1 — the server refuses with 409 + counts if anything in this
       // folder's subtree feeds a live lesson or roadmap step.
-      let res = await fetch(`/api/org/resources/folders/${id}`, {
+      let res = await apiFetch(`/api/org/resources/folders/${id}`, {
         method: "DELETE",
       });
       if (res.status === 409) {
         const ok = await confirmDetach(res, `Folder "${name}"`);
         if (!ok) return;
-        res = await fetch(`/api/org/resources/folders/${id}?confirm=1`, {
+        res = await apiFetch(`/api/org/resources/folders/${id}?confirm=1`, {
           method: "DELETE",
         });
       }
@@ -240,7 +255,7 @@ export default function OrgResourcesPage() {
     setBusy(true);
     setError(null);
     try {
-      const res = await fetch("/api/org/resources", {
+      const res = await apiFetch("/api/org/resources", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ title, url, folderId }),
@@ -270,7 +285,7 @@ export default function OrgResourcesPage() {
       const contentType = file.type || "application/octet-stream";
       const title = file.name.trim().slice(0, 200) || "Untitled file";
 
-      const signRes = await fetch("/api/org/resources/upload-url", {
+      const signRes = await apiFetch("/api/org/resources/upload-url", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -286,6 +301,9 @@ export default function OrgResourcesPage() {
         storagePath: string;
       };
 
+      // Deliberately the raw `fetch`, not `apiFetch` — this goes straight to
+      // S3 against a presigned URL whose signature does not cover our custom
+      // header; attaching it here would 403 the PUT.
       const putRes = await fetch(uploadUrl, {
         method: "PUT",
         body: file,
@@ -296,7 +314,7 @@ export default function OrgResourcesPage() {
       }
 
       // Only now does a row exist; an abandoned PUT leaves nothing behind.
-      const res = await fetch("/api/org/resources", {
+      const res = await apiFetch("/api/org/resources", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ storagePath, title, folderId }),
@@ -316,11 +334,11 @@ export default function OrgResourcesPage() {
     setBusy(true);
     setError(null);
     try {
-      let res = await fetch(`/api/org/resources/${id}`, { method: "DELETE" });
+      let res = await apiFetch(`/api/org/resources/${id}`, { method: "DELETE" });
       if (res.status === 409) {
         const ok = await confirmDetach(res, `"${title}"`);
         if (!ok) return;
-        res = await fetch(`/api/org/resources/${id}?confirm=1`, {
+        res = await apiFetch(`/api/org/resources/${id}?confirm=1`, {
           method: "DELETE",
         });
       }

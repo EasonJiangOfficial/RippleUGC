@@ -27,6 +27,7 @@ const {
   isPlatformCourseOrgMock,
   approvedEditorSinceMock,
   prismaMock,
+  adminPlatformScopeHeaderState,
 } = vi.hoisted(() => ({
   requireOrgSessionMock: vi.fn(),
   requireAdminMock: vi.fn(),
@@ -41,6 +42,10 @@ const {
     brandMembership: { findUnique: vi.fn() },
     brandTeamMember: { findMany: vi.fn() },
   },
+  // The ADMIN panel's Editor Course tab signal (lib/community/admin-platform-scope.ts).
+  // Defaults to absent, matching what a real request without it does (headers()
+  // outside a request scope throws, which requireOrgLeader treats as "no signal").
+  adminPlatformScopeHeaderState: { value: null as string | null },
 }));
 
 vi.mock("@/lib/prisma", () => ({ prisma: prismaMock }));
@@ -63,6 +68,12 @@ vi.mock("@/lib/editor/course-access", () => ({
 // separately below against the REAL module.
 vi.mock("@/lib/brand-auth", () => ({
   requireOrgSession: requireOrgSessionMock,
+}));
+vi.mock("next/headers", () => ({
+  headers: () => ({
+    get: (key: string) =>
+      key === "x-admin-platform-scope" ? adminPlatformScopeHeaderState.value : null,
+  }),
 }));
 
 import { requireOrgLeader } from "@/lib/community/auth";
@@ -92,6 +103,7 @@ function jsonReq(body: unknown): NextRequest {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  adminPlatformScopeHeaderState.value = null;
   requireAdminMock.mockResolvedValue({ userId: null, error: NextResponse.json({}, { status: 403 }) });
   getOrCreatePlatformOrgMock.mockResolvedValue({ id: PLATFORM_ORG, isPlatformOrg: true });
   prismaMock.user.findUnique.mockResolvedValue({
@@ -129,16 +141,82 @@ describe("admin manages the editor course", () => {
     );
   });
 
-  it("a real org leader is UNAFFECTED — still their own org, never the platform org", async () => {
+  it("a real org leader is UNAFFECTED off the admin surface — still their own org, never the platform org", async () => {
     requireOrgSessionMock.mockResolvedValue({
       userId: "owner-1",
       brandId: CUSTOMER_ORG,
       teamRole: "OWNER",
       error: null,
     });
-    // Even if this session ALSO belonged to an admin, the platform branch is
-    // unreachable: it only runs after requireOrgSession has already refused.
+    // Even if this session ALSO belongs to an admin, WITHOUT the admin-tab
+    // signal the platform branch is unreachable: it only runs after
+    // requireOrgSession has already refused, or the header is present.
     requireAdminMock.mockResolvedValue({ userId: "owner-1", error: null });
+
+    const leader = await requireOrgLeader();
+    expect(leader.orgId).toBe(CUSTOMER_ORG);
+    expect(getOrCreatePlatformOrgMock).not.toHaveBeenCalled();
+  });
+
+  /**
+   * THE OWNER-REPORTED BUG, reproduced end-to-end through the real route: an
+   * admin's OWN account also leads a real community org ("UGM" in the report)
+   * — role=BRAND on that very account, or a BrandTeamMember seat — so
+   * requireOrgSession succeeds and the old platform-org fallback (which only
+   * ran on a REFUSAL) never fired. The admin tabs now send
+   * ADMIN_PLATFORM_SCOPE_HEADER; requireOrgLeader must resolve the platform
+   * org DESPITE requireOrgSession also succeeding.
+   */
+  it("ADMIN PLATFORM SCOPE header: an admin whose own account ALSO leads a real org still gets the PLATFORM org", async () => {
+    adminPlatformScopeHeaderState.value = "1";
+    requireAdminMock.mockResolvedValue({ userId: "owner-1", error: null });
+    // The admin's own account resolves a REAL org here — exactly the UGM case.
+    requireOrgSessionMock.mockResolvedValue({
+      userId: "owner-1",
+      brandId: CUSTOMER_ORG,
+      teamRole: "OWNER",
+      error: null,
+    });
+
+    const leader = await requireOrgLeader();
+    expect(leader.error).toBeNull();
+    expect(leader.orgId).toBe(PLATFORM_ORG);
+    expect(leader.orgId).not.toBe(CUSTOMER_ORG);
+    // Resolved via the platform-admin path, never fell through to the
+    // customer org's session.
+    expect(requireOrgSessionMock).not.toHaveBeenCalled();
+  });
+
+  it("ADMIN PLATFORM SCOPE header + POST: the course is created ON the platform org, not the admin's own led org", async () => {
+    adminPlatformScopeHeaderState.value = "1";
+    requireAdminMock.mockResolvedValue({ userId: "owner-1", error: null });
+    requireOrgSessionMock.mockResolvedValue({
+      userId: "owner-1",
+      brandId: CUSTOMER_ORG,
+      teamRole: "OWNER",
+      error: null,
+    });
+    prismaMock.course.create.mockResolvedValue({ id: "c1" });
+
+    const res = await createCourse(jsonReq({ title: "Editing UGC 101" }));
+    expect(res.status).toBe(201);
+    expect(prismaMock.course.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ brandId: PLATFORM_ORG }),
+      }),
+    );
+  });
+
+  it("the header is INERT for a non-admin — a real leader who is not an admin is unaffected even with the header set", async () => {
+    adminPlatformScopeHeaderState.value = "1";
+    // requireAdmin refuses (the beforeEach default) — this is a real leader,
+    // not an admin, so the header must buy them nothing.
+    requireOrgSessionMock.mockResolvedValue({
+      userId: "leader-1",
+      brandId: CUSTOMER_ORG,
+      teamRole: "OWNER",
+      error: null,
+    });
 
     const leader = await requireOrgLeader();
     expect(leader.orgId).toBe(CUSTOMER_ORG);

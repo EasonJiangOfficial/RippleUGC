@@ -21,6 +21,7 @@ import { COMMUNITY_ORG_TYPE } from "@/lib/community/gating";
 import { canManageTeamInvites } from "@/lib/team/invite-link-http";
 import { requireAdmin } from "@/lib/admin-auth";
 import { getOrCreatePlatformOrg } from "@/lib/platform-org";
+import { ADMIN_PLATFORM_SCOPE_HEADER } from "@/lib/community/admin-platform-scope";
 
 type TeamRole = "OWNER" | "MANAGER";
 
@@ -164,6 +165,25 @@ function orgLeaderError(error: NextResponse): OrgLeaderError {
 }
 
 /**
+ * True iff the current request carries {@link ADMIN_PLATFORM_SCOPE_HEADER} —
+ * the client-side signal that this call came from the ADMIN panel's Editor
+ * Course / Editor Roadmap tabs, not the leader's own org dashboard. Isolated
+ * behind a dynamic import (mirrors `importCookies` in
+ * lib/org/preview-role.ts) so tests can mock `next/headers`, and so calling
+ * this OUTSIDE a request scope (unit tests that invoke `requireOrgLeader`
+ * directly) fails closed to "no signal" rather than throwing.
+ */
+async function isAdminPlatformScopeRequest(): Promise<boolean> {
+  try {
+    const { headers } = await import("next/headers");
+    const store = await headers();
+    return store.get(ADMIN_PLATFORM_SCOPE_HEADER) === "1";
+  } catch {
+    return false;
+  }
+}
+
+/**
  * A platform ADMIN acting on THE Ripple platform org, or null for everyone else.
  * See the call site in {@link requireOrgLeader} for why this exists and why it
  * cannot widen anyone's reach.
@@ -217,6 +237,21 @@ async function resolvePlatformOrgForAdmin(): Promise<OrgLeaderSuccess | null> {
  * and write to the returned `orgId` keeps each org isolated to its own content.
  */
 export async function requireOrgLeader(): Promise<OrgLeaderResult> {
+  // ADMIN PLATFORM SURFACE (Editor Course / Editor Roadmap tabs, +
+  // /api/org/resources reached from them): checked BEFORE requireOrgSession.
+  // An admin whose own account ALSO leads a real org (e.g. it IS that org's
+  // BRAND-role account) would otherwise resolve THAT org below and never
+  // reach the platform-admin fallback, which only runs on a requireOrgSession
+  // REFUSAL — exactly the owner-reported bug (an admin session that also
+  // resolves to "UGM" never sees Ripple's own course/roadmap). The header is
+  // only a HINT: resolvePlatformOrgForAdmin() independently re-checks
+  // requireAdmin(), so a non-admin sending it gains nothing and falls
+  // through to the ordinary resolution below unaffected.
+  if (await isAdminPlatformScopeRequest()) {
+    const asPlatformAdmin = await resolvePlatformOrgForAdmin();
+    if (asPlatformAdmin) return asPlatformAdmin;
+  }
+
   const org = await requireOrgSession();
   if (org.error) {
     // PLATFORM ADMIN → THE RIPPLE ORG (owner, 2026-08-14: the editor-training
