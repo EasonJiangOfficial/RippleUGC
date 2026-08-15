@@ -254,7 +254,7 @@ export function EditorApplicationForm({
           <span className="break-all font-mono text-themed">
             {accountEmail ?? "your Ripple account email"}
           </span>
-          . That is your Ripple account address — change it in Settings, not
+          . That is your Ripple account address. Change it in Settings, not
           here.
         </p>
       </div>
@@ -265,7 +265,7 @@ export function EditorApplicationForm({
         error={errors.portfolioUrls}
         help={
           <>
-            The one that decides it. A reel, a Drive folder, a channel — anywhere
+            The one that decides it. A reel, a Drive folder, a channel: anywhere
             finished work of yours can be watched. Up to {MAX_LINKS}.
           </>
         }
@@ -314,7 +314,11 @@ export function EditorApplicationForm({
             <button
               type="button"
               onClick={() => setLinks((prev) => [...prev, ""])}
-              className="inline-flex items-center gap-1.5 font-mono text-micro uppercase text-themed-muted transition-colors hover:text-themed"
+              // ⚠️ NOT uppercase. `__tests__/design/typography-hierarchy.test.ts`
+              // refuses caps on an interactive control: caps read as a label,
+              // and a label that turns out to be a button is a control people
+              // do not find. The mono/micro pairing stays; the caps do not.
+              className="inline-flex items-center gap-1.5 font-mono text-micro text-themed-muted transition-colors hover:text-themed"
             >
               <Plus size={13} aria-hidden />
               Add another link
@@ -393,7 +397,7 @@ export function EditorApplicationForm({
         error={errors.weeklyVideoCapacity}
         help={
           <>
-            Be realistic — this is what we match jobs against. Separately, Ripple
+            Be realistic: this is what we match jobs against. Separately, Ripple
             lets you hold <strong>{maxActiveClaims}</strong> jobs at a time, so a
             bigger number here means faster turnaround, not a longer queue.
           </>
@@ -422,7 +426,7 @@ export function EditorApplicationForm({
         help={
           <>
             From taking the job to delivering it. Ripple&apos;s own deadline is{" "}
-            {EDIT_REQUEST_DELIVERY_WINDOW_HOURS} hours — answer honestly, we would
+            {EDIT_REQUEST_DELIVERY_WINDOW_HOURS} hours. Answer honestly, we would
             rather know now.
           </>
         }
@@ -470,7 +474,7 @@ export function EditorApplicationForm({
         label="Strongest niches or styles"
         htmlFor="ea-niches"
         optional
-        help="Fitness, finance, talking-head, gameplay, faceless — whatever you are fastest at."
+        help="Fitness, finance, talking-head, gameplay, faceless: whatever you are fastest at."
       >
         <input
           id="ea-niches"

@@ -33,9 +33,10 @@ const RUNBOOK_PATH = fileURLToPath(
 );
 
 /** Snapshot taken when docs/V2-DEPLOY-RUNBOOK.md was last verified (2026-08-15/16),
- *  plus 20260816100000_creator_roadmap_overrides (merged after, additive-only,
- *  unapplied — see the runbook's §1 note). */
-const EXPECTED_TOTAL_MIGRATION_DIRS = 99;
+ *  plus 20260816100000_creator_roadmap_overrides and
+ *  20260817090000_editor_application_answers (both merged after, both
+ *  additive-only, both unapplied — see the runbook's §1 note). */
+const EXPECTED_TOTAL_MIGRATION_DIRS = 100;
 
 /** Must match §1's fenced pending-migration list exactly, in order. */
 const EXPECTED_PENDING = [
@@ -65,6 +66,7 @@ const EXPECTED_PENDING = [
   "20260815130000_discord_trending_drops_spine",
   "20260816090000_edit_request_revision",
   "20260816100000_creator_roadmap_overrides",
+  "20260817090000_editor_application_answers",
 ];
 
 function migrationDirs(): string[] {

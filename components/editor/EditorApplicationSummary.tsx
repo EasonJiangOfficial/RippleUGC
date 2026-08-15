@@ -53,7 +53,7 @@ export function EditorApplicationSummary({
   if (!answers) {
     return (
       <p data-testid={testId} className="text-sm text-themed-muted">
-        No application on file — this editor was added directly by an admin.
+        No application on file. This editor was added directly by an admin.
       </p>
     );
   }
@@ -103,7 +103,9 @@ export function EditorApplicationSummary({
       </Row>
       <Row label="Software">{software || "—"}</Row>
       <Row label="Capacity">
-        {answers.weeklyVideoCapacity ? `${answers.weeklyVideoCapacity} videos / week` : "—"}
+        {answers.weeklyVideoCapacity
+          ? `${answers.weeklyVideoCapacity} video${answers.weeklyVideoCapacity === 1 ? "" : "s"} / week`
+          : "—"}
       </Row>
       <Row label="Turnaround">
         {labelFor(EDITOR_TURNAROUND_OPTIONS, answers.turnaround) ?? "—"}
