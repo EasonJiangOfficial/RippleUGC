@@ -48,6 +48,16 @@ export const HANDOFF_SHEET_ENV_VARS = [
  * Which tab the rows are appended to. Optional — one shared sheet with one
  * fulfilment tab is the Q9 shape, so a sensible default beats forcing every
  * deployment to set a fourth variable.
+ *
+ * ⚠️ UNVERIFIED against the live sheet as of 2026-08-14 — this is copied from
+ * `HANDOFF_SHEET_TAB` in the `ripple-v2` worktree's `.env.local`, not read from
+ * Google. The owner's sheet link carries `gid=523328449`, and confirming that
+ * gid's tab TITLE requires a live `spreadsheets.get` call, which requires
+ * `HANDOFF_SHEET_REFRESH_TOKEN` — not set in any environment this change was
+ * made in. If the real tab is not literally named "Scheduled", every append
+ * targets the wrong tab and fails NOT_FOUND (loudly — see client.ts's
+ * `SheetsFailureKind`), never silently. Confirm the title before relying on
+ * this default; set `HANDOFF_SHEET_TAB` explicitly if it differs.
  */
 export const DEFAULT_HANDOFF_SHEET_TAB = "Scheduled";
 
