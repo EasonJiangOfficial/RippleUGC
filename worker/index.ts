@@ -5082,8 +5082,9 @@ async function processDriveWatchFolder(
         storagePath,
         fileName: file.name,
         filenameCaption: filenameWithoutExt,
-        needsApproval,
-        status,
+        // No `needsApproval` / `status`: a fill derives both from the row it
+        // claims, because that row may carry the creator's own hold. The
+        // folder-level pair above still governs the NEW-ROW path below.
         targetSeeds,
         now,
         lastScheduledAt,
@@ -5093,7 +5094,7 @@ async function processDriveWatchFolder(
       });
       if (filled) {
         console.log(
-          `${label} Filled planned slot ${filled.postId} with "${file.name}" → ${filled.scheduledAt.toISOString()} (${status})`,
+          `${label} Filled planned slot ${filled.postId} with "${file.name}" → ${filled.scheduledAt.toISOString()} (${filled.status})`,
         );
         // Batch bookkeeping for BOTH kept and moved fills (Bugbot, PR #338
         // round 3): interval-mode allocation chains off lastScheduledAt, so
@@ -5505,6 +5506,7 @@ const driveSlotFillStore: SlotFillStore = {
         description: true,
         hashtags: true,
         scheduledAt: true,
+        creatorRequireApproval: true,
         targets: { select: { id: true } },
       },
       take: args.take,
@@ -5542,8 +5544,13 @@ async function fillPlannedSlot(args: {
   /** Raw Drive file name (with extension) — the matching key. */
   fileName: string;
   filenameCaption: string;
-  needsApproval: boolean;
-  status: "PENDING_APPROVAL" | "SCHEDULED";
+  /**
+   * ⛳ NO `needsApproval` / `status` HERE, DELIBERATELY. Both used to be passed
+   * in from the folder-level answer the new-row path uses, and that is the bug
+   * this signature closes: the fill acts on a row the CREATOR made, which may
+   * carry its own `creatorRequireApproval`. Derived per row below, from the
+   * claimed candidate, so the two answers cannot drift.
+   */
   targetSeeds: DriveTargetSeed[];
   now: Date;
   lastScheduledAt: Date;
@@ -5555,6 +5562,8 @@ async function fillPlannedSlot(args: {
   scheduledAt: Date;
   moved: boolean;
   previousScheduledAt: Date;
+  /** The row's OWN resolved status — may differ from the folder-level one. */
+  status: "PENDING_APPROVAL" | "SCHEDULED";
 } | null> {
   const { folder, label } = args;
 
@@ -5566,6 +5575,27 @@ async function fillPlannedSlot(args: {
     now: args.now,
   });
   if (!claimed) return null;
+
+  // ⛳ THE APPROVAL ANSWER FOR *THIS ROW*, not for the folder.
+  //
+  // The poller's folder-level `postNeedsApproval(folder.campaign)` omits the
+  // post, so the gate's creator branch reads `undefined === true` → false. That
+  // is correct for the NEW-ROW path — an unattended import has no per-post user
+  // intent, and lib/approval/gate.ts says so — and wrong here, because a FILL
+  // targets a row the creator built in the planner. `POST /api/posts/draft` and
+  // `POST /api/posts/batch-plan` both stamp `creatorRequireApproval: true` on
+  // exactly those videoless rows, and the slide-out renders its toggle ON from
+  // that column — so the creator was shown "this waits for me" while the fill
+  // published it anyway.
+  //
+  // The BRAND branch is untouched: it wins on any brand-sponsored campaign and
+  // never consults the creator flag, and a campaign with any `brandId` refuses
+  // the creator branch outright. So this can only ever ADD a hold on a
+  // creator-owned campaign — the one place the creator's own flag is the rule.
+  const needsApproval = postNeedsApproval(folder.campaign, claimed);
+  const rowStatus: "PENDING_APPROVAL" | "SCHEDULED" = needsApproval
+    ? "PENDING_APPROVAL"
+    : "SCHEDULED";
 
   const hasOwnTargets = claimed.targets.length > 0;
 
@@ -5650,7 +5680,7 @@ async function fillPlannedSlot(args: {
             claimed.hashtags,
             folder.campaign.defaultHashtags,
           ),
-          status: args.status,
+          status: rowStatus,
           ...(moved ? { scheduledAt } : {}),
         },
       });
@@ -5673,12 +5703,17 @@ async function fillPlannedSlot(args: {
         // the publish worker's per-target claim sees a consistent state.
         await tx.postTarget.updateMany({
           where: { scheduledPostId: claimed.id },
-          data: { status: args.status },
+          data: { status: rowStatus },
         });
       } else {
+        // The seeds were built ONCE for this folder, carrying the folder-level
+        // status. Override it with this row's own — a held row whose targets
+        // said SCHEDULED would be claimed by the publish worker's per-target
+        // sweep and go out while the post itself was still waiting.
         await tx.postTarget.createMany({
           data: args.targetSeeds.map((seed) => ({
             ...seed,
+            status: rowStatus,
             scheduledPostId: claimed.id,
           })),
         });
@@ -5689,7 +5724,7 @@ async function fillPlannedSlot(args: {
     await dispatchDriveImportedPost({
       post: updated,
       folder,
-      needsApproval: args.needsApproval,
+      needsApproval,
       scheduleTime: scheduledAt,
       label,
     });
@@ -5709,6 +5744,7 @@ async function fillPlannedSlot(args: {
       scheduledAt,
       moved,
       previousScheduledAt: claimed.scheduledAt,
+      status: rowStatus,
     };
   } catch (err) {
     console.error(

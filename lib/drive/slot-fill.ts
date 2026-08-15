@@ -111,6 +111,14 @@ export interface OpenSlotQueryArgs {
     readonly description: true;
     readonly hashtags: true;
     readonly scheduledAt: true;
+    /**
+     * ⛳ THE CREATOR'S OWN PRE-PUBLISH HOLD. Selected because the FILL path is
+     * the one Drive path that acts on a row a human already made: the poller's
+     * folder-level `postNeedsApproval(folder.campaign)` answer is right for a
+     * row the poller CREATES and wrong for one it FILLS. Without this column
+     * the fill cannot ask the question at all.
+     */
+    readonly creatorRequireApproval: true;
     readonly targets: { readonly select: { readonly id: true } };
   };
   readonly take: number;
@@ -147,6 +155,7 @@ export function openSlotQueryArgs(input: OpenSlotQueryInput): OpenSlotQueryArgs 
       description: true,
       hashtags: true,
       scheduledAt: true,
+      creatorRequireApproval: true,
       targets: { select: { id: true } },
     },
     take: input.take ?? FILL_CANDIDATE_TAKE,
@@ -295,6 +304,14 @@ export interface SlotCandidate {
   readonly description: string;
   readonly hashtags: string | null;
   readonly scheduledAt: Date;
+  /**
+   * The creator's explicit per-post hold, as persisted on the row. Nullable
+   * and with NO DB default — only a literal `true` arms the gate's creator
+   * branch (`lib/approval/gate.ts`). `POST /api/posts/draft` and
+   * `POST /api/posts/batch-plan` both write `true` on the videoless rows this
+   * matcher selects, so it is the COMMON case here, not an edge one.
+   */
+  readonly creatorRequireApproval: boolean | null;
   readonly targets: ReadonlyArray<{ readonly id: string }>;
 }
 
