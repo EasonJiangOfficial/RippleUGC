@@ -135,6 +135,19 @@
     --accent-fill-border: transparent;        /* Night needs one; Day does not */
     --danger-fill: #BE123C;                   /* white label 6.29:1, both themes */
     --danger-fill-label: #FFFFFF;
+    /* The ok/warn siblings of --danger-fill, and they exist for exactly the
+       same reason it does. --color-success and --color-warning FLIP to light
+       hues in Night, so a SOLID button painted with one and labelled
+       `text-white` was unreadable there — that is the escrow "Approve" gate,
+       "Confirm & post", and the brand-merge "Absorb", every one an
+       irreversible money or data action whose label a human could not read.
+       A *fill* has to be stable in both themes because the label sitting on
+       it is; the flipping token stays correct for TEXT and for tints, which
+       is where the rest of the app keeps using it. */
+    --success-fill: #077453;                  /* white label 5.78:1, both themes */
+    --success-fill-label: #FFFFFF;
+    --warning-fill: #8A5A00;                  /* white label 5.93:1, both themes */
+    --warning-fill-label: #FFFFFF;
 
     /* platform colors */
     --color-instagram: #E1306C;
@@ -275,6 +288,14 @@
     --accent-fill-border: rgba(124, 150, 255, 0.45);
     --danger-fill: #BE123C;                     /* destructive keeps the crimson */
     --danger-fill-label: #FFFFFF;               /* 6.29:1 */
+    /* Deliberately the SAME values as Day — see the Day block. A solid status
+       button keeps its Day pigment in Night so the white label on it stays
+       legible; the fill still clears the 3:1 UI floor against the Night
+       ground, the same construction --danger-fill already ships. */
+    --success-fill: #077453;                    /* white label 5.78:1 */
+    --success-fill-label: #FFFFFF;
+    --warning-fill: #8A5A00;                    /* white label 5.93:1 */
+    --warning-fill-label: #FFFFFF;
 
     /* platform colors */
     --color-instagram: #E1306C;

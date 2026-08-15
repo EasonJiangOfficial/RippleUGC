@@ -127,6 +127,17 @@ function inputCls(extra = ""): string {
 
 const labelCls = "block text-[10px] font-medium uppercase tracking-wider text-themed-dim mb-1";
 
+/**
+ * "Absorb" — merges one campaign into another, destructively. Exported so the
+ * visual harness (`/review/harness/contrast-sev1`) can render the REAL class
+ * string; it is 1200 lines deep inside a fetch-driven tab and a copy would
+ * drift. It was `bg-[var(--color-warning)] text-white`, which is 1.75:1 in
+ * Night because --color-warning flips to #E2C14B there — an unlabelled
+ * destructive button. --warning-fill is the theme-stable pigment.
+ */
+export const ABSORB_BUTTON_CLASS =
+  "px-3 py-1.5 rounded-lg text-xs font-medium bg-[var(--warning-fill)] text-[var(--warning-fill-label)] disabled:opacity-40 hover:bg-[var(--warning-fill)] transition-colors";
+
 export default function AdminCampaignsTab() {
   const [masters, setMasters] = useState<MasterRow[]>([]);
   const [ungrouped, setUngrouped] = useState<UngroupedRow[]>([]);
@@ -1243,7 +1254,7 @@ export default function AdminCampaignsTab() {
                                     );
                                 }}
                                 disabled={!absorbTargetId || absorbing}
-                                className="px-3 py-1.5 rounded-lg text-xs font-medium bg-[var(--color-warning)] text-white disabled:opacity-40 hover:bg-[var(--color-warning)] transition-colors"
+                                className={ABSORB_BUTTON_CLASS}
                               >
                                 {absorbing ? "Absorbing…" : "Absorb"}
                               </button>

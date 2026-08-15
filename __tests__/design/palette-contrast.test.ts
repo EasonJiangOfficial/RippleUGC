@@ -163,6 +163,13 @@ const PAIRS: ReadonlyArray<{
   { token: "--loud-border", against: "--loud", over: "--accent-fill", floor: GRAPHIC },
   { token: "--accent-fill-label", against: "--accent-fill", floor: TEXT },
   { token: "--danger-fill-label", against: "--danger-fill", floor: TEXT },
+  /* The ok/warn siblings, added with --success-fill/--warning-fill (2026-08,
+     the severity-1 contrast sweep). Same construction as the danger pair: a
+     theme-STABLE solid fill so the white label on it is legible in BOTH
+     themes, which --color-success/--color-warning cannot be because they flip
+     to light hues in Night. */
+  { token: "--success-fill-label", against: "--success-fill", floor: TEXT },
+  { token: "--warning-fill-label", against: "--warning-fill", floor: TEXT },
   { token: "--input-text", against: "--input-bg", floor: TEXT },
   { token: "--input-placeholder", against: "--input-bg", floor: TEXT },
   { token: "--input-border", against: "--input-bg", floor: GRAPHIC },
@@ -277,6 +284,8 @@ describe("V2.2 palette — the documented ratios are not stale", () => {
   const DECL_CLAIMS: Record<string, ReadonlyArray<Claim>> = {
     "--accent-fill": [{ a: "--accent-fill-label", b: "--accent-fill" }],
     "--danger-fill": [{ a: "--danger-fill-label", b: "--danger-fill" }],
+    "--success-fill": [{ a: "--success-fill-label", b: "--success-fill" }],
+    "--warning-fill": [{ a: "--warning-fill-label", b: "--warning-fill" }],
     /* The edge is composited over the FILL, then measured against the display
        surface the button sits on — same construction as --accent-fill-border. */
     "--loud-border": [{ a: "--loud-border", aOver: "--accent-fill", b: "--loud" }],

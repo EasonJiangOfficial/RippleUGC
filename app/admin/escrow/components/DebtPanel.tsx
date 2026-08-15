@@ -97,7 +97,7 @@ export function DebtPanel({ brandId, debts, onRepaid }: Props) {
                       setOpenDebtId(d.id);
                       setError(null);
                     }}
-                    className="rounded-lg bg-[var(--color-danger)] px-3 py-1.5 text-xs font-semibold text-white"
+                    className="rounded-lg bg-[var(--danger-fill)] px-3 py-1.5 text-xs font-semibold text-[var(--danger-fill-label)]"
                   >
                     Record repayment
                   </button>
@@ -121,7 +121,7 @@ export function DebtPanel({ brandId, debts, onRepaid }: Props) {
                     type="button"
                     disabled={submitting}
                     onClick={() => void submit(d.id)}
-                    className="flex items-center gap-1.5 rounded-lg bg-[var(--color-danger)] px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-60"
+                    className="flex items-center gap-1.5 rounded-lg bg-[var(--danger-fill)] px-3 py-1.5 text-xs font-semibold text-[var(--danger-fill-label)] disabled:opacity-60"
                   >
                     {submitting && <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={14} />}
                     Confirm repayment
