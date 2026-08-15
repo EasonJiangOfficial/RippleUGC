@@ -86,6 +86,13 @@ describe("a non-admin is refused", () => {
 });
 
 describe("an admin edits the roadmap", () => {
+  beforeEach(() => {
+    // Nothing stored yet. UPDATED 2026-08-15: every write to this column now
+    // declares the value it replaces, so these cases pass an empty baseline
+    // that matches. They are unchanged in what they assert.
+    siteSettingsMock.getSiteSettings.mockResolvedValue({ creatorRoadmapOverrides: {} });
+  });
+
   it("persists a sparse blob and invalidates the settings cache", async () => {
     asAdmin();
     const res = await PATCH(
@@ -94,6 +101,7 @@ describe("an admin edits the roadmap", () => {
           order: ["publish", "campaign"],
           steps: { campaign: { title: "Start your first campaign" } },
         },
+        creatorRoadmapOverridesBaseline: {},
       }),
     );
     expect(res.status).toBe(200);
@@ -108,7 +116,9 @@ describe("an admin edits the roadmap", () => {
 
   it("an empty blob is the RESET, and it is stored as empty rather than ignored", async () => {
     asAdmin();
-    await PATCH(patchReq({ creatorRoadmapOverrides: {} }));
+    await PATCH(
+      patchReq({ creatorRoadmapOverrides: {}, creatorRoadmapOverridesBaseline: {} }),
+    );
     expect(upsert.mock.calls[0][0].update.creatorRoadmapOverrides).toEqual({});
   });
 
@@ -119,7 +129,109 @@ describe("an admin edits the roadmap", () => {
   });
 });
 
+/**
+ * OPTIMISTIC CONCURRENCY. The blob is replaced whole (that is what makes a
+ * missing key mean "reset"), so the server has to be told what the client
+ * believed it was replacing. Without that, a save built from a FAILED read, or
+ * from a tab opened an hour ago, silently destroys whatever is stored.
+ */
+describe("a whole-blob write must prove it read the blob it replaces", () => {
+  const STORED = { steps: { campaign: { title: "Kick off your first campaign" } } };
+
+  beforeEach(() => {
+    asAdmin();
+    siteSettingsMock.getSiteSettings.mockResolvedValue({
+      creatorRoadmapOverrides: STORED,
+    });
+  });
+
+  it("refuses a write that carries no baseline at all", async () => {
+    const res = await PATCH(
+      patchReq({ creatorRoadmapOverrides: { steps: { campaign: { title: "New" } } } }),
+    );
+    expect(res.status).toBe(400);
+    expect(upsert).not.toHaveBeenCalled();
+  });
+
+  it("refuses a STALE baseline with 409 and does not write", async () => {
+    const res = await PATCH(
+      patchReq({
+        creatorRoadmapOverrides: { steps: { campaign: { title: "New" } } },
+        // What a second admin's tab read before the first admin saved.
+        creatorRoadmapOverridesBaseline: {},
+      }),
+    );
+    expect(res.status).toBe(409);
+    expect(upsert).not.toHaveBeenCalled();
+    // The response carries the current value so the tab can show what it lost to.
+    expect((await res.json()).current).toEqual(STORED);
+  });
+
+  it("accepts a MATCHING baseline", async () => {
+    const res = await PATCH(
+      patchReq({
+        creatorRoadmapOverrides: { steps: { campaign: { title: "New" } } },
+        creatorRoadmapOverridesBaseline: STORED,
+      }),
+    );
+    expect(res.status).toBe(200);
+    expect(upsert.mock.calls[0][0].update.creatorRoadmapOverrides).toEqual({
+      steps: { campaign: { title: "New" } },
+    });
+    // The baseline is a concurrency token, never a column.
+    expect(upsert.mock.calls[0][0].update.creatorRoadmapOverridesBaseline).toBeUndefined();
+  });
+
+  it("compares MEANING, not byte order — key order and junk must not force a false conflict", async () => {
+    const res = await PATCH(
+      patchReq({
+        creatorRoadmapOverrides: {},
+        creatorRoadmapOverridesBaseline: {
+          steps: { campaign: { title: "Kick off your first campaign", bogus: 1 } },
+        },
+      }),
+    );
+    expect(res.status).toBe(200);
+  });
+
+  it("RESET to empty is still expressible, with a matching baseline", async () => {
+    const res = await PATCH(
+      patchReq({ creatorRoadmapOverrides: {}, creatorRoadmapOverridesBaseline: STORED }),
+    );
+    expect(res.status).toBe(200);
+    expect(upsert.mock.calls[0][0].update.creatorRoadmapOverrides).toEqual({});
+  });
+
+  it("fails CLOSED when the current value cannot be read at all", async () => {
+    // The same deploy-ordering window that makes the creator read degrade must
+    // make the WRITE refuse: an unreadable current value means we cannot tell
+    // an overwrite from a first write.
+    siteSettingsMock.getSiteSettings.mockRejectedValue(new Error("P2022"));
+    const res = await PATCH(
+      patchReq({ creatorRoadmapOverrides: {}, creatorRoadmapOverridesBaseline: {} }),
+    );
+    expect(res.status).toBe(503);
+    expect(upsert).not.toHaveBeenCalled();
+  });
+
+  it("a PATCH of an UNRELATED setting needs no baseline and leaves the blob alone", async () => {
+    // The settings PATCH is shared with every other admin surface. Saving the
+    // Settings tab must not be dragged into this handshake, and must not touch
+    // the roadmap column.
+    const res = await PATCH(patchReq({ maintenanceMode: true }));
+    expect(res.status).toBe(200);
+    expect(upsert.mock.calls[0][0].update.creatorRoadmapOverrides).toBeUndefined();
+    expect(upsert.mock.calls[0][0].update.maintenanceMode).toBe(true);
+  });
+});
+
 describe("the server sanitises the blob, not the browser", () => {
+  beforeEach(() => {
+    // UPDATED 2026-08-15 for the baseline handshake — see the concurrency
+    // suite above. Nothing stored, so an empty baseline matches.
+    siteSettingsMock.getSiteSettings.mockResolvedValue({ creatorRoadmapOverrides: {} });
+  });
+
   it("strips a javascript: href, a completed flag and unknown keys", async () => {
     asAdmin();
     await PATCH(
@@ -134,6 +246,7 @@ describe("the server sanitises the blob, not the browser", () => {
             },
           },
         },
+        creatorRoadmapOverridesBaseline: {},
       }),
     );
     expect(upsert.mock.calls[0][0].update.creatorRoadmapOverrides).toEqual({
@@ -146,6 +259,7 @@ describe("the server sanitises the blob, not the browser", () => {
     await PATCH(
       patchReq({
         creatorRoadmapOverrides: { steps: { discord: { optional: false, hidden: false } } },
+        creatorRoadmapOverridesBaseline: {},
       }),
     );
     expect(upsert.mock.calls[0][0].update.creatorRoadmapOverrides).toEqual({});
@@ -153,7 +267,12 @@ describe("the server sanitises the blob, not the browser", () => {
 
   it("a junk value is stored as an empty blob, never raw", async () => {
     asAdmin();
-    await PATCH(patchReq({ creatorRoadmapOverrides: "not an object" }));
+    await PATCH(
+      patchReq({
+        creatorRoadmapOverrides: "not an object",
+        creatorRoadmapOverridesBaseline: {},
+      }),
+    );
     expect(upsert.mock.calls[0][0].update.creatorRoadmapOverrides).toEqual({});
   });
 });
