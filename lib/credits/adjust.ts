@@ -57,6 +57,10 @@ import { prisma } from "@/lib/prisma";
 import { getOrCreateCreditAccountInTx } from "./account";
 import { CREDIT_CENTS } from "./cash-value";
 import {
+  CREDIT_EFFECTIVE_PLAN_SELECT,
+  resolveEffectivePlan,
+} from "./effective-plan";
+import {
   CreditAccountNotFoundError,
   InvalidCreditEntryError,
 } from "./errors";
@@ -65,9 +69,13 @@ import {
   postCreditEntryInTx,
   type PostCreditEntryResult,
 } from "./ledger";
-import { isCreditMeteredPlan } from "./plans";
+import { isCreditMeteredUser } from "./plans";
 import { isHalfCreditMultiple } from "./rates";
-import { CREDIT_TX_OPTIONS, type PrismaTx } from "./tx";
+import {
+  acquireCreditAccountLock,
+  CREDIT_TX_OPTIONS,
+  type PrismaTx,
+} from "./tx";
 
 /**
  * Above this magnitude the caller MUST have confirmed the figure explicitly.
@@ -105,13 +113,34 @@ export const CREDIT_ADJUSTMENT_MAX_CREDITS = 5_000;
 
 export type CreditAdjustmentRefusal =
   /**
-   * The user's EFFECTIVE plan cannot hold credits at all. LITE and FREE never
-   * do, under any circumstance (lib/credits/plans.ts) — granting to them would
-   * materialise a CreditAccount that nothing can ever spend from, which is the
-   * exact "LITE as a metered plan whose allotment happens to be 0" trap that
-   * file exists to prevent.
+   * ⚠️ THE ACCOUNT cannot hold credits — NOT "the plan name is not in a list".
+   *
+   * This refusal was originally keyed to `isCreditMeteredPlan(plan)`, a
+   * TIER-level check, and that was wrong in the one case that matters most.
+   * An ACTIVE TRIAL resolves to an effective plan of MAX
+   * (`resolveEffectivePlan`), so a plan-name check waved every trialing
+   * account straight through — including a LEGACY LITE row that was moved
+   * onto a trial, which also resolves to MAX. The grant then wrote a real
+   * ledger entry into an account that `debitCredits` structurally never
+   * charges (check 0b returns NOT_CREDIT_METERED for a trial-funded account
+   * before it reads any balance), so the balance was money-shaped and
+   * unspendable.
+   *
+   * The rule is now keyed to the SAME predicate the debit authority uses:
+   * `isCreditMeteredUser`, which is false for LITE, FREE, ADMIN, ULTRA AND
+   * for any trial-funded account regardless of the tier it resolves to. If
+   * credits cannot leave the account, credits must not be put into it.
    */
-  | "PLAN_CANNOT_HOLD_CREDITS"
+  | "ACCOUNT_CANNOT_HOLD_CREDITS"
+  /** No such user. Fails CLOSED — never "not metered, so harmless". */
+  | "USER_NOT_FOUND"
+  /**
+   * This `clientRef` already posted a DIFFERENT adjustment. The admin edited
+   * the amount and resubmitted the same form after it had already committed —
+   * see the file header. Refused with what was ACTUALLY recorded, so it can
+   * neither silently no-op nor double.
+   */
+  | "CLIENT_REF_ALREADY_USED"
   /** Over CREDIT_ADJUSTMENT_CONFIRM_THRESHOLD_CREDITS and not confirmed. */
   | "CONFIRMATION_REQUIRED"
   /** Over CREDIT_ADJUSTMENT_MAX_CREDITS. Refused outright. */
@@ -135,16 +164,80 @@ export type PostManualCreditAdjustmentResult =
       message: string;
     };
 
+/**
+ * ═══ CAN THIS ACCOUNT HOLD AND SPEND CREDITS AT ALL? ═══════════════════════
+ *
+ * ONE answer, read by BOTH the admin GET (to decide whether to offer the form
+ * at all) and the POST (to decide whether to refuse). Two copies of this rule
+ * is how the screen ends up telling an operator something the write path then
+ * contradicts.
+ *
+ * ⚠️ THE CALLER DOES NOT GET TO PASS A PLAN. It is resolved here, from the
+ * user's own columns, precisely because "pass me the effective plan" is what
+ * let a trialing account through: the caller passed MAX, which was correct,
+ * and MAX is metered, which was also correct, and the account still could not
+ * hold credits. The trial columns have to be in scope at the point of the
+ * decision, so the decision lives where they are.
+ */
+export type CreditHoldability =
+  | { canHold: true; plan: Plan }
+  | {
+      canHold: false;
+      plan: Plan | null;
+      refusal: "ACCOUNT_CANNOT_HOLD_CREDITS" | "USER_NOT_FOUND";
+      /** Operator-readable, and shown verbatim on the admin screen. */
+      reason: string;
+    };
+
+export async function resolveCreditHoldability(
+  userId: string,
+  client: PrismaTx | typeof prisma = prisma,
+  now: Date = new Date(),
+): Promise<CreditHoldability> {
+  const user = await client.user.findUnique({
+    where: { id: userId },
+    select: CREDIT_EFFECTIVE_PLAN_SELECT,
+  });
+  if (!user) {
+    return {
+      canHold: false,
+      plan: null,
+      refusal: "USER_NOT_FOUND",
+      reason: "That user does not exist.",
+    };
+  }
+
+  const plan = resolveEffectivePlan(user, now);
+
+  // THE predicate — the same one `debitCreditsInTx` gates on. See the refusal
+  // type's docblock for why a plan-name check was not enough.
+  if (isCreditMeteredUser({ ...user, plan }, now)) {
+    return { canHold: true, plan };
+  }
+
+  // Name WHICH reason, because the two need different operator actions: wait
+  // for the trial to convert, versus move the account onto a credit plan.
+  const trialFunded = !user.stripeSubscriptionId
+    && Boolean(user.trialEndsAt)
+    && user.trialEndsAt!.getTime() > now.getTime();
+
+  return {
+    canHold: false,
+    plan,
+    refusal: "ACCOUNT_CANNOT_HOLD_CREDITS",
+    reason: trialFunded
+      ? "This account is on a free trial, which is outside the credit system entirely: " +
+        "it is never charged and it can never spend a credit, so credits put into it " +
+        "would be unspendable. Wait until the trial converts to Pro or Max, then adjust."
+      : `${plan} is outside the credit system, so this account cannot hold credits. ` +
+        "Only Pro and Max are credit-metered. Move the account to a credit plan first, " +
+        "then adjust.",
+  };
+}
+
 export interface PostManualCreditAdjustmentInput {
   /** Whose balance moves. */
   userId: string;
-  /**
-   * The user's EFFECTIVE plan, resolved by the caller — NEVER the raw
-   * `User.plan` column. Same contract as every entrypoint in lib/credits: a
-   * lapsed trial still STORES `MAX`, so the stored column would let an admin
-   * grant credits to an account the product treats as FREE.
-   */
-  plan: Plan;
   /** SIGNED credits. Positive grants, negative deducts. Never zero. */
   amountCredits: number;
   /** REQUIRED. Persisted verbatim as the ledger entry's memo. */
@@ -210,17 +303,15 @@ export async function postManualCreditAdjustment(
     );
   }
 
-  // ⚠️ PLAN FIRST, BEFORE ANY ACCOUNT IS READ OR CREATED. A LITE or FREE user
-  // must never get a CreditAccount row as a side effect of an admin typo —
-  // `getOrCreateCreditAccountInTx` below WOULD create one.
-  if (!isCreditMeteredPlan(input.plan)) {
+  // ⚠️ HOLDABILITY FIRST, BEFORE ANY ACCOUNT IS READ OR CREATED. A LITE, FREE
+  // or TRIAL-FUNDED user must never get a CreditAccount row as a side effect of
+  // an admin typo — `getOrCreateCreditAccountInTx` below WOULD create one.
+  const holdability = await resolveCreditHoldability(input.userId, client);
+  if (!holdability.canHold) {
     return {
       ok: false,
-      refusal: "PLAN_CANNOT_HOLD_CREDITS",
-      message:
-        `${input.plan} is outside the credit system, so it cannot hold credits. ` +
-        `Only PRO and MAX are credit-metered. Move the account to a credit plan first, ` +
-        `then adjust.`,
+      refusal: holdability.refusal,
+      message: holdability.reason,
     };
   }
 
@@ -246,12 +337,58 @@ export async function postManualCreditAdjustment(
     };
   }
 
-  const idempotencyKey = `credit-adjustment:${input.clientRef.trim()}`;
+  const clientRef = input.clientRef.trim();
+  // ⚠️ THE KEY BINDS THE WHOLE INTENT, not just an opaque id. Same key ⇒ same
+  // USER, same AMOUNT, same DIRECTION (the sign is part of the amount), same
+  // form session. An opaque `credit-adjustment:<ref>` left "same key ⇒ same
+  // money" as something `assertIdempotencyPayloadMatches` had to notice after
+  // the fact; here it is true by construction and readable in the row.
+  const idempotencyKey = `credit-adjustment:${input.userId}:${input.amountCredits}:${clientRef}`;
 
   // ONE transaction: get-or-create the account, then post through the ledger
   // authority. No raw balance write exists in this file — see the header.
   const result = await client.$transaction(async (tx: PrismaTx) => {
     const account = await getOrCreateCreditAccountInTx(tx, input.userId);
+
+    // ⚠️ ONE FORM SESSION MAY COMMIT AT MOST ONE ADJUSTMENT.
+    //
+    // Because the key now carries the amount, an admin who edits the number
+    // and resubmits the SAME form produces a DIFFERENT key — which, on its
+    // own, would post a second real grant on top of one that had already
+    // committed while they thought it had failed. That is the exact
+    // "I edited the number and resubmitted" double this guard exists to make
+    // impossible.
+    //
+    // `refId` is the clientRef, so one indexed read answers "has this form
+    // already put money into this account?". Taken UNDER THE ACCOUNT'S
+    // ADVISORY LOCK (the same lock `postCreditEntryInTx` takes as its first
+    // statement) so two concurrent submits of one form cannot both pass it —
+    // a plain read before the lock would be a genuine race on a money path.
+    await acquireCreditAccountLock(tx, account.id);
+    const priorForThisForm = await tx.creditLedgerEntry.findMany({
+      where: {
+        creditAccountId: account.id,
+        refType: "MANUAL_ADJUSTMENT",
+        refId: clientRef,
+      },
+    });
+    const conflicting = priorForThisForm.find(
+      (entry) => entry.amountCredits.toNumber() !== input.amountCredits,
+    );
+    if (conflicting) {
+      // NOT a silent no-op and NOT a second grant: say exactly what landed, in
+      // both units, so the admin can decide what the correction should now be.
+      const recorded = conflicting.amountCredits.toNumber();
+      return {
+        ok: false as const,
+        refusal: "CLIENT_REF_ALREADY_USED" as const,
+        message:
+          `This form already posted ${recorded > 0 ? "+" : ""}${recorded} credits ` +
+          `(${creditsAsDollars(recorded)}) to this account. Nothing was posted just now. ` +
+          `Reload the panel to see the ledger, then start a new adjustment if a further ` +
+          `correction is still needed.`,
+      };
+    }
 
     // NO OVERDRAFT. `postCreditEntryInTx` throws InsufficientCreditsError for
     // this, but a deduction larger than the balance is an ORDINARY operator
@@ -274,7 +411,9 @@ export async function postManualCreditAdjustment(
       type: "ADJUSTMENT",
       amountCredits: input.amountCredits,
       refType: "MANUAL_ADJUSTMENT",
-      refId: input.clientRef.trim(),
+      // The form session, so the one-adjustment-per-form guard above has an
+      // indexed column to read (@@index([creditAccountId, refType, refId])).
+      refId: clientRef,
       idempotencyKey,
       // THE AUDIT: the operator's justification, stored verbatim, and the
       // admin who typed it. Neither is optional.

@@ -111,7 +111,8 @@ describe("GET — the balance beside the ledger", () => {
     expect(body.balanceCredits).toBe(90);
     expect(body.derivedBalanceCredits).toBe(90);
     expect(body.inSync).toBe(true);
-    expect(body.creditMeteredPlan).toBe(true);
+    expect(body.canHoldCredits).toBe(true);
+    expect(body.cannotHoldReason).toBeNull();
     expect(body.entries).toHaveLength(1);
     expect(body.entries[0].label).toBe("Monthly plan credits");
     // The bounds are echoed so the confirmation copy cannot drift from the
@@ -229,7 +230,7 @@ describe("POST — bounded", () => {
   });
 });
 
-describe("POST — plans that cannot hold credits", () => {
+describe("POST — accounts that cannot hold credits", () => {
   it.each(["LITE", "FREE"] as const)(
     "%s is refused with the reason, and no CreditAccount is created",
     async (plan) => {
@@ -242,15 +243,132 @@ describe("POST — plans that cannot hold credits", () => {
       const body = await res.json();
 
       expect(res.status).toBe(409);
-      expect(body.refusal).toBe("PLAN_CANNOT_HOLD_CREDITS");
+      expect(body.refusal).toBe("ACCOUNT_CANNOT_HOLD_CREDITS");
       expect(body.error).toContain(plan);
       expect(fp.accounts.size).toBe(0);
     },
   );
 
+  it("⚠️ a TRIAL-funded account is refused, even though it resolves to MAX", async () => {
+    // THE REGRESSION Codex caught: the route resolved the effective plan (MAX)
+    // and checked the TIER, so every trialing account was granted credits it
+    // could never spend.
+    fp.seedUser({
+      id: "trial_user",
+      plan: "MAX",
+      stripeSubscriptionId: null,
+      trialEndsAt: new Date(Date.now() + 5 * 86_400_000),
+      trialDecisionMade: false,
+    });
+
+    const res = await POST(
+      req({ ...GOOD, clientRef: "ref-trial-0001" }),
+      ctx("trial_user"),
+    );
+    const body = await res.json();
+
+    expect(res.status).toBe(409);
+    expect(body.refusal).toBe("ACCOUNT_CANNOT_HOLD_CREDITS");
+    expect(body.error).toContain("free trial");
+    expect(fp.accounts.size).toBe(0);
+  });
+
+  it("⚠️ a LEGACY LITE account on a trial is refused too", async () => {
+    fp.seedUser({
+      id: "legacy_lite",
+      plan: "LITE",
+      stripeSubscriptionId: null,
+      trialEndsAt: new Date(Date.now() + 5 * 86_400_000),
+      trialDecisionMade: false,
+    });
+    const res = await POST(
+      req({ ...GOOD, clientRef: "ref-legacy-0001" }),
+      ctx("legacy_lite"),
+    );
+    expect(res.status).toBe(409);
+    expect(fp.accounts.size).toBe(0);
+  });
+
+  it("the GET agrees with the POST — it offers no form for a trial account", async () => {
+    // One predicate, both answers. The screen previously said the account was
+    // metered and the write path then filled it.
+    fp.seedUser({
+      id: "trial_user",
+      plan: "MAX",
+      stripeSubscriptionId: null,
+      trialEndsAt: new Date(Date.now() + 5 * 86_400_000),
+      trialDecisionMade: false,
+    });
+    const body = await (await GET(getReq(), ctx("trial_user"))).json();
+    expect(body.canHoldCredits).toBe(false);
+    expect(body.cannotHoldReason).toContain("free trial");
+  });
+
   it("404s (fails CLOSED) for a user row that does not exist", async () => {
     const res = await POST(req(GOOD), ctx("ghost"));
     expect(res.status).toBe(404);
     expect(fp.accounts.size).toBe(0);
+  });
+});
+
+describe("⚠️ POST — one form session commits at most one adjustment", () => {
+  it("the same ref with a CHANGED amount is refused, naming what actually landed", async () => {
+    await seedPro();
+
+    const first = await POST(req(GOOD), ctx("u1"));
+    expect(first.status).toBe(201);
+
+    // The admin edits the number and resubmits the same form.
+    const second = await POST(
+      req({ ...GOOD, amountCredits: 5 }),
+      ctx("u1"),
+    );
+    const body = await second.json();
+
+    expect(second.status).toBe(409);
+    expect(body.refusal).toBe("CLIENT_REF_ALREADY_USED");
+    expect(body.error).toContain("+12");
+    expect(body.error).toContain("$12.00");
+
+    const accountId = (await getOrCreateCreditAccount("u1")).id;
+    const derived = await deriveCreditBalance(accountId);
+    // 90 + 12. NOT 107, and NOT still 90 with the admin told it worked.
+    expect(derived.balanceCredits).toBe(102);
+    expect(derived.entryCount).toBe(2);
+  });
+
+  it("a committed-but-unacknowledged request, retried identically, returns the RECORDED amount", async () => {
+    await seedPro();
+    await POST(req(GOOD), ctx("u1"));
+
+    const retry = await POST(req(GOOD), ctx("u1"));
+    const body = await retry.json();
+
+    expect(retry.status).toBe(200);
+    expect(body.duplicate).toBe(true);
+    // Not a bare OK: the amount that is actually on the ledger.
+    expect(body.entry.amountCredits).toBe(12);
+
+    const accountId = (await getOrCreateCreditAccount("u1")).id;
+    expect((await deriveCreditBalance(accountId)).entryCount).toBe(2);
+  });
+
+  it("a CLEAN refusal does not burn the reference — the corrected amount still posts once", async () => {
+    await seedPro();
+    // Over the confirm threshold: refused before anything was written.
+    const refused = await POST(
+      req({ ...GOOD, amountCredits: 500, clientRef: "form-ref-clean" }),
+      ctx("u1"),
+    );
+    expect(refused.status).toBe(400);
+
+    const corrected = await POST(
+      req({ ...GOOD, amountCredits: 50, clientRef: "form-ref-clean" }),
+      ctx("u1"),
+    );
+    expect(corrected.status).toBe(201);
+
+    const accountId = (await getOrCreateCreditAccount("u1")).id;
+    expect((await deriveCreditBalance(accountId)).balanceCredits).toBe(140);
   });
 });

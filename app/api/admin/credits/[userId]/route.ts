@@ -53,9 +53,8 @@ import {
   CREDIT_ADJUSTMENT_MAX_CREDITS,
   postManualCreditAdjustment,
   readAdminCreditView,
+  resolveCreditHoldability,
 } from "@/lib/credits/adjust";
-import { loadEffectivePlan } from "@/lib/credits/effective-plan";
-import { isCreditMeteredPlan } from "@/lib/credits/plans";
 import {
   CREDIT_STATEMENT_DEFAULT_TAKE,
   listCreditStatement,
@@ -82,10 +81,12 @@ async function getHandler(_req: NextRequest, { params }: Params) {
     return NextResponse.json({ error: "User not found." }, { status: 404 });
   }
 
-  // The EFFECTIVE plan — a lapsed trial still stores MAX, and an operator
-  // deciding whether an account can hold credits must see what the product
-  // actually treats them as.
-  const plan = await loadEffectivePlan(userId);
+  // ⚠️ THE SAME PREDICATE THE POST REFUSES ON, not a re-derivation. This
+  // previously answered `isCreditMeteredPlan(effectivePlan)`, which is TRUE for
+  // a trial-funded account (a trial resolves to MAX) — so the screen offered an
+  // adjustment form for an account that can never spend a credit, and the write
+  // path happily filled it. One function, both answers.
+  const holdability = await resolveCreditHoldability(userId);
 
   const [view, statement] = await Promise.all([
     readAdminCreditView(userId),
@@ -94,10 +95,16 @@ async function getHandler(_req: NextRequest, { params }: Params) {
 
   return NextResponse.json({
     user: { id: user.id, email: user.email, name: user.name },
-    plan,
-    /** Whether this account can hold credits AT ALL. False means every
-     *  adjustment will be refused, and the UI says so before the form. */
-    creditMeteredPlan: plan ? isCreditMeteredPlan(plan) : false,
+    plan: holdability.plan,
+    /**
+     * Whether this account can hold and spend credits AT ALL. False means every
+     * adjustment will be refused, and the UI says so INSTEAD OF showing a form.
+     * ⚠️ Renamed from `creditMeteredPlan` deliberately: the old name described a
+     * tier, and the tier was never the question.
+     */
+    canHoldCredits: holdability.canHold,
+    /** Why not, when it cannot. Shown verbatim. */
+    cannotHoldReason: holdability.canHold ? null : holdability.reason,
     ...view,
     entries: statement.entries,
     hasMore: statement.hasMore,
@@ -154,17 +161,9 @@ async function postHandler(req: NextRequest, { params }: Params) {
     );
   }
 
-  const plan = await loadEffectivePlan(userId);
-  if (!plan) {
-    // Fail CLOSED. A missing user row is a bug or a race, never a free pass to
-    // post money into an account nobody owns.
-    return NextResponse.json({ error: "User not found." }, { status: 404 });
-  }
-
   try {
     const result = await postManualCreditAdjustment({
       userId,
-      plan,
       amountCredits: parsed.data.amountCredits,
       reason: parsed.data.reason,
       adminUserId: adminUserId!,
@@ -176,10 +175,17 @@ async function postHandler(req: NextRequest, { params }: Params) {
       return NextResponse.json(
         { error: result.message, refusal: result.refusal },
         {
-          // 409 for "the account cannot take this" (a state conflict), 400 for
-          // "you have not told me enough yet" (a confirmation the client can
-          // supply and retry with the SAME clientRef).
-          status: result.refusal === "CONFIRMATION_REQUIRED" ? 400 : 409,
+          // 404 for a user that is not there (fails CLOSED — a missing row is a
+          // bug or a race, never a free pass to post money into an account
+          // nobody owns), 400 for "you have not told me enough yet" (a
+          // confirmation the client can supply and retry with the SAME
+          // clientRef), 409 for every state conflict.
+          status:
+            result.refusal === "USER_NOT_FOUND"
+              ? 404
+              : result.refusal === "CONFIRMATION_REQUIRED"
+                ? 400
+                : 409,
         },
       );
     }

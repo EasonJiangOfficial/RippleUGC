@@ -52,7 +52,8 @@ import {
 interface AdminCreditsResponse {
   user: { id: string; email: string; name: string | null };
   plan: string | null;
-  creditMeteredPlan: boolean;
+  canHoldCredits: boolean;
+  cannotHoldReason: string | null;
   hasAccount: boolean;
   balanceCredits: number;
   derivedBalanceCredits: number;
@@ -110,8 +111,29 @@ export function AdminUserCreditsPanel({ userId }: { userId: string }) {
   );
 
   /**
-   * ONE durable reference per pending adjustment — the whole double-click
-   * guard. Minted lazily so a panel that is opened and closed mints nothing.
+   * ⚠️ SET WHEN A SUBMIT'S OUTCOME IS UNKNOWN — a network throw, an unparseable
+   * body, a 5xx. The request may well have COMMITTED.
+   *
+   * This used to be reported as "The request failed. Nothing was posted.",
+   * which is a claim the client is in no position to make, and the form stayed
+   * editable underneath it. An admin who then corrected the number and
+   * resubmitted got a fresh reference and a SECOND real grant on top of the one
+   * that had already landed. So an unknown outcome now LOCKS the form: the only
+   * way forward is to look at the reloaded ledger and explicitly start a new
+   * adjustment.
+   */
+  const [unconfirmed, setUnconfirmed] = useState(false);
+
+  /**
+   * ONE durable reference per FORM SESSION — the whole double-click guard.
+   * Minted lazily so a panel that is opened and closed mints nothing.
+   *
+   * ⚠️ IT IS NEVER RE-MINTED ON AN AMOUNT CHANGE. That reset was the defect: it
+   * severed the only link between a committed adjustment and the corrected
+   * resubmit of the same form. The server now binds the amount into the
+   * idempotency key AND refuses a reference that has already posted a different
+   * amount, so keeping one reference for the whole session is what lets it tell
+   * a retry from a new intent.
    */
   const clientRefRef = useRef<string | null>(null);
   function currentClientRef(): string {
@@ -170,7 +192,15 @@ export function AdminUserCreditsPanel({ userId }: { userId: string }) {
           confirmed,
         }),
       });
-      const body = await res.json().catch(() => ({}));
+      const body = await res.json().catch(() => null);
+
+      // ⚠️ NO PARSEABLE BODY, or a server error. The write may have committed;
+      // we simply do not know. Treat it as unknown, never as "nothing posted".
+      if (body === null || res.status >= 500) {
+        setUnconfirmed(true);
+        await load();
+        return;
+      }
 
       if (!res.ok) {
         if (body.refusal === "CONFIRMATION_REQUIRED") {
@@ -178,6 +208,16 @@ export function AdminUserCreditsPanel({ userId }: { userId: string }) {
           setNotice({ tone: "bad", text: body.error ?? "Confirm the amount." });
           return;
         }
+        if (body.refusal === "CLIENT_REF_ALREADY_USED") {
+          // This form already moved money. The server said exactly how much.
+          // Lock it: the admin must read the ledger before deciding again.
+          setUnconfirmed(true);
+          setNotice({ tone: "bad", text: body.error });
+          await load();
+          return;
+        }
+        // Every other refusal is a CLEAN one: the server decided before it
+        // wrote anything, so the form stays editable and keeps its reference.
         setNotice({ tone: "bad", text: body.error ?? "The adjustment was refused." });
         return;
       }
@@ -185,21 +225,40 @@ export function AdminUserCreditsPanel({ userId }: { userId: string }) {
       setNotice({
         tone: "ok",
         text: body.duplicate
-          ? "Already posted. This was the same submission, so nothing was added twice."
+          ? // The RECORDED amount, not a bare OK. A replay ack that only says
+            // "already done" leaves the admin unable to tell what actually
+            // landed, which is the whole question they are asking by retrying.
+            `Already recorded: ${body.entry.amountCredits > 0 ? "+" : ""}` +
+            `${formatLedgerCredits(body.entry.amountCredits)} credits ` +
+            `(${formatLedgerDollars(body.entry.amountCredits)}). This was the same ` +
+            `submission, so nothing was added twice.`
           : `Posted. New balance ${formatLedgerCredits(body.balanceCredits)} credits.`,
       });
-      // A landed adjustment ends this reference. The next one is a new
-      // adjustment and must get a new token.
+      // A landed adjustment ends this form session. The next one is a new
+      // adjustment and must get a new reference.
       clientRefRef.current = null;
       setAmountInput("");
       setReason("");
       setPendingConfirm(false);
       await load();
     } catch {
-      setNotice({ tone: "bad", text: "The request failed. Nothing was posted." });
+      // Network-level throw. Same rule: unknown, not "nothing posted".
+      setUnconfirmed(true);
+      await load();
     } finally {
       setSubmitting(false);
     }
+  }
+
+  /** The only way out of an unknown outcome: look at the ledger, then start
+   *  over with a fresh reference. */
+  function startNewAdjustment() {
+    clientRefRef.current = null;
+    setUnconfirmed(false);
+    setNotice(null);
+    setAmountInput("");
+    setReason("");
+    setPendingConfirm(false);
   }
 
   if (loadError) {
@@ -267,14 +326,43 @@ export function AdminUserCreditsPanel({ userId }: { userId: string }) {
       )}
 
       {/* ── The adjustment form ─────────────────────────────────────── */}
-      {!data.creditMeteredPlan ? (
+      {!data.canHoldCredits ? (
+        // The SERVER's reason, verbatim. A trial-funded account and a LITE
+        // account both land here for different reasons that need different
+        // operator actions, and the write path is the thing that knows which.
         <p
           className="border border-[var(--hairline)] bg-[var(--surface-secondary)] p-3 text-sm text-themed shadow-[inset_2px_0_0_var(--color-warning)]"
           data-testid="admin-credits-not-metered"
         >
-          {data.plan} is outside the credit system, so this account cannot hold
-          credits. Move it to Pro or Max first, then adjust.
+          {data.cannotHoldReason ??
+            "This account cannot hold credits, so no adjustment can be posted."}
         </p>
+      ) : unconfirmed ? (
+        // ⛔ THE FORM IS GONE, not merely disabled. An admin cannot edit the
+        // number and resubmit their way into a second grant, because there is
+        // nothing left to submit until they have looked at the ledger below and
+        // explicitly started over.
+        <div
+          className="border border-[var(--border-strong)] bg-[var(--surface-secondary)] p-3 space-y-2 shadow-[inset_2px_0_0_var(--color-warning)]"
+          data-testid="admin-credits-unconfirmed"
+        >
+          <p className="text-sm text-themed">
+            {notice?.text ??
+              "We could not confirm whether that adjustment was recorded. It may have posted."}
+          </p>
+          <p className="text-sm text-themed-muted">
+            Check the ledger below before doing anything else. The balance and
+            entries above have been reloaded.
+          </p>
+          <button
+            type="button"
+            onClick={startNewAdjustment}
+            data-testid="admin-credits-start-new"
+            className="border border-[var(--border-strong)] px-3 py-1 text-xs font-medium text-themed transition-colors"
+          >
+            Start a new adjustment
+          </button>
+        </div>
       ) : (
         <div className="space-y-2.5">
           <p className="font-mono text-micro uppercase text-themed-dim">
@@ -290,10 +378,10 @@ export function AdminUserCreditsPanel({ userId }: { userId: string }) {
                 value={amountInput}
                 onChange={(e) => {
                   setAmountInput(e.target.value);
-                  // A different amount is a DIFFERENT adjustment. Dropping the
-                  // token stops the server rejecting it as a payload mismatch
-                  // against the previous attempt.
-                  clientRefRef.current = null;
+                  // ⚠️ THE REFERENCE IS DELIBERATELY NOT RESET HERE. Re-minting
+                  // it on every keystroke is what allowed a corrected amount to
+                  // post a second grant on top of one that had already
+                  // committed. Keeping it is what lets the server refuse that.
                   setPendingConfirm(false);
                 }}
                 placeholder="e.g. 25 or -4"

@@ -48,12 +48,13 @@ beforeEach(() => {
 
 const BASE = {
   userId: "u1",
-  plan: "PRO" as const,
   reason: "Goodwill credit after the double-charge on 2026-08-10",
   adminUserId: "admin_1",
 };
 
+/** A plain paid PRO account: a real subscription, no trial dates. */
 async function fund(credits: number) {
+  fp.seedUser({ id: "u1", plan: "PRO" });
   await getOrCreateCreditAccount("u1");
   await grantCycleCredits({
     userId: "u1",
@@ -274,30 +275,48 @@ describe("a double-submit posts exactly ONE entry", () => {
     });
     // Not a retry. Acking this silently would post nothing while looking like
     // it posted 50.
-    await expect(
-      postManualCreditAdjustment({
-        ...BASE,
-        amountCredits: 50,
-        clientRef: "ref-mismatch",
-      }),
-    ).rejects.toThrow();
+    //
+    // ⚠️ This used to THROW `IdempotencyPayloadMismatchError`, which was safe
+    // but unhelpful: the admin learned only that something was wrong. It is now
+    // a structured refusal naming the amount that actually landed. Pinned in
+    // full by "ONE FORM SESSION COMMITS AT MOST ONE ADJUSTMENT" below.
+    const res = await postManualCreditAdjustment({
+      ...BASE,
+      amountCredits: 50,
+      clientRef: "ref-mismatch",
+    });
+    expect(res.ok).toBe(false);
+    if (res.ok) return;
+    expect(res.refusal).toBe("CLIENT_REF_ALREADY_USED");
   });
 });
 
-describe("plans that cannot hold credits are REFUSED, with the reason", () => {
+/**
+ * ⚠️ THE RULE IS "CAN THIS ACCOUNT HOLD AND SPEND CREDITS", NEVER A PLAN NAME.
+ *
+ * This block originally tested only LITE and FREE, because the guard was
+ * `isCreditMeteredPlan(plan)` — a TIER check. An active trial resolves to an
+ * effective plan of MAX, so every trialing account (and every LEGACY LITE row
+ * moved onto a trial, which also resolves to MAX) sailed through it and got a
+ * real ledger entry in an account `debitCredits` structurally never charges.
+ * The guard is now `isCreditMeteredUser`, the same predicate the debit
+ * authority uses, and these tests pin BOTH directions.
+ */
+describe("accounts that cannot hold credits are REFUSED, with the reason", () => {
   it.each(["LITE", "FREE"] as const)(
-    "%s is refused with PLAN_CANNOT_HOLD_CREDITS and no account is created",
+    "%s is refused and no account is created",
     async (plan) => {
+      fp.seedUser({ id: "u1", plan });
+
       const res = await postManualCreditAdjustment({
         ...BASE,
-        plan,
         amountCredits: 50,
         clientRef: `ref-${plan}`,
       });
 
       expect(res.ok).toBe(false);
       if (res.ok) return;
-      expect(res.refusal).toBe("PLAN_CANNOT_HOLD_CREDITS");
+      expect(res.refusal).toBe("ACCOUNT_CANNOT_HOLD_CREDITS");
       // The message NAMES the plan and says why — "silently accepted into a
       // void" is the failure this replaces.
       expect(res.message).toContain(plan);
@@ -308,17 +327,214 @@ describe("plans that cannot hold credits are REFUSED, with the reason", () => {
     },
   );
 
+  it("⚠️ A TRIAL-FUNDED account is refused even though its tier resolves to MAX", async () => {
+    // THE REGRESSION. A trial has no subscription and a future end date, so
+    // `resolveEffectivePlan` returns MAX — a metered tier — while
+    // `isCreditMeteredUser` correctly says the account is outside the system.
+    fp.seedUser({
+      id: "u1",
+      plan: "MAX",
+      stripeSubscriptionId: null,
+      trialEndsAt: new Date(Date.now() + 5 * 86_400_000),
+      trialDecisionMade: false,
+    });
+
+    const res = await postManualCreditAdjustment({
+      ...BASE,
+      amountCredits: 50,
+      clientRef: "ref-trial-max",
+    });
+
+    expect(res.ok).toBe(false);
+    if (res.ok) return;
+    expect(res.refusal).toBe("ACCOUNT_CANNOT_HOLD_CREDITS");
+    // It names the TRIAL, not the tier — the operator's next action is
+    // different ("wait for it to convert", not "change the plan").
+    expect(res.message).toContain("free trial");
+    expect(res.message).toContain("unspendable");
+    // No CreditAccount was created for an account that can never spend.
+    expect(fp.accounts.size).toBe(0);
+  });
+
+  it("⚠️ A LEGACY LITE account moved onto a trial is refused too", async () => {
+    // Legacy users are being moved onto the trial while keeping LITE features.
+    // The trial makes them resolve to MAX, so this combination was the sneakiest
+    // way to acquire a credit balance a LITE account must never have.
+    fp.seedUser({
+      id: "u1",
+      plan: "LITE",
+      stripeSubscriptionId: null,
+      trialEndsAt: new Date(Date.now() + 5 * 86_400_000),
+      trialDecisionMade: false,
+    });
+
+    const res = await postManualCreditAdjustment({
+      ...BASE,
+      amountCredits: 25,
+      clientRef: "ref-legacy-trial",
+    });
+
+    expect(res.ok).toBe(false);
+    if (res.ok) return;
+    expect(res.refusal).toBe("ACCOUNT_CANNOT_HOLD_CREDITS");
+    expect(fp.accounts.size).toBe(0);
+  });
+
+  it("an EXPIRED trial on a paid PRO account is metered again — the refusal is not sticky", async () => {
+    fp.seedUser({
+      id: "u1",
+      plan: "PRO",
+      stripeSubscriptionId: "sub_live",
+      trialEndsAt: new Date(Date.now() - 86_400_000),
+      trialDecisionMade: true,
+    });
+    const res = await postManualCreditAdjustment({
+      ...BASE,
+      amountCredits: 5,
+      clientRef: "ref-expired-trial",
+    });
+    expect(res.ok).toBe(true);
+  });
+
+  it("a CONVERTED account (real subscription, trial window still open) is metered", async () => {
+    // `isTrialFunded` is false for ANY truthy subscription id, so somebody who
+    // converted on day 3 is paying and must be adjustable immediately.
+    fp.seedUser({
+      id: "u1",
+      plan: "PRO",
+      stripeSubscriptionId: "sub_converted",
+      trialEndsAt: new Date(Date.now() + 3 * 86_400_000),
+      trialDecisionMade: true,
+    });
+    const res = await postManualCreditAdjustment({
+      ...BASE,
+      amountCredits: 5,
+      clientRef: "ref-converted",
+    });
+    expect(res.ok).toBe(true);
+  });
+
   it("PRO and MAX are accepted — the refusal is not blanket", async () => {
-    await fund(20);
     for (const plan of ["PRO", "MAX"] as const) {
+      fp.reset();
+      fp.seedUser({ id: "u1", plan });
       const res = await postManualCreditAdjustment({
         ...BASE,
-        plan,
         amountCredits: 1,
         clientRef: `ref-ok-${plan}`,
       });
       expect(res.ok).toBe(true);
     }
+  });
+
+  it("a user that does not exist is refused, and fails CLOSED", async () => {
+    const res = await postManualCreditAdjustment({
+      ...BASE,
+      userId: "ghost",
+      amountCredits: 5,
+      clientRef: "ref-ghost",
+    });
+    expect(res.ok).toBe(false);
+    if (res.ok) return;
+    expect(res.refusal).toBe("USER_NOT_FOUND");
+    expect(fp.accounts.size).toBe(0);
+  });
+});
+
+describe("⚠️ ONE FORM SESSION COMMITS AT MOST ONE ADJUSTMENT", () => {
+  it("the same ref with a CHANGED amount cannot silently no-op, and cannot double", async () => {
+    await fund(20);
+
+    const first = await postManualCreditAdjustment({
+      ...BASE,
+      amountCredits: 12,
+      clientRef: "form-session-1",
+    });
+    expect(first.ok).toBe(true);
+    if (!first.ok) return;
+
+    // The admin edits the number and resubmits the SAME form, believing the
+    // first attempt failed. It did not.
+    const second = await postManualCreditAdjustment({
+      ...BASE,
+      amountCredits: 5,
+      clientRef: "form-session-1",
+    });
+
+    expect(second.ok).toBe(false);
+    if (second.ok) return;
+    expect(second.refusal).toBe("CLIENT_REF_ALREADY_USED");
+    // It states WHAT ACTUALLY LANDED, in both units — a bare "already used"
+    // would leave the admin unable to decide what the correction should be.
+    expect(second.message).toContain("+12");
+    expect(second.message).toContain("$12.00");
+
+    // And exactly ONE entry exists. Not two, and the balance is not 37.
+    const derived = await deriveCreditBalance(first.account.id);
+    expect(derived.balanceCredits).toBe(32);
+    expect(derived.entryCount).toBe(2); // the cycle GRANT + one ADJUSTMENT
+    await expect(assertCreditInvariant(first.account.id)).resolves.toBeDefined();
+  });
+
+  it("a committed-but-unacknowledged submit, retried IDENTICALLY, replays and returns the recorded amount", async () => {
+    await fund(20);
+
+    // Commits server-side; the admin never sees the response.
+    const committed = await postManualCreditAdjustment({
+      ...BASE,
+      amountCredits: 12,
+      clientRef: "form-session-2",
+    });
+    expect(committed.ok).toBe(true);
+
+    const retry = await postManualCreditAdjustment({
+      ...BASE,
+      amountCredits: 12,
+      clientRef: "form-session-2",
+    });
+
+    expect(retry.ok).toBe(true);
+    if (!retry.ok) return;
+    expect(retry.duplicate).toBe(true);
+    // The ORIGINAL entry's amount, so the admin can see what really happened.
+    expect(retry.entry.amountCredits.toNumber()).toBe(12);
+    expect((await deriveCreditBalance(retry.account.id)).balanceCredits).toBe(32);
+  });
+
+  it("a refused submit does NOT burn the reference — confirming afterwards still posts once", async () => {
+    await fund(20);
+    // Nothing committed (over the confirm threshold), so the same form must
+    // still be usable, including with a corrected amount.
+    const refused = await postManualCreditAdjustment({
+      ...BASE,
+      amountCredits: 500,
+      clientRef: "form-session-3",
+    });
+    expect(refused.ok).toBe(false);
+
+    const corrected = await postManualCreditAdjustment({
+      ...BASE,
+      amountCredits: 50,
+      clientRef: "form-session-3",
+    });
+    expect(corrected.ok).toBe(true);
+    if (!corrected.ok) return;
+    expect((await deriveCreditBalance(corrected.account.id)).balanceCredits).toBe(70);
+  });
+
+  it("the idempotency key BINDS the intent: user, signed amount, and session", async () => {
+    await fund(20);
+    const res = await postManualCreditAdjustment({
+      ...BASE,
+      amountCredits: -6,
+      reason: "Clawback",
+      clientRef: "form-session-4",
+    });
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+    // Readable in the row itself, not merely enforced by a payload comparison
+    // after the fact.
+    expect(res.entry.idempotencyKey).toBe("credit-adjustment:u1:-6:form-session-4");
   });
 });
 

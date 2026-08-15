@@ -22,7 +22,8 @@ import { AdminUserCreditsPanel } from "../AdminUserCreditsPanel";
 const BASE_VIEW = {
   user: { id: "u1", email: "creator@example.com", name: "Creator" },
   plan: "PRO",
-  creditMeteredPlan: true,
+  canHoldCredits: true,
+  cannotHoldReason: null,
   hasAccount: true,
   balanceCredits: 90,
   derivedBalanceCredits: 90,
@@ -122,15 +123,41 @@ describe("the numbers", () => {
   });
 });
 
-describe("a plan that cannot hold credits", () => {
-  it("says so and offers no adjustment form at all", async () => {
-    mockFetch({ ...BASE_VIEW, plan: "LITE", creditMeteredPlan: false });
+describe("an account that cannot hold credits", () => {
+  it("shows the server's reason and offers no adjustment form at all", async () => {
+    mockFetch({
+      ...BASE_VIEW,
+      plan: "LITE",
+      canHoldCredits: false,
+      cannotHoldReason:
+        "LITE is outside the credit system, so this account cannot hold credits.",
+    });
     render(<AdminUserCreditsPanel userId="u1" />);
 
     const notice = await screen.findByTestId("admin-credits-not-metered");
     expect(notice).toHaveTextContent("LITE");
     expect(notice).toHaveTextContent(/outside the credit system/i);
     // The form is not merely disabled — it is not there.
+    expect(screen.queryByTestId("admin-credits-post")).toBeNull();
+  });
+
+  it("⚠️ a TRIAL account shows the TRIAL reason, not a tier one", async () => {
+    // The two need different operator actions, so the screen must not collapse
+    // them. It renders whatever the write path said, verbatim.
+    mockFetch({
+      ...BASE_VIEW,
+      plan: "MAX",
+      canHoldCredits: false,
+      cannotHoldReason:
+        "This account is on a free trial, which is outside the credit system entirely: " +
+        "it is never charged and it can never spend a credit, so credits put into it " +
+        "would be unspendable. Wait until the trial converts to Pro or Max, then adjust.",
+    });
+    render(<AdminUserCreditsPanel userId="u1" />);
+
+    const notice = await screen.findByTestId("admin-credits-not-metered");
+    expect(notice).toHaveTextContent(/free trial/i);
+    expect(notice).toHaveTextContent(/unspendable/i);
     expect(screen.queryByTestId("admin-credits-post")).toBeNull();
   });
 });
@@ -212,13 +239,39 @@ describe("⚠️ IDEMPOTENT — a double-click sends ONE reference", () => {
     expect(String(posts[0].clientRef).length).toBeGreaterThanOrEqual(8);
   });
 
-  it("changing the amount mints a NEW reference — a different amount is a different adjustment", async () => {
+  it("⚠️ a replay ack states the RECORDED amount, not a bare OK", async () => {
+    // The admin is retrying precisely because they do not know what landed.
+    // "Already posted" alone does not answer that question.
     mockFetch(BASE_VIEW, [
       {
-        status: 400,
-        body: { refusal: "OTHER", error: "nope" },
+        status: 200,
+        body: {
+          entry: { id: "adj", amountCredits: 12 },
+          balanceCredits: 102,
+          duplicate: true,
+        },
       },
-      { status: 201, body: { entry: { id: "adj" }, balanceCredits: 95, duplicate: false } },
+    ]);
+    const user = userEvent.setup();
+    render(<AdminUserCreditsPanel userId="u1" />);
+
+    await user.type(await screen.findByTestId("admin-credits-amount"), "12");
+    await user.type(screen.getByTestId("admin-credits-reason"), "Goodwill");
+    await user.click(screen.getByTestId("admin-credits-post"));
+
+    const notice = await screen.findByTestId("admin-credits-notice");
+    expect(notice).toHaveTextContent("Already recorded: +12.00 credits ($12.00)");
+    expect(notice).toHaveTextContent(/nothing was added twice/i);
+  });
+
+  it("⚠️ changing the amount KEEPS the reference — re-minting it is what caused the double", async () => {
+    // THE DEFECT. This test previously asserted the opposite. Re-minting on an
+    // amount change severed the only link between an adjustment that had
+    // already committed and the corrected resubmit of the same form, so
+    // "I edited the number and clicked again" posted BOTH.
+    mockFetch(BASE_VIEW, [
+      { status: 409, body: { refusal: "OTHER", error: "nope" } },
+      { status: 201, body: { entry: { id: "adj", amountCredits: 5 }, balanceCredits: 95, duplicate: false } },
     ]);
     const user = userEvent.setup();
     render(<AdminUserCreditsPanel userId="u1" />);
@@ -234,10 +287,105 @@ describe("⚠️ IDEMPOTENT — a double-click sends ONE reference", () => {
     await user.click(screen.getByTestId("admin-credits-post"));
     await waitFor(() => expect(posts).toHaveLength(2));
 
-    // Reusing the ref here would make the server throw
-    // IdempotencyPayloadMismatchError instead of posting the corrected amount.
-    expect(posts[1].clientRef).not.toBe(posts[0].clientRef);
+    // SAME reference. The server is now the thing that decides whether this is
+    // a legitimate correction (nothing committed) or a double (something did).
+    expect(posts[1].clientRef).toBe(posts[0].clientRef);
     expect(posts[1].amountCredits).toBe(5);
+  });
+
+  it("⚠️ a NETWORK FAILURE never claims 'nothing was posted' — it locks the form", async () => {
+    // The old copy said "The request failed. Nothing was posted." That is a
+    // claim the client cannot make: the write may well have committed.
+    let calls = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (_url: string, init?: RequestInit) => {
+        if (init?.method === "POST") {
+          calls += 1;
+          throw new Error("network");
+        }
+        return { ok: true, status: 200, json: async () => BASE_VIEW } as unknown as Response;
+      }),
+    );
+    const user = userEvent.setup();
+    render(<AdminUserCreditsPanel userId="u1" />);
+
+    await user.type(await screen.findByTestId("admin-credits-amount"), "12");
+    await user.type(screen.getByTestId("admin-credits-reason"), "Goodwill");
+    await user.click(screen.getByTestId("admin-credits-post"));
+
+    const locked = await screen.findByTestId("admin-credits-unconfirmed");
+    expect(locked).toHaveTextContent(/could not confirm/i);
+    expect(locked).toHaveTextContent(/may have posted/i);
+    expect(locked).not.toHaveTextContent(/nothing was posted/i);
+
+    // ⛔ THE FORM IS GONE. The admin cannot edit and resubmit their way into a
+    // second grant; they must read the ledger and start over explicitly.
+    expect(screen.queryByTestId("admin-credits-amount")).toBeNull();
+    expect(screen.queryByTestId("admin-credits-post")).toBeNull();
+    expect(screen.getByTestId("admin-credits-start-new")).toBeInTheDocument();
+    expect(calls).toBe(1);
+  });
+
+  it("a 500 locks the form the same way — an unparseable outcome is an unknown outcome", async () => {
+    mockFetch(BASE_VIEW, [{ status: 500, body: { error: "boom" } }]);
+    const user = userEvent.setup();
+    render(<AdminUserCreditsPanel userId="u1" />);
+
+    await user.type(await screen.findByTestId("admin-credits-amount"), "12");
+    await user.type(screen.getByTestId("admin-credits-reason"), "Goodwill");
+    await user.click(screen.getByTestId("admin-credits-post"));
+
+    expect(await screen.findByTestId("admin-credits-unconfirmed")).toBeInTheDocument();
+    expect(screen.queryByTestId("admin-credits-post")).toBeNull();
+  });
+
+  it("a CLIENT_REF_ALREADY_USED refusal locks the form and shows what actually landed", async () => {
+    mockFetch(BASE_VIEW, [
+      {
+        status: 409,
+        body: {
+          refusal: "CLIENT_REF_ALREADY_USED",
+          error:
+            "This form already posted +12 credits ($12.00) to this account. Nothing was posted just now.",
+        },
+      },
+    ]);
+    const user = userEvent.setup();
+    render(<AdminUserCreditsPanel userId="u1" />);
+
+    await user.type(await screen.findByTestId("admin-credits-amount"), "5");
+    await user.type(screen.getByTestId("admin-credits-reason"), "Goodwill");
+    await user.click(screen.getByTestId("admin-credits-post"));
+
+    const locked = await screen.findByTestId("admin-credits-unconfirmed");
+    expect(locked).toHaveTextContent("+12 credits ($12.00)");
+    expect(screen.queryByTestId("admin-credits-post")).toBeNull();
+  });
+
+  it("'Start a new adjustment' mints a fresh reference, so a real correction is still possible", async () => {
+    mockFetch(BASE_VIEW, [
+      { status: 500, body: { error: "boom" } },
+      { status: 201, body: { entry: { id: "adj", amountCredits: 5 }, balanceCredits: 95, duplicate: false } },
+    ]);
+    const user = userEvent.setup();
+    render(<AdminUserCreditsPanel userId="u1" />);
+
+    await user.type(await screen.findByTestId("admin-credits-amount"), "12");
+    await user.type(screen.getByTestId("admin-credits-reason"), "Goodwill");
+    await user.click(screen.getByTestId("admin-credits-post"));
+    await screen.findByTestId("admin-credits-unconfirmed");
+
+    await user.click(screen.getByTestId("admin-credits-start-new"));
+
+    await user.type(await screen.findByTestId("admin-credits-amount"), "5");
+    await user.type(screen.getByTestId("admin-credits-reason"), "Corrected");
+    await user.click(screen.getByTestId("admin-credits-post"));
+    await waitFor(() => expect(posts).toHaveLength(2));
+
+    // A DIFFERENT reference, because this is a genuinely new operation the
+    // admin took after being shown the ledger.
+    expect(posts[1].clientRef).not.toBe(posts[0].clientRef);
   });
 
   it("a refusal is shown verbatim and nothing is claimed to have posted", async () => {

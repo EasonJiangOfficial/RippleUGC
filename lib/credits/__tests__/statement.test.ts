@@ -38,6 +38,9 @@ beforeEach(() => {
 });
 
 async function fund(userId: string, credits: number, cycleKey = "2026-07") {
+  // Seeded so `postManualCreditAdjustment` can resolve holdability from the
+  // user's own columns (it no longer takes a caller-supplied plan).
+  fp.seedUser({ id: userId, plan: "PRO" });
   await getOrCreateCreditAccount(userId);
   await grantCycleCredits({ userId, plan: "PRO", cycleKey, credits });
 }
@@ -101,7 +104,6 @@ describe("what the statement says", () => {
     await fund("u1", 90);
     await postManualCreditAdjustment({
       userId: "u1",
-      plan: "PRO",
       amountCredits: 8,
       reason: "Apology for the failed boost renewal",
       adminUserId: "admin_1",
