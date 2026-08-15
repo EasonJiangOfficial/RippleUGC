@@ -362,8 +362,8 @@ export async function applyReviewLinkDecision(
             // reviewer left something for the creator. Quote it, exactly as the
             // denial arm below already does.
             note
-            ? `Someone with the public review link approved this video and left a note: ${note}. It publishes in 30 minutes. Open the post to cancel if this was not expected.`
-            : "Someone with the public review link approved this video. It publishes in 30 minutes. Open the post to cancel if this was not expected."
+            ? `Someone with the public review link approved this video and left a note: ${note}. It publishes in 30 minutes. Open the post and use "Undo approval" to stop it — undoing does not refund credits already spent.`
+            : `Someone with the public review link approved this video. It publishes in 30 minutes. Open the post and use "Undo approval" to stop it — undoing does not refund credits already spent.`
           : denialWasReasoned
             ? "Someone with the public review link requested changes on this video."
             : "Someone with the public review link denied this video. No reason was given.",
@@ -394,8 +394,8 @@ export async function applyReviewLinkDecision(
       type: "BRAND_APPROVED",
       title: "Your video was approved via its review link",
       body: note
-        ? `Someone with this post's review link approved it and left a note: ${note}. It publishes in 30 minutes. Open the post to cancel if this was not expected.`
-        : "Someone with this post's review link approved it. It publishes in 30 minutes. Open the post to cancel if this was not expected.",
+        ? `Someone with this post's review link approved it and left a note: ${note}. It publishes in 30 minutes. Open the post and use "Undo approval" to stop it — undoing does not refund credits already spent.`
+        : `Someone with this post's review link approved it. It publishes in 30 minutes. Open the post and use "Undo approval" to stop it — undoing does not refund credits already spent.`,
       linkUrl: `/posts/${postId}`,
       dedupeKey: `review-link-approved:${postId}`,
     }).catch(() => {});

@@ -12,19 +12,49 @@
  * `lib/plan/boosted-slot-picker.ts`'s notification (and any client copy) is
  * UX only. This route re-derives `boostedCampaignEntitlement` itself from the
  * caller's session-resolved EFFECTIVE plan + `creditMetered` — never from a
- * client-supplied count — and refuses a selection larger than that, exactly
- * the same discipline `reconcileDowngrade` (lib/campaign-archive.ts) applies
- * to its own client-supplied `keepIds`.
+ * client-supplied count — and refuses a selection larger than the REMAINING
+ * allowance (entitlement minus campaigns already boosted), exactly the same
+ * discipline `reconcileDowngrade` (lib/campaign-archive.ts) applies to its own
+ * client-supplied `keepIds`.
+ *
+ * ⚠️ REMAINING, NOT TOTAL — the 2026-08-15 fix. This used to compare the
+ * selection against the TOTAL entitlement, which let a creator who had
+ * already used every included slot (elsewhere, or on an earlier visit here)
+ * pick MORE "free" campaigns than were actually left. `boostCampaign` prices
+ * every one of those correctly against the REMAINING count (the same
+ * arithmetic `quoteCampaignBoost` uses) — so the route and the quoter
+ * disagreed about what the selection would cost, and the disagreement always
+ * favoured a silent charge on a screen that promised "free". See the POST
+ * handler for the fix and the regression tests in `__tests__/route.test.ts`.
  *
  * ═══ WITHIN THE ALLOWANCE MEANS FREE, NOT "PRICED AT 50" ════════════════════
  * This screen's entire point is "these are the campaigns your plan already
  * pays for". Unlike the general boost route (which will happily charge 50
  * credits for a campaign beyond the inclusion, with its own confirm step),
- * this one REFUSES any selection beyond the real allowance rather than
- * silently spending the creator's credits on a screen that never showed them
- * a price. A creator who wants to pay for an EXTRA boosted campaign uses the
- * individual campaign page (`BoostCampaignPanel`), where the cost is quoted
- * and confirmed.
+ * this one REFUSES any selection beyond the real REMAINING allowance rather
+ * than silently spending the creator's credits on a screen that never showed
+ * them a price. A creator who wants to pay for an EXTRA boosted campaign uses
+ * the individual campaign page (`BoostCampaignPanel`), where the cost is
+ * quoted and confirmed.
+ *
+ * ═══ ON THE STICKY RE-CHARGE, FOR A CAMPAIGN THIS BUG AFFECTED ═════════════
+ * `stickyPaidCampaignIds` (lib/plan/boosted-campaign-billing.ts) pins any
+ * campaign with a real, already-written `CreditLedgerEntry` as chargeable
+ * forever, and unboosting refunds nothing (`BOOSTED_CAMPAIGN_REFUND_ON_UNBOOST`).
+ * DECISION: that stays exactly as it is, including for a campaign this bug
+ * pushed through before this fix shipped. The charge itself was NOT wrong —
+ * `boostCampaign` re-reads live state per call and only ever debits when the
+ * REAL remaining allowance was genuinely 0, so a campaign charged through
+ * this route really was the creator's Nth boosted campaign beyond their
+ * plan's real inclusion, and 50 credits/month is the correct price for that.
+ * The bug was CONSENT, not ARITHMETIC: this screen let that charge happen
+ * without ever showing a price. The fix for consent is refusing the request
+ * before `boostCampaign` runs (below) — after this change, a selection this
+ * route accepts can never cost anything, so this class of sticky charge
+ * cannot recur. Any already-written charge from before this fix shipped is a
+ * production-data question (refund it or don't) for the owner to decide, not
+ * a code path to add here — this route has no privileged access to reverse a
+ * ledger entry, and guessing would be worse than asking.
  */
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
@@ -35,7 +65,11 @@ import {
   boostCampaign,
   isBoostedBillingUnavailable,
 } from "@/lib/plan/boosted-campaign-billing";
-import { boostedCampaignEntitlement } from "@/lib/plan/boosted-campaigns";
+import {
+  boostedCampaignEntitlement,
+  BOOSTED_CAMPAIGN_CREDITS_PER_MONTH,
+  BOOSTED_CAMPAIGN_WHERE,
+} from "@/lib/plan/boosted-campaigns";
 
 export async function GET() {
   const { userId, plan, creditMetered, error } = await requireCreatorWithPlan();
@@ -102,18 +136,42 @@ export async function POST(req: NextRequest) {
   const entitledCount = boostedCampaignEntitlement(plan, 0, creditMetered);
   const ids = Array.from(new Set(parsed.data.boostIds));
 
+  // ⛔ REGRESSION (the 150-credit bug): this used to refuse only
+  // `ids.length > entitledCount` — the TOTAL allowance. A campaign already
+  // boosted (from a previous visit here, or boosted directly from
+  // BoostCampaignPanel) already spent part of that allowance, so comparing
+  // against the total let a creator with every slot already used pick MORE
+  // "free" campaigns than were actually left. Each of those then went through
+  // `boostCampaign` below, which prices correctly against the REMAINING count
+  // (same arithmetic as `quoteCampaignBoost`) — so the picker silently
+  // produced a real charge (50 credits × however many were over) on a screen
+  // that said "N free included" and never showed a price. Comparing against
+  // REMAINING here closes the gap: the route and the quoter now agree, and a
+  // selection this route accepts can never cost anything.
+  const alreadyBoostedIds = await prisma.campaign.findMany({
+    where: { userId, ...BOOSTED_CAMPAIGN_WHERE },
+    select: { id: true },
+  });
+  const remainingIncluded = Math.max(0, entitledCount - alreadyBoostedIds.length);
+
   // SERVER-AUTHORITATIVE refusal — never trust the client's count. Re-derived
-  // from the session's own effective plan, not anything the request body said.
-  if (ids.length > entitledCount) {
+  // from the session's own effective plan and live campaign state, not
+  // anything the request body said.
+  if (ids.length > remainingIncluded) {
     return NextResponse.json(
       {
         error:
           entitledCount === 0
             ? "Your plan doesn't include any free boosted campaigns."
-            : `You can pick at most ${entitledCount} included boosted campaign${
-                entitledCount === 1 ? "" : "s"
-              }. You selected ${ids.length}.`,
+            : remainingIncluded === 0
+              ? `You've already used all ${entitledCount} of your plan's included boosted ` +
+                `campaign${entitledCount === 1 ? "" : "s"}. Boosting another costs ` +
+                `${BOOSTED_CAMPAIGN_CREDITS_PER_MONTH} credits a month — do that from that ` +
+                `campaign's own page.`
+              : `You can pick at most ${remainingIncluded} more included boosted ` +
+                `campaign${remainingIncluded === 1 ? "" : "s"}. You selected ${ids.length}.`,
         entitledCount,
+        remainingIncluded,
       },
       { status: 400 },
     );

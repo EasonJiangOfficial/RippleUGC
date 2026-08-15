@@ -522,7 +522,7 @@ function AutoPosterPageInner() {
       {/* ─── Three tabs. Campaigns came back 2026-08-02 by owner request. ───
           It wraps at 390px rather than scrolling sideways, so nothing is
           reachable only by a horizontal drag. */}
-      <div className="sticky top-0 z-10 -mx-2 px-2 py-2 backdrop-blur-md bg-[var(--background)]/70 border-b border-themed">
+      <div className="sticky top-0 z-10 -mx-2 px-2 py-2 backdrop-blur-md bg-[color-mix(in_srgb,var(--background)_70%,transparent)] border-b border-themed">
         <div
           role="tablist"
           aria-label="Auto Poster"

@@ -174,7 +174,14 @@ export function ProfileEditor() {
               maxLength={1200}
               rows={4}
               placeholder="Tell brands what you make and who you make it for."
-              className="w-full rounded-xl border border-white/10 bg-white/5 px-4 py-3 text-sm text-themed placeholder:text-themed/40 focus:border-white/20 focus:outline-none"
+              /* `glass-input` — the SAME class the shared <Input> puts on every
+                 sibling field of this form. The hand-rolled
+                 `border-white/10 bg-white/5 focus:border-white/20` it replaces
+                 resolved white-on-white on the #FFFFFF glass-panel: the field
+                 had no fill, no border and no focus feedback (measured 1.00:1
+                 for both fill and border), so a creator could not see that the
+                 control was there. Only this one control was hand-rolled. */
+              className="glass-input w-full px-4 py-3 text-sm"
             />
           </Field>
           <div className="grid gap-4 sm:grid-cols-2">

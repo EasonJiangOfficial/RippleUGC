@@ -235,7 +235,7 @@ function DemoDashboard() {
                 { icon: MessageCircle, label: "Comments", val: "89" },
                 { icon: DollarSign, label: "Earnings", val: "$2,840", accent: true },
               ].map((e) => (
-                <div key={e.label} className={`bg-[var(--background)] p-1.5 ${e.accent ? "border border-[var(--color-warning)]/40" : ""}`}>
+                <div key={e.label} className="bg-[var(--background)] p-1.5">
                   <div className="flex items-center gap-1 mb-0.5">
                     <e.icon className={`h-2 w-2 ${e.accent ? "text-[var(--color-warning)]" : "text-themed-dim"}`} />
                     <span className={`text-[7px] ${e.accent ? "text-[var(--color-warning)]" : "text-themed-dim"}`}>{e.label}</span>
@@ -317,7 +317,7 @@ function DemoInspiration() {
       </div>
 
       {/* Research agent */}
-      <div className="bg-[var(--sel)] border border-[var(--color-primary)]/30 p-2.5 flex items-center gap-2">
+      <div className="bg-[var(--sel)] p-2.5 flex items-center gap-2">
         <div className="p-1.5 bg-[var(--accent-fill)] text-white shrink-0">
           <Sparkles className="h-2.5 w-2.5" />
         </div>

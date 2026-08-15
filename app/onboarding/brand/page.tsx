@@ -1788,7 +1788,7 @@ function BrandPaymentsView() {
           />
           <div className="grid gap-4 sm:grid-cols-2">
             <div className="border border-[var(--hairline)] surface-secondary p-4 flex items-start gap-3">
-              <div className="h-10 w-10 border border-[var(--hairline)] bg-[var(--color-primary)]/10 flex items-center justify-center shrink-0">
+              <div className="h-10 w-10 border border-[var(--hairline)] flex items-center justify-center shrink-0">
                 <CreditCard className="h-5 w-5 text-[var(--color-primary)]" />
               </div>
               <div className="flex-1 min-w-0">
@@ -1805,7 +1805,7 @@ function BrandPaymentsView() {
               </div>
             </div>
             <div className="border border-[var(--hairline)] surface-secondary p-4 flex items-start gap-3">
-              <div className="h-10 w-10 border border-[var(--hairline)] bg-[var(--color-primary)]/10 flex items-center justify-center shrink-0">
+              <div className="h-10 w-10 border border-[var(--hairline)] flex items-center justify-center shrink-0">
                 <ArrowRightLeft className="h-5 w-5 text-[var(--color-primary)]" />
               </div>
               <div className="flex-1 min-w-0">
@@ -2304,7 +2304,7 @@ function BrandSettingsView() {
 
       {/* Danger Zone — mirrors the red-outlined delete card */}
       <div data-tutorial="settings-danger">
-        <div className="surface-card p-5 border-[var(--color-danger)]/40">
+        <div className="surface-card p-5">
           <DemoCardHeader
             icon={Shield}
             title="Danger Zone"

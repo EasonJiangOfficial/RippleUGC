@@ -76,10 +76,15 @@ export function InboxClient() {
             type="button"
             onClick={() => setTab(t.key)}
             aria-pressed={tab === t.key}
-            className={`rounded-full px-4 py-1.5 text-sm transition ${
+            /* Klein = selection — the idiom `components/brand/DaysOfMonthPicker`
+               already uses, and both states carry a 1px border so the row never
+               shifts a pixel. The old `bg-white/10` pill measured 1.00:1 against
+               the #FAFAFA page in Day, so which tab was selected was invisible
+               to anyone who could not read `aria-pressed`. */
+            className={`rounded-full border px-4 py-1.5 text-sm transition ${
               tab === t.key
-                ? "bg-white/10 text-themed"
-                : "text-themed/60 hover:text-themed"
+                ? "border-[var(--accent-fill-border)] bg-[var(--accent-fill)] text-[var(--accent-fill-label)]"
+                : "border-transparent text-themed/60 hover:text-themed"
             }`}
           >
             {t.label}

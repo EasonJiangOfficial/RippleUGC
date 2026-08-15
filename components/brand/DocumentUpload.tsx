@@ -45,11 +45,23 @@ function formatBytes(bytes: number): string {
 
 function getCategoryColor(cat: string): string {
   switch (cat) {
-    case "BRAND_GUIDELINES": return "bg-purple-500/20 text-purple-300";
+    // `text-purple-300` and `text-gray-300` measured 1.25:1 and 1.04:1 on the
+    // white card in Day — both badges rendered blank. `components/brand/
+    // DocumentList.tsx:37,41` is the byte-identical twin that HAD been
+    // migrated; this file is the copy that was missed.
+    //
+    // One deliberate difference from that twin: it uses `text-purple-600`,
+    // which measures 3.81:1 on its own 20% plate — still under the 4.5:1 floor
+    // this 12px badge needs. purple-700 clears it at 5.00:1. ⚠️ DocumentList
+    // still carries the 600 and needs the same one-step change.
+    // (Purple has no token: the V2.1 palette is one pigment plus ok/warn/danger,
+    // so the hue itself is a separate design call — see this file's entry on
+    // the no-hardcoded-palette allowlist.)
+    case "BRAND_GUIDELINES": return "bg-purple-500/20 text-purple-700 dark:text-purple-300";
     case "VIDEO_GUIDELINES": return "bg-[color-mix(in_srgb,var(--color-primary)_20%,transparent)] text-[var(--color-primary)]";
     case "WARMUP": return "bg-[color-mix(in_srgb,var(--color-warning)_20%,transparent)] text-[var(--color-warning)]";
     case "CONTACT": return "bg-[color-mix(in_srgb,var(--color-success)_20%,transparent)] text-[var(--color-success)]";
-    default: return "bg-gray-500/20 text-gray-300";
+    default: return "surface-secondary text-themed-muted";
   }
 }
 

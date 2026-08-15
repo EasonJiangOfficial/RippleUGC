@@ -41,6 +41,8 @@ import type { Plan as PrismaPlan } from "@prisma/client";
 
 import { useCreditBalance } from "@/components/credits/use-credit-balance";
 import {
+  BOOSTED_BENEFIT_HEADLINE,
+  BOOSTED_BENEFIT_POINTS,
   BOOSTED_CAMPAIGN_CREDITS_PER_MONTH,
   includedBoostedCampaigns,
 } from "@/lib/plan/boosted-campaigns";
@@ -146,11 +148,34 @@ export function FulfilmentChoice({
               Boosted: auto-posting + auto-warmup
             </span>
           </div>
+          {/* ⛳ WHAT BOOSTED ACTUALLY BUYS — the SHARED constants
+              (lib/plan/boosted-campaigns.ts), not a fourth phrasing (owner,
+              2026-08-14: "make sure people understand that a boosted campaign
+              allows them to auto-post and auto-warm up … across all the
+              different screens"). This is the screen where someone chooses
+              the rail for the FIRST time, so it is the most consequential
+              place for the benefit to be missing; what stood here named "our
+              partner's phone farm", which is our supplier, not the customer's
+              product. See lib/plan/boosted-campaigns.ts's docblock for why
+              the wording avoids both "automatic" and the deleted in-app
+              warmup product's name. */}
           <p className="text-xs text-themed-muted">
-            Your connected accounts are warmed up and the posts are placed by
-            hand on our partner&apos;s phone farm, so the platform treats them
-            the way it treats a real person posting.
+            {BOOSTED_BENEFIT_HEADLINE}
           </p>
+          <ul data-testid="boosted-benefits" className="space-y-1">
+            {BOOSTED_BENEFIT_POINTS.map((point) => (
+              <li
+                key={point}
+                className="flex items-start gap-2 text-xs text-themed-muted"
+              >
+                <span
+                  aria-hidden="true"
+                  className="mt-[5px] h-[7px] w-[7px] shrink-0 bg-[var(--color-primary)]"
+                />
+                <span>{point}</span>
+              </li>
+            ))}
+          </ul>
 
           {!planKnown && (
             <p className="text-xs text-themed-dim" data-testid="boosted-loading">
@@ -179,9 +204,9 @@ export function FulfilmentChoice({
               className="text-xs text-[var(--color-warning)]"
               data-testid="boosted-ineligible"
             >
-              Boosting runs on the partner rail, which your plan
-              doesn&apos;t include. Upgrade to Pro or Max to boost a
-              campaign.
+              Your plan doesn&apos;t include boosted campaigns. Upgrade to Pro
+              or Max to have your accounts warmed up and your posts sent for
+              you.
             </p>
           )}
         </label>

@@ -301,7 +301,7 @@ export function StepCampaign({ onCreated }: StepCampaignProps) {
                     {(j.requiredPlatforms?.length ?? 0) > 0 && (
                       <div
                         data-testid={`joinable-required-platforms-${j.id}`}
-                        className="flex flex-wrap items-center gap-1.5 border border-[var(--color-warning)]/40 bg-[var(--color-warning)]/5 px-2.5 py-1.5"
+                        className="flex flex-wrap items-center gap-1.5 border border-[color-mix(in_srgb,var(--color-warning)_40%,transparent)] bg-[color-mix(in_srgb,var(--color-warning)_5%,transparent)] px-2.5 py-1.5"
                       >
                         <span className="font-mono text-micro uppercase text-[var(--color-warning)]">
                           Requires

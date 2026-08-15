@@ -652,7 +652,7 @@ function ProviderRow({
             <p className="text-xs font-medium text-[var(--color-warning)]">
               Complete PayPal onboarding to enable payouts
             </p>
-            <p className="text-[11px] text-[var(--color-warning)]/80 mt-0.5">
+            <p className="text-[11px] text-[var(--color-warning)] mt-0.5">
               PayPal has not yet confirmed all required permissions. Finish
               setup to start sending payouts.
             </p>
