@@ -145,8 +145,10 @@ export function isVaManagedCreator(
  * ⛔ It NEVER deletes a VaAssignment. An entitlement lapse SUSPENDS fulfilment;
  * it does not tear down the assignment, so a creator who re-subscribes resumes
  * without being re-onboarded. Row teardown stays the exclusive business of the
- * three admin routes that own it (app/api/brand/team/va-assignments,
- * app/api/admin/ultra/va-assignments, app/api/admin/ultra/creators/[id]/brand).
+ * two routes that own it (app/api/brand/team/va-assignments — the ORG-side
+ * owner surface — and app/api/admin/ultra/va-assignments). A third,
+ * app/api/admin/ultra/creators/[id]/brand, was deleted on 2026-08-14 with the
+ * Ripple-operated managed-creator program.
  *
  * ═══ WHY THERE IS NO COMBINED PRISMA `where` ═══════════════════════════════
  * {@link MANAGED_CREATOR_WHERE} stays MEMBERSHIP-ONLY and the entitlement half is

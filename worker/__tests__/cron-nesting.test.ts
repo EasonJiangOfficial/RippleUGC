@@ -143,6 +143,15 @@ describe("worker — no cron is registered inside another cron's callback (#76)"
     // 48 -> 50 (U7, tmp/PLAN-discord-trending-drops.md §8): "discord-trending-drops"
     // ("0 15 * * *") + "discord-trend-drop-resume" ("*/5 * * * *"), both
     // gated on roles.has("housekeeping").
-    expect(sites.length).toBe(50);
+    //
+    // 50 -> 47 (2026-08-14, the Ripple-operated managed-creator program was
+    // deleted — owner: "VA and eidtor service should be on brand and community
+    // side not ripple side"). THREE removed: "ultra-script-drop" ("0 7 * * *"),
+    // "ultra-late-backlog-sweep" ("*/5 * * * *") and "editor-pool-mint"
+    // ("*/5 * * * *"). The last two were already unreachable in effect: both
+    // keyed on rows that only "ultra-script-drop" ever produced. The ORG-side VA
+    // and editor product is untouched — no /va, /brand/team or /community/team
+    // surface had a cron here.
+    expect(sites.length).toBe(47);
   });
 });

@@ -265,12 +265,9 @@ import {
   runTrendingDropResumeSweep,
   processTrendDropJob,
 } from "./trending-drops";
-import { mintPoolTasksForOpenUltraRows } from "@/lib/editor/pool-mint";
 import { sweepStalePoolTasks } from "@/lib/editor/stale-nudge";
 import { sweepEditRequestTimeouts } from "@/lib/editor/request-sweep";
 import { sweepOrphanEditRequestIngredients } from "@/lib/editor/ingredient-storage";
-import { runUltraScriptDrop } from "./ultra-script-drop";
-import { runUltraLateRollover } from "@/lib/ultra/late-rollover";
 import { runBackfillMirrorThumbnails } from "@/scripts/backfill-mirror-thumbnails";
 
 import {
@@ -1982,22 +1979,19 @@ if (publishActive) {
 // became a surfaced datapoint on the runsheet. Deleted with the in-app warmup
 // product — there is no VaWarmupTask table any more.
 
-// ─── ULTRA editor POOL: mint sweep + stale nudge (Inc 6b) ────────────────────
+// ─── editor POOL stale nudge (Inc 6b) ────────────────────────────────────────
 //
-// mint: the RAW-arrival hook — mints an AVAILABLE EditTask per open Ultra script
-// row (idempotent, P2002-safe) and alerts the org's pool editors. The canonical
-// trigger is a metadata-only Drive RAW poll (Inc-8 plumbing); until then it
-// opens tasks for open Ultra rows (the editor pairs clip↔row on their board).
-// stale: claimed >6h → editor reminder; unclaimed >2h → admin alert. Both are
-// GLOBAL system sweeps riding EditTask indexes; run every 5 minutes.
-if (roles.has("housekeeping")) cron.schedule("*/5 * * * *", () => {
-  void safeWithCronLock("editor-pool-mint", 5 * 60 * 1000, async () => {
-    const summary = await mintPoolTasksForOpenUltraRows();
-    if (summary.minted > 0) {
-      console.log(`[cron] editor-pool-mint: ${summary.minted} task(s) minted`);
-    }
-  });
-});
+// TOMBSTONE (2026-08-14): the sibling `editor-pool-mint` cron and
+// `mintPoolTasksForOpenUltraRows` were deleted with the Ripple-operated
+// managed-creator program. That sweep required `ultraScriptDroppedAt != null`,
+// which only the deleted `ultra-script-drop` cron ever set, so it was a
+// permanent no-op once that cron went. The per-creator RAW-arrival sibling
+// `mintOpenUltraRowsForCreator` is deliberately LEFT in lib/editor/pool-mint.ts:
+// it is wired into the shared Drive tick via lib/editor/raw-footage-signal.ts,
+// and unpicking that reaches into the live editing marketplace.
+//
+// stale: claimed >6h → editor reminder; unclaimed >2h → admin alert. A GLOBAL
+// system sweep riding EditTask indexes; runs every 5 minutes.
 if (roles.has("housekeeping")) cron.schedule("*/5 * * * *", () => {
   void safeWithCronLock("editor-pool-stale-sweep", 5 * 60 * 1000, async () => {
     const summary = await sweepStalePoolTasks();
@@ -2008,7 +2002,7 @@ if (roles.has("housekeeping")) cron.schedule("*/5 * * * *", () => {
     }
   });
 });
-if (roles.has("housekeeping")) console.log("[editor-pool] mint + stale-sweep crons registered (every 5m)");
+if (roles.has("housekeeping")) console.log("[editor-pool] stale-sweep cron registered (every 5m)");
 
 // ─── EDITING MARKETPLACE: the Q14 timeout sweep (V2) ─────────────────────────
 //
@@ -2070,23 +2064,10 @@ if (roles.has("housekeeping")) cron.schedule("*/5 * * * *", () => {
 });
 if (roles.has("housekeeping")) console.log("[edit-request] Q14 timeout sweep cron registered (every 5m)");
 
-// ─── ULTRA LATE rollover + admin backlog alert (Inc 5b) ──────────────────────
-//
-// Marks unfilmed Ultra script rows LATE once their VA-tz film day has ended (so
-// yesterday's misses never consume today's script-drop quota — the deficit count
-// excludes isLate rows) and fires a per-creator admin alert at ≥3 LATE-unfilmed
-// rows. Prisma-only lib logic (never worker imports); run every 5 minutes.
-if (roles.has("housekeeping")) cron.schedule("*/5 * * * *", () => {
-  void safeWithCronLock("ultra-late-backlog-sweep", 5 * 60 * 1000, async () => {
-    const summary = await runUltraLateRollover();
-    if (summary.markedLate > 0 || summary.alertsFired > 0) {
-      console.log(
-        `[cron] ultra-late-backlog-sweep: ${summary.markedLate} marked LATE, ${summary.alertsFired} backlog alert(s)`,
-      );
-    }
-  });
-});
-if (roles.has("housekeeping")) console.log("[ultra-late-backlog] sweep cron registered (every 5m)");
+// TOMBSTONE (2026-08-14): the `ultra-late-backlog-sweep` cron and
+// lib/ultra/late-rollover.ts went with the Ripple-operated managed-creator
+// program. It only ever marked rows produced by the `ultra-script-drop` cron
+// (below, also deleted), so with that gone it could never match a row again.
 
 // ─── Dead-thumbnail confirmation backfill (2026-07-24) ──────────────────────
 //
@@ -2711,30 +2692,15 @@ discordTrendDropWorker?.on("failed", (job, err) => {
 // Railway env still sets `WORKER_ROLES=publish,housekeeping,warmup` and an
 // unknown token is a fail-loud boot crash.
 
-// ─── Ultra daily script-drop — runs daily at 07:00 UTC ───────────────────────
-// Drops real transcript/caption scripts into the planner for ULTRA creators.
-// Idempotent via ScheduledPost.ultraScriptDroppedAt + day-keyed email outbox.
-if (roles.has("housekeeping")) cron.schedule("0 7 * * *", () => {
-  void safeWithCronLock("ultra-script-drop", 10 * 60 * 1000, async () => {
-    try {
-      const summary = await runUltraScriptDrop();
-      console.log(
-        `[cron] ultra-script-drop: ${summary.rowsCreated} row(s) for ${summary.creators} creator(s) ` +
-          `(${summary.campaigns} campaign(s), ${summary.emailsEnqueued} email(s), ` +
-          `${summary.skippedNoInspiration} skipped-no-inspiration)`,
-      );
-    } catch (err) {
-      console.error("[cron] ultra-script-drop error:", err);
-      await recordAlert({
-        severity: "ERROR",
-        source: ALERT_SOURCES.WORKER_PROCESS,
-        code: ALERT_CODES.WORKER_UNHANDLED_ERROR,
-        message: err instanceof Error ? err.message : String(err),
-        error: err,
-      });
-    }
-  });
-});
+// TOMBSTONE (2026-08-14): the daily `ultra-script-drop` cron and
+// worker/ultra-script-drop.ts + lib/ultra/script-drop.ts were deleted with the
+// Ripple-operated managed-creator program (owner: "VA and editor service should
+// be on brand and community side not ripple side"). This was the ONLY writer of
+// `ScheduledPost.ultraScriptDroppedAt`, so that column can no longer be set on a
+// new row. The READERS of it are deliberately left in place — see
+// lib/editor/pool-eligibility.ts, lib/drive/ready-import.ts — because 0 rows in
+// production carry it and removing them would reach into the live editor
+// marketplace.
 
 // ─── Alert cleanup cron — runs daily at 03:30 UTC ────────────────────────
 // Prunes old SystemAlert rows according to per-severity TTL + the soft total-
