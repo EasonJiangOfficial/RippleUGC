@@ -32,8 +32,10 @@ const RUNBOOK_PATH = fileURLToPath(
   new URL("../../docs/V2-DEPLOY-RUNBOOK.md", import.meta.url),
 );
 
-/** Snapshot taken when docs/V2-DEPLOY-RUNBOOK.md was last verified (2026-08-15/16). */
-const EXPECTED_TOTAL_MIGRATION_DIRS = 98;
+/** Snapshot taken when docs/V2-DEPLOY-RUNBOOK.md was last verified (2026-08-15/16),
+ *  plus 20260816100000_creator_roadmap_overrides (merged after, additive-only,
+ *  unapplied — see the runbook's §1 note). */
+const EXPECTED_TOTAL_MIGRATION_DIRS = 99;
 
 /** Must match §1's fenced pending-migration list exactly, in order. */
 const EXPECTED_PENDING = [
@@ -62,6 +64,7 @@ const EXPECTED_PENDING = [
   "20260815120000_roadmap_step_progress_completed_by",
   "20260815130000_discord_trending_drops_spine",
   "20260816090000_edit_request_revision",
+  "20260816100000_creator_roadmap_overrides",
 ];
 
 function migrationDirs(): string[] {

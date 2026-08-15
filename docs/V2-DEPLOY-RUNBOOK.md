@@ -16,11 +16,14 @@ directly. Sections 1–4 are the reasoning; §5 is the checklist.**
 
 ## 1. The exact ordered migration list
 
-`prisma/migrations/` on this branch has **98** migration directories.
+`prisma/migrations/` on this branch has **99** migration directories (98 at this doc's
+original 2026-08-15/16 verification; `20260816100000_creator_roadmap_overrides` landed
+after, additive-only — see its own migration header — and is unapplied like the rest of
+this list, so it is added below rather than re-triggering a full re-verification).
 Querying production's `_prisma_migrations` directly (287 rows, 281 distinct
-`migration_name`s recorded `applied`) and diffing against those 98 directory names:
+`migration_name`s recorded `applied`) and diffing against those directory names:
 
-**25 are pending**, in apply order (this is also filesystem/lexical order, which is what
+**26 are pending**, in apply order (this is also filesystem/lexical order, which is what
 `prisma migrate deploy` uses — Prisma does NOT reorder by dependency):
 
 ```
@@ -49,6 +52,7 @@ Querying production's `_prisma_migrations` directly (287 rows, 281 distinct
 20260815120000_roadmap_step_progress_completed_by
 20260815130000_discord_trending_drops_spine
 20260816090000_edit_request_revision
+20260816100000_creator_roadmap_overrides
 ```
 
 Note `20260810120000_campaign_boosted_at` sits lexically *before* migrations production
@@ -58,7 +62,9 @@ this repo interleave timestamps, so "pending" is a genuine set difference agains
 query in §6, don't eyeball dates.
 
 I scanned every one of the 25 for destructive SQL (`DROP TABLE|COLUMN|TYPE|CONSTRAINT`,
-`TRUNCATE`, `RENAME`). Two other findings, neither of which changes the hold-back plan:
+`TRUNCATE`, `RENAME`). Two other findings, neither of which changes the hold-back plan.
+(The 26th, `20260816100000_creator_roadmap_overrides`, added after this scan: one
+`ADD COLUMN IF NOT EXISTS` on `SiteSettings`, no DROP/TRUNCATE/RENAME — also safe.)
 
 - `20260731130000_publish_handoff_and_editor_payout` does one
   `DROP CONSTRAINT "EditorEarning_status_recorded_only"` — removes a CHECK constraint,
