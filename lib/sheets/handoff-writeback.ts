@@ -371,10 +371,18 @@ export interface HandoffWritebackResult {
   /** Rows past their slot + grace with nothing come back. */
   overdue: number;
   /**
-   * Settled targets that reached PUBLISHED with NO view/earnings tracking —
-   * the state audit 2.5 flags: paid product complete, indistinguishable from
-   * a tracked post everywhere downstream. Every entry here is a genuine gap,
-   * not the deliberate Instagram exclusion.
+   * Targets THIS TICK settled that reached PUBLISHED with NO view/earnings
+   * tracking — informational only (what this specific tick observed).
+   *
+   * ⚠️ NOT what SHEET_WRITEBACK_PUBLISHED_UNTRACKED is derived from. That
+   * alert reads the TRUE, CUMULATIVE state via `checkUntrackedPublishedPosts`
+   * on every call, independent of this field — a post this tick did NOT
+   * settle (because it settled on an EARLIER tick, or because nothing was
+   * SHEET_WRITTEN at all this tick) can still be untracked, and the alert
+   * must stay open for it. Deriving the alert from this per-tick field was
+   * the exact bug: a post leaves the SHEET_WRITTEN scan the moment it
+   * settles, so the very next tick's empty array would auto-resolve the
+   * alert while the post stayed untracked forever, invisibly.
    */
   untrackedPublished: WritebackUntrackedPublish[];
   /** Why the sweep could not even try. `null` on a tick that ran. */
@@ -414,6 +422,13 @@ const EMPTY: HandoffWritebackResult = {
 export async function syncStaffPublishedHandoffs(
   now: number = Date.now(),
 ): Promise<HandoffWritebackResult> {
+  // ⚠️ UNCONDITIONAL, FIRST STATEMENT — see `checkUntrackedPublishedPosts`'s
+  // docblock. It must run on EVERY call, before any early return below,
+  // because it is the ONLY thing that decides whether
+  // SHEET_WRITEBACK_PUBLISHED_UNTRACKED is open. A version of this that ran
+  // conditionally (or read a per-tick set) is exactly the bug this closes.
+  await checkUntrackedPublishedPosts(now);
+
   const writtenWhere = { publishHandoff: "SHEET_WRITTEN" as const };
 
   // Oldest slot first: the rows most likely to have been published, and the
@@ -441,12 +456,15 @@ export async function syncStaffPublishedHandoffs(
   });
 
   if (written.length === 0) {
-    // Nothing is waiting on staff anywhere: close all three incidents so a
+    // Nothing is waiting on staff anywhere: close these two incidents so a
     // later recurrence reopens fresh instead of deduping into a stale row.
+    // NOT SHEET_WRITEBACK_PUBLISHED_UNTRACKED — that one is governed
+    // entirely by `checkUntrackedPublishedPosts` above, which already ran
+    // and already decided. Zero rows SHEET_WRITTEN says nothing about
+    // whether an EARLIER tick's untracked post has since been fixed.
     await resolveWritebackAlert(ALERT_CODES.SHEET_WRITEBACK_ROW_REJECTED);
     await resolveWritebackAlert(ALERT_CODES.SHEET_WRITEBACK_SWEEP_BLOCKED);
     await resolveWritebackAlert(ALERT_CODES.SHEET_WRITEBACK_OVERDUE);
-    await resolveWritebackAlert(ALERT_CODES.SHEET_WRITEBACK_PUBLISHED_UNTRACKED);
     return { ...EMPTY, rejected: [], settledIds: [], untrackedPublished: [] };
   }
 
@@ -558,7 +576,6 @@ export async function syncStaffPublishedHandoffs(
 
   await alertWritebackRejections(result, now);
   await alertWritebackOverdue(result, now);
-  await alertWritebackUntrackedPublished(result, now);
   await resolveWritebackAlert(ALERT_CODES.SHEET_WRITEBACK_SWEEP_BLOCKED);
   return result;
 }
@@ -859,34 +876,87 @@ async function alertWritebackRejections(
   });
 }
 
+/** Bound on the DURABLE untracked-check — see its docblock for why this is cheap. */
+const UNTRACKED_CHECK_LIMIT = 500;
+
 /**
- * Settled targets on a MINTABLE platform (TikTok/YouTube/Facebook) that
- * reached PUBLISHED with no `PlatformPost` — audit 2.5's "silently loses
- * tracking" gap made loud. ERROR, not WARN: every occurrence is a paying
- * customer's post earning nothing while looking identical to a tracked one.
- * NEVER fires for Instagram — MINTABLE_PLATFORMS excludes it deliberately,
- * so it can never appear in `untrackedPublished`.
+ * THE DURABLE HALF OF audit 2.5's fix, and a bugfix in its own right (Codex
+ * review of c3835129): the FIRST version of this alert was derived from the
+ * per-tick `result.untrackedPublished` set — the targets THIS TICK happened
+ * to settle untracked. That is transient: a settled post leaves the
+ * SHEET_WRITTEN scan PERMANENTLY the instant it settles (the module's own
+ * idempotency key 1), so the very next tick — even one that does nothing at
+ * all (`written: []`) — would see an EMPTY set and auto-resolve the alert,
+ * while the post from the previous tick was still, durably, untracked.
+ * Reproduced: a tick with zero SHEET_WRITTEN rows unconditionally resolved
+ * this code, with no query of the actual state. Green board, real gap,
+ * invisible forever — worse than not alerting.
+ *
+ * This function re-derives the TRUE, CUMULATIVE state on EVERY call,
+ * independent of anything any particular tick scanned or settled: every
+ * `PostTarget` that is PUBLISHED, on a MINTABLE platform (TikTok/YouTube/
+ * Facebook — Instagram's exclusion is structural here, via the SAME
+ * `MINTABLE_PLATFORMS` set the mint loop uses, not a copy that could drift),
+ * belongs to a staff-handoff post (`ScheduledPost.publishHandoff =
+ * SHEET_PUBLISHED`), and STILL has no `PlatformPost`. Self-correcting in
+ * BOTH directions with no extra bookkeeping: stays open for as long as any
+ * such target exists, and clears itself the moment one is backfilled
+ * (`scripts/backfill-platform-post-mints.ts` or a manual mint) — the next
+ * call simply finds one fewer row.
+ *
+ * CHEAP ENOUGH TO RUN UNCONDITIONALLY EVERY TICK: the join's SELECTIVE side
+ * is `ScheduledPost.publishHandoff = SHEET_PUBLISHED`, which is (a) covered
+ * by the existing `@@index([publishHandoff, scheduledAt])` and (b) only EVER
+ * set on the small staff-handoff cohort (boosted campaigns routed to the
+ * partner Sheet) — never on the bulk of ordinary auto-published posts, which
+ * stay `publishHandoff: null` forever. Postgres's planner picks its own join
+ * order from that selectivity regardless of which model roots the Prisma
+ * query textually, so this is nowhere near a scan of `PostTarget` (or
+ * `ScheduledPost`) as a whole. `UNTRACKED_CHECK_LIMIT` is a defensive cap,
+ * not a tuning knob — hitting it means hundreds of untracked posts, which is
+ * already a five-alarm incident regardless of this alert.
+ *
+ * DB-only (no Google Sheets call), so it is called FIRST, unconditionally,
+ * before the Sheet is even reached — it must run whether or not the rest of
+ * the sweep can.
  */
-async function alertWritebackUntrackedPublished(
-  result: HandoffWritebackResult,
-  now: number,
-): Promise<void> {
-  if (result.untrackedPublished.length === 0) {
+async function checkUntrackedPublishedPosts(now: number): Promise<void> {
+  // Rooted from PostTarget, not ScheduledPost: a single flat query for
+  // exactly the rows this alert is about, and — deliberately — a DIFFERENT
+  // Prisma call shape from the `written` scan a few lines below, so the two
+  // can never be confused for the same query at a glance or in a mock.
+  const rows = await prisma.postTarget.findMany({
+    where: {
+      status: "PUBLISHED",
+      platformPost: { is: null },
+      connectedAccount: { platform: { in: [...MINTABLE_PLATFORMS] as Platform[] } },
+      scheduledPost: { publishHandoff: "SHEET_PUBLISHED" as const },
+    },
+    take: UNTRACKED_CHECK_LIMIT,
+    select: { scheduledPostId: true, connectedAccount: { select: { platform: true } } },
+  });
+
+  const untracked = rows.map((t) => ({
+    postId: t.scheduledPostId,
+    platform: t.connectedAccount.platform,
+  }));
+
+  if (untracked.length === 0) {
     await resolveWritebackAlert(ALERT_CODES.SHEET_WRITEBACK_PUBLISHED_UNTRACKED);
     return;
   }
-  const sample = result.untrackedPublished.slice(0, ALERT_SAMPLE_IDS);
-  for (const u of result.untrackedPublished) {
+
+  const sample = untracked.slice(0, ALERT_SAMPLE_IDS);
+  for (const u of untracked) {
     console.error(
-      `[sheet-handoff-writeback] post ${u.postId} PUBLISHED with NO tracking on ` +
-        `${u.platform}: ${u.reason}`,
+      `[sheet-handoff-writeback] post ${u.postId} is PUBLISHED with NO tracking on ${u.platform}`,
     );
   }
 
   const decision = await shouldSuppressUnchangedSetAlert({
     source: ALERT_SOURCES.CRON_SHEET_HANDOFF_WRITEBACK,
     code: ALERT_CODES.SHEET_WRITEBACK_PUBLISHED_UNTRACKED,
-    ids: sample.map((u) => `${u.postId}:${u.platform}:${u.reason}`),
+    ids: sample.map((u) => `${u.postId}:${u.platform}`),
     now,
   });
   if (decision.suppress) return;
@@ -895,16 +965,12 @@ async function alertWritebackUntrackedPublished(
     source: ALERT_SOURCES.CRON_SHEET_HANDOFF_WRITEBACK,
     code: ALERT_CODES.SHEET_WRITEBACK_PUBLISHED_UNTRACKED,
     message:
-      `${result.untrackedPublished.length} staff-published target(s) reached PUBLISHED ` +
-      `with NO view or earnings tracking — the post looks live and normal everywhere ` +
-      `except it will never accrue views or pay out. Each needs a human to find the ` +
-      `real post_link and reconcile via the PlatformPost backfill tooling.`,
-    context: {
-      count: result.untrackedPublished.length,
-      scanned: result.scanned,
-      settled: result.settled,
-      sample,
-    },
+      `${untracked.length} staff-published target(s) are PUBLISHED with NO view or ` +
+      `earnings tracking, right now — this is the durable count, not a per-tick sample. ` +
+      `Each looks live and normal everywhere except it will never accrue views or pay ` +
+      `out. Find the real post_link and reconcile via the PlatformPost backfill tooling; ` +
+      `this alert clears itself once none remain.`,
+    context: { count: untracked.length, sample },
   });
 }
 

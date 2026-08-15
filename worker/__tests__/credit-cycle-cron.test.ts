@@ -157,6 +157,24 @@ describe("THE BOOSTED-CAMPAIGN CHARGE CRON IS REGISTERED — the CHARGE has a ca
     expect(block).toMatch(/notifyFailed/);
   });
 
+  it("⚠️ ALERT-LIFECYCLE VERDICT (Codex review of c3835129): notifyFailed does NOT share the auto-resolve defect", () => {
+    // Reviewed alongside SHEET_WRITEBACK_PUBLISHED_UNTRACKED's fix (which
+    // auto-resolved a durable incident from a transient per-tick set — see
+    // lib/sheets/__tests__/handoff-writeback.test.ts). `notifyFailed` is
+    // ALSO a per-run counter, so it was checked for the same class of bug.
+    // Verdict: it is FINE, for a different reason — this cron block never
+    // calls `resolveAlert` for its code at all (WORKER_UNHANDLED_ERROR is a
+    // fire-and-a-human-clears-it code shared across ~30 unrelated worker
+    // crons in this file, none of which auto-resolve it either). A clean
+    // run with notifyFailed back at 0 therefore does NOT clear a PRIOR run's
+    // alert — the human who has to act on it still sees it. That is exactly
+    // the "raise it as non-auto-resolving, a human clears it explicitly"
+    // option, already the safe shape. This pins that shape so a future edit
+    // adding a same-code `resolveAlert` here would need to re-litigate this,
+    // not slip in silently.
+    expect(block).not.toMatch(/resolveAlert/);
+  });
+
   it("⛔ an UNDEPLOYED migration is logged, NOT alerted", () => {
     // `Campaign.fulfilment` / `Campaign.boostedAt` are written-and-unapplied
     // migrations. Alerting on that would page every night until the deploy, and

@@ -28,6 +28,8 @@
  *   8. THE INCLUSION IS FIRST-COME-FIRST-FREE, and it survives a re-order.
  */
 import { describe, it, expect, beforeEach, vi, afterEach } from "vitest";
+import fs from "node:fs";
+import path from "node:path";
 
 const holder = vi.hoisted(() => ({ current: null as unknown }));
 vi.mock("@/lib/prisma", () => ({
@@ -186,6 +188,27 @@ describe("⛳ SOMETHING CAN FINALLY SET A CAMPAIGN TO BOOSTED", () => {
 
     expect(res).toMatchObject({ ok: true, alreadyBoosted: true });
     expect(alerted.calls).toHaveLength(0);
+  });
+
+  it("⚠️ ALERT-LIFECYCLE VERDICT (Codex review of c3835129): CAMPAIGN_BOOSTED_NEEDS_ACCOUNT_ATTACH is FINE — a one-shot event, never auto-resolved", () => {
+    // Reviewed alongside SHEET_WRITEBACK_PUBLISHED_UNTRACKED's fix, which
+    // auto-resolved a durable incident derived from a transient per-tick
+    // set. This alert is a DIFFERENT shape by construction: it is fired
+    // ONCE per NORMAL->BOOSTED transition (not derived from any "is this
+    // still true right now" set), and nothing in this file calls
+    // `resolveAlert` for it — a human clears it from the alerts dashboard
+    // once an account is attached. That is the safe "non-auto-resolving,
+    // human clears it explicitly" shape, so no fix is needed here. Pinned
+    // as a source-scan so a future edit that starts auto-resolving this
+    // code from some "is a live AdminAccountConnection attached yet?" check
+    // has to re-litigate whether that check is durable (like the
+    // SHEET_WRITEBACK_PUBLISHED_UNTRACKED fix) rather than transient (like
+    // the bug it fixed).
+    const src = fs.readFileSync(
+      path.resolve(__dirname, "..", "boosted-campaign-billing.ts"),
+      "utf8",
+    );
+    expect(src).not.toMatch(/resolveAlert/);
   });
 
   it("the FIRST boost on PRO is INCLUDED — nothing is charged", async () => {
