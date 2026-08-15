@@ -56,6 +56,7 @@ import type Stripe from "stripe";
 import { recordAlert } from "@/lib/alerts/record";
 import { ALERT_CODES, ALERT_SOURCES } from "@/lib/alerts/registry";
 import { getOrCreateCreditAccount, MAX_CREDIT_AMOUNT, postCreditEntry } from "@/lib/credits";
+import { resolveCreditHoldability } from "@/lib/credits/adjust";
 
 /** `session.metadata.kind` for a credit top-up. Mirrors `"portfolio"`. */
 export const CREDIT_TOPUP_KIND = "credit-topup";
@@ -96,7 +97,14 @@ export function isCreditTopupSession(session: Stripe.Checkout.Session): boolean 
 export interface CreditTopupResult {
   /** true only when THIS call moved the balance. false on a replay. */
   credited: boolean;
-  reason: "CREDITED" | "REPLAY" | "NOT_PAID" | "BAD_METADATA";
+  reason:
+    | "CREDITED"
+    | "REPLAY"
+    | "NOT_PAID"
+    | "BAD_METADATA"
+    /** The buyer's account cannot hold credits (LITE, FREE, trial-funded).
+     *  Nothing was posted, and a CRITICAL alert was raised — see below. */
+    | "CANNOT_HOLD_CREDITS";
   credits: number;
   balanceCredits: number | null;
 }
@@ -158,10 +166,64 @@ export async function creditTopupFromCheckoutSession(
     return { credited: false, reason: "BAD_METADATA", credits: 0, balanceCredits: null };
   }
 
+  /**
+   * ═══ CAN THIS ACCOUNT HOLD CREDITS AT ALL? ═══════════════════════════════
+   *
+   * ⚠️ THIS CHECK DID NOT EXIST, AND ITS ABSENCE WAS THE SOURCE OF STRANDED
+   * MONEY. The comment that stood here argued the opposite — that crediting a
+   * no-longer-metered plan was safe because "the money was taken, the credits
+   * are owed, and they roll over". Two of those three are true. What is false
+   * is that the credits are USABLE: `debitCredits` gates on
+   * `isCreditMeteredUser`, which is false for LITE, FREE and every
+   * trial-funded account, so it never spends that balance. The buyer got a
+   * number, not credits — and nothing anywhere said so.
+   *
+   * The same predicate the debit authority and the admin adjustment tool use,
+   * asked here, before anything is written. It is a HOLDABILITY question, not
+   * a tier name: a LITE row moved onto a trial resolves to MAX and still
+   * cannot spend.
+   *
+   * REFUSE LOUDLY rather than credit quietly. The customer was charged either
+   * way — the only thing in our control is whether a human is told. A CRITICAL
+   * alert puts it in front of one who can refund it; a posted TOPUP hides it
+   * behind a balance nobody can use. This is the identical treatment unusable
+   * metadata already gets above, for the identical reason.
+   *
+   * It does NOT throw: a plan is a permanent condition, and 3 days of Stripe
+   * retries cannot change it.
+   *
+   * ponytail: refusal at the webhook, not prevention at checkout. The real
+   * fix is that `app/api/credits/topup/route.ts` should not open a session for
+   * an account that cannot hold credits — one guard, before any money moves.
+   * That file is outside this change's owned paths; add it there and this
+   * stays as the backstop it should always have been (a plan can change
+   * between checkout and settlement, so the backstop is not redundant).
+   */
+  const holdability = await resolveCreditHoldability(userId);
+  if (!holdability.canHold) {
+    await recordAlert({
+      severity: "CRITICAL",
+      source: ALERT_SOURCES.API_STRIPE_WEBHOOK,
+      code: ALERT_CODES.CREDIT_TOPUP_UNCREDITED,
+      message:
+        `Paid credit top-up ${session.id} is for an account that cannot hold ` +
+        `credits (user ${userId}, plan ${holdability.plan ?? "unknown"}) — the ` +
+        `customer was charged ${credits} credits' worth and NOT credited, because ` +
+        `crediting them would be unspendable. REFUND the payment.`,
+      context: {
+        sessionId: session.id,
+        userId,
+        plan: holdability.plan,
+        credits,
+        paymentIntentId: paymentIntentId(session),
+      },
+    });
+    return { credited: false, reason: "CANNOT_HOLD_CREDITS", credits, balanceCredits: null };
+  }
+
   // A top-up may be the FIRST thing that materialises a CreditAccount (a user
   // whose cycle grant has not run yet). Creating one is not a grant — it starts
-  // at zero — so this is safe even for a plan that is no longer metered: the
-  // money was taken, the credits are owed, and they roll over.
+  // at zero.
   const account = await getOrCreateCreditAccount(userId);
 
   const posted = await postCreditEntry({
