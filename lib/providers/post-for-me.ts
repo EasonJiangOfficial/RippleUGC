@@ -332,21 +332,48 @@ export function pfmFailureDetail(result: PfmSocialPostResult): string {
 }
 
 /**
- * True when a publish error is TikTok's rolling 24-hour active-creator cap
- * (`reached_active_user_cap`). This is a TRANSIENT TikTok platform limit on the
- * publishing API client (it applies to audited + unaudited clients and resets
- * within ~24h) — NOT a content, auth, or RippleUGC error. Retrying before the
- * window resets cannot succeed; the permanent lift is a TikTok quota-increase
- * request on the API client. Callers use this to surface an actionable message
- * + a rate-limit (429) instead of a generic hard failure.
+ * True when a publish error is TikTok's `reached_active_user_cap`.
+ *
+ * WHAT THIS CAP IS — corrected 2026-08-15 against TikTok's Content Posting API
+ * guidelines. The previous docblock here called it "a rolling 24-hour
+ * active-creator cap … resets within ~24h", and that description was wrong in a
+ * way that shipped both a useless retry cadence AND false copy to creators:
+ *
+ *   - It limits the number of DISTINCT USERS that may post through ONE API
+ *     CLIENT in a 24-hour window (5 for an UNAUDITED client). The quota is
+ *     SHARED across every creator posting through Post for Me's TikTok client.
+ *   - It is NOT a limit on how often one creator posts, and it is NOT that
+ *     creator's account being restricted.
+ *   - It is lifted by getting the client AUDITED / requesting a quota increase
+ *     — NOT by waiting. There is no reset time we can promise anyone.
+ *
+ * Production proof the old model was wrong: one target failed on Aug 13, Aug 14
+ * AND Aug 15. Under a per-creator 24h window, one of those would have gone out.
+ *
+ * A retry minutes later CAN still succeed (slots free up as other creators' 24h
+ * windows roll off), which is why lib/posts/cap-retry.ts retries in minutes with
+ * backoff instead of once a day — but a saturated quota needs a human at Ripple.
+ * Callers use this to surface an actionable message + a 429 instead of a generic
+ * hard failure.
  */
 export function isTikTokRateCapError(message: string): boolean {
   return /reached_active_user_cap|active[_ ]user[_ ]cap/i.test(message);
 }
 
-/** User-facing copy for the TikTok daily-cap case. */
+/**
+ * User-facing copy while the bounded automatic retries are still running.
+ * Promises only that Ripple keeps trying — never a reset time, which we cannot
+ * guarantee — and never blames the creator's account or video.
+ */
 export const TIKTOK_RATE_CAP_MESSAGE =
-  "TikTok's daily posting cap was reached. This is a TikTok limit on the publishing app (not RippleUGC) that resets within ~24 hours. We'll automatically retry this post once the cap resets, so you don't need to do anything.";
+  "TikTok caps how many creators can post through Ripple's TikTok app in a 24-hour window, and that cap is full right now. Nothing is wrong with your account or your video. Ripple keeps retrying this post in the background. If it still can't get through, Ripple has to raise the cap with TikTok, which isn't something you can fix.";
+
+/**
+ * User-facing copy once the automatic retries are spent. Honest terminal state:
+ * Ripple has stopped, and RIPPLE is who has to act next.
+ */
+export const TIKTOK_RATE_CAP_EXHAUSTED_MESSAGE =
+  "TikTok's cap on how many creators can post through Ripple's TikTok app stayed full, so Ripple has stopped retrying this post. Nothing is wrong with your account or your video: Ripple has to raise that cap with TikTok before the post can go out. Contact Ripple if this one is time-sensitive.";
 
 interface PfmSocialPostResponse {
   id: string;

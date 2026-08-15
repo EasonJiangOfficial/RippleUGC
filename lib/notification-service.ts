@@ -325,23 +325,31 @@ export async function notifyPostFailed(
 }
 
 /**
- * The TikTok active-creator cap auto-retry exhausted its budget (~5 days of
- * ~24h-spaced replays) and the target is left FAILED. The creator was already
- * told the post failed at initial publish; this is the "we kept trying and
- * TikTok is still over its limit" follow-up so they know it won't self-heal.
- * In-app inbox only (skipEmail) — the message is informational, not urgent.
+ * The TikTok active-creator cap auto-retry exhausted its bounded budget
+ * (~12.5h of escalating replays, see lib/posts/cap-retry.ts) and the target is
+ * left FAILED. The cap limits how many DISTINCT creators may post through
+ * Ripple's TikTok app in a 24h window — it is shared, it is not the creator's
+ * account, and it is lifted by RIPPLE requesting a quota increase, not by the
+ * creator waiting or clicking Retry. The copy therefore never tells them to
+ * "try again later". In-app inbox only — informational, not urgent.
+ *
+ * Deduped per target so the sweep's give-up branch and retryPublishTarget's
+ * exhausted branch (now that the manual Retry button is reachable on a capped
+ * target) can both call this without stacking inbox entries.
  */
 export async function notifyCapRetryGaveUp(
-  params: PostNotifyParams,
+  params: PostNotifyParams & { targetId?: string },
 ): Promise<NotificationResult> {
   return createInAppNotification({
     userId: params.userId,
     type: "POST_FAILED",
     title: "TikTok post couldn't be published",
     body:
-      "We retried your TikTok post automatically for ~5 days, but TikTok's " +
-      "publishing app is still over its daily limit. Open the post to try again later.",
+      "Ripple retried your TikTok post automatically, but TikTok's cap on how many " +
+      "creators can post through Ripple's TikTok app stayed full. Nothing is wrong " +
+      "with your account or your video. Ripple has to raise that cap with TikTok.",
     linkUrl: `/posts/${params.postId}`,
+    dedupeKey: `publish-cap-gaveup:${params.targetId ?? params.postId}`,
   });
 }
 
