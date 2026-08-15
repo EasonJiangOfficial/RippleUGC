@@ -643,82 +643,6 @@ describe("OrgCreatorsRoster · whole-card click → creator detail", () => {
 });
 
 /* -------------------------------------------------------------------------- */
-/* Status (org-assigned member status)                                         */
-/* -------------------------------------------------------------------------- */
-
-describe("OrgCreatorsRoster · status", () => {
-  const ONBOARDING = { id: "s1", label: "Onboarding", color: "#112233" };
-  const ACTIVE = { id: "s2", label: "Active", color: "#22c55e" };
-
-  it("renders a per-card dropdown with the org's definitions + 'No status'", () => {
-    renderRoster({
-      creators: sample().map((c) =>
-        c.id === "alice" ? { ...c, status: ONBOARDING } : c,
-      ),
-      statusOptions: [ONBOARDING, ACTIVE],
-      onStatusChange: vi.fn(),
-    });
-
-    const select = screen.getByRole("combobox", {
-      name: /set status for alice/i,
-    }) as HTMLSelectElement;
-    expect(Array.from(select.options).map((o) => o.textContent)).toEqual([
-      "No status",
-      "Onboarding",
-      "Active",
-    ]);
-    expect(select.value).toBe("s1");
-    expect(screen.getByTitle("Onboarding")).toBeTruthy();
-  });
-
-  it("delegates a change to onStatusChange(creatorId, statusId), 'No status' → null, without card navigation", () => {
-    const onStatusChange = vi.fn();
-    renderRoster({
-      creators: sample().map((c) =>
-        c.id === "bob" ? { ...c, status: ACTIVE } : c,
-      ),
-      statusOptions: [ONBOARDING, ACTIVE],
-      onStatusChange,
-    });
-
-    const aliceSelect = screen.getByRole("combobox", {
-      name: /set status for alice/i,
-    });
-    fireEvent.change(aliceSelect, { target: { value: "s2" } });
-    expect(onStatusChange).toHaveBeenCalledWith("alice", "s2");
-
-    const bobSelect = screen.getByRole("combobox", {
-      name: /set status for bob/i,
-    });
-    fireEvent.change(bobSelect, { target: { value: "" } });
-    expect(onStatusChange).toHaveBeenCalledWith("bob", null);
-
-    fireEvent.click(aliceSelect);
-    expect(routerPush).not.toHaveBeenCalled();
-  });
-
-  it("without onStatusChange (read-only view-as) renders the pill but NO dropdown", () => {
-    renderRoster({
-      creators: sample().map((c) =>
-        c.id === "alice" ? { ...c, status: ONBOARDING } : c,
-      ),
-      statusOptions: [ONBOARDING, ACTIVE],
-    });
-    expect(screen.getByTitle("Onboarding")).toBeTruthy();
-    expect(
-      screen.queryByRole("combobox", { name: /set status for alice/i }),
-    ).toBeNull();
-  });
-
-  it("org with NO definitions: each card offers the 'Set up statuses…' settings link", () => {
-    renderRoster({ statusOptions: [], onStatusChange: vi.fn() });
-    const links = screen.getAllByRole("link", { name: /set up statuses/i });
-    expect(links).toHaveLength(3);
-    expect(links[0].getAttribute("href")).toBe("/settings");
-  });
-});
-
-/* -------------------------------------------------------------------------- */
 /* Connected accounts — collapsed summary + handle chips                       */
 /* -------------------------------------------------------------------------- */
 
@@ -870,11 +794,11 @@ describe("OrgCreatorsRoster · About, portfolio and deals", () => {
     expect(screen.getByText("I make skincare demos.")).toBeTruthy();
   });
 
-  it("says so when a creator has written no About", () => {
+  it("renders nothing when a creator has written no About", () => {
     renderRoster({
       creators: [creator({ id: "alice", name: "Alice" })],
     });
-    expect(screen.getByText("No about yet")).toBeTruthy();
+    expect(screen.queryByText(/no about yet/i)).toBeNull();
   });
 
   it("renders the portfolio link only when one resolved", () => {
@@ -914,9 +838,9 @@ describe("OrgCreatorsRoster · About, portfolio and deals", () => {
     expect(screen.getByText("+1 more")).toBeTruthy();
   });
 
-  it("says so when a creator is on no active campaigns", () => {
+  it("renders nothing when a creator is on no active campaigns", () => {
     renderRoster({ creators: [creator({ id: "alice", name: "Alice" })] });
-    expect(screen.getByText("No active campaigns")).toBeTruthy();
+    expect(screen.queryByText(/no active campaigns/i)).toBeNull();
   });
 });
 
@@ -962,9 +886,9 @@ describe("OrgCreatorsRoster · progress-log freshness", () => {
     expect(chip.className).toMatch(/amber/);
   });
 
-  it("shows 'No updates yet' when the creator has never posted", () => {
+  it("renders nothing when the creator has never posted", () => {
     renderRoster();
-    expect(screen.getAllByText("No updates yet")).toHaveLength(3);
+    expect(screen.queryByText(/no updates yet/i)).toBeNull();
   });
 });
 

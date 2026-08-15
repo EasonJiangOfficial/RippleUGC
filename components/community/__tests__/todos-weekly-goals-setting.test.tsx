@@ -166,7 +166,7 @@ describe("setting · member tab bar (CommunityMemberTabs)", () => {
       <CommunityMemberTabs communityId="c-1" todosAndWeeklyGoalsEnabled />,
     );
     expect(screen.getByTestId("view-todos")).toBeTruthy();
-    expect(screen.queryByTestId("view-members")).toBeNull();
+    expect(screen.queryByTestId("view-course")).toBeNull();
   });
 
   it("ON: `?tab=weekly-goals` deep-links straight into MemberWeeklyGoalsView", () => {
@@ -175,7 +175,7 @@ describe("setting · member tab bar (CommunityMemberTabs)", () => {
       <CommunityMemberTabs communityId="c-1" todosAndWeeklyGoalsEnabled />,
     );
     expect(screen.getByTestId("view-weekly-goals")).toBeTruthy();
-    expect(screen.queryByTestId("view-members")).toBeNull();
+    expect(screen.queryByTestId("view-course")).toBeNull();
   });
 
   it("OFF: neither tab button renders, and the OTHER tabs are untouched", () => {
@@ -190,13 +190,13 @@ describe("setting · member tab bar (CommunityMemberTabs)", () => {
     expect(screen.queryByRole("button", { name: /to-dos/i })).toBeNull();
     expect(screen.queryByRole("button", { name: /weekly goals/i })).toBeNull();
     // The gate is SCOPED — it must not take any other tab with it.
-    for (const label of [/members/i, /course/i, /roadmap/i, /opportunities/i]) {
+    for (const label of [/course/i, /roadmap/i, /opportunities/i]) {
       expect(screen.getByRole("button", { name: label })).toBeTruthy();
     }
   });
 
   it.each(["todos", "weekly-goals"])(
-    "OFF: `?tab=%s` RESETS to Members and never mounts the pane",
+    "OFF: `?tab=%s` falls back to the first visible tab (Course) and never mounts the pane",
     (tab) => {
       searchParams.tab = tab;
       render(
@@ -205,7 +205,7 @@ describe("setting · member tab bar (CommunityMemberTabs)", () => {
           todosAndWeeklyGoalsEnabled={false}
         />,
       );
-      expect(screen.getByTestId("view-members")).toBeTruthy();
+      expect(screen.getByTestId("view-course")).toBeTruthy();
       expect(screen.queryByTestId("view-todos")).toBeNull();
       expect(screen.queryByTestId("view-weekly-goals")).toBeNull();
     },
