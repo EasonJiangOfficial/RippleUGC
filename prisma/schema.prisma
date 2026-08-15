@@ -7567,6 +7567,11 @@ model EditRequest {
   /// the rows already carry, and the two can drift (which is exactly what
   /// `EditTask.editRevisionCount` vs `ScheduledPost.editRevisionCount` did).
   revisions EditRequestRevision[]
+  /// Every reasoned exit or objection raised on this job — an editor handing it
+  /// back, a creator withdrawing it, an editor escalating an unreasonable
+  /// revision. Like `revisions` above this is a RELATION FIELD ONLY and adds no
+  /// SQL to this table.
+  issues EditRequestIssue[]
   /// At most one earning accrual per request (EditorEarning.editRequestId is
   /// @unique — that uniqueness IS the idempotency guarantee).
   earning EditorEarning?
@@ -7701,6 +7706,67 @@ model EditRequestRevision {
   @@unique([editRequestId, revisionNumber])
   /// The detail view's history read: newest first, bounded.
   @@index([editRequestId, createdAt])
+}
+
+/// EVERY REASONED EXIT OR OBJECTION ON AN EDIT REQUEST.
+///
+/// Three kinds share one table because they share one shape — WHO, on WHICH
+/// job, WHY (a bounded code), plus an optional sentence:
+///   EDITOR_RELEASE    an editor handed a CLAIMED job back to the pool;
+///   CREATOR_CANCEL    a creator withdrew their own still-unclaimed request;
+///   EDITOR_ESCALATION an editor flagged a revision request as unreasonable.
+/// Splitting them into three tables would triplicate the same four columns and
+/// the same rolling-window index for no query anyone needs.
+///
+/// ─── WHY A TABLE AND NOT COLUMNS ON EditRequest ───────────────────────────
+/// A released request goes BACK TO THE POOL with `editorUserId` nulled, and can
+/// then be claimed and released again by a DIFFERENT editor. Columns would hold
+/// exactly one of those events, so the second release would silently overwrite
+/// the first — and "how often does this editor hand jobs back" is precisely the
+/// question the row set has to answer. `EditRequestRevision` above is the same
+/// argument for the same reason and is the shape this clones.
+///
+/// ─── NO FK ON THE ACTOR, DELIBERATELY ──────────────────────────────────────
+/// Matching `EditRequestRevision.requestedByUserId` and
+/// `PostRevisionEvent.requestedByUserId`: the record of what someone did must
+/// survive their account being deleted. The rate query never joins User — it
+/// filters on `actorUserId` directly — so the FK would buy nothing but a
+/// cascade that erases evidence.
+model EditRequestIssue {
+  id            String @id @default(cuid())
+  editRequestId String
+
+  /// "EDITOR_RELEASE" | "CREATOR_CANCEL" | "EDITOR_ESCALATION". CHECK-constrained
+  /// in the migration to exactly those three — see lib/editor/issue-reasons.ts.
+  kind String
+
+  /// Who raised it. No FK — see the model docblock.
+  actorUserId String
+
+  /// A member of the reason set for `kind` (lib/editor/issue-reasons.ts).
+  /// REQUIRED even here, because an alert cannot be raised on prose: the whole
+  /// point of the bounded set is that "this editor keeps releasing for
+  /// BRIEF_UNCLEAR" is a sentence the platform can compute.
+  reasonCode String
+
+  /// The optional sentence. Mandatory ONLY when `reasonCode` is "OTHER", which
+  /// the server validator enforces — "other" with no explanation is not a
+  /// reason.
+  reasonNote String? @db.Text
+
+  createdAt DateTime @default(now())
+
+  request EditRequest @relation(fields: [editRequestId], references: [id], onDelete: Cascade)
+
+  /// ⚠️ THE ROLLING-WINDOW RATE QUERY — the one this table exists to serve:
+  /// "how many EDITOR_RELEASE rows does this actor have since <date>". Both the
+  /// editor's own dashboard tile and the admin alert reconciler use it, and both
+  /// must be an index seek rather than a scan of every issue ever raised.
+  @@index([actorUserId, kind, createdAt])
+  /// One job's own history, newest last.
+  @@index([editRequestId, createdAt])
+  /// The admin escalation queue: newest escalations first, across all editors.
+  @@index([kind, createdAt])
 }
 
 /// EDITOR EARNINGS — RECORDED, NEVER PAID (spec Q13).

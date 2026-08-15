@@ -57,9 +57,14 @@ import {
   notifyCreatorRequestCancelled,
   notifyCreatorRequestClaimed,
   notifyCreatorRequestDelivered,
+  notifyCreatorRequestReturnedToPool,
   notifyEditorClaimConfirmed,
   notifyEditorsRequestAvailable,
 } from "@/lib/editor/notifications";
+import {
+  EDIT_REQUEST_ISSUE_KIND,
+  validateIssueReason,
+} from "@/lib/editor/issue-reasons";
 import { AUTO_EDIT_STAGE, initialAutoEditStage } from "@/lib/editor/auto-edit";
 import { assertAutoEditingAllowed } from "@/lib/discord/auto-edit-gate";
 import { discordJoinBlocks } from "@/lib/discord/creator-join-gate";
@@ -1151,6 +1156,381 @@ export async function deliverEditRequest(
     await notifyCreatorRequestDelivered(editRequestId).catch(() => {});
   }
   return result;
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// EDITOR RELEASE — HANDING A CLAIMED JOB BACK TO THE POOL
+// ═══════════════════════════════════════════════════════════════════════════
+
+export const RELEASE_REFUSAL = {
+  /** Not a marketplace editor, or switched off. */
+  NOT_ELIGIBLE: "NOT_ELIGIBLE",
+  /** No such request, or out of this editor's scope (deliberately the same). */
+  NOT_FOUND: "NOT_FOUND",
+  /** Someone else is holding it. */
+  NOT_YOURS: "NOT_YOURS",
+  /** It is not CLAIMED — already delivered, cancelled, or back in the pool. */
+  NOT_CLAIMED: "NOT_CLAIMED",
+  /** ⚠️ The job has already minted an earning. See the docblock. */
+  ALREADY_EARNED: "ALREADY_EARNED",
+  /** No reason given, an unknown code, or "OTHER" with no sentence. */
+  BAD_REASON: "BAD_REASON",
+} as const;
+
+export type ReleaseRefusal =
+  (typeof RELEASE_REFUSAL)[keyof typeof RELEASE_REFUSAL];
+
+export type ReleaseEditRequestResult =
+  | {
+      ok: true;
+      editRequestId: string;
+      /** AFTER the release — the freed slot, so the client can say "5 of 6". */
+      activeClaims: number;
+      maxActiveClaims: number;
+    }
+  | {
+      ok: false;
+      status: 400 | 403 | 404 | 409;
+      reason: ReleaseRefusal;
+      message: string;
+    };
+
+/**
+ * RELEASE — the editor hands a CLAIMED job back to the pool, with a REQUIRED
+ * reason.
+ *
+ * ═══ WHY THIS HAD TO EXIST BEFORE THE STAT THE OWNER ASKED FOR ═════════════
+ * Owner, 2026-08-15: *"a stat on editors dashboard that should be tracked are
+ * canceled jobs, if theres an editor thats cancelling a lot of jobs I should get
+ * notified"*. Before this function there was NO editor-side cancel, decline or
+ * release path anywhere in the repo — `lib/editor/request-sweep.ts`'s own header
+ * says so of the older pool, and it was equally true here. The only exit for an
+ * editor who could not do a job was to GHOST it and wait 72h for the
+ * abandoned-claim sweep. So "an editor who cancels a lot" was not a measurable
+ * event, because cancelling was not an action an editor could take. Tracking a
+ * stat for an action nobody can perform is theatre; this is the action.
+ *
+ * ═══ ⚠️ THE MONEY DECISION: RELEASE IS REFUSED ON A JOB THAT ALREADY EARNED ═
+ * Owner, 2026-08-15, verbatim: *"payment to editor happens upon job request so
+ * if the creator doesnt approve, no revision, nothing just leave it open, editor
+ * got paid anyway"* — the editor's pay is NOT contingent on the creator's
+ * approval.
+ *
+ * VERIFIED, NOT ASSUMED: `recordEditorEarningInTx` has exactly ONE callsite in
+ * the entire repo — `deliverEditRequest` above — so an accrual is minted when
+ * the editor HANDS THE WORK IN, and never before. A CLAIMED request therefore
+ * carries an earning in exactly one situation: it was DELIVERED once and the
+ * creator sent it back with `requestEditRevision` (DELIVERED → CLAIMED, same
+ * editor). That is a job the editor HAS ALREADY BEEN PAID FOR.
+ *
+ * Releasing such a job would produce precisely the broken ledger this unit was
+ * warned about. `EditorEarning.editRequestId` is `@unique`, so when the next
+ * editor delivers, `recordEditorEarningInTx` returns `created: false` and THE
+ * SECOND EDITOR IS PAID NOTHING while the first keeps the accrual for a cut the
+ * creator rejected. One job, two editors, one payment, to the wrong one.
+ *
+ * So the release is REFUSED, and it is refused rather than reversed for three
+ * independent reasons:
+ *   1. `EditorEarning.status` is bounded by the DB CHECK
+ *      `EditorEarning_status_recorded_only`; there is no VOIDED value and
+ *      minting one means widening a CHECK on a money table.
+ *   2. The FK is `onDelete: Restrict` precisely so that "deleting a request that
+ *      owes an editor money should FAIL LOUDLY, not silently erase the debt" —
+ *      deleting the accrual here would be doing by hand what the schema forbids.
+ *   3. The owner's ruling is that the editor KEEPS that money. Reversing it
+ *      would contradict the ruling; refusing the release does not.
+ *
+ * A refusal with an honest reason beats a silent double-pay. The editor is not
+ * stranded by it: `escalateEditRequestByEditor` below is the exit for exactly
+ * this state, which is the owner's own remedy for an unreasonable revision.
+ *
+ * ═══ THE TRANSITION IS THE SWEEP'S, DELIBERATELY ═══════════════════════════
+ * The state change is the SAME compare-and-set `sweepAbandonedClaims` uses to
+ * return an abandoned job to the pool (lib/editor/request-sweep.ts): back to
+ * AVAILABLE, `editorUserId` and `claimedAt` nulled, the delivery timer spent and
+ * a FRESH claim window armed so timer 1 governs the re-offered request. Copying
+ * the transition rather than inventing one is what stops a released job ending
+ * up in a state the sweep does not recognise.
+ *
+ * ⚠️ `reclaimCount` IS DELIBERATELY NOT INCREMENTED. That column counts how many
+ * times the ABANDON SWEEP has re-offered a job, and it is what the sweep spends
+ * to decide "no chances left ⇒ cancel + refund". A voluntary hand-back with a
+ * stated reason is the OPPOSITE of an abandonment, and burning the creator's one
+ * automatic second chance because an editor did the honest thing would punish
+ * the creator for the editor's honesty. The job is still bounded: the fresh
+ * `claimDeadlineAt` re-arms timer 1, which cancels and refunds it if nobody
+ * re-claims it.
+ *
+ * ═══ THE CREATOR'S CREDITS ARE NOT TOUCHED, AND THAT IS THE POINT ══════════
+ * No refund, no second charge. The request is going back to the pool to be done
+ * by someone else, so the 4 credits stay spent against the SAME
+ * `editRequestChargeKey(editRequestId)`; if it is never re-claimed, timer 1's
+ * existing, idempotent refund path gives them back exactly once.
+ *
+ * The concurrency slot frees itself: `activeClaimWhere` is
+ * `{ editorUserId, status: CLAIMED }` and this clears both.
+ */
+export async function releaseEditRequestByEditor(
+  editRequestId: string,
+  editorUserId: string,
+  actingBrandId: string | null,
+  reason: { reasonCode?: string | null; reasonNote?: string | null },
+): Promise<ReleaseEditRequestResult> {
+  // ── THE REASON IS REQUIRED, AND CHECKED BEFORE ANYTHING IS TOUCHED. ──────
+  // A release with no reason is the ghosting this function exists to replace.
+  const validated = validateIssueReason(
+    EDIT_REQUEST_ISSUE_KIND.EDITOR_RELEASE,
+    reason.reasonCode,
+    reason.reasonNote,
+    { required: true },
+  );
+  if (!validated.ok) {
+    return {
+      ok: false,
+      status: 400,
+      reason: RELEASE_REFUSAL.BAD_REASON,
+      message: validated.message ?? "Pick a reason before continuing.",
+    };
+  }
+
+  const scope = await resolveEditorScope(editorUserId, actingBrandId);
+  const scopeWhere = editRequestScopeWhere(scope);
+  if (!scopeWhere) {
+    return {
+      ok: false,
+      status: 403,
+      reason: RELEASE_REFUSAL.NOT_ELIGIBLE,
+      message:
+        "Your editor account is not active in the Ripple editing marketplace.",
+    };
+  }
+
+  const now = new Date();
+  const result = await prisma.$transaction<
+    ReleaseEditRequestResult & { creatorUserId?: string; label?: string; brandId?: string | null }
+  >(async (tx) => {
+    const row = await tx.editRequest.findFirst({
+      where: { id: editRequestId, ...scopeWhere },
+      select: {
+        status: true,
+        editorUserId: true,
+        creatorUserId: true,
+        brandId: true,
+        title: true,
+        caption: true,
+        // ⚠️ THE MONEY CHECK. Selected as part of the SAME read that decides
+        // ownership so there is no separate window in which an accrual could
+        // appear between the two.
+        earning: { select: { id: true } },
+      },
+    });
+
+    if (!row) {
+      return {
+        ok: false,
+        status: 404,
+        reason: RELEASE_REFUSAL.NOT_FOUND,
+        message: "Request not found.",
+      };
+    }
+    if (row.editorUserId && row.editorUserId !== editorUserId) {
+      return {
+        ok: false,
+        status: 403,
+        reason: RELEASE_REFUSAL.NOT_YOURS,
+        message: "This request is claimed by another editor.",
+      };
+    }
+    if (row.status !== EDIT_REQUEST_STATUS.CLAIMED) {
+      return {
+        ok: false,
+        status: 409,
+        reason: RELEASE_REFUSAL.NOT_CLAIMED,
+        message: `This request is ${row.status.toLowerCase()} and cannot be handed back.`,
+      };
+    }
+    if (row.earning) {
+      // See the docblock. This is a job that has already been delivered once and
+      // sent back for changes — the editor has been paid for it, and re-pooling
+      // it would pay the next editor nothing.
+      return {
+        ok: false,
+        status: 409,
+        reason: RELEASE_REFUSAL.ALREADY_EARNED,
+        message:
+          "You've already been paid for this job, so it can't go back to the pool — " +
+          "another editor would end up working on it for nothing. Finish the changes, " +
+          "or flag the request if what's being asked is unreasonable.",
+      };
+    }
+
+    // ── THE TRANSITION, COPIED FROM sweepAbandonedClaims. ──────────────────
+    const released = await tx.editRequest.updateMany({
+      where: {
+        id: editRequestId,
+        status: EDIT_REQUEST_STATUS.CLAIMED,
+        editorUserId,
+      },
+      data: {
+        status: EDIT_REQUEST_STATUS.AVAILABLE,
+        editorUserId: null,
+        claimedAt: null,
+        deliveryDeadlineAt: null,
+        // Fresh claim window: timer 1 now governs the re-offered request and is
+        // what eventually cancels + refunds it if nobody takes it.
+        claimDeadlineAt: new Date(now.getTime() + EDIT_REQUEST_CLAIM_WINDOW_MS),
+      },
+    });
+    if (released.count === 0) {
+      // The sweep, a delivery or a concurrent release won between the read and
+      // the write.
+      return {
+        ok: false,
+        status: 409,
+        reason: RELEASE_REFUSAL.NOT_CLAIMED,
+        message: "This job has already moved on. Reload and try again.",
+      };
+    }
+
+    // The reason, in the SAME transaction as the transition — a released job
+    // with no recorded reason is the state this whole feature exists to prevent.
+    await tx.editRequestIssue.create({
+      data: {
+        editRequestId,
+        kind: EDIT_REQUEST_ISSUE_KIND.EDITOR_RELEASE,
+        actorUserId: editorUserId,
+        reasonCode: (reason.reasonCode ?? "").trim(),
+        reasonNote: validated.note,
+      },
+    });
+
+    const activeClaims = await countActiveClaims(editorUserId, tx);
+    return {
+      ok: true,
+      editRequestId,
+      activeClaims,
+      maxActiveClaims: EDITOR_MAX_ACTIVE_CLAIMS,
+      creatorUserId: row.creatorUserId,
+      brandId: row.brandId,
+      label: row.title || row.caption || "Edit request re-opened",
+    };
+  });
+
+  if (result.ok) {
+    // Best-effort, outside the transaction, exactly like every other
+    // notification here — and the SAME pair the sweep sends when it returns a
+    // job to the pool, so a released job is announced identically however it got
+    // back there.
+    await notifyEditorsRequestAvailable(
+      editRequestId,
+      result.brandId ?? null,
+      result.label ?? "Edit request re-opened",
+    ).catch(() => {});
+    await notifyCreatorRequestReturnedToPool(
+      editRequestId,
+      result.creatorUserId ?? "",
+    ).catch(() => {});
+  }
+
+  return result;
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// EDITOR ESCALATION — "THIS REVISION REQUEST IS UNREASONABLE"
+// ═══════════════════════════════════════════════════════════════════════════
+
+export type EscalateEditRequestResult =
+  | { ok: true; editRequestId: string }
+  | { ok: false; status: 400 | 403 | 404 | 409; message: string };
+
+/**
+ * The editor puts an unreasonable revision request in front of the owner.
+ *
+ * ═══ WHY THIS IS THE EDITOR'S ONLY PROTECTION, BY OWNER RULING ═════════════
+ * Owner, 2026-08-15: revisions stay UNLIMITED and FREE — no cap, no paywall
+ * after N rounds, no auto top-up — and there is no auto-accept and no delivery
+ * timeout for a silent creator, because *"editor got paid anyway"*. The editor's
+ * protection is therefore an ESCALATION path: they flag the request and the
+ * owner arbitrates.
+ *
+ * It is also the exit from the one state `releaseEditRequestByEditor` refuses.
+ * An editor stuck in a revision round they consider unreasonable cannot hand the
+ * job back (they have been paid for it), so without this they would have no move
+ * at all except to ghost — which is the behaviour this unit is replacing.
+ *
+ * ═══ IT CHANGES NO STATE, DELIBERATELY ═════════════════════════════════════
+ * The job stays CLAIMED with the same editor, the money stays where it is, and
+ * nothing is refunded. Flagging is a REQUEST FOR A HUMAN, not a transition — an
+ * editor must not be able to move a job out of their own queue by objecting to
+ * it, or "flag" becomes an undocumented second release path around the money
+ * check above.
+ *
+ * The admin surface is the EXISTING alert system (lib/alerts) rather than a new
+ * queue: the owner already reviews and resolves alerts there, and a second
+ * inbox is a second thing to forget to read.
+ */
+export async function escalateEditRequestByEditor(
+  editRequestId: string,
+  editorUserId: string,
+  actingBrandId: string | null,
+  reason: { reasonCode?: string | null; reasonNote?: string | null },
+): Promise<EscalateEditRequestResult> {
+  const validated = validateIssueReason(
+    EDIT_REQUEST_ISSUE_KIND.EDITOR_ESCALATION,
+    reason.reasonCode,
+    reason.reasonNote,
+    { required: true },
+  );
+  if (!validated.ok) {
+    return {
+      ok: false,
+      status: 400,
+      message: validated.message ?? "Pick a reason before continuing.",
+    };
+  }
+
+  const scope = await resolveEditorScope(editorUserId, actingBrandId);
+  const scopeWhere = editRequestScopeWhere(scope);
+  if (!scopeWhere) {
+    return {
+      ok: false,
+      status: 403,
+      message:
+        "Your editor account is not active in the Ripple editing marketplace.",
+    };
+  }
+
+  const row = await prisma.editRequest.findFirst({
+    where: { id: editRequestId, ...scopeWhere },
+    select: { status: true, editorUserId: true, creatorUserId: true },
+  });
+  if (!row) return { ok: false, status: 404, message: "Request not found." };
+  if (row.editorUserId !== editorUserId) {
+    return {
+      ok: false,
+      status: 403,
+      message: "You can only flag a job you're working on.",
+    };
+  }
+  if (row.status !== EDIT_REQUEST_STATUS.CLAIMED) {
+    return {
+      ok: false,
+      status: 409,
+      message: `This request is ${row.status.toLowerCase()} — there is nothing to flag.`,
+    };
+  }
+
+  await prisma.editRequestIssue.create({
+    data: {
+      editRequestId,
+      kind: EDIT_REQUEST_ISSUE_KIND.EDITOR_ESCALATION,
+      actorUserId: editorUserId,
+      reasonCode: (reason.reasonCode ?? "").trim(),
+      reasonNote: validated.note,
+    },
+  });
+
+  return { ok: true, editRequestId };
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
