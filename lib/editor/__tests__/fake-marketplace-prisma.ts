@@ -136,6 +136,17 @@ export interface FakeEditorEarningRow {
   updatedAt: Date;
 }
 
+/** One reasoned exit or objection — see `model EditRequestIssue`. */
+export interface FakeEditRequestIssueRow {
+  id: string;
+  editRequestId: string;
+  kind: string;
+  actorUserId: string;
+  reasonCode: string;
+  reasonNote: string | null;
+  createdAt: Date;
+}
+
 export interface FakeUserRow {
   id: string;
   plan: string;
@@ -303,6 +314,7 @@ export function createFakeMarketplacePrisma() {
   const profilesByUser = new Map<string, string>();
   const editorEarnings = new Map<string, FakeEditorEarningRow>();
   const earningsByRequest = new Map<string, string>();
+  const editRequestIssues = new Map<string, FakeEditRequestIssueRow>();
   const users = new Map<string, FakeUserRow>();
   const teamMembers = new Map<string, FakeBrandTeamMemberRow>();
   const editorPayoutAccounts = new Map<string, FakeEditorPayoutAccountRow>();
@@ -624,6 +636,92 @@ export function createFakeMarketplacePrisma() {
         _count: { _all: rows.length },
       };
     },
+    /**
+     * Keyed on the @unique `editRequestId`, which is the ONLY unique this model
+     * has besides its id. `releaseEditRequestByEditor` asks exactly this question
+     * to decide whether a job has already been paid for, and if the fake could
+     * not answer it the refusal test would be vacuous.
+     */
+    async findUnique({ where }: { where: { editRequestId?: string; id?: string } }) {
+      const id = where.editRequestId
+        ? earningsByRequest.get(where.editRequestId)
+        : where.id;
+      const row = id ? editorEarnings.get(id) : undefined;
+      return row ? { ...row } : null;
+    },
+    async count({ where = {} }: { where?: Record<string, unknown> } = {}) {
+      return (await editorEarning.findMany({ where })).length;
+    },
+  };
+
+  /**
+   * `EditRequestIssue` — the reasoned-exit ledger. An append-only log, so the
+   * fake needs nothing but create + the reads the rate query performs.
+   */
+  const editRequestIssue = {
+    async create({ data }: { data: Record<string, unknown> }) {
+      const row: FakeEditRequestIssueRow = {
+        id: nextId("eri"),
+        editRequestId: data.editRequestId as string,
+        kind: data.kind as string,
+        actorUserId: data.actorUserId as string,
+        reasonCode: data.reasonCode as string,
+        reasonNote: (data.reasonNote as string | null) ?? null,
+        createdAt: (data.createdAt as Date) ?? new Date(),
+      };
+      // The DB CHECK, mirrored: an unreviewed kind must not be writable here
+      // either, or a typo'd literal in production code would pass its test.
+      if (
+        !["EDITOR_RELEASE", "CREATOR_CANCEL", "EDITOR_ESCALATION"].includes(row.kind)
+      ) {
+        throw new Error(
+          'fake: new row violates check constraint "EditRequestIssue_kind_check"',
+        );
+      }
+      editRequestIssues.set(row.id, row);
+      return { ...row };
+    },
+    async findMany({ where = {} }: { where?: Record<string, unknown> } = {}) {
+      const out: FakeEditRequestIssueRow[] = [];
+      for (const row of editRequestIssues.values()) {
+        if (matches(row as unknown as Record<string, unknown>, where)) out.push({ ...row });
+      }
+      return out;
+    },
+    async count({ where = {} }: { where?: Record<string, unknown> } = {}) {
+      return (await editRequestIssue.findMany({ where })).length;
+    },
+    /**
+     * Supports the two shapes the release alerting actually uses: grouped by
+     * `actorUserId` with a `having` count floor, and grouped by `reasonCode`.
+     * ⚠️ The `having` is APPLIED, not ignored — it is the bound that keeps the
+     * reconciler from being a per-editor loop, so a fake that dropped it would
+     * let that guarantee regress silently.
+     */
+    async groupBy({
+      by,
+      where = {},
+      having,
+    }: {
+      by: string[];
+      where?: Record<string, unknown>;
+      _count?: unknown;
+      having?: Record<string, { _count?: { gte?: number } }>;
+    }) {
+      const key = by[0];
+      const rows = await editRequestIssue.findMany({ where });
+      const counts = new Map<string, number>();
+      for (const row of rows) {
+        const k = (row as unknown as Record<string, unknown>)[key] as string;
+        counts.set(k, (counts.get(k) ?? 0) + 1);
+      }
+      const gte = having?.[key]?._count?.gte;
+      return [...counts.entries()]
+        .filter(([, n]) => (typeof gte === "number" ? n >= gte : true))
+        .map(([k, n]) => ({ [key]: k, _count: { _all: n } })) as Array<
+        Record<string, string> & { _count: { _all: number } }
+      >;
+    },
   };
 
   const user = {
@@ -869,6 +967,7 @@ export function createFakeMarketplacePrisma() {
     scheduledPost,
     emailOutbox,
     editorEarning,
+    editRequestIssue,
     user,
     brandTeamMember,
     editorPayoutAccount,
@@ -933,6 +1032,8 @@ export function createFakeMarketplacePrisma() {
     editRequestAssets,
     editorProfiles,
     editorEarnings,
+    /** Every reasoned exit raised — the evidence that a release recorded WHY. */
+    editRequestIssues,
     users,
     teamMembers,
     scheduledPosts,
@@ -1087,6 +1188,7 @@ export function createFakeMarketplacePrisma() {
       editorProfiles.clear();
       profilesByUser.clear();
       editorEarnings.clear();
+      editRequestIssues.clear();
       earningsByRequest.clear();
       users.clear();
       teamMembers.clear();

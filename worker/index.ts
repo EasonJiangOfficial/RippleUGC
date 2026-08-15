@@ -270,6 +270,7 @@ import {
 } from "./trending-drops";
 import { sweepStalePoolTasks } from "@/lib/editor/stale-nudge";
 import { sweepEditRequestTimeouts } from "@/lib/editor/request-sweep";
+import { reconcileEditorReleaseAlerts } from "@/lib/alerts/editor-releases";
 import { sweepOrphanEditRequestIngredients } from "@/lib/editor/ingredient-storage";
 import { runBackfillMirrorThumbnails } from "@/scripts/backfill-mirror-thumbnails";
 
@@ -2062,6 +2063,27 @@ if (roles.has("housekeeping")) cron.schedule("*/5 * * * *", () => {
       }
     } catch (err) {
       console.error("[cron] edit-request-ingredient-sweep failed:", err);
+    }
+
+    // ── "IS AN EDITOR HANDING BACK TOO MANY JOBS?" ──────────────────────────
+    // Owner, 2026-08-15: "if theres an editor thats cancelling a lot of jobs I
+    // should get notified". Same reasoning as the ingredient sweep above for
+    // folding it into THIS tick rather than giving it its own cron: it is
+    // edit-request housekeeping, it already holds the right lock, and a separate
+    // schedule is a second thing to forget.
+    //
+    // ⚠️ IT IS NOT PER-RELEASE. One grouped index scan returns only editors
+    // already past the absolute floor (usually none), and the resolve pass is
+    // bounded by the number of OPEN incidents — so a quiet platform costs two
+    // indexed reads and zero writes, rather than the write-per-tick shape that
+    // once produced 100 writes for an answer of 0. `reconcileEditorReleaseAlerts`
+    // never throws, so this cannot stop the refund sweep above from having run.
+    const releaseAlerts = await reconcileEditorReleaseAlerts();
+    if (releaseAlerts.recorded > 0 || releaseAlerts.resolved > 0) {
+      console.log(
+        `[cron] editor-release-alerts: ${releaseAlerts.recorded} recorded, ` +
+          `${releaseAlerts.resolved} resolved, ${releaseAlerts.candidates} candidate(s) checked`,
+      );
     }
   });
 });

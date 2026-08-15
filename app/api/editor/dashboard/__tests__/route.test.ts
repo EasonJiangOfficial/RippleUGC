@@ -15,10 +15,26 @@ vi.mock("@/lib/editor/earnings", () => ({
     mockGetEditorEarningsSeriesSince(...args),
 }));
 
+// The release-rate card's source. Mocked at the module boundary like every other
+// data dependency here: unmocked it reaches the REAL Prisma client, which in a
+// unit run has no DATABASE_URL and fails the whole route with an initialization
+// error rather than anything about the route's own logic.
+const mockGetEditorReleaseStats = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/alerts/editor-releases", () => ({
+  getEditorReleaseStats: (...args: unknown[]) => mockGetEditorReleaseStats(...args),
+}));
+
 import { GET } from "../route";
 
 beforeEach(() => {
   vi.clearAllMocks();
+  mockGetEditorReleaseStats.mockResolvedValue({
+    releases: 2,
+    completions: 8,
+    decided: 10,
+    rate: 0.2,
+    windowDays: 30,
+  });
   mockRequireEditor.mockResolvedValue({
     userId: "ed1",
     creatorUserIds: ["cA"],
@@ -156,6 +172,17 @@ describe("GET /api/editor/dashboard", () => {
         0,
       ),
     ).toBe(body.earnedCentsForPeriod);
+    // The release card's payload. `ratePct` is rounded ONCE, on the server, so
+    // every surface prints the same integer instead of each rounding a float its
+    // own way — and `windowDays` is the FIXED 30, not the 7d/90d selector, which
+    // is what lets the card state its own window honestly.
+    expect(body.releaseStats).toEqual({
+      releases: 2,
+      completions: 8,
+      decided: 10,
+      ratePct: 20,
+      windowDays: 30,
+    });
     // Distributions are passed through from the server-side bucketing, not
     // re-derived here (and never shipped as rows for the client to reduce).
     expect(body.editTimeDistribution.sampleCount).toBe(3);

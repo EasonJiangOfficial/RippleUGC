@@ -88,6 +88,12 @@ export const ALERT_SOURCES = {
   // ULTRA late-rollover sweep (Inc 5b) — marks unfilmed script rows LATE past
   // their VA-tz day end and alerts admin per creator when the backlog builds.
   CRON_ULTRA_LATE_BACKLOG: "cron/ultra-late-backlog",
+  // Editing-marketplace release reconciler (lib/alerts/editor-releases.ts),
+  // folded into the existing 5-minute edit-request timeout sweep. Owner,
+  // 2026-08-15: "if theres an editor thats cancelling a lot of jobs I should get
+  // notified". Emits AND resolves per editor from the SAME rolling-window query,
+  // never from "did anything happen this tick".
+  CRON_EDITOR_RELEASE_ALERTS: "cron/editor-release-alerts",
   // Overdue-SCHEDULED recovery sweep (worker/index.ts, every 60s;
   // lib/posts/recover-scheduled.ts) — surfaces posts stranded past the
   // auto-publish window + genuinely-abandoned videoless shells.
@@ -1011,6 +1017,24 @@ export const ALERT_CODES = {
   // reselection instead of permanently swallowing it. ERROR, not CRITICAL —
   // self-healing (the next sweep just picks it up again).
   DISCORD_TREND_DROP_EMBED_ABANDONED: "DISCORD_TREND_DROP_EMBED_ABANDONED",
+  // ── EDITING MARKETPLACE: an editor is handing jobs back at a high rate ────
+  // Owner, 2026-08-15: "if theres an editor thats cancelling a lot of jobs I
+  // should get notified". ENTITY-SCOPED per editor (entityType "user"), so the
+  // fingerprint gives exactly ONE open row per editor no matter how many jobs
+  // they release — the alert is per editor per window, never per release.
+  // WARN, not ERROR: a high release rate is a person to talk to, not an outage.
+  // ⚠️ DELIBERATELY ABSENT FROM lib/alerts/auto-resolve.ts. Quiet does NOT mean
+  // cleared here — an editor who releases nothing for a week still HAS the
+  // 30-day rate that fired the alert. It is resolved instead by
+  // `reconcileEditorReleaseAlerts`, which re-runs the SAME rolling-window query
+  // that opened it and closes the row only when the editor is genuinely back
+  // under threshold.
+  EDITOR_RELEASE_RATE_HIGH: "EDITOR_RELEASE_RATE_HIGH",
+  // An editor flagged a creator's revision request as unreasonable. Owner,
+  // 2026-08-15: revisions stay unlimited and free and the editor's protection is
+  // an escalation for him to arbitrate — this alert IS that queue. Entity-scoped
+  // per EDIT REQUEST (not per editor): each disputed job is its own decision.
+  EDITOR_REVISION_ESCALATED: "EDITOR_REVISION_ESCALATED",
 } as const;
 
 export type AlertCode = (typeof ALERT_CODES)[keyof typeof ALERT_CODES];

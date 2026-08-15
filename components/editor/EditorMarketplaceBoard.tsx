@@ -67,6 +67,7 @@ import {
   ExternalLink,
   Film,
   FileVideo,
+  Flag,
   Globe,
   Hourglass,
   Inbox,
@@ -74,12 +75,14 @@ import {
   Play,
   RotateCcw,
   ShieldAlert,
+  Undo2,
   Upload,
   UserX,
   X,
 } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { EmptyState } from "@/components/ui/EmptyState";
+import { Modal } from "@/components/ui/Modal";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { SlideoutPanel } from "@/components/ui/SlideoutPanel";
@@ -90,6 +93,19 @@ import {
   type ViewHistorySeriesInput,
 } from "@/components/posts/ViewsOverTimeChart";
 import { selfHealingThumbUrl } from "@/lib/inspiration/thumbnail-proxy";
+import { safeJson } from "@/lib/safe-json";
+import { useToast } from "@/lib/toast-context";
+// The reason sets are a PURE leaf (no imports at all) so a client component can
+// hold them. Never restate these options as JSX literals: the server validates
+// against this exact list, and a hardcoded copy is a control that drifts more
+// permissive than its gate.
+import {
+  EDITOR_ESCALATION_REASONS,
+  EDITOR_RELEASE_REASONS,
+  EDIT_REQUEST_ISSUE_NOTE_MAX,
+  ISSUE_REASON_OTHER,
+  type IssueReasonOption,
+} from "@/lib/editor/issue-reasons";
 import {
   safeExternalHref,
   toPlayerPlatform,
@@ -860,6 +876,18 @@ export function EditorClaimedJobsPanel({
   const openJob = openJobId === null
     ? null
     : (rows.find((r) => r.id === openJobId) ?? null);
+  /**
+   * The open hand-back / flag dialog, held as `{id, mode}` for the SAME reason
+   * `openJobId` is an id: the row is refetched under the dialog. `mode` lives
+   * up here (not inside the dialog) because a release that comes back
+   * `ALREADY_EARNED` switches the open dialog to escalate — the editor was
+   * already paid for that job, so it cannot go back to the pool and flagging it
+   * is the only move left.
+   */
+  const [issue, setIssue] = useState<{ id: string; mode: IssueMode } | null>(null);
+  const issueJob = issue === null
+    ? null
+    : (rows.find((r) => r.id === issue.id) ?? null);
 
   return (
     <section data-testid="editor-queue-marketplace" className="flex flex-col gap-3">
@@ -942,8 +970,26 @@ export function EditorClaimedJobsPanel({
             now={clock}
             state={rowState[r.id] ?? {}}
             onOpen={() => setOpenJobId(r.id)}
+            onRelease={() => setIssue({ id: r.id, mode: "release" })}
+            onEscalate={() => setIssue({ id: r.id, mode: "escalate" })}
           />
         ))
+      )}
+
+      {issueJob && issue && (
+        <EditorIssueDialog
+          // Keyed on the mode so switching release → escalate remounts with an
+          // empty reason instead of carrying a release code into an escalation.
+          key={`${issueJob.id}:${issue.mode}`}
+          request={issueJob}
+          mode={issue.mode}
+          onModeChange={(mode) => setIssue({ id: issueJob.id, mode })}
+          onClose={() => setIssue(null)}
+          onDone={() => {
+            setIssue(null);
+            onRefresh?.();
+          }}
+        />
       )}
 
       {openJob && (
@@ -973,6 +1019,233 @@ export function EditorClaimedJobsPanel({
         />
       )}
     </section>
+  );
+}
+
+/**
+ * ═══ HANDING A JOB BACK, AND FLAGGING ONE — ONE DIALOG, TWO MODES ══════════
+ *
+ * Two actions, one component, because they differ only in the endpoint, the
+ * reason set and the copy. The shape is identical: pick a bounded reason, add
+ * an optional sentence, confirm.
+ *
+ *   release   POST /api/editor/requests/{id}/release   — the job goes back to
+ *             the pool and a slot frees up.
+ *   escalate  POST /api/editor/requests/{id}/escalate  — NOTHING changes about
+ *             the job; it raises an alert for the owner to arbitrate.
+ *
+ * ⚠️ THE CONFIRM BUTTON MIRRORS THE SERVER VALIDATOR
+ * (`validateIssueReason`, required: true): a code is mandatory on both paths,
+ * and `OTHER` makes the note mandatory too. Letting the server be the only
+ * check would mean the editor writes their explanation, presses the button and
+ * is told no — the note they typed is exactly what we were asking for.
+ *
+ * ⚠️ IT TOASTS, and the rest of this file's actions do not. The inline
+ * `RowError` banner suits an action whose result you are already staring at
+ * (the upload progress bar is right there). A hand-back CLOSES the thing you
+ * were looking at and changes a count on the other side of the page, so the
+ * confirmation has to survive that — asked for by name by the owner. The
+ * existing banner paths are left exactly as they are.
+ */
+type IssueMode = "release" | "escalate";
+
+interface IssueModeCopy {
+  readonly title: string;
+  readonly lede: string;
+  readonly confirm: string;
+  readonly options: readonly IssueReasonOption[];
+  readonly path: string;
+  readonly failure: string;
+}
+
+const ISSUE_MODE_COPY: Record<IssueMode, IssueModeCopy> = {
+  release: {
+    title: "Hand this job back?",
+    lede: "It goes back to the open pool for another editor, and frees one of your active slots. You keep no claim on it.",
+    confirm: "Hand it back",
+    options: EDITOR_RELEASE_REASONS,
+    path: "release",
+    failure: "Couldn't hand that job back.",
+  },
+  escalate: {
+    title: "Flag this request",
+    lede: "Nothing changes about the job — this raises it with the Ripple team to look at. Keep working on it, or hand it back separately.",
+    confirm: "Flag it for review",
+    options: EDITOR_ESCALATION_REASONS,
+    path: "escalate",
+    failure: "Couldn't flag that request.",
+  },
+};
+
+interface IssueResponse {
+  ok?: boolean;
+  error?: string;
+  reason?: string;
+  activeClaims?: number;
+  maxActiveClaims?: number;
+}
+
+function EditorIssueDialog({
+  request,
+  mode,
+  onModeChange,
+  onClose,
+  onDone,
+}: {
+  request: EditorRequestDto;
+  mode: IssueMode;
+  onModeChange: (mode: IssueMode) => void;
+  onClose: () => void;
+  /** Succeeded: close AND refetch the board, same as the deliver flow. */
+  onDone: () => void;
+}) {
+  const toast = useToast();
+  const copy = ISSUE_MODE_COPY[mode];
+  const [code, setCode] = useState("");
+  const [note, setNote] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  const noteRequired = code === ISSUE_REASON_OTHER;
+  const valid =
+    code !== "" &&
+    note.length <= EDIT_REQUEST_ISSUE_NOTE_MAX &&
+    (!noteRequired || note.trim() !== "");
+
+  async function submit() {
+    if (!valid || busy) return;
+    setBusy(true);
+    try {
+      const res = await fetch(`/api/editor/requests/${request.id}/${copy.path}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          reasonCode: code,
+          reasonNote: note.trim() || undefined,
+        }),
+      });
+      const body = await safeJson<IssueResponse>(res);
+      if (!res.ok || !body?.ok) {
+        toast.error(body?.error ?? copy.failure);
+        // ALREADY_EARNED (409) is not a retryable failure: the editor has
+        // already been paid for this job (it came back for revisions), so it
+        // can never return to the pool. The only useful next move is to flag
+        // it, so the dialog stays open and becomes that.
+        if (mode === "release" && body?.reason === "ALREADY_EARNED") {
+          onModeChange("escalate");
+        }
+        return;
+      }
+      if (mode === "release") {
+        // The SERVER's post-release count, never a locally decremented one.
+        const freed =
+          body.activeClaims != null && body.maxActiveClaims != null
+            ? ` You're now on ${body.activeClaims} of ${body.maxActiveClaims} jobs.`
+            : "";
+        toast.success(`Job handed back to the pool.${freed}`);
+      } else {
+        toast.success("Flagged for review. We'll take a look and get back to you.");
+      }
+      onDone();
+    } catch {
+      toast.error(copy.failure);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Modal
+      isOpen
+      // No half-closing mid-request — same rule as RemoveCreatorDialog.
+      onClose={busy ? () => {} : onClose}
+      title={copy.title}
+    >
+      <div className="flex flex-col gap-5">
+        <div className="flex flex-col gap-1">
+          <p className="text-body-sm font-medium text-themed">
+            {request.title ?? "Untitled request"}
+          </p>
+          <p className="text-body-sm leading-relaxed text-themed-muted">
+            {copy.lede}
+          </p>
+        </div>
+
+        <fieldset className="flex flex-col gap-2">
+          <legend className="mb-2 font-mono text-micro uppercase text-themed-muted">
+            Why?
+          </legend>
+          {copy.options.map((opt) => (
+            <label
+              key={opt.code}
+              className={cn(
+                "flex cursor-pointer items-start gap-2.5 border px-3 py-2 text-body-sm transition-colors",
+                code === opt.code
+                  ? "border-[var(--color-primary)] text-themed"
+                  : "border-themed text-themed-muted hover:text-themed",
+              )}
+            >
+              <input
+                type="radio"
+                name={`issue-reason-${request.id}`}
+                value={opt.code}
+                checked={code === opt.code}
+                onChange={() => setCode(opt.code)}
+                data-testid={`editor-release-reason-${opt.code}`}
+                // ⚠️ `color-scheme` IS LOAD-BEARING, NOT DECORATION. A native
+                // radio is painted by the UA, and with no declared scheme the
+                // browser paints the LIGHT control on our dark surface — every
+                // UNCHECKED radio renders as a solid white dot, which reads as
+                // "all six are selected". Caught on the dark 1440/390 captures.
+                // The app toggles `.dark` on <html> (tailwind darkMode: "class"),
+                // so the variant follows the real theme rather than
+                // prefers-color-scheme.
+                className="mt-0.5 shrink-0 accent-[var(--color-primary)] [color-scheme:light] dark:[color-scheme:dark]"
+              />
+              <span>{opt.label}</span>
+            </label>
+          ))}
+        </fieldset>
+
+        <div className="flex flex-col gap-1.5">
+          <div className="flex flex-wrap items-baseline justify-between gap-2">
+            <label
+              htmlFor={`issue-note-${request.id}`}
+              className="font-mono text-micro uppercase text-themed-muted"
+            >
+              {noteRequired ? "Tell us what happened (required)" : "Anything to add? (optional)"}
+            </label>
+            <span className="font-mono text-micro tabular-nums text-themed-muted">
+              {note.length}/{EDIT_REQUEST_ISSUE_NOTE_MAX}
+            </span>
+          </div>
+          <textarea
+            id={`issue-note-${request.id}`}
+            rows={3}
+            value={note}
+            maxLength={EDIT_REQUEST_ISSUE_NOTE_MAX}
+            onChange={(e) => setNote(e.target.value)}
+            data-testid="editor-release-note"
+            className="glass-input w-full resize-none px-3 py-2 text-body-sm"
+          />
+        </div>
+
+        <div className="flex flex-wrap justify-end gap-3">
+          <Button variant="secondary" size="sm" onClick={onClose} disabled={busy}>
+            Cancel
+          </Button>
+          <Button
+            variant={mode === "release" ? "danger" : "primary"}
+            size="sm"
+            onClick={() => void submit()}
+            disabled={!valid}
+            isLoading={busy}
+            data-testid="editor-release-confirm"
+          >
+            {copy.confirm}
+          </Button>
+        </div>
+      </div>
+    </Modal>
   );
 }
 
@@ -1974,11 +2247,17 @@ function ClaimedRow({
   now,
   state,
   onOpen,
+  onRelease,
+  onEscalate,
 }: {
   request: EditorRequestDto;
   now: Date;
   state: { busy?: boolean; error?: string; done?: boolean };
   onOpen: () => void;
+  /** Open the hand-back dialog. Quiet by design — it must not rival Deliver. */
+  onRelease: () => void;
+  /** Open the same dialog in escalate mode. */
+  onEscalate: () => void;
 }) {
   const remaining = useMemo(
     () => msUntil(request.deliveryDeadlineAt, now),
@@ -2033,6 +2312,34 @@ function ClaimedRow({
                 the brief
               </span>
             </Button>
+            {/* THE TWO QUIET EXITS. Ghost styling, plain text, no icon weight:
+                delivering is the job, and these two are what you do when you
+                cannot. Both open the same dialog. `stopAnd` keeps the click off
+                the row, which would open the slide-out underneath. */}
+            <div className="flex flex-wrap items-center gap-1">
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                data-testid="editor-release-open"
+                onClick={stopAnd(onRelease)}
+              >
+                <span className="inline-flex items-center gap-1.5">
+                  <Undo2 className="h-3.5 w-3.5" aria-hidden="true" /> Hand back
+                </span>
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                data-testid="editor-escalate-open"
+                onClick={stopAnd(onEscalate)}
+              >
+                <span className="inline-flex items-center gap-1.5">
+                  <Flag className="h-3.5 w-3.5" aria-hidden="true" /> Flag request
+                </span>
+              </Button>
+            </div>
             {state.done ? (
               <p
                 data-testid="editor-deliver-done"

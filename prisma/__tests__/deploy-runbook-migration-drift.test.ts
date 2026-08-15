@@ -33,7 +33,7 @@ const RUNBOOK_PATH = fileURLToPath(
 );
 
 /** Snapshot taken when docs/V2-DEPLOY-RUNBOOK.md was last verified (2026-08-15/16),
- *  plus three migrations merged after, all unapplied — see the runbook's §1
+ *  plus four migrations merged after, all unapplied — see the runbook's §1
  *  note. None re-triggered a full production re-verification: a migration
  *  authored after the scan cannot have been applied before it, so each one's
  *  place is the end of the pending list, in the order it landed:
@@ -42,8 +42,11 @@ const RUNBOOK_PATH = fileURLToPath(
  *      this list that can FAIL ON APPLY (a new UNIQUE index rejects
  *      pre-existing duplicates), so the runbook's §1 carries a mandatory
  *      pre-flight query for it.
- *    20260817090000_editor_application_answers          — additive only. */
-const EXPECTED_TOTAL_MIGRATION_DIRS = 101;
+ *    20260817090000_editor_application_answers          — additive only.
+ *    20260817120000_edit_request_issue                  — additive only: one
+ *      CREATE TABLE ("EditRequestIssue"), its three indexes, a kind CHECK, one
+ *      FK and RLS. No backfill, no existing row touched. */
+const EXPECTED_TOTAL_MIGRATION_DIRS = 102;
 
 /** Must match §1's fenced pending-migration list exactly, in order. */
 const EXPECTED_PENDING = [
@@ -75,6 +78,7 @@ const EXPECTED_PENDING = [
   "20260816100000_creator_roadmap_overrides",
   "20260816110000_campaign_messaging_guild_unique",
   "20260817090000_editor_application_answers",
+  "20260817120000_edit_request_issue",
 ];
 
 function migrationDirs(): string[] {
