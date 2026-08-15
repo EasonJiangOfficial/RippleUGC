@@ -345,6 +345,18 @@ export interface WritebackRejection {
   readonly reason: string;
 }
 
+/**
+ * A SETTLED target on a MINTABLE platform (TikTok/YouTube/Facebook) that
+ * still ended up with no `PlatformPost` — no matching `post_link`, or the
+ * mint threw. Never populated for Instagram: that gap is deliberate (see
+ * `MINTABLE_PLATFORMS`), not a leak, so it is not alert-worthy.
+ */
+export interface WritebackUntrackedPublish {
+  readonly postId: string;
+  readonly platform: string;
+  readonly reason: string;
+}
+
 export interface HandoffWritebackResult {
   /** SHEET_WRITTEN rows this tick examined. */
   scanned: number;
@@ -358,6 +370,13 @@ export interface HandoffWritebackResult {
   rejected: WritebackRejection[];
   /** Rows past their slot + grace with nothing come back. */
   overdue: number;
+  /**
+   * Settled targets that reached PUBLISHED with NO view/earnings tracking —
+   * the state audit 2.5 flags: paid product complete, indistinguishable from
+   * a tracked post everywhere downstream. Every entry here is a genuine gap,
+   * not the deliberate Instagram exclusion.
+   */
+  untrackedPublished: WritebackUntrackedPublish[];
   /** Why the sweep could not even try. `null` on a tick that ran. */
   blocked: null | {
     kind: "NOT_CONFIGURED" | "AUTH" | "NOT_FOUND" | "TRANSIENT" | "SCHEMA_MISMATCH";
@@ -375,6 +394,7 @@ const EMPTY: HandoffWritebackResult = {
   missingFromSheet: 0,
   rejected: [],
   overdue: 0,
+  untrackedPublished: [],
   blocked: null,
   settledIds: [],
 };
@@ -426,7 +446,8 @@ export async function syncStaffPublishedHandoffs(
     await resolveWritebackAlert(ALERT_CODES.SHEET_WRITEBACK_ROW_REJECTED);
     await resolveWritebackAlert(ALERT_CODES.SHEET_WRITEBACK_SWEEP_BLOCKED);
     await resolveWritebackAlert(ALERT_CODES.SHEET_WRITEBACK_OVERDUE);
-    return { ...EMPTY, rejected: [], settledIds: [] };
+    await resolveWritebackAlert(ALERT_CODES.SHEET_WRITEBACK_PUBLISHED_UNTRACKED);
+    return { ...EMPTY, rejected: [], settledIds: [], untrackedPublished: [] };
   }
 
   const result: HandoffWritebackResult = {
@@ -434,6 +455,10 @@ export async function syncStaffPublishedHandoffs(
     scanned: written.length,
     rejected: [],
     settledIds: [],
+    // ⚠️ MUST be a fresh array, same reason `rejected`/`settledIds` are: a
+    // spread of EMPTY copies the ARRAY REFERENCE, not its contents. Every
+    // call would otherwise push onto the SAME module-level array forever.
+    untrackedPublished: [],
   };
 
   // ── Can we read the sheet at all? ────────────────────────────────────────
@@ -490,6 +515,9 @@ export async function syncStaffPublishedHandoffs(
       if (outcome.settled) {
         result.settled += 1;
         result.settledIds.push(post.id);
+        for (const u of outcome.untracked) {
+          result.untrackedPublished.push({ postId: post.id, ...u });
+        }
       } else {
         result.rejected.push({ postId: post.id, reason: outcome.reason });
       }
@@ -530,6 +558,7 @@ export async function syncStaffPublishedHandoffs(
 
   await alertWritebackRejections(result, now);
   await alertWritebackOverdue(result, now);
+  await alertWritebackUntrackedPublished(result, now);
   await resolveWritebackAlert(ALERT_CODES.SHEET_WRITEBACK_SWEEP_BLOCKED);
   return result;
 }
@@ -549,7 +578,10 @@ async function settleOneStaffPublishedPost(
   },
   row: HandoffSheetStaffRow,
   now: number,
-): Promise<{ settled: true } | { settled: false; reason: string }> {
+): Promise<
+  | { settled: true; untracked: { platform: string; reason: string }[] }
+  | { settled: false; reason: string }
+> {
   if (row.postLink.trim().length === 0) {
     // Unreachable — the caller checked. Kept so a blank post_link can never
     // fall through to a settle if this function is ever called from elsewhere.
@@ -634,10 +666,25 @@ async function settleOneStaffPublishedPost(
   }
 
   // ── 2. Tracking. Only where the id provably matches the feed sync's key. ──
+  // Every claimed target lands in exactly one bucket: minted, deliberately
+  // excluded (Instagram — not a leak, see MINTABLE_PLATFORMS), or untracked
+  // ON A PLATFORM THAT SHOULD HAVE BEEN TRACKED — the real gap audit 2.5
+  // flags: the post is PUBLISHED and indistinguishable from a tracked one.
   let minted = 0;
+  const excludedPlatforms = new Set<string>();
+  const untracked: { platform: string; reason: string }[] = [];
   for (const { target, url } of claimed) {
-    if (!url?.platformPostId) continue;
-    if (!MINTABLE_PLATFORMS.has(target.platform)) continue;
+    if (!MINTABLE_PLATFORMS.has(target.platform)) {
+      excludedPlatforms.add(target.platform);
+      continue;
+    }
+    if (!url?.platformPostId) {
+      untracked.push({
+        platform: target.platform,
+        reason: "no post_link could be matched to this account",
+      });
+      continue;
+    }
     try {
       await trackPublishedPost({
         postTargetId: target.id,
@@ -655,11 +702,13 @@ async function settleOneStaffPublishedPost(
       // `trackPublishedPost` files its own PUBLISH_PLATFORM_POST_MINT_FAILED
       // alert before re-throwing. The post IS live either way, and the feed
       // sync will pick it up — so this must not un-publish anything.
+      const message = err instanceof Error ? err.message : String(err);
       console.error(
         `[sheet-handoff-writeback] post ${post.id} target ${target.id}: ` +
           `PlatformPost mint failed —`,
-        err instanceof Error ? err.message : err,
+        message,
       );
+      untracked.push({ platform: target.platform, reason: `mint failed: ${message}` });
     }
   }
 
@@ -674,6 +723,14 @@ async function settleOneStaffPublishedPost(
             `Published at ${publishedAt.toISOString()} — confirmed from the ` +
             `scheduling queue and recorded against ${claimed.length} account(s)` +
             (minted > 0 ? `, ${minted} now tracked for views and earnings` : "") +
+            (excludedPlatforms.size > 0
+              ? `, ${excludedPlatforms.size} on ${[...excludedPlatforms].join("/")} not tracked (excluded by design)`
+              : "") +
+            (untracked.length > 0
+              ? `, ${untracked.length} target(s) published with NO view/earnings tracking ` +
+                `(${untracked.map((u) => `${u.platform}: ${u.reason}`).join("; ")}) — ` +
+                `see the SHEET_WRITEBACK_PUBLISHED_UNTRACKED alert`
+              : "") +
             `.`,
         },
       })
@@ -699,7 +756,7 @@ async function settleOneStaffPublishedPost(
     data: { publishHandoff: "SHEET_PUBLISHED" },
   });
 
-  return { settled: true };
+  return { settled: true, untracked };
 }
 
 // ─── Alerting (the registry pattern the recovery sweep established) ──────────
@@ -798,6 +855,55 @@ async function alertWritebackRejections(
       settled: result.settled,
       rejections: sample,
       setFingerprint: decision.setFingerprint,
+    },
+  });
+}
+
+/**
+ * Settled targets on a MINTABLE platform (TikTok/YouTube/Facebook) that
+ * reached PUBLISHED with no `PlatformPost` — audit 2.5's "silently loses
+ * tracking" gap made loud. ERROR, not WARN: every occurrence is a paying
+ * customer's post earning nothing while looking identical to a tracked one.
+ * NEVER fires for Instagram — MINTABLE_PLATFORMS excludes it deliberately,
+ * so it can never appear in `untrackedPublished`.
+ */
+async function alertWritebackUntrackedPublished(
+  result: HandoffWritebackResult,
+  now: number,
+): Promise<void> {
+  if (result.untrackedPublished.length === 0) {
+    await resolveWritebackAlert(ALERT_CODES.SHEET_WRITEBACK_PUBLISHED_UNTRACKED);
+    return;
+  }
+  const sample = result.untrackedPublished.slice(0, ALERT_SAMPLE_IDS);
+  for (const u of result.untrackedPublished) {
+    console.error(
+      `[sheet-handoff-writeback] post ${u.postId} PUBLISHED with NO tracking on ` +
+        `${u.platform}: ${u.reason}`,
+    );
+  }
+
+  const decision = await shouldSuppressUnchangedSetAlert({
+    source: ALERT_SOURCES.CRON_SHEET_HANDOFF_WRITEBACK,
+    code: ALERT_CODES.SHEET_WRITEBACK_PUBLISHED_UNTRACKED,
+    ids: sample.map((u) => `${u.postId}:${u.platform}:${u.reason}`),
+    now,
+  });
+  if (decision.suppress) return;
+  await recordAlert({
+    severity: "ERROR",
+    source: ALERT_SOURCES.CRON_SHEET_HANDOFF_WRITEBACK,
+    code: ALERT_CODES.SHEET_WRITEBACK_PUBLISHED_UNTRACKED,
+    message:
+      `${result.untrackedPublished.length} staff-published target(s) reached PUBLISHED ` +
+      `with NO view or earnings tracking — the post looks live and normal everywhere ` +
+      `except it will never accrue views or pay out. Each needs a human to find the ` +
+      `real post_link and reconcile via the PlatformPost backfill tooling.`,
+    context: {
+      count: result.untrackedPublished.length,
+      scanned: result.scanned,
+      settled: result.settled,
+      sample,
     },
   });
 }

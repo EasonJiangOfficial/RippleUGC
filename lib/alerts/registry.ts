@@ -189,6 +189,11 @@ export const ALERT_SOURCES = {
   // Freeze/unfreeze admin actions (drill-in page).
   API_ADMIN_ESCROW_FREEZE: "api/admin/escrow/[brandId]/freeze",
   API_ADMIN_ESCROW_UNFREEZE: "api/admin/escrow/[brandId]/unfreeze",
+  // A campaign transitions NORMAL -> BOOSTED (lib/plan/boosted-campaign-billing.ts's
+  // boostCampaign) — the ops signal audit 2.4 flags as missing: staff had no
+  // way to learn a creator boosted (or re-boosted, or self-attested the
+  // partner call) other than stumbling on it in the admin list.
+  API_CAMPAIGN_BOOST: "api/campaigns/[id]/boost",
   // Escrow epic U2 (deposit lifecycle). Not in the spec's U1-U8 unit table as
   // an explicit "owner" of lib/alerts/registry.ts (that's U6's path per the
   // unit table), but U2's own acceptance criteria ("R01 ... alerts") need a
@@ -837,6 +842,16 @@ export const ALERT_CODES = {
   // they published without filling the column (so Ripple will never know). Both
   // need the same human, and without this code both are perfectly silent.
   SHEET_WRITEBACK_OVERDUE: "SHEET_WRITEBACK_OVERDUE",
+  // PUBLISHED UNTRACKED: a staff-published target on a MINTABLE platform
+  // (TikTok/YouTube/Facebook) reached PostTarget.PUBLISHED but no PlatformPost
+  // was minted for it — either staff's pasted post_link did not resolve to
+  // this account (ambiguous or unparseable) or the mint itself threw. The post
+  // is live and earning nothing; without this it is indistinguishable from a
+  // tracked post everywhere downstream. Deliberately does NOT fire for
+  // Instagram (MINTABLE_PLATFORMS excludes it on purpose — see
+  // handoff-writeback.ts) — that is expected, not a leak. ERROR: every
+  // occurrence is a real, unrecovered tracking gap a human must reconcile.
+  SHEET_WRITEBACK_PUBLISHED_UNTRACKED: "SHEET_WRITEBACK_PUBLISHED_UNTRACKED",
   // RETRACTION FAILED: a handed-off post LEFT the schedule — cancelled, hard
   // deleted, sent back for approval, or stripped of its video — and Ripple could
   // NOT write the "do not publish" marker into its Sheet row. The row is still
@@ -857,6 +872,13 @@ export const ALERT_CODES = {
   // carries the collision reason + any live-target summary. WARN — the user is
   // told to retry, nothing is corrupted.
   POST_RETARGET_PUBLISH_CONFLICT: "POST_RETARGET_PUBLISH_CONFLICT",
+  // A campaign just became BOOSTED (first time, or re-boosted after an
+  // un-boost) and has no admin-attached account yet — a creator who paid and
+  // booked the partner call is invisible until an admin stumbles on the
+  // `/api/admin/campaigns/boosted` list otherwise. WARN, not ERROR: nothing is
+  // broken, staff just need to go attach accounts. Entity-scoped per campaign
+  // so each boost gets its own row rather than collapsing into one.
+  CAMPAIGN_BOOSTED_NEEDS_ACCOUNT_ATTACH: "CAMPAIGN_BOOSTED_NEEDS_ACCOUNT_ATTACH",
   // Client-side (browser) errors — ingested via /api/client-errors. The alert
   // `code` is one of these STABLE failure-mode literals; the route path + error
   // name are folded into the alert's entityType/entityId so the same failure on

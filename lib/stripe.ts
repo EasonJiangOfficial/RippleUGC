@@ -93,7 +93,8 @@ export type SellablePlan = "LITE" | "PRO" | "MAX";
 
 /**
  * LEGACY price ids — when prices rotate (e.g. the 2026-07 raise, and the
- * 2026-07-31 V2 restructure to $49/$129/$349), existing subscribers keep
+ * 2026-07-31 V2 restructure, now $49/$149/$349 — see MONTHLY_LIST_PRICE in
+ * lib/pricing-display.ts), existing subscribers keep
  * renewing on the OLD Stripe prices. Move the retired ids into these
  * comma-separated env vars so webhooks/plan-sync keep mapping those renewals to
  * the right tier instead of alerting "unmapped price id".

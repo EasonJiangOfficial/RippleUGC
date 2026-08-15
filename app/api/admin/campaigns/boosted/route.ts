@@ -22,6 +22,17 @@ export interface BoostedCampaignListItem {
   readonly id: string;
   readonly name: string;
   readonly ownerLabel: string;
+  /**
+   * `true` = boosted AND zero LIVE `AdminAccountConnection` rows — the "needs
+   * attach" signal audit 2.4 asks for. `false` = at least one live
+   * admin-attached account exists. `null` = the attach state could NOT be
+   * read (⚠️ `AdminAccountConnection` is a written-but-UNAPPLIED migration in
+   * every environment today — see admin-connect.ts) — this must render as
+   * "cannot tell" and MUST NOT be treated as `false`. Reporting "nothing
+   * needs attention" when the truth is "unreadable" is exactly the failure
+   * mode this field exists to avoid.
+   */
+  readonly needsAttach: boolean | null;
 }
 
 export async function GET() {
@@ -39,10 +50,30 @@ export async function GET() {
       orderBy: { name: "asc" },
       take: 500,
     });
+
+    // A SEPARATE try/catch from the campaigns query above: AdminAccountConnection
+    // being unreadable must not turn a working boosted-campaign list into a
+    // 500, and a working campaign list must not turn AdminAccountConnection's
+    // absence into a silent "nobody needs attaching" — see needsAttach's
+    // doc comment. `null` here is load-bearing.
+    let liveAttachedCampaignIds: Set<string> | null;
+    try {
+      const rows = await prisma.adminAccountConnection.findMany({
+        where: { campaignId: { in: campaigns.map((c) => c.id) }, detachedAt: null },
+        select: { campaignId: true },
+        distinct: ["campaignId"],
+      });
+      liveAttachedCampaignIds = new Set(rows.map((r) => r.campaignId));
+    } catch {
+      liveAttachedCampaignIds = null;
+    }
+
     const items: BoostedCampaignListItem[] = campaigns.map((c) => ({
       id: c.id,
       name: c.name,
       ownerLabel: c.user.name || c.user.email,
+      needsAttach:
+        liveAttachedCampaignIds === null ? null : !liveAttachedCampaignIds.has(c.id),
     }));
     return NextResponse.json({ unavailable: false, campaigns: items });
   } catch {

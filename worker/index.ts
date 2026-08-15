@@ -2927,7 +2927,8 @@ if (roles.has("housekeeping")) cron.schedule("20 3 * * *", () => {
         `${s.charged} charged (-${s.chargedCredits} credits), ${s.alreadyCharged} already-charged, ` +
         `${s.included} inside inclusion, ${s.suspended} suspended (short balance), ` +
         `${s.suspendedIneligible} suspended (plan no longer eligible), ${s.blocked} blocked, ` +
-        `${s.deferred} deferred (grant not landed), ${s.failed} failed` +
+        `${s.deferred} deferred (grant not landed), ${s.failed} failed, ` +
+        `${s.notifyFailed} un-boost notification(s) failed` +
         `${s.truncated ? ", TRUNCATED at the user ceiling" : ""} in ${s.durationMs}ms`,
     );
 
@@ -2937,7 +2938,19 @@ if (roles.has("housekeeping")) cron.schedule("20 3 * * *", () => {
     // running UNBILLED. Both deserve the same ERROR the grant driver raises —
     // the driver deliberately swallows each per-creator error to protect the
     // rest of the run, so this alert is the only signal it happened.
-    if (s.failed > 0 || s.truncated || s.suspended > 0 || s.suspendedIneligible > 0 || s.blocked > 0) {
+    // `notifyFailed` is its OWN trigger: the un-boost still committed (the
+    // campaign IS off the partner rail) but `createNotification` threw, so a
+    // creator may never learn why their boost stopped — previously
+    // console.error-only inside suspendBoost (lib/plan/boosted-campaign-billing.ts),
+    // invisible to ops. See audit "can follow" §3.
+    if (
+      s.failed > 0 ||
+      s.truncated ||
+      s.suspended > 0 ||
+      s.suspendedIneligible > 0 ||
+      s.blocked > 0 ||
+      s.notifyFailed > 0
+    ) {
       await recordAlert({
         severity: "ERROR",
         source: ALERT_SOURCES.WORKER_PROCESS,
@@ -2947,8 +2960,12 @@ if (roles.has("housekeeping")) cron.schedule("20 3 * * *", () => {
           `${s.suspendedIneligible} for an ineligible plan, ${s.blocked} blocked by the kill switch ` +
           `or a frozen account, ${s.failed} creator(s) failed` +
           `${s.truncated ? ` and the run was TRUNCATED at the ${s.scanned}-creator ceiling` : ""}. ` +
-          `Every suspended creator was notified. A FAILED creator may be running a boosted ` +
-          `campaign UNBILLED until the next daily tick retries them.`,
+          (s.notifyFailed > 0
+            ? `${s.notifyFailed} un-boosted campaign(s) could NOT be notified to their creator — ` +
+              `the boost stopped SILENTLY for them and needs a manual follow-up. `
+            : `Every suspended creator was notified. `) +
+          `A FAILED creator may be running a boosted campaign UNBILLED until the next daily ` +
+          `tick retries them.`,
         context: { ...s },
       });
     }

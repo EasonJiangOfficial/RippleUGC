@@ -124,6 +124,8 @@ import { isCreditMeteredUser } from "@/lib/credits/plans";
 import { getCreditBalance } from "@/lib/credits/account";
 import { CREDIT_TX_OPTIONS, type PrismaTx } from "@/lib/credits/tx";
 import { createNotification } from "@/lib/notification-service";
+import { recordAlert } from "@/lib/alerts/record";
+import { ALERT_CODES, ALERT_SOURCES } from "@/lib/alerts/registry";
 import {
   BOOSTED_CAMPAIGN_CREDITS_PER_MONTH,
   BOOSTED_CAMPAIGN_ORDER_BY,
@@ -329,8 +331,19 @@ export async function boostCampaign(input: {
   }
   const cycleKey = billingCycleKey(user, now);
 
+  // Set INSIDE the transaction, read AFTER it commits — see the alert fired
+  // below. Never used unless the tx returns without throwing, and nothing
+  // awaits between the write that sets it and the transaction's return, so it
+  // cannot describe a rolled-back write. A `.current` ref rather than a bare
+  // `let`: TS narrows a bare closure-captured `let` to its LAST-SEEN-IN-SCOPE
+  // assignment (here, `null`) rather than re-widening after the transaction
+  // call, which would type every read below as `never`.
+  const justBoosted: { current: { campaignId: string; campaignName: string } | null } = {
+    current: null,
+  };
+
   try {
-    return await prisma.$transaction(async (tx) => {
+    const result = await prisma.$transaction(async (tx) => {
       // ⚠️ FIRST STATEMENT, before the count it protects. See the lock's docblock.
       await acquireBoostedCampaignLock(tx, input.userId);
 
@@ -462,6 +475,7 @@ export async function boostCampaign(input: {
         // is decided by.
         data: { fulfilment: CAMPAIGN_FULFILMENT.BOOSTED, boostedAt: now },
       });
+      justBoosted.current = { campaignId: campaign.id, campaignName: campaign.name };
 
       return {
         ok: true as const,
@@ -474,6 +488,30 @@ export async function boostCampaign(input: {
         quote,
       };
     }, CREDIT_TX_OPTIONS);
+
+    // ⛳ THE OPS SIGNAL (audit 2.4). Fired AFTER commit, never inside the tx —
+    // recordAlert does its own Prisma writes and must not become part of this
+    // one's atomicity or its rollback surface. `justBoosted` is only non-null
+    // when the transaction actually flipped NORMAL -> BOOSTED (idempotent
+    // re-calls on an already-boosted campaign never set it), so a creator
+    // clicking "boost" twice fires this exactly once.
+    if (justBoosted.current) {
+      const boosted = justBoosted.current;
+      await recordAlert({
+        severity: "WARN",
+        source: ALERT_SOURCES.API_CAMPAIGN_BOOST,
+        code: ALERT_CODES.CAMPAIGN_BOOSTED_NEEDS_ACCOUNT_ATTACH,
+        message:
+          `Campaign "${boosted.campaignName}" just became boosted and has no ` +
+          `admin-attached account yet. Attach the partner-run platform account(s) from ` +
+          `/admin (Boosted campaigns), or confirm the creator's partner call first.`,
+        entityType: "Campaign",
+        entityId: boosted.campaignId,
+        context: { campaignId: boosted.campaignId, userId: input.userId },
+      });
+    }
+
+    return result;
   } catch (err) {
     if (isBoostedBillingUnavailable(err)) return billingUnavailableRefusal();
     throw err;
@@ -886,6 +924,13 @@ export interface BoostedChargeRunSummary {
   deferred: number;
   /** Creators whose sweep threw. The run CONTINUED past each one. */
   failed: number;
+  /**
+   * Un-boosts that committed but whose `createNotification` call threw — the
+   * campaign IS off the partner rail; the creator was NOT told why. Without
+   * this counter the end-of-run alert (worker/index.ts) claimed "every
+   * suspended creator was notified" even when this was nonzero.
+   */
+  notifyFailed: number;
   truncated: boolean;
   durationMs: number;
 }
@@ -909,6 +954,7 @@ const emptySummary = (): BoostedChargeRunSummary => ({
   blocked: 0,
   deferred: 0,
   failed: 0,
+  notifyFailed: 0,
   truncated: false,
   durationMs: 0,
 });
@@ -1027,13 +1073,18 @@ async function sweepOneUser(
   // ══════════════════════════════════════════════════════════════════════════
   if (!isExternalHandoffPlan(plan)) {
     for (const campaign of live) {
-      await suspendBoost(campaign, cycleKey, {
-        title: "Boosting stopped on " + campaign.name,
-        body:
-          `Your plan no longer includes boosted campaigns, so "${campaign.name}" has been ` +
-          `moved back to normal API posting. Nothing was charged. Upgrade to Pro or Max to ` +
-          `turn boosting back on.`,
-      });
+      await suspendBoost(
+        campaign,
+        cycleKey,
+        {
+          title: "Boosting stopped on " + campaign.name,
+          body:
+            `Your plan no longer includes boosted campaigns, so "${campaign.name}" has been ` +
+            `moved back to normal API posting. Nothing was charged. Upgrade to Pro or Max to ` +
+            `turn boosting back on.`,
+        },
+        summary,
+      );
       summary.suspendedIneligible += 1;
     }
     return;
@@ -1127,16 +1178,21 @@ async function sweepOneUser(
       continue;
     }
 
-    await suspendBoost(campaign, cycleKey, {
-      title: `Boosting stopped on ${campaign.name}`,
-      body:
-        `We could not renew the boost on "${campaign.name}": it costs ` +
-        `${BOOSTED_CAMPAIGN_CREDITS_PER_MONTH} credits a month and your balance was ` +
-        `${debit.balanceCredits}. The campaign has been moved back to normal API posting: ` +
-        `it is still running, just not on the partner rail. Top up ` +
-        `${debit.shortfallCredits} credit${debit.shortfallCredits === 1 ? "" : "s"} and turn ` +
-        `boosting back on whenever you like. Nothing was charged.`,
-    });
+    await suspendBoost(
+      campaign,
+      cycleKey,
+      {
+        title: `Boosting stopped on ${campaign.name}`,
+        body:
+          `We could not renew the boost on "${campaign.name}": it costs ` +
+          `${BOOSTED_CAMPAIGN_CREDITS_PER_MONTH} credits a month and your balance was ` +
+          `${debit.balanceCredits}. The campaign has been moved back to normal API posting: ` +
+          `it is still running, just not on the partner rail. Top up ` +
+          `${debit.shortfallCredits} credit${debit.shortfallCredits === 1 ? "" : "s"} and turn ` +
+          `boosting back on whenever you like. Nothing was charged.`,
+      },
+      summary,
+    );
     summary.suspended += 1;
   }
 }
@@ -1152,13 +1208,18 @@ async function sweepOneUser(
  *
  * The write happens FIRST and the notification second: if the notification
  * throws, the campaign is still off the partner rail (the owner has stopped
- * paying) and the failure is logged. The other order would risk telling a
- * creator their boost stopped while it kept running and kept costing money.
+ * paying) and the failure is counted (`summary.notifyFailed`) so the
+ * end-of-run alert in worker/index.ts is a real ops signal instead of
+ * console-only — a creator whose in-app/email notification failed must not
+ * be indistinguishable from one who was actually told. The other order (write
+ * then notify) would risk telling a creator their boost stopped while it kept
+ * running and kept costing money.
  */
 async function suspendBoost(
   campaign: BoostCampaignRow,
   cycleKey: string,
   copy: { title: string; body: string },
+  summary: BoostedChargeRunSummary,
 ): Promise<void> {
   await prisma.campaign.update({
     where: { id: campaign.id },
@@ -1174,6 +1235,7 @@ async function suspendBoost(
       dedupeKey: `boosted-campaign-suspended:${campaign.id}:${cycleKey}`,
     });
   } catch (err) {
+    summary.notifyFailed += 1;
     console.error(
       `[boosted-charge] campaign ${campaign.id} was un-boosted but the creator could NOT be ` +
         `notified: ${err instanceof Error ? err.message : String(err)}`,

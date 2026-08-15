@@ -16,7 +16,7 @@
  *    Max Pro on production is the legacy plan once V2 is merged. I want you to
  *    change all the prices to $49 for the legacy plan."
  *
- * The V2 restructure (Lite $49 / Pro $129 / Max $349) is CODE ON THIS BRANCH
+ * The V2 restructure (Lite $49 / Pro $149 / Max $349) is CODE ON THIS BRANCH
  * and is not live. Production still sells the pre-V2 Pro/Max plans. So the
  * admin table was pricing today's subscribers off tomorrow's list — four MAX
  * users reported at $349/mo against a ~$345/mo cost, an absurd margin that is
@@ -149,7 +149,7 @@ export function legacyPlanPriceTable(
 
 /**
  * The instant the V2 LIST prices went LIVE in Stripe — i.e. the first moment a
- * NEW subscriber could be sold Lite $49 / Pro $129 / Max $349.
+ * NEW subscriber could be sold Lite $49 / Pro $149 / Max $349.
  *
  * `null` = NOT LIVE YET, which is the state of production today: V2 has never
  * been deployed, so EVERY paying Pro/Max account in production was necessarily
