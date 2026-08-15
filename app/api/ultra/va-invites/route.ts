@@ -20,8 +20,7 @@ import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
 import {
   EFFECTIVE_PLAN_SELECT,
-  effectivePlan,
-  isProTierPlan,
+  isProTierFeatureEligible,
   type EffectivePlanUser,
 } from "@/lib/plan";
 import { enqueueEmail } from "@/lib/email/outbox";
@@ -79,11 +78,16 @@ async function requireUltraCreator(userId: string, role: string | undefined) {
   // is an ADMISSION surface — accepting the invite CREATES the VaAssignment —
   // so it cannot key on membership without being circular. Resolved, never the
   // raw column: a lapsed MAX trial still stores MAX.
+  //
+  // isProTierFeatureEligible, NOT a raw isProTierPlan(effectivePlan(...)) check
+  // (2026-08-15 fix): effectivePlan resolves an ACTIVE trial to MAX, so the raw
+  // check waved every free-trial user through to a REAL human VA — see that
+  // predicate's docblock (lib/plan-entitlement.ts) for the full incident.
   const user = await prisma.user.findUnique({
     where: { id: userId },
     select: { name: true, email: true, ...EFFECTIVE_PLAN_SELECT },
   });
-  if (!user || !isProTierPlan(effectivePlan(user as EffectivePlanUser))) {
+  if (!user || !isProTierFeatureEligible(user as EffectivePlanUser)) {
     return NextResponse.json(
       { error: "A Pro or Max plan is required to invite a VA" },
       { status: 403 },

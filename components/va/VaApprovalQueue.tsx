@@ -112,7 +112,7 @@ export function VaApprovalQueue() {
       {actionError && (
         <div
           role="alert"
-          className="mb-4 flex items-start gap-2 border border-[var(--color-danger)] bg-[var(--color-danger)]/10 px-3 py-2 text-body-sm text-[var(--color-danger)]"
+          className="mb-4 flex items-start gap-2 border border-[var(--color-danger)] px-3 py-2 text-body-sm text-[var(--color-danger)]"
         >
           <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
           <span>{actionError}</span>

@@ -5838,6 +5838,12 @@ async function dispatchDriveImportedPost(args: {
     scheduledAt: Date;
     videoId: string | null;
     status: string;
+    /**
+     * ⛳ THE ROW'S OWN RAIL OPT-IN — read, never assumed. Declared here (and
+     * not made optional) so BOTH ingest call sites are forced to hand over the
+     * real column instead of silently omitting it. See the intent below.
+     */
+    premiumRail: boolean;
   };
   folder: DriveWatchFolderWithRelations;
   needsApproval: boolean;
@@ -5906,6 +5912,30 @@ async function dispatchDriveImportedPost(args: {
         // Net effect is FEWER queries than before, not more: one read here in
         // place of one per consumer.
         plan: await loadEffectivePlan(post.userId),
+        // ⛳ THE ROW'S PREMIUM (PARTNER / BOOSTED) RAIL OPT-IN.
+        //
+        // This dispatch serves TWO ingest paths and they differ here, which is
+        // exactly why the column is READ rather than assumed:
+        //
+        //   · NEW ROW — the worker just created it, so it carries the `false`
+        //     default (`PREMIUM_RAIL_OPT_IN_DEFAULT`). Threading it is a no-op
+        //     and this path stays free, as `lib/plan/publish-routing.ts` says
+        //     every non-composer client must.
+        //   · SLOT FILL — the row is the CREATOR's, made in the planner before
+        //     any video existed. `POST /api/posts/batch-plan` writes
+        //     `premiumRail: true` on exactly that shape (videoless, SCHEDULED),
+        //     which is the shape `openSlotQueryArgs` selects as a fill
+        //     candidate. Omitting the field made `resolvePublishRouting` return
+        //     AUTO_PUBLISH on its first line, so a BOOSTED campaign's post —
+        //     whose accounts are partner-operated and hand-run on real devices
+        //     precisely so they do not look automated — was enqueued onto the
+        //     API rail and published by us, unbilled.
+        //
+        // The rail is still DECIDED in one place (`resolvePublishDestination`);
+        // this only stops feeding it a fact the row already knows. The campaign
+        // gate is re-read there from `campaignId`, and the charge consumes the
+        // same resolved destination, so the debit and the rail cannot disagree.
+        premiumRail: post.premiumRail,
       },
       // TOMBSTONE (2026-08-08): the `afterEnqueue` tail here scheduled the VA
       // warmup reminders with the POST's own userId (there is no session on this

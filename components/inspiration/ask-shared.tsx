@@ -273,7 +273,7 @@ export function AskWaitingBubble({ elapsedMs }: { elapsedMs: number }) {
  */
 export function AskFailureNotice({ text }: { text: string }) {
   return (
-    <div className="rounded-2xl rounded-bl-sm border border-[var(--color-danger)]/30 bg-[var(--color-danger)]/[0.06] px-4 py-3">
+    <div className="rounded-2xl rounded-bl-sm border border-[color-mix(in_srgb,var(--color-danger)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-danger)_6%,transparent)] px-4 py-3">
       <p className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-[var(--color-danger)]">
         <AlertTriangle className="h-3.5 w-3.5 shrink-0" aria-hidden />
         Research failed

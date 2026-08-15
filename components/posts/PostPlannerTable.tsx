@@ -3242,18 +3242,32 @@ function Row({
       </div>
 
       <div role="cell" className="col-span-2 sm:col-span-1 min-w-0">
-        <button
-          type="button"
-          onClick={(e) => {
-            e.stopPropagation();
-            onClick();
-          }}
-          className={`text-left w-full truncate focus-visible:underline focus-visible:decoration-[var(--focus)] ${
-            isPlaceholder ? "text-themed-dim italic" : "text-themed font-medium"
-          }`}
-        >
-          {isPlaceholder ? "Click to fill slot" : rowTitle(post)}
-        </button>
+        {/* ⛳ THE BOOSTED MARK SITS ON THE TITLE LINE (owner, 2026-08-14: "the
+            boosted ones should look different"). It used to hang off the end
+            of the campaign tag below — an 11px dim caption whose campaign name
+            truncates first, so on a board of 147 rows the one fact that
+            changes what a post COSTS and WHO publishes it was the quietest
+            thing in the row. On the title line it is on the line the eye
+            actually scans, `shrink-0` so a long title can never squeeze it
+            out, and it cannot be confused with the campaign identity tag.
+            One shared mark — see components/posts/BoostedMark.tsx. */}
+        <div className="flex min-w-0 items-center gap-1.5">
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onClick();
+            }}
+            className={`text-left min-w-0 truncate focus-visible:underline focus-visible:decoration-[var(--focus)] ${
+              isPlaceholder ? "text-themed-dim italic" : "text-themed font-medium"
+            }`}
+          >
+            {isPlaceholder ? "Click to fill slot" : rowTitle(post)}
+          </button>
+          {campaignBoosted && !isPlaceholder && (
+            <BoostedMark className="shrink-0" />
+          )}
+        </div>
         {/* Campaign tag — owner, 2026-08-12: "put back the tag of what
             campaign the vid belongs to". A colour stripe alone isn't
             identity on a board with several campaigns; this reuses the same
@@ -3273,12 +3287,10 @@ function Row({
               style={{ backgroundColor: brandColor }}
             />
             <span className="truncate">{campaignName}</span>
-            {/* ⛳ THE BOOSTED MARK (owner, 2026-08-14): "in the planning and
-                posting flow and even the planner rows, the boosted ones
-                should look different". Same BoostedMark used in the
-                composer's campaign picker — see its docblock for the
-                design-spec justification. */}
-            {campaignBoosted && <BoostedMark className="shrink-0" />}
+            {/* The boosted mark used to live HERE and moved to the title line
+                above (2026-08-15) — see the comment there. This tag is the
+                campaign's IDENTITY; the rail is not an identity, and stacking
+                both in one 11px line meant whichever came second lost. */}
           </span>
         )}
         {/* Owner 2026-08-02: "attach video shouldn't be on the row". The row

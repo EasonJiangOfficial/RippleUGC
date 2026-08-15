@@ -29,6 +29,7 @@ import {
   recordPfmLinkedAccount,
 } from "@/lib/oauth-pfm-pending-attach";
 import { decideCampaignAttach } from "@/lib/providers/pfm-reconcile";
+import { refuseAdminControlledCampaignWrite } from "@/lib/connected-account/campaign-bind-guard";
 import { stampCreatorNicheFromCampaign } from "@/lib/campaign/niche-stamp";
 import { createNotification } from "@/lib/notification-service";
 import {
@@ -266,11 +267,31 @@ async function handleAccountEvent(
       where: { id: pendingCampaignId, userId },
       select: { id: true, brandId: true },
     });
+    // ─── THE BOOSTED INVARIANT ───────────────────────────────────────────────
+    // This webhook is the PRODUCTION-PRIMARY bind path, and it re-validated
+    // OWNERSHIP above ("the intent could be stale / the campaign deleted") but
+    // never CONNECT MODE — so the one path most connects actually travel was
+    // the one path that never asked. An OAuth-start intent is a CREATOR's
+    // intent; it does not become an admin's just because a webhook carries it.
+    // Both ends again: `camp.id` is where the account is going, `priorRow`'s
+    // campaign is where it would be moved FROM (the transaction below evicts
+    // the campaign's current holder, which is itself a detach).
+    const boostedRefusal = camp
+      ? await refuseAdminControlledCampaignWrite([camp.id, priorRow?.campaignId])
+      : null;
+    if (boostedRefusal) {
+      console.log(
+        `[pfm-webhook] refused campaign bind for account ${account.id}: campaign ` +
+          `${boostedRefusal.campaignId} is admin-controlled (boosted). The account ` +
+          `stays connected, unbound — an admin binds boosted campaigns.`,
+      );
+    }
     // Decide against the PRE-upsert state: a brand-new (priorRow null),
     // orphaned, or soft-disconnected row attaches; an actively-bound-elsewhere
     // row is left where it is.
-    const decision = camp ? decideCampaignAttach(priorRow, camp.id) : null;
-    if (camp && decision?.action === "attach") {
+    const decision =
+      camp && !boostedRefusal ? decideCampaignAttach(priorRow, camp.id) : null;
+    if (camp && !boostedRefusal && decision?.action === "attach") {
       // The just-connected/reconnected pick wins the campaign's single
       // per-platform slot: move any OTHER active account on this
       // campaign+platform off it (it stays connected, just orphaned for

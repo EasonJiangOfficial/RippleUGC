@@ -150,7 +150,7 @@ export function AdjustmentPanel({ brandId, brandName, onPosted }: Props) {
                 onClick={() => setSign("credit")}
                 className={`px-3 py-1.5 text-sm font-medium ${
                   sign === "credit"
-                    ? "bg-[var(--color-success)] text-white"
+                    ? "bg-[var(--success-fill)] text-[var(--success-fill-label)]"
                     : "text-themed-muted"
                 }`}
               >
@@ -160,7 +160,9 @@ export function AdjustmentPanel({ brandId, brandName, onPosted }: Props) {
                 type="button"
                 onClick={() => setSign("debit")}
                 className={`px-3 py-1.5 text-sm font-medium ${
-                  sign === "debit" ? "bg-[var(--color-danger)] text-white" : "text-themed-muted"
+                  sign === "debit"
+                    ? "bg-[var(--danger-fill)] text-[var(--danger-fill-label)]"
+                    : "text-themed-muted"
                 }`}
               >
                 Debit (−)
@@ -241,7 +243,7 @@ export function AdjustmentPanel({ brandId, brandName, onPosted }: Props) {
               type="button"
               disabled={submitting}
               onClick={confirmPost}
-              className="flex items-center gap-1.5 rounded-lg bg-[var(--color-danger)] px-4 py-2 text-sm font-semibold text-white disabled:opacity-60"
+              className="flex items-center gap-1.5 rounded-lg bg-[var(--danger-fill)] px-4 py-2 text-sm font-semibold text-[var(--danger-fill-label)] disabled:opacity-60"
             >
               {submitting && <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={16} />}
               Confirm &amp; post

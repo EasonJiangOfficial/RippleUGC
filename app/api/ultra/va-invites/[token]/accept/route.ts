@@ -25,8 +25,7 @@ import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
 import {
   EFFECTIVE_PLAN_SELECT,
-  effectivePlan,
-  isProTierPlan,
+  isProTierFeatureEligible,
   type EffectivePlanUser,
 } from "@/lib/plan";
 import {
@@ -161,7 +160,13 @@ export async function POST(
         // ENTITLEMENT re-check at ACCEPT time — resolved, not the raw column
         // (spec Q17). An invite sent while the creator was paying must not still
         // land a VA on them after their plan lapsed.
-        if (!isProTierPlan(effectivePlan(invite.creator as EffectivePlanUser))) {
+        //
+        // isProTierFeatureEligible, NOT a raw isProTierPlan(effectivePlan(...))
+        // check (2026-08-15 fix): effectivePlan resolves an ACTIVE trial to MAX,
+        // so the raw check let a free-trial creator's invite be ACCEPTED — the
+        // moment the VaAssignment is actually created. See that predicate's
+        // docblock (lib/plan-entitlement.ts) for the full incident.
+        if (!isProTierFeatureEligible(invite.creator as EffectivePlanUser)) {
           throw new AcceptError(
             410,
             "Creator is no longer on a plan that includes a VA",

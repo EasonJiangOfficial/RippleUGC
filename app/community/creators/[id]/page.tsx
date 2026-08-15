@@ -312,7 +312,7 @@ export default function CommunityCreatorDetailPage({
                 className="h-16 w-16 rounded-full object-cover border border-themed"
               />
             ) : (
-              <div className="flex h-16 w-16 items-center justify-center rounded-full bg-[var(--color-primary)]/15 border border-themed text-lg font-bold text-themed">
+              <div className="flex h-16 w-16 items-center justify-center rounded-full border border-themed text-lg font-bold text-themed">
                 {initials(creator.name, creator.username)}
               </div>
             )}
