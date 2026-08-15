@@ -269,19 +269,36 @@ export function EditorsClient() {
   return (
     <div className="min-h-screen bg-[var(--background)] text-themed">
       {/* ── Nav — this route is shell-less; it carries its own minimal bar.
-             Sits on the display surface, so links use the loud palette. */}
+             Sits on the display surface, so links use the loud palette.
+
+             THE LOGO IS THE WHITE LOCKUP, UNCONDITIONALLY — no dark: swap.
+             `.surface-display` paints --loud (#0C1428), and app/globals.css
+             defines that SAME hex in both the `.light` block and the `.dark`
+             one ("an instrument screen does not change with the room lights").
+             A `dark:hidden` / `hidden dark:block` pair here would hide the
+             white lockup in Day and leave the black one invisible on the
+             near-black panel. Same call, same reason, as the AuthShell mobile
+             masthead band (components/auth/AuthShell.tsx:29). */}
       <header className="surface-display">
         <nav className="mx-auto flex h-14 w-full max-w-[1200px] items-center justify-between px-5 sm:px-8">
-          <Link
-            href="/"
-            className="font-semibold tracking-tight text-[var(--loud-text)]"
-          >
-            Ripple
+          <Link href="/" aria-label="Ripple home" className="flex items-center">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src="/logo-white.webp"
+              alt="Ripple"
+              className="h-6 w-auto sm:h-7"
+              width={1353}
+              height={341}
+            />
           </Link>
-          <div className="flex items-center gap-5">
+          {/* `For creators` is the only way back to the creator-facing site
+              besides the lockup, so it may NOT be hidden on mobile — it used
+              to carry `hidden sm:inline`, which left a phone with just
+              Sign in / Apply and no route out of the editor funnel. */}
+          <div className="flex items-center gap-4 sm:gap-5">
             <Link
               href="/"
-              className="hidden text-control text-[var(--loud-muted)] transition-colors duration-state ease-state hover:text-[var(--loud-text)] sm:inline"
+              className="text-control text-[var(--loud-muted)] transition-colors duration-state ease-state hover:text-[var(--loud-text)]"
             >
               For creators
             </Link>
