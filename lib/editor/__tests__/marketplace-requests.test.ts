@@ -48,6 +48,7 @@ import {
   EDIT_REQUEST_CANCEL_REASON,
   EDIT_REQUEST_CLAIM_WINDOW_MS,
   EDIT_REQUEST_DELIVERY_WINDOW_MS,
+  EDIT_REQUEST_LATE_DECISION_GRACE_MS,
   EDIT_REQUEST_REF_TYPE,
   EDIT_REQUEST_STATUS,
   claimEditRequest,
@@ -420,7 +421,7 @@ describe("Q15 — scope: global vs brand-scoped", () => {
 
 // ═══════════════════════════════════════════════════════════════════════════
 describe("Q13 — delivery records earnings, and money is OFF", () => {
-  it("delivery is owner-scoped, records ONE earning, and never pays", async () => {
+  it("delivery is owner-scoped, leaves ONE earning, and never pays", async () => {
     await seedFundedCreator();
     const created = await submitRequest();
     if (!created.ok) throw new Error("setup failed");
@@ -434,7 +435,12 @@ describe("Q13 — delivery records earnings, and money is OFF", () => {
     });
     expect(foreign.ok).toBe(false);
     expect((foreign as { status: number }).status).toBe(403);
-    expect(fake.editorEarnings.size).toBe(0);
+    // ⚠️ ONE accrual exists ALREADY — the CLAIM minted it (owner, 2026-08-15:
+    // "paid on request not on delivery"). The guard here is that the REFUSED
+    // delivery minted no SECOND one, and that the money still belongs to the
+    // editor who actually holds the claim.
+    expect(fake.editorEarnings.size).toBe(1);
+    expect([...fake.editorEarnings.values()][0].editorUserId).toBe("ed_1");
 
     const ok = await deliverEditRequest(created.editRequestId, "ed_1", ORG_A, {
       assetPath: deliveryPath(created.editRequestId),
@@ -446,7 +452,9 @@ describe("Q13 — delivery records earnings, and money is OFF", () => {
     expect(row.deliveredAssetPath).toBe(deliveryPath(created.editRequestId));
     expect(row.deliveryDeadlineAt).toBeNull();
 
-    // EXACTLY ONE accrual, and it is RECORDED — never PAID.
+    // EXACTLY ONE accrual, and it is RECORDED — never PAID. Minted by the
+    // CLAIM, not by this delivery; the delivery's own `recordEditorEarningInTx`
+    // is a backstop that correctly no-ops here.
     const earnings = [...fake.editorEarnings.values()];
     expect(earnings).toHaveLength(1);
     expect(earnings[0].status).toBe("RECORDED");
@@ -555,7 +563,8 @@ describe("Q13 — delivery records earnings, and money is OFF", () => {
     const row = fake.editRequests.get(created.editRequestId)!;
     expect(row.status).toBe(EDIT_REQUEST_STATUS.CLAIMED);
     expect(row.deliveredAssetPath).toBeNull();
-    expect(fake.editorEarnings.size).toBe(0);
+    // The claim's accrual, and ONLY it — a rejected path creates no extra money.
+    expect(fake.editorEarnings.size).toBe(1);
 
     // Positive control: the SAME editor, on the SAME request, with a key inside
     // the namespace — so the refusals above are about the path, not the caller.
@@ -577,7 +586,8 @@ describe("Q13 — delivery records earnings, and money is OFF", () => {
     });
     expect(res.ok).toBe(false);
     expect((res as { status: number }).status).toBe(400);
-    expect(fake.editorEarnings.size).toBe(0);
+    // The claim's accrual, and ONLY it — a rejected delivery creates no extra.
+    expect(fake.editorEarnings.size).toBe(1);
   });
 });
 
@@ -663,7 +673,13 @@ describe("Q14 — timeouts, return-to-pool, and IDEMPOTENT refunds", () => {
     expect([...fake.credits.accounts.values()][0].balanceCredits).toBe(100);
   });
 
-  it("an ABANDONED job RETURNS TO THE POOL before it is ever cancelled", async () => {
+  it("⚠️ REVERSED: a late job WAITS for the creator instead of being auto-re-pooled", async () => {
+    // ═══ WHAT THIS TEST USED TO ASSERT, AND WHY IT NO LONGER DOES ══════════
+    // It used to be "an ABANDONED job RETURNS TO THE POOL before it is ever
+    // cancelled" — the sweep re-pooled once (reclaimCount 0 → 1) and only
+    // cancelled on the second miss. Owner, 2026-08-15: past the deadline the
+    // CREATOR chooses, refund or re-pool. So the sweep no longer decides, and
+    // `returnedToPool` is permanently 0.
     await seedFundedCreator();
     const created = await submitRequest();
     if (!created.ok) throw new Error("setup failed");
@@ -675,62 +691,73 @@ describe("Q14 — timeouts, return-to-pool, and IDEMPOTENT refunds", () => {
     );
     const first = await sweepEditRequestTimeouts(afterDelivery);
 
-    // ⚠️ THE ORDER Q14 REQUIRES: returned to the pool, NOT cancelled, and NOT
-    // refunded — another editor may still do the work the creator paid for.
-    expect(first.returnedToPool).toBe(1);
+    // The deadline has passed and the sweep does NOTHING: this window belongs
+    // to the creator. Taking the decision now would grant and remove their
+    // choice in the same tick.
+    expect(first.returnedToPool).toBe(0);
     expect(first.cancelledAbandoned).toBe(0);
     expect(first.refundedCredits).toBe(0);
 
     const row = fake.editRequests.get(created.editRequestId)!;
-    expect(row.status).toBe(EDIT_REQUEST_STATUS.AVAILABLE);
-    expect(row.editorUserId).toBeNull();
-    expect(row.claimedAt).toBeNull();
-    expect(row.reclaimCount).toBe(1);
-    // A FRESH claim window — this is what makes "if it still goes stale, cancel"
-    // happen automatically via timer 1.
-    expect(row.claimDeadlineAt.getTime()).toBeGreaterThan(afterDelivery.getTime());
-    // Still charged; nothing refunded yet.
+    expect(row.status).toBe(EDIT_REQUEST_STATUS.CLAIMED);
+    expect(row.editorUserId).toBe("ed_1");
+    expect(row.reclaimCount).toBe(0);
+    // Still charged; nothing refunded.
     expect([...fake.credits.accounts.values()][0].balanceCredits).toBe(96);
 
-    // NOW it goes stale again while unclaimed ⇒ cancelled + refunded.
-    const muchLater = new Date(
-      afterDelivery.getTime() + EDIT_REQUEST_CLAIM_WINDOW_MS + 1000,
+    // ⚠️ AND IT DOES NOT SIT THERE FOREVER. Once the creator's grace expires the
+    // sweep takes the SAFE half — cancel + refund — on their behalf.
+    const afterGrace = new Date(
+      afterDelivery.getTime() + EDIT_REQUEST_LATE_DECISION_GRACE_MS + 1000,
     );
-    const second = await sweepEditRequestTimeouts(muchLater);
-    expect(second.cancelledUnclaimed).toBe(1);
+    const second = await sweepEditRequestTimeouts(afterGrace);
+    expect(second.cancelledAbandoned).toBe(1);
     expect(second.refundedCredits).toBe(4);
 
     const final = fake.editRequests.get(created.editRequestId)!;
     expect(final.status).toBe(EDIT_REQUEST_STATUS.CANCELLED);
+    expect(final.cancelReason).toBe(EDIT_REQUEST_CANCEL_REASON.DELIVERY_TIMEOUT);
+    // The late editor is recorded, and their pay is forfeited by the platform
+    // rather than by any human.
+    expect(final.editorUserId).toBe("ed_1");
+    const earning = [...fake.editorEarnings.values()].find(
+      (e) => e.editRequestId === created.editRequestId,
+    )!;
+    expect(earning.status).toBe("FORFEITED");
+    expect(earning.forfeitReason).toBe("LATE_AUTO_REFUND");
+    expect(earning.forfeitedByUserId).toBeNull();
     expect([...fake.credits.accounts.values()][0].balanceCredits).toBe(100);
   });
 
-  it("a re-abandoned job (out of chances) is cancelled + refunded", async () => {
+  it("the grace auto-refund is idempotent across overlapping ticks", async () => {
     await seedFundedCreator();
     const created = await submitRequest();
     if (!created.ok) throw new Error("setup failed");
     fake.seedEditor("ed_1", { brandId: ORG_A });
-    fake.seedEditor("ed_2", { brandId: ORG_A });
-
     await claimEditRequest(created.editRequestId, "ed_1", ORG_A);
-    const t1 = new Date(Date.now() + EDIT_REQUEST_DELIVERY_WINDOW_MS + 1000);
-    await sweepEditRequestTimeouts(t1); // → back to pool, reclaimCount 1
 
-    // A second editor claims it and also abandons it.
-    await claimEditRequest(created.editRequestId, "ed_2", ORG_A);
-    const t2 = new Date(t1.getTime() + EDIT_REQUEST_DELIVERY_WINDOW_MS + 1000);
-    const summary = await sweepEditRequestTimeouts(t2);
+    const t = new Date(
+      Date.now() +
+        EDIT_REQUEST_DELIVERY_WINDOW_MS +
+        EDIT_REQUEST_LATE_DECISION_GRACE_MS +
+        1000,
+    );
+    const [s1, s2] = await Promise.all([
+      sweepEditRequestTimeouts(t),
+      sweepEditRequestTimeouts(t),
+    ]);
 
-    // No chances left ⇒ cancelled, refunded, and the abandoning editor recorded.
-    expect(summary.returnedToPool).toBe(0);
-    expect(summary.cancelledAbandoned).toBe(1);
-    expect(summary.refundedCredits).toBe(4);
-
-    const row = fake.editRequests.get(created.editRequestId)!;
-    expect(row.status).toBe(EDIT_REQUEST_STATUS.CANCELLED);
-    expect(row.cancelReason).toBe(EDIT_REQUEST_CANCEL_REASON.DELIVERY_TIMEOUT);
-    expect(row.editorUserId).toBe("ed_2");
+    // Both ticks saw the row; only ONE may have transitioned it, refunded it,
+    // or forfeited the editor.
+    expect(s1.cancelledAbandoned + s2.cancelledAbandoned).toBe(1);
+    expect(s1.refundedCredits + s2.refundedCredits).toBe(4);
     expect([...fake.credits.accounts.values()][0].balanceCredits).toBe(100);
+
+    const earnings = [...fake.editorEarnings.values()].filter(
+      (e) => e.editRequestId === created.editRequestId,
+    );
+    expect(earnings).toHaveLength(1);
+    expect(earnings[0].status).toBe("FORFEITED");
   });
 
   it("a DELIVERED request is never swept, cancelled, or refunded", async () => {

@@ -15,12 +15,17 @@
  *   3. THE REASON IS MANDATORY, and "OTHER" with no sentence is not a reason.
  *      Both refusals must leave the job UNTOUCHED, or a rejected release would
  *      still have dropped the editor's claim.
- *   4. ⚠️ THE MONEY. A job that has already minted an `EditorEarning` (i.e. it
- *      was delivered once and came back for revisions) CANNOT be released. The
- *      test proves the refusal AND that the accrual is still intact and still
- *      belongs to the original editor — because the failure mode being
- *      prevented is silent: re-pooling would let a second editor deliver and be
- *      paid nothing, since `EditorEarning.editRequestId` is @unique.
+ *   4. ⚠️ THE MONEY — REVERSED ON 2026-08-15, AND THIS FILE RECORDS BOTH HALVES.
+ *      Pay is now minted at CLAIM, so EVERY claimed job carries an accrual and
+ *      the old blanket "a job with an earning cannot be released" would refuse
+ *      every release there is. A release now FORFEITS instead: the accrual is
+ *      stamped FORFEITED (never deleted) and the partial unique
+ *      `EditorEarning_editRequestId_live_key` lets the NEXT editor mint a real
+ *      one. The tests prove the forfeit, the trail, AND that the replacement is
+ *      genuinely paid — the last of those is the assertion that would have gone
+ *      red under the old plain `@unique`.
+ *      The ONE case still refused is a PAID-OUT accrual, because money that has
+ *      left cannot be clawed back and re-pooling would strand the next editor.
  *   5. CREATOR CREDITS. Nothing is refunded and nothing is re-charged by a
  *      release. The REAL credit engine runs against the REAL credit fake, so
  *      this is asserted as a LEDGER BALANCE, never as a spy call count.
@@ -257,30 +262,70 @@ describe("releaseEditRequestByEditor — ownership and state", () => {
   });
 });
 
-describe("⚠️ releaseEditRequestByEditor — a PAID job cannot go back to the pool", () => {
-  /**
-   * The reachable shape: DELIVERED (which mints the accrual) → the creator asks
-   * for changes → CLAIMED again, with the earning already in the ledger.
-   * Seeded directly rather than driven through `deliverEditRequest`, because the
-   * only fact under test is "an accrual exists on a CLAIMED row".
-   */
-  async function seedPaidClaimedJob(): Promise<string> {
-    const id = await submitAndClaim();
-    // The fake's client is a deliberate `Record<string, unknown>` (it implements a
-    // SUBSET of Prisma), so seeding through it needs the same contained cast the
-    // fake's own `mutable` accessor uses.
-    await (
-      fake.client as unknown as {
-        editorEarning: { create: (a: { data: Record<string, unknown> }) => Promise<unknown> };
-      }
-    ).editorEarning.create({
-      data: { editorUserId: EDITOR, editRequestId: id, amountCents: 350, rateVersion: 3 },
-    });
-    return id;
+describe("⚠️ releaseEditRequestByEditor — the money, under the pay-on-claim model", () => {
+  /** Every accrual on one job, live and forfeited alike. */
+  function earningsFor(id: string) {
+    return [...fake.editorEarnings.values()].filter((e) => e.editRequestId === id);
   }
 
-  it("refuses ALREADY_EARNED and leaves the accrual intact and unmoved", async () => {
-    const id = await seedPaidClaimedJob();
+  /**
+   * Push the job's live accrual to PAID — the one state a release is still
+   * refused in. Reached by flipping the accrual the CLAIM already minted,
+   * because a second `create` would (correctly) collide with the partial
+   * unique. UNREACHABLE in production while payouts are off; seeded here so the
+   * refusal is proven before it can ever matter.
+   */
+  async function markPaidOut(id: string) {
+    const row = earningsFor(id)[0];
+    row.status = "PAID";
+    row.payoutProviderId = "wise_test_1";
+    row.paidAt = new Date();
+  }
+
+  it("⚠️ REVERSED 2026-08-15: a RECORDED accrual no longer blocks the release — it is FORFEITED", async () => {
+    const id = await submitAndClaim();
+    // The claim paid the editor. Under the OLD model this exact state returned
+    // ALREADY_EARNED and the release was impossible.
+    expect(earningsFor(id)).toHaveLength(1);
+    expect(earningsFor(id)[0].status).toBe("RECORDED");
+
+    const res = await releaseEditRequestByEditor(id, EDITOR, null, {
+      reasonCode: "TOO_BUSY",
+    });
+    expect(res.ok).toBe(true);
+
+    // The accrual is NOT deleted — it survives, stamped with why, when and who.
+    const after = earningsFor(id);
+    expect(after).toHaveLength(1);
+    expect(after[0].status).toBe("FORFEITED");
+    expect(after[0].editorUserId).toBe(EDITOR);
+    expect(after[0].forfeitReason).toBe("VOLUNTARY_RELEASE");
+    expect(after[0].forfeitedByUserId).toBe(EDITOR);
+    expect(after[0].forfeitedAt).toBeInstanceOf(Date);
+    // …and the amount is untouched, so the history still says what was lost.
+    expect(after[0].amountCents).toBeGreaterThan(0);
+  });
+
+  it("and the NEXT editor is genuinely paid, not silently working for free", async () => {
+    const id = await submitAndClaim();
+    await releaseEditRequestByEditor(id, EDITOR, null, { reasonCode: "TOO_BUSY" });
+
+    const reclaim = await claimEditRequest(id, OTHER_EDITOR, null);
+    expect(reclaim.ok).toBe(true);
+
+    // ⚠️ THE WHOLE POINT OF THE PARTIAL UNIQUE. A plain `@unique` on
+    // editRequestId would have made this claim mint NOTHING.
+    const live = earningsFor(id).filter((e) => e.status === "RECORDED");
+    expect(live).toHaveLength(1);
+    expect(live[0].editorUserId).toBe(OTHER_EDITOR);
+    expect(live[0].amountCents).toBeGreaterThan(0);
+    // Exactly one editor holds money, and it is the one on the job.
+    expect(earningsFor(id)).toHaveLength(2);
+  });
+
+  it("⛔ but a PAID-OUT accrual still refuses — that money cannot be clawed back", async () => {
+    const id = await submitAndClaim();
+    await markPaidOut(id);
 
     const res = await releaseEditRequestByEditor(id, EDITOR, null, {
       reasonCode: "TOO_BUSY",
@@ -288,46 +333,44 @@ describe("⚠️ releaseEditRequestByEditor — a PAID job cannot go back to the
     expect(res.ok).toBe(false);
     if (res.ok) return;
     expect(res.status).toBe(409);
-    expect(res.reason).toBe(RELEASE_REFUSAL.ALREADY_EARNED);
+    expect(res.reason).toBe(RELEASE_REFUSAL.ALREADY_PAID_OUT);
 
     // The job stays with the editor who was paid for it…
     expect(fake.editRequests.get(id)?.status).toBe(EDIT_REQUEST_STATUS.CLAIMED);
     expect(fake.editRequests.get(id)?.editorUserId).toBe(EDITOR);
-    // …and the money is untouched: still ONE accrual, still theirs.
-    const earnings = [...fake.editorEarnings.values()].filter(
-      (e) => e.editRequestId === id,
-    );
-    expect(earnings).toHaveLength(1);
-    expect(earnings[0].editorUserId).toBe(EDITOR);
-    expect(earnings[0].status).toBe("RECORDED");
-    // And no reason row: a refused release is not a release.
+    // …the money is untouched and still PAID, never forfeited…
+    expect(earningsFor(id)).toHaveLength(1);
+    expect(earningsFor(id)[0].status).toBe("PAID");
+    // …and no reason row: a refused release is not a release.
     expect(fake.editRequestIssues.size).toBe(0);
   });
 
-  it("so a SECOND editor can never end up working the same job for nothing", async () => {
-    const id = await seedPaidClaimedJob();
+  it("so a second editor can never work a PAID job for nothing", async () => {
+    const id = await submitAndClaim();
+    await markPaidOut(id);
     await releaseEditRequestByEditor(id, EDITOR, null, { reasonCode: "TOO_BUSY" });
 
-    // The refusal is what makes this impossible. If the release had succeeded,
-    // OTHER_EDITOR could claim it, deliver it, and `recordEditorEarningInTx`
-    // would hit the @unique and return `created: false` — paying them nothing.
+    // The refusal is what makes this impossible: the accrual could not be
+    // forfeited, so the slot never re-opened and the job never went back.
     const reclaim = await claimEditRequest(id, OTHER_EDITOR, null);
     expect(reclaim.ok).toBe(false);
     if (reclaim.ok) return;
     expect(reclaim.reason).toBe(CLAIM_REFUSAL.ALREADY_CLAIMED);
   });
 
-  it("the escalation is the exit from that state, and it moves NOTHING", async () => {
-    const id = await seedPaidClaimedJob();
+  it("the escalation still moves NOTHING, and still costs the editor nothing", async () => {
+    const id = await submitAndClaim();
     const res = await escalateEditRequestByEditor(id, EDITOR, null, {
       reasonCode: "TOO_MANY_ROUNDS",
     });
     expect(res.ok).toBe(true);
 
-    // Flagging must never become a second release path around the money check.
+    // Flagging must never become a second release path — and unlike a release
+    // it must never take the editor's pay.
     expect(fake.editRequests.get(id)?.status).toBe(EDIT_REQUEST_STATUS.CLAIMED);
     expect(fake.editRequests.get(id)?.editorUserId).toBe(EDITOR);
     expect(await countActiveClaims(EDITOR)).toBe(1);
+    expect(earningsFor(id)[0].status).toBe("RECORDED");
 
     const issues = [...fake.editRequestIssues.values()];
     expect(issues).toHaveLength(1);

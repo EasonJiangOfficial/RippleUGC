@@ -471,7 +471,7 @@ describe("the 6-job active cap", () => {
  * "WHEN HAS THE CREATOR GOT THIS SCHEDULED, AND HOW LONG HAVE I GOT?"
  * (owner, 2026-08-08).
  *
- * The two clocks — the 72h SLA and the creator's post time — can disagree, and
+ * The two clocks — the delivery SLA and the creator's post time — can disagree, and
  * the disagreement is the interesting case. These assert the RENDERED SENTENCE,
  * not a class name, because "shows the scheduled time" and "shows the RIGHT
  * scheduled time in a form an editor in another country can read" are different

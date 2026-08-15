@@ -587,13 +587,24 @@ describe("the scheduling-step notice", () => {
     );
   });
 
-  it("⚠️ RECORDS THAT THE COPY AND THE OWNER'S FIGURE DISAGREE", () => {
-    // The owner said 24 hours, twice (2026-08-04 and 2026-08-08). The enforced
-    // delivery window alone is 72. This test exists to make that disagreement
-    // LOUD rather than lost in a report: if someone re-tunes the constant to
-    // match him, this fails and they delete it deliberately.
-    expect(EDIT_REQUEST_DELIVERY_WINDOW_MS / 3_600_000).toBe(72);
-    expect(AUTO_EDIT_SCHEDULE_NOTICE).not.toMatch(/up to 24 hours/);
+  it("✅ THE DISAGREEMENT IS RESOLVED — the enforced window IS the owner's 24h", () => {
+    // ⚠️ THIS REPLACES A TRIPWIRE, AND THE TRIPWIRE FIRED EXACTLY AS DESIGNED.
+    //
+    // It used to assert `... === 72`, with the note: "the owner said 24 hours,
+    // twice... if someone re-tunes the constant to match him, this fails and
+    // they delete it deliberately." On 2026-08-15 the owner closed it —
+    // *"editors should only take 24 hours to get a vid back to you, somewhere
+    // in the code I think it says more but reduce to 24 hours"* — so the
+    // constant moved, and this is that deliberate deletion.
+    //
+    // INVERTED rather than dropped: the guard now pins the ENFORCED window to
+    // the owner's figure, so the divergence cannot quietly come back. Anyone
+    // widening it past 24h has to change this line and own it.
+    expect(EDIT_REQUEST_DELIVERY_WINDOW_MS / 3_600_000).toBe(24);
+    // Worst case is now 24h waiting for a claim + 24h editing. Still DERIVED —
+    // the notice never restates a number.
+    expect(EDIT_TURNAROUND_WORST_CASE_HOURS).toBe(48);
+    expect(AUTO_EDIT_SCHEDULE_NOTICE).toContain("48 hours");
   });
 
   it("is short enough to sit under a date picker", () => {

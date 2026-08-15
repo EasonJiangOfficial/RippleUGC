@@ -50,6 +50,8 @@ import { requireCreatorWithPlan } from "@/lib/editor/creator-session";
 import {
   EDIT_REVISION_NOTE_MAX,
   cancelEditRequestByCreator,
+  refundLateEditRequest,
+  repoolLateEditRequest,
   requestEditRevision,
 } from "@/lib/editor/requests";
 import { notifyEditorRevisionRequested } from "@/lib/editor/notifications";
@@ -169,6 +171,99 @@ async function deleteHandler(
     refundedCredits: result.refundedCredits,
   });
 }
+
+// ═══════════════════════════════════════════════════════════════════════════
+// POST — THE CREATOR'S LATE CHOICE (owner, 2026-08-15)
+// ═══════════════════════════════════════════════════════════════════════════
+
+/**
+ * *"editors should only take 24 hours to get a vid back to you"*, and past that
+ * the CREATOR chooses: hand it to another editor, or take the credits back.
+ *
+ * ═══ ONE POST WITH AN ACTION, NOT TWO SUB-ROUTES ═══════════════════════════
+ * The same argument this file's header already makes for PATCH: every new
+ * `route.ts` is an entry in `lib/community/impersonation-route-classes.ts` (a
+ * STRICT bijection over the on-disk route files) plus a sentinel-test update.
+ * Two sub-routes would be two entries for one decision the creator makes in one
+ * place with one pair of buttons. This file is already classified
+ * "mutation-only (middleware-blocked)" and gains NO GET handler here, so that
+ * classification stays exactly as true as it was.
+ *
+ * ═══ THE TWO ACTIONS ARE NOT SYMMETRIC, AND THE DOMAIN LAYER OWNS WHY ══════
+ * `repool` refuses on an already-PAID accrual (a replacement editor would work
+ * for nothing); `refund` is deliberately ALLOWED in that state (nobody else
+ * will ever touch the job, so Ripple absorbs it rather than trapping the
+ * creator's credits). Both refusals arrive here as a typed `reason` plus a
+ * sentence, so this route renders them and decides nothing.
+ *
+ * ⚠️ NO CREDIT CALL AND NO EARNINGS CALL HERE, deliberately. The forfeit and
+ * the refund both happen inside the domain functions, in the same transaction
+ * as the state change. A second opinion at the route layer is how a job ends up
+ * refunded twice, or forfeited without moving.
+ */
+const lateChoiceSchema = z.object({
+  /**
+   * A closed set, so an unknown action is a 400 rather than a silent no-op —
+   * the client and the server cannot drift about what the two buttons mean.
+   */
+  action: z.enum(["repool", "refund"]),
+});
+
+async function postHandler(
+  req: NextRequest,
+  ctx: { params: Promise<{ id: string }> },
+) {
+  const { userId, error } = await requireCreatorWithPlan();
+  if (error) return error;
+
+  const { id } = await ctx.params;
+
+  // The same abuse bound as the other two creator mutations on this resource.
+  const rl = await checkRateLimit(`edit-request-late-choice:${userId}`, {
+    maxRequests: 30,
+    windowSec: 60,
+  });
+  if (!rl.allowed) {
+    return NextResponse.json(
+      { error: "Too many requests. Please slow down." },
+      { status: 429 },
+    );
+  }
+
+  const parsed = lateChoiceSchema.safeParse(await parseJsonBody(req));
+  if (!parsed.success) {
+    return NextResponse.json(
+      { error: "Choose whether to find another editor or cancel for a refund." },
+      { status: 400 },
+    );
+  }
+
+  if (parsed.data.action === "repool") {
+    const repooled = await repoolLateEditRequest(id, userId!);
+    if (!repooled.ok) {
+      return NextResponse.json(
+        { error: repooled.message, reason: repooled.reason },
+        { status: repooled.status },
+      );
+    }
+    return NextResponse.json({ ok: true, action: "repool" });
+  }
+
+  const refunded = await refundLateEditRequest(id, userId!);
+  if (!refunded.ok) {
+    return NextResponse.json(
+      { error: refunded.message, reason: refunded.reason },
+      { status: refunded.status },
+    );
+  }
+  return NextResponse.json({
+    ok: true,
+    action: "refund",
+    refundedCredits: refunded.refundedCredits,
+  });
+}
+
+export const POST = routeHandler("editing/requests/[id] POST", postHandler);
 
 export const PATCH = routeHandler(
   "editing/requests/[id] PATCH",

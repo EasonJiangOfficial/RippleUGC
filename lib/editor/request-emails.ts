@@ -218,7 +218,7 @@ export function clocksOf(row: RequestRow): JobClocks {
  *
  * NOT gated on `emailOnNewJobs`: that preference silences the DIGEST (an
  * invitation to take work), not confirmations about work already accepted. An
- * editor cannot opt out of being told a 72-hour clock has started on something
+ * editor cannot opt out of being told a delivery clock has started on something
  * they clicked.
  */
 export async function sendEditorClaimConfirmedEmail(params: {

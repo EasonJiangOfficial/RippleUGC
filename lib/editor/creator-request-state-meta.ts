@@ -82,6 +82,76 @@ export const CREATOR_REQUEST_STATE_META: Record<
   },
 };
 
+// ═══════════════════════════════════════════════════════════════════════════
+// THE LATE JOB — DERIVED, NOT AN EIGHTH STATE
+// ═══════════════════════════════════════════════════════════════════════════
+
+/**
+ * ═══ ⚠️ WHY THERE IS NO `LATE` STATE, AND WHY THAT IS THE CHEAP ANSWER ═════
+ * Owner, 2026-08-15: past the 24-hour deadline the CREATOR chooses — re-pool
+ * for another editor, or cancel for a refund. The obvious move is an eighth
+ * `CreatorRequestState`. It would be the wrong one, three times over:
+ *
+ *   · `CreatorRequestStateDto` is RESTATED in
+ *     components/editing/edit-request-dto.ts, and `CREATOR_REQUEST_STATE_META`
+ *     above is an EXHAUSTIVE `Record` over it — so an eighth value is a coupled
+ *     edit across the DTO, this map, and the three client surfaces that index
+ *     into it (PostEditRequestPanel, AutoEditQueue, AutoEditDeliveryFolders);
+ *   · nothing would SET it. Lateness is a fact about the CLOCK, not about a
+ *     transition, so a stored state would need a sweep to stamp it — a second
+ *     clock free to disagree with the deadline it was derived from;
+ *   · the data is ALREADY ON THE WIRE. `deliveryDeadlineAt` has been in the DTO
+ *     since the queue existed, so the client can answer this itself.
+ *
+ * So lateness is DERIVED, here, once. `isLateClaim` in lib/editor/requests.ts
+ * is a thin wrapper over this same function, which is what makes the server
+ * accept a choice on exactly the jobs the page offers a choice for — one rule,
+ * so there is no second one to drift.
+ *
+ * Pure, so it works in a client component, a server component and the worker.
+ */
+export function isEditRequestLate(
+  state: string,
+  deliveryDeadlineAt: string | Date | null,
+  now: Date = new Date(),
+): boolean {
+  if (state !== "CLAIMED" || !deliveryDeadlineAt) return false;
+  const due =
+    deliveryDeadlineAt instanceof Date
+      ? deliveryDeadlineAt.getTime()
+      : new Date(deliveryDeadlineAt).getTime();
+  // A malformed stamp is NOT late. Failing closed here means the worst case is
+  // a choice offered slightly late, never a job yanked from an editor who still
+  // had time because a date failed to parse.
+  if (Number.isNaN(due)) return false;
+  return due <= now.getTime();
+}
+
+/**
+ * The copy for the creator's two buttons and the sentence above them.
+ *
+ * Lives beside the state labels rather than inside a component for the same
+ * reason `CREATOR_REQUEST_STATE_META` does: three surfaces can show a late job,
+ * and a second hand-written wording is how one of them starts promising
+ * something the server does not do. The `repool` label deliberately does NOT
+ * say "free" — the credits stay spent, and only the refund gives them back.
+ */
+export const LATE_CHOICE_COPY = {
+  heading: "This edit is overdue",
+  note: "The editor missed their 24-hour deadline. You choose what happens next.",
+  repool: {
+    label: "Find another editor",
+    note: "Puts the job back in the pool. Your credits stay on it.",
+  },
+  refund: {
+    label: "Cancel and refund",
+    note: "Cancels the job and returns your credits.",
+  },
+  /** What happens if they do neither — stated up front, never as a surprise. */
+  ifIgnored:
+    "If you do nothing, we cancel it and refund you automatically after another 24 hours.",
+} as const;
+
 /** `1 credit` / `4 credits` — a hard-coded plural reads as a bug to the person
  *  being told what their balance is. */
 export function credits(n: number, noun = "credit"): string {

@@ -533,7 +533,7 @@ export async function notifyEditorRevisionRequested(
  * gap the owner's *"implement notifications for each step"* names.
  *
  * Between paying 4 credits and receiving a cut, a creator could wait the full
- * 24h claim window plus the full 72h delivery window with NO signal at all —
+ * 24h claim window plus the full delivery window with NO signal at all —
  * during which a working marketplace and a broken one look identical. The one
  * fact that resolves it is "somebody took it, and here is when it is due", so
  * that is what this says, in both transports.

@@ -10,10 +10,13 @@
  *   - NO payout call site. Not a disabled one, not a flag-guarded one, NONE.
  *     There is nothing here that could move money even if every flag in the
  *     process were flipped, because no payout rail is imported at all.
- *   - NO write of any status other than "RECORDED", and a CHECK constraint in
- *     20260730010000_editor_marketplace enforces that at the DATABASE level, so
- *     introducing PAYABLE/PAID requires a deliberate `ALTER TABLE` in a later,
- *     separately-reviewed payout unit.
+ *   - NO write of any status that could MOVE money. This module writes exactly
+ *     two: "RECORDED" (the accrual) and "FORFEITED" (the accrual being taken
+ *     back — see `forfeitEditorEarningInTx`). Both are bounded at the DATABASE
+ *     level by `EditorEarning_status_allowed`, so introducing PAID/FAILED still
+ *     requires a deliberate `ALTER TABLE`, and both are money-DECREASING or
+ *     money-neutral: FORFEITED removes a row from the withdrawable pool and can
+ *     never add one to it.
  *   - NO touch of `PAYMENT_MODE`. Q13 is explicit that editor payouts must not
  *     become the reason someone flips it.
  *
@@ -85,10 +88,76 @@ type PrismaOrTx = typeof prisma | Prisma.TransactionClient;
 export const EDITOR_PAYOUTS_ENABLED = false as const;
 
 /**
- * The ONLY status this unit may ever write. Bounded at the DB level too
- * (`EditorEarning_status_recorded_only`).
+ * The status an ACCRUAL is written with, and the one that means "this editor is
+ * owed this money". Bounded at the DB level too (`EditorEarning_status_allowed`).
  */
 export const EDITOR_EARNING_STATUS_RECORDED = "RECORDED" as const;
+
+/**
+ * ⛔ THE EDITOR LOST THIS MONEY. Owner, 2026-08-15: the first editor forfeits
+ * the payment in every non-delivery case.
+ *
+ * ═══ WHY A STATUS AND NOT ONLY A NULLABLE STAMP ════════════════════════════
+ * Because `status` is the column the money seams ALREADY read, so a forfeit
+ * expressed here fails CLOSED everywhere at once and needs no edit to any of
+ * them:
+ *   · `getEditorWithdrawalSummary` sums `status: "RECORDED"` — the WITHDRAWABLE
+ *     BALANCE, the one figure that turns into real cash;
+ *   · `payEditorEarning` refuses anything whose status is not "RECORDED";
+ *   · `GET /api/admin/editor-earnings` lists `status: "RECORDED"`.
+ * A stamp-only design leaves all three reading RECORDED and paying money that
+ * has been forfeited — fail-OPEN, and silent until someone withdraws it.
+ *
+ * The stamps (`forfeitedAt` / `forfeitReason` / `forfeitedByUserId`) are the
+ * AUDIT TRAIL and are written in the SAME statement;
+ * `EditorEarning_forfeit_coherent` makes the two inseparable at the database
+ * level so neither can be written without the other.
+ */
+export const EDITOR_EARNING_STATUS_FORFEITED = "FORFEITED" as const;
+
+/**
+ * The four ways an accrual can be lost — CHECK-bounded in the DB
+ * (`EditorEarning_forfeitReason_allowed`).
+ *
+ * They are a CLOSED SET for the same reason `EditRequestIssue.reasonCode` is:
+ * "why did this editor lose $3.50" has to be answerable and aggregatable from
+ * the row itself. Each one is a genuinely different event with a different
+ * actor, and collapsing them would make the answer useless:
+ */
+export const EDITOR_FORFEIT_REASON = {
+  /** The creator re-pooled a job that went past its delivery deadline. */
+  LATE_REPOOL: "LATE_REPOOL",
+  /** The creator cancelled + refunded a job that went past its deadline. */
+  LATE_REFUND: "LATE_REFUND",
+  /** The editor handed the job back themselves, on time or not. */
+  VOLUNTARY_RELEASE: "VOLUNTARY_RELEASE",
+  /**
+   * Nobody chose. The creator's grace window expired and the sweep cancelled +
+   * refunded on their behalf. `forfeitedByUserId` is NULL for this one — no
+   * human acted, and recording the creator as the actor would be a lie about
+   * the one case where they did nothing at all.
+   */
+  LATE_AUTO_REFUND: "LATE_AUTO_REFUND",
+} as const;
+
+export type EditorForfeitReason =
+  (typeof EDITOR_FORFEIT_REASON)[keyof typeof EDITOR_FORFEIT_REASON];
+
+/**
+ * ═══ THE ONE PREDICATE FOR "MONEY THIS EDITOR ACTUALLY HAS" ════════════════
+ * Every read that reports, totals or charts an editor's earnings must exclude
+ * forfeited rows, or the dashboard shows money the withdrawal page will refuse
+ * to pay out. Declared ONCE so a second `status: { not: ... }` written out
+ * somewhere else cannot disagree with this one.
+ *
+ * `not` rather than `equals: "RECORDED"`, deliberately: PAID and FAILED rows are
+ * still the editor's money (FAILED means a send failed, not that the debt went
+ * away — see lib/editor/payout.ts), so an equality filter here would erase every
+ * paid job from the editor's own lifetime total the day payouts switch on.
+ */
+export const LIVE_EARNING_WHERE = {
+  status: { not: EDITOR_EARNING_STATUS_FORFEITED },
+} as const;
 
 /**
  * Which rate table priced an accrual, so a past accrual stays explainable after
@@ -334,15 +403,41 @@ export interface RecordEditorEarningResult {
 }
 
 /**
- * Accrue one editor's pay for one DELIVERED request. RECORD ONLY.
+ * Accrue one editor's pay for one CLAIMED request. RECORD ONLY.
  *
- * Called INSIDE the delivery transaction so "delivered" and "earned" commit
- * together — a crash between them cannot leave a delivered job that owes
- * nothing, or an accrual for a delivery that rolled back.
+ * ═══ ⚠️ "PAID ON REQUEST" MEANS PAID AT **CLAIM**, AND THAT IS NOT A FUDGE ══
+ * Owner, 2026-08-15, verbatim: *"for editor switch to paid on request not on
+ * delivery"*.
  *
- * A duplicate (P2002 on the unique `editRequestId`) is a no-op, NOT an error:
- * the delivery CAS may legitimately be retried, and an accrual that already
- * exists is the correct end state.
+ * A REQUEST — the moment the creator submits — is PHYSICALLY UNREACHABLE as a
+ * mint point, and the reason is structural rather than a matter of taste:
+ * `EditorEarning.editorUserId` is NOT NULL with an FK to `User`, and at request
+ * time THERE IS NO EDITOR. The request sits AVAILABLE in a pool that any editor
+ * in scope may take, and which editor takes it is not decided — that is the
+ * whole point of a first-to-claim marketplace (Q12.2). There is nobody to pay,
+ * and inventing a placeholder editor to satisfy the column would put a fake name
+ * on a money row.
+ *
+ * So the EARLIEST REACHABLE MINT is the CLAIM — the first instant at which the
+ * question "which editor is owed this?" has an answer — and that is where it is.
+ * The owner's intent is fully served: the editor is paid for TAKING the job, not
+ * for satisfying the creator, which is exactly the contingency he removed
+ * ("if the creator doesnt approve, no revision, nothing just leave it open,
+ * editor got paid anyway").
+ *
+ * Called INSIDE the claim transaction so "claimed" and "earned" commit together
+ * — a crash between them cannot leave a claimed job that owes nothing, or an
+ * accrual for a claim that rolled back.
+ *
+ * ═══ IDEMPOTENCY, AND WHY IT STILL HOLDS AFTER THE UNIQUE WAS NARROWED ═════
+ * A duplicate raises P2002 and is a no-op, NOT an error: the claim CAS may
+ * legitimately be retried, and an accrual that already exists is the correct end
+ * state. The constraint behind that P2002 is now the PARTIAL unique
+ * (`EditorEarning_editRequestId_live_key`, `WHERE forfeitedAt IS NULL`) rather
+ * than a plain one — see `EditorEarning.editRequestId` in schema.prisma. The
+ * behaviour a caller sees is unchanged, and the narrowing is what lets a
+ * REPLACEMENT editor be genuinely paid after the first one forfeited, instead of
+ * silently working for nothing.
  */
 export async function recordEditorEarningInTx(
   tx: Prisma.TransactionClient,
@@ -375,6 +470,93 @@ export async function recordEditorEarningInTx(
   }
 }
 
+export interface ForfeitEditorEarningResult {
+  /** False when there was no live accrual to lose (never claimed, already lost). */
+  readonly forfeited: boolean;
+  /** The editor who lost it, so the caller can notify them. Null when none. */
+  readonly editorUserId: string | null;
+  readonly amountCents: number;
+}
+
+/**
+ * ⛔ TAKE BACK ONE EDITOR'S PAY FOR ONE JOB. The ONLY way an accrual is ever
+ * un-owed, and the only writer of `FORFEITED` anywhere in the repo.
+ *
+ * ═══ IT IS AN UPDATE, NEVER A DELETE ═══════════════════════════════════════
+ * The row survives with its editor, its amount, its rate version and its
+ * original `recordedAt` intact, plus three new stamps saying when it was lost,
+ * why, and by whose action. The FK stays `onDelete: Restrict` and nothing here
+ * removes anything — "deleting a request that owes an editor money should FAIL
+ * LOUDLY, not silently erase the debt" applies just as much to the debt being
+ * cancelled as to the request being dropped.
+ *
+ * ═══ ⛔ A **PAID** EARNING CAN NEVER BE FORFEITED ══════════════════════════
+ * If the money has already left, it is gone; no application state change can
+ * bring it back, and pretending otherwise would put a number on a dashboard that
+ * no bank statement agrees with. So the compare-and-set is guarded on
+ * `status: RECORDED`: a PAID (or FAILED, or already-FORFEITED) row matches ZERO
+ * rows and this returns `forfeited: false`. The caller decides what that means
+ * for its own transition — see `releaseEditRequestByEditor` and
+ * `repoolLateEditRequest`, which REFUSE outright rather than re-pool a job whose
+ * accrual they could not reclaim, because re-pooling it would strand the next
+ * editor at zero.
+ *
+ * The database enforces the same rule independently
+ * (`EditorEarning_forfeit_never_paid`), so it holds against raw SQL too.
+ *
+ * ⚠️ IT IS A COMPARE-AND-SET, NOT A READ-THEN-WRITE. Two concurrent forfeits (a
+ * creator's late-refund racing the sweep's auto-refund) both aim at one row;
+ * exactly one matches and the loser is told `forfeited: false`, so a caller can
+ * never double-count a single loss.
+ *
+ * ⚠️ TAKES A TRANSACTION CLIENT. The forfeit and the state transition that
+ * causes it MUST commit together, or a crash between them leaves a job back in
+ * the pool with the old editor still holding the money — which is the exact
+ * double-pay this whole model has to prevent.
+ */
+export async function forfeitEditorEarningInTx(
+  tx: Prisma.TransactionClient,
+  input: {
+    editRequestId: string;
+    reason: EditorForfeitReason;
+    /** The human who caused it, or NULL when the sweep did (LATE_AUTO_REFUND). */
+    actorUserId: string | null;
+    now?: Date;
+  },
+): Promise<ForfeitEditorEarningResult> {
+  const live = await tx.editorEarning.findFirst({
+    where: { editRequestId: input.editRequestId, ...LIVE_EARNING_WHERE },
+    select: { id: true, editorUserId: true, amountCents: true, status: true },
+  });
+  // Nothing live, or live-but-already-PAID: either way there is nothing this
+  // function may take. Reported honestly rather than thrown — "no accrual" is a
+  // normal state (an unclaimed job has never had one).
+  if (!live || live.status !== EDITOR_EARNING_STATUS_RECORDED) {
+    return { forfeited: false, editorUserId: null, amountCents: 0 };
+  }
+
+  const flip = await tx.editorEarning.updateMany({
+    // The FULL prior state, including the status — see the CAS note above.
+    where: { id: live.id, status: EDITOR_EARNING_STATUS_RECORDED },
+    data: {
+      status: EDITOR_EARNING_STATUS_FORFEITED,
+      // Written in the SAME statement as the status. The DB CHECK
+      // `EditorEarning_forfeit_coherent` rejects the row if they ever come apart.
+      forfeitedAt: input.now ?? new Date(),
+      forfeitReason: input.reason,
+      forfeitedByUserId: input.actorUserId,
+    },
+  });
+  if (flip.count === 0) {
+    return { forfeited: false, editorUserId: null, amountCents: 0 };
+  }
+  return {
+    forfeited: true,
+    editorUserId: live.editorUserId,
+    amountCents: live.amountCents,
+  };
+}
+
 /**
  * Read-only earnings summary for an editor's own dashboard.
  *
@@ -382,6 +564,11 @@ export async function recordEditorEarningInTx(
  * an editor can see what they have accrued. It is scoped to the editor's OWN
  * rows — the standing rule that "an editor never sees another org's or another
  * student's data, earnings, or pay" (lib/editor/auth.ts) still holds.
+ *
+ * ⚠️ FORFEITED ROWS ARE EXCLUDED. They are money the editor no longer has, and
+ * `getEditorWithdrawalSummary` already refuses to let them be withdrawn — a
+ * total that counted them would tell an editor they have earned an amount the
+ * payout page then declines to pay, which is the worst possible way to find out.
  */
 export async function getEditorEarningsSummary(
   editorUserId: string,
@@ -394,7 +581,7 @@ export async function getEditorEarningsSummary(
   paidOut: false;
 }> {
   const agg = await client.editorEarning.aggregate({
-    where: { editorUserId },
+    where: { editorUserId, ...LIVE_EARNING_WHERE },
     _sum: { amountCents: true },
     _count: { _all: true },
   });
@@ -423,7 +610,8 @@ export async function getEditorEarningsTotalSince(
   client: PrismaOrTx = prisma,
 ): Promise<number> {
   const agg = await client.editorEarning.aggregate({
-    where: { editorUserId, recordedAt: { gte: since } },
+    // Forfeited rows excluded — same reason as the lifetime summary above.
+    where: { editorUserId, recordedAt: { gte: since }, ...LIVE_EARNING_WHERE },
     _sum: { amountCents: true },
   });
   return agg._sum.amountCents ?? 0;
@@ -471,7 +659,10 @@ export async function getEditorEarningsSeriesSince(
   client: PrismaOrTx = prisma,
 ): Promise<EditorEarningsSeries> {
   const rows = await client.editorEarning.findMany({
-    where: { editorUserId, recordedAt: { gte: since } },
+    // Forfeited rows excluded, so the chart and the tile both report money the
+    // editor can actually withdraw. The tile is derived from these points (see
+    // the docblock), so filtering here filters both — by construction.
+    where: { editorUserId, recordedAt: { gte: since }, ...LIVE_EARNING_WHERE },
     select: { amountCents: true, recordedAt: true },
   });
 

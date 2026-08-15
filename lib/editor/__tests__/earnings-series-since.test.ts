@@ -38,7 +38,14 @@ describe("getEditorEarningsSeriesSince", () => {
     const { client, findMany } = clientWith([]);
     return getEditorEarningsSeriesSince("editor-1", since, client).then(() => {
       expect(findMany).toHaveBeenCalledWith({
-        where: { editorUserId: "editor-1", recordedAt: { gte: since } },
+        where: {
+          editorUserId: "editor-1",
+          recordedAt: { gte: since },
+          // ⚠️ FORFEITED EXCLUDED (2026-08-15) — see getEditorEarningsSummary.
+          // The tile is DERIVED from these points, so filtering here filters
+          // both and the chart cannot disagree with the number above it.
+          status: { not: "FORFEITED" },
+        },
         select: { amountCents: true, recordedAt: true },
       });
     });

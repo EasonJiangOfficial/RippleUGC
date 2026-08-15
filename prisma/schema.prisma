@@ -7613,9 +7613,22 @@ model EditRequest {
   /// revision. Like `revisions` above this is a RELATION FIELD ONLY and adds no
   /// SQL to this table.
   issues EditRequestIssue[]
-  /// At most one earning accrual per request (EditorEarning.editRequestId is
-  /// @unique — that uniqueness IS the idempotency guarantee).
-  earning EditorEarning?
+  /// ⚠️ ONE-TO-MANY SINCE 2026-08-15, AND THE PLURAL IS THE TRUTH.
+  ///
+  /// Pay is minted at CLAIM, so a request that is claimed, forfeited and
+  /// re-claimed accrues ONE ROW PER EDITOR — each with its own editor, its own
+  /// `recordedAt` and its own outcome. It used to be `earning EditorEarning?`
+  /// backed by a plain `@unique`; that shape could not represent a job two
+  /// editors had worked on, which is exactly why the first one's dead accrual
+  /// used to block the second one's pay.
+  ///
+  /// The invariant did not weaken, it MOVED: AT MOST ONE of these is LIVE at a
+  /// time, enforced by the partial unique index
+  /// `EditorEarning_editRequestId_live_key` (`WHERE "forfeitedAt" IS NULL`).
+  /// See `EditorEarning.editRequestId`.
+  ///
+  /// A RELATION FIELD ONLY — adds no SQL to this table.
+  earnings EditorEarning[]
 
   /// BRAND-scoped pool read.
   @@index([status, brandId])
@@ -7839,8 +7852,33 @@ model EditRequestIssue {
 model EditorEarning {
   id           String @id @default(cuid())
   editorUserId String
-  /// ONE earning per delivered request — the idempotency key.
-  editRequestId String @unique
+  /// ⚠️ NOT `@unique` ANY MORE, AND THE UNIQUENESS DID NOT GO AWAY — IT MOVED.
+  ///
+  /// A request now legitimately has MORE THAN ONE accrual over its life: pay is
+  /// minted at CLAIM (owner, 2026-08-15), and a job can be claimed, forfeited
+  /// and re-claimed by a different editor. A plain `@unique` here would let the
+  /// FIRST editor's dead accrual block the SECOND editor's live one, so the
+  /// replacement editor would work for nothing — the exact defect the
+  /// lifecycle suite exists to prevent.
+  ///
+  /// The real invariant is "AT MOST ONE **LIVE** ACCRUAL PER REQUEST", and it is
+  /// enforced by a PARTIAL UNIQUE INDEX in
+  /// `20260818120000_editor_earning_forfeit`:
+  ///
+  ///     CREATE UNIQUE INDEX "EditorEarning_editRequestId_live_key"
+  ///       ON "EditorEarning"("editRequestId") WHERE "forfeitedAt" IS NULL;
+  ///
+  /// Prisma cannot express a partial index, so it is SQL-only — the SAME shape
+  /// (and the same table) as `EditorEarning_payoutProviderId_key`, which has
+  /// been a SQL-only partial unique on this model since
+  /// 20260731130000_publish_handoff_and_editor_payout. It is still a DATABASE
+  /// guarantee, not an application one, and `recordEditorEarningInTx` still
+  /// relies on the P2002 it raises for idempotency.
+  ///
+  /// ⚠️ DO NOT "RESTORE" `@unique` HERE. It would be silently accepted by Prisma
+  /// and would re-arm the double-claim defect. Guarded by
+  /// lib/editor/__tests__/earning-forfeit-schema-consistency.test.ts.
+  editRequestId String
 
   /// Whole cents. Integer — never a float for money.
   amountCents Int
@@ -7849,14 +7887,58 @@ model EditorEarning {
   /// explainable after a rate change (the credits rate-table pattern).
   rateVersion Int    @default(1)
 
-  /// "RECORDED" | "PAID" | "FAILED". Bounded by a DB CHECK
-  /// (`EditorEarning_status_recorded_only`, widened in
-  /// 20260731130000_publish_handoff_and_editor_payout) so an unreviewed value
-  /// cannot be written even by raw SQL. RECORDED is still the ONLY status any
-  /// accrual path writes; PAID/FAILED are written exclusively by
-  /// `lib/editor/payout.ts`, which cannot run unless EDITOR_PAYOUT_ENABLED is
-  /// explicitly on.
+  /// "RECORDED" | "PAID" | "FAILED" | "FORFEITED". Bounded by a DB CHECK
+  /// (`EditorEarning_status_allowed`, widened in
+  /// 20260731130000_publish_handoff_and_editor_payout and again in
+  /// 20260818120000_editor_earning_forfeit) so an unreviewed value cannot be
+  /// written even by raw SQL. RECORDED is still the ONLY status the accrual path
+  /// writes; PAID/FAILED are written exclusively by `lib/editor/payout.ts`,
+  /// which cannot run unless EDITOR_PAYOUT_ENABLED is explicitly on.
+  ///
+  /// ═══ WHY FORFEITED IS A **STATUS** AND NOT ONLY A TIMESTAMP ══════════════
+  /// Because `status` is the column every money seam in the repo ALREADY reads,
+  /// so putting the forfeit here makes all of them fail CLOSED with no edit:
+  ///   · lib/editor/withdrawal.ts sums `status: "RECORDED"` for the WITHDRAWABLE
+  ///     BALANCE — the one number that becomes real cash. A forfeited row leaves
+  ///     that sum automatically.
+  ///   · lib/editor/payout.ts refuses anything whose status is not "RECORDED".
+  ///   · app/api/admin/editor-earnings reads `status: "RECORDED"`.
+  /// A forfeit expressed ONLY as a nullable stamp would leave all three reading
+  /// `RECORDED` and happily paying money the editor no longer has — fail-OPEN,
+  /// and silent. The stamps below are the AUDIT TRAIL; this column is the
+  /// ENFORCEMENT. `EditorEarning_forfeit_coherent` binds the two together so
+  /// they cannot drift.
   status String @default("RECORDED")
+
+  /// ─── THE FORFEIT TRAIL (owner, 2026-08-15) ──────────────────────────────
+  /// "The first editor LOSES the payment in every non-delivery case." An editor
+  /// losing money with no trail is not acceptable, so a forfeit records WHEN,
+  /// WHY and BY WHOSE ACTION, and the row itself is NEVER deleted — the FK
+  /// stays `onDelete: Restrict` and nothing in the codebase deletes an accrual.
+  ///
+  /// NULL on every live, paid or failed row. Set together with
+  /// `status = "FORFEITED"`, in one statement, enforced by
+  /// `EditorEarning_forfeit_coherent`.
+  ///
+  /// ⚠️ `forfeitedAt` is ALSO the predicate of the partial unique index above,
+  /// which is why the forfeit flip is what frees a request for its next editor.
+  forfeitedAt DateTime?
+
+  /// LATE_REPOOL | LATE_REFUND | VOLUNTARY_RELEASE | LATE_AUTO_REFUND —
+  /// the four ways a non-delivery can happen. CHECK-bounded, because "why did
+  /// this editor lose $3.50" must be answerable from the row rather than
+  /// inferred from surrounding state. See EDITOR_FORFEIT_REASON in
+  /// lib/editor/earnings.ts.
+  forfeitReason String?
+
+  /// WHOSE ACTION. The creator for LATE_REPOOL/LATE_REFUND, the editor
+  /// themselves for VOLUNTARY_RELEASE, and NULL for LATE_AUTO_REFUND — where
+  /// no human acted and the sweep did it, which is a materially different
+  /// answer from "the creator did it" and must not be laundered into one.
+  ///
+  /// No FK, matching `EditRequestIssue.actorUserId`: the record of what someone
+  /// did must survive their account being deleted.
+  forfeitedByUserId String?
 
   /// Provider-side payout identifier (Wise transferId / PayPal payout batch id)
   /// once a send succeeds. The idempotency anchor for a retried payout: a row
@@ -7879,6 +7961,10 @@ model EditorEarning {
 
   @@index([editorUserId, status])
   @@index([status, recordedAt])
+  /// Replaces the lookup half of the old `@unique` on `editRequestId` (see that
+  /// field). The UNIQUENESS half is the SQL-only partial index; this plain index
+  /// is what keeps "the accruals on this request" an index seek.
+  @@index([editRequestId])
 }
 
 /// EDITOR PAYOUT DESTINATION — where an editor asks to be paid.

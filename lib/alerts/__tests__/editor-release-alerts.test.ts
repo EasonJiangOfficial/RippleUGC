@@ -32,6 +32,17 @@ interface IssueRow {
 interface EarningRow {
   editorUserId: string;
   recordedAt: Date;
+  /**
+   * RECORDED | PAID | FAILED | FORFEITED. Defaulted by `completionsAgo` to
+   * RECORDED so every pre-existing fixture keeps meaning what it meant.
+   *
+   * ⚠️ MODELLED, NOT DECORATIVE. Since 2026-08-15 a release FORFEITS the
+   * editor's accrual, so a release writes an issue row AND an earning row. If
+   * the double below ignored `status`, the forfeited earning would land in the
+   * DENOMINATOR as well as the numerator and halve the very rate this file
+   * exists to test.
+   */
+  status: string;
 }
 interface AlertRow {
   entityId: string;
@@ -81,9 +92,15 @@ const prismaMock = {
     async count({ where }: { where: Record<string, unknown> }) {
       const editorUserId = where.editorUserId as string;
       const gte = (where.recordedAt as { gte?: Date } | undefined)?.gte;
+      // ⚠️ THE STATUS PREDICATE IS APPLIED FOR REAL. Ignoring it would make the
+      // FORFEITED exclusion — the thing that stops a release counting in both
+      // halves of the ratio — silently untested.
+      const notStatus = (where.status as { not?: string } | undefined)?.not;
       return store.earnings.filter(
         (e) =>
-          e.editorUserId === editorUserId && (!gte || e.recordedAt.getTime() >= gte.getTime()),
+          e.editorUserId === editorUserId &&
+          (!gte || e.recordedAt.getTime() >= gte.getTime()) &&
+          (!notStatus || e.status !== notStatus),
       ).length;
     },
   },
@@ -153,11 +170,12 @@ function releasesAgo(editorUserId: string, days: number[], reasonCode = "TOO_BUS
   }
 }
 
-function completionsAgo(editorUserId: string, days: number[]) {
+function completionsAgo(editorUserId: string, days: number[], status = "RECORDED") {
   for (const d of days) {
     store.earnings.push({
       editorUserId,
       recordedAt: new Date(NOW.getTime() - d * DAY),
+      status,
     });
   }
 }
@@ -183,7 +201,13 @@ describe("the threshold — one release is information, a pattern is a signal", 
     expect(recordAlert).not.toHaveBeenCalled();
     // …and the constant itself is what makes that true, so a silent lowering of
     // the floor to 2 fails here rather than in production.
+    // ⚠️ RAISED 3 → 5 on 2026-08-15. Releases stopped being rare (a voluntary
+    // release is now allowed on every claimed job, where it used to be refused
+    // outright) and the 24h delivery window roughly tripled throughput, so 3 in
+    // 30 days went from "a pattern" to "one bad week". The floor still has to
+    // be >2 for the owner's stated reason, and is now higher for this one.
     expect(EDITOR_RELEASE_ALERT_MIN_RELEASES).toBeGreaterThan(2);
+    expect(EDITOR_RELEASE_ALERT_MIN_RELEASES).toBe(5);
   });
 
   it("does NOT alert a HIGH-VOLUME editor whose absolute count is high but rate is low", async () => {
@@ -198,8 +222,11 @@ describe("the threshold — one release is information, a pattern is a signal", 
   });
 
   it("DOES alert when both bounds are crossed", async () => {
-    releasesAgo(ED, [1, 3, 5]);
-    completionsAgo(ED, [2, 4]); // 3 of 5 → 60%
+    // 6 releases / 4 completions → 6 of 10, 60%. Both bounds cleared: past the
+    // floor (raised to 5 on 2026-08-15 — see EDITOR_RELEASE_ALERT_MIN_RELEASES)
+    // and past the 40% rate.
+    releasesAgo(ED, [1, 2, 3, 4, 5, 6]);
+    completionsAgo(ED, [2, 4, 6, 8]); // 6 of 10 → 60%
     const res = await reconcileEditorReleaseAlerts(NOW);
 
     expect(res.recorded).toBe(1);
@@ -216,12 +243,51 @@ describe("the threshold — one release is information, a pattern is a signal", 
     // open row per editor rather than one per release.
     expect(arg.entityType).toBe("user");
     expect(arg.entityId).toBe(ED);
-    expect(arg.message).toContain("3 of 5");
+    expect(arg.message).toContain("6 of 10");
     expect(arg.context.ratePct).toBe(60);
     expect(arg.context.windowDays).toBe(EDITOR_RELEASE_WINDOW_DAYS);
     // The reason breakdown is the point of the bounded set — "3 TOO_BUSY" and
     // "3 SOURCE_UNUSABLE" need different conversations.
-    expect(arg.context.topReasons).toEqual({ TOO_BUSY: 3 });
+    expect(arg.context.topReasons).toEqual({ TOO_BUSY: 6 });
+  });
+});
+
+describe("⚠️ a FORFEITED accrual is not a completion — or the rate inverts", () => {
+  /**
+   * THE DEFECT THIS BLOCK EXISTS TO PREVENT, stated plainly.
+   *
+   * Since 2026-08-15 pay is minted at CLAIM and a release FORFEITS it, so ONE
+   * release now writes TWO rows: an `EditRequestIssue` (the numerator) and a
+   * FORFEITED `EditorEarning`. If the denominator counted that earning, every
+   * release would add 1 to the top AND 1 to the bottom — an editor who released
+   * 100% of their jobs would score 50%, and the alert would never fire for the
+   * exact behaviour it was built to catch.
+   */
+  it("an editor who released EVERYTHING scores 100%, not 50%", async () => {
+    releasesAgo(ED, [1, 2, 3, 4, 5, 6]);
+    // The six forfeited accruals those releases left behind.
+    completionsAgo(ED, [1, 2, 3, 4, 5, 6], "FORFEITED");
+
+    const stats = await getEditorReleaseStats(ED, NOW);
+    expect(stats.releases).toBe(6);
+    expect(stats.completions).toBe(0);
+    expect(stats.decided).toBe(6);
+    expect(stats.rate).toBe(1);
+    expect(isEditorAboveReleaseThreshold(stats)).toBe(true);
+  });
+
+  it("but a PAID accrual still counts — that job WAS finished", async () => {
+    // Non-vacuity for the filter above: it is `{ not: "FORFEITED" }` and NOT
+    // `{ equals: "RECORDED" }`. An equality filter would drop paid work out of
+    // the denominator and inflate the rate of the longest-serving editors.
+    releasesAgo(ED, [1, 2, 3, 4, 5, 6]);
+    completionsAgo(ED, [1, 2, 3], "PAID");
+    completionsAgo(ED, [4, 5, 6], "RECORDED");
+
+    const stats = await getEditorReleaseStats(ED, NOW);
+    expect(stats.completions).toBe(6);
+    expect(stats.decided).toBe(12);
+    expect(stats.rate).toBe(0.5);
   });
 });
 
@@ -244,7 +310,7 @@ describe("HAZARD 2 — per editor per window, never per release", () => {
   });
 
   it("stays SILENT on a later tick while the incident is open and unchanged", async () => {
-    releasesAgo(ED, [1, 2, 3]);
+    releasesAgo(ED, [1, 2, 3, 4, 5]);
     store.openAlerts.push({ entityId: ED, lastSeenAt: new Date(NOW.getTime() - 60_000) });
 
     const res = await reconcileEditorReleaseAlerts(NOW);
@@ -256,7 +322,7 @@ describe("HAZARD 2 — per editor per window, never per release", () => {
   });
 
   it("re-records once the heartbeat has elapsed, so the incident never goes fully silent", async () => {
-    releasesAgo(ED, [1, 2, 3]);
+    releasesAgo(ED, [1, 2, 3, 4, 5]);
     store.openAlerts.push({
       entityId: ED,
       lastSeenAt: new Date(NOW.getTime() - EDITOR_RELEASE_ALERT_REPEAT_MS - 1000),
@@ -280,8 +346,8 @@ describe("HAZARD 1 — the resolve condition is DURABLE, not 'nothing happened t
     // The open incident exists AND the condition still holds. A reconciler that
     // resolved "everything the candidate query didn't re-emit this tick" — which
     // is the exact bug — would close this row.
-    releasesAgo(ED, [1, 2, 3]);
-    completionsAgo(ED, [4]);
+    releasesAgo(ED, [1, 2, 3, 4, 5]);
+    completionsAgo(ED, [6]);
     store.openAlerts.push({ entityId: ED, lastSeenAt: new Date(NOW.getTime() - 60_000) });
 
     const stats = await getEditorReleaseStats(ED, NOW);

@@ -130,10 +130,36 @@ export interface FakeEditorEarningRow {
   amountCents: number;
   currency: string;
   rateVersion: number;
+  /** RECORDED | PAID | FAILED | FORFEITED — CHECK-bounded, mirrored below. */
   status: string;
+  /**
+   * ─── THE FORFEIT TRAIL (2026-08-15) ────────────────────────────────────
+   * NULL on every live row. Also the PREDICATE of the partial unique index that
+   * replaced the plain `@unique` on `editRequestId` — which is why this fake
+   * has to model it rather than treat it as an inert column: "a request may
+   * carry many accruals but at most one LIVE one" is the single constraint the
+   * whole pay lifecycle rests on, and a fake that let two live rows coexist
+   * would make every assertion about it vacuous.
+   */
+  forfeitedAt: Date | null;
+  forfeitReason: string | null;
+  forfeitedByUserId: string | null;
+  paidAt: Date | null;
+  payoutProviderId: string | null;
   recordedAt: Date;
   createdAt: Date;
   updatedAt: Date;
+}
+
+/** One remake round the creator asked for — see `model EditRequestRevision`. */
+export interface FakeEditRequestRevisionRow {
+  id: string;
+  editRequestId: string;
+  revisionNumber: number;
+  note: string;
+  requestedByUserId: string;
+  supersededAssetPath: string | null;
+  createdAt: Date;
 }
 
 /** One reasoned exit or objection — see `model EditRequestIssue`. */
@@ -315,6 +341,7 @@ export function createFakeMarketplacePrisma() {
   const editorEarnings = new Map<string, FakeEditorEarningRow>();
   const earningsByRequest = new Map<string, string>();
   const editRequestIssues = new Map<string, FakeEditRequestIssueRow>();
+  const editRequestRevisions = new Map<string, FakeEditRequestRevisionRow>();
   const users = new Map<string, FakeUserRow>();
   const teamMembers = new Map<string, FakeBrandTeamMemberRow>();
   const editorPayoutAccounts = new Map<string, FakeEditorPayoutAccountRow>();
@@ -563,12 +590,68 @@ export function createFakeMarketplacePrisma() {
     },
   };
 
+  /**
+   * Mirror of `EditorEarning_status_allowed`, `EditorEarning_forfeit_coherent`
+   * and `EditorEarning_forfeit_never_paid` (20260818120000_editor_earning_forfeit).
+   *
+   * ⚠️ APPLIED ON EVERY WRITE PATH, create AND updateMany. The forfeit is a
+   * two-column write (`status` + the stamps) and the whole safety argument is
+   * that the database refuses to let them come apart — a fake that checked only
+   * on insert would let the forfeit CAS write a half-state and still pass.
+   */
+  function assertEarningConstraints(row: FakeEditorEarningRow) {
+    if (!["RECORDED", "PAID", "FAILED", "FORFEITED"].includes(row.status)) {
+      throw new Error(
+        'fake: new row violates check constraint "EditorEarning_status_allowed"',
+      );
+    }
+    const isForfeited = row.status === "FORFEITED";
+    if (
+      isForfeited !== (row.forfeitedAt !== null) ||
+      isForfeited !== (row.forfeitReason !== null)
+    ) {
+      throw new Error(
+        'fake: new row violates check constraint "EditorEarning_forfeit_coherent"',
+      );
+    }
+    if (
+      row.forfeitReason !== null &&
+      !["LATE_REPOOL", "LATE_REFUND", "VOLUNTARY_RELEASE", "LATE_AUTO_REFUND"].includes(
+        row.forfeitReason,
+      )
+    ) {
+      throw new Error(
+        'fake: new row violates check constraint "EditorEarning_forfeitReason_allowed"',
+      );
+    }
+    // ⛔ Money that already left can never be forfeited.
+    if (isForfeited && row.payoutProviderId !== null) {
+      throw new Error(
+        'fake: new row violates check constraint "EditorEarning_forfeit_never_paid"',
+      );
+    }
+  }
+
+  /**
+   * The LIVE accrual for a request, or undefined. This IS the partial unique's
+   * predicate (`WHERE forfeitedAt IS NULL`) — see `FakeEditorEarningRow`.
+   * `earningsByRequest` deliberately maps a request to its LIVE row only, and is
+   * cleared when that row is forfeited so the next claim can mint.
+   */
+  function liveEarningFor(editRequestId: string): FakeEditorEarningRow | undefined {
+    const id = earningsByRequest.get(editRequestId);
+    return id ? editorEarnings.get(id) : undefined;
+  }
+
   const editorEarning = {
     async create({ data }: { data: Record<string, unknown> }) {
       const editRequestId = data.editRequestId as string;
-      // PROPERTY (2): this unique is THE idempotency guarantee for editor pay.
-      if (earningsByRequest.has(editRequestId)) {
-        throw p2002("EditorEarning_editRequestId_key");
+      // PROPERTY (2): the PARTIAL unique is THE idempotency guarantee for editor
+      // pay. It collides only with a LIVE row, so a request whose previous
+      // accrual was forfeited accepts a fresh one — which is precisely what lets
+      // a replacement editor be paid instead of silently working for nothing.
+      if (liveEarningFor(editRequestId)) {
+        throw p2002("EditorEarning_editRequestId_live_key");
       }
       const now = new Date();
       const row: FakeEditorEarningRow = {
@@ -579,19 +662,73 @@ export function createFakeMarketplacePrisma() {
         currency: (data.currency as string) ?? "USD",
         rateVersion: (data.rateVersion as number) ?? 1,
         status: (data.status as string) ?? "RECORDED",
-        recordedAt: now,
+        // Mirror the column defaults: a new accrual is never born forfeited.
+        forfeitedAt: (data.forfeitedAt as Date | null | undefined) ?? null,
+        forfeitReason: (data.forfeitReason as string | null | undefined) ?? null,
+        forfeitedByUserId:
+          (data.forfeitedByUserId as string | null | undefined) ?? null,
+        paidAt: (data.paidAt as Date | null | undefined) ?? null,
+        payoutProviderId:
+          (data.payoutProviderId as string | null | undefined) ?? null,
+        recordedAt: (data.recordedAt as Date | undefined) ?? now,
         createdAt: now,
         updatedAt: now,
       };
-      // The DB CHECK that makes MONEY-OFF structural, mirrored here.
-      if (row.status !== "RECORDED") {
-        throw new Error(
-          'fake: new row violates check constraint "EditorEarning_status_recorded_only"',
-        );
-      }
+      assertEarningConstraints(row);
       editorEarnings.set(row.id, row);
-      earningsByRequest.set(editRequestId, row.id);
+      if (row.forfeitedAt === null) earningsByRequest.set(editRequestId, row.id);
       return { ...row };
+    },
+    async findFirst({
+      where = {},
+      select,
+    }: {
+      where?: Record<string, unknown>;
+      select?: Record<string, unknown>;
+      orderBy?: unknown;
+    } = {}) {
+      const rows = await editorEarning.findMany({ where });
+      const row = rows[0];
+      if (!row) return null;
+      if (!select) return { ...row };
+      const out: Record<string, unknown> = {};
+      for (const k of Object.keys(select)) {
+        out[k] = (row as unknown as Record<string, unknown>)[k];
+      }
+      return out;
+    },
+    /**
+     * PROPERTY (1) for the money table: a generic, field-by-field guarded CAS.
+     * `forfeitEditorEarningInTx` is a compare-and-set on `status: "RECORDED"`,
+     * and that guard is the ONLY thing stopping a PAID accrual being clawed back
+     * — so the fake has to enforce the predicate for real, and re-check the
+     * constraints on the RESULT.
+     */
+    async updateMany({
+      where,
+      data,
+    }: {
+      where: Record<string, unknown>;
+      data: Record<string, unknown>;
+    }) {
+      let count = 0;
+      for (const row of editorEarnings.values()) {
+        if (!matches(row as unknown as Record<string, unknown>, where)) continue;
+        const next = { ...row, ...data, updatedAt: new Date() } as FakeEditorEarningRow;
+        assertEarningConstraints(next);
+        Object.assign(row, next);
+        // The partial unique's predicate changed: a forfeited row is no longer
+        // the request's live one, so the slot re-opens for the next claim.
+        if (row.forfeitedAt !== null) {
+          if (earningsByRequest.get(row.editRequestId) === row.id) {
+            earningsByRequest.delete(row.editRequestId);
+          }
+        } else {
+          earningsByRequest.set(row.editRequestId, row.id);
+        }
+        count += 1;
+      }
+      return { count };
     },
     async findMany({ where = {} }: { where?: Record<string, unknown> } = {}) {
       // `request: { trialSubsidised: true }` is a RELATION filter — resolved
@@ -637,16 +774,18 @@ export function createFakeMarketplacePrisma() {
       };
     },
     /**
-     * Keyed on the @unique `editRequestId`, which is the ONLY unique this model
-     * has besides its id. `releaseEditRequestByEditor` asks exactly this question
-     * to decide whether a job has already been paid for, and if the fake could
-     * not answer it the refusal test would be vacuous.
+     * ⚠️ `editRequestId` IS NO LONGER A PRISMA-LEVEL UNIQUE, so production code
+     * uses `findFirst` for it now (the uniqueness is the SQL-only partial
+     * index). This overload is kept ONLY for `id`, plus a live-row lookup for
+     * any straggler, and it resolves `editRequestId` to the LIVE row — never a
+     * forfeited one — so it can never hand back money the editor has lost.
      */
     async findUnique({ where }: { where: { editRequestId?: string; id?: string } }) {
-      const id = where.editRequestId
-        ? earningsByRequest.get(where.editRequestId)
-        : where.id;
-      const row = id ? editorEarnings.get(id) : undefined;
+      const row = where.editRequestId
+        ? liveEarningFor(where.editRequestId)
+        : where.id
+          ? editorEarnings.get(where.id)
+          : undefined;
       return row ? { ...row } : null;
     },
     async count({ where = {} }: { where?: Record<string, unknown> } = {}) {
@@ -721,6 +860,48 @@ export function createFakeMarketplacePrisma() {
         .map(([k, n]) => ({ [key]: k, _count: { _all: n } })) as Array<
         Record<string, string> & { _count: { _all: number } }
       >;
+    },
+  };
+
+  /**
+   * `EditRequestRevision` — the remake-round history.
+   *
+   * ⚠️ THE `@@unique([editRequestId, revisionNumber])` IS REAL HERE. It is the
+   * second of `requestEditRevision`'s two concurrency guards (the first being
+   * the CAS on `status: DELIVERED`), and a fake that let two round-2 rows
+   * through would make that whole argument untestable.
+   */
+  const editRequestRevision = {
+    async create({ data }: { data: Record<string, unknown> }) {
+      const editRequestId = data.editRequestId as string;
+      const revisionNumber = data.revisionNumber as number;
+      for (const r of editRequestRevisions.values()) {
+        if (r.editRequestId === editRequestId && r.revisionNumber === revisionNumber) {
+          throw p2002("EditRequestRevision_editRequestId_revisionNumber_key");
+        }
+      }
+      const row: FakeEditRequestRevisionRow = {
+        id: nextId("err"),
+        editRequestId,
+        revisionNumber,
+        note: data.note as string,
+        requestedByUserId: data.requestedByUserId as string,
+        supersededAssetPath:
+          (data.supersededAssetPath as string | null | undefined) ?? null,
+        createdAt: new Date(),
+      };
+      editRequestRevisions.set(row.id, row);
+      return { ...row };
+    },
+    async findMany({ where = {} }: { where?: Record<string, unknown> } = {}) {
+      const out: FakeEditRequestRevisionRow[] = [];
+      for (const row of editRequestRevisions.values()) {
+        if (matches(row as unknown as Record<string, unknown>, where)) out.push({ ...row });
+      }
+      return out;
+    },
+    async count({ where = {} }: { where?: Record<string, unknown> } = {}) {
+      return (await editRequestRevision.findMany({ where })).length;
     },
   };
 
@@ -968,6 +1149,7 @@ export function createFakeMarketplacePrisma() {
     emailOutbox,
     editorEarning,
     editRequestIssue,
+    editRequestRevision,
     user,
     brandTeamMember,
     editorPayoutAccount,
@@ -1034,6 +1216,8 @@ export function createFakeMarketplacePrisma() {
     editorEarnings,
     /** Every reasoned exit raised — the evidence that a release recorded WHY. */
     editRequestIssues,
+    /** Every remake round asked for. */
+    editRequestRevisions,
     users,
     teamMembers,
     scheduledPosts,
@@ -1189,6 +1373,7 @@ export function createFakeMarketplacePrisma() {
       profilesByUser.clear();
       editorEarnings.clear();
       editRequestIssues.clear();
+      editRequestRevisions.clear();
       earningsByRequest.clear();
       users.clear();
       teamMembers.clear();

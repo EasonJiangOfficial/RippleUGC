@@ -3,8 +3,10 @@
  *
  * Owner spec Q14, verbatim: "Auto-refund on timeout, both cases".
  *   - Nobody claims within the window          ⇒ cancel + refund 4 credits.
- *   - Claimed then abandoned past the deadline ⇒ RETURN TO THE POOL FIRST, and
- *     only if it goes stale AGAIN ⇒ cancel + refund.
+ *   - Claimed and not delivered by the deadline ⇒ ⚠️ THE **CREATOR** DECIDES
+ *     (owner, 2026-08-15). This sweep waits out a grace period and only then
+ *     cancels + refunds on their behalf — it no longer re-pools, and
+ *     `returnedToPool` is now permanently 0. See `sweepAbandonedClaims`.
  *
  * ═══ WHY THIS IS NEW BEHAVIOUR AND NOT A CONFIG CHANGE ═════════════════════
  * The pre-existing EditTask pool has **NO editor-initiated unclaim or release
@@ -43,11 +45,14 @@
 import { prisma } from "@/lib/prisma";
 import {
   EDIT_REQUEST_CANCEL_REASON,
-  EDIT_REQUEST_CLAIM_WINDOW_MS,
-  EDIT_REQUEST_MAX_RECLAIMS,
+  EDIT_REQUEST_LATE_DECISION_GRACE_MS,
   EDIT_REQUEST_STATUS,
   refundEditRequestCredits,
 } from "@/lib/editor/requests";
+import {
+  EDITOR_FORFEIT_REASON,
+  forfeitEditorEarningInTx,
+} from "@/lib/editor/earnings";
 import {
   notifyCreatorRequestCancelled,
   notifyCreatorRequestReturnedToPool,
@@ -61,9 +66,14 @@ export const EDIT_REQUEST_SWEEP_BATCH = 200;
 export interface EditRequestSweepSummary {
   /** AVAILABLE past its claim deadline → CANCELLED + refunded. */
   readonly cancelledUnclaimed: number;
-  /** CLAIMED past its delivery deadline → returned to the pool (2nd chance). */
+  /**
+   * ⚠️ PERMANENTLY 0 SINCE 2026-08-15. Re-pooling a late job is the CREATOR's
+   * choice now (`repoolLateEditRequest`), not this sweep's. The key is retained
+   * so the worker's log line keeps its shape — a vanished key reads as a crash,
+   * a steady 0 reads as the behaviour change it is.
+   */
   readonly returnedToPool: number;
-  /** CLAIMED past its deadline with no chances left → CANCELLED + refunded. */
+  /** CLAIMED, late, and the creator's grace expired → CANCELLED + refunded. */
   readonly cancelledAbandoned: number;
   /** Total credits actually given back this tick. */
   readonly refundedCredits: number;
@@ -155,33 +165,58 @@ async function sweepUnclaimedRequests(
 }
 
 /**
- * Q14 TIMER 2 — claimed, then abandoned past the delivery deadline.
+ * Q14 TIMER 2 — claimed, then not delivered by the deadline.
  *
- * ⚠️ RETURN TO THE POOL **FIRST**. Q14 is explicit about the order, and it is the
- * right order: another editor may still deliver the work the creator already paid
- * for, so cancelling immediately would destroy recoverable value. Only a request
- * that has already had its second chance (`reclaimCount >= MAX`) is cancelled.
+ * ═══ ⚠️ THIS PASS NO LONGER RE-POOLS, AND THAT IS THE 2026-08-15 REVERSAL ══
+ * It used to decide for the creator: re-pool once (`reclaimCount <
+ * EDIT_REQUEST_MAX_RECLAIMS`), then cancel + refund on the second miss. The
+ * owner has taken that decision away from it — *past the deadline the CREATOR
+ * chooses*, refund or re-pool (`repoolLateEditRequest` /
+ * `refundLateEditRequest` in lib/editor/requests.ts).
  *
- * On return-to-pool the claim timer is RESET (`claimDeadlineAt = now + window`)
- * so timer 1 governs the re-offered request. That is what makes "if it STILL
- * goes stale, cancel + refund" happen automatically: nobody re-claims it, timer 1
- * fires, and the unclaimed pass cancels and refunds it.
+ * So this pass is now the BACKSTOP for the one case that decision leaves open:
+ * a creator who never chooses at all. Without it a late job would sit CLAIMED
+ * forever — paying nobody (the work is not coming), blocking the request behind
+ * a decision no one is going to make, and holding one of the editor's six
+ * concurrency slots against a job they have already abandoned.
+ *
+ * ═══ IT WAITS. IT DOES NOT ACT AT THE DEADLINE ═════════════════════════════
+ * Nothing happens until `deliveryDeadlineAt + EDIT_REQUEST_LATE_DECISION_GRACE_MS`.
+ * Acting the instant the clock ticks over would take the creator's choice away
+ * in the same breath as granting it. Inside the grace this sweep sees the row
+ * and deliberately leaves it alone.
+ *
+ * ═══ AND IT PICKS THE SAFE HALF ════════════════════════════════════════════
+ * On expiry it does what `refundLateEditRequest` does — CANCEL + REFUND, and
+ * forfeit the editor with `LATE_AUTO_REFUND`. Refund rather than re-pool because
+ * it is the only outcome that cannot leave a creator paying for a job they may
+ * no longer want: a silent re-pool keeps their credits spent and starts another
+ * clock they also did not ask for.
+ *
+ * ⚠️ `forfeitedByUserId` IS NULL HERE. Nobody acted. Recording the creator as
+ * the actor would be a lie about the one case defined by their inaction, and
+ * "the platform did this" is exactly what an editor querying the loss needs to
+ * be told.
  */
 async function sweepAbandonedClaims(
   now: Date,
 ): Promise<{ returned: number; cancelled: number; refundedCredits: number; failed: number }> {
+  // The grace, expressed as a deadline cutoff so the database does the filtering
+  // and the sweep never loads a row it is not going to act on.
+  const graceCutoff = new Date(now.getTime() - EDIT_REQUEST_LATE_DECISION_GRACE_MS);
+
   const due = await prisma.editRequest.findMany({
     where: {
       status: EDIT_REQUEST_STATUS.CLAIMED,
-      deliveryDeadlineAt: { lte: now },
+      // ⚠️ NOT `lte: now`. A job whose deadline passed within the grace belongs
+      // to the CREATOR to decide about, and this pass must not touch it.
+      deliveryDeadlineAt: { lte: graceCutoff },
     },
     select: {
       id: true,
       creatorUserId: true,
-      brandId: true,
       title: true,
       caption: true,
-      reclaimCount: true,
       editorUserId: true,
       // The deadline we are about to spend. It is the ONLY value that makes the
       // editor-facing "your claim expired" message unique per claim-and-lose
@@ -193,102 +228,60 @@ async function sweepAbandonedClaims(
     take: EDIT_REQUEST_SWEEP_BATCH,
   });
 
-  let returned = 0;
+  // Retained in the summary and always 0 now. Kept rather than removed from the
+  // shape because worker/index.ts logs this object and an absent key reads as a
+  // crash; a permanent 0 reads as "this sweep stopped re-pooling", which is the
+  // truth. `sweepEditRequestTimeouts`'s docblock says the same.
+  const returned = 0;
   let cancelled = 0;
   let refundedCredits = 0;
   let failed = 0;
 
   for (const row of due) {
     try {
-      const outOfChances = row.reclaimCount >= EDIT_REQUEST_MAX_RECLAIMS;
-
-      if (!outOfChances) {
-        // ── RETURN TO THE POOL (Q14: "returns to the pool first"). ──────────
-        // CAS includes reclaimCount so two concurrent ticks cannot both
-        // increment it, and includes editorUserId so the row we release is the
-        // one we read.
-        const release = await prisma.editRequest.updateMany({
+      // ⚠️ THE FLIP AND THE FORFEIT COMMIT TOGETHER. A crash between them would
+      // leave a CANCELLED job whose editor still holds live, withdrawable pay
+      // for work that was never delivered — and the sweep, being idempotent by
+      // CAS, would never revisit the row to finish the job.
+      const outcome = await prisma.$transaction(async (tx) => {
+        const flip = await tx.editRequest.updateMany({
           where: {
             id: row.id,
             status: EDIT_REQUEST_STATUS.CLAIMED,
             editorUserId: row.editorUserId,
-            reclaimCount: row.reclaimCount,
-            deliveryDeadlineAt: { lte: now },
+            deliveryDeadlineAt: { lte: graceCutoff },
           },
           data: {
-            status: EDIT_REQUEST_STATUS.AVAILABLE,
-            editorUserId: null,
-            claimedAt: null,
+            status: EDIT_REQUEST_STATUS.CANCELLED,
+            cancelledAt: now,
+            cancelReason: EDIT_REQUEST_CANCEL_REASON.DELIVERY_TIMEOUT,
             deliveryDeadlineAt: null,
-            reclaimCount: row.reclaimCount + 1,
-            // Fresh claim window — timer 1 now governs the re-offered request,
-            // and is what will eventually cancel + refund it if it stays unclaimed.
-            claimDeadlineAt: new Date(now.getTime() + EDIT_REQUEST_CLAIM_WINDOW_MS),
+            // editorUserId is deliberately RETAINED: it records who abandoned
+            // the job. The DB CHECK permits an editor on a CANCELLED row for
+            // exactly this reason.
           },
         });
-        if (release.count === 0) continue;
+        // Another tick, a delivery, or the creator's own choice got there first.
+        if (flip.count === 0) return { flipped: false };
 
-        returned += 1;
-        // Re-offer it to the pool (Q12.4 fan-out).
-        await notifyEditorsRequestAvailable(
-          row.id,
-          row.brandId,
-          row.title || row.caption || "Edit request re-opened",
-        ).catch(() => {});
-        // Owner decision 2026-08-03: the CREATOR must also be told their job
-        // went back to the pool — the editor-only notify above tells the
-        // marketplace it's re-open, but says nothing to the person who paid
-        // for it. Best-effort, same as every notification in this sweep: a
-        // failed notify must never re-run (or undo) the state transition above.
-        await notifyCreatorRequestReturnedToPool(row.id, row.creatorUserId).catch(
-          () => {},
-        );
-        // ⚠️ AND THE EDITOR WHOSE JOB IT WAS. Until this, the sweep told the
-        // creator and re-offered the work to the whole pool, and the person who
-        // actually lost the claim was told NOTHING — the row simply vanished
-        // from "Your active jobs" between two page loads. With the 6-job cap in
-        // force that silence is worse still: losing a claim CHANGES their
-        // capacity, and an unexplained slot opening is what makes a limit feel
-        // arbitrary. Best-effort like every notify in this sweep.
-        if (row.editorUserId) {
-          await notifyEditorClaimReturned(
-            row.id,
-            row.editorUserId,
-            row.title || row.caption || "an edit request",
-            {
-              cancelled: false,
-              reclaimStamp: row.deliveryDeadlineAt?.getTime() ?? 0,
-            },
-          ).catch(() => {});
-        }
-        continue;
-      }
-
-      // ── OUT OF CHANCES ⇒ cancel + auto-refund. ─────────────────────────
-      const flip = await prisma.editRequest.updateMany({
-        where: {
-          id: row.id,
-          status: EDIT_REQUEST_STATUS.CLAIMED,
-          editorUserId: row.editorUserId,
-          deliveryDeadlineAt: { lte: now },
-        },
-        data: {
-          status: EDIT_REQUEST_STATUS.CANCELLED,
-          cancelledAt: now,
-          cancelReason: EDIT_REQUEST_CANCEL_REASON.DELIVERY_TIMEOUT,
-          deliveryDeadlineAt: null,
-          // editorUserId is deliberately RETAINED: it records who abandoned the
-          // job. The DB CHECK permits an editor on a CANCELLED row for exactly
-          // this reason.
-        },
+        await forfeitEditorEarningInTx(tx, {
+          editRequestId: row.id,
+          reason: EDITOR_FORFEIT_REASON.LATE_AUTO_REFUND,
+          // NOBODY acted. See the docblock.
+          actorUserId: null,
+          now,
+        });
+        return { flipped: true };
       });
-      if (flip.count === 0) continue;
+      if (!outcome.flipped) continue;
 
       cancelled += 1;
       const credits = await refundEditRequestCredits(row.id, row.creatorUserId);
       refundedCredits += credits;
       // Q14 OUTCOME 2 — "an editor claimed it and never delivered". Different
-      // cause, different copy, different creator-facing badge.
+      // cause, different copy, different creator-facing badge. The creator sees
+      // the SAME state whether they pressed the button or let the grace run out,
+      // because `refundLateEditRequest` writes the same `cancelReason`.
       await notifyCreatorRequestCancelled(
         row.id,
         row.creatorUserId,

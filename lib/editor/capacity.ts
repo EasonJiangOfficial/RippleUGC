@@ -37,7 +37,8 @@ export const EDITOR_MAX_ACTIVE_CLAIMS = 6;
  * ACTIVE ≡ `status = CLAIMED AND editorUserId = <the editor>`. Nothing else.
  *
  *   AVAILABLE  — not theirs at all; the claim CAS keeps `editorUserId` NULL.
- *   CLAIMED    — ✅ theirs, unfinished, on a 72h delivery clock. This is the
+ *   CLAIMED    — ✅ theirs, unfinished, on the delivery clock
+ *                (EDIT_REQUEST_DELIVERY_WINDOW_MS, 24h since 2026-08-15). This is the
  *                work the cap exists to bound.
  *   DELIVERED  — ❌ NOT counted. The editor is finished; the row is waiting on
  *                the CREATOR to put the cut on a post. Counting it would let a
