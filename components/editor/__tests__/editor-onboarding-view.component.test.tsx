@@ -31,6 +31,16 @@ vi.mock("@/components/editor/useEditorOnboardingRoadmap", () => ({
   useEditorOnboardingRoadmap: () => ({ ...roadmapState, refresh }),
 }));
 
+// The page now renders the `?discord=<status>` outcome of a just-finished link
+// (2026-08-14): the OAuth callback lands an EDITOR here rather than on
+// /settings, which an editor is bounced off. That needs the app router.
+let currentSearch = new URLSearchParams();
+const routerReplace = vi.fn();
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ replace: routerReplace, push: vi.fn(), refresh: vi.fn() }),
+  useSearchParams: () => currentSearch,
+}));
+
 import { EditorOnboardingView } from "@/components/editor/EditorOnboardingView";
 
 function roadmap(overrides: Partial<EditorOnboardingRoadmap> = {}): EditorOnboardingRoadmap {
@@ -98,6 +108,8 @@ function stubFetch() {
 }
 
 beforeEach(() => {
+  currentSearch = new URLSearchParams();
+  routerReplace.mockClear();
   refresh.mockClear();
   stubFetch();
 });
@@ -209,5 +221,60 @@ describe("EditorOnboardingView — reuses the existing controls, doesn't rebuild
     await waitFor(() =>
       expect(screen.getByText(/you can claim jobs from the marketplace/i)).toBeInTheDocument(),
     );
+  });
+});
+
+describe("the ?discord= outcome an editor gets after finishing the link", () => {
+  // ⛔ THE GAP THIS CLOSES. The callback used to send everyone to
+  // /settings?discord=<status>, where the creator card renders one of nine
+  // specific sentences. An editor is confined to /editor, so they were bounced
+  // and the outcome was lost: a cancelled consent screen, an expired request
+  // and a Discord account already claimed by ANOTHER Ripple account all looked
+  // identical, which is the "it did not work, and I will not say why" failure
+  // this codebase keeps fixing.
+  it("renders the SPECIFIC sentence for a cancelled consent screen", async () => {
+    currentSearch = new URLSearchParams("discord=denied");
+    roadmapState = { status: "ready", roadmap: roadmap() };
+    render(<EditorOnboardingView />);
+    const notice = await screen.findByTestId("discord-link-notice");
+    expect(notice.getAttribute("data-status")).toBe("denied");
+    expect(notice.textContent).toMatch(/cancelled/i);
+  });
+
+  it("distinguishes an account already claimed by another Ripple user", async () => {
+    // The one outcome where retrying with the SAME Discord account can never
+    // work, so it must not read like the transient failures.
+    currentSearch = new URLSearchParams("discord=already_linked");
+    roadmapState = { status: "ready", roadmap: roadmap() };
+    render(<EditorOnboardingView />);
+    const notice = await screen.findByTestId("discord-link-notice");
+    expect(notice.getAttribute("data-status")).toBe("already_linked");
+    expect(notice.textContent).toMatch(/another ripple account/i);
+  });
+
+  it("STRIPS the param so a refresh does not re-announce a stale outcome", async () => {
+    currentSearch = new URLSearchParams("discord=linked");
+    roadmapState = { status: "ready", roadmap: roadmap() };
+    render(<EditorOnboardingView />);
+    await screen.findByTestId("discord-link-notice");
+    // Back to the bare editor route, NOT /settings.
+    expect(routerReplace).toHaveBeenCalledWith("/editor/onboarding", { scroll: false });
+  });
+
+  it("renders NOTHING when there is no outcome to report", async () => {
+    currentSearch = new URLSearchParams();
+    roadmapState = { status: "ready", roadmap: roadmap() };
+    render(<EditorOnboardingView />);
+    await screen.findByTestId("editor-onboarding-step-discord");
+    expect(screen.queryByTestId("discord-link-notice")).toBeNull();
+    expect(routerReplace).not.toHaveBeenCalled();
+  });
+
+  it("ignores a hand-typed junk status rather than inventing one", async () => {
+    currentSearch = new URLSearchParams("discord=lol");
+    roadmapState = { status: "ready", roadmap: roadmap() };
+    render(<EditorOnboardingView />);
+    await screen.findByTestId("editor-onboarding-step-discord");
+    expect(screen.queryByTestId("discord-link-notice")).toBeNull();
   });
 });

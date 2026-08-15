@@ -108,11 +108,11 @@ export function buildOwnerWithdrawalPing(
   const who = safe(alert.editorName?.trim() || alert.editorEmail);
   const mention = ownerUserId ? `<@${ownerUserId}> ` : "";
   return (
-    `${mention}**Withdrawal request** — you owe **$${alert.amountCredits}** ` +
+    `${mention}**Withdrawal request**: you owe **$${alert.amountCredits}** ` +
     `(${alert.amountCredits} credits).\n` +
     `Editor: ${who} (${safe(alert.editorEmail)})\n` +
     `PayPal: \`${safe(alert.paypalEmail)}\`\n` +
-    `Request: \`${safe(alert.requestId)}\` — mark it paid in /admin?tab=editors once you've sent it.`
+    `Request: \`${safe(alert.requestId)}\`. Mark it paid in /admin?tab=editors once you've sent it.`
   );
 }
 

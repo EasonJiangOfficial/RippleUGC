@@ -170,9 +170,14 @@ export function DiscordConnectionCardView({
         </div>
         <div>
           <h2 className="text-lg font-semibold text-themed">Discord</h2>
+          {/* Re-keyed 2026-08-14. It used to say only "Auto-editing needs it",
+              which framed the whole feature as a prerequisite for something
+              most creators have not tried yet. The reason a creator joins is
+              the two private channels they get; auto-editing is a consequence,
+              not the pitch. */}
           <p className="text-xs text-themed-dim">
-            Connect your Discord account so we can check your membership of the Ripple
-            server. Auto-editing needs it.
+            Connect your Discord account and join the Ripple server. You get your own
+            private channels, and auto-editing unlocks.
           </p>
         </div>
       </div>

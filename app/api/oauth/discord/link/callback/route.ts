@@ -31,20 +31,55 @@ import { clearDiscordMembershipCache } from "@/lib/discord/membership";
 import { isSnowflake } from "@/lib/discord/community-config";
 import { DISCORD_API } from "@/lib/discord/rest";
 import { appUrl } from "@/lib/email/app-url";
+import { sessionIsEditor, type EditorSessionUser } from "@/lib/editor/session";
 
 export const runtime = "nodejs";
 
-/** Where a finished (or failed) link lands the creator. */
-function settingsRedirect(baseUrl: string, status: string): NextResponse {
-  return NextResponse.redirect(`${baseUrl}/settings?discord=${status}`);
+/**
+ * Where a finished (or failed) link lands the person who started it.
+ *
+ * ⚠️ AN EDITOR CANNOT REACH /settings, SO SENDING THEM THERE IS A DEAD END.
+ * `middleware.ts` confines an editor session to /editor|/api/editor (+ /api/auth
+ * and the two link routes this one belongs to). A `/settings?discord=linked`
+ * redirect is bounced straight to /editor — losing the `?discord=` outcome and
+ * landing them on a page that says nothing about what just happened. Editors go
+ * to their onboarding roadmap instead, which is where their Discord step lives
+ * and which re-reads the live gate on load.
+ *
+ * `landing` is resolved ONCE from the session, before any Discord call, so every
+ * one of the nine outcomes (including the early `denied` / `invalid_state`
+ * exits) uses the same destination.
+ *
+ * ⚠️ A CREATOR-ENABLED editor still lands on /editor/onboarding, not /settings.
+ * That is deliberate: the dual-account exemption is a runtime flag on the token,
+ * and being wrong in this direction costs a reachable-but-less-specific page,
+ * while being wrong the other way costs a redirect loop.
+ */
+function linkRedirect(baseUrl: string, landing: string, status: string): NextResponse {
+  return NextResponse.redirect(`${baseUrl}${landing}?discord=${status}`);
 }
+
+/** The creator/brand home for the link outcome: the settings Discord card. */
+const CREATOR_LANDING = "/settings";
+/** The editor home: their onboarding roadmap, which owns their Discord step. */
+const EDITOR_LANDING = "/editor/onboarding";
 
 export async function GET(req: NextRequest): Promise<NextResponse> {
   const baseUrl = appUrl();
   const { searchParams } = new URL(req.url);
 
-  const { userId, error } = await requireSession();
+  const { session, userId, error } = await requireSession();
   if (error) return error;
+
+  // The SAME pure predicate middleware confines on (no extra query — the
+  // team-membership claim is already on the session), so the two can never
+  // disagree about who is an editor and land somebody on a page they are
+  // bounced off.
+  const landing = sessionIsEditor(session?.user as EditorSessionUser | undefined)
+    ? EDITOR_LANDING
+    : CREATOR_LANDING;
+  const settingsRedirect = (base: string, status: string) =>
+    linkRedirect(base, landing, status);
 
   if (searchParams.get("error")) return settingsRedirect(baseUrl, "denied");
 

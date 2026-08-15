@@ -56,6 +56,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Card } from "@/components/shadcn/card";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
+import { gateActionHref } from "@/components/discord/AutoEditGateNotice";
 import { EditorPayoutDestinationCard } from "./EditorPayoutDestinationCard";
 import {
   EditorTaxFormCard,
@@ -335,11 +336,24 @@ export function EditorEarningsView() {
             className="rounded-xl border border-themed bg-[var(--surface-secondary)] p-4"
           >
             <p className="text-sm text-themed">{summary.discord.message}</p>
+            {/* ⛔ THE HREF IS NOT ALWAYS joinUrl (fixed 2026-08-14).
+                The server sends `joinUrl` (the guild invite) on EVERY outcome,
+                including `not_linked`, whose actionLabel is "Connect Discord".
+                Wiring the label straight to the url sent an editor who needs to
+                LINK to an invite for a server they may already be in — where
+                nothing they do changes the answer, so the button looked broken
+                and the withdrawal stayed shut. `gateActionHref` is the same
+                branch AutoEditGateNotice.tsx already had right; it is imported
+                rather than re-derived so the two cannot drift again. */}
             {summary.discord.userActionable && (
               <a
-                href={summary.discord.joinUrl}
-                target="_blank"
-                rel="noopener noreferrer"
+                href={gateActionHref(summary.discord)}
+                // The invite is off-site. The link route is OUR redirect and
+                // must stay in this tab, or the callback's redirect lands in a
+                // popup the editor never looks at again.
+                {...(summary.discord.reason === "not_linked"
+                  ? {}
+                  : { target: "_blank", rel: "noopener noreferrer" })}
                 className="mt-3 inline-flex h-9 items-center rounded-lg glass-button-primary px-3 text-sm font-medium"
               >
                 {summary.discord.actionLabel}

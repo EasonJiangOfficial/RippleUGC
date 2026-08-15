@@ -85,6 +85,77 @@ describe("GET /api/oauth/discord/link/callback", () => {
     expect(userUpdate.mock.calls[0][0].data.discordLinkedAt).toBeInstanceOf(Date);
   });
 
+  // ── THE LANDING PAGE MUST BE ONE THE SESSION CAN ACTUALLY REACH ──────────
+  //
+  // `middleware.ts` confines an editor to /editor|/api/editor. A
+  // `/settings?discord=…` redirect is therefore bounced straight to /editor,
+  // losing the outcome and dropping the editor on a page that says nothing
+  // about the link they just made. Every one of the nine outcomes has to honour
+  // this, not just the happy path, so the landing is resolved once from the
+  // session before any Discord call.
+  describe("landing page by session type", () => {
+    const EDITOR_SESSION = {
+      userId: "user-1",
+      error: null,
+      session: {
+        user: { role: "CREATOR", teamMemberships: [{ role: "EDITOR", orgType: "BRAND" }] },
+      },
+    };
+
+    it("an EDITOR lands on /editor/onboarding, never /settings", async () => {
+      requireSession.mockResolvedValue(EDITOR_SESSION);
+      mockDiscordOk();
+      const res = await GET(req({ code: "c", state: createDiscordLinkState("user-1") }));
+      expect(location(res)).toBe(
+        "https://app.example.com/editor/onboarding?discord=linked",
+      );
+    });
+
+    it("an EDITOR lands there on a FAILURE outcome too", async () => {
+      requireSession.mockResolvedValue(EDITOR_SESSION);
+      const res = await GET(req({ error: "access_denied" }));
+      expect(location(res)).toBe(
+        "https://app.example.com/editor/onboarding?discord=denied",
+      );
+    });
+
+    it("an EDITOR lands there on an INVALID STATE, before any Discord call", async () => {
+      requireSession.mockResolvedValue(EDITOR_SESSION);
+      const res = await GET(req({ code: "c", state: createDiscordLinkState("someone-else") }));
+      expect(location(res)).toBe(
+        "https://app.example.com/editor/onboarding?discord=invalid_state",
+      );
+      expect(httpRequest).not.toHaveBeenCalled();
+    });
+
+    it("a plain CREATOR still lands on /settings — the Discord card lives there", async () => {
+      requireSession.mockResolvedValue({
+        userId: "user-1",
+        error: null,
+        session: { user: { role: "CREATOR", teamMemberships: [] } },
+      });
+      mockDiscordOk();
+      const res = await GET(req({ code: "c", state: createDiscordLinkState("user-1") }));
+      expect(location(res)).toBe("https://app.example.com/settings?discord=linked");
+    });
+
+    it("a BRAND owner with an editor membership is NOT treated as an editor", async () => {
+      // `sessionIsEditor` short-circuits on role === "BRAND" — the same
+      // predicate middleware confines on, so the two cannot disagree and land
+      // somebody on a page they are bounced off.
+      requireSession.mockResolvedValue({
+        userId: "user-1",
+        error: null,
+        session: {
+          user: { role: "BRAND", teamMemberships: [{ role: "EDITOR", orgType: "BRAND" }] },
+        },
+      });
+      mockDiscordOk();
+      const res = await GET(req({ code: "c", state: createDiscordLinkState("user-1") }));
+      expect(location(res)).toBe("https://app.example.com/settings?discord=linked");
+    });
+  });
+
   it("STORES NO DISCORD TOKEN — the access token never reaches the database", async () => {
     mockDiscordOk();
     await GET(req({ code: "c", state: createDiscordLinkState("user-1") }));

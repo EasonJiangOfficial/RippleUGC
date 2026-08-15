@@ -132,6 +132,45 @@ export async function middleware(req: NextRequest) {
     (req.method === "POST" &&
       /^\/api\/ultra\/va-invites\/[^/]+\/accept$/.test(pathname));
 
+  // ── The per-user Discord IDENTITY LINK (2026-08-14) ─────────────────────────
+  //
+  // ⛔ THE BUG THIS FIXES WAS A DEAD END, NOT A DEGRADED EXPERIENCE.
+  // `User.discordUserId` has exactly ONE writer in the whole repo — the two
+  // routes below — and an editor is confined to /editor|/api/editor|/api/auth.
+  // So every editor 403'd on the only route that could set the field, which
+  // meant:
+  //   · lib/discord/payout-gate.ts could never answer anything but "not
+  //     linked" ⇒ NO EDITOR COULD EVER REQUEST A WITHDRAWAL, and
+  //   · lib/editor/onboarding-roadmap-shared.ts's "discord" step could never
+  //     complete ⇒ with EDITOR_ONBOARDING_BLOCKS_CLAIMING on, no editor could
+  //     ever claim a job (lib/editor/pool.ts, lib/editor/requests.ts).
+  // Both were MASKED because Discord is unconfigured everywhere today, so the
+  // gates refuse with `not_configured` and never reach `not_linked`. The moment
+  // the owner sets DISCORD_BOT_TOKEN + DISCORD_COMMUNITY_GUILD_ID, configuring
+  // the feature would have made the editor side STRICTLY WORSE than leaving it
+  // off. It is exempted here rather than in `lib/creator/api-prefixes.ts`
+  // because it is not a creator route: an UNFLAGGED editor needs it, and it is
+  // needed by every confined role, not only dual-account ones.
+  //
+  // ⚠️ EXACTLY TWO ROUTES, MATCHED WHOLE, GET ONLY. Deliberately NOT a
+  // `/api/oauth/discord` prefix: the SIBLING route `/api/oauth/discord`
+  // (+ `/callback`) is the BRAND BOT-INSTALL flow (`scope=bot`), which installs
+  // the bot into a guild and stores a brand-scoped integration. That must stay
+  // 403'd for a confined editor, and a prefix match would have opened it.
+  //
+  // What these two can do, which is why opening them is safe: both are GET,
+  // both `requireSession()`, and both act ONLY on the caller's own User row.
+  // The start route redirects to discord.com with a SIGNED, purpose-tagged
+  // state carrying the caller's own userId; the callback refuses unless the
+  // state's userId MATCHES the session (CSRF + IDOR), exchanges the code for a
+  // throwaway `identify` token, and writes `discordUserId`/`discordLinkedAt` on
+  // that same row. No org context, no brand authority, no other user's data,
+  // and no token is persisted.
+  const isDiscordLinkSurface =
+    req.method === "GET" &&
+    (pathname === "/api/oauth/discord/link" ||
+      pathname === "/api/oauth/discord/link/callback");
+
   // ── Creator-surface detection (hoisted) ─────────────────────────────────────
   // The set of creator routes is computed ONCE up here so all three role gates
   // below can reference it: the creator-route wall (which ejects a role=BRAND
@@ -374,11 +413,16 @@ export async function middleware(req: NextRequest) {
       // isVaInviteAcceptSurface: an EDITOR/HEAD_EDITOR invited as a VA must
       // reach the invite landing page + accept POST (same exemption as the VA
       // block below) instead of being bounced to /editor / 403'd.
+      // isDiscordLinkSurface: an editor MUST reach the identity-link routes or
+      // they can never be paid and (once Discord is configured) can never claim
+      // a job. See the definition above for why it is exactly two GET routes
+      // and what stays closed.
       if (
         !isEditorSurface &&
         !isAuthApi &&
         !adminActingAs &&
         !isVaInviteAcceptSurface &&
+        !isDiscordLinkSurface &&
         !editorCreatorExempt
       ) {
         if (pathname.startsWith("/api/")) {
@@ -453,11 +497,16 @@ export async function middleware(req: NextRequest) {
       const vaCreatorExempt =
         isCreatorBootstrapApi ||
         ((isCreatorPage || isCreatorApi) && token?.isCreatorEnabled === true);
+      // isDiscordLinkSurface: mirrors the editor block. A VA who has opted into
+      // a creator account meets the same OPTIONAL "Join the Ripple Discord"
+      // step every creator sees, and it would 403 on day one otherwise. Same
+      // two GET routes, same self-row-only argument.
       if (
         !isVaSurface &&
         !isAuthApi &&
         !adminActingAs &&
         !isVaInviteAcceptSurface &&
+        !isDiscordLinkSurface &&
         !vaCreatorExempt
       ) {
         if (pathname.startsWith("/api/")) {

@@ -1,0 +1,203 @@
+"use client";
+
+/**
+ * components/discord/DiscordJoinValuePanel.tsx — THE JOIN STEP'S ARGUMENT.
+ *
+ * Owner, verbatim (2026-08-14): *"make the creator join the discord in their
+ * onboarding too, and they should have their own flow that creates a private
+ * channel for them"*.
+ *
+ * ═══ WHY THIS EXISTS AND A BUTTON DOES NOT ═════════════════════════════════
+ * The join step is OPTIONAL (see `CreatorOnboardingStep.optional`). An optional
+ * step has to earn the click, so this panel states the two concrete things a
+ * creator gets — a private support channel and a private editing channel, both
+ * visible to nobody but them and the Ripple team — before it offers anything to
+ * press. A bare "Connect Discord" button asks a paying customer to sign up for
+ * a third-party product on trust.
+ *
+ * ═══ IT NEVER CLAIMS MORE THAN IT KNOWS ════════════════════════════════════
+ * The status line reports the MEMBERSHIP and the CHANNELS as two separate
+ * facts, because they are. A creator can be a confirmed member for ten minutes
+ * before the reconciler opens their channels, and on a deployment with no
+ * DISCORD_COMMUNITY_STAFF_ROLE_IDS they will never open at all. "You're in" on
+ * either of those would be the silent-success failure this whole feature is
+ * meant to avoid, so each is its own state with its own sentence, straight from
+ * the server (`lib/discord/creator-join-gate.ts`).
+ *
+ * ═══ NOTHING IS REBUILT ════════════════════════════════════════════════════
+ * The blocked state reuses `AutoEditGateNoticeBody` verbatim — the gate this
+ * panel receives is a structural superset of `AutoEditGatePayload`, and that
+ * component's `not_linked` → link-route vs `not_in_guild` → invite branch is
+ * exactly the logic this needs. No second copy of it exists.
+ *
+ * ═══ DESIGN (docs/design/ripple-v2-visual-spec.md) ═════════════════════════
+ * Radius 0. Depth is structural: a 1px hairline frame plus a 2px inset edge in
+ * the status colour, never a shadow and never a filled pill. Status is
+ * typographic — a 7px square dot plus a micro mono caps label — so the state is
+ * legible without colour vision, and the label carries the meaning on its own.
+ * Semantic tokens only, so both themes are correct by construction.
+ */
+import { DiscordIcon } from "@/components/ui/PlatformIcon";
+import { AutoEditGateNoticeBody } from "./AutoEditGateNotice";
+import type { CreatorDiscordJoinGateView } from "@/lib/creator/onboarding-roadmap-shared";
+
+/**
+ * The resolved status line: a colour token, a mono caps word, and a sentence.
+ *
+ * ⚠️ THE WORD IS NOT DECORATION. Every state is distinguishable from the label
+ * alone, so "never colour alone" holds. The dot repeats the state in colour for
+ * people who read it faster that way; it is never the only carrier.
+ */
+export interface JoinStatusLine {
+  readonly label: string;
+  readonly tone: "success" | "primary" | "warning" | "danger" | "neutral";
+  readonly detail: string | null;
+}
+
+const TONE_COLOR: Record<JoinStatusLine["tone"], string> = {
+  success: "var(--color-success)",
+  primary: "var(--color-primary)",
+  warning: "var(--color-warning)",
+  danger: "var(--color-danger)",
+  neutral: "var(--glass-text-dim)",
+};
+
+/**
+ * PURE, and exported for exactly that reason: this is the piece where a wrong
+ * branch tells a creator their channels are open when they are not, so it is
+ * asserted directly in unit tests rather than through a DOM.
+ *
+ * Membership is checked FIRST. The channel state is only meaningful for a
+ * confirmed member, and the server already collapses it to "unknown" otherwise.
+ */
+export function resolveJoinStatus(gate: CreatorDiscordJoinGateView): JoinStatusLine {
+  if (!gate.allowed) {
+    if (gate.reason === "not_configured") {
+      return { label: "Not enabled", tone: "neutral", detail: gate.message };
+    }
+    // `userActionable` is the branch, NOT `reason`: when we could not check at
+    // all (our bot, a 429, Discord down) the creator must never be told they
+    // have not joined. Same rule useAutoEditGate documents.
+    return gate.userActionable
+      ? { label: "Not joined", tone: "warning", detail: gate.message }
+      : { label: "Cannot check", tone: "neutral", detail: gate.message };
+  }
+
+  switch (gate.channels) {
+    case "ready":
+      return { label: "Channels open", tone: "success", detail: gate.channelMessage };
+    case "pending":
+      return { label: "Opening channels", tone: "primary", detail: gate.channelMessage };
+    case "stalled":
+      // Distinct from BOTH "pending" and "unavailable" on purpose. The app's
+      // own config is complete, so "not enabled" would be wrong; but the sweep
+      // that creates the channels runs on a different service and is not
+      // running, so "about ten minutes" would be a promise nobody is keeping.
+      return { label: "Not running", tone: "warning", detail: gate.channelMessage };
+    case "failed":
+      return { label: "Could not open", tone: "danger", detail: gate.channelMessage };
+    case "unavailable":
+      return { label: "Channels not enabled", tone: "warning", detail: gate.channelMessage };
+    default:
+      // Joined, and we have nothing truthful to say about the channels. Report
+      // the membership only. Claiming a channel here would be inventing one.
+      return { label: "Joined", tone: "success", detail: gate.message };
+  }
+}
+
+/** What a creator actually gets. Two rows, because there are two channels. */
+const VALUE_ROWS: ReadonlyArray<{ label: string; body: string }> = [
+  {
+    label: "Support",
+    body:
+      "Your own channel for anything about your account, posting or payouts. Nobody else in the server can see it, only you and Ripple staff.",
+  },
+  {
+    label: "Editing",
+    body:
+      "Your own channel for raw footage and edit requests. Private to you and Ripple staff, including the editor who works on your videos.",
+  },
+];
+
+export function DiscordJoinValuePanel({
+  gate,
+  onRetry,
+}: {
+  /** The server's answer. Null while unknown: render nothing, claim nothing. */
+  gate: CreatorDiscordJoinGateView | null;
+  onRetry?: () => void;
+}) {
+  if (gate === null) return null;
+  const status = resolveJoinStatus(gate);
+  const color = TONE_COLOR[status.tone];
+
+  return (
+    <section
+      data-testid="discord-join-value-panel"
+      data-status={status.label}
+      data-channels={gate.channels}
+      data-reason={gate.reason}
+      className="border border-[var(--hairline)] bg-[var(--surface-secondary)]"
+      style={{ boxShadow: `inset 2px 0 0 ${color}` }}
+    >
+      {/* ── Header: the feature, and its state, on one line ── */}
+      <header className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-[var(--hairline)] p-3.5">
+        <span className="inline-flex items-center gap-2 font-mono text-micro uppercase text-themed-muted">
+          <DiscordIcon className="h-3.5 w-3.5" />
+          Your private channels
+        </span>
+        <span
+          className="inline-flex items-center gap-1.5 font-mono text-micro uppercase"
+          style={{ color }}
+        >
+          <span
+            aria-hidden="true"
+            className="h-[7px] w-[7px] shrink-0 bg-current"
+          />
+          {status.label}
+        </span>
+      </header>
+
+      {/* ── The argument. Shown whatever the state: a creator deciding whether
+             to bother needs the reason, and a creator whose channels failed
+             needs to know what they are missing. ── */}
+      <ul className="divide-y divide-[var(--hairline)]">
+        {VALUE_ROWS.map((row) => (
+          <li key={row.label} className="flex flex-col gap-1 p-3.5 sm:flex-row sm:gap-4">
+            <span className="shrink-0 font-mono text-micro uppercase text-themed-dim sm:w-20 sm:pt-0.5">
+              {row.label}
+            </span>
+            <p className="min-w-0 text-body-sm text-themed-muted">{row.body}</p>
+          </li>
+        ))}
+      </ul>
+
+      {/* ── The honest sentence for wherever they actually are.
+             ONLY on the joined path. When the gate is closed the sentence IS
+             `gate.message`, and `AutoEditGateNoticeBody` below already renders
+             it verbatim alongside the one right way forward — printing it here
+             too would say the same thing twice in two different boxes. ── */}
+      {gate.allowed && status.detail !== null && (
+        <p
+          data-testid="discord-join-status-detail"
+          className="border-t border-[var(--hairline)] p-3.5 text-body-sm text-themed-muted"
+        >
+          {status.detail}
+        </p>
+      )}
+
+      {/* ── The way forward, when there is one. Renders NOTHING for a member
+             whose channels are open, because there is nothing left to do.
+             `AutoEditGateNoticeBody` brings its own frame, so this wrapper adds
+             only the separating rule and the padding. ── */}
+      {!gate.allowed && (
+        <div
+          data-testid="discord-join-status-detail"
+          className="border-t border-[var(--hairline)] p-3.5"
+        >
+          <AutoEditGateNoticeBody gate={gate} onRetry={onRetry} />
+        </div>
+      )}
+    </section>
+  );
+}

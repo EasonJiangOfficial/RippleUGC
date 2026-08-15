@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { Map, ArrowRight, CheckCircle2, Circle } from "lucide-react";
 import { RoadmapJourneyTrack } from "@/components/community/RoadmapJourneyTrack";
+import { DiscordJoinValuePanel } from "@/components/discord/DiscordJoinValuePanel";
 import { useCreatorOnboardingRoadmap } from "./useCreatorOnboardingRoadmap";
 import { withSpotlight } from "@/lib/spotlight";
 import type { CreatorOnboardingStep, CreatorOnboardingStepId } from "@/lib/creator/onboarding-roadmap-shared";
@@ -73,7 +74,26 @@ export function CreatorOnboardingRoadmapCard({
 
   if (loading || !roadmap) return null;
 
+  // "Complete" = every REQUIRED step is done. The Discord step is required, so
+  // it counts here like any other — EXCEPT while Discord is giving us an
+  // indeterminate answer, when the builder marks it `optional` and drops it
+  // from done/total so an outage cannot strand the card below 100%.
+  //
+  // ⛔ TOMBSTONE: an `outstandingOptional` clause stood here for the few
+  // minutes the Discord step was a permanent product-level "optional". It kept
+  // the card alive past completion so the join prompt could not vanish. The
+  // step is MANDATORY now (owner: "joining discord should just be mandatory
+  // across all creators"), so an unjoined creator is never at `done >= total`
+  // in the first place and the clause guarded nothing. It was REMOVED rather
+  // than left, because a dead branch that resurrects a finished checklist
+  // during an unrelated Discord outage is a bug waiting for its trigger. The
+  // permanent home for the join CTA is /settings, which is always reachable.
   const complete = roadmap.done >= roadmap.total;
+
+  // The Discord row, when it applies to this creator at all. `skipped` means
+  // the membership check is unconfigured on this deployment, in which case
+  // there is nothing to join and the panel must not appear.
+  const discordStep = roadmap.steps.find((s) => s.id === "discord" && !s.skipped) ?? null;
 
   // Self-hide ONLY when the checklist is actually finished.
   //
@@ -117,18 +137,48 @@ export function CreatorOnboardingRoadmapCard({
       ) : (
         <ul className="mt-4 space-y-2">
           {roadmap.steps.filter((s) => !s.skipped).map((step) => (
-            <li key={step.id} className="flex items-start gap-2 text-sm">
+            <li
+              key={step.id}
+              data-testid={`onboarding-step-${step.id}`}
+              data-optional={step.optional === true ? "true" : undefined}
+              className="flex items-start gap-2 text-sm"
+            >
               {step.completed ? (
                 <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-[var(--color-success)]" />
               ) : (
                 <Circle className="mt-0.5 h-4 w-4 shrink-0 text-themed-dim" />
               )}
               <div className="min-w-0 flex-1">
-                <p className={step.completed ? "text-themed-dim line-through" : "text-themed"}>{step.title}</p>
+                <p className={step.completed ? "text-themed-dim line-through" : "text-themed"}>
+                  {step.title}
+                  {/* `optional` here means ONE thing: we could not get a
+                      definitive answer from Discord, so this required step is
+                      not being enforced right now (see the flag's docblock).
+                      It is LABELLED rather than quietly uncounted, because an
+                      unticked row next to "100%" with no explanation reads as a
+                      broken checklist. "Not checked" is the honest word: it
+                      says nothing about whether they joined. Typographic status
+                      per the V2 spec: micro mono caps, no pill, and the word
+                      carries the meaning without the colour. */}
+                  {step.optional === true && (
+                    <span className="ml-2 font-mono text-micro uppercase text-themed-dim">
+                      Not checked
+                    </span>
+                  )}
+                </p>
                 {!step.completed && !compact && (
                   <p className="text-xs text-themed-muted">{step.description}</p>
                 )}
               </div>
+              {/* ⛔ TOMBSTONE: this briefly gave an `optional` step its own
+                  permanent "Join" link, because a permanently-optional step is
+                  never `nextStep` and would have rendered as dead text. The
+                  Discord step is MANDATORY now, so it becomes `nextStep` on its
+                  own and needs no special case; and in the one state where it
+                  IS optional (Discord gave us no usable answer) there is
+                  nothing useful to click anyway — the panel below renders the
+                  honest state and a "Try again". Back to the original rule:
+                  only the next step gets a link. */}
               {!step.completed && roadmap.nextStep?.id === step.id && (
                 <Link
                   href={ctaHref(step)}
@@ -140,6 +190,26 @@ export function CreatorOnboardingRoadmapCard({
             </li>
           ))}
         </ul>
+      )}
+
+      {/* ── THE JOIN STEP'S ARGUMENT, IN PLACE ──────────────────────────────
+          Rendered HERE rather than only behind the step's /settings link,
+          because an OPTIONAL step has to earn its click: a one-line row that
+          links away is how "encouraged" quietly becomes "ignored". The panel
+          carries its own Connect / Join CTA, so the creator never has to leave
+          this surface to act on it.
+
+          Only when the panel can say something TRUE — `roadmap.discord` is
+          resolved server-side and is absent on a fixture or a stale client, and
+          an absent gate must render nothing rather than a guessed state.
+
+          Suppressed in `compact` mode: that placement is a dense sidebar
+          summary, where a four-row panel would dominate the four steps it is
+          meant to sit beside. */}
+      {!compact && discordStep && !discordStep.completed && (
+        <div className="mt-4">
+          <DiscordJoinValuePanel gate={roadmap.discord ?? null} />
+        </div>
       )}
 
       {roadmap.nextStep && !complete && (
