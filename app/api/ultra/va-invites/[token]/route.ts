@@ -12,8 +12,7 @@ import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import {
   EFFECTIVE_PLAN_SELECT,
-  effectivePlan,
-  isProTierPlan,
+  isProTierFeatureEligible,
   type EffectivePlanUser,
 } from "@/lib/plan";
 import { hashInviteToken } from "@/lib/va/invite-token";
@@ -41,8 +40,13 @@ export async function GET(
   // and MAX). NOT the raw column — 135 of production's 140 MAX rows are
   // trial-created and a lapsed trial still STORES `MAX` while resolving to FREE,
   // so a raw read would keep an expired trial's invite live.
-  const creatorStillEntitled = isProTierPlan(
-    effectivePlan(invite.creator as EffectivePlanUser),
+  //
+  // isProTierFeatureEligible, NOT a raw isProTierPlan(effectivePlan(...)) check
+  // (2026-08-15 fix): effectivePlan resolves an ACTIVE trial to MAX too, and a
+  // free-trial user is not entitled to a real human VA — see that predicate's
+  // docblock (lib/plan-entitlement.ts).
+  const creatorStillEntitled = isProTierFeatureEligible(
+    invite.creator as EffectivePlanUser,
   );
 
   return NextResponse.json({
