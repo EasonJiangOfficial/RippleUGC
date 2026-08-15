@@ -87,6 +87,7 @@
  */
 
 import { resolveYouTubeTitle } from "@/lib/planner/youtube-title";
+import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowLeft,
@@ -97,6 +98,7 @@ import {
   Hash,
   Layers,
   Loader2,
+  Scissors,
   Sparkles,
   Type as TypeIcon,
   UploadCloud,
@@ -144,7 +146,12 @@ import { MAX_INGREDIENTS_PER_REQUEST } from "@/lib/editor/ingredients";
 import { PremiumRailControl } from "@/components/posts/composer/PremiumRailControl";
 import { usePremiumRailGate } from "@/components/posts/composer/use-premium-rail-gate";
 import { PREMIUM_RAIL_OPT_IN_DEFAULT } from "@/lib/plan/publish-routing";
-import { creditsLabel } from "@/lib/plan/cost-copy";
+import {
+  EDIT_PLAN_GATE_SHORT,
+  EDIT_UNIT_SHORT,
+  creditsLabel,
+  trialEditsShort,
+} from "@/lib/plan/cost-copy";
 import { evaluatePremiumRailOffer } from "@/lib/plan/premium-rail";
 // The ONE way out of a credit wall. NOT a hand-rolled `/credits` link: this
 // preflights `GET /api/credits/packs` and refuses to navigate when nothing is
@@ -1270,6 +1277,87 @@ export function NewVideoComposer({
     [flowOptions],
   );
 
+  /**
+   * ⛳ THE EDIT DOOR (owner, 2026-08-14: *"add a block for editing it"* … *"for
+   * sending it off to the editro"*).
+   *
+   * ═══ WHICH OF THE THREE EDITING SYSTEMS THIS ROUTES TO, AND WHY ═══════════
+   * `EditRequest` — THE MARKETPLACE. A creator raises a request, it goes to the
+   * editor pool, an editor claims it, credits are charged and refunded on a
+   * timer if nobody delivers. That is "sending it off to the editor" in the
+   * owner's words, and it is the only one of the three a CREATOR can start:
+   *   • `EditTask` is the INTERNAL queue/pool. It is created and claimed on the
+   *     editor side; a creator has no verb for it.
+   *   • `ScheduledPost.editedByUserId` is ASSIGNMENT — stamping which member of
+   *     your own org owns an edit that already exists on a planner row. There
+   *     is nothing to "send off"; the row is already yours.
+   *
+   * ═══ IT IS A DOOR ONTO AN EXISTING FLOW, NOT A FOURTH ONE ═════════════════
+   * The reachable entry point for an `EditRequest` from the composer is the
+   * PLAN path's `assets` step: stage the material, and `handleFinish` calls
+   * `sendToEditor`. So this card starts the Plan path with the editor opt-in
+   * ALREADY MADE, exactly as `PostEditRequestPanel` does in the slideout — its
+   * `autoEdit` defaults ON there for the identical reason, verbatim: *"the
+   * creator got in by pressing a button that says 'Send this to an editor', so
+   * the opt-in already happened."*
+   *
+   * ⚠️ IT CANNOT SKIP STRAIGHT TO `assets`, AND THAT IS NOT LAZINESS. A
+   * reference video is a HARD precondition for an edit request (Q12.3, the
+   * `NO_REFERENCE_VIDEO` blocker in `evaluateEditRequestReadiness` — the same
+   * predicate `POST /api/editing/requests` runs), and the campaign scopes
+   * everything after it. Jumping the creator past either would land them on a
+   * screen whose Submit can never enable.
+   */
+  const startEditPath = useCallback(() => {
+    setAutoEdit(true);
+    startPath("plan");
+  }, [startPath]);
+
+  /**
+   * The editing gate, fetched when the composer OPENS rather than when the
+   * `assets` step mounts, because the fork screen now has to say what an edit
+   * costs before the creator has chosen anything.
+   *
+   * `loadEditGate` is idempotent (`gateFetchedRef`), so this does not race or
+   * duplicate the assets step's own call — it just wins it. Skipped entirely
+   * for a tier with no editing: there is no price to quote and no request to
+   * make, so the request would be pure waste.
+   */
+  useEffect(() => {
+    if (editingAvailable === false) return;
+    void loadEditGate();
+  }, [editingAvailable, loadEditGate]);
+
+  /**
+   * ⛳ WHAT THE EDIT CARD SAYS, PER TIER — and none of the four branches
+   * renders a figure the account could not actually be charged.
+   *
+   *   metered (PRO/MAX)  the price, in its unit: `4 credits per video`. From
+   *                      `EDIT_UNIT_SHORT`, i.e. `priceCredits("EDIT")`, the
+   *                      same table the request debits — never a literal 4, and
+   *                      never per-platform (an edit does not multiply with
+   *                      fan-out; see lib/plan/cost-copy.ts).
+   *   trial              NO credit figure. A trialing creator is not
+   *                      credit-metered at all (owner, 2026-08-13: *"just dont
+   *                      even do credits for the trial"*) but DOES have a
+   *                      finite subsidised-edit budget, so that budget is the
+   *                      honest thing in the price's place.
+   *   LITE / FREE        no editing on the tier. Handled by `editPlanGated`
+   *                      below, which turns the card into a route to /pricing
+   *                      rather than a door into a flow that would refuse them.
+   *   ADMIN / unknown    nothing. Silence beats a number that is not true, and
+   *                      the slot's reserved height means the row does not jump
+   *                      when the gate lands.
+   */
+  const editPlanGated =
+    editingAvailable === false || editGate?.planEligible === false;
+  const editCardNote = useMemo(() => {
+    if (editPlanGated) return EDIT_PLAN_GATE_SHORT;
+    if (!editGate) return null;
+    if (editGate.creditMetered) return EDIT_UNIT_SHORT;
+    return trialEditsShort(editGate.trialEditsRemaining ?? null);
+  }, [editPlanGated, editGate]);
+
   // ─── The fork (step 0) ────────────────────────────────────────────────────
 
   /**
@@ -1427,8 +1515,24 @@ export function NewVideoComposer({
             moved BEHIND Plan in 2026-08 (owner: *"there should be an option to
             bulk or single plan videos when you get onto the flow"*) precisely
             so this screen did not have to grow a third name that could collide
-            with one of those. */}
-        <div className="mt-6 grid gap-3 sm:mt-8 sm:grid-cols-2 sm:gap-4">
+            with one of those.
+
+            ⛳ THE THIRD CARD (owner, 2026-08-14) OBEYS THE SAME RULE: "Edit" /
+            "I need it edited" shares no word with either existing selector, so
+            no walk test silently reroutes. All three are a one-word verb plus
+            a first-person clause of the same length — that symmetry is what
+            makes the new one read as a peer rather than an addition.
+
+            ⚠️ THREE-ACROSS IS ONE JUMP, 1 → 3, NEVER 1 → 2 → 3. `sm:grid-cols-2`
+            with three children puts a full-width orphan under a pair at every
+            width between 640px and the next breakpoint, which is exactly the
+            "let the grid do whatever it does" outcome. Stacked below `sm`
+            (verified reasoning at 390px: one column, no horizontal scroll, each
+            card full width), three equal columns from `sm` up. `items-stretch`
+            is the grid default, so the three cards share a height and the
+            reserved note slot keeps their three text baselines aligned even
+            though only one of them carries a price. */}
+        <div className="mt-6 grid gap-3 sm:mt-8 sm:grid-cols-3 sm:gap-4">
           <PathCard
             icon={<UploadCloud className="h-6 w-6" />}
             title="Post"
@@ -1440,6 +1544,33 @@ export function NewVideoComposer({
             title="Plan"
             subtitle="I need to plan it"
             onClick={() => setFork("plan-count")}
+          />
+          {/* ⛳ SENDING IT OFF TO AN EDITOR — the `EditRequest` marketplace.
+              See `startEditPath` for which of the three editing systems this
+              is and why, and for why it starts the Plan flow rather than
+              jumping to its `assets` step.
+
+              A TIER WITHOUT EDITING GETS A ROUTE, NOT A REFUSAL. Rendering the
+              button would open a Plan flow whose `assets` step is omitted for
+              exactly that tier — the creator would walk four screens and never
+              find the thing they clicked for, which is the dead end this must
+              not be. Hiding it teaches nothing. So it becomes a link to
+              /pricing carrying the reason, which is what
+              `PostEditRequestPanel`'s plan gate already does in sentences. */}
+          <PathCard
+            icon={<Scissors className="h-6 w-6" />}
+            title="Edit"
+            subtitle="I need it edited"
+            note={
+              editCardNote && (
+                <PathCardNote tone={editPlanGated ? "gate" : "cost"}>
+                  {editCardNote}
+                </PathCardNote>
+              )
+            }
+            {...(editPlanGated
+              ? { href: "/pricing" }
+              : { onClick: startEditPath })}
           />
         </div>
       </div>
@@ -1807,29 +1938,126 @@ export function NewVideoComposer({
 
 // ─── Step 0 card ────────────────────────────────────────────────────────────
 
-function PathCard({
+/**
+ * ═══ THE SHARED SHELL, SO THREE CARDS STAY ONE COMPOSITION ═════════════════
+ * Extracted when the screen grew a third option (owner, 2026-08-14: *"add a
+ * block for editing it … for sending it off to the editro"*), because the
+ * Edit card is sometimes a LINK (an ineligible tier is sent to /pricing rather
+ * than into a flow that would refuse it) and sometimes a BUTTON. Forking the
+ * class string would be the fastest way for the "bolted-on extra" to look like
+ * one.
+ *
+ * ⛳ DEPTH IS STRUCTURAL NOW, NOT ATMOSPHERIC. This was `rounded-2xl` +
+ * `hover:shadow-lg` + a lift — all three retired by
+ * `docs/design/ripple-v2-visual-spec.md` ("Radius: 0 everywhere … Depth is
+ * structural, never atmospheric … interactive cards sharpen to `border` weight
+ * and take a `inset 0 2px 0` Klein edge on hover. No lift, no shadow"). All
+ * THREE cards move together: a third card in the new language beside two in
+ * the old would read as the bolted-on extra this screen must not have.
+ *
+ * ⚠️ PADDING IS TIGHTER THAN IT WAS (px-6 → px-4/sm:px-5) BECAUSE THE ROW IS
+ * THREE WIDE NOW. At the `sm` breakpoint three cards inside `max-w-3xl` are
+ * ~200px each; the old 24px side padding left ~150px for a 17-character
+ * subtitle, which wrapped on the longest one and broke the row's rhythm.
+ */
+const PATH_CARD_CLASS =
+  "group flex h-full flex-col items-center gap-2 border border-themed bg-white px-4 py-7 text-center transition-[border-color,box-shadow,color] duration-state ease-state hover:border-[var(--color-primary)] hover:shadow-[inset_0_2px_0_var(--color-primary)] focus:outline-none focus-visible:ring-2 focus-visible:ring-[color-mix(in_srgb,var(--color-primary)_60%,transparent)] sm:px-5 sm:py-8 dark:bg-white/[0.04] dark:hover:bg-white/[0.07]";
+
+function PathCardBody({
   icon,
   title,
   subtitle,
-  onClick,
+  note,
 }: {
   readonly icon: React.ReactNode;
   readonly title: string;
   readonly subtitle: string;
-  readonly onClick: () => void;
+  readonly note?: React.ReactNode;
 }) {
   return (
-    <button
-      type="button"
-      onClick={onClick}
-      className="group flex flex-col items-center gap-2 rounded-2xl border border-themed bg-white px-6 py-8 text-center transition-all hover:-translate-y-0.5 hover:border-[var(--color-primary)] hover:shadow-lg focus:outline-none focus-visible:ring-2 focus-visible:ring-[color-mix(in_srgb,var(--color-primary)_60%,transparent)] dark:bg-white/[0.04] dark:hover:bg-white/[0.07]"
-    >
-      <span className="text-themed-muted transition-colors group-hover:text-[var(--color-primary)]">
+    <>
+      <span className="text-themed-muted transition-colors duration-state ease-state group-hover:text-[var(--color-primary)]">
         {icon}
       </span>
       <span className="text-base font-semibold text-themed">{title}</span>
       <span className="text-sm text-themed-muted">{subtitle}</span>
+      {/*
+        ⚠️ THE SLOT IS ALWAYS PRESENT, EVEN WHEN EMPTY, AND THAT IS THE LAYOUT.
+        Only one of the three cards costs money, so only one carries a note.
+        Reserving the row on all three keeps the icons, titles and subtitles on
+        the same three baselines across the row instead of letting the priced
+        card push its neighbours out of alignment — and it stops the row
+        jumping when the editing gate resolves after mount. `mt-auto` pins the
+        note to the bottom edge so an unusually long one grows downward into
+        the card's own padding rather than shoving the title up.
+      */}
+      <span className="mt-auto flex min-h-[18px] items-end pt-1.5">{note}</span>
+    </>
+  );
+}
+
+function PathCard({
+  icon,
+  title,
+  subtitle,
+  note,
+  onClick,
+  href,
+}: {
+  readonly icon: React.ReactNode;
+  readonly title: string;
+  readonly subtitle: string;
+  /** The price, the trial budget, or the tier gate. Rendered by `PathCardNote`. */
+  readonly note?: React.ReactNode;
+  readonly onClick?: () => void;
+  /**
+   * Renders the card as a LINK instead of a button. Used for the one state
+   * where starting the flow would be a dead end — see the Edit card.
+   */
+  readonly href?: string;
+}) {
+  const body = (
+    <PathCardBody icon={icon} title={title} subtitle={subtitle} note={note} />
+  );
+  if (href) {
+    return (
+      <Link href={href} className={PATH_CARD_CLASS}>
+        {body}
+      </Link>
+    );
+  }
+  return (
+    <button type="button" onClick={onClick} className={PATH_CARD_CLASS}>
+      {body}
     </button>
+  );
+}
+
+/**
+ * The card's cost/availability line — the spec's status recipe at card scale:
+ * a 7px square plus a micro mono caps label, never a filled pill, radius 0.
+ * The same register `CostMark` uses at the controls that actually spend, so a
+ * creator meets one visual language for "this costs something" throughout.
+ *
+ * `tone="gate"` is for a tier that has no editing: muted rather than coloured,
+ * because it is a fact about the plan and not a warning about this action.
+ */
+function PathCardNote({
+  children,
+  tone = "cost",
+}: {
+  readonly children: React.ReactNode;
+  readonly tone?: "cost" | "gate";
+}) {
+  const color = tone === "gate" ? "text-themed-dim" : "text-themed-muted";
+  return (
+    <span
+      data-testid="path-card-note"
+      className={`inline-flex items-center gap-1.5 ${color}`}
+    >
+      <span aria-hidden className="h-[7px] w-[7px] shrink-0 bg-current" />
+      <span className="font-mono text-micro uppercase">{children}</span>
+    </span>
   );
 }
 

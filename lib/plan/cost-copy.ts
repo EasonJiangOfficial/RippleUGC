@@ -102,13 +102,19 @@ export function premiumPostUnitNote(platformCount: number): string {
 }
 
 /**
+ * The SHORT unit line for an edit — for a card or a chip, where the full
+ * sentence would wrap to three lines. Same words, same source, truncated at
+ * the clause boundary rather than reworded, so the card and the control that
+ * follows it cannot drift into saying two different things.
+ */
+export const EDIT_UNIT_SHORT = `${creditsLabel(EDIT_UNIT_CREDITS)} per video`;
+
+/**
  * THE UNIT LINE for an edit. States the per-VIDEO unit outright, because "4
  * credits" next to a platform picker reads as per-platform to anyone who has
  * just been quoted a per-platform price two screens earlier.
  */
-export const EDIT_UNIT_NOTE = `${creditsLabel(
-  EDIT_UNIT_CREDITS,
-)} per video, however many platforms it goes to`;
+export const EDIT_UNIT_NOTE = `${EDIT_UNIT_SHORT}, however many platforms it goes to`;
 
 /**
  * The sentence that keeps the free rail free. Re-exported, not restated — see
@@ -159,6 +165,24 @@ export function shortfallNote(
  * `null` when the creator is not trial-funded, so the caller falls through to
  * the metered or the silent branch.
  */
+/**
+ * The card-sized twin of {@link trialEditsNote} — the same three outcomes in
+ * the space a micro label has. `null` for a creator who is not trial-funded.
+ */
+export function trialEditsShort(trialEditsRemaining: number | null): string | null {
+  if (trialEditsRemaining == null) return null;
+  if (trialEditsRemaining <= 0) return "No free edits left";
+  return `Free on your trial: ${trialEditsRemaining} left`;
+}
+
+/**
+ * What a creator on a tier WITHOUT editing is told, where a price would go.
+ * Names the tiers rather than saying "unavailable", so the card teaches the
+ * rule in one read instead of being a door that does not open —
+ * `PostEditRequestPanel`'s plan gate already says this in full sentences.
+ */
+export const EDIT_PLAN_GATE_SHORT = "On Pro and Max";
+
 export function trialEditsNote(trialEditsRemaining: number | null): string | null {
   if (trialEditsRemaining == null) return null;
   if (trialEditsRemaining <= 0) {
