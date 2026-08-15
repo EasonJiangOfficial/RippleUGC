@@ -128,6 +128,7 @@ import {
   sendCreatorRequestReturnedEmail,
   sendEditorClaimConfirmedEmail,
   sendEditorClaimReturnedEmail,
+  sendEditorRevisionRequestedEmail,
 } from "@/lib/editor/request-emails";
 
 /**
@@ -447,6 +448,78 @@ export async function notifyEditorClaimReturned(
       title: label,
       cancelled: opts.cancelled,
       reclaimStamp: opts.reclaimStamp,
+      marketplacePath: EDITOR_MARKETPLACE_PATH,
+    }).catch(() => undefined);
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * "THE CREATOR ASKED FOR CHANGES" — the remake alert (owner, 2026-08-14:
+ * *"revisions dont cost money for editors so yes unlimited free revisions"*).
+ *
+ * ⚠️ THE `emailOnNewJobs` OPT-OUT DOES NOT APPLY HERE, AND MUST NOT BE ADDED.
+ * That flag gates exactly one sender — `sendEditorJobAvailableEmail`, the
+ * fan-out advertising work nobody has taken yet. This is a 1:1 message about a
+ * job the recipient ALREADY HOLDS and whose clock is running again, which puts
+ * it in the same class as `notifyEditorClaimConfirmed` and
+ * `notifyEditorClaimReturned`. Neither of those consults the flag, and gating
+ * this one on it would let an editor opt out of learning that their delivered
+ * work was rejected.
+ *
+ * `revisionNumber` is what makes the dedupe key unique per round. There is no
+ * cap on rounds, so "the creator asked for changes" is an event that can
+ * legitimately recur on the same request indefinitely; keying on the request
+ * alone would deliver round 2 and silently swallow every round after it.
+ *
+ * A null `editorUserId` is a real state (the row's editor account was deleted —
+ * `EditRequest.editor` is SetNull), and it is a no-op rather than a failure:
+ * there is nobody to tell, and the revision is still recorded.
+ */
+export async function notifyEditorRevisionRequested(
+  editRequestId: string,
+  editorUserId: string | null,
+  opts: {
+    revisionNumber: number;
+    note: string;
+    deliveryDeadlineAt: Date | null;
+  },
+): Promise<boolean> {
+  if (!editorUserId) return false;
+  try {
+    const row = await prisma.editRequest.findUnique({
+      where: { id: editRequestId },
+      select: {
+        title: true,
+        caption: true,
+        creatorUserId: true,
+        creator: { select: { name: true } },
+      },
+    });
+    if (!row) return false;
+    const label = row.title || row.caption || "an edit request";
+    const res = await createNotification({
+      userId: editorUserId,
+      type: "EDITOR_REVISION_REQUESTED",
+      title: "Changes requested on your cut",
+      // The creator's own words, so the editor can act without opening
+      // anything. Truncated for the inbox row; the email carries it in full.
+      body: truncate(`${label}: ${opts.note}`, 200),
+      linkUrl: EDITOR_MARKETPLACE_PATH,
+      dedupeKey: `editor-revision-requested:${editRequestId}:${opts.revisionNumber}`,
+      skipEmail: true,
+    });
+    await sendEditorRevisionRequestedEmail({
+      editRequestId,
+      editorUserId,
+      creatorUserId: row.creatorUserId,
+      creatorName: row.creator?.name ?? null,
+      title: label,
+      revisionNumber: opts.revisionNumber,
+      note: opts.note,
+      deliveryDeadlineAt: opts.deliveryDeadlineAt,
       marketplacePath: EDITOR_MARKETPLACE_PATH,
     }).catch(() => undefined);
     return res.ok;

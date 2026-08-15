@@ -117,6 +117,7 @@ const handlers = {
   onDownload: vi.fn(async () => {}),
   onAddToPlanner: vi.fn(async () => {}),
   onWithdraw: vi.fn(async () => {}),
+  onRequestRevision: vi.fn(async () => {}),
   onStartSending: vi.fn(),
 };
 
@@ -132,6 +133,7 @@ function renderQueue(
       onDownload={handlers.onDownload}
       onAddToPlanner={handlers.onAddToPlanner}
       onWithdraw={handlers.onWithdraw}
+      onRequestRevision={handlers.onRequestRevision}
       onStartSending={handlers.onStartSending}
       canMutate={over.canMutate ?? true}
     />,
@@ -324,6 +326,139 @@ describe("the detail", () => {
   });
 });
 
+describe("the remake loop", () => {
+  const deliveredDto = (over: Partial<CreatorRequestDto> = {}) =>
+    dto({ id: "req_1", state: "DELIVERED", hasDelivery: true, ...over });
+
+  it("sends feedback back through the page's handler", async () => {
+    renderQueue([deliveredDto()]);
+    await userEvent.click(screen.getByTestId("queue-block"));
+
+    await userEvent.click(await screen.findByTestId("queue-open-remake"));
+    await userEvent.type(
+      screen.getByTestId("queue-remake-note"),
+      "Cut the last 3 seconds.",
+    );
+    await userEvent.click(screen.getByTestId("queue-submit-remake"));
+
+    expect(handlers.onRequestRevision).toHaveBeenCalledWith(
+      "req_1",
+      "Cut the last 3 seconds.",
+    );
+  });
+
+  it("will not send an empty note", async () => {
+    renderQueue([deliveredDto()]);
+    await userEvent.click(screen.getByTestId("queue-block"));
+    await userEvent.click(await screen.findByTestId("queue-open-remake"));
+
+    // Blank, and whitespace-only, are both inert.
+    expect(screen.getByTestId("queue-submit-remake")).toBeDisabled();
+    await userEvent.type(screen.getByTestId("queue-remake-note"), "   ");
+    expect(screen.getByTestId("queue-submit-remake")).toBeDisabled();
+    expect(handlers.onRequestRevision).not.toHaveBeenCalled();
+  });
+
+  it("says revisions are free and never implies a cap", async () => {
+    renderQueue([
+      deliveredDto({
+        revisions: [
+          { id: "r3", revisionNumber: 3, note: "Third", createdAt: "2026-08-09T00:00:00.000Z" },
+        ],
+        revisionCount: 3,
+      }),
+    ]);
+    await userEvent.click(screen.getByTestId("queue-block"));
+    await userEvent.click(await screen.findByTestId("queue-open-remake"));
+
+    const form = screen.getByTestId("queue-remake-form");
+    expect(form.textContent).toMatch(/free/i);
+    expect(form.textContent).toMatch(/no limit/i);
+    // Nothing anywhere in the detail may read as "N of M" or "last round".
+    const detail = screen.getByTestId("queue-detail").textContent ?? "";
+    expect(detail).not.toMatch(/\bof 3 revisions\b|final round|last revision|revisions? left/i);
+  });
+
+  it("is still offered on a cut already added to the planner", async () => {
+    // A creator who filed a cut and then watched it back is exactly the person
+    // who wants another round; the endpoint only cares that it is DELIVERED.
+    renderQueue([deliveredDto({ addedScheduledPostId: "post_9" })]);
+    await userEvent.click(screen.getByTestId("queue-block"));
+    expect(await screen.findByTestId("queue-open-remake")).toBeTruthy();
+  });
+
+  it("is not offered on a job with no delivered cut", async () => {
+    renderQueue([dto({ id: "req_1", state: "CLAIMED" })]);
+    await userEvent.click(screen.getByTestId("queue-block"));
+    await screen.findByTestId("queue-detail");
+    expect(screen.queryByTestId("queue-open-remake")).toBeNull();
+  });
+});
+
+describe("the revision history", () => {
+  function withRounds(n: number, sent: number = n): CreatorRequestDto {
+    // Newest first, exactly as the server orders it.
+    const revisions = Array.from({ length: sent }, (_, i) => {
+      const num = n - i;
+      return {
+        id: `r${num}`,
+        revisionNumber: num,
+        note: `Round ${num} notes`,
+        createdAt: `2026-08-${String(Math.min(num, 28)).padStart(2, "0")}T00:00:00.000Z`,
+      };
+    });
+    return dto({
+      id: "req_1",
+      state: "DELIVERED",
+      hasDelivery: true,
+      revisions,
+      revisionCount: n,
+    });
+  }
+
+  it("shows nothing at all when there have been no rounds", async () => {
+    renderQueue([dto({ id: "req_1", state: "DELIVERED", hasDelivery: true })]);
+    await userEvent.click(screen.getByTestId("queue-block"));
+    await screen.findByTestId("queue-detail");
+    expect(screen.queryByTestId("queue-revision-history")).toBeNull();
+  });
+
+  it("renders a 20-round history sanely: newest first, older folded away", async () => {
+    // The owner's ruling is unlimited, so this is the case that must not
+    // degrade. 20 rounds happened; the server sent the 10 most recent.
+    renderQueue([withRounds(20, 10)]);
+    await userEvent.click(screen.getByTestId("queue-block"));
+
+    const history = await screen.findByTestId("queue-revision-history");
+    // The true total, not the number that fitted in the payload.
+    expect(history.textContent).toMatch(/Changes you asked for \(20\)/);
+
+    // The newest round leads.
+    const firstRound = within(history).getAllByText(/Round \d+ /)[0]!;
+    expect(firstRound.textContent).toMatch(/Round 20 /);
+
+    // The rest collapse into a native disclosure rather than a wall of text.
+    const older = within(history).getByTestId("queue-revision-older");
+    expect(older.tagName).toBe("DETAILS");
+    expect(older.textContent).toMatch(/Show 7 earlier rounds/);
+
+    // And the gap between "sent" and "happened" is stated, never hidden.
+    expect(
+      within(history).getByTestId("queue-revision-truncated").textContent,
+    ).toMatch(/Showing the 10 most recent of 20/);
+  });
+
+  it("does not fold anything away when there are only a few rounds", async () => {
+    renderQueue([withRounds(2)]);
+    await userEvent.click(screen.getByTestId("queue-block"));
+
+    const history = await screen.findByTestId("queue-revision-history");
+    expect(within(history).queryByTestId("queue-revision-older")).toBeNull();
+    expect(within(history).queryByTestId("queue-revision-truncated")).toBeNull();
+    expect(history.textContent).toMatch(/Changes you asked for \(2\)/);
+  });
+});
+
 describe("under 'view as' impersonation", () => {
   it("explains why the mutations are unavailable instead of rendering 403 buttons", async () => {
     renderQueue([dto({ id: "req_1", state: "AVAILABLE" })], { canMutate: false });
@@ -346,6 +481,19 @@ describe("under 'view as' impersonation", () => {
     expect(await screen.findByTestId("queue-download")).toBeTruthy();
     expect(screen.queryByTestId("queue-add-to-planner")).toBeNull();
     expect(screen.getByTestId("queue-add-readonly").textContent).toMatch(
+      /viewing this account/i,
+    );
+  });
+
+  it("explains why a remake cannot be asked for, rather than offering the form", async () => {
+    renderQueue([dto({ id: "req_1", state: "DELIVERED", hasDelivery: true })], {
+      canMutate: false,
+    });
+    await userEvent.click(screen.getByTestId("queue-block"));
+
+    await screen.findByTestId("queue-detail");
+    expect(screen.queryByTestId("queue-open-remake")).toBeNull();
+    expect(screen.getByTestId("queue-remake-readonly").textContent).toMatch(
       /viewing this account/i,
     );
   });

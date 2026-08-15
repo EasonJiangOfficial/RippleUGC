@@ -246,16 +246,28 @@ describe("Discord trending-drops schema spine (U1)", () => {
   });
 
   describe("apply order", () => {
-    it("sorts after every existing migration (directory-name/lexicographic order)", () => {
+    it("sorts after every migration that existed before it", () => {
+      // ⚠️ THIS USED TO ASSERT "I AM THE LAST DIRECTORY", which pinned the
+      // whole tree rather than this migration: every later migration broke it
+      // (20260816090000_edit_request_revision was the first). What this
+      // migration actually needs is that nothing it depends on applies AFTER
+      // it, so compare against its predecessors and ignore its successors.
+      const SELF = "20260815130000_discord_trending_drops_spine";
       const dirs = readdirSync(path.join(PRISMA_DIR, "migrations"), {
         withFileTypes: true,
       })
         .filter((d) => d.isDirectory())
         .map((d) => d.name)
+        .filter((n) => /^\d{14}_/.test(n))
         .sort();
-      expect(dirs[dirs.length - 1]).toBe(
-        "20260815130000_discord_trending_drops_spine",
-      );
+
+      expect(dirs).toContain(SELF);
+      const earlier = dirs.slice(0, dirs.indexOf(SELF));
+      // Not vacuous: this migration is not the first in the tree.
+      expect(earlier.length).toBeGreaterThan(0);
+      for (const name of earlier) {
+        expect(name.slice(0, 14) < SELF.slice(0, 14)).toBe(true);
+      }
     });
   });
 });

@@ -205,6 +205,34 @@ export function AutoEditPageView({
     [load, toast, withBusy],
   );
 
+  /**
+   * Reject a delivered cut and ask for a remake. PATCH on the request itself
+   * (app/api/editing/requests/[id]/route.ts) — no new endpoint, and no credit
+   * call anywhere on the path, because a revision is free.
+   */
+  const handleRequestRevision = useCallback(
+    (requestId: string, note: string) =>
+      withBusy(requestId, async () => {
+        try {
+          const res = await fetch(`/api/editing/requests/${requestId}`, {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ note }),
+          });
+          const body = await safeJson<{ error?: string; revisionNumber?: number }>(res);
+          if (!res.ok) {
+            toast.error(body?.error ?? "Couldn't send that back to the editor.");
+            return;
+          }
+          toast.success("Sent back to your editor with your notes.");
+          await load();
+        } catch {
+          toast.error("Couldn't send that back to the editor.");
+        }
+      }),
+    [load, toast, withBusy],
+  );
+
   if (!loaded) {
     return (
       <div className="flex items-center justify-center py-24">
@@ -282,6 +310,7 @@ export function AutoEditPageView({
           onDownload={handleDownload}
           onAddToPlanner={handleAddToPlanner}
           onWithdraw={handleWithdraw}
+          onRequestRevision={handleRequestRevision}
           onStartSending={() => setTab("send")}
           canMutate={!impersonating}
         />

@@ -1,6 +1,34 @@
 /**
+ * PATCH  /api/editing/requests/[id] — the creator REJECTS a delivered cut with
+ *                                     feedback and asks for a remake.
  * DELETE /api/editing/requests/[id] — the creator withdraws an UNCLAIMED
- * request and is refunded.
+ *                                     request and is refunded.
+ *
+ * ═══ WHY PATCH LIVES HERE AND NOT AT /revision ═════════════════════════════
+ * `lib/community/impersonation-route-classes.ts` is a strict bijection against
+ * the on-disk `app/api/**\/route.ts` files, so a new route file is a new entry
+ * plus a guard-test update. This operation mutates THIS request (its status,
+ * its delivery fields) and is the only PATCH the resource has, so it belongs on
+ * the resource rather than in a sub-route created to avoid sharing a file. No
+ * new route file, no bijection change.
+ *
+ * ═══ THE REMAKE (owner, 2026-08-14) ════════════════════════════════════════
+ * *"revisions dont cost money for editors so yes unlimited free revisions"*.
+ * All the logic is `requestEditRevision` (lib/editor/requests.ts): one
+ * transaction that records the feedback, keeps the rejected cut, and flips
+ * DELIVERED → CLAIMED with the SAME editor on a fresh delivery deadline. This
+ * route adds session resolution, a rate limit, and the editor notification.
+ *
+ * ⚠️ NO CAP IS ENFORCED OR IMPLIED ANYWHERE ON THIS PATH. The rate limit below
+ * is an ABUSE bound (how fast), never a revision bound (how many) — it is the
+ * same 30/60s the withdraw path carries, and a creator who legitimately wants a
+ * twentieth round gets it.
+ *
+ * ⚠️ NO CREDIT CALL, ON PURPOSE. A revision is free, and that is already
+ * guaranteed by `editRequestChargeKey` being spent at create time and by
+ * `EditorEarning.editRequestId` being @unique — see the domain function's
+ * docblock. Adding a "don't charge" branch here would be a third opinion beside
+ * two constraints that already decide.
  *
  * All the logic is `cancelEditRequestByCreator` (lib/editor/requests.ts): an
  * atomic CAS on (id, creatorUserId, status=AVAILABLE, editorUserId=null)
@@ -15,10 +43,75 @@
  * with an editor-compensation question attached, not a widened `where`.
  */
 import { NextRequest, NextResponse } from "next/server";
-import { routeHandler } from "@/lib/api/json-boundary";
+import { z } from "zod";
+import { routeHandler, parseJsonBody } from "@/lib/api/json-boundary";
 import { checkRateLimit } from "@/lib/rate-limit";
 import { requireCreatorWithPlan } from "@/lib/editor/creator-session";
-import { cancelEditRequestByCreator } from "@/lib/editor/requests";
+import {
+  EDIT_REVISION_NOTE_MAX,
+  cancelEditRequestByCreator,
+  requestEditRevision,
+} from "@/lib/editor/requests";
+import { notifyEditorRevisionRequested } from "@/lib/editor/notifications";
+
+const revisionSchema = z.object({
+  /**
+   * REQUIRED and non-blank. A remake with no instruction is an editor being
+   * told to guess; the domain layer refuses it too, so this is the friendliest
+   * of the two checks rather than the only one.
+   */
+  note: z.string().trim().min(1).max(EDIT_REVISION_NOTE_MAX),
+});
+
+async function patchHandler(
+  req: NextRequest,
+  ctx: { params: Promise<{ id: string }> },
+) {
+  const { userId, error } = await requireCreatorWithPlan();
+  if (error) return error;
+
+  const { id } = await ctx.params;
+
+  // An ABUSE bound, not a revision bound — see the module docblock. Matches the
+  // withdraw path's shape below.
+  const rl = await checkRateLimit(`edit-request-revision:${userId}`, {
+    maxRequests: 30,
+    windowSec: 60,
+  });
+  if (!rl.allowed) {
+    return NextResponse.json(
+      { error: "Too many requests. Please slow down." },
+      { status: 429 },
+    );
+  }
+
+  const parsed = revisionSchema.safeParse(await parseJsonBody(req));
+  if (!parsed.success) {
+    return NextResponse.json(
+      { error: "Tell the editor what to change before asking for a remake." },
+      { status: 400 },
+    );
+  }
+
+  const result = await requestEditRevision(id, userId!, parsed.data.note);
+  if (!result.ok) {
+    return NextResponse.json({ error: result.message }, { status: result.status });
+  }
+
+  // Best-effort and OUTSIDE the transaction, exactly as `deliverEditRequest`
+  // treats its creator notification: the revision is committed and must not be
+  // rolled back because an inbox write or an outbox insert failed.
+  await notifyEditorRevisionRequested(id, result.editorUserId, {
+    revisionNumber: result.revisionNumber,
+    note: parsed.data.note,
+    deliveryDeadlineAt: result.deliveryDeadlineAt,
+  }).catch(() => undefined);
+
+  return NextResponse.json({
+    ok: true,
+    revisionNumber: result.revisionNumber,
+  });
+}
 
 async function deleteHandler(
   _req: NextRequest,
@@ -53,6 +146,11 @@ async function deleteHandler(
     refundedCredits: result.refundedCredits,
   });
 }
+
+export const PATCH = routeHandler(
+  "editing/requests/[id] PATCH",
+  patchHandler,
+);
 
 export const DELETE = routeHandler(
   "editing/requests/[id] DELETE",

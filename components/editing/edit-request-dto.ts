@@ -106,6 +106,25 @@ export interface CreatorRequestDto {
    */
   autoEdit?: boolean;
   /**
+   * The remake rounds on this job, NEWEST FIRST, capped at
+   * `MAX_REVISIONS_ON_THE_WIRE` (lib/editor/creator-requests.ts).
+   *
+   * Optional for the cross-deploy reason described on `autoEdit`; absent reads
+   * as "no rounds", which is what every pre-2026-08-14 row genuinely has.
+   */
+  revisions?: Array<{
+    id: string;
+    revisionNumber: number;
+    note: string;
+    createdAt: string;
+  }>;
+  /**
+   * The TRUE number of rounds, which may exceed `revisions.length`. That gap is
+   * the whole reason both fields are sent: revisions are unlimited, the payload
+   * is not, and the page must not imply a cap it invented by truncating.
+   */
+  revisionCount?: number;
+  /**
    * The planner row this request was raised FROM, or null when it was raised
    * standalone. The same `EditRequest.scheduledPostId` that
    * `ScheduledPost.plannedEditRequests` is the reverse of — see the field's

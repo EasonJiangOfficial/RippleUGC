@@ -7509,6 +7509,18 @@ model EditRequest {
   scheduledPost ScheduledPost? @relation("EditRequestPlannedPost", fields: [scheduledPostId], references: [id], onDelete: SetNull)
 
   assets  EditRequestAsset[]
+  /// Every remake the creator has asked for on this job, newest last.
+  ///
+  /// ⚠️ A RELATION FIELD, NOT A COLUMN — it adds nothing to this table's SQL,
+  /// which is why the revision migration is a bare CREATE TABLE. Prisma
+  /// requires both sides of a one-to-many to be declared; this is that
+  /// declaration and no more.
+  ///
+  /// The revision COUNT is `_count.revisions`, deliberately rather than a
+  /// counter column on this model: a counter would be a second copy of a fact
+  /// the rows already carry, and the two can drift (which is exactly what
+  /// `EditTask.editRevisionCount` vs `ScheduledPost.editRevisionCount` did).
+  revisions EditRequestRevision[]
   /// At most one earning accrual per request (EditorEarning.editRequestId is
   /// @unique — that uniqueness IS the idempotency guarantee).
   earning EditorEarning?
@@ -7575,6 +7587,74 @@ model EditRequestAsset {
   request EditRequest @relation(fields: [editRequestId], references: [id], onDelete: Cascade)
 
   @@index([editRequestId])
+}
+
+/// ONE REMAKE the creator asked for on a delivered edit (owner, 2026-08-14:
+/// *"revisions dont cost money for editors so yes unlimited free revisions"*).
+///
+/// ─── WHY THIS TABLE HAD TO EXIST ──────────────────────────────────────────
+/// The marketplace lane had NOWHERE to put this. `EditTask` (the retired Ultra
+/// pool) has `revisionNote` + `editRevisionCount`; `EditRequest` has neither,
+/// and the two obvious reuses were both wrong:
+///
+///   - `PostRevisionEvent` — its `scheduledPostId` is NOT NULL with an FK, so
+///     it physically cannot hold a revision on a STANDALONE `/auto-edit` job
+///     (`EditRequest.scheduledPostId` is nullable and often null). Using it
+///     would have silently dropped the feedback for a large share of jobs.
+///   - `EditRequest.notes` — that is the creator's ORIGINAL brief, rendered to
+///     the editor as such. Appending revision text to it destroys the brief and
+///     turns "how many rounds has this had" into a free-text parse.
+///
+/// ─── MONEY-FREE, AND THAT IS ENFORCED ELSEWHERE, NOT HERE ─────────────────
+/// A revision costs the creator nothing and pays the editor nothing extra, and
+/// NEITHER fact is implemented by this table — both were already true:
+///   - the 4-credit debit is keyed by `editRequestChargeKey(editRequestId)` and
+///     is spent at CREATE time, so a re-delivery cannot recharge;
+///   - `EditorEarning.editRequestId` is @unique with onDelete: Restrict, and
+///     `recordEditorEarningInTx` returns `created: false` on a second call.
+/// So this model carries no pay/price/credit field, ever. Adding one would put
+/// a second opinion next to two constraints that already decide.
+model EditRequestRevision {
+  id            String @id @default(cuid())
+  editRequestId String
+
+  /// 1-BASED, and unique per request — the round this feedback opened.
+  ///
+  /// ⚠️ ALLOCATED UNDER THE SAME TRANSACTION THAT FLIPS THE REQUEST BACK TO
+  /// CLAIMED, and the @@unique below is what makes that safe: two concurrent
+  /// rejections (a double-click, two tabs) both read `count = n`, both try to
+  /// insert `n + 1`, and exactly one wins. The loser is a P2002 that the caller
+  /// reports as "already sent", never a silently swallowed second round.
+  revisionNumber Int
+
+  /// What the creator asked to be changed. REQUIRED: a remake with no
+  /// instruction is an editor being told to guess, which is worse than the
+  /// creator not asking at all.
+  note String @db.Text
+
+  /// The creator who asked. No FK, matching `PostRevisionEvent.requestedByUserId`
+  /// and the ApprovalRecord-style actor convention — the record must survive
+  /// the account being deleted.
+  requestedByUserId String
+
+  /// The `deliveredAssetPath` this revision REJECTED, snapshotted before the
+  /// request was flipped back to CLAIMED and the column cleared.
+  ///
+  /// ⚠️ THE POINT IS THAT A REJECTED CUT IS NOT LOST. Without this the flip
+  /// would overwrite the only pointer to the editor's previous work, so a
+  /// creator who changed their mind after asking for a remake could never get
+  /// round 2's video back, and an earnings dispute would have no artefact.
+  /// Nullable only for the impossible case of a delivery with no stored asset.
+  supersededAssetPath String?
+
+  createdAt DateTime @default(now())
+
+  request EditRequest @relation(fields: [editRequestId], references: [id], onDelete: Cascade)
+
+  /// The concurrency guard described on `revisionNumber` above.
+  @@unique([editRequestId, revisionNumber])
+  /// The detail view's history read: newest first, bounded.
+  @@index([editRequestId, createdAt])
 }
 
 /// EDITOR EARNINGS — RECORDED, NEVER PAID (spec Q13).

@@ -74,6 +74,8 @@ export interface AutoEditQueueProps {
   readonly onAddToPlanner: (requestId: string, campaignId: string) => Promise<void>;
   /** Withdraw an unclaimed request and take the refund. */
   readonly onWithdraw: (requestId: string) => Promise<void>;
+  /** Reject a delivered cut with feedback and send it back to the same editor. */
+  readonly onRequestRevision: (requestId: string, note: string) => Promise<void>;
   /** Switch the page to its send form — the empty state's next step. */
   readonly onStartSending: () => void;
   /**
@@ -284,6 +286,160 @@ function ReferenceVideo({ request }: { request: CreatorRequestDto }) {
 // ONE BLOCK
 // ═══════════════════════════════════════════════════════════════════════════
 
+// ═══════════════════════════════════════════════════════════════════════════
+// THE REMAKE HISTORY
+// ═══════════════════════════════════════════════════════════════════════════
+
+/** Rounds shown expanded before the rest fold into a native disclosure. */
+const REVISIONS_SHOWN_EXPANDED = 3;
+
+/**
+ * Every remake this creator has asked for, newest first.
+ *
+ * ⚠️ BUILT FOR A TWENTIETH ROUND, NOT A SECOND. Revisions are unlimited (owner,
+ * 2026-08-14), so this must stay readable as the list grows: the newest three
+ * are open, the rest collapse into a native `<details>` (no state, no library,
+ * keyboard and screen-reader accessible for free), and when the server capped
+ * the payload the true total is stated rather than hidden. Nothing here implies
+ * a maximum.
+ */
+function RevisionHistory({ request }: { request: CreatorRequestDto }) {
+  const rounds = request.revisions ?? [];
+  if (rounds.length === 0) return null;
+
+  const total = request.revisionCount ?? rounds.length;
+  const recent = rounds.slice(0, REVISIONS_SHOWN_EXPANDED);
+  const older = rounds.slice(REVISIONS_SHOWN_EXPANDED);
+  const notShown = total - rounds.length;
+
+  const Round = ({ r }: { r: NonNullable<CreatorRequestDto["revisions"]>[number] }) => (
+    <li className="border-l-2 border-[var(--hairline)] pl-3">
+      <p className="font-mono text-micro uppercase text-themed-dim">
+        Round {r.revisionNumber} {"·"} {formatDateTime(r.createdAt)}
+      </p>
+      <p className="mt-1 whitespace-pre-wrap text-body-sm text-themed">{r.note}</p>
+    </li>
+  );
+
+  return (
+    <section data-testid="queue-revision-history">
+      <h3 className="mb-2 font-mono text-micro uppercase text-themed-muted">
+        Changes you asked for ({total})
+      </h3>
+      <ul className="space-y-3">
+        {recent.map((r) => (
+          <Round key={r.id} r={r} />
+        ))}
+      </ul>
+
+      {older.length > 0 && (
+        <details className="mt-3" data-testid="queue-revision-older">
+          {/* NOT caps: `__tests__/design/typography-hierarchy.test.ts` bans
+              micro-caps on an interactive control, and a <summary> is one. The
+              micro-caps voice stays on the section headings above, which are
+              not clickable. */}
+          <summary className="cursor-pointer font-mono text-body-sm text-[var(--link)]">
+            Show {older.length} earlier round{older.length === 1 ? "" : "s"}
+          </summary>
+          <ul className="mt-3 space-y-3">
+            {older.map((r) => (
+              <Round key={r.id} r={r} />
+            ))}
+          </ul>
+        </details>
+      )}
+
+      {notShown > 0 && (
+        <p
+          className="mt-3 font-mono text-micro text-themed-dim"
+          data-testid="queue-revision-truncated"
+        >
+          Showing the {rounds.length} most recent of {total}.
+        </p>
+      )}
+    </section>
+  );
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// ASK FOR A REMAKE
+// ═══════════════════════════════════════════════════════════════════════════
+
+/**
+ * Reject a delivered cut with feedback.
+ *
+ * ⚠️ THE COPY NEVER IMPLIES A CAP, because there is not one. No "you have N
+ * revisions left", no "final round" — and it states the price plainly, since
+ * "free" is a fact the creator should not have to infer from a charge that does
+ * not arrive.
+ */
+function RemakeForm({
+  requestId,
+  busy,
+  onRequestRevision,
+}: {
+  requestId: string;
+  busy: boolean;
+  onRequestRevision: (id: string, note: string) => Promise<void>;
+}) {
+  const [note, setNote] = useState("");
+  const [open, setOpen] = useState(false);
+
+  if (!open) {
+    return (
+      <button
+        type="button"
+        onClick={() => setOpen(true)}
+        data-testid="queue-open-remake"
+        className="text-body-sm font-medium text-[var(--link)] hover:underline"
+      >
+        Ask for changes
+      </button>
+    );
+  }
+
+  return (
+    <div className="w-full" data-testid="queue-remake-form">
+      <label
+        htmlFor={`remake-${requestId}`}
+        className="mb-1 block font-mono text-micro uppercase text-themed-muted"
+      >
+        What should the editor change?
+      </label>
+      <textarea
+        id={`remake-${requestId}`}
+        value={note}
+        onChange={(e) => setNote(e.target.value)}
+        rows={4}
+        data-testid="queue-remake-note"
+        className="w-full border border-[var(--hairline)] bg-transparent p-2 text-body-sm text-themed focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--color-primary)]"
+      />
+      <p className="mt-1 text-body-sm text-themed-dim">
+        Revisions are free, and there is no limit on how many you can ask for.
+      </p>
+      <div className="mt-2 flex items-center gap-2">
+        <Button
+          size="sm"
+          disabled={busy || note.trim().length === 0}
+          onClick={() => {
+            void onRequestRevision(requestId, note.trim()).then(() => setNote(""));
+          }}
+          data-testid="queue-submit-remake"
+        >
+          Send it back
+        </Button>
+        <button
+          type="button"
+          onClick={() => setOpen(false)}
+          className="text-body-sm text-themed-dim hover:text-themed"
+        >
+          Cancel
+        </button>
+      </div>
+    </div>
+  );
+}
+
 function QueueBlock({
   row,
   onOpen,
@@ -363,6 +519,7 @@ function QueueDetail({
   onDownload,
   onAddToPlanner,
   onWithdraw,
+  onRequestRevision,
   onResolveDelivery,
 }: {
   row: CreatorQueueRow;
@@ -373,6 +530,7 @@ function QueueDetail({
   onDownload: (id: string) => Promise<void>;
   onAddToPlanner: (id: string, campaignId: string) => Promise<void>;
   onWithdraw: (id: string) => Promise<void>;
+  onRequestRevision: (id: string, note: string) => Promise<void>;
   onResolveDelivery: (id: string) => Promise<string | null>;
 }) {
   const r = row.request;
@@ -421,6 +579,9 @@ function QueueDetail({
           <p className="whitespace-pre-wrap text-body-sm text-themed">{r.notes}</p>
         </section>
       )}
+
+      {/* ── EVERY REMAKE ASKED FOR SO FAR ───────────────────────────────── */}
+      <RevisionHistory request={r} />
 
       {/* ── FACTS ───────────────────────────────────────────────────────── */}
       <section className="space-y-1 font-mono text-micro text-themed-dim">
@@ -501,6 +662,27 @@ function QueueDetail({
           </span>
         )}
 
+        {/* ── ASK FOR A REMAKE ─────────────────────────────────────────────
+            Offered on a delivered cut whether or not it is already on the
+            planner: a creator who filed a cut and then watched it back is
+            exactly the person who wants another round, and the endpoint only
+            cares that the request is DELIVERED. */}
+        {delivered &&
+          (canMutate ? (
+            <RemakeForm
+              requestId={r.id}
+              busy={busy}
+              onRequestRevision={onRequestRevision}
+            />
+          ) : (
+            <span
+              className="text-body-sm text-themed-dim"
+              data-testid="queue-remake-readonly"
+            >
+              You are viewing this account, so you cannot ask for changes.
+            </span>
+          ))}
+
         {/* Withdraw is AVAILABLE-only, exactly as the endpoint is: once an
             editor is working, cancelling would be cancelling paid-for labour,
             which nobody has ruled on (see the route's own docblock). */}
@@ -545,6 +727,7 @@ export function AutoEditQueue({
   onDownload,
   onAddToPlanner,
   onWithdraw,
+  onRequestRevision,
   onStartSending,
   canMutate,
 }: AutoEditQueueProps) {
@@ -642,6 +825,7 @@ export function AutoEditQueue({
             onDownload={onDownload}
             onAddToPlanner={onAddToPlanner}
             onWithdraw={onWithdraw}
+            onRequestRevision={onRequestRevision}
             onResolveDelivery={resolveDelivery}
           />
         )}

@@ -223,6 +223,28 @@ export interface CreatorRequestRow {
    */
   autoEdit: boolean;
   /**
+   * The remake rounds on this job, NEWEST FIRST, capped at
+   * {@link MAX_REVISIONS_ON_THE_WIRE}.
+   *
+   * ⚠️ BOUNDED BECAUSE THERE IS NO CAP ON ROUNDS. The owner ruled revisions
+   * unlimited, so a long-running job can accumulate arbitrarily many; sending
+   * all of them would make one row's payload grow without bound. The page shows
+   * the most recent ones and states the true total from `revisionCount`, so
+   * "unlimited" never becomes "the page falls over at twenty".
+   */
+  revisions: Array<{
+    id: string;
+    revisionNumber: number;
+    note: string;
+    createdAt: Date;
+  }>;
+  /**
+   * How many rounds this job has actually had, from `_count` rather than a
+   * counter column — see the model's docblock for why a stored counter was
+   * rejected. May exceed `revisions.length`, which is the point of sending it.
+   */
+  revisionCount: number;
+  /**
    * The planner row this request was RAISED FROM (composer Plan path / the row
    * slideout), or null for one raised standalone from `/auto-edit`.
    *
@@ -243,6 +265,17 @@ export interface CreatorRequestRow {
    *  (`EditRequest.editor` is SetNull). */
   editor: { id: string; name: string | null } | null;
 }
+
+/**
+ * How many remake rounds one row carries on the wire.
+ *
+ * Revisions are UNLIMITED (owner, 2026-08-14), so this is the bound that keeps
+ * "unlimited" from meaning "an unbounded JSON payload per row on a page that
+ * loads a hundred rows". Ten is the most recent ten; `revisionCount` still
+ * reports the real total, so the page can say "showing 10 of 23" rather than
+ * quietly implying there were ten.
+ */
+export const MAX_REVISIONS_ON_THE_WIRE = 10;
 
 const CREATOR_SELECT = {
   id: true,
@@ -271,6 +304,14 @@ const CREATOR_SELECT = {
   // see the same fact about the same row.
   autoEdit: true,
   scheduledPostId: true,
+  // The remake history, newest first and BOUNDED (revisions are unlimited, the
+  // payload is not), plus the true total from `_count`.
+  revisions: {
+    select: { id: true, revisionNumber: true, note: true, createdAt: true },
+    orderBy: { revisionNumber: "desc" },
+    take: MAX_REVISIONS_ON_THE_WIRE,
+  },
+  _count: { select: { revisions: true } },
   batchGroupId: true,
   editor: { select: { id: true, name: true } },
   assets: {
@@ -406,6 +447,8 @@ function toCreatorRequestRow(
     createdAt: r.createdAt,
     autoEdit: r.autoEdit,
     scheduledPostId: r.scheduledPostId,
+    revisions: r.revisions,
+    revisionCount: r._count.revisions,
     batchGroupId: r.batchGroupId,
     editor: r.editor,
   };

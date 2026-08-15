@@ -1153,6 +1153,206 @@ export async function cancelEditRequestByCreator(
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
+// CREATOR REJECTS A DELIVERY AND ASKS FOR A REMAKE
+// ═══════════════════════════════════════════════════════════════════════════
+
+/** The creator's remake note is stored verbatim; this is only a sanity bound. */
+export const EDIT_REVISION_NOTE_MAX = 5000;
+
+/**
+ * Sentinel that unwinds the revision transaction when the compare-and-set
+ * loses. It exists so the rollback and the HTTP status can be decided in two
+ * different places: inside the transaction a `return` would COMMIT, and only a
+ * throw discards the revision row already inserted.
+ */
+class RevisionRaceLost extends Error {
+  constructor() {
+    super("edit request moved before the revision could be applied");
+    this.name = "RevisionRaceLost";
+  }
+}
+
+export type RequestEditRevisionResult =
+  | {
+      ok: true;
+      revisionNumber: number;
+      editorUserId: string | null;
+      deliveryDeadlineAt: Date | null;
+    }
+  | { ok: false; status: 400 | 404 | 409; message: string };
+
+/**
+ * DELIVERED → CLAIMED, with the creator's feedback recorded and the rejected
+ * cut preserved.
+ *
+ * Owner, 2026-08-14: *"revisions dont cost money for editors so yes unlimited
+ * free revisions"*.
+ *
+ * ═══ NO CAP, AND NOTHING HERE PRETENDS THERE IS ONE ════════════════════════
+ * There is no maximum round, no counter to exhaust and no branch that refuses a
+ * twentieth revision. `revisionNumber` is allocated from `count + 1` purely so
+ * the history is ORDERED and addressable, never so it can be compared against a
+ * limit.
+ *
+ * ═══ IT COSTS NOTHING, AND THAT IS ENFORCED BY CODE THAT ALREADY EXISTED ═══
+ * This function contains NO credit call and NO earnings call, deliberately:
+ *   - the creator cannot be recharged, because the 4-credit debit is keyed by
+ *     `editRequestChargeKey(editRequestId)` and was spent at CREATE time;
+ *   - the editor cannot be paid twice, because `EditorEarning.editRequestId` is
+ *     @unique and `recordEditorEarningInTx` returns `created: false` on the
+ *     re-delivery.
+ * Both were true before this feature. Adding a "don't charge" branch here would
+ * be a third opinion next to two constraints that already decide, and the third
+ * opinion is the one that drifts.
+ *
+ * ═══ THE FLIP GOES BACK TO THE SAME EDITOR, NOT TO THE POOL ════════════════
+ * `editorUserId` is left ALONE. Returning the job to the pool would hand round
+ * two to someone who never saw round one, and would let a second editor claim a
+ * job the first was already (unpaid, per above) on the hook for. A fresh
+ * `deliveryDeadlineAt` is set from the SAME window a first claim gets, so the
+ * Q14 abandoned-claim sweep governs a remake exactly as it governs a first
+ * delivery — an editor who ghosts round two is reclaimed on the existing bound
+ * rather than parking the creator's job forever.
+ *
+ * ═══ ATOMIC, AND CORRECT UNDER A DOUBLE-CLICK ══════════════════════════════
+ * The status flip and the revision insert commit as ONE transaction, so a
+ * failed insert can never leave a request CLAIMED with no recorded reason. The
+ * flip is a compare-and-set on `status: DELIVERED` (so only one of two racing
+ * calls can move it) AND the insert hits `@@unique([editRequestId,
+ * revisionNumber])` (so even if both somehow read the same count, one gets a
+ * P2002). Two independent guards, because a double-click on "Ask for changes"
+ * producing two round-2 rows would make the history unreadable.
+ */
+export async function requestEditRevision(
+  editRequestId: string,
+  creatorUserId: string,
+  note: string,
+): Promise<RequestEditRevisionResult> {
+  const trimmed = (note ?? "").trim();
+  if (!trimmed) {
+    return {
+      ok: false,
+      status: 400,
+      message: "Tell the editor what to change before asking for a remake.",
+    };
+  }
+  if (trimmed.length > EDIT_REVISION_NOTE_MAX) {
+    return {
+      ok: false,
+      status: 400,
+      message: `Keep your notes under ${EDIT_REVISION_NOTE_MAX} characters.`,
+    };
+  }
+
+  const now = new Date();
+
+  try {
+    return await prisma.$transaction<RequestEditRevisionResult>(async (tx) => {
+      // (a) Read the row we are about to reject, scoped to its owner. The
+      // `creatorUserId` term is the IDOR guard: naming someone else's request
+      // id must not reveal that it exists, let alone reject its delivery.
+      const row = await tx.editRequest.findFirst({
+        where: { id: editRequestId, creatorUserId },
+        select: {
+          status: true,
+          editorUserId: true,
+          deliveredAssetPath: true,
+        },
+      });
+      if (!row) {
+        return { ok: false, status: 404, message: "Request not found." };
+      }
+      if (row.status !== EDIT_REQUEST_STATUS.DELIVERED) {
+        return {
+          ok: false,
+          status: 409,
+          message:
+            "There is no delivered cut on this job to ask for changes on.",
+        };
+      }
+
+      // (b) The round number. Counted inside the transaction; the unique index
+      // is what actually makes it safe (see the docblock).
+      const revisionNumber =
+        (await tx.editRequestRevision.count({ where: { editRequestId } })) + 1;
+
+      // (c) Record the feedback FIRST, keeping the cut we are about to unhook.
+      await tx.editRequestRevision.create({
+        data: {
+          editRequestId,
+          revisionNumber,
+          note: trimmed,
+          requestedByUserId: creatorUserId,
+          supersededAssetPath: row.deliveredAssetPath,
+        },
+      });
+
+      // (d) The compare-and-set back to the same editor.
+      const deliveryDeadlineAt = new Date(
+        now.getTime() + EDIT_REQUEST_DELIVERY_WINDOW_MS,
+      );
+      const flipped = await tx.editRequest.updateMany({
+        where: {
+          id: editRequestId,
+          creatorUserId,
+          status: EDIT_REQUEST_STATUS.DELIVERED,
+        },
+        data: {
+          status: EDIT_REQUEST_STATUS.CLAIMED,
+          // The rejected cut lives on in the revision row, so clearing these is
+          // not a loss — it is what stops the page from offering a download of
+          // a video the creator has just rejected.
+          deliveredAssetPath: null,
+          deliveredAt: null,
+          deliveryNote: null,
+          deliveryDeadlineAt,
+        },
+      });
+      if (flipped.count === 0) {
+        // ⚠️ THROW, NEVER `return`. Another call won the race between (a) and
+        // (d), so the revision row created in (c) must not survive. A `return`
+        // here COMMITS the transaction — which would record the creator's
+        // feedback against a request that was never sent back, leaving a job
+        // DELIVERED with a phantom round in its history. Throwing unwinds the
+        // insert; the sentinel is converted to the 409 outside.
+        throw new RevisionRaceLost();
+      }
+
+      return {
+        ok: true,
+        revisionNumber,
+        editorUserId: row.editorUserId,
+        deliveryDeadlineAt,
+      };
+    });
+  } catch (err) {
+    // The compare-and-set lost between the read and the write. The revision
+    // row was rolled back with the transaction, so this is a clean refusal.
+    if (err instanceof RevisionRaceLost) {
+      return {
+        ok: false,
+        status: 409,
+        message: "This job has already moved on. Reload and try again.",
+      };
+    }
+    // The @@unique collision: two rejections raced and this one lost. Also a
+    // legitimate concurrent-use outcome, not a fault, so it gets a 409 rather
+    // than a 500.
+    if (
+      err instanceof Prisma.PrismaClientKnownRequestError &&
+      err.code === "P2002"
+    ) {
+      return {
+        ok: false,
+        status: 409,
+        message: "You have already asked for changes on this cut.",
+      };
+    }
+    throw err;
+  }
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
 // REFUND (shared by the creator withdraw path and the Q14 sweep)
 // ═══════════════════════════════════════════════════════════════════════════
 

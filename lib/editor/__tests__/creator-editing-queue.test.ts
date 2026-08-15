@@ -52,6 +52,8 @@ interface Row {
   batchGroupId: string | null;
   editor: { id: string; name: string | null } | null;
   assets: Array<{ id: string; kind: string; filename: string; sizeBytes: number }>;
+  revisions: Array<{ id: string; revisionNumber: number; note: string; createdAt: Date }>;
+  _count: { revisions: number };
 }
 
 const editRequests: Row[] = [];
@@ -86,6 +88,8 @@ function add(over: Partial<Row> = {}): Row {
     batchGroupId: null,
     editor: null,
     assets: [],
+    revisions: [],
+    _count: { revisions: 0 },
     ...over,
   };
   editRequests.push(row);
@@ -157,6 +161,10 @@ function toDto(row: Awaited<ReturnType<typeof listCreatorEditRequests>>[number])
     claimedAt: row.claimedAt ? row.claimedAt.toISOString() : null,
     deliveredAt: row.deliveredAt ? row.deliveredAt.toISOString() : null,
     createdAt: row.createdAt.toISOString(),
+    revisions: row.revisions.map((v) => ({
+      ...v,
+      createdAt: v.createdAt.toISOString(),
+    })),
     referenceVideoType: row.referenceVideoType,
     referenceVideoSnapshot: row.referenceVideoSnapshot,
   } as CreatorRequestDto;
