@@ -344,6 +344,70 @@ export async function addGuildMemberRole(
   }
 }
 
+/**
+ * DELETE /guilds/{guild}/members/{user}/roles/{role} — TAKE A ROLE BACK.
+ *
+ * The missing half of the pair. Everything in this feature could GRANT a role
+ * and nothing could ever remove one, so an editor who was revoked, or a member
+ * who stopped being a creator, kept the role (and whatever it opens) forever.
+ *
+ * Same shape as the add: idempotent at Discord (removing a role the member does
+ * not have answers 204), needs MANAGE_ROLES, and 403s when the bot's own
+ * highest role sits below the role being removed.
+ */
+export async function removeGuildMemberRole(
+  botToken: string,
+  guildId: string,
+  discordUserId: string,
+  roleId: string,
+): Promise<DiscordResult<null>> {
+  try {
+    await httpRequest<unknown>(
+      `${DISCORD_API}/guilds/${encodeURIComponent(guildId)}/members/` +
+        `${encodeURIComponent(discordUserId)}/roles/${encodeURIComponent(roleId)}`,
+      { method: "DELETE", headers: botAuth(botToken) },
+    );
+    return { ok: true, value: null };
+  } catch (err) {
+    return { ok: false, failure: classifyDiscordError(err) };
+  }
+}
+
+/**
+ * PATCH /channels/{id} — REPLACE a channel's permission overwrites wholesale.
+ *
+ * Used to re-apply `buildPrivateChannelOverwrites` to a channel that already
+ * exists, which is the ONLY way a staff role removed from
+ * DISCORD_COMMUNITY_STAFF_ROLE_IDS ever loses its read access to channels
+ * created before the change.
+ *
+ * ⚠️ IT REPLACES, IT DOES NOT MERGE. That is deliberate and it is why the
+ * caller passes the FULL desired set computed by the same pure builder the
+ * create path uses: a merge would leave behind exactly the stale entries this
+ * exists to remove. It also means anything hand-added in Discord is reverted,
+ * which is the correct direction for a channel whose permissions are supposed
+ * to be a function of configuration rather than of who last clicked something.
+ */
+export async function replaceChannelOverwrites(
+  botToken: string,
+  channelId: string,
+  overwrites: readonly DiscordPermissionOverwrite[],
+): Promise<DiscordResult<null>> {
+  try {
+    await httpRequest<unknown>(
+      `${DISCORD_API}/channels/${encodeURIComponent(channelId)}`,
+      {
+        method: "PATCH",
+        headers: botAuth(botToken),
+        body: JSON.stringify({ permission_overwrites: overwrites }),
+      },
+    );
+    return { ok: true, value: null };
+  } catch (err) {
+    return { ok: false, failure: classifyDiscordError(err) };
+  }
+}
+
 // ─────────────────────────────────────────────────────────────────────────
 // ─── Discord trending-drops additions (U3, plan §4.3, §9.1, §10) ─────────
 // ─────────────────────────────────────────────────────────────────────────

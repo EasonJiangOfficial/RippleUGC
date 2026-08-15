@@ -54,12 +54,15 @@ import {
 } from "./community-config";
 import {
   buildChannelCreatePayload,
+  buildPrivateChannelOverwrites,
   buildWelcomeMessage,
   memberDisplayName,
   type ProvisionedChannelKind,
 } from "./channel-plan";
 import {
   addGuildMemberRole,
+  removeGuildMemberRole,
+  replaceChannelOverwrites,
   createGuildChannel,
   listGuildMembers,
   postChannelMessage,
@@ -84,6 +87,22 @@ export const MAX_PROVISION_ATTEMPTS = 5;
  * accomplishes nothing.
  */
 export const MAX_PROVISIONS_PER_TICK = 20;
+
+/**
+ * Cap on ROLE WRITES per tick, counted separately from channel creates.
+ *
+ * Its own budget because it is a different bucket and a different failure: a
+ * first run against an existing 1,000-member guild has 1,000 members needing a
+ * role and 0 needing channels, so the channel cap would not bound it at all.
+ * That is precisely how the hammering shipped — see `reconcileMemberRole`.
+ *
+ * 50 is a slow, deliberate backfill: a 1,000-member guild converges in about
+ * 20 ticks (~3.5 hours) and then costs ZERO writes per tick forever, because
+ * the reconciler only writes on a real difference. Spending hours to reach a
+ * steady state that is free is strictly better than one tick that 429s and
+ * takes the user-facing membership check down with it.
+ */
+export const MAX_ROLE_WRITES_PER_TICK = 50;
 
 /** Bounded pagination — 20 pages x 1000 = 20k members, far past any real need. */
 const MAX_MEMBER_PAGES = 20;
@@ -120,6 +139,16 @@ export interface ProvisionSummary {
    * different statement from `0`.
    */
   readonly editorRolesGranted?: number;
+  /**
+   * Role WRITES issued this tick (grants + revokes). The number an operator
+   * should watch: a healthy steady-state guild reports 0 here forever, and a
+   * non-zero reading every tick means the reconciler and Discord disagree about
+   * something (most often the bot's role sitting below the role it is trying to
+   * manage, which 403s every attempt).
+   */
+  readonly roleWrites?: number;
+  /** Channels whose permission overwrites were re-applied this tick. */
+  readonly overwriteRepairs?: number;
 }
 
 const EMPTY_SUMMARY: ProvisionSummary = {
@@ -128,6 +157,8 @@ const EMPTY_SUMMARY: ProvisionSummary = {
   alreadyProvisioned: 0,
   failed: 0,
   departed: 0,
+  roleWrites: 0,
+  overwriteRepairs: 0,
 };
 
 /** Row shape this module reads/writes. Declared locally so the module has no
@@ -247,68 +278,128 @@ export async function loadRippleEditorsByDiscordId(): Promise<Map<string, string
  * people every 10 minutes is cheaper than a migration. Add one if the editor
  * roster ever reaches the thousands.`
  */
-async function grantEditorRole(
-  config: DiscordProvisioningConfig,
-  discordUserId: string,
-): Promise<boolean> {
-  return grantRole(config, discordUserId, discordEditorRoleId(), "editor", "DISCORD_EDITOR_ROLE_ID");
-}
-
 /**
- * Give one CREATOR the Discord creator role. Owner-supplied id, 2026-08-14.
+ * ⛳ WHAT ROLE SHOULD THIS MEMBER HAVE, AND WHAT DO THEY ACTUALLY HAVE?
  *
- * Same contract as {@link grantEditorRole} in every respect that matters, which
- * is why they share `grantRole` rather than being two near-copies: idempotent at
- * Discord (re-adding a held role answers 204), fail-soft, and it NEVER fails a
- * provision. A missing DISCORD_CREATOR_ROLE_ID means the owner has not made the
- * role; a 403 means the bot's role sits below it. Both are operator problems and
- * neither is a reason to deny somebody the channels they came for.
+ * ═══ THE BUG THIS REPLACES (Codex review of 9d9ce810) ══════════════════════
+ * `grantEditorRole` used to run ONLY for members in the editors map — a few
+ * dozen people — and its docblock said so explicitly. Adding the creator role
+ * turned it into an unconditional call for EVERY member, and the per-tick cap
+ * does not catch it: `MAX_PROVISIONS_PER_TICK` only breaks the loop when
+ * `provisioned` increments, and that only happens on `status === "created"`.
+ * On an already-provisioned guild every member returns `"already"`, so the
+ * loop ran to the end of the member list and issued one PUT per member, every
+ * ten minutes, forever. Measured: 100 members ⇒ 100 role writes per tick where
+ * the correct number is 0. It is linear, so 1,000 members ⇒ 1,000 per tick,
+ * 144,000 a day.
  *
- * ⚠️ THE ROLE IS A LABEL, NOT THE PRIVACY MECHANISM. See
- * `discordCreatorRoleId`'s docblock: the channels are private because of their
- * permission overwrites. If this grant fails, the channels are still correct and
- * still private, so there is nothing to roll back.
+ * "Idempotent at Discord" was doing the arguing, and it is the wrong argument:
+ * it means the RESULT is the same, not that the CALL is free. A no-op PUT is
+ * still a request against a bucket shared with `lib/discord/membership.ts` —
+ * the check a creator's onboarding depends on. And because `rate_limited` is
+ * an INDETERMINATE outcome in `discordJoinBlocks` (it deliberately does not
+ * block anybody), a reconciler that drains the bucket degrades the join check
+ * silently, for real people, at the exact moment they are signing up.
  *
- * ⚠️ EVERY MEMBER WHO IS NOT A RIPPLE EDITOR IS TREATED AS A CREATOR, because
- * that is what the provisioning sweep already assumes when it files their
- * channels under the member category. A guild member with no Ripple account at
- * all therefore gets the creator role. That is deliberate and matches the
- * existing behaviour one line up (they already get the channels); tightening it
- * would mean the role and the channels disagreed about who counts, which is a
- * worse inconsistency than a generous label.
+ * ═══ THE FIX: READ BEFORE WRITE, USING A READ WE ALREADY DID ═══════════════
+ * `listGuildMembers` already returns each member's `roles` array. So the
+ * desired-vs-actual diff costs NOTHING extra: no per-member GET, no new
+ * request. Steady state is now literally zero writes.
+ *
+ * ═══ AND IT IS THE REVOCATION PATH, FOR FREE ══════════════════════════════
+ * The same diff answers the second half of the review: the grant had no
+ * revoker. A member holding a role the desired state says they should not have
+ * gets it REMOVED. So an editor who is revoked loses the editor role, and a
+ * member who becomes an editor loses the creator role, on the next tick,
+ * without anything new having to notice the change.
  */
-async function grantCreatorRole(
-  config: DiscordProvisioningConfig,
-  discordUserId: string,
-): Promise<boolean> {
-  return grantRole(config, discordUserId, discordCreatorRoleId(), "creator", "DISCORD_CREATOR_ROLE_ID");
+interface RoleReconcileResult {
+  /** Writes actually issued (0, 1 or 2). Counts against the per-tick budget. */
+  readonly writes: number;
+  /** True when the member ended up holding their desired role. */
+  readonly granted: boolean;
+  /** Set when a write failed; a rate limit here must stop the tick. */
+  readonly failure?: DiscordFailure;
 }
 
-/** The shared half. Returns false on "not configured" and on failure alike:
- *  the caller only ever reports "was a role granted", and both answers are no. */
-async function grantRole(
+export async function reconcileMemberRole(
   config: DiscordProvisioningConfig,
+  member: DiscordGuildMember,
   discordUserId: string,
-  roleId: string | null,
-  label: string,
-  envName: string,
-): Promise<boolean> {
-  if (!roleId) return false;
-  const res = await addGuildMemberRole(
-    config.botToken,
-    config.guildId,
-    discordUserId,
-    roleId,
-  );
-  if (!res.ok) {
-    console.error(
-      `[discord/provisioning] could not grant the ${label} role to ${discordUserId}: ` +
-        `${res.failure.kind}. Check ${envName} and that the bot's own ` +
-        "role is ABOVE it in the guild's role list.",
-    );
-    return false;
+  isEditor: boolean,
+  budget: number,
+): Promise<RoleReconcileResult> {
+  const editorRole = discordEditorRoleId();
+  const creatorRole = discordCreatorRoleId();
+  const desired = isEditor ? editorRole : creatorRole;
+  const stale = isEditor ? creatorRole : editorRole;
+
+  // ⚠️ ABSENT `roles` IS NOT "HAS NO ROLES". Discord always sends the array on
+  // a guild member, but a partial/garbled payload must not be read as "they
+  // are missing everything" — that is the reading that would re-issue a write
+  // for every member and bring the hammering straight back. Unknown ⇒ do
+  // nothing, and let the next tick decide on a well-formed payload.
+  const actual = member.roles;
+  if (!Array.isArray(actual)) {
+    return { writes: 0, granted: desired !== null };
   }
-  return true;
+
+  const needsGrant = desired !== null && !actual.includes(desired);
+  const needsRevoke = stale !== null && actual.includes(stale);
+  if (!needsGrant && !needsRevoke) {
+    // The overwhelmingly common case, and the whole point: no request at all.
+    return { writes: 0, granted: desired !== null && actual.includes(desired) };
+  }
+  if (budget <= 0) {
+    // Out of per-tick budget. Not a failure and not an error — the next tick
+    // picks this member up. Bounded work is the property; finishing in one
+    // tick is not.
+    return { writes: 0, granted: false };
+  }
+
+  let writes = 0;
+  let granted = desired !== null && actual.includes(desired);
+
+  // REVOKE FIRST. If the budget runs out between the two, the safer half to
+  // have completed is the one that removes access, not the one that adds it.
+  if (needsRevoke && writes < budget) {
+    writes++;
+    const res = await removeGuildMemberRole(
+      config.botToken,
+      config.guildId,
+      discordUserId,
+      stale as string,
+    );
+    if (!res.ok) {
+      console.error(
+        `[discord/provisioning] could not remove a stale role from ${discordUserId}: ` +
+          `${res.failure.kind}. Check that the bot's own role is ABOVE it.`,
+      );
+      return { writes, granted, failure: res.failure };
+    }
+  }
+
+  if (needsGrant && writes < budget) {
+    writes++;
+    const res = await addGuildMemberRole(
+      config.botToken,
+      config.guildId,
+      discordUserId,
+      desired as string,
+    );
+    if (!res.ok) {
+      console.error(
+        `[discord/provisioning] could not grant the ${isEditor ? "editor" : "creator"} ` +
+          `role to ${discordUserId}: ${res.failure.kind}. Check ` +
+          `${isEditor ? "DISCORD_EDITOR_ROLE_ID" : "DISCORD_CREATOR_ROLE_ID"} and that ` +
+          "the bot's own role is ABOVE it in the guild's role list.",
+      );
+      return { writes, granted, failure: res.failure };
+    }
+    granted = true;
+  }
+
+  return { writes, granted };
 }
 
 /**
@@ -326,11 +417,18 @@ export async function provisionMemberChannels(
   member: DiscordGuildMember,
   now: Date = new Date(),
   editors: ReadonlyMap<string, string> = new Map(),
+  /**
+   * Remaining ROLE writes this tick may spend on this member (see
+   * MAX_ROLE_WRITES_PER_TICK). Defaults to 2 — enough for one revoke plus one
+   * grant — so every existing caller and test keeps its old single-member
+   * behaviour without having to know the budget exists.
+   */
+  roleBudget: number = 2,
 ): Promise<
-  | { status: "created"; editorRoleGranted?: boolean }
-  | { status: "already"; editorRoleGranted?: boolean }
-  | { status: "skipped"; reason: string; editorRoleGranted?: boolean }
-  | { status: "failed"; failure: DiscordFailure; editorRoleGranted?: boolean }
+  | { status: "created"; editorRoleGranted?: boolean; roleWrites?: number }
+  | { status: "already"; editorRoleGranted?: boolean; roleWrites?: number }
+  | { status: "skipped"; reason: string; editorRoleGranted?: boolean; roleWrites?: number }
+  | { status: "failed"; failure: DiscordFailure; editorRoleGranted?: boolean; roleWrites?: number }
 > {
   const discordUserId = member.user?.id;
   if (typeof discordUserId !== "string" || discordUserId.length === 0) {
@@ -365,15 +463,46 @@ export async function provisionMemberChannels(
   // An editor gets the EDITOR role; everybody else gets the CREATOR role
   // (owner-supplied id, 2026-08-14). Exclusive on purpose: the two roles are
   // labels for "which side of the marketplace are you on", and holding both
-  // would make every roster and every @mention ambiguous. Same "runs on EVERY
-  // tick, including for members whose channels already exist" reasoning as the
-  // editor half — somebody's first Ripple campaign happens long after they join
-  // the Discord, and a role granted only at first provisioning would never
-  // reach them.
+  // would make every roster and every @mention ambiguous.
+  //
+  // ⚠️ RECONCILED, NOT GRANTED (Codex review of 9d9ce810). It still runs on
+  // EVERY tick including for members whose channels already exist — somebody's
+  // first Ripple campaign happens long after they join, and a role granted only
+  // at first provisioning would never reach them — but it now issues a write
+  // ONLY when Discord's own member listing says the state differs. See
+  // `reconcileMemberRole`.
   const isEditor = editors.has(discordUserId);
-  const editorRoleGranted = isEditor
-    ? await grantEditorRole(config, discordUserId)
-    : await grantCreatorRole(config, discordUserId);
+  const roleResult = await reconcileMemberRole(
+    config,
+    member,
+    discordUserId,
+    isEditor,
+    roleBudget,
+  );
+  const editorRoleGranted = roleResult.granted;
+  // ⚠️ ONLY A RATE LIMIT STOPS THE TICK. The distinction is load-bearing in
+  // BOTH directions and it took a red test to get it right:
+  //
+  //   · A 429 is guild-wide and about the BUCKET, which is shared with the
+  //     user-facing membership check. Swallowing it (the old `grantRole`
+  //     returned a bare `false`) meant the deadline was never set and the next
+  //     tick hit the same limited bucket immediately. It must propagate.
+  //   · Anything else — a 403 because the bot's role sits below the role it is
+  //     managing, a deleted role, a network blip — is an OPERATOR problem, and
+  //     it must NOT deny this member the channels they came for. That was the
+  //     pre-existing guarantee ("a FAILED role grant does not cost the editor
+  //     their channels") and propagating every failure would have quietly
+  //     deleted it.
+  //
+  // So: back off on 429, log and carry on otherwise.
+  if (roleResult.failure?.kind === "rate_limited") {
+    return {
+      status: "failed",
+      failure: roleResult.failure,
+      editorRoleGranted,
+      roleWrites: roleResult.writes,
+    };
+  }
 
   // ── 2. Already done? Nothing to do — this is the rejoin / duplicate path.
   if (row.supportChannelId && row.editingChannelId) {
@@ -383,7 +512,7 @@ export async function provisionMemberChannels(
         data: { provisionedAt: now, failedAttempts: 0, lastError: null },
       });
     }
-    return { status: "already", editorRoleGranted };
+    return { status: "already", editorRoleGranted, roleWrites: roleResult.writes };
   }
 
   if (row.failedAttempts >= MAX_PROVISION_ATTEMPTS) {
@@ -391,6 +520,7 @@ export async function provisionMemberChannels(
       status: "skipped",
       reason: `parked after ${row.failedAttempts} failed attempts`,
       editorRoleGranted,
+      roleWrites: roleResult.writes,
     };
   }
 
@@ -433,6 +563,7 @@ export async function provisionMemberChannels(
           : "DISCORD_COMMUNITY_MEMBER_CATEGORY_ID") +
         " (refusing to create a loose channel at the guild root)",
       editorRoleGranted,
+      roleWrites: roleResult.writes,
     };
   }
 
@@ -502,7 +633,7 @@ export async function provisionMemberChannels(
   // one. Best-effort: an unlinked member still keeps their channels.
   await attachRippleUser(row.id, discordUserId);
 
-  return { status: "created", editorRoleGranted };
+  return { status: "created", editorRoleGranted, roleWrites: roleResult.writes };
 }
 
 /** Bump the failure counter and record WHY, without leaking anything sensitive. */
@@ -534,6 +665,121 @@ async function attachRippleUser(rowId: string, discordUserId: string): Promise<v
     });
   } catch {
     // Purely informational linkage — never fail a provision over it.
+  }
+}
+
+/**
+ * ⛔ THE REVOCATION PATH FOR PERMISSION OVERWRITES.
+ *
+ * ═══ THE HOLE THIS CLOSES ══════════════════════════════════════════════════
+ * A role in DISCORD_COMMUNITY_STAFF_ROLE_IDS gets a read overwrite on EVERY
+ * creator's private support and editing channel at CREATE time. Nothing ever
+ * removed it. So taking a role out of that list changed what NEW channels look
+ * like and left every existing channel exactly as it was: a permanent,
+ * invisible read grant on hundreds of private rooms, held by people the owner
+ * believed he had just removed. Same for a role that is deleted, renamed, or
+ * handed to someone new.
+ *
+ * That is the widest grant this product makes and it had no revoker at all,
+ * which is the more serious half of the Codex review.
+ *
+ * ═══ WHY A ROTATING REPAIR RATHER THAN A DIFF ══════════════════════════════
+ * Detecting drift would mean GET /channels/{id} for every channel every tick —
+ * 2 reads per member, i.e. exactly the hammering just removed. Instead this
+ * REPLACES the overwrites on a small, fixed number of channels per tick with
+ * the desired set from the same pure builder the create path uses. No read, no
+ * diff, and the cost is CONSTANT rather than proportional to guild size.
+ *
+ * `updatedAt` is the rotation cursor and it is free: repairing a row touches
+ * it, so `orderBy: updatedAt asc` naturally cycles through every row without a
+ * new column. At 5 channels/tick and 6 ticks/hour a 500-channel guild fully
+ * converges in about 8 hours, and every channel is re-asserted at least daily
+ * whether or not anyone noticed it had drifted.
+ *
+ * ═══ IT IS DESTRUCTIVE IN THE OTHER DIRECTION, AND THAT IS ARGUED ══════════
+ * A PATCH replaces rather than merges, so a mistyped
+ * DISCORD_COMMUNITY_STAFF_ROLE_IDS will actively STRIP staff access instead of
+ * merely failing to add it, and support requests would land in rooms nobody
+ * watches. Shipped anyway, because:
+ *   · the alternative is a permanent unrevocable grant, which is worse and
+ *     cannot be noticed at all, while missing staff access is loud (staff stop
+ *     seeing messages) and is fixed by correcting one env var;
+ *   · `getDiscordProvisioningConfig` already refuses to run on an EMPTY or
+ *     unparseable list, so the whole-list-typo case never reaches here;
+ *   · `parseSnowflakeList` drops non-snowflake junk rather than passing it on,
+ *     so a malformed entry cannot become a real overwrite for a wrong role.
+ * The remaining risk is a VALID-but-wrong snowflake, which no amount of code
+ * can distinguish from an intended one.
+ *
+ * ⚠️ IT DOES NOT TOUCH THE CHANNEL OR ITS HISTORY. Only the overwrites are
+ * replaced. The LEAVE POLICY in the module docblock is unchanged: channels are
+ * never deleted and a departure still stamps `leftAt` and nothing else.
+ */
+export const MAX_OVERWRITE_REPAIRS_PER_TICK = 5;
+
+export async function repairChannelOverwrites(
+  config: DiscordProvisioningConfig,
+  limit: number = MAX_OVERWRITE_REPAIRS_PER_TICK,
+  now: Date = new Date(),
+): Promise<{ repaired: number; failure?: DiscordFailure }> {
+  if (limit <= 0) return { repaired: 0 };
+
+  let rows: Array<{ id: string; discordUserId: string; supportChannelId: string | null; editingChannelId: string | null }>;
+  try {
+    rows = (await prisma.discordMemberProvision.findMany({
+      where: { guildId: config.guildId, provisionedAt: { not: null } },
+      orderBy: { updatedAt: "asc" },
+      take: limit,
+      select: {
+        id: true,
+        discordUserId: true,
+        supportChannelId: true,
+        editingChannelId: true,
+      },
+    })) as typeof rows;
+  } catch {
+    // A bookkeeping read failing must not fail the sweep.
+    return { repaired: 0 };
+  }
+
+  let repaired = 0;
+  for (const row of rows) {
+    const desired = buildPrivateChannelOverwrites({
+      guildId: config.guildId,
+      discordUserId: row.discordUserId,
+      staffRoleIds: config.staffRoleIds,
+      botUserId: config.botUserId,
+    });
+
+    for (const channelId of [row.supportChannelId, row.editingChannelId]) {
+      if (!channelId) continue;
+      const res = await replaceChannelOverwrites(config.botToken, channelId, desired);
+      if (!res.ok) {
+        // Rotate the row anyway so ONE unrepairable channel (deleted in
+        // Discord, or above the bot in the hierarchy) cannot pin the cursor and
+        // starve every other channel forever. That is the unbounded-retry shape
+        // this whole review is about.
+        await touchRow(row.id, now);
+        return { repaired, failure: res.failure };
+      }
+      repaired++;
+    }
+    await touchRow(row.id, now);
+  }
+
+  return { repaired };
+}
+
+/** Move a row to the back of the repair rotation. `updatedAt` is @updatedAt,
+ *  so any write advances it; `lastSeenAt` is the cheapest honest one to set. */
+async function touchRow(rowId: string, now: Date): Promise<void> {
+  try {
+    await prisma.discordMemberProvision.update({
+      where: { id: rowId },
+      data: { lastSeenAt: now },
+    });
+  } catch {
+    // If this fails the row simply gets retried next tick — bounded either way.
   }
 }
 
@@ -633,6 +879,7 @@ export async function runDiscordMemberProvisioning(
   let alreadyProvisioned = 0;
   let failed = 0;
   let editorRolesGranted = 0;
+  let roleWrites = 0;
   let stoppedReason: string | undefined;
 
   for (const member of listing.members) {
@@ -641,7 +888,20 @@ export async function runDiscordMemberProvisioning(
       break;
     }
 
-    const result = await provisionMemberChannels(config.value, member, now, editors);
+    // ⚠️ THE ROLE BUDGET IS SEPARATE FROM THE CHANNEL CAP, AND THAT SEPARATION
+    // IS THE FIX. The channel cap above only bites when `provisioned`
+    // increments, which never happens on a guild that is already provisioned —
+    // so it bounded nothing for role writes, and one PUT per member per tick
+    // shipped. Role writes now have their own budget, spent across the whole
+    // tick rather than per member.
+    const result = await provisionMemberChannels(
+      config.value,
+      member,
+      now,
+      editors,
+      Math.max(0, MAX_ROLE_WRITES_PER_TICK - roleWrites),
+    );
+    roleWrites += result.roleWrites ?? 0;
     if (result.editorRoleGranted) editorRolesGranted++;
     if (result.status === "created") provisioned++;
     else if (result.status === "already") alreadyProvisioned++;
@@ -666,6 +926,28 @@ export async function runDiscordMemberProvisioning(
     }
   }
 
+  // ── Overwrite repair. Bounded, rotating, and skipped entirely when the
+  //    tick already hit a rate limit — the whole point is not to spend the
+  //    bucket the user-facing membership check shares.
+  let overwriteRepairs = 0;
+  if (!stoppedReason) {
+    const repair = await repairChannelOverwrites(
+      config.value,
+      MAX_OVERWRITE_REPAIRS_PER_TICK,
+      now,
+    );
+    overwriteRepairs = repair.repaired;
+    if (repair.failure?.kind === "rate_limited") {
+      await setRetryDeadline(
+        RATE_LIMIT_DEADLINE_NAME,
+        now.getTime() + repair.failure.retryAfterMs,
+      );
+      stoppedReason = `rate limited by Discord while repairing overwrites (retry after ~${Math.ceil(
+        repair.failure.retryAfterMs / 1000,
+      )}s)`;
+    }
+  }
+
   // Departure marking requires a COMPLETE listing — see markDepartedMembers.
   let departed = 0;
   if (listing.complete) {
@@ -682,6 +964,8 @@ export async function runDiscordMemberProvisioning(
     failed,
     departed,
     editorRolesGranted,
+    roleWrites,
+    overwriteRepairs,
     ...(stoppedReason ? { stoppedReason } : {}),
   };
 }

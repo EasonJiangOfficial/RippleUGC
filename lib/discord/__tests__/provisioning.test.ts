@@ -86,10 +86,34 @@ const { prismaMock, restMock } = vi.hoisted(() => {
           }
           return { ...row };
         }),
-        findMany: vi.fn(async ({ where }: never) => {
-          const w = where as { guildId: string; leftAt: null };
-          return (store.rows as Row[])
-            .filter((r) => r.guildId === w.guildId && r.leftAt === null)
+        findMany: vi.fn(async ({ where, orderBy, take }: never) => {
+          const w = where as {
+            guildId: string;
+            leftAt?: null;
+            provisionedAt?: { not: null };
+          };
+          let rows = (store.rows as Row[]).filter((r) => r.guildId === w.guildId);
+          // The OVERWRITE REPAIR rotation: provisioned rows, oldest-touched
+          // first, bounded by `take`. Modelled rather than ignored so the
+          // "bounded work per tick" property is actually exercised.
+          if (w.provisionedAt) {
+            rows = rows.filter((r) => r.provisionedAt !== null);
+            if (orderBy) {
+              rows = [...rows].sort(
+                (a, b) => a.lastSeenAt.getTime() - b.lastSeenAt.getTime(),
+              );
+            }
+            if (typeof take === "number") rows = rows.slice(0, take);
+            return rows.map((r) => ({
+              id: r.id,
+              discordUserId: r.discordUserId,
+              supportChannelId: r.supportChannelId,
+              editingChannelId: r.editingChannelId,
+            }));
+          }
+          // markDepartedMembers.
+          return rows
+            .filter((r) => r.leftAt === null)
             .map((r) => ({ id: r.id, discordUserId: r.discordUserId }));
         }),
         updateMany: vi.fn(async ({ where, data }: never) => {
@@ -132,6 +156,8 @@ const { prismaMock, restMock } = vi.hoisted(() => {
       // so a call this suite forgot to override would reach the live Discord
       // API through the real `fetch`.
       addGuildMemberRole: vi.fn(),
+      removeGuildMemberRole: vi.fn(),
+      replaceChannelOverwrites: vi.fn(),
     },
   };
 });
@@ -143,6 +169,8 @@ vi.mock("../rest", async (importOriginal) => ({
   createGuildChannel: restMock.createGuildChannel,
   postChannelMessage: restMock.postChannelMessage,
   addGuildMemberRole: restMock.addGuildMemberRole,
+  removeGuildMemberRole: restMock.removeGuildMemberRole,
+  replaceChannelOverwrites: restMock.replaceChannelOverwrites,
 }));
 
 // A fake, in-memory stand-in for the Redis-backed deadline in lib/cron-lock —
@@ -159,6 +187,8 @@ vi.mock("@/lib/cron-lock", () => ({
 
 import {
   runDiscordMemberProvisioning,
+  MAX_ROLE_WRITES_PER_TICK,
+  repairChannelOverwrites,
   provisionMemberChannels,
   markDepartedMembers,
   fetchAllGuildMembers,
@@ -184,8 +214,19 @@ const NOW = new Date("2026-08-03T09:00:00.000Z");
 
 let savedEnv: Record<string, string | undefined>;
 
-function member(id: string, name = "Alex") {
-  return { user: { id, username: name } };
+/**
+ * A guild member as Discord actually returns one.
+ *
+ * ⚠️ `roles` IS ALWAYS PRESENT ON A REAL PAYLOAD, and the fixture has to match
+ * or it silently exercises a path production never takes.
+ * `reconcileMemberRole` treats a MISSING `roles` array as "we cannot tell what
+ * they have" and deliberately writes nothing — that is the guard that stops a
+ * garbled page from re-issuing a write for every member and bringing the
+ * hammering straight back. A fixture without `roles` would therefore assert
+ * that role management does nothing, which is the opposite of the intent.
+ */
+function member(id: string, name = "Alex", roles: string[] = []) {
+  return { user: { id, username: name }, roles };
 }
 
 function configured() {
@@ -237,6 +278,8 @@ beforeEach(() => {
   }));
   restMock.postChannelMessage.mockResolvedValue({ ok: true, value: { id: "m1" } });
   restMock.addGuildMemberRole.mockResolvedValue({ ok: true, value: null });
+  restMock.removeGuildMemberRole.mockResolvedValue({ ok: true, value: null });
+  restMock.replaceChannelOverwrites.mockResolvedValue({ ok: true, value: null });
   restMock.listGuildMembers.mockResolvedValue({ ok: true, value: [] });
 });
 
@@ -250,7 +293,7 @@ afterEach(() => {
 describe("a first-time member gets exactly two private channels", () => {
   it("creates a support channel and an editing channel", async () => {
     const out = await provisionMemberChannels(configured(), member(ALICE), NOW);
-    expect(out).toEqual({ status: "created", editorRoleGranted: false });
+    expect(out).toMatchObject({ status: "created", editorRoleGranted: false });
     expect(restMock.createGuildChannel).toHaveBeenCalledTimes(2);
 
     const names = restMock.createGuildChannel.mock.calls.map((c) => c[2].name);
@@ -301,7 +344,7 @@ describe("IDEMPOTENCY — the property this whole model exists for", () => {
     restMock.createGuildChannel.mockClear();
 
     const again = await provisionMemberChannels(configured(), member(ALICE), NOW);
-    expect(again).toEqual({ status: "already", editorRoleGranted: false });
+    expect(again).toMatchObject({ status: "already", editorRoleGranted: false });
     expect(restMock.createGuildChannel).not.toHaveBeenCalled();
     expect(store.rows).toHaveLength(1);
   });
@@ -353,7 +396,7 @@ describe("IDEMPOTENCY — the property this whole model exists for", () => {
       member(ALICE),
       new Date("2026-08-05T00:00:00.000Z"),
     );
-    expect(rejoin).toEqual({ status: "already", editorRoleGranted: false });
+    expect(rejoin).toMatchObject({ status: "already", editorRoleGranted: false });
     expect(restMock.createGuildChannel).not.toHaveBeenCalled();
     expect(row.leftAt).toBeNull();
     expect(row.supportChannelId).toBe("chan-1");
@@ -783,7 +826,7 @@ describe("the editor role and the editor category", () => {
   it("grants the role to an editor and files their channels under the EDITOR category", async () => {
     const out = await provisionMemberChannels(configured(), member(ALICE), NOW, editors());
 
-    expect(out).toEqual({ status: "created", editorRoleGranted: true });
+    expect(out).toMatchObject({ status: "created", editorRoleGranted: true });
     expect(restMock.addGuildMemberRole).toHaveBeenCalledWith(
       "bot-tok",
       GUILD,
@@ -798,7 +841,7 @@ describe("the editor role and the editor category", () => {
   it("grants NOTHING to a member who is not a Ripple editor", async () => {
     const out = await provisionMemberChannels(configured(), member(BOB), NOW, editors());
 
-    expect(out).toEqual({ status: "created", editorRoleGranted: false });
+    expect(out).toMatchObject({ status: "created", editorRoleGranted: false });
     expect(restMock.addGuildMemberRole).not.toHaveBeenCalled();
     // …and their channels stay in the ordinary member category.
     for (const call of restMock.createGuildChannel.mock.calls) {
@@ -814,14 +857,14 @@ describe("the editor role and the editor category", () => {
     expect(restMock.addGuildMemberRole).not.toHaveBeenCalled();
 
     const out = await provisionMemberChannels(configured(), member(ALICE), NOW, editors());
-    expect(out).toEqual({ status: "already", editorRoleGranted: true });
+    expect(out).toMatchObject({ status: "already", editorRoleGranted: true });
     expect(restMock.addGuildMemberRole).toHaveBeenCalledTimes(1);
   });
 
   it("does nothing at all when DISCORD_EDITOR_ROLE_ID is unset — never guesses", async () => {
     delete process.env.DISCORD_EDITOR_ROLE_ID;
     const out = await provisionMemberChannels(configured(), member(ALICE), NOW, editors());
-    expect(out).toEqual({ status: "created", editorRoleGranted: false });
+    expect(out).toMatchObject({ status: "created", editorRoleGranted: false });
     expect(restMock.addGuildMemberRole).not.toHaveBeenCalled();
   });
 
@@ -836,7 +879,7 @@ describe("the editor role and the editor category", () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     const out = await provisionMemberChannels(configured(), member(ALICE), NOW, editors());
 
-    expect(out).toEqual({ status: "created", editorRoleGranted: false });
+    expect(out).toMatchObject({ status: "created", editorRoleGranted: false });
     expect(restMock.createGuildChannel).toHaveBeenCalledTimes(2);
   });
 
@@ -852,5 +895,324 @@ describe("the editor role and the editor category", () => {
     expect(summary.editorRolesGranted).toBe(1);
     // ONE query for the whole tick, not one per member.
     expect(prismaMock.brandTeamMember.findMany).toHaveBeenCalledTimes(1);
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════════════════
+/**
+ * REPRODUCTION — the role reconciler hammers Discord (Codex review of
+ * 9d9ce810: *"the new role reconciler can hammer Discord and retain stale
+ * privileged access"*).
+ *
+ * The regression is mine and it is precise. `grantEditorRole` used to run ONLY
+ * for members in the editors map — a few dozen people — and the docblock said
+ * so in as many words. Adding the creator role turned that into a call for
+ * EVERY member, and the per-tick cap does not save it: `MAX_PROVISIONS_PER_TICK`
+ * only breaks the loop when `provisioned` increments, and `provisioned` only
+ * increments on `status === "created"`. On a guild that is already provisioned
+ * every member returns `"already"`, so the loop runs to the end of the member
+ * list on every single tick, forever.
+ */
+describe("REPRO: role writes per tick on a steady-state guild", () => {
+  const CREATOR_ROLE = "777777777777777777";
+
+  function bigGuild(n: number, opts: { withRole?: boolean } = {}) {
+    return Array.from({ length: n }, (_, i) => ({
+      user: { id: String(900000000000000000 + i), username: `m${i}` },
+      // What the member ALREADY has. The listing returns this for free, which
+      // is what makes the fix a read-nothing-extra fix.
+      roles: opts.withRole ? [CREATOR_ROLE] : [],
+    }));
+  }
+
+  /** Pre-provision every member so the tick is pure steady state. */
+  function seedProvisioned(members: { user: { id: string } }[]) {
+    (store.rows as Row[]).push(
+      ...members.map((m, i) => ({
+        id: `row-seed-${i}`,
+        guildId: GUILD,
+        discordUserId: m.user.id,
+        userId: null,
+        supportChannelId: `c-s-${i}`,
+        editingChannelId: `c-e-${i}`,
+        provisionedAt: new Date(0),
+        failedAttempts: 0,
+        lastError: null,
+        firstSeenAt: new Date(0),
+        lastSeenAt: new Date(0),
+        leftAt: null,
+      })) as Row[],
+    );
+  }
+
+  beforeEach(() => {
+    process.env.DISCORD_CREATOR_ROLE_ID = CREATOR_ROLE;
+  });
+
+  it("makes ZERO role writes when every member ALREADY holds the desired role", async () => {
+    // THE CORE PROPERTY. "Idempotent at Discord" means the RESULT is the same;
+    // it does not make the CALL free. A no-op PUT still costs a request and
+    // still counts against a bucket shared with the user-facing membership
+    // check, so a steady-state tick must write nothing at all.
+    const members = bigGuild(100, { withRole: true });
+    seedProvisioned(members);
+    restMock.listGuildMembers.mockResolvedValue({ ok: true, value: members });
+
+    await runDiscordMemberProvisioning(NOW);
+
+    expect(restMock.addGuildMemberRole).toHaveBeenCalledTimes(0);
+    expect(restMock.createGuildChannel).toHaveBeenCalledTimes(0);
+  });
+
+  it("writes ONCE PER MEMBER MISSING THE ROLE, and never more than the per-tick cap", async () => {
+    const members = bigGuild(100, { withRole: false });
+    seedProvisioned(members);
+    restMock.listGuildMembers.mockResolvedValue({ ok: true, value: members });
+
+    await runDiscordMemberProvisioning(NOW);
+
+    // Bounded. Before the fix this was 100 (and 1,000 on a 1,000-member guild,
+    // every ten minutes, forever).
+    expect(restMock.addGuildMemberRole.mock.calls.length).toBeLessThanOrEqual(
+      MAX_ROLE_WRITES_PER_TICK,
+    );
+  });
+
+  it("a 429 on a ROLE write stops the tick and persists the backoff", async () => {
+    // Before the fix a role-grant failure was swallowed by returning `false`,
+    // so a 429 never surfaced as a tick failure, never set the deadline, and
+    // the next tick hit the same limited bucket again immediately.
+    const members = bigGuild(20, { withRole: false });
+    seedProvisioned(members);
+    restMock.listGuildMembers.mockResolvedValue({ ok: true, value: members });
+    restMock.addGuildMemberRole.mockResolvedValue({
+      ok: false,
+      failure: { kind: "rate_limited", retryAfterMs: 5000, global: false },
+    });
+
+    const summary = await runDiscordMemberProvisioning(NOW);
+
+    expect(summary.stoppedReason).toMatch(/rate limited/i);
+    // ONE attempt, not one per member: the bucket is guild-wide.
+    expect(restMock.addGuildMemberRole).toHaveBeenCalledTimes(1);
+    expect(cronLock.deadline).toBe(NOW.getTime() + 5000);
+  });
+
+  it("cannot starve the user-facing membership check: a limited tick makes no further calls", async () => {
+    // The two systems share ONE bot token and ONE bucket, and `rate_limited` is
+    // an INDETERMINATE state in the creator gate — so a reconciler that
+    // exhausts the bucket silently degrades the join check for real people
+    // signing up at that moment.
+    const members = bigGuild(500, { withRole: false });
+    seedProvisioned(members);
+    restMock.listGuildMembers.mockResolvedValue({ ok: true, value: members });
+    restMock.addGuildMemberRole.mockResolvedValue({
+      ok: false,
+      failure: { kind: "rate_limited", retryAfterMs: 1000, global: true },
+    });
+
+    await runDiscordMemberProvisioning(NOW);
+    const afterFirst = restMock.addGuildMemberRole.mock.calls.length;
+
+    // The very next tick, still inside the window, must not touch Discord.
+    const soon = new Date(NOW.getTime() + 500);
+    const second = await runDiscordMemberProvisioning(soon);
+    expect(second.stoppedReason).toMatch(/waiting out/i);
+    expect(restMock.addGuildMemberRole.mock.calls.length).toBe(afterFirst);
+    expect(restMock.listGuildMembers).toHaveBeenCalledTimes(1);
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════════════════
+/**
+ * REPRO — STALE PRIVILEGED ACCESS. The grant half of this system had no
+ * revocation half at all: nothing anywhere removed a role once the grounds for
+ * it ended.
+ */
+describe("REPRO: revoking a role whose grounds have ended", () => {
+  const CREATOR_ROLE = "777777777777777777";
+
+  beforeEach(() => {
+    process.env.DISCORD_CREATOR_ROLE_ID = CREATOR_ROLE;
+    process.env.DISCORD_EDITOR_ROLE_ID = EDITOR_ROLE;
+    process.env.DISCORD_EDITOR_CATEGORY_ID = EDITOR_CATEGORY;
+  });
+
+  it("takes the EDITOR role back from someone who is no longer a Ripple editor", async () => {
+    // They hold the editor role in Discord; the editors map (derived from
+    // BrandTeamMember) no longer contains them. Nothing used to notice.
+    const members = [{ user: { id: ALICE, username: "alice" }, roles: [EDITOR_ROLE] }];
+    restMock.listGuildMembers.mockResolvedValue({ ok: true, value: members });
+    (store.rows as Row[]).push({
+      id: "row-1", guildId: GUILD, discordUserId: ALICE, userId: null,
+      supportChannelId: "c1", editingChannelId: "c2", provisionedAt: new Date(0),
+      failedAttempts: 0, lastError: null, firstSeenAt: new Date(0),
+      lastSeenAt: new Date(0), leftAt: null,
+    } as Row);
+    store.editors = [];
+
+    await runDiscordMemberProvisioning(NOW);
+
+    expect(restMock.removeGuildMemberRole).toHaveBeenCalledWith(
+      "bot-tok", GUILD, ALICE, EDITOR_ROLE,
+    );
+  });
+
+  it("takes the CREATOR role back from someone who becomes an editor", async () => {
+    const members = [{ user: { id: ALICE, username: "alice" }, roles: [CREATOR_ROLE] }];
+    restMock.listGuildMembers.mockResolvedValue({ ok: true, value: members });
+    (store.rows as Row[]).push({
+      id: "row-1", guildId: GUILD, discordUserId: ALICE, userId: null,
+      supportChannelId: "c1", editingChannelId: "c2", provisionedAt: new Date(0),
+      failedAttempts: 0, lastError: null, firstSeenAt: new Date(0),
+      lastSeenAt: new Date(0), leftAt: null,
+    } as Row);
+    store.editors = [{ userId: "ed_1", discordUserId: ALICE }];
+
+    await runDiscordMemberProvisioning(NOW);
+
+    expect(restMock.removeGuildMemberRole).toHaveBeenCalledWith(
+      "bot-tok", GUILD, ALICE, CREATOR_ROLE,
+    );
+    expect(restMock.addGuildMemberRole).toHaveBeenCalledWith(
+      "bot-tok", GUILD, ALICE, EDITOR_ROLE,
+    );
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════════════════
+/**
+ * THE OVERWRITE REVOCATION PATH — the more serious half of the Codex review.
+ *
+ * A role in DISCORD_COMMUNITY_STAFF_ROLE_IDS got a read overwrite on every
+ * private channel at CREATE time and nothing ever removed it, so removing a
+ * role from the list changed only what NEW channels look like.
+ */
+describe("repairChannelOverwrites — taking staff access back", () => {
+  const OLD_STAFF = "333333333333333333";
+  const NEW_STAFF = "444444444444444444";
+
+  function seedRow(i: number, discordUserId: string, touched: Date) {
+    (store.rows as Row[]).push({
+      id: `row-${i}`, guildId: GUILD, discordUserId, userId: null,
+      supportChannelId: `sup-${i}`, editingChannelId: `edt-${i}`,
+      provisionedAt: new Date(0), failedAttempts: 0, lastError: null,
+      firstSeenAt: new Date(0), lastSeenAt: touched, leftAt: null,
+    } as Row);
+  }
+
+  it("re-applies the CURRENT staff list, dropping a role that was removed from it", async () => {
+    seedRow(1, ALICE, new Date(0));
+    process.env.DISCORD_COMMUNITY_STAFF_ROLE_IDS = NEW_STAFF;
+
+    const out = await repairChannelOverwrites(configured(), 5, NOW);
+
+    expect(out.repaired).toBe(2); // support + editing
+    const sent = restMock.replaceChannelOverwrites.mock.calls[0][2] as Array<{ id: string }>;
+    const ids = sent.map((o) => o.id);
+    expect(ids).toContain(NEW_STAFF);
+    // THE POINT: the role the owner removed is gone from the channel, not just
+    // from the config that future channels are built from.
+    expect(ids).not.toContain(OLD_STAFF);
+  });
+
+  it("is BOUNDED per tick and rotates, so cost is constant rather than per-member", async () => {
+    for (let i = 0; i < 20; i++) seedRow(i, `90000000000000000${i}`, new Date(i));
+    const out = await repairChannelOverwrites(configured(), 3, NOW);
+    // 3 rows x 2 channels. Never 20, and never proportional to the guild.
+    expect(out.repaired).toBe(6);
+    expect(restMock.replaceChannelOverwrites).toHaveBeenCalledTimes(6);
+  });
+
+  it("rotates past a channel it cannot repair instead of retrying it forever", async () => {
+    // The unbounded-retry shape: one deleted channel, or one above the bot in
+    // the role hierarchy, must not pin the cursor and starve every other row.
+    seedRow(1, ALICE, new Date(0));
+    seedRow(2, BOB, new Date(1));
+    restMock.replaceChannelOverwrites.mockResolvedValue({
+      ok: false,
+      failure: { kind: "forbidden", message: "no" },
+    });
+
+    await repairChannelOverwrites(configured(), 5, NOW);
+
+    const row = (store.rows as Row[]).find((r) => r.id === "row-1");
+    expect(row?.lastSeenAt).toEqual(NOW);
+  });
+
+  it("a 429 during repair stops the tick and persists the backoff", async () => {
+    seedRow(1, ALICE, new Date(0));
+    restMock.listGuildMembers.mockResolvedValue({ ok: true, value: [] });
+    restMock.replaceChannelOverwrites.mockResolvedValue({
+      ok: false,
+      failure: { kind: "rate_limited", retryAfterMs: 7000, global: false },
+    });
+
+    const summary = await runDiscordMemberProvisioning(NOW);
+
+    expect(summary.stoppedReason).toMatch(/rate limited/i);
+    expect(cronLock.deadline).toBe(NOW.getTime() + 7000);
+  });
+
+  it("does NOT run when the tick already stopped — it never spends a limited bucket", async () => {
+    seedRow(1, ALICE, new Date(0));
+    restMock.listGuildMembers.mockResolvedValue({
+      ok: false,
+      failure: { kind: "rate_limited", retryAfterMs: 3000, global: true },
+    });
+
+    await runDiscordMemberProvisioning(NOW);
+
+    expect(restMock.replaceChannelOverwrites).not.toHaveBeenCalled();
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════════════════
+/**
+ * ⛳ WHAT IS DELIBERATELY RETAINED, PINNED SO IT IS A DECISION AND NOT AN
+ * OVERSIGHT (the coordinator asked for exactly this).
+ *
+ * Two grants are NOT revoked, and the reasoning is recorded here rather than
+ * only in prose, so changing either one has to argue with a red test.
+ */
+describe("RETAINED BY DECISION: what leaving does NOT take away", () => {
+  it("a member who LEAVES keeps their channels and their member overwrite", async () => {
+    // The channel holds a support transcript that is routinely the only record
+    // of what was promised to a creator, and deleting it is unrecoverable.
+    // Retaining the overwrite is SAFE BY CONSTRUCTION rather than by trust: a
+    // person who is not in the guild cannot see any channel in it, overwrite or
+    // not. If they rejoin, they land back in their own history.
+    (store.rows as Row[]).push({
+      id: "row-1", guildId: GUILD, discordUserId: ALICE, userId: null,
+      supportChannelId: "c1", editingChannelId: "c2", provisionedAt: new Date(0),
+      failedAttempts: 0, lastError: null, firstSeenAt: new Date(0),
+      lastSeenAt: new Date(0), leftAt: null,
+    } as Row);
+
+    await markDepartedMembers(GUILD, [], NOW);
+
+    const row = (store.rows as Row[]).find((r) => r.id === "row-1");
+    expect(row?.leftAt).toEqual(NOW);
+    // Nothing in Discord was touched.
+    expect(restMock.replaceChannelOverwrites).not.toHaveBeenCalled();
+    expect(restMock.removeGuildMemberRole).not.toHaveBeenCalled();
+    expect(row?.supportChannelId).toBe("c1");
+  });
+
+  it("a DEPARTED member's role is not chased down after they leave", async () => {
+    // Discord removes every role when someone leaves the guild, so there is
+    // nothing to revoke; issuing a DELETE for a non-member would be a wasted
+    // request against the shared bucket and would 404.
+    restMock.listGuildMembers.mockResolvedValue({ ok: true, value: [] });
+    (store.rows as Row[]).push({
+      id: "row-1", guildId: GUILD, discordUserId: ALICE, userId: null,
+      supportChannelId: "c1", editingChannelId: "c2", provisionedAt: new Date(0),
+      failedAttempts: 0, lastError: null, firstSeenAt: new Date(0),
+      lastSeenAt: new Date(0), leftAt: null,
+    } as Row);
+
+    await runDiscordMemberProvisioning(NOW);
+
+    expect(restMock.removeGuildMemberRole).not.toHaveBeenCalled();
   });
 });
