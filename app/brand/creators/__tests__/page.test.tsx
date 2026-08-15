@@ -190,6 +190,10 @@ describe("BrandCreatorsPage · the invite card is hidden in a view-as session", 
 
 describe("BrandCreatorsPage · member status tenant context", () => {
   it("uses brand-scoped URLs for definitions and assignment", async () => {
+    // The status control moved off the roster card and into the Tracker
+    // view's Notes dropdown (owner, 2026-08-14). CreatorTracker renders for
+    // real here (it is NOT mocked in this file), so the fixture needs a
+    // `tracker` field or the real component crashes reading `c.tracker`.
     const creator = {
       id: "c1",
       name: "Casey",
@@ -204,14 +208,28 @@ describe("BrandCreatorsPage · member status tenant context", () => {
       joinedAt: new Date().toISOString(),
       publicProfileUrl: null,
       status: null,
+      latestEntry: null,
+      tracker: {
+        light: null,
+        startDate: null,
+        milestone: null,
+        notes: null,
+        phase: null,
+      },
     };
     const fn = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
       const u = String(url);
       if (u.includes("/api/brand/campaign")) {
         return { ok: true, json: async () => ({ inviteCode: "CODE1234" }) };
       }
+      if (u.includes("/api/brand/creators/c1/info")) {
+        return { ok: true, json: async () => ({ info: {}, email: null }) };
+      }
       if (u.includes("/api/brand/creators")) {
         return { ok: true, json: async () => ({ creators: [creator] }) };
+      }
+      if (u.startsWith("/api/org/tracker-phases")) {
+        return { ok: true, json: async () => ({ phases: [] }) };
       }
       if (u.startsWith("/api/org/member-statuses")) {
         return {
@@ -229,7 +247,19 @@ describe("BrandCreatorsPage · member status tenant context", () => {
     vi.stubGlobal("fetch", fn);
 
     renderPage();
-    fireEvent.click(await screen.findByText("status-c1"));
+
+    // Switch to the Tracker view, then open Casey's Notes dropdown — the
+    // status control now lives there instead of on the roster card.
+    fireEvent.click(await screen.findByRole("tab", { name: /tracker/i }));
+    const notesSummary = (await screen.findByText("Add notes")).closest(
+      "summary",
+    )!;
+    fireEvent.click(notesSummary);
+
+    const statusSelect = await screen.findByRole("combobox", {
+      name: /set status for casey/i,
+    });
+    fireEvent.change(statusSelect, { target: { value: "s1" } });
 
     await waitFor(() => {
       expect(
