@@ -1727,6 +1727,66 @@ const SURFACES: Surface[] = [
       await page.waitForTimeout(400);
     },
   },
+
+  // ═══ Admin per-user costs — sort + community/brand filters ═══
+  // The REAL AdminCostsPerUserSection behind a stubbed transport that applies
+  // the REAL comparator/filter, so each ordering below is the shipped logic.
+  // The states are reached through the URL (which is also how they survive a
+  // refresh) except the last two, which drive the real controls.
+  {
+    slug: "admin-costs-default",
+    path: "/review/harness/admin-costs-sorting",
+  },
+  {
+    slug: "admin-costs-highest-cost",
+    path: "/review/harness/admin-costs-sorting?costSort=cost&costDir=desc",
+  },
+  {
+    slug: "admin-costs-lowest-cost",
+    path: "/review/harness/admin-costs-sorting?costSort=cost&costDir=asc",
+  },
+  {
+    slug: "admin-costs-by-community",
+    path: "/review/harness/admin-costs-sorting?costSort=community&costDir=asc",
+  },
+  {
+    slug: "admin-costs-by-brand",
+    path: "/review/harness/admin-costs-sorting?costSort=brand&costDir=asc",
+  },
+  {
+    slug: "admin-costs-highest-usage",
+    path: "/review/harness/admin-costs-sorting?costSort=usageCost&costDir=desc",
+  },
+  {
+    // Filtered to ONE community — the subtotal line is the answer to "what is
+    // this community costing me".
+    slug: "admin-costs-filter-community",
+    path: "/review/harness/admin-costs-sorting?costCommunity=Apex%20Creators",
+  },
+  {
+    slug: "admin-costs-filter-brand",
+    path: "/review/harness/admin-costs-sorting?costBrand=Northside%20Studio",
+  },
+  {
+    // Driven through the REAL <select>, not the URL — proves the control is
+    // wired, not just that the query param is honoured.
+    slug: "admin-costs-filter-brand-via-control",
+    path: "/review/harness/admin-costs-sorting",
+    action: async (page) => {
+      await page.getByLabel("Brand").selectOption("Lumen Skincare");
+      await page.waitForTimeout(300);
+    },
+  },
+  {
+    // Driven through the REAL header button, and left focused so the
+    // focus-visible ring on the full-cell target is in the shot.
+    slug: "admin-costs-sort-via-header-click",
+    path: "/review/harness/admin-costs-sorting",
+    action: async (page) => {
+      await page.getByRole("button", { name: /^Posts$/ }).click();
+      await page.waitForTimeout(300);
+    },
+  },
 ];
 
 /**
