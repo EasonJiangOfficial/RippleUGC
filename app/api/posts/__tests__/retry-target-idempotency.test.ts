@@ -67,8 +67,9 @@ vi.mock("@/lib/providers/post-for-me", () => ({
   // is not exercised in this file (no error here matches the cap pattern), so a
   // constant-false detector is correct and keeps definitive failures → 500.
   isTikTokRateCapError: () => false,
-  TIKTOK_RATE_CAP_MESSAGE:
-    "TikTok's daily limit was reached. We'll retry automatically.",
+  TIKTOK_RATE_CAP_MESSAGE: "TikTok's app-wide posting cap is full right now.",
+  TIKTOK_RATE_CAP_EXHAUSTED_MESSAGE:
+    "TikTok's app-wide posting cap stayed full; Ripple stopped retrying.",
 }));
 
 // ─── Stateful prisma mock ────────────────────────────────────────────────────

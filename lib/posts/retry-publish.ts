@@ -30,6 +30,7 @@ import { publishForAccount } from "@/lib/providers";
 import {
   isTikTokRateCapError,
   TIKTOK_RATE_CAP_MESSAGE,
+  TIKTOK_RATE_CAP_EXHAUSTED_MESSAGE,
   getPostForMePublishStatus,
   findExistingPfmPostByExternalId,
 } from "@/lib/providers/post-for-me";
@@ -38,7 +39,11 @@ import { trackPublishedPost } from "@/lib/sync/track-published-post";
 import { linkFromScheduledPosts } from "@/lib/matching/link-scheduled";
 import { verifyTargetCampaignIntact } from "@/lib/publish-guard";
 import { publishPostEvent } from "@/lib/redis-pubsub";
-import { scheduleCapRetryIfEligible } from "@/lib/posts/cap-retry";
+import {
+  scheduleCapRetryIfEligible,
+  capRetryPendingMessage,
+  notifyCapRetryExhausted,
+} from "@/lib/posts/cap-retry";
 import {
   isTransientPublishError,
   scheduleTransientRetryIfEligible,
@@ -738,34 +743,56 @@ export async function retryPublishTarget(params: {
       );
     });
 
-    // TikTok's 24h active-creator cap is a transient platform limit — retrying
-    // before it resets can't succeed. Surface clear, actionable copy + a 429,
-    // AND schedule an automatic retry for after the cap window resets so the
-    // creator doesn't have to come back and click retry themselves. This covers
-    // every retry path (manual button, email link, and the cap-recovery cron's
-    // own replays — the cron relies on this branch to re-defer). Best-effort:
-    // a scheduling hiccup must not change the response.
+    // TikTok's `reached_active_user_cap` is an APP-WIDE limit on how many
+    // DISTINCT creators may post through Post for Me's TikTok client in a 24h
+    // window — not a per-creator frequency limit and not this account being
+    // restricted (see the corrected docblock on isTikTokRateCapError). Because
+    // the quota is a shared pool whose slots free up continuously, the retry
+    // cadence is MINUTES with backoff (lib/posts/cap-retry.ts), not a day.
+    // Surface honest copy + a 429 and queue the next bounded attempt. This
+    // covers every retry path (manual button, email link, and the cron's own
+    // replays — the cron relies on this branch to re-defer). Best-effort: a
+    // scheduling hiccup must not change the response.
     if (isTikTokRateCapError(fullMessage)) {
       const sched = await scheduleCapRetryIfEligible(targetId).catch((e) => {
         console.error("[retry-publish] failed to schedule cap auto-retry:", e);
         return null;
       });
       // Plain-English follow-up in the Activity Log so the creator sees the
-      // retry didn't "break" — TikTok's daily limit is still in effect and the
-      // post is queued to auto-retry once it resets.
-      if (sched?.scheduled) {
-        await prisma.postLog.create({
-          data: {
-            scheduledPostId: postId,
-            level: "INFO",
-            message: `TikTok is still over its daily posting limit for @${account.username}. We'll retry automatically after it resets (~24h). No need to keep retrying.`,
-          },
+      // retry didn't "break", learns the limit is Ripple's app quota rather
+      // than their account, and knows when the next attempt is.
+      if (sched?.scheduled && sched.nextAt) {
+        await prisma.postLog
+          .create({
+            data: {
+              scheduledPostId: postId,
+              level: "INFO",
+              message: capRetryPendingMessage(
+                `${account.platform} @${account.username}`,
+                sched.nextAt,
+              ),
+            },
+          })
+          .catch(() => {});
+      } else if (sched?.exhausted) {
+        // Bound spent and the quota is still full. Land in an HONEST terminal
+        // state — a WARN Activity-Log line + one in-app notification saying
+        // RIPPLE has to raise the cap with TikTok — instead of silently
+        // stopping or leaving a promise of a retry that will never come
+        // (scheduleCapRetryIfEligible already cleared autoRetryAt).
+        await notifyCapRetryExhausted({
+          userId: post.userId,
+          postId,
+          targetId,
+          label: `${account.platform} @${account.username}`,
         });
       }
       return {
         ok: false,
         status: 429,
-        error: TIKTOK_RATE_CAP_MESSAGE,
+        error: sched?.exhausted
+          ? TIKTOK_RATE_CAP_EXHAUSTED_MESSAGE
+          : TIKTOK_RATE_CAP_MESSAGE,
         code: "TIKTOK_RATE_CAP",
       };
     }

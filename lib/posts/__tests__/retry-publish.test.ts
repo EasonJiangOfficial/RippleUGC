@@ -50,8 +50,10 @@ vi.mock("@/lib/posts/transient-retry", async () => {
 });
 
 const mockNotifyGaveUp = vi.fn(async (..._a: unknown[]) => ({ ok: true }));
+const mockNotifyCapGaveUp = vi.fn(async (..._a: unknown[]) => ({ ok: true }));
 vi.mock("@/lib/notification-service", () => ({
   notifyPublishAutoRetryGaveUp: (...a: unknown[]) => mockNotifyGaveUp(...a),
+  notifyCapRetryGaveUp: (...a: unknown[]) => mockNotifyCapGaveUp(...a),
 }));
 
 const mockGetPostForMePublishStatus = vi.fn();
@@ -125,6 +127,19 @@ vi.mock("@/lib/prisma", () => {
         store.target
           ? { ...store.target, connectedAccount: store.account }
           : null,
+      // Backs the REAL scheduleCapRetryIfEligible (lib/posts/cap-retry.ts),
+      // exercised for real by the cap-branch tests below so the cadence and the
+      // exhausted terminal state are asserted end-to-end, not spy-only.
+      findUnique: async () =>
+        store.target
+          ? {
+              status: store.target.status,
+              autoRetryCount: store.target.autoRetryCount ?? 0,
+              autoRetryAt: store.target.autoRetryAt ?? null,
+              providerPostId: store.target.providerPostId ?? null,
+              connectedAccount: { provider: store.account?.provider },
+            }
+          : null,
       updateMany: async ({ where, data }: any) => {
         store.txCalls.push("postTarget.updateMany");
         // Simulate a lost claim race: the target was FAILED at the pre-tx read
@@ -135,7 +150,13 @@ vi.mock("@/lib/prisma", () => {
         const statusOk =
           where.status === undefined || t.status === where.status;
         if (idOk && statusOk) {
-          Object.assign(t, data);
+          // Honor Prisma's `{ increment: n }` atomic-update shape so the real
+          // cap scheduler's budget bump lands as a NUMBER, not an object.
+          const { autoRetryCount, ...rest } = data ?? {};
+          Object.assign(t, rest);
+          if (autoRetryCount?.increment != null) {
+            t.autoRetryCount = (t.autoRetryCount ?? 0) + autoRetryCount.increment;
+          }
           return { count: 1 };
         }
         return { count: 0 };
@@ -210,6 +231,14 @@ vi.mock("@/lib/prisma", () => {
 });
 
 import { retryPublishTarget } from "@/lib/posts/retry-publish";
+import {
+  MAX_CAP_AUTO_RETRIES,
+  CAP_RETRY_BASE_DELAY_MS,
+} from "@/lib/posts/cap-retry";
+import {
+  TIKTOK_RATE_CAP_MESSAGE,
+  TIKTOK_RATE_CAP_EXHAUSTED_MESSAGE,
+} from "@/lib/providers/post-for-me";
 
 function makeTarget(overrides: Record<string, unknown> = {}) {
   return {
@@ -421,6 +450,83 @@ describe("retryPublishTarget — result mapping", () => {
     });
     // Re-armed FAILED so a later retry (after reset) can succeed.
     expect(store.target.status).toBe("FAILED");
+  });
+
+  /**
+   * Owner report 2026-08-15: the same TikTok target failed Aug 13, Aug 14 and
+   * Aug 15 while the product promised a ~24h reset and did nothing useful in
+   * between. `reached_active_user_cap` is an APP-WIDE distinct-creator quota
+   * whose slots free up continuously, so the next attempt belongs MINUTES
+   * later, and the copy must not blame the creator's account or promise a
+   * reset time.
+   */
+  it("cap failure queues the next attempt in MINUTES and logs honest, non-blaming copy", async () => {
+    store.target = makeTarget({
+      providerPostId: null,
+      autoRetryCount: 0,
+      autoRetryAt: null,
+    });
+    mockPublishForAccount.mockRejectedValue(
+      new Error("reached_active_user_cap: too many posts in 24h"),
+    );
+
+    const before = Date.now();
+    const r = await retryPublishTarget({ postId: "sp_1", targetId: "pt_1" });
+
+    expect(r).toMatchObject({
+      ok: false,
+      status: 429,
+      code: "TIKTOK_RATE_CAP",
+      error: TIKTOK_RATE_CAP_MESSAGE,
+    });
+
+    const nextAt = store.target.autoRetryAt as Date;
+    expect(nextAt).toBeInstanceOf(Date);
+    const waitMs = nextAt.getTime() - before;
+    expect(waitMs).toBeGreaterThan(0);
+    expect(waitMs).toBeLessThanOrEqual(CAP_RETRY_BASE_DELAY_MS + 5_000);
+    // The whole point: minutes, not a day.
+    expect(waitMs).toBeLessThan(60 * 60 * 1000);
+
+    const line = store.postLogs.find(
+      (l) => l.level === "INFO" && /posting cap is full/i.test(l.message),
+    );
+    expect(line).toBeTruthy();
+    expect(line!.message).toMatch(/how many creators can post through Ripple/i);
+    expect(line!.message).not.toMatch(/reset/i);
+    expect(line!.message).not.toMatch(/~24h/i);
+  });
+
+  it("at the bound: stops retrying, clears the pending time, and lands an honest terminal state", async () => {
+    store.target = makeTarget({
+      providerPostId: null,
+      autoRetryCount: MAX_CAP_AUTO_RETRIES,
+      autoRetryAt: new Date(Date.now() + 60_000),
+    });
+    mockPublishForAccount.mockRejectedValue(
+      new Error("reached_active_user_cap"),
+    );
+
+    const r = await retryPublishTarget({ postId: "sp_1", targetId: "pt_1" });
+
+    expect(r).toMatchObject({
+      ok: false,
+      status: 429,
+      code: "TIKTOK_RATE_CAP",
+      error: TIKTOK_RATE_CAP_EXHAUSTED_MESSAGE,
+    });
+    // Never a state that still claims a retry is coming.
+    expect(store.target.autoRetryAt).toBeNull();
+    expect(store.target.status).toBe("FAILED");
+    // Never a silent give-up: a WARN line naming who has to act, plus one
+    // in-app notification.
+    const warn = store.postLogs.find(
+      (l) =>
+        l.level === "WARN" && /Automatic retries have stopped/i.test(l.message),
+    );
+    expect(warn).toBeTruthy();
+    expect(warn!.message).toMatch(/Ripple has to raise it with TikTok/i);
+    expect(mockNotifyCapGaveUp).toHaveBeenCalledTimes(1);
   });
 
   it("500 on a generic publish error — and no auto-retry for a non-axios error", async () => {
