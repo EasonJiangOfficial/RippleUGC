@@ -177,6 +177,33 @@ describe("ProgressLogTimeline · visibility (owner 2026-08-09: notes must be pri
     expect(screen.queryByText("Private")).not.toBeInTheDocument();
   });
 
+  it("*** badges a LEADER entry even when its stored visibility is legacy SHARED ***", async () => {
+    // Owner, 2026-08-10: the authorRole half of CREATOR_VISIBLE_ENTRY_SCOPE was
+    // added to hide leader notes ALREADY stored as SHARED (pre-fix rows), and
+    // that half is explicitly RETROACTIVE — no data backfill (see
+    // lib/org/__tests__/progress-log-visibility.structure.test.ts). The read
+    // scope already treats every LEADER row as private regardless of the
+    // stored `visibility` column. The badge must agree: keying it off
+    // `visibility === "PRIVATE"` alone leaves a legacy LEADER/SHARED row
+    // displayed as if it were readable by the creator, when it is not — the
+    // exact "one entry says Private, the other doesn't" report.
+    mockFetch([
+      entry({
+        id: "legacy-1",
+        authorRole: "LEADER",
+        authorName: "Manager",
+        body: "pre-migration leader note",
+        visibility: "SHARED",
+        editable: false,
+      }),
+    ]);
+    render(<ProgressLogTimeline orgKind="community" creatorId="c1" />);
+    await waitFor(() =>
+      expect(screen.getByText("pre-migration leader note")).toBeInTheDocument(),
+    );
+    expect(screen.getByText("Private")).toBeInTheDocument();
+  });
+
   it("still SHOWS the private entry's body — a leader surface hides nothing", async () => {
     // Badged, not redacted: a manager needs to read their own private notes.
     mockFetch([entry({ id: "p1", visibility: "PRIVATE", body: "secret note" })]);
@@ -209,7 +236,10 @@ describe("ProgressLogTimeline · visibility (owner 2026-08-09: notes must be pri
   });
 
   it("read-only View-as shows the badge but no composer hint", async () => {
-    mockFetch([entry({ id: "p1", visibility: "PRIVATE" })]);
+    // authorRole: LEADER is deliberate — assertVisibilityForAuthorRole refuses
+    // PRIVATE on a MEMBER row, so a MEMBER+PRIVATE fixture asserted nothing a
+    // real payload could ever produce.
+    mockFetch([entry({ id: "p1", authorRole: "LEADER", visibility: "PRIVATE" })]);
     render(<ProgressLogTimeline orgKind="community" creatorId="c1" readOnly />);
     await waitFor(() => expect(screen.getByText("Private")).toBeInTheDocument());
     expect(

@@ -22,6 +22,9 @@ interface Goal {
   dueDate: string;
   completedAt: string | null;
   status: Status;
+  /** null = the creator completed it themselves; non-null = a leader did, on their behalf. */
+  completedByUserId: string | null;
+  completedByName: string | null;
 }
 
 function currentWeekStart(): string {
@@ -35,6 +38,9 @@ function currentWeekStart(): string {
 
 const fmtWeek = (iso: string) =>
   new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
+
+const fmtDone = (iso: string) =>
+  new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric" });
 
 // The one input treatment: `.glass-input` (app/globals.css) already IS the
 // V2.1 field — raised fill, 1px load-bearing `--input-border`, radius 0, and a
@@ -104,6 +110,21 @@ export function CreatorWeeklyGoalEditor({
     await reload();
   }
 
+  /** Owner: "I should be able to change the completion status ... on the team
+   *  side, not only creator side" — the leader twin of the creator's own
+   *  toggle in MemberAssignedWeeklyGoalsView. */
+  async function toggle(g: Goal) {
+    if (busy) return;
+    setBusy(true);
+    await fetch(`${apiPrefix}/${memberId}/weekly-goals/${g.id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ completed: !g.completedAt }),
+    });
+    setBusy(false);
+    await reload();
+  }
+
   async function saveEdit(id: string, patch: { title: string; description: string }) {
     if (!patch.title.trim() || busy) return;
     setBusy(true);
@@ -156,22 +177,48 @@ export function CreatorWeeklyGoalEditor({
               />
             ) : (
               <li key={g.id} className="flex items-start gap-3 border border-[var(--hairline)] bg-[var(--surface-secondary)] px-3 py-2.5">
-                <span className="mt-0.5 shrink-0">
-                  {g.completedAt ? (
-                    <CheckCircle2 className="h-4 w-4 text-[var(--color-success)]" />
-                  ) : g.status === "overdue" ? (
-                    <AlertCircle className="h-4 w-4 text-[var(--color-danger)]" />
-                  ) : (
-                    <Circle className={`h-4 w-4 ${g.status === "due" ? "text-[var(--color-warning)]" : "text-themed-dim"}`} />
-                  )}
-                </span>
+                {readOnly ? (
+                  <span className="mt-0.5 shrink-0">
+                    {g.completedAt ? (
+                      <CheckCircle2 className="h-4 w-4 text-[var(--color-success)]" />
+                    ) : g.status === "overdue" ? (
+                      <AlertCircle className="h-4 w-4 text-[var(--color-danger)]" />
+                    ) : (
+                      <Circle className={`h-4 w-4 ${g.status === "due" ? "text-[var(--color-warning)]" : "text-themed-dim"}`} />
+                    )}
+                  </span>
+                ) : (
+                  <button
+                    onClick={() => void toggle(g)}
+                    disabled={busy}
+                    className="mt-0.5 shrink-0 disabled:opacity-40"
+                    aria-label={g.completedAt ? "Mark incomplete" : "Mark complete"}
+                  >
+                    {g.completedAt ? (
+                      <CheckCircle2 className="h-4 w-4 text-[var(--color-success)]" />
+                    ) : g.status === "overdue" ? (
+                      <AlertCircle className="h-4 w-4 text-[var(--color-danger)]" />
+                    ) : (
+                      <Circle className={`h-4 w-4 ${g.status === "due" ? "text-[var(--color-warning)]" : "text-themed-dim"}`} />
+                    )}
+                  </button>
+                )}
                 <div className="min-w-0 flex-1">
                   <p className={`text-body-sm ${g.completedAt ? "text-themed-dim line-through" : "text-themed"}`}>{g.title}</p>
                   {g.description && <p className="mt-0.5 text-xs text-themed-muted">{g.description}</p>}
                   <p className="mt-0.5 font-mono text-mono-data tabular-nums text-themed-dim">
-                    Week of {fmtWeek(g.weekStartDate)}
-                    {g.status === "overdue" && !g.completedAt && (
-                      <span className="ml-1 uppercase text-[var(--color-danger)]">· overdue</span>
+                    {g.completedAt ? (
+                      <>
+                        Done {fmtDone(g.completedAt)}
+                        {g.completedByName && <> · by {g.completedByName}</>}
+                      </>
+                    ) : (
+                      <>
+                        Week of {fmtWeek(g.weekStartDate)}
+                        {g.status === "overdue" && (
+                          <span className="ml-1 uppercase text-[var(--color-danger)]">· overdue</span>
+                        )}
+                      </>
                     )}
                   </p>
                 </div>

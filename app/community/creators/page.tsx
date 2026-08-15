@@ -310,10 +310,9 @@ export default function CommunityCreatorsPage() {
               creators={creators}
               viewingAs={viewingAs}
               onViewAs={viewAs}
-              statusOptions={statusOptions}
-              // Status is a mutation — read-only (view-as) sessions get the
-              // static pill only, mirroring canRemove below.
-              onStatusChange={readOnly ? undefined : setMemberStatus}
+              // Status moved to the TRACKER (owner, 2026-08-14: "remove status,
+              // thats the light system in the tracker") — the card duplicated
+              // a signal the tracker already owns.
               // Hide the destructive Remove entirely while impersonating.
               canRemove={!readOnly}
               onRemove={(id) =>
@@ -324,14 +323,23 @@ export default function CommunityCreatorsPage() {
           ) : (
             <CreatorTracker
               orgKind="community"
+              // `email` is still dropped on purpose: the community roster
+              // payload carries none (no PII on this lens). Everything else the
+              // tracker's columns need rides along.
               creators={creators.map((m) => ({
                 id: m.id,
                 name: m.name,
                 image: m.image,
                 joinedAt: m.joinedAt,
+                latestEntry: m.latestEntry,
+                status: m.status,
                 tracker: m.tracker,
               }))}
               phaseOptions={phaseOptions}
+              statusOptions={statusOptions}
+              // Status is a mutation — read-only (view-as) sessions get the
+              // static pill only.
+              onStatusChange={readOnly ? undefined : setMemberStatus}
               readOnly={readOnly}
             />
           )}

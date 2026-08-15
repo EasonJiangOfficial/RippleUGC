@@ -15,7 +15,7 @@
  * dropped in a port from onClick to onValueChange.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, fireEvent } from "@testing-library/react";
+import { render, screen, fireEvent, within } from "@testing-library/react";
 import { PlannerSlideout } from "@/components/posts/PlannerSlideout";
 
 vi.mock("next/navigation", () => ({
@@ -144,11 +144,13 @@ describe("PlannerSlideout — campaign picker is a dropdown", () => {
     const option = await screen.findByRole("option", { name: /Fall Launch/i });
     fireEvent.click(option);
 
-    // Selecting a campaign flips `needsCampaignPicker` false — the section
-    // swaps to the campaign Badge, same as it did before the dropdown
-    // change. Its presence proves the click drove the real
-    // `setSelectedCampaignId` state (not a no-op dropdown).
-    expect(await screen.findByText("Fall Launch")).toBeInTheDocument();
+    // Selecting a campaign updates the SAME trigger (it stays a live
+    // dropdown afterward — the picker never freezes into a dead static tag,
+    // see the "still changeable" describe block below). Scoped to the
+    // trigger specifically: Radix also renders a visually-hidden native
+    // <select> with every option's text for form semantics, so an
+    // unscoped `findByText` matches twice once a value is selected.
+    expect(within(screen.getByRole("combobox")).getByText("Fall Launch")).toBeInTheDocument();
     expect(screen.queryByText("Select a campaign to continue")).not.toBeInTheDocument();
 
     // Account re-seeding side effect: the picker's onValueChange must do
@@ -168,5 +170,91 @@ describe("PlannerSlideout — campaign picker is a dropdown", () => {
     // renders a checkbox at all — confirms the fixture's expired token
     // wasn't accidentally treated as valid.
     expect(screen.queryByTestId("account-checkbox-acct-3")).not.toBeInTheDocument();
+  });
+});
+
+describe("PlannerSlideout — an already-assigned campaign is still changeable", () => {
+  it("renders the SAME dropdown (not a dead static tag) pre-selected to the current campaign, populated with every postable option", async () => {
+    render(
+      <PlannerSlideout
+        {...slideoutProps({
+          // Opened already scoped to camp-1 — the "planner row already has a
+          // campaign" case (`initialCampaignId` truthy).
+          campaignId: "camp-1",
+          campaignName: "Summer Drop",
+          campaignAccounts: campaigns[0].connectedAccounts,
+        })}
+      />,
+    );
+
+    // It's a live combobox, not a Badge — the fix under test.
+    const trigger = await screen.findByRole("combobox");
+    expect(trigger).toHaveTextContent("Summer Drop");
+
+    fireEvent.click(trigger);
+    // Every postable campaign is a selectable option, including the one
+    // that's already selected AND the ones it isn't.
+    expect(await screen.findByRole("option", { name: /Summer Drop/i })).toBeInTheDocument();
+    expect(screen.getByRole("option", { name: /Fall Launch/i })).toBeInTheDocument();
+    expect(screen.getByRole("option", { name: /Holiday Push/i })).toBeInTheDocument();
+  });
+
+  it("switching to a different campaign re-seeds selected accounts from the NEW campaign, dropping the old campaign's accounts — this is a CHANGE, not an initial pick", async () => {
+    render(
+      <PlannerSlideout
+        {...slideoutProps({
+          campaignId: "camp-1",
+          campaignName: "Summer Drop",
+          campaignAccounts: campaigns[0].connectedAccounts,
+        })}
+      />,
+    );
+
+    // Starting state: camp-1's account is pre-selected (the compose form's
+    // default "select all valid accounts" behaviour for a fresh draft).
+    const oldAccountCheckbox = await screen.findByTestId("account-checkbox-acct-1");
+    expect(
+      (oldAccountCheckbox.querySelector('input[type="checkbox"]') as HTMLInputElement).checked,
+    ).toBe(true);
+
+    fireEvent.click(screen.getByRole("combobox"));
+    fireEvent.click(await screen.findByRole("option", { name: /Fall Launch/i }));
+
+    // The trigger now reflects the CHANGE.
+    expect(await screen.findByRole("combobox")).toHaveTextContent("Fall Launch");
+
+    // camp-1's account no longer even renders (the account list itself
+    // follows the selected campaign) — proves this isn't just a leftover
+    // stale `selectedAccounts` entry hidden from view.
+    expect(screen.queryByTestId("account-checkbox-acct-1")).not.toBeInTheDocument();
+
+    // camp-2's non-expired account is checked — the re-seed side effect ran
+    // on the CHANGE, exactly like it does on an initial pick.
+    const newAccountCheckbox = await screen.findByTestId("account-checkbox-acct-2");
+    expect(
+      (newAccountCheckbox.querySelector('input[type="checkbox"]') as HTMLInputElement).checked,
+    ).toBe(true);
+    expect(screen.queryByTestId("account-checkbox-acct-3")).not.toBeInTheDocument();
+  });
+
+  it("falls back to a static tag with a visible reason when there is no OTHER campaign to switch to", async () => {
+    render(
+      <PlannerSlideout
+        {...slideoutProps({
+          campaignId: "camp-1",
+          campaignName: "Summer Drop",
+          campaignAccounts: campaigns[0].connectedAccounts,
+          // Only one postable campaign in the whole list — nothing to
+          // switch to.
+          campaigns: [campaigns[0]],
+        })}
+      />,
+    );
+
+    expect(await screen.findByText("Summer Drop")).toBeInTheDocument();
+    expect(screen.queryByRole("combobox")).not.toBeInTheDocument();
+    expect(
+      screen.getByText("No other campaigns available to switch to"),
+    ).toBeInTheDocument();
   });
 });

@@ -72,10 +72,6 @@ import {
   type CreatorSortKey,
 } from "@/lib/org/creator-sort";
 import { CreatorRankBadge } from "@/components/org/CreatorRankBadge";
-import {
-  MemberStatusPicker,
-  type MemberStatusOption,
-} from "@/components/org/MemberStatusPicker";
 import { ProgressLogFreshnessChip } from "@/components/org/ProgressLogFreshnessChip";
 import type { OrgRosterAccount, OrgRosterCreator } from "@/lib/org/roster-row";
 
@@ -109,11 +105,6 @@ export interface OrgCreatorsRosterProps {
   onRemove?: (creatorId: string) => void;
   /** Creator whose removal is in flight (its Remove shows a spinner). */
   removingId?: string | null;
-  /** Org-defined member statuses for the per-card Status dropdown. */
-  statusOptions?: MemberStatusOption[];
-  /** Assign/clear a status (the page owns the PATCH + optimistic update).
-   *  Omit — e.g. read-only view-as — to render the pill without a dropdown. */
-  onStatusChange?: (creatorId: string, statusId: string | null) => void;
 }
 
 /** Show at most this many deal chips before collapsing to "+N more". */
@@ -184,8 +175,6 @@ export function OrgCreatorsRoster({
   canRemove = false,
   onRemove,
   removingId = null,
-  statusOptions = [],
-  onStatusChange,
 }: OrgCreatorsRosterProps) {
   const router = useRouter();
   // Both fields in ONE state object so a single atomic updater derives the next
@@ -374,8 +363,6 @@ export function OrgCreatorsRoster({
             canRemove={canRemove}
             onRemove={onRemove}
             removingId={removingId}
-            statusOptions={statusOptions}
-            onStatusChange={onStatusChange}
             onNavigate={() => router.push(detailHref(c.id))}
           />
         ))}
@@ -393,8 +380,6 @@ interface CreatorCardProps {
   canRemove: boolean;
   onRemove?: (creatorId: string) => void;
   removingId: string | null;
-  statusOptions: MemberStatusOption[];
-  onStatusChange?: (creatorId: string, statusId: string | null) => void;
   onNavigate: () => void;
 }
 
@@ -407,8 +392,6 @@ function CreatorCard({
   canRemove,
   onRemove,
   removingId,
-  statusOptions,
-  onStatusChange,
   onNavigate,
 }: CreatorCardProps) {
   const busy = viewingAs !== null || removingId !== null;
@@ -530,7 +513,9 @@ function CreatorCard({
       {/* About — headline bold, bio line-clamped. Renders NOTHING when the
           creator hasn't written one (Jomar/Discord, 2026-08-10): an empty
           card is cleaner than a row of "No X yet" noise, and the pattern is
-          the SAME one the portfolio link and deals block already use below. */}
+          the SAME one the portfolio link and deals block already use below.
+          Reaffirmed by the owner, 2026-08-14: "remove all the unnecessary
+          fluff like: no about yet". */}
       {(c.about.headline || c.about.bio) && (
         <div className="min-w-0">
           {c.about.headline && (
@@ -543,25 +528,6 @@ function CreatorCard({
               {c.about.bio}
             </p>
           )}
-        </div>
-      )}
-
-      {/* Org-assigned status — pill + dropdown (pill-only when the page passes
-          no onStatusChange, e.g. a read-only view-as session; a settings link
-          when the org has defined none yet). */}
-      {(onStatusChange || c.status) && (
-        <div
-          className="flex min-w-0 items-center"
-          onClick={(e) => e.stopPropagation()}
-        >
-          <MemberStatusPicker
-            status={c.status}
-            options={statusOptions}
-            readOnly={!onStatusChange}
-            settingsHref="/settings"
-            ariaLabel={`Set status for ${label}`}
-            onChange={(statusId) => onStatusChange?.(c.id, statusId)}
-          />
         </div>
       )}
 
@@ -661,13 +627,18 @@ function CreatorCard({
         </a>
       )}
 
-      {/* Active deals — hidden entirely when empty (Jomar/Discord,
-          2026-08-10). The deals query itself is correct (verified: it reads
-          each member's own non-archived, brand-linked campaigns — see
-          lib/org/roster-row.ts callers and the F9 userId join tests); an
-          empty result is a genuinely-empty roster row, not a broken join, so
-          this gets the SAME empty-state treatment as About above rather than
-          a "No active campaigns" line on every card. */}
+      {/* Active deals — hidden entirely when empty. The blank was never a
+          glitch (Jomar/Discord, 2026-08-10; reaffirmed by the owner,
+          2026-08-14: "remove all the unnecessary fluff", no "No active
+          campaigns" line). The deals query itself is correct (verified: it
+          reads each member's own non-archived, brand-linked campaigns — see
+          lib/org/roster-row.ts callers and the F9 userId join tests) — both
+          roster lenses evaluate ONE campaign query for the WHOLE roster, so
+          two cards can only differ because the creators differ. The
+          community lens deliberately lists OTHER brands' non-archived
+          campaigns (`brandId: { not: null }`, `NOT: { brandId: communityId }`),
+          so a member whose only campaign is the community's own, or is
+          brand-less, correctly has no outside deal to show. */}
       {c.deals.length > 0 && (
         <div className="flex flex-wrap items-center gap-1.5">
           {/* `truncate` on the CHIP did nothing: CHIP is an inline-flex, and

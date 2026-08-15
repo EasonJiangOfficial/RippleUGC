@@ -11,6 +11,9 @@ interface Goal {
   description: string | null;
   completedAt: string | null;
   status: Status;
+  /** null = the creator completed it themselves; non-null = a leader did, on their behalf. */
+  completedByUserId: string | null;
+  completedByName: string | null;
 }
 interface Summary {
   orgId: string;
@@ -84,6 +87,9 @@ export function MemberAssignedWeeklyGoalsView({ communityId }: { communityId: st
             <div className="min-w-0 flex-1">
               <span className={g.completedAt ? "text-themed-dim line-through" : "text-themed"}>{g.title}</span>
               {g.description && <p className="mt-0.5 text-xs text-themed-muted">{g.description}</p>}
+              {g.completedAt && g.completedByName && (
+                <p className="mt-0.5 text-xs text-themed-dim">Marked done by {g.completedByName}</p>
+              )}
             </div>
           </li>
         ))}

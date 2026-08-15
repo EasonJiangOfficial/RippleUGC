@@ -6862,6 +6862,12 @@ model WeeklyGoal {
   weekStartDate DateTime
   dueDate       DateTime
   completedAt   DateTime?
+  /// Attribution, same convention as RoadmapStepProgress.completedByUserId
+  /// (feat/leader-roadmap-checkoff): null = the creator completed it
+  /// themselves; non-null names the LEADER who did it on their behalf. No FK
+  /// — this model's own creatorId/brandId are already non-relational-style
+  /// String columns without a `references:` here, so this follows suit.
+  completedByUserId String?
   sortOrder     Int       @default(0)
   dueReminderSentAt DateTime?
   overdueSentAt     DateTime?

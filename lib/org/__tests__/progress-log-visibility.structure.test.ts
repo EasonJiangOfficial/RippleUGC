@@ -312,11 +312,18 @@ describe("PRIVATE is legal only on a LEADER entry", () => {
 });
 
 describe("the leader UI marks private entries", () => {
-  it("the timeline renders a Private badge off the payload field", () => {
+  it("the timeline renders a Private badge off authorRole, not the stale visibility column", () => {
     // "visibly marked private in the UI so nobody writes something they think
-    // is shared" — the owner's own requirement.
+    // is shared" — the owner's own requirement. Keyed on authorRole, NOT
+    // `visibility === "PRIVATE"`: the read scope's authorRole clause is the
+    // RETROACTIVE half (no data backfill — see the "no backfill" test above),
+    // so a pre-2026-08-10 LEADER row can still hold the old `visibility:
+    // SHARED` default while already being unreadable by the creator. A badge
+    // keyed on the stale column would show that row as if it weren't private
+    // — the exact "one note says Private, the other doesn't" bug.
     const src = read("components/org/ProgressLogTimeline.tsx");
-    expect(src).toMatch(/entry\.visibility === "PRIVATE"/);
+    expect(src).toMatch(/entry\.authorRole === "LEADER"/);
+    expect(src).not.toMatch(/entry\.visibility === "PRIVATE"/);
     expect(src).toContain("Private");
   });
 

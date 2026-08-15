@@ -200,9 +200,12 @@ export function MyProgressLogCard() {
                 {communities.length > 1 && (
                   <span className="text-themed-dim"> · {e.orgName}</span>
                 )}
-                {e.authorRole === "LEADER" && (
-                  <span className="text-themed-dim"> · leader note</span>
-                )}
+                {/* No "leader note" branch here: the API
+                    (CREATOR_VISIBLE_ENTRY_SCOPE) never returns a LEADER-
+                    authored entry to the creator's own read, so every row
+                    this card can ever render is the creator's own MEMBER
+                    check-in. A dead authorRole==="LEADER" branch would imply
+                    otherwise. */}
                 <p className="mt-0.5 whitespace-pre-wrap text-themed">{e.body}</p>
               </li>
             ))}

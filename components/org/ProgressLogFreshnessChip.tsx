@@ -11,7 +11,10 @@
  *   - no entry ever                → renders NOTHING (Jomar/Discord,
  *     2026-08-10: a card-wide row of "No X yet" lines reads as broken, not
  *     empty — the same call made for the About block and the deals chips on
- *     components/org/OrgCreatorsRoster's card).
+ *     components/org/OrgCreatorsRoster's card. Reaffirmed by the owner,
+ *     2026-08-14: "remove all the unnecessary fluff like … no updates yet" —
+ *     an absent update is not news; the row should stay quiet rather than
+ *     announce the emptiness.)
  */
 import {
   computeProgressLogFreshness,

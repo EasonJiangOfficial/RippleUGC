@@ -89,8 +89,24 @@ SelectScrollDownButton.displayName =
  * Portalling into the panel instead (Radix's `Portal container` prop) is NOT
  * an option here: the panel's body is `overflow-y-auto`, which clips the menu.
  *
- * Guarded by `components/shadcn/__tests__/select-portal-layer.test.tsx` and
- * proven in a real browser by `e2e/visual/ugc-deal-dropdown-audit.mjs`.
+ * ⚠️ THIS VALUE REGRESSED ONCE ALREADY (#1297/#1298), after this exact
+ * docblock was written: `z-50` came back and the SAME class of bug shipped a
+ * second time, with the incident this time attributed to `PlannerSlideout.tsx`
+ * (current `main` no longer renders that overlay inline — it delegates to
+ * `SlideoutPanel`, whose real z is `z-[101]`/`z-[111]` as above; the `z-50`
+ * text still in that file is dead code inside a disabled warmup-recording
+ * modal's JSX comment). Same root cause, same fix, twice — which is why there
+ * are now TWO independent guards on this one class:
+ *
+ *   - `components/shadcn/__tests__/select-portal-layer.test.tsx` — renders the
+ *     component and reads the LIVE className, proven in a real browser by
+ *     `e2e/visual/ugc-deal-dropdown-audit.mjs`.
+ *   - `__tests__/select-content-zindex-guard.test.ts` — a static tripwire that
+ *     parses this file's SOURCE (comment-stripped, so its own incident prose
+ *     above can't fool the scan) and compares the z-index tokens directly.
+ *
+ * Do not "simplify" this back to one guard; each caught a real regression the
+ * other's approach would have missed.
  */
 const SELECT_CONTENT_Z = "z-[200]";
 

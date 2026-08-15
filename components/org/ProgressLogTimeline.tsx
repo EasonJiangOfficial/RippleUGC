@@ -24,7 +24,12 @@
  * (lib/org/progress-log.ts's CREATOR_VISIBLE_ENTRY_SCOPE now scopes on
  * authorRole as well as visibility, which also retires the leader notes already
  * stored as SHARED). Private rows stay badged rather than hidden here: this is
- * the surface where a manager reads their own notes back.
+ * the surface where a manager reads their own notes back. The "Private" badge
+ * itself is keyed on `authorRole === "LEADER"`, NOT `visibility === "PRIVATE"`
+ * — the read scope's authorRole clause is what is actually retroactive, so a
+ * pre-2026-08-10 LEADER row still holding the old `visibility: SHARED` default
+ * must still read as private here, or the badge lies about which rows the
+ * creator can see.
  * - Empty state: "No updates yet — nothing posted, and no notes added."
  *
  * There is deliberately NO leader-facing edit: a leader edits their own note
@@ -227,13 +232,24 @@ export function ProgressLogTimeline({ orgKind, creatorId, readOnly = false }: Pr
                     </span>
                     <span aria-hidden>·</span>
                     <span>{fmtRelativeDate(entry.entryDate)}</span>
-                    {/* A PRIVATE entry (written by Discord's `/note`) is staff-
-                        only — the creator's own progress view excludes it. It
-                        is badged here so a manager can tell at a glance which
-                        rows the creator has read, and so nobody replies to a
-                        private note as though it were shared. */}
-                    {entry.visibility === "PRIVATE" && (
-                      <span className="inline-flex items-center gap-1 rounded-full bg-[color-mix(in_srgb,var(--color-warning)_15%,transparent)] px-2 py-0.5 font-medium text-[var(--color-warning)]">
+                    {/* Badge every LEADER entry, not just entry.visibility ===
+                        "PRIVATE". CREATOR_VISIBLE_ENTRY_SCOPE excludes the
+                        creator's read on authorRole alone (owner, 2026-08-10)
+                        — that half is deliberately RETROACTIVE, with no data
+                        backfill, so a LEADER row written before that fix can
+                        still be sitting in the DB with the old `visibility:
+                        SHARED` default even though it is already unreadable
+                        by the creator. Keying the badge off `visibility` alone
+                        left those legacy rows displayed unbadged next to
+                        identical post-fix rows that ARE badged — the "one
+                        note says Private, the other doesn't" report. authorRole
+                        is what the read scope actually enforces, so it is what
+                        the badge must key off too. Badged here so a manager
+                        can tell at a glance which rows the creator has read,
+                        and so nobody replies to a private note as though it
+                        were shared. */}
+                    {entry.authorRole === "LEADER" && (
+                      <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 px-2 py-0.5 font-medium text-amber-700 dark:text-amber-400">
                         <Lock className="h-3 w-3" aria-hidden />
                         Private
                       </span>

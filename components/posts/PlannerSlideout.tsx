@@ -771,22 +771,18 @@ export function PlannerSlideout({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [existingRefType, existingRefId, existingRefSnapshotRaw]);
 
-  // Show the campaign picker when no campaign is bound to the draft. Blank
-  // drafts opened from "+ Add to status" come in with `existingPostId` set
-  // (so the slideout would normally skip the picker) but no campaign in
-  // the underlying ScheduledPost row — fall back to checking the loaded
-  // existingPost.campaign too, and let the user pick from the dropdown.
+  // Blank drafts opened from "+ Add to status" come in with `existingPostId`
+  // set but no campaign in the underlying ScheduledPost row yet — fall back
+  // to the loaded existingPost.campaign once the fetch lands.
   const draftCampaignId = existingPost?.campaign?.id ?? null;
   useEffect(() => {
     // Mirror the loaded draft's campaign into local state so the picker
-    // doesn't briefly render after the fetch lands.
+    // doesn't briefly show "no campaign selected" after the fetch lands.
     if (draftCampaignId && !selectedCampaignId) {
       setSelectedCampaignId(draftCampaignId);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [draftCampaignId]);
-  const needsCampaignPicker =
-    !initialCampaignId && !draftCampaignId && !selectedCampaignId;
 
   // Per-post warmup toggle. (hidden: auto-warmup feature disabled in UI — the
   // "Run warmup before posting" toggle is commented out below.) Pinned to a
@@ -3808,9 +3804,19 @@ export function PlannerSlideout({
           </div>
         )}
 
-        {/* Campaign selector or tag */}
+        {/* Campaign selector or tag. Same <Select> whether a campaign is
+            already assigned or not — pre-submission (this form only ever
+            renders for a brand-new post or a blank draft with zero targets,
+            see isBlankDraftMode below), so re-assigning here never touches a
+            live/published target. Once a campaign IS assigned, a second
+            postable campaign has to actually exist to switch to — one
+            postable campaign total means it's already the one selected, so
+            it falls back to static text with a reason instead of a dropdown
+            offering no real alternative. */}
         <div>
-          {needsCampaignPicker && postableCampaigns && postableCampaigns.length > 0 ? (
+          {postableCampaigns &&
+          postableCampaigns.length > 0 &&
+          (!campaignId || postableCampaigns.length > 1) ? (
             <div>
               <label className="block text-sm font-medium text-themed-muted mb-2">
                 UGC Deal
@@ -3863,16 +3869,21 @@ export function PlannerSlideout({
               )}
             </div>
           ) : campaignId ? (
-            <Badge
-              className="text-xs"
-              style={{
-                backgroundColor: `${campaignColor}20`,
-                borderColor: `${campaignColor}40`,
-                color: campaignColor,
-              }}
-            >
-              {campaignName}
-            </Badge>
+            <div>
+              <Badge
+                className="text-xs"
+                style={{
+                  backgroundColor: `${campaignColor}20`,
+                  borderColor: `${campaignColor}40`,
+                  color: campaignColor,
+                }}
+              >
+                {campaignName}
+              </Badge>
+              <p className="text-xs text-themed-dim mt-2">
+                No other campaigns available to switch to
+              </p>
+            </div>
           ) : null}
         </div>
 
