@@ -2150,6 +2150,39 @@ const SURFACES: Surface[] = [
       await page.waitForTimeout(400);
     },
   },
+
+  // ═══ Drive auto-post: the folder's RAIL choice (owner, 2026-08-14) ═══════
+  // *"For Google Drive I should be able to choose whether post should be
+  // posted normally or boosted depending on the campaign status"*. The control
+  // is DESIGNED to render three different ways, so all three are captured. The
+  // real campaign <select> is driven rather than pre-selected — the control
+  // only mounts after a campaign is chosen.
+  ...(["boosted", "normal", "ineligible"] as const).map((world) => ({
+    slug: `drive-rail-choice-${world}`,
+    path: `/review/harness/drive-rail-choice?world=${world}`,
+    settleMs: 400,
+    action: async (page: Page) => {
+      // `state: "attached"` — an <option> inside a native <select> never
+      // satisfies Playwright's visibility check, so a plain waitFor() times
+      // out even though the list has loaded.
+      await page
+        .getByRole("option", { name: "Sleep Gummies" })
+        .waitFor({ state: "attached" });
+      await page.getByRole("combobox").first().selectOption("camp-drive");
+      // The rail control sits under the "Post to" heading; wait for the
+      // section, then let the gate fetch settle so the screenshot is never of
+      // a loading shell.
+      await page
+        .getByRole("heading", { name: "Post to", exact: true })
+        .first()
+        .waitFor();
+      await page.waitForTimeout(800);
+      await page
+        .getByTestId("drive-premium-rail-toggle-block")
+        .scrollIntoViewIfNeeded()
+        .catch(() => {});
+    },
+  })),
 ];
 
 /**

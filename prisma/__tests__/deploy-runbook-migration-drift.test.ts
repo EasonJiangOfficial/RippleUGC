@@ -17,7 +17,7 @@
  * or removes) a migration directory under `prisma/migrations/` and never
  * touches the runbook. This test fails the moment `prisma/migrations/`
  * disagrees with the frozen snapshot the runbook was written against — both
- * the total directory count AND the exact set of 25 names §1 documents as
+ * the total directory count AND the exact set of 30 names §1 documents as
  * pending. A failure here means: re-run the runbook's §6 pre-flight query
  * against production, update docs/V2-DEPLOY-RUNBOOK.md §1's list and the two
  * constants below together, and only then update this test.
@@ -45,8 +45,12 @@ const RUNBOOK_PATH = fileURLToPath(
  *    20260817090000_editor_application_answers          — additive only.
  *    20260817120000_edit_request_issue                  — additive only: one
  *      CREATE TABLE ("EditRequestIssue"), its three indexes, a kind CHECK, one
- *      FK and RLS. No backfill, no existing row touched. */
-const EXPECTED_TOTAL_MIGRATION_DIRS = 102;
+ *      FK and RLS. No backfill, no existing row touched.
+ *    20260818090000_drive_watch_folder_premium_rail     — additive only: one
+ *      nullable, defaultless BOOLEAN on `DriveWatchFolder`. No index and no
+ *      constraint, so unlike the guild-unique entry it cannot reject existing
+ *      rows. */
+const EXPECTED_TOTAL_MIGRATION_DIRS = 103;
 
 /** Must match §1's fenced pending-migration list exactly, in order. */
 const EXPECTED_PENDING = [
@@ -79,6 +83,7 @@ const EXPECTED_PENDING = [
   "20260816110000_campaign_messaging_guild_unique",
   "20260817090000_editor_application_answers",
   "20260817120000_edit_request_issue",
+  "20260818090000_drive_watch_folder_premium_rail",
 ];
 
 function migrationDirs(): string[] {

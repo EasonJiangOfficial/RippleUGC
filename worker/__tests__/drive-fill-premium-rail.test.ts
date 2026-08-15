@@ -207,4 +207,25 @@ describe("worker/index.ts new-row ingest — the folder's rail default", () => {
         "cannot use",
     ).toBe(true);
   });
+
+  it("lets the folder's own choice override the default, defaulting to boosted", () => {
+    const src = stripComments(
+      fs.readFileSync(path.resolve(__dirname, "..", "index.ts"), "utf8"),
+    );
+    const anchor = src.indexOf("INITIAL_TOP_SORT_ORDER + fileIndex");
+    const block = src.slice(Math.max(0, anchor - 2500), anchor);
+
+    // `&&` with the campaign FIRST, then `?? true` for "never chose".
+    // An `||` here, or `?? false`, would each break a different half:
+    // `||` lets a normal campaign reach the boosted rail; `?? false` makes
+    // every folder that never chose opt OUT of what its campaign pays for.
+    expect(
+      /fulfilment === CAMPAIGN_FULFILMENT\.BOOSTED\s*&&\s*\(\s*folder\.premiumRail \?\? true\s*\)/.test(
+        block,
+      ),
+      "the new-row stamp must be `campaign is BOOSTED && (folder.premiumRail ?? true)` " +
+        "— the campaign conjunct first and unconditional, the folder's explicit " +
+        "`false` honoured, and an unset folder defaulting to boosted",
+    ).toBe(true);
+  });
 });

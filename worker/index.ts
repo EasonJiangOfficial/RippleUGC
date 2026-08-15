@@ -5290,13 +5290,19 @@ async function processDriveWatchFolder(
                     // creator's own per-post choice from the row it claims —
                     // an explicit choice beats a folder default.
                     //
-                    // ponytail: no per-folder opt-out yet — `DriveWatchFolder`
-                    // has no `premiumRail` column, so a creator on a boosted
-                    // campaign cannot currently send a Drive post out on the
-                    // normal rail. Add the nullable column and this becomes
-                    // `campaignBoosted && (folder.premiumRail ?? true)`.
+                    // ⛳ THE FOLDER'S OWN CHOICE OVERRIDES THE DEFAULT, and
+                    // `?? true` is where the column's three states pay off:
+                    //   NULL  — never chose  -> follow the campaign (boosted)
+                    //   false — chose NORMAL -> stays on the API rail even on
+                    //           a boosted campaign. This is the whole feature.
+                    //   true  — chose BOOSTED (same as the default today, but
+                    //           it survives a later change to that default).
+                    // The campaign conjunct stays FIRST and unconditional: a
+                    // NORMAL campaign can never reach the boosted rail, whatever
+                    // the folder says.
                     premiumRail:
-                      folder.campaign.fulfilment === CAMPAIGN_FULFILMENT.BOOSTED,
+                      folder.campaign.fulfilment === CAMPAIGN_FULFILMENT.BOOSTED &&
+                      (folder.premiumRail ?? true),
                     sortOrder: INITIAL_TOP_SORT_ORDER + fileIndex,
                   },
                 }),
