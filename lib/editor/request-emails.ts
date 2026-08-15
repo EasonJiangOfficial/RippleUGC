@@ -511,6 +511,12 @@ export async function sendCreatorRequestReturnedEmail(params: {
   creatorUserId: string;
   title: string | null;
   linkPath: string;
+  /**
+   * Which re-pool attempt this is — part of the outbox key. OPTIONAL and
+   * defaulting to 0 so every pre-existing caller keeps its old key exactly, and
+   * only a caller that knows the attempt number opts into the finer scope.
+   */
+  reclaimCount?: number;
 }): Promise<MarketplaceEmailResult> {
   try {
     const user = await resolveMailableUser(params.creatorUserId);
@@ -520,12 +526,18 @@ export async function sendCreatorRequestReturnedEmail(params: {
       title: params.title,
       linkPath: params.linkPath,
     });
-    // Q14 caps this at ONE reclaim (EDIT_REQUEST_MAX_RECLAIMS = 1) before the
-    // request is cancelled outright, so a request-scoped key cannot collide
-    // across two distinct return-to-pool events — the same argument the in-app
-    // dedupeKey makes.
+    // ⚠️ PER (REQUEST, RECLAIM ATTEMPT) — the SAME change, for the same reason,
+    // as the in-app `dedupeKey` in lib/editor/notifications.ts.
+    //
+    // This key used to be request-scoped because "Q14 caps this at ONE reclaim
+    // (EDIT_REQUEST_MAX_RECLAIMS = 1) before the request is cancelled
+    // outright". That cap went away on 2026-08-15 when re-pooling a late job
+    // became the CREATOR's uncapped choice, so a request-scoped key would
+    // swallow every re-pool after the first — the creator makes a decision and
+    // gets no email confirming it. The two keys must move together or the inbox
+    // and the in-app feed disagree about how many times this happened.
     return await enqueue(
-      `creator-request-returned:${params.editRequestId}`,
+      `creator-request-returned:${params.editRequestId}:${params.reclaimCount ?? 0}`,
       user.email,
       mail,
       params.creatorUserId,

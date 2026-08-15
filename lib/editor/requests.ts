@@ -227,13 +227,34 @@ export {
 } from "@/lib/editor/editing-surface";
 
 /**
- * How many times an abandoned request is returned to the pool before it is
- * cancelled outright.
+ * ⚠️⚠️ RETIRED 2026-08-15 — IT NO LONGER GATES ANYTHING. READ THIS BEFORE
+ * REUSING IT.
  *
- * Q14: an abandoned job "returns to the pool first, and if it still goes stale,
- * cancel + refund". `1` implements exactly that — one second chance. Without a
- * cap a request could be re-offered forever and the creator's credits would sit
- * spent indefinitely, which is the failure Q14 exists to prevent.
+ * It used to be the AUTOMATIC sweep's bound: an abandoned job was re-offered
+ * once (`reclaimCount < EDIT_REQUEST_MAX_RECLAIMS`) and cancelled + refunded on
+ * the second miss. The owner has since taken that decision away from the sweep
+ * — past the deadline the CREATOR chooses (`repoolLateEditRequest` /
+ * `refundLateEditRequest`) — so nothing compares `reclaimCount` to this number
+ * any more, and a creator may re-pool one job as many times as they like.
+ *
+ * ⚠️ THAT IS NOT UNBOUNDED WORK. Each re-pool arms a FRESH claim window, so
+ * timer 1 cancels and refunds the job if nobody takes it; the creator has
+ * already been charged exactly once; and their own patience is the only other
+ * limit. A cap here would instead force a creator who has had two unlucky
+ * editors to accept a refund they never asked for.
+ *
+ * ⚠️ IT IS KEPT, NOT DELETED, BECAUSE ITS DISAPPEARANCE HAD A CONSUMER NOBODY
+ * WOULD THINK TO LOOK FOR. Two dedupe keys — the in-app
+ * `edit-request-returned-to-pool:<id>` and the outbox
+ * `creator-request-returned:<id>` — were REQUEST-scoped precisely because this
+ * cap guaranteed at most one return-to-pool event per request, and both said so
+ * in a comment. With the cap gone, a second re-pool would have been silently
+ * deduped into nothing and the creator told nothing about a decision they had
+ * just made. Both keys now carry `reclaimCount`. Anyone reintroducing a cap —
+ * or reading this constant as though it still applied — needs to know that.
+ *
+ * `EditRequest.reclaimCount` itself is very much alive: `repoolLateEditRequest`
+ * increments it, and it is the honest count of how many editors have had a go.
  */
 export const EDIT_REQUEST_MAX_RECLAIMS = 1;
 

@@ -53,11 +53,13 @@ import {
   EDITOR_FORFEIT_REASON,
   forfeitEditorEarningInTx,
 } from "@/lib/editor/earnings";
+// ⚠️ `notifyCreatorRequestReturnedToPool` and `notifyEditorsRequestAvailable`
+// are deliberately NOT imported any more: this sweep no longer returns a job to
+// the pool, so it has nothing to announce to the pool. Both moved to
+// `repoolLateEditRequest`, which is where re-pooling now happens.
 import {
   notifyCreatorRequestCancelled,
-  notifyCreatorRequestReturnedToPool,
   notifyEditorClaimReturned,
-  notifyEditorsRequestAvailable,
 } from "@/lib/editor/notifications";
 
 /** Bound each tick so a backlog cannot produce an unbounded transaction. */
@@ -169,7 +171,8 @@ async function sweepUnclaimedRequests(
  *
  * ═══ ⚠️ THIS PASS NO LONGER RE-POOLS, AND THAT IS THE 2026-08-15 REVERSAL ══
  * It used to decide for the creator: re-pool once (`reclaimCount <
- * EDIT_REQUEST_MAX_RECLAIMS`), then cancel + refund on the second miss. The
+ * EDIT_REQUEST_MAX_RECLAIMS`, now a retired constant), then cancel + refund on
+ * the second miss. The
  * owner has taken that decision away from it — *past the deadline the CREATOR
  * chooses*, refund or re-pool (`repoolLateEditRequest` /
  * `refundLateEditRequest` in lib/editor/requests.ts).

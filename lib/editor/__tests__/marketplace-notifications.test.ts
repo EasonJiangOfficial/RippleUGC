@@ -520,8 +520,10 @@ describe("owner decision 2026-08-03 — the creator is told when their job goes 
     expect(toCreator[0].userId).toBe(CREATOR);
     expect(toCreator[0].body).toContain("didn't deliver in time");
     expect(toCreator[0].body).not.toMatch(/\d credits? went back/); // nothing was refunded here
+    // Per (request, RECLAIM ATTEMPT) — the `:1` is the first re-pool. See the
+    // "told TWICE" test below for why the attempt number had to join the key.
     expect(toCreator[0].dedupeKey).toBe(
-      `edit-request-returned-to-pool:${created.editRequestId}`,
+      `edit-request-returned-to-pool:${created.editRequestId}:1`,
     );
 
     // The pre-existing editor-facing re-offer still fires alongside it — this
@@ -529,6 +531,51 @@ describe("owner decision 2026-08-03 — the creator is told when their job goes 
     expect(
       notify.calls.some((c) => c.type === "EDITOR_REQUEST_AVAILABLE"),
     ).toBe(true);
+  });
+
+  it("⚠️ a creator who re-pools TWICE is told TWICE — the dedupe key is per attempt", async () => {
+    // ═══ A DEFECT THIS CHANGE INTRODUCED, FOUND BY ENUMERATING CONSUMERS ═══
+    // `EDIT_REQUEST_MAX_RECLAIMS = 1` used to guarantee AT MOST ONE
+    // return-to-pool event per request, and BOTH dedupe keys were
+    // request-scoped *because of that guarantee* — each said so in a comment:
+    //
+    //     edit-request-returned-to-pool:<id>     (in-app)
+    //     creator-request-returned:<id>          (outbox)
+    //
+    // Creator-driven re-pooling is uncapped, so those keys would have swallowed
+    // every re-pool after the first: the creator presses a button, makes a
+    // decision about their own money, and hears nothing at all. Both keys now
+    // carry `reclaimCount`.
+    await seedFundedCreator(ORG_A);
+    fake.seedEditor("ed_1", { brandId: ORG_A });
+    fake.seedEditor("ed_2", { brandId: ORG_A });
+    const created = await submitRequest(ORG_A);
+    notify.calls = [];
+
+    // First late job → first re-pool.
+    await claimEditRequest(created.editRequestId, "ed_1", ORG_A);
+    const t1 = new Date(Date.now() + EDIT_REQUEST_DELIVERY_WINDOW_MS + 1000);
+    expect((await repoolLateEditRequest(created.editRequestId, CREATOR, t1)).ok).toBe(true);
+
+    // A second editor takes it and is ALSO late → second re-pool.
+    await claimEditRequest(created.editRequestId, "ed_2", ORG_A);
+    const t2 = new Date(t1.getTime() + EDIT_REQUEST_DELIVERY_WINDOW_MS + 1000);
+    expect((await repoolLateEditRequest(created.editRequestId, CREATOR, t2)).ok).toBe(true);
+
+    const returned = notify.calls.filter(
+      (c) => c.type === "EDIT_REQUEST_RETURNED_TO_POOL",
+    );
+    // TWO messages for TWO decisions — under the old request-scoped key the
+    // second was deduped into silence.
+    expect(returned).toHaveLength(2);
+    expect(new Set(returned.map((c) => c.dedupeKey)).size).toBe(2);
+    // ...and the keys are per (request, attempt), not random.
+    expect(returned[0].dedupeKey).toBe(
+      `edit-request-returned-to-pool:${created.editRequestId}:1`,
+    );
+    expect(returned[1].dedupeKey).toBe(
+      `edit-request-returned-to-pool:${created.editRequestId}:2`,
+    );
   });
 
   it("a cancelled-outright late job does NOT send the return-to-pool message", async () => {
