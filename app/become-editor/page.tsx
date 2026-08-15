@@ -26,9 +26,12 @@
  *   people it is for. Same reasoning as /enable-creator, and the same
  *   public + shell-less classification (lib/route-classification.ts).
  *
- * ⛔ NOT BUILT, deferred by the owner in the same ruling: the example-video
- * submission and its review flow ("I'll build that out later"). This page
- * deliberately asks for nothing but the click.
+ * ✅ NO LONGER DEFERRED (owner, 2026-08-15): *"for the application there should
+ * be questions right now I just click the button and it just sends it, it also
+ * doesnt collect my email or anything"*. The page now carries a nine-question
+ * form (components/editor/EditorApplicationForm.tsx) and the POST sends its
+ * answers. The email complaint is answered by SHOWING the account address, not
+ * by adding a field — see the route's docblock.
  */
 
 import { useCallback, useEffect, useState } from "react";
@@ -44,6 +47,7 @@ import {
   BecomeEditorCard,
   type ApplicationState,
 } from "@/components/editor/BecomeEditorCard";
+import type { EditorApplicationAnswers } from "@/lib/editor/application";
 
 /**
  * The fixed, self-referential auth callback target for this step.
@@ -58,10 +62,18 @@ import {
  */
 const BECOME_EDITOR_PATH = "/become-editor";
 
+/** Exactly what `GET /api/become-editor` returns. */
+interface ApplicationSnapshot {
+  state: ApplicationState;
+  accountEmail: string | null;
+  maxActiveClaims: number;
+  answers: EditorApplicationAnswers | null;
+}
+
 export default function BecomeEditorPage() {
   const { status } = useSession();
   const router = useRouter();
-  const [state, setState] = useState<ApplicationState | null>(null);
+  const [snapshot, setSnapshot] = useState<ApplicationSnapshot | null>(null);
   const [working, setWorking] = useState(false);
   const [error, setError] = useState("");
 
@@ -81,10 +93,27 @@ export default function BecomeEditorPage() {
     (async () => {
       try {
         const res = await fetch("/api/become-editor");
-        const body = (await res.json()) as { state?: ApplicationState };
-        if (!cancelled) setState(body.state ?? "none");
+        const body = (await res.json()) as Partial<ApplicationSnapshot>;
+        if (!cancelled) {
+          setSnapshot({
+            state: body.state ?? "none",
+            accountEmail: body.accountEmail ?? null,
+            // The fallback matches EDITOR_MAX_ACTIVE_CLAIMS. It is only ever
+            // reached by a response that failed to serialise, and a form that
+            // renders "hold undefined jobs at a time" is worse than a stale 6.
+            maxActiveClaims: body.maxActiveClaims ?? 6,
+            answers: body.answers ?? null,
+          });
+        }
       } catch {
-        if (!cancelled) setState("none");
+        if (!cancelled) {
+          setSnapshot({
+            state: "none",
+            accountEmail: null,
+            maxActiveClaims: 6,
+            answers: null,
+          });
+        }
       }
     })();
     return () => {
@@ -92,29 +121,50 @@ export default function BecomeEditorPage() {
     };
   }, [status]);
 
-  const apply = useCallback(async () => {
-    if (working) return;
-    setWorking(true);
-    setError("");
-    try {
-      const res = await fetch("/api/become-editor", { method: "POST" });
-      const body = (await res.json()) as {
-        state?: ApplicationState;
-        error?: string;
-      };
-      if (!res.ok) {
-        setError(body.error || "That didn't go through. Try again.");
-        setWorking(false);
-        return;
+  const apply = useCallback(
+    async (answers: EditorApplicationAnswers) => {
+      if (working) return;
+      setWorking(true);
+      setError("");
+      try {
+        const res = await fetch("/api/become-editor", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(answers),
+        });
+        const body = (await res.json()) as {
+          state?: ApplicationState;
+          error?: string;
+        };
+        if (!res.ok) {
+          setError(body.error || "That didn't go through. Try again.");
+          // A 409 means somebody decided while this form was open. Move the card
+          // to the state the SERVER reports so the person is not left editing an
+          // application that no longer accepts edits — the message above says
+          // why, and their answers are still on screen until they navigate.
+          if (body.state) {
+            setSnapshot((prev) =>
+              prev ? { ...prev, state: body.state as ApplicationState } : prev,
+            );
+          }
+          setWorking(false);
+          return;
+        }
+        // ⚠️ Carry the answers forward locally. The pending card reads them back
+        // ("what you sent"), and re-fetching just to see what we already have is
+        // a round trip that can fail and blank the panel.
+        setSnapshot((prev) =>
+          prev ? { ...prev, state: body.state ?? "pending", answers } : prev,
+        );
+      } catch {
+        setError("That didn't go through. Try again.");
       }
-      setState(body.state ?? "pending");
-    } catch {
-      setError("That didn't go through. Try again.");
-    }
-    setWorking(false);
-  }, [working]);
+      setWorking(false);
+    },
+    [working],
+  );
 
-  if (status === "loading" || status === "unauthenticated" || state === null) {
+  if (status === "loading" || status === "unauthenticated" || snapshot === null) {
     return (
       <AuthShell>
         <div className="flex h-40 items-center justify-center">
@@ -127,7 +177,10 @@ export default function BecomeEditorPage() {
   return (
     <AuthShell>
       <BecomeEditorCard
-        state={state}
+        state={snapshot.state}
+        accountEmail={snapshot.accountEmail}
+        maxActiveClaims={snapshot.maxActiveClaims}
+        answers={snapshot.answers}
         working={working}
         error={error}
         onApply={apply}

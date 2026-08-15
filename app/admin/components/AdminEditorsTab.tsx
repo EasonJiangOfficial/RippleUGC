@@ -17,6 +17,15 @@
  * come from different columns (`approvedAt` vs `active`) precisely so a declined
  * applicant never reappears in the queue as a new application.
  *
+ * ═══ THE ANSWERS ARE ON THIS SCREEN (owner, 2026-08-15) ════════════════════
+ * *"for the application there should be questions"*. Half of that is the form;
+ * the other half is HERE, because an Approve button next to a name and an email
+ * is a decision made with no information. Every pending row opens its
+ * application BY DEFAULT — portfolio links clickable, `target="_blank"` +
+ * `rel="noopener noreferrer"` (they are URLs a stranger typed) — and the row
+ * itself carries the first link and the weekly capacity so the queue is
+ * scannable before anything is expanded.
+ *
  * An admin can still add an editor directly by the EMAIL on an account that
  * already exists — nobody has a raw User.id memorized, so the route resolves
  * email → userId server-side. Scope (brand-only vs global) is togglable per row
@@ -44,9 +53,15 @@ import {
   Check,
   FileText,
   Eye,
+  ChevronDown,
+  ChevronRight,
+  ExternalLink,
+  Gauge,
 } from "lucide-react";
 import { Card } from "@/components/shadcn/card";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
+import { EditorApplicationSummary } from "@/components/editor/EditorApplicationSummary";
+import { isHttpUrl, type EditorApplicationAnswers } from "@/lib/editor/application";
 // PURE (no Prisma, no server-only imports) — safe in a client bundle. The ONE
 // place credits meet dollars: owner 2026-08-08, "One credit is $1 USD".
 import { formatCredits } from "@/lib/credits/cash-value";
@@ -60,6 +75,18 @@ interface EditorRow {
   /** NULL ⇒ a self-serve applicant waiting on the owner's manual approval. */
   approvedAt: string | null;
   grantedAt: string;
+  /**
+   * THE ANSWERS (owner, 2026-08-15). Null ⇒ an editor an admin added directly,
+   * who never filled a form in. Rendered by the shared
+   * `EditorApplicationSummary`, the same component the applicant reads back on
+   * /become-editor — two renderers would drift, and the day they drifted the
+   * applicant would be looking at a different application from the one being
+   * judged.
+   */
+  applicationAnswers: EditorApplicationAnswers | null;
+  /** Promoted out of the blob so the ROW can draw itself without parsing JSON. */
+  portfolioUrl: string | null;
+  weeklyVideoCapacity: number | null;
   user: { name: string | null; email: string };
 }
 
@@ -92,18 +119,44 @@ export default function AdminEditorsTab() {
   const [globalScope, setGlobalScope] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
+  /**
+   * Which rows have their application open.
+   *
+   * ⚠️ EVERY PENDING APPLICATION OPENS BY DEFAULT. This queue's whole failure
+   * mode is deciding without reading, and material behind a click is material
+   * that does not get read. The rows that need no decision (active, revoked)
+   * stay shut so the table is still scannable.
+   */
+  const [openIds, setOpenIds] = useState<Set<string>>(new Set());
 
   const load = useCallback(async () => {
     try {
       const res = await fetch("/api/admin/editors");
       if (res.ok) {
         const data = await res.json();
-        setEditors(data.editors);
+        const rows = (data.editors ?? []) as EditorRow[];
+        setEditors(rows);
+        setOpenIds(
+          new Set(
+            rows
+              .filter((r) => editorRowState(r) === "pending" && r.applicationAnswers)
+              .map((r) => r.id),
+          ),
+        );
       }
     } catch {
       // ignore — leaves the previous list (or the loading state) in place
     }
   }, []);
+
+  function toggleApplication(id: string) {
+    setOpenIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }
 
   useEffect(() => {
     void load();
@@ -390,11 +443,65 @@ export default function AdminEditorsTab() {
                 {editors.map((row) => {
                   const rowBusy = busyId === row.id;
                   const state = editorRowState(row);
+                  const hasApplication = Boolean(row.applicationAnswers);
+                  const open = openIds.has(row.id);
                   return (
-                    <tr key={row.id} className="border-b border-themed last:border-0">
+                    <Fragment key={row.id}>
+                    <tr className="border-b border-themed last:border-0">
                       <td className="py-2.5 pr-4">
-                        <div className="font-medium text-themed">{row.user.name || row.user.email}</div>
-                        <div className="text-xs text-themed-dim">{row.user.email}</div>
+                        <div className="flex items-start gap-1.5">
+                          {hasApplication ? (
+                            <button
+                              type="button"
+                              onClick={() => toggleApplication(row.id)}
+                              data-testid={`editor-application-toggle-${row.id}`}
+                              aria-expanded={open}
+                              aria-label={
+                                open
+                                  ? `Hide ${row.user.email}'s application`
+                                  : `Show ${row.user.email}'s application`
+                              }
+                              className="mt-0.5 shrink-0 text-themed-dim transition-colors hover:text-themed"
+                            >
+                              {open ? (
+                                <ChevronDown className="h-4 w-4" aria-hidden />
+                              ) : (
+                                <ChevronRight className="h-4 w-4" aria-hidden />
+                              )}
+                            </button>
+                          ) : (
+                            <span className="mt-0.5 w-4 shrink-0" aria-hidden />
+                          )}
+                          <div className="min-w-0">
+                            <div className="font-medium text-themed">{row.user.name || row.user.email}</div>
+                            <div className="text-xs text-themed-dim">{row.user.email}</div>
+                            {/* The two PROMOTED columns, drawn straight from
+                                the row — the reason they are promoted at all is
+                                that this line must not cost a JSON parse per
+                                editor. The panel below has the rest. */}
+                            {(row.portfolioUrl || row.weeklyVideoCapacity) && (
+                              <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
+                                {row.portfolioUrl && isHttpUrl(row.portfolioUrl) && (
+                                  <a
+                                    href={row.portfolioUrl}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="inline-flex items-center gap-1 text-[var(--color-primary)] underline-offset-4 hover:underline"
+                                  >
+                                    <ExternalLink className="h-3 w-3" aria-hidden />
+                                    Portfolio
+                                  </a>
+                                )}
+                                {row.weeklyVideoCapacity != null && (
+                                  <span className="inline-flex items-center gap-1 text-themed-dim">
+                                    <Gauge className="h-3 w-3" aria-hidden />
+                                    {row.weeklyVideoCapacity}/wk
+                                  </span>
+                                )}
+                              </div>
+                            )}
+                          </div>
+                        </div>
                       </td>
                       <td className="w-px py-2.5 pr-4">
                         <button
@@ -505,6 +612,20 @@ export default function AdminEditorsTab() {
                         )}
                       </td>
                     </tr>
+                    {hasApplication && open && (
+                      <tr className="border-b border-themed last:border-0">
+                        <td colSpan={5} className="bg-black/5 px-4 py-4 dark:bg-white/5">
+                          <p className="mb-3 text-xs font-medium uppercase tracking-wide text-themed-dim">
+                            {row.user.name || row.user.email}&apos;s application
+                          </p>
+                          <EditorApplicationSummary
+                            answers={row.applicationAnswers}
+                            testId={`editor-application-${row.id}`}
+                          />
+                        </td>
+                      </tr>
+                    )}
+                    </Fragment>
                   );
                 })}
               </tbody>

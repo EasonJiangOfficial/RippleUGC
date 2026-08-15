@@ -55,6 +55,10 @@ interface EditorRow {
   /** NULL ⇒ a self-serve applicant waiting on the owner (owner, 2026-08-11). */
   approvedAt: string | null;
   grantedAt: string;
+  /** The application answers (owner, 2026-08-15). NULL ⇒ added by an admin. */
+  applicationAnswers?: Record<string, unknown> | null;
+  portfolioUrl?: string | null;
+  weeklyVideoCapacity?: number | null;
   user: { name: string | null; email: string };
 }
 
@@ -912,5 +916,178 @@ describe("AdminEditorsTab — editor tax forms", () => {
     expect(
       await screen.findByText(/No editors have set up a payout account yet/i),
     ).toBeTruthy();
+  });
+});
+
+/**
+ * ═══ THE OTHER HALF OF THE FEATURE (owner, 2026-08-15) ═════════════════════
+ * *"for the application there should be questions"*. Collecting the answers is
+ * worth nothing if the person deciding never sees them: an Approve button next
+ * to a name and an email is a decision made blind. These pin that the answers
+ * REACH this screen, that the links are safe to click, and that the panel opens
+ * itself for the rows that need a decision.
+ */
+describe("AdminEditorsTab — the application is on the review screen", () => {
+  const APPLICATION = {
+    portfolioUrls: [
+      "https://drive.google.com/drive/folders/1a2b3c",
+      "https://www.youtube.com/@noa.edits",
+    ],
+    yearsEditing: "THREE_TO_FIVE",
+    software: ["CAPCUT", "OTHER"],
+    softwareOther: "Alight Motion",
+    weeklyVideoCapacity: 8,
+    turnaround: "ONE_TO_TWO_DAYS",
+    discordHandle: "noa.edits",
+    niches: "fitness, talking-head",
+    timezone: "Europe/Lisbon",
+    notes: "Happy to take a paid test edit.",
+  };
+
+  function applicant(overrides: Partial<EditorRow> = {}): EditorRow {
+    return makeRow({
+      id: "ep_pending",
+      userId: "u_pending",
+      approvedAt: null,
+      applicationAnswers: APPLICATION,
+      portfolioUrl: APPLICATION.portfolioUrls[0],
+      weeklyVideoCapacity: APPLICATION.weeklyVideoCapacity,
+      user: { name: "Noa Ferreira", email: "noa@example.com" },
+      ...overrides,
+    });
+  }
+
+  it("shows a pending applicant's answers WITHOUT anyone having to click", async () => {
+    stubFetch({ listEditors: () => [applicant()] });
+    render(<AdminEditorsTab />);
+
+    // Material behind a click is material that does not get read, and this is
+    // the one queue where reading before deciding is the whole job.
+    expect(await screen.findByTestId("editor-application-ep_pending")).toBeTruthy();
+    const panel = screen.getByTestId("editor-application-ep_pending");
+    expect(panel.textContent).toMatch(/3–5 years/);
+    expect(panel.textContent).toMatch(/CapCut/);
+    // "Other" resolves to what they typed, never the raw enum.
+    expect(panel.textContent).toMatch(/Alight Motion/);
+    expect(panel.textContent).not.toMatch(/OTHER/);
+    expect(panel.textContent).toMatch(/8 videos \/ week/);
+    expect(panel.textContent).toMatch(/1–2 days/);
+    expect(panel.textContent).toMatch(/noa\.edits/);
+    expect(panel.textContent).toMatch(/fitness, talking-head/);
+    expect(panel.textContent).toMatch(/Europe\/Lisbon/);
+    expect(panel.textContent).toMatch(/paid test edit/);
+  });
+
+  it("⛔ every portfolio link is a NEW TAB with rel=noopener noreferrer", async () => {
+    stubFetch({ listEditors: () => [applicant()] });
+    render(<AdminEditorsTab />);
+
+    const panel = await screen.findByTestId("editor-application-ep_pending");
+    const links = Array.from(panel.querySelectorAll("a"));
+    expect(links).toHaveLength(2);
+    for (const a of links) {
+      // These are URLs a STRANGER typed and the OWNER clicks. `noopener` is
+      // what stops the opened page reaching back through `window.opener`.
+      expect(a.getAttribute("target")).toBe("_blank");
+      expect(a.getAttribute("rel")).toBe("noopener noreferrer");
+      expect(a.getAttribute("href")).toMatch(/^https:\/\//);
+    }
+  });
+
+  it("⛔ refuses to render a stored non-http link as a clickable anchor", async () => {
+    // Defence in depth: the boundary already refuses these, but this component
+    // renders BLOBS, and a blob is data — it may predate any given validator.
+    stubFetch({
+      listEditors: () => [
+        applicant({
+          applicationAnswers: {
+            ...APPLICATION,
+            portfolioUrls: ["javascript:alert(1)", "https://ok.example/reel"],
+          },
+        }),
+      ],
+    });
+    render(<AdminEditorsTab />);
+
+    const panel = await screen.findByTestId("editor-application-ep_pending");
+    const hrefs = Array.from(panel.querySelectorAll("a")).map((a) => a.getAttribute("href"));
+    expect(hrefs).toEqual(["https://ok.example/reel"]);
+    // And it SAYS one was dropped — a shorter list with no explanation would
+    // have the reviewer judging an application they cannot see all of.
+    expect(panel.textContent).toMatch(/not http\(s\)/i);
+  });
+
+  it("puts the first link and the capacity ON the row, before any expansion", async () => {
+    stubFetch({ listEditors: () => [applicant()] });
+    render(<AdminEditorsTab />);
+
+    const portfolio = await screen.findByRole("link", { name: /portfolio/i });
+    expect(portfolio.getAttribute("href")).toBe(APPLICATION.portfolioUrls[0]);
+    expect(portfolio.getAttribute("rel")).toBe("noopener noreferrer");
+    expect(screen.getByText("8/wk")).toBeTruthy();
+  });
+
+  it("collapses and re-opens on the row's own control", async () => {
+    stubFetch({ listEditors: () => [applicant()] });
+    render(<AdminEditorsTab />);
+
+    // ⚠️ RE-QUERIED after every click, never held across one. Collapsing
+    // unmounts the panel `<tr>` inside the same row Fragment, and a node
+    // captured before that is not guaranteed to be the node React kept.
+    const toggle = () => screen.getByTestId("editor-application-toggle-ep_pending");
+    await screen.findByTestId("editor-application-toggle-ep_pending");
+    expect(toggle().getAttribute("aria-expanded")).toBe("true");
+
+    fireEvent.click(toggle());
+    await waitFor(() =>
+      expect(screen.queryByTestId("editor-application-ep_pending")).toBeNull(),
+    );
+    expect(toggle().getAttribute("aria-expanded")).toBe("false");
+
+    fireEvent.click(toggle());
+    expect(await screen.findByTestId("editor-application-ep_pending")).toBeTruthy();
+  });
+
+  it("an ADMIN-added editor gets no panel and no toggle at all", async () => {
+    // `makeRow()` is an approved editor with no application — exactly the
+    // ADMIN_DIRECT case. An empty panel would be worse than none.
+    stubFetch({ listEditors: () => [makeRow()] });
+    render(<AdminEditorsTab />);
+
+    await screen.findByText("jamie@example.com");
+    expect(screen.queryByTestId("editor-application-toggle-ep_1")).toBeNull();
+    expect(screen.queryByTestId("editor-application-ep_1")).toBeNull();
+  });
+
+  it("keeps a REVOKED editor's application readable, but shut", async () => {
+    stubFetch({
+      listEditors: () => [
+        applicant({
+          id: "ep_revoked",
+          approvedAt: "2026-05-01T00:00:00.000Z",
+          active: false,
+        }),
+      ],
+    });
+    render(<AdminEditorsTab />);
+
+    const toggle = await screen.findByTestId("editor-application-toggle-ep_revoked");
+    // No decision is outstanding, so it does not open itself…
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    // …but the record the decision was made on is still there.
+    fireEvent.click(toggle);
+    expect(await screen.findByTestId("editor-application-ep_revoked")).toBeTruthy();
+  });
+
+  it("still shows Approve and Decline next to the answers", async () => {
+    stubFetch({ listEditors: () => [applicant()] });
+    render(<AdminEditorsTab />);
+
+    // The panel is an ADDITION to the queue, not a replacement for it.
+    expect(await screen.findByTestId("editor-approve-ep_pending")).toBeTruthy();
+    expect(screen.getByRole("button", { name: /^decline$/i })).toBeTruthy();
+    expect(screen.getByTestId("editors-pending-count").textContent).toMatch(
+      /1 waiting for approval/i,
+    );
   });
 });

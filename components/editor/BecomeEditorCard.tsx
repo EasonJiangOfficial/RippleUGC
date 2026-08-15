@@ -16,11 +16,26 @@
  * (`EditorProfile.active` vs `approvedAt`), and telling someone whose access was
  * withdrawn that their application is under review is a lie the product would
  * tell on every visit.
+ *
+ * ═══ WHAT CHANGED ON 2026-08-15 ════════════════════════════════════════════
+ * Owner: *"for the application there should be questions right now I just click
+ * the button and it just sends it, it also doesnt collect my email or
+ * anything"*. `none` is no longer one button — it is the questionnaire
+ * (`EditorApplicationForm`).
+ *
+ * `pending` gained a second job with it. The answers are EDITABLE while a
+ * decision is outstanding (people fix a portfolio link that 404s), so pending
+ * shows the reassurance FIRST, then what was sent, then a way in to change it.
+ * The reassurance stays the headline: opening straight into a wall of inputs
+ * would read as "we lost it, do it again".
  */
+import { useState } from "react";
 import Link from "next/link";
-import { AlertCircle, Ban, CheckCircle2, Clock, Scissors } from "lucide-react";
-import { AuthCard } from "@/components/auth/AuthShell";
-import { Button } from "@/components/ui/Button";
+import { Ban, CheckCircle2, Clock, Pencil, Scissors } from "lucide-react";
+import { AuthCard, AuthError } from "@/components/auth/AuthShell";
+import { EditorApplicationForm } from "@/components/editor/EditorApplicationForm";
+import { EditorApplicationSummary } from "@/components/editor/EditorApplicationSummary";
+import type { EditorApplicationAnswers } from "@/lib/editor/application";
 
 /** Mirrors `EditorApplicationState` in app/api/become-editor/route.ts. */
 export type ApplicationState = "none" | "pending" | "approved" | "revoked";
@@ -34,20 +49,31 @@ export const BECOME_EDITOR_HEADINGS: Record<ApplicationState, string> = {
 
 export function BecomeEditorCard({
   state,
+  accountEmail = null,
+  maxActiveClaims = 6,
+  answers = null,
   working = false,
   error = "",
   onApply,
 }: {
   state: ApplicationState;
+  /** The session `User.email`. Shown on the form; never an input. */
+  accountEmail?: string | null;
+  /** `EDITOR_MAX_ACTIVE_CLAIMS`, over the wire from GET /api/become-editor. */
+  maxActiveClaims?: number;
+  /** Answers already on file, for the pending read-back and re-edit. */
+  answers?: EditorApplicationAnswers | null;
   working?: boolean;
   error?: string;
-  onApply?: () => void;
+  onApply?: (answers: EditorApplicationAnswers) => void;
 }) {
+  const [editing, setEditing] = useState(false);
+
   return (
     <>
       <div className="mb-5 text-center">
-        <div className="mb-3 inline-flex h-10 w-10 items-center justify-center rounded-xl border border-[color-mix(in_srgb,var(--color-primary)_20%,transparent)] bg-[color-mix(in_srgb,var(--color-primary)_10%,transparent)]">
-          <Scissors size={20} className="text-[var(--color-primary)]" />
+        <div className="mb-3 inline-flex h-10 w-10 items-center justify-center border border-[color-mix(in_srgb,var(--link)_25%,transparent)] bg-[color-mix(in_srgb,var(--link)_10%,transparent)]">
+          <Scissors size={20} className="text-[var(--link)]" />
         </div>
         <h1 className="text-2xl font-bold tracking-tight text-themed">
           {BECOME_EDITOR_HEADINGS[state]}
@@ -55,33 +81,29 @@ export function BecomeEditorCard({
       </div>
 
       <AuthCard>
-        {error && (
-          <div
-            role="alert"
-            className="mb-4 flex items-center gap-2 rounded-xl border border-[color-mix(in_srgb,var(--color-danger)_20%,transparent)] bg-[color-mix(in_srgb,var(--color-danger)_10%,transparent)] p-2.5 text-sm text-[var(--color-danger)]"
-          >
-            <AlertCircle size={16} className="shrink-0" />
-            <p>{error}</p>
+        {/* The form renders its OWN error banner in place, above question 01.
+            This one covers the states that have no form. */}
+        {error && state !== "none" && !editing && (
+          <div className="mb-4">
+            <AuthError>{error}</AuthError>
           </div>
         )}
 
         {state === "none" && (
-          <div className="space-y-4" data-testid="become-editor-apply">
-            <p className="text-sm text-themed-muted">
+          <div className="space-y-5" data-testid="become-editor-apply">
+            <p className="text-sm leading-relaxed text-themed-muted">
               Editors on Ripple take editing jobs from creators across the whole
-              platform. Apply here and we review it by hand, usually within a
-              day. You can join a specific brand or community later, on top of
-              the general pool.
+              platform. Answer these and a person reads it by hand, usually
+              within a day. You can join a specific brand or community later, on
+              top of the general pool.
             </p>
-            <Button
-              type="button"
-              variant="primary"
-              className="h-11 w-full text-sm"
-              isLoading={working}
-              onClick={onApply}
-            >
-              Apply to edit on Ripple
-            </Button>
+            <EditorApplicationForm
+              accountEmail={accountEmail}
+              maxActiveClaims={maxActiveClaims}
+              working={working}
+              error={error}
+              onSubmit={(a) => onApply?.(a)}
+            />
           </div>
         )}
 
@@ -98,12 +120,47 @@ export function BecomeEditorCard({
                 workspace as soon as it goes through.
               </p>
             </div>
-            <Link
-              href="/dashboard"
-              className="glass-button-primary inline-flex h-11 w-full items-center justify-center text-body-sm font-semibold"
-            >
-              Back to your dashboard
-            </Link>
+
+            {editing ? (
+              <div className="border-t border-[var(--hairline)] pt-4">
+                <EditorApplicationForm
+                  accountEmail={accountEmail}
+                  maxActiveClaims={maxActiveClaims}
+                  initialAnswers={answers}
+                  working={working}
+                  error={error}
+                  onSubmit={(a) => onApply?.(a)}
+                />
+              </div>
+            ) : (
+              <>
+                {answers && (
+                  <div className="border-t border-[var(--hairline)] pt-4">
+                    <p className="mb-3 font-mono text-micro uppercase text-themed-dim">
+                      What you sent
+                    </p>
+                    <EditorApplicationSummary
+                      answers={answers}
+                      testId="become-editor-answers"
+                    />
+                  </div>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setEditing(true)}
+                  className="inline-flex h-10 w-full items-center justify-center gap-2 border border-[var(--border-strong)] bg-[var(--surface)] text-sm font-medium text-themed transition-colors hover:bg-[var(--surface-hover)] active:translate-y-px"
+                >
+                  <Pencil size={14} aria-hidden />
+                  Change my answers
+                </button>
+                <Link
+                  href="/dashboard"
+                  className="glass-button-primary inline-flex h-11 w-full items-center justify-center text-body-sm font-semibold"
+                >
+                  Back to your dashboard
+                </Link>
+              </>
+            )}
           </div>
         )}
 
