@@ -32,12 +32,9 @@ import { prisma } from "@/lib/prisma";
 import { requireBrandSession } from "@/lib/brand-auth";
 import { decrypt } from "@/lib/encrypt";
 import * as discord from "@/lib/messaging/discord";
+import { validateTrendingFeedInput } from "@/lib/discord/trending/validate";
 
 export const runtime = "nodejs";
-
-const VALID_CADENCES = new Set(["DAILY", "WEEKDAYS", "WEEKLY"]);
-const MAX_PER_DROP_CEILING = 10;
-const RECENCY_DAYS_CEILING = 90;
 
 async function resolveDiscordConnection(brandId: string) {
   return prisma.campaignMessaging.findFirst({
@@ -147,43 +144,11 @@ export async function PUT(req: NextRequest): Promise<NextResponse> {
   }
 
   const body = (await req.json().catch(() => ({}))) as PutBody;
-  const channelId = typeof body.channelId === "string" ? body.channelId.trim() : "";
-  if (channelId.length === 0) {
-    return NextResponse.json({ error: "channelId is required" }, { status: 400 });
+  const validation = validateTrendingFeedInput(body);
+  if (!validation.ok) {
+    return NextResponse.json({ error: validation.error }, { status: 400 });
   }
-
-  const cadence = typeof body.cadence === "string" ? body.cadence : "DAILY";
-  if (!VALID_CADENCES.has(cadence)) {
-    return NextResponse.json(
-      { error: `cadence must be one of ${[...VALID_CADENCES].join(", ")}` },
-      { status: 400 },
-    );
-  }
-
-  const maxPerDrop =
-    typeof body.maxPerDrop === "number" && Number.isInteger(body.maxPerDrop)
-      ? body.maxPerDrop
-      : 3;
-  if (maxPerDrop < 1 || maxPerDrop > MAX_PER_DROP_CEILING) {
-    return NextResponse.json(
-      { error: `maxPerDrop must be between 1 and ${MAX_PER_DROP_CEILING}` },
-      { status: 400 },
-    );
-  }
-
-  const recencyDays =
-    typeof body.recencyDays === "number" && Number.isInteger(body.recencyDays)
-      ? body.recencyDays
-      : 14;
-  if (recencyDays < 1 || recencyDays > RECENCY_DAYS_CEILING) {
-    return NextResponse.json(
-      { error: `recencyDays must be between 1 and ${RECENCY_DAYS_CEILING}` },
-      { status: 400 },
-    );
-  }
-
-  const enabled = typeof body.enabled === "boolean" ? body.enabled : false;
-  const channelName = typeof body.channelName === "string" ? body.channelName : null;
+  const { channelId, channelName, enabled, cadence, maxPerDrop, recencyDays } = validation.value;
 
   // The channel must be a postable channel in THIS org's own guild —
   // fetchChannels is already guild-scoped (the cross-guild IDOR guard

@@ -35,6 +35,10 @@ vi.mock("framer-motion", () => ({
         return createElement(String(tag), rest, children as ReactNode);
       },
   }),
+  // AdminSettingsTab now mounts a local ToastProvider/ToastWrapper (the
+  // Discord platform trending-feed card), whose ToastContainer imports
+  // AnimatePresence directly — a plain passthrough is all this suite needs.
+  AnimatePresence: ({ children }: { children?: ReactNode }) => children,
 }));
 
 import AdminSettingsTab from "@/app/admin/components/AdminSettingsTab";
