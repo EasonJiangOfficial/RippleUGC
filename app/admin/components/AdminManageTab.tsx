@@ -6,8 +6,10 @@ import { Card } from "@/components/shadcn/card";
 import { Badge } from "@/components/ui/Badge";
 import { AffiliationTag } from "@/components/ui/AffiliationTag";
 import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
-import { Users, Building2, Users2, Trash2, LogIn, RotateCcw } from "lucide-react";
+import { Users, Building2, Users2, Trash2, LogIn, RotateCcw, Coins } from "lucide-react";
+import { useState } from "react";
 import type { AdminStats } from "./AdminUI";
+import { AdminUserCreditsPanel } from "./AdminUserCreditsPanel";
 import CreateOrgCard from "./CreateOrgCard";
 import { AdminInHouseStaffCard } from "./AdminInHouseStaffCard";
 import { AdminStaffAssignmentsCard } from "./AdminStaffAssignmentsCard";
@@ -66,6 +68,10 @@ export default function AdminManageTab({
   onCreateBrand,
   onLoadStats,
 }: AdminManageTabProps) {
+  /** Which creator's credit panel is open, if any. One at a time — an
+   *  operator adjusting money should be looking at one account. */
+  const [creditsUserId, setCreditsUserId] = useState<string | null>(null);
+
   return (
     <motion.div
       key="manage"
@@ -198,7 +204,8 @@ export default function AdminManageTab({
           </h2>
           <div className="space-y-2">
             {stats.posts.allUsers.map((u) => (
-              <div key={u.id} className="flex items-center gap-3 p-2.5 rounded-lg hover:bg-black/[0.03] dark:hover:bg-white/[0.03] transition-colors">
+              <div key={u.id}>
+              <div className="flex items-center gap-3 p-2.5 rounded-lg hover:bg-black/[0.03] dark:hover:bg-white/[0.03] transition-colors">
                 <span className="flex-1 min-w-0 flex items-center gap-1.5">
                   <span className="text-sm text-themed truncate">
                     {u.name || u.email}
@@ -330,6 +337,23 @@ export default function AdminManageTab({
                   <RotateCcw className="w-3 h-3" />
                   Restore trial
                 </button>
+                {/* Credits — the operator's balance/ledger/adjust surface for
+                    this user. Opened in place, because THIS list is already
+                    the "find a user" screen; a second user search would have
+                    been a second thing to keep in sync. The panel does its own
+                    fetching, so a closed panel costs nothing. */}
+                <button
+                  onClick={() =>
+                    setCreditsUserId((cur) => (cur === u.id ? null : u.id))
+                  }
+                  aria-expanded={creditsUserId === u.id}
+                  title="Balance, ledger, and audited credit adjustments"
+                  data-testid={`admin-credits-toggle-${u.id}`}
+                  className="flex items-center gap-1 px-2.5 py-1 rounded-lg text-[var(--color-primary)] hover:bg-[color-mix(in_srgb,var(--color-primary)_10%,transparent)] text-xs font-medium transition-colors"
+                >
+                  <Coins className="w-3 h-3" />
+                  Credits
+                </button>
                 <button
                   onClick={() => onDeleteUser(u.id)}
                   disabled={deletingId === u.id}
@@ -338,6 +362,8 @@ export default function AdminManageTab({
                   {deletingId === u.id ? <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={12} /> : <Trash2 className="w-3 h-3" />}
                   Delete
                 </button>
+              </div>
+              {creditsUserId === u.id && <AdminUserCreditsPanel userId={u.id} />}
               </div>
             ))}
           </div>

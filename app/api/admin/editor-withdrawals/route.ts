@@ -31,6 +31,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { requireAdmin } from "@/lib/admin-auth";
+import { prisma } from "@/lib/prisma";
 import { routeHandler } from "@/lib/api/json-boundary";
 import {
   cancelEditorWithdrawalRequest,
@@ -39,6 +40,7 @@ import {
   settleEditorWithdrawalRequest,
   type AdminEditorWithdrawalRow,
 } from "@/lib/editor/withdrawal";
+import { notifyEditorWithdrawalOutcome } from "@/lib/editor/withdrawal-notify";
 
 export interface AdminEditorWithdrawalDto {
   id: string;
@@ -120,6 +122,33 @@ async function postHandler(req: Request) {
       { error: result.error, refusal: result.refusal },
       { status: result.refusal === "NOT_FOUND" ? 404 : 409 },
     );
+  }
+
+  // ⚠️ BEST-EFFORT, ON PURPOSE. The settle/cancel above already committed —
+  // failing this response because the editor's email didn't go out would tell
+  // the admin their click failed when the money state already changed, and a
+  // retry would just re-hit the CAS and come back NOT_OPEN. See
+  // lib/editor/withdrawal-notify.ts's header.
+  const editor = await prisma.user
+    .findUnique({
+      where: { id: result.request.editorUserId },
+      select: { name: true, email: true },
+    })
+    .catch(() => null);
+  if (editor?.email) {
+    await notifyEditorWithdrawalOutcome({
+      requestId: result.request.id,
+      editorUserId: result.request.editorUserId,
+      editorName: editor.name,
+      editorEmail: editor.email,
+      amountCents: result.request.amountCents,
+      outcome: action === "SETTLE" ? "SETTLED" : "CANCELLED",
+      // Read off the resolved row rather than the raw `note` input — this is
+      // the TRIMMED value actually persisted (`cancelEditorWithdrawalRequest`
+      // trims and stores it, or nulls a blank one), so the email can never say
+      // something the row itself does not record.
+      cancelReason: result.request.cancelReason,
+    }).catch(() => {});
   }
 
   return NextResponse.json({

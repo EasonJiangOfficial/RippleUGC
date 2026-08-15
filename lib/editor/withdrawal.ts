@@ -263,6 +263,11 @@ export function editorWithdrawalStatusLabel(status: string): string {
 /** What a client may know about one request. NEVER the encrypted address. */
 export interface EditorWithdrawalRequestView {
   readonly id: string;
+  /** The editor this row belongs to. Never leaked to a browser as-is — the
+   *  editor-facing route serialises an explicit field whitelist that omits
+   *  it (it is their own id anyway); the admin route uses it to know WHO a
+   *  settle/cancel notification goes to. */
+  readonly editorUserId: string;
   readonly amountCents: number;
   /** The SAME figure in credits: 1050 cents -> "10.50". */
   readonly amountCredits: string;
@@ -271,6 +276,8 @@ export interface EditorWithdrawalRequestView {
   readonly requestedAt: Date;
   readonly settledAt: Date | null;
   readonly cancelledAt: Date | null;
+  /** Set only on a CANCELLED row. The owner's free-text reason, if he gave one. */
+  readonly cancelReason: string | null;
 }
 
 export interface EditorWithdrawalSummary {
@@ -310,6 +317,13 @@ export interface EditorWithdrawalSummary {
    * `message` is already written to be true in every case.
    */
   readonly discord: EditorPayoutDiscordGate;
+  /**
+   * EVERY request this editor has ever raised (open, settled, cancelled),
+   * newest first. Scoped to `editorUserId` — see `listEditorWithdrawalHistory`.
+   * Never `listEditorWithdrawalRequests`, which is the ADMIN-WIDE, unscoped
+   * list further down this file.
+   */
+  readonly history: ReadonlyArray<EditorWithdrawalRequestView>;
 }
 
 export type EditorWithdrawalRefusal =
@@ -374,15 +388,18 @@ export type RequestEditorWithdrawalResult =
 
 function toView(row: {
   id: string;
+  editorUserId: string;
   amountCents: number;
   status: string;
   paypalEmailMasked: string;
   requestedAt: Date;
   settledAt: Date | null;
   cancelledAt: Date | null;
+  cancelReason: string | null;
 }): EditorWithdrawalRequestView {
   return {
     id: row.id,
+    editorUserId: row.editorUserId,
     amountCents: row.amountCents,
     // Not a second stored figure — the same cents through the one named
     // conversion, because the owner (and the editor) think in credits.
@@ -392,6 +409,7 @@ function toView(row: {
     requestedAt: row.requestedAt,
     settledAt: row.settledAt,
     cancelledAt: row.cancelledAt,
+    cancelReason: row.cancelReason ?? null,
   };
 }
 
@@ -401,12 +419,14 @@ function toView(row: {
  */
 const REQUEST_VIEW_SELECT = {
   id: true,
+  editorUserId: true,
   amountCents: true,
   status: true,
   paypalEmailMasked: true,
   requestedAt: true,
   settledAt: true,
   cancelledAt: true,
+  cancelReason: true,
 } as const;
 
 /**
@@ -420,33 +440,35 @@ export async function getEditorWithdrawalSummary(
   editorUserId: string,
   client: PrismaOrTx = prisma,
 ): Promise<EditorWithdrawalSummary> {
-  const [recorded, committed, openRow, destination, tax, discord] = await Promise.all([
-    client.editorEarning.aggregate({
-      where: { editorUserId, status: "RECORDED" },
-      _sum: { amountCents: true },
-    }),
-    client.editorWithdrawalRequest.aggregate({
-      where: {
-        editorUserId,
-        status: { in: [...EDITOR_WITHDRAWAL_COMMITTED_STATUSES] },
-      },
-      _sum: { amountCents: true },
-    }),
-    client.editorWithdrawalRequest.findFirst({
-      where: { editorUserId, status: EDITOR_WITHDRAWAL_OPEN_STATUS },
-      select: REQUEST_VIEW_SELECT,
-    }),
-    getEditorPayoutAccountView(editorUserId, client),
-    getEditorTaxFormStatus(editorUserId, client),
-    // ⚠️ IN THE SAME `Promise.all` AS THE DATABASE READS, not before them: the
-    // Discord lookup is the only network hop on this path and serialising it
-    // would add its whole latency to every render of the payout screen. It is
-    // memoised for 5 minutes per process inside `lib/discord/membership.ts`, so
-    // a real editor's repeated page loads make ONE Discord call, not one each.
-    // It never throws (see `assertEditorPayoutAllowed`), so it cannot reject
-    // this `Promise.all` and turn a summary read into a 500.
-    assertEditorPayoutAllowed(editorUserId),
-  ]);
+  const [recorded, committed, openRow, destination, tax, discord, history] =
+    await Promise.all([
+      client.editorEarning.aggregate({
+        where: { editorUserId, status: "RECORDED" },
+        _sum: { amountCents: true },
+      }),
+      client.editorWithdrawalRequest.aggregate({
+        where: {
+          editorUserId,
+          status: { in: [...EDITOR_WITHDRAWAL_COMMITTED_STATUSES] },
+        },
+        _sum: { amountCents: true },
+      }),
+      client.editorWithdrawalRequest.findFirst({
+        where: { editorUserId, status: EDITOR_WITHDRAWAL_OPEN_STATUS },
+        select: REQUEST_VIEW_SELECT,
+      }),
+      getEditorPayoutAccountView(editorUserId, client),
+      getEditorTaxFormStatus(editorUserId, client),
+      // ⚠️ IN THE SAME `Promise.all` AS THE DATABASE READS, not before them: the
+      // Discord lookup is the only network hop on this path and serialising it
+      // would add its whole latency to every render of the payout screen. It is
+      // memoised for 5 minutes per process inside `lib/discord/membership.ts`, so
+      // a real editor's repeated page loads make ONE Discord call, not one each.
+      // It never throws (see `assertEditorPayoutAllowed`), so it cannot reject
+      // this `Promise.all` and turn a summary read into a 500.
+      assertEditorPayoutAllowed(editorUserId),
+      listEditorWithdrawalHistory(editorUserId, client),
+    ]);
 
   const recordedCents = recorded._sum.amountCents ?? 0;
   const committedCents = committed._sum.amountCents ?? 0;
@@ -486,7 +508,30 @@ export async function getEditorWithdrawalSummary(
     taxFormLabel: tax.filed?.label ?? null,
     taxFormFiledAt: tax.filed?.uploadedAt ?? null,
     discord,
+    history,
   };
+}
+
+/**
+ * EVERY request this editor has ever raised — open, settled, cancelled — newest
+ * first. Scoped to `editorUserId`, unlike `listEditorWithdrawalRequests` below
+ * (the ADMIN-WIDE queue read): a different editor's rows must never appear here,
+ * no matter how the caller is reached.
+ *
+ * Same `REQUEST_VIEW_SELECT` as everywhere else in this file, so a cancelled
+ * row's `cancelReason` rides along without a second query shape to keep in sync.
+ */
+export async function listEditorWithdrawalHistory(
+  editorUserId: string,
+  client: PrismaOrTx = prisma,
+): Promise<ReadonlyArray<EditorWithdrawalRequestView>> {
+  const rows = await client.editorWithdrawalRequest.findMany({
+    where: { editorUserId },
+    orderBy: { requestedAt: "desc" },
+    take: 50,
+    select: REQUEST_VIEW_SELECT,
+  });
+  return rows.map(toView);
 }
 
 /**

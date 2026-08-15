@@ -82,6 +82,10 @@ const SUMMARY = {
     userActionable: false,
   },
   openRequest: null,
+  // ⚠️ EVERY test in this file drives `summaryBody()`, which now maps
+  // `summary.history` unconditionally — an omitted field here would crash
+  // every one of them, not just the ones about history.
+  history: [],
 };
 
 const REQUEST_VIEW = {
@@ -201,6 +205,44 @@ describe("GET — the balance and the shortfall", () => {
     const raw = await (await GET(new NextRequest("http://localhost/api/editor/withdrawals"))).text();
     expect(raw).toContain("ed****@example.com");
     expect(raw).not.toContain("gcm:cipher");
+  });
+
+  it("serialises `history`, statusLabel included, cancelReason only on the cancelled row", async () => {
+    withdrawalMock.getEditorWithdrawalSummary.mockResolvedValueOnce({
+      ...SUMMARY,
+      history: [
+        {
+          id: "wr_2",
+          amountCents: 1000,
+          amountCredits: "10.00",
+          status: "SETTLED",
+          paypalEmailMasked: "ed****@example.com",
+          requestedAt: new Date("2026-08-05T00:00:00Z"),
+          settledAt: new Date("2026-08-06T00:00:00Z"),
+          cancelledAt: null,
+          cancelReason: null,
+        },
+        {
+          id: "wr_1",
+          amountCents: 500,
+          amountCredits: "5.00",
+          status: "CANCELLED",
+          paypalEmailMasked: "ed****@example.com",
+          requestedAt: new Date("2026-08-01T00:00:00Z"),
+          settledAt: null,
+          cancelledAt: new Date("2026-08-02T00:00:00Z"),
+          cancelReason: "duplicate request",
+        },
+      ],
+    });
+    const body = await (
+      await GET(new NextRequest("http://localhost/api/editor/withdrawals"))
+    ).json();
+    expect(body.history).toHaveLength(2);
+    expect(body.history[0].statusLabel).toBe("Paid");
+    expect(body.history[0].cancelReason).toBeNull();
+    expect(body.history[1].statusLabel).toBe("Cancelled");
+    expect(body.history[1].cancelReason).toBe("duplicate request");
   });
 });
 

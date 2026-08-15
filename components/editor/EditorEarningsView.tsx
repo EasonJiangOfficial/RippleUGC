@@ -104,7 +104,37 @@ export interface EditorWithdrawalSummaryDto {
     paypalEmailMasked: string;
     requestedAt: string;
   } | null;
+  /** EVERY request this editor has raised, newest first. Never another editor's. */
+  history: ReadonlyArray<{
+    id: string;
+    amountCents: number;
+    amountCredits: string;
+    status: string;
+    statusLabel: string;
+    requestedAt: string;
+    settledAt: string | null;
+    cancelledAt: string | null;
+    /** Set only on a CANCELLED row. */
+    cancelReason: string | null;
+  }>;
 }
+
+/**
+ * Status color, by the STORED value — see `docs/design/ripple-v2-visual-spec.md`:
+ * "Status is TYPOGRAPHIC: 7px square dot + micro mono label in the status
+ * color. Never a filled pill." Full class strings per status (not composed
+ * from a template) so Tailwind's JIT scanner can see them statically.
+ */
+const HISTORY_STATUS_TAG_CLASS: Record<string, string> = {
+  REQUESTED: "border-[var(--color-warning)] text-[var(--color-warning)]",
+  SETTLED: "border-[var(--color-success)] text-[var(--color-success)]",
+  CANCELLED: "border-[var(--color-danger)] text-[var(--color-danger)]",
+};
+const HISTORY_STATUS_DOT_CLASS: Record<string, string> = {
+  REQUESTED: "bg-[var(--color-warning)]",
+  SETTLED: "bg-[var(--color-success)]",
+  CANCELLED: "bg-[var(--color-danger)]",
+};
 
 /**
  * Re-exported so existing importers of `EditorTaxFormStatusDto` FROM THIS
@@ -436,6 +466,67 @@ export function EditorEarningsView() {
           Requesting does not send money. It tells Ripple you want paying;
           someone pays your PayPal by hand and marks it done.
         </p>
+      </Card>
+
+      {/* ⚠️ Radius 0, structural depth, no filled pill — see
+          docs/design/ripple-v2-visual-spec.md. Status is the dot+label recipe
+          (components/posts/BoostedMark.tsx), never colour alone: the word is
+          the signal, colour is the reinforcement. */}
+      <Card className="p-6 space-y-3">
+        <h2 className="text-lg font-semibold text-themed">Withdrawal history</h2>
+        {summary.history.length === 0 ? (
+          <p className="text-sm text-themed-muted">
+            No withdrawal requests yet. Ask to be paid above and it will show up
+            here.
+          </p>
+        ) : (
+          <div className="space-y-3">
+            {summary.history.map((row, i) => (
+              <div
+                key={row.id}
+                data-testid="editor-withdrawal-history-row"
+                data-status={row.status}
+                className={`flex flex-wrap items-start justify-between gap-2 ${
+                  i > 0 ? "border-t border-themed pt-3" : ""
+                }`}
+              >
+                <div className="flex flex-col gap-1">
+                  <span
+                    className={`inline-flex w-fit items-center gap-1 rounded-sm border px-1.5 py-0.5 text-micro font-mono uppercase ${
+                      HISTORY_STATUS_TAG_CLASS[row.status] ??
+                      "border-themed text-themed-dim"
+                    }`}
+                  >
+                    <span
+                      aria-hidden="true"
+                      className={`h-[7px] w-[7px] shrink-0 ${
+                        HISTORY_STATUS_DOT_CLASS[row.status] ?? "bg-themed-dim"
+                      }`}
+                    />
+                    {row.statusLabel}
+                  </span>
+                  <p className="text-xs text-themed-dim">
+                    Requested {new Date(row.requestedAt).toLocaleDateString()}
+                    {row.status === "SETTLED" && row.settledAt
+                      ? ` · Paid by hand ${new Date(row.settledAt).toLocaleDateString()}`
+                      : ""}
+                    {row.status === "CANCELLED" && row.cancelledAt
+                      ? ` · Cancelled ${new Date(row.cancelledAt).toLocaleDateString()}`
+                      : ""}
+                  </p>
+                  {row.status === "CANCELLED" && row.cancelReason && (
+                    <p className="text-xs text-themed-dim">
+                      Reason: {row.cancelReason}
+                    </p>
+                  )}
+                </div>
+                <p className="font-mono tabular-nums text-sm text-themed">
+                  ${row.amountCredits}
+                </p>
+              </div>
+            ))}
+          </div>
+        )}
       </Card>
 
       <EditorPayoutDestinationCard

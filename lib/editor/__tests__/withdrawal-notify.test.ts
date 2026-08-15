@@ -31,6 +31,9 @@ vi.mock("@/lib/admin-recipients", () => recipientsMock);
 const inAppMock = vi.hoisted(() => ({ notifyAdminsInApp: vi.fn() }));
 vi.mock("@/lib/notify-admins", () => inAppMock);
 
+const notificationServiceMock = vi.hoisted(() => ({ createNotification: vi.fn() }));
+vi.mock("@/lib/notification-service", () => notificationServiceMock);
+
 vi.mock("@/lib/encrypt", () => ({
   encrypt: (plain: string) => `enc(${plain})`,
   decrypt: (cipher: string) => {
@@ -63,7 +66,10 @@ const discordMock = vi.hoisted(() => ({
 }));
 vi.mock("@/lib/discord/owner-alert", () => discordMock);
 
-import { notifyOwnerOfWithdrawalRequest } from "../withdrawal-notify";
+import {
+  notifyOwnerOfWithdrawalRequest,
+  notifyEditorWithdrawalOutcome,
+} from "../withdrawal-notify";
 
 const INPUT = {
   requestId: "wr_1",
@@ -80,6 +86,10 @@ beforeEach(() => {
   recipientsMock.adminRecipients.mockResolvedValue(["owner@rippleugc.com"]);
   outboxMock.enqueueEmail.mockResolvedValue({ outboxId: "ob_1", deduped: false });
   inAppMock.notifyAdminsInApp.mockResolvedValue(undefined);
+  notificationServiceMock.createNotification.mockResolvedValue({
+    ok: true,
+    notificationId: "n_1",
+  });
 });
 
 describe("the owner is told", () => {
@@ -323,5 +333,102 @@ describe("the Discord ping to the owner", () => {
     expect(result.reason).toBe("DESTINATION_UNREADABLE");
     expect(result.discordPinged).toBe(false);
     expect(discordMock.pingOwnerAboutWithdrawal).not.toHaveBeenCalled();
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════════════════
+/**
+ * THE OTHER HALF — telling the EDITOR their withdrawal was settled or
+ * cancelled. Called from `app/api/admin/editor-withdrawals/route.ts` after a
+ * successful settle/cancel, never from `lib/editor/withdrawal.ts` itself.
+ */
+describe("telling the editor their withdrawal settled or was cancelled", () => {
+  const OUTCOME_INPUT = {
+    requestId: "wr_1",
+    editorUserId: "ed_1",
+    editorName: "Ed Itor",
+    editorEmail: "ed@example.com",
+    amountCents: 1050,
+  };
+
+  it("SETTLE notifies EXACTLY ONCE — one in-app row, one email", async () => {
+    const result = await notifyEditorWithdrawalOutcome({
+      ...OUTCOME_INPUT,
+      outcome: "SETTLED",
+      cancelReason: null,
+    });
+    expect(result.notified).toBe(true);
+    expect(notificationServiceMock.createNotification).toHaveBeenCalledTimes(1);
+    expect(outboxMock.enqueueEmail).toHaveBeenCalledTimes(1);
+
+    const inApp = notificationServiceMock.createNotification.mock.calls[0][0];
+    expect(inApp.userId).toBe("ed_1");
+    expect(inApp.dedupeKey).toBe("editor-withdrawal-settled:wr_1");
+    // The dedicated template below owns the email, not the generic notifier.
+    expect(inApp.skipEmail).toBe(true);
+
+    const email = outboxMock.enqueueEmail.mock.calls[0][0];
+    expect(email.to).toBe("ed@example.com");
+    expect(email.messageKey).toBe("editor-withdrawal-settled:wr_1:ed@example.com");
+    expect(email.subject.toLowerCase()).toContain("paid");
+    expect(email.html).toContain("10.50");
+  });
+
+  it("CANCEL notifies EXACTLY ONCE and carries the reason", async () => {
+    const result = await notifyEditorWithdrawalOutcome({
+      ...OUTCOME_INPUT,
+      outcome: "CANCELLED",
+      cancelReason: "duplicate request",
+    });
+    expect(result.notified).toBe(true);
+    expect(notificationServiceMock.createNotification).toHaveBeenCalledTimes(1);
+    expect(outboxMock.enqueueEmail).toHaveBeenCalledTimes(1);
+
+    const inApp = notificationServiceMock.createNotification.mock.calls[0][0];
+    expect(inApp.dedupeKey).toBe("editor-withdrawal-cancelled:wr_1");
+    expect(inApp.body).toContain("duplicate request");
+
+    const email = outboxMock.enqueueEmail.mock.calls[0][0];
+    expect(email.messageKey).toBe(
+      "editor-withdrawal-cancelled:wr_1:ed@example.com",
+    );
+    expect(email.subject.toLowerCase()).toContain("cancelled");
+    expect(email.html).toContain("duplicate request");
+  });
+
+  it("⛔ COPY HONESTY — settled copy never implies an automated or in-flight payment", async () => {
+    await notifyEditorWithdrawalOutcome({
+      ...OUTCOME_INPUT,
+      outcome: "SETTLED",
+      cancelReason: null,
+    });
+    const email = outboxMock.enqueueEmail.mock.calls[0][0];
+    expect(email.html).not.toMatch(/processing|on its way|will arrive|ETA/i);
+  });
+
+  it("a NOTIFIER FAILURE never throws — the admin's settle/cancel already committed", async () => {
+    outboxMock.enqueueEmail.mockRejectedValue(new Error("outbox down"));
+    notificationServiceMock.createNotification.mockRejectedValue(
+      new Error("db down"),
+    );
+    const result = await notifyEditorWithdrawalOutcome({
+      ...OUTCOME_INPUT,
+      outcome: "SETTLED",
+      cancelReason: null,
+    });
+    expect(result.notified).toBe(false);
+    expect(result.reason).toBe("ENQUEUE_FAILED");
+  });
+
+  it("reports NO_EMAIL rather than enqueuing to a blank address", async () => {
+    const result = await notifyEditorWithdrawalOutcome({
+      ...OUTCOME_INPUT,
+      editorEmail: "",
+      outcome: "SETTLED",
+      cancelReason: null,
+    });
+    expect(result.notified).toBe(false);
+    expect(result.reason).toBe("NO_EMAIL");
+    expect(outboxMock.enqueueEmail).not.toHaveBeenCalled();
   });
 });

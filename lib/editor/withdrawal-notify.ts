@@ -59,8 +59,13 @@ import { enqueueEmail } from "@/lib/email/outbox";
 import { pingOwnerAboutWithdrawal } from "@/lib/discord/owner-alert";
 import { adminRecipients } from "@/lib/admin-recipients";
 import { notifyAdminsInApp } from "@/lib/notify-admins";
+import { createNotification } from "@/lib/notification-service";
 import { appUrl } from "@/lib/email/app-url";
 import { buildEditorWithdrawalRequestEmail } from "@/lib/email/editor-withdrawal";
+import {
+  buildEditorWithdrawalSettledEmail,
+  buildEditorWithdrawalCancelledEmail,
+} from "@/lib/email/editor-marketplace";
 import { formatCredits } from "@/lib/credits/cash-value";
 import { revealPayPalEmailForOwnerNotification } from "./payout-account";
 
@@ -214,4 +219,118 @@ export async function notifyOwnerOfWithdrawalRequest(
     };
   }
   return { notified: true, recipientCount: enqueued, ...discordOutcome };
+}
+
+/** Where the editor's own withdrawal history card lives. */
+const EDITOR_EARNINGS_PATH = "/editor/earnings";
+
+export type EditorWithdrawalOutcome = "SETTLED" | "CANCELLED";
+
+export interface NotifyEditorWithdrawalOutcomeInput {
+  readonly requestId: string;
+  readonly editorUserId: string;
+  readonly editorName: string | null;
+  readonly editorEmail: string;
+  readonly amountCents: number;
+  readonly outcome: EditorWithdrawalOutcome;
+  /** Only meaningful when `outcome === "CANCELLED"`. */
+  readonly cancelReason: string | null;
+}
+
+export interface NotifyEditorWithdrawalOutcomeResult {
+  readonly notified: boolean;
+  /** Present when `notified` is false — why the editor was not emailed. */
+  readonly reason?: "NO_EMAIL" | "ENQUEUE_FAILED";
+}
+
+/**
+ * lib/editor/withdrawal-notify.ts — TELL THE EDITOR. THE OTHER HALF.
+ *
+ * An editor whose withdrawal was marked settled or cancelled by the owner
+ * previously heard NOTHING — they had to keep refreshing `/editor/earnings`
+ * (the history card, `getEditorWithdrawalSummary`'s `history`, closes that
+ * gap on the pull side; this closes it on the push side).
+ *
+ * ═══ THE SAME CONTRACT AS `notifyOwnerOfWithdrawalRequest` ═════════════════
+ * Called from the ADMIN ROUTE (`app/api/admin/editor-withdrawals/route.ts`)
+ * AFTER a successful settle/cancel — never from `lib/editor/withdrawal.ts`
+ * itself, matching the file's own precedent (`notifyOwnerOfWithdrawalRequest`
+ * is called from a route too). NEVER THROWS: the admin's settle/cancel has
+ * already committed, and failing the response here would tell an admin their
+ * click failed when the money state already changed.
+ *
+ * ═══ EXACTLY ONCE ═══════════════════════════════════════════════════════════
+ * Both channels are keyed on `(requestId, outcome)` — the in-app row via
+ * `dedupeKey`, the email via `messageKey` — the same shape as the owner's
+ * `editor-withdrawal-request:<requestId>:<recipient>` precedent above. A
+ * retried admin click (the settle/cancel transition is itself a CAS, so a
+ * retry is a no-op there too) can never notify the editor twice.
+ *
+ * ═══ NOT GATED ON `emailOnNewJobs` ═════════════════════════════════════════
+ * That preference silences the new-job DIGEST. This is about money the editor
+ * asked for; same reasoning as `sendEditorClaimConfirmedEmail`
+ * (lib/editor/request-emails.ts:223-267) — not opt-out-able.
+ *
+ * ═══ ⛔ NOTHING IN THIS FUNCTION MOVES MONEY ════════════════════════════════
+ * It reports a settle/cancel the caller already performed; it imports no
+ * payout rail. See `lib/editor/withdrawal-moves-no-money.test.ts`.
+ */
+export async function notifyEditorWithdrawalOutcome(
+  input: NotifyEditorWithdrawalOutcomeInput,
+): Promise<NotifyEditorWithdrawalOutcomeResult> {
+  const settled = input.outcome === "SETTLED";
+  const amountCredits = formatCredits(input.amountCents);
+  const dedupeKey = `editor-withdrawal-${input.outcome.toLowerCase()}:${input.requestId}`;
+
+  // The in-app row, best-effort — `createNotification` never throws.
+  await createNotification({
+    userId: input.editorUserId,
+    type: settled ? "EDITOR_WITHDRAWAL_SETTLED" : "EDITOR_WITHDRAWAL_CANCELLED",
+    title: settled ? "Your withdrawal was paid" : "Your withdrawal was cancelled",
+    body: settled
+      ? `Ripple paid your $${amountCredits} withdrawal by hand.`
+      : `Your $${amountCredits} withdrawal request was cancelled.` +
+        (input.cancelReason?.trim() ? ` Reason: ${input.cancelReason.trim()}` : ""),
+    linkUrl: EDITOR_EARNINGS_PATH,
+    dedupeKey,
+    // The EMAIL half has its own dedicated template below — this row is the
+    // durable inbox half only, same split as every other notification in this
+    // lane (`notifyOwnerOfWithdrawalRequest`'s in-app row above).
+    skipEmail: true,
+  }).catch(() => {
+    // Best-effort. See the header — a failure here must never reach the caller.
+  });
+
+  if (!input.editorEmail) {
+    return { notified: false, reason: "NO_EMAIL" };
+  }
+
+  const { subject, html } = settled
+    ? buildEditorWithdrawalSettledEmail({
+        editorName: input.editorName,
+        amountCents: input.amountCents,
+        earningsPath: EDITOR_EARNINGS_PATH,
+      })
+    : buildEditorWithdrawalCancelledEmail({
+        editorName: input.editorName,
+        amountCents: input.amountCents,
+        cancelReason: input.cancelReason,
+        earningsPath: EDITOR_EARNINGS_PATH,
+      });
+
+  try {
+    await enqueueEmail({
+      messageKey: `${dedupeKey}:${input.editorEmail}`,
+      to: input.editorEmail,
+      subject,
+      html,
+    });
+    return { notified: true };
+  } catch (err) {
+    console.error(
+      `[editor/withdrawal-notify] outcome enqueue failed for request ${input.requestId}:`,
+      err instanceof Error ? err.message : String(err),
+    );
+    return { notified: false, reason: "ENQUEUE_FAILED" };
+  }
 }

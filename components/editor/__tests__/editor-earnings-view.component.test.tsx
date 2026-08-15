@@ -65,6 +65,10 @@ function summary(
       userActionable: false,
     },
     openRequest: null,
+    // ⚠️ EVERY test in this file renders the whole component, which now maps
+    // `summary.history` unconditionally — an omitted field here would crash
+    // every one of them, not just the ones about history.
+    history: [],
     ...overrides,
   };
 }
@@ -926,5 +930,100 @@ describe("the pending request", () => {
     // explanation reads as a broken product.
     expect(screen.queryByLabelText("How much (credits)")).toBeNull();
     expect(screen.queryByRole("button", { name: /Request \$/ })).toBeNull();
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════════════════
+/**
+ * THE WITHDRAWAL HISTORY CARD — previously an editor saw only their one open
+ * request. Two properties: every status renders (with the dot+label recipe,
+ * never a filled pill — docs/design/ripple-v2-visual-spec.md), and a
+ * CANCELLED row shows its reason.
+ */
+describe("the withdrawal history card", () => {
+  const HISTORY = [
+    {
+      id: "wr_3",
+      amountCents: 500,
+      amountCredits: "5.00",
+      status: "REQUESTED",
+      statusLabel: "Pending",
+      requestedAt: "2026-08-12T00:00:00.000Z",
+      settledAt: null,
+      cancelledAt: null,
+      cancelReason: null,
+    },
+    {
+      id: "wr_2",
+      amountCents: 1500,
+      amountCredits: "15.00",
+      status: "SETTLED",
+      statusLabel: "Paid",
+      requestedAt: "2026-08-05T00:00:00.000Z",
+      settledAt: "2026-08-06T00:00:00.000Z",
+      cancelledAt: null,
+      cancelReason: null,
+    },
+    {
+      id: "wr_1",
+      amountCents: 1000,
+      amountCredits: "10.00",
+      status: "CANCELLED",
+      statusLabel: "Cancelled",
+      requestedAt: "2026-08-01T00:00:00.000Z",
+      settledAt: null,
+      cancelledAt: "2026-08-02T00:00:00.000Z",
+      cancelReason: "editor changed their mind",
+    },
+  ];
+
+  it("says so when there is no history yet", async () => {
+    stubFetch({ summary: () => summary({ history: [] }) });
+    render(<EditorEarningsView />);
+    expect(await screen.findByText("Withdrawal history")).toBeTruthy();
+    expect(screen.getByText(/No withdrawal requests yet/i)).toBeTruthy();
+  });
+
+  it("renders EVERY status, each with its label", async () => {
+    stubFetch({ summary: () => summary({ history: HISTORY }) });
+    render(<EditorEarningsView />);
+    const rows = await screen.findAllByTestId("editor-withdrawal-history-row");
+    expect(rows).toHaveLength(3);
+    expect(rows.map((r) => r.getAttribute("data-status"))).toEqual([
+      "REQUESTED",
+      "SETTLED",
+      "CANCELLED",
+    ]);
+    expect(rows[0]).toHaveTextContent("Pending");
+    expect(rows[1]).toHaveTextContent("Paid");
+    expect(rows[2]).toHaveTextContent("Cancelled");
+  });
+
+  it("a CANCELLED row shows its reason; the others show none", async () => {
+    stubFetch({ summary: () => summary({ history: HISTORY }) });
+    render(<EditorEarningsView />);
+    const rows = await screen.findAllByTestId("editor-withdrawal-history-row");
+    expect(rows[2]).toHaveTextContent("editor changed their mind");
+    expect(rows[0]).not.toHaveTextContent("Reason:");
+    expect(rows[1]).not.toHaveTextContent("Reason:");
+  });
+
+  it("⛔ NEVER a filled pill — status is the dot+label recipe", async () => {
+    stubFetch({ summary: () => summary({ history: HISTORY }) });
+    render(<EditorEarningsView />);
+    const rows = await screen.findAllByTestId("editor-withdrawal-history-row");
+    for (const row of rows) {
+      const tag = row.querySelector(".rounded-sm");
+      expect(tag, "each row needs a status tag").toBeTruthy();
+      expect(tag?.className).not.toContain("rounded-full");
+    }
+  });
+
+  it("shows the amount in dollars with tabular figures", async () => {
+    stubFetch({ summary: () => summary({ history: HISTORY }) });
+    render(<EditorEarningsView />);
+    const rows = await screen.findAllByTestId("editor-withdrawal-history-row");
+    expect(rows[0]).toHaveTextContent("$5.00");
+    expect(rows[0].querySelector(".tabular-nums")).toBeTruthy();
   });
 });

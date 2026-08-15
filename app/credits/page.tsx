@@ -58,6 +58,7 @@ import {
   type PublicCreditPack,
 } from "@/lib/credits/packs";
 import { useCreditBalance, credits } from "@/components/credits/use-credit-balance";
+import { CreditStatement } from "@/components/credits/CreditStatement";
 
 const SLIDER =
   "w-full accent-[var(--link)] cursor-pointer";
@@ -278,6 +279,12 @@ function CreditsPageInner() {
           </p>
         </section>
       )}
+
+      {/* ─── WHERE THE CREDITS WENT ──────────────────────────────────────
+          The balance above says WHAT IS LEFT; this says WHY. Inside the same
+          `metered` branch, so Q8 holds: a creator outside the credit system is
+          never shown a statement (and the route never reads their ledger). */}
+      {metered && <CreditStatement />}
 
       {unlimited && (
         <div className="border border-[var(--hairline)] bg-[var(--surface-secondary)] p-4 shadow-[inset_2px_0_0_var(--color-primary)]">

@@ -1,0 +1,378 @@
+/**
+ * Hyper Credits — THE AUDITED MANUAL ADJUSTMENT. The operator's only way to
+ * move a credit balance by hand.
+ *
+ * The ledger has defined an `ADJUSTMENT` entry type since the epic landed and
+ * NOTHING has ever posted one, so every make-good, every apology credit and
+ * every billing correction has been a hand-written SQL statement against
+ * production. This module is that missing caller, and it is deliberately the
+ * ONLY one: `app/api/admin/credits/[userId]` calls this, this calls
+ * `postCreditEntryInTx`, and there is no third path.
+ *
+ * ═══ 1 CREDIT = $1. TREAT THIS FILE LIKE THE MONEY IT MOVES ════════════════
+ * The direct model is `lib/escrow/adjust.ts` (`postManualEscrowAdjustment`),
+ * which solved the same problem for escrow cents. Everything it does, this
+ * does: reason required and persisted as the entry's memo, the acting admin
+ * persisted as `createdById`, and NO raw `prisma.creditAccount.update`
+ * anywhere. The balance change, the immutable ledger row and the audit trail
+ * are ONE write, inside one transaction, through the ledger authority.
+ *
+ * ─── THE BALANCE STAYS DERIVED, IT IS NEVER PATCHED ───────────────────────
+ * `balanceCredits = Σ CreditLedgerEntry.amountCredits` is the invariant
+ * lib/credits/ledger.ts exists to hold. Writing the column directly would make
+ * the cache permanently disagree with the entry sum and silently disable
+ * reconciliation forever. So this file contains no `update` against
+ * `CreditAccount` and no `create` against `CreditLedgerEntry` — only a call to
+ * `postCreditEntryInTx`, which does both atomically under the account's
+ * advisory lock and its version CAS. `assertCreditInvariant` therefore stays
+ * true across an adjustment, and the admin GET surfaces the derived figure
+ * beside the cached one so drift would be visible rather than theoretical.
+ *
+ * ─── WHAT IS DIFFERENT FROM ESCROW: IDEMPOTENCY IS REAL HERE ──────────────
+ * `postManualEscrowAdjustment` mints a fresh `adjustment:<uuid>` per call and
+ * says outright that the confirm-step UI is the only safeguard against a
+ * double-post. That is not good enough: a double-click on a grant form is the
+ * exact bug just found on edit requests, and here it duplicates money.
+ *
+ * So the CLIENT supplies a durable `clientRef` — one token minted when the
+ * form opens, resent verbatim on every submit of THAT form — and the
+ * idempotency key is `credit-adjustment:<clientRef>`. A double-click sends the
+ * same key twice, `postCreditEntryInTx` finds the committed row under the
+ * account lock and returns `duplicate: true`, and exactly ONE entry exists.
+ * The guard is server-side and structural (a UNIQUE index on
+ * `CreditLedgerEntry.idempotencyKey`), not a disabled button.
+ *
+ * ⚠️ AND A REPLAYED KEY WITH A DIFFERENT AMOUNT IS NOT A RETRY.
+ * `assertIdempotencyPayloadMatches` throws `IdempotencyPayloadMismatchError`
+ * rather than acking it, so an admin who edits the amount and resubmits
+ * without reopening the form gets a loud error instead of a silent no-op that
+ * looks like it worked.
+ *
+ * PRISMA-ONLY, worker-safe by construction (no `next/*`, no `next-auth`), the
+ * same contract every module under lib/credits/ holds —
+ * lib/credits/__tests__/boundary.test.ts enforces it at every depth.
+ */
+import type { Plan } from "@prisma/client";
+import { prisma } from "@/lib/prisma";
+import { getOrCreateCreditAccountInTx } from "./account";
+import { CREDIT_CENTS } from "./cash-value";
+import {
+  CreditAccountNotFoundError,
+  InvalidCreditEntryError,
+} from "./errors";
+import {
+  deriveCreditBalance,
+  postCreditEntryInTx,
+  type PostCreditEntryResult,
+} from "./ledger";
+import { isCreditMeteredPlan } from "./plans";
+import { isHalfCreditMultiple } from "./rates";
+import { CREDIT_TX_OPTIONS, type PrismaTx } from "./tx";
+
+/**
+ * Above this magnitude the caller MUST have confirmed the figure explicitly.
+ *
+ * 100 credits is $100. Below it an adjustment is a routine make-good; at or
+ * above it an admin is moving real money and an extra typed digit is the
+ * failure mode (the brief's "silent 10,000-credit grant"). The route refuses
+ * an unconfirmed request over this line, and the UI's confirmation states the
+ * amount in BOTH credits and dollars so a misread magnitude is visible in the
+ * unit an operator actually thinks in.
+ *
+ * ⚠️ THE CONFIRMATION IS ENFORCED ON THE SERVER, NOT BY THE DIALOG. A dialog
+ * is a client-side courtesy that a stale bundle, a curl, or a future refactor
+ * can skip; `confirmed` in the request body cannot be skipped, because this
+ * module refuses without it.
+ */
+export const CREDIT_ADJUSTMENT_CONFIRM_THRESHOLD_CREDITS = 100;
+
+/**
+ * The hard per-adjustment ceiling. Refused outright, confirmed or not.
+ *
+ * 5,000 credits = $5,000, matching `lib/escrow/adjust.ts`'s
+ * DEFAULT_MAX_ADJUSTMENT_ABS_CENTS ($5,000.00) so the two break-glass tools
+ * cap an operator at the same amount of money. Escrow routes an over-cap
+ * amount to a second-admin proposal queue instead of refusing it.
+ *
+ * ponytail: no proposal queue here — a refusal, not a two-admin workflow.
+ * Escrow's queue exists because brand deposits legitimately exceed $5,000; a
+ * credit make-good does not, and nobody asked for one. If a genuine
+ * over-ceiling correction ever comes up, the lazy upgrade is several
+ * adjustments with their own reasons, which reads better in the ledger anyway.
+ * Build the proposal queue only if that becomes routine.
+ */
+export const CREDIT_ADJUSTMENT_MAX_CREDITS = 5_000;
+
+export type CreditAdjustmentRefusal =
+  /**
+   * The user's EFFECTIVE plan cannot hold credits at all. LITE and FREE never
+   * do, under any circumstance (lib/credits/plans.ts) — granting to them would
+   * materialise a CreditAccount that nothing can ever spend from, which is the
+   * exact "LITE as a metered plan whose allotment happens to be 0" trap that
+   * file exists to prevent.
+   */
+  | "PLAN_CANNOT_HOLD_CREDITS"
+  /** Over CREDIT_ADJUSTMENT_CONFIRM_THRESHOLD_CREDITS and not confirmed. */
+  | "CONFIRMATION_REQUIRED"
+  /** Over CREDIT_ADJUSTMENT_MAX_CREDITS. Refused outright. */
+  | "OVER_MAX"
+  /** A negative adjustment larger than the balance. No overdraft, ever. */
+  | "INSUFFICIENT_CREDITS";
+
+export type PostManualCreditAdjustmentResult =
+  | {
+      ok: true;
+      entry: PostCreditEntryResult["entry"];
+      account: PostCreditEntryResult["account"];
+      /** true when this exact `clientRef` had already posted — a replay ack.
+       *  NOTHING was written and the balance did not move a second time. */
+      duplicate: boolean;
+    }
+  | {
+      ok: false;
+      refusal: CreditAdjustmentRefusal;
+      /** Operator-readable, and the string the UI shows verbatim. */
+      message: string;
+    };
+
+export interface PostManualCreditAdjustmentInput {
+  /** Whose balance moves. */
+  userId: string;
+  /**
+   * The user's EFFECTIVE plan, resolved by the caller — NEVER the raw
+   * `User.plan` column. Same contract as every entrypoint in lib/credits: a
+   * lapsed trial still STORES `MAX`, so the stored column would let an admin
+   * grant credits to an account the product treats as FREE.
+   */
+  plan: Plan;
+  /** SIGNED credits. Positive grants, negative deducts. Never zero. */
+  amountCredits: number;
+  /** REQUIRED. Persisted verbatim as the ledger entry's memo. */
+  reason: string;
+  /** REQUIRED. The acting admin, persisted as the entry's `createdById` —
+   *  the ledger REJECTS an ADJUSTMENT without it. */
+  adminUserId: string;
+  /** REQUIRED. The client's durable reference for THIS adjustment; the whole
+   *  double-click guard. See the file header. */
+  clientRef: string;
+  /** The operator explicitly confirmed the figure. Required above
+   *  CREDIT_ADJUSTMENT_CONFIRM_THRESHOLD_CREDITS. */
+  confirmed?: boolean;
+}
+
+/** Render a signed credit amount as dollars for a human: `-12.5 -> "-$12.50"`.
+ *  Integer cents throughout — see lib/credits/cash-value.ts on why no float. */
+export function creditsAsDollars(amountCredits: number): string {
+  const cents = Math.round(amountCredits * CREDIT_CENTS);
+  const negative = cents < 0;
+  const abs = Math.abs(cents);
+  const fraction = abs % CREDIT_CENTS;
+  const whole = (abs - fraction) / CREDIT_CENTS;
+  return `${negative ? "-" : ""}$${whole}.${String(fraction).padStart(2, "0")}`;
+}
+
+/**
+ * Post an audited manual ADJUSTMENT for `userId`.
+ *
+ * Business refusals come back as `ok: false` with a reason the operator can
+ * read, because every one of them is an ordinary outcome an admin form has to
+ * render. A THROW means a bug or a lost race — the same split
+ * `debitCredits` uses, for the same reason.
+ */
+export async function postManualCreditAdjustment(
+  input: PostManualCreditAdjustmentInput,
+  client: typeof prisma = prisma,
+): Promise<PostManualCreditAdjustmentResult> {
+  const reason = input.reason.trim();
+  if (!reason) {
+    throw new InvalidCreditEntryError(
+      "A reason is required for a manual credit adjustment.",
+    );
+  }
+  if (!input.adminUserId) {
+    // Defense in depth. The route's requireAdmin() should make this
+    // unreachable, and postCreditEntryInTx would otherwise be the first thing
+    // to notice — deep inside a transaction, with a less obvious message.
+    throw new InvalidCreditEntryError(
+      "adminUserId is required to post a credit ADJUSTMENT",
+    );
+  }
+  if (!input.clientRef.trim()) {
+    // Without it there is no double-click guard at all, so a missing ref is a
+    // caller bug and must never be papered over with a fresh uuid.
+    throw new InvalidCreditEntryError(
+      "clientRef is required — it is what makes an adjustment idempotent",
+    );
+  }
+  if (!isHalfCreditMultiple(input.amountCredits) || input.amountCredits === 0) {
+    throw new InvalidCreditEntryError(
+      `amountCredits must be a non-zero multiple of 0.5, got ${input.amountCredits}`,
+    );
+  }
+
+  // ⚠️ PLAN FIRST, BEFORE ANY ACCOUNT IS READ OR CREATED. A LITE or FREE user
+  // must never get a CreditAccount row as a side effect of an admin typo —
+  // `getOrCreateCreditAccountInTx` below WOULD create one.
+  if (!isCreditMeteredPlan(input.plan)) {
+    return {
+      ok: false,
+      refusal: "PLAN_CANNOT_HOLD_CREDITS",
+      message:
+        `${input.plan} is outside the credit system, so it cannot hold credits. ` +
+        `Only PRO and MAX are credit-metered. Move the account to a credit plan first, ` +
+        `then adjust.`,
+    };
+  }
+
+  const magnitude = Math.abs(input.amountCredits);
+  if (magnitude > CREDIT_ADJUSTMENT_MAX_CREDITS) {
+    return {
+      ok: false,
+      refusal: "OVER_MAX",
+      message:
+        `${magnitude} credits (${creditsAsDollars(magnitude)}) is over the ` +
+        `${CREDIT_ADJUSTMENT_MAX_CREDITS}-credit per-adjustment ceiling ` +
+        `(${creditsAsDollars(CREDIT_ADJUSTMENT_MAX_CREDITS)}). Post smaller ` +
+        `adjustments, each with its own reason.`,
+    };
+  }
+  if (magnitude >= CREDIT_ADJUSTMENT_CONFIRM_THRESHOLD_CREDITS && !input.confirmed) {
+    return {
+      ok: false,
+      refusal: "CONFIRMATION_REQUIRED",
+      message:
+        `${magnitude} credits is ${creditsAsDollars(magnitude)} of real value. ` +
+        `Confirm the amount to post it.`,
+    };
+  }
+
+  const idempotencyKey = `credit-adjustment:${input.clientRef.trim()}`;
+
+  // ONE transaction: get-or-create the account, then post through the ledger
+  // authority. No raw balance write exists in this file — see the header.
+  const result = await client.$transaction(async (tx: PrismaTx) => {
+    const account = await getOrCreateCreditAccountInTx(tx, input.userId);
+
+    // NO OVERDRAFT. `postCreditEntryInTx` throws InsufficientCreditsError for
+    // this, but a deduction larger than the balance is an ORDINARY operator
+    // mistake the form has to render, not an exception — so it is checked here
+    // and returned as a refusal. The ledger's own guard (and the DB CHECK
+    // constraint behind it) remain the real backstop.
+    const balance = account.balanceCredits.toNumber();
+    if (input.amountCredits < 0 && balance + input.amountCredits < 0) {
+      return {
+        ok: false as const,
+        refusal: "INSUFFICIENT_CREDITS" as const,
+        message:
+          `Cannot deduct ${magnitude} credits: the balance is ${balance}. ` +
+          `Credits never go negative.`,
+      };
+    }
+
+    const posted = await postCreditEntryInTx(tx, {
+      creditAccountId: account.id,
+      type: "ADJUSTMENT",
+      amountCredits: input.amountCredits,
+      refType: "MANUAL_ADJUSTMENT",
+      refId: input.clientRef.trim(),
+      idempotencyKey,
+      // THE AUDIT: the operator's justification, stored verbatim, and the
+      // admin who typed it. Neither is optional.
+      memo: reason,
+      createdById: input.adminUserId,
+    });
+    return {
+      ok: true as const,
+      entry: posted.entry,
+      account: posted.account,
+      duplicate: posted.duplicate,
+    };
+  }, CREDIT_TX_OPTIONS);
+
+  return result;
+}
+
+/**
+ * The admin's read side: the account's CACHED balance beside the DERIVED one.
+ *
+ * Returning both is the point. `deriveCreditBalance` replays every ledger entry
+ * from first principles, so `inSync: false` on this screen means the cache and
+ * the history disagree — the drift `assertCreditInvariant` exists to catch,
+ * shown to the operator instead of only to a nightly sweep. It is also the
+ * standing proof that an adjustment moved the balance BY POSTING, not by
+ * patching a column: patch the column and this flips false immediately.
+ *
+ * Never creates an account — an admin opening a user's credit panel must not
+ * materialise a billing row.
+ */
+export interface AdminCreditView {
+  hasAccount: boolean;
+  creditAccountId: string | null;
+  balanceCredits: number;
+  /** Replayed from the ledger. Equals `balanceCredits` on a healthy account. */
+  derivedBalanceCredits: number;
+  inSync: boolean;
+  lifetimeGrantedCredits: number;
+  lifetimeSpentCredits: number;
+  status: "ACTIVE" | "FROZEN";
+  currentCycleKey: string | null;
+  entryCount: number;
+}
+
+export async function readAdminCreditView(
+  userId: string,
+  client: typeof prisma = prisma,
+): Promise<AdminCreditView> {
+  const account = await client.creditAccount.findUnique({ where: { userId } });
+  if (!account) {
+    return {
+      hasAccount: false,
+      creditAccountId: null,
+      balanceCredits: 0,
+      derivedBalanceCredits: 0,
+      inSync: true,
+      lifetimeGrantedCredits: 0,
+      lifetimeSpentCredits: 0,
+      status: "ACTIVE",
+      currentCycleKey: null,
+      entryCount: 0,
+    };
+  }
+
+  let derived;
+  try {
+    derived = await deriveCreditBalance(account.id, client);
+  } catch (err) {
+    // Only reachable if the account vanished between the two reads. Surfacing
+    // "no account" is the honest answer; inventing a derived figure is not.
+    if (err instanceof CreditAccountNotFoundError) {
+      return {
+        hasAccount: false,
+        creditAccountId: null,
+        balanceCredits: 0,
+        derivedBalanceCredits: 0,
+        inSync: true,
+        lifetimeGrantedCredits: 0,
+        lifetimeSpentCredits: 0,
+        status: "ACTIVE",
+        currentCycleKey: null,
+        entryCount: 0,
+      };
+    }
+    throw err;
+  }
+
+  const cached = account.balanceCredits.toNumber();
+  return {
+    hasAccount: true,
+    creditAccountId: account.id,
+    balanceCredits: cached,
+    derivedBalanceCredits: derived.balanceCredits,
+    inSync: cached === derived.balanceCredits,
+    lifetimeGrantedCredits: account.lifetimeGrantedCredits.toNumber(),
+    lifetimeSpentCredits: account.lifetimeSpentCredits.toNumber(),
+    status: account.status,
+    currentCycleKey: account.currentCycleKey,
+    entryCount: derived.entryCount,
+  };
+}
