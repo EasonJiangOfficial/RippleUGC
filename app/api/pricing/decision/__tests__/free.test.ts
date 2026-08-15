@@ -155,6 +155,10 @@ describe("POST /api/pricing/decision/free", () => {
     // every account. `ConnectedAccount.autoWarmup` was dropped with the in-app
     // warmup product, so the assertion is flipped: NO connectedAccount write.
     expect(mockConnectedAccountUpdateMany).not.toHaveBeenCalled();
+    // THE LEGITIMATE PATH STILL WORKS, and it never reaches Stripe — a user who
+    // owes a decision has no real subscription by construction, so the route has
+    // nothing to cancel and no longer holds the ability to.
+    expect(mockCancelStripeSubscription).not.toHaveBeenCalled();
   });
 
   it("downgrades an expired-trial MAX user to FREE and marks the decision", async () => {
@@ -202,21 +206,61 @@ describe("POST /api/pricing/decision/free", () => {
     expect(mockUserUpdate).toHaveBeenCalled();
   });
 
-  it("cancels a real Stripe subscription before clearing local billing fields", async () => {
+  /**
+   * ═══ BLOCKER 2 — THIS ROUTE CANCELLED A PAYING CUSTOMER'S SUBSCRIPTION ════
+   *
+   * The only guard was `if (!user.trialDecisionMade && !needsTrialDecision(user))`.
+   * A user who CONVERTED to a paid plan has `trialDecisionMade = true`, so
+   * `!user.trialDecisionMade` was false, the whole condition was false, and they
+   * fell straight through the guard: `cancelStripeSubscription(sub_…)`, then
+   * `plan: "FREE"` with every billing field nulled — and `needsFreePlanUpgrade`
+   * then walled them at /pricing/decide. The route's OWN docblock says it "must
+   * not strip Pro from a paying user".
+   *
+   * ⚠️ THIS `it()` REPLACES ONE THAT ASSERTED THE BUG. The old
+   * "cancels a real Stripe subscription before clearing local billing fields"
+   * used exactly this fixture (`sub_paid` + `trialDecisionMade: true`) and
+   * asserted 200 + a Stripe cancel — it pinned the defect as the contract. The
+   * cancel branch it covered is GONE from the route, because a real
+   * subscription is now refused before any mutation, which makes cancelling
+   * from here unreachable by construction rather than by argument.
+   */
+  it("BLOCKER 2 REGRESSION: a CONVERTED paying subscriber is REFUSED (409) and their Stripe subscription is never touched", async () => {
     mockUserFindUnique.mockResolvedValue({
       plan: "PRO",
-      stripeSubscriptionId: "sub_paid",
+      stripeSubscriptionId: "sub_live_customer",
       trialEndsAt: EXPIRED,
       trialDecisionMade: true,
     });
 
     const res = await POST(new NextRequest("http://localhost/api/pricing/decision/free", { method: "POST" }));
 
-    expect(res.status).toBe(200);
-    expect(mockCancelStripeSubscription).toHaveBeenCalledWith("u1");
-    expect(mockCancelStripeSubscription.mock.invocationCallOrder[0]).toBeLessThan(
-      mockUserUpdate.mock.invocationCallOrder[0],
-    );
+    expect(res.status).toBe(409);
+    // NEVER call Stripe: a cancellation is irreversible and this is a live customer.
+    expect(mockCancelStripeSubscription).not.toHaveBeenCalled();
+    // And nothing local is written either — no plan flip, no billing-field wipe.
+    expect(mockUserUpdate).not.toHaveBeenCalled();
+  });
+
+  it("BLOCKER 2 REGRESSION: a paying MAX subscriber mid-term is refused too, decided or not", async () => {
+    // Same hole, second shape: an ACTIVE trial window plus a real subscription.
+    // `needsTrialDecision` already returns false for any truthy subscription id,
+    // so a real subscriber is never owed a trial decision by any route.
+    for (const trialDecisionMade of [true, false]) {
+      vi.clearAllMocks();
+      mockUserFindUnique.mockResolvedValue({
+        plan: "MAX",
+        stripeSubscriptionId: "sub_live_customer",
+        trialEndsAt: new Date(Date.now() + 24 * 60 * 60 * 1000),
+        trialDecisionMade,
+      });
+
+      const res = await POST(new NextRequest("http://localhost/api/pricing/decision/free", { method: "POST" }));
+
+      expect(res.status).toBe(409);
+      expect(mockCancelStripeSubscription).not.toHaveBeenCalled();
+      expect(mockUserUpdate).not.toHaveBeenCalled();
+    }
   });
 
   it("does not call Stripe for sentinel or missing subscription IDs", async () => {
