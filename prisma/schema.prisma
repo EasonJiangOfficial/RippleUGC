@@ -7337,6 +7337,47 @@ model EditorProfile {
   grantedByUserId String?
   grantedAt       DateTime @default(now())
 
+  /// ─── THE APPLICATION ANSWERS (owner, 2026-08-15) ────────────────────────
+  /// Owner, verbatim: *"for the application there should be questions right now
+  /// I just click the button and it just sends it"*. This is the reversal of the
+  /// deferral the route's docblock recorded ("⛔ NOT BUILT … example-video
+  /// submission and portfolio review").
+  ///
+  /// The whole validated payload as `lib/editor/application.ts` parsed it —
+  /// portfolio links, years, software, capacity, turnaround, Discord handle and
+  /// the optional notes. See that module for the shape; it is the schema that
+  /// defines it, and it is `.strict()`, so nothing else can ever be in here.
+  ///
+  /// ─── WHY ONE Json COLUMN AND NOT TEN SCALARS ───────────────────────────
+  /// The owner reviews every applicant BY HAND. Nothing in the product QUERIES
+  /// on "which software do they use" — it is read, once, by one person, off one
+  /// screen. Ten columns would be ten migrations the next time the owner
+  /// reorders his questions, on a table whose real job is access control.
+  ///
+  /// NULL ⇒ this profile was created by an ADMIN directly
+  /// (`provisionMarketplaceEditor`), not through the self-serve form. That is a
+  /// real and permanent state, not missing data — which is exactly why the
+  /// column is nullable and there is no default.
+  applicationAnswers Json?
+
+  /// ─── THE TWO PROMOTED ANSWERS ───────────────────────────────────────────
+  /// Duplicated OUT of the blob above on purpose, and only these two:
+  ///
+  ///   `portfolioUrl` — the FIRST link. It is the single field an approve/reject
+  ///       decision turns on, so the admin list renders it as an anchor without
+  ///       reaching into JSON, and "applicants with no work to show" stays an
+  ///       ordinary `where` clause rather than a JSON path query.
+  ///   `weeklyVideoCapacity` — the only NUMBER in the application, so it is the
+  ///       only answer anyone can sort or threshold on when matching editor
+  ///       supply to demand. `orderBy` on a JSON path is not a thing Prisma
+  ///       does comfortably.
+  ///
+  /// ⚠️ WRITTEN BY THE SAME STATEMENT AS `applicationAnswers`, ALWAYS. They are
+  /// a cache of it, never an independent input — see `registerSelfServeEditor`,
+  /// which is the only writer of all three.
+  portfolioUrl        String?
+  weeklyVideoCapacity Int?
+
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 

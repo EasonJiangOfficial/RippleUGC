@@ -29,6 +29,25 @@ const EDITORS = [
     active: true,
     approvedAt: null,
     grantedAt: "2026-08-11T09:15:00.000Z",
+    // The applicant with a full answer sheet — this is what the owner is
+    // actually deciding on, and it opens by default.
+    applicationAnswers: {
+      portfolioUrls: [
+        "https://drive.google.com/drive/folders/1a2b3c-reel",
+        "https://www.youtube.com/@noa.edits",
+      ],
+      yearsEditing: "THREE_TO_FIVE",
+      software: ["CAPCUT", "AFTER_EFFECTS", "OTHER"],
+      softwareOther: "Alight Motion",
+      weeklyVideoCapacity: 8,
+      turnaround: "ONE_TO_TWO_DAYS",
+      discordHandle: "noa.edits",
+      niches: "fitness, talking-head, faceless",
+      timezone: "Europe/Lisbon",
+      notes: "Happy to take a paid test edit before you decide.",
+    },
+    portfolioUrl: "https://drive.google.com/drive/folders/1a2b3c-reel",
+    weeklyVideoCapacity: 8,
     user: { name: "Noa Ferreira", email: "noa@example.com" },
   },
   {
@@ -38,6 +57,19 @@ const EDITORS = [
     active: true,
     approvedAt: null,
     grantedAt: "2026-08-10T18:02:00.000Z",
+    // The THIN application: one link, no optional answers, and a turnaround
+    // longer than Ripple's own 72h deadline. It has to be visibly weaker than
+    // the one above at a glance, or the panel is decoration.
+    applicationAnswers: {
+      portfolioUrls: ["https://vimeo.com/kai/reel"],
+      yearsEditing: "UNDER_1",
+      software: ["CAPCUT"],
+      weeklyVideoCapacity: 1,
+      turnaround: "MORE_THAN_THREE_DAYS",
+      discordHandle: "kai_e",
+    },
+    portfolioUrl: "https://vimeo.com/kai/reel",
+    weeklyVideoCapacity: 1,
     user: { name: null, email: "kai.editor@example.com" },
   },
   {
@@ -47,6 +79,11 @@ const EDITORS = [
     active: true,
     approvedAt: "2026-07-06T00:43:00.000Z",
     grantedAt: "2026-07-06T00:43:00.000Z",
+    // An editor an ADMIN added directly: no application, ever. The row must
+    // not grow a chevron that opens an empty panel.
+    applicationAnswers: null,
+    portfolioUrl: null,
+    weeklyVideoCapacity: null,
     user: { name: "Jamie Editor", email: "jamie@example.com" },
   },
   {
@@ -56,6 +93,9 @@ const EDITORS = [
     active: true,
     approvedAt: "2026-07-03T18:36:00.000Z",
     grantedAt: "2026-07-03T18:36:00.000Z",
+    applicationAnswers: null,
+    portfolioUrl: null,
+    weeklyVideoCapacity: null,
     user: { name: "Community Lead", email: "lead@ugmotion.example" },
   },
   {
@@ -65,6 +105,19 @@ const EDITORS = [
     active: false,
     approvedAt: "2026-05-01T10:00:00.000Z",
     grantedAt: "2026-06-20T10:00:00.000Z",
+    // Applied, was let in, then switched off. The application is KEPT and
+    // stays readable — it is the record the decision was made on — but the row
+    // is collapsed, because no decision is outstanding on it.
+    applicationAnswers: {
+      portfolioUrls: ["https://former.example/reel"],
+      yearsEditing: "FIVE_PLUS",
+      software: ["PREMIERE_PRO"],
+      weeklyVideoCapacity: 12,
+      turnaround: "UNDER_24H",
+      discordHandle: "former_ed",
+    },
+    portfolioUrl: "https://former.example/reel",
+    weeklyVideoCapacity: 12,
     user: { name: "Former Editor", email: "former@example.com" },
   },
 ];

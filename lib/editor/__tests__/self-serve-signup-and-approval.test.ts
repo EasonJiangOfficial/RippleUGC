@@ -48,9 +48,24 @@ import {
   editorsInScopeForRequest,
   resolveEditorScope,
 } from "@/lib/editor/scope";
+import type { EditorApplicationAnswers } from "@/lib/editor/application";
 
 const APPLICANT = "u_applicant";
 const ADMIN = "u_admin";
+
+/**
+ * A valid answer sheet. Owner, 2026-08-15: *"for the application there should be
+ * questions"* — `registerSelfServeEditor` will not record an application without
+ * one, which is why every call below carries it.
+ */
+const ANSWERS: EditorApplicationAnswers = {
+  portfolioUrls: ["https://example.com/reel"],
+  yearsEditing: "THREE_TO_FIVE",
+  software: ["CAPCUT"],
+  weeklyVideoCapacity: 5,
+  turnaround: "ONE_TO_TWO_DAYS",
+  discordHandle: "applicant",
+};
 
 beforeEach(() => {
   fake.reset();
@@ -60,7 +75,7 @@ beforeEach(() => {
 
 describe("a person can apply to edit without an admin", () => {
   it("creates a PENDING profile — visible to the owner, able to do nothing", async () => {
-    const result = await registerSelfServeEditor({ userId: APPLICANT });
+    const result = await registerSelfServeEditor({ userId: APPLICANT, answers: ANSWERS });
 
     expect(result.ok).toBe(true);
     if (!result.ok) throw new Error("unreachable");
@@ -81,7 +96,7 @@ describe("a person can apply to edit without an admin", () => {
   });
 
   it("mints NO workspace seat — applying must not cost them their own account", async () => {
-    await registerSelfServeEditor({ userId: APPLICANT });
+    await registerSelfServeEditor({ userId: APPLICANT, answers: ANSWERS });
 
     // middleware.ts confines an account to /editor the moment it holds an EDITOR
     // seat. A seat at APPLICATION time would lock an ordinary Ripple creator out
@@ -93,8 +108,8 @@ describe("a person can apply to edit without an admin", () => {
   });
 
   it("is idempotent: re-applying returns the same row, still pending", async () => {
-    const first = await registerSelfServeEditor({ userId: APPLICANT });
-    const second = await registerSelfServeEditor({ userId: APPLICANT });
+    const first = await registerSelfServeEditor({ userId: APPLICANT, answers: ANSWERS });
+    const second = await registerSelfServeEditor({ userId: APPLICANT, answers: ANSWERS });
 
     expect(first.ok && second.ok).toBe(true);
     if (!first.ok || !second.ok) throw new Error("unreachable");
@@ -105,7 +120,7 @@ describe("a person can apply to edit without an admin", () => {
   });
 
   it("404s for a user id with no account", async () => {
-    const result = await registerSelfServeEditor({ userId: "u_nobody" });
+    const result = await registerSelfServeEditor({ userId: "u_nobody", answers: ANSWERS });
     expect(result.ok).toBe(false);
     if (result.ok) throw new Error("unreachable");
     expect(result.status).toBe(404);
@@ -120,7 +135,7 @@ describe("a person can apply to edit without an admin", () => {
     });
     await revokeMarketplaceEditor({ actorUserId: ADMIN, targetUserId: APPLICANT });
 
-    const again = await registerSelfServeEditor({ userId: APPLICANT });
+    const again = await registerSelfServeEditor({ userId: APPLICANT, answers: ANSWERS });
 
     expect(again.ok).toBe(true);
     if (!again.ok) throw new Error("unreachable");
@@ -134,9 +149,139 @@ describe("a person can apply to edit without an admin", () => {
   });
 });
 
+/**
+ * THE ANSWERS (owner, 2026-08-15) — *"for the application there should be
+ * questions right now I just click the button and it just sends it"*.
+ */
+describe("the application actually carries answers", () => {
+  it("stores the blob AND the two promoted columns from one submit", async () => {
+    await registerSelfServeEditor({ userId: APPLICANT, answers: ANSWERS });
+
+    const row = [...fake.editorProfiles.values()][0];
+    expect(row.applicationAnswers).toEqual(ANSWERS);
+    // The promoted scalars are a CACHE of the blob and are written by the same
+    // statement. If these ever disagree with `applicationAnswers`, the admin
+    // row and the admin panel are describing two different applications.
+    expect(row.portfolioUrl).toBe(ANSWERS.portfolioUrls[0]);
+    expect(row.weeklyVideoCapacity).toBe(ANSWERS.weeklyVideoCapacity);
+  });
+
+  it("⛔ THE SECURITY ONE: a complete application still grants NOTHING", async () => {
+    const result = await registerSelfServeEditor({
+      userId: APPLICANT,
+      answers: ANSWERS,
+    });
+
+    expect(result.ok).toBe(true);
+    const row = [...fake.editorProfiles.values()][0];
+    // Answers are evidence for a human decision, never the decision. If a
+    // future refactor ever let a well-filled form stamp this, every applicant
+    // would self-approve by answering nine questions.
+    expect(row.approvedAt).toBeNull();
+    expect(row.grantedByUserId).toBeNull();
+    const scope = await resolveEditorScope(APPLICANT, null);
+    expect(scope.approved).toBe(false);
+    expect(editRequestScopeWhere(scope)).toBeNull();
+  });
+
+  it("re-applying while PENDING UPDATES the answers — one row, new contents", async () => {
+    const first = await registerSelfServeEditor({
+      userId: APPLICANT,
+      answers: ANSWERS,
+    });
+    // The reason edits are allowed at all: a portfolio link that 404s.
+    const fixed: EditorApplicationAnswers = {
+      ...ANSWERS,
+      portfolioUrls: ["https://example.com/reel-v2", "https://vimeo.com/1234"],
+      weeklyVideoCapacity: 12,
+    };
+    const second = await registerSelfServeEditor({
+      userId: APPLICANT,
+      answers: fixed,
+    });
+
+    expect(second.ok && first.ok).toBe(true);
+    if (!second.ok || !first.ok) throw new Error("unreachable");
+    expect(second.created).toBe(false);
+    expect(second.answersUpdated).toBe(true);
+    expect(second.editorProfileId).toBe(first.editorProfileId);
+    // ⚠️ ONE profile. A second submit must never open a second application.
+    expect(fake.editorProfiles.size).toBe(1);
+
+    const row = [...fake.editorProfiles.values()][0];
+    expect(row.applicationAnswers).toEqual(fixed);
+    expect(row.portfolioUrl).toBe("https://example.com/reel-v2");
+    expect(row.weeklyVideoCapacity).toBe(12);
+    // And it is still PENDING: editing an application is not re-applying.
+    expect(row.approvedAt).toBeNull();
+  });
+
+  it("⛔ refuses to change the answers once APPROVED", async () => {
+    await registerSelfServeEditor({ userId: APPLICANT, answers: ANSWERS });
+    await provisionMarketplaceEditor({
+      actorUserId: ADMIN,
+      targetUserId: APPLICANT,
+      source: "EDITOR_SIGNUP_APPROVAL",
+    });
+
+    const after = await registerSelfServeEditor({
+      userId: APPLICANT,
+      answers: { ...ANSWERS, portfolioUrls: ["https://example.com/rewritten"] },
+    });
+
+    expect(after.ok).toBe(true);
+    if (!after.ok) throw new Error("unreachable");
+    expect(after.state).toBe("approved");
+    // The decision was taken against a specific set of claims about somebody's
+    // work. Letting them be rewritten afterwards rewrites the evidence.
+    expect(after.answersUpdated).toBe(false);
+    const row = [...fake.editorProfiles.values()][0];
+    expect(row.applicationAnswers).toEqual(ANSWERS);
+    expect(row.portfolioUrl).toBe(ANSWERS.portfolioUrls[0]);
+  });
+
+  it("⛔ refuses to change the answers once REVOKED", async () => {
+    await registerSelfServeEditor({ userId: APPLICANT, answers: ANSWERS });
+    await provisionMarketplaceEditor({
+      actorUserId: ADMIN,
+      targetUserId: APPLICANT,
+      source: "EDITOR_SIGNUP_APPROVAL",
+    });
+    await revokeMarketplaceEditor({ actorUserId: ADMIN, targetUserId: APPLICANT });
+
+    const after = await registerSelfServeEditor({
+      userId: APPLICANT,
+      answers: { ...ANSWERS, discordHandle: "someone_else" },
+    });
+
+    expect(after.ok).toBe(true);
+    if (!after.ok) throw new Error("unreachable");
+    expect(after.state).toBe("revoked");
+    expect(after.answersUpdated).toBe(false);
+    const row = [...fake.editorProfiles.values()][0];
+    expect(row.applicationAnswers).toEqual(ANSWERS);
+    // Still off. Re-submitting a form is not a way back in.
+    expect(row.active).toBe(false);
+  });
+
+  it("an ADMIN-added editor has no application, and that reads as null", async () => {
+    await provisionMarketplaceEditor({
+      actorUserId: ADMIN,
+      targetUserId: APPLICANT,
+      source: "ADMIN_DIRECT",
+    });
+
+    const row = [...fake.editorProfiles.values()][0];
+    // NOT missing data — a permanent, true state the admin panel says out loud.
+    expect(row.applicationAnswers).toBeNull();
+    expect(row.portfolioUrl).toBeNull();
+    expect(row.weeklyVideoCapacity).toBeNull();
+  });
+});
+
 describe("a PENDING applicant can claim nothing", () => {
   it("editRequestScopeWhere refuses them even though globalScope is true", async () => {
-    await registerSelfServeEditor({ userId: APPLICANT });
+    await registerSelfServeEditor({ userId: APPLICANT, answers: ANSWERS });
 
     const scope = await resolveEditorScope(APPLICANT, null);
     expect(scope.globalScope).toBe(true);
@@ -150,7 +295,7 @@ describe("a PENDING applicant can claim nothing", () => {
   });
 
   it("is never in the job-digest recipient set", async () => {
-    await registerSelfServeEditor({ userId: APPLICANT });
+    await registerSelfServeEditor({ userId: APPLICANT, answers: ANSWERS });
     fake.seedUser({ id: "u_approved", plan: "FREE" });
     fake.seedEditor("u_approved", { globalScope: true });
 
@@ -177,7 +322,7 @@ describe("a PENDING applicant can claim nothing", () => {
 
 describe("approval is the admin's, and it is what unlocks the work", () => {
   it("stamps approvedAt, records the admin, and opens the pool", async () => {
-    await registerSelfServeEditor({ userId: APPLICANT });
+    await registerSelfServeEditor({ userId: APPLICANT, answers: ANSWERS });
 
     const approved = await provisionMarketplaceEditor({
       actorUserId: ADMIN,
@@ -198,7 +343,7 @@ describe("approval is the admin's, and it is what unlocks the work", () => {
   });
 
   it("mints the workspace seat at APPROVAL, in the platform org, exactly one", async () => {
-    await registerSelfServeEditor({ userId: APPLICANT });
+    await registerSelfServeEditor({ userId: APPLICANT, answers: ANSWERS });
     await provisionMarketplaceEditor({
       actorUserId: ADMIN,
       targetUserId: APPLICANT,
@@ -214,7 +359,7 @@ describe("approval is the admin's, and it is what unlocks the work", () => {
 
   it("a NON-admin cannot approve", async () => {
     fake.seedUser({ id: "u_random", plan: "FREE" });
-    await registerSelfServeEditor({ userId: APPLICANT });
+    await registerSelfServeEditor({ userId: APPLICANT, answers: ANSWERS });
 
     const result = await provisionMarketplaceEditor({
       actorUserId: "u_random",
@@ -230,7 +375,7 @@ describe("approval is the admin's, and it is what unlocks the work", () => {
   });
 
   it("⚠️ a LATER admin action never moves the original approval instant", async () => {
-    await registerSelfServeEditor({ userId: APPLICANT });
+    await registerSelfServeEditor({ userId: APPLICANT, answers: ANSWERS });
     await provisionMarketplaceEditor({
       actorUserId: ADMIN,
       targetUserId: APPLICANT,
@@ -253,7 +398,7 @@ describe("approval is the admin's, and it is what unlocks the work", () => {
   });
 
   it("revoking an APPROVED editor leaves approvedAt intact — revoked ≠ pending", async () => {
-    await registerSelfServeEditor({ userId: APPLICANT });
+    await registerSelfServeEditor({ userId: APPLICANT, answers: ANSWERS });
     await provisionMarketplaceEditor({
       actorUserId: ADMIN,
       targetUserId: APPLICANT,

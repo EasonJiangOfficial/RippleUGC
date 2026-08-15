@@ -82,6 +82,16 @@ async function getHandler() {
       approvedAt: true,
       grantedByUserId: true,
       grantedAt: true,
+      // ─── THE APPLICATION (owner, 2026-08-15) ──────────────────────────────
+      // "An approve button next to nothing" was the state this fixes: the
+      // queue used to show a name, an email and two buttons, and the owner had
+      // no way to tell one applicant from another. The blob is what the review
+      // panel renders; the two promoted scalars are what the ROW renders (a
+      // clickable portfolio link and a capacity chip) without every row having
+      // to parse JSON to draw one line of itself.
+      applicationAnswers: true,
+      portfolioUrl: true,
+      weeklyVideoCapacity: true,
       user: { select: { name: true, email: true } },
     },
     // ⚠️ APPLICANTS FIRST, AND `nulls: "first"` IS NOT OPTIONAL HERE. Postgres

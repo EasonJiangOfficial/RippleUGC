@@ -32,9 +32,12 @@
  * approve anybody. `lib/editor/__tests__/admin-only-provisioning.test.ts` closes
  * the loop by statically asserting no other file writes `editorProfile`.
  *
- * ⛔ OUT OF SCOPE, deferred by the owner in the same ruling: the example-video
- * portfolio submission and its review flow ("I'll build that out later").
- * Approval today is one admin click; nothing here models a portfolio.
+ * ✅ NO LONGER DEFERRED (owner, 2026-08-15): *"for the application there should
+ * be questions right now I just click the button and it just sends it"*. The
+ * portfolio submission the 08-11 ruling put off is now REQUIRED, and
+ * `registerSelfServeEditor` will not record an application without it. The
+ * questions and their validation live in `lib/editor/application.ts`; this
+ * module remains the only writer of the columns they land in.
  *
  * ═══ THE ONE-ORG SEAT RULE IS RESPECTED, NOT BYPASSED ══════════════════════
  * A GLOBAL editor is seated in the RIPPLE PLATFORM ORG, so they hold exactly ONE
@@ -44,9 +47,11 @@
  * handled by the ordinary staff-invite door — see the platform-org carve-out in
  * lib/team/seat-conflict.ts and the seat preference in lib/editor/auth.ts.
  */
+import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { getOrCreatePlatformOrg } from "@/lib/platform-org";
 import { EDITOR_STAFF_ROLES } from "@/lib/editor/session";
+import type { EditorApplicationAnswers } from "@/lib/editor/application";
 
 /**
  * EVERY editor reaches the whole Ripple pool. Owner, verbatim: *"All the editors
@@ -93,6 +98,14 @@ export type SelfServeEditorResult =
       state: "pending" | "approved" | "revoked";
       /** True when this call created the application (vs found an existing one). */
       created: boolean;
+      /**
+       * TRUE when the answers in this call were STORED. False means a decision
+       * has already been taken on this account and the submitted answers were
+       * DISCARDED — the route turns that into a 409 with a message, because the
+       * one thing a form must never do is throw away what somebody just typed
+       * without saying so.
+       */
+      answersUpdated: boolean;
     }
   | {
       ok: false;
@@ -124,6 +137,24 @@ export type SelfServeEditorResult =
  * application"). That is the whole reason revoked and pending are different
  * columns.
  *
+ * ═══ WHAT A SECOND SUBMIT DOES WITH THE ANSWERS (owner, 2026-08-15) ════════
+ * Idempotent is not the same as INERT, and the two states get different rules:
+ *
+ *   PENDING  → the answers are UPDATED IN PLACE. People fix a portfolio link
+ *              that 404s, or notice they typed their Discord handle wrong. The
+ *              row is the same row (`created: false`), so no second application
+ *              is ever created; only its contents move.
+ *   APPROVED
+ *   REVOKED  → the answers are REFUSED (`answersUpdated: false`). A decision has
+ *              been taken against a specific set of claims about somebody's
+ *              work; letting them be edited afterwards would rewrite the
+ *              evidence the decision was made on. The caller is TOLD (409), it
+ *              is never a silent no-op.
+ *
+ * `applicationAnswers`, `portfolioUrl` and `weeklyVideoCapacity` are written by
+ * THIS FUNCTION AND NOWHERE ELSE, in one statement — the two scalars are a cache
+ * of the blob, and a second writer is how a cache starts lying.
+ *
  * `isCreatorEnabled` is set at the same time, and this is the moment to do it:
  * once approval mints the editor seat, middleware.ts confines the account to
  * /editor unless this flag is set — so without it, an ordinary Ripple creator who
@@ -132,6 +163,13 @@ export type SelfServeEditorResult =
  */
 export async function registerSelfServeEditor(input: {
   userId: string;
+  /**
+   * REQUIRED. An application with no answers is the exact thing the owner
+   * complained about, so it is not expressible here — not optional with a
+   * default, not nullable. `app/api/become-editor/route.ts` parses the body
+   * with `editorApplicationSchema` before this is ever called.
+   */
+  answers: EditorApplicationAnswers;
 }): Promise<SelfServeEditorResult> {
   const user = await prisma.user.findUnique({
     where: { id: input.userId },
@@ -151,17 +189,35 @@ export async function registerSelfServeEditor(input: {
     select: { id: true, approvedAt: true, active: true },
   });
 
-  const profile =
-    existing ??
-    (await prisma.editorProfile.create({
-      data: {
-        userId: input.userId,
-        globalScope: EDITOR_SIGNUP_DEFAULT_GLOBAL_SCOPE,
-        active: true,
-        // approvedAt intentionally omitted → NULL → pending.
-      },
-      select: { id: true, approvedAt: true, active: true },
-    }));
+  // The blob and its two promoted scalars, built ONCE so they cannot disagree.
+  const answerColumns = {
+    applicationAnswers: input.answers as unknown as Prisma.InputJsonValue,
+    portfolioUrl: input.answers.portfolioUrls[0] ?? null,
+    weeklyVideoCapacity: input.answers.weeklyVideoCapacity,
+  };
+
+  // ⚠️ PENDING ONLY. `existing.approvedAt` set, or `active` false, means a
+  // decision has been taken — the answers it was taken on are not editable.
+  const mayUpdateAnswers = !existing || (!existing.approvedAt && existing.active);
+
+  const profile = existing
+    ? mayUpdateAnswers
+      ? await prisma.editorProfile.update({
+          where: { userId: input.userId },
+          data: answerColumns,
+          select: { id: true, approvedAt: true, active: true },
+        })
+      : existing
+    : await prisma.editorProfile.create({
+        data: {
+          userId: input.userId,
+          globalScope: EDITOR_SIGNUP_DEFAULT_GLOBAL_SCOPE,
+          active: true,
+          // approvedAt intentionally omitted → NULL → pending.
+          ...answerColumns,
+        },
+        select: { id: true, approvedAt: true, active: true },
+      });
 
   if (!user.isCreatorEnabled) {
     await prisma.user.update({
@@ -179,6 +235,7 @@ export async function registerSelfServeEditor(input: {
         ? "approved"
         : "pending",
     created: !existing,
+    answersUpdated: mayUpdateAnswers,
   };
 }
 
