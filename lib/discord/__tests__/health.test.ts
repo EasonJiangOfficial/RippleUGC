@@ -25,7 +25,12 @@ vi.mock("../rest", async (importOriginal) => ({
   ...rest,
 }));
 
-import { runDiscordHealthChecks, type DiscordHealthCheck } from "../health";
+import {
+  parseDiscordInviteCode,
+  runDiscordHealthChecks,
+  type DiscordHealthCheck,
+} from "../health";
+import { DEFAULT_DISCORD_COMMUNITY_INVITE_URL } from "../community-config";
 
 // ── Real ids from the owner's guild (2026-08-14) ─────────────────────────────
 const GUILD = "1521288715736055808";
@@ -41,6 +46,46 @@ const BOT_ID = "1521288799999999999";
 
 const ok = <T>(value: T) => ({ ok: true as const, value });
 const fail = (failure: unknown) => ({ ok: false as const, failure });
+
+/** Discord's public invite payload for the LIVE invite (verified 2026-08-15). */
+const HEALTHY_INVITE = {
+  code: "yPn8EYmjAu",
+  guild: { id: GUILD, name: "RippleUGC" },
+  expires_at: null,
+  approximate_member_count: 48,
+  approximate_presence_count: 12,
+};
+
+/**
+ * A `fetch` Response as `lib/messaging/http.ts` reads one (`ok`, `status`,
+ * `text()`). THE SUITE NEVER TOUCHES THE NETWORK: global fetch is stubbed in
+ * every test, so the unauthenticated invite probe is fully offline and fully
+ * deterministic.
+ */
+function httpResponse(body: unknown, status = 200) {
+  return {
+    ok: status >= 200 && status < 300,
+    status,
+    text: async () => (body === undefined ? "" : JSON.stringify(body)),
+  } as unknown as Response;
+}
+
+/** Stub global fetch with one canned response, and hand back the mock. */
+function stubFetch(body: unknown, status = 200) {
+  const mock = vi.fn().mockResolvedValue(httpResponse(body, status));
+  vi.stubGlobal("fetch", mock);
+  return mock;
+}
+
+/** Swap the mocked rest module back to its REAL implementation, so a test can
+ *  drive the genuine transport (and therefore the genuine error handling)
+ *  through a stubbed global fetch. */
+async function useRealRest(...names: (keyof typeof rest)[]) {
+  const actual = await vi.importActual<typeof import("../rest")>("../rest");
+  for (const name of names) {
+    rest[name].mockImplementation(actual[name] as never);
+  }
+}
 
 /** Bot at position 3, both granted roles below it. The healthy world. */
 function healthyRoles(botPosition = 3) {
@@ -88,6 +133,9 @@ function stubHealthy() {
             : "Editors",
     }),
   );
+  // The invite probe is UNAUTHENTICATED and goes through the real transport,
+  // so it is stubbed at `fetch` rather than at the rest module.
+  stubFetch(HEALTHY_INVITE);
 }
 
 function byId(checks: readonly DiscordHealthCheck[], id: string): DiscordHealthCheck {
@@ -104,6 +152,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
 });
 
 // ── The healthy baseline ─────────────────────────────────────────────────────
@@ -118,15 +167,18 @@ describe("runDiscordHealthChecks — a correctly configured guild", () => {
     expect(byId(report.checks, "guild-membership").detail).toContain("RippleUGC");
   });
 
-  it("spends at most seven live Discord requests", async () => {
+  it("spends at most eight live Discord requests (seven authenticated + one public invite read)", async () => {
+    const fetchMock = stubFetch(HEALTHY_INVITE);
     await runDiscordHealthChecks();
     const calls =
       rest.fetchCurrentUser.mock.calls.length +
       rest.fetchGuild.mock.calls.length +
       rest.fetchGuildMember.mock.calls.length +
       rest.fetchGuildRoles.mock.calls.length +
-      rest.fetchChannel.mock.calls.length;
-    expect(calls).toBeLessThanOrEqual(7);
+      rest.fetchChannel.mock.calls.length +
+      fetchMock.mock.calls.length;
+    expect(calls).toBeLessThanOrEqual(8);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
     // One roles call serves the name lookup, the existence check AND the
     // position comparison for every role. Never one call per role.
     expect(rest.fetchGuildRoles).toHaveBeenCalledTimes(1);
@@ -402,15 +454,26 @@ describe("rate limiting", () => {
 // ── A MISSING TOKEN CANNOT RENDER GREEN ──────────────────────────────────────
 
 describe("no token at all", () => {
-  it("returns unknown everywhere and makes zero Discord calls", async () => {
+  it("returns unknown for every authenticated row and makes zero authenticated calls", async () => {
     vi.stubEnv("DISCORD_BOT_TOKEN", "");
 
     const report = await runDiscordHealthChecks();
 
     expect(rest.fetchCurrentUser).not.toHaveBeenCalled();
     expect(rest.fetchGuild).not.toHaveBeenCalled();
-    expect(report.checks.some((c) => c.state === "pass")).toBe(false);
+    expect(
+      report.checks.filter((c) => c.id !== "community-invite").some((c) => c.state === "pass"),
+    ).toBe(false);
     expect(byId(report.checks, "bot-token").state).toBe("unknown");
+  });
+
+  it("STILL checks the invite, because that one needs no token", async () => {
+    // The invite is the link a creator clicks. It can be dead while the bot is
+    // perfect, and dead while the bot is missing — so it is never gated on the
+    // rows above it.
+    vi.stubEnv("DISCORD_BOT_TOKEN", "");
+    const check = byId((await runDiscordHealthChecks()).checks, "community-invite");
+    expect(check.state).toBe("pass");
   });
 
   it("marks an invalid token as a FAIL (that one really is broken)", async () => {
@@ -443,5 +506,315 @@ describe("the contract every row keeps", () => {
     for (const check of report.checks) {
       expect(["pass", "fail", "unknown"]).toContain(check.state);
     }
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════════════════
+// A TRANSIENT OUTAGE IS NOT A CONFIGURATION FAULT
+// ═══════════════════════════════════════════════════════════════════════════
+//
+// Flagged by an external review, and it had already happened to a human: an
+// operator was told their bot token was dead when Discord had simply not
+// answered. They pushed back ("I swear it still works"). Had they believed the
+// panel they would have regenerated a WORKING credential and caused a real
+// outage. Every row below used to read `fail` on an outage.
+
+describe("only a definitive answer from Discord may fail a row", () => {
+  const transient = [
+    ["a thrown network error (no status at all)", { kind: "unavailable", message: "down" }],
+    ["a 500 from Discord's own servers", { kind: "unavailable", message: "down", status: 500 }],
+    ["a 503", { kind: "unavailable", message: "down", status: 503 }],
+    ["a 429", { kind: "rate_limited", retryAfterMs: 2000, global: false, message: "429" }],
+  ] as const;
+
+  describe("guild membership", () => {
+    for (const [name, failure] of transient) {
+      it(`is CANNOT TELL, not FAIL, on ${name}`, async () => {
+        rest.fetchGuild.mockResolvedValue(fail(failure));
+        const check = byId((await runDiscordHealthChecks()).checks, "guild-membership");
+        expect(check.state).toBe("unknown");
+        // ⚠️ The copy matters as much as the state. A fix that says "check the
+        // bot's access" on an outage sends an operator to change a setting
+        // that is correct.
+        expect(check.fix).toMatch(/re-run/i);
+        expect(check.fix).not.toMatch(/DISCORD_/);
+        expect(check.fix).not.toMatch(/check the bot's access/i);
+      });
+    }
+
+    it("still FAILS a 404, which really does mean the bot is not in the server", async () => {
+      rest.fetchGuild.mockResolvedValue(fail({ kind: "not_found", message: "404" }));
+      expect(
+        byId((await runDiscordHealthChecks()).checks, "guild-membership").state,
+      ).toBe("fail");
+    });
+
+    it("still FAILS a 403, which really is a permission answer", async () => {
+      rest.fetchGuild.mockResolvedValue(fail({ kind: "forbidden", message: "403" }));
+      expect(
+        byId((await runDiscordHealthChecks()).checks, "guild-membership").state,
+      ).toBe("fail");
+    });
+  });
+
+  describe("categories", () => {
+    for (const [name, failure] of transient) {
+      it(`is CANNOT TELL, not FAIL, on ${name}`, async () => {
+        rest.fetchChannel.mockImplementation(async (_t: string, id: string) =>
+          id === CAT_EDITOR ? fail(failure) : ok({ id, type: 4, name: "cat" }),
+        );
+        const check = byId((await runDiscordHealthChecks()).checks, "category-editor");
+        expect(check.state).toBe("unknown");
+        // The worst copy of the lot: this used to name the env var outright.
+        expect(check.fix).toMatch(/re-run/i);
+        expect(check.fix).not.toMatch(/DISCORD_EDITOR_CATEGORY_ID/);
+        expect(check.fix).not.toMatch(/still exists in this server/i);
+      });
+    }
+
+    it("still FAILS a 403 on a direct read (the category really does deny us)", async () => {
+      rest.fetchChannel.mockImplementation(async (_t: string, id: string) =>
+        id === CAT_EDITOR ? fail({ kind: "forbidden", message: "403" }) : ok({ id, type: 4 }),
+      );
+      expect(byId((await runDiscordHealthChecks()).checks, "category-editor").state).toBe(
+        "fail",
+      );
+    });
+  });
+
+  it("says the request got NO ANSWER rather than implying something is broken", async () => {
+    rest.fetchGuild.mockResolvedValue(fail({ kind: "unavailable", message: "down" }));
+    const check = byId((await runDiscordHealthChecks()).checks, "guild-membership");
+    expect(check.detail).toMatch(/could not tell/i);
+    expect(check.detail).toMatch(/says nothing about the setting/i);
+  });
+});
+
+// ── THE CASE MOST LIKELY TO BE UNHANDLED: A `fetch` THAT REJECTS ────────────
+//
+// Every test above hands the health module a pre-classified failure object.
+// These drive the REAL lib/discord/rest.ts transport instead, so the rejection
+// travels the whole path — fetch throws, httpRequest wraps it, classifyDiscord-
+// Error turns it into `unavailable` with NO status, and health.ts decides.
+
+describe("a global fetch that REJECTS, through the real transport", () => {
+  const rejectingFetch = () =>
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("fetch failed")));
+
+  it("leaves the guild row CANNOT TELL", async () => {
+    await useRealRest("fetchGuild");
+    rejectingFetch();
+    const check = byId((await runDiscordHealthChecks()).checks, "guild-membership");
+    expect(check.state).toBe("unknown");
+    expect(check.fix).not.toMatch(/DISCORD_/);
+  });
+
+  it("leaves every category row CANNOT TELL", async () => {
+    await useRealRest("fetchChannel");
+    rejectingFetch();
+    const report = await runDiscordHealthChecks();
+    for (const id of [
+      "category-creator-support",
+      "category-creator-editor-chat",
+      "category-editor",
+    ]) {
+      expect(byId(report.checks, id).state, id).toBe("unknown");
+    }
+  });
+
+  it("leaves the invite row CANNOT TELL", async () => {
+    rejectingFetch();
+    const check = byId((await runDiscordHealthChecks()).checks, "community-invite");
+    expect(check.state).toBe("unknown");
+    expect(check.fix).toMatch(/re-run/i);
+  });
+
+  it("A TOTAL OUTAGE PRODUCES NOT ONE RED ROW", async () => {
+    await useRealRest(
+      "fetchCurrentUser",
+      "fetchGuild",
+      "fetchGuildMember",
+      "fetchGuildRoles",
+      "fetchChannel",
+    );
+    rejectingFetch();
+
+    const report = await runDiscordHealthChecks();
+
+    const failing = report.checks.filter((c) => c.state === "fail");
+    expect(failing.map((c) => c.id)).toEqual([]);
+    // And nothing tells the operator to go and change a working setting.
+    for (const check of report.checks) {
+      expect(check.fix, `${check.id}`).toMatch(/re-run/i);
+    }
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════════════════
+// THE COMMUNITY INVITE — the launch blocker nothing was watching
+// ═══════════════════════════════════════════════════════════════════════════
+
+describe("parseDiscordInviteCode", () => {
+  it("reads every form Discord's own UI produces", () => {
+    expect(parseDiscordInviteCode("https://discord.gg/yPn8EYmjAu")).toBe("yPn8EYmjAu");
+    expect(parseDiscordInviteCode("https://discord.com/invite/abc123")).toBe("abc123");
+    expect(parseDiscordInviteCode("https://discordapp.com/invite/abc123")).toBe("abc123");
+    expect(parseDiscordInviteCode("discord.gg/abc123")).toBe("abc123");
+    expect(parseDiscordInviteCode("https://www.discord.gg/abc123")).toBe("abc123");
+  });
+
+  it("ignores a query string, a fragment, a trailing slash and surrounding space", () => {
+    expect(parseDiscordInviteCode("https://discord.gg/abc?event=1")).toBe("abc");
+    expect(parseDiscordInviteCode("https://discord.gg/abc#x")).toBe("abc");
+    expect(parseDiscordInviteCode("https://discord.gg/abc/")).toBe("abc");
+    expect(parseDiscordInviteCode("  https://discord.gg/abc  ")).toBe("abc");
+  });
+
+  it("returns null for anything that is not a Discord invite", () => {
+    for (const bad of [
+      "",
+      "not a url",
+      "https://example.com/join",
+      "https://discord.gg/",
+      "https://example.com/discord.gg/abc",
+      "https://discord.com/channels/123/456",
+    ]) {
+      expect(parseDiscordInviteCode(bad), bad).toBeNull();
+    }
+  });
+
+  it("the built-in default parses to a code — a default that cannot resolve is dead on arrival", () => {
+    expect(parseDiscordInviteCode(DEFAULT_DISCORD_COMMUNITY_INVITE_URL)).toBeTruthy();
+  });
+
+  it("the built-in default is NOT the known-dead KCC4QztBh invite", () => {
+    // 2026-08-15: Discord answered that code with 50270 "Invite is expired",
+    // and it was the fallback in every environment, so every new creator was
+    // sent to a dead link on a MANDATORY onboarding step.
+    expect(parseDiscordInviteCode(DEFAULT_DISCORD_COMMUNITY_INVITE_URL)).not.toBe(
+      "KCC4QztBh",
+    );
+    expect(DEFAULT_DISCORD_COMMUNITY_INVITE_URL).not.toContain("KCC4QztBh");
+  });
+});
+
+describe("the community invite check", () => {
+  it("PASSES when it resolves to the configured server, naming it and its size", async () => {
+    const check = byId((await runDiscordHealthChecks()).checks, "community-invite");
+    expect(check.state).toBe("pass");
+    expect(check.detail).toContain("RippleUGC");
+    expect(check.detail).toContain("48 members");
+    expect(check.detail).toMatch(/never expires/i);
+    expect(check.fix).toBeUndefined();
+  });
+
+  it("reads it UNAUTHENTICATED — the bot token is never sent to the public endpoint", async () => {
+    const fetchMock = stubFetch(HEALTHY_INVITE);
+    await runDiscordHealthChecks();
+
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit | undefined];
+    expect(url).toContain("/invites/yPn8EYmjAu");
+    expect(url).toContain("with_counts=true");
+    expect(init?.method).toBe("GET");
+    expect(JSON.stringify(init?.headers ?? {})).not.toContain(BOT_TOKEN);
+    expect(JSON.stringify(init ?? {})).not.toMatch(/authorization/i);
+  });
+
+  it("FAILS an EXPIRED invite (Discord code 50270) and says onboarding is blocked", async () => {
+    stubFetch({ code: 50270, message: "Invite is expired." }, 404);
+    const check = byId((await runDiscordHealthChecks()).checks, "community-invite");
+    expect(check.state).toBe("fail");
+    expect(check.detail).toMatch(/EXPIRED/);
+    expect(check.detail).toMatch(/MANDATORY onboarding/i);
+    expect(check.fix).toMatch(/Expire after: Never/);
+    expect(check.fix).toMatch(/Max uses: No limit/);
+    expect(check.fix).toMatch(/DISCORD_COMMUNITY_INVITE_URL/);
+    expect(check.fix).toMatch(/FALLBACK ONLY/);
+  });
+
+  it("FAILS an UNKNOWN invite (code 10006) — deleted, revoked, or never existed", async () => {
+    stubFetch({ code: 10006, message: "Unknown Invite" }, 404);
+    const check = byId((await runDiscordHealthChecks()).checks, "community-invite");
+    expect(check.state).toBe("fail");
+    expect(check.detail).toMatch(/does not recognise this invite/i);
+    expect(check.detail).toMatch(/10006/);
+  });
+
+  it("FAILS an invite that leads to a DIFFERENT server, with its own message", async () => {
+    // Nastier than expiry: the creator joins SUCCESSFULLY, into the wrong
+    // place, so nothing looks broken while every check keeps missing them.
+    stubFetch({
+      code: "yPn8EYmjAu",
+      guild: { id: "999999999999999999", name: "Some Other Server" },
+      approximate_member_count: 4,
+    });
+    const check = byId((await runDiscordHealthChecks()).checks, "community-invite");
+    expect(check.state).toBe("fail");
+    expect(check.detail).toMatch(/DIFFERENT SERVER/);
+    expect(check.detail).toContain("Some Other Server");
+    expect(check.detail).toContain(GUILD);
+    expect(check.detail).toMatch(/JOIN SUCCESSFULLY/);
+    expect(check.detail).not.toMatch(/EXPIRED/);
+  });
+
+  it("FAILS a configured URL that holds no invite code at all", async () => {
+    vi.stubEnv("DISCORD_COMMUNITY_INVITE_URL", "https://example.com/come-say-hi");
+    const fetchMock = stubFetch(HEALTHY_INVITE);
+    const check = byId((await runDiscordHealthChecks()).checks, "community-invite");
+    expect(check.state).toBe("fail");
+    expect(check.detail).toMatch(/holds no Discord invite code/i);
+    // Definitively malformed — no point asking Discord.
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("is CANNOT TELL on a 429, and marks the whole run rate limited", async () => {
+    stubFetch({ message: "You are being rate limited.", retry_after: 2 }, 429);
+    const report = await runDiscordHealthChecks();
+    expect(byId(report.checks, "community-invite").state).toBe("unknown");
+    expect(report.rateLimited).toBe(true);
+  });
+
+  it("is CANNOT TELL on a 500, never a failure of the link", async () => {
+    stubFetch({ message: "500: Internal Server Error" }, 500);
+    const check = byId((await runDiscordHealthChecks()).checks, "community-invite");
+    expect(check.state).toBe("unknown");
+    expect(check.detail).toMatch(/error on Discord's side/i);
+    expect(check.fix).toMatch(/re-run/i);
+  });
+
+  it("names DISCORD_COMMUNITY_INVITE_URL as the source when it is set", async () => {
+    vi.stubEnv("DISCORD_COMMUNITY_INVITE_URL", "https://discord.gg/rotated");
+    const check = byId((await runDiscordHealthChecks()).checks, "community-invite");
+    expect(check.detail).toMatch(/comes from DISCORD_COMMUNITY_INVITE_URL/);
+    expect(check.detail).not.toMatch(/built-in default/);
+  });
+
+  it("names the BUILT-IN DEFAULT as the source when the env var is not set", async () => {
+    // "It works on my machine" here is entirely a question of which one was
+    // read, so the row always says which.
+    vi.stubEnv("DISCORD_COMMUNITY_INVITE_URL", "");
+    const check = byId((await runDiscordHealthChecks()).checks, "community-invite");
+    expect(check.detail).toMatch(/built-in default/);
+    expect(check.detail).toMatch(/is NOT set in this environment/);
+  });
+
+  it("warns in the detail when the invite has an expiry date", async () => {
+    stubFetch({ ...HEALTHY_INVITE, expires_at: "2026-08-22T00:00:00+00:00" });
+    const check = byId((await runDiscordHealthChecks()).checks, "community-invite");
+    expect(check.state).toBe("pass");
+    expect(check.detail).toMatch(/EXPIRES on 2026-08-22/);
+  });
+
+  it("is CANNOT TELL when there is no guild id to compare against", async () => {
+    vi.stubEnv("DISCORD_COMMUNITY_GUILD_ID", "");
+    const check = byId((await runDiscordHealthChecks()).checks, "community-invite");
+    expect(check.state).toBe("unknown");
+    expect(check.detail).toMatch(/nothing to check it against/i);
+  });
+
+  it("never puts the bot token in the invite row", async () => {
+    stubFetch({ code: 50270, message: "Invite is expired." }, 404);
+    const report = await runDiscordHealthChecks();
+    expect(JSON.stringify(byId(report.checks, "community-invite"))).not.toContain(BOT_TOKEN);
   });
 });

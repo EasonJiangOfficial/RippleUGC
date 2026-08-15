@@ -88,6 +88,44 @@ const HEALTH = {
       detail:
         '"Ripple-Creator" (1538082222425251910) reads back directly and is a category. Holds a creator\'s private support channel.',
     },
+    // ── THE INVITE ROW, IN EVERY STATE IT CAN TAKE ──────────────────────
+    // Four rows for one check, because the two FAILURES read completely
+    // differently and both have to be judged by eye: an expired link announces
+    // itself, while a link to the WRONG server lets creators join
+    // successfully and looks fine to everybody. Real reports carry exactly one
+    // `community-invite` row; the suffixed ids exist only so this harness can
+    // show them side by side.
+    {
+      id: "community-invite",
+      label: "Community invite link works and leads to this server",
+      state: "fail",
+      detail:
+        "This link comes from the built-in default in lib/discord/community-config.ts — DISCORD_COMMUNITY_INVITE_URL is NOT set in this environment. Discord answered code 50270: THE INVITE IS EXPIRED. Every creator sent to it right now hits a dead link, and joining Discord is a MANDATORY onboarding step, so they cannot finish onboarding at all.",
+      fix: "In Discord: right-click the channel, Invite People, Edit invite link, set Expire after: Never and Max uses: No limit, copy the link, then set DISCORD_COMMUNITY_INVITE_URL to it and re-run. The invite built into the code (DEFAULT_DISCORD_COMMUNITY_INVITE_URL in lib/discord/community-config.ts) is a FALLBACK ONLY and must not be relied on: rotating it needs a deploy, and when it dies every creator's mandatory Discord onboarding step dies with it.",
+    },
+    {
+      id: "community-invite-wrong-server",
+      label: "Community invite link works and leads to this server (fixture: wrong server)",
+      state: "fail",
+      detail:
+        'This link comes from DISCORD_COMMUNITY_INVITE_URL. THE INVITE LEADS TO A DIFFERENT SERVER. It resolves to "Some Other Server" (999999999999999999, 4 members), but DISCORD_COMMUNITY_GUILD_ID is 1521288715736055808. Creators who follow it JOIN SUCCESSFULLY — into the wrong server — so nothing looks broken to them, while membership checks, role grants and private channels all keep missing them. That is worse than a dead link, which at least announces itself.',
+      fix: "Point DISCORD_COMMUNITY_INVITE_URL at an invite for server 1521288715736055808, or, if 999999999999999999 is now the real Ripple server, change DISCORD_COMMUNITY_GUILD_ID to it. Do not leave the two disagreeing.",
+    },
+    {
+      id: "community-invite-unknown",
+      label: "Community invite link works and leads to this server (fixture: cannot tell)",
+      state: "unknown",
+      detail:
+        "This link comes from DISCORD_COMMUNITY_INVITE_URL. Could not tell whether the invite still works. Discord could not be reached at all (network error, DNS failure, timeout or abort).",
+      fix: "Re-run in a moment. Nothing is known to be misconfigured from this row — do not change any setting because of it.",
+    },
+    {
+      id: "community-invite-pass",
+      label: "Community invite link works and leads to this server (fixture: healthy)",
+      state: "pass",
+      detail:
+        'This link comes from DISCORD_COMMUNITY_INVITE_URL. It resolves to "RippleUGC" (1521288715736055808, 48 members, 14 online), which is the configured server. It never expires.',
+    },
     {
       id: "category-creator-editor-chat",
       label: "Creator editor-chat category resolves and is readable",
