@@ -531,7 +531,7 @@ function ActivationGrid({
           {/* Playhead */}
           {ci != null && n > 1 && (
             <div className="pointer-events-none absolute inset-y-0" style={{ left: `calc(7.5rem + (100% - 7.5rem) * ${frac})` }}>
-              <div className="h-full w-px bg-[var(--foreground)]/80" style={{ boxShadow: "0 0 6px rgba(99,102,241,0.7)" }} />
+              <div className="h-full w-px bg-[color-mix(in_srgb,var(--foreground)_80%,transparent)]" style={{ boxShadow: "0 0 6px rgba(99,102,241,0.7)" }} />
             </div>
           )}
         </div>

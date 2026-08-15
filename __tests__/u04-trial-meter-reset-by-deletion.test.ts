@@ -38,11 +38,22 @@ type VideoRow = {
   storagePath: string;
   thumbnailPath: string | null;
 };
+/**
+ * A per-platform child of a ScheduledPost. Modelled because the parent's status
+ * LAGS its targets: the parent sits at PUBLISHING for the whole fan-out while
+ * individual targets go live one at a time. That gap is the exploit window.
+ */
+type TargetRow = {
+  id: string;
+  scheduledPostId: string;
+  status: PostStatus;
+};
 
 const h = vi.hoisted(() => {
-  const store: { videos: VideoRow[]; posts: PostRow[] } = {
+  const store: { videos: VideoRow[]; posts: PostRow[]; targets: TargetRow[] } = {
     videos: [],
     posts: [],
+    targets: [],
   };
 
   function matchField(value: unknown, cond: unknown): boolean {
@@ -70,11 +81,21 @@ const h = vi.hoisted(() => {
     });
   }
 
-  /** prisma/schema.prisma — `ScheduledPost.video` is `onDelete: Cascade`. */
+  /**
+   * prisma/schema.prisma — `ScheduledPost.video` is `onDelete: Cascade`, and
+   * `PostTarget.scheduledPost` is `onDelete: Cascade` in turn. So one video
+   * delete takes the posts AND every target under them.
+   */
   function deleteVideos(ids: string[]) {
+    const doomedPosts = new Set(
+      store.posts
+        .filter((p) => p.videoId !== null && ids.includes(p.videoId))
+        .map((p) => p.id),
+    );
     store.videos = store.videos.filter((v) => !ids.includes(v.id));
-    store.posts = store.posts.filter(
-      (p) => p.videoId === null || !ids.includes(p.videoId),
+    store.posts = store.posts.filter((p) => !doomedPosts.has(p.id));
+    store.targets = store.targets.filter(
+      (t) => !doomedPosts.has(t.scheduledPostId),
     );
   }
 
@@ -108,6 +129,28 @@ const h = vi.hoisted(() => {
         );
         store.posts = store.posts.filter((p) => !hit.has(p.id));
         return { count: hit.size };
+      },
+    },
+    postTarget: {
+      /**
+       * Supports exactly the one shape the video-delete guard sends:
+       * `{ scheduledPost: { videoId }, status }`. The relation filter is
+       * resolved by hand because `matchWhere` is deliberately loud about
+       * shapes it does not model, and a silently-matching relation filter is
+       * how a guard test passes while the guard does nothing.
+       */
+      count: async ({ where }: Args) => {
+        const w = (where ?? {}) as Record<string, unknown>;
+        const rel = (w.scheduledPost ?? {}) as Record<string, unknown>;
+        return store.targets.filter((t) => {
+          const parent = store.posts.find((p) => p.id === t.scheduledPostId);
+          if (!parent) return false;
+          if (!matchWhere(parent as unknown as Record<string, unknown>, rel)) {
+            return false;
+          }
+          const { scheduledPost: _rel, ...rest } = w;
+          return matchWhere(t as unknown as Record<string, unknown>, rest);
+        }).length;
       },
     },
     connectedAccount: {
@@ -175,9 +218,18 @@ function delReq(id: string) {
   });
 }
 
+function target(
+  id: string,
+  scheduledPostId: string,
+  status: PostStatus,
+): TargetRow {
+  return { id, scheduledPostId, status };
+}
+
 beforeEach(() => {
   h.store.videos = [];
   h.store.posts = [];
+  h.store.targets = [];
   deleteStorageObject.mockClear();
   revokeReviewLinksForVideo.mockClear();
 });
@@ -208,6 +260,44 @@ describe("defect 1 — DELETE /api/videos cannot cascade away a settled post", (
     ]);
     expect(await countTrialPostsPublished(USER)).toBe(5);
     expect(h.store.videos).toHaveLength(5);
+  });
+
+  it("refuses mid-flight: parent still PUBLISHING, one target already live", async () => {
+    // ⚠️ THE HOLE THE SETTLED-STATUS CHECK COULD NOT SEE. The parent stays
+    // PUBLISHING for the whole fan-out (minutes to hours), so `countTrialPosts
+    // Published` reads 0 the entire time — yet target t1 is on TikTok right
+    // now. Deleting here cascaded the post away and handed the slot back.
+    h.store.videos = [video("v1")];
+    h.store.posts = [post("p1", "PUBLISHING", "v1")];
+    h.store.targets = [
+      target("t1", "p1", "PUBLISHED"), // live on a platform
+      target("t2", "p1", "PUBLISHING"), // still awaiting confirmation
+    ];
+    expect(await countTrialPostsPublished(USER)).toBe(0); // the meter is blind
+
+    const res = await videosDelete(delReq("v1"));
+
+    expect(res.status).toBe(409);
+    expect(h.store.posts).toHaveLength(1);
+    expect(h.store.videos).toHaveLength(1);
+    // Nothing destructive ran on a refusal.
+    expect(deleteStorageObject).not.toHaveBeenCalled();
+    expect(revokeReviewLinksForVideo).not.toHaveBeenCalled();
+  });
+
+  it("still deletes mid-flight when NOTHING reached a platform", async () => {
+    // The control. A refusal that fired on any PUBLISHING parent would strand
+    // every failed publish as undeletable, which is a worse product than the
+    // bug — so the check is keyed on a LIVE TARGET, not on the parent.
+    h.store.videos = [video("v1")];
+    h.store.posts = [post("p1", "PUBLISHING", "v1")];
+    h.store.targets = [target("t1", "p1", "PUBLISHING")];
+
+    const res = await videosDelete(delReq("v1"));
+
+    expect(res.status).toBe(200);
+    expect(h.store.videos).toHaveLength(0);
+    expect(h.store.targets).toHaveLength(0); // cascade, as designed
   });
 
   it("refuses PARTIALLY_PUBLISHED too — it counts against the trial as well", async () => {

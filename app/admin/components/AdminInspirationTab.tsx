@@ -112,6 +112,19 @@ interface AdminCreator {
  */
 const POPULAR_VIEW_THRESHOLD_DISPLAY = 10_000;
 
+/**
+ * The SELECTED state of the two niche-chip rows in the niche editor. Exported
+ * so the visual harness (`/review/harness/contrast-sev1`) renders the REAL
+ * class strings — the editor sits behind a fetch and several clicks, and a
+ * copy would drift. Both used to hardcode `text-white` on a token that flips
+ * light in Night (1.97:1 / 1.75:1), so an admin could not see which niches
+ * were on.
+ */
+export const NICHE_CHIP_ON = {
+  current: "bg-[var(--success-fill)] border-[var(--success-fill)] text-[var(--success-fill-label)]",
+  experimental: "bg-[var(--warning-fill)] border-[var(--warning-fill)] text-[var(--warning-fill-label)]",
+} as const;
+
 type PopularOverride = "PROMOTE" | "DEMOTE" | "EXCLUDE";
 
 /**
@@ -336,7 +349,13 @@ export default function AdminInspirationTab() {
             {v.label}
             {v.id === "review" && reviewCount > 0 && (
               <span
-                className="ml-1.5 inline-flex min-w-[1.25rem] items-center justify-center rounded-full bg-[var(--color-warning)] px-1.5 py-0.5 text-[10px] font-bold tabular-nums text-black"
+                /* The exact inverse of the niche chips above: `text-black` on
+                   --color-warning is fine in Night, where that token is a
+                   bright yellow, but Day's dark amber left the pending-review
+                   COUNT — 10px, bold, the number an admin scans the tab bar
+                   for — under the text-contrast floor. The theme-stable
+                   warning fill and its paired label clear it in both. */
+                className="ml-1.5 inline-flex min-w-[1.25rem] items-center justify-center rounded-full bg-[var(--warning-fill)] px-1.5 py-0.5 text-[10px] font-bold tabular-nums text-[var(--warning-fill-label)]"
                 aria-label={`${reviewCount} creators waiting for review`}
               >
                 {reviewCount}
@@ -2133,7 +2152,7 @@ function TrendingFormatsView({ niches }: { niches: Niche[] }) {
                   onClick={() => toggleNiche("currentNicheIds", n.id)}
                   className={`rounded-full border px-2.5 py-1 text-xs ${
                     draft.currentNicheIds.includes(n.id)
-                      ? "bg-[var(--color-success)] border-[var(--color-success)] text-white"
+                      ? NICHE_CHIP_ON.current
                       : "surface-secondary border-themed text-themed-muted"
                   }`}
                 >
@@ -2155,7 +2174,7 @@ function TrendingFormatsView({ niches }: { niches: Niche[] }) {
                   onClick={() => toggleNiche("experimentalNicheIds", n.id)}
                   className={`rounded-full border px-2.5 py-1 text-xs ${
                     draft.experimentalNicheIds.includes(n.id)
-                      ? "bg-[var(--color-warning)] border-[var(--color-warning)] text-white"
+                      ? NICHE_CHIP_ON.experimental
                       : "surface-secondary border-themed text-themed-muted"
                   }`}
                 >

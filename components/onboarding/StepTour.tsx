@@ -294,7 +294,7 @@ export function StepTour({ campaign, onFinish, finishing, onBack }: StepTourProp
               className="p-6 sm:p-8 min-h-[16rem] flex flex-col"
             >
               <div className="flex items-center gap-3 mb-3">
-                <div className="p-2.5 border border-[var(--hairline)] bg-[var(--color-primary)]/10 text-[var(--color-primary)]">
+                <div className="p-2.5 border border-[var(--hairline)] text-[var(--color-primary)]">
                   <Icon className="h-5 w-5" />
                 </div>
                 <h3 className="text-heading-3 text-themed">{active.title}</h3>

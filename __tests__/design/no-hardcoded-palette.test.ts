@@ -60,8 +60,51 @@ const PROPERTY = [
   "accent", "caret",
 ].join("|");
 
-/** e.g. `bg-blue-600`, `text-gray-500`, `border-amber-500/40`. */
-const HARDCODED_PALETTE = new RegExp(`\\b(?:${PROPERTY})-(?:${PALETTE})-(?:50|\\d{3})\\b`);
+/**
+ * `white` and `black` carry no numeric step, so they need their own alternation
+ * — and their absence was a hole exactly the shape of the bug this file exists
+ * to catch. The ENTIRE `text-white` / `bg-white/N` / `border-white/N` family was
+ * invisible to this scan, which is why the severity-1 contrast sweep (2026-08)
+ * found a Bio textarea painted `border-white/10 bg-white/5` on a #FFFFFF card —
+ * a field with no fill, no border and no focus ring, measured 1.00:1, literally
+ * not there — an inbox tab pill at 1.00:1 against the page, and a leaderboard
+ * rank chip labelled `text-white` on amber-400 at 1.67:1 in BOTH themes. Not
+ * one of them tripped anything.
+ *
+ * Matched with an optional `/NN` alpha, because `bg-white/5` is the common
+ * form, and with a trailing guard so `bg-white-ish` cannot false-positive.
+ */
+const WHITE_BLACK = `(?:${PROPERTY})-(?:white|black)(?:\\/\\d{1,3})?(?![\\w-])`;
+
+/** e.g. `bg-blue-600`, `text-gray-500`, `border-amber-500/40`, `text-white`. */
+const HARDCODED_PALETTE = new RegExp(
+  `\\b(?:${PROPERTY})-(?:${PALETTE})-(?:50|\\d{3})\\b|\\b${WHITE_BLACK}`,
+);
+
+/**
+ * ONE exemption, and it is not a concession: `bg-black/5 dark:bg-white/5` (and
+ * its border/divide/ring siblings) is the CORRECT theme idiom, not debt.
+ * `tailwind.config.ts` sets `darkMode: "class"`, so the `dark:` variant keys
+ * off the very same `.dark` class on `<html>` that the tokens flip on — the
+ * pair re-themes exactly like a token would. The 2026-08 audit walked this
+ * family across the repo and cleared every one of ~150 occurrences.
+ *
+ * Recognised per LINE (both halves are always written together in one class
+ * string), so an UNPAIRED `bg-white/5` on the same file still fails — which is
+ * precisely the Bio-textarea bug that started this.
+ */
+// `dark:` may sit anywhere in a variant chain (`dark:hover:bg-white/5`), so the
+// pattern allows arbitrary variants on either side of it.
+const DARK_HALF = `\\bdark:(?:[\\w-]+:)*${WHITE_BLACK}`;
+const PAIRED_THEME_IDIOM = new RegExp(`\\b${WHITE_BLACK}`);
+const DARK_VARIANT_WHITE_BLACK = new RegExp(DARK_HALF);
+
+function isPairedThemeIdiomLine(line: string): boolean {
+  if (!DARK_VARIANT_WHITE_BLACK.test(line)) return false;
+  // Strip the dark: half, then require a light half to still be there.
+  const light = line.replace(new RegExp(DARK_HALF, "g"), "");
+  return PAIRED_THEME_IDIOM.test(light);
+}
 
 /**
  * Files this sweep deliberately left on raw palette classes. Grouped by WHY,
@@ -91,7 +134,13 @@ const NOT_YET_CONVERTED = [
   "app/campaigns/new/page.tsx",
   "components/accounts/AccountsContent.tsx",
   "components/accounts/BoundElsewhereCard.tsx",
-  "components/brand/EscrowAutoTopupCard.tsx",
+  // `components/brand/EscrowAutoTopupCard.tsx` CAME OFF this list (2026-08,
+  // the severity-1 contrast sweep). Its only offenders were the `bg-blue-600`
+  // track and the `bg-white` thumb of a PRIVATE toggle re-implementation whose
+  // OFF state measured 1.25:1 against the card and 1.14:1 knob-on-track — a
+  // brand could not see that auto-top-up existed. It renders the shared
+  // `components/ui/Toggle` now, which carries the ring that gives the off state
+  // an edge. The ratchet only turns one way.
   "components/campaigns/AccountStatusIndicator.tsx",
   "components/campaigns/CampaignFeedbackFeed.tsx",
   "components/campaigns/InspirationCard.tsx",
@@ -206,6 +255,83 @@ const NOT_YET_CONVERTED = [
   "components/brand/CreatorPaymentCustomizeCard.tsx",
   "components/sapient/ScanResults.tsx",
   "components/settings/EmailNotificationsCard.tsx",
+
+  // ── Lit up by the white/black widening (2026-08 severity-1 sweep) ──────
+  // `white` and `black` only entered HARDCODED_PALETTE in that sweep, so every
+  // entry below is a file this scan had never been able to see. The audit that
+  // drove the sweep judged this family occurrence-by-occurrence and cleared most
+  // of it as correct-on-dark — a `bg-black/60` modal scrim, a white label on a
+  // fixed-dark fill, /fable which is theme-LOCKED dark by its own layout. Those
+  // entries mean "not yet re-judged by this guard", NOT "known broken"; the point
+  // of listing them is that the ratchet now covers all NEW code.
+  //
+  // The ones carrying a TODO(contrast) ARE known defects with a named
+  // owner-facing symptom, and every one of them is outside this sweep’s file
+  // ownership. They are the routing list.
+  // TODO(contrast): same hover-tint loss in Day
+  "app/admin/components/AdminDebugArchive.tsx",
+  // TODO(contrast): hover:bg-white/5 with no light pair: the status buttons give zero hover feedback in Day, and a bg-white/5 badge is an invisible pill
+  "app/admin/components/AdminDebugTab.tsx",
+  "app/admin/components/AdminFeedbackTab.tsx",
+  // TODO(contrast): same hover-tint loss in Day
+  "app/admin/components/AdminReferralsTab.tsx",
+  "app/admin/components/invoices/InvoiceFormModal.tsx",
+  "app/admin/components/portfolio-builder/PortfolioDetail.tsx",
+  // TODO(contrast): another private toggle copy — bg-white thumb with no ring, the same invisible OFF switch that EscrowAutoTopupCard had
+  "app/admin/escrow/page.tsx",
+  "app/community/dashboard/charts/ContentSection.tsx",
+  "app/fable/guide/page.tsx",
+  // TODO(contrast): in Night every marketing CTA (Get Started, the pricing buy button, contact submit) goes blank on hover — 2.19:1 — and the TikTok glyph in the account mockup vanishes into a white dot
+  "app/page.tsx",
+  "components/auto-edit/AutoEditQueue.tsx",
+  // TODO(contrast): the “You” badge marking the viewer’s own row is 2.74:1 in Night
+  "components/campaigns/CampaignCreatorLeaderboard.tsx",
+  "components/campaigns/CampaignLeaderboard.tsx",
+  "components/campaigns/wizard/JoinStepBasics.tsx",
+  "components/campaigns/wizard/StepBasics.tsx",
+  // TODO(contrast): UNKNOWN-2: a white play glyph over a <video> whose signed URL failed may land on the near-white page
+  "components/community/MemberCourseView.tsx",
+  // TODO(contrast): same, and this one has NO scrim at all behind the glyph
+  "components/community/MemberRoadmapView.tsx",
+  "components/editor/EditorMarketplaceBoard.tsx",
+  "components/fable/ChannelCanvas.tsx",
+  "components/fable/DropletSection.tsx",
+  "components/fable/FableFooter.tsx",
+  "components/fable/GrindMarquee.tsx",
+  "components/fable/HeroSection.tsx",
+  "components/fable/PoolsSection.tsx",
+  "components/inspiration/AddToPlannerSlideout.tsx",
+  "components/inspiration/AskPanelFullPage.tsx",
+  // TODO(contrast): the “Copied” checkmark is 1.05:1 on its black pill in Day (a toast still fires)
+  "components/inspiration/CopyLinkButton.tsx",
+  "components/inspiration/InlineVideoPlayer.tsx",
+  // TODO(contrast): view-count metric washes out to 2.4:1 in the fallback/loading state
+  "components/inspiration/PopularCreatorCard.tsx",
+  // TODO(contrast): same expired-thumbnail glyph loss on the format cards
+  "components/inspiration/TrendingFormatCard.tsx",
+  // TODO(contrast): the platform glyph disappears on any tile whose thumbnail expired, and the velocity number (“12K/hr” — the reason the tile is on the grid) is dark blue on a dark scrim at 1.6:1 in Day
+  "components/inspiration/TrendingNowSection.tsx",
+  "components/inspiration/VideoDetailBody.tsx",
+  "components/landing/InteractiveDemo.tsx",
+  // TODO(contrast): same gradient-scrim metric washout in the loading state
+  "components/marketplace/CreatorProfileView.tsx",
+  // TODO(contrast): “View profile ↗” has no outline and no hover edge in Day — it reads as loose text, not a button
+  "components/marketplace/ViewProfileButton.tsx",
+  "components/onboarding/StepCampaign.tsx",
+  "components/portfolio/FormSteps.tsx",
+  "components/posts/InspirationPickerPanel.tsx",
+  "components/posts/ViewsOverTimeChart.tsx",
+  // TODO(contrast): the earnings calculator’s ONLY forward CTA loses its label on hover in Night
+  "components/pricing/EarningsFlow.tsx",
+  // TODO(contrast): the brand-colour preview swatch loses its edge when the chosen colour is light
+  "components/settings/BrandSettingsSections.tsx",
+  // TODO(contrast): mirrored copy of the same swatch defect — fix both together
+  "components/settings/CommunitySettingsSections.tsx",
+  "components/shadcn/alert-dialog.tsx",
+  "components/shadcn/dialog.tsx",
+  "components/shadcn/sheet.tsx",
+  "components/ui/Modal.tsx",
+  "components/ui/SlideoutPanel.tsx",
 ];
 
 const EXCLUDED_DIR_SEGMENTS = new Set([
@@ -257,7 +383,9 @@ function relPathOf(full: string): string {
 }
 
 function offends(relOrFull: string): boolean {
-  return HARDCODED_PALETTE.test(codeOnly(readFileSync(relOrFull, "utf8")));
+  return codeOnly(readFileSync(relOrFull, "utf8"))
+    .split("\n")
+    .some((line) => !isPairedThemeIdiomLine(line) && HARDCODED_PALETTE.test(line));
 }
 
 describe("V2.1 palette adoption — no hardcoded Tailwind colors outside the frozen allowlist", () => {

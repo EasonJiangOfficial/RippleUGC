@@ -1,6 +1,10 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { NextRequest } from "next/server";
 import { createHash } from "crypto";
+import {
+  activeTrialPlanFields,
+  ENTITLED_PRO_PLAN_FIELDS,
+} from "@/lib/va/__tests__/fixtures/managed-fulfilment";
 
 const mockRequireSession = vi.hoisted(() => vi.fn());
 const mockTx = vi.hoisted(() => ({
@@ -94,6 +98,33 @@ beforeEach(() => {
 });
 
 describe("POST /api/ultra/va-invites/[token]/accept", () => {
+  it("a creator on an ACTIVE TRIAL is refused a VA at accept-time (a trial would give away real human labour)", async () => {
+    mockTx.vaInvite.findUnique.mockImplementation(
+      async (args: { where: { tokenHash?: string; token?: string } }) =>
+        args.where.tokenHash === RAW_TOKEN_HASH
+          ? { ...invite, creator: { ...invite.creator, ...activeTrialPlanFields() } }
+          : null,
+    );
+    const res = await accept();
+    expect(res.status).toBe(410);
+    expect(mockTx.vaAssignment.create).not.toHaveBeenCalled();
+    expect(mockTx.vaInvite.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("a genuinely paid PRO creator's invite is still accepted (control)", async () => {
+    mockTx.vaInvite.findUnique.mockImplementation(
+      async (args: { where: { tokenHash?: string; token?: string } }) =>
+        args.where.tokenHash === RAW_TOKEN_HASH
+          ? { ...invite, creator: { ...invite.creator, ...ENTITLED_PRO_PLAN_FIELDS } }
+          : null,
+    );
+    const res = await accept();
+    expect(res.status).toBe(200);
+    expect(mockTx.vaAssignment.create).toHaveBeenCalledWith({
+      data: { vaUserId: "va-1", creatorUserId: "creator-1" },
+    });
+  });
+
   it("looks up by SHA-256 of the URL token, never by the raw value", async () => {
     const res = await accept();
     expect(res.status).toBe(200);

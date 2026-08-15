@@ -153,7 +153,7 @@ export function StepHashtags({
                   key={`${t}-${i}`}
                   initial={{ opacity: 0, scale: 0.85 }}
                   animate={{ opacity: 1, scale: 1 }}
-                  className="inline-flex items-center rounded-sm border border-current bg-[var(--color-primary)]/10 px-2 py-0.5 font-mono text-micro text-[var(--color-primary)]"
+                  className="inline-flex items-center rounded-sm border border-current px-2 py-0.5 font-mono text-micro text-[var(--color-primary)]"
                 >
                   {t}
                 </motion.span>

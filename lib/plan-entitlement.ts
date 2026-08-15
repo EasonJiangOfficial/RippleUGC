@@ -162,13 +162,29 @@ export function isProTierPlan(plan: Plan): boolean {
  *
  * What resolving to MAX ALSO grants, as a side effect nobody asked for: the
  * PRO/MAX FEATURE set — Google Drive batch import, the inspiration/research
- * agent, AI Video Feedback, and Discord/Slack auto-feedback. None of those is
- * "auto-posting, auto-warmup, or auto-editing", and none was part of the five-
+ * agent, AI Video Feedback, Discord/Slack auto-feedback, and (added 2026-08-15,
+ * see the incident below) a staff VA assignment. None of those is "auto-
+ * posting, auto-warmup, or auto-editing", and none was part of the five-
  * video promise. THIS is the predicate that closes that gap: it answers "is
  * this account genuinely entitled to the PRO-TIER FEATURE SET", which for a
  * trial-funded account (see {@link isTrialFunded}) is NO even though
  * `effectivePlan` says MAX. A real paying PRO/MAX/ADMIN account is unaffected
  * — `isTrialFunded` is false the moment a real `stripeSubscriptionId` exists.
+ *
+ * ═══ THE VA INCIDENT (2026-08-15) ══════════════════════════════════════════
+ * The four VA-request ADMISSION sites (app/api/ultra/va-invites/route.ts,
+ * .../[token]/route.ts, .../[token]/accept/route.ts, and
+ * app/api/admin/ultra/va-assignments/route.ts) all inlined
+ * `isProTierPlan(effectivePlan(user))` — a raw plan-name check — instead of
+ * this predicate, which the docblock above did NOT list the VA under at the
+ * time. `effectivePlan` resolves any active, undecided trial to `"MAX"`, so
+ * that check waved every FREE-TRIAL user straight through to a REAL human VA:
+ * actual labour, given away, on a tier that was never supposed to include it.
+ * Fixed by routing all four sites through `isProTierFeatureEligible`. The
+ * FULFILMENT gate (lib/va/managed-creator.ts, `hasManagedFulfilmentEntitlement`
+ * / `isVaManagedFulfilmentActive`) is DELIBERATELY untouched — see that file's
+ * comment at the call site for why unifying it would be a different, larger
+ * change (it would flip the worker from holding footage to auto-publishing it).
  *
  * ⚠️ DELIBERATELY NOT WIRED INTO `isExternalHandoffPlan` / the boosted-campaign
  * inclusion / the MAX-only benefit registry — those three ARE (or gate) the

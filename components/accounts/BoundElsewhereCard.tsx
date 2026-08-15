@@ -60,7 +60,7 @@ export function BoundElsewhereCard({
           This {platformLabel} account is connected but not attached to “
           {campaignName}”.
         </p>
-        <p className="text-[var(--color-warning)]/80">
+        <p>
           This campaign already has a {platformLabel} account. Assign the new
           one from the Accounts page, or move the existing one off first.
         </p>
@@ -75,7 +75,7 @@ export function BoundElsewhereCard({
       <p className="font-medium">
         This {platformLabel} account is already connected to “{campaignName}”.
       </p>
-      <p className="text-[var(--color-warning)]/80">
+      <p>
         An account can post for one campaign at a time. Move it from the
         Accounts page, or connect a different {platformLabel} account.
       </p>

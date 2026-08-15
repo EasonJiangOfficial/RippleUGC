@@ -325,8 +325,37 @@ export function AdminUserCreditsPanel({ userId }: { userId: string }) {
         </p>
       )}
 
+      {/* ── STRANDED MONEY ──────────────────────────────────────────────
+          An account that cannot hold credits but HOLDS them: a creator who
+          bought credits on PRO and moved to LITE. Nothing deletes the balance
+          on a downgrade, and `debitCredits` never spends it, so it is real
+          money the creator paid for and cannot use.
+
+          The figure above was always on screen; what was missing was any
+          statement that it is STUCK, and any way to act on it. Both, here —
+          and the adjustment form below stays available for this case, because
+          an audited deduction is the only way to resolve it. The server
+          refuses a POSITIVE amount, so offering the form is not a hole in
+          "LITE can never hold credits". */}
+      {!data.canHoldCredits && data.balanceCredits > 0 && (
+        <p
+          className="border border-[var(--hairline)] bg-[var(--surface-secondary)] p-3 text-sm text-themed shadow-[inset_2px_0_0_var(--color-danger)]"
+          data-testid="admin-credits-stranded"
+        >
+          STRANDED: this account holds{" "}
+          <span className="font-mono tabular-nums">
+            {formatLedgerCredits(data.balanceCredits)}
+          </span>{" "}
+          credits ({formatLedgerDollars(data.balanceCredits)}) that it cannot
+          spend, because {data.plan ?? "this plan"} is outside the credit
+          system. The creator paid for these. Refund them, then post a NEGATIVE
+          adjustment below with the refund reference as the reason. A positive
+          adjustment will be refused.
+        </p>
+      )}
+
       {/* ── The adjustment form ─────────────────────────────────────── */}
-      {!data.canHoldCredits ? (
+      {!data.canHoldCredits && data.balanceCredits <= 0 ? (
         // The SERVER's reason, verbatim. A trial-funded account and a LITE
         // account both land here for different reasons that need different
         // operator actions, and the write path is the thing that knows which.

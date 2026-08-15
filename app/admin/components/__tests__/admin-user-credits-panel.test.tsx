@@ -128,6 +128,11 @@ describe("an account that cannot hold credits", () => {
     mockFetch({
       ...BASE_VIEW,
       plan: "LITE",
+      // ⬅️ ZERO. Nothing is stranded, so there is nothing to correct and no
+      // form. A non-zero balance is a different screen — see the stranded
+      // block below, which is the case an operator MUST be able to act on.
+      balanceCredits: 0,
+      derivedBalanceCredits: 0,
       canHoldCredits: false,
       cannotHoldReason:
         "LITE is outside the credit system, so this account cannot hold credits.",
@@ -147,6 +152,8 @@ describe("an account that cannot hold credits", () => {
     mockFetch({
       ...BASE_VIEW,
       plan: "MAX",
+      balanceCredits: 0,
+      derivedBalanceCredits: 0,
       canHoldCredits: false,
       cannotHoldReason:
         "This account is on a free trial, which is outside the credit system entirely: " +
@@ -159,6 +166,51 @@ describe("an account that cannot hold credits", () => {
     expect(notice).toHaveTextContent(/free trial/i);
     expect(notice).toHaveTextContent(/unspendable/i);
     expect(screen.queryByTestId("admin-credits-post")).toBeNull();
+  });
+});
+
+/**
+ * ═══ THE STRANDED BALANCE MUST BE VISIBLE, AND ACTIONABLE ═════════════════
+ *
+ * A PRO who bought credits and moved to LITE still HOLDS them: the account and
+ * its balance survive the plan change. The panel used to render the generic
+ * "cannot hold credits" line and no form, so real money the creator had paid
+ * for sat there with no operator action available anywhere in the product.
+ *
+ * The number was on screen; what was missing was any statement that it is
+ * STUCK, and any way to act on it.
+ */
+describe("the stranded balance is visible on the admin surface", () => {
+  const STRANDED_VIEW = {
+    ...BASE_VIEW,
+    plan: "LITE",
+    canHoldCredits: false,
+    cannotHoldReason:
+      "LITE is outside the credit system, so this account cannot hold credits.",
+    balanceCredits: 40,
+    derivedBalanceCredits: 40,
+  };
+
+  it("names the stuck balance in credits AND dollars, and still shows the ledger", async () => {
+    mockFetch(STRANDED_VIEW);
+    render(<AdminUserCreditsPanel userId="u1" />);
+
+    const stranded = await screen.findByTestId("admin-credits-stranded");
+    expect(stranded).toHaveTextContent("40");
+    // Dollars, because 1 credit = $1 and this is a refund conversation.
+    expect(stranded).toHaveTextContent("$40");
+    expect(stranded).toHaveTextContent(/cannot spend/i);
+    // The balance figure is still on screen beside it.
+    expect(screen.getByTestId("admin-credits-balance")).toHaveTextContent("40");
+  });
+
+  it("offers the adjustment form so an admin can correct it", async () => {
+    mockFetch(STRANDED_VIEW);
+    render(<AdminUserCreditsPanel userId="u1" />);
+    // ⚠️ The form IS there for a stranded account — that is the whole fix. The
+    // server refuses a positive amount, so this is a correction tool, not a
+    // hole in "LITE can never hold credits".
+    expect(await screen.findByTestId("admin-credits-post")).toBeInTheDocument();
   });
 });
 

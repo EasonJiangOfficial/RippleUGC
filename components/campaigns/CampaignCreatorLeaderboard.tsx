@@ -164,7 +164,7 @@ function CreatorRow({
         aria-expanded={expanded}
         className={`w-full flex items-center gap-3 px-4 py-3 text-left transition-colors ${
           row.isViewer
-            ? "bg-[var(--primary)]/5 ring-1 ring-[var(--primary)]/40"
+            ? ""
             : "hover:bg-themed-hover"
         } ${expanded ? "rounded-t-xl" : "rounded-xl"}`}
       >

@@ -36,8 +36,7 @@ import { isPlatformOrgId } from "@/lib/platform-org";
 import { demoteUltraDriveFolders } from "@/lib/drive/demote-ultra-folders";
 import {
   EFFECTIVE_PLAN_SELECT,
-  effectivePlan,
-  isProTierPlan,
+  isProTierFeatureEligible,
   PRO_TIER_PLANS,
   type EffectivePlanUser,
 } from "@/lib/plan";
@@ -52,9 +51,17 @@ const MANAGED_ENTITLED_PRE_FILTER: Prisma.UserWhereInput = {
   role: "CREATOR",
 };
 
-/** THE entitlement gate. Resolves the effective plan; never reads the column. */
+/**
+ * THE entitlement gate. Resolves the effective plan; never reads the column.
+ *
+ * isProTierFeatureEligible, NOT a raw isProTierPlan(effectivePlan(...)) check
+ * (2026-08-15 fix): effectivePlan resolves an ACTIVE trial to MAX, so the raw
+ * check offered free-trial creators as assignable candidates and let the admin
+ * assign route hand them a real human VA. See that predicate's docblock
+ * (lib/plan-entitlement.ts) for the full incident.
+ */
 function isManagedEntitledCreator(user: EffectivePlanUser): boolean {
-  return isProTierPlan(effectivePlan(user));
+  return isProTierFeatureEligible(user);
 }
 
 /** GET — all VAs, managed-eligible creators, and current assignments. */
