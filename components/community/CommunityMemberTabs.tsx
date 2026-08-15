@@ -186,17 +186,20 @@ export function CommunityMemberTabs({
 
   return (
     <div>
-      <Tabs
-        items={tabs}
-        value={tab}
-        onChange={setTab}
-        label="Community sections"
-        className="mb-6"
-      />
-
       {/* Every tab can be switched off, so an org with all of them disabled
-          would otherwise render a bare tab bar over nothing. */}
-      {tabs.length === 0 && (
+          would otherwise render a bare tab bar over nothing — `tab` is only
+          `null` in that exact case (see `initialTab` above), so gating the
+          bar on it rather than rendering an empty `<Tabs>` keeps `value`
+          non-nullable, matching the shared primitive's contract. */}
+      {tab !== null ? (
+        <Tabs
+          items={tabs}
+          value={tab}
+          onChange={setTab}
+          label="Community sections"
+          className="mb-6"
+        />
+      ) : (
         <p className="text-sm text-themed-muted">
           Nothing has been shared with members yet.
         </p>

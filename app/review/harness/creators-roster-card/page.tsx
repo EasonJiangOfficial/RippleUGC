@@ -52,10 +52,6 @@ export default function CreatorsRosterCardHarness() {
             onViewAs={() => {}}
             canRemove
             onRemove={() => {}}
-            statusOptions={[
-              { id: "s1", label: "On track", color: "var(--color-success)" },
-            ]}
-            onStatusChange={() => {}}
           />
         </section>
 

@@ -208,17 +208,18 @@ describe("OrgCreatorsRoster · the grid is intrinsic, not a fixed ladder", () =>
 
 describe("OrgCreatorsRoster · every card row wraps or ellipses, never clips", () => {
   /**
-   * Every element inside every card, with a status ASSIGNED (so the filled
-   * pill is in the tree, not just the empty-state face) and the account chips
-   * expanded (so the handle chips are too). The sweep is only as good as the
+   * Every element inside every card, with the account chips expanded (so the
+   * handle chips are in the tree too). The sweep is only as good as the
    * subtree it can see.
+   *
+   * No longer assigns a status or passes `statusOptions`/`onStatusChange`
+   * (owner, 2026-08-14, shipped in PR #1309: the status control moved off
+   * this card entirely, onto the tracker's light system, which already
+   * carries it — see "the status control is gone from the card" below) —
+   * `OrgCreatorsRosterProps` no longer has those fields at all.
    */
   function cardElements(): HTMLElement[] {
-    renderRoster({
-      creators: [stressCreator({ status: STATUS })],
-      statusOptions: [STATUS],
-      onStatusChange: vi.fn(),
-    });
+    renderRoster();
     fireEvent.click(
       screen.getByRole("button", { name: /show connected accounts for/i }),
     );
@@ -305,7 +306,11 @@ describe("OrgCreatorsRoster · every card row wraps or ellipses, never clips", (
 
 describe("OrgCreatorsRoster · selects own their chevron in both themes", () => {
   it("suppresses the user-agent dropdown arrow on EVERY select it renders", () => {
-    renderRoster({ statusOptions: [STATUS], onStatusChange: vi.fn() });
+    // No `statusOptions`/`onStatusChange` — the status control (and its own
+    // select) is gone from this card (PR #1309); the sort control below is
+    // the only <select> the roster renders now, and this sweep still covers
+    // whatever the card renders, so a future select is still caught.
+    renderRoster();
     const selects = Array.from(document.querySelectorAll("select"));
     expect(selects.length).toBeGreaterThan(0);
     // Derived over the whole tree, so a select added later is covered too.
@@ -342,80 +347,55 @@ describe("OrgCreatorsRoster · selects own their chevron in both themes", () => 
 });
 
 /* -------------------------------------------------------------------------- */
-/* 4 · The status control shows its label once                                 */
+/* 4 · The status control is gone from the card                                */
 /* -------------------------------------------------------------------------- */
 
-describe("OrgCreatorsRoster · the status control is ONE chip, not two", () => {
-  it("overlays the select on the pill so the status label is painted once", () => {
+/**
+ * INVERTED, 2026-08-14 (owner, shipped in PR #1309, forward-merged into V2
+ * the same night): "remove status, thats the light system in the tracker" —
+ * the card duplicated a signal `CreatorTracker`'s Phase+Light column already
+ * owns. This block used to pin the overlay-select-on-pill treatment that
+ * fixed the status label painting TWICE on the card (once as the filled
+ * pill, once as the native select's own selected-option text, sized to the
+ * longest option and hanging off the card edge — see git history for the
+ * original "ONE chip, not two" version of this block if that bug's shape is
+ * ever needed again). That control no longer exists on this card at all —
+ * `OrgCreatorsRosterProps` has no `statusOptions`/`onStatusChange` any more,
+ * so the old tests, which relied on both, no longer even type-check. Rather
+ * than delete the coverage, it is inverted: pin that NO status control of
+ * any kind renders here, so the removal can't silently regress by someone
+ * re-adding a status affordance to this specific surface. The equivalent
+ * "one chip, not two" duplication guard for the SAME status data now belongs
+ * on `CreatorTracker`'s Notes dropdown, the surface that actually renders it.
+ */
+describe("OrgCreatorsRoster · the status control is gone from the card", () => {
+  it("renders no status combobox on any card, status assigned or not", () => {
     renderRoster({
-      creators: [stressCreator({ status: STATUS })],
-      statusOptions: [STATUS],
-      onStatusChange: vi.fn(),
+      creators: [
+        stressCreator({ id: "has-status", status: STATUS }),
+        stressCreator({ id: "no-status", status: null }),
+      ],
     });
-
-    const select = screen.getByRole("combobox", {
-      name: /set status for/i,
-    }) as HTMLSelectElement;
-
-    // A native select paints its OWN selected-option text. Side by side with
-    // the pill that is the SAME phrase twice — once filled, once outlined —
-    // and the outlined one is intrinsically sized to the longest option, so
-    // it was the copy hanging off the card edge. The control therefore has to
-    // be transparent and stretched over the pill, never a second visible box.
-    const t = tokens(select);
-    expect(t.has("opacity-0")).toBe(true);
-    expect(t.has("absolute")).toBe(true);
-    expect(t.has("inset-0")).toBe(true);
-
-    // The pill is still the visible face, and still carries the org colour.
-    const pill = screen.getByTitle(STATUS.label);
-    expect(pill.textContent).toContain(STATUS.label);
+    expect(
+      screen.queryByRole("combobox", { name: /set status for/i }),
+    ).toBeNull();
   });
 
-  it("keeps the overlaid control fully accessible", () => {
-    const onStatusChange = vi.fn();
+  it("never renders the status label as a pill or a title attribute on the card", () => {
     renderRoster({
       creators: [stressCreator({ status: STATUS })],
-      statusOptions: [STATUS],
-      onStatusChange,
     });
-
-    const select = screen.getByRole("combobox", {
-      name: /set status for/i,
-    }) as HTMLSelectElement;
-    // Real select: exposed to the a11y tree with a name, focusable, and
-    // carrying every option. An `opacity-0` element is still focusable —
-    // `display:none`/`hidden` would not be, which is why neither is used.
-    expect(select.tagName).toBe("SELECT");
-    expect(select.disabled).toBe(false);
-    expect(Array.from(select.options).map((o) => o.textContent)).toEqual([
-      "No status",
-      STATUS.label,
-    ]);
-    select.focus();
-    expect(document.activeElement).toBe(select);
+    // The old pill rendered the label as visible text AND as a `title`
+    // attribute (for the overlay select's accessible name) — assert neither
+    // survives, not just the combobox role above.
+    expect(screen.queryByText(STATUS.label)).toBeNull();
+    expect(screen.queryByTitle(STATUS.label)).toBeNull();
   });
 
-  it("hides the decorative face from assistive tech so the status is not read twice", () => {
-    renderRoster({
-      creators: [stressCreator({ status: STATUS })],
-      statusOptions: [STATUS],
-      onStatusChange: vi.fn(),
-    });
-    const pill = screen.getByTitle(STATUS.label);
-    // The select above already announces the value.
-    expect(pill.closest("[aria-hidden]")).not.toBeNull();
-  });
-
-  it("still shows a face when no status is set, so the control is visible at all", () => {
+  it("never renders the 'No status' empty-state face either", () => {
     renderRoster({
       creators: [stressCreator({ status: null })],
-      statusOptions: [STATUS],
-      onStatusChange: vi.fn(),
     });
-    // Previously the bare select carried this text itself; with the select
-    // transparent, something visible must take its place or the affordance
-    // disappears entirely.
-    expect(screen.getAllByText("No status").length).toBeGreaterThan(0);
+    expect(screen.queryByText("No status")).toBeNull();
   });
 });
