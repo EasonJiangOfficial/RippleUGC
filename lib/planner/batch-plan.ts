@@ -226,9 +226,12 @@ export type BatchFailureCode =
    * {@link RETRYABLE_FAILURE_CODES}. The refusal carries the SERVER'S OWN
    * sentence, which is the only thing on screen that says what to change.
    *
-   * Emitted only by the batch POST flow (`lib/planner/batch-post-run.ts`) —
-   * batch PLANNING has no per-item server rules, because a targetless planner
-   * row cannot violate one.
+   * Used by the batch POST flow (`lib/planner/batch-post-run.ts`) for its
+   * per-item server rules (a disconnected account, incomplete platform
+   * settings). Batch PLANNING (`POST /api/posts/batch-plan`) picked up its
+   * OWN per-item rule 2026-08-14 — the accounts gate
+   * (lib/posts/require-linked-account-campaign.ts) — because a targetless
+   * planner row can still violate "no campaign has a connected account".
    */
   | "REFUSED"
   /** The creator pressed Stop. Not a failure; never auto-retried. */

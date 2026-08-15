@@ -26,6 +26,12 @@ import { excludeCommunityCampaigns } from "@/lib/campaign-categories";
 import { isOrgRootBrandCampaign } from "@/lib/campaigns/creator-scope";
 import { createScheduledPostRow } from "@/lib/scheduling/create";
 import { INITIAL_TOP_SORT_ORDER } from "@/lib/planner/sort-order";
+// The boolean check only — never `requireLinkedAccountCampaign`, which
+// imports `next/server`. This file's docblock says it is callable from the
+// worker (a separate Railway runtime, no Next.js), so pulling in a
+// Next-only module here would be a latent bundle break even though nothing
+// calls this specific function from there today.
+import { hasLinkedAccountCampaign } from "@/lib/posts/require-linked-account-campaign";
 
 /**
  * What one edit request costs, in credits.
@@ -448,13 +454,14 @@ export type AddToPlannerResult =
     }
   | {
       ok: false;
-      status: 400 | 404 | 409;
+      status: 400 | 403 | 404 | 409;
       reason:
         | "REQUEST_NOT_FOUND"
         | "NOT_DELIVERED"
         | "NO_DELIVERED_ASSET"
         | "CAMPAIGN_REQUIRED"
-        | "CAMPAIGN_NOT_FOUND";
+        | "CAMPAIGN_NOT_FOUND"
+        | "NO_LINKED_ACCOUNT_CAMPAIGN";
       message: string;
     };
 
@@ -701,6 +708,24 @@ export async function addDeliveredEditToPlanner(args: {
         // which is exactly what the flag means to every caller of it.
         return { ok: true, scheduledPostId: planned.id, created: false };
       }
+    }
+
+    // ⛳ THE ACCOUNTS GATE (owner, 2026-08-14) — see
+    // lib/posts/require-linked-account-campaign.ts. Placed HERE, after both
+    // idempotent-return branches above, not at the top of this function: an
+    // Add click that resolves to an EXISTING row (a replay, or an attach to
+    // a row the composer already created) is completing work that was
+    // already gated at ITS creation time, never a fresh creation this gate
+    // should touch. Only the branch below, which is about to mint a
+    // genuinely NEW ScheduledPost, is in scope.
+    if (!(await hasLinkedAccountCampaign(args.creatorUserId))) {
+      return {
+        ok: false,
+        status: 403,
+        reason: "NO_LINKED_ACCOUNT_CAMPAIGN",
+        message:
+          "You need a campaign with a connected account before you can plan or post. Set one up at /campaigns.",
+      };
     }
 
     const row = await createScheduledPostRow(
