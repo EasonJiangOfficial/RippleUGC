@@ -29,6 +29,7 @@ import {
   GraduationCap,
   LayoutDashboard,
   ListChecks,
+  Map as MapIcon,
   Settings as SettingsIcon,
   Store,
   UserCog,
@@ -72,10 +73,16 @@ const EDITOR_NAV = [
   // editor's own balance + payout destination + withdrawal ask. A SEPARATE
   // entry from the job board on purpose — see app/editor/earnings/page.tsx.
   { name: "Earnings", href: "/editor/earnings", icon: Wallet },
+  // Owner, verbatim: "For the roadmap allow me to change the editor roadmap
+  // and admin... this is for ripple editors obviously" — the same weeks/steps
+  // checklist brand/community leaders build, pointed at the platform org. See
+  // app/editor/roadmap/page.tsx.
+  { name: "Roadmap", href: "/editor/roadmap", icon: MapIcon },
   // Reference/onboarding material, not daily work — after every
-  // job-board/money entry. Built on v2/editor-course (commit 45372477) — that
-  // agent was correctly forbidden from touching this file, so the route
-  // existed with no nav entry until now.
+  // job-board/money entry (and after Roadmap, another reference entry), but
+  // still before Settings and the clients block. Built on v2/editor-course
+  // (commit 45372477) — that agent was correctly forbidden from touching
+  // this file, so the route existed with no nav entry until now.
   { name: "Course", href: "/editor/course", icon: GraduationCap },
   // LAST page link, deliberately: settings is meta to the workspace, not
   // reference material for it, so it goes after even Course — but still

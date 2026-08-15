@@ -4,6 +4,11 @@
  *  - GET /api/community/member/roadmap?communityId=<id>
  *
  * Membership-checked. Returns { roadmap: null } when no published roadmap exists.
+ *
+ * `allowPlatformEditor: true` (owner, editor roadmap): a no-op for every
+ * customer org — see `requireCommunityMember`'s doc comment — that admits an
+ * approved, active Ripple editor as a "member" of THE PLATFORM ORG only, so
+ * /editor/roadmap can reuse this exact route.
  */
 import { NextRequest, NextResponse } from "next/server";
 import { requireCommunityMember } from "@/lib/community/member-access";
@@ -15,7 +20,9 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ error: "communityId is required" }, { status: 400 });
   }
 
-  const { memberId, joinedAt, error } = await requireCommunityMember(communityId);
+  const { memberId, joinedAt, error } = await requireCommunityMember(communityId, {
+    allowPlatformEditor: true,
+  });
   if (error) return error;
 
   const roadmap = await getMemberRoadmapView(communityId, memberId, joinedAt);

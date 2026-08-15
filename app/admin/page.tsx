@@ -19,6 +19,7 @@ import {
   FileText,
   Film,
   GraduationCap,
+  Map as MapIcon,
 } from "lucide-react";
 import type {
   AdminStats,
@@ -40,6 +41,7 @@ import AdminSystemHealthTab from "./components/AdminSystemHealthTab";
 import AdminUltraTab from "./components/AdminUltraTab";
 import AdminEditorsTab from "./components/AdminEditorsTab";
 import AdminEditorCourseTab from "./components/AdminEditorCourseTab";
+import AdminEditorRoadmapTab from "./components/AdminEditorRoadmapTab";
 import { AdminNav, type AdminNavItem } from "./components/AdminNav";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
@@ -725,6 +727,8 @@ export default function AdminPage() {
     { id: "editors", label: "Editors", icon: Film },
     // Ripple's own editor-training course. The learner half is /editor/course.
     { id: "editor-course", label: "Editor Course", icon: GraduationCap },
+    // Ripple's own editor onboarding roadmap. The learner half is /editor/roadmap.
+    { id: "editor-roadmap", label: "Editor Roadmap", icon: MapIcon },
     {
       id: "system-health",
       label: "System Health",
@@ -846,6 +850,8 @@ export default function AdminPage() {
             <AdminEditorsTab />
           ) : activeTab === "editor-course" ? (
             <AdminEditorCourseTab />
+          ) : activeTab === "editor-roadmap" ? (
+            <AdminEditorRoadmapTab />
           ) : activeTab === "system-health" ? (
             <AdminSystemHealthTab />
           ) : null}
