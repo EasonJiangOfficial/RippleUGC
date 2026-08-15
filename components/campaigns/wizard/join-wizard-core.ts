@@ -39,6 +39,26 @@ import {
 } from "@/components/onboarding/wizard-core";
 import { CONNECT_ACCOUNTS_STEP } from "@/components/campaigns/wizard/create-wizard-core";
 
+// ─── Entry preview resilience ───────────────────────────────────────────────
+
+/**
+ * How long the entry preview fetch (GET /api/campaigns/joinable/[master]) may
+ * sit pending before the wizard gives up and treats it as an error.
+ *
+ * BUG THIS FIXES (owner report 2026-08-14): the preview fetch had no
+ * AbortController/timeout at all, and the old catch only handled a REJECTED
+ * or non-2xx fetch. A request that just hangs — never resolves, never
+ * rejects (a stalled connection, a dropped packet, a cold-start that never
+ * completes) — left `phase` at "loading" forever: an infinite spinner on
+ * "Loading the campaign…" with no error and no way out except abandoning the
+ * tab. This budget is generous (well past normal cold-start latency, mirrors
+ * the ~30s budget lib/admin/use-admin-impersonation.ts uses for the same
+ * class of problem) but finite, so the wizard always reaches a terminal
+ * state — see components/access/ImpersonationGuardStates.tsx for the sibling
+ * pattern this reuses (determinate wait, then an error card with Retry).
+ */
+export const PREVIEW_LOAD_TIMEOUT_MS = 20000;
+
 // ─── Where the join wizard starts ───────────────────────────────────────────
 
 /**

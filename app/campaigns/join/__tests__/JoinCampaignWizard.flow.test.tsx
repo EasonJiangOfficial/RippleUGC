@@ -19,8 +19,12 @@
  *     screen; preview 404 → inline error. FINISH plan-cap → capped screen.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, act } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { PREVIEW_LOAD_TIMEOUT_MS } from "@/components/campaigns/wizard/join-wizard-core";
+import { BOOSTED_CAMPAIGN_CREDITS_PER_MONTH } from "@/lib/plan/boosted-campaigns";
+import { PREMIUM_POST_CREDITS } from "@/lib/plan/max-benefits";
+import { PLAN_RAILS_SUMMARY } from "@/lib/plan-features";
 
 vi.mock("framer-motion", () => {
   const React = require("react");
@@ -169,6 +173,13 @@ function installFetch(
    * list, so each row carries the campaign it is already bound to.
    */
   accounts?: unknown,
+  /**
+   * When set, `/api/credits/balance` reports this plan so FulfilmentChoice
+   * can resolve real eligibility, and `POST /api/campaigns/<id>/boost`
+   * succeeds — the pair a BOOSTED-path test needs. Omit for tests that only
+   * ever choose Normal.
+   */
+  creditsPlan?: "PRO" | "MAX" | "LITE",
 ) {
   calls = [];
   vi.stubGlobal(
@@ -179,6 +190,9 @@ function installFetch(
       calls.push({ url, method, body });
       const mk = (r: Resp) =>
         ({ ok: r.ok, status: r.status, json: async () => r.body }) as Response;
+      if (url.endsWith("/boost") && method === "POST") {
+        return { ok: true, status: 200, json: async () => ({ ok: true }) } as Response;
+      }
       if (url.includes("/join") && method === "POST") return mk(finish);
       if (method === "GET" && url.includes("/api/campaigns/joinable/")) {
         return mk(preview);
@@ -190,7 +204,24 @@ function installFetch(
       ) {
         return { ok: true, status: 200, json: async () => accounts } as Response;
       }
-      return mk({ ok: true, status: 200, body: {} });
+      if (url === "/api/credits/balance" && creditsPlan) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            metered: creditsPlan !== "LITE",
+            plan: creditsPlan,
+            balanceCredits: 200,
+            monthlyAllotmentCredits: 90,
+            postCostCredits: 0,
+            editCostCredits: 4,
+            accountStatus: "ACTIVE",
+            currentCycleKey: null,
+            lowBalance: false,
+          }),
+        } as Response;
+      }
+      return { ok: true, status: 200, json: async () => ({}) } as Response;
     }) as unknown as typeof fetch,
   );
 }
@@ -312,6 +343,7 @@ describe("JoinCampaignWizard · CASE A brand replica (read-only 2-4, commit at f
     await screen.findByRole("heading", { name: /review & finish/i });
     expect(screen.getByText("$25/video · min 1K views")).toBeInTheDocument();
 
+    await user.click(screen.getByRole("radio", { name: /normal: auto-posting/i }));
     await user.click(screen.getByRole("button", { name: /go to campaign/i }));
     await waitFor(() =>
       expect(pushSpy).toHaveBeenCalledWith("/campaigns/replica-1"),
@@ -355,6 +387,7 @@ describe("JoinCampaignWizard · CASE A brand replica (read-only 2-4, commit at f
       screen.getByLabelText(/personal notes/i),
       "remember to post mornings",
     );
+    await user.click(screen.getByRole("radio", { name: /normal: auto-posting/i }));
     await user.click(screen.getByRole("button", { name: /go to campaign/i }));
 
     await waitFor(() =>
@@ -393,6 +426,7 @@ describe("JoinCampaignWizard · CASE A brand replica (read-only 2-4, commit at f
     await user.click(screen.getByRole("button", { name: /continue/i }));
     await screen.findByRole("heading", { name: /review & finish/i });
     await user.type(screen.getByLabelText(/personal notes/i), "note");
+    await user.click(screen.getByRole("radio", { name: /normal: auto-posting/i }));
     await user.click(screen.getByRole("button", { name: /go to campaign/i }));
 
     await waitFor(() =>
@@ -460,6 +494,7 @@ describe("JoinCampaignWizard · CASE B standalone replica (all editable, commit 
     expect(screen.getByText("3 videos / day")).toBeInTheDocument();
     expect(screen.getByText("$20/video")).toBeInTheDocument();
 
+    await user.click(screen.getByRole("radio", { name: /normal: auto-posting/i }));
     await user.click(screen.getByRole("button", { name: /go to campaign/i }));
     await waitFor(() =>
       expect(pushSpy).toHaveBeenCalledWith("/campaigns/replica-2"),
@@ -551,6 +586,7 @@ describe("JoinCampaignWizard · step-4 pay lanes are locked ONLY when a brand re
     await screen.findByRole("heading", { name: /connect accounts/i });
     await user.click(screen.getByRole("button", { name: /continue/i }));
     await screen.findByRole("heading", { name: /review & finish/i });
+    await user.click(screen.getByRole("radio", { name: /normal: auto-posting/i }));
     await user.click(screen.getByRole("button", { name: /go to campaign/i }));
   }
 
@@ -686,6 +722,7 @@ describe("JoinCampaignWizard · COMMUNITY-org master (brandId set, NOT sponsored
     await screen.findByRole("heading", { name: /connect accounts/i });
     await user.click(screen.getByRole("button", { name: /continue/i }));
     await screen.findByRole("heading", { name: /review & finish/i });
+    await user.click(screen.getByRole("radio", { name: /normal: auto-posting/i }));
     await user.click(screen.getByRole("button", { name: /go to campaign/i }));
 
     await waitFor(() =>
@@ -750,6 +787,7 @@ describe("JoinCampaignWizard · inline connect (step 5) round-trip + auto-attach
 
     await user.click(screen.getByRole("button", { name: /continue/i }));
     await screen.findByRole("heading", { name: /review & finish/i });
+    await user.click(screen.getByRole("radio", { name: /normal: auto-posting/i }));
     await user.click(screen.getByRole("button", { name: /go to campaign/i }));
 
     await waitFor(() =>
@@ -791,6 +829,7 @@ describe("JoinCampaignWizard · inline connect (step 5) round-trip + auto-attach
     await screen.findByRole("heading", { name: /connect accounts/i });
     await user.click(screen.getByRole("button", { name: /continue/i }));
     await screen.findByRole("heading", { name: /review & finish/i });
+    await user.click(screen.getByRole("radio", { name: /normal: auto-posting/i }));
     await user.click(screen.getByRole("button", { name: /go to campaign/i }));
 
     // The join SUCCEEDED (redirected to the campaign) and the bound-elsewhere
@@ -851,6 +890,7 @@ describe("JoinCampaignWizard · inline connect (step 5) round-trip + auto-attach
 
     await user.click(screen.getByRole("button", { name: /continue/i }));
     await screen.findByRole("heading", { name: /review & finish/i });
+    await user.click(screen.getByRole("radio", { name: /normal: auto-posting/i }));
     await user.click(screen.getByRole("button", { name: /go to campaign/i }));
 
     await waitFor(() => expect(pushSpy).toHaveBeenCalledTimes(1));
@@ -922,6 +962,85 @@ describe("JoinCampaignWizard · entry + finish failures", () => {
     expect(joinPostCalls()).toHaveLength(0);
   });
 
+  // Owner report 2026-08-14: joining a campaign hung on "Loading the
+  // campaign…" forever, no error, no way out. Root cause: the preview fetch
+  // had no timeout, and any throw outside the narrow try/catch left `phase`
+  // stuck at "loading". These two tests pin the fix: a fetch that REJECTS (or
+  // hangs past the timeout budget) must reach a real ERROR state — never an
+  // eternal spinner — and Retry must recover.
+  it("preview fetch REJECTS (network failure) → reaches an ERROR state (never stuck on the spinner), and Retry recovers", async () => {
+    setMaster("master-a");
+    let previewCallCount = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: RequestInit) => {
+        const method = init?.method ?? "GET";
+        if (method === "GET" && url.includes("/api/campaigns/joinable/")) {
+          previewCallCount += 1;
+          if (previewCallCount === 1) {
+            throw new TypeError("Failed to fetch");
+          }
+          const preview = brandPreview();
+          return {
+            ok: preview.ok,
+            status: preview.status,
+            json: async () => preview.body,
+          } as Response;
+        }
+        return { ok: true, status: 200, json: async () => ({}) } as Response;
+      }) as unknown as typeof fetch,
+    );
+    const user = userEvent.setup();
+    render(<JoinCampaignWizardPage />);
+
+    // Reaches a real error state — never the eternal "Loading the campaign…" spinner.
+    await screen.findByText(/couldn't join/i);
+    expect(screen.queryByText(/loading the campaign/i)).not.toBeInTheDocument();
+    expect(screen.getByText(/couldn't reach the server/i)).toBeInTheDocument();
+
+    // Retry re-issues the preview fetch; the second attempt succeeds and opens the wizard.
+    await user.click(screen.getByRole("button", { name: /^retry$/i }));
+    await screen.findByRole("heading", { name: /default hashtags/i });
+    expect(previewCallCount).toBe(2);
+  });
+
+  it("preview fetch that HANGS (never resolves, never rejects) times out into an ERROR state instead of an eternal spinner", async () => {
+    setMaster("master-a");
+    vi.useFakeTimers();
+    try {
+      vi.stubGlobal(
+        "fetch",
+        vi.fn((_url: string, init?: RequestInit) => {
+          // Simulates a stalled connection: the promise never settles unless
+          // the AbortController's signal fires.
+          return new Promise<Response>((_resolve, reject) => {
+            init?.signal?.addEventListener("abort", () => {
+              reject(new DOMException("Aborted", "AbortError"));
+            });
+          });
+        }) as unknown as typeof fetch,
+      );
+      render(<JoinCampaignWizardPage />);
+
+      // Still within budget — must still be showing the determinate wait state.
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(PREVIEW_LOAD_TIMEOUT_MS - 1000);
+      });
+      expect(screen.getByText(/loading the campaign/i)).toBeInTheDocument();
+
+      // Crossing the timeout budget aborts the hung fetch and reaches a terminal error.
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(2000);
+      });
+      expect(
+        screen.getByText(/timed out waiting for the campaign to load/i),
+      ).toBeInTheDocument();
+      expect(screen.queryByText(/loading the campaign/i)).not.toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("FINISH plan-cap (403 upgradeRequired) → capped screen after the commit attempt", async () => {
     setMaster("master-a");
     installFetch(brandPreview(), {
@@ -942,6 +1061,7 @@ describe("JoinCampaignWizard · entry + finish failures", () => {
     await screen.findByRole("heading", { name: /connect accounts/i });
     await user.click(screen.getByRole("button", { name: /continue/i }));
     await screen.findByRole("heading", { name: /review & finish/i });
+    await user.click(screen.getByRole("radio", { name: /normal: auto-posting/i }));
     await user.click(screen.getByRole("button", { name: /go to campaign/i }));
 
     await screen.findByText(/campaign limit reached/i);
@@ -1001,6 +1121,7 @@ describe("JoinCampaignWizard · step 5 sends the accounts the joiner PICKED", ()
     );
     await user.click(screen.getByRole("button", { name: /continue/i }));
     await screen.findByRole("heading", { name: /review & finish/i });
+    await user.click(screen.getByRole("radio", { name: /normal: auto-posting/i }));
     await user.click(screen.getByRole("button", { name: /go to campaign/i }));
 
     await waitFor(() => expect(joinPostCalls()).toHaveLength(1));
@@ -1023,9 +1144,99 @@ describe("JoinCampaignWizard · step 5 sends the accounts the joiner PICKED", ()
     expect(screen.queryByText("Attaches on finish")).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: /continue/i }));
     await screen.findByRole("heading", { name: /review & finish/i });
+    await user.click(screen.getByRole("radio", { name: /normal: auto-posting/i }));
     await user.click(screen.getByRole("button", { name: /go to campaign/i }));
 
     await waitFor(() => expect(joinPostCalls()).toHaveLength(1));
     expect(joinPostCalls()[0].body?.connectedAccountIds).toEqual([]);
+  });
+});
+
+/** Walk the minimal (CASE A, step 1 skipped) path from entry to Review. */
+async function walkJoinToReview(user: ReturnType<typeof userEvent.setup>) {
+  await screen.findByRole("heading", { name: /default hashtags/i });
+  await user.click(screen.getByRole("button", { name: /continue/i }));
+  await screen.findByRole("heading", { name: /daily video limit/i });
+  await user.click(screen.getByRole("button", { name: /continue/i }));
+  await screen.findByRole("heading", { name: /pay structure/i });
+  await user.click(screen.getByRole("button", { name: /continue/i }));
+  await screen.findByRole("heading", { name: /connect accounts/i });
+  await user.click(screen.getByRole("button", { name: /continue/i }));
+  await screen.findByRole("heading", { name: /review & finish/i });
+}
+
+describe("JoinCampaignWizard · normal vs boosted choice (owner, 2026-08-14)", () => {
+  it("Finish is disabled until a fulfilment is chosen, and explains the two rails in the owner's exact words", async () => {
+    setMaster("master-a");
+    installFetch(brandPreview(), FINISH_OK("replica-1"), undefined, "PRO");
+    const user = userEvent.setup();
+    render(<JoinCampaignWizardPage />);
+    await walkJoinToReview(user);
+
+    expect(screen.getByRole("radio", { name: /normal: auto-posting/i })).not.toBeChecked();
+    await waitFor(() =>
+      expect(
+        screen.getByRole("radio", { name: /boosted: auto-posting and auto-warmup/i }),
+      ).not.toBeChecked(),
+    );
+    expect(screen.getByRole("button", { name: /go to campaign/i })).toBeDisabled();
+    expect(screen.getByText(PLAN_RAILS_SUMMARY)).toBeInTheDocument();
+
+    await user.click(screen.getByRole("radio", { name: /normal: auto-posting/i }));
+    expect(screen.getByRole("button", { name: /go to campaign/i })).toBeEnabled();
+  });
+
+  it("the boosted price shown is read from the rate constants, not a hardcoded literal", async () => {
+    setMaster("master-a");
+    installFetch(brandPreview(), FINISH_OK("replica-1"), undefined, "PRO");
+    const user = userEvent.setup();
+    render(<JoinCampaignWizardPage />);
+    await walkJoinToReview(user);
+
+    const price = await screen.findByTestId("boosted-price");
+    expect(price.textContent).toContain(String(BOOSTED_CAMPAIGN_CREDITS_PER_MONTH));
+    expect(price.textContent).toContain(
+      `$${BOOSTED_CAMPAIGN_CREDITS_PER_MONTH.toFixed(2)}`,
+    );
+    expect(price.textContent).toContain(String(PREMIUM_POST_CREDITS));
+    expect(price.textContent).toContain(`$${PREMIUM_POST_CREDITS.toFixed(2)}`);
+  });
+
+  it("choosing Boosted charges through POST /api/campaigns/[id]/boost after the join commits, then navigates", async () => {
+    setMaster("master-a");
+    installFetch(brandPreview(), FINISH_OK("replica-1"), undefined, "PRO");
+    const user = userEvent.setup();
+    render(<JoinCampaignWizardPage />);
+    await walkJoinToReview(user);
+
+    await screen.findByTestId("boosted-price");
+    await user.click(
+      screen.getByRole("radio", { name: /boosted: auto-posting and auto-warmup/i }),
+    );
+    await user.click(screen.getByRole("button", { name: /go to campaign/i }));
+
+    await waitFor(() =>
+      expect(pushSpy).toHaveBeenCalledWith("/campaigns/replica-1"),
+    );
+    const boostCalls = calls.filter(
+      (c) => c.url === "/api/campaigns/replica-1/boost" && c.method === "POST",
+    );
+    expect(boostCalls).toHaveLength(1);
+    // The join commit happened first — the boost targets the campaign that
+    // already exists, never fired speculatively before it.
+    expect(joinPostCalls()).toHaveLength(1);
+  });
+
+  it("a plan that cannot boost (LITE) shows why, and Boosted stays unselectable", async () => {
+    setMaster("master-a");
+    installFetch(brandPreview(), FINISH_OK("replica-1"), undefined, "LITE");
+    const user = userEvent.setup();
+    render(<JoinCampaignWizardPage />);
+    await walkJoinToReview(user);
+
+    expect(await screen.findByTestId("boosted-ineligible")).toBeInTheDocument();
+    expect(
+      screen.getByRole("radio", { name: /boosted: auto-posting and auto-warmup/i }),
+    ).toBeDisabled();
   });
 });

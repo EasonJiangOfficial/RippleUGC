@@ -12,6 +12,9 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { BOOSTED_CAMPAIGN_CREDITS_PER_MONTH } from "@/lib/plan/boosted-campaigns";
+import { PREMIUM_POST_CREDITS } from "@/lib/plan/max-benefits";
+import { PLAN_RAILS_SUMMARY } from "@/lib/plan-features";
 
 // Strip animation so AnimatePresence step transitions mount synchronously.
 vi.mock("framer-motion", () => {
@@ -108,7 +111,14 @@ function baseCampaign(): Record<string, unknown> {
   };
 }
 
-function installFetch() {
+/**
+ * @param creditsPlan When set, `/api/credits/balance` reports this plan
+ *   (metered PRO/MAX or unmetered otherwise) so FulfilmentChoice can resolve
+ *   real eligibility instead of the default "plan unknown" state, and
+ *   `POST /api/campaigns/new1/boost` succeeds — the pair a BOOSTED-path test
+ *   needs. Omit for tests that only ever choose Normal.
+ */
+function installFetch(creditsPlan?: "PRO" | "MAX" | "LITE") {
   store = baseCampaign();
   calls = [];
   vi.stubGlobal(
@@ -134,6 +144,30 @@ function installFetch() {
       if (url === "/api/campaigns/new1" && method === "PATCH") {
         store = { ...store, ...body };
         return { ok: true, status: 200, json: async () => ({ ...store }) } as Response;
+      }
+      if (url === "/api/credits/balance" && creditsPlan) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            metered: creditsPlan !== "LITE",
+            plan: creditsPlan,
+            balanceCredits: 200,
+            monthlyAllotmentCredits: 90,
+            postCostCredits: 0,
+            editCostCredits: 4,
+            accountStatus: "ACTIVE",
+            currentCycleKey: null,
+            lowBalance: false,
+          }),
+        } as Response;
+      }
+      if (url === "/api/campaigns/new1/boost" && method === "POST") {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ ok: true, campaignId: "new1", chargeCredits: 50 }),
+        } as Response;
       }
       return { ok: true, status: 200, json: async () => ({}) } as Response;
     }) as unknown as typeof fetch,
@@ -206,6 +240,7 @@ describe("CreateCampaignWizard · driver flow", () => {
     expect(screen.getByText("3 videos / day")).toBeInTheDocument();
     expect(screen.getByText("No pay set yet")).toBeInTheDocument();
 
+    await user.click(screen.getByRole("radio", { name: /normal: auto-posting/i }));
     await user.click(screen.getByRole("button", { name: /go to campaign/i }));
     expect(pushSpy).toHaveBeenCalledWith("/campaigns/new1");
 
@@ -237,5 +272,103 @@ describe("CreateCampaignWizard · driver flow", () => {
     // No draft row exists yet, so there is nothing to keep/discard and no POST.
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     expect(calls.filter((c) => c.method === "POST")).toHaveLength(0);
+  });
+});
+
+/** Walk the minimal path from Step 1 to the Review step. */
+async function walkToReview(user: ReturnType<typeof userEvent.setup>) {
+  await screen.findByRole("heading", { name: /create your campaign/i });
+  await user.type(screen.getByLabelText(/campaign name/i), "Study");
+  await user.click(screen.getByRole("button", { name: /create campaign/i }));
+  await screen.findByRole("heading", { name: /default hashtags/i });
+  await user.click(screen.getByRole("button", { name: /continue/i }));
+  await screen.findByRole("heading", { name: /daily video limit/i });
+  await user.click(screen.getByRole("button", { name: /continue/i }));
+  await screen.findByText("pay-continue");
+  await user.click(screen.getByText("pay-continue"));
+  await screen.findByText("accounts-continue");
+  await user.click(screen.getByText("accounts-continue"));
+  await screen.findByRole("heading", { name: /review & finish/i });
+}
+
+describe("CreateCampaignWizard · normal vs boosted choice (owner, 2026-08-14)", () => {
+  beforeEach(() => {
+    vi.restoreAllMocks();
+    pushSpy.mockReset();
+    window.localStorage.clear();
+  });
+
+  it("Finish is disabled until a fulfilment is chosen, and explains the two rails in the owner's exact words", async () => {
+    installFetch("PRO");
+    const user = userEvent.setup();
+    render(<CreateCampaignWizardPage />);
+    await walkToReview(user);
+
+    // Neither radio pre-selected — a silent default would pick one for a
+    // creator who never chose, and Normal vs Boosted is a real money decision.
+    expect(screen.getByRole("radio", { name: /normal: auto-posting/i })).not.toBeChecked();
+    await waitFor(() =>
+      expect(
+        screen.getByRole("radio", { name: /boosted: auto-posting and auto-warmup/i }),
+      ).not.toBeChecked(),
+    );
+    expect(screen.getByRole("button", { name: /go to campaign/i })).toBeDisabled();
+
+    // The posting-vs-warmup explanation is the SAME sentence every other
+    // pricing surface renders — imported, never retyped.
+    expect(screen.getByText(PLAN_RAILS_SUMMARY)).toBeInTheDocument();
+
+    await user.click(screen.getByRole("radio", { name: /normal: auto-posting/i }));
+    expect(screen.getByRole("button", { name: /go to campaign/i })).toBeEnabled();
+  });
+
+  it("the boosted price shown is read from the rate constants, not a hardcoded literal", async () => {
+    installFetch("PRO");
+    const user = userEvent.setup();
+    render(<CreateCampaignWizardPage />);
+    await walkToReview(user);
+
+    const price = await screen.findByTestId("boosted-price");
+    // Assert against the CONSTANTS (lib/credits/rates.ts via
+    // lib/plan/boosted-campaigns.ts + lib/plan/max-benefits.ts) — if the rate
+    // table ever changes, this test must change with it, not silently pass a
+    // number that drifted from what actually gets charged.
+    expect(price.textContent).toContain(String(BOOSTED_CAMPAIGN_CREDITS_PER_MONTH));
+    expect(price.textContent).toContain(
+      `$${BOOSTED_CAMPAIGN_CREDITS_PER_MONTH.toFixed(2)}`,
+    );
+    expect(price.textContent).toContain(String(PREMIUM_POST_CREDITS));
+    expect(price.textContent).toContain(`$${PREMIUM_POST_CREDITS.toFixed(2)}`);
+  });
+
+  it("choosing Boosted charges through POST /api/campaigns/[id]/boost — the SAME route BoostCampaignPanel uses — before navigating", async () => {
+    installFetch("PRO");
+    const user = userEvent.setup();
+    render(<CreateCampaignWizardPage />);
+    await walkToReview(user);
+
+    await screen.findByTestId("boosted-price");
+    await user.click(
+      screen.getByRole("radio", { name: /boosted: auto-posting and auto-warmup/i }),
+    );
+    await user.click(screen.getByRole("button", { name: /go to campaign/i }));
+
+    await waitFor(() => expect(pushSpy).toHaveBeenCalledWith("/campaigns/new1"));
+    const boostCalls = calls.filter(
+      (c) => c.url === "/api/campaigns/new1/boost" && c.method === "POST",
+    );
+    expect(boostCalls).toHaveLength(1);
+  });
+
+  it("a plan that cannot boost (LITE) shows why, and Boosted stays unselectable", async () => {
+    installFetch("LITE");
+    const user = userEvent.setup();
+    render(<CreateCampaignWizardPage />);
+    await walkToReview(user);
+
+    expect(await screen.findByTestId("boosted-ineligible")).toBeInTheDocument();
+    expect(
+      screen.getByRole("radio", { name: /boosted: auto-posting and auto-warmup/i }),
+    ).toBeDisabled();
   });
 });

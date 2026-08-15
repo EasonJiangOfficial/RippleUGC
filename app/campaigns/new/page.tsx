@@ -49,6 +49,7 @@ import {
   clearCreateDraft,
   resolveResumeStep,
 } from "@/components/campaigns/wizard/create-wizard-core";
+import type { FulfilmentValue } from "@/components/campaigns/wizard/FulfilmentChoice";
 
 /** Pull a human-readable message out of an API error payload. */
 function apiErrorMessage(data: unknown, fallback: string): string {
@@ -75,6 +76,13 @@ export default function CreateCampaignWizardPage() {
   const [showExitConfirm, setShowExitConfirm] = useState(false);
   const [discarding, setDiscarding] = useState(false);
   const [discardError, setDiscardError] = useState<string | null>(null);
+  // Normal-vs-boosted, chosen on the Review step. `null` until the creator
+  // picks — Finish is disabled until then (see StepReview's primaryDisabled).
+  const [fulfilment, setFulfilment] = useState<FulfilmentValue | null>(null);
+  // A finish-time boost-charge failure. The campaign itself already exists
+  // (created at Step 1) — this never blocks navigating to it, only reports
+  // that the BOOST specifically didn't take, with a way to retry or skip it.
+  const [boostError, setBoostError] = useState<string | null>(null);
 
   // Mount: resume a saved draft if one exists AND still belongs to the user;
   // otherwise gate a fresh start behind the plan cap (same predicate the
@@ -181,11 +189,51 @@ export default function CreateCampaignWizardPage() {
   );
 
   const handleFinish = useCallback(() => {
-    if (finishing || !campaign) return;
+    if (finishing || !campaign || !fulfilment) return;
     setFinishing(true);
+    setBoostError(null);
+    void (async () => {
+      // BOOSTED chosen → apply it through the SAME route BoostCampaignPanel
+      // uses (POST /api/campaigns/[id]/boost) so this reuses the one place
+      // that actually charges credits, rather than re-deriving the charge
+      // here. A failure never strands the campaign: it already exists as
+      // NORMAL, so we surface the error and let the creator retry from here
+      // or finish anyway (boosting stays available later from the campaign
+      // page's BoostCampaignPanel).
+      if (fulfilment === "BOOSTED") {
+        try {
+          const res = await fetch(`/api/campaigns/${campaign.id}/boost`, {
+            method: "POST",
+          });
+          const body: unknown = await res.json().catch(() => null);
+          if (!res.ok) {
+            setFinishing(false);
+            setBoostError(
+              apiErrorMessage(body, "Couldn't boost this campaign."),
+            );
+            return;
+          }
+        } catch {
+          setFinishing(false);
+          setBoostError(
+            "Couldn't reach the server to boost this campaign. Check your connection and try again.",
+          );
+          return;
+        }
+      }
+      clearCreateDraft();
+      router.push(`/campaigns/${campaign.id}`);
+    })();
+  }, [finishing, campaign, fulfilment, router]);
+
+  // "Finish anyway" from the boost-failure state: keep the campaign NORMAL
+  // and navigate — boosting stays reachable later from the campaign page.
+  const handleSkipBoostAndFinish = useCallback(() => {
+    if (!campaign) return;
+    setBoostError(null);
     clearCreateDraft();
     router.push(`/campaigns/${campaign.id}`);
-  }, [finishing, campaign, router]);
+  }, [campaign, router]);
 
   // Cancel is an explicit choice ONLY once a draft row exists; before Step 1
   // creates anything there is nothing to keep or discard, so just leave.
@@ -315,6 +363,10 @@ export default function CreateCampaignWizardPage() {
             onFinish={handleFinish}
             onBack={() => goToStep(5)}
             finishing={finishing}
+            fulfilment={fulfilment}
+            onFulfilmentChange={setFulfilment}
+            boostError={boostError}
+            onSkipBoost={handleSkipBoostAndFinish}
           />
         )}
         {step > 1 && !campaign && (

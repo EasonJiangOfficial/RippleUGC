@@ -248,6 +248,7 @@ describe("CreateCampaignWizard · abandonment cluster", () => {
     render(<CreateCampaignWizardPage />);
     await screen.findByRole("heading", { name: /review & finish/i });
 
+    await userEvent.click(screen.getByRole("radio", { name: /normal: auto-posting/i }));
     await userEvent.click(screen.getByRole("button", { name: /go to campaign/i }));
     expect(pushSpy).toHaveBeenCalledWith("/campaigns/existing1");
     expect(rawDraft()).toBeNull();
