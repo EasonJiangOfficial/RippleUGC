@@ -49,7 +49,7 @@ import {
 } from "lucide-react";
 import { useInView } from "framer-motion";
 import { Toggle } from "@/components/ui/Toggle";
-import { PRICING, DAYS_PER_MONTH, computePlanEarnings, formatHours, vidsForPrice, formatPrice, ANNUAL_MONTHS_FREE, PLAN_LANDING_INCLUDED, PLAN_LANDING_NOT_INCLUDED_LITE, PLAN_CARD_TAGLINES, PLAN_RAILS_SUMMARY } from "@/lib/pricing-display";
+import { PRICING, DAYS_PER_MONTH, computePlanEarnings, formatHours, vidsForPrice, formatPrice, ANNUAL_DISCOUNT_PERCENT_MAX, PLAN_LANDING_INCLUDED, PLAN_LANDING_NOT_INCLUDED_LITE, PLAN_CARD_TAGLINES, PLAN_RAILS_SUMMARY } from "@/lib/pricing-display";
 import { PlanEarningsBadge } from "@/components/pricing/PlanEarningsBadge";
 import { EarningsFlow } from "@/components/pricing/EarningsFlow";
 
@@ -2556,7 +2556,7 @@ export default function LandingPage() {
           />
           <span className={`text-sm font-medium ${yearly ? "text-themed" : "text-themed-muted"}`}>
             Yearly
-            <span className="ml-1.5 text-xs text-[var(--color-success)] font-semibold">{ANNUAL_MONTHS_FREE} months free</span>
+            <span className="ml-1.5 text-xs text-[var(--color-success)] font-semibold">save up to {ANNUAL_DISCOUNT_PERCENT_MAX}%</span>
           </span>
         </div>
 
@@ -2684,7 +2684,7 @@ export default function LandingPage() {
                 <span className="text-themed-muted">${formatPrice(yearly ? PRICING[card.key].yearlyMonthly : PRICING[card.key].monthly)}/mo</span>
                 <span className="text-themed-dim" aria-hidden="true">&middot;</span>
                 {yearly ? (
-                  <span className="text-[var(--color-success)]">${PRICING[card.key].yearlyTotal.toLocaleString("en-US")}/year billed annually</span>
+                  <span className="text-[var(--color-success)]">${PRICING[card.key].yearlyTotal.toLocaleString("en-US")}/year billed annually &middot; {PRICING[card.key].annualDiscountPercent}% off</span>
                 ) : (
                   <span className="text-themed-dim">Billed monthly</span>
                 )}

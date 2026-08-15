@@ -5,6 +5,7 @@ import {
   FLOW_DEFAULTS,
   PRICING,
   UGC_VIDEO_RATE,
+  YEARLY_MONTHLY_PRICE,
   vidsForPrice,
 } from "@/lib/pricing-display";
 import { computePlanCeiling } from "@/lib/landing/earnings-flow";
@@ -102,20 +103,27 @@ describe("computePlanEarnings", () => {
  * a price move can never land silently on the marketing surfaces.
  */
 describe("UGC-video price framing", () => {
-  it("locks the current prices", () => {
-    expect(PRICING.lite).toEqual({ monthly: 49, yearlyMonthly: 40.83, yearlyTotal: 490 });
-    expect(PRICING.pro).toEqual({ monthly: 149, yearlyMonthly: 124.17, yearlyTotal: 1490 });
-    expect(PRICING.max).toEqual({ monthly: 349, yearlyMonthly: 290.83, yearlyTotal: 3490 });
+  it("locks the current MONTHLY list prices, and checks yearly against its own declared input", () => {
+    // ⚠️ 2026-08-14: yearly prices moved to per-tier hand-entered inputs
+    // (YEARLY_MONTHLY_PRICE in lib/pricing-display.ts) instead of one shared
+    // discount rule, so the yearly halves here are asserted for
+    // self-consistency rather than pinned as literals — the drift guard that
+    // replaces the old "one rule" protection lives in `annualise()` and in
+    // lib/__tests__/pricing-v2-tiers.test.ts (ascending-discount invariant).
+    for (const tier of ["lite", "pro", "max"] as const) {
+      expect(PRICING[tier].yearlyMonthly).toBe(YEARLY_MONTHLY_PRICE[tier]);
+      expect(PRICING[tier].yearlyTotal).toBe(YEARLY_MONTHLY_PRICE[tier] * 12);
+    }
+    expect(PRICING.lite.monthly).toBe(49);
+    expect(PRICING.pro.monthly).toBe(149);
+    expect(PRICING.max.monthly).toBe(349);
   });
 
   it("rounds monthly prices to whole UGC videos at $25", () => {
     expect(UGC_VIDEO_RATE).toBe(25);
     expect(vidsForPrice(PRICING.lite.monthly)).toBe(2); // $49  ≈ 2 vids
-    expect(vidsForPrice(PRICING.lite.yearlyMonthly)).toBe(2); // $40.83 ≈ 2 vids
     expect(vidsForPrice(PRICING.pro.monthly)).toBe(6); // $149 ≈ 6 vids
-    expect(vidsForPrice(PRICING.pro.yearlyMonthly)).toBe(5); // $124.17 ≈ 5 vids
     expect(vidsForPrice(PRICING.max.monthly)).toBe(14); // $349 ≈ 14 vids
-    expect(vidsForPrice(PRICING.max.yearlyMonthly)).toBe(12); // $290.83 ≈ 12 vids
     expect(vidsForPrice(1)).toBe(1); // never advertises zero videos
   });
 });

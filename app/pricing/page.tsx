@@ -13,7 +13,7 @@ import {
   UGC_VIDEO_RATE,
   vidsForPrice,
   formatPrice,
-  ANNUAL_MONTHS_FREE,
+  ANNUAL_DISCOUNT_PERCENT_MAX,
   type SoldTier,
 } from "@/lib/pricing-display";
 import { PlanEarningsBadge } from "@/components/pricing/PlanEarningsBadge";
@@ -150,7 +150,7 @@ export default function PricingPage() {
           >
             Yearly
             <span className="ml-1.5 font-mono text-micro uppercase text-[var(--color-success)]">
-              {ANNUAL_MONTHS_FREE} months free
+              save up to {ANNUAL_DISCOUNT_PERCENT_MAX}%
             </span>
           </span>
         </div>
@@ -213,7 +213,7 @@ export default function PricingPage() {
                       <span className="nums">
                         ${price.yearlyTotal.toLocaleString("en-US")}
                       </span>
-                      /year billed annually
+                      /year billed annually &middot; {price.annualDiscountPercent}% off
                     </p>
                   ) : (
                     <p className="mt-1 text-body-sm text-themed-dim">

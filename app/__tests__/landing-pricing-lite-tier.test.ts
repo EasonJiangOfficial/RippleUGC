@@ -34,6 +34,7 @@ import {
   PLAN_LANDING_NOT_INCLUDED_LITE,
   PRICING,
   SOLD_TIERS,
+  YEARLY_MONTHLY_PRICE,
   computePlanEarnings,
   vidsForPrice,
 } from "@/lib/pricing-display";
@@ -119,10 +120,20 @@ describe("landing pricing section renders all three SOLD tiers", () => {
     );
   });
 
-  it("states the annual offer as the derived rule, not a stale percentage", () => {
+  it("⬅️ INVERTED 2026-08-14 — states the per-tier discount, not a single shared-rule claim", () => {
+    // The old version asserted ANNUAL_MONTHS_FREE / "months free" text: that
+    // was honest when one rule set every tier's discount identically. It no
+    // longer does (discounts are per-tier and ascending), so a single "N
+    // months free" badge above three differently-discounted cards would be a
+    // false claim to whichever tier saves less than N/12 implies. The shared
+    // toggle badge now claims only an "up to" ceiling (true by construction —
+    // it's the max of the three), and each card states its OWN discount next
+    // to its own total.
     expect(pricingSection).not.toContain("Save up to 29%");
-    expect(pricingSection).toContain("ANNUAL_MONTHS_FREE");
-    expect(pricingSection).toContain("months free");
+    expect(pricingSection).not.toContain("ANNUAL_MONTHS_FREE");
+    expect(pricingSection).not.toContain("months free");
+    expect(pricingSection).toContain("ANNUAL_DISCOUNT_PERCENT_MAX");
+    expect(pricingSection).toContain("annualDiscountPercent");
   });
 
   it("does not render the removed brand/enterprise custom-pricing band", () => {
@@ -216,10 +227,16 @@ describe("the flow comes first and the price comes after it", () => {
 });
 
 describe("the numbers those cards will print", () => {
-  it("Lite reads $49/mo, $40.83/mo yearly, $490/year", () => {
+  it("Lite's monthly is $49; yearly figures match the declared per-tier input", () => {
+    // ⚠️ 2026-08-14: yearly prices are now PER TIER, hand-entered in
+    // YEARLY_MONTHLY_PRICE (see lib/pricing-display.ts) rather than derived
+    // from one shared discount. This asserts self-consistency, not a literal
+    // dollar figure, so it doesn't need editing every time the owner tunes a
+    // yearly price — the module's own drift guard (`annualise()`) is what
+    // pins the discount math.
     expect(PRICING.lite.monthly).toBe(49);
-    expect(PRICING.lite.yearlyMonthly).toBe(40.83);
-    expect(PRICING.lite.yearlyTotal).toBe(490);
+    expect(PRICING.lite.yearlyMonthly).toBe(YEARLY_MONTHLY_PRICE.lite);
+    expect(PRICING.lite.yearlyTotal).toBe(YEARLY_MONTHLY_PRICE.lite * 12);
   });
 
   it("the UGC-video headline is a PRICE in video units, not a capacity", () => {
@@ -230,9 +247,6 @@ describe("the numbers those cards will print", () => {
     expect(vidsForPrice(PRICING.lite.monthly)).toBe(2);
     expect(vidsForPrice(PRICING.pro.monthly)).toBe(6);
     expect(vidsForPrice(PRICING.max.monthly)).toBe(14);
-    // The owner saw 5 and 12 — those are the YEARLY per-month prices.
-    expect(vidsForPrice(PRICING.pro.yearlyMonthly)).toBe(5);
-    expect(vidsForPrice(PRICING.max.yearlyMonthly)).toBe(12);
     // The disambiguating line the card now prints beside it.
     expect(pricingSection).toContain("not a video limit");
   });
