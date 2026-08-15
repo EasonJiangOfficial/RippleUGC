@@ -29,6 +29,7 @@ import {
   GraduationCap,
   LayoutDashboard,
   ListChecks,
+  Map as MapIcon,
   Store,
   UserCog,
   Wallet,
@@ -71,6 +72,11 @@ const EDITOR_NAV = [
   // editor's own balance + payout destination + withdrawal ask. A SEPARATE
   // entry from the job board on purpose — see app/editor/earnings/page.tsx.
   { name: "Earnings", href: "/editor/earnings", icon: Wallet },
+  // Owner, verbatim: "For the roadmap allow me to change the editor roadmap
+  // and admin... this is for ripple editors obviously" — the same weeks/steps
+  // checklist brand/community leaders build, pointed at the platform org. See
+  // app/editor/roadmap/page.tsx.
+  { name: "Roadmap", href: "/editor/roadmap", icon: MapIcon },
   // LAST page link, deliberately: reference/onboarding material, not daily
   // work — after every job-board/money entry, but still before the clients
   // block (assigneeNavPosition="bottom" below renders that after ALL of

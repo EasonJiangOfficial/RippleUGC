@@ -52,7 +52,13 @@ async function postHandler(
   // the step exists+published), without ever proving they belong to the org.
   // requireCommunityMember must run first so a non-member gets the SAME
   // rejection regardless of the org's Features toggle.
-  const { memberId, error } = await requireCommunityMember(step.roadmap.brandId);
+  //
+  // `allowPlatformEditor: true` (owner, editor roadmap): a no-op for every
+  // customer org (see the option's doc comment) — admits an approved, active
+  // Ripple editor to check off steps on THE PLATFORM ORG's roadmap only.
+  const { memberId, error } = await requireCommunityMember(step.roadmap.brandId, {
+    allowPlatformEditor: true,
+  });
   if (error) return error;
 
   // Roadmap MASTER toggle (Settings → Features): disabled ⇒ creators lose

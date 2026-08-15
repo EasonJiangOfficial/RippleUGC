@@ -102,6 +102,19 @@ describe("EditorLayout", () => {
     ).toBeTruthy();
   });
 
+  it("adds a Roadmap link (owner: editor roadmap in admin) pointing at /editor/roadmap", () => {
+    render(
+      <EditorLayout>
+        <div>child</div>
+      </EditorLayout>,
+    );
+
+    expect(screen.getByRole("link", { name: "Roadmap" })).toHaveAttribute(
+      "href",
+      "/editor/roadmap",
+    );
+  });
+
   // Owner, verbatim: "for the editor tag in nav bar it's on mobile view with
   // the hamburger menu where it's not showing up". This proves the EDITOR
   // layout actually PASSES a mobile-bar badge into WorkspaceShell — the DOM

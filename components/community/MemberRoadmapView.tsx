@@ -183,7 +183,23 @@ function lessonsGateOutstanding(step: Step): boolean {
  *  rejection a stale/racing client would hit. */
 const LESSONS_GATE_REASON = "Finish every linked lesson before you can check this off.";
 
-export function MemberRoadmapView({ communityId }: { communityId: string }) {
+export interface MemberRoadmapViewProps {
+  communityId: string;
+  /**
+   * Build the URL a lesson deep-link navigates to. Defaults to the
+   * COMMUNITY/BRAND context — same page, `?tab=course&lesson=<id>`
+   * (`CommunityMemberTabs` syncs its tab from `?tab`; `MemberCourseView`
+   * selects the lesson from `?lesson`).
+   *
+   * Lifted out (rather than forked into a second component) for the EDITOR
+   * context (`app/editor/roadmap/page.tsx`), where Roadmap and Course are
+   * separate routes, not tabs on one page — that context passes
+   * `(lessonId) => \`/editor/course?lesson=${lessonId}\`` instead.
+   */
+  lessonHref?: (lessonId: string) => string;
+}
+
+export function MemberRoadmapView({ communityId, lessonHref }: MemberRoadmapViewProps) {
   const [steps, setSteps] = useState<Step[] | null>(null);
   const [title, setTitle] = useState("Roadmap");
   const [loading, setLoading] = useState(true);
@@ -196,11 +212,10 @@ export function MemberRoadmapView({ communityId }: { communityId: string }) {
   const [fieldErrors, setFieldErrors] = useState<Record<string, Record<string, string>>>({});
   const [submittingStep, setSubmittingStep] = useState<string | null>(null);
 
-  // Deep-link a lesson into the Course tab with that lesson pre-selected.
-  // CommunityMemberTabs syncs its tab from `?tab`; MemberCourseView selects the
-  // lesson from `?lesson`.
+  // Deep-link a lesson into the Course surface with that lesson pre-selected.
+  // See `lessonHref` on the props above for why this is overridable.
   function openLesson(lessonId: string) {
-    router.push(`${pathname}?tab=course&lesson=${lessonId}`);
+    router.push(lessonHref ? lessonHref(lessonId) : `${pathname}?tab=course&lesson=${lessonId}`);
   }
 
   async function reload() {

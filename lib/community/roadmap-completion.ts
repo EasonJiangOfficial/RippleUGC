@@ -175,14 +175,23 @@ export async function recordRoadmapCompletion(
       // ROADMAP_FIELD_MAPPINGS in roadmap-step-fields.ts): an EMAIL-typed
       // field can never carry a mapping other than NONE, so this loop can
       // never reach a User.email write.
+      //
+      // updateMany (not update): a Ripple EDITOR completing a mapped field on
+      // the platform org's roadmap (editor roadmap, owner ask) has no
+      // BrandMembership row at all — a single `.update()` on a missing unique
+      // row THROWS (P2025) and would 500 the whole completion. `updateMany`
+      // silently affects zero rows instead, which is exactly the D5-style
+      // "no strand" contract every other gate in this file already uses (see
+      // `roadmapInactiveAlertedAt` below) — a real member's single row is
+      // still updated identically either way.
       if (f.mapping === "PORTFOLIO_URL") {
-        await tx.brandMembership.update({
-          where: { brandId_creatorId: { brandId, creatorId: memberId } },
+        await tx.brandMembership.updateMany({
+          where: { brandId, creatorId: memberId },
           data: { portfolioUrl: value },
         });
       } else if (f.mapping === "PHONE") {
-        await tx.brandMembership.update({
-          where: { brandId_creatorId: { brandId, creatorId: memberId } },
+        await tx.brandMembership.updateMany({
+          where: { brandId, creatorId: memberId },
           data: { phone: value },
         });
       }
