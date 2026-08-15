@@ -53,6 +53,7 @@ import type { PrismaTx } from "@/lib/credits/tx";
 // no trial, and the plan is a hardcoded MAX — so the tier-level question is the
 // right one there. Every REAL user goes through `isCreditMeteredUser`.
 import { isCreditMeteredPlan, isCreditMeteredUser } from "@/lib/credits/plans";
+import { offerBoostedSlotPickerIfNewlyEntitled } from "@/lib/plan/boosted-slot-picker";
 import { isEditingSurfaceHiddenForPlan } from "@/lib/editor/editing-surface";
 
 /**
@@ -1131,6 +1132,14 @@ export async function getPlanStatus(userId: string) {
     trialDecisionMade: user.trialDecisionMade,
   });
 
+  const creditMetered = isCreditMeteredUser({ ...user, plan });
+
+  // Best-effort, one-time "you have free boosted campaign slots" nudge — see
+  // lib/plan/boosted-slot-picker.ts for the three trigger cases (legacy
+  // upgrade, legacy trial grant, new trial signup) this single call covers.
+  // Never throws; a hiccup here must not break plan status.
+  await offerBoostedSlotPickerIfNewlyEntitled(userId, plan, creditMetered);
+
   return {
     plan,
     storedPlan: user.plan,
@@ -1153,7 +1162,7 @@ export async function getPlanStatus(userId: string) {
     // line, the editing panel), so getting it right here is what makes a
     // trialing account credit-INVISIBLE everywhere at once rather than in five
     // separately-remembered places.
-    creditMetered: isCreditMeteredUser({ ...user, plan }),
+    creditMetered,
     // ADMIN is unmetered because it is never charged (see
     // app/api/credits/balance/route.ts). Surfaced separately from
     // `creditMetered` so the create page can mount the credit card for an

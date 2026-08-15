@@ -1,0 +1,317 @@
+"use client";
+
+/**
+ * /campaigns/boosted-picker — the one-time "you have free boosted campaign
+ * slots, pick which campaigns get them" screen.
+ *
+ * Reached from the notification `lib/plan/boosted-slot-picker.ts` writes the
+ * moment an account's boosted-campaign entitlement is real (a legacy upgrade,
+ * a legacy trial grant, or a new trial signup) — see that module's header.
+ * This page is NEVER a blocking gate: there is no redirect that forces a
+ * visit here, and "Skip for now" leaves every campaign exactly as it was
+ * (NORMAL, by the `Campaign.fulfilment` column's own default — nothing to
+ * write). The page stays reachable by direct navigation at any time
+ * afterward; only the ONE-TIME notification nudge does not repeat.
+ *
+ * Every number here is a courtesy copy of what `GET /api/campaigns/boosted-picker`
+ * says — the SERVER re-derives the real entitlement and refuses a selection
+ * beyond it, so this page cannot itself grant anything by being wrong.
+ *
+ * Selecting a campaign here does NOT put it on the partner rail immediately
+ * in the sense of accounts being connected: boosted campaigns are
+ * ADMIN-CONNECTED (`lib/creator/partner-call.ts`), so the real next step is
+ * booking the partner call, which is what the confirmation state below says.
+ */
+import { useCallback, useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
+import { Zap, Check, ArrowRight } from "lucide-react";
+
+import { Button } from "@/components/ui/Button";
+import { RippleLoader } from "@/components/shadcn/ripple-loader";
+import { PARTNER_CALL_SURFACE_PATH } from "@/lib/creator/partner-call";
+
+interface PickerCampaign {
+  id: string;
+  name: string;
+  color: string | null;
+  boosted: boolean;
+}
+
+interface PickerData {
+  available: boolean;
+  eligible: boolean;
+  entitledCount: number;
+  campaigns: PickerCampaign[];
+}
+
+const CARD = "surface-card";
+const MICRO = "font-mono text-micro uppercase text-themed-muted";
+
+export default function BoostedSlotPickerPage() {
+  const router = useRouter();
+  const [data, setData] = useState<PickerData | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [submitting, setSubmitting] = useState(false);
+  const [submitError, setSubmitError] = useState<string | null>(null);
+  const [confirmedCount, setConfirmedCount] = useState<number | null>(null);
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    setLoadError(null);
+    try {
+      const res = await fetch("/api/campaigns/boosted-picker", { cache: "no-store" });
+      if (!res.ok) throw new Error(`status ${res.status}`);
+      const body: PickerData = await res.json();
+      setData(body);
+    } catch (err) {
+      setLoadError(err instanceof Error ? err.message : "Could not load your campaigns.");
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  const limit = data?.entitledCount ?? 0;
+  const normalCampaigns = (data?.campaigns ?? []).filter((c) => !c.boosted);
+  const alreadyBoosted = (data?.campaigns ?? []).filter((c) => c.boosted);
+
+  const toggle = useCallback(
+    (id: string) => {
+      setSubmitError(null);
+      setSelected((prev) => {
+        const next = new Set(prev);
+        if (next.has(id)) {
+          next.delete(id);
+        } else {
+          if (next.size >= limit) return prev; // capped at the real allowance
+          next.add(id);
+        }
+        return next;
+      });
+    },
+    [limit],
+  );
+
+  const submit = useCallback(
+    async (ids: string[]) => {
+      setSubmitting(true);
+      setSubmitError(null);
+      try {
+        const res = await fetch("/api/campaigns/boosted-picker", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ boostIds: ids }),
+        });
+        const body = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          setSubmitError(body?.error || "Could not save your choice. Please try again.");
+          return;
+        }
+        setConfirmedCount(ids.length);
+      } catch {
+        setSubmitError("Could not save your choice. Please try again.");
+      } finally {
+        setSubmitting(false);
+      }
+    },
+    [],
+  );
+
+  if (loading) {
+    return (
+      <div className="flex min-h-[50vh] items-center justify-center">
+        <RippleLoader variant="drop" />
+      </div>
+    );
+  }
+
+  if (loadError || !data) {
+    return (
+      <div className="flex min-h-[50vh] flex-col items-center justify-center gap-4 px-4 text-center">
+        <p className="text-body-sm text-themed-muted">
+          We couldn&apos;t load your campaigns. {loadError}
+        </p>
+        <Button variant="secondary" size="sm" onClick={() => void load()}>
+          Try again
+        </Button>
+      </div>
+    );
+  }
+
+  // The confirmation state — always says the honest next step (the partner
+  // call), never implies accounts are connected yet.
+  if (confirmedCount !== null) {
+    return (
+      <div className="mx-auto max-w-xl px-4 py-16">
+        <div className={`${CARD} space-y-4 p-6 text-center`}>
+          <Check className="mx-auto h-6 w-6 text-[var(--color-primary)]" aria-hidden="true" />
+          <h1 className="text-heading-3 text-themed">
+            {confirmedCount === 0
+              ? "No changes made"
+              : `${confirmedCount} campaign${confirmedCount === 1 ? "" : "s"} boosted`}
+          </h1>
+          <p className="text-body-sm text-themed-muted">
+            {confirmedCount === 0 ? (
+              "Every campaign is still on normal API posting. You can boost a campaign any time from its own page."
+            ) : (
+              <>
+                Boosted campaigns run on the partner rail, and the partner needs
+                to log into the accounts you want posting there. Book your
+                partner call to get those accounts connected. Nothing posts on
+                the partner rail until that happens.
+              </>
+            )}
+          </p>
+          <div className="flex flex-wrap justify-center gap-2 pt-2">
+            {confirmedCount > 0 && (
+              <Button size="sm" onClick={() => router.push(PARTNER_CALL_SURFACE_PATH)}>
+                Book your partner call
+                <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+              </Button>
+            )}
+            <Button size="sm" variant="secondary" onClick={() => router.push("/campaigns")}>
+              Go to campaigns
+            </Button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (!data.available) {
+    return (
+      <div className="mx-auto max-w-xl px-4 py-16 text-center">
+        <p className="text-body-sm text-themed-muted">
+          Boosted campaigns are not switched on for this environment yet.
+        </p>
+      </div>
+    );
+  }
+
+  if (!data.eligible || limit === 0) {
+    return (
+      <div className="mx-auto max-w-xl px-4 py-16 text-center">
+        <p className="text-body-sm text-themed-muted">
+          Your plan doesn&apos;t include any free boosted campaigns. Upgrade to
+          Pro or Max to get one included, or boost a campaign for 50 credits a
+          month from its own page.
+        </p>
+      </div>
+    );
+  }
+
+  const keepCount = selected.size;
+
+  return (
+    <div className="mx-auto max-w-2xl px-4 py-10">
+      <div className="mb-6">
+        <p className={MICRO}>Included with your plan</p>
+        <h1 className="mt-1 flex items-center gap-2 text-heading-2 text-themed">
+          <Zap className="h-5 w-5 text-[var(--color-primary)]" aria-hidden="true" />
+          {limit} free boosted {limit === 1 ? "campaign" : "campaigns"}
+        </h1>
+        <p className="mt-2 text-body-sm text-themed-muted">
+          Boosted campaigns are warmed up and posted by hand on the partner
+          rail, at no extra cost up to your plan&apos;s included count. Pick up
+          to {limit} of your campaigns below, or skip this and decide later
+          from any campaign&apos;s own page.
+        </p>
+      </div>
+
+      {submitError && (
+        <p className="mb-4 border border-[var(--color-danger)] p-3 text-body-sm text-[var(--color-danger)]">
+          {submitError}
+        </p>
+      )}
+
+      {normalCampaigns.length === 0 ? (
+        <div className={`${CARD} p-5 text-body-sm text-themed-muted`}>
+          {alreadyBoosted.length > 0
+            ? "Every one of your campaigns is already boosted."
+            : "You don't have any campaigns yet. Create one, then come back here to make it boosted, or boost it directly from its own page once it exists."}
+        </div>
+      ) : (
+        <div className="mb-6 flex flex-col gap-2">
+          {normalCampaigns.map((c) => {
+            const isSelected = selected.has(c.id);
+            const atCap = !isSelected && keepCount >= limit;
+            return (
+              <button
+                key={c.id}
+                type="button"
+                onClick={() => toggle(c.id)}
+                disabled={atCap}
+                aria-pressed={isSelected}
+                className={[
+                  CARD,
+                  "flex w-full items-center gap-3 p-4 text-left transition-colors duration-state ease-state",
+                  isSelected
+                    ? "border-[var(--color-primary)] shadow-[inset_2px_0_0_var(--color-primary)]"
+                    : atCap
+                      ? "opacity-40"
+                      : "hover:bg-[var(--surface-hover)]",
+                ].join(" ")}
+              >
+                <span
+                  aria-hidden="true"
+                  className={[
+                    "flex h-5 w-5 shrink-0 items-center justify-center border",
+                    isSelected
+                      ? "border-[var(--color-primary)] bg-[var(--color-primary)] text-[var(--surface)]"
+                      : "border-[var(--border-strong)]",
+                  ].join(" ")}
+                >
+                  {isSelected && <Check className="h-3.5 w-3.5" />}
+                </span>
+                <span
+                  aria-hidden="true"
+                  className="h-2.5 w-2.5 shrink-0"
+                  style={{ backgroundColor: c.color ?? "var(--color-primary)" }}
+                />
+                <span className="min-w-0 flex-1 truncate text-body-sm text-themed">
+                  {c.name}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      )}
+
+      {alreadyBoosted.length > 0 && (
+        <p className="mb-6 text-body-sm text-themed-muted">
+          {alreadyBoosted.length} campaign{alreadyBoosted.length === 1 ? "" : "s"} already
+          boosted: {alreadyBoosted.map((c) => c.name).join(", ")}.
+        </p>
+      )}
+
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <span className={MICRO}>
+          {keepCount} of {limit} selected
+        </span>
+        <div className="flex gap-2">
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={() => void submit([])}
+            isLoading={submitting}
+          >
+            Skip for now
+          </Button>
+          <Button
+            size="sm"
+            onClick={() => void submit(Array.from(selected))}
+            isLoading={submitting}
+            disabled={keepCount === 0}
+          >
+            Boost {keepCount || ""} and continue
+          </Button>
+        </div>
+      </div>
+    </div>
+  );
+}
