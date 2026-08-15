@@ -1,7 +1,7 @@
 /**
  * Client-safe creator onboarding roadmap helpers (no Prisma / plan server deps).
  */
-import { ACCOUNTS_SURFACE_PATH } from "@/lib/accounts-surface";
+import { ACCOUNTS_SURFACE_PATH, ACCOUNTS_SURFACE_PATHNAME } from "@/lib/accounts-surface";
 import {
   PARTNER_CALL_STEP_TITLE,
   PARTNER_CALL_SURFACE_PATH,
@@ -160,6 +160,19 @@ export interface CreatorOnboardingRoadmap {
    * absent gate as "all good".
    */
   discord?: CreatorDiscordJoinGateView;
+  /**
+   * THE EFFECTIVE ROUTE GATING for this creator — the code table with the
+   * admin's configuration merged in and validated.
+   *
+   * It rides on the roadmap rather than being read from module scope because
+   * it is now per-deployment CONFIGURATION, and module scope is shared across
+   * requests on the server. Every surface that locks a nav item already
+   * receives this object (or its `steps`), so passing `roadmap.navRules`
+   * alongside is what makes an admin's change apply in the sidebar, the tools
+   * hub, the accounts modal and the server-side page guard at the same instant
+   * rather than in three of the four.
+   */
+  navRules: CreatorNavRules;
 }
 
 /**
@@ -499,6 +512,13 @@ export function buildCreatorOnboardingRoadmap(
   // never leave the percentage disagreeing with what the creator sees.
   const steps = applyCreatorRoadmapOverrides(baseSteps, overrides);
 
+  // Route gating resolves AFTER the step overrides, because the cycle check
+  // reads each step's EFFECTIVE href — an admin who repoints a step's link has
+  // moved the very edge that decides whether the gating is a trap. Anything
+  // unsafe is dropped here and the code table stands in, so a bad stored
+  // configuration degrades to today's rules instead of walling creators out.
+  const { rules: navRules } = resolveCreatorNavRules(overrides?.navRules, steps);
+
   // COUNTABLE = neither skipped (does not apply) nor optional (applies, but is
   // encouraged rather than required). See `CreatorOnboardingStep.optional`.
   const countable = steps.filter((s) => !s.skipped && s.optional !== true);
@@ -537,6 +557,7 @@ export function buildCreatorOnboardingRoadmap(
     // attempt to widen this a compile error.
     requiresDrive: false,
     driveLinked: signals.driveLinked === true,
+    navRules,
     effectivePlan,
     ...(signals.discord ? { discord: signals.discord } : {}),
   };
@@ -644,6 +665,220 @@ const NAV_RULES: Record<string, CreatorOnboardingStepId | readonly CreatorOnboar
   // and the page it points to now unlock at the same moment.
   "/dashboard": "plan",
 };
+
+/** Route → the ordered step ids that must be satisfied before it opens. */
+export type CreatorNavRules = Record<string, CreatorOnboardingStepId[]>;
+
+/** The code table, normalised so every value is an array. */
+export function defaultCreatorNavRules(): CreatorNavRules {
+  return Object.fromEntries(
+    Object.entries(NAV_RULES).map(([route, need]) => [
+      route,
+      typeof need === "string" ? [need] : [...need],
+    ]),
+  );
+}
+
+/**
+ * Routes an admin may NEVER gate, because gating one is unrecoverable without
+ * a database edit.
+ *
+ * Owner 2026-08-15 asked to choose which features are gated. This is the set
+ * that choice cannot reach, and every entry is an ESCAPE HATCH — the ways a
+ * creator gets help, changes their plan, or reaches the product at all:
+ *
+ *   · `ACCOUNTS_SURFACE_PATHNAME` ("/posts/create") is the page every creator
+ *     lands on after login (`resolveLoginRedirect`). Gating it is a total
+ *     lockout in one click. DERIVED from the constant rather than typed out,
+ *     and note it is a DIFFERENT key from `ACCOUNTS_SURFACE_PATH`
+ *     ("/posts/create?accounts=1") — rule lookup is exact-string, so the
+ *     accounts MODAL stays gateable while the page under it cannot be.
+ *   · `DISCORD_SETTINGS_PATH` / `PARTNER_CALL_SURFACE_PATH` (both "/settings")
+ *     is the account settings page AND the destination of two roadmap steps.
+ *     Gating it would make those steps uncompletable. DERIVED from both.
+ *   · "/pricing" and "/pricing/decide" are how a creator changes or recovers a
+ *     plan. A creator locked out of billing cannot buy their way out of the
+ *     lock either. Not derivable from anything today, so pinned by a guard
+ *     test that both pages still exist on disk.
+ *
+ * Not listed because they are not routes and so cannot be gated at all: Log
+ * Out (`fullLogout`), Manage Subscription (a POST to the Stripe portal), and
+ * help/support (a widget mounted on every page, not a destination).
+ */
+export const CREATOR_UNGATEABLE_PATHS: readonly string[] = [
+  ACCOUNTS_SURFACE_PATHNAME,
+  DISCORD_SETTINGS_PATH,
+  PARTNER_CALL_SURFACE_PATH,
+  "/pricing",
+  "/pricing/decide",
+];
+
+/**
+ * The features an admin may put behind a step, with the name they are called
+ * in the product.
+ *
+ * This is the CATALOGUE the authoring screen offers, not the enforcement — the
+ * enforcement is `resolveCreatorNavRules`, which refuses anything unsafe no
+ * matter where it came from. It is a written list because the labels have to
+ * match the sidebar wording an admin recognises, and the sidebar is a client
+ * component this module must not import. What is NOT written by hand is its
+ * correctness: a guard test asserts every `NAV_RULES` key appears here (so a
+ * route that is gated today can always be found and ungated) and that nothing
+ * here is in `CREATOR_UNGATEABLE_PATHS`.
+ */
+export const CREATOR_GATEABLE_ROUTES: ReadonlyArray<{ href: string; label: string }> = [
+  { href: ACCOUNTS_SURFACE_PATH, label: "Connect accounts panel" },
+  { href: "/inspiration", label: "Inspiration" },
+  { href: "/auto-edit", label: "Editing" },
+  { href: "/dashboard", label: "Analytics" },
+  { href: "/dashboard/portfolio", label: "Portfolio" },
+  { href: "/finances", label: "Finances" },
+  { href: "/referrals", label: "Referrals" },
+  { href: "/tools", label: "Tools" },
+  { href: "/video-feedback", label: "AI video feedback" },
+];
+
+export interface CreatorNavRuleViolation {
+  route: string;
+  reason: "ungateable" | "unknown-step" | "cycle";
+  /** One sentence an admin can act on. */
+  detail: string;
+}
+
+/**
+ * Merge the admin's route gating over the code table, DROPPING anything unsafe.
+ *
+ * Returns the table to actually enforce plus the reasons anything was refused,
+ * so the write path can show them and the read path can ignore them. One
+ * function for both on purpose: the rules the admin is told are unsafe and the
+ * rules the product refuses to apply can then never be two different sets.
+ *
+ * ═══ THE THREE REFUSALS ═════════════════════════════════════════════════════
+ *
+ * 1. UNGATEABLE ROUTE — see `CREATOR_UNGATEABLE_PATHS`.
+ *
+ * 2. UNKNOWN STEP — a route may only wait on a step that exists in this build.
+ *    An unknown id can never be satisfied, and `navLockStep` fails OPEN on a
+ *    missing step, so storing one would produce a rule that silently does
+ *    nothing. Refusing is more honest than a gate that quietly is not one.
+ *
+ * 3. CYCLE — and this is the one that actually prevents a mass lockout.
+ *    Build a graph over steps: an edge S1 → S2 whenever reaching S1's own
+ *    destination requires S2 first. A cycle in that graph is a set of steps no
+ *    creator can ever start, and therefore a permanent wall for everyone at
+ *    once. Acyclicity is exactly the property "from a brand-new account, there
+ *    is SOME order in which every step can be completed", which is the
+ *    guarantee asked for, and it subsumes the obvious case of a route gated on
+ *    the very step whose call to action points at it (a self-loop).
+ *
+ *    A cycle is a property of the WHOLE table, not of one entry, so it cannot
+ *    be untangled by dropping one rule and guessing which. Any cycle discards
+ *    EVERY admin entry and falls back to the code table, which is known good.
+ *
+ * ⚠️ WHAT IS NOT A REFUSAL: gating a route that happens to be a step's
+ * destination. That is legitimate and already shipping — the accounts modal is
+ * a step href and is gated on three other steps. Only a CYCLE makes it a trap.
+ */
+export function resolveCreatorNavRules(
+  proposed: Record<string, string[]> | undefined,
+  steps: readonly CreatorOnboardingStep[],
+): { rules: CreatorNavRules; violations: CreatorNavRuleViolation[] } {
+  const rules = defaultCreatorNavRules();
+  const violations: CreatorNavRuleViolation[] = [];
+  if (!proposed || Object.keys(proposed).length === 0) return { rules, violations };
+
+  const knownIds = new Set<string>(steps.map((s) => s.id));
+  const accepted: CreatorNavRules = {};
+
+  for (const [route, ids] of Object.entries(proposed)) {
+    if (CREATOR_UNGATEABLE_PATHS.includes(route)) {
+      violations.push({
+        route,
+        reason: "ungateable",
+        detail: `${route} must stay reachable, so it cannot be gated. A creator locked out of it has no way back in.`,
+      });
+      continue;
+    }
+    const unknown = ids.filter((id) => !knownIds.has(id));
+    if (unknown.length > 0) {
+      violations.push({
+        route,
+        reason: "unknown-step",
+        detail: `${route} names a step that does not exist: ${unknown.join(", ")}.`,
+      });
+      continue;
+    }
+    accepted[route] = ids as CreatorOnboardingStepId[];
+  }
+
+  for (const [route, ids] of Object.entries(accepted)) rules[route] = ids;
+
+  const cycle = findNavRuleCycle(rules, steps);
+  if (cycle !== null) {
+    violations.push({
+      route: cycle.route,
+      reason: "cycle",
+      detail: `This would trap every creator: ${cycle.path.join(" needs ")} needs ${cycle.path[0]} again. Nobody could finish any of them.`,
+    });
+    // Discard the whole admin table — see the docblock.
+    return { rules: defaultCreatorNavRules(), violations };
+  }
+
+  return { rules, violations };
+}
+
+/**
+ * The first cycle in "to do step X you must first satisfy step Y", or null.
+ *
+ * Y comes from the rules on X's OWN destination: if a creator cannot reach the
+ * page a step sends them to, they cannot do the step. Steps the code has
+ * already SATISFIED for everyone (skipped on this deployment) are not edges —
+ * `stepSatisfied` treats them as met, so they gate nothing and cannot be part
+ * of a deadlock.
+ */
+function findNavRuleCycle(
+  rules: CreatorNavRules,
+  steps: readonly CreatorOnboardingStep[],
+): { route: string; path: string[] } | null {
+  // Keyed by plain `string`: the walk visits ids that came out of a stored
+  // blob, so it must be able to ask about an id this build does not have.
+  const hrefOf = new Map<string, string>(steps.map((s) => [s.id, s.href]));
+  const blockers = (id: string): string[] => {
+    const href = hrefOf.get(id);
+    if (href === undefined) return [];
+    return (rules[href] ?? []).filter((needed) => {
+      const step = steps.find((s) => s.id === needed);
+      // An already-satisfied step is not a prerequisite anyone can be stuck on.
+      return step !== undefined && !(step.skipped || step.optional === true);
+    });
+  };
+
+  const state = new Map<string, "open" | "done">();
+  const stack: string[] = [];
+
+  const walk = (id: string): { route: string; path: string[] } | null => {
+    if (state.get(id) === "done") return null;
+    if (state.get(id) === "open") {
+      const from = stack.indexOf(id);
+      return { route: hrefOf.get(id) ?? id, path: [...stack.slice(from), id] };
+    }
+    state.set(id, "open");
+    stack.push(id);
+    for (const next of blockers(id)) {
+      const found = walk(next);
+      if (found !== null) return found;
+    }
+    stack.pop();
+    state.set(id, "done");
+    return null;
+  };
+
+  for (const step of steps) {
+    const found = walk(step.id);
+    if (found !== null) return found;
+  }
+  return null;
+}
 
 /**
  * A step counts as satisfied when it is done, not applicable, or OPTIONAL.
@@ -792,9 +1027,22 @@ export function creatorRoadmapStepDefaults(): CreatorOnboardingStep[] {
 export function navLockStep(
   href: string,
   steps: CreatorOnboardingStep[],
+  /**
+   * The EFFECTIVE rule table — `roadmap.navRules`, which is the code table with
+   * the admin's route gating merged in and validated.
+   *
+   * OPTIONAL, and absent means the CODE table. That keeps every fixture,
+   * harness and hand-built step array behaving exactly as it did, and it is the
+   * safe direction: a caller that forgets gets today's shipping rules, never no
+   * rules at all. Production callers must pass it or an admin's change silently
+   * fails to apply on that surface — pinned by
+   * `lib/creator/__tests__/nav-rule-consumers.test.ts`, which reads the tree.
+   */
+  rules?: CreatorNavRules,
 ): CreatorOnboardingStep | null {
-  const need = NAV_RULES[href];
-  if (!need) return null;
+  const table = rules ?? NAV_RULES;
+  const need = table[href];
+  if (!need || (Array.isArray(need) && need.length === 0)) return null;
   const required = typeof need === "string" ? [need] : need;
   for (const id of required) {
     const step = steps.find((s) => s.id === id);
@@ -806,8 +1054,12 @@ export function navLockStep(
   return null;
 }
 
-export function isNavUnlocked(href: string, steps: CreatorOnboardingStep[]): boolean {
-  return navLockStep(href, steps) === null;
+export function isNavUnlocked(
+  href: string,
+  steps: CreatorOnboardingStep[],
+  rules?: CreatorNavRules,
+): boolean {
+  return navLockStep(href, steps, rules) === null;
 }
 
 /**
@@ -819,8 +1071,12 @@ export function isNavUnlocked(href: string, steps: CreatorOnboardingStep[]): boo
  * a parallel locked check — there is exactly one rule table (NAV_RULES) and
  * exactly one place that reads it for both the boolean and the copy.
  */
-export function navLockReason(href: string, steps: CreatorOnboardingStep[]): string | null {
-  const step = navLockStep(href, steps);
+export function navLockReason(
+  href: string,
+  steps: CreatorOnboardingStep[],
+  rules?: CreatorNavRules,
+): string | null {
+  const step = navLockStep(href, steps, rules);
   return step === null ? null : `Locked: ${step.title} to unlock`;
 }
 

@@ -102,6 +102,28 @@ export interface CreatorRoadmapOverrides {
    */
   order?: string[];
   steps?: Record<string, CreatorRoadmapStepOverride>;
+  /**
+   * WHICH FEATURES ARE GATED BEHIND WHICH STEPS (owner 2026-08-15: *"on the
+   * creator roadmap I should be able to put features that are gated until
+   * certain tasks are complete"*).
+   *
+   * Route pathname → the step ids that must be satisfied before a creator may
+   * reach it. An entry REPLACES the code rule for that route; an empty array
+   * means "no longer gated"; a route with no entry keeps its code default. So
+   * an empty `navRules` is today's behaviour exactly.
+   *
+   * ⚠️ THIS IS THE ONE PIECE OF BEHAVIOUR AN ADMIN CAN CHANGE, AND IT IS THE
+   * DANGEROUS ONE. A bad mapping locks every creator out of the product at
+   * once, instantly, with no deploy to roll back. It is admissible only
+   * because it is validated before it is stored AND again when it is read —
+   * see `validateCreatorNavRules` in onboarding-roadmap-shared.ts for the
+   * three refusals (ungateable route, unknown step, cycle) and why acyclicity
+   * is what actually prevents a lockout.
+   *
+   * ⚠️ IT STILL DOES NOT INVENT STEPS OR DECIDE WHEN ONE IS DONE. Admin picks
+   * WHICH existing steps gate WHICH routes. Every predicate stays in code.
+   */
+  navRules?: Record<string, string[]>;
 }
 
 /**
@@ -187,7 +209,63 @@ export function parseCreatorRoadmapOverrides(raw: unknown): CreatorRoadmapOverri
     if (Object.keys(steps).length > 0) out.steps = steps;
   }
 
+  const rawRules = input.navRules;
+  if (typeof rawRules === "object" && rawRules !== null && !Array.isArray(rawRules)) {
+    const rules: Record<string, string[]> = {};
+    for (const [route, value] of Object.entries(rawRules as Record<string, unknown>)) {
+      if (!isSafeRoadmapHref(route)) continue;
+      if (!Array.isArray(value)) continue;
+      // De-duped and order-stable. Order matters downstream: `navLockStep`
+      // returns the FIRST unmet prerequisite, so the creator is told about the
+      // earliest thing they can act on.
+      const seen = new Set<string>();
+      const ids: string[] = [];
+      for (const id of value) {
+        if (typeof id !== "string" || id.length === 0 || seen.has(id)) continue;
+        seen.add(id);
+        ids.push(id);
+      }
+      // An EMPTY array is meaningful and must survive: it is how an admin says
+      // "this route is no longer gated", which is different from "no entry".
+      rules[route.trim()] = ids;
+    }
+    if (Object.keys(rules).length > 0) out.navRules = rules;
+  }
+
   return out;
+}
+
+/** Recursively sort object keys so two equal values serialise identically. */
+function sortKeys(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(sortKeys);
+  if (typeof value !== "object" || value === null) return value;
+  const input = value as Record<string, unknown>;
+  return Object.fromEntries(
+    Object.keys(input)
+      .sort()
+      .map((k) => [k, sortKeys(input[k])]),
+  );
+}
+
+/**
+ * A stable string identifying the MEANING of an override blob — the optimistic
+ * concurrency token for the admin write path.
+ *
+ * The blob is replaced WHOLE (that is the only way an absent key can mean
+ * "reset"), which means a save is only as trustworthy as the read it was built
+ * on. The admin tab sends back the blob it read; the server fingerprints that
+ * and the current stored value and refuses the write when they differ. So a
+ * save built on a FAILED read, or on a tab opened before someone else saved,
+ * is caught instead of silently winning.
+ *
+ * ⚠️ IT COMPARES MEANING, NOT BYTES, and that is load-bearing. Both sides go
+ * through `parseCreatorRoadmapOverrides` first and then get their keys sorted,
+ * so a round trip that reorders keys or carries junk the parser drops does NOT
+ * raise a false conflict. A concurrency check that cries wolf gets worked
+ * around, and then it is protecting nothing.
+ */
+export function creatorRoadmapOverridesFingerprint(raw: unknown): string {
+  return JSON.stringify(sortKeys(parseCreatorRoadmapOverrides(raw)));
 }
 
 /** Narrow helper for surfaces that only care about one step's override. */

@@ -93,12 +93,16 @@ export function CreatorToolsHub() {
 
   const tabUnlocked = useMemo(() => {
     const steps = roadmap?.steps ?? [];
+    // The EFFECTIVE table (code rules + the admin's route gating). Undefined
+    // while the roadmap loads ⇒ the code rules, the same fail-safe direction
+    // the empty `steps` above already takes.
+    const rules = roadmap?.navRules;
     return {
-      accounts: isNavUnlocked(TAB_UNLOCK_HREF.accounts, steps),
-      portfolio: isNavUnlocked(TAB_UNLOCK_HREF.portfolio, steps),
-      feedback: isNavUnlocked(TAB_UNLOCK_HREF.feedback, steps),
+      accounts: isNavUnlocked(TAB_UNLOCK_HREF.accounts, steps, rules),
+      portfolio: isNavUnlocked(TAB_UNLOCK_HREF.portfolio, steps, rules),
+      feedback: isNavUnlocked(TAB_UNLOCK_HREF.feedback, steps, rules),
     };
-  }, [roadmap?.steps]);
+  }, [roadmap?.steps, roadmap?.navRules]);
 
   const nextStep = roadmap?.nextStep;
 

@@ -62,6 +62,7 @@ import { JoinDiscordCard } from "@/components/layout/JoinDiscordCard";
 import { useCreatorOnboardingRoadmap } from "@/components/creator/useCreatorOnboardingRoadmap";
 import {
   navLockReason,
+  type CreatorNavRules,
   type CreatorOnboardingStep,
 } from "@/lib/creator/onboarding-roadmap-shared";
 import {
@@ -184,9 +185,13 @@ type CreatorNavItem = {
 function applyOnboardingLock(
   item: CreatorNavItem,
   steps: CreatorOnboardingStep[] | undefined,
+  // The EFFECTIVE table (code rules + the admin's route gating). Undefined
+  // while the roadmap loads, which falls back to the code rules — the same
+  // fail-safe direction as `steps` being undefined just below.
+  rules: CreatorNavRules | undefined,
 ): CreatorNavItem {
   if (!steps) return item;
-  const reason = navLockReason(item.href, steps);
+  const reason = navLockReason(item.href, steps, rules);
   if (!reason) return item;
   return { ...item, locked: true, lockReason: reason };
 }
@@ -633,7 +638,7 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
   // items out entirely (unchanged, out of scope for the onboarding-lock work).
   const creatorCoreItems: CreatorNavItem[] = creatorCoreNavigation
     .filter((item) => !item.proOnly || hasProFeatureAccess)
-    .map((item) => applyOnboardingLock(item, creatorRoadmap?.steps));
+    .map((item) => applyOnboardingLock(item, creatorRoadmap?.steps, creatorRoadmap?.navRules));
 
   // Referrals (account-dropdown item, see referralsNavItem above): same
   // onboarding-roadmap gate ("plan" step, NAV_RULES["/referrals"]) the old nav
@@ -643,7 +648,7 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
   const referralsMenuItem: CreatorNavItem | null = referralsNavItem
     ? impersonating
       ? referralsNavItem
-      : applyOnboardingLock(referralsNavItem, creatorRoadmap?.steps)
+      : applyOnboardingLock(referralsNavItem, creatorRoadmap?.steps, creatorRoadmap?.navRules)
     : null;
   // Mirrors exactly which sessions render creator nav items in navSections
   // below: impersonating always does; coachOnlyNav never does (org-only, no

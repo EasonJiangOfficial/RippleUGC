@@ -136,7 +136,30 @@ export async function loadCreatorOnboardingSignals(userId: string) {
       // Cached 30s in lib/site-settings.ts, so this is not a per-request query
       // in practice. Null (unset/blank/non-http) ⇒ the partner-call step is
       // skipped, never blocked.
-      getPartnerCallBookingUrl(),
+      //
+      // ⚠️ `.catch(() => null)` ADDED 2026-08-15, AND IT IS THE FIX FOR A REAL
+      // OUTAGE PATH, NOT DEFENSIVE PADDING.
+      //
+      // This is a SETTINGS read — `getPartnerCallBookingUrl` → `getSiteSettings`
+      // → `findUnique`, which SELECTs every column on the row. The moment a
+      // column was added to `SiteSettings` (creatorRoadmapOverrides), that
+      // SELECT became one deploy-ordering window away from throwing P2022 for
+      // every creator at once, exactly as `Campaign.fulfilment` already does
+      // two queries above.
+      //
+      // The overrides read has its own catch. That protected NOTHING on its
+      // own: it sits in the same `Promise.all` as this call, and one rejected
+      // promise rejects them all — so a throw here took down
+      // `GET /api/creator/onboarding-roadmap` AND `redirectIfCreatorNavLocked`,
+      // which guards whole pages. A caught sibling is not a caught path.
+      //
+      // NULL IS THE RIGHT FAILURE VALUE, for the same reason the boosted-campaign
+      // count fails to 0: null makes the partner-call step ABSENT (see
+      // `resolvePartnerCallState`), and absent is a skipped NUDGE. It cannot
+      // bypass real enforcement — the per-campaign refusal lives at the connect
+      // ACTION in `isAdminControlledConnect`, which re-reads its own state and
+      // fails closed there.
+      getPartnerCallBookingUrl().catch(() => null),
       // ⚠️ NEVER THROWS and never 500s this loader — see
       // `assertCreatorDiscordJoin`'s own catch. It is memoised per process
       // (5 min on a confirmed member, 45 s on "not in the guild") by

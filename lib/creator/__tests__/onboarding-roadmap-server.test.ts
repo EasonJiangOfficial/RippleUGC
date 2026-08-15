@@ -689,4 +689,41 @@ describe("admin roadmap overrides reach the creator", () => {
     const roadmap = await getCreatorOnboardingRoadmap(USER_ID);
     expect(roadmap.steps.find((s) => s.id === "campaign")?.title).toBe("Set up your campaign");
   });
+
+  /**
+   * EVERY settings read on this path must degrade, not just the overrides one.
+   *
+   * Catching `getSiteSettings` inside `loadCreatorRoadmapOverrides` was not
+   * enough and the reason is worth stating plainly: `loadCreatorOnboardingSignals`
+   * ALSO reads settings, through `getPartnerCallBookingUrl`, and it runs in the
+   * same `Promise.all`. One rejected promise rejects the whole thing, so the
+   * catch on the sibling read protected nothing. Adding a column to
+   * `SiteSettings` is what put that read one deploy-ordering window away from
+   * throwing P2022 for every creator at once.
+   */
+  it("a settings read that throws INSIDE the signals loader still renders the roadmap", async () => {
+    mocks.getPartnerCallBookingUrl.mockRejectedValue(
+      new Error('The column `SiteSettings.creatorRoadmapOverrides` does not exist'),
+    );
+    const roadmap = await getCreatorOnboardingRoadmap(USER_ID);
+    expect(roadmap.steps.map((s) => s.id)).toEqual([
+      "discord",
+      "campaign",
+      "partner-call",
+      "accounts",
+      "plan",
+      "publish",
+    ]);
+    // No booking URL resolvable ⇒ the partner-call gate is ABSENT, which is the
+    // documented safe direction for that step and matches what the sibling
+    // boosted-campaign count already does on a failed read.
+    expect(roadmap.steps.find((s) => s.id === "partner-call")?.skipped).toBe(true);
+  });
+
+  it("BOTH settings reads throwing at once still renders the roadmap", async () => {
+    mocks.getPartnerCallBookingUrl.mockRejectedValue(new Error("P2022"));
+    mocks.getSiteSettings.mockRejectedValue(new Error("P2022"));
+    const roadmap = await getCreatorOnboardingRoadmap(USER_ID);
+    expect(roadmap.steps.find((s) => s.id === "campaign")?.title).toBe("Set up your campaign");
+  });
 });

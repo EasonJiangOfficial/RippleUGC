@@ -11,7 +11,14 @@ import { requireAdmin } from "@/lib/admin-auth";
 import { toNum } from "@/lib/money";
 import { normaliseEmail } from "@/lib/email/outbox";
 import { routeHandler } from "@/lib/api/json-boundary";
-import { parseCreatorRoadmapOverrides } from "@/lib/creator/onboarding-roadmap-overrides";
+import {
+  creatorRoadmapOverridesFingerprint,
+  parseCreatorRoadmapOverrides,
+} from "@/lib/creator/onboarding-roadmap-overrides";
+import {
+  buildCreatorOnboardingRoadmap,
+  resolveCreatorNavRules,
+} from "@/lib/creator/onboarding-roadmap-shared";
 
 /**
  * Ops-alert recipients (task #183): a comma-separated list of email addresses
@@ -219,6 +226,124 @@ async function patchHandler(req: NextRequest) {
   if (error) return error;
 
   const body = await req.json().catch(() => ({}));
+
+  /**
+   * OPTIMISTIC CONCURRENCY FOR THE CREATOR ROADMAP BLOB.
+   *
+   * That column is replaced WHOLE, because an absent key is what "reset this
+   * field back to the code default" means — a server-side deep merge would
+   * make deletion unexpressible and freeze every value ever saved. The price
+   * of whole-blob replace is that a write is only as good as the read it was
+   * built on, and there are two ways that read is not real:
+   *
+   *   · the GET failed and the form fell back to something, so the save
+   *     carries no knowledge of what is stored;
+   *   · the GET succeeded an hour ago and someone else has saved since.
+   *
+   * Both used to end in silent, total loss of the stored overrides. So a write
+   * to this column MUST declare the value it believes it is replacing, and the
+   * server checks it against the CURRENT stored value.
+   *
+   * ⚠️ READ FROM THE RAW BODY, DELIBERATELY NOT FROM THE ZOD SCHEMA. The
+   * baseline is a request parameter, not a column: keeping it out of
+   * `patchSchema` means `z.object`'s unknown-key stripping guarantees it can
+   * never reach `updateData` and be written to the database as a field.
+   *
+   * ⚠️ EVERY OTHER SETTING IS UNAFFECTED. The handshake is scoped to a PATCH
+   * that actually mentions this column, so the Settings and Costs tabs — which
+   * share this route — are not dragged into it.
+   */
+  const rawBody = (typeof body === "object" && body !== null ? body : {}) as Record<string, unknown>;
+  if (Object.prototype.hasOwnProperty.call(rawBody, "creatorRoadmapOverrides")) {
+    if (!Object.prototype.hasOwnProperty.call(rawBody, "creatorRoadmapOverridesBaseline")) {
+      return NextResponse.json(
+        {
+          error:
+            "Refusing to save the creator roadmap without the value it replaces. Reload the tab and try again.",
+        },
+        { status: 400 },
+      );
+    }
+
+    // FRESH, never the 30s cache: a cached copy could predate another admin's
+    // save and would wave through the exact overwrite this check exists to
+    // stop.
+    let current;
+    try {
+      current = await getSiteSettings({ fresh: true });
+    } catch {
+      // FAILS CLOSED. If the current value cannot be read we cannot tell a
+      // first write from an overwrite, and guessing costs the owner their
+      // stored copy. Same deploy-ordering window that makes the CREATOR read
+      // degrade to defaults makes this write refuse.
+      return NextResponse.json(
+        {
+          error:
+            "Could not read the saved creator roadmap, so nothing was saved. Try again in a moment.",
+        },
+        { status: 503 },
+      );
+    }
+
+    /**
+     * ROUTE GATING IS THE ONE BEHAVIOUR AN ADMIN CAN CHANGE, SO IT IS REFUSED
+     * LOUDLY RATHER THAN SANITISED QUIETLY.
+     *
+     * Everything else in this blob is copy: a dropped field is a cosmetic miss,
+     * so the parser silently drops it. A dropped GATE is different — the admin
+     * would believe a feature is locked when it is not, or the reverse. So an
+     * unsafe mapping comes back 422 with the reason, and nothing is stored.
+     *
+     * Validated against the EFFECTIVE steps of the blob being saved (its own
+     * href overrides included), because moving a step's link is what turns a
+     * safe gating table into a circular one.
+     */
+    const incoming = parseCreatorRoadmapOverrides(rawBody.creatorRoadmapOverrides);
+    if (incoming.navRules) {
+      const { violations } = resolveCreatorNavRules(
+        incoming.navRules,
+        buildCreatorOnboardingRoadmap(
+          {
+            campaignCount: 0,
+            accountCount: 0,
+            plannedPostCount: 0,
+            publishedPostCount: 0,
+            discordJoinConfigured: true,
+            partnerCallRequired: true,
+          },
+          "FREE",
+          // Copy/href overrides only. Passing the navRules here would let the
+          // builder drop them before we get to judge them.
+          { steps: incoming.steps, order: incoming.order },
+        ).steps,
+      );
+      if (violations.length > 0) {
+        return NextResponse.json(
+          {
+            error: "Those feature gates would lock creators out, so nothing was saved.",
+            violations,
+          },
+          { status: 422 },
+        );
+      }
+    }
+
+    const storedNow = creatorRoadmapOverridesFingerprint(current.creatorRoadmapOverrides);
+    const claimed = creatorRoadmapOverridesFingerprint(
+      rawBody.creatorRoadmapOverridesBaseline,
+    );
+    if (storedNow !== claimed) {
+      return NextResponse.json(
+        {
+          error:
+            "The creator roadmap changed since this tab loaded it, so nothing was saved.",
+          current: parseCreatorRoadmapOverrides(current.creatorRoadmapOverrides),
+        },
+        { status: 409 },
+      );
+    }
+  }
+
   const parsed = patchSchema.safeParse(body);
 
   if (!parsed.success) {

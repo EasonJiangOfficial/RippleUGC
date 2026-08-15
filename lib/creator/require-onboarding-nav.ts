@@ -39,7 +39,10 @@ export async function redirectIfCreatorNavLocked(href: string): Promise<void> {
   if (acting.impersonating) return;
 
   const roadmap = await getCreatorOnboardingRoadmap(acting.actingUserId);
-  if (isNavUnlocked(href, roadmap.steps)) return;
+  // The EFFECTIVE table, not the code constant: this server guard and the
+  // sidebar must agree, or a route the admin ungated would still redirect on a
+  // direct hit while looking open in the nav.
+  if (isNavUnlocked(href, roadmap.steps, roadmap.navRules)) return;
 
   // DELIBERATELY the roadmap's global nextStep, NOT the step that blocks this
   // particular route.

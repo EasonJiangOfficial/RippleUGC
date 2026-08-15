@@ -45,7 +45,12 @@ import { PageHeader } from "@/components/ui/PageHeader";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import {
   creatorRoadmapStepDefaults,
+  defaultCreatorNavRules,
   isCreatorRoadmapStepToggleable,
+  navLockReason,
+  resolveCreatorNavRules,
+  CREATOR_GATEABLE_ROUTES,
+  CREATOR_UNGATEABLE_PATHS,
   type CreatorOnboardingStep,
   type CreatorOnboardingStepId,
 } from "@/lib/creator/onboarding-roadmap-shared";
@@ -135,12 +140,28 @@ function withMovedStep(
 export default function AdminCreatorRoadmapTab() {
   const defaults = useMemo(() => creatorRoadmapStepDefaults(), []);
 
-  const [loading, setLoading] = useState(true);
+  /**
+   * "loading" | "ok" | "failed", and the third state is the whole point.
+   *
+   * ⚠️ THE EDITOR IS ONLY RENDERED IN "ok". A failed read used to leave `saved`
+   * and `draft` at `{}`, which renders the CODE DEFAULTS in editable inputs —
+   * visually indistinguishable from "nothing has ever been saved". An admin who
+   * then changed one title and hit save wrote a whole blob built from defaults
+   * and destroyed every override already stored. A fallback that looks exactly
+   * like real data is what invites that overwrite, so there is no fallback:
+   * when the saved state is unknown, the form does not exist.
+   */
+  const [readState, setReadState] = useState<"loading" | "ok" | "failed">("loading");
+  const [reloadNonce, setReloadNonce] = useState(0);
   const [saving, setSaving] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [savedNote, setSavedNote] = useState(false);
-  /** Last blob the server confirmed — the dirty check and "discard" baseline. */
+  /**
+   * The blob the server last confirmed. Two jobs: the dirty/discard baseline,
+   * and the optimistic-concurrency token sent back on save so the server can
+   * refuse a stale write.
+   */
   const [saved, setSaved] = useState<CreatorRoadmapOverrides>({});
   const [draft, setDraft] = useState<CreatorRoadmapOverrides>({});
   const [expanded, setExpanded] = useState<CreatorOnboardingStepId | null>(null);
@@ -150,22 +171,34 @@ export default function AdminCreatorRoadmapTab() {
     (async () => {
       try {
         const res = await fetch("/api/admin/settings");
-        if (!res.ok) throw new Error(`Settings request failed (${res.status})`);
+        if (!res.ok) throw new Error(`the settings request failed (${res.status})`);
         const body = await res.json();
         if (!alive) return;
-        const parsed = parseCreatorRoadmapOverrides(body?.creatorRoadmapOverrides);
+        // ⚠️ A 200 IS NOT ENOUGH. An app deployed ahead of its migration
+        // answers 200 with the column simply missing from the row, and reading
+        // that as "no overrides" is the same trap as reading a failed request
+        // as one. Only an explicitly present field counts as a real read.
+        if (
+          typeof body !== "object" ||
+          body === null ||
+          !Object.prototype.hasOwnProperty.call(body, "creatorRoadmapOverrides")
+        ) {
+          throw new Error("the response carried no creator roadmap settings");
+        }
+        const parsed = parseCreatorRoadmapOverrides(body.creatorRoadmapOverrides);
         setSaved(parsed);
         setDraft(parsed);
+        setReadState("ok");
       } catch (e) {
-        if (alive) setLoadError(e instanceof Error ? e.message : "Could not load settings");
-      } finally {
-        if (alive) setLoading(false);
+        if (!alive) return;
+        setLoadError(e instanceof Error ? e.message : "the settings request failed");
+        setReadState("failed");
       }
     })();
     return () => {
       alive = false;
     };
-  }, []);
+  }, [reloadNonce]);
 
   /**
    * The steps as a creator would see them ordered, with the draft's copy
@@ -211,11 +244,40 @@ export default function AdminCreatorRoadmapTab() {
       const res = await fetch("/api/admin/settings", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        // The blob is sent WHOLE and replaces what is stored. That is the reset
-        // mechanism: a field the owner reset is simply absent from this body.
-        body: JSON.stringify({ creatorRoadmapOverrides: draft }),
+        body: JSON.stringify({
+          // The blob is sent WHOLE and replaces what is stored. That is the
+          // reset mechanism: a field the owner reset is simply absent here.
+          creatorRoadmapOverrides: draft,
+          // ...and this is what makes whole-blob replace safe. The server
+          // compares it against the CURRENT stored value and refuses the write
+          // if they differ, so a save built on a stale tab cannot silently win.
+          creatorRoadmapOverridesBaseline: saved,
+        }),
       });
-      if (!res.ok) throw new Error(`Save failed (${res.status})`);
+      if (res.status === 409) {
+        // Legible, and the draft is deliberately kept: the admin can reload,
+        // see what landed, and re-apply rather than losing what they typed.
+        setSaveError(
+          "Someone else changed the roadmap since this tab loaded it, so nothing was saved. Reload to see the current version.",
+        );
+        return;
+      }
+      if (!res.ok) {
+        // 422 carries the gating violations the server refused. Surface the
+        // server's reasons rather than a status code: the client already has
+        // the same validator, so a 422 means the two disagreed and the admin
+        // needs to see which rule the SERVER rejected.
+        const body = await res.json().catch(() => null);
+        const violations = Array.isArray(body?.violations)
+          ? (body.violations as Array<{ detail?: string }>)
+              .map((v) => v.detail)
+              .filter((d): d is string => typeof d === "string")
+          : [];
+        const detail = typeof body?.error === "string" ? body.error : null;
+        throw new Error(
+          [detail ?? `Nothing was saved (${res.status})`, ...violations].join(" "),
+        );
+      }
       const body = await res.json();
       // Adopt what the SERVER stored, not what we sent — it re-runs the same
       // sanitiser, so anything it refused disappears from the form too rather
@@ -229,7 +291,7 @@ export default function AdminCreatorRoadmapTab() {
     } finally {
       setSaving(false);
     }
-  }, [draft]);
+  }, [draft, saved]);
 
   const setField = useCallback(
     (id: CreatorOnboardingStepId, field: StepTextField, raw: string, codeDefault: string) => {
@@ -247,7 +309,44 @@ export default function AdminCreatorRoadmapTab() {
     setDraft((d) => withStepField(d, id, field, on ? true : undefined));
   }, []);
 
-  if (loading) {
+  // ── Feature gating ─────────────────────────────────────────────────────────
+
+  /** The effective table for the CURRENT draft, plus why anything was refused. */
+  const gating = useMemo(
+    () => resolveCreatorNavRules(draft.navRules, ordered),
+    [draft.navRules, ordered],
+  );
+
+  const setGate = useCallback(
+    (route: string, stepId: CreatorOnboardingStepId, on: boolean) => {
+      setSavedNote(false);
+      setDraft((d) => {
+        const effective = resolveCreatorNavRules(d.navRules, ordered).rules;
+        const currentForRoute = d.navRules?.[route] ?? effective[route] ?? [];
+        const next = on
+          ? [...currentForRoute.filter((id) => id !== stepId), stepId]
+          : currentForRoute.filter((id) => id !== stepId);
+        const rules = { ...(d.navRules ?? {}), [route]: next };
+        // Back to exactly the code rule for this route ⇒ drop the entry, so
+        // "put it back how it was" leaves no override behind. Same reset shape
+        // as every copy field on this screen.
+        const codeRule = defaultCreatorNavRules()[route] ?? [];
+        if (
+          next.length === codeRule.length &&
+          next.every((id, i) => id === codeRule[i])
+        ) {
+          delete rules[route];
+        }
+        const out = { ...d };
+        if (Object.keys(rules).length === 0) delete out.navRules;
+        else out.navRules = rules;
+        return out;
+      });
+    },
+    [ordered],
+  );
+
+  if (readState === "loading") {
     return (
       <div className="flex min-h-[40vh] items-center justify-center">
         <RippleLoader
@@ -258,6 +357,45 @@ export default function AdminCreatorRoadmapTab() {
           size={24}
           className="text-themed-dim"
         />
+      </div>
+    );
+  }
+
+  /**
+   * ⚠️ NO EDITOR WITHOUT A READ. Rendering the code defaults here would look
+   * exactly like a roadmap nobody has customised, and the first save would
+   * replace the stored overrides with a blob built from defaults. So the tab
+   * says what happened and offers a retry, and there is nothing to type into.
+   */
+  if (readState === "failed") {
+    return (
+      <div className="mx-auto max-w-4xl px-6 py-8">
+        <PageHeader className="mb-8" icon={RouteIcon} title="Creator Roadmap" />
+        <div className={`${CARD} px-4 py-4`}>
+          <StatusDot tone="var(--color-danger)">Not loaded</StatusDot>
+          <p className={`mt-3 text-body-sm text-themed`}>
+            The saved creator roadmap could not be loaded, so it cannot be edited right
+            now.
+          </p>
+          <p className={`mt-2 ${HELP}`}>
+            Nothing is broken for creators: they keep seeing the roadmap that is already
+            saved. Editing is blocked here only because saving without knowing the current
+            version would overwrite it.
+          </p>
+          {loadError !== null && <p className={`mt-3 ${MICRO}`}>Reason: {loadError}</p>}
+          <button
+            type="button"
+            className={`${BTN_SECONDARY} mt-4`}
+            onClick={() => {
+              setLoadError(null);
+              setReadState("loading");
+              setReloadNonce((n) => n + 1);
+            }}
+          >
+            <RotateCcw className="h-3.5 w-3.5" />
+            Try again
+          </button>
+        </div>
       </div>
     );
   }
@@ -286,7 +424,9 @@ export default function AdminCreatorRoadmapTab() {
             <button
               type="button"
               className={BTN_PRIMARY}
-              disabled={!dirty || saving || invalidHrefIds.length > 0}
+              disabled={
+                !dirty || saving || invalidHrefIds.length > 0 || gating.violations.length > 0
+              }
               onClick={save}
             >
               {saving ? "Saving" : "Save roadmap"}
@@ -314,12 +454,6 @@ export default function AdminCreatorRoadmapTab() {
         </p>
       </div>
 
-      {loadError !== null && (
-        <p className={`${CARD} mb-6 px-4 py-3 text-body-sm text-[var(--color-danger)]`}>
-          {loadError}
-        </p>
-      )}
-
       <ol className="space-y-2">
         {ordered.map((step, index) => {
           const override = draft.steps?.[step.id] ?? {};
@@ -329,6 +463,9 @@ export default function AdminCreatorRoadmapTab() {
           const hidden = override.hidden === true && toggleable;
           const optional = override.optional === true && toggleable;
           const hrefBad = override.href !== undefined && !isSafeRoadmapHref(override.href);
+          // What the row actually SHOWS. The move buttons name this and not the
+          // code default, so a screen reader hears the same step the eye sees.
+          const shown = override.title ?? step.title;
 
           return (
             <li key={step.id}>
@@ -341,7 +478,7 @@ export default function AdminCreatorRoadmapTab() {
                     <button
                       type="button"
                       className={`${ICON_BTN} min-h-[22px]`}
-                      aria-label={`Move ${step.title} up`}
+                      aria-label={`Move ${shown} up`}
                       disabled={index === 0}
                       onClick={() => {
                         setSavedNote(false);
@@ -353,7 +490,7 @@ export default function AdminCreatorRoadmapTab() {
                     <button
                       type="button"
                       className={`${ICON_BTN} min-h-[22px]`}
-                      aria-label={`Move ${step.title} down`}
+                      aria-label={`Move ${shown} down`}
                       disabled={index === ordered.length - 1}
                       onClick={() => {
                         setSavedNote(false);
@@ -370,9 +507,7 @@ export default function AdminCreatorRoadmapTab() {
                     onClick={() => setExpanded(isOpen ? null : step.id)}
                     title="Edit step"
                   >
-                    <span className="text-body-sm text-themed hover:underline">
-                      {override.title ?? step.title}
-                    </span>
+                    <span className="text-body-sm text-themed hover:underline">{shown}</span>
                     <span className={`ml-2 ${MICRO}`}>{step.id}</span>
                     {edited && <span className={`ml-2 ${MICRO}`}>· Edited</span>}
                   </button>
@@ -474,6 +609,81 @@ export default function AdminCreatorRoadmapTab() {
           );
         })}
       </ol>
+
+      {/* ── Feature gating ─────────────────────────────────────────────── */}
+      <div className="mt-10">
+        <p className={MICRO}>Locked features</p>
+        <p className={`mt-2 ${HELP}`}>
+          Choose which parts of Ripple a creator can only open once a step is done.
+          Untick everything on a row to leave that feature open to everyone.
+        </p>
+
+        <ul className="mt-4 space-y-2">
+          {CREATOR_GATEABLE_ROUTES.map((route) => {
+            const required = gating.rules[route.href] ?? [];
+            // What a creator would actually read, from the same function the
+            // sidebar uses — so the preview cannot drift from the product.
+            const preview = navLockReason(
+              route.href,
+              ordered.map((s) => ({ ...s, completed: false })),
+              gating.rules,
+            );
+            return (
+              <li
+                key={route.href}
+                data-testid={`creator-roadmap-gate-${route.href}`}
+                className={`${CARD} px-4 py-3`}
+              >
+                <div className="flex flex-wrap items-baseline justify-between gap-2">
+                  <span className="text-body-sm text-themed">{route.label}</span>
+                  <span className={MICRO}>{route.href}</span>
+                </div>
+                <div className="mt-3 flex flex-wrap items-center gap-x-5 gap-y-2">
+                  {ordered.map((step) => (
+                    <label key={step.id} className={`flex items-center gap-1.5 ${MICRO}`}>
+                      <input
+                        type="checkbox"
+                        className="h-4 w-4 rounded-sm accent-[var(--color-primary)]"
+                        aria-label={`Gate ${route.label} behind ${step.id}`}
+                        checked={required.includes(step.id)}
+                        onChange={(e) => setGate(route.href, step.id, e.target.checked)}
+                      />
+                      {step.id}
+                    </label>
+                  ))}
+                </div>
+                <p className={`mt-3 ${HELP}`}>
+                  {preview === null
+                    ? "Open to every creator."
+                    : `A creator who has not finished sees: "${preview}"`}
+                </p>
+              </li>
+            );
+          })}
+        </ul>
+
+        {gating.violations.length > 0 && (
+          <div
+            data-testid="creator-roadmap-gate-violations"
+            className={`${CARD} mt-4 border-[var(--color-danger)] px-4 py-3`}
+          >
+            <StatusDot tone="var(--color-danger)">Cannot save</StatusDot>
+            <ul className="mt-2 space-y-1">
+              {gating.violations.map((v) => (
+                <li key={`${v.route}-${v.reason}`} className="text-body-sm text-themed">
+                  {v.detail}
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+
+        <p className={`mt-4 ${MICRO}`}>Always reachable</p>
+        <p className={`mt-2 ${HELP}`}>
+          {CREATOR_UNGATEABLE_PATHS.join(", ")} can never be locked. A creator shut out of
+          those has no way back into the product, and no way to pay or get help.
+        </p>
+      </div>
 
       <div className="mt-6 flex flex-wrap items-center gap-3">
         <button
