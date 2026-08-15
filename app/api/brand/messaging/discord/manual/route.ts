@@ -16,6 +16,31 @@
  * channel must answer 200 on `GET /channels/{id}`, belong to the SAME guild
  * (`guild_id`), and be text-capable (type 0 GUILD_TEXT / 5 GUILD_ANNOUNCEMENT).
  *
+ * ═══ ⛔ THE BOT BEING IN A SERVER IS NOT PROOF THE CALLER OWNS IT ═══════════
+ * ONE static bot serves EVERY guild, so `GET /guilds/{id}` answering 200 is
+ * true of every server the bot has ever been invited to — the Ripple community
+ * server included. Until 2026-08-15 that 200 was the whole check, which meant
+ * any authenticated brand could paste any server id they could read off
+ * Discord's UI and take the binding. That binding is what
+ * lib/discord/commands/guild-org.ts reads to decide whose roster a slash
+ * command writes to, and what lib/community/discord-digest.ts reads to pick
+ * which channel a creator's private digest lands in — so the claim had to
+ * become provable, not merely plausible.
+ *
+ * The proof available from a bot token is `owner_id` on the guild object: the
+ * caller must have LINKED (via /api/oauth/discord/link) the Discord account
+ * that owns the server. No link, no `owner_id`, or a mismatch ⇒ 403 and
+ * nothing is written. FAIL CLOSED — an authorisation question we cannot answer
+ * is answered "no", because being wrong here hands one user another user's
+ * private channels. (The creator JOIN gate deliberately fails OPEN; it is
+ * protecting a user from OUR outage, not from another user.)
+ *
+ * ponytail: owner-only. A guild ADMINISTRATOR who is not the owner must use
+ * the OAuth flow (/api/oauth/discord), whose grant proves the same thing.
+ * Accepting admins here would mean fetching the member, their roles, and
+ * resolving the permission bitfield — three calls to widen an authorisation
+ * check, for a case the existing flow already covers.
+ *
  * Authorization (IDOR-safe): requireBrandSession resolves the brandId
  * server-side (creator ⇒ 403) and saveDiscordConnection keys the row on the
  * brand's OWN master campaign — request data can never pick the target brand.
@@ -166,14 +191,34 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
 
   // ── 1. The bot must actually be IN the guild ──────────────────────────────
   let guildName: string | null = null;
+  let guildOwnerId: string | null = null;
   try {
-    const guild = await httpRequest<{ name?: string }>(
+    const guild = await httpRequest<{ name?: string; owner_id?: string }>(
       `${DISCORD_API}/guilds/${guildId}`,
       { method: "GET", headers: { Authorization: `Bot ${botToken}` } },
     );
     guildName = guild?.name ?? null;
+    guildOwnerId = typeof guild?.owner_id === "string" ? guild.owner_id : null;
   } catch (err) {
     return guildVerificationError(err, guildId);
+  }
+
+  // ── 1b. …AND THE CALLER MUST OWN IT. See the header: step 1 alone is true
+  //        of every guild the shared bot is in, so on its own it authorises a
+  //        cross-tenant takeover. Refuses BEFORE the channel check so a probe
+  //        cannot use the channel responses to map somebody else's server.
+  const linked = await prisma.user.findUnique({
+    where: { id: brandId },
+    select: { discordUserId: true },
+  });
+  if (!linked?.discordUserId || !guildOwnerId || guildOwnerId !== linked.discordUserId) {
+    // ONE message for "not linked", "no owner_id" and "not the owner" — the
+    // caller may be probing, and a reply that split the cases would tell them
+    // which half to work on. It never confirms who the real owner is.
+    return jsonError(
+      403,
+      "Only the person who OWNS that Discord server can connect it, from the Ripple account whose Discord is linked to them. Link your Discord in Settings and try again, or have the server's owner connect it.",
+    );
   }
 
   // ── 2. The optional default channel must be a text channel of THAT guild ──
@@ -218,6 +263,19 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
       channelName,
     });
   } catch (err) {
+    if (
+      typeof err === "object" &&
+      err !== null &&
+      (err as { code?: unknown }).code === "P2002"
+    ) {
+      // The unique index on CampaignMessaging.guildId. Reachable even with the
+      // ownership check above (guild ownership transfers, and two requests can
+      // race), which is exactly why the constraint lives in the database.
+      return jsonError(
+        409,
+        "That Discord server is already connected to another Ripple account. Disconnect it there first.",
+      );
+    }
     console.error("[messaging/discord/manual] failed to persist connection:", err);
     return jsonError(500, "Couldn't save the connection. Please try again.");
   }

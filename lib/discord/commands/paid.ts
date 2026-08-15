@@ -7,7 +7,7 @@
  * the admin panel I've switched the status to paid"*, and: *"/paid is only for
  * the ripple ugc discord server"*.
  *
- * ═══ ⛔ THREE INDEPENDENT CHECKS, AND NONE OF THEM IS THE REGISTRATION ══════
+ * ═══ ⛔ FOUR INDEPENDENT CHECKS, AND NONE OF THEM IS THE REGISTRATION ═══════
  * `/paid` is registered guild-scoped to the Ripple server only
  * (`RIPPLE_ONLY_COMMAND_DEFINITIONS`). That controls which pickers it APPEARS
  * in. It controls nothing about what a request can DO — a crafted interaction
@@ -31,6 +31,10 @@
  *      any other guess: settling the wrong person's money is unrecoverable by
  *      software, because the correction is a human sending or clawing back a
  *      real payment.
+ *   4. NOT YOURSELF. The resolved editor must not BE the acting admin. Check 2
+ *      proves Ripple-admin, which an editor can also hold — and an admin-editor
+ *      settling their own request is one person on both sides of a payment
+ *      nobody else confirms. Four eyes is the control; this is what keeps it.
  *
  * ═══ ONE SETTLE FUNCTION, TWO CALLERS ══════════════════════════════════════
  * This module contains NO state transition of its own. It resolves an editor
@@ -193,6 +197,23 @@ export async function handlePaid(
     return ephemeralReply(
       "More than one editor is mapped to this channel, so I won't guess whose " +
         "withdrawal to settle. Use /admin?tab=editors. Nothing was changed.",
+    );
+  }
+
+  // ── 4. NOT YOUR OWN. Check 2 proves the caller is a Ripple ADMIN; it does
+  //       NOT prove they are not also the editor being paid. `adminRole` is a
+  //       Ripple-wide role and an editor can hold it — staff who also edit, the
+  //       owner testing the editor flow, a promoted contractor. Such a person
+  //       standing in their own provisioned channel is payer and payee at once,
+  //       and nobody independent ever confirms the money left. Four eyes IS the
+  //       control on this command, so it refuses and names another admin's
+  //       route. (Same reasoning as check 2, one step further: being an admin is
+  //       not authority to settle YOURSELF.)
+  if (found.userId === admin.userId) {
+    return ephemeralReply(
+      "You can't mark your **own** withdrawal paid — someone else has to " +
+        "confirm the money actually left. Ask another Ripple admin to run " +
+        "`/paid` here, or to settle it in /admin?tab=editors. Nothing was changed.",
     );
   }
 
