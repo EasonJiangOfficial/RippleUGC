@@ -116,6 +116,10 @@ vi.mock("@/lib/prisma", async () => {
             a.disconnectedAt === null,
         ),
       ),
+      // `count` backs the accounts-gate
+      // (lib/posts/require-linked-account-campaign.ts) — satisfied by
+      // default so this suite (batch-idempotency) is unaffected.
+      count: vi.fn(async () => 1),
     },
     campaign: { findFirst: vi.fn(async () => null) },
     scheduledPost: {

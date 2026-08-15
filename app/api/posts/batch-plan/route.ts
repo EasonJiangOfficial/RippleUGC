@@ -96,6 +96,10 @@ import { INITIAL_TOP_SORT_ORDER } from "@/lib/planner/sort-order";
 import { PLANNER_OPTIMISTIC_DRAFTS } from "@/lib/feature-flags";
 import { isOrgRootBrandCampaign } from "@/lib/campaigns/creator-scope";
 import {
+  hasLinkedAccountCampaign,
+  LINKED_ACCOUNT_CAMPAIGN_REFUSAL,
+} from "@/lib/posts/require-linked-account-campaign";
+import {
   EFFECTIVE_PLAN_SELECT,
   canCreatePost,
   effectivePlan,
@@ -345,6 +349,20 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
         { status: 400 },
       );
     }
+
+    // ⛳ THE ACCOUNTS GATE (owner, 2026-08-14) — see
+    // lib/posts/require-linked-account-campaign.ts. Resolved ONCE here
+    // (one query, not one per item) but APPLIED PER ITEM, inside the loop
+    // below, AFTER that item's own replay check — never as a whole-batch
+    // pre-refusal. A whole-batch pre-check was tried and reverted (Codex
+    // review, 2026-08-14): "the gate belongs on creating NEW work, never on
+    // completing or retrying work that already exists" — a MIXED batch
+    // (some items already committed, some genuinely new) must still let the
+    // already-committed items replay even when every account has since
+    // disconnected; only the genuinely-new items in that same batch are
+    // refused. Matches the file's own "one row failing does not unwind the
+    // batch" isolation.
+    const hasLinkedAccount = await hasLinkedAccountCampaign(userId!);
 
     // ── Campaign ownership — mirrors POST /api/posts/draft exactly ──────────
     // EVERY distinct id in play, batch-level and per-row alike: a per-row deal
@@ -663,6 +681,24 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
           status: "planned",
           postId: prior.postId,
           ...(prior.editRequestId ? { editRequestId: prior.editRequestId } : {}),
+        });
+        continue;
+      }
+
+      // ⛳ THE ACCOUNTS GATE, PER ITEM — only items that are NOT already a
+      // replay (the check right above) reach here, so this only ever
+      // refuses genuinely NEW work. See the resolution note above the loop.
+      // `REFUSED` — the server applied a rule and said no; the creator has
+      // to change something (link an account) before retrying identically
+      // would do anything different, so it is correctly NOT in
+      // RETRYABLE_FAILURE_CODES.
+      if (!hasLinkedAccount) {
+        outcomes.push({
+          ref: item.ref,
+          status: "failed",
+          phase: "plan",
+          code: "REFUSED",
+          message: LINKED_ACCOUNT_CAMPAIGN_REFUSAL.error,
         });
         continue;
       }

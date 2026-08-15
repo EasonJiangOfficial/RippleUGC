@@ -47,7 +47,8 @@ const db = vi.hoisted(() => ({
   // (lib/editor/locked-post.ts, added with the break/net-time state machine).
   editBreak: { findMany: vi.fn(), updateMany: vi.fn() },
   video: { create: vi.fn() },
-  connectedAccount: { findMany: vi.fn() },
+  // `count` backs the accounts-gate (lib/posts/require-linked-account-campaign.ts).
+  connectedAccount: { findMany: vi.fn(), count: vi.fn() },
   campaign: { findFirst: vi.fn() },
   // Inc 5b: the batch route loads the creator's effective plan to gate the
   // ULTRA VA-grid snap. Non-ULTRA (null → not managed) keeps the raw time, so
@@ -231,6 +232,7 @@ describe("POST /api/videos/from-drive-batch — re-import P2002 is an already-im
     db.connectedAccount.findMany.mockResolvedValue([
       { id: ACCOUNT_ID, userId: USER_ID, platform: "INSTAGRAM", username: "ig_user" },
     ]);
+    db.connectedAccount.count.mockResolvedValue(1);
     db.campaign.findFirst.mockResolvedValue({
       id: "camp-1",
       brandId: null,

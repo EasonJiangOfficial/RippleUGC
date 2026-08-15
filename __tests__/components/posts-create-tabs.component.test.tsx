@@ -540,16 +540,25 @@ describe("Auto Poster · situational empty states", () => {
   });
 
   /* ---------------------------------------------------------------- *
-   * The checklist must be SATISFIABLE by the path it itself proposes.
+   * ⛳ INVERTED (owner, 2026-08-14): "if theres no connected accounts
+   * obviously dont allow posting or planning, there need to be at least 1
+   * campaign with linked accounts."
    *
-   * Its step-2 CTA opens the accounts modal, and the account-level connect
-   * deliberately writes NO campaignId (lib/oauth-pfm-pending-attach.ts). When
-   * the gate read `campaigns[].connectedAccounts` — a Prisma relation scoped
-   * by campaignId — that account satisfied nothing: step 2 stayed unticked,
-   * and because the checklist replaces BOTH tab bodies, a creator who did
-   * exactly what they were told was locked out of the entire Auto Poster.
+   * This case used to assert that an account with no campaignId released
+   * the checklist outright, because the gate back then was user-scoped
+   * `hasAccount` (`/api/accounts`), not the campaign JOIN. `plannerIsEmpty`
+   * is false in this fixture (a post already exists), so `showFirstRun`
+   * stays false either way — the checklist itself was never really what
+   * this fixture exercised. What changes under the new join predicate is
+   * `showReconnectPrompt`: an unlinked account now surfaces the SAME
+   * "no campaign has a connected account" warning an established creator
+   * with zero accounts gets, because the server would refuse a new
+   * post/planner row from here exactly the same way (see
+   * lib/posts/require-linked-account-campaign.ts). The composer itself
+   * still renders — VIEWING/reaching it is not blocked, only creating
+   * through it now is, server-side.
    * ---------------------------------------------------------------- */
-  it("counts an account with NO campaignId — the modal's connect writes none", async () => {
+  it("an account with NO campaignId does not satisfy the gate — warns, but does not hide the composer", async () => {
     fetchMock.mockImplementation((url: RequestInfo | URL) => {
       const u = String(url);
       if (u.includes("/api/campaigns")) {
@@ -576,11 +585,15 @@ describe("Auto Poster · situational empty states", () => {
       return Promise.resolve({ ok: true, json: () => Promise.resolve({}) });
     });
     await renderPage();
-    // The checklist releases and the composer is reachable.
+    // The composer still mounts — view/reach is never blocked client-side.
     await waitFor(() =>
       expect(screen.getByTestId("new-video-composer")).toBeTruthy(),
     );
     expect(screen.queryByTestId("first-run-checklist")).toBeNull();
+    // …but now warns, because this account is connected, not LINKED.
+    expect(screen.getByRole("alert").textContent).toContain(
+      "No campaign has a connected account",
+    );
   });
 
   it("keeps the Planner reachable when the setup fetches FAIL — a 500 is not a new creator", async () => {
@@ -608,19 +621,32 @@ describe("Auto Poster · situational empty states", () => {
   });
 
   it("an ESTABLISHED creator who loses their last account keeps the Planner", async () => {
-    // The regression this pins: `showFirstRun` keyed on `!hasAccount` ALONE, so
-    // a creator with scheduled posts who revoked Ripple in Instagram's settings
-    // (app/api/auth/instagram-deauth stamps disconnectedAt) had their entire
-    // Planner replaced by "Let's get your first video posting automatically" —
-    // the same "my work looks deleted" outcome the setup-failure guard exists
-    // to prevent, entered through the other door.
+    // The regression this pins: `showFirstRun`/`showReconnectPrompt` keyed on
+    // `!hasAccount` ALONE, so a creator with scheduled posts who revoked
+    // Ripple in Instagram's settings (app/api/auth/instagram-deauth stamps
+    // disconnectedAt) had their entire Planner replaced by "Let's get your
+    // first video posting automatically" — the same "my work looks deleted"
+    // outcome the setup-failure guard exists to prevent, entered through the
+    // other door.
+    //
+    // ⛳ UPDATED (owner, 2026-08-14): the gate is now the campaign JOIN, not
+    // the raw account count — GET /api/campaigns filters `connectedAccounts`
+    // to `disconnectedAt: null` (app/api/campaigns/route.ts), so a real
+    // disconnect empties THAT relation too, not just `/api/accounts`. The
+    // fixture is corrected to reflect that (a `CAMPAIGNS[0]` with its account
+    // still attached would silently satisfy the new predicate and defeat the
+    // regression this test exists to catch).
     fetchMock.mockImplementation((url: RequestInfo | URL) => {
       const u = String(url);
       if (u.includes("/api/accounts")) {
         return Promise.resolve({ ok: true, json: () => Promise.resolve([]) });
       }
       if (u.includes("/api/campaigns")) {
-        return Promise.resolve({ ok: true, json: () => Promise.resolve(CAMPAIGNS) });
+        return Promise.resolve({
+          ok: true,
+          json: () =>
+            Promise.resolve([{ ...CAMPAIGNS[0], connectedAccounts: [] }]),
+        });
       }
       if (u.includes("/api/posts")) {
         return Promise.resolve({
@@ -637,7 +663,7 @@ describe("Auto Poster · situational empty states", () => {
     expect(screen.queryByTestId("first-run-checklist")).toBeNull();
     // …and they ARE told why nothing will publish, above their work.
     expect(screen.getByRole("alert").textContent).toContain(
-      "can't publish until you reconnect",
+      "No campaign has a connected account",
     );
   });
 

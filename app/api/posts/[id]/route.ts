@@ -47,6 +47,7 @@ import {
   EFFECTIVE_PLAN_SELECT,
   type EffectivePlanUser,
 } from "@/lib/plan";
+import { requireLinkedAccountCampaign } from "@/lib/posts/require-linked-account-campaign";
 import type { PlanTier } from "@/lib/plan-tiers";
 import {
   isScheduleCreditsRefusedError,
@@ -1714,6 +1715,17 @@ async function patchHandler(
   // an over-quota user cannot bypass the gate by creating a draft and then
   // PATCHing a videoId onto it.
   if (videoId && !post.videoId) {
+    // ⛳ THE ACCOUNTS GATE (owner, 2026-08-14) — see
+    // lib/posts/require-linked-account-campaign.ts. This is the draft→real
+    // transition, the OTHER moment a planner shell becomes a genuine post
+    // (POST /api/posts/draft covers the shell's own creation). Same gate as
+    // every other creation route, and it belongs here specifically because
+    // a videoless draft is exempt from it — attaching a video is where a
+    // row starts being able to publish, which is the thing this gate exists
+    // to stop for an unlinked creator.
+    const linkedAccountRefusal = await requireLinkedAccountCampaign(userId!);
+    if (linkedAccountRefusal) return linkedAccountRefusal;
+
     const planCheck = await canCreatePost(userId!);
     if (!planCheck.allowed) {
       return NextResponse.json(

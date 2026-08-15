@@ -94,6 +94,10 @@ vi.mock("@/lib/prisma", () => {
           ? [{ id: "acc-1", userId: "brand-1", platform: "INSTAGRAM", disconnectedAt: null }]
           : [],
       ),
+      // `count` backs the accounts-gate
+      // (lib/posts/require-linked-account-campaign.ts) — this suite is about
+      // the org-root guard, so the gate is satisfied by default.
+      count: vi.fn(async () => 1),
     },
     campaign: { findFirst: campaignFindFirst },
     scheduledPost: txStub.scheduledPost,

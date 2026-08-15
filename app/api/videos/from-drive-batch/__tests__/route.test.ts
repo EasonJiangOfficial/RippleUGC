@@ -26,6 +26,8 @@ const canCreatePostMock = vi.fn();
 const uploadBufferMock = vi.fn();
 const deleteStorageObjectMock = vi.fn();
 const connectedAccountFindManyMock = vi.fn();
+// Backs the accounts-gate (lib/posts/require-linked-account-campaign.ts).
+const connectedAccountCountMock = vi.fn();
 const campaignFindFirstMock = vi.fn();
 const videoCreateMock = vi.fn();
 const scheduledPostCreateMock = vi.fn();
@@ -69,6 +71,7 @@ vi.mock("@/lib/prisma", () => {
   const prismaStub: Record<string, unknown> = {
     connectedAccount: {
       findMany: (args: unknown) => connectedAccountFindManyMock(args),
+      count: (args: unknown) => connectedAccountCountMock(args),
     },
     campaign: {
       findFirst: (args: unknown) => campaignFindFirstMock(args),
@@ -179,6 +182,9 @@ beforeEach(() => {
   connectedAccountFindManyMock.mockResolvedValue([
     { id: ACCOUNT_ID, userId: USER_ID, platform: "INSTAGRAM", username: "ig_user" },
   ]);
+  // Accounts gate satisfied by default — this suite is about the
+  // download-integrity/org-root/scheduledAt gates, not the accounts gate.
+  connectedAccountCountMock.mockResolvedValue(1);
   campaignFindFirstMock.mockResolvedValue({ id: "camp-1", userId: USER_ID });
   uploadBufferMock.mockResolvedValue(undefined);
   deleteStorageObjectMock.mockResolvedValue(undefined);

@@ -92,6 +92,7 @@ import {
 import { PHASE_PILL_STYLES } from "@/components/posts/phase-pill-styles";
 import { EmptyStatusRow } from "@/components/posts/EmptyStatusRow";
 import { PlannerColumnHeaders } from "@/components/posts/PlannerColumnHeaders";
+import { BoostedMark } from "@/components/posts/BoostedMark";
 import {
   isPhaseExpanded,
   isBrandExpanded,
@@ -218,6 +219,15 @@ interface ApiCampaign {
    * "Awaiting video" chip's tooltip to the auto-fill hint.
    */
   driveWatchFolder?: { isActive: boolean } | null;
+  /**
+   * ⛳ IS THIS A BOOSTED CAMPAIGN? (owner, 2026-08-14). GET /api/campaigns
+   * spreads the raw Prisma row, which already carries `fulfilment` — see the
+   * identical field on `Campaign` in app/posts/create/page.tsx and
+   * `ComposerCampaign` in NewVideoComposer.tsx. Drives the per-row
+   * `BoostedMark`. Absent/stale payload ⇒ treated as NOT boosted, the
+   * fail-safe direction.
+   */
+  fulfilment?: "NORMAL" | "BOOSTED" | null;
 }
 
 interface ApiTarget {
@@ -801,6 +811,21 @@ export function PostPlannerTable({
     (campaignId: string | null | undefined): string | null => {
       if (!campaignId) return null;
       return campaigns.find((c) => c.id === campaignId)?.name ?? null;
+    },
+    [campaigns],
+  );
+
+  /**
+   * ⛳ IS THIS ROW'S CAMPAIGN BOOSTED? (owner, 2026-08-14 — "the boosted ones
+   * should look different"). Same lookup source as the two callbacks above,
+   * so a row can never disagree with its own campaign about its fulfilment.
+   * Null for a placeholder/unattached row — renders no mark, matching
+   * `campaignNameFor`.
+   */
+  const campaignBoostedFor = useCallback(
+    (campaignId: string | null | undefined): boolean => {
+      if (!campaignId) return false;
+      return campaigns.find((c) => c.id === campaignId)?.fulfilment === "BOOSTED";
     },
     [campaigns],
   );
@@ -2319,6 +2344,7 @@ export function PostPlannerTable({
                   }
                   brandColor={campaignColorFor(post.campaignId)}
                   campaignName={campaignNameFor(post.campaignId)}
+                  campaignBoosted={campaignBoostedFor(post.campaignId)}
                   isPlaceholder={isPlaceholderRow(post.id)}
                   onDeleteRequest={() =>
                     handleRowDeleteRequest(post as ApiPost)
@@ -2513,6 +2539,7 @@ export function PostPlannerTable({
                     pendingPhase={pendingPhase}
                     onDeleteRequest={handleRowDeleteRequest}
                     campaignNameFor={campaignNameFor}
+                    campaignBoostedFor={campaignBoostedFor}
                     isShowAll={isShowAll(phaseGroup.phase, brand.key, showAllSet)}
                     onToggleShowAll={() =>
                       handleToggleShowAll(phaseGroup.phase, brand.key)
@@ -2759,6 +2786,10 @@ interface BrandTableProps {
   /** Same campaign-name lookup the flat view uses — a brand can hold several
    *  campaigns, so the group header's `brand.label` alone doesn't say which. */
   campaignNameFor: (campaignId: string | null | undefined) => string | null;
+  /** Same lookup source as `campaignNameFor` — a brand group can hold a mix
+   *  of boosted and normal campaigns, so this is resolved PER ROW, never on
+   *  the brand group header. */
+  campaignBoostedFor: (campaignId: string | null | undefined) => boolean;
   pendingPhase: ReadonlyMap<string, CreativePhase>;
   /** FIX 2 — row-level X icon → request delete (placeholder/dialog/optimistic). */
   onDeleteRequest: (post: ApiPost) => void;
@@ -2779,6 +2810,7 @@ function BrandTable({
   onScheduleChange,
   onFootageUpdate,
   campaignNameFor,
+  campaignBoostedFor,
   pendingPhase,
   onDeleteRequest,
   isShowAll: isShowAllProp,
@@ -2863,6 +2895,7 @@ function BrandTable({
                     onFootageUpdate={(patch) => onFootageUpdate(post.id, patch)}
                     brandColor={brand.color}
                     campaignName={campaignNameFor(post.campaignId)}
+                    campaignBoosted={campaignBoostedFor(post.campaignId)}
                     isPlaceholder={isPlaceholderRow(post.id)}
                     onDeleteRequest={() => onDeleteRequest(post as ApiPost)}
                   />
@@ -2933,6 +2966,11 @@ interface RowProps {
    * identity). Null for a placeholder / campaign-less row — renders nothing.
    */
   readonly campaignName: string | null;
+  /**
+   * ⛳ IS THE ROW'S CAMPAIGN BOOSTED? (owner, 2026-08-14 — "the boosted ones
+   * should look different"). Renders `BoostedMark` beside the campaign tag.
+   */
+  readonly campaignBoosted: boolean;
   /**
    * Synthetic placeholder row generated from a campaign's dailyVideos
    * quota — not a real ScheduledPost. Renders with a muted, dashed-border
@@ -3020,6 +3058,7 @@ function Row({
   onFootageUpdate,
   brandColor,
   campaignName,
+  campaignBoosted,
   isPlaceholder,
   onDeleteRequest,
   dragAttrs,
@@ -3202,6 +3241,12 @@ function Row({
               style={{ backgroundColor: brandColor }}
             />
             <span className="truncate">{campaignName}</span>
+            {/* ⛳ THE BOOSTED MARK (owner, 2026-08-14): "in the planning and
+                posting flow and even the planner rows, the boosted ones
+                should look different". Same BoostedMark used in the
+                composer's campaign picker — see its docblock for the
+                design-spec justification. */}
+            {campaignBoosted && <BoostedMark className="shrink-0" />}
           </span>
         )}
         {/* Owner 2026-08-02: "attach video shouldn't be on the row". The row

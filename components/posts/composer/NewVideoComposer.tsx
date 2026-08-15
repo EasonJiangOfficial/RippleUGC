@@ -142,6 +142,7 @@ import { MAX_INGREDIENTS_PER_REQUEST } from "@/lib/editor/ingredients";
 // component, two homes, exactly like ComposerAssetsStep); the hide/disable rule
 // and the price both live in lib/plan/premium-rail.ts.
 import { PremiumRailControl } from "@/components/posts/composer/PremiumRailControl";
+import { BoostedMark } from "@/components/posts/BoostedMark";
 import { usePremiumRailGate } from "@/components/posts/composer/use-premium-rail-gate";
 import { PREMIUM_RAIL_OPT_IN_DEFAULT } from "@/lib/plan/publish-routing";
 // The ONE way out of a credit wall. NOT a hand-rolled `/credits` link: this
@@ -1992,8 +1993,19 @@ function CampaignStep({
             }`}
           >
             <span className="min-w-0 flex-1">
-              <span className="block truncate text-sm font-medium text-themed">
-                {c.name}
+              <span className="flex min-w-0 items-center gap-1.5">
+                <span className="truncate text-sm font-medium text-themed">
+                  {c.name}
+                </span>
+                {/* ⛳ THE BOOSTED MARK (owner, 2026-08-14): both the Post and
+                    Plan paths share this exact step, so marking it here
+                    covers the planning flow AND the posting flow at once —
+                    see BoostedMark's docblock for why this treatment and not
+                    a literal star. `c.fulfilment` is read straight through
+                    from CAMPAIGN_FULFILMENT.BOOSTED, never re-derived. */}
+                {c.fulfilment === "BOOSTED" && (
+                  <BoostedMark className="shrink-0" />
+                )}
               </span>
               <span className="block truncate text-xs text-themed-dim">
                 {live === 1 ? "1 account" : `${live} accounts`}

@@ -54,6 +54,8 @@ const editRequests = new Map<string, Row>();
 const campaignRows = new Map<string, Row>();
 const videoRows = new Map<string, Row>();
 const postRows = new Map<string, Row>();
+/** Backs the accounts-gate (lib/posts/require-linked-account-campaign.ts). */
+const connectedAccountRows = new Map<string, Row>();
 /** Every key ever locked, in order — so a test can assert the lock was taken. */
 const lockLog: string[] = [];
 
@@ -138,6 +140,26 @@ function makeClient(releases: Array<() => void> | null) {
         return { ...row };
       },
     },
+    connectedAccount: {
+      // Only what lib/posts/require-linked-account-campaign.ts's query
+      // needs: userId + disconnectedAt: null + campaignId: not null +
+      // the referenced campaign not archived. Hand-rolled rather than
+      // routed through `matches()` — the real query nests a relation
+      // filter (`campaign: { archivedAt: null }`) that helper does not
+      // model.
+      async count({ where }: { where: Row }) {
+        let n = 0;
+        for (const a of connectedAccountRows.values()) {
+          if (a.userId !== where.userId) continue;
+          if (a.disconnectedAt !== null) continue;
+          if (!a.campaignId) continue;
+          const campaign = campaignRows.get(a.campaignId as string);
+          if (!campaign || campaign.archivedAt !== null) continue;
+          n += 1;
+        }
+        return n;
+      },
+    },
     scheduledPost: {
       async findFirst({ where }: { where: Row }) {
         for (const p of postRows.values()) {
@@ -149,6 +171,14 @@ function makeClient(releases: Array<() => void> | null) {
         const row = { id: nextId("post"), createdAt: new Date(), ...data };
         postRows.set(row.id as string, row);
         return { ...row };
+      },
+      // Only the shape the composer-raised-request ATTACH branch needs:
+      // a CAS on (id, userId, videoId: null).
+      async updateMany({ where, data }: { where: Row; data: Row }) {
+        const row = postRows.get(where.id as string);
+        if (!row || !matches(row, where)) return { count: 0 };
+        Object.assign(row, data);
+        return { count: 1 };
       },
     },
     async $executeRaw(sql: unknown) {
@@ -224,15 +254,35 @@ function seedCampaign(overrides: Row = {}) {
   });
 }
 
+/**
+ * ⛳ THE ACCOUNTS GATE (owner, 2026-08-14) — see
+ * lib/posts/require-linked-account-campaign.ts. Seeded by default in
+ * `beforeEach` (satisfied) so this suite, which is about the Add-to-planner
+ * feature's OWN rules, is unaffected; the dedicated describe block below
+ * clears it to test the gate itself.
+ */
+function seedLinkedAccount(campaignId: string = CAMPAIGN, overrides: Row = {}) {
+  const id = nextId("acct");
+  connectedAccountRows.set(id, {
+    id,
+    userId: CREATOR,
+    campaignId,
+    disconnectedAt: null,
+    ...overrides,
+  });
+}
+
 beforeEach(() => {
   editRequests.clear();
   campaignRows.clear();
   videoRows.clear();
   postRows.clear();
+  connectedAccountRows.clear();
   lockLog.length = 0;
   lockChain.clear();
   ids = 0;
   vi.clearAllMocks();
+  seedLinkedAccount();
 });
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -485,5 +535,99 @@ describe("Q12.6 — only a DELIVERED request of YOUR OWN is addable", () => {
       campaignId: CAMPAIGN,
     });
     expect(res).toMatchObject({ ok: false, reason: "NO_DELIVERED_ASSET" });
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════════════════
+// ⛳ THE ACCOUNTS GATE — a newly-discovered creation path (Codex review,
+// 2026-08-14 Part A enumeration). This is the SEVENTH way a ScheduledPost
+// row can come into existence, found by rebuilding the createScheduledPostRow
+// caller list from the code rather than trusting the original six-route
+// list. It must refuse a genuinely NEW row exactly like every other
+// creation path, and it must NEVER refuse a replay — the two branches above
+// (an existing video match, or a composer-raised request's own row) are
+// COMPLETING existing work, not creating it.
+// ═══════════════════════════════════════════════════════════════════════════
+describe("Q12.6 — the accounts gate (owner, 2026-08-14)", () => {
+  it("refuses to mint a genuinely NEW row when the creator has no linked-account campaign", async () => {
+    seedDelivered();
+    seedCampaign();
+    connectedAccountRows.clear();
+
+    const res = await addDeliveredEditToPlanner({
+      creatorUserId: CREATOR,
+      editRequestId: REQUEST,
+      campaignId: CAMPAIGN,
+    });
+
+    expect(res).toMatchObject({ ok: false, status: 403, reason: "NO_LINKED_ACCOUNT_CAMPAIGN" });
+    expect(postRows.size).toBe(0);
+    expect(createRowSpy).not.toHaveBeenCalled();
+  });
+
+  it("allows it once a campaign has a linked account", async () => {
+    seedDelivered();
+    seedCampaign();
+    // beforeEach already seeded one — the positive control, explicit.
+    const res = await addDeliveredEditToPlanner({
+      creatorUserId: CREATOR,
+      editRequestId: REQUEST,
+      campaignId: CAMPAIGN,
+    });
+    expect(res).toMatchObject({ ok: true, created: true });
+  });
+
+  it("does NOT block a REPLAY (existing video match) even with zero linked accounts", async () => {
+    seedDelivered();
+    seedCampaign();
+    const first = await addDeliveredEditToPlanner({
+      creatorUserId: CREATOR,
+      editRequestId: REQUEST,
+      campaignId: CAMPAIGN,
+    });
+    expect(first).toMatchObject({ ok: true, created: true });
+
+    // Every account disconnects between the two calls.
+    connectedAccountRows.clear();
+
+    const second = await addDeliveredEditToPlanner({
+      creatorUserId: CREATOR,
+      editRequestId: REQUEST,
+      campaignId: CAMPAIGN,
+    });
+    expect(second).toMatchObject({ ok: true, created: false });
+    if (!first.ok || !second.ok) throw new Error("unreachable");
+    expect(second.scheduledPostId).toBe(first.scheduledPostId);
+    expect(postRows.size).toBe(1);
+  });
+
+  it("does NOT block ATTACHING to a composer-raised request's own existing row, even with zero linked accounts", async () => {
+    // A Plan-path composer request already has a planner row — see the
+    // function's own docblock ("A COMPOSER-RAISED REQUEST ALREADY HAS A
+    // PLANNER ROW"). Model that: the row pre-exists (created earlier, while
+    // linked) and the request points at it.
+    seedCampaign();
+    const preExistingPostId = nextId("post");
+    postRows.set(preExistingPostId, {
+      id: preExistingPostId,
+      userId: CREATOR,
+      campaignId: CAMPAIGN,
+      videoId: null,
+    });
+    seedDelivered({ scheduledPostId: preExistingPostId });
+
+    // Every account is disconnected BEFORE the Add — this is completing a
+    // row that already existed, not creating one.
+    connectedAccountRows.clear();
+
+    const res = await addDeliveredEditToPlanner({
+      creatorUserId: CREATOR,
+      editRequestId: REQUEST,
+      campaignId: CAMPAIGN,
+    });
+
+    expect(res).toMatchObject({ ok: true, created: false, scheduledPostId: preExistingPostId });
+    expect(createRowSpy).not.toHaveBeenCalled();
+    expect(postRows.size).toBe(1);
   });
 });

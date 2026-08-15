@@ -78,6 +78,10 @@ vi.mock("@/lib/prisma", () => {
               a.disconnectedAt === null,
           ),
         ),
+        // `count` backs the accounts-gate
+        // (lib/posts/require-linked-account-campaign.ts) — satisfied by
+        // default so this suite (approval routing) is unaffected.
+        count: vi.fn(async () => 1),
       },
       campaign: {
         findFirst: vi.fn(async ({ where, select }: any) => {

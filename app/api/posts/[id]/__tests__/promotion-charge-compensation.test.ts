@@ -334,6 +334,11 @@ Object.assign(routeDelegates, {
         provider: null,
       })),
     ),
+    // `count` backs the accounts-gate
+    // (lib/posts/require-linked-account-campaign.ts), hit at the draft→real
+    // transition several cases here trigger via `videoId`. This suite is
+    // about charge/compensation, so the gate is satisfied by default.
+    count: vi.fn(async () => 1),
   },
   postLog: { create: vi.fn(async () => ({})) },
   engagementSession: {

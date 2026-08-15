@@ -35,7 +35,8 @@ const txStub = vi.hoisted(() => ({
 const db = vi.hoisted(() => ({
   scheduledPost: txStub.scheduledPost,
   video: { create: vi.fn(), delete: vi.fn() },
-  connectedAccount: { findMany: vi.fn() },
+  // `count` backs the accounts-gate (lib/posts/require-linked-account-campaign.ts).
+  connectedAccount: { findMany: vi.fn(), count: vi.fn() },
   campaign: { findFirst: vi.fn() },
   user: { findUnique: vi.fn() },
   /**
@@ -182,6 +183,7 @@ beforeEach(() => {
   db.connectedAccount.findMany.mockResolvedValue([
     { id: ACCOUNT_ID, userId: USER_ID, platform: "INSTAGRAM", username: "ig_user" },
   ]);
+  db.connectedAccount.count.mockResolvedValue(1);
   db.campaign.findFirst.mockImplementation(async ({ where }: { where: { id: string } }) =>
     where.id === "camp-brand" ? BRAND_CAMPAIGN : where.id === "camp-own" ? OWN_CAMPAIGN : null,
   );

@@ -40,6 +40,7 @@ import { checkRateLimit } from "@/lib/rate-limit";
 import { INITIAL_TOP_SORT_ORDER } from "@/lib/planner/sort-order";
 import { PLANNER_OPTIMISTIC_DRAFTS } from "@/lib/feature-flags";
 import { isOrgRootBrandCampaign } from "@/lib/campaigns/creator-scope";
+import { requireLinkedAccountCampaign } from "@/lib/posts/require-linked-account-campaign";
 import {
   findBatchOperation,
   recordBatchOperation,
@@ -136,11 +137,61 @@ export async function POST(req: NextRequest) {
 
     const { campaignId, scheduledAt, creativePhase, clientRef } = parsed.data;
 
+    const draftInclude = {
+      campaign: {
+        select: { id: true, name: true, color: true, brandId: true },
+      },
+    } as const;
+    type DraftRow = Prisma.ScheduledPostGetPayload<{ include: typeof draftInclude }>;
+
     // NOTE: Pure drafts (videoId = null) are intentionally excluded from the
     // daily post quota — canCreatePost counts only rows with videoId NOT null.
     // Gating draft creation here would block users from creating planning rows
     // that don't consume any quota. The gate is enforced when the draft is
     // converted to a real post (videoId attached) via PATCH /api/posts/[id].
+
+    // ⛳ THE IDEMPOTENT REPLAY, HOISTED IN FRONT OF EVERY CREATE PRECONDITION
+    // (Codex review, 2026-08-14: "the gate belongs on creating NEW work,
+    // never on completing or retrying work that already exists"). This used
+    // to sit further down inside `if (clientRef)`, AFTER the accounts gate
+    // and the campaign-ownership check — so a retry of an already-committed
+    // draft (same `clientRef`) that arrived after the creator's last account
+    // disconnected was refused 403 instead of replayed 200. A committed
+    // draft is EXISTING work; the whole point of `clientRef` is "tell me if
+    // this already happened" before any precondition gets a chance to
+    // re-litigate it.
+    const opId: BatchOperationIdentity | null = clientRef
+      ? { flow: "draft-create", userId: userId!, batchRunId: undefined, ref: clientRef }
+      : null;
+    if (opId) {
+      const prior = await findBatchOperation(opId);
+      if (prior) {
+        const existing = (await prisma.scheduledPost.findUnique({
+          where: { id: prior.postId },
+          include: draftInclude,
+        })) as DraftRow | null;
+        if (existing) {
+          return NextResponse.json(shapeDraftResponse(existing), {
+            status: 200,
+          });
+        }
+        // The durable record points at a row that is gone (e.g. the creator
+        // deleted it themselves) — fall through; a stale pointer must never
+        // permanently block this ref, and a genuinely new row is subject to
+        // every precondition below same as any other create.
+      }
+    }
+
+    // ⛳ THE ACCOUNTS GATE (owner, 2026-08-14) — see
+    // lib/posts/require-linked-account-campaign.ts. This is the ONE creation
+    // path the quota exemption above does NOT extend to: a videoless draft
+    // shell is free, but it is still a planner row, and an unlinked creator
+    // manufacturing rows they can never fill is the exact bug that gate
+    // exists to stop. AFTER the replay check above — reaching here means
+    // this request is either clientRef-less (always a fresh attempt) or a
+    // clientRef whose prior attempt never committed, i.e. genuinely new work.
+    const linkedAccountRefusal = await requireLinkedAccountCampaign(userId!);
+    if (linkedAccountRefusal) return linkedAccountRefusal;
 
     // Campaign ownership verification — mirrors POST /api/posts. Archived
     // campaigns are read-only and excluded so a draft can't be parked in a
@@ -219,12 +270,6 @@ export async function POST(req: NextRequest) {
       creatorRequireApproval: true,
       ...(campaignId ? { campaignId } : {}),
     };
-    const draftInclude = {
-      campaign: {
-        select: { id: true, name: true, color: true, brandId: true },
-      },
-    } as const;
-    type DraftRow = Prisma.ScheduledPostGetPayload<{ include: typeof draftInclude }>;
 
     // Shared scheduling layer (lib/scheduling/create.ts). This row is
     // DELIBERATELY a bare shell: no video, no targets, and NO publishJobId, so
@@ -258,36 +303,14 @@ export async function POST(req: NextRequest) {
     // that sentinel.
     let draft: DraftRow;
 
-    if (clientRef) {
+    if (opId) {
       // ⛳ THE IDEMPOTENT PATH (Codex finding — see the schema doc above and
       // lib/idempotency/batch-operations.ts's `"draft-create"` doc). Only
       // taken when the caller sends a retry identity; every existing caller
       // that omits `clientRef` falls through to the unchanged branch below.
-      const opId: BatchOperationIdentity = {
-        flow: "draft-create",
-        userId: userId!,
-        batchRunId: undefined,
-        ref: clientRef,
-      };
-
-      // Replay of an attempt that already committed — answer with THAT row,
-      // never mint a second one.
-      const prior = await findBatchOperation(opId);
-      if (prior) {
-        const existing = (await prisma.scheduledPost.findUnique({
-          where: { id: prior.postId },
-          include: draftInclude,
-        })) as DraftRow | null;
-        if (existing) {
-          return NextResponse.json(shapeDraftResponse(existing), {
-            status: 200,
-          });
-        }
-        // The durable record points at a row that is gone (e.g. the creator
-        // deleted it themselves) — fall through and create a fresh one; a
-        // stale pointer must never permanently block this ref.
-      }
-
+      // The replay-of-an-already-committed-attempt check now lives ABOVE,
+      // before the accounts gate — reaching here means it found nothing, so
+      // this really is a fresh create.
       try {
         draft = await prisma.$transaction(async (tx) => {
           const created = (await createScheduledPostRow(

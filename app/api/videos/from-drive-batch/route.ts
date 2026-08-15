@@ -16,6 +16,7 @@ import { isScheduleCreditsRefusedError } from "@/lib/scheduling/hooks";
 import { CREDIT_TX_OPTIONS } from "@/lib/credits/tx";
 import { enqueueScheduledPublish } from "@/lib/scheduling/enqueue";
 import { canCreatePost, requireProUser, effectivePlan, EFFECTIVE_PLAN_SELECT, type EffectivePlanUser } from "@/lib/plan";
+import { requireLinkedAccountCampaign } from "@/lib/posts/require-linked-account-campaign";
 import {
   MANAGED_CREATOR_SELECT,
   type ManagedCreator,
@@ -183,6 +184,17 @@ export async function POST(req: NextRequest) {
       { status: 400 }
     );
   }
+
+  // ⛳ THE ACCOUNTS GATE (owner, 2026-08-14) — see
+  // lib/posts/require-linked-account-campaign.ts. Whole-batch, unconditional,
+  // and BEFORE the per-file loop: a Drive import creates real ScheduledPost
+  // rows with real PostTargets, so it is a creation path like any other, and
+  // there is no idempotent-replay concern here to defer past (unlike the
+  // draft/batch-plan routes) — every file in this batch is a fresh import.
+  // AFTER schema validation (same tier as the other creation routes' body
+  // checks) so a malformed request 400s without touching the database.
+  const linkedAccountRefusal = await requireLinkedAccountCampaign(userId!);
+  if (linkedAccountRefusal) return linkedAccountRefusal;
 
   const { files } = parsed.data;
   const results: BatchResult[] = [];
