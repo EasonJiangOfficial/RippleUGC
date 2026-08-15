@@ -34,6 +34,8 @@
  */
 import { useCallback, useId, useState } from "react";
 import { Plus, Trash2 } from "lucide-react";
+import { PlanRefusalNotice } from "@/components/plan/PlanRefusalNotice";
+import { planRefusalAction, type PlanRefusalAction } from "@/lib/plan/refusal-action";
 import { Button } from "@/components/ui/Button";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { ComposerAssetsStep } from "@/components/posts/composer/ComposerAssetsStep";
@@ -337,6 +339,14 @@ function BulkSendForm({ onSent }: { onSent: () => void }) {
   const [groups, setGroups] = useState<BulkGroup[]>([newGroup(), newGroup()]);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  /**
+   * The next action a plan/trial refusal earns, decided by the SHARED handler
+   * (`lib/plan/refusal-action.ts`). `POST /api/posts/batch-plan` answers a
+   * trial-gate refusal with `{ error, upgradeRequired: true }`; before this,
+   * that arrived as a red sentence with nowhere to go.
+   */
+  const [refusalAction, setRefusalAction] =
+    useState<PlanRefusalAction | null>(null);
 
   const readyGroups = groups.filter((g) => g.assets.length > 0);
   const hasReferenceVideo = isValidReferenceUrl(referenceUrl);
@@ -347,6 +357,7 @@ function BulkSendForm({ onSent }: { onSent: () => void }) {
     if (submitting || !canSubmit) return;
     setSubmitting(true);
     setError(null);
+    setRefusalAction(null);
     try {
       const res = await fetch("/api/posts/batch-plan", {
         method: "POST",
@@ -376,8 +387,10 @@ function BulkSendForm({ onSent }: { onSent: () => void }) {
             ? body.error
             : "That batch couldn't be sent.";
         setError(msg);
+        setRefusalAction(planRefusalAction(body));
         return;
       }
+      setRefusalAction(null);
 
       const outcomes = Array.isArray(body?.outcomes) ? body.outcomes : null;
       if (outcomes === null) {
@@ -516,7 +529,18 @@ function BulkSendForm({ onSent }: { onSent: () => void }) {
         Add another video
       </Button>
 
-      {error && <p className="text-xs text-[var(--color-danger)]">{error}</p>}
+      {/* A refusal that names a route gets the SHARED panel — the same one the
+          composer and its assets step render, so "upgrade" means the same
+          destination everywhere. Everything else keeps the plain red line. */}
+      {error && refusalAction ? (
+        <PlanRefusalNotice
+          testId="auto-edit-bulk-refusal"
+          title={error}
+          action={refusalAction}
+        />
+      ) : error ? (
+        <p className="text-xs text-[var(--color-danger)]">{error}</p>
+      ) : null}
 
       <div>
         <Button

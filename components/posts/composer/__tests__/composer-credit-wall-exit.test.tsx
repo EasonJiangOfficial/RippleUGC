@@ -15,9 +15,16 @@
  *   1. THE BUTTON EXISTS ON THE CREDIT BRANCH — and on NO OTHER. A plan
  *      upgrade, a spent trial subsidy and a missing reference video are all
  *      refusals that buying credits does not clear; selling on those would be
- *      selling the wrong thing. The trial one matters most: a trialing creator
- *      usually still HOLDS credits, so an upsell there is untrue as well as
- *      useless.
+ *      selling the wrong thing.
+ *
+ *      ⚠️ CORRECTED 2026-08-14. This used to justify the trial branch with "a
+ *      trialing creator usually still HOLDS credits, so an upsell there is
+ *      untrue". That premise has been false since trials stopped holding
+ *      credits at all. The ASSERTION is unchanged and still right, for the
+ *      simpler reason: what unblocks a spent trial subsidy is a plan, not a
+ *      top-up — and the trial branch now RENDERS that plan route (see
+ *      components/plan/__tests__/refusal-reachability.test.tsx), so it is no
+ *      longer an exitless panel either.
  *   2. IT GOES THROUGH `startCreditTopup`, NOT A HAND-ROLLED LINK. That module
  *      PREFLIGHTS `GET /api/credits/packs` and refuses to navigate when nothing
  *      is sellable — the dead-end it was written to delete. Asserted by

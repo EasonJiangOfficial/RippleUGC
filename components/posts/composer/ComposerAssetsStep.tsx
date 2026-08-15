@@ -102,6 +102,8 @@ import { useRef } from "react";
 import { Coins, Film, Image as ImageIcon, Music, Scissors, UploadCloud, X } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
+import { PlanRefusalNotice } from "@/components/plan/PlanRefusalNotice";
+import { planRefusalAction } from "@/lib/plan/refusal-action";
 import {
   INGREDIENT_ACCEPT_ATTRIBUTE,
   MAX_INGREDIENTS_PER_REQUEST,
@@ -257,10 +259,17 @@ export function assetsStepRefusal(input: {
           "You can still plan this post. Upgrade if you want an editor to cut it for you.",
       };
     case "TRIAL_EDIT_LIMIT":
-      // ⚠️ NOT A CREDIT SENTENCE, DELIBERATELY. A trialing creator who has used
-      // all their subsidised edits usually still HAS credits (they roll over),
-      // so "buy more credits" would be both untrue and useless — the thing that
-      // unblocks them is choosing a plan.
+      // ⚠️ NOT A CREDIT SENTENCE. The thing that unblocks a trialing creator
+      // who has used their subsidised edits is choosing a plan, and the panel
+      // now RENDERS that as a button (see the refusal block below) instead of
+      // writing the words "Choose a plan" with nothing to press.
+      //
+      // The justification this comment used to carry — "a trialing creator
+      // usually still holds credits, so selling more would not unblock them" —
+      // was DELETED rather than reworded because it has been false since trials
+      // stopped holding credits at all. The conclusion it argued for is still
+      // right, for the reason above; the premise was stale and would have
+      // survived as a fact nobody re-checked.
       return {
         reason: "TRIAL_EDIT_LIMIT",
         title: `Your trial's ${TRIAL_FREE_EDITS} edited videos are used up`,
@@ -341,35 +350,46 @@ export function ComposerAssetsStep({
 
   return (
     <div className="space-y-4">
+      {/* ⛳ EVERY BRANCH OF THIS PANEL NOW HAS A WAY OUT.
+          It used to have exactly one: `INSUFFICIENT_CREDITS` got "Buy top-up
+          credits" and the two ENTITLEMENT branches — `PLAN_NOT_ELIGIBLE` and
+          `TRIAL_EDIT_LIMIT` — printed the words "Upgrade" / "Choose a plan"
+          with no control anywhere on the screen. The panel REPLACES the whole
+          step (the toggle and the uploader are gone while it renders), so
+          those two were literal dead ends.
+
+          The upgrade route is not decided here: `planRefusalAction` maps the
+          blocker's code the same way it maps a 403 body from any refusal route,
+          which is what stops this surface from disagreeing with the composer,
+          the planner or the auto-edit form about where "upgrade" goes.
+
+          The credit top-up stays a CHILD action rather than becoming the
+          `action`, because it is not a route — it opens the buy sheet in place.
+          Q8 still needs no guard: `INSUFFICIENT_CREDITS` is unreachable for a
+          plan outside the credit system (see `assetsStepRefusal`). */}
       {refusal && (
-        <div className="rounded-xl border border-themed bg-black/[0.03] px-4 py-3 dark:bg-white/[0.04]">
-          <p className="text-sm font-medium text-themed">{refusal.title}</p>
-          <p className="mt-1 text-xs text-themed-muted">
-            {refusal.reason === "NO_REFERENCE_VIDEO" && noReferenceDetail
+        <PlanRefusalNotice
+          testId="composer-assets-refusal"
+          label={
+            refusal.reason === "NO_REFERENCE_VIDEO" ? "One step back" : "Plan required"
+          }
+          title={refusal.title}
+          detail={
+            refusal.reason === "NO_REFERENCE_VIDEO" && noReferenceDetail
               ? noReferenceDetail
-              : refusal.detail}
-          </p>
-          {/* ⛳ Q6 — "BLOCK, WITH AN UPSELL TO BUY TOP-UPS", AND THE UPSELL HAS
-              TO BE HERE. This panel replaces the whole step: when it renders,
-              the toggle and the uploader are gone, so a creator standing at the
-              credit wall in the guided composer had NOTHING to act on and only
-              the sidebar to discover. It was the last unlinked credit wall in
-              the product.
-
-              ONE branch only. `PLAN_NOT_ELIGIBLE` is an upgrade, not a top-up;
-              `TRIAL_EDIT_LIMIT` is deliberately NOT a credit sentence (a
-              trialing creator usually still holds credits — buying more would
-              not unblock them); `NO_REFERENCE_VIDEO` is one step back. Selling
-              credits on any of those would be selling the wrong thing.
-
-              Q8 needs no guard here: `INSUFFICIENT_CREDITS` is unreachable for
-              a plan outside the credit system — see the branch in
-              `assetsStepRefusal`. */}
+              : refusal.detail
+          }
+          action={planRefusalAction(
+            refusal.reason === "PLAN_NOT_ELIGIBLE" ||
+              refusal.reason === "TRIAL_EDIT_LIMIT"
+              ? { code: refusal.reason, upgradeRequired: true }
+              : null,
+          )}
+        >
           {refusal.reason === "INSUFFICIENT_CREDITS" && onBuyCredits && (
             <Button
               size="sm"
               variant="secondary"
-              className="mt-3"
               onClick={onBuyCredits}
               data-testid="composer-assets-buy-credits"
             >
@@ -377,7 +397,7 @@ export function ComposerAssetsStep({
               Buy top-up credits
             </Button>
           )}
-        </div>
+        </PlanRefusalNotice>
       )}
 
       {/* ── ① THE EDITOR TOGGLE — FIRST, AND UNCONDITIONAL ────────────────

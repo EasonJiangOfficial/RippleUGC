@@ -1,0 +1,141 @@
+/**
+ * GET /api/user/profile — the ENTITLEMENT it serves, and the secrets it does not.
+ *
+ * The settings page's Plan & Billing card used to read the RAW `plan` column.
+ * Registration writes `plan: "MAX"` for EVERY signup, so that column is not an
+ * entitlement and rendering it as one was the seventh drift surface. The fix is
+ * to SERVE the server's own answers here, computed with the SAME helpers every
+ * route guard uses — never to re-derive the rule on the client.
+ *
+ * These tests are also the leak guard: the three columns the derivation needs
+ * are billing/trial internals, and adding them to a `select` that gets spread
+ * into the response is exactly how one ships by accident.
+ */
+import { describe, it, expect, vi, beforeEach } from "vitest";
+
+const mockRequireSession = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/session", () => ({
+  requireSession: () => mockRequireSession(),
+}));
+
+const mockPrisma = vi.hoisted(() => ({
+  user: { update: vi.fn(), findUnique: vi.fn() },
+  portfolio: { findMany: vi.fn() },
+}));
+vi.mock("@/lib/prisma", () => ({ prisma: mockPrisma }));
+
+import { GET } from "@/app/api/user/profile/route";
+
+const HOUR = 60 * 60 * 1000;
+
+/** The base row every case below varies. */
+function row(over: Record<string, unknown> = {}) {
+  return {
+    id: "creator-1",
+    name: "C",
+    email: "c@example.com",
+    image: null,
+    role: "CREATOR",
+    adminRole: null,
+    plan: "MAX",
+    trialEndsAt: null,
+    stripeSubscriptionId: null,
+    trialDecisionMade: false,
+    stripeCustomerId: null,
+    creatorHeadline: null,
+    creatorBio: null,
+    onboardingCompleted: true,
+    createdAt: new Date("2026-01-01T00:00:00Z"),
+    emailOnPostSuccess: true,
+    emailOnPostFailure: true,
+    emailOnPostReminder: true,
+    emailOnCreatorAlerts: true,
+    emailOnPerformance: true,
+    autoLoadTrendingFormats: true,
+    hideDashboardRoadmap: false,
+    hideDashboardTodos: false,
+    joinDiscordDismissed: false,
+    _count: { connectedAccounts: 0, scheduledPosts: 0, campaigns: 0 },
+    ...over,
+  };
+}
+
+async function get(over: Record<string, unknown> = {}) {
+  mockPrisma.user.findUnique.mockResolvedValue(row(over));
+  const res = await GET();
+  return (await res.json()) as Record<string, unknown>;
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  mockRequireSession.mockResolvedValue({ userId: "creator-1", error: null });
+  mockPrisma.portfolio.findMany.mockResolvedValue([]);
+});
+
+describe("the entitlement the client is allowed to render", () => {
+  it("an ACTIVE trial resolves to MAX but is NOT granted the Pro feature set", async () => {
+    // The exact state the badge lied about: the column says MAX because
+    // registration wrote it, and an active trial legitimately resolves to MAX —
+    // yet the trial is 5 videos with auto-posting, not the full feature set.
+    const body = await get({ trialEndsAt: new Date(Date.now() + 48 * HOUR) });
+    expect(body.effectivePlan).toBe("MAX");
+    expect(body.proFeaturesAvailable).toBe(false);
+  });
+
+  it("a LAPSED, undecided trial collapses to FREE despite the MAX column", async () => {
+    const body = await get({
+      trialEndsAt: new Date(Date.now() - 48 * HOUR),
+      trialDecisionMade: false,
+      stripeSubscriptionId: null,
+    });
+    expect(body.plan).toBe("MAX");
+    expect(body.effectivePlan).toBe("FREE");
+    expect(body.proFeaturesAvailable).toBe(false);
+  });
+
+  it("a PAYING subscriber gets both the plan and the features", async () => {
+    const body = await get({
+      stripeSubscriptionId: "sub_live_1",
+      trialDecisionMade: true,
+      stripeCustomerId: "cus_1",
+    });
+    expect(body.effectivePlan).toBe("MAX");
+    expect(body.proFeaturesAvailable).toBe(true);
+  });
+
+  it("still ships the raw `plan` column — other callers read it — but never alone", async () => {
+    // Keeping it is deliberate; what changed is that a client must not decide
+    // entitlement from it. Both fields present makes the intent explicit.
+    const body = await get({ trialEndsAt: new Date(Date.now() + HOUR) });
+    expect(body).toHaveProperty("plan");
+    expect(body).toHaveProperty("effectivePlan");
+  });
+});
+
+describe("hasBillingAccount answers the question the portal route asks", () => {
+  it("false without a Stripe customer — POST /api/stripe/portal would 404", async () => {
+    expect((await get({ stripeCustomerId: null })).hasBillingAccount).toBe(false);
+  });
+
+  it("true with one, so a real subscriber keeps the portal button", async () => {
+    expect((await get({ stripeCustomerId: "cus_1" })).hasBillingAccount).toBe(true);
+  });
+});
+
+describe("the billing and trial internals never reach the wire", () => {
+  it("omits stripeCustomerId, stripeSubscriptionId, trialEndsAt and trialDecisionMade", async () => {
+    const body = await get({
+      stripeCustomerId: "cus_secret",
+      stripeSubscriptionId: "sub_secret",
+      trialEndsAt: new Date(Date.now() + HOUR),
+      trialDecisionMade: true,
+    });
+    expect(body).not.toHaveProperty("stripeCustomerId");
+    expect(body).not.toHaveProperty("stripeSubscriptionId");
+    expect(body).not.toHaveProperty("trialEndsAt");
+    expect(body).not.toHaveProperty("trialDecisionMade");
+    // Belt and braces: no identifier smuggled into another field.
+    expect(JSON.stringify(body)).not.toContain("cus_secret");
+    expect(JSON.stringify(body)).not.toContain("sub_secret");
+  });
+});

@@ -6,6 +6,12 @@ import { NextRequest, NextResponse } from "next/server";
 import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
 import { getMarketplaceAbout } from "@/lib/marketplace/public-about";
+import {
+  EFFECTIVE_PLAN_SELECT,
+  effectivePlan,
+  type EffectivePlanUser,
+} from "@/lib/plan";
+import { isProTierFeatureEligible } from "@/lib/plan-entitlement";
 import { z } from "zod";
 
 /**
@@ -167,7 +173,6 @@ export async function GET() {
       name: true,
       email: true,
       image: true,
-      plan: true,
       role: true,
       // Needed by AppLayout's onboarding gate: staff must never be bounced into
       // a setup wizard. That gate keys on `adminRole` ALONE — `plan: "ADMIN"`
@@ -176,6 +181,27 @@ export async function GET() {
       // gate. See the comment on the check itself in
       // components/layout/AppLayout.tsx.
       adminRole: true,
+      // ⛳ ENTITLEMENT, SERVED — NEVER RE-DERIVED ON THE CLIENT (2026-08-14).
+      //
+      // `plan` above is the RAW column, and registration writes `plan: "MAX"`
+      // for EVERY signup (app/api/auth/register/route.ts) — so a trialing (or
+      // lapsed-trial) creator's raw plan says MAX while the server's own gates
+      // say otherwise. The settings page rendered that raw column as a green
+      // "MAX — full access to all features" badge, the seventh surface of the
+      // client/server entitlement drift closed in ba532a40 for the other six.
+      //
+      // `EFFECTIVE_PLAN_SELECT` carries `plan` itself, which is why there is no
+      // separate `plan: true` above any more — one source for the column, so
+      // the raw value and the derived ones can never be selected from
+      // different shapes.
+      //
+      // These three columns are selected ONLY to compute the derived fields
+      // below and are stripped from the response — `stripeCustomerId` and
+      // `stripeSubscriptionId` are billing identifiers with no business being
+      // on the wire, and shipping the trial timestamps would just invite a
+      // client to re-derive the rule, which is the whole failure mode.
+      ...EFFECTIVE_PLAN_SELECT,
+      stripeCustomerId: true,
       creatorHeadline: true,
       creatorBio: true,
       onboardingCompleted: true,
@@ -210,10 +236,39 @@ export async function GET() {
   const marketplaceAbout =
     (await getMarketplaceAbout([userId!])).get(userId!) ?? null;
 
+  // Strip the three entitlement INPUTS before the spread below, and replace
+  // them with the server's ANSWERS. See the select for why they never ship.
+  const {
+    stripeCustomerId,
+    stripeSubscriptionId: _sub,
+    trialEndsAt: _end,
+    trialDecisionMade: _decided,
+    ...publicUser
+  } = user;
+
   // For external URLs (Google profile pic), use directly
   // For S3 paths, use the avatar API endpoint which generates signed URLs
   const result = {
-    ...user,
+    ...publicUser,
+    /**
+     * The plan every gate in the product actually enforces — a lapsed,
+     * undecided trial collapses to FREE here even though `plan` still reads
+     * MAX. This is what a plan BADGE must render.
+     */
+    effectivePlan: effectivePlan(user as EffectivePlanUser),
+    /**
+     * May this account use the marketed PRO/MAX FEATURE set? EXCLUDES a
+     * trial-funded account, exactly as `GET /api/user/plan` does — same
+     * predicate, one import, so the two endpoints cannot drift.
+     */
+    proFeaturesAvailable: isProTierFeatureEligible(user as EffectivePlanUser),
+    /**
+     * Is there a Stripe customer to open a portal for? `POST
+     * /api/stripe/portal` 404s ("No billing account found") without one, so a
+     * "Manage billing" button shown to an account that has never paid is a
+     * button whose only outcome is an error toast. A BOOLEAN, never the id.
+     */
+    hasBillingAccount: Boolean(stripeCustomerId),
     image: user.image
       ? user.image.startsWith("http") ? user.image : `/api/user/avatar?v=${Date.now()}`
       : null,

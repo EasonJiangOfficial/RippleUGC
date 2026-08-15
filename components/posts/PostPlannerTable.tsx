@@ -93,6 +93,8 @@ import { PHASE_PILL_STYLES } from "@/components/posts/phase-pill-styles";
 import { EmptyStatusRow } from "@/components/posts/EmptyStatusRow";
 import { PlannerColumnHeaders } from "@/components/posts/PlannerColumnHeaders";
 import { BoostedMark } from "@/components/posts/BoostedMark";
+import { PlanRefusalNotice } from "@/components/plan/PlanRefusalNotice";
+import { planRefusalAction, type PlanRefusalAction } from "@/lib/plan/refusal-action";
 import {
   isPhaseExpanded,
   isBrandExpanded,
@@ -358,6 +360,15 @@ export function PostPlannerTable({
   // scheduled count; the planner says so out loud now.
   const [hiddenPostCount, setHiddenPostCount] = useState(0);
   const [isLoading, setIsLoading] = useState(true);
+  /**
+   * The last plan/trial/accounts-gate refusal from `POST /api/posts/draft`,
+   * plus the route it earns. Held rather than toasted — see the panel's own
+   * note in the render, and `lib/plan/refusal-action.ts` for the decision.
+   */
+  const [planRefusal, setPlanRefusal] = useState<{
+    readonly message: string;
+    readonly action: PlanRefusalAction | null;
+  } | null>(null);
   const [query, setQuery] = useState("");
   // Row sort mode. Init to the SSR-safe default and hydrate from localStorage on
   // mount (so server + first client render match — no hydration mismatch).
@@ -2047,7 +2058,16 @@ export function PostPlannerTable({
             (body as { error: string }).error.trim()
               ? (body as { error: string }).error
               : "Couldn't add a draft row.";
-          toast.error(serverMessage);
+          // ⛳ "an actionable upgrade prompt" is what the comment above always
+          // CLAIMED this did. It did not: the server's sentence went into a
+          // 4-second toast with nothing to press, and the `upgradeRequired` /
+          // `nextHref` the route sends alongside it were read by nobody. The
+          // shared handler (`lib/plan/refusal-action.ts`) turns them into a
+          // real destination, and a refusal that names one is held on screen
+          // as a panel instead of evaporating.
+          const action = planRefusalAction(body);
+          if (action) setPlanRefusal({ message: serverMessage, action });
+          else toast.error(serverMessage);
           return;
         }
 
@@ -2055,6 +2075,8 @@ export function PostPlannerTable({
         if (realPost === null) {
           throw new Error("Draft-post API returned an empty/invalid body");
         }
+        // A row landed, so whatever the last refusal was, it no longer holds.
+        setPlanRefusal(null);
 
         // 3. Replace the placeholder with the canonical server row. We
         //    swap-in-place (not append) so the table doesn't reorder
@@ -2245,6 +2267,16 @@ export function PostPlannerTable({
       }}
     >
     <div className="space-y-4">
+      {/* ⛳ A PLAN REFUSAL IS A WALL, NOT A TOAST. Held above the toolbar so it
+          outlives the 4 seconds a toast got, and carrying the route the server
+          named (`nextHref`) or the upgrade path `upgradeRequired` implies. */}
+      {planRefusal && (
+        <PlanRefusalNotice
+          testId="planner-plan-refusal"
+          title={planRefusal.message}
+          action={planRefusal.action}
+        />
+      )}
       {/* One toolbar line: search · [group & sort & view ▾] · count. */}
       <div className="flex flex-wrap items-center gap-2 sm:gap-3">
         {/* Full-width on its own line below sm. As a flex-1 sibling it lost

@@ -25,7 +25,6 @@ import { Card } from "@/components/shadcn/card";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
-import { Badge } from "@/components/ui/Badge";
 import { Spinner } from "@/components/ui/Spinner";
 import { PasswordSection } from "@/components/settings/PasswordSection";
 import {
@@ -61,7 +60,19 @@ interface UserProfile {
   name: string | null;
   email: string;
   image: string | null;
+  /**
+   * ⚠️ THE RAW COLUMN — registration writes "MAX" for every signup, so this is
+   * NOT an entitlement. Never render it as one; read `effectivePlan` /
+   * `proFeaturesAvailable` below. Kept on the type because it is still what the
+   * PATCH response echoes back.
+   */
   plan: string;
+  /** The plan the server's own gates enforce (a lapsed trial reads FREE). */
+  effectivePlan?: string;
+  /** May this account use the PRO/MAX feature set? Excludes a trial. */
+  proFeaturesAvailable?: boolean;
+  /** Is there a Stripe customer for `POST /api/stripe/portal` to open? */
+  hasBillingAccount?: boolean;
   role: string;
   createdAt: string;
   creatorHeadline: string | null;
@@ -394,6 +405,23 @@ export function CreatorSettingsSections() {
     }
   };
 
+  // ─── Plan & Billing, read from the SERVER'S answers ───────────────────────
+  // Every value here is transported, not computed: see the drift note on the
+  // Plan & Billing card. The only local logic is the fallback for an OLDER
+  // BUNDLE / an in-flight profile — `effectivePlan` absent means "we do not
+  // know yet", and the honest render for that is the least-entitled one
+  // (FREE, no Pro claim), never the raw `plan` column that started this bug.
+  const shownPlan = profile?.effectivePlan ?? "FREE";
+  const proFeaturesAvailable = profile?.proFeaturesAvailable === true;
+  const planIsAdmin = shownPlan === "ADMIN";
+  /**
+   * Trial-funded: the server resolved a paid-tier plan (an ACTIVE trial reads
+   * MAX) yet withheld the Pro feature set. That pairing is what a trial IS —
+   * and it is exactly the state the old badge rendered as "full access".
+   */
+  const planIsTrial =
+    !planIsAdmin && shownPlan !== "FREE" && !proFeaturesAvailable;
+
   if (isLoading) {
     return (
       <div className="relative flex h-[50vh] items-center justify-center">
@@ -660,33 +688,71 @@ export function CreatorSettingsSections() {
           </h2>
         </div>
 
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-3">
-            <Badge
-              variant={
-                profile?.plan === "PRO" ||
-                profile?.plan === "MAX" ||
-                profile?.plan === "ADMIN"
-                  ? "success"
-                  : "default"
-              }
+        {/* ⛳ THE SEVENTH ENTITLEMENT-DRIFT SURFACE, CLOSED (2026-08-14).
+            ─────────────────────────────────────────────────────────────────
+            This block read the RAW `profile.plan` column. Registration writes
+            `plan: "MAX"` for EVERY signup (app/api/auth/register/route.ts),
+            so every trialing creator — and every creator whose trial had
+            lapsed undecided — was shown a green "MAX · full access to all
+            features" badge while `proFeaturesAvailable` correctly said false
+            on all six surfaces fixed in ba532a40. The badge was the loudest
+            statement of entitlement in the product and the only one still
+            lying.
+
+            THE RULE IS NOT RE-DERIVED HERE. `effectivePlan` and
+            `proFeaturesAvailable` are computed by the SERVER, from the same
+            `lib/plan.ts` / `lib/plan-entitlement.ts` helpers every route guard
+            uses, and served on GET /api/user/profile. A local
+            `plan === "MAX" || isTrialing` would be a seventh copy of the rule
+            and therefore the eighth drift.
+
+            DESIGN (docs/design/ripple-v2-visual-spec.md): status is
+            TYPOGRAPHIC — a 7px SQUARE dot plus a micro mono caps label in the
+            status colour, never a filled pill (the old <Badge> was a filled
+            `rounded-full` pill, which the spec explicitly rules out). Same
+            recipe as `components/posts/BoostedMark.tsx`, so the two read as
+            one system. NOT COLOUR-ALONE: the plan word and the sentence beside
+            it carry the whole meaning in greyscale. */}
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-3">
+            <span
+              data-testid="settings-plan-mark"
+              className={`inline-flex items-center gap-1.5 text-micro font-mono uppercase ${
+                planIsAdmin
+                  ? "text-[var(--color-primary)]"
+                  : proFeaturesAvailable
+                    ? "text-[var(--color-success)]"
+                    : planIsTrial
+                      ? "text-[var(--color-warning)]"
+                      : "text-themed-muted"
+              }`}
             >
-              {profile?.plan ?? "FREE"}
-            </Badge>
+              <span
+                aria-hidden="true"
+                className="h-[7px] w-[7px] shrink-0 bg-current"
+              />
+              {shownPlan}
+            </span>
             <span className="text-sm text-themed-muted">
-              {profile?.plan === "ADMIN"
+              {planIsAdmin
                 ? "Admin: unlimited access to all features."
-                : profile?.plan === "PRO" || profile?.plan === "MAX"
-                ? "You have full access to all features."
-                : "Upgrade to PRO for unlimited features."}
+                : proFeaturesAvailable
+                  ? "You have full access to all features."
+                  : planIsTrial
+                    ? "Free trial: auto-posting, auto-warmup and auto-editing. Choose a plan to unlock the Pro features."
+                    : "Choose a plan to unlock every feature."}
             </span>
           </div>
-          {/* Manage-billing button: a MAX subscriber has a Stripe portal too —
-              the old PRO|ADMIN check hid it from them (same bug family as the
-              sidebar's missing-MAX gate). */}
-          {profile?.plan === "PRO" ||
-          profile?.plan === "MAX" ||
-          profile?.plan === "ADMIN" ? (
+          {/* ⛳ GATED ON A REAL STRIPE CUSTOMER, not on the plan.
+              `POST /api/stripe/portal` answers 404 "No billing account found"
+              for anyone without a `stripeCustomerId` — and since registration
+              stores MAX for everyone, the old plan check offered "Manage
+              Subscription" to every creator who had never paid a cent. The
+              button's only possible outcome for them was an error toast.
+              `hasBillingAccount` is the server's boolean answer to exactly the
+              question the route asks. Anyone without one gets the action that
+              DOES work: pick a plan. */}
+          {profile?.hasBillingAccount ? (
             <Button
               variant="secondary"
               size="sm"
@@ -707,15 +773,16 @@ export function CreatorSettingsSections() {
                 }
               }}
             >
-              Manage Subscription
+              Manage subscription
             </Button>
           ) : (
             <Button
               variant="primary"
               size="sm"
+              data-testid="settings-choose-plan"
               onClick={() => router.push("/pricing")}
             >
-              Upgrade to PRO
+              Choose a plan
             </Button>
           )}
         </div>

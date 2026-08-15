@@ -434,6 +434,9 @@ function AutoPosterPageInner() {
       // (hasLinkedAccountCampaign) is still what's blocking the composer/
       // planner, which reads as "both steps done, why am I still stuck".
       hasAccount={hasLinkedAccountCampaign}
+      // See `hasUnlinkedAccount`'s docblock: a live account with no campaign
+      // leaves this step unticked, and silence there was the second dead end.
+      hasUnlinkedAccount={hasAccount && !hasLinkedAccountCampaign}
       onConnectAccounts={openAccounts}
       onStartVideo={() => setActiveTab("new")}
     />
@@ -627,6 +630,9 @@ function AutoPosterPageInner() {
               hasCampaign={hasCampaign}
               // See the identical note on the Planner-tab FirstRunChecklist above.
               hasAccount={hasLinkedAccountCampaign}
+              // A connection exists but nothing is on a campaign — step 2 then
+              // names the real blocker instead of asking for a second account.
+              hasUnlinkedAccount={hasAccount && !hasLinkedAccountCampaign}
               onConnectAccounts={openAccounts}
               onStartVideo={() => setActiveTab("new")}
             />

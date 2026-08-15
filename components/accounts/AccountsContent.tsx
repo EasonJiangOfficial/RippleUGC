@@ -55,6 +55,7 @@ import {
 import { ACCOUNTS_SURFACE_PATH } from "@/lib/accounts-surface";
 import { reconnectBadgeLabel } from "@/lib/posts/needs-reauth";
 import { ConnectWarmupWarningModal } from "@/components/accounts/ConnectWarmupWarningModal";
+import { PlanRefusalNotice } from "@/components/plan/PlanRefusalNotice";
 import { useConnectWithWarning } from "@/lib/hooks/useConnectWithWarning";
 import {
   CONNECT_PHASE1_MAX_ATTEMPTS,
@@ -233,6 +234,49 @@ export function AccountsContent({
   const [showBatchLink, setShowBatchLink] = useState(false);
   // const [proxyAccount, setProxyAccount] = useState<ConnectedAccount | null>(null); // re-enable with proxy UI
   const [isPro, setIsPro] = useState(false);
+  /**
+   * ⛳ THE CAMPAIGN THE NEXT CONNECT BINDS TO — the fix for the first-run dead
+   * loop (2026-08-14).
+   *
+   * WHAT WAS BROKEN. The Auto Poster's first-run checklist step 2 ("Connect a
+   * TikTok or Instagram account") opens THIS surface, and this surface launched
+   * `/api/oauth/<platform>` with NO campaignId. The server-side posting gate
+   * (`lib/posts/require-linked-account-campaign.ts`) requires an account BOUND
+   * to a campaign, so the account the checklist told the creator to connect
+   * could never tick the checklist's own box — and creating a video then 403'd
+   * with "Set one up at /campaigns", pointing at a campaign they already had.
+   * The only escapes were the per-account `<select>` further down this page or
+   * connecting from inside `/campaigns/[id]`.
+   *
+   * WHY THIS DOES NOT VIOLATE THE OAUTH INVARIANT. The rule in
+   * `lib/oauth-pfm-pending-attach.ts` is that the ACCOUNT-LEVEL flow — the one
+   * started with no campaign — "must never write a campaignId", and it still
+   * does not: `setPfmPendingAttach` returns early on a null campaign, and that
+   * is exactly what happens when this value is `""`. What changes here is that
+   * the accounts surface now THREADS a campaign the way `/campaigns/[id]`
+   * already does (`app/campaigns/[id]/page.tsx` launches
+   * `/api/oauth/<platform>?campaignId=<id>`), so the connect is campaign-scoped
+   * by intent rather than accidentally account-level. The OAuth route
+   * re-validates ownership of the id before embedding it in state, so a forged
+   * value cannot bind another creator's campaign.
+   *
+   * THREE STATES, and the third one matters. `null` = not decided yet (the
+   * campaign list has not loaded, or it was empty); `""` = the creator
+   * DELIBERATELY chose "No campaign", which preserves the account-level connect
+   * the invariant above protects; a non-empty id = bind to that campaign. The
+   * null/"" split exists so the auto-default below can only ever fire on a
+   * genuinely undecided selection — collapsing them would let a refetch (one
+   * runs after every connect poll) silently re-bind an account the creator had
+   * just chosen to leave unbound.
+   *
+   * The default is the creator's first campaign — `/api/campaigns` is ordered
+   * `createdAt: asc` and already excludes archived and master rows, which is
+   * the same set the posting gate accepts — because the overwhelmingly common
+   * case is one campaign, and that should need no decision at all.
+   */
+  const [connectCampaignId, setConnectCampaignId] = useState<string | null>(
+    null,
+  );
 
   // Connect-flow UI state. connectingPlatform → a placeholder card with a
   // spinner while the account binds; syncingAccountIds → a loading bar on
@@ -316,7 +360,16 @@ export function AccountsContent({
   useEffect(() => {
     fetch("/api/user/plan")
       .then((r) => (r.ok ? r.json() : null))
-      .then((d) => setIsPro(d?.isPro || d?.trial?.isTrialing || false))
+      // ⚠️ 2026-08-14 — `proFeaturesAvailable`, NOT `isPro || trial.isTrialing`.
+      // The eighth surface of the entitlement drift fixed in ba532a40. Its only
+      // consumer today is the commented-out Auto Warmup block below, so this
+      // was harmless — which is precisely why it had to be fixed now: whoever
+      // un-comments that block would otherwise wake up a Pro control for a
+      // trial-funded creator that `isProTierFeatureEligible` then refuses,
+      // reintroducing the exact drift by restoring old UI rather than by
+      // writing new UI. Same server field every other client gate reads
+      // (GET /api/user/plan, lib/plan.ts getPlanStatus).
+      .then((d) => setIsPro(Boolean(d?.proFeaturesAvailable)))
       .catch(() => {});
   }, []);
 
@@ -605,7 +658,17 @@ export function AccountsContent({
       platform.toUpperCase() as "INSTAGRAM" | "TIKTOK" | "YOUTUBE" | "FACEBOOK",
     );
 
-    const launch = launchOAuthWithPopupFallback(`/api/oauth/${platform}`);
+    // ⛳ CAMPAIGN-SCOPED BY DEFAULT (see `connectCampaignId`'s docblock). The
+    // same shape `/campaigns/[id]` and the signup wizard's StepAccounts already
+    // launch, so all three connect entry points now produce an account the
+    // posting gate accepts. An empty/undecided selection falls back to the
+    // bare account-level URL — byte-identical to the old behaviour, and the
+    // path `lib/oauth-pfm-pending-attach.ts` requires to write no campaignId.
+    const launch = launchOAuthWithPopupFallback(
+      connectCampaignId
+        ? `/api/oauth/${platform}?campaignId=${encodeURIComponent(connectCampaignId)}`
+        : `/api/oauth/${platform}`,
+    );
 
     // Mobile path — OR a desktop popup the browser BLOCKED (window.open →
     // null), which launchOAuthWithPopupFallback converts into the same same-tab
@@ -819,6 +882,15 @@ export function AccountsContent({
       if (res.ok) {
         const data = await res.json();
         setCampaigns(data);
+        // Default the connect target to the first campaign, but ONLY while the
+        // selection is still undecided (`null`). An explicit "" ("No campaign")
+        // or an explicit pick survives every later refetch — and there is one
+        // after each connect poll.
+        if (Array.isArray(data) && data.length > 0) {
+          setConnectCampaignId((prev) =>
+            prev === null ? (data[0] as Campaign).id : prev,
+          );
+        }
       }
     } catch (err) {
       console.error(err);
@@ -987,6 +1059,41 @@ export function AccountsContent({
               is the SAME gated entry point every button called before, so the
               warmed-up-account warning still fires for every platform, every
               time (useConnectWithWarning has no per-platform opt-out). */}
+          {/* ⛳ WHERE THE NEXT CONNECT LANDS. Sits BEFORE the Connect dropdown
+              because it is read first: the creator picks the destination, then
+              the platform. Hidden entirely when there are no campaigns — there
+              is nothing to choose, and the notice below the header says what
+              to do instead.
+
+              DESIGN (docs/design/ripple-v2-visual-spec.md): the label is a
+              micro mono caps eyebrow (a quiet, non-interactive label — caps
+              are legal here and only here); the select is a control, so it is
+              sentence case at 36px height with a 1px load-bearing border and
+              radius 0. No pill, no fill. */}
+          {campaigns.length > 0 && (
+            <label className="flex items-center gap-2">
+              <span className="text-micro font-mono uppercase text-themed-muted">
+                Posts go to
+              </span>
+              <select
+                data-testid="connect-campaign-target"
+                aria-label="Campaign the next connected account joins"
+                value={connectCampaignId ?? ""}
+                onChange={(e) => setConnectCampaignId(e.target.value)}
+                className="h-9 max-w-[12rem] rounded-none border border-themed bg-transparent px-2 text-sm text-themed focus:outline-none focus-visible:ring-2 focus-visible:ring-[color-mix(in_srgb,var(--color-primary)_40%,transparent)]"
+              >
+                {campaigns.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name}
+                  </option>
+                ))}
+                {/* Last, not first: binding is the outcome that works, so the
+                    deliberate account-level connect must be a choice the
+                    creator scrolls to rather than the one they land on. */}
+                <option value="">No campaign</option>
+              </select>
+            </label>
+          )}
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <button
@@ -1043,6 +1150,29 @@ export function AccountsContent({
         </div>
       </div>
 
+      {/* ⛳ "CONNECT AN ACCOUNT" IS MEANINGLESS BEFORE A CAMPAIGN EXISTS, and
+          saying nothing was half the dead loop: a creator with no campaign
+          connected an account here, saw it listed, and then got a 403 on their
+          first video pointing at a campaign they had never made.
+
+          Connect is deliberately NOT disabled. Blocking it would trade one dead
+          end for another (a creator who genuinely wants an account-level
+          connection, or one for whom /campaigns is failing, would have no way
+          forward at all), and the account they connect is still recoverable
+          through the per-account campaign picker on its card. What was missing
+          was the ORDER, stated plainly, with the campaign step one press away.
+          The first-run checklist already enforces the same order — it shows
+          only "Set up a campaign" until one exists — so this is the same
+          sentence for the creator who reached this surface by another door. */}
+      {!isLoading && campaigns.length === 0 && (
+        <PlanRefusalNotice
+          testId="accounts-no-campaign-notice"
+          label="Set up first"
+          title="Connect an account to a campaign, not to nothing."
+          detail="A campaign is where your posts go. Make one first, then connect: the account joins it automatically and you can post straight away."
+          action={{ href: "/campaigns", label: "Set up a campaign" }}
+        />
+      )}
 
       <div data-tutorial="accounts-list" className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
         {/* Placeholder card while a freshly-connected account binds. */}
