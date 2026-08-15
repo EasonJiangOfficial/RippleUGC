@@ -65,9 +65,16 @@ export const CREDIT_TOPUP_KIND = "credit-topup";
  *
  * A CONSTANT rather than an env var on purpose: it must equal what the Stripe
  * price actually sells, and a code constant is reviewed while an env var is
- * edited in a dashboard at 2am. PRO's monthly allotment is 100 (owner spec Q7),
- * so one pack is "another month of Pro" — a size a creator can reason about
- * without a calculator.
+ * edited in a dashboard at 2am.
+ *
+ * ⚠️ SIZING RATIONALE IS STALE (found 2026-08-15). This was originally sized
+ * to equal "one month of Pro" so a creator could reason about it without a
+ * calculator. PRO's monthly allotment moved to 90 (`MONTHLY_CREDIT_ALLOTMENT.PRO`,
+ * lib/credits/plans.ts) and this constant was never re-derived, so a pack is
+ * now 100/90 ≈ 1.11 months of Pro, not exactly one. Not a bug — nothing here
+ * asserts the two are equal — but the "reason about it without a calculator"
+ * framing is no longer literally true. Left unchanged pending an owner call on
+ * whether the pack should be re-sized to 90 (see the report that flagged this).
  */
 export const CREDIT_TOPUP_PACK_CREDITS = 100;
 

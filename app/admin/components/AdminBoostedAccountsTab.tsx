@@ -45,6 +45,9 @@ interface BoostedCampaignListItem {
   id: string;
   name: string;
   ownerLabel: string;
+  /** true = needs an account attached; false = has one; null = can't tell
+   *  (AdminAccountConnection unreadable — see the API route's doc comment). */
+  needsAttach: boolean | null;
 }
 
 interface AdminConnectionRow {
@@ -323,6 +326,20 @@ export default function AdminBoostedAccountsTab() {
                 <span className="text-[10px] uppercase tracking-wide text-themed-dim">
                   {c.ownerLabel}
                 </span>
+                {c.needsAttach === true && (
+                  <span
+                    title="Boosted with no account attached yet"
+                    className="w-1.5 h-1.5 rounded-full bg-[var(--color-warning)] shrink-0"
+                  />
+                )}
+                {c.needsAttach === null && (
+                  <span
+                    title="Can't tell if an account is attached (attach state unreadable)"
+                    className="text-[10px] text-themed-dim shrink-0"
+                  >
+                    ?
+                  </span>
+                )}
               </button>
             ))}
           </div>

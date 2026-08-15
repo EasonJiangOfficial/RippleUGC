@@ -823,6 +823,108 @@ describe("INSTAGRAM is published but never MINTED — the double-earnings guard"
     });
     expect(shared.track).not.toHaveBeenCalled();
   });
+
+  it("does NOT fire SHEET_WRITEBACK_PUBLISHED_UNTRACKED — the exclusion is deliberate, not a leak", async () => {
+    db.scheduledPost.findMany.mockResolvedValue([
+      writtenPost({
+        targets: [
+          {
+            id: "target-ig",
+            status: "SCHEDULED",
+            connectedAccountId: "acct-ig",
+            connectedAccount: { platform: "INSTAGRAM", username: "ig_handle" },
+          },
+        ],
+      }),
+    ]);
+    stubToken();
+    stubRead([
+      HEADER_ROW,
+      sheetRow({ postLink: "https://www.instagram.com/reel/DAbC-1xyz/" }),
+    ]);
+
+    const result = await syncStaffPublishedHandoffs(NOW);
+
+    expect(result.settled).toBe(1);
+    expect(result.untrackedPublished).toEqual([]);
+    expect(
+      recorded().find((a) => a.code === ALERT_CODES.SHEET_WRITEBACK_PUBLISHED_UNTRACKED),
+    ).toBeUndefined();
+  });
+});
+
+describe("audit 2.5 — a staff publish with NO mintable tracking renders its honest state", () => {
+  beforeEach(() => configure(FULL_ENV));
+
+  it("no matching post_link on a MINTABLE platform: settles, but is reported untracked and alerted", async () => {
+    db.scheduledPost.findMany.mockResolvedValue([writtenPost()]); // TikTok target
+    stubToken();
+    // "posted" has no URL at all, so assignStaffPostUrls has nothing to give
+    // this TikTok target — mintable platform, no id, no mint attempted.
+    stubRead([HEADER_ROW, sheetRow({ postLink: "posted" })]);
+
+    const result = await syncStaffPublishedHandoffs(NOW);
+
+    // The publish itself still closes the loop (audit: "never block completing
+    // or retrying existing work" is the sibling rule for the cron fix, and the
+    // same spirit applies here — refusing the whole settle over a missing
+    // tracking id would be worse than a tracked post that is merely honestly
+    // marked).
+    expect(result.settled).toBe(1);
+    expect(shared.track).not.toHaveBeenCalled();
+    // The gap the audit calls "indistinguishable from a tracked one" is now
+    // reported, not silent:
+    expect(result.untrackedPublished).toEqual([
+      {
+        postId: "post-1",
+        platform: "TIKTOK",
+        reason: "no post_link could be matched to this account",
+      },
+    ]);
+    const alert = recorded().find(
+      (a) => a.code === ALERT_CODES.SHEET_WRITEBACK_PUBLISHED_UNTRACKED,
+    );
+    expect(alert?.severity).toBe("ERROR");
+    expect(alert?.source).toBe(ALERT_SOURCES.CRON_SHEET_HANDOFF_WRITEBACK);
+    // The paper trail (PostLog) is also honest, not just the return value —
+    // this is the "visible state" half of the fix, inspectable on the post.
+    const logMessage = db.postLog.create.mock.calls[0][0].data.message;
+    expect(logMessage).toMatch(/NO view\/earnings tracking/);
+  });
+
+  it("a mint FAILURE (trackPublishedPost throws) is also reported untracked and alerted, and does NOT un-publish", async () => {
+    db.scheduledPost.findMany.mockResolvedValue([writtenPost()]); // TikTok target
+    shared.track.mockRejectedValue(new Error("upstream mint failed"));
+    stubToken();
+    stubRead([
+      HEADER_ROW,
+      sheetRow({ postLink: "https://www.tiktok.com/@tt_handle/video/777" }),
+    ]);
+
+    const result = await syncStaffPublishedHandoffs(NOW);
+
+    // The target still ends up PUBLISHED — a tracking failure must never cost
+    // the creator their published post.
+    expect(result.settled).toBe(1);
+    expect(db.postTarget.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ status: "PUBLISHED" }) }),
+    );
+    expect(result.untrackedPublished).toEqual([
+      { postId: "post-1", platform: "TIKTOK", reason: "mint failed: upstream mint failed" },
+    ]);
+    expect(
+      recorded().some((a) => a.code === ALERT_CODES.SHEET_WRITEBACK_PUBLISHED_UNTRACKED),
+    ).toBe(true);
+  });
+
+  it("resolves the alert once nothing is untracked (a later tick with a real permalink)", async () => {
+    db.scheduledPost.findMany.mockResolvedValue([]);
+    const result = await syncStaffPublishedHandoffs(NOW);
+    expect(result).toEqual(expect.objectContaining({ untrackedPublished: [] }));
+    expect(
+      resolved().some((a) => a.code === ALERT_CODES.SHEET_WRITEBACK_PUBLISHED_UNTRACKED),
+    ).toBe(true);
+  });
 });
 
 describe("a permalink is OPTIONAL — a bare post_link still closes the loop", () => {

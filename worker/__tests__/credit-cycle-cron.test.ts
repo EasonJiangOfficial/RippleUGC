@@ -145,6 +145,18 @@ describe("THE BOOSTED-CAMPAIGN CHARGE CRON IS REGISTERED — the CHARGE has a ca
     expect(block).toMatch(/severity: "ERROR"/);
   });
 
+  it("⛔ a suspend-notification FAILURE also reaches the alert path, not console-only", () => {
+    // `suspendBoost` (lib/plan/boosted-campaign-billing.ts) writes the
+    // un-boost FIRST and notifies second; until this fix a notification that
+    // threw was console.error-only — invisible to ops, and a creator whose
+    // boost stopped had no way to ever learn why. `notifyFailed` is the
+    // counter that carries the failure out of the per-creator try/catch
+    // (which deliberately swallows it to protect the rest of the sweep) into
+    // this cron's own end-of-run alert.
+    expect(block).toMatch(/s\.notifyFailed > 0/);
+    expect(block).toMatch(/notifyFailed/);
+  });
+
   it("⛔ an UNDEPLOYED migration is logged, NOT alerted", () => {
     // `Campaign.fulfilment` / `Campaign.boostedAt` are written-and-unapplied
     // migrations. Alerting on that would page every night until the deploy, and

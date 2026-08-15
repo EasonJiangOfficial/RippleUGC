@@ -64,7 +64,7 @@ export interface PremiumRailControlProps {
   /**
    * ⛳ THE LIVE PRICE INPUT (2026-08-12). How many platforms this post is
    * CURRENTLY targeted at — the composer's selected-account count. Defaults to
-   * 1. `PREMIUM_POST` now costs 1 credit PER PLATFORM (lib/credits/rates.ts
+   * 1. `PREMIUM_POST` now costs 0.5 credit PER PLATFORM (lib/credits/rates.ts
    * v3), so this is what makes the shown price fall as the creator deselects
    * platforms: pass `selectedAccounts.length` (or `.size` for a `Set`), not a
    * fixed number, so the control re-renders with the new total on every

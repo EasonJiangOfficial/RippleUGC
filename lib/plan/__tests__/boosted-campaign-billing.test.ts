@@ -58,6 +58,13 @@ vi.mock("@/lib/notification-service", () => ({
   }),
 }));
 
+const alerted = vi.hoisted(() => ({ calls: [] as Record<string, unknown>[] }));
+vi.mock("@/lib/alerts/record", () => ({
+  recordAlert: vi.fn(async (input: Record<string, unknown>) => {
+    alerted.calls.push(input);
+  }),
+}));
+
 import { createBoostedFakePrisma } from "@/lib/plan/__tests__/fake-boosted-prisma";
 
 const fp = createBoostedFakePrisma();
@@ -122,6 +129,7 @@ beforeEach(() => {
   fp.reset();
   notified.calls.length = 0;
   notified.throwNext = false;
+  alerted.calls.length = 0;
 });
 
 afterEach(() => {
@@ -145,6 +153,39 @@ describe("⛳ SOMETHING CAN FINALLY SET A CAMPAIGN TO BOOSTED", () => {
     expect(res.ok).toBe(true);
     expect(fulfilmentOf("c1")).toBe("BOOSTED");
     expect(fp.campaigns.get("c1")!.boostedAt).toEqual(MID_CYCLE);
+  });
+
+  it("⛳ audit 2.4 — fires ONE staff alert when a campaign first becomes boosted", async () => {
+    await fundCreator("u1", "PRO", MID_CYCLE);
+    fp.seedCampaign({ id: "c1", userId: "u1", name: "Summer push" });
+
+    await boostCampaign({ userId: "u1", plan: "PRO", campaignId: "c1", now: MID_CYCLE });
+
+    expect(alerted.calls).toHaveLength(1);
+    expect(alerted.calls[0]).toMatchObject({
+      severity: "WARN",
+      code: "CAMPAIGN_BOOSTED_NEEDS_ACCOUNT_ATTACH",
+      entityType: "Campaign",
+      entityId: "c1",
+    });
+    expect(alerted.calls[0].message).toContain("Summer push");
+  });
+
+  it("does NOT re-alert an idempotent re-call on an ALREADY-boosted campaign", async () => {
+    await fundCreator("u1", "PRO", MID_CYCLE);
+    fp.seedCampaign({ id: "c1", userId: "u1", name: "Summer push" });
+    await boostCampaign({ userId: "u1", plan: "PRO", campaignId: "c1", now: MID_CYCLE });
+    alerted.calls.length = 0;
+
+    const res = await boostCampaign({
+      userId: "u1",
+      plan: "PRO",
+      campaignId: "c1",
+      now: MID_CYCLE,
+    });
+
+    expect(res).toMatchObject({ ok: true, alreadyBoosted: true });
+    expect(alerted.calls).toHaveLength(0);
   });
 
   it("the FIRST boost on PRO is INCLUDED — nothing is charged", async () => {
@@ -666,6 +707,12 @@ describe("⛳ A SHORT BALANCE AT RENEWAL — suspend, and SAY SO", () => {
     expect(s.suspended).toBe(1);
     expect(s.failed).toBe(0);
     expect(fulfilmentOf("c2")).toBe("NORMAL");
+    // ⛳ The counter the end-of-run cron alert (worker/index.ts) reads to stop
+    // claiming "every suspended creator was notified" when one demonstrably
+    // was not — see worker/__tests__/credit-cycle-cron.test.ts for the alert
+    // wiring itself (worker/index.ts registers crons at import time and
+    // cannot be imported here).
+    expect(s.notifyFailed).toBe(1);
   });
 
   it("a plan that no longer reaches the premium rail has EVERY boost suspended, with notice", async () => {
