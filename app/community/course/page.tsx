@@ -61,6 +61,7 @@ import {
 } from "@/components/community/LessonAttachmentSlot";
 import { uploadLessonFile } from "@/lib/upload/lesson-upload";
 import { isUploadCancelled } from "@/lib/upload/multipart-upload";
+import { adminPlatformScopeHeader } from "@/lib/community/admin-platform-scope";
 
 interface Resource {
   label: string;
@@ -124,7 +125,10 @@ const ICON_BTN_DANGER =
 async function api(url: string, method: string, body?: unknown) {
   const res = await fetch(url, {
     method,
-    headers: body ? { "Content-Type": "application/json" } : undefined,
+    headers: {
+      ...(body ? { "Content-Type": "application/json" } : {}),
+      ...adminPlatformScopeHeader(),
+    },
     body: body ? JSON.stringify(body) : undefined,
   });
   if (!res.ok) {

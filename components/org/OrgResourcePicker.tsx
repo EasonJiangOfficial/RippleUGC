@@ -11,6 +11,7 @@ import Link from "next/link";
 import { X } from "lucide-react";
 import type { OrgResourceKind } from "@prisma/client";
 import { KindIcon } from "@/components/org/resource-kind-icon";
+import { adminPlatformScopeHeader } from "@/lib/community/admin-platform-scope";
 
 export type OrgResourceOpt = {
   id: string;
@@ -137,7 +138,9 @@ export function useOrgResourceCatalog() {
     let cancelled = false;
     void (async () => {
       try {
-        const res = await fetch("/api/org/resources?all=1");
+        const res = await fetch("/api/org/resources?all=1", {
+          headers: adminPlatformScopeHeader(),
+        });
         if (!res.ok) return;
         const data = (await res.json()) as { resources?: OrgResourceOpt[] };
         if (!cancelled) setResources(data.resources ?? []);
