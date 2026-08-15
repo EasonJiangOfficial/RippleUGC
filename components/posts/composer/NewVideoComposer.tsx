@@ -143,6 +143,8 @@ import { MAX_INGREDIENTS_PER_REQUEST } from "@/lib/editor/ingredients";
 // and the price both live in lib/plan/premium-rail.ts.
 import { PremiumRailControl } from "@/components/posts/composer/PremiumRailControl";
 import { BoostedMark } from "@/components/posts/BoostedMark";
+import { PlanRefusalNotice } from "@/components/plan/PlanRefusalNotice";
+import { planRefusalAction, type PlanRefusalAction } from "@/lib/plan/refusal-action";
 import { usePremiumRailGate } from "@/components/posts/composer/use-premium-rail-gate";
 import { PREMIUM_RAIL_OPT_IN_DEFAULT } from "@/lib/plan/publish-routing";
 // The ONE way out of a credit wall. NOT a hand-rolled `/credits` link: this
@@ -376,6 +378,25 @@ export function NewVideoComposer({
 
   const [uploading, setUploading] = useState(false);
   const [uploadPct, setUploadPct] = useState(0);
+  /**
+   * ⛳ THE LAST PLAN REFUSAL THE COMPOSER COULD NOT ACT ON.
+   *
+   * `POST /api/posts/draft` and `PATCH /api/posts/[id]` both answer a plan or
+   * trial refusal with `{ error, upgradeRequired: true }`, and the accounts
+   * gate answers with `{ error, code, nextHref }`. Both landed here as
+   * `toast.error(body.error)` — a sentence that says "upgrade" or "set one up
+   * at /campaigns", auto-dismissed after four seconds, with nothing to press
+   * and no way to get it back. `upgradeRequired` had ZERO consumers outside
+   * the join wizard and `nextHref` had none at all.
+   *
+   * Held as STATE rather than toasted because a refusal is a wall, not an
+   * event: it stays on screen until the creator resolves it or changes what
+   * they are doing. Cleared on the next successful attempt.
+   */
+  const [planRefusal, setPlanRefusal] = useState<{
+    readonly message: string;
+    readonly action: PlanRefusalAction | null;
+  } | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -680,7 +701,12 @@ export function NewVideoComposer({
           toast.error("Too many requests. Wait a moment and try again.");
         } else {
           const body = await safeJson<{ error?: string }>(res);
-          toast.error(body?.error ?? "Couldn't start a new post.");
+          const message = body?.error ?? "Couldn't start a new post.";
+          // A plan/trial/accounts-gate refusal becomes a panel with a real
+          // route; anything else keeps the toast it always had.
+          const action = planRefusalAction(body);
+          if (action) setPlanRefusal({ message, action });
+          else toast.error(message);
         }
         return null;
       }
@@ -690,6 +716,9 @@ export function NewVideoComposer({
         return null;
       }
       setPostId(draft.id);
+      // The wall came down: whatever the last refusal was, this call proves it
+      // no longer applies.
+      setPlanRefusal(null);
       return draft.id;
     } catch {
       toast.error("Network error starting a new post.");
@@ -1134,9 +1163,13 @@ export function NewVideoComposer({
       });
       if (!res.ok) {
         const err = await safeJson<{ error?: string }>(res);
-        toast.error(err?.error ?? "Couldn't schedule the post.");
+        const message = err?.error ?? "Couldn't schedule the post.";
+        const action = planRefusalAction(err);
+        if (action) setPlanRefusal({ message, action });
+        else toast.error(message);
         return;
       }
+      setPlanRefusal(null);
       // ── THE EDITOR HANDOFF, AFTER the post exists. ────────────────────
       // Ordered deliberately: the planner row is what the request POINTS AT
       // (`EditRequest.scheduledPostId`), so it must be committed first. And if
@@ -1445,6 +1478,21 @@ export function NewVideoComposer({
           {currentIndex + 1}/{steps.length}
         </span>
       </div>
+
+      {/* ⛳ THE REFUSAL WALL, ABOVE THE STEP AND OUTSIDE THE CARD.
+          Above, because a refusal is the reason the step below it did not
+          work; outside the Card, because it must survive a step change — the
+          creator's first instinct is to go back and fix something, and a panel
+          that vanished on that click would be the dead end wearing a new coat.
+          `planRefusalAction` decided the destination; this only renders it. */}
+      {planRefusal && (
+        <PlanRefusalNotice
+          testId="composer-plan-refusal"
+          className="mb-5"
+          title={planRefusal.message}
+          action={planRefusal.action}
+        />
+      )}
 
       <Card className="p-5 sm:p-6">
         <h2 className="text-base font-semibold text-themed">

@@ -41,20 +41,60 @@ describe("CreatorSettingsSections has no user-facing Ultra tier copy", () => {
     expect(source).not.toMatch(/\bULTRA\b/);
   });
 
-  it("PRO/MAX still take the 'full access' branch (the fallback is not widened)", () => {
-    // The assertion the copy purge existed for, minus the deleted third arm.
+  /**
+   * ═══ INVERTED 2026-08-14 — THE ENTITLEMENT-DRIFT FIX ══════════════════════
+   *
+   * The two assertions below used to pin the RAW `profile?.plan` comparisons
+   * that drove the "full access" sentence and the billing button. Those
+   * comparisons are now the DEFECT, not the contract, so the guards are
+   * inverted rather than deleted: the behaviour they protected is unchanged,
+   * and the new form protects it against the specific regression that would
+   * undo this fix (someone reintroducing a raw-plan read).
+   *
+   * WHY THE OLD FORM WAS WRONG. Registration writes `plan: "MAX"` for EVERY
+   * signup (app/api/auth/register/route.ts), so `profile.plan === "MAX"` is
+   * true for a trialing creator, for a creator whose trial lapsed undecided,
+   * and for a paying subscriber alike. Pinned as a contract, it guaranteed
+   * that every trial user was told they had "full access to all features"
+   * while `proFeaturesAvailable` — the server's own answer, already honoured on
+   * six other surfaces since ba532a40 — said false.
+   *
+   * WHAT SURVIVES UNCHANGED. The intent of both original tests:
+   *   · a genuinely full-access account still gets the full-access sentence and
+   *     is NOT stranded on the upgrade fallback (the copy purge's actual point,
+   *     and the reason the ULTRA→MAX boundary mapping below still matters);
+   *   · the billing button is NOT narrowed away from a MAX subscriber.
+   * Only the PREDICATE moved — from a raw column to the server's answer.
+   */
+  it("the 'full access' branch keys on proFeaturesAvailable, not a raw plan", () => {
+    expect(source).toContain("You have full access to all features.");
     expect(source).toMatch(
-      /profile\?\.plan === "PRO" \|\| profile\?\.plan === "MAX"\s*\n\s*\? "You have full access to all features\."/,
+      /proFeaturesAvailable\s*\n?\s*\?\s*"You have full access to all features\."/,
     );
-    // …and the wrong-for-full-access fallback still exists, so the match above
-    // is a real branch choice rather than the only string in the file.
-    expect(source).toContain("Upgrade to PRO for unlimited features.");
+    // The fallback still exists, so the match above is a real branch choice
+    // rather than the only string in the file. Its wording changed with the
+    // fix ("Choose a plan…"), because "Upgrade to PRO" was being shown to
+    // accounts whose stored plan already said MAX.
+    expect(source).toContain("Choose a plan to unlock every feature.");
+    // …and a trial gets its OWN sentence rather than either of the two above:
+    // it is neither full access nor a plain unentitled account.
+    expect(source).toContain("Free trial:");
   });
 
-  it("the billing button still renders for MAX (the gate was not narrowed)", () => {
-    expect(source).toMatch(
-      /profile\?\.plan === "PRO" \|\|\s*\n\s*profile\?\.plan === "MAX" \|\|\s*\n\s*profile\?\.plan === "ADMIN" \?/,
-    );
+  it("no raw-plan comparison decides entitlement anywhere in this component", () => {
+    // The regression this file now exists to prevent. `profile.plan` may still
+    // be TYPED and documented here, but it must never be compared to a tier.
+    expect(source).not.toMatch(/profile\?\.plan === "(PRO|MAX|ADMIN|FREE)"/);
+  });
+
+  it("the billing button is gated on a real Stripe customer, not on the plan", () => {
+    // A MAX SUBSCRIBER still gets it — they have a stripeCustomerId — so the
+    // gate the original test protected is not narrowed. What it no longer does
+    // is offer "Manage subscription" to the trialing MAX accounts that make up
+    // every fresh signup, for whom POST /api/stripe/portal answers 404 "No
+    // billing account found" (app/api/stripe/portal/route.ts) and the button's
+    // only possible outcome was an error toast.
+    expect(source).toMatch(/\{profile\?\.hasBillingAccount \? \(/);
   });
 
   it("a residual ULTRA row reaches this component as MAX, so it lands on 'full access'", () => {

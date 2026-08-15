@@ -31,7 +31,26 @@ import { selfHealingThumbUrl } from "@/lib/inspiration/thumbnail-proxy";
 
 export interface FirstRunChecklistProps {
   readonly hasCampaign: boolean;
+  /**
+   * ⛳ "LINKED", NOT MERELY CONNECTED — an account that is live AND bound to a
+   * non-archived campaign, i.e. the exact predicate the server's posting gate
+   * enforces (`lib/posts/require-linked-account-campaign.ts`).
+   */
   readonly hasAccount: boolean;
+  /**
+   * A live connection exists at the ACCOUNT level but nothing is bound to a
+   * campaign — `hasAccount` is false while a connection is plainly visible.
+   *
+   * THE SILENT DEAD END THIS NAMES. Without it, step 2 reads "Connect a TikTok
+   * or Instagram account" and stays unticked next to an account the creator can
+   * see in the list, with no sentence anywhere explaining what is missing. That
+   * is reachable two ways even after the connect flow was made campaign-scoped:
+   * choosing "No campaign" on the accounts surface, and any account connected
+   * before that fix. The step still is not done — the gate is deliberate and
+   * unweakened — but the creator is now told WHY and sent to the one control
+   * that resolves it.
+   */
+  readonly hasUnlinkedAccount?: boolean;
   readonly onConnectAccounts: () => void;
   /** Switches the page to the New video tab. */
   readonly onStartVideo: () => void;
@@ -40,9 +59,13 @@ export interface FirstRunChecklistProps {
 export function FirstRunChecklist({
   hasCampaign,
   hasAccount,
+  hasUnlinkedAccount = false,
   onConnectAccounts,
   onStartVideo,
 }: FirstRunChecklistProps) {
+  // Only meaningful while step 2 is the blocker: once an account IS linked the
+  // step is done and the alternate sentence would be a lie.
+  const needsLinking = hasUnlinkedAccount && !hasAccount;
   const steps = [
     {
       label: "Set up a campaign",
@@ -56,7 +79,9 @@ export function FirstRunChecklist({
       ),
     },
     {
-      label: "Connect a TikTok or Instagram account",
+      label: needsLinking
+        ? "Put your connected account on a campaign"
+        : "Connect a TikTok or Instagram account",
       done: hasAccount,
       action: (
         <Button
@@ -65,7 +90,7 @@ export function FirstRunChecklist({
           size="sm"
           onClick={onConnectAccounts}
         >
-          Connect account
+          {needsLinking ? "Choose a campaign" : "Connect account"}
         </Button>
       ),
     },
