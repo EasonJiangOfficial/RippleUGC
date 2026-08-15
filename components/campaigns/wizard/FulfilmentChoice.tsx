@@ -47,6 +47,10 @@ import {
 import { isExternalHandoffPlan } from "@/lib/plan/publish-routing";
 import { PREMIUM_POST_CREDITS } from "@/lib/plan/max-benefits";
 import { PLAN_RAILS_SUMMARY } from "@/lib/plan-features";
+import {
+  BOOSTED_BENEFIT_HEADLINE,
+  BOOSTED_BENEFIT_POINTS,
+} from "@/components/posts/BoostedMark";
 
 export type FulfilmentValue = "NORMAL" | "BOOSTED";
 
@@ -146,11 +150,33 @@ export function FulfilmentChoice({
               Boosted: auto-posting + auto-warmup
             </span>
           </div>
+          {/* ⛳ WHAT BOOSTED ACTUALLY BUYS — the SHARED constants, not a
+              fourth phrasing (owner, 2026-08-14: "make sure people understand
+              that a boosted campaign allows them to auto-post and auto-warm up
+              … across all the different screens"). This is the screen where
+              someone chooses the rail for the FIRST time, so it is the most
+              consequential place for the benefit to be missing; what stood
+              here named "our partner's phone farm", which is our supplier, not
+              the customer's product. See BoostedMark.tsx's docblock for why
+              the wording avoids both "automatic" and the deleted in-app
+              warmup product's name. */}
           <p className="text-xs text-themed-muted">
-            Your connected accounts are warmed up and the posts are placed by
-            hand on our partner&apos;s phone farm, so the platform treats them
-            the way it treats a real person posting.
+            {BOOSTED_BENEFIT_HEADLINE}
           </p>
+          <ul data-testid="boosted-benefits" className="space-y-1">
+            {BOOSTED_BENEFIT_POINTS.map((point) => (
+              <li
+                key={point}
+                className="flex items-start gap-2 text-xs text-themed-muted"
+              >
+                <span
+                  aria-hidden="true"
+                  className="mt-[5px] h-[7px] w-[7px] shrink-0 bg-[var(--color-primary)]"
+                />
+                <span>{point}</span>
+              </li>
+            ))}
+          </ul>
 
           {!planKnown && (
             <p className="text-xs text-themed-dim" data-testid="boosted-loading">

@@ -20,6 +20,14 @@
  *      than in a tooltip.
  *   4. THAT TURNING IT OFF DOES NOT REFUND THE MONTH. Stated on the OFF
  *      confirmation, where it is actionable, not buried in terms.
+ *   5. WHAT THE MONEY BUYS, BEFORE THE NUMBER (added 2026-08-15, owner: "make
+ *      sure people understand that a boosted campaign allows them to auto-post
+ *      and auto-warm up when they try to upgrade"). This panel used to open the
+ *      OFF→ON branch with a price and name no benefit at all, so the only
+ *      creator who ever read the word "Boosted" as a capability was one who had
+ *      already paid. The copy is the SHARED `BOOSTED_BENEFIT_*` constants, not
+ *      a local restatement — see their docblock for why the wording avoids both
+ *      "automatic" and the deleted product's "auto warmup".
  *
  * ═══ THE CONFIRM STEP IS NOT DECORATION ════════════════════════════════════
  * A one-click paid boost is a 50-credit charge behind a single stray tap on a
@@ -47,7 +55,11 @@ import { Zap } from "lucide-react";
 
 import { Button } from "@/components/ui/Button";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
-import { BoostedMark } from "@/components/posts/BoostedMark";
+import {
+  BOOSTED_BENEFIT_HEADLINE,
+  BOOSTED_BENEFIT_POINTS,
+  BoostedMark,
+} from "@/components/posts/BoostedMark";
 
 export interface BoostPreviewWire {
   available: boolean;
@@ -181,9 +193,12 @@ export function BoostCampaignPanel({
           </div>
           <p className="mt-1.5 text-body-sm text-themed-muted">
             {preview.boosted
-              ? "Your accounts are warmed up and posted by hand on the partner rail." +
-                (boostedSince ? ` Boosted since ${boostedSince}.` : "")
-              : "Posts go out through the API. Free on every plan, and unlimited."}
+              ? // ⛳ THE SHARED BENEFIT HEADLINE, not a local restatement. The
+                // sentence that used to sit here said "warmed up and posted by
+                // hand on the partner rail" — "partner rail" is OUR word for
+                // our supplier, not the customer's word for what they bought.
+                `${BOOSTED_BENEFIT_HEADLINE}${boostedSince ? ` Boosted since ${boostedSince}.` : ""}`
+              : "Posts go out through the API, automatically. Free on every plan, and unlimited."}
           </p>
         </div>
       </div>
@@ -227,8 +242,8 @@ export function BoostCampaignPanel({
           data-testid="boost-ineligible"
           className="border-t border-[var(--hairline)] pt-4 text-body-sm text-themed-muted"
         >
-          Boosting runs on the partner rail, which your plan does not include.
-          Pro includes one boosted campaign and Max includes three.
+          {BOOSTED_BENEFIT_HEADLINE} Your plan does not include it. Pro
+          includes one boosted campaign and Max includes three.
         </p>
       )}
 
@@ -250,6 +265,35 @@ export function BoostCampaignPanel({
       {/* ── OFF → ON ─────────────────────────────────────────────────────── */}
       {preview.eligible && !preview.boosted && preview.blockedReason === null && (
         <div className="space-y-3 border-t border-[var(--hairline)] pt-4">
+          {/* ⛳ WHAT THEY GET, BEFORE WHAT IT COSTS (owner, 2026-08-14: "make
+              sure people understand that a boosted campaign allows them to
+              auto-post and auto-warm up when they try to upgrade"). Until now
+              this branch opened with a PRICE and never named a single benefit
+              — a price with no benefit next to it reads as a tax, and the word
+              "Boosted" only appeared once the creator had already paid. The
+              strings are the SHARED ones (components/posts/BoostedMark.tsx),
+              so this screen, the fulfilment choice and the boosted picker say
+              one thing rather than three. */}
+          <div data-testid="boost-benefits" className="space-y-1.5">
+            <p className="text-body-sm font-medium text-themed">
+              {BOOSTED_BENEFIT_HEADLINE}
+            </p>
+            <ul className="space-y-1">
+              {BOOSTED_BENEFIT_POINTS.map((point) => (
+                <li
+                  key={point}
+                  className="flex items-start gap-2 text-body-sm text-themed-muted"
+                >
+                  <span
+                    aria-hidden="true"
+                    className="mt-[7px] h-[7px] w-[7px] shrink-0 bg-[var(--color-primary)]"
+                  />
+                  <span>{point}</span>
+                </li>
+              ))}
+            </ul>
+          </div>
+
           <p data-testid="boost-quote" className="text-body-sm text-themed">
             {preview.chargeCredits === 0 ? (
               <>
