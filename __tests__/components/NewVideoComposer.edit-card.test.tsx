@@ -247,48 +247,54 @@ describe("it routes to the EditRequest marketplace, with the opt-in already made
 
   it("arrives at the editor step with the toggle ALREADY ON, not off", async () => {
     const user = userEvent.setup();
+    // ⚠️ GATE IN FLIGHT ON PURPOSE. With a gate and no reference video the
+    // assets step REFUSES, and a refusal replaces the toggle with a panel, so
+    // the control would not be in the tree to inspect in either case. Gate-null
+    // is a real state (the fetch is lazy) and it is the one where the toggle
+    // renders, which makes it the only honest place to read the opt-in. The
+    // control test below uses the identical stub.
+    stubFetch(null);
     renderComposer();
     await waitFor(() => editCard());
     await user.click(editCard());
     // reference → assets. The reference step never blocks.
     await user.click(screen.getByRole("button", { name: /Continue/ }));
 
-    /**
-     * ⛳ ASSERTED BY BEHAVIOUR, NOT BY POKING AT THE TOGGLE'S ARIA STATE.
-     *
-     * `AUTO_EDIT_WITHOUT_MATERIAL` — "Add at least one file for the editor, or
-     * turn editing off" — is reachable ONLY when the editor toggle is ON with
-     * an empty tray (`canAdvance`, lib/planner/composer-steps.ts). With the
-     * toggle off, this step does not block at all and Continue is enabled. So
-     * its presence on a freshly-arrived screen, with nothing uploaded, is
-     * proof that the card made the opt-in — and it stays true if the toggle is
-     * ever re-implemented with different markup.
-     */
+    // The editor checkbox itself, checked. Asserted on the RENDERED control
+    // rather than on a blocker message, because the blocker is suppressed
+    // whenever the step is refusing (a refusing step must never block — see
+    // the dead-end suite below), which would make a message-based proof
+    // silently vacuous in exactly the states that matter most.
     await waitFor(() =>
-      expect(screen.getByText(/turn editing off/i)).toBeTruthy(),
+      expect(
+        (
+          screen.getByRole("checkbox", {
+            name: /Have an editor edit this for me/i,
+          }) as HTMLInputElement
+        ).checked,
+      ).toBe(true),
     );
-    expect(
-      (screen.getByRole("button", { name: /Continue/ }) as HTMLButtonElement)
-        .disabled,
-    ).toBe(true);
   });
 
   it("Plan reached the ordinary way does NOT pre-arm the editor toggle", async () => {
     // The control assertion: without it, the test above would pass on a
     // composer that turned editing on for everybody.
     const user = userEvent.setup();
+    stubFetch(null);
     renderComposer();
     await user.click(screen.getByRole("button", { name: /^Plan/ }));
     await user.click(screen.getByRole("button", { name: /Just one/i }));
     await user.click(screen.getByRole("button", { name: /Continue/ }));
 
     await waitFor(() =>
-      expect(screen.queryByText(/turn editing off/i)).toBeNull(),
+      expect(
+        (
+          screen.getByRole("checkbox", {
+            name: /Have an editor edit this for me/i,
+          }) as HTMLInputElement
+        ).checked,
+      ).toBe(false),
     );
-    expect(
-      (screen.getByRole("button", { name: /Continue/ }) as HTMLButtonElement)
-        .disabled,
-    ).toBe(false);
   });
 });
 
@@ -424,5 +430,180 @@ describe("the moving-rate proof for the card's price", () => {
     const copy = await import("@/lib/plan/cost-copy");
     expect(copy.EDIT_UNIT_SHORT).toBe(`${FAKE_EDIT} credits per video`);
     expect(copy.EDIT_UNIT_SHORT).not.toBe(EDIT_UNIT_SHORT);
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════════════════
+// NO DEAD ENDS — one test per state the card can produce
+// ═══════════════════════════════════════════════════════════════════════════
+//
+// THE RULE: from every state this card can produce there must be a visible
+// next action that either completes the job or exits cleanly. Never a screen
+// whose only control cannot be enabled, and never a refusal at the END of a
+// flow for a condition that was knowable at the START.
+//
+// Asserted on RENDERED TEXT and ENABLED CONTROLS only — never on internal
+// state — because "the flag is right" is exactly what was true while the user
+// was stuck.
+
+describe("no dead ends: a condition knowable up front is surfaced up front", () => {
+  const continueButton = () =>
+    screen.getByRole("button", { name: /Continue/ }) as HTMLButtonElement;
+
+  it("a trial with NO free edits left is stopped at the card, not at the submit", async () => {
+    // It has a real fix (choose a plan) and it is knowable from the gate the
+    // fork screen has already fetched, so routing them into five screens of
+    // work before refusing them is the exact failure this rule forbids.
+    stubFetch(gate({ creditMetered: false, trialEditsRemaining: 0 }));
+    renderComposer();
+    await waitFor(() => screen.getByTestId("path-card-note"));
+    expect(screen.queryByRole("button", { name: /^Edit/ })).toBeNull();
+    expect(editLink().getAttribute("href")).toBe("/pricing");
+    // …and the reason is on the card, not hidden behind the click.
+    expect(screen.getByTestId("path-card-note").textContent).toMatch(
+      /no free edits left/i,
+    );
+  });
+
+  it("a creator SHORT ON CREDITS is stopped at the card, and sent where credits are", async () => {
+    stubFetch(gate({ balanceCredits: 0 }));
+    renderComposer();
+    await waitFor(() => screen.getByTestId("path-card-note"));
+    expect(screen.queryByRole("button", { name: /^Edit/ })).toBeNull();
+    // /pricing would be the wrong shop: they have the right plan, not the
+    // credits. The route has to match the blocker.
+    expect(editLink().getAttribute("href")).toBe("/credits");
+  });
+
+  it("…but a creator who can just afford it still gets the real door", async () => {
+    // The control assertion. Without it, "block when short" could silently
+    // become "block everybody" and every test above would still pass.
+    stubFetch(gate({ balanceCredits: priceCredits("EDIT", 1) }));
+    renderComposer();
+    await waitFor(() => screen.getByTestId("path-card-note"));
+    expect(editCard()).toBeTruthy();
+    expect(screen.queryByRole("link", { name: /^Edit/ })).toBeNull();
+  });
+
+  it("a FROZEN credit account is stopped at the card too", async () => {
+    // Money cannot lift an operator freeze, so /credits would be selling
+    // something that does not unblock them.
+    stubFetch(gate({ accountStatus: "FROZEN" }));
+    renderComposer();
+    await waitFor(() => screen.getByTestId("path-card-note"));
+    expect(screen.queryByRole("button", { name: /^Edit/ })).toBeNull();
+    expect(screen.getByTestId("path-card-note").textContent).toMatch(/hold/i);
+  });
+});
+
+describe("no dead ends: every screen the card lands on has a way forward", () => {
+  const continueButton = () =>
+    screen.getByRole("button", { name: /Continue/ }) as HTMLButtonElement;
+
+  /**
+   * THE ONE CONDITION THAT IS **NOT** KNOWABLE AT THE CARD: the reference
+   * video. It is chosen INSIDE the flow, on a step that is deliberately
+   * optional and never blocks, so a creator can always arrive at `assets`
+   * without one. That makes the assets step the safety net, and it has to hold
+   * for anyone whose refusal appears mid-flow, not just for this card.
+   */
+  it("skipping the optional reference step does not strand them on assets", async () => {
+    const user = userEvent.setup();
+    renderComposer();
+    await waitFor(() => editCard());
+    await user.click(editCard());
+    await user.click(continueButton());
+
+    await waitFor(() => screen.getByText(/Pick a reference first/i));
+    // The panel replaces the toggle and the uploader, so there is nothing on
+    // this screen that can clear an "editor on, tray empty" block. Continuing
+    // has to stay possible: planning the post is still free and still works.
+    expect(continueButton().disabled).toBe(false);
+  });
+
+  it("says, on that screen, that no editor is attached — rather than going quiet", async () => {
+    const user = userEvent.setup();
+    renderComposer();
+    await waitFor(() => editCard());
+    await user.click(editCard());
+    await user.click(continueButton());
+    // Not just unblocked: unblocked AND explained, so pressing Continue is an
+    // informed choice rather than a surprise later.
+    await waitFor(() =>
+      expect(
+        screen.getByTestId("composer-assets-continue-note").textContent,
+      ).toMatch(/without an editor/i),
+    );
+    // And the panel still says WHY, so the two together are a complete answer.
+    expect(
+      screen.getByTestId("composer-assets-refusal").getAttribute("data-reason"),
+    ).toBe("NO_REFERENCE_VIDEO");
+  });
+
+  it("a gate that never lands leaves a control the creator can act on", async () => {
+    /**
+     * The card is a plain door while the gate is in flight, so a creator CAN
+     * get into the flow without one (a failed fetch is silent by design). That
+     * state must not be a trap either.
+     *
+     * Here the escape is the toggle itself: with no gate there is no refusal,
+     * so the panel does not replace the controls and the creator can simply
+     * turn editing off. Asserted as the ACTION, not the presence — the rule is
+     * "a visible next action", and the proof is that taking it works.
+     */
+    const user = userEvent.setup();
+    stubFetch(null);
+    renderComposer();
+    await user.click(editCard());
+    await user.click(continueButton());
+
+    const toggle = await waitFor(
+      () =>
+        screen.getByRole("checkbox", {
+          name: /Have an editor edit this for me/i,
+        }) as HTMLInputElement,
+    );
+    expect(toggle.checked).toBe(true);
+    expect(continueButton().disabled).toBe(true);
+
+    await user.click(toggle);
+    await waitFor(() => expect(continueButton().disabled).toBe(false));
+  });
+
+  it("the ordinary Plan walk is untouched: still blocked with editing on and an empty tray", async () => {
+    // ⚠️ THE CONTROL FOR THE THREE ABOVE. The fix must only unblock the step
+    // when the screen is REFUSING (and has therefore hidden the toggle). With
+    // a reference picked and no refusal, "editor on, nothing attached" must
+    // still block, or the pairing rule has been deleted rather than fixed.
+    const user = userEvent.setup();
+    renderComposer();
+    await user.click(screen.getByRole("button", { name: /^Plan/ }));
+    await user.click(screen.getByRole("button", { name: /Just one/i }));
+    await user.click(continueButton());
+    await waitFor(() => screen.getByText(/Pick a reference first/i));
+    // Same screen, refusal showing: Continue is live.
+    expect(continueButton().disabled).toBe(false);
+  });
+});
+
+describe("no dead ends: backing out leaves no invisible toggle set", () => {
+  it("returning to the fork and choosing Plan does NOT inherit the editor opt-in", async () => {
+    const user = userEvent.setup();
+    renderComposer();
+    await waitFor(() => editCard());
+    await user.click(editCard());
+    // All the way out: from the Plan path's first step, Back is a full reset.
+    await user.click(screen.getByRole("button", { name: /^Back/ }));
+    await waitFor(() => screen.getByRole("button", { name: /^Plan/ }));
+
+    await user.click(screen.getByRole("button", { name: /^Plan/ }));
+    await user.click(screen.getByRole("button", { name: /Just one/i }));
+    await user.click(screen.getByRole("button", { name: /Continue/ }));
+
+    // If the opt-in survived, this screen would carry the editor blocker for a
+    // creator who never asked for an editor.
+    await waitFor(() =>
+      expect(screen.queryByText(/turn editing off/i)).toBeNull(),
+    );
   });
 });

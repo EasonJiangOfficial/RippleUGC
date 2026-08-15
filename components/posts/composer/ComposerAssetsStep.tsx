@@ -226,6 +226,10 @@ export function assetsStepRefusal(input: {
     // means "do not block", so the refusal below can never be shown to a
     // creator the server would have let through.
     trialEditsRemaining: input.gate.trialEditsRemaining ?? null,
+    // The operator freeze. `submitEditRequest` has always refused on it; until
+    // 2026-08-14 nothing client-side read it, so a frozen creator staged files
+    // and met a 402 at the end.
+    accountFrozen: input.gate.accountStatus === "FROZEN",
     hasReferenceVideo: input.hasReferenceVideo,
     ingredientCount: input.assetCount,
     ingredientBytes: 0,
@@ -266,6 +270,17 @@ export function assetsStepRefusal(input: {
         title: `Your trial's ${TRIAL_FREE_EDITS} edited videos are used up`,
         detail:
           "You can still plan and post this video. Choose a plan to keep sending material to the editors.",
+      };
+    case "ACCOUNT_FROZEN":
+      // ⚠️ NOT A CREDIT SENTENCE EITHER, AND FOR THE STRONGER REASON: a frozen
+      // account may hold plenty of credits and still cannot spend one, so the
+      // "Buy top-up credits" branch below must not fire here. The action is to
+      // talk to support, which is why this branch carries no button.
+      return {
+        reason: "ACCOUNT_FROZEN",
+        title: "Your credit account is on hold",
+        detail:
+          "Credits can't be spent while an account is on hold, so an editor can't be paid for this. Contact support to lift it.",
       };
     case "INSUFFICIENT_CREDITS":
       return {
@@ -342,7 +357,11 @@ export function ComposerAssetsStep({
   return (
     <div className="space-y-4">
       {refusal && (
-        <div className="rounded-xl border border-themed bg-black/[0.03] px-4 py-3 dark:bg-white/[0.04]">
+        <div
+          data-testid="composer-assets-refusal"
+          data-reason={refusal.reason}
+          className="rounded-xl border border-themed bg-black/[0.03] px-4 py-3 dark:bg-white/[0.04]"
+        >
           <p className="text-sm font-medium text-themed">{refusal.title}</p>
           <p className="mt-1 text-xs text-themed-muted">
             {refusal.reason === "NO_REFERENCE_VIDEO" && noReferenceDetail

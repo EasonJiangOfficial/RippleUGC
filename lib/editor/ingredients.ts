@@ -254,6 +254,15 @@ export function admitIngredientUpload(input: {
 export type EditRequestBlocker =
   | "PLAN_NOT_ELIGIBLE"
   | "TRIAL_EDIT_LIMIT"
+  /**
+   * ⛳ ADDED 2026-08-14. `submitEditRequest` has ALWAYS been able to refuse with
+   * `ACCOUNT_FROZEN` (lib/editor/requests.ts) and this predicate could never
+   * see it, so an operator-frozen creator filled the whole flow in and met a
+   * 402 at the end — the exact "refusal for a condition that was knowable at
+   * the start" this module is supposed to prevent. The gate has carried
+   * `accountStatus` the entire time; nothing consumed it.
+   */
+  | "ACCOUNT_FROZEN"
   | "INSUFFICIENT_CREDITS"
   | "NO_REFERENCE_VIDEO"
   /** The editor toggle is ON and the tray is empty. See {@link EditRequestReadinessInput.autoEdit}. */
@@ -280,6 +289,17 @@ export interface EditRequestReadinessInput {
   creditMetered: boolean;
   balanceCredits: number;
   requiredCredits: number;
+  /**
+   * Is the creator's credit account under an OPERATOR FREEZE
+   * (`CreditAccount.status === "FROZEN"`)?
+   *
+   * ⚠️ OPTIONAL, AND ABSENT MEANS "NOT KNOWN, DO NOT BLOCK" — the same trade
+   * `trialEditsRemaining` documents above. Several call sites build this input
+   * and a REQUIRED field would not make an un-migrated one correct, only
+   * un-compilable; absent reads exactly like the behaviour before this field
+   * existed, with the server's own refusal still the authority.
+   */
+  accountFrozen?: boolean;
   /**
    * How many of the FREE TRIAL's subsidised edits this creator has left, or
    * `null` when they are not trial-funded (a paying subscriber, a comped
@@ -404,6 +424,15 @@ export function evaluateEditRequestReadiness(
   ) {
     blockers.push("TRIAL_EDIT_LIMIT");
   }
+
+  // ⚠️ THE OPERATOR FREEZE OUTRANKS THE BALANCE, and the order is the message.
+  // Money cannot lift a hold, so a frozen creator who is ALSO short would
+  // otherwise be told to buy credits that still would not let them send. Same
+  // ordering `evaluatePremiumRailOffer` uses for the identical pair, for the
+  // identical reason. Guarded on `creditMetered` so Q8 holds structurally: a
+  // plan outside the credit system has no account to freeze and can never
+  // reach a credit-worded refusal.
+  if (input.creditMetered && input.accountFrozen) blockers.push("ACCOUNT_FROZEN");
 
   // Q8: only a metered plan is ever compared against a balance.
   const shortfall = input.creditMetered

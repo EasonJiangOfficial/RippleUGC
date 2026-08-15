@@ -168,6 +168,11 @@ export function PostEditRequestPanel({
     // field" — and null means "do not block", so this can never be the reason
     // a legitimate creator loses their Submit button.
     trialEditsRemaining: gate?.trialEditsRemaining ?? null,
+    // The operator freeze, which `submitEditRequest` has always refused on and
+    // no client gate read until 2026-08-14. `ComposerAssetsStep` below renders
+    // the matching refusal panel from the same gate, so disabling Submit here
+    // is explained rather than mysterious.
+    accountFrozen: gate?.accountStatus === "FROZEN",
     hasReferenceVideo,
     ingredientCount: assets.length,
     ingredientBytes: assets.reduce((n, a) => n + a.sizeBytes, 0),

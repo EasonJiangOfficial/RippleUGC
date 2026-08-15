@@ -183,6 +183,60 @@ export function trialEditsShort(trialEditsRemaining: number | null): string | nu
  */
 export const EDIT_PLAN_GATE_SHORT = "On Pro and Max";
 
+/** A door that must not open, and the page that actually unblocks it. */
+export interface EditDoorBlock {
+  /** The micro label on the card. Says the reason, not "unavailable". */
+  readonly note: string;
+  /** Where the creator can genuinely fix it. */
+  readonly href: string;
+}
+
+/**
+ * ⛳ SHOULD THE "Edit" DOOR OPEN AT ALL, given what the gate already knows?
+ *
+ * ═══ WHY THIS EXISTS: A REFUSAL AT THE END IS THE WORST PLACE FOR ONE ══════
+ * An edit request is refused by `submitEditRequest` for five reasons. FOUR of
+ * them are knowable before the creator picks anything — they are properties of
+ * the ACCOUNT, and they are all on the gate the fork screen has already
+ * fetched. The fifth (`NO_REFERENCE_VIDEO`) is a property of the POST and is
+ * decided inside the flow, so it cannot be answered here and is handled by the
+ * `assets` step instead.
+ *
+ * Routing an account that cannot possibly complete a request into five screens
+ * of uploading and captioning, only to refuse it at Submit, is the failure this
+ * function prevents. Told at the door, the same creator loses one click.
+ *
+ * ⚠️ THE DESTINATION HAS TO MATCH THE BLOCKER, or the door is honest and the
+ * room is still wrong:
+ *   PLAN_NOT_ELIGIBLE   /pricing  — the tier has no editing at all.
+ *   TRIAL_EDIT_LIMIT    /pricing  — a trialing creator usually still HOLDS
+ *                       credits; the thing that unblocks them is a plan, and
+ *                       selling credits would be selling the wrong product.
+ *   ACCOUNT_FROZEN      /credits  — money does not lift an operator hold, but
+ *                       /credits is where the hold is explained, and
+ *                       `CreditBalanceCard` deliberately renders NO top-up
+ *                       button while frozen, so nobody is sold anything.
+ *   INSUFFICIENT_CREDITS /credits — the one case where buying is the fix.
+ *
+ * `null` ⇒ the door opens. Derived from `evaluateEditRequestReadiness`'s
+ * blocker token, never re-decided from the gate's raw fields, so the card and
+ * the server cannot disagree about who is blocked.
+ */
+export function editDoorBlock(blocker: string | undefined): EditDoorBlock | null {
+  switch (blocker) {
+    case "PLAN_NOT_ELIGIBLE":
+      return { note: EDIT_PLAN_GATE_SHORT, href: "/pricing" };
+    case "TRIAL_EDIT_LIMIT":
+      return { note: "No free edits left", href: "/pricing" };
+    case "ACCOUNT_FROZEN":
+      return { note: "Credits on hold", href: "/credits" };
+    case "INSUFFICIENT_CREDITS":
+      return { note: "Not enough credits", href: "/credits" };
+    default:
+      return null;
+  }
+}
+
 export function trialEditsNote(trialEditsRemaining: number | null): string | null {
   if (trialEditsRemaining == null) return null;
   if (trialEditsRemaining <= 0) {

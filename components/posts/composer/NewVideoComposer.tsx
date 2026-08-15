@@ -150,8 +150,11 @@ import {
   EDIT_PLAN_GATE_SHORT,
   EDIT_UNIT_SHORT,
   creditsLabel,
+  editDoorBlock,
   trialEditsShort,
+  type EditDoorBlock,
 } from "@/lib/plan/cost-copy";
+import { evaluateEditRequestReadiness } from "@/lib/editor/ingredients";
 import { evaluatePremiumRailOffer } from "@/lib/plan/premium-rail";
 // The ONE way out of a credit wall. NOT a hand-rolled `/credits` link: this
 // preflights `GET /api/credits/packs` and refuses to navigate when nothing is
@@ -181,7 +184,10 @@ import type {
   ReferenceVideoSnapshot,
   ReferenceVideoType,
 } from "@/lib/planner/reference-video";
-import { ComposerAssetsStep } from "@/components/posts/composer/ComposerAssetsStep";
+import {
+  ComposerAssetsStep,
+  assetsStepRefusal,
+} from "@/components/posts/composer/ComposerAssetsStep";
 import type {
   EditRequestGateDto,
   StagedIngredient,
@@ -515,6 +521,26 @@ export function NewVideoComposer({
     () => (path ? stepsForPath(path, flowOptions) : []),
     [path, flowOptions],
   );
+  /**
+   * ⛳ IS THE `assets` STEP SHOWING A REFUSAL INSTEAD OF ITS CONTROLS?
+   *
+   * The SAME predicate the step itself renders from (`assetsStepRefusal`),
+   * lifted so `canAdvance` can see it — see `ComposerState.assetsRefused`.
+   *
+   * Without it, a refusing assets step with the editor toggle ON and an empty
+   * tray disabled Continue while the panel had already REPLACED the toggle
+   * that would clear it: a screen whose only control could not be enabled. The
+   * Edit card made that reachable in one click by arriving with the toggle on,
+   * but it was never the card's bug alone — a creator whose balance dropped
+   * mid-flow hit the same wall.
+   */
+  const assetsRefused =
+    assetsStepRefusal({
+      gate: editGate,
+      hasReferenceVideo: reference !== null,
+      assetCount: assets.length,
+    }) !== null;
+
   const state = {
     campaignId,
     videoId,
@@ -525,6 +551,7 @@ export function NewVideoComposer({
     // `canAdvance` in lib/planner/composer-steps.ts.
     autoEdit,
     assetCount: assets.length,
+    assetsRefused,
     settingsGaps,
   };
   const isLastStep = path !== null && nextStep(path, step, flowOptions) === null;
@@ -1349,14 +1376,45 @@ export function NewVideoComposer({
    *                      the slot's reserved height means the row does not jump
    *                      when the gate lands.
    */
-  const editPlanGated =
-    editingAvailable === false || editGate?.planEligible === false;
+  const editDoor = useMemo((): EditDoorBlock | null => {
+    // The tier prop resolves after mount and can be `undefined` ("not known");
+    // when it says LITE outright there is no gate to consult and no editing to
+    // price, so it answers on its own.
+    if (editingAvailable === false) {
+      return { note: EDIT_PLAN_GATE_SHORT, href: "/pricing" };
+    }
+    if (!editGate) return null;
+    /**
+     * ⚠️ THE ACCOUNT-ONLY QUESTION, ASKED WITH THE POST'S FIELDS NEUTRALISED.
+     * `hasReferenceVideo: true` and one ingredient are passed deliberately: at
+     * the fork screen there IS no post yet, and those two blockers are decided
+     * inside the flow. Feeding their real (empty) values would report
+     * `NO_REFERENCE_VIDEO` for every creator and close the door on everyone.
+     * What is left are exactly the four ACCOUNT blockers, which is the only
+     * question this card can honestly answer.
+     */
+    const readiness = evaluateEditRequestReadiness({
+      planEligible: editGate.planEligible,
+      creditMetered: editGate.creditMetered,
+      balanceCredits: editGate.balanceCredits,
+      requiredCredits: editGate.requiredCredits,
+      trialEditsRemaining: editGate.trialEditsRemaining ?? null,
+      accountFrozen: editGate.accountStatus === "FROZEN",
+      hasReferenceVideo: true,
+      ingredientCount: 1,
+      ingredientBytes: 0,
+      autoEdit: true,
+    });
+    return editDoorBlock(readiness.blockers[0]);
+  }, [editingAvailable, editGate]);
+
   const editCardNote = useMemo(() => {
-    if (editPlanGated) return EDIT_PLAN_GATE_SHORT;
+    if (editDoor) return editDoor.note;
     if (!editGate) return null;
     if (editGate.creditMetered) return EDIT_UNIT_SHORT;
     return trialEditsShort(editGate.trialEditsRemaining ?? null);
-  }, [editPlanGated, editGate]);
+  }, [editDoor, editGate]);
+
 
   // ─── The fork (step 0) ────────────────────────────────────────────────────
 
@@ -1563,13 +1621,13 @@ export function NewVideoComposer({
             subtitle="I need it edited"
             note={
               editCardNote && (
-                <PathCardNote tone={editPlanGated ? "gate" : "cost"}>
+                <PathCardNote tone={editDoor ? "gate" : "cost"}>
                   {editCardNote}
                 </PathCardNote>
               )
             }
-            {...(editPlanGated
-              ? { href: "/pricing" }
+            {...(editDoor
+              ? { href: editDoor.href }
               : { onClick: startEditPath })}
           />
         </div>
@@ -1849,6 +1907,21 @@ export function NewVideoComposer({
         <div className="mt-6 flex flex-wrap items-center justify-end gap-3 border-t border-themed pt-5">
           {blocked && (
             <span className="mr-auto text-xs text-themed-dim">{blocked}</span>
+          )}
+          {/* ⛳ UNBLOCKED **AND EXPLAINED**. `canAdvance` stops blocking once
+              the assets step is refusing (see `assetsRefused`), but a Continue
+              that silently goes live under a panel saying "you can't send this
+              to an editor" would leave the creator guessing what they are
+              about to agree to. This is the one sentence that makes pressing
+              it an informed choice: the post is still planned, just without an
+              editor attached. Only on the step that owns the refusal. */}
+          {!blocked && step === "assets" && assetsRefused && (
+            <span
+              data-testid="composer-assets-continue-note"
+              className="mr-auto text-xs text-themed-dim"
+            >
+              Continue to plan this post without an editor.
+            </span>
           )}
           <Button
             type="button"

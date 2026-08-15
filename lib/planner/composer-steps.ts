@@ -317,6 +317,20 @@ export interface ComposerState {
   /** How many ingredient files are staged on the `assets` step. */
   readonly assetCount: number;
   /**
+   * Is the `assets` step currently showing a REFUSAL panel instead of its
+   * controls (`assetsStepRefusal` in components/posts/composer/
+   * ComposerAssetsStep.tsx returned non-null)?
+   *
+   * Computed by the composer, not here, for the same reason `settingsGaps` is:
+   * the rule belongs to the component that owns the panel, and a second copy
+   * here would be a second thing to drift. What this module owns is WHERE the
+   * block happens — see `canAdvance`.
+   *
+   * ⚠️ OPTIONAL, defaulting to "not refusing", so a caller that has not been
+   * updated keeps its previous behaviour rather than silently unblocking.
+   */
+  readonly assetsRefused?: boolean;
+  /**
    * Selected accounts whose per-platform settings are still incomplete.
    *
    * Computed by the composer, not here: the rules belong to the settings
@@ -408,6 +422,19 @@ export function canAdvance(step: ComposerStepId, state: ComposerState): boolean 
     case "schedule":
       return state.scheduledAt.trim().length > 0;
     case "assets":
+      // ⛳ A REFUSING SCREEN NEVER BLOCKS (2026-08-14). `ComposerAssetsStep`
+      // REPLACES the toggle and the uploader with a refusal panel, so when one
+      // is showing there is no control left on screen that can make the pairing
+      // below agree. Blocking there is a screen whose only control cannot be
+      // enabled and whose resolution is not rendered — a trap, and the exact
+      // one the Edit card walked creators into by arriving with the toggle
+      // already on.
+      //
+      // It is safe as well as necessary: the refusal means no request can be
+      // sent anyway, `handleFinish` only calls `sendToEditor` with staged
+      // material, and planning the post itself is free and still works. The
+      // composer says so beside Continue.
+      if (state.assetsRefused) return true;
       // The pairing, as one expression: material and the editor toggle are one
       // decision, so the step is done when they say the same thing.
       return state.autoEdit === state.assetCount > 0; // ⇔, not implication
