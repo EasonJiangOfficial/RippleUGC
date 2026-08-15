@@ -172,6 +172,26 @@ describe("⛔ AUTHORISATION — the check the command hangs on", () => {
     expect(text(res)).not.toMatch(/not an admin|link your/i);
   });
 
+  it("*** REFUSES AN ADMIN SETTLING THEIR **OWN** WITHDRAWAL ***", async () => {
+    // The test above only proves a NON-admin is refused. This is the hole that
+    // leaves: adminRole is a Ripple-wide role, and an editor can hold it (staff
+    // who also edit, an owner testing the editor flow, a promoted contractor).
+    // Such a person, standing in their own provisioned channel, is both the
+    // payer and the payee — nobody independent ever confirms the money left.
+    // Four eyes is the whole control here, so the command must refuse and send
+    // them to another admin.
+    db.user.findUnique.mockResolvedValue({ id: "ed_1", adminRole: "ADMIN" });
+    db.discordMemberProvision.findMany.mockResolvedValue([{ userId: "ed_1" }]);
+
+    const res = await handlePaid(
+      interaction({ member: { user: { id: EDITOR_SNOWFLAKE } } }),
+    );
+
+    expect(withdrawal.settleEditorWithdrawalRequest).not.toHaveBeenCalled();
+    expect(text(res)).toContain("Nothing was changed");
+    expect(text(res)).toMatch(/own/i);
+  });
+
   it("refuses an UNLINKED Discord account", async () => {
     db.user.findUnique.mockResolvedValue(null);
     const res = await handlePaid(interaction());

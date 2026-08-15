@@ -16,14 +16,15 @@ directly. Sections 1–4 are the reasoning; §5 is the checklist.**
 
 ## 1. The exact ordered migration list
 
-`prisma/migrations/` on this branch has **99** migration directories (98 at this doc's
-original 2026-08-15/16 verification; `20260816100000_creator_roadmap_overrides` landed
-after, additive-only — see its own migration header — and is unapplied like the rest of
-this list, so it is added below rather than re-triggering a full re-verification).
+`prisma/migrations/` on this branch has **100** migration directories (98 at this doc's
+original 2026-08-15/16 verification; `20260816100000_creator_roadmap_overrides` and
+`20260816110000_campaign_messaging_guild_unique` both landed after, additive-only — see
+their own migration headers — and are unapplied like the rest of this list, so they are
+added below rather than re-triggering a full re-verification).
 Querying production's `_prisma_migrations` directly (287 rows, 281 distinct
 `migration_name`s recorded `applied`) and diffing against those directory names:
 
-**26 are pending**, in apply order (this is also filesystem/lexical order, which is what
+**27 are pending**, in apply order (this is also filesystem/lexical order, which is what
 `prisma migrate deploy` uses — Prisma does NOT reorder by dependency):
 
 ```
@@ -53,7 +54,31 @@ Querying production's `_prisma_migrations` directly (287 rows, 281 distinct
 20260815130000_discord_trending_drops_spine
 20260816090000_edit_request_revision
 20260816100000_creator_roadmap_overrides
+20260816110000_campaign_messaging_guild_unique   ← ⚠️ PRE-FLIGHT QUERY REQUIRED — see below
 ```
+
+⚠️ **`20260816110000_campaign_messaging_guild_unique` is the one migration in this batch
+that can FAIL ON APPLY against real data.** It creates a UNIQUE index on
+`CampaignMessaging.guildId`, which was previously non-unique, so it aborts if production
+holds two rows naming the same Discord guild. That failure is the SAFE direction (the
+alternative is software silently choosing which of two orgs owns a server), but it stops
+`prisma migrate deploy` mid-batch, so check BEFORE deploy day, not at 3am:
+
+```sql
+SELECT "guildId", count(*) FROM "CampaignMessaging"
+ WHERE "guildId" IS NOT NULL GROUP BY 1 HAVING count(*) > 1;
+```
+
+Zero rows ⇒ apply normally. Non-zero ⇒ decide by hand which org legitimately owns each
+guild (the OAuth grant / the guild's Discord `owner_id` is the evidence) and disconnect
+the other from its Ripple settings first. Do NOT delete rows blindly — the losing row also
+carries that org's per-creator channel mappings.
+
+**Local status at authoring time (2026-08-15):** run against the production clone
+`ripple_dev` (docker `ripple-local-pg17`) — **0 duplicate rows**; 2 guild-bearing rows
+total, 2 distinct guilds, 2 distinct orgs. That clone is a `pg_dump` of production, so
+production was duplicate-free as of the clone's refresh — but the clone's age is not
+pinned here, so the query above is still mandatory against live production before deploy.
 
 Note `20260810120000_campaign_boosted_at` sits lexically *before* migrations production
 already has applied (e.g. `20260810180000_weekly_goal_completed_by`) — parallel branches on
@@ -64,7 +89,12 @@ query in §6, don't eyeball dates.
 I scanned every one of the 25 for destructive SQL (`DROP TABLE|COLUMN|TYPE|CONSTRAINT`,
 `TRUNCATE`, `RENAME`). Two other findings, neither of which changes the hold-back plan.
 (The 26th, `20260816100000_creator_roadmap_overrides`, added after this scan: one
-`ADD COLUMN IF NOT EXISTS` on `SiteSettings`, no DROP/TRUNCATE/RENAME — also safe.)
+`ADD COLUMN IF NOT EXISTS` on `SiteSettings`, no DROP/TRUNCATE/RENAME — also safe.
+The 27th, `20260816110000_campaign_messaging_guild_unique`, added after this scan: one
+`DROP INDEX IF EXISTS` + one `CREATE UNIQUE INDEX IF NOT EXISTS` on
+`CampaignMessaging."guildId"`. It touches no rows and drops no table, column, type or
+constraint — but the new UNIQUE index can REJECT existing data, which is a different
+hazard from destructiveness and is why it has its own pre-flight query above.)
 
 - `20260731130000_publish_handoff_and_editor_payout` does one
   `DROP CONSTRAINT "EditorEarning_status_recorded_only"` — removes a CHECK constraint,

@@ -3593,11 +3593,20 @@ model CampaignMessaging {
   // /note is a sequential scan of every messaging connection in the system,
   // inside Discord's 3-second interaction budget.
   //
-  // NOT unique, deliberately: nothing in the schema stops two campaigns naming
-  // the same guild, and the resolver treats a multi-ORG answer as ambiguous and
-  // refuses rather than picking a row. Adding a unique constraint here would
-  // instead turn that into a failed WRITE on an unrelated settings save.
-  @@index([guildId])
+  // ⛔ UNIQUE SINCE 2026-08-15 (was a plain @@index). The old comment here
+  // argued that duplicates were fine because guild-org.ts refuses a multi-ORG
+  // answer. That confused refusing to ANSWER with refusing to STORE: the row
+  // is also read by lib/community/discord-digest.ts and lib/alerts/discord-ping
+  // to POST into that guild's channels, so a second org holding the same
+  // guildId is not ambiguous data the resolver skips — it is a second tenant
+  // with a live handle on somebody else's server, and on the Ripple community
+  // guild that is every creator's private support/editor channel. The routes
+  // now verify ownership (Discord's OAuth grant; the guild owner's snowflake),
+  // and this constraint is what still holds if they regress or race. The
+  // "failed WRITE on an unrelated settings save" the old comment feared is the
+  // correct outcome, and both routes translate it (P2002 ⇒ 409 / guild_taken).
+  // Postgres keeps NULLs distinct, so every SLACK row is unaffected.
+  @@unique([guildId])
 }
 
 // NEW (R1) — per-creator channel mapping. The brand maps each creator (by

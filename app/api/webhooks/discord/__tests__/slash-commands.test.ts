@@ -42,8 +42,13 @@ const { publicKey, privateKey } = generateKeyPairSync("ed25519");
 const spki = publicKey.export({ type: "spki", format: "der" });
 const PUBLIC_KEY_HEX = Buffer.from(spki.subarray(spki.length - 32)).toString("hex");
 
+/**
+ * ⚠️ The timestamp defaults to NOW: it is inside the signed payload and the
+ * route rejects a stale one (replay defence, see ../route.ts). A frozen
+ * constant here would make every request in this file look like a replay.
+ */
 function signedRequest(body: string, opts?: { badSig?: boolean }): NextRequest {
-  const timestamp = "1700000000";
+  const timestamp = String(Math.floor(Date.now() / 1000));
   const msg = Buffer.concat([Buffer.from(timestamp), Buffer.from(body)]);
   let sigHex = sign(null, msg, privateKey).toString("hex");
   if (opts?.badSig) sigHex = (sigHex[0] === "0" ? "1" : "0") + sigHex.slice(1);
