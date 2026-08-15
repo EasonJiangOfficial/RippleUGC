@@ -65,6 +65,10 @@ const REFUSAL_STATUS: Record<AdminConnectRefusal, number> = {
   ACCOUNT_NOT_FOUND: 404,
   ACCOUNT_DISCONNECTED: 409,
   PLATFORM_SLOT_TAKEN: 409,
+  // 2026-08-14: a Serializable write-conflict caught mid-transaction — the
+  // request is well-formed, but the campaign/account/slot moved underneath
+  // it. 409, same family as NOT_BOOSTED: retryable, not the caller's fault.
+  CONFLICT: 409,
 };
 
 /** Same reasoning as {@link REFUSAL_STATUS}: an exhaustive map, not an if-chain. */

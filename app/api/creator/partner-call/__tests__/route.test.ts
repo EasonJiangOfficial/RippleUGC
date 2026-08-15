@@ -16,12 +16,15 @@
  * reads whether the creator has a live BOOSTED campaign instead. See
  * lib/creator/partner-call.ts's module header for the full before/after.
  *
- * ⚠️⚠️ SAME-DAY FIX: the escape-hatch account query is SCOPED to accounts
- * bound to a BOOSTED campaign, not a global "any account, any campaign"
- * count — the FIRST cut of the re-key kept the old global query, which would
- * have let a self-serve OAuth connect on an unrelated NORMAL campaign
- * silently satisfy this gate. See "reads the SESSION user's own row" below,
- * which pins the exact scoped WHERE clause.
+ * ⚠️⚠️⚠️ SAME-DAY FIX, TWO PASSES: the escape-hatch query counts boosted
+ * campaigns MISSING a live account (NOT accounts present — that first
+ * correction was itself still wrong; see
+ * lib/creator/partner-call.ts's `resolvePartnerCallState` docblock for the
+ * full two-bug history). There is no `connectedAccount.count` call left in
+ * this route at all — BOTH signals (`hasBoostedCampaign` and the escape
+ * hatch) are now `campaign.count` calls, structurally unable to be confused
+ * with a global account count. See "reads the SESSION user's own row" below,
+ * which pins the exact scoped WHERE clause for the escape hatch.
  *
  * NOTHING here calls Google. The booking URL resolver is mocked.
  */
@@ -31,7 +34,6 @@ const mocks = vi.hoisted(() => ({
   requireSession: vi.fn(),
   prisma: {
     user: { findUnique: vi.fn(), update: vi.fn(), updateMany: vi.fn() },
-    connectedAccount: { count: vi.fn() },
     campaign: { count: vi.fn() },
   },
   getPartnerCallBookingUrl: vi.fn(),
@@ -54,20 +56,25 @@ function seed(over: {
   boostedCampaigns?: number;
   bookedAt?: Date | null;
   /**
-   * Live connected accounts bound to a BOOSTED campaign — this route's ONLY
-   * account query is scoped that way (2026-08-14 fix; see the test above
-   * pinning the exact WHERE). There is no separate "global accounts" knob
-   * here because this route has no other consumer of an unscoped count.
+   * Boosted campaigns MISSING a live account (2026-08-14, second-pass fix).
+   * `0` means every boosted campaign already has one (escape hatch fires).
+   * Defaults to 1 — "not yet set up" — the same "held" posture `boostedCampaigns`
+   * defaults to, so the pre-existing self-attestation tests keep exercising
+   * an UNSATISFIED-by-account world unless a case says otherwise.
    */
-  boostedCampaignAccounts?: number;
+  boostedCampaignsMissingAccounts?: number;
   bookingUrl?: string | null;
 } = {}) {
   mocks.requireSession.mockResolvedValue({ userId: USER_ID, error: null });
   mocks.prisma.user.findUnique.mockResolvedValue({
     partnerCallBookedAt: over.bookedAt ?? null,
   });
-  mocks.prisma.connectedAccount.count.mockResolvedValue(over.boostedCampaignAccounts ?? 0);
-  mocks.prisma.campaign.count.mockResolvedValue(over.boostedCampaigns ?? 1);
+  // TWO `campaign.count` calls, in the route's declared order: the
+  // escape-hatch (missing-account) query FIRST, `hasBoostedCampaign` SECOND.
+  mocks.prisma.campaign.count.mockReset();
+  mocks.prisma.campaign.count
+    .mockResolvedValueOnce(over.boostedCampaignsMissingAccounts ?? 1)
+    .mockResolvedValueOnce(over.boostedCampaigns ?? 1);
   mocks.getPartnerCallBookingUrl.mockResolvedValue(
     over.bookingUrl === undefined ? BOOKING_URL : over.bookingUrl,
   );
@@ -101,15 +108,20 @@ describe("GET /api/creator/partner-call", () => {
       where: { id: USER_ID },
       select: { partnerCallBookedAt: true },
     });
-    // ⚠️ SCOPED TO BOOSTED CAMPAIGNS (2026-08-14 fix) — a bare
-    // `{ userId, disconnectedAt: null }` (no campaign filter) is the OLD,
-    // buggy query: it would let an account on an unrelated NORMAL campaign
-    // silently satisfy the gate. See partner-call.test.ts's "THE FIX" block.
-    expect(mocks.prisma.connectedAccount.count).toHaveBeenCalledWith({
+    // ⚠️⚠️ THE ESCAPE HATCH'S QUERY (2026-08-14, second-pass fix) — counts
+    // boosted campaigns MISSING a live account via the CAMPAIGN relation, not
+    // a bare account count. A bare `{ userId, disconnectedAt: null }` (no
+    // campaign filter at all) is BUG 1; `{ campaign: { is: {...} } }` on
+    // ConnectedAccount (presence, not absence) is BUG 2. See
+    // partner-call.test.ts's "THE FIX, TWO PASSES" block for the full history.
+    const missingAccountCall = mocks.prisma.campaign.count.mock.calls[0]?.[0];
+    expect(missingAccountCall).toMatchObject({
       where: {
         userId: USER_ID,
-        disconnectedAt: null,
-        campaign: { is: { fulfilment: "BOOSTED", archivedAt: null, masterCampaignId: null } },
+        fulfilment: "BOOSTED",
+        archivedAt: null,
+        masterCampaignId: null,
+        connectedAccounts: { none: { disconnectedAt: null } },
       },
     });
   });
@@ -142,8 +154,8 @@ describe("GET /api/creator/partner-call", () => {
     expect(body.bookingUrl).toBeNull();
   });
 
-  it("a creator with a live account on a BOOSTED campaign is satisfied WITHOUT attesting", async () => {
-    seed({ boostedCampaignAccounts: 2 });
+  it("a creator whose boosted campaigns ALL already have a live account is satisfied WITHOUT attesting", async () => {
+    seed({ boostedCampaignsMissingAccounts: 0 });
     const body = await (await GET()).json();
     expect(body.satisfied).toBe(true);
     expect(body.satisfiedBy).toBe("accounts-already-attached");
@@ -166,16 +178,36 @@ describe("GET /api/creator/partner-call", () => {
   });
 
   it("the UNDEPLOYED `fulfilment` migration fails closed to NOT required, not a 503", async () => {
-    // The boosted-count query `.catch(() => 0)`s inside the route — it must
-    // never propagate and never be mistaken for the user-row read failing.
-    mocks.prisma.campaign.count.mockRejectedValue(
-      Object.assign(new Error('column "fulfilment" does not exist'), { code: "P2022" }),
-    );
+    // Both `campaign.count` calls select `fulfilment` — a genuinely undeployed
+    // migration throws on BOTH, not just one. Each `.catch()`s inside the
+    // route; it must never propagate and never be mistaken for the user-row
+    // read failing.
+    const p2022 = Object.assign(new Error('column "fulfilment" does not exist'), {
+      code: "P2022",
+    });
+    mocks.prisma.campaign.count.mockReset();
+    mocks.prisma.campaign.count
+      .mockRejectedValueOnce(p2022) // the escape-hatch query
+      .mockRejectedValueOnce(p2022); // hasBoostedCampaign
     const res = await GET();
     expect(res.status).toBe(200);
     const body = await res.json();
     expect(body.required).toBe(false);
     expect(body.satisfied).toBe(true);
+  });
+
+  it("⛔ FINDING 1's .catch() question, pinned at the route: an ARBITRARY failure on ONLY the escape-hatch query never grants it", async () => {
+    // hasBoostedCampaign genuinely resolves TRUE; only the escape-hatch query
+    // fails. It must default to "something is missing" (required AND NOT
+    // satisfied), never silently satisfy off a transient database error.
+    mocks.prisma.campaign.count.mockReset();
+    mocks.prisma.campaign.count
+      .mockRejectedValueOnce(new Error("connection terminated")) // escape hatch fails
+      .mockResolvedValueOnce(1); // hasBoostedCampaign — genuinely true
+    const body = await (await GET()).json();
+    expect(body.required).toBe(true);
+    expect(body.satisfied).toBe(false);
+    expect(body.satisfiedBy).toBeNull();
   });
 });
 

@@ -47,37 +47,39 @@ function seedCounts(counts: {
    */
   boostedCampaigns?: number;
   /**
-   * ⚠️⚠️ SCOPED, CORRECTED 2026-08-14 (same day as the re-key, a real bug
-   * caught before ship): live connected accounts bound to a BOOSTED campaign
-   * SPECIFICALLY — the partner-call grandfather clause's escape hatch. This
-   * is DELIBERATELY a separate count from `accounts` below: the FIRST cut of
-   * this test file's seed helper fed ONE mocked value to BOTH, which would
-   * have hidden the exact bug it was supposed to catch — a NORMAL-campaign
-   * account (counted by `accounts`) silently satisfying the gate for an
-   * unrelated boosted campaign. Defaults to 0.
+   * ⚠️⚠️⚠️ SECOND-PASS FIX (2026-08-14, same day, an independent review
+   * caught what the first fix missed): boosted campaigns MISSING a live
+   * account — the OPPOSITE of a presence count. `0` means "every boosted
+   * campaign already has one" (satisfied); any positive number means at
+   * least one boosted campaign still needs the partner. This is now a THIRD
+   * `campaign.count` call, structurally unable to share a query with
+   * `accounts` below (different Prisma model entirely) — see the loader's
+   * Promise.all order. Defaults to 0 so tests that don't care about the
+   * partner-call escape hatch aren't forced to think about it; every test
+   * below that DOES care sets this explicitly.
    */
-  boostedCampaignAccounts?: number;
+  boostedCampaignsMissingAccounts?: number;
   driveFolders?: number;
   /** Live connected accounts, ANY campaign — feeds the "accounts" roadmap step, NOT the partner-call gate. */
   accounts?: number;
   plannedPosts?: number;
   publishedPosts?: number;
 }) {
-  // Two DISTINCT `campaign.count` calls now (total, then boosted-only) — see
-  // the loader's Promise.all order. `mockResolvedValueOnce` is consumed in
-  // CALL order, which is the array's declaration order.
+  // THREE DISTINCT `campaign.count` calls now (total, boosted-only,
+  // boosted-missing-account), in the loader's Promise.all declaration order.
+  // `mockResolvedValueOnce` is consumed in CALL order.
   mocks.prisma.campaign.count.mockReset();
   mocks.prisma.campaign.count
     .mockResolvedValueOnce(counts.campaigns ?? 0)
-    .mockResolvedValueOnce(counts.boostedCampaigns ?? 0);
+    .mockResolvedValueOnce(counts.boostedCampaigns ?? 0)
+    .mockResolvedValueOnce(counts.boostedCampaignsMissingAccounts ?? 0);
   mocks.prisma.driveWatchFolder.count.mockResolvedValue(counts.driveFolders ?? 0);
-  // Two DISTINCT `connectedAccount.count` calls, in the loader's declared
-  // order: boosted-scoped FIRST (the partner-call gate), then the GLOBAL
-  // count (the "accounts" step) second.
-  mocks.prisma.connectedAccount.count.mockReset();
-  mocks.prisma.connectedAccount.count
-    .mockResolvedValueOnce(counts.boostedCampaignAccounts ?? 0)
-    .mockResolvedValueOnce(counts.accounts ?? 0);
+  // ONE `connectedAccount.count` call — the GLOBAL "accounts" step count.
+  // The partner-call escape hatch no longer touches this model at all, which
+  // is itself part of the fix: bug 1 (a shared count between the two
+  // questions) is now structurally impossible, not just avoided by
+  // discipline.
+  mocks.prisma.connectedAccount.count.mockResolvedValue(counts.accounts ?? 0);
   mocks.prisma.scheduledPost.count.mockReset();
   mocks.prisma.scheduledPost.count
     .mockResolvedValueOnce(counts.plannedPosts ?? 0)
@@ -332,7 +334,7 @@ describe("the 2026-08-08 gates, wired end to end through the loader", () => {
   });
 
   it("PRO with a BOOSTED campaign, no accounts, no attestation → the partner call is live and unmet", async () => {
-    seedCounts({ campaigns: 1, boostedCampaigns: 1, accounts: 0 });
+    seedCounts({ campaigns: 1, boostedCampaigns: 1, boostedCampaignsMissingAccounts: 1, accounts: 0 });
     const roadmap = await getCreatorOnboardingRoadmap(USER_ID);
     const step = roadmap.steps.find((s) => s.id === "partner-call");
     expect(step?.skipped).toBe(false);
@@ -357,34 +359,47 @@ describe("the 2026-08-08 gates, wired end to end through the loader", () => {
     expect(roadmap.nextStep?.id).not.toBe("partner-call");
   });
 
-  it("a boosted-campaign creator who ALREADY has an account bound to a BOOSTED campaign → satisfied without ever attesting", async () => {
+  it("a boosted-campaign creator whose boosted campaigns ALL already have an account → satisfied without ever attesting", async () => {
     // The retroactive-lockout guard, exercised through the real loader: an
     // existing creator must not wake up behind a new gate on deploy day.
-    // `boostedCampaignAccounts` — NOT `accounts` — is what the loader's
-    // partner-call query is scoped to; see the `THE FIX` test right below,
-    // which pins that a global `accounts` count is NOT enough.
-    seedCounts({ campaigns: 1, boostedCampaigns: 1, boostedCampaignAccounts: 1, accounts: 1 });
+    // `boostedCampaignsMissingAccounts: 0` — NOT `accounts` — is what the
+    // loader's partner-call query answers; see the FINDING-1 tests below,
+    // which pin that this is per-campaign-honest, not just boosted-scoped.
+    seedCounts({ campaigns: 1, boostedCampaigns: 1, boostedCampaignsMissingAccounts: 0, accounts: 1 });
     const roadmap = await getCreatorOnboardingRoadmap(USER_ID);
     expect(roadmap.steps.find((s) => s.id === "partner-call")?.completed).toBe(true);
   });
 
   // ═══════════════════════════════════════════════════════════════════════
-  // THE FIX (2026-08-14, same day as the re-key). A real bug, caught before
-  // ship: the FIRST cut of this loader queried `connectedAccount.count`
-  // GLOBALLY (any campaign) and fed that straight into the partner-call
-  // gate. Since NORMAL campaigns now self-serve OAuth freely (this SAME
-  // re-key), a creator who has ever connected an account to an unrelated
-  // NORMAL campaign would have sailed past the call requirement on a BRAND
-  // NEW boosted campaign — exactly the owner's stated NO: "Obviously the one
-  // they choose they'll need to reset up the account connections on the
-  // call." This is the loader-level pin of the fix; the pure-function pin
-  // lives in lib/creator/__tests__/partner-call.test.ts.
-  it("⛔ THE BUG THIS FIXES: a creator with accounts ONLY on a NORMAL campaign is STILL held for a NEW boosted one", async () => {
+  // THE FIX, TWO PASSES (2026-08-14, same day as the re-key). Two real bugs,
+  // caught before ship (bug 2 by an independent review of the fix for bug 1):
+  //
+  //   BUG 1: the FIRST cut of this loader queried `connectedAccount.count`
+  //   GLOBALLY (any campaign) and fed that straight into the partner-call
+  //   gate. Since NORMAL campaigns now self-serve OAuth freely (this SAME
+  //   re-key), a creator who had ever connected an account to an unrelated
+  //   NORMAL campaign would have sailed past the call requirement on a BRAND
+  //   NEW boosted campaign.
+  //
+  //   BUG 2: the fix for bug 1 (scope to boosted-campaign accounts) counted
+  //   PRESENCE — "does ANY boosted campaign of mine have an account" — which
+  //   let an ALREADY-SET-UP boosted campaign A satisfy the requirement for a
+  //   BRAND NEW boosted campaign B. Owner, verbatim, is exactly this case:
+  //   "Obviously the one they choose they'll need to reset up the account
+  //   connections on the call."
+  //
+  // The current query counts MISSING boosted campaigns instead — a THIRD
+  // `campaign.count` call, which cannot structurally share data with the
+  // GLOBAL `connectedAccount.count` "accounts" step count (different Prisma
+  // model), closing bug 1 by construction, and cannot be satisfied by one
+  // campaign standing in for another, closing bug 2. Pure-function pins live
+  // in lib/creator/__tests__/partner-call.test.ts; these are the loader-level
+  // ones, proving the REAL query shape matches.
+  it("⛔ BUG 1: a creator with accounts ONLY on a NORMAL campaign is STILL held for a NEW boosted one", async () => {
     // `accounts: 3` — plenty of live, GLOBAL connected accounts (e.g. from a
-    // NORMAL campaign, self-served). `boostedCampaignAccounts: 0` — NONE of
-    // them are bound to a boosted campaign. `boostedCampaigns: 1` — this
-    // creator just created one. The gate must fire.
-    seedCounts({ campaigns: 2, boostedCampaigns: 1, boostedCampaignAccounts: 0, accounts: 3 });
+    // NORMAL campaign, self-served). `boostedCampaignsMissingAccounts: 1` —
+    // the one boosted campaign this creator has is missing an account.
+    seedCounts({ campaigns: 2, boostedCampaigns: 1, boostedCampaignsMissingAccounts: 1, accounts: 3 });
     const roadmap = await getCreatorOnboardingRoadmap(USER_ID);
     const step = roadmap.steps.find((s) => s.id === "partner-call");
     expect(step?.skipped).toBe(false);
@@ -396,30 +411,48 @@ describe("the 2026-08-08 gates, wired end to end through the loader", () => {
     expect(roadmap.steps.find((s) => s.id === "accounts")?.completed).toBe(true);
   });
 
-  it("the boosted-campaign-accounts query is scoped by the CAMPAIGN RELATION, not the bare userId", async () => {
-    seedCounts({ campaigns: 1, boostedCampaigns: 1, accounts: 0 });
+  it("⛔ BUG 2: campaign A already set up does NOT satisfy campaign B's requirement — the count is per-boosted-campaign, not per-creator", async () => {
+    // Modelled directly: this creator has TWO boosted campaigns. A has an
+    // account; B does not. The caller-computed count is 1 (B alone), so the
+    // gate must stay up regardless of A.
+    seedCounts({ campaigns: 2, boostedCampaigns: 2, boostedCampaignsMissingAccounts: 1, accounts: 1 });
+    const roadmap = await getCreatorOnboardingRoadmap(USER_ID);
+    const step = roadmap.steps.find((s) => s.id === "partner-call");
+    expect(step?.skipped).toBe(false);
+    expect(step?.completed).toBe(false);
+  });
+
+  it("only when BOTH of this creator's boosted campaigns have an account (missing count reaches 0) is the gate satisfied", async () => {
+    seedCounts({ campaigns: 2, boostedCampaigns: 2, boostedCampaignsMissingAccounts: 0, accounts: 2 });
+    const roadmap = await getCreatorOnboardingRoadmap(USER_ID);
+    expect(roadmap.steps.find((s) => s.id === "partner-call")?.completed).toBe(true);
+  });
+
+  it("the escape-hatch query is scoped by the CAMPAIGN RELATION (boosted campaigns missing a live account), not a bare account count", async () => {
+    seedCounts({ campaigns: 1, boostedCampaigns: 1, boostedCampaignsMissingAccounts: 0, accounts: 0 });
     await loadCreatorOnboardingSignals(USER_ID);
-    const firstAccountCall = mocks.prisma.connectedAccount.count.mock.calls[0]?.[0];
-    expect(firstAccountCall).toMatchObject({
+    // The THIRD `campaign.count` call (index 2: total, boosted, then missing).
+    const missingAccountCall = mocks.prisma.campaign.count.mock.calls[2]?.[0];
+    expect(missingAccountCall).toMatchObject({
       where: expect.objectContaining({
         userId: USER_ID,
-        disconnectedAt: null,
-        campaign: expect.objectContaining({
-          is: expect.objectContaining({ fulfilment: "BOOSTED" }),
+        fulfilment: "BOOSTED",
+        connectedAccounts: expect.objectContaining({
+          none: expect.objectContaining({ disconnectedAt: null }),
         }),
       }),
     });
   });
 
   it("a boosted-campaign creator who attested → satisfied", async () => {
-    seedCounts({ campaigns: 1, boostedCampaigns: 1, accounts: 0 });
+    seedCounts({ campaigns: 1, boostedCampaigns: 1, boostedCampaignsMissingAccounts: 1, accounts: 0 });
     seedGates({ partnerCallBookedAt: new Date("2026-08-08T09:00:00Z") });
     const roadmap = await getCreatorOnboardingRoadmap(USER_ID);
     expect(roadmap.steps.find((s) => s.id === "partner-call")?.completed).toBe(true);
   });
 
   it("NO BOOKING URL configured → the partner call is skipped even with a boosted campaign", async () => {
-    seedCounts({ campaigns: 1, boostedCampaigns: 1, accounts: 0 });
+    seedCounts({ campaigns: 1, boostedCampaigns: 1, boostedCampaignsMissingAccounts: 1, accounts: 0 });
     seedGates({ bookingUrl: null });
     const roadmap = await getCreatorOnboardingRoadmap(USER_ID);
     expect(roadmap.steps.find((s) => s.id === "partner-call")?.skipped).toBe(true);
@@ -428,15 +461,38 @@ describe("the 2026-08-08 gates, wired end to end through the loader", () => {
   it("the UNDEPLOYED `fulfilment` migration (boosted-count query throws) → fails closed to SKIPPED, not blocked", async () => {
     // The counterpart of admin-connect's own fail-closed test, at this layer:
     // an undeployed migration must never turn into a false gate that locks a
-    // creator behind a call with no evidence they were ever boosted.
+    // creator behind a call with no evidence they were ever boosted. Both the
+    // `hasBoostedCampaign` query AND the escape-hatch query select
+    // `fulfilment`, so a genuinely undeployed migration throws on BOTH.
     mocks.prisma.campaign.count.mockReset();
+    const p2022 = Object.assign(new Error('column "fulfilment" does not exist'), {
+      code: "P2022",
+    });
     mocks.prisma.campaign.count
-      .mockResolvedValueOnce(1) // campaignCount — unaffected
-      .mockRejectedValueOnce(
-        Object.assign(new Error('column "fulfilment" does not exist'), { code: "P2022" }),
-      );
+      .mockResolvedValueOnce(1) // campaignCount — unaffected, no fulfilment select
+      .mockRejectedValueOnce(p2022) // boostedCampaignCount
+      .mockRejectedValueOnce(p2022); // boostedCampaignsMissingAccountCount
     const roadmap = await getCreatorOnboardingRoadmap(USER_ID);
     expect(roadmap.steps.find((s) => s.id === "partner-call")?.skipped).toBe(true);
+  });
+
+  it("an ARBITRARY failure on ONLY the escape-hatch query (hasBoostedCampaign query succeeds) fails closed to NOT SATISFIED, never grants the hatch", async () => {
+    // The precise scenario FINDING 1's `.catch()` question is about: a
+    // transient failure hits ONE of the two boosted-campaign queries, not
+    // both. `hasBoostedCampaign` resolves TRUE (genuinely boosted); the
+    // escape-hatch query fails and MUST default to "something is missing"
+    // (1), never to "nothing is missing" (0) — a 0 here would silently grant
+    // the escape hatch off a database hiccup, exactly what the review warned
+    // against.
+    mocks.prisma.campaign.count.mockReset();
+    mocks.prisma.campaign.count
+      .mockResolvedValueOnce(1) // campaignCount
+      .mockResolvedValueOnce(1) // boostedCampaignCount — genuinely has one
+      .mockRejectedValueOnce(new Error("connection terminated")); // escape hatch query fails
+    const roadmap = await getCreatorOnboardingRoadmap(USER_ID);
+    const step = roadmap.steps.find((s) => s.id === "partner-call");
+    expect(step?.skipped).toBe(false); // still required — hasBoostedCampaign was true
+    expect(step?.completed).toBe(false); // NOT satisfied — the failure did not grant the hatch
   });
 
   it.each(["LITE", "FREE", "ADMIN"] as const)(
@@ -448,7 +504,7 @@ describe("the 2026-08-08 gates, wired end to end through the loader", () => {
       // checks plan for this gate, so this proves the boosted signal alone
       // decides it, whatever the plan says.
       seedPlan(plan);
-      seedCounts({ campaigns: 1, boostedCampaigns: 1, accounts: 0 });
+      seedCounts({ campaigns: 1, boostedCampaigns: 1, boostedCampaignsMissingAccounts: 1, accounts: 0 });
       const roadmap = await getCreatorOnboardingRoadmap(USER_ID);
       expect(roadmap.steps.find((s) => s.id === "partner-call")?.skipped).toBe(false);
     },
@@ -476,7 +532,7 @@ describe("the 2026-08-08 gates, wired end to end through the loader", () => {
     // The row is always there in practice, but a null must degrade to "not
     // linked / not attested", never to an exception that 500s the roadmap.
     mocks.prisma.user.findUnique.mockResolvedValue(null);
-    seedCounts({ campaigns: 1, boostedCampaigns: 1, boostedCampaignAccounts: 1, accounts: 1 });
+    seedCounts({ campaigns: 1, boostedCampaigns: 1, boostedCampaignsMissingAccounts: 0, accounts: 1 });
     const roadmap = await getCreatorOnboardingRoadmap(USER_ID);
     expect(roadmap.steps.find((s) => s.id === "discord")?.completed).toBe(false);
     expect(roadmap.steps.find((s) => s.id === "partner-call")?.completed).toBe(true);

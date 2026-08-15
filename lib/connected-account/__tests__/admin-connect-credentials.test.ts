@@ -71,9 +71,18 @@ describe("the admin-connect surface never names a ConnectedAccount secret", () =
     // accident. It is an OMITTED `select`, because Prisma's default projection
     // silently returns all six secret columns. Each read is checked
     // individually rather than counting them.
+    // ⚠️ 2026-08-14: `\s{2,}` — not `\s{2,4}` — because the closing-brace
+    // indentation is a DELIMITER heuristic, not the property under test. The
+    // admin-connect staleness fix nested these calls one level deeper
+    // (inside a `$transaction` callback, for atomicity with the write — see
+    // that module's docblock), pushing their closing `})` to 8 spaces. The
+    // non-greedy `[\s\S]*?` still stops at the FIRST `\n<spaces>})`, which is
+    // this call's own close (every nested sub-object inside `where`/`select`
+    // closes with `},`, never a bare `})`) — so widening the quantifier does
+    // not risk overshooting into an unrelated, more-deeply-nested closer.
     const reads = [
       ...DRIVER_CODE.matchAll(
-        /connectedAccount\s*\.\s*(findFirst|findUnique|findMany|update|upsert)\s*\(\s*\{([\s\S]*?)\n\s{2,4}\}\)/g,
+        /connectedAccount\s*\.\s*(findFirst|findUnique|findMany|update|upsert)\s*\(\s*\{([\s\S]*?)\n\s{2,}\}\)/g,
       ),
     ];
     expect(reads.length).toBeGreaterThanOrEqual(3);

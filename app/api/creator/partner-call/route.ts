@@ -70,41 +70,49 @@ export interface PartnerCallStatusPayload {
  * POST and a following GET can never describe different worlds.
  */
 async function loadStatus(userId: string): Promise<PartnerCallStatusPayload> {
-  const [row, boostedCampaignAccountCount, boostedCampaignCount, bookingUrl] = await Promise.all([
-    prisma.user.findUnique({
-      where: { id: userId },
-      select: { partnerCallBookedAt: true },
-    }),
-    // ⚠️⚠️ SCOPED TO BOOSTED CAMPAIGNS, CORRECTED 2026-08-14 (was a GLOBAL
-    // `connectedAccount.count({ where: { userId, disconnectedAt: null } })`).
-    // See lib/creator/partner-call.ts's `resolvePartnerCallState` docblock:
-    // a global count let ANY account anywhere — including a self-serve OAuth
-    // connect on an unrelated NORMAL campaign — silently satisfy the gate for
-    // a BOOSTED campaign that never had the partner touch it. `.catch` fails
-    // closed to "no boosted account yet" ⇒ the grandfather clause does not
-    // fire on a database error, which can only make the gate MORE strict
-    // in that edge case, never less — the safe direction for a write-adjacent
-    // failure mode.
-    prisma.connectedAccount
-      .count({
-        where: { userId, disconnectedAt: null, campaign: { is: { ...BOOSTED_CAMPAIGN_WHERE } } },
-      })
-      .catch(() => 0),
-    // Re-keyed 2026-08-14: the gate no longer reads plan (getPlanStatus is
-    // gone from this route entirely — nothing else here needed it). See
-    // lib/creator/partner-call.ts's module header. `.catch` fails closed to
-    // "no boosted campaign" ⇒ not required, the same fail-open direction
-    // lib/creator/onboarding-roadmap.ts uses for the identical query — an
-    // undeployed `fulfilment` migration must never turn into a false gate.
-    prisma.campaign.count({ where: { userId, ...BOOSTED_CAMPAIGN_WHERE } }).catch(() => 0),
-    getPartnerCallBookingUrl(),
-  ]);
+  const [row, boostedCampaignsMissingAccountCount, boostedCampaignCount, bookingUrl] =
+    await Promise.all([
+      prisma.user.findUnique({
+        where: { id: userId },
+        select: { partnerCallBookedAt: true },
+      }),
+      // ⚠️⚠️⚠️ THE ESCAPE HATCH, CORRECTED 2026-08-14 SECOND PASS — counts
+      // boosted campaigns MISSING a live account, not accounts present. See
+      // lib/creator/partner-call.ts's `resolvePartnerCallState` docblock for
+      // the full two-bug history (a GLOBAL count let an unrelated NORMAL
+      // campaign's account satisfy this; a boosted-but-not-per-campaign count
+      // then let one ALREADY-SET-UP boosted campaign satisfy a BRAND NEW
+      // one). `.catch(() => 1)` — NOT `0` — because `0` is the value that
+      // GRANTS the escape hatch; a failure must default to "assume something
+      // is still missing", the opposite fail direction from the
+      // `hasBoostedCampaign` query below (see that query's own comment).
+      prisma.campaign
+        .count({
+          where: {
+            userId,
+            ...BOOSTED_CAMPAIGN_WHERE,
+            connectedAccounts: { none: { disconnectedAt: null } },
+          },
+        })
+        .catch(() => 1),
+      // Re-keyed 2026-08-14: the gate no longer reads plan (getPlanStatus is
+      // gone from this route entirely — nothing else here needed it). See
+      // lib/creator/partner-call.ts's module header. `.catch` fails closed to
+      // "no boosted campaign" ⇒ not required — safe because it only ever
+      // skips the roadmap NUDGE; the real per-campaign refusal
+      // (`isAdminControlledConnect`) re-reads `Campaign.fulfilment`
+      // independently at connect time and fails closed the OTHER way
+      // (to CREATOR_CONNECTED) on its own error, so this can never let a
+      // self-serve bind land on a campaign that is actually boosted.
+      prisma.campaign.count({ where: { userId, ...BOOSTED_CAMPAIGN_WHERE } }).catch(() => 0),
+      getPartnerCallBookingUrl(),
+    ]);
 
   const state = resolvePartnerCallState({
     hasBoostedCampaign: boostedCampaignCount > 0,
     bookingUrlConfigured: bookingUrl !== null,
     selfAttestedBooked: row?.partnerCallBookedAt != null,
-    boostedCampaignAccountCount,
+    boostedCampaignsMissingAccountCount,
   });
 
   return {

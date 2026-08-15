@@ -190,6 +190,13 @@ export default function AdminBoostedAccountsTab() {
       await loadDetail(selectedCampaignId);
     } catch (err) {
       setAttachMsg({ text: err instanceof Error ? err.message : "Attach failed", ok: false });
+      // ⚠️ RELOAD ON FAILURE TOO, not only on success. A CONFLICT (or any
+      // other) refusal means the world moved since this screen last loaded —
+      // showing the OLD detail next to a "this changed" message would be
+      // exactly the staleness this refusal exists to catch. `loadDetail`
+      // already catches its own errors internally (sets `detailError`), so
+      // nothing more is needed here.
+      await loadDetail(selectedCampaignId);
     } finally {
       setAttaching(false);
     }
@@ -220,6 +227,9 @@ export default function AdminBoostedAccountsTab() {
         await loadDetail(selectedCampaignId);
       } catch (err) {
         setDetachMsg({ text: err instanceof Error ? err.message : "Detach failed", ok: false });
+        // Reload on failure too — e.g. NOT_FOUND means someone else already
+        // detached this pair; the stale "Live" row must not keep showing.
+        await loadDetail(selectedCampaignId);
       } finally {
         setDetachingAccountId(null);
       }

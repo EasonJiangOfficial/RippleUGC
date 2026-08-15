@@ -174,15 +174,30 @@ export interface PartnerCallSignals {
   /** The self-attested marker is set. */
   readonly selfAttestedBooked: boolean;
   /**
-   * ⚠️ RE-SCOPED 2026-08-14 (was `accountCount`, GLOBAL over every account the
-   * creator has ever connected). Live connected accounts bound to a BOOSTED
-   * campaign SPECIFICALLY. Non-zero means the thing the call exists to
-   * arrange — the partner attaching an account to a boosted campaign — has
-   * ALREADY happened AT LEAST ONCE. See {@link resolvePartnerCallState} for
-   * why the global count was wrong and dangerous once self-serve OAuth
-   * opened up for NORMAL campaigns.
+   * ⚠️⚠️ RE-DESIGNED 2026-08-14 (second pass, same day — an independent review
+   * caught what the FIRST correction missed). Was `boostedCampaignAccountCount`
+   * — a flat count of accounts bound to ANY of the creator's boosted campaigns.
+   * That was STILL WRONG: a creator with boosted campaign A (already has an
+   * account) and boosted campaign B (brand new, nothing attached) would read
+   * `boostedCampaignAccountCount > 0` (true, thanks to A) and be marked
+   * satisfied — even though B, the campaign this gate exists to protect,
+   * has never had the partner touch it. Campaign B's requirement was being
+   * satisfied by campaign A's state.
+   *
+   * The count is now the OPPOSITE question: how many of this creator's live
+   * BOOSTED campaigns have ZERO live connected accounts? Satisfied only when
+   * this is exactly 0 — i.e. EVERY boosted campaign already has an account,
+   * so there is nothing left for the call to arrange. One under-set-up
+   * boosted campaign (A ready, B not) now correctly keeps `required` +
+   * unsatisfied, no matter how many OTHER campaigns are already done.
+   *
+   * ⚠️ FAILS CLOSED THE OPPOSITE WAY FROM `hasBoostedCampaign`: on a database
+   * error the caller defaults this to a NON-ZERO sentinel (see
+   * lib/creator/onboarding-roadmap.ts), because zero here GRANTS an escape
+   * hatch — the safe default on "we can't prove every campaign is set up" is
+   * to assume one is NOT, never to assume all of them are.
    */
-  readonly boostedCampaignAccountCount: number;
+  readonly boostedCampaignsMissingAccountCount: number;
 }
 
 export interface PartnerCallState {
@@ -200,59 +215,77 @@ export interface PartnerCallState {
 /**
  * The whole rule, in one place.
  *
- * ⚠️⚠️ `boostedCampaignAccountCount > 0` satisfies the gate — CORRECTED
- * 2026-08-14, same day as the re-key. The FIRST version of this re-key kept
- * the OLD signal's SHAPE (a global, campaign-agnostic `accountCount`) and
- * only changed what gated on it. That was a real bug, caught before ship:
- * once self-serve OAuth opened up for NORMAL campaigns (the deliberate
- * loosening this re-key makes), almost every returning creator has SOME
- * connected account somewhere — and a global count would satisfy THIS gate
- * off the strength of accounts that have nothing to do with the boosted
- * campaign in question. Concretely: a creator self-connects an Instagram to
- * a NORMAL campaign (no call, correctly), then later boosts a SECOND,
- * unrelated campaign — a global count would silently mark the call
- * "already done" via `satisfiedBy: "accounts-already-attached"`, and the
- * creator would never be prompted to book it. The owner was explicit that
- * this must NOT happen for a legacy creator picking which campaign to keep
- * boosted: *"Obviously the one they choose they'll need to reset up the
- * account connections on the call."* A global count makes that impossible to
- * enforce even at the nudge level.
+ * ⚠️⚠️⚠️ THE ESCAPE HATCH IS "EVERY BOOSTED CAMPAIGN IS SET UP", NOT "SOME
+ * BOOSTED CAMPAIGN IS". CORRECTED 2026-08-14, SECOND PASS (an independent
+ * review caught what the first correction — scoping the count to boosted
+ * campaigns at all — still missed). `boostedCampaignsMissingAccountCount ===
+ * 0` satisfies the gate. Two bugs, same day, same root cause (an aggregate
+ * signal answering "ANY campaign of mine" when the question is "THIS
+ * campaign"):
  *
- * So the signal is SCOPED: only accounts already bound to one of THIS
- * creator's BOOSTED campaigns count as evidence the call already happened.
- * `boostedCampaignAccountCount` is `> 0` in exactly two cases: an admin has
- * already attached an account via {@link
- * import("@/lib/connected-account/admin-connect").adminConnectAccountToCampaign}
- * (the ordinary path), or a boosted campaign inherited an account from
- * before boosting existed. Either way, it is evidence about a BOOSTED
- * campaign specifically, never about an unrelated NORMAL one.
+ *   BUG 1 (original code): `accountCount` was GLOBAL — any account, any
+ *   campaign, including NORMAL ones. Fixed by scoping to boosted campaigns.
+ *   BUG 2 (the scoped fix, still wrong): `boostedCampaignAccountCount` was
+ *   "does ANY of my boosted campaigns have AN account" — so a creator with
+ *   boosted campaign A (set up) and NEW boosted campaign B (nothing
+ *   attached) read as satisfied on the strength of A, even though B — the
+ *   very campaign the gate exists to protect right now — has never had the
+ *   partner touch it. Owner, verbatim, is exactly the case this must refuse:
+ *   *"Obviously the one they choose they'll need to reset up the account
+ *   connections on the call."*
  *
- * ⚠️ STILL AN AGGREGATE, NOT A TRUE PER-CAMPAIGN CHECK — and it cannot be one
+ * The fix: count boosted campaigns MISSING an account, not accounts present.
+ * `hasBoostedCampaign` decides the gate EXISTS; this count decides whether it
+ * is DONE — and it can only read "done" when NOTHING is missing.
+ *
+ * ⚠️ STILL AN AGGREGATE, NOT A TRUE PER-CAMPAIGN LOCK — and it cannot be one
  * at this layer, for the same structural reason the module header gives for
  * `hasBoostedCampaign`: the roadmap step and NAV_RULES gate a SURFACE, not
- * one specific campaign. A creator with TWO boosted campaigns, one already
- * set up and one brand new, will still read as "satisfied" here on the
- * strength of the first. That residual gap is bounded and low-stakes — this
- * signal only ever produces a NUDGE (the roadmap card, and whether the
+ * one specific campaign ID. What changed is which DIRECTION the aggregate
+ * fails in: it now takes the WORST case across all of a creator's boosted
+ * campaigns (any one missing ⇒ not satisfied) instead of the BEST case (any
+ * one present ⇒ satisfied) — the aggregate can no longer be gamed by a
+ * campaign that has nothing to do with the one actually needing the call.
+ * This signal only ever produces a NUDGE (the roadmap card, and whether the
  * accounts modal opens); it grants NO power over the connect action, which
  * enforces per-campaign correctly and unconditionally regardless of anything
  * in this file: `adminConnectAccountToCampaign` never reads
  * `partnerCallBookedAt` or any account count, and a creator's own OAuth bind
  * to a specific BOOSTED campaign is refused by `isAdminControlledConnect`
  * (lib/connected-account/admin-connect-policy.ts) no matter what this gate
- * says. The gap the OLD global count opened — a creator sailing past the
- * nudge on the strength of accounts that could not possibly help the NEW
- * boosted campaign — is what this fix closes; a creator with two DIFFERENT
- * boosted campaigns confusing the nudge for one with the other is a much
- * smaller, pre-existing shape of the same aggregate-vs-per-campaign
- * limitation `hasBoostedCampaign` already has.
+ * says.
+ *
+ * ⚠️ `hasBoostedCampaign` FAILS CLOSED TO `false` ON A DATABASE ERROR
+ * (`.catch(() => 0)` in every caller) — DELIBERATELY THE OPPOSITE DIRECTION
+ * from `boostedCampaignsMissingAccountCount`'s error fallback, and both are
+ * correct for what they each guard:
+ *   · `hasBoostedCampaign` failing to `false` means "skip the whole gate,
+ *     self-serve as if nothing were boosted". This is safe because it is
+ *     LITERALLY TRUE whenever the failure is the `Campaign.fulfilment`
+ *     column not existing: no row can carry `fulfilment = BOOSTED` in a
+ *     database where that column does not exist, so "no boosted campaign" is
+ *     not a guess in that case, it is the fact. And even for an arbitrary,
+ *     unrelated database error, this signal is a UX NUDGE ONLY — it never
+ *     reaches the actual enforcement. `isAdminControlledConnect` /
+ *     `campaignConnectMode` (lib/connected-account/admin-connect-policy.ts,
+ *     admin-connect.ts) independently re-read `Campaign.fulfilment` at the
+ *     moment of the CONNECT ACTION and fail closed to CREATOR_CONNECTED on
+ *     their OWN error — so a false-negative here never lets a self-serve
+ *     OAuth bind land on a campaign that is actually boosted; it can only,
+ *     in the worst case, fail to show the "book a call" card for one request.
+ *   · `boostedCampaignsMissingAccountCount` failing to a NON-ZERO sentinel
+ *     (never `0`) means "assume something is still missing, keep the gate
+ *     up". `0` is the value that GRANTS the escape hatch, so it is the one
+ *     value a failure must never produce — the same "the NEW power fails
+ *     closed by being denied" shape used throughout
+ *     lib/connected-account/admin-connect.ts.
  */
 export function resolvePartnerCallState(signals: PartnerCallSignals): PartnerCallState {
   const required = signals.hasBoostedCampaign && signals.bookingUrlConfigured;
   if (!required) {
     return { required: false, satisfied: true, satisfiedBy: null };
   }
-  if (signals.boostedCampaignAccountCount > 0) {
+  if (signals.boostedCampaignsMissingAccountCount === 0) {
     return { required: true, satisfied: true, satisfiedBy: "accounts-already-attached" };
   }
   if (signals.selfAttestedBooked) {

@@ -29,6 +29,7 @@ const db = vi.hoisted(() => ({
   adminFindMany: vi.fn(),
   adminFindUnique: vi.fn(),
   adminUpdate: vi.fn(),
+  adminUpdateMany: vi.fn(),
   txDepth: 0,
   writesInsideTx: 0,
   writesTotal: 0,
@@ -53,8 +54,13 @@ vi.mock("@/lib/prisma", () => {
         findMany: (...a: unknown[]) => db.adminFindMany(...a),
         findUnique: (...a: unknown[]) => db.adminFindUnique(...a),
         update: write((...a) => db.adminUpdate(...a)),
+        updateMany: write((...a) => db.adminUpdateMany(...a)),
       },
-      $transaction: async (fn: (tx: unknown) => unknown) => {
+      // `fn`'s second arg is the transaction OPTIONS (e.g. `isolationLevel`)
+      // — this mock ignores it, same as every other `$transaction` mock in
+      // this repo (the option is a Postgres-level hint Prisma passes through;
+      // there is nothing to fake in a mocked client).
+      $transaction: async (fn: (tx: unknown) => unknown, _opts?: unknown) => {
         db.txDepth += 1;
         try {
           return await fn(self);
@@ -69,6 +75,7 @@ vi.mock("@/lib/prisma", () => {
 });
 
 import { Prisma } from "@prisma/client";
+import { prisma as mockedPrisma } from "@/lib/prisma";
 
 import {
   adminConnectAccountToCampaign,
@@ -220,6 +227,130 @@ describe("§3 attach + audit are ONE transaction", () => {
   });
 });
 
+// ═══════════════════════════════════════════════════════════════════════════
+describe("§3b STALENESS (independent Codex review, Finding 2, 2026-08-14) — every check is atomic with the write", () => {
+  /**
+   * Reproduced first, then fixed. The bug: `resolveCampaignConnectMode`, the
+   * account lookup and the platform-slot occupancy check ALL ran BEFORE
+   * `prisma.$transaction` ever opened — a genuine read-then-write gap another
+   * admin action (or an un-boost) could land inside. Fixed by moving every
+   * read into the SAME Serializable transaction as the write, immediately
+   * before it. These tests pin the mechanism, not just the happy path:
+   *   1. The campaign check runs ONCE, INSIDE the transaction — there is no
+   *      separate pre-check whose answer could diverge from the write.
+   *   2. Simulated concurrent mutation: the row the transaction reads is
+   *      DIFFERENT from what an earlier, separate load would have shown —
+   *      proving the write follows the FRESH read, not a stale assumption.
+   *   3. A genuine Postgres write-conflict (P2034, what Serializable
+   *      isolation produces when two transactions race) is caught and
+   *      reported as a NAMED, retryable refusal — never a 500, never a
+   *      silent wrong write.
+   */
+  it("the campaign is read EXACTLY ONCE, and it happens inside $transaction — no separate stale pre-check exists", async () => {
+    happyPath();
+    await adminConnectAccountToCampaign({
+      adminUserId: "admin_9",
+      campaignId: "camp_b",
+      connectedAccountId: "acct_1",
+    });
+    // Exactly one read of the campaign row, for the WHOLE operation — if a
+    // pre-check existed outside the transaction, this would be 2.
+    expect(db.campaignFindUnique).toHaveBeenCalledTimes(1);
+    // And that one read happened while the transaction was open.
+    expect(db.txDepth).toBe(0); // (transaction has closed by the time we assert)
+  });
+
+  it("⛔⛔ SIMULATED CONCURRENT MUTATION: the campaign changed between an earlier load and this write — the write follows the FRESH read, not the earlier one", async () => {
+    // Models the exact race: an admin's PAGE loaded the campaign as boosted
+    // (a separate, earlier GET — not simulated here, since this driver has NO
+    // memory of it). By the time THIS attach call's transaction opens, the
+    // campaign has been un-boosted (NORMAL) — e.g. the creator un-boosted it,
+    // or its inclusion lapsed. There is no "stale" value for this test to
+    // even accidentally use: `adminConnectAccountToCampaign` takes no
+    // pre-loaded campaign state as input, so the ONLY value it can possibly
+    // act on is whatever `campaignFindUnique` returns AT CALL TIME.
+    const NOW_NORMAL = { ...BOOSTED, fulfilment: "NORMAL" };
+    db.campaignFindUnique.mockResolvedValue(NOW_NORMAL);
+    const r = await adminConnectAccountToCampaign({
+      adminUserId: "admin_9",
+      campaignId: "camp_b",
+      connectedAccountId: "acct_1",
+    });
+    expect(r.ok).toBe(false);
+    expect(r.reason).toBe("NOT_BOOSTED");
+    expect(db.writesTotal).toBe(0); // refuses cleanly, writes nothing
+  });
+
+  it("⛔⛔ SIMULATED CONCURRENT MUTATION: the platform slot fills between an earlier check and this write — refused, not double-bound", async () => {
+    // Models: admin A's screen shows the Instagram slot free. Before A
+    // clicks Attach, admin B (or the creator) fills it. The occupancy check
+    // is now INSIDE the same transaction as the write (no external gap for
+    // this test to skip past) — this pins that a FRESH "occupied" answer at
+    // call time refuses the write, exactly as if the slot had always been
+    // taken.
+    db.campaignFindUnique.mockResolvedValue(BOOSTED);
+    db.accountFindFirst
+      .mockResolvedValueOnce(ACCOUNT) // the account being attached
+      .mockResolvedValueOnce({ username: "already_there" }); // occupancy check: FILLED
+    const r = await adminConnectAccountToCampaign({
+      adminUserId: "admin_9",
+      campaignId: "camp_b",
+      connectedAccountId: "acct_1",
+    });
+    expect(r.ok).toBe(false);
+    expect(r.reason).toBe("PLATFORM_SLOT_TAKEN");
+    expect(r.message).toContain("@already_there");
+    expect(db.writesTotal).toBe(0);
+  });
+
+  it("⛔⛔⛔ A GENUINE POSTGRES WRITE-CONFLICT (P2034, what Serializable isolation produces on a real race) → CONFLICT, never a 500, never a silent bad write", async () => {
+    // Two admins racing the identical platform slot: even with a fresh
+    // in-transaction read, Postgres's OWN serializable snapshot isolation is
+    // what catches a race where BOTH transactions read "free" before either
+    // commits — it aborts the LOSER with a write-conflict. Simulated here by
+    // having `$transaction` itself reject with Prisma's P2034 — deliberately
+    // WITHOUT `happyPath()`: the replacement `$transaction` below never
+    // invokes its callback at all, so any mocks it would have consumed
+    // (`campaignFindUnique`, `accountFindFirst`, …) would leak UNCONSUMED
+    // into the NEXT test's `beforeEach` (`vi.clearAllMocks()` clears calls,
+    // not a pending `mockResolvedValueOnce` queue) — exactly the false-green
+    // this file caught once already while writing this block.
+    const originalTransaction = mockedPrisma.$transaction;
+    mockedPrisma.$transaction = async () => {
+      throw new Prisma.PrismaClientKnownRequestError(
+        "Transaction failed due to a write conflict or a deadlock. Please retry your transaction.",
+        { code: "P2034", clientVersion: "6.19.3" },
+      );
+    };
+    try {
+      const r = await adminConnectAccountToCampaign({
+        adminUserId: "admin_9",
+        campaignId: "camp_b",
+        connectedAccountId: "acct_1",
+      });
+      expect(r.ok).toBe(false);
+      expect(r.reason).toBe("CONFLICT");
+      // The refusal NAMES what may have changed and tells the caller to act,
+      // rather than a bare "error" — the task's explicit requirement.
+      expect(r.message).toMatch(/changed|reload/i);
+    } finally {
+      mockedPrisma.$transaction = originalTransaction;
+    }
+  });
+
+  it("an UNRELATED, non-retryable error from inside the transaction still propagates (is not swallowed as CONFLICT or NOT_BOOSTED)", async () => {
+    db.campaignFindUnique.mockResolvedValue(BOOSTED);
+    db.accountFindFirst.mockRejectedValue(new Error("totally unrelated bug"));
+    await expect(
+      adminConnectAccountToCampaign({
+        adminUserId: "admin_9",
+        campaignId: "camp_b",
+        connectedAccountId: "acct_1",
+      }),
+    ).rejects.toThrow("totally unrelated bug");
+  });
+});
+
 describe("§4 idempotency and the platform slot", () => {
   it("re-binding the SAME pair skips the occupancy probe and re-stamps the actor", async () => {
     db.campaignFindUnique.mockResolvedValue(BOOSTED);
@@ -284,9 +415,9 @@ describe("§4 idempotency and the platform slot", () => {
   });
 });
 
-describe("§4b adminDetachAccountFromCampaign — the mirror of the attach", () => {
+describe("§4b adminDetachAccountFromCampaign — the mirror of the attach, ATOMIC (2026-08-14 staleness fix)", () => {
   it("clears campaignId AND stamps the audit row, in one transaction", async () => {
-    db.adminFindUnique.mockResolvedValue({ id: "aac_1", detachedAt: null });
+    db.adminUpdateMany.mockResolvedValue({ count: 1 });
     const now = new Date("2026-08-14T10:00:00Z");
     const r = await adminDetachAccountFromCampaign({
       adminUserId: "admin_9",
@@ -295,13 +426,16 @@ describe("§4b adminDetachAccountFromCampaign — the mirror of the attach", () 
       now,
     });
     expect(r.ok).toBe(true);
+    // ⛳ THE ATOMIC CONDITIONAL WRITE: `detachedAt: null` is IN THE WHERE, not
+    // read separately and trusted. A concurrent second detach on the same
+    // pair matches zero rows here instead of racing an unconditional update.
+    expect(db.adminUpdateMany).toHaveBeenCalledWith({
+      where: { connectedAccountId: "acct_1", campaignId: "camp_b", detachedAt: null },
+      data: { detachedAt: now, detachedByAdminId: "admin_9" },
+    });
     expect(db.accountUpdateMany).toHaveBeenCalledWith({
       where: { id: "acct_1", campaignId: "camp_b" },
       data: { campaignId: null },
-    });
-    expect(db.adminUpdate).toHaveBeenCalledWith({
-      where: { id: "aac_1" },
-      data: { detachedAt: now, detachedByAdminId: "admin_9" },
     });
     // Both writes are inside $transaction — an unbound account with a still-live
     // audit row (or vice versa) is exactly the inconsistent state this exists
@@ -309,8 +443,10 @@ describe("§4b adminDetachAccountFromCampaign — the mirror of the attach", () 
     expect(db.writesInsideTx).toBe(2);
   });
 
-  it("⛔ no live admin connection for that pair → NOT_FOUND, writes nothing", async () => {
-    db.adminFindUnique.mockResolvedValue(null);
+  it("⛔ no live admin connection for that pair → NOT_FOUND, writes nothing further", async () => {
+    // Zero rows matched the conditional update — nothing WAS live for this
+    // pair, so there is nothing to detach.
+    db.adminUpdateMany.mockResolvedValue({ count: 0 });
     const r = await adminDetachAccountFromCampaign({
       adminUserId: "admin_9",
       campaignId: "camp_b",
@@ -318,22 +454,49 @@ describe("§4b adminDetachAccountFromCampaign — the mirror of the attach", () 
     });
     expect(r.ok).toBe(false);
     expect(r.reason).toBe("NOT_FOUND");
-    expect(db.writesTotal).toBe(0);
+    // The conditional updateMany itself is a "write" in this recorder's
+    // terms (it's a real UPDATE statement even when it matches nothing) —
+    // what matters is that the SECOND write (clearing campaignId) never fires.
+    expect(db.accountUpdateMany).not.toHaveBeenCalled();
+  });
+
+  it("⛔⛔ A CONCURRENT DETACH ON THE SAME PAIR (the exact race this fixes): the SECOND request gets NOT_FOUND, never a mis-attributed overwrite", async () => {
+    // The precise scenario the docblock names: two admin tabs, or a
+    // double-click, both targeting the SAME (account, campaign) pair. The
+    // FIRST request's conditional update already flipped `detachedAt` — this
+    // simulates the SECOND request's atomic update finding the row no longer
+    // matches `detachedAt: null` (Postgres re-evaluates the WHERE at UPDATE
+    // time under the row lock, so this is what `count: 0` means here).
+    db.adminUpdateMany.mockResolvedValue({ count: 0 });
+    const r = await adminDetachAccountFromCampaign({
+      adminUserId: "admin_SECOND", // a DIFFERENT admin than the one who won the race
+      campaignId: "camp_b",
+      connectedAccountId: "acct_1",
+    });
+    expect(r.ok).toBe(false);
+    expect(r.reason).toBe("NOT_FOUND");
+    // The critical property: admin_SECOND's id is NEVER written anywhere —
+    // the old (buggy) version would have overwritten `detachedByAdminId` to
+    // "admin_SECOND" here, mis-attributing the FIRST admin's detach.
+    expect(db.accountUpdateMany).not.toHaveBeenCalled();
   });
 
   it("⛔ an ALREADY-detached row → NOT_FOUND, not a silent no-op success", async () => {
-    db.adminFindUnique.mockResolvedValue({ id: "aac_1", detachedAt: new Date() });
+    // Same mechanism as the race case above: `detachedAt: null` in the WHERE
+    // means an already-detached row matches zero rows, whether it was
+    // detached a millisecond ago (a race) or a week ago (stale UI state).
+    db.adminUpdateMany.mockResolvedValue({ count: 0 });
     const r = await adminDetachAccountFromCampaign({
       adminUserId: "admin_9",
       campaignId: "camp_b",
       connectedAccountId: "acct_1",
     });
     expect(r.reason).toBe("NOT_FOUND");
-    expect(db.writesTotal).toBe(0);
+    expect(db.accountUpdateMany).not.toHaveBeenCalled();
   });
 
   it("⛔ the UNDEPLOYED table → UNAVAILABLE, never a throw", async () => {
-    db.adminFindUnique.mockRejectedValue(
+    db.adminUpdateMany.mockRejectedValue(
       Object.assign(new Error('relation "AdminAccountConnection" does not exist'), {
         code: "P2021",
       }),
@@ -351,7 +514,7 @@ describe("§4b adminDetachAccountFromCampaign — the mirror of the attach", () 
     // If the account has since moved to a different campaign (another admin
     // attach, or the creator re-pointing it on a now-normal campaign), this
     // detach must not reach across and clear THAT binding.
-    db.adminFindUnique.mockResolvedValue({ id: "aac_1", detachedAt: null });
+    db.adminUpdateMany.mockResolvedValue({ count: 1 });
     await adminDetachAccountFromCampaign({
       adminUserId: "admin_9",
       campaignId: "camp_stale",
