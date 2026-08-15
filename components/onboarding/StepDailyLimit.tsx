@@ -42,6 +42,12 @@ export interface StepDailyLimitProps {
    * wizards (where the fulfilment step now leads, shifting it to step 4).
    */
   readonly stepNumber?: number;
+  /** Seed the stepper from an unsaved draft (a refresh resume) instead of the
+   *  last-saved `campaign` value — the create/join wizards pass this. */
+  readonly draftValue?: number;
+  /** Reports every change so a refresh doesn't lose a value tapped but not
+   *  yet Continued past. Optional — onboarding never passes this. */
+  readonly onDraftChange?: (value: number) => void;
 }
 
 export function StepDailyLimit({
@@ -51,12 +57,22 @@ export function StepDailyLimit({
   onBack,
   readOnly = false,
   stepNumber = 3,
+  draftValue,
+  onDraftChange,
 }: StepDailyLimitProps) {
   const [count, setCount] = useState(
-    Math.min(Math.max(campaign.dailyVideos, MIN_DAILY_VIDEOS), MAX_DAILY_VIDEOS),
+    Math.min(
+      Math.max(draftValue ?? campaign.dailyVideos, MIN_DAILY_VIDEOS),
+      MAX_DAILY_VIDEOS,
+    ),
   );
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const updateCount = (next: number) => {
+    setCount(next);
+    onDraftChange?.(next);
+  };
 
   const handleContinue = async () => {
     // Read-only brand limit never writes: just advance.
@@ -107,7 +123,7 @@ export function StepDailyLimit({
             <button
               type="button"
               aria-label="Decrease daily videos"
-              onClick={() => setCount((c) => Math.max(MIN_DAILY_VIDEOS, c - 1))}
+              onClick={() => updateCount(Math.max(MIN_DAILY_VIDEOS, count - 1))}
               disabled={readOnly || count <= MIN_DAILY_VIDEOS}
               className="h-12 w-12 border border-[var(--border-strong)] surface-secondary flex items-center justify-center text-themed transition-colors duration-state ease-state hover:bg-[var(--surface-hover)] active:translate-y-px disabled:opacity-40"
             >
@@ -129,7 +145,7 @@ export function StepDailyLimit({
             <button
               type="button"
               aria-label="Increase daily videos"
-              onClick={() => setCount((c) => Math.min(MAX_DAILY_VIDEOS, c + 1))}
+              onClick={() => updateCount(Math.min(MAX_DAILY_VIDEOS, count + 1))}
               disabled={readOnly || count >= MAX_DAILY_VIDEOS}
               className="h-12 w-12 border border-[var(--border-strong)] surface-secondary flex items-center justify-center text-themed transition-colors duration-state ease-state hover:bg-[var(--surface-hover)] active:translate-y-px disabled:opacity-40"
             >

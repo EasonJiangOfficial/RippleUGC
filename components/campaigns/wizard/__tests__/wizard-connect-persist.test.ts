@@ -88,6 +88,60 @@ describe("persist + read round-trip", () => {
     expect(readWizardConnectState(MASTER)?.fulfilment).toBeUndefined();
   });
 
+  // Owner, 2026-08-14: "if I refresh mid creating campaign it should store
+  // my answers... with all the answers loaded in" — name/color (JoinStepBasics,
+  // CASE B), personal notes (Review), and the current hashtags/daily-limit
+  // step all have no OTHER durability before Continue/Finish, so this
+  // snapshot is the only thing keeping them alive across a refresh.
+  it("round-trips basicsDraft, stepDraft, and notesDraft", () => {
+    persistWizardConnectState(MASTER, {
+      step: 2,
+      edits: {},
+      connectedPlatforms: [],
+      selectedAccountIds: [],
+      basicsDraft: { name: "Renamed", color: "#10b981" },
+      stepDraft: { defaultHashtags: "#typed" },
+      notesDraft: "half a note",
+    });
+    const restored = readWizardConnectState(MASTER);
+    expect(restored?.basicsDraft).toEqual({ name: "Renamed", color: "#10b981" });
+    expect(restored?.stepDraft).toEqual({ defaultHashtags: "#typed" });
+    expect(restored?.notesDraft).toBe("half a note");
+  });
+
+  it("rejects a malformed basicsDraft/stepDraft rather than trusting them", () => {
+    window.sessionStorage.setItem(
+      `ripple-join-wizard-connect:${MASTER}`,
+      JSON.stringify({
+        step: 2,
+        edits: {},
+        connectedPlatforms: [],
+        basicsDraft: { name: 5, color: null },
+        stepDraft: { dailyVideos: "five" },
+      }),
+    );
+    const restored = readWizardConnectState(MASTER);
+    expect(restored?.basicsDraft).toBeUndefined();
+    expect(restored?.stepDraft).toBeUndefined();
+  });
+
+  it("a later persist call with NO stepDraft replaces the whole record — a previous step's value never leaks forward", () => {
+    persistWizardConnectState(MASTER, {
+      step: 3,
+      edits: {},
+      connectedPlatforms: [],
+      selectedAccountIds: [],
+      stepDraft: { defaultHashtags: "#a" },
+    });
+    persistWizardConnectState(MASTER, {
+      step: 4,
+      edits: {},
+      connectedPlatforms: [],
+      selectedAccountIds: [],
+    });
+    expect(readWizardConnectState(MASTER)?.stepDraft).toBeUndefined();
+  });
+
   it("a snapshot written BEFORE account picking existed restores with an empty selection (never throws)", () => {
     window.sessionStorage.setItem(
       `ripple-join-wizard-connect:${MASTER}`,

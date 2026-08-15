@@ -45,11 +45,13 @@ import {
   type WizardCampaign,
 } from "@/components/onboarding/wizard-core";
 import {
+  BASICS_STEP,
   clampCreateStep,
   readCreateDraft,
   storeCreateDraft,
   clearCreateDraft,
   resolveResumeStep,
+  type StepDraft,
 } from "@/components/campaigns/wizard/create-wizard-core";
 import type { FulfilmentValue } from "@/components/campaigns/wizard/FulfilmentChoice";
 
@@ -89,6 +91,11 @@ export default function CreateCampaignWizardPage() {
   const [basicsDraft, setBasicsDraft] = useState<{ name: string; color: string }>(
     { name: "", color: CAMPAIGN_COLORS[0] },
   );
+  // Live, not-yet-saved edits on whichever of hashtags/daily-limit is
+  // CURRENTLY showing, seeded from a resumed draft (see the mount effect) and
+  // cleared on every step transition — see create-wizard-core.ts's StepDraft
+  // doc for why this can never go stale.
+  const [resumedStepDraft, setResumedStepDraft] = useState<StepDraft>({});
   // A finish-time boost-charge failure. The campaign itself already exists
   // (created at Step 1) — this never blocks navigating to it, only reports
   // that the BOOST specifically didn't take, with a way to retry or skip it.
@@ -99,45 +106,11 @@ export default function CreateCampaignWizardPage() {
   // campaigns page uses to disable its "New Campaign" button).
   useEffect(() => {
     let cancelled = false;
-    void (async () => {
-      const draft = readCreateDraft();
-      if (draft) {
-        const resumed = await fetch(`/api/campaigns/${draft.campaignId}`)
-          .then((r) => (r.ok ? r.json() : null))
-          .catch(() => null);
-        if (cancelled) return;
-        const parsed = resumed ? parseWizardCampaign(resumed) : null;
-        // Resume only OWN, still-existing campaigns. A brand-linked or missing
-        // row (404 / archived / not owned) is not resumable here — clear it.
-        if (parsed && parsed.brandId === null) {
-          // Mobile draft-loop fix: on mobile the connect step is a full-page
-          // redirect to /campaigns/<id> that never returns here, so the draft
-          // stays pinned at step 5. If the (re-fetched) campaign already has a
-          // live connected account, advance past the connect step to review;
-          // a still-empty draft is preserved where it was left.
-          const accts = (resumed as { connectedAccounts?: unknown })
-            ?.connectedAccounts;
-          const hasConnectedAccount = Array.isArray(accts) && accts.length > 0;
-          const resumeStep = resolveResumeStep(draft.step, hasConnectedAccount);
-          setCampaign(parsed);
-          setStep(resumeStep);
-          // Restore the Step-1 choice too — without this, a resume landing
-          // past Step 1 (the only place it's set) would show Finish
-          // permanently disabled with no picker in sight to fix it.
-          setFulfilment(draft.fulfilment ?? null);
-          // Persist the advance so a later refresh doesn't drop back to the
-          // connect step.
-          if (resumeStep !== clampCreateStep(draft.step)) {
-            storeCreateDraft(parsed.id, resumeStep, draft.fulfilment);
-          }
-          setPhase("ready");
-          return;
-        }
-        clearCreateDraft();
-      }
 
-      // Fresh start → cap pre-check via /api/campaigns/limit ({ used, limit };
-      // limit null = unlimited). At the cap we render the upgrade screen.
+    // Shared by both the fresh-start and the pre-creation-resume paths — a
+    // campaign not yet POSTed still needs the plan-cap gate, same as any
+    // other fresh visit (a resumed draft is not an exemption from the cap).
+    const checkCapAndOpen = async () => {
       const limit = await fetch("/api/campaigns/limit")
         .then((r) => (r.ok ? r.json() : null))
         .catch(() => null);
@@ -152,6 +125,77 @@ export default function CreateCampaignWizardPage() {
         return;
       }
       setPhase("ready");
+    };
+
+    void (async () => {
+      const draft = readCreateDraft();
+
+      if (draft && draft.campaignId !== null) {
+        const resumed = await fetch(`/api/campaigns/${draft.campaignId}`)
+          .then((r) => (r.ok ? r.json() : null))
+          .catch(() => null);
+        if (cancelled) return;
+        const parsed = resumed ? parseWizardCampaign(resumed) : null;
+        // Resume only OWN, still-existing campaigns. A brand-linked or missing
+        // row (404 / archived / not owned) is not resumable here — clear it
+        // and fall through to a fresh start. A stored step must never outlive
+        // the campaign it points at.
+        if (parsed && parsed.brandId === null) {
+          // Mobile draft-loop fix: on mobile the connect step is a full-page
+          // redirect to /campaigns/<id> that never returns here, so the draft
+          // stays pinned at the connect step. If the (re-fetched) campaign
+          // already has a live connected account, advance past it to review;
+          // a still-empty draft is preserved where it was left.
+          const accts = (resumed as { connectedAccounts?: unknown })
+            ?.connectedAccounts;
+          const hasConnectedAccount = Array.isArray(accts) && accts.length > 0;
+          const resumeStep = resolveResumeStep(draft.step, hasConnectedAccount);
+          setCampaign(parsed);
+          setStep(resumeStep);
+          // Restore the Step-1 choice too — without this, a resume landing
+          // past Step 1 (the only place it's set) would show Finish
+          // permanently disabled with no picker in sight to fix it.
+          setFulfilment(draft.fulfilment ?? null);
+          if (draft.basicsDraft) setBasicsDraft(draft.basicsDraft);
+          // The live current-step draft is only meaningful if we land back on
+          // the EXACT step that owned it — the mobile-loop advance above can
+          // jump past it, in which case the value is already durable via the
+          // re-fetched `campaign` and applying it here would be stale.
+          if (draft.stepDraft && resumeStep === clampCreateStep(draft.step)) {
+            setResumedStepDraft(draft.stepDraft);
+          }
+          // Persist the advance so a later refresh doesn't drop back to the
+          // connect step.
+          if (resumeStep !== clampCreateStep(draft.step)) {
+            storeCreateDraft(parsed.id, resumeStep, draft.fulfilment, {
+              basicsDraft: draft.basicsDraft,
+            });
+          }
+          setPhase("ready");
+          return;
+        }
+        clearCreateDraft();
+        await checkCapAndOpen();
+        return;
+      }
+
+      if (draft && draft.campaignId === null) {
+        // Pre-creation resume (Step 1 fulfilment or Step 2 basics, never
+        // submitted) — nothing exists yet, so there's no ownership/existence
+        // check to run; just restore the answers and re-gate behind the cap
+        // exactly like a genuinely fresh visit. Clamp defensively to BASICS_STEP:
+        // no `campaign` exists to render steps 3+ off, so a corrupted/hand-
+        // edited draft claiming a later step must never blank the wizard body.
+        setStep(Math.min(clampCreateStep(draft.step), BASICS_STEP));
+        setFulfilment(draft.fulfilment ?? null);
+        if (draft.basicsDraft) setBasicsDraft(draft.basicsDraft);
+        if (draft.stepDraft) setResumedStepDraft(draft.stepDraft);
+        await checkCapAndOpen();
+        return;
+      }
+
+      // No draft at all — genuinely fresh start.
+      await checkCapAndOpen();
     })();
     return () => {
       cancelled = true;
@@ -162,9 +206,15 @@ export default function CreateCampaignWizardPage() {
     (next: number) => {
       const clamped = clampCreateStep(next);
       setStep(clamped);
-      if (campaign) storeCreateDraft(campaign.id, clamped, fulfilment);
+      // Leaving the step that owned any live current-step draft — the value
+      // is durable in `campaign` by now (Continue always saves before
+      // advancing), or the creator chose to leave without saving; either way
+      // a stale stepDraft must never survive the transition (never applies
+      // to the WRONG step, never leaks past a refresh it wasn't part of).
+      setResumedStepDraft({});
+      storeCreateDraft(campaign?.id ?? null, clamped, fulfilment, { basicsDraft });
     },
-    [campaign, fulfilment],
+    [campaign, fulfilment, basicsDraft],
   );
 
   // Step 2 → campaign created. Persist the draft and advance to configuration.
@@ -172,20 +222,37 @@ export default function CreateCampaignWizardPage() {
     (created: WizardCampaign) => {
       setCampaign(created);
       setStep(3);
+      setResumedStepDraft({});
       storeCreateDraft(created.id, 3, fulfilment);
     },
     [fulfilment],
   );
 
-  // Step 1's onChange: set the choice AND persist it immediately (once a
-  // campaign already exists) so a refresh right after choosing, before any
+  // Step 1's onChange: set the choice AND persist it immediately (works both
+  // pre- and post-creation) so a refresh right after choosing, before any
   // further navigation, doesn't lose it.
   const handleFulfilmentChange = useCallback(
     (next: FulfilmentValue) => {
       setFulfilment(next);
-      if (campaign) storeCreateDraft(campaign.id, step, next);
+      storeCreateDraft(campaign?.id ?? null, step, next, { basicsDraft });
     },
-    [campaign, step],
+    [campaign, step, basicsDraft],
+  );
+
+  // Live edits on whichever of hashtags/daily-limit is CURRENTLY showing —
+  // reported on every keystroke so a refresh doesn't lose a value typed but
+  // not yet Continued past. Pay's live draft isn't wired (its multi-field
+  // form has no single onChange surface to tap, and it's shared with the
+  // Finances page editor) — a half-typed pay edit is lost on refresh same as
+  // before; everything ELSE here is now covered.
+  const persistStepDraft = useCallback(
+    (patch: StepDraft) => {
+      storeCreateDraft(campaign?.id ?? null, step, fulfilment, {
+        basicsDraft,
+        stepDraft: patch,
+      });
+    },
+    [campaign, step, fulfilment, basicsDraft],
   );
 
   // Shared PATCH for steps 2-4: saves onto the real campaign and merges the
@@ -265,9 +332,12 @@ export default function CreateCampaignWizardPage() {
   }, [campaign, router]);
 
   // Cancel is an explicit choice ONLY once a draft row exists; before Step 1
-  // creates anything there is nothing to keep or discard, so just leave.
+  // creates anything there is nothing to keep or discard, so just leave —
+  // but a pre-creation draft (Step 1 choice / Step 2 typed name) DOES exist
+  // in localStorage by now, and must not ghost the next visit.
   const requestExit = useCallback(() => {
     if (!campaign) {
+      clearCreateDraft();
       router.push("/campaigns");
       return;
     }
@@ -357,7 +427,11 @@ export default function CreateCampaignWizardPage() {
       campaign={campaign}
       draftName={basicsDraft.name}
       draftColor={basicsDraft.color}
-      onDraftChange={(name, color) => setBasicsDraft({ name, color })}
+      onDraftChange={(name, color) => {
+        const next = { name, color };
+        setBasicsDraft(next);
+        storeCreateDraft(campaign?.id ?? null, step, fulfilment, { basicsDraft: next });
+      }}
       onCreated={handleCreated}
       onSave={saveCampaign}
       onNext={() => goToStep(3)}
@@ -387,6 +461,8 @@ export default function CreateCampaignWizardPage() {
             onNext={() => goToStep(4)}
             onBack={() => goToStep(2)}
             stepNumber={3}
+            draftValue={resumedStepDraft.defaultHashtags}
+            onDraftChange={(value) => persistStepDraft({ defaultHashtags: value })}
           />
         )}
         {step === 4 && campaign && (
@@ -396,6 +472,8 @@ export default function CreateCampaignWizardPage() {
             onNext={() => goToStep(5)}
             onBack={() => goToStep(3)}
             stepNumber={4}
+            draftValue={resumedStepDraft.dailyVideos}
+            onDraftChange={(value) => persistStepDraft({ dailyVideos: value })}
           />
         )}
         {step === 5 && campaign && (

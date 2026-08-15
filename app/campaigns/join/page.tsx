@@ -55,6 +55,8 @@ import {
 import {
   TOTAL_CREATE_STEPS,
   CONNECT_ACCOUNTS_STEP,
+  type BasicsDraft,
+  type StepDraft,
 } from "@/components/campaigns/wizard/create-wizard-core";
 import {
   JOIN_FIRST_STEP,
@@ -211,6 +213,35 @@ export default function JoinCampaignWizardPage() {
   useEffect(() => {
     fulfilmentRef.current = fulfilment;
   }, [fulfilment]);
+  // The Step-2 name/color draft (JoinStepBasics, CASE B only). Continuous —
+  // NOT a one-shot resume seed — so it survives both a refresh AND an
+  // in-session Back/Forward: JoinStepBasics has no partial-save mechanism at
+  // all before Continue (unlike hashtags/daily-limit, which PATCH the real
+  // campaign), so this is the only thing keeping a typed rename alive across
+  // either kind of round trip. Mirrored into a ref for persistState's
+  // synchronous reads, same pattern as fulfilmentRef.
+  const [basicsDraft, setBasicsDraft] = useState<BasicsDraft | undefined>(undefined);
+  const basicsDraftRef = useRef(basicsDraft);
+  useEffect(() => {
+    basicsDraftRef.current = basicsDraft;
+  }, [basicsDraft]);
+  // The Review step's personal-notes draft — same continuous reasoning as
+  // basicsDraft: notes are never PATCHed mid-wizard, only merged into `edits`
+  // at Finish, so nothing else keeps a typed-but-unfinished note alive.
+  const [notesDraft, setNotesDraft] = useState<string | undefined>(undefined);
+  const notesDraftRef = useRef(notesDraft);
+  useEffect(() => {
+    notesDraftRef.current = notesDraft;
+  }, [notesDraft]);
+  // Live, not-yet-saved edits on whichever of hashtags/daily-limit is
+  // CURRENTLY showing — a refresh-only safety net (create-wizard-core.ts's
+  // StepDraft doc), cleared on every step transition. Unlike basicsDraft/
+  // notesDraft this does NOT need in-session Back/Forward survival: once
+  // Continue is clicked the value is durable via the real campaign/editsRef,
+  // so a plain ref (write-only outside render) is enough.
+  const stepDraftRef = useRef<StepDraft>({});
+  // One-shot seed for the leaf that's about to mount right after a resume.
+  const [resumedStepDraft, setResumedStepDraft] = useState<StepDraft>({});
   // Guard against a double preview fetch (React strict-mode dev double-invoke).
   const startedRef = useRef(false);
   // Bumped on every loadPreview() call and on unmount; a response whose
@@ -238,6 +269,13 @@ export default function JoinCampaignWizardPage() {
         connectedPlatforms: Array.from(connectedPlatformsRef.current),
         selectedAccountIds: selectedAccountIdsRef.current,
         ...(fulfilmentValue ? { fulfilment: fulfilmentValue } : {}),
+        ...(basicsDraftRef.current ? { basicsDraft: basicsDraftRef.current } : {}),
+        ...(Object.keys(stepDraftRef.current).length > 0
+          ? { stepDraft: stepDraftRef.current }
+          : {}),
+        ...(notesDraftRef.current !== undefined
+          ? { notesDraft: notesDraftRef.current }
+          : {}),
       });
     },
     [],
@@ -355,13 +393,23 @@ export default function JoinCampaignWizardPage() {
             ? CONNECT_ACCOUNTS_STEP
             : (saved?.step ?? JOIN_FIRST_STEP);
 
+        const resolvedStep = resolveVisibleStep(targetStep, outcome.brandSponsored, 1);
         setCampaign(seededCampaign);
         setBrandSponsored(outcome.brandSponsored);
-        setStep(resolveVisibleStep(targetStep, outcome.brandSponsored, 1));
+        setStep(resolvedStep);
         // Restore the Step-1 choice too — without this, a restore landing
         // past step 1 (the only place it's set) would show Finish
         // permanently disabled with no picker in sight to fix it.
         setFulfilment(saved?.fulfilment ?? null);
+        setBasicsDraft(saved?.basicsDraft);
+        setNotesDraft(saved?.notesDraft);
+        // The live current-step draft only matters if we land back on the
+        // EXACT step that captured it — a same-tab OAuth/error return forces
+        // the connect step regardless of where the draft was captured, in
+        // which case applying it here would be stale.
+        if (saved?.stepDraft && resolvedStep === (saved?.step ?? JOIN_FIRST_STEP)) {
+          setResumedStepDraft(saved.stepDraft);
+        }
         setJustConnectedPlatform(justConnected);
         setConnectError(errorParam);
         setConnectErrorPlatform(errorPlatformParam);
@@ -433,6 +481,11 @@ export default function JoinCampaignWizardPage() {
         // locked pre-preview, so this is safe even before the master resolves.
         const direction = next >= current ? 1 : -1;
         const resolved = resolveVisibleStep(next, brandSponsored, direction);
+        // Leaving the step that owned any live current-step draft — the
+        // value is durable via campaign/editsRef by now, or was never saved;
+        // either way it must not survive onto a different step.
+        stepDraftRef.current = {};
+        setResumedStepDraft({});
         // Persist the new step so an OAuth round-trip from the connect step
         // resumes exactly here.
         persistState(resolved);
@@ -456,6 +509,18 @@ export default function JoinCampaignWizardPage() {
       // Persist the accumulated edits so they survive an OAuth round-trip.
       persistState();
       return null;
+    },
+    [persistState],
+  );
+
+  // Live edits on whichever of hashtags/daily-limit is CURRENTLY showing —
+  // reported on every keystroke so a refresh doesn't lose a value typed but
+  // not yet Continued past. Pay's live draft isn't wired for the same reason
+  // as the create wizard's (no single onChange surface, shared with Finances).
+  const persistStepDraft = useCallback(
+    (patch: StepDraft) => {
+      stepDraftRef.current = patch;
+      persistState();
     },
     [persistState],
   );
@@ -713,6 +778,15 @@ export default function JoinCampaignWizardPage() {
           campaign={campaign}
           onSave={saveCampaign}
           onNext={() => goToStep(3)}
+          onBack={() => goToStep(1)}
+          draftName={basicsDraft?.name}
+          draftColor={basicsDraft?.color}
+          onDraftChange={(name, color) => {
+            const next = { name, color };
+            setBasicsDraft(next);
+            basicsDraftRef.current = next;
+            persistState();
+          }}
         />
       )}
       {step === 3 && (
@@ -723,6 +797,8 @@ export default function JoinCampaignWizardPage() {
           onBack={() => goToStep(2)}
           readOnly={isStepReadOnly(brandSponsored, 3)}
           stepNumber={3}
+          draftValue={resumedStepDraft.defaultHashtags}
+          onDraftChange={(value) => persistStepDraft({ defaultHashtags: value })}
         />
       )}
       {step === 4 && (
@@ -733,6 +809,8 @@ export default function JoinCampaignWizardPage() {
           onBack={() => goToStep(3)}
           readOnly={isStepReadOnly(brandSponsored, 4)}
           stepNumber={4}
+          draftValue={resumedStepDraft.dailyVideos}
+          onDraftChange={(value) => persistStepDraft({ dailyVideos: value })}
         />
       )}
       {step === 5 && (
@@ -795,8 +873,13 @@ export default function JoinCampaignWizardPage() {
       {step === 7 && (
         <JoinStepReview
           campaign={campaign}
-          initialNotes={null}
+          initialNotes={notesDraft ?? null}
           onSaveNotes={(notes) => saveCampaign({ notes })}
+          onNotesChange={(value) => {
+            setNotesDraft(value);
+            notesDraftRef.current = value;
+            persistState();
+          }}
           onFinish={handleFinish}
           onBack={() => goToStep(6)}
           finishing={finishing}

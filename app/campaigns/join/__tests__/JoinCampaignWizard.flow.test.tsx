@@ -1383,3 +1383,206 @@ describe("JoinCampaignWizard · normal vs boosted choice (owner, 2026-08-14)", (
     await waitFor(() => expect(pushSpy).toHaveBeenCalledWith("/campaigns/replica-1"));
   });
 });
+
+// Owner, 2026-08-14: "if I refresh mid creating campaign it should store my
+// answers and remember which step i was at" — "with all the answers loaded
+// in", for the join wizard too. A real browser refresh re-mounts the page
+// from scratch; seeding sessionStorage BEFORE render() (as the inline-connect
+// round-trip tests above already do) is the faithful way to simulate that.
+describe("JoinCampaignWizard · resume on refresh (owner, 2026-08-14)", () => {
+  const KEY = (masterId: string) => `ripple-join-wizard-connect:${masterId}`;
+
+  it("a value typed but not yet Continued past on the name & color step survives a refresh", async () => {
+    setMaster("master-b");
+    window.sessionStorage.setItem(
+      KEY("master-b"),
+      JSON.stringify({
+        step: 2,
+        edits: {},
+        connectedPlatforms: [],
+        fulfilment: "NORMAL",
+        basicsDraft: { name: "Half Typed", color: "#10b981" },
+      }),
+    );
+    installFetch(standalonePreview(), FINISH_OK("replica-2"));
+    render(<JoinCampaignWizardPage />);
+
+    await screen.findByRole("heading", { name: /name & color/i });
+    expect(screen.getByLabelText(/campaign name/i)).toHaveValue("Half Typed");
+    expect(
+      screen.getByRole("button", { name: /use color #10b981/i }),
+    ).toBeInTheDocument();
+  });
+
+  it("a value typed but not yet Continued past on the hashtags step survives a refresh", async () => {
+    setMaster("master-b");
+    window.sessionStorage.setItem(
+      KEY("master-b"),
+      JSON.stringify({
+        step: 3,
+        edits: {},
+        connectedPlatforms: [],
+        fulfilment: "NORMAL",
+        stepDraft: { defaultHashtags: "#unsaved" },
+      }),
+    );
+    installFetch(standalonePreview(), FINISH_OK("replica-2"));
+    render(<JoinCampaignWizardPage />);
+
+    await screen.findByRole("heading", { name: /default hashtags/i });
+    // The master's seeded "#seed" would show without the restored draft.
+    expect(screen.getByLabelText(/hashtags/i)).toHaveValue("#unsaved");
+  });
+
+  it("a value typed but not yet Continued past on the daily-limit step survives a refresh", async () => {
+    setMaster("master-b");
+    window.sessionStorage.setItem(
+      KEY("master-b"),
+      JSON.stringify({
+        step: 4,
+        edits: {},
+        connectedPlatforms: [],
+        fulfilment: "NORMAL",
+        stepDraft: { dailyVideos: 9 },
+      }),
+    );
+    installFetch(standalonePreview(), FINISH_OK("replica-2"));
+    render(<JoinCampaignWizardPage />);
+
+    await screen.findByRole("heading", { name: /daily video limit/i });
+    // The master's seeded 2 would show without the restored draft.
+    expect(screen.getByText("9 videos per day")).toBeInTheDocument();
+  });
+
+  it("a personal note typed but not yet Finished survives a refresh, on Review", async () => {
+    setMaster("master-b");
+    window.sessionStorage.setItem(
+      KEY("master-b"),
+      JSON.stringify({
+        step: 7,
+        edits: {},
+        connectedPlatforms: [],
+        fulfilment: "NORMAL",
+        notesDraft: "half a note",
+      }),
+    );
+    installFetch(standalonePreview(), FINISH_OK("replica-2"));
+    render(<JoinCampaignWizardPage />);
+
+    await screen.findByRole("heading", { name: /review & finish/i });
+    expect(screen.getByLabelText(/personal notes/i)).toHaveValue("half a note");
+    // Finish still works and carries it — restoring didn't detach it from
+    // the finish-commit path.
+    await userEvent.setup().click(
+      screen.getByRole("button", { name: /go to campaign/i }),
+    );
+    await waitFor(() => expect(joinPostCalls()).toHaveLength(1));
+    expect(joinPostCalls()[0].body?.notes).toBe("half a note");
+  });
+
+  it("the current-step draft is dropped once the user navigates away — Back from daily-limit to hashtags never shows a stale value", async () => {
+    setMaster("master-b");
+    window.sessionStorage.setItem(
+      KEY("master-b"),
+      JSON.stringify({
+        step: 4,
+        edits: { defaultHashtags: "#saved" },
+        connectedPlatforms: [],
+        fulfilment: "NORMAL",
+        stepDraft: { dailyVideos: 9 },
+      }),
+    );
+    installFetch(standalonePreview(), FINISH_OK("replica-2"));
+    const user = userEvent.setup();
+    render(<JoinCampaignWizardPage />);
+
+    await screen.findByRole("heading", { name: /daily video limit/i });
+    expect(screen.getByText("9 videos per day")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: /^back$/i }));
+    await screen.findByRole("heading", { name: /default hashtags/i });
+    expect(screen.getByLabelText(/hashtags/i)).toHaveValue("#saved");
+    const raw = JSON.parse(window.sessionStorage.getItem(KEY("master-b")) ?? "{}");
+    expect(raw.stepDraft).toBeUndefined();
+  });
+
+  it("a restored step never lands on a step this campaign SKIPS — CASE A's name & color", async () => {
+    // A stale/tampered snapshot claiming the brand-owned name & color step —
+    // resolveVisibleStep must route it to the nearest VISIBLE step, never
+    // render a screen this master doesn't show.
+    setMaster("master-a");
+    window.sessionStorage.setItem(
+      KEY("master-a"),
+      JSON.stringify({ step: 2, edits: {}, connectedPlatforms: [], fulfilment: "NORMAL" }),
+    );
+    installFetch(brandPreview(), FINISH_OK("replica-1"));
+    render(<JoinCampaignWizardPage />);
+
+    expect(
+      screen.queryByRole("heading", { name: /name & color/i }),
+    ).not.toBeInTheDocument();
+    // Resolves forward, onto hashtags (the next visible step for CASE A).
+    await screen.findByRole("heading", { name: /default hashtags/i });
+  });
+
+  it("two campaigns in progress do not read each other's draft", async () => {
+    window.sessionStorage.setItem(
+      KEY("master-a"),
+      JSON.stringify({
+        step: 3,
+        edits: {},
+        connectedPlatforms: [],
+        fulfilment: "BOOSTED",
+        stepDraft: { defaultHashtags: "#master-a-typing" },
+      }),
+    );
+    window.sessionStorage.setItem(
+      KEY("master-b"),
+      JSON.stringify({
+        step: 4,
+        edits: {},
+        connectedPlatforms: [],
+        fulfilment: "NORMAL",
+        stepDraft: { dailyVideos: 9 },
+      }),
+    );
+    setMaster("master-b");
+    installFetch(standalonePreview(), FINISH_OK("replica-2"));
+    render(<JoinCampaignWizardPage />);
+
+    // Only master-b's snapshot applies — master-a's step/fulfilment/draft
+    // never leak in, even though both sit in sessionStorage at once.
+    await screen.findByRole("heading", { name: /daily video limit/i });
+    expect(screen.getByText("9 videos per day")).toBeInTheDocument();
+    expect(
+      screen.queryByRole("heading", { name: /default hashtags/i }),
+    ).not.toBeInTheDocument();
+    // master-a's own snapshot is untouched.
+    const rawA = JSON.parse(window.sessionStorage.getItem(KEY("master-a")) ?? "{}");
+    expect(rawA.fulfilment).toBe("BOOSTED");
+    expect(rawA.stepDraft).toEqual({ defaultHashtags: "#master-a-typing" });
+  });
+
+  it("Cancel clears the persisted draft (basicsDraft/stepDraft/notesDraft included) — no ghost for the next visit", async () => {
+    setMaster("master-b");
+    window.sessionStorage.setItem(
+      KEY("master-b"),
+      JSON.stringify({
+        step: 3,
+        edits: {},
+        connectedPlatforms: [],
+        fulfilment: "NORMAL",
+        stepDraft: { defaultHashtags: "#typing" },
+      }),
+    );
+    installFetch(standalonePreview(), FINISH_OK("replica-2"));
+    render(<JoinCampaignWizardPage />);
+
+    await screen.findByRole("heading", { name: /default hashtags/i });
+    await userEvent.setup().click(
+      screen.getByRole("button", { name: /back to campaigns/i }),
+    );
+    expect(pushSpy).toHaveBeenCalledWith("/campaigns");
+    expect(window.sessionStorage.getItem(KEY("master-b"))).toBeNull();
+  });
+});

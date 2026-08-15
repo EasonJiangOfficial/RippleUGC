@@ -80,6 +80,11 @@ export interface JoinStepReviewProps {
   /** Only rendered while `boostError` is set: finish anyway, leaving the
    *  campaign NORMAL (boosting stays reachable later from the campaign page). */
   readonly onSkipBoost?: () => void;
+  /** Reports every keystroke so a refresh doesn't lose notes typed but not
+   *  yet Finished past (notes are never PATCHed mid-wizard — only the
+   *  finish-commit's edit accumulator, which `onSaveNotes` writes at Finish,
+   *  makes them durable server-side). */
+  readonly onNotesChange?: (value: string) => void;
 }
 
 interface ReviewRowProps {
@@ -112,6 +117,7 @@ export function JoinStepReview({
   fulfilment,
   boostError,
   onSkipBoost,
+  onNotesChange,
 }: JoinStepReviewProps) {
   const hashtags = summarizeHashtags(campaign);
   const [notes, setNotes] = useState(initialNotes ?? "");
@@ -121,12 +127,13 @@ export function JoinStepReview({
   const handleFinish = async () => {
     if (finishing || savingNotes || !fulfilment) return;
     const trimmed = notes.trim();
-    const original = (initialNotes ?? "").trim();
-    // Notes unchanged → skip the PATCH and just finish.
-    if (trimmed === original) {
-      onFinish();
-      return;
-    }
+    // Always merge on Finish — never skip as "unchanged". `initialNotes` now
+    // comes from the page's live-typing safety net (restored on a refresh
+    // resume), which is DISPLAYED but was never actually merged into the
+    // finish-commit's edit accumulator; comparing against it as a baseline
+    // would wrongly treat a restored-but-unconfirmed note as already saved
+    // and drop it from the commit. onSaveNotes is a cheap local merge that
+    // never fails, so there is no cost to always calling it.
     setSavingNotes(true);
     setError(null);
     const msg = await onSaveNotes(trimmed === "" ? null : trimmed);
@@ -206,7 +213,10 @@ export function JoinStepReview({
               aria-label="Personal notes"
               value={notes}
               maxLength={MAX_NOTES}
-              onChange={(e) => setNotes(e.target.value)}
+              onChange={(e) => {
+                setNotes(e.target.value);
+                onNotesChange?.(e.target.value);
+              }}
               rows={3}
               placeholder="Private notes for yourself: reminders, ideas, anything. Only you can see these."
               className="w-full bg-black/5 dark:bg-white/5 border border-themed focus:border-[color-mix(in_srgb,var(--color-primary)_50%,transparent)] rounded-xl px-3 py-2 text-themed text-sm focus:outline-none transition-all resize-y"

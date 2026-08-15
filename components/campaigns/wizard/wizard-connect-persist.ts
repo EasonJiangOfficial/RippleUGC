@@ -27,6 +27,12 @@
  */
 
 import type { FulfilmentValue } from "@/components/campaigns/wizard/FulfilmentChoice";
+import {
+  readBasicsDraft,
+  readStepDraft,
+  type BasicsDraft,
+  type StepDraft,
+} from "@/components/campaigns/wizard/create-wizard-core";
 
 /** The join wizard's persisted, resumable state (client-only). */
 export interface WizardConnectState {
@@ -66,6 +72,17 @@ export interface WizardConnectState {
    * READ side (`coerce`) always resolves it to an array.
    */
   readonly selectedAccountIds?: readonly string[];
+  /** The name & color draft (JoinStepBasics, CASE B only) — a value typed
+   *  but not yet Continued past would otherwise be lost on refresh. */
+  readonly basicsDraft?: BasicsDraft;
+  /** Live, not-yet-saved edits on whichever leaf step is CURRENTLY showing.
+   *  Cleared on every step transition (see create-wizard-core.ts's StepDraft
+   *  doc) so it can never go stale or leak onto the wrong step. */
+  readonly stepDraft?: StepDraft;
+  /** The Review step's personal-notes draft — notes are never PATCHed
+   *  mid-wizard, only merged into `edits` at Finish, so a typed-but-not-yet-
+   *  finished note needs its own carry-along the same way. */
+  readonly notesDraft?: string;
 }
 
 const KEY_PREFIX = "ripple-join-wizard-connect:";
@@ -100,12 +117,18 @@ function coerce(raw: unknown): WizardConnectState | null {
   const selectedAccountIds = Array.isArray(obj.selectedAccountIds)
     ? obj.selectedAccountIds.filter((id): id is string => typeof id === "string")
     : [];
+  const basicsDraft = readBasicsDraft(obj.basicsDraft);
+  const stepDraft = readStepDraft(obj.stepDraft);
+  const notesDraft = typeof obj.notesDraft === "string" ? obj.notesDraft : undefined;
   return {
     step: Math.round(obj.step),
     edits,
     connectedPlatforms,
     selectedAccountIds,
     ...(isFulfilmentValue(obj.fulfilment) ? { fulfilment: obj.fulfilment } : {}),
+    ...(basicsDraft ? { basicsDraft } : {}),
+    ...(stepDraft ? { stepDraft } : {}),
+    ...(notesDraft !== undefined ? { notesDraft } : {}),
   };
 }
 
@@ -147,6 +170,9 @@ export function persistWizardConnectState(
         connectedPlatforms,
         selectedAccountIds,
         ...(isFulfilmentValue(state.fulfilment) ? { fulfilment: state.fulfilment } : {}),
+        ...(state.basicsDraft ? { basicsDraft: state.basicsDraft } : {}),
+        ...(state.stepDraft ? { stepDraft: state.stepDraft } : {}),
+        ...(state.notesDraft !== undefined ? { notesDraft: state.notesDraft } : {}),
       }),
     );
   } catch {
