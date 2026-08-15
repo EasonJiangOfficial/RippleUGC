@@ -229,11 +229,18 @@ describe("AdminInspirationTab — approve and reject", () => {
         { creatorId: "cand-1", override: "PROMOTE" },
       ]);
     });
+    // ⚠️ ALL THREE IN ONE waitFor, not one waitFor plus two bare assertions.
+    // Dropping the row and decrementing the badge are SEPARATE React state
+    // updates. Waiting only on the row and then reading the badge bare means
+    // reading it a tick early — which is exactly what happened once the suite
+    // grew big enough to slow the render down (green alone and at directory
+    // scope, red twice in the full run). The assertion was racing, not the
+    // component.
     await waitFor(() => {
       expect(screen.queryByText("@skynews")).toBeNull();
+      expect(screen.queryByLabelText(/waiting for review/)).toBeNull();
+      expect(screen.getByText("Nothing to review")).toBeInTheDocument();
     });
-    expect(screen.queryByLabelText(/waiting for review/)).toBeNull();
-    expect(screen.getByText("Nothing to review")).toBeInTheDocument();
   });
 
   it("Reject POSTs EXCLUDE (the permanent arm), not DEMOTE", async () => {

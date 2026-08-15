@@ -32,6 +32,7 @@ import { matchQueue, matchJobId } from "@/lib/queue";
 import { checkRateLimit } from "@/lib/rate-limit";
 import { postForMeProvider } from "@/lib/providers/post-for-me";
 import { syncFollowerCount } from "@/lib/sync/follower-sync";
+import { refuseAdminControlledCampaignWrite } from "@/lib/connected-account/campaign-bind-guard";
 import {
   isPfm429,
   isRetryablePfmError,
@@ -373,7 +374,30 @@ export async function reconcilePfmAccounts(args: {
    */
   providerAccountIds?: string[];
 }): Promise<ReconcileResult> {
-  const { userId, attachCampaignId, connectedPlatform = null, providerAccountIds } = args;
+  const { userId, connectedPlatform = null, providerAccountIds } = args;
+
+  // ─── THE BOOSTED INVARIANT, FOR BOTH RECONCILE CALLERS AT ONCE ────────────
+  // `POST /api/accounts/sync-from-pfm` and `GET /api/oauth/post-for-me/callback`
+  // each validated that the requested campaign BELONGS to the caller and then
+  // handed it straight here — ownership, never connect mode. Both bind through
+  // this one function, so the check belongs here rather than in two routes: a
+  // third caller gets it for free, which is exactly how the invariant reached
+  // only 4 of 7 write paths in the first place.
+  //
+  // Degrades to a PASSIVE reconcile (attach nothing) rather than throwing. The
+  // accounts still sync and the creator's row still heals; the campaign binding
+  // is simply not theirs to make. Fails closed to NORMAL on a bad read, like
+  // every other consumer of this predicate.
+  const boostedRefusal = await refuseAdminControlledCampaignWrite([
+    args.attachCampaignId,
+  ]);
+  if (boostedRefusal) {
+    console.log(
+      `[pfm-reconcile] not attaching to campaign ${boostedRefusal.campaignId} for ` +
+        `user ${userId}: it is admin-controlled (boosted). Syncing accounts only.`,
+    );
+  }
+  const attachCampaignId = boostedRefusal ? null : args.attachCampaignId;
 
   const apiKey = process.env.POST_FOR_ME_API_KEY;
   if (!apiKey) {

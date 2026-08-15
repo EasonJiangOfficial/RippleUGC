@@ -130,6 +130,11 @@ export type CreditAdjustmentRefusal =
    * `isCreditMeteredUser`, which is false for LITE, FREE, ADMIN, ULTRA AND
    * for any trial-funded account regardless of the tier it resolves to. If
    * credits cannot leave the account, credits must not be put into it.
+   *
+   * ⚠️ IT IS SIGN-RESTRICTED, NOT SYMMETRIC. A POSITIVE grant is refused,
+   * always. A NEGATIVE correction against a balance that already exists is
+   * NOT — see `postManualCreditAdjustment`. Refusing both is what left a
+   * downgraded creator's purchased credits unspendable AND unfixable.
    */
   | "ACCOUNT_CANNOT_HOLD_CREDITS"
   /** No such user. Fails CLOSED — never "not metered, so harmless". */
@@ -308,11 +313,58 @@ export async function postManualCreditAdjustment(
   // an admin typo — `getOrCreateCreditAccountInTx` below WOULD create one.
   const holdability = await resolveCreditHoldability(input.userId, client);
   if (!holdability.canHold) {
-    return {
-      ok: false,
-      refusal: holdability.refusal,
-      message: holdability.reason,
-    };
+    /**
+     * ═══ THE GATE IS SIGN-AWARE, AND THAT IS WHAT ENFORCES THE RULE ════════
+     *
+     * This refusal used to fire before the SIGN of the adjustment was known,
+     * which made it symmetric — and a symmetric refusal on an account that
+     * ALREADY holds credits is not a rule, it is a trap.
+     *
+     * The real sequence: a PRO buys credits (1 credit = $1 of their money),
+     * then downgrades to LITE. Nothing deletes the CreditAccount, so the
+     * balance survives the plan change while `isCreditMeteredUser` turns
+     * false. `debitCredits` then never spends it. The creator had paid, could
+     * not spend, could not see it anywhere they'd look — AND NO ADMIN COULD
+     * PUT IT RIGHT, because the only tool that moves a balance by hand refused
+     * a corrective DEDUCTION for exactly the reason it refuses a grant.
+     *
+     * So a NEGATIVE adjustment is allowed through when — and only when — there
+     * is an existing balance to correct:
+     *
+     *   • It cannot ADD to an account that must not hold credits. Positive
+     *     stays refused, unconditionally. "LITE can never hold credits" is
+     *     untouched; the sign restriction is what keeps it untouched.
+     *   • It can only move the balance TOWARD ZERO. The bound is the ordinary
+     *     no-overdraft clamp every deduction already obeys (below, against
+     *     `account.balanceCredits`) — reused deliberately rather than
+     *     duplicated, so there is ONE rule about not going negative.
+     *   • With no account, or nothing left on it, the ordinary refusal stands.
+     *     Otherwise a deduction would become a back door that materialises a
+     *     CreditAccount for a plan that must never have one.
+     *   • USER_NOT_FOUND still fails CLOSED at any sign. A missing row is a bug
+     *     or a race, never a licence to touch money.
+     *
+     * This is the ONLY mechanism that can enforce "LITE holds no credits" on a
+     * balance that already exists. The alternative — zeroing it automatically
+     * on downgrade — destroys paid-for value with no operator, no stated
+     * reason and no refund attached to it. Here the correction is an audited
+     * ADJUSTMENT: a named admin, a required reason, an immutable ledger entry
+     * a refund can be reconciled against.
+     */
+    const correcting =
+      input.amountCredits < 0 &&
+      holdability.refusal === "ACCOUNT_CANNOT_HOLD_CREDITS";
+    const stranded = correcting
+      ? await client.creditAccount.findUnique({ where: { userId: input.userId } })
+      : null;
+
+    if (!stranded || stranded.balanceCredits.toNumber() <= 0) {
+      return {
+        ok: false,
+        refusal: holdability.refusal,
+        message: holdability.reason,
+      };
+    }
   }
 
   const magnitude = Math.abs(input.amountCredits);

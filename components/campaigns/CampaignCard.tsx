@@ -26,6 +26,7 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { motion, AnimatePresence } from "framer-motion";
 import { CalendarClock, Instagram, X } from "lucide-react";
+import { BoostedMark } from "@/components/posts/BoostedMark";
 import {
   FacebookIcon,
   TikTokIcon,
@@ -184,17 +185,16 @@ export function CampaignCard({
               {/* Which campaigns are boosted, answerable at a glance — the
                   creator is paying 50 credits a month for each one beyond
                   their inclusion, and until this tag the only way to find out
-                  was to open every campaign in turn. The spec's tag treatment
-                  (1px current-colour border, micro mono caps), in the SUCCESS
-                  hue rather than the link hue so it reads as a state the
-                  campaign is IN and not as a second sponsorship label. */}
+                  was to open every campaign in turn.
+                  ⛳ COLLAPSED ONTO THE SHARED MARK (2026-08-15). This used to
+                  be a hand-rolled tag in the SUCCESS hue with no glyph, which
+                  meant the same fact wore a GREEN badge here and a KLEIN one
+                  with a rocket on the planner row and in the composer — two
+                  visual languages for one concept, which is how
+                  "differentiated" quietly stops being true. There is one mark
+                  now: components/posts/BoostedMark.tsx. Do not re-fork it. */}
               {campaign.fulfilment === "BOOSTED" && (
-                <span
-                  data-testid="campaign-card-boosted"
-                  className="shrink-0 rounded-sm border border-current px-1.5 py-0.5 font-mono text-micro uppercase text-[var(--color-success)]"
-                >
-                  Boosted
-                </span>
+                <BoostedMark className="shrink-0" />
               )}
             </div>
             {campaign.description && (

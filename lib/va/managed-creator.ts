@@ -248,6 +248,20 @@ export function hasManagedFulfilmentEntitlement(
     return false;
   }
 
+  // ⚠️ DELIBERATELY `isProTierPlan(effectivePlan(...))`, NOT
+  // `isProTierFeatureEligible` (2026-08-15). The four VA-request ADMISSION
+  // sites (app/api/ultra/va-invites/**, app/api/admin/ultra/va-assignments)
+  // were fixed to route through `isProTierFeatureEligible` — which excludes
+  // trial-funded accounts — because they were wrongly handing a free-trial
+  // user a NEW human VA. THIS function is not an admission site: it is the
+  // FULFILMENT gate for a creator ALREADY on the roster. Narrowing it the same
+  // way would flip `isVaManagedDriveOwner` (lib/drive/va-working-hours.ts)
+  // false for every rostered trial user, which STOPS the worker holding their
+  // footage and starts it AUTO-PUBLISHING raw, unedited video (see
+  // lib/drive/demote-ultra-folders.ts and
+  // __tests__/downgrade-autopublish-blocker.test.ts) — a materially different
+  // and larger blast radius than closing the admission hole, and out of scope
+  // for that fix. See lib/plan-entitlement.ts's "THE VA INCIDENT" note.
   return isProTierPlan(
     effectivePlan({
       plan: plan as DbPlan,

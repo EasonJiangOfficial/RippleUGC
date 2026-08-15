@@ -34,7 +34,11 @@ vi.mock("@/lib/prisma", () => ({
 
 import { GET, POST, DELETE } from "../route";
 
-import { ENTITLED_MANAGED_CREATOR } from "@/lib/va/__tests__/fixtures/managed-fulfilment";
+import {
+  ENTITLED_MANAGED_CREATOR,
+  activeTrialPlanFields,
+  ENTITLED_PRO_PLAN_FIELDS,
+} from "@/lib/va/__tests__/fixtures/managed-fulfilment";
 beforeEach(() => {
   vi.clearAllMocks();
   requireAdminMock.mockResolvedValue({ userId: "admin-1", error: null });
@@ -72,6 +76,36 @@ describe("GET /api/admin/ultra/va-assignments", () => {
       select: { vaUserId: true, maxCreators: true },
     });
   });
+
+  it("a creator on an ACTIVE TRIAL does not appear in the candidate list (a trial would give away real human labour)", async () => {
+    userFindManyMock.mockResolvedValue([
+      {
+        id: "trial-1",
+        name: "Trial Creator",
+        email: "trial@test.com",
+        ...activeTrialPlanFields(),
+      },
+    ]);
+    const res = await GET();
+    const body = await res.json();
+    expect(body.creators).toEqual([]);
+  });
+
+  it("a genuinely paid PRO creator still appears in the candidate list (control)", async () => {
+    userFindManyMock.mockResolvedValue([
+      {
+        id: "pro-1",
+        name: "Pro Creator",
+        email: "pro@test.com",
+        ...ENTITLED_PRO_PLAN_FIELDS,
+      },
+    ]);
+    const res = await GET();
+    const body = await res.json();
+    expect(body.creators).toEqual([
+      { id: "pro-1", name: "Pro Creator", email: "pro@test.com" },
+    ]);
+  });
 });
 
 /**
@@ -81,7 +115,17 @@ describe("GET /api/admin/ultra/va-assignments", () => {
  * "any VA seat" probe) so the S6 org-match is exercised faithfully.
  */
 function makeTx(overrides: {
-  creator?: { id: string; plan: string; role: string; brandId: string | null } | null;
+  creator?:
+    | {
+        id: string;
+        plan: string;
+        role: string;
+        brandId: string | null;
+        trialEndsAt?: Date | null;
+        stripeSubscriptionId?: string | null;
+        trialDecisionMade?: boolean;
+      }
+    | null;
   vaOrgId?: string; // the org the VA holds a seat in
   existingAssignment?: { id: string; vaUserId: string } | null;
   vaCount?: number;
@@ -158,6 +202,46 @@ describe("POST /api/admin/ultra/va-assignments", () => {
     expect(tx.brandTeamMember.findFirst).toHaveBeenCalledWith({
       where: { userId: "va-1", role: "VA", brandId: "brand-1" },
       select: { id: true },
+    });
+  });
+
+  it("a creator on an ACTIVE TRIAL cannot be assigned a VA — 404, no writes (a trial would give away real human labour)", async () => {
+    const trialFields = activeTrialPlanFields() as {
+      plan: string;
+      trialEndsAt: Date | null;
+      stripeSubscriptionId: string | null;
+      trialDecisionMade: boolean;
+    };
+    const tx = makeTx({
+      creator: {
+        id: "creator-1",
+        role: "CREATOR",
+        brandId: "brand-1",
+        ...trialFields,
+      },
+    });
+    transactionMock.mockImplementation(async (fn: (t: unknown) => Promise<void>) => fn(tx));
+    const res = await POST(postReq({ vaUserId: "va-1", creatorUserId: "creator-1" }));
+    expect(res.status).toBe(404);
+    expect((await res.json()).error).toMatch(/Eligible creator not found/i);
+    expect(vaCreateMock).not.toHaveBeenCalled();
+    expect(tx._spies.vaUpdate).not.toHaveBeenCalled();
+  });
+
+  it("a genuinely paid PRO creator is still admitted (control)", async () => {
+    const tx = makeTx({
+      creator: {
+        id: "creator-1",
+        role: "CREATOR",
+        brandId: "brand-1",
+        ...ENTITLED_PRO_PLAN_FIELDS,
+      },
+    });
+    transactionMock.mockImplementation(async (fn: (t: unknown) => Promise<void>) => fn(tx));
+    const res = await POST(postReq({ vaUserId: "va-1", creatorUserId: "creator-1" }));
+    expect(res.status).toBe(200);
+    expect(vaCreateMock).toHaveBeenCalledWith({
+      data: { vaUserId: "va-1", creatorUserId: "creator-1" },
     });
   });
 

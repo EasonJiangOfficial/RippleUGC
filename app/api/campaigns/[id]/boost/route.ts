@@ -36,6 +36,7 @@
  */
 import { NextResponse } from "next/server";
 
+import { guardAdminImpersonation } from "@/lib/admin/impersonation";
 import { requireCreatorWithPlan } from "@/lib/editor/creator-session";
 import {
   boostCampaign,
@@ -78,6 +79,11 @@ export async function GET(_req: Request, { params }: Params) {
 export async function POST(_req: Request, { params }: Params) {
   const { userId, plan, creditMetered, error } = await requireCreatorWithPlan();
   if (error) return error;
+
+  // Money-moving: turning boosting ON spends this creator's credits. An
+  // admin acting as this creator must never be able to spend them.
+  const guarded = await guardAdminImpersonation();
+  if (guarded) return guarded;
 
   const { id } = await params;
   const result = await boostCampaign({ userId, plan, campaignId: id, creditMetered });

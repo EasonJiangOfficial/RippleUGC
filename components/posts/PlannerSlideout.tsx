@@ -71,6 +71,7 @@ import {
 } from "@/components/posts/TikTokPostSettings";
 import { TikTokPreviewCard } from "@/components/posts/TikTokPreviewCard";
 import { ReviewLinkShare } from "@/components/posts/ReviewLinkShare";
+import { BoostedMark } from "@/components/posts/BoostedMark";
 // Editing moved INTO this slideout on 2026-08-08 (owner). Everything about it
 // — transport, state, pixels — is behind this one component.
 import { PostEditRequestSection } from "@/components/posts/PostEditRequestSection";
@@ -622,6 +623,21 @@ export function PlannerSlideout({
     : undefined;
 
   const campaignId = selectedCampaignId || initialCampaignId;
+  /**
+   * ⛳ IS THIS SLIDE-OUT LOOKING AT A BOOSTED CAMPAIGN? (owner, 2026-08-14:
+   * "the planner slideout and other surfaces that share the normal post thing
+   * are differentiated"). Until now the ONLY thing this component did with
+   * `fulfilment` was hand it to `PremiumRailControl` far below the fold, so a
+   * boosted post's slide-out was pixel-identical to a normal one — the exact
+   * complaint. Rendered as the shared `BoostedMark` in both branches
+   * (compose form + existing post), never as a second badge.
+   *
+   * FAIL-SAFE ABSENT: a caller that passes no `campaigns` array (or a payload
+   * from a database where the `fulfilment` migration is not deployed) yields
+   * `false` and NO mark — which is right. Claiming "Normal" on a campaign we
+   * cannot read would be worse than saying nothing.
+   */
+  const campaignBoosted = activeCampaign?.fulfilment === "BOOSTED";
   const campaignName = activeCampaign?.name ?? initialCampaignName;
   const campaignColor = activeCampaign?.color ?? initialCampaignColor;
   // Defaults saved through the inline "Set default hashtags" prompt this
@@ -2538,17 +2554,26 @@ export function PlannerSlideout({
     return (
       <div className="space-y-5">
         {/* Header: Campaign + Status + Actions */}
-        <div className="flex items-center justify-between">
-          <Badge
-            className="text-xs"
-            style={{
-              backgroundColor: `${existingPost.campaign?.color ?? campaignColor}20`,
-              borderColor: `${existingPost.campaign?.color ?? campaignColor}40`,
-              color: existingPost.campaign?.color ?? campaignColor,
-            }}
-          >
-            {existingPost.campaign?.name ?? campaignName}
-          </Badge>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex min-w-0 flex-wrap items-center gap-2">
+            <Badge
+              className="text-xs"
+              style={{
+                backgroundColor: `${existingPost.campaign?.color ?? campaignColor}20`,
+                borderColor: `${existingPost.campaign?.color ?? campaignColor}40`,
+                color: existingPost.campaign?.color ?? campaignColor,
+              }}
+            >
+              {existingPost.campaign?.name ?? campaignName}
+            </Badge>
+            {/* ⛳ WHICH RAIL PUBLISHES THIS POST. A boosted post is hand-posted
+                by the Ripple team off admin-attached accounts and is billed
+                monthly; a normal one goes out through the API for free. Two
+                completely different answers to "what happens if I cancel" —
+                so the slide-out has to say which one it is, right next to the
+                campaign it belongs to. */}
+            {campaignBoosted && <BoostedMark className="shrink-0" />}
+          </div>
           <div className="flex items-center gap-2">
             <Badge variant={STATUS_BADGE_VARIANT[existingPost.status] ?? "default"}>
               {statusLabel(existingPost.status)}
@@ -3846,6 +3871,12 @@ export function PlannerSlideout({
                           style={{ backgroundColor: activeCampaign?.color ?? "#3b82f6" }}
                         />
                         <span className="truncate">{campaignName}</span>
+                        {/* The rail travels with the choice: picking a
+                            different deal in this very dropdown can flip this
+                            post from free-and-API to hand-posted-and-billed,
+                            so the mark has to be ON the control, not only in
+                            the list it came from. */}
+                        {campaignBoosted && <BoostedMark className="shrink-0" />}
                       </span>
                     )}
                   </SelectValue>
@@ -3859,6 +3890,9 @@ export function PlannerSlideout({
                           style={{ backgroundColor: c.color ?? "#3b82f6" }}
                         />
                         <span className="truncate">{c.name}</span>
+                        {c.fulfilment === "BOOSTED" && (
+                          <BoostedMark className="shrink-0" />
+                        )}
                       </span>
                     </SelectItem>
                   ))}
@@ -3870,16 +3904,19 @@ export function PlannerSlideout({
             </div>
           ) : campaignId ? (
             <div>
-              <Badge
-                className="text-xs"
-                style={{
-                  backgroundColor: `${campaignColor}20`,
-                  borderColor: `${campaignColor}40`,
-                  color: campaignColor,
-                }}
-              >
-                {campaignName}
-              </Badge>
+              <span className="flex flex-wrap items-center gap-2">
+                <Badge
+                  className="text-xs"
+                  style={{
+                    backgroundColor: `${campaignColor}20`,
+                    borderColor: `${campaignColor}40`,
+                    color: campaignColor,
+                  }}
+                >
+                  {campaignName}
+                </Badge>
+                {campaignBoosted && <BoostedMark className="shrink-0" />}
+              </span>
               <p className="text-xs text-themed-dim mt-2">
                 No other campaigns available to switch to
               </p>

@@ -58,13 +58,46 @@ async function deleteHandler(req: NextRequest) {
   // It is also the pay-cycle basis (lib/pay-cycle-service.ts selects the same
   // two statuses). Runs BEFORE the revoke and the storage deletes so a refusal
   // costs nothing.
-  const settledPosts = await prisma.scheduledPost.count({
-    where: {
-      videoId: video.id,
-      status: { in: [...TRIAL_COUNTED_POST_STATUSES] },
-    },
-  });
-  if (settledPosts > 0) {
+  //
+  // ⚠️ 2026-08-15 — THE PARENT'S STATUS IS A LAGGING SUMMARY, SO IT IS NOT
+  // ENOUGH ON ITS OWN. The guard above reads only the SETTLED parent statuses,
+  // and a post stays `PUBLISHING` for the WHOLE fan-out: the worker claims and
+  // publishes each PostTarget one at a time, and `publish-summary.ts` holds the
+  // parent at PUBLISHING while any target is still processing. A post with
+  // target 1 already LIVE on TikTok and target 2 awaiting async confirmation
+  // sits there for MINUTES TO HOURS — the stuck-target sweep's quiet period
+  // alone is 3 minutes. This is a window, not a millisecond race.
+  //
+  // Throughout it the settled count was 0, the delete went through, the cascade
+  // took the ScheduledPost, and the meter — a live COUNT — dropped by one for a
+  // video that is on the internet. Publish, delete mid-flight, repeat: free
+  // posting forever, self-serve, on a trial.
+  //
+  // So ask the question the meter is really about — WAS ANYTHING CONSUMED? —
+  // against the row that actually knows: a `PostTarget` at PUBLISHED is content
+  // that demonstrably reached a platform, whatever the parent's summary says.
+  //
+  // ⚠️ AND WHY `TRIAL_COUNTED_POST_STATUSES` IS DELIBERATELY NOT WIDENED TO
+  // INCLUDE `PUBLISHING`: that set is SHARED with lib/pay-cycle-service.ts to
+  // answer "did this post go out?", and counting an in-flight post there would
+  // charge a trial slot AND a pay-cycle entry for a publish that FAILS seconds
+  // later — the exact defect lib/trial-posts.ts was rewritten to prevent, and
+  // its header forbids it in as many words. This route is asking a DIFFERENT
+  // question ("is any of this already public?"), so it owns the broader check
+  // locally — the same reason lib/plan.ts keeps its own
+  // TRIAL_IN_FLIGHT_POST_STATUSES instead of merging it.
+  const [settledPosts, livePostTargets] = await Promise.all([
+    prisma.scheduledPost.count({
+      where: {
+        videoId: video.id,
+        status: { in: [...TRIAL_COUNTED_POST_STATUSES] },
+      },
+    }),
+    prisma.postTarget.count({
+      where: { scheduledPost: { videoId: video.id }, status: "PUBLISHED" },
+    }),
+  ]);
+  if (settledPosts > 0 || livePostTargets > 0) {
     return NextResponse.json(
       {
         error:

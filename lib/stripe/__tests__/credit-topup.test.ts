@@ -68,6 +68,9 @@ async function balanceOf(userId: string): Promise<number> {
 beforeEach(() => {
   fp.reset();
   mockRecordAlert.mockClear();
+  // The buyer. A paid PRO by default — the handler now asks whether the account
+  // can hold credits at all before it posts one, so the user row has to exist.
+  fp.seedUser({ id: "u1", plan: "PRO" });
 });
 
 describe("isCreditTopupSession", () => {
@@ -283,6 +286,64 @@ describe("refusals", () => {
       severity: "CRITICAL",
       code: "CREDIT_TOPUP_UNCREDITED",
     });
+  });
+});
+
+/**
+ * ═══ THE SOURCE OF THE STRANDING ══════════════════════════════════════════
+ *
+ * This handler had NO plan check: it credited whatever account the metadata
+ * named. A LITE user who reached checkout (a stale tab, a downgrade mid-flow,
+ * a direct link) paid real money for credits that `debitCredits` structurally
+ * never spends — money-shaped, unspendable, and silent.
+ *
+ * Silence is the bug. The customer was charged either way; the only question is
+ * whether a human is told. Crediting the account hides it behind a number
+ * nobody can use, so the handler now refuses and alerts CRITICAL — the same
+ * treatment unusable metadata already gets, for the same reason.
+ */
+describe("a Stripe top-up for a LITE user does not silently strand money", () => {
+  it("credits nothing, creates no account, and alerts CRITICAL", async () => {
+    fp.seedUser({ id: "u1", plan: "LITE" });
+
+    const res = await creditTopupFromCheckoutSession(session());
+
+    expect(res.credited).toBe(false);
+    expect(res.reason).toBe("CANNOT_HOLD_CREDITS");
+    expect(fp.ledgerEntries.size).toBe(0);
+    // No CreditAccount materialised for a plan that must never hold one.
+    expect(fp.accounts.size).toBe(0);
+
+    expect(mockRecordAlert).toHaveBeenCalledTimes(1);
+    expect(mockRecordAlert.mock.calls[0][0]).toMatchObject({
+      severity: "CRITICAL",
+      code: "CREDIT_TOPUP_UNCREDITED",
+      // The alert has to be actionable: which session, so a human can refund it.
+      message: expect.stringContaining("cs_test_1"),
+    });
+  });
+
+  it("a TRIAL-funded buyer is refused too — the rule is holdability, not a tier name", async () => {
+    fp.seedUser({
+      id: "u1",
+      plan: "MAX",
+      stripeSubscriptionId: null,
+      trialEndsAt: new Date(Date.now() + 5 * 86_400_000),
+      trialDecisionMade: false,
+    });
+
+    const res = await creditTopupFromCheckoutSession(session());
+
+    expect(res.credited).toBe(false);
+    expect(res.reason).toBe("CANNOT_HOLD_CREDITS");
+    expect(fp.ledgerEntries.size).toBe(0);
+    expect(mockRecordAlert).toHaveBeenCalledTimes(1);
+  });
+
+  it("a paid PRO buyer is unaffected — the refusal is not blanket", async () => {
+    const res = await creditTopupFromCheckoutSession(session());
+    expect(res).toMatchObject({ credited: true, reason: "CREDITED" });
+    expect(mockRecordAlert).not.toHaveBeenCalled();
   });
 });
 
