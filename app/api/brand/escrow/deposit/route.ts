@@ -19,6 +19,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { requireBrandSession } from "@/lib/brand-auth";
 import { blockIfCommunityOrg } from "@/lib/community";
+import { guardAdminImpersonation } from "@/lib/admin/impersonation";
 import { prisma } from "@/lib/prisma";
 import { recordAlert } from "@/lib/alerts/record";
 import { ALERT_SOURCES, ALERT_CODES } from "@/lib/alerts/registry";
@@ -48,6 +49,11 @@ const createDepositSchema = z.object({
 export async function POST(req: NextRequest) {
   const { brandId, teamRole, error } = await requireBrandSession();
   if (error) return error;
+
+  // Money-moving: an admin acting as this brand must never be able to fund
+  // its escrow balance with the brand's money.
+  const guarded = await guardAdminImpersonation();
+  if (guarded) return guarded;
 
   // Money-moving: OWNER-only (mirrors app/api/brand/payments/[id]/payout/paypal).
   if (teamRole !== "OWNER") {
