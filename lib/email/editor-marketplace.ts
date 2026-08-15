@@ -37,6 +37,7 @@
 import { emailShell, emailButton, emailFootnote, EMAIL_BRAND } from "@/lib/email/brand";
 import { escapeHtml } from "@/lib/email/video-card";
 import { appUrl } from "@/lib/email/app-url";
+import { formatCredits } from "@/lib/credits/cash-value";
 
 /** What every builder returns. Deliberately the same tuple the outbox takes. */
 export interface MarketplaceEmail {
@@ -709,4 +710,125 @@ export function buildCreatorPostRescheduleEmail(
     subject: "Your edited post needs a new time",
     html: emailShell(inner),
   };
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// EDITOR-FACING — WITHDRAWALS + APPROVAL
+// ═══════════════════════════════════════════════════════════════════════════
+
+export interface EditorWithdrawalSettledEmail {
+  editorName: string | null;
+  amountCents: number;
+  earningsPath: string;
+}
+
+/**
+ * ═══ COPY HONESTY — NON-NEGOTIABLE ═══════════════════════════════════════
+ * `EDITOR_PAYOUTS_ENABLED = false`. This is a MANUAL, no-SLA, hand-paid
+ * request (lib/editor/withdrawal.ts's header). "Paid" here means a human sent
+ * it by hand and marked it done — never "processing", "on its way", an ETA,
+ * or "your payout will arrive". See `components/editor/EditorEarningsView.tsx`
+ * lines 10-15 for the register this has to match.
+ */
+export function buildEditorWithdrawalSettledEmail(
+  p: EditorWithdrawalSettledEmail,
+): MarketplaceEmail {
+  const amount = formatCredits(p.amountCents);
+  const inner = [
+    eyebrow("Payouts", EMAIL_BRAND.success),
+    heading("Your withdrawal was paid"),
+    para(`Hi ${escapeHtml(firstName(p.editorName))},`),
+    para(
+      `Ripple paid your <strong style="color:${EMAIL_BRAND.ink};">$${amount}</strong> withdrawal to your PayPal, by hand, and it's now marked paid. There's nothing further for you to do.`,
+    ),
+    emailButton(link(p.earningsPath), "View your earnings"),
+    editorFootnote(false),
+  ].join("");
+  return { subject: "Your withdrawal was paid", html: emailShell(inner) };
+}
+
+export interface EditorWithdrawalCancelledEmail {
+  editorName: string | null;
+  amountCents: number;
+  /** The owner's free-text reason, if he gave one. Carried verbatim (escaped). */
+  cancelReason: string | null;
+  earningsPath: string;
+}
+
+/**
+ * Same copy-honesty rule as the settled email, in the opposite direction:
+ * nothing here implies a payment ever went out. The amount is simply released
+ * back to the editor's available balance.
+ */
+export function buildEditorWithdrawalCancelledEmail(
+  p: EditorWithdrawalCancelledEmail,
+): MarketplaceEmail {
+  const amount = formatCredits(p.amountCents);
+  const reason = p.cancelReason?.trim();
+  const inner = [
+    eyebrow("Payouts", EMAIL_BRAND.warning),
+    heading("Your withdrawal was cancelled"),
+    para(`Hi ${escapeHtml(firstName(p.editorName))},`),
+    para(
+      `Your <strong style="color:${EMAIL_BRAND.ink};">$${amount}</strong> withdrawal request was cancelled. The full amount is available to withdraw again.`,
+    ),
+    reason
+      ? `<div style="border-left:3px solid ${EMAIL_BRAND.border};padding:2px 0 2px 14px;margin:0 0 16px;">
+           <div style="font-size:12px;letter-spacing:1px;text-transform:uppercase;color:${EMAIL_BRAND.faint};margin-bottom:4px;">Reason</div>
+           <div style="font-size:15px;color:${EMAIL_BRAND.body};line-height:1.55;white-space:pre-wrap;">${escapeHtml(reason)}</div>
+         </div>`
+      : "",
+    emailButton(link(p.earningsPath), "View your earnings"),
+    editorFootnote(false),
+  ].join("");
+  return { subject: "Your withdrawal was cancelled", html: emailShell(inner) };
+}
+
+export interface EditorApplicationApprovedEmail {
+  name: string | null;
+  marketplacePath: string;
+  /** Where the remaining setup steps live. See the copy rule below. */
+  onboardingPath: string;
+}
+
+/**
+ * THE EMAIL THAT DID NOT EXIST. `provisionMarketplaceEditor`
+ * (lib/editor/provisioning.ts) sent nothing on approval, so an applicant had
+ * to keep re-checking `/become-editor`. Sent from the ADMIN ROUTE, never from
+ * inside `provisionMarketplaceEditor` itself — that function reads only
+ * `{id}` and is not transactional, so it has no email/name to send with.
+ *
+ * Deliberately generic enough for BOTH provisioning paths (a self-serve
+ * applicant being approved, or an admin granting editor status directly):
+ * "approved" is true either way, and the two paths already collapse to one
+ * write (`provisionMarketplaceEditor`'s own docblock).
+ *
+ * ═══ ⛔ IT MUST NOT SAY "YOU CAN CLAIM JOBS NOW" ═══════════════════════════
+ * Approval is NOT the last gate. `EDITOR_ONBOARDING_BLOCKS_CLAIMING` is
+ * `true` (lib/editor/onboarding.ts:32), so `acceptEditTask` refuses the claim
+ * CAS until `isEditorOnboardingComplete` passes (lib/editor/pool.ts:270-279) —
+ * which today already requires the PayPal payout email AND the tax form, and
+ * requires the Discord link too the moment the bot is configured
+ * (lib/editor/onboarding-roadmap-shared.ts). An approved editor who is told
+ * they can start claiming, clicks Claim, and is refused learns that the first
+ * thing Ripple told them was wrong. So this email names the setup instead of
+ * promising the pool, and the button goes to the roadmap.
+ */
+export function buildEditorApplicationApprovedEmail(
+  p: EditorApplicationApprovedEmail,
+): MarketplaceEmail {
+  const inner = [
+    eyebrow("Editing marketplace"),
+    heading("You're approved to edit on Ripple"),
+    para(`Hi ${escapeHtml(firstName(p.name))},`),
+    para(
+      "You're now an approved editor in the Ripple editing marketplace. There are a couple of setup steps left before you can claim your first job: add the PayPal address you want to be paid at, and file your tax form.",
+    ),
+    para(
+      "Finish those and the job pool opens up. Everything is on your editor dashboard.",
+    ),
+    emailButton(link(p.onboardingPath), "Finish your setup"),
+    editorFootnote(false),
+  ].join("");
+  return { subject: "You're approved to edit on Ripple", html: emailShell(inner) };
 }

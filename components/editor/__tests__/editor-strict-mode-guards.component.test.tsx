@@ -77,6 +77,11 @@ const WITHDRAWAL_SUMMARY = {
     userActionable: true,
   },
   openRequest: null,
+  // The withdrawal HISTORY the route now always sends (`summaryBody` in
+  // app/api/editor/withdrawals/route.ts). Required, not optional: the view
+  // maps over it unconditionally, so a fixture missing it models a server
+  // response that cannot happen and would fail this file for the wrong reason.
+  history: [],
 };
 
 describe("Strict Mode double-invoke does not poison the unmount guards", () => {

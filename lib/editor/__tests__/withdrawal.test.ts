@@ -95,6 +95,7 @@ import {
   EDITOR_WITHDRAWAL_COMMITTED_STATUSES,
   cancelEditorWithdrawalRequest,
   getEditorWithdrawalSummary,
+  listEditorWithdrawalHistory,
   listEditorWithdrawalRequests,
   parseWithdrawalAmountCredits,
   requestEditorWithdrawal,
@@ -139,6 +140,12 @@ function seed({
   // the blocked state. The gate has its own describe block below.
   usPerson = false as boolean | null,
   hasTaxForm = true,
+  // ⚠️ HISTORY DEFAULTS TO EMPTY. `getEditorWithdrawalSummary` now reads it in
+  // the same `Promise.all` as everything else above — an unmocked `findMany`
+  // would return `undefined` from the bare `vi.fn()` and crash `.map()` in
+  // EVERY test in this file, not just the ones about history. Its own describe
+  // block below overrides this per test.
+  history = [] as Record<string, unknown>[],
 }) {
   db.editorEarning.aggregate.mockResolvedValue({
     _sum: { amountCents: recordedCents },
@@ -147,6 +154,7 @@ function seed({
     _sum: { amountCents: committedCents },
   });
   db.editorWithdrawalRequest.findFirst.mockResolvedValue(openRequest);
+  db.editorWithdrawalRequest.findMany.mockResolvedValue(history);
   db.editorPayoutAccount.findUnique.mockImplementation(
     async ({ select }: { select: Record<string, boolean> }) => {
       if (!hasDestination) return null;
@@ -604,6 +612,82 @@ describe("the admin queue read", () => {
     expect(
       db.editorWithdrawalRequest.findMany.mock.calls[0][0].select,
     ).not.toHaveProperty("paypalEmailEncrypted");
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════════════════
+/**
+ * THE EDITOR'S OWN HISTORY — every request they have raised, not just the
+ * open one. Two properties matter: it is SCOPED to the acting editor (never
+ * `listEditorWithdrawalRequests`, the admin-wide read above), and a CANCELLED
+ * row carries its `cancelReason`.
+ */
+describe("an editor's own withdrawal history", () => {
+  const HISTORY_ROWS = [
+    {
+      id: "wr_3",
+      editorUserId: "ed_1",
+      amountCents: 500,
+      status: "REQUESTED",
+      paypalEmailMasked: "ed****@example.com",
+      requestedAt: new Date("2026-08-12T00:00:00Z"),
+      settledAt: null,
+      cancelledAt: null,
+      cancelReason: null,
+    },
+    {
+      id: "wr_2",
+      editorUserId: "ed_1",
+      amountCents: 1500,
+      status: "SETTLED",
+      paypalEmailMasked: "ed****@example.com",
+      requestedAt: new Date("2026-08-05T00:00:00Z"),
+      settledAt: new Date("2026-08-06T00:00:00Z"),
+      cancelledAt: null,
+      cancelReason: null,
+    },
+    {
+      id: "wr_1",
+      editorUserId: "ed_1",
+      amountCents: 1000,
+      status: "CANCELLED",
+      paypalEmailMasked: "ed****@example.com",
+      requestedAt: new Date("2026-08-01T00:00:00Z"),
+      settledAt: null,
+      cancelledAt: new Date("2026-08-02T00:00:00Z"),
+      cancelReason: "editor changed their mind",
+    },
+  ];
+
+  it("scopes the query to the acting editor — no other editor's rows can appear", async () => {
+    db.editorWithdrawalRequest.findMany.mockResolvedValue(HISTORY_ROWS);
+    await listEditorWithdrawalHistory("ed_1");
+    expect(db.editorWithdrawalRequest.findMany.mock.calls[0][0].where).toEqual({
+      editorUserId: "ed_1",
+    });
+  });
+
+  it("returns EVERY status, and a CANCELLED row carries its cancelReason", async () => {
+    db.editorWithdrawalRequest.findMany.mockResolvedValue(HISTORY_ROWS);
+    const rows = await listEditorWithdrawalHistory("ed_1");
+    expect(rows.map((r) => r.status)).toEqual(["REQUESTED", "SETTLED", "CANCELLED"]);
+    const cancelled = rows.find((r) => r.status === "CANCELLED");
+    expect(cancelled?.cancelReason).toBe("editor changed their mind");
+    // A non-cancelled row never carries one.
+    expect(rows.find((r) => r.status === "REQUESTED")?.cancelReason).toBeNull();
+  });
+
+  it("is included in getEditorWithdrawalSummary as `history`", async () => {
+    seed({ recordedCents: 5000, history: HISTORY_ROWS });
+    const summary = await getEditorWithdrawalSummary("ed_1");
+    expect(summary.history).toHaveLength(3);
+    expect(summary.history.map((r) => r.id)).toEqual(["wr_3", "wr_2", "wr_1"]);
+  });
+
+  it("never selects the ciphertext into a history row", async () => {
+    db.editorWithdrawalRequest.findMany.mockResolvedValue(HISTORY_ROWS);
+    const rows = await listEditorWithdrawalHistory("ed_1");
+    expect(JSON.stringify(rows)).not.toContain("gcm:cipher");
   });
 });
 

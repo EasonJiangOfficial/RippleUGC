@@ -381,20 +381,29 @@ export function createFakePrisma() {
     async findMany({
       where,
       orderBy,
+      take,
     }: {
       where?: {
         creditAccountId?: string;
+        // `userId` is what lib/credits/statement.ts filters on — the
+        // denormalized, server-derived column that makes "whose statement is
+        // this?" structural rather than a parameter. The fake MUST honour it,
+        // or a cross-user leak would pass its own scoping test.
+        userId?: string;
         refType?: string | null;
         refId?: string | null;
         type?: { in: string[] } | string;
       };
       select?: unknown;
       orderBy?: { createdAt?: "asc" | "desc" };
+      /** `take + 1` is how the statement answers `hasMore` without a COUNT. */
+      take?: number;
     } = {}) {
       const out: DecimalRow<FakeCreditLedgerEntryRow, (typeof LEDGER_ENTRY_DECIMAL_KEYS)[number]>[] =
         [];
       for (const e of ledgerEntries.values()) {
         if (where?.creditAccountId && e.creditAccountId !== where.creditAccountId) continue;
+        if (where?.userId && e.userId !== where.userId) continue;
         if (where?.refType !== undefined && e.refType !== where.refType) continue;
         if (where?.refId !== undefined && e.refId !== where.refId) continue;
         if (typeof where?.type === "string" && e.type !== where.type) continue;
@@ -404,8 +413,19 @@ export function createFakePrisma() {
         out.push(decimalRow({ ...e }, LEDGER_ENTRY_DECIMAL_KEYS));
       }
       const dir = orderBy?.createdAt === "desc" ? -1 : 1;
-      out.sort((a, b) => dir * (a.createdAt.getTime() - b.createdAt.getTime()));
-      return out;
+      // Ties on `createdAt` are real here: several entries can land inside one
+      // millisecond in a test. `ledgerEntries` is a Map, so `out` arrives in
+      // INSERTION order — decorate with that index and use it as the tiebreak
+      // so "newest first" is deterministic rather than dependent on
+      // Array.prototype.sort's stability.
+      const decorated = out.map((row, index) => ({ row, index }));
+      decorated.sort(
+        (a, b) =>
+          dir * (a.row.createdAt.getTime() - b.row.createdAt.getTime()) ||
+          dir * (a.index - b.index),
+      );
+      const sorted = decorated.map((d) => d.row);
+      return typeof take === "number" ? sorted.slice(0, take) : sorted;
     },
     async create({
       data,

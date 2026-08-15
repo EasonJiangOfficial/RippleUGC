@@ -28,12 +28,13 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { requireAdmin } from "@/lib/admin-auth";
 import { prisma } from "@/lib/prisma";
-import { normaliseEmail } from "@/lib/email/outbox";
+import { normaliseEmail, enqueueEmail } from "@/lib/email/outbox";
 import {
   provisionMarketplaceEditor,
   revokeMarketplaceEditor,
   setMarketplaceEditorScope,
 } from "@/lib/editor/provisioning";
+import { buildEditorApplicationApprovedEmail } from "@/lib/email/editor-marketplace";
 import { routeHandler } from "@/lib/api/json-boundary";
 
 // Admin picks a target by whichever they have handy — a raw userId, or (the
@@ -128,6 +129,42 @@ async function postHandler(req: Request) {
   if (!result.ok) {
     return NextResponse.json({ error: result.message }, { status: result.status });
   }
+
+  // ⚠️ THE APPROVAL EMAIL — best-effort, and never able to fail the approval
+  // that already happened above. `provisionMarketplaceEditor` reads only
+  // `{id}` (it is not transactional and has no email/name to send with), so
+  // the contact details are fetched HERE, in the route, per the module's own
+  // rule that it is the one door to any of this. Keyed on the USER, not the
+  // request: a re-grant of an already-approved editor (or a re-approval after
+  // a revoke) must never re-send it.
+  try {
+    const approved = await prisma.user.findUnique({
+      where: { id: targetUserId },
+      select: { email: true, name: true },
+    });
+    if (approved?.email) {
+      const { subject, html } = buildEditorApplicationApprovedEmail({
+        name: approved.name,
+        marketplacePath: "/editor/marketplace",
+        // ⚠️ The button goes HERE, not to the pool. Approval is not the last
+        // gate: `EDITOR_ONBOARDING_BLOCKS_CLAIMING` is true, so a claim is
+        // refused until PayPal + tax are done. See the template's header.
+        onboardingPath: "/editor/onboarding",
+      });
+      await enqueueEmail({
+        messageKey: `editor-application-approved:${targetUserId}`,
+        to: approved.email,
+        subject,
+        html,
+      });
+    }
+  } catch (err) {
+    console.error(
+      `[admin/editors] approval email failed for ${targetUserId}:`,
+      err instanceof Error ? err.message : String(err),
+    );
+  }
+
   return NextResponse.json({
     ok: true,
     editorProfileId: result.editorProfileId,

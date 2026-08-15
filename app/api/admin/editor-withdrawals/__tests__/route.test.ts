@@ -37,6 +37,16 @@ const withdrawalMock = vi.hoisted(() => ({
 }));
 vi.mock("@/lib/editor/withdrawal", () => withdrawalMock);
 
+const { prismaMock } = vi.hoisted(() => ({
+  prismaMock: { user: { findUnique: vi.fn() } },
+}));
+vi.mock("@/lib/prisma", () => ({ prisma: prismaMock }));
+
+const notifyMock = vi.hoisted(() => ({
+  notifyEditorWithdrawalOutcome: vi.fn(),
+}));
+vi.mock("@/lib/editor/withdrawal-notify", () => notifyMock);
+
 import { GET, POST } from "../route";
 import { EDITOR_PAYOUT_FORBIDDEN_RESPONSE_FIELDS } from "@/lib/editor/payout-destination";
 
@@ -50,6 +60,7 @@ const ROW = {
   requestedAt: new Date("2026-08-09T12:00:00Z"),
   settledAt: null,
   cancelledAt: null,
+  cancelReason: null,
   editor: { name: "Ed Itor", email: "ed@example.com" },
 };
 
@@ -89,6 +100,11 @@ beforeEach(() => {
       cancelledAt: new Date("2026-08-10T09:00:00Z"),
     },
   });
+  prismaMock.user.findUnique.mockResolvedValue({
+    name: "Ed Itor",
+    email: "ed@example.com",
+  });
+  notifyMock.notifyEditorWithdrawalOutcome.mockResolvedValue({ notified: true });
 });
 
 describe("auth", () => {
@@ -226,5 +242,72 @@ describe("POST — marking a request settled or cancelled", () => {
     });
     const res = await POST(postRequest({ requestId: "wr_1", action: "SETTLE" }));
     expect(res.status).toBe(409);
+  });
+});
+
+describe("POST — notifying the editor", () => {
+  it("SETTLE notifies the editor EXACTLY ONCE", async () => {
+    const res = await POST(
+      postRequest({ requestId: "wr_1", action: "SETTLE", note: "PayPal 8XY" }),
+    );
+    expect(res.status).toBe(200);
+    expect(notifyMock.notifyEditorWithdrawalOutcome).toHaveBeenCalledTimes(1);
+    expect(notifyMock.notifyEditorWithdrawalOutcome).toHaveBeenCalledWith(
+      expect.objectContaining({
+        requestId: "wr_1",
+        editorUserId: "ed_1",
+        editorEmail: "ed@example.com",
+        outcome: "SETTLED",
+      }),
+    );
+  });
+
+  it("CANCEL notifies the editor EXACTLY ONCE and carries the STORED cancelReason", async () => {
+    withdrawalMock.cancelEditorWithdrawalRequest.mockResolvedValueOnce({
+      ok: true,
+      request: {
+        ...ROW,
+        status: "CANCELLED",
+        cancelledAt: new Date("2026-08-10T09:00:00Z"),
+        cancelReason: "duplicate request",
+      },
+    });
+    const res = await POST(
+      postRequest({ requestId: "wr_1", action: "CANCEL", note: "duplicate request" }),
+    );
+    expect(res.status).toBe(200);
+    expect(notifyMock.notifyEditorWithdrawalOutcome).toHaveBeenCalledTimes(1);
+    expect(notifyMock.notifyEditorWithdrawalOutcome).toHaveBeenCalledWith(
+      expect.objectContaining({
+        outcome: "CANCELLED",
+        cancelReason: "duplicate request",
+      }),
+    );
+  });
+
+  it("a NOTIFIER FAILURE does not fail the response — the settle/cancel already committed", async () => {
+    notifyMock.notifyEditorWithdrawalOutcome.mockRejectedValueOnce(
+      new Error("notify down"),
+    );
+    const res = await POST(postRequest({ requestId: "wr_1", action: "SETTLE" }));
+    expect(res.status).toBe(200);
+    expect((await res.json()).request.status).toBe("SETTLED");
+  });
+
+  it("does not notify when the editor has no email on file", async () => {
+    prismaMock.user.findUnique.mockResolvedValueOnce({ name: "Ed Itor", email: null });
+    const res = await POST(postRequest({ requestId: "wr_1", action: "SETTLE" }));
+    expect(res.status).toBe(200);
+    expect(notifyMock.notifyEditorWithdrawalOutcome).not.toHaveBeenCalled();
+  });
+
+  it("a refused settle/cancel never reaches the notifier", async () => {
+    withdrawalMock.settleEditorWithdrawalRequest.mockResolvedValueOnce({
+      ok: false,
+      refusal: "NOT_FOUND",
+      error: "No withdrawal request wr_missing.",
+    });
+    await POST(postRequest({ requestId: "wr_missing", action: "SETTLE" }));
+    expect(notifyMock.notifyEditorWithdrawalOutcome).not.toHaveBeenCalled();
   });
 });

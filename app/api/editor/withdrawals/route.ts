@@ -111,6 +111,23 @@ function summaryBody(
           requestedAt: summary.openRequest.requestedAt.toISOString(),
         }
       : null,
+    // ⚠️ EVERY request this editor has raised, newest first — the history an
+    // editor could previously never see (only `openRequest` was exposed). Same
+    // server-derived `statusLabel` as `openRequest`, for the same reason: this
+    // card and the admin queue must never call one row two different words.
+    // `cancelReason` rides along and is simply `null` on a REQUESTED/SETTLED
+    // row — there is nothing to mask, unlike the PayPal address.
+    history: summary.history.map((row) => ({
+      id: row.id,
+      amountCents: row.amountCents,
+      amountCredits: row.amountCredits,
+      status: row.status,
+      statusLabel: editorWithdrawalStatusLabel(row.status),
+      requestedAt: row.requestedAt.toISOString(),
+      settledAt: row.settledAt?.toISOString() ?? null,
+      cancelledAt: row.cancelledAt?.toISOString() ?? null,
+      cancelReason: row.cancelReason,
+    })),
   };
 }
 
