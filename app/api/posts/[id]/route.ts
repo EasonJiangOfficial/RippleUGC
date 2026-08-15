@@ -59,6 +59,8 @@ import {
 } from "@/lib/scheduling/hooks";
 import type { ScheduleIntent } from "@/lib/scheduling/types";
 import {
+  BOOSTED_CHANGE_FREEZE_MS,
+  boostedChangeFrozenFrom,
   resolvePublishDestination,
   SHEET_HANDOFF_CLAIM_DATA,
 } from "@/lib/scheduling/destination";
@@ -66,6 +68,7 @@ import {
   writeScheduledPostToHandoffSheet,
   retractHandoffSheetRowsForPost,
   syncHandoffSheetRowContent,
+  utcToEtCells,
 } from "@/lib/sheets/handoff-writer";
 import {
   isVaGridManaged,
@@ -1184,6 +1187,53 @@ async function syncStaffSheetRow(
   return { ok: false, kind: result.kind, error: result.error };
 }
 
+/**
+ * ═══ THE BOOSTED CHANGE FREEZE, AS A REFUSAL A CREATOR LEARNS THE RULE FROM ══
+ *
+ * `boostedChangeFrozenFrom` (lib/scheduling/destination.ts) decides WHETHER;
+ * this decides what the creator reads. Written once because four routes refuse
+ * for the same reason and the wording is the product here — a bare "not allowed"
+ * teaches nothing and generates a support message.
+ *
+ * ⛔ SERVER-AUTHORITATIVE. The planner may grey these controls out, but this is
+ * the check that counts: a stale tab, a retried request, or anything talking to
+ * the API directly meets the same wall.
+ *
+ * Times are rendered in `HANDOFF_SHEET_TIMEZONE` via `utcToEtCells` — the same
+ * wall clock the staff Sheet shows — so the creator and the person holding the
+ * phone are reading one number. (The freeze WINDOW itself is instant arithmetic;
+ * see that function's docblock for why that is what makes it DST-correct.)
+ */
+function boostedFreezeResponse(args: {
+  frozenFrom: Date;
+  scheduledAt: Date;
+  reason: string;
+  /** What the creator was trying to do, as a verb phrase. */
+  attempted: string;
+}): NextResponse {
+  const from = utcToEtCells(args.frozenFrom);
+  const live = utcToEtCells(args.scheduledAt);
+  const hours = Math.round(BOOSTED_CHANGE_FREEZE_MS / 3_600_000);
+  return NextResponse.json(
+    {
+      error:
+        `Boosted posts are published by hand by our partner team, so they lock ` +
+        `${hours} hours before go-live — by now someone may already have this ` +
+        `video open on the device it posts from. This one locked at ` +
+        `${from.postTimeEt} ET on ${from.postDate} and goes live at ` +
+        `${live.postTimeEt} ET on ${live.postDate}, so it can no longer be ` +
+        `${args.attempted}. Changes made this close either never reach the ` +
+        `person posting it or reach them mid-post.`,
+      reason: args.reason,
+      frozenFrom: args.frozenFrom.toISOString(),
+      scheduledAt: args.scheduledAt.toISOString(),
+      // So the UI can describe the window without hardcoding "3 hours".
+      freezeWindowMs: BOOSTED_CHANGE_FREEZE_MS,
+    },
+    { status: 409 },
+  );
+}
+
 function concurrentPublishConflictResponse(): NextResponse {
   return NextResponse.json(
     {
@@ -1413,6 +1463,49 @@ async function patchHandler(
   }
 
   const { description, hashtags, script, scheduledAt, videoId, postToAccountIds, status: nextStatus, creativePhase, manualPostUrls, sortOrder, postNow, tiktokSettings, youtubeSettings, instagramSettings, campaignId: nextCampaignId, footageAction, creatorRequireApproval: nextCreatorRequireApproval, resubmitForReview, premiumRail: requestedPremiumRail } = parsed.data;
+
+  // ⛳ THE BOOSTED CHANGE FREEZE — REFUSED HERE, BEFORE ANY WRITE (2026-08-15).
+  //
+  // Owner: *"if a creator is posting with boosted they should be able to change
+  // the posting time 3 hours before, after it's within 3 hours they can't cancel
+  // or switch to normal posting or change the posting time"*. A boosted post is
+  // published BY HAND by partner staff on a real device; inside the window a
+  // person may already have it open. See `boostedChangeFrozenFrom`.
+  //
+  // PLACED IMMEDIATELY AFTER THE PARSE, ~1,100 lines above the first write, so
+  // there is no half-applied edit to undo and no Sheet call to walk back. Every
+  // refusal below carries its OWN `reason`, distinguishable from the CAS 409s,
+  // the credits 402 and the rail-exit 409s that share this route.
+  //
+  // ⚠️ THE THREE THE OWNER NAMED, PLUS DELETE. A hard delete is a cancel that
+  // also destroys the video the staff row points at, and leaving it open would
+  // make the cancel refusal a formality the creator routes around with the next
+  // button along. The other half of that pair is in `deleteHandler`.
+  const boostedFrozenFrom = boostedChangeFrozenFrom(post);
+  if (boostedFrozenFrom && post.scheduledAt && !isExistingTutorialPost) {
+    const freeze = { frozenFrom: boostedFrozenFrom, scheduledAt: post.scheduledAt };
+    if (scheduledAt !== undefined) {
+      return boostedFreezeResponse({
+        ...freeze,
+        reason: "boosted-freeze-reschedule",
+        attempted: "moved to a different time",
+      });
+    }
+    if (nextStatus === "CANCELLED") {
+      return boostedFreezeResponse({
+        ...freeze,
+        reason: "boosted-freeze-cancel",
+        attempted: "cancelled",
+      });
+    }
+    if (requestedPremiumRail === false) {
+      return boostedFreezeResponse({
+        ...freeze,
+        reason: "boosted-freeze-unboost",
+        attempted: "switched back to normal posting",
+      });
+    }
+  }
 
   // ═══ ⛳ THE FULFILMENT RAIL — WHEN A PATCH MAY STILL MOVE IT ═══════════════
   //
@@ -4865,12 +4958,27 @@ async function patchHandler(
     videoId !== undefined ||
     postToAccountIds !== undefined;
   let handoffSheetStale: { kind?: string; error?: string } | undefined;
+  // ⛳ AND INSIDE THE FREEZE THE ROW IS LEFT ALONE ENTIRELY (2026-08-15).
+  //
+  // The same instinct as the `post_link`-filled branch inside
+  // `syncHandoffSheetRowContent`, applied EARLIER: there the row is left alone
+  // because a staff member has already answered it; here because one may already
+  // be acting on it. Rewriting the caption or the video link under someone
+  // mid-post is the exact damage the window exists to prevent, and unlike a
+  // reschedule or a cancel this arrives on an edit the owner did NOT ask to
+  // refuse — so the edit is saved and only the Sheet write is withheld.
+  //
+  // The creator is told, rather than left to assume it propagated: the response
+  // carries `boostedFreezeActive`, so the UI can say the change will not reach
+  // the copy going out.
+  const boostedFreezeActive = boostedChangeFrozenFrom(updated) !== null;
   if (
     sheetVisibleFieldSent &&
     updated.publishHandoff != null &&
     updated.status !== "CANCELLED" &&
     updated.videoId != null &&
-    !reHoldForApproval
+    !reHoldForApproval &&
+    !boostedFreezeActive
   ) {
     const synced = await syncStaffSheetRow(id, updated.publishHandoff);
     if (!synced.ok) handoffSheetStale = { kind: synced.kind, error: synced.error };
@@ -4895,6 +5003,7 @@ async function patchHandler(
       ...(handoffSheetStale ? { handoffSheetStale } : {}),
       ...(creditsAdjustment ? { creditsAdjustment } : {}),
       ...(leftPremiumRail ? { leftPremiumRail: true } : {}),
+      ...(boostedFreezeActive ? { boostedFreezeActive: true } : {}),
       reviewLink: linkRow
         ? buildReviewLinkSurface({
             videoId: linkRow.videoId,
@@ -4914,6 +5023,7 @@ async function patchHandler(
     ...(handoffSheetStale ? { handoffSheetStale } : {}),
     ...(creditsAdjustment ? { creditsAdjustment } : {}),
     ...(leftPremiumRail ? { leftPremiumRail: true } : {}),
+    ...(boostedFreezeActive ? { boostedFreezeActive: true } : {}),
   });
 }
 
@@ -4977,6 +5087,22 @@ async function deleteHandler(_req: NextRequest, { params }: Params) {
       },
       { status: 409 },
     );
+  }
+
+  // ⛳ THE BOOSTED CHANGE FREEZE, DELETE HALF (2026-08-15). The owner named
+  // cancel; a hard delete is a cancel that ALSO destroys the storage object the
+  // staff Sheet row points at, so it is strictly worse for the person holding
+  // the device — and if only cancel were refused, the creator would simply press
+  // delete instead and the rule would mean nothing. Same window, same copy, own
+  // `reason`. See the PATCH half for the full argument.
+  const deleteFrozenFrom = boostedChangeFrozenFrom(post);
+  if (deleteFrozenFrom && post.scheduledAt) {
+    return boostedFreezeResponse({
+      frozenFrom: deleteFrozenFrom,
+      scheduledAt: post.scheduledAt,
+      reason: "boosted-freeze-delete",
+      attempted: "deleted",
+    });
   }
 
   // Empty auto-generated planner shells: soft-cancel instead of hard-delete so
