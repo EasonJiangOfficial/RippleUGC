@@ -147,6 +147,7 @@ import { PlanRefusalNotice } from "@/components/plan/PlanRefusalNotice";
 import { planRefusalAction, type PlanRefusalAction } from "@/lib/plan/refusal-action";
 import { usePremiumRailGate } from "@/components/posts/composer/use-premium-rail-gate";
 import { PREMIUM_RAIL_OPT_IN_DEFAULT } from "@/lib/plan/publish-routing";
+import { evaluatePremiumRailOffer } from "@/lib/plan/premium-rail";
 // The ONE way out of a credit wall. NOT a hand-rolled `/credits` link: this
 // preflights `GET /api/credits/packs` and refuses to navigate when nothing is
 // sellable, so a blocked creator is never walked to a page that can only say no.
@@ -422,6 +423,54 @@ export function NewVideoComposer({
     () => campaigns.find((c) => c.id === campaignId) ?? null,
     [campaigns, campaignId],
   );
+
+  // ⛳ ON A BOOSTED CAMPAIGN, BOOSTED POSTING IS THE DEFAULT (owner,
+  // 2026-08-14: "for boosted campaigns boosted posting should be selected on
+  // default and should allow the user to switch to normal posting if they
+  // wanted"). Keyed on the picked campaign, so returning to the campaign step
+  // and choosing a different deal re-applies the default, while a deliberate
+  // switch to normal sticks within one campaign.
+  //
+  // ⚠️ `PREMIUM_RAIL_OPT_IN_DEFAULT` STAYS FALSE AND UNTOUCHED — it is also
+  // the SERVER's default for a request with no `premiumRail` key, and
+  // `BatchPostPanel`'s, neither of which renders a price. Only THIS form's
+  // opt-in changes, and only where the control shows the cost. See
+  // PlannerSlideout's copy of this effect for the full argument.
+  const composerCampaignBoosted = campaign?.fulfilment === "BOOSTED";
+  //
+  // ⚠️⚠️ GATED ON AFFORDABILITY, NOT ONLY ON "IS IT BOOSTED". `PremiumRailControl`
+  // only locks a blocked toggle while it is OFF (`lockOn = blocked && !checked`)
+  // — deliberately, so a creator whose balance falls after opting in can still
+  // switch back off. Defaulting ON walks through that hole and would leave a
+  // creator who is short on credits pre-opted-in, unlockable, and facing a 402
+  // at submit. So: ON only when the offer is genuinely live. See
+  // PlannerSlideout's `boostedRailDefault` for the same rule and argument.
+  const [railDefaultEpoch, setRailDefaultEpoch] = useState(0);
+  const composerRailDefault =
+    composerCampaignBoosted &&
+    (() => {
+      const offer = evaluatePremiumRailOffer(
+        premiumRailGate,
+        Math.max(1, accountIds.length),
+        composerCampaignBoosted,
+      );
+      return offer.offered && offer.blocked === null;
+    })();
+  // ⚠️ ONCE PER CAMPAIGN, AND ONLY AFTER THE GATE LANDS. Running before the
+  // gate fetch resolves evaluates the offer against `null` ("not offered") and
+  // makes the default a race; re-running on every gate/platform change would
+  // flip the rail back ON after the creator switched it off. Same ref, same
+  // argument as PlannerSlideout's `railDefaultAppliedFor`.
+  const railDefaultAppliedFor = useRef<string | null>(null);
+  useEffect(() => {
+    if (!premiumRailGate) return;
+    // `resetAll` bumps the epoch, so the second post of a session re-decides
+    // instead of inheriting the first one's paid opt-in.
+    const key = `${railDefaultEpoch}:${campaign?.id ?? ""}`;
+    if (railDefaultAppliedFor.current === key) return;
+    railDefaultAppliedFor.current = key;
+    setPremiumRail(composerRailDefault ? true : PREMIUM_RAIL_OPT_IN_DEFAULT);
+  }, [premiumRailGate, railDefaultEpoch, campaign?.id, composerRailDefault]);
 
   /** Live accounts for the chosen campaign (expired tokens can't publish). */
   const availableAccounts = useMemo(
@@ -804,6 +853,7 @@ export function NewVideoComposer({
     // they never opted in for — the same per-request-consent argument as the
     // editor toggle directly above.
     setPremiumRail(PREMIUM_RAIL_OPT_IN_DEFAULT);
+    setRailDefaultEpoch((e) => e + 1);
     setTiktokByAccount({});
     setYoutubeByAccount({});
     setInstagramByAccount({});
@@ -1720,6 +1770,10 @@ export function NewVideoComposer({
                 // campaign backing it. `campaign` is null when none is
                 // chosen, which correctly reads as NOT boosted.
                 campaignBoosted={campaign?.fulfilment === "BOOSTED"}
+                // ⛳ WHERE THE GREYED-OUT OPTION LEADS (owner, 2026-08-14).
+                // Same campaign the gate above reads, so the upgrade link can
+                // never point at a different one than the block is about.
+                campaignId={campaign?.id}
               />
               <p className="text-xs text-themed-dim">
                 Times are in your timezone. You can move it later by dragging

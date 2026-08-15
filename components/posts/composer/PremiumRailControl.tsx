@@ -39,9 +39,14 @@
  * The default is OFF and stays off: `checked` is the parent's state, which both
  * surfaces initialise to `PREMIUM_RAIL_OPT_IN_DEFAULT`.
  */
+import Link from "next/link";
 import { Smartphone } from "lucide-react";
 
 import { Toggle } from "@/components/ui/Toggle";
+import {
+  BOOSTED_BENEFIT_HEADLINE,
+  BOOSTED_BENEFIT_POINTS,
+} from "@/components/posts/BoostedMark";
 import {
   PREMIUM_RAIL_DEFAULT_NOTE,
   PREMIUM_RAIL_DESCRIPTION,
@@ -86,6 +91,78 @@ export interface PremiumRailControlProps {
    * pass, not in this default.
    */
   readonly campaignBoosted?: boolean;
+  /**
+   * ⛳ WHERE "BOOST THIS CAMPAIGN" GOES (owner, 2026-08-14: *"have boosted
+   * greyed out and something that lets them upgrade if they click it"*).
+   *
+   * The `CAMPAIGN_NOT_BOOSTED` block already named the fix in words; it was
+   * not clickable, so the one blocked state that IS fixable from here dead-
+   * ended in a sentence. This is the campaign the post is currently filed
+   * under; the link goes to its detail page, which is the ONLY place a
+   * creator can turn boosting on (`BoostCampaignPanel`, mounted at
+   * app/campaigns/[id]/page.tsx:2401).
+   *
+   * ⚠️ A LINK, NOT AN ACTION. Boosting is 50 credits a MONTH at the CAMPAIGN
+   * level — it is not this post's 0.5-credits-per-platform charge, and it is
+   * the only recurring charge in the product. Navigating costs nothing;
+   * `BoostCampaignPanel` owns the quote and the two-step confirm that states
+   * the recurrence before anything is debited. Do NOT turn this into a
+   * one-click boost: that is the exact failure another lane is repairing on
+   * the boosted picker (a screen that said "3 free included" and charged 150).
+   *
+   * Optional: absent (no campaign chosen yet in the composer, or a harness
+   * mount) renders the same sentence as plain text rather than a link to
+   * nowhere.
+   */
+  readonly campaignId?: string | null;
+}
+
+/**
+ * The "what's the difference" affordance the owner asked for, next to the
+ * choice itself: *"there should be an informational thing that tells the user
+ * the difference"*.
+ *
+ * NATIVE `<details>`, not a popover component — it is keyboard-accessible,
+ * screen-reader-labelled and animation-free for free, holds no state, and
+ * cannot get stuck open behind a re-render. Closed by default so it never
+ * pushes the Schedule button down the page for the people who already know.
+ *
+ * The copy is the SHARED `BOOSTED_BENEFIT_*` constants — the same two
+ * sentences the fulfilment choice and the boost panel use. A fourth phrasing
+ * of one product is the thing this whole unit exists to prevent.
+ */
+function RailDifferenceNote({ testId }: { readonly testId: string }) {
+  return (
+    <details data-testid={`${testId}-difference`} className="mt-2">
+      <summary className="cursor-pointer text-control text-[var(--link)] marker:content-none">
+        What is the difference?
+      </summary>
+      <div className="mt-1.5 space-y-1.5 border-l border-[var(--hairline)] pl-3">
+        <p className="text-control text-themed-muted">
+          <span className="font-medium text-themed">Normal.</span> Posts go out
+          through the API, automatically. Free on every plan, and unlimited.
+        </p>
+        <p className="text-control text-themed-muted">
+          <span className="font-medium text-themed">Boosted.</span>{" "}
+          {BOOSTED_BENEFIT_HEADLINE}
+        </p>
+        <ul className="space-y-1">
+          {BOOSTED_BENEFIT_POINTS.map((point) => (
+            <li
+              key={point}
+              className="flex items-start gap-2 text-control text-themed-muted"
+            >
+              <span
+                aria-hidden="true"
+                className="mt-[6px] h-[7px] w-[7px] shrink-0 bg-[var(--color-primary)]"
+              />
+              <span>{point}</span>
+            </li>
+          ))}
+        </ul>
+      </div>
+    </details>
+  );
 }
 
 export function PremiumRailControl({
@@ -96,6 +173,7 @@ export function PremiumRailControl({
   testId = "premium-rail-toggle",
   platformCount = 1,
   campaignBoosted = true,
+  campaignId,
 }: PremiumRailControlProps) {
   const offer = evaluatePremiumRailOffer(gate, platformCount, campaignBoosted);
 
@@ -157,7 +235,20 @@ export function PremiumRailControl({
                 data-testid={`${testId}-blocked`}
                 className="text-control text-[var(--color-warning)]"
               >
-                {blocked.detail}
+                {/* ⛳ THE ONE BLOCKED STATE THAT IS FIXABLE FROM HERE gets a
+                    way out. A frozen account or an empty balance is not
+                    fixable in this control, so those stay as prose. */}
+                {blocked.reason === "CAMPAIGN_NOT_BOOSTED" && campaignId ? (
+                  <Link
+                    data-testid={`${testId}-upgrade`}
+                    href={`/campaigns/${campaignId}`}
+                    className="underline decoration-dotted underline-offset-2 hover:decoration-solid"
+                  >
+                    {blocked.detail}
+                  </Link>
+                ) : (
+                  blocked.detail
+                )}
               </p>
             ) : (
               !checked && (
@@ -166,6 +257,7 @@ export function PremiumRailControl({
                 </p>
               )
             )}
+            <RailDifferenceNote testId={testId} />
           </div>
         </div>
       </div>
