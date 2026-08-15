@@ -33,6 +33,8 @@ const mockAccountUpdate = vi.fn();
 const mockAccountFindMany = vi.fn();
 const mockCampaignFindFirst = vi.fn();
 const mockCampaignFindUnique = vi.fn();
+/** The shared guard reads every campaign the write touches in one findMany. */
+const mockCampaignFindMany = vi.fn();
 const mockTransaction = vi.fn();
 const mockBrandMembershipFindMany = vi.fn();
 
@@ -46,6 +48,7 @@ vi.mock("@/lib/prisma", () => ({
     campaign: {
       findFirst: (...a: unknown[]) => mockCampaignFindFirst(...a),
       findUnique: (...a: unknown[]) => mockCampaignFindUnique(...a),
+      findMany: (...a: unknown[]) => mockCampaignFindMany(...a),
     },
     brandMembership: {
       findMany: (...a: unknown[]) => mockBrandMembershipFindMany(...a),
@@ -95,10 +98,23 @@ const NORMAL_CAMPAIGN = {
   masterCampaignId: null,
 };
 
+/** The campaign table these tests run against, keyed by id. */
+const CAMPAIGNS: Record<string, typeof BOOSTED_CAMPAIGN> = {
+  camp_boosted: BOOSTED_CAMPAIGN,
+  camp_normal: NORMAL_CAMPAIGN,
+};
+
 beforeEach(() => {
   vi.clearAllMocks();
   mockRequireSession.mockResolvedValue({ userId: "u1", error: null });
   mockAccountFindFirst.mockResolvedValue(BOOSTED_ACCOUNT);
+  // The shared guard's read: resolve whatever ids it was handed.
+  mockCampaignFindMany.mockImplementation(
+    async (args: { where?: { id?: { in?: string[] } } }) =>
+      (args?.where?.id?.in ?? [])
+        .map((id) => CAMPAIGNS[id])
+        .filter((row) => row !== undefined),
+  );
   mockAccountUpdate.mockResolvedValue({
     id: "acc_1",
     username: "creator",
