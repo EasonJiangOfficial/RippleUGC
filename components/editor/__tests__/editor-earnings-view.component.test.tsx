@@ -497,8 +497,11 @@ describe("the tax form card", () => {
         }),
     });
     render(<EditorEarningsView />);
+    // One persistent segmented control in every state (owner 2026-08-14:
+    // "Just have a selector: yes U.S. person or non-U.S. person") — the
+    // options are radios, not the old pair of plain buttons.
     fireEvent.click(
-      await screen.findByRole("button", { name: /No, I am outside the US/i }),
+      await screen.findByRole("radio", { name: /Non-US person/i }),
     );
     await waitFor(() =>
       expect(

@@ -712,43 +712,55 @@ function EditorTaxFormCard({
         <p className="text-sm font-medium text-themed">
           Are you a US person? (a US citizen, a US resident, or a US company)
         </p>
-        {tax.usPerson === null ? (
-          <div className="flex flex-wrap gap-2">
-            <button
-              type="button"
-              disabled={busy || !hasDestination}
-              onClick={() => void answer(false)}
-              className="inline-flex h-10 items-center rounded-lg border border-themed px-4 text-sm font-medium text-themed transition-colors hover:bg-[var(--surface-secondary)] disabled:cursor-not-allowed disabled:opacity-50"
-            >
-              No, I am outside the US
-            </button>
-            <button
-              type="button"
-              disabled={busy || !hasDestination}
-              onClick={() => void answer(true)}
-              className="inline-flex h-10 items-center rounded-lg border border-themed px-4 text-sm font-medium text-themed transition-colors hover:bg-[var(--surface-secondary)] disabled:cursor-not-allowed disabled:opacity-50"
-            >
-              Yes, I am a US person
-            </button>
-          </div>
-        ) : (
-          <div className="flex flex-wrap items-center gap-3">
-            <span className="rounded-lg border border-themed bg-[var(--surface-secondary)] px-3 py-1.5 text-sm text-themed">
-              {tax.usPerson ? "Yes, US person" : "No, outside the US"}
-            </span>
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => void answer(!tax.usPerson)}
-              className="rounded-lg border border-themed px-3 py-1.5 text-xs font-medium text-themed-muted transition-colors hover:text-themed disabled:cursor-not-allowed disabled:opacity-50"
-            >
-              {/* NOT "Change" — the payout-address card above already has a
-                  button by that name, and two of them on one screen is a
-                  genuinely ambiguous click, not just an ambiguous query. */}
-              Update answer
-            </button>
-          </div>
-        )}
+        {/* ONE selector, in every state. It used to render two DIFFERENT UIs:
+            two buttons while unanswered, then a read-only pill plus an
+            "Update answer" button once answered. Owner: "This button is
+            confusing. Just have a selector: yes U.S. person or non-U.S.
+            person."
+
+            The old answered-state made you click "Update answer" to reveal
+            the very choices that had just been on screen — an extra step that
+            showed nothing new — and the pill LOOKED like a disabled button
+            next to a live one, so the current answer read as the thing you
+            could not pick. A segmented control says the same thing in one
+            control: both options always visible, the current one marked. */}
+        <div
+          role="radiogroup"
+          aria-label="Are you a US person?"
+          className="inline-flex flex-wrap gap-2"
+        >
+          {(
+            [
+              { value: true, label: "US person" },
+              { value: false, label: "Non-US person" },
+            ] as const
+          ).map((opt) => {
+            const selected = tax.usPerson === opt.value;
+            return (
+              <button
+                key={opt.label}
+                type="button"
+                role="radio"
+                aria-checked={selected}
+                // Re-picking the current answer is a no-op, not a write: it
+                // would otherwise re-issue the same answer and churn the form
+                // state for nothing.
+                disabled={busy || !hasDestination || selected}
+                onClick={() => void answer(opt.value)}
+                className={`inline-flex h-10 items-center rounded-lg border px-4 text-sm font-medium transition-colors disabled:cursor-not-allowed ${
+                  selected
+                    ? // Selected stays FULLY opaque even though it is disabled —
+                      // the generic disabled:opacity-50 would fade the chosen
+                      // answer and re-create the "which one is live?" confusion.
+                      "border-[var(--color-primary)] bg-[color-mix(in_srgb,var(--color-primary)_12%,transparent)] text-themed"
+                    : "border-themed text-themed hover:bg-[var(--surface-secondary)] disabled:opacity-50"
+                }`}
+              >
+                {opt.label}
+              </button>
+            );
+          })}
+        </div>
       </div>
 
       {/* ── STEP 2: the blank form, FROM THE IRS ── */}
