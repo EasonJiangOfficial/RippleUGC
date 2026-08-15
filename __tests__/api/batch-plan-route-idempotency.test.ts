@@ -118,6 +118,10 @@ vi.mock("@/lib/prisma", async () => {
   batchOps.current = createFakeBatchOperationDelegate();
   const prismaStub: Record<string, unknown> = {
     campaign: { findFirst: vi.fn(async () => null) },
+    // `count` backs the accounts-gate
+    // (lib/posts/require-linked-account-campaign.ts) — satisfied by default
+    // so this suite (batch-plan idempotency) is unaffected.
+    connectedAccount: { count: vi.fn(async () => 1) },
     user: { findUnique: vi.fn(async () => ({ plan: "PRO", brandId: null })) },
     video: {
       findMany: vi.fn(async ({ where }: any) =>

@@ -282,6 +282,11 @@ Object.assign(routeDelegates, {
         provider: null,
       })),
     ),
+    // `count` backs the accounts-gate
+    // (lib/posts/require-linked-account-campaign.ts), hit at the draft→real
+    // transition this suite's `videoId` PATCH triggers. This suite is about
+    // retarget pricing, so the gate is satisfied by default.
+    count: vi.fn(async () => 1),
   },
   approvalRecord: {
     findMany: vi.fn(async () => []),

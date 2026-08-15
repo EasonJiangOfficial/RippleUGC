@@ -118,6 +118,8 @@ const connectedAccount = {
   findMany: vi.fn(async () => [
     { id: ACCOUNT_ID, userId: USER_ID, platform: "INSTAGRAM", username: "ig_user", disconnectedAt: null },
   ]),
+  // `count` backs the accounts-gate (lib/posts/require-linked-account-campaign.ts).
+  count: vi.fn(async () => 1),
 };
 const campaign = {
   findFirst: vi.fn(async () => ({

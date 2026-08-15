@@ -339,6 +339,33 @@ function AutoPosterPageInner() {
   // ─── Empty-state situation (§4: SITUATIONAL, not one generic card) ────────
   const hasAccount = accountCount > 0;
   const hasCampaign = campaigns.length > 0;
+  /**
+   * ⛳ THE ACCOUNTS GATE (owner, 2026-08-14): "if theres no connected
+   * accounts obviously dont allow posting or planning, there need to be at
+   * least 1 campaign with linked accounts."
+   *
+   * NOT `hasAccount`. `hasAccount` is user-scoped ("does a connection exist
+   * anywhere"), which is deliberately what step 2 of the checklist below
+   * means — but it is the WRONG predicate for "can this creator post or
+   * plan": an account connected at the account level with no campaign
+   * (`lib/oauth-pfm-pending-attach.ts` never writes a campaignId) satisfies
+   * `hasAccount` while satisfying nothing the server will actually let
+   * through — see `lib/posts/require-linked-account-campaign.ts`, the
+   * authoritative server-side version of this same check.
+   *
+   * `campaigns` here already carries `connectedAccounts` filtered to LIVE
+   * ones only (GET /api/campaigns: `disconnectedAt: null`) — the exact same
+   * shape the server checks, so this can never disagree with it about
+   * "linked". No new fetch needed.
+   *
+   * NO DEADLOCK: the "Your accounts" button in the header (below) and the
+   * per-account campaign picker inside that modal (components/accounts/
+   * AccountsContent.tsx) are NEVER gated by this flag — they are how a
+   * creator satisfies it in the first place, exactly as they always were.
+   */
+  const hasLinkedAccountCampaign = campaigns.some(
+    (c) => (c.connectedAccounts?.length ?? 0) > 0,
+  );
   const [plannerIsEmpty, setPlannerIsEmpty] = useState(false);
   useEffect(() => {
     fetch("/api/posts")
@@ -359,29 +386,39 @@ function AutoPosterPageInner() {
   const setupUnknown = campaignsFailed || accountsFailed;
 
   // `plannerIsEmpty` is REQUIRED, not decorative. Keying the onboarding story
-  // on `!hasAccount` ALONE reproduced the very bug the comment above describes,
-  // through the other door: a creator with 140 scheduled posts who loses their
-  // last connected account had their entire Planner replaced by "Let's get your
-  // first video posting automatically" — work looking deleted, no error, no way
-  // back. That is production-reachable and not rare: `instagram-deauth`
-  // (app/api/auth/instagram-deauth/route.ts) stamps `disconnectedAt` whenever a
-  // user revokes Ripple in Instagram's own settings, brand removal does the
-  // same, and so does any delete-then-reconnect.
+  // on `!hasLinkedAccountCampaign` ALONE reproduced the very bug the comment
+  // above describes, through the other door: a creator with 140 scheduled
+  // posts who loses their last connected account had their entire Planner
+  // replaced by "Let's get your first video posting automatically" — work
+  // looking deleted, no error, no way back. That is production-reachable and
+  // not rare: `instagram-deauth` (app/api/auth/instagram-deauth/route.ts)
+  // stamps `disconnectedAt` whenever a user revokes Ripple in Instagram's own
+  // settings, brand removal does the same, and so does any delete-then-
+  // reconnect.
   //
   // Someone with posts is BY DEFINITION not on their first run. They get the
   // real surfaces plus the reconnect prompt below. `plannerIsEmpty` defaults
   // false, so an unknown planner also falls to the real surfaces — the
   // fail-safe direction, since hiding a creator's work is far worse than
   // showing a checklist one render late.
+  //
+  // ⛳ ACCOUNTS GATE (owner, 2026-08-14): the predicate is
+  // `hasLinkedAccountCampaign`, not `hasAccount` — see its docblock above.
+  // This is what blocks CREATING for a brand-new creator (nothing to view
+  // yet, so replacing the composer/planner with the checklist loses no
+  // work) while `showReconnectPrompt` below still only WARNS an established
+  // creator, never hides their planner — the server is the real backstop
+  // for "create" there (lib/posts/require-linked-account-campaign.ts).
   const showFirstRun =
-    setupLoaded && !setupUnknown && !hasAccount && plannerIsEmpty;
+    setupLoaded && !setupUnknown && !hasLinkedAccountCampaign && plannerIsEmpty;
 
-  // An established creator with no account still needs telling — their posts
-  // cannot publish — but as a banner ABOVE their work, never instead of it.
+  // An established creator with no linked-account campaign still needs
+  // telling — their posts cannot publish and new ones will be refused — but
+  // as a banner ABOVE their work, never instead of it.
   const showReconnectPrompt =
-    setupLoaded && !setupUnknown && !hasAccount && !plannerIsEmpty;
+    setupLoaded && !setupUnknown && !hasLinkedAccountCampaign && !plannerIsEmpty;
 
-  const showTrendingStrip = setupLoaded && hasAccount && plannerIsEmpty;
+  const showTrendingStrip = setupLoaded && hasLinkedAccountCampaign && plannerIsEmpty;
 
   // ─── The Planner tab's body ───────────────────────────────────────────────
   // Lifted out of the JSX verbatim (same four branches, same order, same
@@ -392,7 +429,11 @@ function AutoPosterPageInner() {
   const plannerBody = showFirstRun ? (
     <FirstRunChecklist
       hasCampaign={hasCampaign}
-      hasAccount={hasAccount}
+      // ⛳ ACCOUNTS GATE: "done" means LINKED, not merely connected — a raw
+      // `hasAccount` here would show step 2 checked while the campaign gate
+      // (hasLinkedAccountCampaign) is still what's blocking the composer/
+      // planner, which reads as "both steps done, why am I still stuck".
+      hasAccount={hasLinkedAccountCampaign}
       onConnectAccounts={openAccounts}
       onStartVideo={() => setActiveTab("new")}
     />
@@ -512,8 +553,9 @@ function AutoPosterPageInner() {
         </div>
       </div>
 
-      {/* No connected account, but this creator HAS posts — so they are not on
-          their first run. Warn them (nothing can publish) without taking their
+      {/* No campaign has a linked account, but this creator HAS posts — so
+          they are not on their first run. Warn them (nothing can publish,
+          and new posts/planner rows are refused) without taking their
           Planner away. See `showReconnectPrompt`. */}
       {showReconnectPrompt && (
         <div
@@ -521,8 +563,9 @@ function AutoPosterPageInner() {
           className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-3"
         >
           <p className="text-sm text-themed">
-            No connected account: your scheduled posts can&apos;t publish until
-            you reconnect one. Your posts are safe.
+            No campaign has a connected account: your scheduled posts can&apos;t
+            publish, and you can&apos;t plan or post more, until you link one.
+            Your existing posts are safe.
           </p>
           <Button
             type="button"
@@ -582,7 +625,8 @@ function AutoPosterPageInner() {
           {showFirstRun ? (
             <FirstRunChecklist
               hasCampaign={hasCampaign}
-              hasAccount={hasAccount}
+              // See the identical note on the Planner-tab FirstRunChecklist above.
+              hasAccount={hasLinkedAccountCampaign}
               onConnectAccounts={openAccounts}
               onStartVideo={() => setActiveTab("new")}
             />

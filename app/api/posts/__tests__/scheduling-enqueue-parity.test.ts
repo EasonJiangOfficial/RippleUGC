@@ -53,7 +53,8 @@ const createImpl = vi.hoisted(
 const db = vi.hoisted(() => ({
   user: { findUnique: vi.fn() },
   video: { findFirst: vi.fn() },
-  connectedAccount: { findMany: vi.fn() },
+  // `count` backs the accounts-gate (lib/posts/require-linked-account-campaign.ts).
+  connectedAccount: { findMany: vi.fn(), count: vi.fn() },
   campaign: { findFirst: vi.fn() },
   scheduledPost: { create: vi.fn(), update: vi.fn() },
   /**
@@ -180,6 +181,7 @@ beforeEach(() => {
   db.connectedAccount.findMany.mockResolvedValue([
     { id: ACCOUNT_ID, userId: USER_ID, platform: "INSTAGRAM", username: "ig_user" },
   ]);
+  db.connectedAccount.count.mockResolvedValue(1);
   db.campaign.findFirst.mockResolvedValue({
     id: CAMPAIGN_ID,
     brandId: "brand-1",

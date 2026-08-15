@@ -33,6 +33,8 @@ const incrementPostUsageMock = vi.fn();
 const uploadBufferMock = vi.fn();
 const deleteStorageObjectMock = vi.fn();
 const connectedAccountFindManyMock = vi.fn();
+// Backs the accounts-gate (lib/posts/require-linked-account-campaign.ts).
+const connectedAccountCountMock = vi.fn();
 const campaignFindFirstMock = vi.fn();
 const videoCreateMock = vi.fn();
 const scheduledPostCreateMock = vi.fn();
@@ -63,7 +65,10 @@ vi.mock("@/lib/storage", () => ({
 }));
 vi.mock("@/lib/prisma", () => {
   const prisma: Record<string, unknown> = {
-    connectedAccount: { findMany: (a: unknown) => connectedAccountFindManyMock(a) },
+    connectedAccount: {
+      findMany: (a: unknown) => connectedAccountFindManyMock(a),
+      count: (a: unknown) => connectedAccountCountMock(a),
+    },
     campaign: { findFirst: (a: unknown) => campaignFindFirstMock(a) },
     video: { create: (a: unknown) => videoCreateMock(a) },
     scheduledPost: {
@@ -166,6 +171,7 @@ beforeEach(() => {
   connectedAccountFindManyMock.mockResolvedValue([
     { id: ACCOUNT_ID, userId: USER_ID, platform: "INSTAGRAM", username: "ig_user" },
   ]);
+  connectedAccountCountMock.mockResolvedValue(1);
   campaignFindFirstMock.mockResolvedValue({ id: "camp-1", userId: USER_ID });
   uploadBufferMock.mockResolvedValue(undefined);
   deleteStorageObjectMock.mockResolvedValue(undefined);

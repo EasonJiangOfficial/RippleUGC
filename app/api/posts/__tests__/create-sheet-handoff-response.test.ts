@@ -29,7 +29,10 @@ const store = vi.hoisted(() => ({ seq: 0 }));
 const db = vi.hoisted(() => ({
   user: { findUnique: vi.fn() },
   video: { findFirst: vi.fn() },
-  connectedAccount: { findMany: vi.fn() },
+  // `count` backs the accounts-gate (lib/posts/require-linked-account-campaign.ts)
+  // — this suite is about the Sheet-handoff RESPONSE, not that gate, so it
+  // defaults to "satisfied" in beforeEach below.
+  connectedAccount: { findMany: vi.fn(), count: vi.fn() },
   campaign: { findFirst: vi.fn() },
   scheduledPost: { create: vi.fn(), update: vi.fn() },
   $transaction: async (fn: (tx: unknown) => unknown) => fn(db),
@@ -221,6 +224,9 @@ beforeEach(() => {
   db.connectedAccount.findMany.mockResolvedValue([
     { id: ACCOUNT_ID, userId: USER_ID, platform: "INSTAGRAM", username: "ig_user" },
   ]);
+  // Accounts gate: satisfied by default, same reasoning as the campaign gate
+  // clear right below — this suite is about the Sheet-handoff response.
+  db.connectedAccount.count.mockResolvedValue(1);
   // ⬅️ 2026-08-12: BOOSTED — see `req()`'s `campaignId`. This suite is about
   // the Sheet-handoff RESPONSE, not the campaign gate, so the fixture must
   // clear that gate to reach the behaviour under test.

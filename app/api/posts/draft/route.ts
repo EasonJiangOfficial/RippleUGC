@@ -40,6 +40,7 @@ import { checkRateLimit } from "@/lib/rate-limit";
 import { INITIAL_TOP_SORT_ORDER } from "@/lib/planner/sort-order";
 import { PLANNER_OPTIMISTIC_DRAFTS } from "@/lib/feature-flags";
 import { isOrgRootBrandCampaign } from "@/lib/campaigns/creator-scope";
+import { requireLinkedAccountCampaign } from "@/lib/posts/require-linked-account-campaign";
 import {
   findBatchOperation,
   recordBatchOperation,
@@ -141,6 +142,18 @@ export async function POST(req: NextRequest) {
     // Gating draft creation here would block users from creating planning rows
     // that don't consume any quota. The gate is enforced when the draft is
     // converted to a real post (videoId attached) via PATCH /api/posts/[id].
+
+    // ⛳ THE ACCOUNTS GATE (owner, 2026-08-14) — see
+    // lib/posts/require-linked-account-campaign.ts. This is the ONE creation
+    // path the quota exemption above does NOT extend to: a videoless draft
+    // shell is free, but it is still a planner row, and an unlinked creator
+    // manufacturing rows they can never fill is the exact bug that gate
+    // exists to stop. Same tier as the ownership check below — both are
+    // whole-request preconditions, so both run before the clientRef replay
+    // lookup further down (a retry of an already-committed draft must still
+    // return that row, never a fresh refusal).
+    const linkedAccountRefusal = await requireLinkedAccountCampaign(userId!);
+    if (linkedAccountRefusal) return linkedAccountRefusal;
 
     // Campaign ownership verification — mirrors POST /api/posts. Archived
     // campaigns are read-only and excluded so a draft can't be parked in a

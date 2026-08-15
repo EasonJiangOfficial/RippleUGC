@@ -28,6 +28,10 @@ const mockCreateRow = vi.hoisted(() => vi.fn());
 const mockPrisma = vi.hoisted(() => {
   const stub = {
     campaign: { findFirst: vi.fn() },
+    // `count` backs the accounts-gate
+    // (lib/posts/require-linked-account-campaign.ts) — satisfied by default
+    // so this suite (batch gating and per-item reporting) is unaffected.
+    connectedAccount: { count: vi.fn(async () => 1) },
     video: { findMany: vi.fn() },
     user: { findUnique: vi.fn() },
     scheduledPost: { create: vi.fn() },

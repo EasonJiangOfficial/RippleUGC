@@ -296,6 +296,36 @@ export async function ensureDailyRows(
   );
   if (eligible.length === 0) return { created: 0 };
 
+  // ⛳ THE ACCOUNTS GATE, PER CAMPAIGN (owner, 2026-08-14) — the root-cause
+  // half of the fix; see lib/posts/require-linked-account-campaign.ts for the
+  // whole-user version this complements at the creation routes.
+  //
+  // THIS is what stops the specific bug that motivated both: production held
+  // 1,334 overdue ScheduledPost rows with no video and no PostTarget — empty
+  // planner shells generated, day after day, for a campaign nothing was ever
+  // connected to. A campaign with `dailyVideos > 0` but zero LIVE linked
+  // accounts must generate ZERO shell rows here. Do not relax this back to
+  // "any active campaign" — accumulating unfillable rows forever is exactly
+  // the bug this filter exists to stop, and it is invisible in the moment
+  // (each row alone looks harmless) which is why it went unnoticed this long.
+  const linkedAccountCampaignIds = new Set(
+    (
+      await prisma.connectedAccount.findMany({
+        where: {
+          userId,
+          disconnectedAt: null,
+          campaignId: { in: eligible.map((c) => c.id) },
+        },
+        select: { campaignId: true },
+        distinct: ["campaignId"],
+      })
+    )
+      .map((a) => a.campaignId)
+      .filter((id): id is string => id !== null),
+  );
+  eligible = eligible.filter((c) => linkedAccountCampaignIds.has(c.id));
+  if (eligible.length === 0) return { created: 0 };
+
   // Hygiene: legacy empty shells tied to isMaster templates (created before
   // isMaster was excluded). Soft-cancel so they vanish from the planner.
   await prisma.scheduledPost.updateMany({

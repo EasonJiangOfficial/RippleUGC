@@ -95,6 +95,7 @@ import { createScheduledPostRow } from "@/lib/scheduling/create";
 import { INITIAL_TOP_SORT_ORDER } from "@/lib/planner/sort-order";
 import { PLANNER_OPTIMISTIC_DRAFTS } from "@/lib/feature-flags";
 import { isOrgRootBrandCampaign } from "@/lib/campaigns/creator-scope";
+import { requireLinkedAccountCampaign } from "@/lib/posts/require-linked-account-campaign";
 import {
   EFFECTIVE_PLAN_SELECT,
   canCreatePost,
@@ -345,6 +346,15 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
         { status: 400 },
       );
     }
+
+    // ⛳ THE ACCOUNTS GATE (owner, 2026-08-14) — see
+    // lib/posts/require-linked-account-campaign.ts. Whole-batch and
+    // unconditional, same tier as the campaign-ownership check right below
+    // (both run before the per-item replay lookup further down the loop, so
+    // a retry of an already-committed batch still replays it rather than
+    // refusing fresh).
+    const linkedAccountRefusal = await requireLinkedAccountCampaign(userId!);
+    if (linkedAccountRefusal) return linkedAccountRefusal;
 
     // ── Campaign ownership — mirrors POST /api/posts/draft exactly ──────────
     // EVERY distinct id in play, batch-level and per-row alike: a per-row deal

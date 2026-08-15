@@ -24,6 +24,8 @@ const checkRateLimitMock = vi.fn();
 const canCreatePostMock = vi.fn();
 const campaignFindFirstMock = vi.fn();
 const scheduledPostCreateMock = vi.fn();
+// Backs the accounts-gate (lib/posts/require-linked-account-campaign.ts).
+const connectedAccountCountMock = vi.fn();
 
 vi.mock("@/lib/session", () => ({
   requireSession: () => requireSessionMock(),
@@ -45,6 +47,10 @@ vi.mock("@/lib/prisma", () => ({
     scheduledPost: {
       create: (args: unknown) => scheduledPostCreateMock(args),
     },
+    // `count` backs the accounts-gate
+    // (lib/posts/require-linked-account-campaign.ts) — satisfied by default
+    // so this suite (draft-row defaults/response shape) is unaffected.
+    connectedAccount: { count: (...args: unknown[]) => connectedAccountCountMock(...args) },
   },
 }));
 
@@ -74,6 +80,7 @@ beforeEach(() => {
   checkRateLimitMock.mockResolvedValue({ allowed: true });
   canCreatePostMock.mockResolvedValue({ allowed: true });
   campaignFindFirstMock.mockResolvedValue({ id: "cmp-1" });
+  connectedAccountCountMock.mockResolvedValue(1);
   scheduledPostCreateMock.mockImplementation(
     ({ data }: { data: Record<string, unknown> }) =>
       Promise.resolve({

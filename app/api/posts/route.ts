@@ -20,6 +20,7 @@ import {
   ExternalSheetHandoffError,
 } from "@/lib/scheduling/enqueue";
 import { canCreatePost, effectivePlan, EFFECTIVE_PLAN_SELECT, type EffectivePlanUser } from "@/lib/plan";
+import { requireLinkedAccountCampaign } from "@/lib/posts/require-linked-account-campaign";
 import { createManagedUltraPost, isVaGridManaged } from "@/lib/ultra/snap-schedule";
 import { checkRateLimit } from "@/lib/rate-limit";
 import { getPublicUrlSafe } from "@/lib/media/safe-url";
@@ -301,6 +302,14 @@ export async function POST(req: NextRequest) {
       { status: 400 }
     );
   }
+
+  // ⛳ THE ACCOUNTS GATE (owner, 2026-08-14) — see
+  // lib/posts/require-linked-account-campaign.ts. AFTER the batch-replay
+  // short-circuit above (a retry of an already-committed item must still
+  // return that item, never a fresh refusal) and BEFORE any other create
+  // precondition, same tier as the plan check right below.
+  const linkedAccountRefusal = await requireLinkedAccountCampaign(userId!);
+  if (linkedAccountRefusal) return linkedAccountRefusal;
 
   // Check plan limits
   const planCheck = await canCreatePost(userId!);
