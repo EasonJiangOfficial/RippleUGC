@@ -7,6 +7,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { addHours, differenceInDays, isBefore } from "date-fns";
 import { requireSession } from "@/lib/session";
+import { guardAdminImpersonation } from "@/lib/admin/impersonation";
 import { resolveActingUserId } from "@/lib/community";
 import {
   sessionControlsCampaign,
@@ -525,6 +526,11 @@ export async function GET(_req: NextRequest, { params }: Params) {
 export async function PATCH(req: NextRequest, { params }: Params) {
   const { userId, error } = await requireSession();
   if (error) return error;
+
+  // This writes campaign pay config (paymentPerVideo/cpmRate/budgetCap/etc)
+  // — real money.
+  const guarded = await guardAdminImpersonation();
+  if (guarded) return guarded;
 
   const { id } = await params;
 

@@ -38,6 +38,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { requireBrandSession } from "@/lib/brand-auth";
+import { guardAdminImpersonation } from "@/lib/admin/impersonation";
 import { prisma } from "@/lib/prisma";
 import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
 import { roundCents } from "@/lib/money";
@@ -121,6 +122,10 @@ type Params = { params: Promise<{ id: string }> };
 export async function PATCH(req: NextRequest, { params }: Params) {
   const { brandId, error } = await requireBrandSession();
   if (error) return error;
+
+  // This writes PlatformPost.manualEarningsOverride — real money.
+  const guarded = await guardAdminImpersonation();
+  if (guarded) return guarded;
 
   const { id: postId } = await params;
 
