@@ -381,7 +381,14 @@ export function DriveAutoPostSettings({
     fetch("/api/user/plan")
       .then((r) => (r.ok ? r.json() : null))
       .then((data) => {
-        setIsPro(data?.isPro || data?.trial?.isTrialing || false);
+        // ⚠️ 2026-08-14 — `proFeaturesAvailable`, NOT `isPro || trial.isTrialing`.
+        // Drive batch import is server-gated via requireProUser →
+        // isProTierFeatureEligible (lib/plan-entitlement.ts), which excludes a
+        // trial-funded account (not one of the trial's three capabilities:
+        // auto-posting/auto-warmup/auto-editing). The old OR treated any active
+        // trial as Pro and left this whole panel active for a feature the
+        // server would then 403.
+        setIsPro(Boolean(data?.proFeaturesAvailable));
         setIsVaManaged(data?.isVaManaged ?? false);
       })
       .catch(() => {});
@@ -1060,14 +1067,30 @@ export function DriveAutoPostSettings({
 
   // ─── Render ────────────────────────────────────────────────────────────────
 
+  // ⚠️ 2026-08-14 — GATE THE ACTION, NOT THE VIEW (Codex review of the
+  // trial-entitlement change). `isPro` here means `proFeaturesAvailable`
+  // (server: isProTierFeatureEligible) since the fetch above moved off
+  // `isPro || trial.isTrialing`. A trial user who already connected Drive
+  // BEFORE that change must still be able to see the connection, understand
+  // it is paused, and disconnect it — a Google account with no way to unlink
+  // it from the product is worse than a paywall. So the blanket
+  // pointer-events-none/grayscale lock below applies ONLY when there is
+  // nothing existing to manage; an existing connection always renders, with
+  // only the RECONFIGURE actions (Change, schedule, Save, Pause/Resume)
+  // withheld.
+  const hasExistingDriveConnection = Boolean(driveWatch?.driveConnected);
+  const readOnlyTrialView = !isPro && hasExistingDriveConnection;
+  const lockedNoAccess = !isPro && !hasExistingDriveConnection;
+
   return (
     <div className="space-y-4">
 
       {/* ─── Google Drive Auto-Post — the modal IS the surface (owner
           directive): no inner Card chrome, the Modal header owns the
           title/close; a compact subtitle row replaces the old hero block.
-          Pro only. ─── */}
-      <div className={!isPro ? "pointer-events-none grayscale opacity-50" : ""}>
+          Pro only for NEW connections and reconfiguration — see
+          `lockedNoAccess` / `readOnlyTrialView` above. ─── */}
+      <div>
         <div>
             <div className="flex flex-wrap items-center justify-between gap-3 mb-5">
               <p className="text-sm text-themed-muted">
@@ -1117,9 +1140,20 @@ export function DriveAutoPostSettings({
               )}
             </div>
 
-            {/* Drive folder section (only when campaign selected) */}
+            {/* Drive folder section (only when campaign selected). The lock
+                applies HERE, not around the campaign picker above — picking
+                WHICH campaign to view is navigation, not an action, and must
+                stay reachable so a trial user is never trapped on a campaign
+                with no connection while another one of theirs has one. */}
             {driveCampaignId && (
-              <div className="space-y-5">
+              <div
+                data-testid="drive-folder-section"
+                className={
+                  lockedNoAccess
+                    ? "space-y-5 pointer-events-none grayscale opacity-50"
+                    : "space-y-5"
+                }
+              >
                 {/* Drive Folder Card */}
                 <div className="rounded-xl border border-themed bg-black/5 dark:bg-white/5 p-4">
                   <h3 className="text-sm font-medium text-themed-muted mb-3 flex items-center gap-2">
@@ -1159,7 +1193,15 @@ export function DriveAutoPostSettings({
                           {driveWatch && (
                             <p className="text-xs text-themed-dim mt-0.5">
                               Status:{" "}
-                              {driveWatch.isActive ? (
+                              {readOnlyTrialView ? (
+                                // ⚠️ Overrides the raw `isActive` flag on
+                                // purpose: the worker's plan re-check
+                                // (lib/drive/plan-gate.ts) SKIPS imports for a
+                                // trial-not-entitled folder every tick without
+                                // ever flipping `isActive` — so the raw column
+                                // would misleadingly still read "Watching".
+                                <span className="text-[var(--color-warning)]">Paused</span>
+                              ) : driveWatch.isActive ? (
                                 <span className="text-[var(--color-success)]">Watching</span>
                               ) : (
                                 <span className="text-[var(--color-warning)]">Paused</span>
@@ -1168,17 +1210,33 @@ export function DriveAutoPostSettings({
                               {getTimeSinceLastSync()}
                             </p>
                           )}
+                          {readOnlyTrialView && (
+                            <p className="text-xs text-themed-dim mt-1">
+                              Auto-posting from Drive needs Pro.{" "}
+                              <a
+                                href="/pricing"
+                                className="text-[var(--color-primary)] hover:text-[var(--color-primary-hover)]"
+                              >
+                                Upgrade to Pro or Max
+                              </a>{" "}
+                              to resume it, or disconnect below.
+                            </p>
+                          )}
                         </div>
                         <div className="flex items-center gap-2">
+                          {!readOnlyTrialView && (
+                            <button
+                              type="button"
+                              onClick={() => { setShowFolderPicker(true); fetchDriveFolders(); }}
+                              className="px-3 py-1.5 rounded-lg text-xs font-medium text-themed-muted hover:text-themed bg-black/5 dark:bg-white/5 border border-themed hover:bg-black/10 dark:hover:bg-white/10 transition-all"
+                            >
+                              Change
+                            </button>
+                          )}
                           <button
                             type="button"
-                            onClick={() => { setShowFolderPicker(true); fetchDriveFolders(); }}
-                            className="px-3 py-1.5 rounded-lg text-xs font-medium text-themed-muted hover:text-themed bg-black/5 dark:bg-white/5 border border-themed hover:bg-black/10 dark:hover:bg-white/10 transition-all"
-                          >
-                            Change
-                          </button>
-                          <button
-                            type="button"
+                            data-testid="drive-disconnect"
+                            aria-label="Disconnect Google Drive"
                             onClick={handleDisconnect}
                             className="px-3 py-1.5 rounded-lg text-xs font-medium text-[var(--color-danger)] bg-[color-mix(in_srgb,var(--color-danger)_5%,transparent)] border border-[color-mix(in_srgb,var(--color-danger)_20%,transparent)] hover:bg-[color-mix(in_srgb,var(--color-danger)_10%,transparent)] transition-all"
                           >
@@ -1187,8 +1245,10 @@ export function DriveAutoPostSettings({
                         </div>
                       </div>
 
-                      {/* Folder picker (shown when Change is clicked) */}
-                      {showFolderPicker && (
+                      {/* Folder picker (shown when Change is clicked) — Change
+                          is hidden entirely in the read-only trial view, so
+                          this can never open there. */}
+                      {!readOnlyTrialView && showFolderPicker && (
                         <div className="mt-2">
                           {driveFoldersLoading ? (
                             <div className="flex items-center gap-2 py-2">
@@ -1244,17 +1304,22 @@ export function DriveAutoPostSettings({
                           warning when unset (fail-closed). Unmanaged: nothing,
                           unless a legacy value exists, in which case a
                           read-only line + Clear escape hatch. Keyed by campaign
-                          so the reveal resets when switching folders. */}
-                      <DriveReadyFolderField
-                        key={driveCampaignId}
-                        isVaManaged={isVaManaged}
-                        readyFolderId={driveWatch?.readyFolderId ?? null}
-                        readyFolderName={driveWatch?.readyFolderName ?? null}
-                        value={readyFolderInput}
-                        onChange={setReadyFolderInput}
-                        onClear={handleClearReadyFolder}
-                        clearing={clearingReady}
-                      />
+                          so the reveal resets when switching folders.
+                          RECONFIGURE action — withheld in the read-only trial
+                          view; the collapsed summary alone would still invite
+                          a "Change" click that 403s. */}
+                      {!readOnlyTrialView && (
+                        <DriveReadyFolderField
+                          key={driveCampaignId}
+                          isVaManaged={isVaManaged}
+                          readyFolderId={driveWatch?.readyFolderId ?? null}
+                          readyFolderName={driveWatch?.readyFolderName ?? null}
+                          value={readyFolderInput}
+                          onChange={setReadyFolderInput}
+                          onClear={handleClearReadyFolder}
+                          clearing={clearingReady}
+                        />
+                      )}
                     </div>
                   )}
 
@@ -1264,8 +1329,11 @@ export function DriveAutoPostSettings({
                   </div>
                 </div>
 
-                {/* Schedule Settings */}
-                {driveWatch?.driveConnected && (
+                {/* Schedule Settings — reconfiguration (interval/custom times,
+                    which accounts, platform defaults, Save, Pause/Resume). All
+                    ACTIONS, so withheld in the read-only trial view; status +
+                    Disconnect above are all that view needs. */}
+                {driveWatch?.driveConnected && !readOnlyTrialView && (
                   <>
                     <div className="rounded-xl border border-themed bg-black/5 dark:bg-white/5 p-4">
                       <h3 className="text-sm font-medium text-themed-muted mb-3 flex items-center gap-2">

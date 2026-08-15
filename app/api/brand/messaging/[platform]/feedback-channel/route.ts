@@ -21,8 +21,7 @@ import { prisma } from "@/lib/prisma";
 import { requireBrandSession } from "@/lib/brand-auth";
 import { routeHandler } from "@/lib/api/json-boundary";
 import {
-  effectivePlan,
-  isProTierPlan,
+  isProTierFeatureEligible,
   EFFECTIVE_PLAN_SELECT,
   type EffectivePlanUser,
 } from "@/lib/plan";
@@ -48,13 +47,19 @@ function parsePlatform(raw: string): Platform | null {
  * $49/mo plan). Its SEND-TIME twin, lib/messaging/feedback.ts, moved in the
  * same commit — the two must never disagree, or a brand enables a channel that
  * silently never posts. FREE and LITE are still refused.
+ *
+ * ⚠️ 2026-08-14 — `isProTierFeatureEligible`, NOT `isProTierPlan(effectivePlan(...))`.
+ * Auto-feedback is not one of the trial's three capabilities (auto-posting,
+ * auto-warmup, auto-editing), so a trial-funded brand resolving to MAX must
+ * still be refused here even though its effective plan reads MAX. See
+ * lib/plan-entitlement.ts.
  */
 async function requireProBrand(brandId: string): Promise<NextResponse | null> {
   const brandUser = await prisma.user.findUnique({
     where: { id: brandId },
     select: EFFECTIVE_PLAN_SELECT,
   });
-  if (!brandUser || !isProTierPlan(effectivePlan(brandUser as EffectivePlanUser))) {
+  if (!brandUser || !isProTierFeatureEligible(brandUser as EffectivePlanUser)) {
     return NextResponse.json(
       {
         error:

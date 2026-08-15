@@ -264,10 +264,31 @@ describe("requireMaxUser", () => {
     expect(result.error?.status).toBe(403);
   });
 
-  it("allows active trial users as MAX", async () => {
+  // ── INVERTED 2026-08-14 ──────────────────────────────────────────────────
+  // Was "allows active trial users as MAX". requirePlanAccess (lib/plan.ts)
+  // now also refuses a trial-funded account even though its effective plan
+  // resolves MAX — the trial is "5 videos with auto-posting, auto-warmup and
+  // auto-editing" (owner ruling), not the PRO/MAX feature set requireMaxUser
+  // gates. See lib/plan-entitlement.ts#isProTierFeatureEligible.
+  it("blocks a trial-funded user (effective MAX, no subscription) — not part of the 5-video trial (was: allowed)", async () => {
     prismaMock.user.findUnique.mockResolvedValue({
       plan: "MAX",
       trialEndsAt: new Date(Date.now() + 60_000),
+      stripeSubscriptionId: null,
+      trialDecisionMade: false,
+    });
+
+    const result = await requireMaxUser();
+    expect(result.userId).toBeNull();
+    expect(result.error?.status).toBe(403);
+  });
+
+  it("still allows a paying subscriber even with a stray future trialEndsAt", async () => {
+    prismaMock.user.findUnique.mockResolvedValue({
+      plan: "MAX",
+      trialEndsAt: new Date(Date.now() + 60_000),
+      stripeSubscriptionId: "sub_live123",
+      trialDecisionMade: true,
     });
 
     const result = await requireMaxUser();

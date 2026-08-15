@@ -60,23 +60,27 @@ const REFUSAL_STATUS: Record<BoostRefusalReason, number> = {
   CREDITS_HALTED: 503,
   ACCOUNT_FROZEN: 403,
   BILLING_UNAVAILABLE: 503,
+  // "No amount of money changes this right now" — same bucket as
+  // PLAN_NOT_ELIGIBLE, not 402: a trial account cannot top up its way past
+  // the cap, only upgrade past being trial-funded at all.
+  TRIAL_BOOST_CAP: 403,
 };
 
 export async function GET(_req: Request, { params }: Params) {
-  const { userId, plan, error } = await requireCreatorWithPlan();
+  const { userId, plan, creditMetered, error } = await requireCreatorWithPlan();
   if (error) return error;
 
   const { id } = await params;
-  const preview = await previewCampaignBoost({ userId, plan, campaignId: id });
+  const preview = await previewCampaignBoost({ userId, plan, campaignId: id, creditMetered });
   return NextResponse.json(preview);
 }
 
 export async function POST(_req: Request, { params }: Params) {
-  const { userId, plan, error } = await requireCreatorWithPlan();
+  const { userId, plan, creditMetered, error } = await requireCreatorWithPlan();
   if (error) return error;
 
   const { id } = await params;
-  const result = await boostCampaign({ userId, plan, campaignId: id });
+  const result = await boostCampaign({ userId, plan, campaignId: id, creditMetered });
 
   if (!result.ok) {
     return NextResponse.json(

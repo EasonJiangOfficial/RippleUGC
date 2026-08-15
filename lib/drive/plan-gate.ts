@@ -52,6 +52,10 @@ import {
   type EffectivePlanUser,
   type Plan,
 } from "@/lib/plan";
+// From the worker-safe leaf module directly (not `@/lib/plan`, which pulls in
+// next/next-auth) — `isTrialFunded` is pure and dependency-free, same as the
+// rest of this file.
+import { isTrialFunded } from "@/lib/trial-gate";
 
 /**
  * The owner fields the gate needs. `plan` is widened to `string` (not the `Plan`
@@ -68,7 +72,16 @@ export interface DriveWatchPlanOwner {
 }
 
 /** Why the poller paused auto-import for a folder on the OWNER-PLAN check. */
-export type DriveWatchPlanSkipReason = "plan-lapsed" | "owner-missing";
+export type DriveWatchPlanSkipReason =
+  | "plan-lapsed"
+  | "owner-missing"
+  // ⚠️ ADDED 2026-08-14. An ACTIVE trial resolves to MAX (`isProTierPlan` is
+  // still true) but Drive batch import is not one of the trial's three
+  // capabilities (auto-posting, auto-warmup, auto-editing) — see
+  // lib/plan-entitlement.ts#isProTierFeatureEligible. Distinct from
+  // "plan-lapsed" because the plan has NOT lapsed here; the trial simply never
+  // included this feature.
+  | "trial-not-entitled";
 
 /**
  * The decision for one watched folder's owner. On `allowed`, `plan` is the
@@ -93,8 +106,14 @@ export function evaluateDriveWatchPlan(
 ): DriveWatchPlanDecision {
   if (!user) return { allowed: false, reason: "owner-missing", plan: null };
   const plan = effectivePlan(user as EffectivePlanUser);
-  if (isProTierPlan(plan)) return { allowed: true, plan };
-  return { allowed: false, reason: "plan-lapsed", plan };
+  if (!isProTierPlan(plan)) return { allowed: false, reason: "plan-lapsed", plan };
+  // A trial-funded MAX (see the header) genuinely meets PRO+ tier membership
+  // but was never entitled to Drive batch import — pause it distinctly from a
+  // lapsed plan.
+  if (isTrialFunded(user as EffectivePlanUser)) {
+    return { allowed: false, reason: "trial-not-entitled", plan };
+  }
+  return { allowed: true, plan };
 }
 
 /** Identifying fields for the structured skip log line. */
@@ -122,6 +141,8 @@ export function driveWatchPlanSkipMessage(
   const cause =
     decision.reason === "owner-missing"
       ? "owner could not be resolved (user deleted/missing)"
-      : `owner's effective plan ${planText} no longer meets PRO+`;
+      : decision.reason === "trial-not-entitled"
+        ? `owner's effective plan ${planText} is trial-funded — Drive batch import is not part of the five-video trial (auto-posting, auto-warmup, auto-editing only)`
+        : `owner's effective plan ${planText} no longer meets PRO+`;
   return `drive-watch folder "${label}" (row ${folder.id}, user ${folder.userId}) — auto-import paused (fail-closed): ${cause} [reason: ${decision.reason}]. Watch left intact; a re-upgrade resumes imports with no reprovisioning.`;
 }

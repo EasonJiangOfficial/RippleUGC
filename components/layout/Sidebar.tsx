@@ -335,6 +335,12 @@ interface PlanData {
   plan: string;
   planExpiresAt?: string | null;
   trialUser?: boolean;
+  /**
+   * Server's isProTierFeatureEligible answer (lib/plan.ts getPlanStatus) —
+   * excludes a trial-funded account, unlike `plan`/`trial.isTrialing`. See
+   * the `hasProFeatureAccess` note below.
+   */
+  proFeaturesAvailable?: boolean;
   trial?: {
     isTrialing: boolean;
     trialExpired: boolean;
@@ -507,20 +513,29 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
     window.addEventListener("brand-logo-updated", handler);
     return () => window.removeEventListener("brand-logo-updated", handler);
   }, [canShowOrgLogo]);
-  // Pro-only nav links. Free creators get them filtered out — the pages
-  // also enforce server-side so a direct URL hit redirects to /billing.
-  // MUST mirror lib/plan.ts `isPro` (PRO | MAX | ADMIN; trial counts): this
-  // list once missed MAX, so a creator who UPGRADED to Max lost the
-  // Inspiration/Tools links while the server gates (requireProUser) would
-  // have admitted them fine (live user report).
-  // (ULTRA was listed here as a paid tier until spec Q17 deleted it. Omitting a
-  // paid tier from this list is the exact regression class described above, so
-  // if a tier is ever ADDED it must be added here too.)
+  // TIER membership — PRO/MAX/ADMIN, and an active trial counts (a trial
+  // resolves to effective MAX). Gates things the trial legitimately gets
+  // (currently: mounting the SidebarCredits fetch below). Kept name-stable
+  // since it still answers "is this a Pro-or-better tier".
   const hasProAccess =
     planData.plan === "PRO" ||
     planData.plan === "MAX" ||
     planData.plan === "ADMIN" ||
     Boolean(planData.trial?.isTrialing);
+  // Pro-only nav links (currently just Inspiration). Free/Lite creators get
+  // them filtered out — the pages also enforce server-side so a direct URL
+  // hit redirects to /billing.
+  //
+  // ⚠️ 2026-08-14 — SEPARATE FROM `hasProAccess` ABOVE, ON PURPOSE. This reads
+  // `proFeaturesAvailable` (the server's isProTierFeatureEligible answer,
+  // lib/plan-entitlement.ts), which EXCLUDES a trial-funded account — the
+  // Inspiration/research-agent feature was never one of the trial's three
+  // promised capabilities (auto-posting/auto-warmup/auto-editing). Using
+  // `hasProAccess` here (as this used to) shows the nav link to a trial user
+  // and then 403s the moment they try to use the page. MUST still mirror
+  // every genuinely Pro-or-better tier: PRO/MAX/ADMIN all pass, exactly as
+  // before, and only "trial-funded, not yet paying" is newly excluded.
+  const hasProFeatureAccess = Boolean(planData.proFeaturesAvailable);
   // Coach-ONLY nav (provisioned coaching accounts with no creator life): the
   // org workspace nav everywhere — the org IS their home. The flavor pick is
   // the SAME deterministic home rule as the /login landing
@@ -595,7 +610,7 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
   // explain, never remove) — only the `proOnly` plan gate still filters
   // items out entirely (unchanged, out of scope for the onboarding-lock work).
   const creatorCoreItems: CreatorNavItem[] = creatorCoreNavigation
-    .filter((item) => !item.proOnly || hasProAccess)
+    .filter((item) => !item.proOnly || hasProFeatureAccess)
     .map((item) => applyOnboardingLock(item, creatorRoadmap?.steps));
 
   // Referrals (account-dropdown item, see referralsNavItem above): same

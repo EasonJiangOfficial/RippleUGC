@@ -120,6 +120,7 @@ import {
   CREDIT_EFFECTIVE_PLAN_SELECT,
   resolveEffectivePlan,
 } from "@/lib/credits/effective-plan";
+import { isCreditMeteredUser } from "@/lib/credits/plans";
 import { getCreditBalance } from "@/lib/credits/account";
 import { CREDIT_TX_OPTIONS, type PrismaTx } from "@/lib/credits/tx";
 import { createNotification } from "@/lib/notification-service";
@@ -129,6 +130,7 @@ import {
   BOOSTED_CAMPAIGN_REF_TYPE,
   BOOSTED_CAMPAIGN_WHERE,
   CAMPAIGN_FULFILMENT,
+  TRIAL_BOOSTED_CAMPAIGN_CAP,
   boostedCampaignChargeKey,
   quoteCampaignBoost,
   splitBoostedCampaignRoster,
@@ -236,7 +238,19 @@ export type BoostRefusalReason =
   /** Operator freeze on this credit account. */
   | "ACCOUNT_FROZEN"
   /** The columns are not deployed yet. Nothing is wrong with the request. */
-  | "BILLING_UNAVAILABLE";
+  | "BILLING_UNAVAILABLE"
+  /**
+   * ⚠️ NEW 2026-08-14. A trial-funded account (not credit-metered — see
+   * `boostedCampaignEntitlement`'s `creditMetered` param) tried to boost
+   * BEYOND `TRIAL_BOOSTED_CAMPAIGN_CAP`. Deliberately its OWN reason, never
+   * routed through `INSUFFICIENT_CREDITS`: `debitCreditsInTx` treats every
+   * trial-funded charge as a no-op SUCCESS (owner, 2026-08-13 — "dont even do
+   * credits for the trial"), so calling it here would silently boost the
+   * campaign for free instead of refusing it. This reason is checked and
+   * returned BEFORE `debitCreditsInTx` is ever called, for exactly that
+   * reason — see `boostCampaign`.
+   */
+  | "TRIAL_BOOST_CAP";
 
 export type BoostCampaignResult =
   | {
@@ -275,6 +289,11 @@ export type BoostCampaignResult =
  * `plan` is the caller's already-resolved **EFFECTIVE** plan, never
  * `user.plan`: 135 of production's 140 MAX rows are trial-created and a lapsed
  * trial still stores MAX, which would hand a free-rider the partner rail.
+ *
+ * `creditMetered` is the trial cap's input — see
+ * `boostedCampaignEntitlement`'s docblock (lib/plan/boosted-campaigns.ts). The
+ * route passes `requireCreatorWithPlan()`'s already-computed field; tests and
+ * any caller that omits it get the pre-2026-08-14 uncapped behaviour.
  */
 export async function boostCampaign(input: {
   userId: string;
@@ -283,8 +302,10 @@ export async function boostCampaign(input: {
   /** Injected by tests; production passes nothing and gets the real clock. */
   now?: Date;
   purchasedAddOns?: number;
+  creditMetered?: boolean;
 }): Promise<BoostCampaignResult> {
   const now = input.now ?? new Date();
+  const creditMetered = input.creditMetered ?? true;
 
   // The plan gate FIRST, before any campaign read — a LITE creator must not be
   // able to probe campaign ids through the difference between NOT_FOUND and
@@ -335,6 +356,7 @@ export async function boostCampaign(input: {
             input.plan,
             roster,
             input.purchasedAddOns,
+            creditMetered,
           ).included.some((c) => c.id === campaign.id),
           balanceCredits: null,
           cycleKey,
@@ -342,6 +364,7 @@ export async function boostCampaign(input: {
             input.plan,
             Math.max(0, roster.length - 1),
             input.purchasedAddOns,
+            creditMetered,
           ),
         };
       }
@@ -372,10 +395,30 @@ export async function boostCampaign(input: {
       }
 
       const existing = await liveBoostedCampaigns(tx, input.userId);
-      const quote = quoteCampaignBoost(input.plan, existing.length, input.purchasedAddOns);
+      const quote = quoteCampaignBoost(
+        input.plan,
+        existing.length,
+        input.purchasedAddOns,
+        creditMetered,
+      );
 
       let chargedCredits = 0;
       let balanceCredits: number | null = null;
+
+      if (quote.chargeCredits > 0 && !creditMetered) {
+        // ⚠️ MUST be checked BEFORE debitCreditsInTx, never after. That
+        // function treats every trial-funded charge as a no-op SUCCESS (owner
+        // ruling — credits never gate a trial), so calling it here would
+        // silently boost this campaign for free instead of enforcing the cap.
+        // See TRIAL_BOOST_CAP's docblock.
+        return {
+          ok: false as const,
+          reason: "TRIAL_BOOST_CAP" as const,
+          message:
+            `Your trial includes ${TRIAL_BOOSTED_CAMPAIGN_CAP} boosted campaign. ` +
+            "Upgrade to Pro or Max to boost more.",
+        };
+      }
 
       if (quote.chargeCredits > 0) {
         const debit = await debitCreditsInTx(tx, {
@@ -606,7 +649,9 @@ export async function previewCampaignBoost(input: {
   campaignId: string;
   now?: Date;
   purchasedAddOns?: number;
+  creditMetered?: boolean;
 }): Promise<BoostPreview> {
+  const creditMetered = input.creditMetered ?? true;
   const now = input.now ?? new Date();
   const eligible = isExternalHandoffPlan(input.plan);
 
@@ -661,17 +706,33 @@ export async function previewCampaignBoost(input: {
     // EXCLUDING this campaign, because the quote answers "what does ONE MORE
     // cost" and a campaign already on the list is not one more.
     const others = live.filter((c) => c.id !== campaign.id);
-    const quote = quoteCampaignBoost(input.plan, others.length, input.purchasedAddOns);
+    const quote = quoteCampaignBoost(
+      input.plan,
+      others.length,
+      input.purchasedAddOns,
+      creditMetered,
+    );
 
-    const balance = await getCreditBalance(input.userId);
-    const shortfallCredits = Math.max(0, quote.chargeCredits - balance.balanceCredits);
+    // A trial-funded account never holds a real balance (getCreditBalance
+    // returns a zero-balance VIEW, spec Q8) — reading it here would show
+    // "you need 50 credits" for a cap that no top-up can ever lift.
+    // TRIAL_BOOST_CAP is checked first and short-circuits to the true reason.
+    const balance = creditMetered
+      ? await getCreditBalance(input.userId)
+      : { balanceCredits: 0, status: null };
+    const shortfallCredits =
+      creditMetered && quote.chargeCredits > 0
+        ? Math.max(0, quote.chargeCredits - balance.balanceCredits)
+        : 0;
 
     const blockedReason: BoostRefusalReason | null =
       campaign.archivedAt !== null
         ? "ARCHIVED"
         : campaign.masterCampaignId !== null
           ? "JOINED_REPLICA"
-          : null;
+          : !creditMetered && quote.chargeCredits > 0
+            ? "TRIAL_BOOST_CAP"
+            : null;
 
     return {
       available: true,
@@ -937,7 +998,25 @@ async function sweepOneUser(
     return;
   }
 
-  const roster = splitBoostedCampaignRoster(plan, live);
+  // ⚠️ GRANDFATHERING NOTE (owner, 2026-08-14 — "cap it to 1 boosted for
+  // trial"): `creditMetered` is passed here for correctness — ONE place
+  // (boostedCampaignEntitlement) answers "how many is this account entitled
+  // to" — but it is PROVABLY A NO-OP for every trial-funded account TODAY.
+  // A trial account never holds a CreditAccount, so `account` above is null,
+  // `granted` is always null, and this function already returned at the
+  // GRANT-FIRST gate two lines up. The practical effect: a trial account that
+  // already holds 2-3 boosted campaigns from BEFORE this cap existed is
+  // NEITHER charged NOR auto-suspended by this sweep — those campaigns are
+  // silently grandfathered, exactly as instructed ("do NOT auto-cancel
+  // anyone's live campaign as a side effect of a constant change"). Their real
+  // partner cost is NOT recouped by this change; unwinding pre-existing
+  // over-cap trial boosts (if ever wanted) needs a deliberate one-time
+  // operator action, not an automatic side effect of this constant.
+  const creditMetered = isCreditMeteredUser(
+    { plan, trialEndsAt: user.trialEndsAt, stripeSubscriptionId: user.stripeSubscriptionId },
+    now,
+  );
+  const roster = splitBoostedCampaignRoster(plan, live, 0, creditMetered);
   summary.included += roster.included.length;
 
   // Roster order: the campaigns held LONGEST are charged first and therefore

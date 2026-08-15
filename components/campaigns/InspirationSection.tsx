@@ -87,6 +87,18 @@ interface InspirationSectionProps {
    * which renders exactly as before.
    */
   headerAccessory?: React.ReactNode;
+  /**
+   * ⚠️ 2026-08-14 — MAY this caller ADD (and retry) a tracked-competitor
+   * source right now? Defaults to `true` so every existing caller is
+   * unchanged. `false` withholds the Add form and the per-source retry
+   * button ONLY — `onDelete` is governed solely by `readOnly` (impersonation)
+   * above, because REMOVING an already-tracked source is never the gated
+   * action: the server's DELETE route is session-only, not Pro-gated
+   * (app/api/campaigns/[id]/inspiration/[sourceId]/route.ts), and a
+   * trial-funded account that tracked a competitor before this gate existed
+   * must still be able to see it and remove it. Gate the ACTION, not the VIEW.
+   */
+  canAddSource?: boolean;
 }
 
 function renderSourceChip(
@@ -206,7 +218,7 @@ function renderShowMoreToggle(
  */
 type EditState = "unknown" | "readonly" | "editable";
 
-export function InspirationSection({ campaignId, compact = false, onUseTranscript, usedVideoId, headerAccessory }: InspirationSectionProps) {
+export function InspirationSection({ campaignId, compact = false, onUseTranscript, usedVideoId, headerAccessory, canAddSource = true }: InspirationSectionProps) {
   const [expanded, setExpanded] = useState(true);
   // Read-only "View as" signal — carried on GET /api/campaigns/[id]/inspiration
   // (cookie-presence parity with the middleware's mutation block) now that the
@@ -538,8 +550,22 @@ export function InspirationSection({ campaignId, compact = false, onUseTranscrip
                   its POST /api/campaigns/[id]/inspiration is mutation-blocked at
                   the middleware, so showing it would be a dead-end live-looking
                   UI (codex FINAL F5). Signal: the inspiration GET's readOnly
-                  flag (fail-closed tri-state above). */}
-              {!readOnly && (
+                  flag (fail-closed tri-state above). Also hidden when
+                  `canAddSource` is false — adding is server-gated on Pro
+                  (POST requireProUser); an account without it would 403. */}
+              {!readOnly && !canAddSource && (
+                <p className="text-xs text-themed/50">
+                  Adding a tracked competitor needs Pro.{" "}
+                  <a
+                    href="/pricing"
+                    className="text-[var(--color-primary)] hover:text-[var(--color-primary-hover)]"
+                  >
+                    Upgrade to Pro or Max
+                  </a>{" "}
+                  to add more. You can still remove what is already tracked below.
+                </p>
+              )}
+              {!readOnly && canAddSource && (
                 <>
                   <div className="flex items-center gap-2">
                     <input
@@ -617,7 +643,9 @@ export function InspirationSection({ campaignId, compact = false, onUseTranscrip
                         // POST, equally mutation-blocked).
                         onDelete: readOnly ? undefined : handleDeleteSource,
                         retryingSourceId,
-                        onRetry: readOnly ? undefined : handleRetrySource,
+                        // Retry re-triggers a scrape (RapidAPI spend) — same
+                        // gate as Add, not the same gate as Delete.
+                        onRetry: readOnly || !canAddSource ? undefined : handleRetrySource,
                       }),
                     )}
                     {renderShowMoreToggle(

@@ -330,6 +330,132 @@ describe("⛳ SOMETHING CAN FINALLY SET A CAMPAIGN TO BOOSTED", () => {
   });
 });
 
+describe("⛳ THE TRIAL CAP (owner, 2026-08-14: \"cap it to 1 boosted for trial\")", () => {
+  // A trial-funded account: seeded like a real trial row (future trialEndsAt,
+  // no real subscription) and NEVER funded via `grantCycleCredits` — a trial
+  // holds no CreditAccount at all (owner, 2026-08-13). `creditMetered: false`
+  // is what the boost route resolves via `requireCreatorWithPlan()` for
+  // exactly this shape.
+  function seedTrialUser(id: string, now: Date) {
+    fp.seedUser({
+      id,
+      plan: "MAX",
+      createdAt: ANCHOR_15,
+      trialEndsAt: new Date(now.getTime() + 5 * 24 * 60 * 60 * 1000),
+      stripeSubscriptionId: null,
+    });
+  }
+
+  it("the FIRST boost is INCLUDED — the cap does not remove the promised auto-warmup capability", async () => {
+    seedTrialUser("u1", MID_CYCLE);
+    fp.seedCampaign({ id: "c1", userId: "u1" });
+
+    const res = await boostCampaign({
+      userId: "u1",
+      plan: "MAX",
+      campaignId: "c1",
+      now: MID_CYCLE,
+      creditMetered: false,
+    });
+
+    expect(res).toMatchObject({ ok: true, chargedCredits: 0, withinInclusion: true });
+    expect(fulfilmentOf("c1")).toBe("BOOSTED");
+  });
+
+  it("⛔ the SECOND boost is REFUSED with TRIAL_BOOST_CAP — never silently free, never a crash on the missing CreditAccount", async () => {
+    seedTrialUser("u1", MID_CYCLE);
+    fp.seedCampaign({ id: "c1", userId: "u1" });
+    fp.seedCampaign({ id: "c2", userId: "u1" });
+    await boostCampaign({
+      userId: "u1",
+      plan: "MAX",
+      campaignId: "c1",
+      now: MID_CYCLE,
+      creditMetered: false,
+    });
+
+    const res = await boostCampaign({
+      userId: "u1",
+      plan: "MAX",
+      campaignId: "c2",
+      now: MID_CYCLE,
+      creditMetered: false,
+    });
+
+    expect(res).toMatchObject({ ok: false, reason: "TRIAL_BOOST_CAP" });
+    expect(fulfilmentOf("c2")).toBe("NORMAL");
+    // The refusal never reached debitCreditsInTx — no ledger entry, no account.
+    expect(boostChargeEntries()).toHaveLength(0);
+    expect(await balanceOf("u1")).toBeNull();
+  });
+
+  it("a genuinely paying MAX account (creditMetered: true) is UNCAPPED — still gets all 3", async () => {
+    await fundCreator("u1", "MAX", MID_CYCLE);
+    for (const id of ["c1", "c2", "c3"]) fp.seedCampaign({ id, userId: "u1" });
+
+    const charged: boolean[] = [];
+    for (const id of ["c1", "c2", "c3"]) {
+      const res = await boostCampaign({
+        userId: "u1",
+        plan: "MAX",
+        campaignId: id,
+        now: new Date(MID_CYCLE.getTime() + charged.length * 1000),
+        creditMetered: true,
+      });
+      charged.push(res.ok && res.chargedCredits === 0);
+    }
+
+    expect(charged).toEqual([true, true, true]);
+  });
+
+  it("⛳ GRANDFATHERING — a trial account that already holds 2 boosted campaigns from BEFORE the cap keeps them, un-touched", async () => {
+    // Simulates the pre-2026-08-14 state directly (not via boostCampaign,
+    // which now refuses a 2nd trial boost): two campaigns already BOOSTED.
+    seedTrialUser("u1", MID_CYCLE);
+    fp.seedCampaign({
+      id: "c1",
+      userId: "u1",
+      fulfilment: "BOOSTED",
+      boostedAt: new Date(MID_CYCLE.getTime() - 2000),
+    });
+    fp.seedCampaign({
+      id: "c2",
+      userId: "u1",
+      fulfilment: "BOOSTED",
+      boostedAt: new Date(MID_CYCLE.getTime() - 1000),
+    });
+
+    // A re-submit of the SAME (already-boosted) campaign — the only path a UI
+    // double-click or a stale tab can reach — must stay idempotent: no charge,
+    // no un-boost, campaign still BOOSTED. It is honest that c2 no longer
+    // reads as "within inclusion" (only 1 of the 2 is), but that is reporting,
+    // not an un-boost.
+    const again = await boostCampaign({
+      userId: "u1",
+      plan: "MAX",
+      campaignId: "c2",
+      now: MID_CYCLE,
+      creditMetered: false,
+    });
+
+    expect(again).toMatchObject({ ok: true, alreadyBoosted: true, chargedCredits: 0 });
+    expect(fulfilmentOf("c1")).toBe("BOOSTED");
+    expect(fulfilmentOf("c2")).toBe("BOOSTED");
+    expect(boostChargeEntries()).toHaveLength(0);
+
+    // ...and the daily sweep neither charges nor suspends it: a trial account
+    // has no CreditAccount, so the sweep's GRANT-FIRST gate defers it forever
+    // rather than reaching the roster split at all. See sweepOneUser's
+    // grandfathering note.
+    const summary = await runBoostedCampaignCharges({ now: MID_CYCLE });
+    expect(summary.deferred).toBeGreaterThanOrEqual(1);
+    expect(summary.suspended).toBe(0);
+    expect(summary.suspendedIneligible).toBe(0);
+    expect(fulfilmentOf("c1")).toBe("BOOSTED");
+    expect(fulfilmentOf("c2")).toBe("BOOSTED");
+  });
+});
+
 describe("⛳⛳ IDEMPOTENCY — a monthly charge that runs twice is 50 stolen credits", () => {
   it("⛔ A SECOND TICK IN THE SAME PERIOD WRITES NOTHING", async () => {
     // THE test of this unit. Asserted on the BALANCE and the ENTRY COUNT, not

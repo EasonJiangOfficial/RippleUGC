@@ -20,13 +20,22 @@ import { NicheFilterChips, type NicheOption } from "./NicheFilterChips";
  * this page was gated on `isPro`, so a PRO creator saw a locked "Research agent
  * is a Max feature" plate. The owner has since directed that PRO and MAX carry
  * the SAME feature access, and both tiers currently bill at the same legacy
- * $49/mo, so the whole page is now one `isPro` decision.
+ * $49/mo, so the whole page is now one decision.
  *
  * This is the CLIENT half of a pair. Its server twin is
  * app/api/inspiration/ask(/[id])/route.ts, which moved from `requireMaxUser` to
  * `requireProUser` in the same commit. Re-introducing a Max-only branch here
  * without moving that route (or vice versa) is the "enabled button that 403s"
  * bug this repo has already shipped once.
+ *
+ * ⚠️ 2026-08-14 — READS `proFeaturesAvailable`, NOT `isPro || trial.isTrialing`.
+ * That OR used to treat a trial-funded account as Pro because `isPro` is a TIER
+ * membership boolean (a trial resolves to MAX). The server gate moved to
+ * `isProTierFeatureEligible` (lib/plan-entitlement.ts), which additionally
+ * excludes a trial-funded account — the research agent was never one of the
+ * trial's three promised capabilities (auto-posting/auto-warmup/auto-editing).
+ * `proFeaturesAvailable` (GET /api/user/plan, lib/plan.ts getPlanStatus) is that
+ * SAME predicate, computed once server-side — this page must not re-derive it.
  */
 interface PlanState {
   isPro: boolean;
@@ -58,17 +67,18 @@ export function InspirationCreatorsPage() {
   // Shared niche selection — drives all three discovery sections at once.
   const [selectedNiche, setSelectedNiche] = useState<string | null>(null);
 
-  // Fetch plan status to decide gating. Active trial users have full Pro
-  // access (server-side `requireProUser` allows them), so the client gate must
-  // treat `trial.isTrialing` as Pro too — `isPro` alone is only PRO/MAX/ADMIN.
-  // `isMax` is deliberately NOT read: nothing on this page is Max-only.
+  // Fetch plan status to decide gating. `proFeaturesAvailable` is the server's
+  // own isProTierFeatureEligible answer — a trial-funded account is EXCLUDED
+  // (the research agent is not one of the trial's three capabilities), while a
+  // genuinely paying PRO/MAX/ADMIN account is included. `isMax` is deliberately
+  // NOT read: nothing on this page is Max-only.
   useEffect(() => {
     let cancelled = false;
     fetch("/api/user/plan")
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
         if (cancelled) return;
-        const hasAccess = Boolean(data?.isPro || data?.trial?.isTrialing);
+        const hasAccess = Boolean(data?.proFeaturesAvailable);
         setPlan({ isPro: hasAccess, loaded: true });
       })
       .catch(() => {

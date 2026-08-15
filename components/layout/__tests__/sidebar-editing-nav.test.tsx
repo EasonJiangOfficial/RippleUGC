@@ -92,6 +92,10 @@ function stubPlan(plan: string) {
             plan,
             trialUser: false,
             trial: { isTrialing: false, trialExpired: false, daysLeft: 0 },
+            // Genuinely-paying fixtures (never trialing), so this mirrors real
+            // PRO/MAX/ADMIN tier membership — see the note on the equivalent
+            // helper in sidebar-onboarding-lock.test.tsx.
+            proFeaturesAvailable: plan === "PRO" || plan === "MAX" || plan === "ADMIN",
           }),
       });
     }

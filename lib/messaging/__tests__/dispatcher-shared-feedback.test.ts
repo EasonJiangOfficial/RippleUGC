@@ -546,11 +546,23 @@ describe("shared feedback channel — PRO+ plan gate (send-time)", () => {
     expect(discordFeedbackSend).toHaveBeenCalledTimes(1);
   });
 
-  it("an ACTIVE-trial owning brand (effectivePlan MAX) is allowed to send", async () => {
+  // ── INVERTED 2026-08-14 ──────────────────────────────────────────────────
+  // This case used to be "an ACTIVE-trial owning brand (effectivePlan MAX) is
+  // allowed to send" and asserted the OLD contract: an active trial's
+  // effective MAX admitted every PRO-tier feature. Owner ruling: the trial is
+  // "5 videos with auto-posting, auto-warmup and auto-editing" — Discord/Slack
+  // auto-feedback is none of those, so it must be SKIPPED for a trial-funded
+  // brand even though effectivePlan still reads MAX. See
+  // lib/plan-entitlement.ts#isProTierFeatureEligible. The assertion is
+  // inverted, not deleted.
+  it("an ACTIVE-trial owning brand (effectivePlan MAX) is SKIPPED — not part of the 5-video trial (was: allowed)", async () => {
     seedHeldPost("post-trial");
     seedDiscordIntegration({ campaign: { user: { ...PLAN_USER.TRIAL_ACTIVE } } });
-    await reject("post-trial");
-    expect(discordFeedbackSend).toHaveBeenCalledTimes(1);
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const res = await reject("post-trial");
+    expect(res.success).toBe(true);
+    expect(discordFeedbackSend).not.toHaveBeenCalled();
+    warnSpy.mockRestore();
   });
 
   it("a LAPSED-trial owning brand (downgraded to FREE after setup) is skipped", async () => {

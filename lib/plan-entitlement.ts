@@ -32,7 +32,7 @@
 import type { Plan as PrismaPlan } from "@prisma/client";
 
 import { type PlanTier, planTierFromDb } from "@/lib/plan-tiers";
-import { needsTrialDecision } from "@/lib/trial-gate";
+import { isTrialFunded, needsTrialDecision } from "@/lib/trial-gate";
 
 /** The app-level plan union. Aliased so this module reads standalone. */
 export type Plan = PlanTier;
@@ -145,4 +145,37 @@ export const PRO_TIER_PLANS: readonly Plan[] = ["PRO", "MAX", "ADMIN"];
 /** True when an already-resolved effective plan may use a Pro-tier feature. */
 export function isProTierPlan(plan: Plan): boolean {
   return PRO_TIER_PLANS.includes(plan);
+}
+
+/**
+ * ═══ THE TRIAL'S ENTITLEMENT IS THREE CAPABILITIES, NOT A TIER (owner,
+ * 2026-08-14) ════════════════════════════════════════════════════════════════
+ * Verbatim: *"the trial shouldnt give the max capability for seven days...
+ * the trial is changing to posting five videos... with auto-posting, auto-
+ * warm up, and auto editing."*
+ *
+ * `effectivePlan` still resolves an active, undecided trial to `"MAX"` — that
+ * is deliberately UNCHANGED, because auto-posting (every plan), auto-warmup
+ * (the premium/partner rail, PRO+ via `isExternalHandoffPlan`) and auto-
+ * editing (bounded separately by `TRIAL_FREE_EDITS`, not by plan tier at all)
+ * all key off it and must keep working during the trial.
+ *
+ * What resolving to MAX ALSO grants, as a side effect nobody asked for: the
+ * PRO/MAX FEATURE set — Google Drive batch import, the inspiration/research
+ * agent, AI Video Feedback, and Discord/Slack auto-feedback. None of those is
+ * "auto-posting, auto-warmup, or auto-editing", and none was part of the five-
+ * video promise. THIS is the predicate that closes that gap: it answers "is
+ * this account genuinely entitled to the PRO-TIER FEATURE SET", which for a
+ * trial-funded account (see {@link isTrialFunded}) is NO even though
+ * `effectivePlan` says MAX. A real paying PRO/MAX/ADMIN account is unaffected
+ * — `isTrialFunded` is false the moment a real `stripeSubscriptionId` exists.
+ *
+ * ⚠️ DELIBERATELY NOT WIRED INTO `isExternalHandoffPlan` / the boosted-campaign
+ * inclusion / the MAX-only benefit registry — those three ARE (or gate) the
+ * "auto-warmup" promise itself, so narrowing them would break the trial's own
+ * capability rather than the excess around it.
+ */
+export function isProTierFeatureEligible(user: EffectivePlanUser): boolean {
+  if (isTrialFunded(user)) return false;
+  return isProTierPlan(effectivePlan(user));
 }

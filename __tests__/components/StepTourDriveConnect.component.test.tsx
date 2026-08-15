@@ -61,7 +61,10 @@ function installFetch() {
     if (url.includes("/api/user/plan")) {
       return Promise.resolve({
         ok: true,
-        json: () => Promise.resolve({ isPro: true, driveLinked: false }),
+        // A genuinely paying account — `proFeaturesAvailable` (what
+        // StepTour's canConnect now reads, 2026-08-14) is true.
+        json: () =>
+          Promise.resolve({ isPro: true, proFeaturesAvailable: true, driveLinked: false }),
       } as unknown as Response);
     }
     return Promise.resolve({

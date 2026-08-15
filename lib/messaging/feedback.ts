@@ -26,7 +26,7 @@ import { getPublicUrl } from "@/lib/storage";
 import { isBrandSponsoredCampaign } from "@/lib/posts/warmup-gate";
 import {
   effectivePlan,
-  isProTierPlan,
+  isProTierFeatureEligible,
   EFFECTIVE_PLAN_SELECT,
   type EffectivePlanUser,
 } from "@/lib/plan";
@@ -123,11 +123,16 @@ export async function postSharedRejectionFeedback(
       // gate is a brand that can switch the channel on and then never see a
       // message. FREE and LITE still skip, and a lapsed MAX trial still resolves
       // to FREE here and skips — that is the half that must never loosen.
+      //
+      // ⚠️ 2026-08-14 — `isProTierFeatureEligible`, NOT `isProTierPlan(plan)`.
+      // Auto-feedback is not one of the trial's three capabilities, so a
+      // trial-funded brand resolving to MAX must still skip here. See
+      // lib/plan-entitlement.ts.
       const brandUser = integration.campaign?.user;
       const plan = brandUser
         ? effectivePlan(brandUser as EffectivePlanUser)
         : null;
-      if (!plan || !isProTierPlan(plan)) {
+      if (!brandUser || !isProTierFeatureEligible(brandUser as EffectivePlanUser)) {
         console.warn(
           `[messaging/feedback] skipping shared feedback for post ${postId} via ${integration.platform}: owning brand of campaign ${integration.campaignId} is below PRO (plan=${plan ?? "unresolved"})`,
         );

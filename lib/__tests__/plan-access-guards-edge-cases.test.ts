@@ -129,10 +129,34 @@ describe("requireProUser", () => {
     expect(result.error).toBeNull();
   });
 
-  it("allows a FREE user inside an active trial (effective MAX ∈ allowed)", async () => {
+  // ── INVERTED 2026-08-14 ──────────────────────────────────────────────────
+  // This case used to be "allows a FREE user inside an active trial (effective
+  // MAX ∈ allowed)". Owner ruling: the trial is "5 videos with auto-posting,
+  // auto-warmup and auto-editing" — the PRO-tier FEATURE set requireProUser
+  // gates (Drive import, inspiration/research agent, …) was never part of that
+  // promise. requirePlanAccess (lib/plan.ts) now also refuses a trial-funded
+  // account even though `allowedPlans` admits its effective MAX — see
+  // lib/plan-entitlement.ts#isProTierFeatureEligible. Inverted, not deleted.
+  it("BLOCKS a trial-funded user (effective MAX, no subscription) — not part of the 5-video trial (was: allowed)", async () => {
     mockUserFindUnique.mockResolvedValue({
       plan: "FREE",
       trialEndsAt: new Date(Date.now() + 60_000),
+      stripeSubscriptionId: null,
+      trialDecisionMade: false,
+    });
+
+    const result = await requireProUser();
+
+    expect(result.userId).toBeNull();
+    expect(result.error?.status).toBe(403);
+  });
+
+  it("still allows a paying subscriber even with a stray future trialEndsAt (a real sub always wins)", async () => {
+    mockUserFindUnique.mockResolvedValue({
+      plan: "PRO",
+      trialEndsAt: new Date(Date.now() + 60_000),
+      stripeSubscriptionId: "sub_live123",
+      trialDecisionMade: true,
     });
 
     const result = await requireProUser();
@@ -294,11 +318,29 @@ describe("redirectIfNotPro / redirectIfNotMax", () => {
     await expectRedirect(redirectIfNotMax, "/billing");
   });
 
-  it("does NOT redirect an active-trial FREE user (effective MAX) on a MAX-gated page", async () => {
+  // ── INVERTED 2026-08-14 ──────────────────────────────────────────────────
+  // Was "does NOT redirect an active-trial FREE user (effective MAX) on a
+  // MAX-gated page". `redirectIfMissingAccess` now also refuses a trial-
+  // funded user — see the matching requireProUser inversion above and
+  // lib/plan-entitlement.ts#isProTierFeatureEligible.
+  it("redirects a trial-funded user (effective MAX, no subscription) to /billing on a MAX-gated page (was: no redirect)", async () => {
     mockGetServerSession.mockResolvedValue({ user: { id: "u1" } });
     mockUserFindUnique.mockResolvedValue({
       plan: "FREE",
       trialEndsAt: new Date(Date.now() + 60_000),
+      stripeSubscriptionId: null,
+      trialDecisionMade: false,
+    });
+    await expectRedirect(redirectIfNotMax, "/billing");
+  });
+
+  it("does NOT redirect a paying subscriber even with a stray future trialEndsAt", async () => {
+    mockGetServerSession.mockResolvedValue({ user: { id: "u1" } });
+    mockUserFindUnique.mockResolvedValue({
+      plan: "MAX",
+      trialEndsAt: new Date(Date.now() + 60_000),
+      stripeSubscriptionId: "sub_live123",
+      trialDecisionMade: true,
     });
 
     await expect(redirectIfNotMax()).resolves.toBeUndefined();

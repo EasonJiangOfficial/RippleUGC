@@ -81,8 +81,18 @@ describe("evaluateDriveWatchPlan — allowed tiers (PRO+)", () => {
     };
     expect(evaluateDriveWatchPlan(admin)).toEqual({ allowed: true, plan: "ADMIN" });
   });
+});
 
-  it("allows a MAX owner on an ACTIVE trial (trial counts while live)", () => {
+describe("evaluateDriveWatchPlan — trial-funded (not entitled to the PRO/MAX feature set)", () => {
+  // ── INVERTED 2026-08-14 ──────────────────────────────────────────────────
+  // This case used to be "allows a MAX owner on an ACTIVE trial (trial counts
+  // while live)" and asserted the OLD contract: an active trial's effective
+  // MAX admitted every PRO-tier feature. Owner ruling: the trial is "5 videos
+  // with auto-posting, auto-warmup and auto-editing" — Drive batch import is
+  // none of those, so it must be refused during an active trial even though
+  // `effectivePlan` still resolves MAX (see lib/plan-entitlement.ts's
+  // isProTierFeatureEligible). The assertion is inverted, not deleted.
+  it("SKIPS a MAX owner on an ACTIVE trial as trial-not-entitled (was: allowed)", () => {
     // Registration shape: plan=MAX, future trial, no sub, no decision → MAX.
     const activeTrial: EffectivePlanUser = {
       plan: "MAX",
@@ -91,6 +101,22 @@ describe("evaluateDriveWatchPlan — allowed tiers (PRO+)", () => {
       trialDecisionMade: false,
     };
     expect(evaluateDriveWatchPlan(activeTrial)).toEqual({
+      allowed: false,
+      reason: "trial-not-entitled",
+      plan: "MAX",
+    });
+  });
+
+  it("still allows a paid MAX owner even if a stale trialEndsAt is in the future", () => {
+    // A real subscription always wins — isTrialFunded is false the moment
+    // stripeSubscriptionId is truthy, regardless of trialEndsAt.
+    const paidWithStaleTrialDate: EffectivePlanUser = {
+      plan: "MAX",
+      trialEndsAt: future(),
+      stripeSubscriptionId: "sub_live123",
+      trialDecisionMade: true,
+    };
+    expect(evaluateDriveWatchPlan(paidWithStaleTrialDate)).toEqual({
       allowed: true,
       plan: "MAX",
     });

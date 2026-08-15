@@ -23,7 +23,7 @@ import {
 } from "@/lib/plan";
 import { SAPIENT_FEEDBACK_ENABLED } from "@/lib/feature-flags";
 import type { Plan } from "@/lib/plan-features";
-import { isProTierPlan } from "@/lib/plan";
+import { isProTierFeatureEligible } from "@/lib/plan";
 
 /** Monthly scan cap by effective plan (ADMIN unlimited). */
 export const SAPIENT_MONTHLY_SCAN_CAP = 10;
@@ -75,7 +75,13 @@ export async function requireSapientAccess(): Promise<SapientAccess> {
   // must never loosen. (ULTRA was listed here as "above MAX" until spec Q17
   // deleted it; such a row now resolves to MAX and is admitted by the MAX entry
   // of PRO_TIER_PLANS, which is the correct reason.)
-  if (!isAdmin && !isProTierPlan(plan)) {
+  //
+  // ⚠️ `isProTierFeatureEligible`, NOT `isProTierPlan(plan)` (2026-08-14). AI
+  // Video Feedback is not one of the trial's three capabilities (auto-posting,
+  // auto-warmup, auto-editing), so a trial-funded account resolving to MAX
+  // must still be refused here even though `plan` reads MAX. See
+  // lib/plan-entitlement.ts's docblock on isProTierFeatureEligible.
+  if (!isAdmin && !isProTierFeatureEligible(user as EffectivePlanUser)) {
     return deny(403, "Video Feedback is a Pro and Max feature.", {
       upgrade: true,
     });

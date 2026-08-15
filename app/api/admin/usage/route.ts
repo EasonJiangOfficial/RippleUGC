@@ -16,6 +16,7 @@ import {
   BOOSTED_CAMPAIGN_WHERE,
   boostedCampaignUsage,
 } from "@/lib/plan/boosted-campaigns";
+import { isCreditMeteredUser } from "@/lib/credits/plans";
 import { prisma } from "@/lib/prisma";
 
 const VALID_RANGES = new Set(["7", "30", "90"]);
@@ -133,6 +134,26 @@ async function fetchBoostedCampaignCost(): Promise<BoostedCampaignRollup> {
     const planById = new Map(
       users.map((u) => [u.id, effectivePlan(u as EffectivePlanUser)] as const),
     );
+    // ⚠️ NEW 2026-08-14 — a trial-funded MAX is capped at
+    // TRIAL_BOOSTED_CAMPAIGN_CAP (1), not the tier's normal 3. Without this the
+    // roll-up UNDER-reports exposure for exactly the population this cap was
+    // added to close: a trial account with 2-3 legacy boosted campaigns would
+    // read as fully "entitled" (0 unbilled cost) instead of showing the real,
+    // grandfathered overage — see boosted-campaign-billing.ts's sweepOneUser
+    // grandfathering note for why those campaigns are not auto-suspended.
+    const creditMeteredById = new Map(
+      users.map(
+        (u) =>
+          [
+            u.id,
+            isCreditMeteredUser({
+              plan: planById.get(u.id)!,
+              trialEndsAt: u.trialEndsAt,
+              stripeSubscriptionId: u.stripeSubscriptionId,
+            }),
+          ] as const,
+      ),
+    );
 
     let boostedCampaigns = 0;
     let entitledCampaigns = 0;
@@ -144,7 +165,12 @@ async function fetchBoostedCampaignCost(): Promise<BoostedCampaignRollup> {
       // A boosted campaign whose owner row vanished mid-query still COSTS money
       // at the partner, so it is counted as pure overage rather than skipped.
       const usage = plan
-        ? boostedCampaignUsage(plan, row._count._all)
+        ? boostedCampaignUsage(
+            plan,
+            row._count._all,
+            0,
+            creditMeteredById.get(row.userId) ?? true,
+          )
         : {
             entitledCount: 0,
             overageCount: row._count._all,
