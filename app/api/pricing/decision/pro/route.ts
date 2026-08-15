@@ -15,6 +15,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { requireSession } from "@/lib/session";
+import { guardAdminImpersonation } from "@/lib/admin/impersonation";
+import { isRealStripeSubscriptionId } from "@/lib/plan";
 import { prisma } from "@/lib/prisma";
 import { stripe, PLANS } from "@/lib/stripe";
 import { getOrCreateStripeCustomer } from "@/lib/stripe-customer";
@@ -27,6 +29,15 @@ const schema = z.object({
 export async function POST(req: NextRequest) {
   const { userId, error } = await requireSession();
   if (error) return error;
+
+  // GUARDRAIL: this opens a Stripe Checkout session — a billing mutation — so it
+  // is blocked while an admin is logged in as this account (admin act-as).
+  // `guardAdminImpersonation`'s own docblock already lists "Stripe billing
+  // mutations (checkout / portal / trial-decision downgrade)" as covered;
+  // /api/stripe/checkout and /api/pricing/decision/free called it and the three
+  // trial-decision CHECKOUT routes silently did not.
+  const guarded = await guardAdminImpersonation();
+  if (guarded) return guarded;
 
   let body: unknown;
   try {
@@ -55,7 +66,12 @@ export async function POST(req: NextRequest) {
 
   // Already a paying subscriber — nothing to check out. Clear any lingering
   // gate flag so the client can route them back into the app.
-  if (user.stripeSubscriptionId && user.stripeSubscriptionId.startsWith("sub_")) {
+  // ONE authority for "already holds a real Stripe subscription" —
+  // `isRealStripeSubscriptionId` (lib/plan.ts), shared with the max/free
+  // routes. It was three hand-rolled `sub_` prefix checks, and the max copy
+  // had drifted into also AND-ing a raw plan name, which double-billed a
+  // paying PRO subscriber. One call site each, no room to drift again.
+  if (isRealStripeSubscriptionId(user.stripeSubscriptionId)) {
     if (!user.trialDecisionMade) {
       await prisma.user.update({
         where: { id: userId! },

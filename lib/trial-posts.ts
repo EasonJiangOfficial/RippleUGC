@@ -96,19 +96,94 @@ export const TRIAL_COUNTED_POST_STATUSES = [
 ] as const satisfies readonly PostStatus[];
 
 /**
- * How many posts this creator has ACTUALLY POSTED.
+ * When this account's trial STARTED, or `null` if nothing stamped a start.
  *
- * ⚠️ LIFETIME-PER-ACCOUNT, WITH NO TIME WINDOW — the same shape, and the same
- * reasoning, as the edit cap in lib/editor/trial-subsidy.ts. A window would
- * need a start, and the only derivable one is `trialEndsAt - TRIAL_DURATION_MS`
- * from `@/lib/stripe`, which drags the Stripe SDK across the worker boundary;
- * worse, `trialEndsAt` is MUTABLE (`lib/connected-account/trial-restore.ts`
- * rewrites it), so a window would hand a used-up account a fresh five every
- * time an operator restored it.
+ * `User.creatorTrialGrantedAt` is written in the SAME update as `trialEndsAt`
+ * by every deliberate grant — `scripts/migrate-pre-v2-users-to-trial.ts`, the
+ * `decideCreatorTrialGrant` callers, and the anti-recycle burn in
+ * `lib/connected-account/trial-fingerprint.ts` — so it is the only durable
+ * "the trial begins here" marker on the row.
  *
- * Only ever consulted for accounts that are actually trialing — `isTrialFunded`
+ * ⚠️ IT IS THE ANCHOR PRECISELY BECAUSE `trialEndsAt` IS NOT. The old header
+ * here rejected a window because the only derivable start was
+ * `trialEndsAt - TRIAL_DURATION_MS`, which drags the Stripe SDK across the
+ * worker boundary AND is MUTABLE (`lib/connected-account/trial-restore.ts`
+ * rewrites `trialEndsAt`, which would have handed a used-up account a fresh
+ * five on every operator restore). `creatorTrialGrantedAt` has neither problem:
+ * it is a plain column on `User`, and `trial-restore.ts` deliberately never
+ * writes it (pinned by its own test, "restore NEVER writes/resets
+ * creatorTrialGrantedAt").
+ */
+async function trialWindowStart(
+  userId: string,
+  client: PrismaTx,
+): Promise<Date | null> {
+  const user = await client.user.findUnique({
+    where: { id: userId },
+    select: { creatorTrialGrantedAt: true },
+  });
+  return user?.creatorTrialGrantedAt ?? null;
+}
+
+/**
+ * How many posts this creator has ACTUALLY POSTED **since their trial was
+ * granted**.
+ *
+ * ═══ ⚠️ THIS WAS A LIFETIME COUNT, AND IT WAS A LAUNCH BLOCKER ═════════════
+ * It counted every settled `ScheduledPost` the account had ever produced. At V2
+ * cutover `scripts/migrate-pre-v2-users-to-trial.ts` grants every pre-V2 user a
+ * fresh creator trial — so a creator who had been posting for a year logged in,
+ * this meter read their year of history, `needsTrialDecision` fired on the
+ * USAGE trigger instantly, and they were walled at `/pricing/decide` and told
+ * the false line "you have used your 5". It hit the most loyal users hardest:
+ * the more they had used Ripple, the more certainly they were locked out.
+ *
+ * The count is therefore scoped to `createdAt >= creatorTrialGrantedAt`.
+ *
+ * ═══ WHY `createdAt`, AND NOT ANY OTHER DATE ON THE ROW ════════════════════
+ * `ScheduledPost` has no `publishedAt`. Of what it does have:
+ *   · `updatedAt` is bumped by ANY write, so one touch on a legacy row after
+ *     cutover would silently re-enter the window and burn a trial slot.
+ *   · `scheduledAt` is user-settable and can be backdated at will.
+ *   · `createdAt` is `@default(now())` and never rewritten — monotone and
+ *     un-gameable, and a pre-migration row can never satisfy it.
+ * The one slack case is a post created just BEFORE the grant that publishes
+ * just after: it is free. That errs toward the creator at a cutover, which is
+ * the only direction this bug may ever be wrong in again.
+ *
+ * ═══ ⚠️ THE NULL CASE: NO MARKER ⇒ COUNT THE WHOLE LIFETIME (UNCHANGED) ════
+ * Decided from what the surrounding code already does, not invented here.
+ * `creatorTrialGrantedAt` is null on exactly ONE population that also has a
+ * trial: a FRESH SIGNUP. `app/api/auth/register/route.ts` and `lib/auth.ts`
+ * both write `trialEndsAt` in the row-creation write and never touch the
+ * marker. For such a row the account's entire history IS its trial window, so
+ * lifetime and since-grant are the same number — null keeps today's behaviour
+ * for the only cohort that has null, and changes nothing else. Every row that
+ * acquires a trial LATER (and therefore may hold pre-trial history) stamps the
+ * marker in the same write that sets `trialEndsAt`.
+ *
+ * The two alternatives are both worse, and both are real damage:
+ *   · null ⇒ "no window, unlimited trial" would let every new signup post
+ *     forever for free — it removes the budget from the exact cohort it exists
+ *     for.
+ *   · null ⇒ "exhausted" would wall every new signup on day 0 — the same
+ *     lockout this fix exists to remove, moved to a different cohort.
+ * A missing user row resolves the same way, for the same reason: falling back
+ * to the pre-existing behaviour can never make the meter read HIGHER than it
+ * did before this change, so this fix cannot itself lock anybody out.
+ *
+ * Still only consulted for accounts that are actually trialing — `isTrialFunded`
  * / `needsTrialDecision` gate on `trialEndsAt` first — so a long-lived paying
  * account's thousands of posts are counted by nobody.
+ *
+ * ⚠️ THE TIME BOUND IS UNTOUCHED. The trial ends on 5 posts **OR** expiry,
+ * whichever comes first, and the two are independent: this narrows only the
+ * USAGE trigger's input (`lib/trial-gate.ts:188`), never the TIME trigger
+ * (`:191`), so a migrated user gets a real 5 posts AND a real 7-day clock.
+ *
+ * ponytail: the window is read with a second single-row lookup rather than
+ * plumbed through every caller — same client, so a caller's transaction still
+ * sees one snapshot. If the extra PK read ever matters, pass the date in.
  *
  * @param client pass the caller's transaction when one is open, so the count
  *   and whatever it gates see one snapshot.
@@ -117,10 +192,13 @@ export async function countTrialPostsPublished(
   userId: string,
   client: PrismaTx = prisma,
 ): Promise<number> {
+  const since = await trialWindowStart(userId, client);
   return client.scheduledPost.count({
     where: {
       userId,
       status: { in: [...TRIAL_COUNTED_POST_STATUSES] },
+      // Spread, not `createdAt: undefined` — the null case must send NO filter.
+      ...(since ? { createdAt: { gte: since } } : {}),
     },
   });
 }

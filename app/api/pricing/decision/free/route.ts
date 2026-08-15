@@ -12,13 +12,23 @@
  * ended must be able to say "no thanks" without being trapped behind the
  * `/pricing/decide` gate forever.
  *
- * So the route's BEHAVIOUR is unchanged (it writes plan=FREE, records the
- * decision, cancels any Stripe sub, disables auto-warmup) and only its MEANING
- * moved: it is no longer "downgrade me to the Free product", it is "record that
- * I declined". FREE means no active subscription, which means no access —
- * exactly what a lapsed trial already resolved to before today. This is the
- * same terminal state a non-payer reaches on their own; there is no new path
- * and no migration of anybody.
+ * So the route's BEHAVIOUR is unchanged (it writes plan=FREE and records the
+ * decision) and only its MEANING moved: it is no longer "downgrade me to the
+ * Free product", it is "record that I declined". FREE means no active
+ * subscription, which means no access — exactly what a lapsed trial already
+ * resolved to before today. This is the same terminal state a non-payer reaches
+ * on their own; there is no new path and no migration of anybody.
+ *
+ * ═══ IT HAS NO IN-APP CALLER, AND IS STILL NOT DEAD ════════════════════════
+ * The decline link was removed from /pricing/decide (owner, 2026-08-11 — see
+ * that page's own header), so a tree-wide grep finds no `fetch()` of this path:
+ * the only two hits under app/ are a COMMENT in app/pricing/decide/page.tsx and
+ * a stale string assertion in app/__tests__/landing-pricing-lite-tier.test.ts
+ * that passes off that comment. Deleting the route was still the wrong call:
+ * it is a live, session-authenticated POST endpoint, so "no caller in our UI"
+ * is not "unreachable" — it is "reachable only by people we are not looking
+ * at". An unguarded billing mutation with no UI in front of it is the more
+ * dangerous shape, not the safer one. It is guarded below instead.
  *
  * ⚠️ DO NOT re-point this at LITE as an "auto-enrol the decliner" convenience.
  * That would charge a card the owner's decision says is never charged
@@ -41,7 +51,7 @@ import {
   isVaManagedCreator,
 } from "@/lib/va/managed-creator";
 import { needsTrialDecision } from "@/lib/trial-gate";
-import { cancelStripeSubscription, isRealStripeSubscriptionId } from "@/lib/plan";
+import { isRealStripeSubscriptionId } from "@/lib/plan";
 import { demoteUltraDriveFolders } from "@/lib/drive/demote-ultra-folders";
 import { routeHandler } from "@/lib/api/json-boundary";
 
@@ -93,6 +103,34 @@ async function postHandler() {
     );
   }
 
+  // ⚠️ A REAL STRIPE SUBSCRIPTION IS REFUSED OUTRIGHT — BEFORE ANY MUTATION.
+  //
+  // This is the header's "must not strip Pro from a paying user", enforced
+  // instead of stated. The check BELOW cannot do it: it is guarded by
+  // `!user.trialDecisionMade`, and a user who CONVERTED to a paid plan has
+  // `trialDecisionMade = true` — so the whole condition was false, a live
+  // customer fell straight through, and the route cancelled their subscription,
+  // set them FREE, and left `needsFreePlanUpgrade` walling them at
+  // /pricing/decide. It hit precisely the people who had already paid.
+  //
+  // Nothing legitimate is lost: `needsTrialDecision` returns false for ANY
+  // truthy `stripeSubscriptionId`, so a real subscriber is never owed a trial
+  // decision in the first place — there is no path where a `sub_…` holder
+  // should be declining one here. Cancelling belongs to the billing surfaces
+  // (the Stripe portal / the webhook), which is why the local
+  // `cancelStripeSubscription` call this replaces is gone rather than merely
+  // unreachable: an irreversible cancellation must not sit behind a guard one
+  // future edit could re-open.
+  if (isRealStripeSubscriptionId(user.stripeSubscriptionId)) {
+    return NextResponse.json(
+      {
+        error:
+          "You have an active subscription. Manage or cancel it from billing — this page can't change a paid plan.",
+      },
+      { status: 409 },
+    );
+  }
+
   // Idempotent: a user who already decided just gets a no-op success.
   if (!user.trialDecisionMade && !needsTrialDecision(user)) {
     // Not actually due a decision (e.g. trial still active, or a paid
@@ -101,10 +139,6 @@ async function postHandler() {
       { error: "No pending trial decision for this account." },
       { status: 409 },
     );
-  }
-
-  if (isRealStripeSubscriptionId(user.stripeSubscriptionId)) {
-    await cancelStripeSubscription(userId!);
   }
 
   // MANAGED → FREE is a fail-closed trigger: in the SAME transaction as the plan

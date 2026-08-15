@@ -17,7 +17,12 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const { prismaMock } = vi.hoisted(() => ({
-  prismaMock: { scheduledPost: { count: vi.fn() } },
+  prismaMock: {
+    scheduledPost: { count: vi.fn() },
+    // The trial WINDOW comes from `User.creatorTrialGrantedAt`, so the counter
+    // reads one column off the user row before it counts.
+    user: { findUnique: vi.fn() },
+  },
 }));
 vi.mock("@/lib/prisma", () => ({ prisma: prismaMock }));
 
@@ -36,9 +41,32 @@ const trialing = (trialPostsPublished: number) => ({
   trialPostsPublished,
 });
 
+/**
+ * A `scheduledPost.count` double that actually HONOURS the where clause, so a
+ * window test proves behaviour instead of asserting query shape.
+ */
+interface FakePost {
+  status: string;
+  createdAt: Date;
+}
+function countingOver(rows: readonly FakePost[]) {
+  return async (args: {
+    where: { status: { in: string[] }; createdAt?: { gte: Date } };
+  }) =>
+    rows.filter(
+      (r) =>
+        args.where.status.in.includes(r.status) &&
+        (!args.where.createdAt ||
+          r.createdAt.getTime() >= args.where.createdAt.gte.getTime()),
+    ).length;
+}
+
 beforeEach(() => {
   vi.clearAllMocks();
   prismaMock.scheduledPost.count.mockResolvedValue(0);
+  // Default: no grant marker — see the null-case suite below for why that
+  // deliberately means "count the whole lifetime".
+  prismaMock.user.findUnique.mockResolvedValue({ creatorTrialGrantedAt: null });
 });
 
 describe("the counted status set IS the definition", () => {
@@ -76,13 +104,22 @@ describe("the counted status set IS the definition", () => {
 
   it("uses the caller's transaction when one is passed", async () => {
     // So the count and whatever it gates read one snapshot.
-    const tx = { scheduledPost: { count: vi.fn().mockResolvedValue(3) } };
+    const tx = {
+      scheduledPost: { count: vi.fn().mockResolvedValue(3) },
+      // The window lookup rides the SAME client, or the count and the grant
+      // marker could be read from two different snapshots.
+      user: {
+        findUnique: vi.fn().mockResolvedValue({ creatorTrialGrantedAt: null }),
+      },
+    };
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const n = await countTrialPostsPublished("u1", tx as any);
 
     expect(n).toBe(3);
     expect(tx.scheduledPost.count).toHaveBeenCalledTimes(1);
+    expect(tx.user.findUnique).toHaveBeenCalledTimes(1);
     expect(prismaMock.scheduledPost.count).not.toHaveBeenCalled();
+    expect(prismaMock.user.findUnique).not.toHaveBeenCalled();
   });
 });
 
@@ -138,5 +175,178 @@ describe("the gate fires on posts that WENT OUT, and only those", () => {
     expect([...TRIAL_COUNTED_POST_STATUSES]).toEqual(
       expect.arrayContaining(["PUBLISHED", "PARTIALLY_PUBLISHED"]),
     );
+  });
+});
+
+/**
+ * ═══ BLOCKER 1 — THE LEGACY-MIGRATION LOCKOUT ══════════════════════════════
+ *
+ * `countTrialPostsPublished` used to count PUBLISHED rows for the LIFETIME of
+ * the account. `scripts/migrate-pre-v2-users-to-trial.ts` hands every pre-V2
+ * user a fresh creator trial at cutover — so a creator who has been posting for
+ * a year logged in, the meter read "you have used your 5" off a year of history
+ * they were never charged for, and they were walled at /pricing/decide on the
+ * spot. The more loyal the user, the more certainly they were locked out.
+ *
+ * The count is now scoped to `User.creatorTrialGrantedAt`, the timestamp the
+ * migration (and every other trial grant) stamps in the same write as
+ * `trialEndsAt`.
+ */
+describe("BLOCKER 1 REGRESSION — the legacy migration must not hand out a dead trial", () => {
+  const GRANTED_AT = new Date("2026-08-14T00:00:00.000Z");
+  const dayBefore = (n: number) =>
+    new Date(GRANTED_AT.getTime() - n * 86_400_000);
+  const dayAfter = (n: number) =>
+    new Date(GRANTED_AT.getTime() + n * 86_400_000);
+
+  it("a user with 7 PRE-MIGRATION published posts and a trial granted today has consumed 0, not 7", async () => {
+    prismaMock.user.findUnique.mockResolvedValue({
+      creatorTrialGrantedAt: GRANTED_AT,
+    });
+    prismaMock.scheduledPost.count.mockImplementation(
+      countingOver(
+        // A year of loyal use, every one of them published long before cutover.
+        Array.from({ length: 7 }, (_, i) => ({
+          status: "PUBLISHED",
+          createdAt: dayBefore(300 - i * 10),
+        })),
+      ),
+    );
+
+    const used = await countTrialPostsPublished("legacy-loyal-user");
+
+    expect(used).toBe(0);
+    // …and therefore the gate stays SHUT: they are not walled on login.
+    expect(needsTrialDecision(trialing(used))).toBe(false);
+  });
+
+  it("posts published AFTER the grant DO count — the window narrows, it does not blank the meter", async () => {
+    prismaMock.user.findUnique.mockResolvedValue({
+      creatorTrialGrantedAt: GRANTED_AT,
+    });
+    prismaMock.scheduledPost.count.mockImplementation(
+      countingOver([
+        { status: "PUBLISHED", createdAt: dayBefore(200) },
+        { status: "PUBLISHED", createdAt: dayBefore(1) },
+        { status: "PUBLISHED", createdAt: GRANTED_AT },
+        { status: "PARTIALLY_PUBLISHED", createdAt: dayAfter(1) },
+        { status: "FAILED", createdAt: dayAfter(2) },
+      ]),
+    );
+
+    // The two in-window settled rows, and only those.
+    expect(await countTrialPostsPublished("migrated-user")).toBe(2);
+  });
+
+  it("a migrated user gets a REAL five posts: four in-window publishes do not gate, the fifth does", async () => {
+    prismaMock.user.findUnique.mockResolvedValue({
+      creatorTrialGrantedAt: GRANTED_AT,
+    });
+    const inWindow = (n: number) =>
+      Array.from({ length: n }, (_, i) => ({
+        status: "PUBLISHED",
+        createdAt: dayAfter(i + 1),
+      }));
+
+    prismaMock.scheduledPost.count.mockImplementation(
+      countingOver([...inWindow(4), { status: "PUBLISHED", createdAt: dayBefore(90) }]),
+    );
+    expect(needsTrialDecision(trialing(await countTrialPostsPublished("m")))).toBe(false);
+
+    prismaMock.scheduledPost.count.mockImplementation(countingOver(inWindow(5)));
+    expect(needsTrialDecision(trialing(await countTrialPostsPublished("m")))).toBe(true);
+  });
+
+  it("the query is scoped by an IMMUTABLE column — createdAt, never updatedAt", async () => {
+    // `updatedAt` is bumped by any write, so a legacy row touched once after
+    // cutover would silently re-enter the window and burn a slot. `scheduledAt`
+    // is user-settable. `createdAt` is the only monotone, un-gameable anchor,
+    // and a pre-migration row can never satisfy it.
+    prismaMock.user.findUnique.mockResolvedValue({
+      creatorTrialGrantedAt: GRANTED_AT,
+    });
+    await countTrialPostsPublished("u1");
+
+    const where = prismaMock.scheduledPost.count.mock.calls[0][0].where;
+    expect(where).toEqual({
+      userId: "u1",
+      status: { in: [...TRIAL_COUNTED_POST_STATUSES] },
+      createdAt: { gte: GRANTED_AT },
+    });
+  });
+});
+
+/**
+ * ═══ THE NULL CASE, DECIDED EXPLICITLY ═════════════════════════════════════
+ * `creatorTrialGrantedAt == null` COUNTS THE WHOLE LIFETIME (unchanged
+ * behaviour). See the docblock on `countTrialPostsPublished` for the reasoning;
+ * these assertions pin both halves of it.
+ */
+describe("null creatorTrialGrantedAt — counts the lifetime, and that is the correct answer", () => {
+  it("counts every settled post when the marker is null", async () => {
+    prismaMock.user.findUnique.mockResolvedValue({
+      creatorTrialGrantedAt: null,
+    });
+    prismaMock.scheduledPost.count.mockImplementation(
+      countingOver([
+        { status: "PUBLISHED", createdAt: new Date("2025-01-01") },
+        { status: "PUBLISHED", createdAt: new Date("2026-08-01") },
+        { status: "PARTIALLY_PUBLISHED", createdAt: new Date("2026-08-14") },
+        { status: "SCHEDULED", createdAt: new Date("2026-08-14") },
+      ]),
+    );
+
+    expect(await countTrialPostsPublished("fresh-signup")).toBe(3);
+  });
+
+  it("sends NO createdAt filter at all when the marker is null (not a `gte: null`, not epoch)", async () => {
+    prismaMock.user.findUnique.mockResolvedValue({
+      creatorTrialGrantedAt: null,
+    });
+    await countTrialPostsPublished("fresh-signup");
+
+    expect(prismaMock.scheduledPost.count.mock.calls[0][0].where).toEqual({
+      userId: "fresh-signup",
+      status: { in: [...TRIAL_COUNTED_POST_STATUSES] },
+    });
+  });
+
+  it("a MISSING user row behaves the same as a null marker — never 'unlimited', never 'exhausted'", async () => {
+    prismaMock.user.findUnique.mockResolvedValue(null);
+    prismaMock.scheduledPost.count.mockResolvedValue(2);
+
+    expect(await countTrialPostsPublished("ghost")).toBe(2);
+    expect(
+      prismaMock.scheduledPost.count.mock.calls[0][0].where,
+    ).not.toHaveProperty("createdAt");
+  });
+});
+
+/**
+ * ═══ THE OTHER BOUND — 5 POSTS **OR** TIME, WHICHEVER COMES FIRST ══════════
+ * Narrowing the post count must not have quietly turned the trial into a
+ * post-only budget. A migrated user gets a real 5 posts AND a real clock.
+ */
+describe("the TIME bound survives the window change", () => {
+  const expiredTrial = (trialPostsPublished: number) => ({
+    plan: "MAX",
+    stripeSubscriptionId: null,
+    trialEndsAt: new Date(Date.now() - 86_400_000),
+    trialDecisionMade: false,
+    trialPostsPublished,
+  });
+
+  it("an expired trial gates with ZERO posts consumed — time alone ends it", () => {
+    expect(needsTrialDecision(expiredTrial(0))).toBe(true);
+  });
+
+  it("an idle migrated user who posts nothing for 8 days is still asked to decide", () => {
+    expect(needsTrialDecision(expiredTrial(0))).toBe(true);
+    expect(needsTrialDecision(expiredTrial(TRIAL_FREE_POSTS - 1))).toBe(true);
+  });
+
+  it("a live trial with the posts spent gates on USAGE alone — neither bound depends on the other", () => {
+    expect(needsTrialDecision(trialing(TRIAL_FREE_POSTS))).toBe(true);
+    expect(needsTrialDecision(trialing(TRIAL_FREE_POSTS - 1))).toBe(false);
   });
 });
