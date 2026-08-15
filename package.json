@@ -3,6 +3,8 @@
   "version": "0.1.0",
   "private": true,
   "scripts": {
+    "precheck": "bash scripts/check-prisma-client-sync.sh",
+    "check": "NODE_OPTIONS=--max-old-space-size=5120 tsc --noEmit",
     "dev": "next dev",
     "postinstall": "prisma generate",
     "build": "export NODE_OPTIONS=\"--max-old-space-size=6144${NODE_OPTIONS:+ $NODE_OPTIONS}\" && prisma generate && if [ \"$VERCEL_ENV\" = \"production\" ]; then prisma migrate deploy && next build; else next build; fi",
