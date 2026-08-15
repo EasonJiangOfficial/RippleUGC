@@ -17,7 +17,7 @@
  * or removes) a migration directory under `prisma/migrations/` and never
  * touches the runbook. This test fails the moment `prisma/migrations/`
  * disagrees with the frozen snapshot the runbook was written against — both
- * the total directory count AND the exact set of 30 names §1 documents as
+ * the total directory count AND the exact set of 31 names §1 documents as
  * pending. A failure here means: re-run the runbook's §6 pre-flight query
  * against production, update docs/V2-DEPLOY-RUNBOOK.md §1's list and the two
  * constants below together, and only then update this test.
@@ -33,10 +33,16 @@ const RUNBOOK_PATH = fileURLToPath(
 );
 
 /** Snapshot taken when docs/V2-DEPLOY-RUNBOOK.md was last verified (2026-08-15/16),
- *  plus four migrations merged after, all unapplied — see the runbook's §1
+ *  plus five migrations merged after, all unapplied — see the runbook's §1
  *  note. None re-triggered a full production re-verification: a migration
  *  authored after the scan cannot have been applied before it, so each one's
- *  place is the end of the pending list, in the order it landed:
+ *  place is the end of the pending list, in the order it landed — EXCEPT
+ *  `20260815120000_membership_personal_brand`, whose timestamp lexically
+ *  precedes several already-listed entries, so it sorts INTO the middle of
+ *  this list (disk order, not landing order — see `migrationDirs()` below):
+ *    20260815120000_membership_personal_brand         — additive only: one
+ *      nullable, defaultless TEXT column on `BrandMembership`. No index, no
+ *      backfill.
  *    20260816100000_creator_roadmap_overrides         — additive only.
  *    20260816110000_campaign_messaging_guild_unique    — ⚠️ the first entry in
  *      this list that can FAIL ON APPLY (a new UNIQUE index rejects
@@ -50,7 +56,7 @@ const RUNBOOK_PATH = fileURLToPath(
  *      nullable, defaultless BOOLEAN on `DriveWatchFolder`. No index and no
  *      constraint, so unlike the guild-unique entry it cannot reject existing
  *      rows. */
-const EXPECTED_TOTAL_MIGRATION_DIRS = 103;
+const EXPECTED_TOTAL_MIGRATION_DIRS = 104;
 
 /** Must match §1's fenced pending-migration list exactly, in order. */
 const EXPECTED_PENDING = [
@@ -76,6 +82,7 @@ const EXPECTED_PENDING = [
   "20260815090000_credit_cycle_event_decimal",
   "20260815100000_editor_org_applications",
   "20260815110000_edit_request_batch_group",
+  "20260815120000_membership_personal_brand",
   "20260815120000_roadmap_step_progress_completed_by",
   "20260815130000_discord_trending_drops_spine",
   "20260816090000_edit_request_revision",
