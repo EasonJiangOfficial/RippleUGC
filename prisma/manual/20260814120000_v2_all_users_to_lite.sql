@@ -1,4 +1,26 @@
--- V2 LAUNCH — move every NON-PAYING user onto the LITE plan.
+-- ⛔⛔⛔ SUPERSEDED 2026-08-14 — DO NOT RUN THIS FILE, EVER. ⛔⛔⛔
+-- ═══════════════════════════════════════════════════════════════════════════
+-- Owner, verbatim, overriding every ruling below in this file: "transition all
+-- of them to the trial not lite then."
+--
+-- Pre-V2 users are NOT moved to LITE any more. They are given the existing
+-- creator trial instead (a `trialEndsAt` + `creatorTrialGrantedAt` write, NOT
+-- a plan change) via `scripts/migrate-pre-v2-users-to-trial.ts`, which reuses
+-- `lib/plan/creator-trial-grant.ts#decideCreatorTrialGrant` — the same helper
+-- that already protects every paying PRO/MAX/LITE account and is idempotent
+-- via its own one-shot marker. Run THAT script, never this file.
+--
+-- This SQL is kept, unexecuted, as the historical record of the ruling it
+-- replaces (D12 / the 2026-08-11 "no matter what plan" decision, both quoted
+-- below) and because `prisma/__tests__/v2-all-users-to-lite-migration.test.ts`
+-- pins its shape as a static artifact. It has NEVER been applied — see that
+-- test file and the migration script's own report for how that was
+-- determined without connecting to a database. If it is ever deleted, delete
+-- its guard test in the same change; do not leave an assertion that can no
+-- longer fail.
+-- ═══════════════════════════════════════════════════════════════════════════
+--
+-- V2 LAUNCH — move every NON-PAYING user onto the LITE plan. [SUPERSEDED]
 --
 -- Owner, verbatim: "when V2 merges into production all users should migrate to
 -- the light plan." ("light" = LITE.) This is the data half of that; the sidebar
