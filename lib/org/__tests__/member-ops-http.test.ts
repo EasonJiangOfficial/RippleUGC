@@ -144,6 +144,9 @@ describe.each(ORGS)("member-ops handlers [$orgKind]", ({ orgKind, orgId, noun })
           meetingDayOfWeek: 3,
           meetingTime: "14:00",
           portfolioUrl: null,
+          // An existing membership row that predates the column reads null,
+          // and null is what the GET must carry (not undefined, not absent).
+          personalBrand: null,
         },
         email: "member@x.com",
         suggestedPortfolioUrl: "https://jane.rippleugc.com",
