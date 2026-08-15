@@ -34,10 +34,12 @@ import path from "node:path";
 import { PLAN_FEATURES, PLAN_RAILS_SUMMARY, PLAN_LIMITS } from "@/lib/plan-features";
 import {
   PLAN_CARD_HIGHLIGHTS,
+  PLAN_CARD_TAGLINES,
   PLAN_LANDING_INCLUDED,
   PLAN_RAILS_SUMMARY as REEXPORTED_SUMMARY,
   SOLD_TIERS,
 } from "@/lib/pricing-display";
+import { BOOSTED_BENEFIT_HEADLINE } from "@/lib/plan/boosted-campaigns";
 import { MONTHLY_CREDIT_ALLOTMENT } from "@/lib/credits/plans";
 import { CURRENT_BILLABLE_ACTIONS } from "@/lib/credits/rates";
 
@@ -115,10 +117,29 @@ describe("every pricing surface states the two-rail rule, from ONE source", () =
     expect(s).not.toMatch(/phone[\s-]?farm/);
 
     // And it must not merely DELETE the words — the benefit still has to be
-    // stated, in the ONE canonical customer phrasing
-    // (lib/plan/boosted-campaigns.ts's benefit copy), so this surface can never
-    // drift into a private fifth wording of the same promise.
-    expect(s).toContain("warms your accounts up and posts for you");
+    // stated, and stated by IMPORTING the one canonical customer phrasing
+    // rather than re-typing it, so this surface and the campaign wizard can
+    // never drift into two wordings of the same promise.
+    expect(PLAN_RAILS_SUMMARY).toContain(BOOSTED_BENEFIT_HEADLINE);
+  });
+
+  it("the plan CARDS carry no supplier vocabulary either", () => {
+    // Found in the same sweep and one line further down the same page: PRO's
+    // tagline read "the credits to run the phone-farm rail". A single fixed
+    // sentence is worth little while the card above it still says the quiet
+    // part — so both are pinned, by the SAME rule the boosted-campaign benefit
+    // copy states outright (lib/plan/boosted-campaigns.ts).
+    for (const [tier, tagline] of Object.entries(PLAN_CARD_TAGLINES)) {
+      expect(tagline.toLowerCase(), tier).not.toMatch(
+        /phone[\s-]?farm|partner rail|fulfilment/,
+      );
+    }
+    for (const tier of SOLD_TIERS) {
+      const bullets = PLAN_CARD_HIGHLIGHTS[tier].join(" | ").toLowerCase();
+      expect(bullets, tier).not.toMatch(
+        /phone[\s-]?farm|partner rail|fulfilment/,
+      );
+    }
   });
 });
 

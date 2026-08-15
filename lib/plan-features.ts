@@ -29,6 +29,7 @@
 // fourth hand-written copy of the Prisma enum. `import type` only, so nothing
 // from @prisma/client reaches the client bundles that import this module.
 import {
+  BOOSTED_BENEFIT_HEADLINE,
   BOOSTED_CAMPAIGN_CREDITS_PER_MONTH,
   INCLUDED_BOOSTED_CAMPAIGNS,
 } from "@/lib/plan/boosted-campaigns";
@@ -324,14 +325,17 @@ function creditsCell(tier: "LITE" | "PRO" | "MAX"): string | boolean {
  * app/page.tsx, /pricing, /pricing/decide and the campaign wizard, and what a
  * buyer needs to know is what they GET, not how we source it.
  *
- * The replacement is not a new phrasing: it is the canonical benefit copy the
- * boosted-campaign unit exports ("The Ripple team warms your accounts up and
- * posts for you"), so the promise reads identically wherever it appears. Pinned
- * by lib/__tests__/pricing-two-rails-honesty.test.ts, which fails both on
- * supplier vocabulary reappearing AND on a private fifth wording replacing it.
+ * The replacement is not a new phrasing: the benefit half is `BOOSTED_BENEFIT_
+ * HEADLINE` itself (lib/plan/boosted-campaigns.ts), IMPORTED rather than
+ * re-typed, so this surface and the campaign wizard make the customer the
+ * identical promise and cannot drift apart later. Pinned by
+ * lib/__tests__/pricing-two-rails-honesty.test.ts, which fails both on supplier
+ * vocabulary reappearing AND on the benefit sentence being replaced by a
+ * private wording of the same promise.
  */
 export const PLAN_RAILS_SUMMARY =
-  "Auto-posting through the API is free on every plan: credits are only for hands-on posting — the Ripple team warms your accounts up and posts for you — and for editing.";
+  "Auto-posting through the API is free on every plan: credits are only for " +
+  `hands-on posting and for editing. ${BOOSTED_BENEFIT_HEADLINE}`;
 
 export const PLAN_FEATURES: readonly PlanFeature[] = [
   {
