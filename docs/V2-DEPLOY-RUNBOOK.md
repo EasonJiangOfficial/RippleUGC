@@ -214,10 +214,17 @@ but today it's zero of four).
 
 | Var | Today | Must become |
 |---|---|---|
-| `HANDOFF_SHEET_REFRESH_TOKEN` | Absent on Vercel and on Scheduler-Poster (the Railway service that owns `lib/scheduling/enqueue.ts`, which transitively imports the handoff config) | A staff Google refresh token carrying the `spreadsheets` scope — **not** a per-user Drive grant (see `lib/sheets/handoff-config.ts`'s doc comment for why). Set on **both** Vercel and Scheduler-Poster. |
-| `HANDOFF_SHEET_ID` | Absent everywhere | The spreadsheet id. Set on both. |
-| `HANDOFF_SHEET_TAB` (optional) | Absent (defaults to `"Scheduled"`) | ⚠️ Still UNVERIFIED against the live sheet as of this writing (per the code's own doc comment) — the default is copied from a worktree's local `.env.local`, not read from Google. If the real tab isn't literally named "Scheduled", every append fails loud (`NOT_FOUND`), never silent — but confirm the real tab title with a live `spreadsheets.get` call before launch rather than relying on the default. |
+| `HANDOFF_SHEET_REFRESH_TOKEN` | **DONE (2026-08-15).** Minted, scoped to `https://www.googleapis.com/auth/spreadsheets` (verified via a live token refresh returning HTTP 200 with that scope). Set on Vercel **production**, Railway **Scheduler-Poster**, and the `ripple-v2` worktree's local `.env.local`. | Done — nothing left here. |
+| `HANDOFF_SHEET_ID` | Set on both (see above). | Done. |
+| `HANDOFF_SHEET_TAB` (optional) | **DONE.** Live-verified: the spreadsheet ("RippleUGC x Swello — Posting Queue") has exactly ONE tab, titled literally "Untitled" (gid `523328449`, matching the owner's sheet link). Set to `Untitled` on Vercel, Railway Scheduler-Poster, and locally. The code default remains `"Scheduled"` on purpose (see `lib/sheets/handoff-config.ts`'s doc comment) — it does not match the live tab, so a deployment that forgets to set this var fails loudly (`NOT_FOUND`) instead of silently. | Done — confirmed set explicitly everywhere it matters. |
 | `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | Already set everywhere (reused from the existing Drive integration) | No change needed — deliberately the same pair, not a new OAuth client. |
+
+**Also now done, recorded so nobody re-diagnoses them:**
+- The **Google Sheets API** had to be enabled on Google Cloud project `634455409010` before any `spreadsheets.get`/append call would work — it is now enabled.
+- The OAuth client's **Authorized redirect URIs** now include `https://developers.google.com/oauthplayground`, added in order to mint `HANDOFF_SHEET_REFRESH_TOKEN`. Fine to leave in place.
+- The 17-column header row (A1:Q1) on the live "Untitled" tab was verified to match `HANDOFF_SHEET_HEADER_ROW` in `lib/sheets/handoff-writer.ts` exactly, same order — no remapping needed.
+
+**Remaining before launch:** none known for this unit. Re-verify token validity if launch day is far enough out that the refresh token could have been revoked in the Cloud console.
 
 ### Code constant (not an env var)
 
@@ -400,9 +407,9 @@ NODE_OPTIONS="--no-experimental-webstorage --max-old-space-size=5120" npx vitest
 
 ## What I could not verify (marked explicitly, not silently assumed)
 
-- **`HANDOFF_SHEET_TAB`'s real value** — the code's own comment says this is unverified
-  against the live sheet; I did not have `HANDOFF_SHEET_REFRESH_TOKEN` to check it myself
-  either. Confirm before launch.
+- ~~`HANDOFF_SHEET_TAB`'s real value~~ — **resolved 2026-08-15.** `HANDOFF_SHEET_REFRESH_TOKEN`
+  is now minted and working; a live `spreadsheets.get` confirmed the sheet has one tab,
+  titled "Untitled" (gid `523328449`), with a 17/17 exact header match. See §4.
 - **The fourth Railway service's exact name and variable list** (§4) — `prepost-warmup`
   wasn't reachable under that name via the CLI.
 - **Whether the new $149/$349 Stripe prices are correctly attached to the live product/
