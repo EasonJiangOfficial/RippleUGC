@@ -2004,9 +2004,7 @@ export function buildAskUserPrompt(
     // the agent was handed the script and never told to hand it back, so
     // under a research-agent prompt ("ground, cite, analyse") it summarised
     // the video instead of quoting it. This is that missing wire.
-    if (wantsVerbatimScript(question)) {
-      sections.push(ASK_VERBATIM_SCRIPT_NOTE);
-    }
+    sections.push(ASK_LINKED_VIDEO_NOTE);
   }
   sections.push(`Question: ${question}`);
   return sections.join("\n\n");
@@ -2031,100 +2029,49 @@ export function buildAskUserPrompt(
  * unmistakable creation signal turns it off.
  */
 /**
- * NEWNESS markers — these mean a new artifact, whatever the verb. Unambiguous
- * in a way the verbs are not: nothing that "is based on" / "is like this" /
- * "is an idea" can also be the existing transcript.
- */
-const SCRIPT_NEWNESS_PATTERNS: readonly RegExp[] = [
-  /\b(inspired by|in the style of|based (on|off)|version of|my own|similar to)\b/i,
-  /\bidea(s)?\b/i,
-  /\blike (this|that|it|these)\b/i,
-  /\bfor (my|our) (niche|brand|product|audience|account)\b/i,
-];
-
-/**
- * Phrasings where a "creation" verb actually means TRANSCRIBE. "write out the
- * script" and "type up the transcript" are how people ask for the existing
- * words, not for a draft.
- */
-const SCRIPT_DICTATION_PATTERNS: readonly RegExp[] = [
-  /\b(write|type|spell|lay|set) (out|down|up)\b/i,
-  /\bword for word\b/i,
-  /\bverbatim\b/i,
-];
-
-/**
- * The ONLY nouns you cannot author for someone else. A video's TRANSCRIPT is
- * a record of what was already said, so "generate a transcript", "create a
- * transcript" and "make me a transcript" are retrieval however they are
- * phrased, and a creation verb beside one proves nothing.
+ * Threaded in whenever at least one pasted link resolved — see
+ * {@link buildAskUserPrompt}.
  *
- * ⚠️ KEEP THIS LIST AS SHORT AS IT IS. It was briefly widened to include
- * voiceover, caption and dialogue on the theory that they are "the video's
- * words" — but in a posting product those are precisely the things a creator
- * asks the agent to WRITE. "write me captions for this video" and "write a
- * voiceover for this clip" were forced to dump the source transcript instead.
- * A noun belongs here only if authoring one is INCOHERENT, not merely
- * uncommon; voiceover/caption/dialogue/script are all ambiguous and are left
- * to the verb check below, which reads both directions correctly.
- */
-const RETRIEVAL_ONLY_NOUN_PATTERNS: readonly RegExp[] = [
-  /\btranscript(s|ion)?\b/i,
-  /\btranscrib(e|es|ed|ing)\b/i,
-];
-
-/** Verbs that mean AUTHOR — only decisive once the checks above have passed. */
-const SCRIPT_CREATION_PATTERNS: readonly RegExp[] = [
-  /\b(write|rewrite|adapt|remix|draft|generate|create|compose)\b/i,
-  /\bmake (me|us|a|an)\b/i,
-  /\bcome up with\b/i,
-];
-
-/**
- * True when the question wants the EXISTING script read back verbatim: it
- * names a script/transcript/voiceover AND carries no signal that a new one
- * should be written. Exported so the distinction is testable on its own —
- * it is the whole difference between this feature working and inverting.
- */
-export function wantsVerbatimScript(question: string): boolean {
-  if (classifyAskEntityIntent(question).aspect !== "script") return false;
-
-  // ORDER IS THE WHOLE ALGORITHM — each rung only decides the cases the rungs
-  // above could not, and moving any of them changes real answers.
-  //
-  // 1. Newness wins outright. "write a script based on the transcript" names a
-  //    retrieval noun AND a dictation-ish verb, and is still a creative ask.
-  if (SCRIPT_NEWNESS_PATTERNS.some((re) => re.test(question))) return false;
-  // 2. "write OUT the script" is dictation, not authoring — before the verbs.
-  if (SCRIPT_DICTATION_PATTERNS.some((re) => re.test(question))) return true;
-  // 3. You cannot author someone else's transcript, so a creation verb aimed
-  //    at one ("generate a transcript") is still retrieval — before the verbs.
-  if (RETRIEVAL_ONLY_NOUN_PATTERNS.some((re) => re.test(question))) return true;
-  // 4. Only now, with the ambiguous noun "script" and no other signal, does a
-  //    creation verb decide it.
-  if (SCRIPT_CREATION_PATTERNS.some((re) => re.test(question))) return false;
-  // 5. Nothing said "make me a new one" — read the existing one back.
-  return true;
-}
-
-/**
- * Threaded in when the question asks for a SCRIPT/TRANSCRIPT and at least one
- * pasted link resolved — see {@link buildAskUserPrompt}.
+ * ⚠️ THIS IS DELIBERATELY NOT A CLASSIFIER, AND MUST NOT BECOME ONE AGAIN.
  *
- * Deliberately says "already transcribed": without it the model treats a
- * request for a script as a request to WRITE one, and invents a script in the
- * style of the video rather than returning what was actually said. It also
- * forbids paraphrase, because a near-miss transcript is worse than none — the
- * user is going to reuse these words as a real script.
+ * Owner 2026-08-14: "for the scraping transcript thing it should understand
+ * any wording and the context."
+ *
+ * The first five attempts at this decided verbatim-vs-author in TypeScript,
+ * with regex over the question. Every round, review found real requests it
+ * got backwards, because the distinction is semantic and unbounded:
+ *
+ *   · "write me a script"            -> author
+ *   · "write OUT the script"         -> dictate  (same verb)
+ *   · "generate a transcript"        -> retrieve (creation verb, existing thing)
+ *   · "from the transcript write a caption" -> author (retrieval noun, new target)
+ *   · "take the transcript and turn it into a script" -> author (no listed verb)
+ *
+ * Each fix was correct and each left a new class wrong. A word list cannot
+ * cover "any wording", and the model reading this prompt already resolves
+ * exactly this kind of ambiguity from context — which is what it is for.
+ *
+ * So the note states BOTH behaviours and the model picks. The transcript is
+ * always present either way, so the only thing the old classifier ever
+ * controlled was which instruction got attached — never whether the words
+ * were available.
  */
-export const ASK_VERBATIM_SCRIPT_NOTE = [
-  "The user is asking for the SCRIPT/TRANSCRIPT of the video(s) they linked.",
-  "Those videos have ALREADY been transcribed — the spoken words are in the",
-  "`transcript:` field of each User-provided video above. Return that text",
-  "VERBATIM, as the body of your answer. Do not summarise it, do not",
-  "paraphrase it, and do not write a NEW script in its style. If a video's",
-  "transcript is empty or missing, say so plainly for that video rather than",
-  "inventing one. Any analysis the user also asked for goes AFTER the script.",
+export const ASK_LINKED_VIDEO_NOTE = [
+  "The video(s) the user linked have ALREADY been transcribed — the spoken",
+  "words are in the `transcript:` field of each User-provided video above.",
+  "Use them according to what the user is actually asking for:",
+  "(a) If they want the script/transcript/voiceover/captions THEMSELVES —",
+  "what was said, in any wording — return that text VERBATIM as the body of",
+  "your answer. Do not summarise, do not paraphrase, and do not write a new",
+  "one in its style.",
+  "(b) If they want you to WRITE something — a script, hook, caption,",
+  "voiceover, or a version for their own niche — treat the transcript as",
+  "source material and write it, drawing on what was actually said rather",
+  "than inventing what the video contained.",
+  "Judge which from the whole question, not from single keywords: asking to",
+  "\"write out the script\" is (a), asking to \"write a script from this\" is (b).",
+  "If a transcript is empty or missing, say so plainly for that video rather",
+  "than inventing one.",
 ].join(" ");
 
 /**

@@ -128,10 +128,16 @@ const HOOK_ASPECT_TOKENS: ReadonlySet<string> = new Set([
 const SCRIPT_ASPECT_TOKENS: ReadonlySet<string> = new Set([
   "script", "scripts", "transcript", "transcripts", "voiceover", "voiceovers",
   "caption", "captions", "dialogue",
-  // The VERB, not just the noun. "transcribe this link" is the plainest way
-  // to ask for a transcript and scored as no aspect at all, so it missed the
-  // verbatim directive (lib/inspiration/ask.ts#wantsVerbatimScript). It is
-  // unambiguously a retrieval word — no creation sense to confuse it with.
+  // The VERB as well as the noun, so "transcribe this" scores the same as
+  // "the transcript of this".
+  //
+  // ⚠️ `aspect` currently has NO consumer. It briefly had one — a regex gate
+  // that decided whether to demand a verbatim transcript — and that gate was
+  // deleted on 2026-08-14 after five rounds of review found real requests it
+  // inverted; the judgement moved into the prompt instead (see
+  // lib/inspiration/ask.ts#ASK_LINKED_VIDEO_NOTE). These tokens are kept
+  // because they make the classification correct if anything reads it again,
+  // but nothing does today.
   "transcribe", "transcribes", "transcribing", "transcription",
 ]);
 
