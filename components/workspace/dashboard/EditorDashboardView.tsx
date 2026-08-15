@@ -147,8 +147,8 @@ function ReleaseStatCard({ stats }: { stats: EditorReleaseStats }) {
         </>
       )}
       <p className="text-xs text-themed-dim">
-        This one card always covers the {windowLabel} — it does not follow the period
-        selector above.
+        This one card always covers the {windowLabel}. It does not follow the
+        period selector above.
       </p>
     </div>
   );

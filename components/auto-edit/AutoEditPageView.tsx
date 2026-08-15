@@ -420,7 +420,7 @@ function CreatorCancelDialog({
         <p className="text-sm leading-relaxed text-themed-muted">
           <span className="font-medium text-themed">{title}</span> will be
           withdrawn and any credits it is holding go back to your balance.
-          Telling us why is optional — both buttons below withdraw it. Close
+          Telling us why is optional: both buttons below withdraw it. Close
           this box to keep the request.
         </p>
 
