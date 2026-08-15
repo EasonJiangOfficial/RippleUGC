@@ -14,10 +14,12 @@
  */
 
 import type { WizardCampaign } from "@/components/onboarding/wizard-core";
+import type { FulfilmentValue } from "@/components/campaigns/wizard/FulfilmentChoice";
 
 // ─── Steps ──────────────────────────────────────────────────────────────────
 
 export type CreateWizardStepId =
+  | "fulfilment"
   | "basics"
   | "hashtags"
   | "daily-limit"
@@ -31,13 +33,24 @@ export interface CreateWizardStepDef {
 }
 
 /**
- * Step order. Mirrors onboarding steps 1-5 (create → hashtags → daily limit →
- * pay → connect accounts) then a review/finish screen in place of onboarding's
- * app tour. The 1-based index of a step here MUST match the hardcoded "Step N"
- * kicker inside each reused onboarding leaf (StepHashtags = "Step 2", …,
- * StepAccounts = "Step 5") — keep this list and those kickers in lockstep.
+ * Step order. Owner, 2026-08-14: "the first step should be choosing whether
+ * it's boosted or normal" — the normal-vs-boosted choice (FulfilmentChoice)
+ * now leads, ahead of create → hashtags → daily limit → pay → connect
+ * accounts → review/finish. It collects the CHOICE only; the CHARGE still
+ * happens at Finish (see app/campaigns/new/page.tsx's handleFinish), so an
+ * abandoned wizard never gets billed for a campaign that doesn't exist.
+ *
+ * The 1-based index of a step here MUST match the hardcoded "Step N" kicker
+ * inside each reused onboarding leaf. Those leaves are ALSO used by the
+ * onboarding wizard (a different, unrelated step order), so their kicker
+ * comes from an optional `stepNumber` prop the onboarding caller never
+ * passes (falling back to its own onboarding-numbered default) and this
+ * create/join wizard always does — see StepHashtags/StepDailyLimit/StepPay/
+ * StepAccounts. Single-use leaves (StepBasics, StepReview, JoinStepBasics,
+ * JoinStepConnect, JoinStepReview) just hardcode their own kicker directly.
  */
 export const CREATE_WIZARD_STEPS: readonly CreateWizardStepDef[] = [
+  { id: "fulfilment", label: "Normal or boosted" },
   { id: "basics", label: "Name & color" },
   { id: "hashtags", label: "Default hashtags" },
   { id: "daily-limit", label: "Daily video limit" },
@@ -47,6 +60,11 @@ export const CREATE_WIZARD_STEPS: readonly CreateWizardStepDef[] = [
 ];
 
 export const TOTAL_CREATE_STEPS = CREATE_WIZARD_STEPS.length;
+
+/** 1-based index of the "name & color" / campaign-creation screen. Also the
+ *  ONE step the join wizard ever skips (a brand-sponsored replica's name and
+ *  color are brand-owned) — see join-wizard-core.ts's isStepSkipped. */
+export const BASICS_STEP = CREATE_WIZARD_STEPS.findIndex((s) => s.id === "basics") + 1;
 
 /** 1-based index of the "connect accounts" screen (the connect step). */
 export const CONNECT_ACCOUNTS_STEP =
@@ -152,10 +170,23 @@ const CREATE_DRAFT_KEY = "ripple-create-campaign-progress";
 export interface CreateDraft {
   readonly campaignId: string;
   readonly step: number;
+  /**
+   * The Step-1 normal-vs-boosted choice, carried along so a resume (page
+   * refresh, not just in-session Back/Forward) past Step 1 doesn't strand the
+   * creator: Step 1 is the ONLY place the choice is made, so a resume landing
+   * on, say, Review with this unset would show Finish permanently disabled
+   * and no picker in sight. `undefined` (never persisted) or a malformed
+   * value both mean "not chosen yet" — never assume a default.
+   */
+  readonly fulfilment?: FulfilmentValue;
 }
 
 function isBrowser(): boolean {
   return typeof window !== "undefined";
+}
+
+function isFulfilmentValue(v: unknown): v is FulfilmentValue {
+  return v === "NORMAL" || v === "BOOSTED";
 }
 
 /** Read the stored create-wizard draft (id + clamped step); null when absent. */
@@ -168,17 +199,30 @@ export function readCreateDraft(): CreateDraft | null {
     if (typeof parsed.campaignId !== "string" || typeof parsed.step !== "number") {
       return null;
     }
-    return { campaignId: parsed.campaignId, step: clampCreateStep(parsed.step) };
+    return {
+      campaignId: parsed.campaignId,
+      step: clampCreateStep(parsed.step),
+      ...(isFulfilmentValue(parsed.fulfilment) ? { fulfilment: parsed.fulfilment } : {}),
+    };
   } catch {
     return null;
   }
 }
 
-/** Persist the furthest step reached for the draft campaign. */
-export function storeCreateDraft(campaignId: string, step: number): void {
+/** Persist the furthest step reached for the draft campaign, plus the Step-1
+ *  fulfilment choice once made (omit/`null` while still unset). */
+export function storeCreateDraft(
+  campaignId: string,
+  step: number,
+  fulfilment?: FulfilmentValue | null,
+): void {
   if (!isBrowser()) return;
   try {
-    const next: CreateDraft = { campaignId, step: clampCreateStep(step) };
+    const next: CreateDraft = {
+      campaignId,
+      step: clampCreateStep(step),
+      ...(isFulfilmentValue(fulfilment) ? { fulfilment } : {}),
+    };
     window.localStorage.setItem(CREATE_DRAFT_KEY, JSON.stringify(next));
   } catch {
     // Storage unavailable (private mode) — resume silently falls back to fresh.

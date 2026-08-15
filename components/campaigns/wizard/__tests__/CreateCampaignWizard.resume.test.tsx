@@ -158,8 +158,15 @@ function installFetch(config: FetchConfig = {}) {
   );
 }
 
-function seedDraft(campaignId: string, step: number) {
-  window.localStorage.setItem(CREATE_KEY, JSON.stringify({ campaignId, step }));
+function seedDraft(
+  campaignId: string,
+  step: number,
+  fulfilment?: "NORMAL" | "BOOSTED",
+) {
+  window.localStorage.setItem(
+    CREATE_KEY,
+    JSON.stringify({ campaignId, step, ...(fulfilment ? { fulfilment } : {}) }),
+  );
 }
 function rawDraft(): unknown {
   const raw = window.localStorage.getItem(CREATE_KEY);
@@ -174,12 +181,12 @@ describe("CreateCampaignWizard · abandonment cluster", () => {
   });
 
   it("resumes a stored draft at the saved step with the FETCHED state, skipping the cap check", async () => {
-    seedDraft("existing1", 3);
+    seedDraft("existing1", 4);
     installFetch({ campaigns: { existing1: ownCampaign({ dailyVideos: 4 }) } });
 
     render(<CreateCampaignWizardPage />);
 
-    // Lands on step 3 (daily limit) showing the fetched value 4, not the default 1.
+    // Lands on step 4 (daily limit) showing the fetched value 4, not the default 1.
     await screen.findByRole("heading", { name: /daily video limit/i });
     expect(screen.getByText("4 videos per day")).toBeInTheDocument();
 
@@ -188,11 +195,12 @@ describe("CreateCampaignWizard · abandonment cluster", () => {
     expect(calls.some((c) => c.url === "/api/campaigns/limit")).toBe(false);
   });
 
-  it("advances a connect-step (5) draft to review once the campaign has a connected account (mobile loop fix)", async () => {
+  it("advances a connect-step (6) draft to review once the campaign has a connected account (mobile loop fix)", async () => {
     // The mobile draft loop: the OAuth redirect attached the account but landed
-    // on /campaigns/<id>, leaving the draft pinned at step 5. On resume, the
-    // re-fetched campaign already has an account → jump to review, not "Connect".
-    seedDraft("existing1", 5);
+    // on /campaigns/<id>, leaving the draft pinned at the connect step. On
+    // resume, the re-fetched campaign already has an account → jump to
+    // review, not "Connect".
+    seedDraft("existing1", 6);
     installFetch({
       campaigns: {
         existing1: ownCampaign({
@@ -208,12 +216,13 @@ describe("CreateCampaignWizard · abandonment cluster", () => {
     await screen.findByRole("heading", { name: /review & finish/i });
     // Never re-showed the connect step's stub.
     expect(screen.queryByText("accounts-continue")).not.toBeInTheDocument();
-    // The advance is persisted so a later refresh doesn't drop back to step 5.
-    expect(rawDraft()).toEqual({ campaignId: "existing1", step: 6 });
+    // The advance is persisted so a later refresh doesn't drop back to the
+    // connect step.
+    expect(rawDraft()).toEqual({ campaignId: "existing1", step: 7 });
   });
 
-  it("preserves a connect-step (5) draft with NO connected account (in-progress, not skipped)", async () => {
-    seedDraft("existing1", 5);
+  it("preserves a connect-step (6) draft with NO connected account (in-progress, not skipped)", async () => {
+    seedDraft("existing1", 6);
     installFetch({
       campaigns: { existing1: ownCampaign({ connectedAccounts: [] }) },
     });
@@ -226,36 +235,49 @@ describe("CreateCampaignWizard · abandonment cluster", () => {
     expect(
       screen.queryByRole("heading", { name: /review & finish/i }),
     ).not.toBeInTheDocument();
-    expect(rawDraft()).toEqual({ campaignId: "existing1", step: 5 });
+    expect(rawDraft()).toEqual({ campaignId: "existing1", step: 6 });
   });
 
-  it("clears a stored draft whose campaign is gone (404) and starts fresh at Step 1", async () => {
+  it("clears a stored draft whose campaign is gone (404) and starts fresh at Step 1 (fulfilment)", async () => {
     seedDraft("gone1", 3);
     installFetch({ campaigns: { gone1: "404" }, limit: { used: 0, limit: null } });
 
     render(<CreateCampaignWizardPage />);
 
-    await screen.findByRole("heading", { name: /create your campaign/i });
+    await screen.findByRole("heading", { name: /choose your campaign type/i });
     expect(rawDraft()).toBeNull();
     // After clearing, it fell through to the (unlimited) cap check.
     expect(calls.some((c) => c.url === "/api/campaigns/limit")).toBe(true);
   });
 
   it("clears the draft on finish", async () => {
-    seedDraft("existing1", 6);
+    // Resuming directly at Review (7) with the Step-1 choice already
+    // persisted in the draft — the ONLY way Finish can be enabled here, since
+    // Review no longer carries a picker of its own.
+    seedDraft("existing1", 7, "NORMAL");
     installFetch({ campaigns: { existing1: ownCampaign() } });
 
     render(<CreateCampaignWizardPage />);
     await screen.findByRole("heading", { name: /review & finish/i });
 
-    await userEvent.click(screen.getByRole("radio", { name: /normal: auto-posting/i }));
     await userEvent.click(screen.getByRole("button", { name: /go to campaign/i }));
     expect(pushSpy).toHaveBeenCalledWith("/campaigns/existing1");
     expect(rawDraft()).toBeNull();
   });
 
+  it("resuming at Review WITHOUT a persisted fulfilment choice leaves Finish disabled (no picker there to fix it, must Back to Step 1)", async () => {
+    seedDraft("existing1", 7);
+    installFetch({ campaigns: { existing1: ownCampaign() } });
+
+    render(<CreateCampaignWizardPage />);
+    await screen.findByRole("heading", { name: /review & finish/i });
+
+    expect(screen.getByRole("button", { name: /go to campaign/i })).toBeDisabled();
+    expect(screen.queryByTestId("fulfilment-choice")).not.toBeInTheDocument();
+  });
+
   it("Discard deletes the draft row (frees the slot) and clears the marker", async () => {
-    seedDraft("existing1", 3);
+    seedDraft("existing1", 4);
     installFetch({ campaigns: { existing1: ownCampaign() } });
 
     render(<CreateCampaignWizardPage />);
@@ -276,7 +298,7 @@ describe("CreateCampaignWizard · abandonment cluster", () => {
   });
 
   it("Keep draft leaves the row + marker intact and resumable (no DELETE)", async () => {
-    seedDraft("existing1", 3);
+    seedDraft("existing1", 4);
     installFetch({ campaigns: { existing1: ownCampaign() } });
 
     render(<CreateCampaignWizardPage />);
@@ -289,11 +311,11 @@ describe("CreateCampaignWizard · abandonment cluster", () => {
     expect(pushSpy).toHaveBeenCalledWith("/campaigns");
     expect(calls.some((c) => c.method === "DELETE")).toBe(false);
     // The draft is still there for next time.
-    expect(rawDraft()).toEqual({ campaignId: "existing1", step: 3 });
+    expect(rawDraft()).toEqual({ campaignId: "existing1", step: 4 });
   });
 
   it("Discard failure keeps the draft + dialog (no orphan), and a retry succeeds", async () => {
-    seedDraft("existing1", 3);
+    seedDraft("existing1", 4);
     installFetch({
       campaigns: { existing1: ownCampaign() },
       deleteFailFirst: true,
@@ -311,7 +333,7 @@ describe("CreateCampaignWizard · abandonment cluster", () => {
     await waitFor(() =>
       expect(screen.getByRole("alert")).toHaveTextContent(/try again/i),
     );
-    expect(rawDraft()).toEqual({ campaignId: "existing1", step: 3 });
+    expect(rawDraft()).toEqual({ campaignId: "existing1", step: 4 });
     expect(pushSpy).not.toHaveBeenCalled();
     expect(
       screen.getByRole("dialog", { name: /leave campaign setup/i }),
@@ -336,8 +358,9 @@ describe("CreateCampaignWizard · abandonment cluster", () => {
     render(<CreateCampaignWizardPage />);
 
     // A brand-linked row is not a create-your-own draft — clear it and start
-    // fresh at Step 1 (this guards the parsed.brandId === null resume gate).
-    await screen.findByRole("heading", { name: /create your campaign/i });
+    // fresh at Step 1 / fulfilment (this guards the parsed.brandId === null
+    // resume gate).
+    await screen.findByRole("heading", { name: /choose your campaign type/i });
     expect(rawDraft()).toBeNull();
     expect(calls.some((c) => c.url === "/api/campaigns/limit")).toBe(true);
   });
@@ -358,7 +381,7 @@ describe("CreateCampaignWizard · abandonment cluster", () => {
   });
 
   it("an unparseable 2xx PATCH surfaces a step error and does NOT advance", async () => {
-    seedDraft("existing1", 3);
+    seedDraft("existing1", 4);
     installFetch({
       campaigns: { existing1: ownCampaign({ dailyVideos: 4 }) },
       patchGarbage: true,

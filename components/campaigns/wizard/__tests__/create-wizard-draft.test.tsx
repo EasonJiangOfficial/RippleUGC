@@ -43,7 +43,7 @@ describe("create-wizard draft persistence", () => {
 
   it("clamps the step on write and on read", () => {
     storeCreateDraft("camp1", 99);
-    expect(readCreateDraft()?.step).toBe(6);
+    expect(readCreateDraft()?.step).toBe(7);
 
     // Injected out-of-range step is clamped when read too.
     window.localStorage.setItem(
@@ -70,5 +70,29 @@ describe("create-wizard draft persistence", () => {
     storeCreateDraft("camp1", 2);
     clearCreateDraft();
     expect(readCreateDraft()).toBeNull();
+  });
+
+  // Owner, 2026-08-14: "the first step should be choosing whether it's
+  // boosted or normal" — Step 1 is the ONLY place this is set, so a resume
+  // (page refresh, not just in-session Back/Forward) landing past Step 1
+  // without carrying it forward would strand the creator at Review: Finish
+  // permanently disabled, no picker in sight to fix it.
+  it("round-trips the Step-1 fulfilment choice", () => {
+    storeCreateDraft("camp1", 7, "BOOSTED");
+    expect(readCreateDraft()).toEqual({ campaignId: "camp1", step: 7, fulfilment: "BOOSTED" });
+  });
+
+  it("omits fulfilment entirely while unset — never a default", () => {
+    storeCreateDraft("camp1", 3);
+    expect(readCreateDraft()).toEqual({ campaignId: "camp1", step: 3 });
+    expect(readCreateDraft()?.fulfilment).toBeUndefined();
+  });
+
+  it("rejects a tampered/invalid fulfilment value rather than trusting it", () => {
+    window.localStorage.setItem(
+      CREATE_KEY,
+      JSON.stringify({ campaignId: "camp1", step: 3, fulfilment: "FREE" }),
+    );
+    expect(readCreateDraft()?.fulfilment).toBeUndefined();
   });
 });

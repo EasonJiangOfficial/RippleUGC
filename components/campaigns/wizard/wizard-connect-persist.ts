@@ -26,12 +26,22 @@
  * the OAuth round-trip (it lives in the /campaigns/join?master=<id> URL).
  */
 
+import type { FulfilmentValue } from "@/components/campaigns/wizard/FulfilmentChoice";
+
 /** The join wizard's persisted, resumable state (client-only). */
 export interface WizardConnectState {
   /** The step the wizard was on when persisted (the connect step, 5). */
   readonly step: number;
   /** The joiner's accumulated edits (the finish-commit body). */
   readonly edits: Record<string, unknown>;
+  /**
+   * The Step-1 normal-vs-boosted choice. Step 1 is the ONLY place this is
+   * set, so restoring past it (any same-tab OAuth round-trip, or a plain
+   * refresh while mid-wizard) without carrying it forward would strand the
+   * joiner at Review with Finish permanently disabled and no picker in sight.
+   * `undefined` (never persisted) means "not chosen yet" — never a default.
+   */
+  readonly fulfilment?: FulfilmentValue;
   /**
    * Canonical lowercase platform keys the joiner has connected so far this
    * wizard. The FALLBACK finish-attach hint — the server re-derives the actual
@@ -68,6 +78,10 @@ function keyFor(masterId: string): string {
   return `${KEY_PREFIX}${masterId}`;
 }
 
+function isFulfilmentValue(v: unknown): v is FulfilmentValue {
+  return v === "NORMAL" || v === "BOOSTED";
+}
+
 /** Clamp/validate a parsed value into a WizardConnectState, or null if unusable. */
 function coerce(raw: unknown): WizardConnectState | null {
   if (raw === null || typeof raw !== "object") return null;
@@ -91,6 +105,7 @@ function coerce(raw: unknown): WizardConnectState | null {
     edits,
     connectedPlatforms,
     selectedAccountIds,
+    ...(isFulfilmentValue(obj.fulfilment) ? { fulfilment: obj.fulfilment } : {}),
   };
 }
 
@@ -131,6 +146,7 @@ export function persistWizardConnectState(
         edits: state.edits,
         connectedPlatforms,
         selectedAccountIds,
+        ...(isFulfilmentValue(state.fulfilment) ? { fulfilment: state.fulfilment } : {}),
       }),
     );
   } catch {

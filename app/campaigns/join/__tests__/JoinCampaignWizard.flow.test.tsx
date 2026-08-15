@@ -4,19 +4,26 @@
  * under COMMIT-AT-FINISH (Resolution B).
  *
  * The owner contract this pins:
+ *   - Step 1 is the normal-vs-boosted CHOICE (owner, 2026-08-14: "same with
+ *     the create your campaign flow") — always shown, for BOTH cases, never
+ *     skipped. The CHARGE still happens at Finish, through the ONE existing
+ *     POST /api/campaigns/[id]/boost route, after the join itself commits.
  *   - ENTRY previews the master READ-ONLY (GET /api/campaigns/joinable/[master])
  *     and performs ZERO writes: no POST /join, no create, until FINISH. Abandoning
  *     at any step leaves zero residue (nothing exists yet).
  *   - Every editable step "saves" into CLIENT-HELD state only — NO network call
  *     mid-wizard. The ONE commit is the finish POST /api/campaigns/joinable/
  *     [master]/join, whose body carries the joiner's accumulated edits.
- *   - CASE A (brand replica): step 1 (name & color) SKIPPED; steps 2-4 (hashtags
- *     / limit / pay) render READ-ONLY, prefilled; the finish POST carries NO
- *     brand-controlled fields (belt) — even a tampered seed name never reaches it.
- *   - CASE B (standalone): step 1 renders + is editable; every later step is
- *     editable + prefilled; the finish POST body carries the exact edits.
+ *   - CASE A (brand replica): name & color SKIPPED; hashtags/limit/pay render
+ *     READ-ONLY, prefilled; the finish POST carries NO brand-controlled fields
+ *     (belt) — even a tampered seed name never reaches it.
+ *   - CASE B (standalone): name & color renders + is editable; every later
+ *     step is editable + prefilled; the finish POST body carries the exact edits.
  *   - entry failures BEFORE the wizard opens: preview 403 → creator-required
  *     screen; preview 404 → inline error. FINISH plan-cap → capped screen.
+ *   - Back navigation preserves state (incl. the Step-1 choice, carried via the
+ *     wizard-connect-persist snapshot so it survives any restore past Step 1),
+ *     is absent on Step 1, and cannot cross the commit/charge boundary.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, waitFor, act } from "@testing-library/react";
@@ -71,7 +78,7 @@ interface Resp {
 }
 let calls: { url: string; method: string; body?: Record<string, unknown> }[];
 
-/** Brand master preview (CASE A) — brandId set → steps 2-4 read-only. */
+/** Brand master preview (CASE A) — brandId set → hashtags/limit/pay read-only. */
 function brandPreview(): Resp {
   return {
     ok: true,
@@ -167,10 +174,11 @@ function installFetch(
   preview: Resp,
   finish: Resp,
   /**
-   * What GET /api/accounts returns for step 5. Defaults to `{}` (the historic
-   * stub — parseAccounts treats a non-array as "no accounts"). Pass rows to
-   * exercise the account PICKER: /api/accounts is the creator's ENTIRE account
-   * list, so each row carries the campaign it is already bound to.
+   * What GET /api/accounts returns for the connect step. Defaults to `{}`
+   * (the historic stub — parseAccounts treats a non-array as "no accounts").
+   * Pass rows to exercise the account PICKER: /api/accounts is the creator's
+   * ENTIRE account list, so each row carries the campaign it is already
+   * bound to.
    */
   accounts?: unknown,
   /**
@@ -230,7 +238,25 @@ function setMaster(id: string) {
   window.history.replaceState({}, "", `/campaigns/join?master=${id}`);
 }
 
-// The COMMIT is the POST to /join. Step 5 (inline connect) fires ACCOUNT-LEVEL
+/** Step 1: pick a fulfilment value and Continue. Always the first screen now,
+ *  for BOTH CASE A and CASE B — owner, 2026-08-14: "same with the create your
+ *  campaign flow". */
+async function chooseFulfilment(
+  user: ReturnType<typeof userEvent.setup>,
+  which: "normal" | "boosted" = "normal",
+) {
+  await screen.findByRole("heading", { name: /choose your campaign type/i });
+  const radioName =
+    which === "normal" ? /normal: auto-posting/i : /boosted: auto-posting and auto-warmup/i;
+  if (which === "boosted") {
+    // Boosted is disabled until the plan resolves — wait for the price block.
+    await screen.findByTestId("boosted-price");
+  }
+  await user.click(screen.getByRole("radio", { name: radioName }));
+  await user.click(screen.getByRole("button", { name: /continue/i }));
+}
+
+// The COMMIT is the POST to /join. The connect step fires ACCOUNT-LEVEL
 // POSTs (/api/accounts/sync-from-pfm) that create no campaign and are not the
 // commit — the "zero writes until finish" invariant is specifically about the
 // join commit, so scope the assertion to it.
@@ -256,7 +282,9 @@ describe("JoinCampaignWizard · entry is a read-only preview (ZERO writes)", () 
   it("opens on the preview, issues exactly ONE preview GET and ZERO writes before finish", async () => {
     setMaster("master-a");
     installFetch(brandPreview(), FINISH_OK("replica-1"));
+    const user = userEvent.setup();
     render(<JoinCampaignWizardPage />);
+    await chooseFulfilment(user, "normal");
 
     await screen.findByRole("heading", { name: /default hashtags/i });
     expect(previewGets()).toHaveLength(1);
@@ -272,6 +300,8 @@ describe("JoinCampaignWizard · entry is a read-only preview (ZERO writes)", () 
     const user = userEvent.setup();
     render(<JoinCampaignWizardPage />);
 
+    await chooseFulfilment(user, "normal");
+    expect(joinPostCalls()).toHaveLength(0);
     await screen.findByRole("heading", { name: /default hashtags/i });
     expect(joinPostCalls()).toHaveLength(0);
     await user.click(screen.getByRole("button", { name: /continue/i })); // → limit
@@ -296,14 +326,16 @@ describe("JoinCampaignWizard · entry is a read-only preview (ZERO writes)", () 
   });
 });
 
-describe("JoinCampaignWizard · CASE A brand replica (read-only 2-4, commit at finish)", () => {
-  it("prefills + locks hashtags/limit/pay, skips step 1, and the finish POST carries NO brand fields", async () => {
+describe("JoinCampaignWizard · CASE A brand replica (read-only hashtags/limit/pay, commit at finish)", () => {
+  it("prefills + locks hashtags/limit/pay, skips name & color, and the finish POST carries NO brand fields", async () => {
     setMaster("master-a");
     installFetch(brandPreview(), FINISH_OK("replica-1"));
     const user = userEvent.setup();
     render(<JoinCampaignWizardPage />);
 
-    // Step 2 — hashtags: prefilled AND disabled; step 1 (name) NEVER renders.
+    await chooseFulfilment(user, "normal");
+
+    // Hashtags: prefilled AND disabled; name & color NEVER renders (brand-owned).
     await screen.findByRole("heading", { name: /default hashtags/i });
     expect(
       screen.queryByRole("heading", { name: /name & color/i }),
@@ -316,7 +348,7 @@ describe("JoinCampaignWizard · CASE A brand replica (read-only 2-4, commit at f
 
     await user.click(screen.getByRole("button", { name: /continue/i }));
 
-    // Step 3 — daily limit prefilled to 4, steppers disabled, and the read-only
+    // Daily limit prefilled to 4, steppers disabled, and the read-only
     // indicator is visible (regression: the prod bug showed a bare, silently-dead
     // stepper — a brand replica must SAY the limit is brand-set).
     await screen.findByRole("heading", { name: /daily video limit/i });
@@ -328,7 +360,7 @@ describe("JoinCampaignWizard · CASE A brand replica (read-only 2-4, commit at f
 
     await user.click(screen.getByRole("button", { name: /continue/i }));
 
-    // Step 4 — pay base rate prefilled to 25 and disabled.
+    // Pay base rate prefilled to 25 and disabled.
     await screen.findByRole("heading", { name: /pay structure/i });
     const basePay = screen.getByLabelText(/base pay per video/i) as HTMLInputElement;
     expect(basePay.value).toBe("25");
@@ -336,14 +368,15 @@ describe("JoinCampaignWizard · CASE A brand replica (read-only 2-4, commit at f
 
     await user.click(screen.getByRole("button", { name: /continue/i }));
 
-    // Step 5 — connect-later (informational, no OAuth) → Step 6 review.
+    // Connect-later (informational, no OAuth) → review.
     await screen.findByRole("heading", { name: /connect accounts/i });
     await user.click(screen.getByRole("button", { name: /continue/i }));
 
     await screen.findByRole("heading", { name: /review & finish/i });
     expect(screen.getByText("$25/video · min 1K views")).toBeInTheDocument();
+    // No picker here anymore — the choice already happened at Step 1.
+    expect(screen.queryByTestId("fulfilment-choice")).not.toBeInTheDocument();
 
-    await user.click(screen.getByRole("radio", { name: /normal: auto-posting/i }));
     await user.click(screen.getByRole("button", { name: /go to campaign/i }));
     await waitFor(() =>
       expect(pushSpy).toHaveBeenCalledWith("/campaigns/replica-1"),
@@ -373,6 +406,7 @@ describe("JoinCampaignWizard · CASE A brand replica (read-only 2-4, commit at f
     const user = userEvent.setup();
     render(<JoinCampaignWizardPage />);
 
+    await chooseFulfilment(user, "normal");
     await screen.findByRole("heading", { name: /default hashtags/i });
     await user.click(screen.getByRole("button", { name: /continue/i }));
     await screen.findByRole("heading", { name: /daily video limit/i });
@@ -387,7 +421,6 @@ describe("JoinCampaignWizard · CASE A brand replica (read-only 2-4, commit at f
       screen.getByLabelText(/personal notes/i),
       "remember to post mornings",
     );
-    await user.click(screen.getByRole("radio", { name: /normal: auto-posting/i }));
     await user.click(screen.getByRole("button", { name: /go to campaign/i }));
 
     await waitFor(() =>
@@ -404,7 +437,7 @@ describe("JoinCampaignWizard · CASE A brand replica (read-only 2-4, commit at f
     });
   });
 
-  it("NEGATIVE — a tampered seed name never reaches the finish POST (step 1 gated on brandId)", async () => {
+  it("NEGATIVE — a tampered seed name never reaches the finish POST (name & color gated on brandId)", async () => {
     setMaster("master-a");
     const tampered = brandPreview();
     tampered.body!.name = "<script>alert(document.cookie)</script>";
@@ -412,6 +445,7 @@ describe("JoinCampaignWizard · CASE A brand replica (read-only 2-4, commit at f
     const user = userEvent.setup();
     render(<JoinCampaignWizardPage />);
 
+    await chooseFulfilment(user, "normal");
     await screen.findByRole("heading", { name: /default hashtags/i });
     expect(
       screen.queryByRole("heading", { name: /name & color/i }),
@@ -426,7 +460,6 @@ describe("JoinCampaignWizard · CASE A brand replica (read-only 2-4, commit at f
     await user.click(screen.getByRole("button", { name: /continue/i }));
     await screen.findByRole("heading", { name: /review & finish/i });
     await user.type(screen.getByLabelText(/personal notes/i), "note");
-    await user.click(screen.getByRole("radio", { name: /normal: auto-posting/i }));
     await user.click(screen.getByRole("button", { name: /go to campaign/i }));
 
     await waitFor(() =>
@@ -444,13 +477,15 @@ describe("JoinCampaignWizard · CASE A brand replica (read-only 2-4, commit at f
 });
 
 describe("JoinCampaignWizard · CASE B standalone replica (all editable, commit at finish)", () => {
-  it("prefills every step incl step 1, and the finish POST carries the exact edits", async () => {
+  it("prefills every step incl name & color, and the finish POST carries the exact edits", async () => {
     setMaster("master-b");
     installFetch(standalonePreview(), FINISH_OK("replica-2"));
     const user = userEvent.setup();
     render(<JoinCampaignWizardPage />);
 
-    // Step 1 — name & color prefilled, editable.
+    await chooseFulfilment(user, "normal");
+
+    // Name & color prefilled, editable.
     await screen.findByRole("heading", { name: /name & color/i });
     const nameInput = screen.getByLabelText(/campaign name/i) as HTMLInputElement;
     expect(nameInput.value).toBe("Solo Run");
@@ -459,7 +494,7 @@ describe("JoinCampaignWizard · CASE B standalone replica (all editable, commit 
     await user.click(screen.getByRole("button", { name: /use color #10b981/i }));
     await user.click(screen.getByRole("button", { name: /continue/i }));
 
-    // Step 2 — hashtags prefilled + editable.
+    // Hashtags prefilled + editable.
     await screen.findByRole("heading", { name: /default hashtags/i });
     const tags = screen.getByLabelText(/hashtags/i) as HTMLInputElement;
     expect(tags.value).toBe("#seed");
@@ -469,14 +504,14 @@ describe("JoinCampaignWizard · CASE B standalone replica (all editable, commit 
     await user.type(tags, "#seed #more");
     await user.click(screen.getByRole("button", { name: /continue/i }));
 
-    // Step 3 — daily limit prefilled to 2, editable → 3.
+    // Daily limit prefilled to 2, editable → 3.
     await screen.findByRole("heading", { name: /daily video limit/i });
     expect(screen.getByText("2 videos per day")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: /increase daily videos/i }));
     expect(screen.getByText("3 videos per day")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: /continue/i }));
 
-    // Step 4 — pay prefilled to 10, editable → 20.
+    // Pay prefilled to 10, editable → 20.
     await screen.findByRole("heading", { name: /pay structure/i });
     const basePay = screen.getByLabelText(/base pay per video/i) as HTMLInputElement;
     expect(basePay.value).toBe("10");
@@ -485,7 +520,7 @@ describe("JoinCampaignWizard · CASE B standalone replica (all editable, commit 
     await user.type(basePay, "20");
     await user.click(screen.getByRole("button", { name: /continue/i }));
 
-    // Step 5 connect-later → Step 6 review reflects the edits.
+    // Connect-later → review reflects the edits.
     await screen.findByRole("heading", { name: /connect accounts/i });
     await user.click(screen.getByRole("button", { name: /continue/i }));
     await screen.findByRole("heading", { name: /review & finish/i });
@@ -494,7 +529,6 @@ describe("JoinCampaignWizard · CASE B standalone replica (all editable, commit 
     expect(screen.getByText("3 videos / day")).toBeInTheDocument();
     expect(screen.getByText("$20/video")).toBeInTheDocument();
 
-    await user.click(screen.getByRole("radio", { name: /normal: auto-posting/i }));
     await user.click(screen.getByRole("button", { name: /go to campaign/i }));
     await waitFor(() =>
       expect(pushSpy).toHaveBeenCalledWith("/campaigns/replica-2"),
@@ -511,12 +545,13 @@ describe("JoinCampaignWizard · CASE B standalone replica (all editable, commit 
     expect(sent.paymentPerVideo).toBe(20);
   });
 
-  it("NEGATIVE — clearing the name blocks Continue on step 1 and never opens step 2 or writes", async () => {
+  it("NEGATIVE — clearing the name blocks Continue on the name & color step and never opens hashtags or writes", async () => {
     setMaster("master-b");
     installFetch(standalonePreview(), FINISH_OK("replica-2"));
     const user = userEvent.setup();
     render(<JoinCampaignWizardPage />);
 
+    await chooseFulfilment(user, "normal");
     await screen.findByRole("heading", { name: /name & color/i });
     await user.clear(screen.getByLabelText(/campaign name/i));
     expect(screen.getByRole("button", { name: /continue/i })).toBeDisabled();
@@ -527,7 +562,7 @@ describe("JoinCampaignWizard · CASE B standalone replica (all editable, commit 
   });
 });
 
-describe("JoinCampaignWizard · step-4 pay lanes are locked ONLY when a brand really set them", () => {
+describe("JoinCampaignWizard · pay lanes are locked ONLY when a brand really set them", () => {
   // INVERTED GUARD (owner report 2026-08: "there are two options that are
   // locked and only set by campaign, which doesn't even make sense because
   // these are open campaigns. There are no brands controlling them").
@@ -561,8 +596,9 @@ describe("JoinCampaignWizard · step-4 pay lanes are locked ONLY when a brand re
     body: { ...brandPreview().body, ...stack2Body },
   });
 
-  /** CASE B starts on step 1 (name & color). */
+  /** CASE B: Step 1 (fulfilment) → name & color → hashtags → limit → pay. */
   async function walkToPay(user: ReturnType<typeof userEvent.setup>) {
+    await chooseFulfilment(user, "normal");
     await screen.findByRole("heading", { name: /name & color/i });
     await user.click(screen.getByRole("button", { name: /continue/i }));
     await screen.findByRole("heading", { name: /default hashtags/i });
@@ -572,8 +608,9 @@ describe("JoinCampaignWizard · step-4 pay lanes are locked ONLY when a brand re
     await screen.findByRole("heading", { name: /pay structure/i });
   }
 
-  /** CASE A skips step 1 — the wizard opens straight onto hashtags. */
+  /** CASE A skips name & color — Step 1 (fulfilment) → hashtags → limit → pay. */
   async function walkToPayBrand(user: ReturnType<typeof userEvent.setup>) {
+    await chooseFulfilment(user, "normal");
     await screen.findByRole("heading", { name: /default hashtags/i });
     await user.click(screen.getByRole("button", { name: /continue/i }));
     await screen.findByRole("heading", { name: /daily video limit/i });
@@ -586,7 +623,6 @@ describe("JoinCampaignWizard · step-4 pay lanes are locked ONLY when a brand re
     await screen.findByRole("heading", { name: /connect accounts/i });
     await user.click(screen.getByRole("button", { name: /continue/i }));
     await screen.findByRole("heading", { name: /review & finish/i });
-    await user.click(screen.getByRole("radio", { name: /normal: auto-posting/i }));
     await user.click(screen.getByRole("button", { name: /go to campaign/i }));
   }
 
@@ -693,19 +729,21 @@ describe("JoinCampaignWizard · COMMUNITY-org master (brandId set, NOT sponsored
     const user = userEvent.setup();
     render(<JoinCampaignWizardPage />);
 
-    // Step 1 (name & color) renders + is editable — a community master is CASE B,
+    await chooseFulfilment(user, "normal");
+
+    // Name & color renders + is editable — a community master is CASE B,
     // exactly like a standalone one (NOT skipped as a brand replica would be).
     await screen.findByRole("heading", { name: /name & color/i });
     expect(screen.getByLabelText(/campaign name/i)).not.toBeDisabled();
     await user.click(screen.getByRole("button", { name: /continue/i }));
 
-    // Step 2 (hashtags) editable, no brand indicator.
+    // Hashtags editable, no brand indicator.
     await screen.findByRole("heading", { name: /default hashtags/i });
     expect(screen.getByLabelText(/hashtags/i)).not.toBeDisabled();
     expect(screen.queryByText("Set by the brand")).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: /continue/i }));
 
-    // Step 3 (daily limit) — THE reported bug: prefilled to the master's 2, the
+    // Daily limit — THE reported bug: prefilled to the master's 2, the
     // stepper is NOT disabled, and + raises it to 3. No "Set by the brand" pill.
     await screen.findByRole("heading", { name: /daily video limit/i });
     expect(screen.getByText("2 videos per day")).toBeInTheDocument();
@@ -722,7 +760,6 @@ describe("JoinCampaignWizard · COMMUNITY-org master (brandId set, NOT sponsored
     await screen.findByRole("heading", { name: /connect accounts/i });
     await user.click(screen.getByRole("button", { name: /continue/i }));
     await screen.findByRole("heading", { name: /review & finish/i });
-    await user.click(screen.getByRole("radio", { name: /normal: auto-posting/i }));
     await user.click(screen.getByRole("button", { name: /go to campaign/i }));
 
     await waitFor(() =>
@@ -743,6 +780,7 @@ describe("JoinCampaignWizard · COMMUNITY-org master (brandId set, NOT sponsored
     const user = userEvent.setup();
     render(<JoinCampaignWizardPage />);
 
+    await chooseFulfilment(user, "normal");
     await screen.findByRole("heading", { name: /name & color/i });
     await user.click(screen.getByRole("button", { name: /continue/i }));
     await screen.findByRole("heading", { name: /default hashtags/i });
@@ -763,31 +801,44 @@ describe("JoinCampaignWizard · COMMUNITY-org master (brandId set, NOT sponsored
   });
 });
 
-describe("JoinCampaignWizard · inline connect (step 5) round-trip + auto-attach", () => {
+describe("JoinCampaignWizard · inline connect round-trip + auto-attach", () => {
   const PERSIST_KEY = (m: string) => `ripple-join-wizard-connect:${m}`;
 
-  it("restores step 5 + connected platforms from persistence and carries them in the finish body", async () => {
+  it("restores the connect step + connected platforms from persistence and carries them in the finish body", async () => {
     setMaster("master-b");
-    // Simulate the pre-OAuth-redirect snapshot: the joiner reached step 5 and
-    // had already connected Instagram before a same-tab OAuth round-trip.
+    // Simulate the pre-OAuth-redirect snapshot: the joiner reached the
+    // connect step — having already chosen Normal at Step 1 (persistState
+    // fires on every nav, so a REAL journey always has this by the time it
+    // reaches here) — and had already connected Instagram, before a
+    // same-tab OAuth round-trip.
     window.sessionStorage.setItem(
       PERSIST_KEY("master-b"),
-      JSON.stringify({ step: 5, edits: {}, connectedPlatforms: ["instagram"] }),
+      JSON.stringify({
+        step: 6,
+        edits: {},
+        connectedPlatforms: ["instagram"],
+        fulfilment: "NORMAL",
+      }),
     );
     installFetch(standalonePreview(), FINISH_OK("replica-2"));
     const user = userEvent.setup();
     render(<JoinCampaignWizardPage />);
 
-    // Restored directly onto the connect step (not step 1) — the round-trip did
-    // not lose progress.
+    // Restored directly onto the connect step (not step 1 or name & color) —
+    // the round-trip did not lose progress.
     await screen.findByRole("heading", { name: /connect accounts/i });
+    expect(
+      screen.queryByRole("heading", { name: /choose your campaign type/i }),
+    ).not.toBeInTheDocument();
     expect(
       screen.queryByRole("heading", { name: /name & color/i }),
     ).not.toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: /continue/i }));
     await screen.findByRole("heading", { name: /review & finish/i });
-    await user.click(screen.getByRole("radio", { name: /normal: auto-posting/i }));
+    // The Step-1 choice restored from persistence — Finish is enabled with no
+    // picker needed here.
+    expect(screen.getByRole("button", { name: /go to campaign/i })).toBeEnabled();
     await user.click(screen.getByRole("button", { name: /go to campaign/i }));
 
     await waitFor(() =>
@@ -805,7 +856,12 @@ describe("JoinCampaignWizard · inline connect (step 5) round-trip + auto-attach
     setMaster("master-b");
     window.sessionStorage.setItem(
       PERSIST_KEY("master-b"),
-      JSON.stringify({ step: 5, edits: {}, connectedPlatforms: ["instagram"] }),
+      JSON.stringify({
+        step: 6,
+        edits: {},
+        connectedPlatforms: ["instagram"],
+        fulfilment: "NORMAL",
+      }),
     );
     installFetch(standalonePreview(), {
       ok: true,
@@ -829,7 +885,6 @@ describe("JoinCampaignWizard · inline connect (step 5) round-trip + auto-attach
     await screen.findByRole("heading", { name: /connect accounts/i });
     await user.click(screen.getByRole("button", { name: /continue/i }));
     await screen.findByRole("heading", { name: /review & finish/i });
-    await user.click(screen.getByRole("radio", { name: /normal: auto-posting/i }));
     await user.click(screen.getByRole("button", { name: /go to campaign/i }));
 
     // The join SUCCEEDED (redirected to the campaign) and the bound-elsewhere
@@ -843,7 +898,15 @@ describe("JoinCampaignWizard · inline connect (step 5) round-trip + auto-attach
   });
 
   it("a ?success=<platform> return forces the connect step and records the platform", async () => {
-    // Same-tab OAuth success return: no prior snapshot, only the success param.
+    // Same-tab OAuth success return. A prior snapshot with the Step-1 choice
+    // already made is what a REAL journey would have left behind (persistState
+    // fires on every nav, including reaching the connect step before the OAuth
+    // redirect); seeded here so Finish is reachable — the step/edits values
+    // are what this test is actually pinning ("no prior progress otherwise").
+    window.sessionStorage.setItem(
+      PERSIST_KEY("master-b"),
+      JSON.stringify({ step: 1, edits: {}, connectedPlatforms: [], fulfilment: "NORMAL" }),
+    );
     window.history.replaceState(
       {},
       "",
@@ -890,7 +953,6 @@ describe("JoinCampaignWizard · inline connect (step 5) round-trip + auto-attach
 
     await user.click(screen.getByRole("button", { name: /continue/i }));
     await screen.findByRole("heading", { name: /review & finish/i });
-    await user.click(screen.getByRole("radio", { name: /normal: auto-posting/i }));
     await user.click(screen.getByRole("button", { name: /go to campaign/i }));
 
     await waitFor(() => expect(pushSpy).toHaveBeenCalledTimes(1));
@@ -942,7 +1004,7 @@ describe("JoinCampaignWizard · entry + finish failures", () => {
 
     await screen.findByText(/creator account required/i);
     expect(
-      screen.queryByRole("heading", { name: /default hashtags/i }),
+      screen.queryByRole("heading", { name: /choose your campaign type/i }),
     ).not.toBeInTheDocument();
     expect(joinPostCalls()).toHaveLength(0);
   });
@@ -957,7 +1019,7 @@ describe("JoinCampaignWizard · entry + finish failures", () => {
 
     await screen.findByText(/couldn't join/i);
     expect(
-      screen.queryByRole("heading", { name: /default hashtags/i }),
+      screen.queryByRole("heading", { name: /choose your campaign type/i }),
     ).not.toBeInTheDocument();
     expect(joinPostCalls()).toHaveLength(0);
   });
@@ -1000,6 +1062,7 @@ describe("JoinCampaignWizard · entry + finish failures", () => {
 
     // Retry re-issues the preview fetch; the second attempt succeeds and opens the wizard.
     await user.click(screen.getByRole("button", { name: /^retry$/i }));
+    await chooseFulfilment(user, "normal");
     await screen.findByRole("heading", { name: /default hashtags/i });
     expect(previewCallCount).toBe(2);
   });
@@ -1052,6 +1115,7 @@ describe("JoinCampaignWizard · entry + finish failures", () => {
     render(<JoinCampaignWizardPage />);
 
     // Walk to review, then finish → the commit returns capped.
+    await chooseFulfilment(user, "normal");
     await screen.findByRole("heading", { name: /default hashtags/i });
     await user.click(screen.getByRole("button", { name: /continue/i }));
     await screen.findByRole("heading", { name: /daily video limit/i });
@@ -1061,7 +1125,6 @@ describe("JoinCampaignWizard · entry + finish failures", () => {
     await screen.findByRole("heading", { name: /connect accounts/i });
     await user.click(screen.getByRole("button", { name: /continue/i }));
     await screen.findByRole("heading", { name: /review & finish/i });
-    await user.click(screen.getByRole("radio", { name: /normal: auto-posting/i }));
     await user.click(screen.getByRole("button", { name: /go to campaign/i }));
 
     await screen.findByText(/campaign limit reached/i);
@@ -1075,15 +1138,15 @@ describe("JoinCampaignWizard · entry + finish failures", () => {
 });
 
 /**
- * STEP 5 — THE ACCOUNT PICKER, END TO END (owner report 2026-08: "I tried to
- * add a new campaign and when I got to the connect account section, it loaded
+ * THE ACCOUNT PICKER, END TO END (owner report 2026-08: "I tried to add a
+ * new campaign and when I got to the connect account section, it loaded
  * accounts from other campaigns for some reason").
  *
  * The unit tests pin the card's states; this pins the CONTRACT the page owns —
  * that what the creator ticks is what the finish-commit is told to attach, and
  * that ticking nothing promises nothing.
  */
-describe("JoinCampaignWizard · step 5 sends the accounts the joiner PICKED", () => {
+describe("JoinCampaignWizard · connect step sends the accounts the joiner PICKED", () => {
   const ACCOUNTS = [
     { id: "ig-free", platform: "INSTAGRAM", username: "ripple_ugc", campaignId: null },
     {
@@ -1096,6 +1159,7 @@ describe("JoinCampaignWizard · step 5 sends the accounts the joiner PICKED", ()
   ];
 
   async function walkToConnect(user: ReturnType<typeof userEvent.setup>) {
+    await chooseFulfilment(user, "normal");
     await screen.findByRole("heading", { name: /name & color/i });
     await user.click(screen.getByRole("button", { name: /continue/i }));
     await screen.findByRole("heading", { name: /default hashtags/i });
@@ -1121,7 +1185,6 @@ describe("JoinCampaignWizard · step 5 sends the accounts the joiner PICKED", ()
     );
     await user.click(screen.getByRole("button", { name: /continue/i }));
     await screen.findByRole("heading", { name: /review & finish/i });
-    await user.click(screen.getByRole("radio", { name: /normal: auto-posting/i }));
     await user.click(screen.getByRole("button", { name: /go to campaign/i }));
 
     await waitFor(() => expect(joinPostCalls()).toHaveLength(1));
@@ -1131,7 +1194,7 @@ describe("JoinCampaignWizard · step 5 sends the accounts the joiner PICKED", ()
     expect(sent.connectedAccountIds).not.toContain("ig-busy");
   });
 
-  it("NEGATIVE — walking past step 5 without ticking anything promises NOTHING", async () => {
+  it("NEGATIVE — walking past the connect step without ticking anything promises NOTHING", async () => {
     setMaster("master-b");
     installFetch(standalonePreview(), FINISH_OK("replica-2"), ACCOUNTS);
     const user = userEvent.setup();
@@ -1144,7 +1207,6 @@ describe("JoinCampaignWizard · step 5 sends the accounts the joiner PICKED", ()
     expect(screen.queryByText("Attaches on finish")).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: /continue/i }));
     await screen.findByRole("heading", { name: /review & finish/i });
-    await user.click(screen.getByRole("radio", { name: /normal: auto-posting/i }));
     await user.click(screen.getByRole("button", { name: /go to campaign/i }));
 
     await waitFor(() => expect(joinPostCalls()).toHaveLength(1));
@@ -1152,7 +1214,8 @@ describe("JoinCampaignWizard · step 5 sends the accounts the joiner PICKED", ()
   });
 });
 
-/** Walk the minimal (CASE A, step 1 skipped) path from entry to Review. */
+/** Walk the minimal (CASE A, name & color skipped) path from hashtags to
+ *  Review. Callers choose fulfilment first via chooseFulfilment(). */
 async function walkJoinToReview(user: ReturnType<typeof userEvent.setup>) {
   await screen.findByRole("heading", { name: /default hashtags/i });
   await user.click(screen.getByRole("button", { name: /continue/i }));
@@ -1166,12 +1229,11 @@ async function walkJoinToReview(user: ReturnType<typeof userEvent.setup>) {
 }
 
 describe("JoinCampaignWizard · normal vs boosted choice (owner, 2026-08-14)", () => {
-  it("Finish is disabled until a fulfilment is chosen, and explains the two rails in the owner's exact words", async () => {
+  it("fulfilment choice renders as Step 1: Continue disabled until chosen, and explains the two rails in the owner's exact words", async () => {
     setMaster("master-a");
     installFetch(brandPreview(), FINISH_OK("replica-1"), undefined, "PRO");
-    const user = userEvent.setup();
     render(<JoinCampaignWizardPage />);
-    await walkJoinToReview(user);
+    await screen.findByRole("heading", { name: /choose your campaign type/i });
 
     expect(screen.getByRole("radio", { name: /normal: auto-posting/i })).not.toBeChecked();
     await waitFor(() =>
@@ -1179,19 +1241,27 @@ describe("JoinCampaignWizard · normal vs boosted choice (owner, 2026-08-14)", (
         screen.getByRole("radio", { name: /boosted: auto-posting and auto-warmup/i }),
       ).not.toBeChecked(),
     );
-    expect(screen.getByRole("button", { name: /go to campaign/i })).toBeDisabled();
+    expect(screen.getByRole("button", { name: /continue/i })).toBeDisabled();
     expect(screen.getByText(PLAN_RAILS_SUMMARY)).toBeInTheDocument();
 
+    const user = userEvent.setup();
     await user.click(screen.getByRole("radio", { name: /normal: auto-posting/i }));
-    expect(screen.getByRole("button", { name: /go to campaign/i })).toBeEnabled();
+    expect(screen.getByRole("button", { name: /continue/i })).toBeEnabled();
+  });
+
+  it("Step 1 has no Back button (nothing to go back to)", async () => {
+    setMaster("master-a");
+    installFetch(brandPreview(), FINISH_OK("replica-1"), undefined, "PRO");
+    render(<JoinCampaignWizardPage />);
+    await screen.findByRole("heading", { name: /choose your campaign type/i });
+    expect(screen.queryByRole("button", { name: /^back$/i })).not.toBeInTheDocument();
   });
 
   it("the boosted price shown is read from the rate constants, not a hardcoded literal", async () => {
     setMaster("master-a");
     installFetch(brandPreview(), FINISH_OK("replica-1"), undefined, "PRO");
-    const user = userEvent.setup();
     render(<JoinCampaignWizardPage />);
-    await walkJoinToReview(user);
+    await screen.findByRole("heading", { name: /choose your campaign type/i });
 
     const price = await screen.findByTestId("boosted-price");
     expect(price.textContent).toContain(String(BOOSTED_CAMPAIGN_CREDITS_PER_MONTH));
@@ -1202,17 +1272,26 @@ describe("JoinCampaignWizard · normal vs boosted choice (owner, 2026-08-14)", (
     expect(price.textContent).toContain(`$${PREMIUM_POST_CREDITS.toFixed(2)}`);
   });
 
-  it("choosing Boosted charges through POST /api/campaigns/[id]/boost after the join commits, then navigates", async () => {
+  it("a plan that cannot boost (LITE) shows why, and Boosted stays unselectable", async () => {
+    setMaster("master-a");
+    installFetch(brandPreview(), FINISH_OK("replica-1"), undefined, "LITE");
+    render(<JoinCampaignWizardPage />);
+    await screen.findByRole("heading", { name: /choose your campaign type/i });
+
+    expect(await screen.findByTestId("boosted-ineligible")).toBeInTheDocument();
+    expect(
+      screen.getByRole("radio", { name: /boosted: auto-posting and auto-warmup/i }),
+    ).toBeDisabled();
+  });
+
+  it("a choice made at Step 1 survives every intermediate step and still reaches POST /api/campaigns/[id]/boost after the join commits", async () => {
     setMaster("master-a");
     installFetch(brandPreview(), FINISH_OK("replica-1"), undefined, "PRO");
     const user = userEvent.setup();
     render(<JoinCampaignWizardPage />);
+    await chooseFulfilment(user, "boosted");
     await walkJoinToReview(user);
 
-    await screen.findByTestId("boosted-price");
-    await user.click(
-      screen.getByRole("radio", { name: /boosted: auto-posting and auto-warmup/i }),
-    );
     await user.click(screen.getByRole("button", { name: /go to campaign/i }));
 
     await waitFor(() =>
@@ -1227,16 +1306,80 @@ describe("JoinCampaignWizard · normal vs boosted choice (owner, 2026-08-14)", (
     expect(joinPostCalls()).toHaveLength(1);
   });
 
-  it("a plan that cannot boost (LITE) shows why, and Boosted stays unselectable", async () => {
+  it("Back returns from hashtags to Step 1 with the fulfilment choice still selected (skipping the brand-owned name/color step)", async () => {
     setMaster("master-a");
-    installFetch(brandPreview(), FINISH_OK("replica-1"), undefined, "LITE");
+    installFetch(brandPreview(), FINISH_OK("replica-1"), undefined, "PRO");
     const user = userEvent.setup();
     render(<JoinCampaignWizardPage />);
-    await walkJoinToReview(user);
+    await chooseFulfilment(user, "boosted");
 
-    expect(await screen.findByTestId("boosted-ineligible")).toBeInTheDocument();
+    await screen.findByRole("heading", { name: /default hashtags/i });
+    await user.click(screen.getByRole("button", { name: /^back$/i }));
+
+    // CASE A skips name & color entirely — Back lands straight on Step 1.
+    await screen.findByRole("heading", { name: /choose your campaign type/i });
     expect(
       screen.getByRole("radio", { name: /boosted: auto-posting and auto-warmup/i }),
-    ).toBeDisabled();
+    ).toBeChecked();
+  });
+
+  it("Back is frozen while the finish (join commit + boost charge) request is in flight — cannot cross the charge boundary", async () => {
+    let resolveJoin: ((r: Response) => void) | null = null;
+    const pending = new Promise<Response>((resolve) => {
+      resolveJoin = resolve;
+    });
+    setMaster("master-a");
+    calls = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: RequestInit) => {
+        const method = init?.method ?? "GET";
+        const body = init?.body ? JSON.parse(String(init.body)) : undefined;
+        calls.push({ url, method, body });
+        if (url.includes("/join") && method === "POST") return pending;
+        if (method === "GET" && url.includes("/api/campaigns/joinable/")) {
+          const preview = brandPreview();
+          return { ok: preview.ok, status: preview.status, json: async () => preview.body } as Response;
+        }
+        if (url === "/api/credits/balance") {
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({
+              metered: true,
+              plan: "PRO",
+              balanceCredits: 200,
+              monthlyAllotmentCredits: 90,
+              postCostCredits: 0,
+              editCostCredits: 4,
+              accountStatus: "ACTIVE",
+              currentCycleKey: null,
+              lowBalance: false,
+            }),
+          } as Response;
+        }
+        return { ok: true, status: 200, json: async () => ({}) } as Response;
+      }) as unknown as typeof fetch,
+    );
+    const user = userEvent.setup();
+    render(<JoinCampaignWizardPage />);
+    await chooseFulfilment(user, "normal");
+    await walkJoinToReview(user);
+
+    await user.click(screen.getByRole("button", { name: /go to campaign/i }));
+
+    // Mid-flight: the join commit POST hasn't resolved yet — Back must be
+    // disabled, never clickable, so a click here cannot race a second
+    // Finish and risk a double commit/charge.
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: /^back$/i })).toBeDisabled(),
+    );
+
+    resolveJoin!({
+      ok: true,
+      status: 201,
+      json: async () => ({ message: "Joined", campaignId: "replica-1" }),
+    } as Response);
+    await waitFor(() => expect(pushSpy).toHaveBeenCalledWith("/campaigns/replica-1"));
   });
 });

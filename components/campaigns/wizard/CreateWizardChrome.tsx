@@ -24,7 +24,14 @@ import {
 
 // ─── Progress rail ──────────────────────────────────────────────────────────
 
-function ProgressRail({ current }: { readonly current: number }) {
+interface ProgressRailProps {
+  readonly current: number;
+  /** Jump back to a completed step. Omitted (or a specific step disabled)
+   *  while navigation must be frozen — see onStepClick's doc on CreateWizardShell. */
+  readonly onStepClick?: (step: number) => void;
+}
+
+function ProgressRail({ current, onStepClick }: ProgressRailProps) {
   return (
     <div
       className="flex items-center gap-2"
@@ -34,17 +41,32 @@ function ProgressRail({ current }: { readonly current: number }) {
         const stepNo = i + 1;
         const done = stepNo < current;
         const active = stepNo === current;
+        const clickable = done && !!onStepClick;
+        const dot = (
+          <motion.div
+            layout
+            className={cn(
+              "h-2.5 rounded-full transition-colors duration-300",
+              done && "w-2.5 bg-blue-500",
+              active && "w-7 bg-blue-500",
+              !done && !active && "w-2.5 bg-black/15 dark:bg-white/20",
+            )}
+          />
+        );
         return (
           <div key={s.id} className="flex items-center gap-2">
-            <motion.div
-              layout
-              className={cn(
-                "h-2.5 rounded-full transition-colors duration-300",
-                done && "w-2.5 bg-blue-500",
-                active && "w-7 bg-blue-500",
-                !done && !active && "w-2.5 bg-black/15 dark:bg-white/20",
-              )}
-            />
+            {clickable ? (
+              <button
+                type="button"
+                onClick={() => onStepClick(stepNo)}
+                aria-label={`Go to step ${stepNo}: ${s.label}`}
+                className="rounded-full"
+              >
+                {dot}
+              </button>
+            ) : (
+              dot
+            )}
             {i < TOTAL_CREATE_STEPS - 1 && (
               <div
                 className={cn(
@@ -67,12 +89,23 @@ export interface CreateWizardShellProps {
   readonly children: React.ReactNode;
   /** "Back to campaigns" exit — abandons the wizard and returns to /campaigns. */
   readonly onExit: () => void;
+  /**
+   * Jump back to a COMPLETED step by clicking its dot — the natural
+   * complement to each step's own Back button. Pass `undefined` (never a
+   * no-op function) while the campaign-created/charge boundary must hold —
+   * e.g. during the finish request — so a dot-click can't race a Finish
+   * click the way a plain disabled prop wouldn't stop. Only dots for steps
+   * BEFORE the current one render as clickable; the active/future dots never
+   * do (this rail never lets you skip AHEAD).
+   */
+  readonly onStepClick?: (step: number) => void;
 }
 
 export function CreateWizardShell({
   step,
   children,
   onExit,
+  onStepClick,
 }: CreateWizardShellProps) {
   const label = CREATE_WIZARD_STEPS[step - 1]?.label ?? "";
   return (
@@ -89,7 +122,7 @@ export function CreateWizardShell({
             <X className="h-4 w-4" />
             <span className="hidden sm:inline">Cancel</span>
           </button>
-          <ProgressRail current={step} />
+          <ProgressRail current={step} onStepClick={onStepClick} />
           <span className="text-xs text-themed-dim whitespace-nowrap">
             {step}/{TOTAL_CREATE_STEPS} · {label}
           </span>

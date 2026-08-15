@@ -32,6 +32,7 @@ import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { Card } from "@/components/shadcn/card";
 import { Button } from "@/components/ui/Button";
 import { CreateWizardShell } from "@/components/campaigns/wizard/CreateWizardChrome";
+import { StepFulfilment } from "@/components/campaigns/wizard/StepFulfilment";
 import { StepBasics } from "@/components/campaigns/wizard/StepBasics";
 import { StepReview } from "@/components/campaigns/wizard/StepReview";
 import { StepHashtags } from "@/components/onboarding/StepHashtags";
@@ -39,6 +40,7 @@ import { StepDailyLimit } from "@/components/onboarding/StepDailyLimit";
 import { StepPay } from "@/components/onboarding/StepPay";
 import { StepAccounts } from "@/components/onboarding/StepAccounts";
 import {
+  CAMPAIGN_COLORS,
   parseWizardCampaign,
   type WizardCampaign,
 } from "@/components/onboarding/wizard-core";
@@ -76,9 +78,17 @@ export default function CreateCampaignWizardPage() {
   const [showExitConfirm, setShowExitConfirm] = useState(false);
   const [discarding, setDiscarding] = useState(false);
   const [discardError, setDiscardError] = useState<string | null>(null);
-  // Normal-vs-boosted, chosen on the Review step. `null` until the creator
-  // picks — Finish is disabled until then (see StepReview's primaryDisabled).
+  // Normal-vs-boosted, chosen on Step 1 (StepFulfilment). `null` until the
+  // creator picks — Step 1's Continue is disabled until then, so by the time
+  // Review is reached this is always set; Finish stays defensively gated on
+  // it too (see StepReview's primaryDisabled).
   const [fulfilment, setFulfilment] = useState<FulfilmentValue | null>(null);
+  // Step 2 (StepBasics) draft, lifted here so a pre-creation Back-to-Step-1-
+  // then-Forward round trip doesn't lose a typed name/color on remount (once
+  // the campaign exists, `campaign` itself is the source of truth instead).
+  const [basicsDraft, setBasicsDraft] = useState<{ name: string; color: string }>(
+    { name: "", color: CAMPAIGN_COLORS[0] },
+  );
   // A finish-time boost-charge failure. The campaign itself already exists
   // (created at Step 1) — this never blocks navigating to it, only reports
   // that the BOOST specifically didn't take, with a way to retry or skip it.
@@ -111,9 +121,14 @@ export default function CreateCampaignWizardPage() {
           const resumeStep = resolveResumeStep(draft.step, hasConnectedAccount);
           setCampaign(parsed);
           setStep(resumeStep);
-          // Persist the advance so a later refresh doesn't drop back to step 5.
+          // Restore the Step-1 choice too — without this, a resume landing
+          // past Step 1 (the only place it's set) would show Finish
+          // permanently disabled with no picker in sight to fix it.
+          setFulfilment(draft.fulfilment ?? null);
+          // Persist the advance so a later refresh doesn't drop back to the
+          // connect step.
           if (resumeStep !== clampCreateStep(draft.step)) {
-            storeCreateDraft(parsed.id, resumeStep);
+            storeCreateDraft(parsed.id, resumeStep, draft.fulfilment);
           }
           setPhase("ready");
           return;
@@ -147,17 +162,31 @@ export default function CreateCampaignWizardPage() {
     (next: number) => {
       const clamped = clampCreateStep(next);
       setStep(clamped);
-      if (campaign) storeCreateDraft(campaign.id, clamped);
+      if (campaign) storeCreateDraft(campaign.id, clamped, fulfilment);
     },
-    [campaign],
+    [campaign, fulfilment],
   );
 
-  // Step 1 → campaign created. Persist the draft and advance to configuration.
-  const handleCreated = useCallback((created: WizardCampaign) => {
-    setCampaign(created);
-    setStep(2);
-    storeCreateDraft(created.id, 2);
-  }, []);
+  // Step 2 → campaign created. Persist the draft and advance to configuration.
+  const handleCreated = useCallback(
+    (created: WizardCampaign) => {
+      setCampaign(created);
+      setStep(3);
+      storeCreateDraft(created.id, 3, fulfilment);
+    },
+    [fulfilment],
+  );
+
+  // Step 1's onChange: set the choice AND persist it immediately (once a
+  // campaign already exists) so a refresh right after choosing, before any
+  // further navigation, doesn't lose it.
+  const handleFulfilmentChange = useCallback(
+    (next: FulfilmentValue) => {
+      setFulfilment(next);
+      if (campaign) storeCreateDraft(campaign.id, step, next);
+    },
+    [campaign, step],
+  );
 
   // Shared PATCH for steps 2-4: saves onto the real campaign and merges the
   // API's response back into local state (immutably). Returns an error
@@ -323,56 +352,81 @@ export default function CreateCampaignWizardPage() {
     );
   }
 
+  const basicsStep = (
+    <StepBasics
+      campaign={campaign}
+      draftName={basicsDraft.name}
+      draftColor={basicsDraft.color}
+      onDraftChange={(name, color) => setBasicsDraft({ name, color })}
+      onCreated={handleCreated}
+      onSave={saveCampaign}
+      onNext={() => goToStep(3)}
+      onBack={() => goToStep(1)}
+    />
+  );
+
   return (
     <>
-      <CreateWizardShell step={step} onExit={requestExit}>
-        {step === 1 && <StepBasics onCreated={handleCreated} />}
-        {step === 2 && campaign && (
-          <StepHashtags
-            campaign={campaign}
-            onSave={saveCampaign}
-            onNext={() => goToStep(3)}
+      <CreateWizardShell
+        step={step}
+        onExit={requestExit}
+        onStepClick={finishing ? undefined : goToStep}
+      >
+        {step === 1 && (
+          <StepFulfilment
+            value={fulfilment}
+            onChange={handleFulfilmentChange}
+            onNext={() => goToStep(2)}
           />
         )}
+        {step === 2 && basicsStep}
         {step === 3 && campaign && (
-          <StepDailyLimit
+          <StepHashtags
             campaign={campaign}
             onSave={saveCampaign}
             onNext={() => goToStep(4)}
             onBack={() => goToStep(2)}
+            stepNumber={3}
           />
         )}
         {step === 4 && campaign && (
-          <StepPay
+          <StepDailyLimit
             campaign={campaign}
             onSave={saveCampaign}
             onNext={() => goToStep(5)}
             onBack={() => goToStep(3)}
+            stepNumber={4}
           />
         )}
         {step === 5 && campaign && (
-          <StepAccounts
+          <StepPay
             campaign={campaign}
+            onSave={saveCampaign}
             onNext={() => goToStep(6)}
             onBack={() => goToStep(4)}
+            stepNumber={5}
           />
         )}
         {step === 6 && campaign && (
+          <StepAccounts
+            campaign={campaign}
+            onNext={() => goToStep(7)}
+            onBack={() => goToStep(5)}
+            stepNumber={6}
+          />
+        )}
+        {step === 7 && campaign && (
           <StepReview
             campaign={campaign}
             onFinish={handleFinish}
-            onBack={() => goToStep(5)}
+            onBack={() => goToStep(6)}
             finishing={finishing}
             fulfilment={fulfilment}
-            onFulfilmentChange={setFulfilment}
             boostError={boostError}
             onSkipBoost={handleSkipBoostAndFinish}
           />
         )}
-        {step > 1 && !campaign && (
-          // Defensive: a step past 1 with no campaign can't render — restart.
-          <StepBasics onCreated={handleCreated} />
-        )}
+        {step > 2 && !campaign && basicsStep}
       </CreateWizardShell>
 
       {showExitConfirm && campaign && (
