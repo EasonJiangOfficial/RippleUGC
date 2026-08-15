@@ -157,9 +157,15 @@ export interface CreatorOnboardingSignals {
   discordLinked?: boolean;
 
   /**
-   * This creator's plan hands off to a human AND a booking URL is configured
+   * This creator has a live BOOSTED campaign AND a booking URL is configured
    * (`resolvePartnerCallState().required`). FALSE ⇒ the "partner-call" step is
    * skipped entirely.
+   *
+   * ⚠️ RE-KEYED 2026-08-14, was "this creator's PLAN hands off to a human".
+   * Plan tier is no longer read at all — see lib/creator/partner-call.ts's
+   * module header. A PRO/MAX creator with zero boosted campaigns now gets
+   * `false` here (the deliberate loosening); a creator on ANY plan with a
+   * live boosted campaign gets `true`.
    */
   partnerCallRequired?: boolean;
   /**
@@ -244,8 +250,11 @@ export function buildCreatorOnboardingRoadmap(
     {
       id: "partner-call",
       title: PARTNER_CALL_STEP_TITLE,
+      // Re-keyed 2026-08-14: was "On your plan a Ripple partner posts for
+      // you" — plan tier is no longer why this step appears. It appears
+      // because a campaign of this creator's is BOOSTED, see partner-call.ts.
       description:
-        "On your plan a Ripple partner posts for you, so they need to attach your accounts on a call.",
+        "Your boosted campaign is posted by a Ripple partner, so they need to attach your accounts on a call.",
       href: PARTNER_CALL_SURFACE_PATH,
       completed: signals.partnerCallSatisfied === true,
       // Wrong plan, or no booking URL configured ⇒ not a step.
@@ -374,15 +383,33 @@ const NAV_RULES: Record<string, CreatorOnboardingStepId | readonly CreatorOnboar
   //
   // TWO prerequisites since 2026-08-08. The campaign rule is untouched; the
   // partner call is stacked on top of it, and ONLY bites when
-  // `partnerCallRequired` is true (a handoff plan with a booking URL
-  // configured) — for every other creator the step is `skipped`, which
-  // `stepSatisfied` treats as satisfied, so this reads exactly as it did.
+  // `partnerCallRequired` is true (a live BOOSTED campaign with a booking URL
+  // configured — RE-KEYED 2026-08-14, was "a handoff plan") — for every other
+  // creator the step is `skipped`, which `stepSatisfied` treats as satisfied,
+  // so this reads exactly as it did.
   //
   // WHY THIS SURFACE AND NOTHING ELSE: attaching the creator's social accounts
   // is literally what the call is for. It is also the only thing in the
   // product that genuinely cannot proceed without the partner. Gating the app,
   // the planner, or the composer would strand a paying creator behind a human
   // answering a calendar invite.
+  //
+  // ⚠️ THIS IS AN AGGREGATE LOCK, NOT A PER-CAMPAIGN ONE, AND IT CANNOT BE
+  // MADE ONE HERE. `NAV_RULES` is keyed by ROUTE — `ACCOUNTS_SURFACE_PATH` is
+  // one modal reachable from anywhere, not scoped to whichever campaign the
+  // creator happens to be looking at — so `partnerCallRequired` can only ever
+  // answer "does this creator have ANY live boosted campaign", never "is THIS
+  // ONE boosted". That is coarser than the real rule (a creator with one
+  // boosted and one normal campaign is held here even though the normal one
+  // needs no call), and it is the reason this step is worded as a nudge, not
+  // the enforcement. The ACTUAL per-campaign refusal lives at the connect
+  // ACTION, not the nav gate: `POST /api/campaigns/[id]/accounts` refuses a
+  // specific BOOSTED campaign's OAuth bind via `isAdminControlledConnect`
+  // (lib/connected-account/admin-connect-policy.ts) regardless of whether
+  // this nav lock ever fires, so a creator who somehow reaches the modal
+  // (e.g. via a stale roadmap fetch) still cannot self-connect that one
+  // campaign's account. See lib/creator/partner-call.ts's module header for
+  // the full before/after.
   [ACCOUNTS_SURFACE_PATH]: ["campaign", "partner-call"],
   "/inspiration": "plan",
   "/dashboard/portfolio": "plan",

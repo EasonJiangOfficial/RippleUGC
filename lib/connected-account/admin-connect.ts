@@ -412,6 +412,100 @@ export async function adminConnectAccountToCampaign(
   };
 }
 
+// ─── The admin detach ────────────────────────────────────────────────────────
+
+export type AdminDetachRefusal =
+  /** No LIVE admin connection exists for this (account, campaign) pair. */
+  | "NOT_FOUND"
+  /** The `AdminAccountConnection` table is not deployed in this environment. */
+  | "UNAVAILABLE";
+
+export interface AdminDetachResult {
+  ok: boolean;
+  reason?: AdminDetachRefusal;
+  message?: string;
+}
+
+export interface AdminDetachInput {
+  /** ⚠️ THE REAL ADMIN — same rule as {@link AdminConnectInput.adminUserId}. */
+  readonly adminUserId: string;
+  readonly campaignId: string;
+  readonly connectedAccountId: string;
+  readonly now?: Date;
+}
+
+/**
+ * ⛳ UNBIND AN ADMIN-CONNECTED ACCOUNT FROM A CAMPAIGN.
+ *
+ * The mirror of {@link adminConnectAccountToCampaign}: clears
+ * `ConnectedAccount.campaignId` and stamps `AdminAccountConnection.detachedAt`
+ * / `detachedByAdminId` on the matching row, in one transaction.
+ *
+ * ⚠️ DELIBERATELY DOES **NOT** REQUIRE THE CAMPAIGN TO STILL BE BOOSTED. The
+ * GET route already reports `hasStaleAdminConnections` for exactly this case:
+ * a campaign that was boosted, got an admin-attached account, and has since
+ * gone back to NORMAL keeps posting on that account rather than being
+ * silently cut off (see that route's docblock). An operator who decides to
+ * detach it anyway must be able to — refusing the detach because the campaign
+ * is no longer boosted would make a stale row permanently un-fixable from
+ * this screen.
+ *
+ * ⚠️ THE `ConnectedAccount.campaignId` CLEAR IS AN `updateMany` KEYED ON THE
+ * CURRENT `campaignId`, NOT A BARE `update` BY ACCOUNT ID. If the account has
+ * since been re-pointed elsewhere (by a later admin attach, or — on a
+ * now-normal campaign — by the creator themselves), this detach must not
+ * reach across and null out a DIFFERENT binding it has no evidence is still
+ * this one's.
+ *
+ * FAILS CLOSED to `UNAVAILABLE` on ANY database error, matching
+ * {@link listAdminConnections}: the `AdminAccountConnection` table is a
+ * written-but-unapplied migration in every environment today, so a bare
+ * `findUnique` against it throws before this function can do anything else.
+ * That must render as "not available yet" on the admin screen, never as a 500.
+ */
+export async function adminDetachAccountFromCampaign(
+  input: AdminDetachInput,
+): Promise<AdminDetachResult> {
+  const now = input.now ?? new Date();
+  try {
+    const existing = await prisma.adminAccountConnection.findUnique({
+      where: {
+        connectedAccountId_campaignId: {
+          connectedAccountId: input.connectedAccountId,
+          campaignId: input.campaignId,
+        },
+      },
+      select: { id: true, detachedAt: true },
+    });
+    if (!existing || existing.detachedAt != null) {
+      return {
+        ok: false,
+        reason: "NOT_FOUND",
+        message: "No live admin connection exists for that account and campaign.",
+      };
+    }
+
+    await prisma.$transaction(async (tx) => {
+      await tx.connectedAccount.updateMany({
+        where: { id: input.connectedAccountId, campaignId: input.campaignId },
+        data: { campaignId: null },
+      });
+      await tx.adminAccountConnection.update({
+        where: { id: existing.id },
+        data: { detachedAt: now, detachedByAdminId: input.adminUserId },
+      });
+    });
+
+    return { ok: true };
+  } catch {
+    return {
+      ok: false,
+      reason: "UNAVAILABLE",
+      message: "Admin-controlled connections are not available in this environment yet.",
+    };
+  }
+}
+
 /**
  * The attribution rows for a campaign, newest first — what the admin surface
  * renders as "connected by X on Y".

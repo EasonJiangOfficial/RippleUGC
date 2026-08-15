@@ -22,26 +22,49 @@ vi.mock("@/lib/admin-auth", () => ({
   requireAdmin: (...a: unknown[]) => requireAdminMock(...a),
 }));
 
-// The driver is mocked: its scope behaviour is proven in admin-connect-scope.test.ts.
-// Here we assert the ROUTE's wiring — who may reach it, and with WHOSE id.
+// The driver is mocked: its scope behaviour is proven in admin-connect-scope.test.ts
+// and admin-connect.test.ts. Here we assert the ROUTE's wiring — who may reach
+// it, and with WHOSE id.
 const driver = vi.hoisted(() => ({
   connect: vi.fn(),
+  detach: vi.fn(),
   resolveMode: vi.fn(),
   list: vi.fn(),
 }));
 vi.mock("@/lib/connected-account/admin-connect", () => ({
   adminConnectAccountToCampaign: (...a: unknown[]) => driver.connect(...a),
+  adminDetachAccountFromCampaign: (...a: unknown[]) => driver.detach(...a),
   resolveCampaignConnectMode: (...a: unknown[]) => driver.resolveMode(...a),
   listAdminConnections: (...a: unknown[]) => driver.list(...a),
 }));
 
+// GET now also loads campaign identity + the owner's connected accounts via a
+// PLAIN prisma query (deliberately separate from the mocked driver above — see
+// the route's `loadCampaignAndCreatorAccounts` docblock for why).
+const prismaMock = vi.hoisted(() => ({
+  campaignFindUnique: vi.fn(),
+  accountFindMany: vi.fn(),
+}));
+vi.mock("@/lib/prisma", () => ({
+  prisma: {
+    campaign: { findUnique: (...a: unknown[]) => prismaMock.campaignFindUnique(...a) },
+    connectedAccount: { findMany: (...a: unknown[]) => prismaMock.accountFindMany(...a) },
+  },
+}));
+
 import { NextResponse } from "next/server";
-import { GET, POST } from "@/app/api/admin/campaigns/[id]/connected-accounts/route";
+import { GET, POST, DELETE } from "@/app/api/admin/campaigns/[id]/connected-accounts/route";
 
 const params = (id: string) => ({ params: Promise.resolve({ id }) });
 const post = (body: unknown) =>
   new Request("http://localhost/api/admin/campaigns/c1/connected-accounts", {
     method: "POST",
+    body: JSON.stringify(body),
+    headers: { "content-type": "application/json" },
+  });
+const del = (body: unknown) =>
+  new Request("http://localhost/api/admin/campaigns/c1/connected-accounts", {
+    method: "DELETE",
     body: JSON.stringify(body),
     headers: { "content-type": "application/json" },
   });
@@ -61,6 +84,13 @@ beforeEach(() => {
     account: { id: "a1", platform: "INSTAGRAM", username: "x", campaignId: "c1" },
     attributionId: "aac_1",
   });
+  driver.detach.mockResolvedValue({ ok: true });
+  prismaMock.campaignFindUnique.mockResolvedValue({
+    id: "c1",
+    name: "Summer push",
+    userId: "creator_1",
+  });
+  prismaMock.accountFindMany.mockResolvedValue([]);
 });
 
 describe("authorisation — a creator cannot escalate into this path", () => {
@@ -179,5 +209,97 @@ describe("GET surfaces a STALE admin connection instead of hiding it", () => {
     expect(body.determined).toBe(false);
     expect(body.unavailable).toBe(true);
     expect(body.connectMode).toBe("CREATOR_CONNECTED");
+  });
+});
+
+describe("GET also surfaces campaign identity + the owner's accounts, for the attach picker", () => {
+  it("returns campaignName and creatorAccounts from a PLAIN query — independent of the driver mock", async () => {
+    prismaMock.accountFindMany.mockResolvedValue([
+      { id: "a1", platform: "INSTAGRAM", username: "x", disconnectedAt: null, campaignId: "c1" },
+      { id: "a2", platform: "TIKTOK", username: "y", disconnectedAt: null, campaignId: null },
+    ]);
+    const body = await (await GET(undefined as never, params("c1"))).json();
+    expect(body.campaignName).toBe("Summer push");
+    expect(body.creatorAccounts).toEqual([
+      { id: "a1", platform: "INSTAGRAM", username: "x", disconnectedAt: null, campaignId: "c1" },
+      { id: "a2", platform: "TIKTOK", username: "y", disconnectedAt: null, campaignId: null },
+    ]);
+    // Scoped to the CAMPAIGN OWNER, not the acting admin.
+    expect(prismaMock.accountFindMany).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { userId: "creator_1", disconnectedAt: null } }),
+    );
+  });
+
+  it("⛔ THE UNDEPLOYED-MIGRATION CASE: `fulfilment` missing (determined:false) still shows the picker's data", async () => {
+    // This is the case the task brief calls out by name — the screen's FIRST
+    // real-world state. `resolveCampaignConnectMode` has already fallen back
+    // (mocked above via driver.resolveMode), but the campaign/accounts query
+    // is a SEPARATE, narrower query that never touches `fulfilment` — so an
+    // admin can still see who owns the campaign and what could be attached,
+    // even though attaching itself is correctly refused elsewhere (NOT_BOOSTED).
+    driver.resolveMode.mockResolvedValue({
+      mode: "CREATOR_CONNECTED",
+      determined: false,
+      unavailable: true,
+      campaign: null,
+    });
+    prismaMock.accountFindMany.mockResolvedValue([
+      { id: "a1", platform: "INSTAGRAM", username: "x", disconnectedAt: null, campaignId: null },
+    ]);
+    const body = await (await GET(undefined as never, params("c1"))).json();
+    expect(body.unavailable).toBe(true);
+    expect(body.campaignName).toBe("Summer push");
+    expect(body.creatorAccounts).toHaveLength(1);
+  });
+
+  it("a campaign that does not exist at all → campaignName null, creatorAccounts empty, no throw", async () => {
+    prismaMock.campaignFindUnique.mockResolvedValue(null);
+    const body = await (await GET(undefined as never, params("missing"))).json();
+    expect(body.campaignName).toBeNull();
+    expect(body.creatorAccounts).toEqual([]);
+  });
+});
+
+describe("DELETE — detach", () => {
+  it("⛔ a NON-admin is rejected before the driver is touched", async () => {
+    requireAdminMock.mockResolvedValue({
+      userId: null,
+      error: NextResponse.json({ error: "Forbidden" }, { status: 403 }),
+    });
+    const res = await DELETE(del({ accountId: "a1" }), params("c1"));
+    expect(res.status).toBe(403);
+    expect(driver.detach).not.toHaveBeenCalled();
+  });
+
+  it("forwards the REAL admin id, campaign and account to the driver", async () => {
+    requireAdminMock.mockResolvedValue({ userId: "real_admin", error: null });
+    await DELETE(del({ accountId: "a1" }), params("c1"));
+    expect(driver.detach).toHaveBeenCalledWith({
+      adminUserId: "real_admin",
+      campaignId: "c1",
+      connectedAccountId: "a1",
+    });
+  });
+
+  it("a successful detach returns 200 with the driver's result", async () => {
+    const res = await DELETE(del({ accountId: "a1" }), params("c1"));
+    expect(res.status).toBe(200);
+    expect((await res.json()).ok).toBe(true);
+  });
+
+  it.each([
+    ["NOT_FOUND", 404],
+    ["UNAVAILABLE", 409],
+  ])("%s → %i", async (reason, status) => {
+    driver.detach.mockResolvedValue({ ok: false, reason, message: "nope" });
+    const res = await DELETE(del({ accountId: "a1" }), params("c1"));
+    expect(res.status).toBe(status);
+    expect((await res.json()).reason).toBe(reason);
+  });
+
+  it("a malformed body is a 400 and never reaches the driver", async () => {
+    const res = await DELETE(del({ accountId: "" }), params("c1"));
+    expect(res.status).toBe(400);
+    expect(driver.detach).not.toHaveBeenCalled();
   });
 });

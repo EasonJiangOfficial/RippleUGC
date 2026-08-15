@@ -5,10 +5,18 @@
  * ENTRY POINT.
  *
  * ═══ WHAT THIS IS FOR ══════════════════════════════════════════════════════
- * Owner directive 2026-08-08: a PRO/MAX creator's scheduled posts are published
- * BY A HUMAN (lib/plan/publish-routing.ts routes them EXTERNAL_HANDOFF to a
- * staff Sheet), so a Ripple partner has to get on a call with the creator and
- * log into their social accounts. This card is where that call gets booked.
+ * A BOOSTED campaign's posts are published BY A HUMAN (the partner's phone
+ * farm), so a Ripple partner has to get on a call with the creator and log
+ * into their social accounts before it can run. This card is where that call
+ * gets booked.
+ *
+ * ⚠️ RE-KEYED 2026-08-14: this used to fire on PLAN TIER (PRO/MAX, because
+ * those plans hand off to a human — lib/plan/publish-routing.ts). It now
+ * fires on whether the creator has a live BOOSTED campaign, which is a
+ * per-campaign fact, not a plan fact — see lib/creator/partner-call.ts's
+ * module header for the full before/after. Nothing in THIS component changed
+ * to make that true: it already rendered purely from `status.required`,
+ * computed server-side.
  *
  * ═══ WHY /settings, AND WHY ONE MOUNT ══════════════════════════════════════
  * Mounted exactly once, by app/settings/page.tsx, directly beside
@@ -28,9 +36,10 @@
  * and the attested state always renders the self-attested caveat verbatim from
  * the server.
  *
- * It also renders NOTHING when the gate does not apply — a LITE/FREE creator
- * (their posts auto-publish through Post-for-Me, no partner involved) or a
- * deployment with no booking URL configured never sees it at all.
+ * It also renders NOTHING when the gate does not apply — a creator with no
+ * BOOSTED campaign (their posts auto-publish through Post-for-Me, no partner
+ * involved) or a deployment with no booking URL configured never sees it at
+ * all.
  */
 import { useCallback, useEffect, useState } from "react";
 import { CalendarClock } from "lucide-react";
@@ -92,8 +101,8 @@ export function PartnerCallCardView({
         <div>
           <h2 className="text-lg font-semibold text-themed">{PARTNER_CALL_STEP_TITLE}</h2>
           <p className="text-xs text-themed-dim">
-            On your plan a Ripple partner posts for you. They need one call with
-            you to attach your accounts.
+            A Ripple partner posts for your boosted campaign. They need one call
+            with you to attach your accounts.
           </p>
         </div>
       </div>

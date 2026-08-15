@@ -20,6 +20,7 @@ import {
   Film,
   GraduationCap,
   Map as MapIcon,
+  Link2,
 } from "lucide-react";
 import type {
   AdminStats,
@@ -30,6 +31,7 @@ import type {
 import AdminStatsTab from "./components/AdminStatsTab";
 import AdminManageTab from "./components/AdminManageTab";
 import AdminCampaignsTab from "./components/AdminCampaignsTab";
+import AdminBoostedAccountsTab from "./components/AdminBoostedAccountsTab";
 import AdminSettingsTab from "./components/AdminSettingsTab";
 import AdminPayoutTreasuryCard from "./components/AdminPayoutTreasuryCard";
 import AdminReferralsTab from "./components/AdminReferralsTab";
@@ -714,6 +716,7 @@ export default function AdminPage() {
     { id: "stats", label: "Stats", icon: BarChart3 },
     { id: "manage", label: "Manage", icon: Users },
     { id: "campaigns", label: "Campaigns", icon: Megaphone },
+    { id: "boosted-accounts", label: "Boosted Accounts", icon: Link2 },
     { id: "settings", label: "Settings", icon: Settings },
     { id: "referrals", label: "Referrals", icon: Gift },
     { id: "costs", label: "Costs", icon: DollarSign },
@@ -817,6 +820,8 @@ export default function AdminPage() {
             />
           ) : activeTab === "campaigns" ? (
             <AdminCampaignsTab />
+          ) : activeTab === "boosted-accounts" ? (
+            <AdminBoostedAccountsTab />
           ) : activeTab === "settings" ? (
             <>
               <AdminSettingsTab

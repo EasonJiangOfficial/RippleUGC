@@ -32,6 +32,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 
+import { prisma } from "@/lib/prisma";
 import { requireAdmin } from "@/lib/admin-auth";
 import { routeHandler, parseJsonBody } from "@/lib/api/json-boundary";
 import {
@@ -40,9 +41,11 @@ import {
 } from "@/lib/connected-account/admin-connect-policy";
 import {
   adminConnectAccountToCampaign,
+  adminDetachAccountFromCampaign,
   listAdminConnections,
   resolveCampaignConnectMode,
   type AdminConnectRefusal,
+  type AdminDetachRefusal,
 } from "@/lib/connected-account/admin-connect";
 
 type Params = { params: Promise<{ id: string }> };
@@ -64,10 +67,71 @@ const REFUSAL_STATUS: Record<AdminConnectRefusal, number> = {
   PLATFORM_SLOT_TAKEN: 409,
 };
 
+/** Same reasoning as {@link REFUSAL_STATUS}: an exhaustive map, not an if-chain. */
+const DETACH_REFUSAL_STATUS: Record<AdminDetachRefusal, number> = {
+  NOT_FOUND: 404,
+  UNAVAILABLE: 409,
+};
+
 const schema = z.object({
   accountId: z.string().min(1),
   note: z.string().max(500).optional(),
 });
+
+const detachSchema = z.object({
+  accountId: z.string().min(1),
+});
+
+/**
+ * Campaign identity (id, name, owner) + the owner's LIVE connected accounts —
+ * what the attach picker needs to render an "attach one of THEIR accounts"
+ * dropdown.
+ *
+ * ⚠️ DELIBERATELY A SEPARATE, NARROW QUERY that does NOT select `fulfilment`.
+ * `Campaign` and `ConnectedAccount` are baseline tables that exist in every
+ * environment; `fulfilment` is the one column that might not. Splitting this
+ * out means the picker still works — an admin can still SEE who owns the
+ * campaign and what they could attach — even in an environment where
+ * `resolveCampaignConnectMode` above has fallen back to `determined: false`
+ * because the boosted-detection column itself is missing. The ATTACH action
+ * is still correctly refused in that state (NOT_BOOSTED /
+ * "not switched on for this environment yet") — this only affects what the
+ * screen can SHOW, never what it will DO.
+ */
+async function loadCampaignAndCreatorAccounts(campaignId: string): Promise<{
+  campaignName: string | null;
+  creatorAccounts: Array<{
+    id: string;
+    platform: string;
+    username: string;
+    disconnectedAt: string | null;
+    campaignId: string | null;
+  }>;
+}> {
+  const campaign = await prisma.campaign
+    .findUnique({ where: { id: campaignId }, select: { id: true, name: true, userId: true } })
+    .catch(() => null);
+  if (!campaign) return { campaignName: null, creatorAccounts: [] };
+
+  const accounts = await prisma.connectedAccount
+    .findMany({
+      where: { userId: campaign.userId, disconnectedAt: null },
+      select: { id: true, platform: true, username: true, disconnectedAt: true, campaignId: true },
+      orderBy: { platform: "asc" },
+    })
+    .catch(() => []);
+
+  return {
+    campaignName: campaign.name,
+    creatorAccounts: accounts.map((a) => ({
+      id: a.id,
+      platform: String(a.platform),
+      username: a.username,
+      disconnectedAt: a.disconnectedAt ? a.disconnectedAt.toISOString() : null,
+      campaignId: a.campaignId,
+    })),
+  };
+}
 
 async function getHandler(_req: Request, { params }: Params) {
   const { error } = await requireAdmin();
@@ -76,6 +140,7 @@ async function getHandler(_req: Request, { params }: Params) {
   const { id: campaignId } = await params;
   const resolved = await resolveCampaignConnectMode(campaignId);
   const connections = await listAdminConnections(campaignId);
+  const { campaignName, creatorAccounts } = await loadCampaignAndCreatorAccounts(campaignId);
 
   // ⚠️ STALE ROWS ARE REPORTED, NEVER HIDDEN AND NEVER AUTO-CLEARED. An account
   // an admin bound while the campaign was boosted STAYS BOUND if the campaign
@@ -91,6 +156,7 @@ async function getHandler(_req: Request, { params }: Params) {
 
   return NextResponse.json({
     campaignId,
+    campaignName,
     connectMode: resolved.mode,
     /** False when the mode is a FAIL-CLOSED fallback rather than a read row. */
     determined: resolved.determined,
@@ -103,6 +169,8 @@ async function getHandler(_req: Request, { params }: Params) {
      * it, and an operator should decide what they want.
      */
     hasStaleAdminConnections: stale,
+    /** The campaign owner's live connected accounts — the attach picker's options. */
+    creatorAccounts,
   });
 }
 
@@ -142,6 +210,47 @@ async function postHandler(req: Request, { params }: Params) {
   return NextResponse.json(result);
 }
 
+/**
+ * DELETE — unbind an admin-connected account from this campaign (the mirror
+ * of POST). Same `requireAdmin` guard, same "the real admin, never an
+ * impersonation swap" rule as POST — see {@link adminDetachAccountFromCampaign}.
+ *
+ * Deliberately NOT gated on the campaign still being boosted: a STALE admin
+ * connection (campaign un-boosted since the attach) must still be
+ * detachable, or `hasStaleAdminConnections` would be a flag an operator can
+ * see but never act on from this screen.
+ */
+async function deleteHandler(req: Request, { params }: Params) {
+  const { userId: adminUserId, error } = await requireAdmin();
+  if (error) return error;
+
+  const { id: campaignId } = await params;
+
+  const body = await parseJsonBody(req);
+  const parsed = detachSchema.safeParse(body);
+  if (!parsed.success) {
+    return NextResponse.json(
+      { error: parsed.error.flatten().fieldErrors },
+      { status: 400 },
+    );
+  }
+
+  const result = await adminDetachAccountFromCampaign({
+    adminUserId: adminUserId!,
+    campaignId,
+    connectedAccountId: parsed.data.accountId,
+  });
+
+  if (!result.ok) {
+    return NextResponse.json(
+      { error: result.message, reason: result.reason },
+      { status: DETACH_REFUSAL_STATUS[result.reason ?? "NOT_FOUND"] },
+    );
+  }
+
+  return NextResponse.json(result);
+}
+
 export const GET = routeHandler(
   "admin/campaigns/[id]/connected-accounts GET",
   getHandler,
@@ -149,4 +258,8 @@ export const GET = routeHandler(
 export const POST = routeHandler(
   "admin/campaigns/[id]/connected-accounts POST",
   postHandler,
+);
+export const DELETE = routeHandler(
+  "admin/campaigns/[id]/connected-accounts DELETE",
+  deleteHandler,
 );

@@ -14,12 +14,54 @@
  * creator's Instagram without being logged into it, and nobody logs into
  * somebody's social account off the back of a form. Hence the call.
  *
- * So the tier rule is NOT re-derived here. `planNeedsPartnerCall` is exactly
- * `isExternalHandoffPlan`, imported. If the routing table ever changes which
- * tiers hand off, this gate follows it automatically instead of drifting into
- * "PRO/MAX" written down a second time. LITE and FREE auto-publish through
- * Post-for-Me and need no partner, so they are never asked; ADMIN keeps a
- * testable path and is never asked either.
+ * ═══ 2026-08-14 — RE-KEYED FROM PLAN TIER TO CAMPAIGN BOOSTED ══════════════
+ * Owner, verbatim: *"Maybe boosted campaigns, you can just connect. You have
+ * to hop on a call and then for the unboosted ones it's one where you can
+ * just connect it with the Oauth"* — confirmed explicitly ("yes 1 and 2 are
+ * right").
+ *
+ * BEFORE this date the gate fired on `planNeedsPartnerCall(plan)`, i.e. on
+ * whether the creator's PLAN was PRO/MAX — any campaign, boosted or not. A
+ * PRO/MAX creator with zero boosted campaigns was still forced through the
+ * call to connect ANY account, on ANY campaign.
+ *
+ * AFTER, the gate reads {@link PartnerCallSignals.hasBoostedCampaign} — a
+ * fact about the creator's CAMPAIGNS, not their plan:
+ *   · has a live BOOSTED campaign  → must book the call; the account-attach
+ *     route already refuses their own OAuth bind on that campaign
+ *     (`isAdminControlledConnect`, lib/connected-account/admin-connect-policy.ts)
+ *     — the admin attaches an EXISTING account instead (see admin-connect.ts).
+ *   · no boosted campaign, any plan → self-serve OAuth, no call, ever.
+ *
+ * THIS IS A LOOSENING AND IT IS DELIBERATE. A PRO/MAX creator with zero
+ * boosted campaigns used to be blocked behind the call and, after this
+ * change, is not. Two reasons this is safe rather than reckless:
+ *   1. It is exactly what the owner asked for — plan tier was always a proxy
+ *      for "will a human ever touch this creator's accounts", and "has a
+ *      boosted campaign" is the same question asked directly instead of
+ *      through the proxy.
+ *   2. It cannot retroactively unlock anyone who was actually relying on the
+ *      OLD gate to keep the partner in the loop: every one of production's
+ *      195 campaigns is NORMAL (`fulfilment` shipped `@default(NORMAL)`, no
+ *      backfill — lib/plan/boosted-campaigns.ts), so `hasBoostedCampaign` is
+ *      `false` for the entire existing population on deploy day. The
+ *      loosening only ever applies going forward, to a creator who has not
+ *      yet boosted anything.
+ *
+ * `planNeedsPartnerCall` is KEPT below, `@deprecated`, as the tombstone for
+ * the OLD rule — its guard test inverts cleanly (same shape as
+ * `requiresDriveForPlan` in onboarding-roadmap-shared.ts) rather than being
+ * deleted, so a regression back to plan-tier gating shows up as a readable
+ * diff. Nothing in the live gate calls it any more.
+ *
+ * ⚠️ "Boosted" is read from the ONE existing definition,
+ * `BOOSTED_CAMPAIGN_WHERE` (lib/plan/boosted-campaigns.ts) — the same
+ * predicate the recurring $25/month charge counts over and
+ * `campaignConnectMode` gates the admin-attach on. This module stays PURE
+ * (no prisma), so the boosted-campaign FACT is computed by the caller
+ * (`lib/creator/onboarding-roadmap.ts`, `app/api/creator/partner-call/route.ts`)
+ * exactly the way `accountCount` already was, and handed in as a plain
+ * boolean.
  *
  * ═══ "BOOKED" IS SELF-ATTESTED, AND SAYS SO ════════════════════════════════
  * The owner's link is a GOOGLE APPOINTMENT SCHEDULE. Google exposes no booking
@@ -103,28 +145,44 @@ export const PARTNER_CALL_SELF_ATTESTED_NOTE =
   "You told us you booked this. We confirm it on the call itself, not here.";
 
 /**
- * Does this plan need the partner call at all?
- *
- * Aliased to the publish-routing predicate rather than re-listing tiers: the
- * call exists because a HUMAN publishes for these plans, so "needs the call"
- * and "hands off to a human" are the same question asked twice.
+ * @deprecated SUPERSEDED 2026-08-14. This was the WHOLE gate before the
+ * re-key: "needs the call" used to mean "plan hands off to a human"
+ * (`isExternalHandoffPlan`), regardless of whether the creator had boosted
+ * anything. `resolvePartnerCallState` no longer calls this — it reads
+ * {@link PartnerCallSignals.hasBoostedCampaign} instead. Kept as the
+ * tombstone for the old rule (its guard test inverts rather than deletes),
+ * and because it is still a true fact worth having a name for: a plan that
+ * cannot reach the premium rail at all can never HAVE a boosted campaign
+ * either (`boostedCampaignEntitlement`, lib/plan/boosted-campaigns.ts), so
+ * this remains the honest answer to "could this plan ever be gated", just not
+ * to "is this creator gated right now".
  */
 export function planNeedsPartnerCall(plan: PlanTier): boolean {
   return isExternalHandoffPlan(plan);
 }
 
 export interface PartnerCallSignals {
-  /** EFFECTIVE plan (lib/plan.ts), never the raw User.plan column. */
-  readonly plan: PlanTier;
+  /**
+   * Does this creator have a live BOOSTED campaign? (`BOOSTED_CAMPAIGN_WHERE`,
+   * lib/plan/boosted-campaigns.ts — the SAME predicate the recurring charge
+   * and the admin-attach gate both use.) Replaces `plan` as of 2026-08-14: see
+   * the module header for why plan tier was the wrong key.
+   */
+  readonly hasBoostedCampaign: boolean;
   /** A booking URL is configured for this deployment. */
   readonly bookingUrlConfigured: boolean;
   /** The self-attested marker is set. */
   readonly selfAttestedBooked: boolean;
   /**
-   * Live connected accounts. Non-zero means the thing the call exists to
-   * arrange has ALREADY happened — see {@link resolvePartnerCallState}.
+   * ⚠️ RE-SCOPED 2026-08-14 (was `accountCount`, GLOBAL over every account the
+   * creator has ever connected). Live connected accounts bound to a BOOSTED
+   * campaign SPECIFICALLY. Non-zero means the thing the call exists to
+   * arrange — the partner attaching an account to a boosted campaign — has
+   * ALREADY happened AT LEAST ONCE. See {@link resolvePartnerCallState} for
+   * why the global count was wrong and dangerous once self-serve OAuth
+   * opened up for NORMAL campaigns.
    */
-  readonly accountCount: number;
+  readonly boostedCampaignAccountCount: number;
 }
 
 export interface PartnerCallState {
@@ -142,22 +200,59 @@ export interface PartnerCallState {
 /**
  * The whole rule, in one place.
  *
- * ⚠️ `accountCount > 0` satisfies the gate. This is the clause that keeps the
- * change ADDITIVE for people who are already using the product. The call's
- * entire purpose is "the partner gets logged into your accounts and attaches
- * them"; a creator who already has live connected accounts has, by definition,
- * already got past whatever this gate is guarding. Without this clause, every
- * existing PRO/MAX creator would wake up to a locked accounts surface on
- * deploy day and a demand to book a meeting to reach something they set up
- * months ago. That is a retroactive lockout, and it is the single most likely
- * way this feature causes an incident.
+ * ⚠️⚠️ `boostedCampaignAccountCount > 0` satisfies the gate — CORRECTED
+ * 2026-08-14, same day as the re-key. The FIRST version of this re-key kept
+ * the OLD signal's SHAPE (a global, campaign-agnostic `accountCount`) and
+ * only changed what gated on it. That was a real bug, caught before ship:
+ * once self-serve OAuth opened up for NORMAL campaigns (the deliberate
+ * loosening this re-key makes), almost every returning creator has SOME
+ * connected account somewhere — and a global count would satisfy THIS gate
+ * off the strength of accounts that have nothing to do with the boosted
+ * campaign in question. Concretely: a creator self-connects an Instagram to
+ * a NORMAL campaign (no call, correctly), then later boosts a SECOND,
+ * unrelated campaign — a global count would silently mark the call
+ * "already done" via `satisfiedBy: "accounts-already-attached"`, and the
+ * creator would never be prompted to book it. The owner was explicit that
+ * this must NOT happen for a legacy creator picking which campaign to keep
+ * boosted: *"Obviously the one they choose they'll need to reset up the
+ * account connections on the call."* A global count makes that impossible to
+ * enforce even at the nudge level.
+ *
+ * So the signal is SCOPED: only accounts already bound to one of THIS
+ * creator's BOOSTED campaigns count as evidence the call already happened.
+ * `boostedCampaignAccountCount` is `> 0` in exactly two cases: an admin has
+ * already attached an account via {@link
+ * import("@/lib/connected-account/admin-connect").adminConnectAccountToCampaign}
+ * (the ordinary path), or a boosted campaign inherited an account from
+ * before boosting existed. Either way, it is evidence about a BOOSTED
+ * campaign specifically, never about an unrelated NORMAL one.
+ *
+ * ⚠️ STILL AN AGGREGATE, NOT A TRUE PER-CAMPAIGN CHECK — and it cannot be one
+ * at this layer, for the same structural reason the module header gives for
+ * `hasBoostedCampaign`: the roadmap step and NAV_RULES gate a SURFACE, not
+ * one specific campaign. A creator with TWO boosted campaigns, one already
+ * set up and one brand new, will still read as "satisfied" here on the
+ * strength of the first. That residual gap is bounded and low-stakes — this
+ * signal only ever produces a NUDGE (the roadmap card, and whether the
+ * accounts modal opens); it grants NO power over the connect action, which
+ * enforces per-campaign correctly and unconditionally regardless of anything
+ * in this file: `adminConnectAccountToCampaign` never reads
+ * `partnerCallBookedAt` or any account count, and a creator's own OAuth bind
+ * to a specific BOOSTED campaign is refused by `isAdminControlledConnect`
+ * (lib/connected-account/admin-connect-policy.ts) no matter what this gate
+ * says. The gap the OLD global count opened — a creator sailing past the
+ * nudge on the strength of accounts that could not possibly help the NEW
+ * boosted campaign — is what this fix closes; a creator with two DIFFERENT
+ * boosted campaigns confusing the nudge for one with the other is a much
+ * smaller, pre-existing shape of the same aggregate-vs-per-campaign
+ * limitation `hasBoostedCampaign` already has.
  */
 export function resolvePartnerCallState(signals: PartnerCallSignals): PartnerCallState {
-  const required = planNeedsPartnerCall(signals.plan) && signals.bookingUrlConfigured;
+  const required = signals.hasBoostedCampaign && signals.bookingUrlConfigured;
   if (!required) {
     return { required: false, satisfied: true, satisfiedBy: null };
   }
-  if (signals.accountCount > 0) {
+  if (signals.boostedCampaignAccountCount > 0) {
     return { required: true, satisfied: true, satisfiedBy: "accounts-already-attached" };
   }
   if (signals.selfAttestedBooked) {
