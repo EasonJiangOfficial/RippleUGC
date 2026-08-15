@@ -76,9 +76,15 @@ vi.mock("next/server", async () => {
   return { ...actual, after: () => {} };
 });
 
+import type { NextRequest } from "next/server";
 import { POST } from "@/app/api/webhooks/post-for-me/route";
 
-function webhookReq(body: unknown): Request {
+/**
+ * The handler is typed `NextRequest`, but only ever reads `headers` and `json()`
+ * off it — both plain `Request` members. One cast here beats an `as any` at
+ * every call site (which is what the sibling suite does).
+ */
+function webhookReq(body: unknown): NextRequest {
   return new Request("http://localhost/api/webhooks/post-for-me", {
     method: "POST",
     headers: {
@@ -86,7 +92,7 @@ function webhookReq(body: unknown): Request {
       "post-for-me-webhook-secret": "secret",
     },
     body: JSON.stringify(body),
-  });
+  }) as unknown as NextRequest;
 }
 
 const connectEvent = {
