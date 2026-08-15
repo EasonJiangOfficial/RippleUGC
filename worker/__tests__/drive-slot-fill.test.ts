@@ -51,6 +51,8 @@ interface DbPost {
   createdAt: Date;
   filledFromDriveAt: Date | null;
   publishJobId: string | null;
+  /** The creator's own pre-publish hold; absent behaves as "no hold". */
+  creatorRequireApproval?: boolean | null;
 }
 
 interface DbTarget {
@@ -124,6 +126,7 @@ function storeFor(db: Db): SlotFillStore {
           description: p.description,
           hashtags: p.hashtags,
           scheduledAt: p.scheduledAt,
+          creatorRequireApproval: p.creatorRequireApproval ?? null,
           targets: db.targets
             .filter((t) => t.scheduledPostId === p.id)
             .map((t) => ({ id: t.id })),
