@@ -18,6 +18,7 @@ import {
   stepItemVariants,
   StepHeading,
   StepActions,
+  StepError,
 } from "@/components/onboarding/WizardChrome";
 import type { WizardCampaign } from "@/components/onboarding/wizard-core";
 import {
@@ -25,12 +26,25 @@ import {
   summarizePay,
   dailyVideosLabel,
 } from "@/components/campaigns/wizard/create-wizard-core";
+import {
+  FulfilmentChoice,
+  type FulfilmentValue,
+} from "@/components/campaigns/wizard/FulfilmentChoice";
 
 export interface StepReviewProps {
   readonly campaign: WizardCampaign;
   readonly onFinish: () => void;
   readonly onBack: () => void;
   readonly finishing: boolean;
+  /** Normal-vs-boosted choice. Starts `null` — Finish is disabled until set. */
+  readonly fulfilment: FulfilmentValue | null;
+  readonly onFulfilmentChange: (next: FulfilmentValue) => void;
+  /** A finish-time boost-charge failure (insufficient credits, network). The
+   *  campaign itself already exists at this point — see the page's handleFinish. */
+  readonly boostError?: string | null;
+  /** Only rendered while `boostError` is set: finish anyway, leaving the
+   *  campaign NORMAL (boosting stays reachable later from the campaign page). */
+  readonly onSkipBoost?: () => void;
 }
 
 interface ReviewRowProps {
@@ -56,6 +70,10 @@ export function StepReview({
   onFinish,
   onBack,
   finishing,
+  fulfilment,
+  onFulfilmentChange,
+  boostError,
+  onSkipBoost,
 }: StepReviewProps) {
   const hashtags = summarizeHashtags(campaign);
 
@@ -120,11 +138,26 @@ export function StepReview({
         </Card>
       </motion.div>
 
+      <motion.div variants={stepItemVariants} className="mt-4">
+        <Card className="p-5">
+          <FulfilmentChoice
+            value={fulfilment}
+            onChange={onFulfilmentChange}
+            disabled={finishing}
+          />
+        </Card>
+      </motion.div>
+
+      <StepError message={boostError ?? null} />
+
       <StepActions
         primaryLabel="Go to campaign"
         onPrimary={onFinish}
+        primaryDisabled={fulfilment === null}
         loading={finishing}
         onBack={onBack}
+        secondaryLabel={boostError && onSkipBoost ? "Finish without boosting" : undefined}
+        onSecondary={boostError ? onSkipBoost : undefined}
       />
     </motion.div>
   );
