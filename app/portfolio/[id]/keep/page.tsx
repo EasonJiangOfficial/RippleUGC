@@ -71,7 +71,7 @@ export default async function KeepLivePage({ params }: PageProps) {
   // dead-end here while their portfolio finishes building.
   return (
     <Shell>
-      <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-[var(--color-primary)]/10 text-[var(--color-primary)]">
+      <div className="flex h-14 w-14 items-center justify-center rounded-2xl text-[var(--color-primary)]">
         <Mail className="h-7 w-7" />
       </div>
       <h1 className="mt-6 text-2xl font-bold">Keep your portfolio live</h1>
@@ -133,7 +133,7 @@ function NotFoundShell() {
 function AlreadyPaidShell({ slug }: { slug: string }) {
   return (
     <Shell>
-      <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-[var(--color-success)]/10 text-[var(--color-success)]">
+      <div className="flex h-14 w-14 items-center justify-center rounded-2xl text-[var(--color-success)]">
         <CheckCircle2 className="h-7 w-7" />
       </div>
       <h1 className="mt-6 text-2xl font-bold">You&apos;re all set</h1>

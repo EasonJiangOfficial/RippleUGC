@@ -92,7 +92,7 @@ function WorkTile({ video }: { video: MarketplaceVideo }) {
 
 function AccountCard({ account }: { account: MarketplaceAccount }) {
   const body = (
-    <div className="flex items-center gap-3 rounded-xl surface-card p-4 transition hover:border-[var(--color-primary)]/40">
+    <div className="flex items-center gap-3 rounded-xl surface-card p-4 transition">
       <div className="flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-full surface-secondary text-themed-muted">
         {account.profilePictureUrl ? (
           // eslint-disable-next-line @next/next/no-img-element
@@ -144,7 +144,7 @@ export function CreatorProfileView({
       {/* ── Hero: a cohesive creator card ─────────────────────────────────── */}
       <header className="overflow-hidden rounded-3xl border border-themed surface-card">
         {/* Subtle accent cover — warmth without gradient slop. */}
-        <div className="h-24 bg-[var(--color-primary)]/[0.08] sm:h-28" />
+        <div className="h-24 bg-[color-mix(in_srgb,var(--color-primary)_8%,transparent)] sm:h-28" />
         <div className="px-6 pb-7 sm:px-8">
           <div className="-mt-14 flex flex-col gap-5 sm:-mt-16 sm:flex-row sm:items-end sm:justify-between">
             <div className="flex items-end gap-4">
@@ -188,7 +188,7 @@ export function CreatorProfileView({
               {profile.tags.map((tag) => (
                 <li
                   key={tag}
-                  className="rounded-full bg-[var(--color-primary)]/10 px-3 py-1 text-xs font-medium text-[var(--color-primary)]"
+                  className="rounded-full px-3 py-1 text-xs font-medium text-[var(--color-primary)]"
                 >
                   {tag}
                 </li>
