@@ -99,6 +99,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  window.history.pushState({}, "", "/");
 });
 
 describe("folder rename is not trapped inside a button (BLOCKER)", () => {
@@ -355,5 +356,141 @@ describe("upload uses presigned direct-to-S3 PUT (fix 1)", () => {
     );
     // The bytes must NOT be proxied through the Next route any more.
     expect(seen.filter((s) => s === "POST /api/org/resources").length).toBe(1);
+  });
+});
+
+/**
+ * External-review finding, same day: "Admin resource creation can still
+ * write into UGM." Root cause — resource creation lives ENTIRELY on this
+ * page (there is no admin resources tab), reached from the admin's Editor
+ * Course/Roadmap tabs by a REAL navigation to /community/resources. The
+ * pathname-only signal from round 1 correctly reads "false" here — the fix
+ * is the carry-through query param (ADMIN_PLATFORM_SCOPE_QUERY_PARAM),
+ * appended to that one link ONLY when it originates on /admin (see
+ * OrgResourcePicker), and read back by every fetch this page issues via
+ * `adminPlatformScopeHeader()` — EXCEPT the raw presigned PUT to S3, whose
+ * signature does not cover a custom header.
+ */
+describe("admin-platform-scope header survives the navigation off /admin (fix for the resource-creation hole)", () => {
+  function headerOf(init?: RequestInit): string | null {
+    return (init?.headers as Record<string, string> | undefined)?.[
+      "x-admin-platform-scope"
+    ] ?? null;
+  }
+
+  it("with the carry-through param: list, presign, and confirm all carry the header — the raw S3 PUT never does", async () => {
+    window.history.pushState({}, "", "/community/resources?adminPlatformScope=1");
+    const calls: { url: string; method?: string; header: string | null }[] = [];
+    const fn = vi.fn(async (url: unknown, init?: RequestInit) => {
+      const u = String(url);
+      calls.push({ url: u, method: init?.method, header: headerOf(init) });
+      if (u.includes("/upload-url")) {
+        return new Response(
+          JSON.stringify({
+            uploadUrl: "https://s3.example/put?sig=1",
+            storagePath: "org-resources/platform-org/abc/deck.pdf",
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      if (u.startsWith("https://s3.example/put")) {
+        return new Response(null, { status: 200 });
+      }
+      if (init?.method === "POST" && u === "/api/org/resources") {
+        return new Response(JSON.stringify({ resource: resource() }), {
+          status: 201,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      return new Response(JSON.stringify(contents()), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    });
+    vi.stubGlobal("fetch", fn);
+
+    render(<OrgResourcesPage />);
+    await screen.findByText(/Upload/);
+    const input = document.querySelector(
+      'input[type="file"]',
+    ) as HTMLInputElement;
+    const file = new File(["x".repeat(64)], "deck.pdf", {
+      type: "application/pdf",
+    });
+    await userEvent.setup().upload(input, file);
+
+    await waitFor(() =>
+      expect(calls.some((c) => c.url === "/api/org/resources" && c.method === "POST")).toBe(
+        true,
+      ),
+    );
+
+    const listCall = calls.find(
+      (c) => c.url.startsWith("/api/org/resources") && (!c.method || c.method === "GET"),
+    );
+    const signCall = calls.find((c) => c.url.includes("/upload-url"));
+    const confirmCall = calls.find(
+      (c) => c.url === "/api/org/resources" && c.method === "POST",
+    );
+    const s3Call = calls.find((c) => c.url.startsWith("https://s3.example/put"));
+
+    expect(listCall?.header).toBe("1");
+    expect(signCall?.header).toBe("1");
+    expect(confirmCall?.header).toBe("1");
+    // THE invariant that would 403 the upload if it regressed the other way.
+    expect(s3Call?.header).toBeNull();
+  });
+
+  it("folder creation carries the header too (a second write route, same fetch chokepoint)", async () => {
+    window.history.pushState({}, "", "/community/resources?adminPlatformScope=1");
+    const calls: { url: string; method?: string; header: string | null }[] = [];
+    const fn = vi.fn(async (url: unknown, init?: RequestInit) => {
+      const u = String(url);
+      calls.push({ url: u, method: init?.method, header: headerOf(init) });
+      if (init?.method === "POST" && u === "/api/org/resources/folders") {
+        return new Response(JSON.stringify({ folder: folder() }), {
+          status: 201,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      return new Response(JSON.stringify(contents()), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    });
+    vi.stubGlobal("fetch", fn);
+
+    const user = userEvent.setup();
+    render(<OrgResourcesPage />);
+    // The empty state repeats the toolbar's "New folder" CTA — either one
+    // opens the same form, so the first match is fine.
+    const newFolderButtons = await screen.findAllByRole("button", {
+      name: /New folder/,
+    });
+    await user.click(newFolderButtons[0]);
+    await user.type(screen.getByPlaceholderText("Folder name"), "Ripple Assets");
+    await user.click(screen.getByRole("button", { name: /^Create$/ }));
+
+    await waitFor(() =>
+      expect(calls.some((c) => c.url === "/api/org/resources/folders")).toBe(true),
+    );
+    expect(calls.find((c) => c.url === "/api/org/resources/folders")?.header).toBe("1");
+  });
+
+  it("WITHOUT the param — a real leader's own /community/resources visit — no call ever carries the header (byte-identical, nothing gained by an admin who is not really here)", async () => {
+    window.history.pushState({}, "", "/community/resources");
+    const calls: { url: string; header: string | null }[] = [];
+    const fn = vi.fn(async (url: unknown, init?: RequestInit) => {
+      calls.push({ url: String(url), header: headerOf(init) });
+      return new Response(JSON.stringify(contents()), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    });
+    vi.stubGlobal("fetch", fn);
+
+    render(<OrgResourcesPage />);
+    await waitFor(() => expect(calls.length).toBeGreaterThan(0));
+    expect(calls.every((c) => c.header === null)).toBe(true);
   });
 });

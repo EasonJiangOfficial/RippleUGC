@@ -11,7 +11,10 @@ import Link from "next/link";
 import { X } from "lucide-react";
 import type { OrgResourceKind } from "@prisma/client";
 import { KindIcon } from "@/components/org/resource-kind-icon";
-import { adminPlatformScopeHeader } from "@/lib/community/admin-platform-scope";
+import {
+  adminPlatformScopeHeader,
+  withAdminPlatformScopeParam,
+} from "@/lib/community/admin-platform-scope";
 
 export type OrgResourceOpt = {
   id: string;
@@ -40,7 +43,15 @@ export function OrgResourcePicker({
   // the empty-library link has to resolve per-surface at runtime rather than
   // via a prop threaded through every call site.
   const pathname = usePathname();
-  const libraryHref = pathname?.startsWith("/brand") ? "/brand/resources" : "/community/resources";
+  // On the admin surface neither branch is "wrong" per se (pathname starts
+  // with "/admin", not "/brand"), so this always picks "/community/resources"
+  // for an admin — carry the platform-scope intent across that navigation or
+  // the destination page resolves the admin's own led org instead (the write
+  // hole this file used to have).
+  const libraryHref = withAdminPlatformScopeParam(
+    pathname?.startsWith("/brand") ? "/brand/resources" : "/community/resources",
+    pathname,
+  );
 
   return (
     <div className="space-y-2">

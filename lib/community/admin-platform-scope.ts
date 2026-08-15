@@ -25,21 +25,61 @@
  * `window.location.pathname` / `usePathname()`, not a cookie or module-level
  * flag: read FRESH per request and inherently per-tab, so a second browser
  * tab open on the leader's own org at the same time can never be tainted.
+ *
+ * SECOND HOLE (external review, same day): resource CREATION does not happen
+ * on `/admin` at all — there is no admin resources tab. The only route in is
+ * `OrgResourcePicker`'s "add some to the library" link, which sends the admin
+ * OFF `/admin` to `/community/resources` (`components/org/OrgResourcesPage.tsx`).
+ * Once there, `pathname` is genuinely `/community/resources` — the pathname
+ * check is correctly "false", but the admin's platform-scope INTENT has been
+ * lost across that navigation. `ADMIN_PLATFORM_SCOPE_QUERY_PARAM` carries it:
+ * the picker appends it to that one link ONLY when rendered on the admin
+ * surface, and every fetch `OrgResourcesPage` issues for the rest of that
+ * page's lifetime (folder CRUD, link/file create, the presigned upload's
+ * sign + confirm legs — but NOT the raw PUT straight to S3, whose signature
+ * doesn't cover this header) carries it forward via `adminPlatformScopeHeader()`.
+ * Same non-grant invariant as the header: a non-admin who hand-types this
+ * query param onto their own `/community/resources` URL gains nothing.
  */
 export const ADMIN_PLATFORM_SCOPE_HEADER = "x-admin-platform-scope";
+export const ADMIN_PLATFORM_SCOPE_QUERY_PARAM = "adminPlatformScope";
 
-/** True when `pathname` is under the admin panel, where these two tabs live. */
+/** True when `pathname` is under the admin panel, where the two tabs live. */
 export function pathnameIsAdminPlatformSurface(
   pathname: string | null | undefined,
 ): boolean {
   return !!pathname && pathname.startsWith("/admin");
 }
 
+/** True when the CURRENT url carries the query-param carry-through signal
+ * (set only by a link generated from the admin surface — see above). */
+export function searchIsAdminPlatformSurface(
+  search: string | null | undefined,
+): boolean {
+  if (!search) return false;
+  return new URLSearchParams(search).get(ADMIN_PLATFORM_SCOPE_QUERY_PARAM) === "1";
+}
+
 /** Client-only: the header to attach to a course/roadmap/org-resource fetch,
- * or `{}` off the admin surface. Spread directly into a `headers` object. */
+ * or `{}` off the admin surface. Spread directly into a `headers` object.
+ * Checks BOTH signals — the admin tabs themselves (pathname) and a page
+ * reached FROM them across a real navigation (query param). */
 export function adminPlatformScopeHeader(): Record<string, string> {
   if (typeof window === "undefined") return {};
-  return pathnameIsAdminPlatformSurface(window.location.pathname)
-    ? { [ADMIN_PLATFORM_SCOPE_HEADER]: "1" }
-    : {};
+  const onAdminSurface =
+    pathnameIsAdminPlatformSurface(window.location.pathname) ||
+    searchIsAdminPlatformSurface(window.location.search);
+  return onAdminSurface ? { [ADMIN_PLATFORM_SCOPE_HEADER]: "1" } : {};
+}
+
+/** Append the query-param carry-through signal to `href` when currently on
+ * the admin surface — for a link that navigates OFF the admin tabs to a page
+ * (like `/community/resources`) that needs to keep resolving the platform org. */
+export function withAdminPlatformScopeParam(
+  href: string,
+  pathname: string | null | undefined,
+): string {
+  if (!pathnameIsAdminPlatformSurface(pathname)) return href;
+  const sep = href.includes("?") ? "&" : "?";
+  return `${href}${sep}${ADMIN_PLATFORM_SCOPE_QUERY_PARAM}=1`;
 }
