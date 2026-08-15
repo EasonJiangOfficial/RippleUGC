@@ -111,7 +111,7 @@ export function CreateWizardShell({
   return (
     <div className="min-h-screen bg-gray-50 dark:bg-[var(--background)] flex flex-col">
       {/* Top bar */}
-      <div className="sticky top-0 z-40 border-b border-themed bg-gray-50/80 dark:bg-[var(--background)]/80 backdrop-blur-md">
+      <div className="sticky top-0 z-40 border-b border-themed bg-gray-50/80 dark:bg-[color-mix(in_srgb,var(--background)_80%,transparent)] backdrop-blur-md">
         <div className="mx-auto max-w-3xl px-4 sm:px-6 py-4 flex items-center justify-between gap-4">
           <button
             type="button"

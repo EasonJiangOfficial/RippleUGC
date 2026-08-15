@@ -205,13 +205,13 @@ export function VaShiftEditor({
               {err && (
                 <p
                   role="alert"
-                  className="border border-[var(--color-danger)] bg-[var(--color-danger)]/10 px-2.5 py-1.5 text-body-sm text-[var(--color-danger)]"
+                  className="border border-[var(--color-danger)] px-2.5 py-1.5 text-body-sm text-[var(--color-danger)]"
                 >
                   {err}
                 </p>
               )}
               {msg && (
-                <p className="border border-[var(--color-success)] bg-[var(--color-success)]/10 px-2.5 py-1.5 text-body-sm text-[var(--color-success)]">
+                <p className="border border-[var(--color-success)] px-2.5 py-1.5 text-body-sm text-[var(--color-success)]">
                   {msg}
                 </p>
               )}
