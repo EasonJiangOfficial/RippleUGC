@@ -760,13 +760,27 @@ describe("un-boosting", () => {
     );
   });
 
-  it("promotes the next campaign into the free slot for the FOLLOWING period", async () => {
+  it("⛳ 2026-08-14 INVERTED — a PAID campaign no longer slides into the free slot when a different campaign is un-boosted", async () => {
+    // Until 2026-08-14 this test was named "promotes the next campaign into
+    // the free slot for the FOLLOWING period" and asserted the OPPOSITE:
+    // `{ included: 1, charged: 0 }` — `b`, which THIS sweep charged 50
+    // credits for, became free the moment `a` (the ORIGINAL free campaign)
+    // was un-boosted, purely because the live roster shrank to 1 and
+    // boostedAt-ordering re-ran over it. Owner, verbatim: "boosted is
+    // campaign level ... it doesnt transfer to another campaign" — `b`'s
+    // paid slot must stay `b`'s, whatever else the creator un-boosts. See
+    // `stickyPaidCampaignIds` (this file) and `BOOSTED_CAMPAIGN_ORDER_BY`'s
+    // docblock (lib/plan/boosted-campaigns.ts).
     await fundCreator("u1", "PRO", MID_CYCLE);
     fp.seedCampaign({ id: "a", userId: "u1", fulfilment: "BOOSTED", boostedAt: new Date("2026-01-01") });
     fp.seedCampaign({ id: "b", userId: "u1", fulfilment: "BOOSTED", boostedAt: new Date("2026-02-01") });
-    await runBoostedCampaignCharges({ now: MID_CYCLE });
+    const first = await runBoostedCampaignCharges({ now: MID_CYCLE });
+    // Sanity: PRO includes 1, so THIS sweep is what makes `b` sticky-paid.
+    expect(first).toMatchObject({ included: 1, charged: 1 });
 
-    // Drop the OLD one; `b` is now the only boosted campaign and is included.
+    // Drop the OLD, FREE one. `b` is now the only LIVE boosted campaign, but
+    // it is not a fresh, never-charged campaign — it already paid this
+    // period, and that must not turn into a free ride next period.
     await unboostCampaign({ userId: "u1", campaignId: "a", now: MID_CYCLE });
     const user = fp.users.get("u1")!;
     await grantCycleCredits({
@@ -776,7 +790,10 @@ describe("un-boosting", () => {
     });
     const s = await runBoostedCampaignCharges({ now: NEXT_ANCHOR });
 
-    expect(s).toMatchObject({ included: 1, charged: 0 });
+    // `b` is charged AGAIN for the new period — the freed inclusion slot
+    // sits unused rather than being handed to a campaign that never earned
+    // it by being first in line while UNCHARGED.
+    expect(s).toMatchObject({ included: 0, charged: 1 });
   });
 
   it("un-boosting an already-NORMAL campaign is a no-op, not an error", async () => {
@@ -786,6 +803,91 @@ describe("un-boosting", () => {
     const res = await unboostCampaign({ userId: "u1", campaignId: "c1", now: MID_CYCLE });
 
     expect(res).toMatchObject({ ok: true, alreadyNormal: true });
+  });
+});
+
+describe("⛳ 2026-08-14 — A PAID BOOST SLOT IS BOUND TO ITS OWN CAMPAIGN", () => {
+  // Owner, verbatim: "boosted is campaign level after you pay for aditional
+  // boosted campaings it doesnt transfer to another campaign." This describe
+  // reproduces the OWNER'S OWN worked example almost verbatim: a MAX creator
+  // (3 included) boosts three campaigns for free, pays for a fourth, then
+  // un-boosts one of the free ones.
+
+  it("MAX (3 included): un-boosting a FREE campaign never turns the PAID 4th one free", async () => {
+    await fundCreator("u1", "MAX", MID_CYCLE, 500);
+    fp.seedCampaign({ id: "a", userId: "u1", boostedAt: new Date("2026-01-01") });
+    fp.seedCampaign({ id: "b", userId: "u1", boostedAt: new Date("2026-01-02") });
+    fp.seedCampaign({ id: "c", userId: "u1", boostedAt: new Date("2026-01-03") });
+    fp.seedCampaign({ id: "d", userId: "u1" });
+
+    await boostCampaign({ userId: "u1", plan: "MAX", campaignId: "a", now: MID_CYCLE });
+    await boostCampaign({ userId: "u1", plan: "MAX", campaignId: "b", now: MID_CYCLE });
+    await boostCampaign({ userId: "u1", plan: "MAX", campaignId: "c", now: MID_CYCLE });
+    const dResult = await boostCampaign({ userId: "u1", plan: "MAX", campaignId: "d", now: MID_CYCLE });
+    expect(dResult).toMatchObject({ ok: true, chargedCredits: PRICE, withinInclusion: false });
+
+    // Unboost `a` — the OLDEST free campaign, not `d`.
+    await unboostCampaign({ userId: "u1", campaignId: "a", now: MID_CYCLE });
+
+    // `d` must NOT quietly become free: previewing it still shows it as
+    // BOOSTED, and a fresh preview of what "one more" costs still prices a
+    // brand-new campaign at 50 — the vacated slot from `a` has NOT been
+    // silently reassigned to `d`.
+    const previewD = await previewCampaignBoost({ userId: "u1", plan: "MAX", campaignId: "d", now: MID_CYCLE });
+    expect(previewD.boosted).toBe(true);
+
+    // Roll into the next period: `d` is charged AGAIN (it is still the paid
+    // 4th slot), not folded into the inclusion.
+    const user = fp.users.get("u1")!;
+    await grantCycleCredits({ userId: "u1", plan: "MAX", cycleKey: billingCycleKey(user, NEXT_ANCHOR) });
+    const beforeSweep = await balanceOf("u1");
+    const s = await runBoostedCampaignCharges({ now: NEXT_ANCHOR });
+    expect(s).toMatchObject({ included: 2, charged: 1 }); // b, c included; d charged again
+    expect(fulfilmentOf("d")).toBe("BOOSTED");
+    expect(await balanceOf("u1")).toBe((beforeSweep ?? 0) - PRICE);
+  });
+
+  it("downgrading the SAME paid campaign and re-boosting it inside the period does NOT charge twice", async () => {
+    // The brief's own worked test: downgrade a PAID campaign, re-boost the
+    // SAME campaign in the same period → free (already paid for). This is
+    // guaranteed by `boostedCampaignChargeKey`'s idempotency, independent of
+    // the sticky-roster logic above — asserted here as its own scenario so a
+    // future change to either mechanism cannot break it unnoticed.
+    await fundCreator("u1", "PRO", MID_CYCLE);
+    fp.seedCampaign({ id: "free1", userId: "u1" });
+    fp.seedCampaign({ id: "paid1", userId: "u1" });
+    await boostCampaign({ userId: "u1", plan: "PRO", campaignId: "free1", now: MID_CYCLE });
+    const paidResult = await boostCampaign({ userId: "u1", plan: "PRO", campaignId: "paid1", now: MID_CYCLE });
+    expect(paidResult).toMatchObject({ chargedCredits: PRICE });
+    const afterPaid = await balanceOf("u1");
+
+    await unboostCampaign({ userId: "u1", campaignId: "paid1", now: MID_CYCLE });
+    const reboost = await boostCampaign({ userId: "u1", plan: "PRO", campaignId: "paid1", now: MID_CYCLE });
+
+    // `chargedCredits` on a replay ECHOES the original amount (debit.ts's
+    // duplicate-ack contract — see `boostedCampaignChargeKey`'s docblock) —
+    // it is not a claim that NEW money moved. The balance and the ledger
+    // entry count are the actual proof nothing was charged twice.
+    expect(reboost).toMatchObject({ ok: true });
+    expect(await balanceOf("u1")).toBe(afterPaid);
+    expect(boostChargeEntries().filter((e) => e.refId === "paid1")).toHaveLength(1);
+  });
+
+  it("downgrading a PAID campaign then boosting a DIFFERENT campaign DOES charge", async () => {
+    // The other half of the same worked test: downgrading `paid1` frees
+    // nothing for a genuinely different, never-charged campaign — `paid1`'s
+    // payment does not follow to `newcomer`.
+    await fundCreator("u1", "PRO", MID_CYCLE, 500);
+    fp.seedCampaign({ id: "free1", userId: "u1" });
+    fp.seedCampaign({ id: "paid1", userId: "u1" });
+    fp.seedCampaign({ id: "newcomer", userId: "u1" });
+    await boostCampaign({ userId: "u1", plan: "PRO", campaignId: "free1", now: MID_CYCLE });
+    await boostCampaign({ userId: "u1", plan: "PRO", campaignId: "paid1", now: MID_CYCLE });
+
+    await unboostCampaign({ userId: "u1", campaignId: "paid1", now: MID_CYCLE });
+    const result = await boostCampaign({ userId: "u1", plan: "PRO", campaignId: "newcomer", now: MID_CYCLE });
+
+    expect(result).toMatchObject({ ok: true, chargedCredits: PRICE, withinInclusion: false });
   });
 });
 

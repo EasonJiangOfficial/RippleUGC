@@ -347,6 +347,8 @@ export async function boostCampaign(input: {
       // fetch and a stale UI all land here rather than buying a second period.
       if (campaign.fulfilment === CAMPAIGN_FULFILMENT.BOOSTED) {
         const roster = await liveBoostedCampaigns(tx, input.userId);
+        const stickyIds = await stickyPaidCampaignIds(tx, input.userId, roster);
+        const others = roster.filter((c) => c.id !== campaign.id);
         return {
           ok: true as const,
           campaignId: campaign.id,
@@ -357,12 +359,13 @@ export async function boostCampaign(input: {
             roster,
             input.purchasedAddOns,
             creditMetered,
+            stickyIds,
           ).included.some((c) => c.id === campaign.id),
           balanceCredits: null,
           cycleKey,
           quote: quoteCampaignBoost(
             input.plan,
-            Math.max(0, roster.length - 1),
+            nonStickyCount(others, stickyIds),
             input.purchasedAddOns,
             creditMetered,
           ),
@@ -395,9 +398,10 @@ export async function boostCampaign(input: {
       }
 
       const existing = await liveBoostedCampaigns(tx, input.userId);
+      const existingStickyIds = await stickyPaidCampaignIds(tx, input.userId, existing);
       const quote = quoteCampaignBoost(
         input.plan,
-        existing.length,
+        nonStickyCount(existing, existingStickyIds),
         input.purchasedAddOns,
         creditMetered,
       );
@@ -496,6 +500,67 @@ async function liveBoostedCampaigns(
     select: BOOST_CAMPAIGN_SELECT,
     orderBy: [...BOOSTED_CAMPAIGN_ORDER_BY],
   })) as unknown as BoostCampaignRow[];
+}
+
+/**
+ * ⛳ 2026-08-14 — WHICH OF THESE LIVE CAMPAIGNS HAVE ALREADY BEEN CHARGED
+ * DURING THEIR CURRENT BOOST STREAK.
+ *
+ * The single source `splitBoostedCampaignRoster`'s `stickyPaidIds` reads from
+ * — see that parameter's docblock and `BOOSTED_CAMPAIGN_ORDER_BY`'s for the
+ * bug this closes (a paid slot "sliding" onto a different campaign purely
+ * because an unrelated campaign was un-boosted, owner: a paid boost "doesnt
+ * transfer to another campaign").
+ *
+ * NO SCHEMA CHANGE: `CreditLedgerEntry` already records, per campaign per
+ * period, "this campaign was charged" — {@link boostedCampaignChargeKey} is
+ * `boosted-campaign:<campaignId>:<cycleKey>` on `refType`/`refId`
+ * (BOOSTED_CAMPAIGN_REF_TYPE / campaign.id). A campaign is STICKY iff a
+ * matching entry's `createdAt` falls ON OR AFTER its CURRENT `boostedAt`:
+ * bounding by the current streak (rather than "ever, in any past streak") is
+ * what makes un-boosting a campaign and later re-boosting IT reset to the
+ * back of the queue exactly as {@link BOOSTED_CAMPAIGN_ORDER_BY} already
+ * documents — a stale charge from a PRIOR streak must not pin a campaign that
+ * is, right now, a fresh boost.
+ *
+ * A campaign with `boostedAt: null` (written before that column existed) has
+ * no streak start to bound by — `createdAt >= new Date(0)` is satisfied by
+ * ANY past charge, so a legacy row with even one historical charge fails
+ * toward STICKY (paid), the same fail-safe direction
+ * `splitBoostedCampaignRoster`'s own null-handling already takes.
+ */
+export async function stickyPaidCampaignIds(
+  tx: PrismaTx,
+  userId: string,
+  live: readonly BoostCampaignRow[],
+): Promise<Set<string>> {
+  const sticky = new Set<string>();
+  // One exact-match query per campaign rather than `refId: { in: [...] }` —
+  // the population is a handful of live campaigns per creator (same scale
+  // note as BOOSTED_CHARGE_PAGE_SIZE above), and an exact `refType` + `refId`
+  // match is exactly the shape `boostedCampaignChargeKey` already writes
+  // under, so it needs no new index and no new query shape.
+  await Promise.all(
+    live.map(async (c) => {
+      const since = c.boostedAt ?? new Date(0);
+      const entries = await tx.creditLedgerEntry.findMany({
+        where: { userId, refType: BOOSTED_CAMPAIGN_REF_TYPE, refId: c.id },
+        select: { createdAt: true },
+      });
+      if (entries.some((e) => e.createdAt >= since)) sticky.add(c.id);
+    }),
+  );
+  return sticky;
+}
+
+/** Live, non-sticky campaigns are the ones actually competing for the
+ *  inclusion — a sticky (already-paid) campaign neither consumes nor blocks a
+ *  free slot. See {@link stickyPaidCampaignIds}. */
+function nonStickyCount(
+  campaigns: readonly BoostCampaignRow[],
+  stickyIds: ReadonlySet<string>,
+): number {
+  return campaigns.filter((c) => !stickyIds.has(c.id)).length;
 }
 
 export interface UnboostCampaignResult {
@@ -706,9 +771,12 @@ export async function previewCampaignBoost(input: {
     // EXCLUDING this campaign, because the quote answers "what does ONE MORE
     // cost" and a campaign already on the list is not one more.
     const others = live.filter((c) => c.id !== campaign.id);
+    // Sticky (already-charged) campaigns neither consume nor block a free
+    // slot — see `stickyPaidCampaignIds`.
+    const othersStickyIds = await stickyPaidCampaignIds(prisma, input.userId, others);
     const quote = quoteCampaignBoost(
       input.plan,
-      others.length,
+      nonStickyCount(others, othersStickyIds),
       input.purchasedAddOns,
       creditMetered,
     );
@@ -1016,7 +1084,8 @@ async function sweepOneUser(
     { plan, trialEndsAt: user.trialEndsAt, stripeSubscriptionId: user.stripeSubscriptionId },
     now,
   );
-  const roster = splitBoostedCampaignRoster(plan, live, 0, creditMetered);
+  const stickyIds = await stickyPaidCampaignIds(prisma, user.id, live);
+  const roster = splitBoostedCampaignRoster(plan, live, 0, creditMetered, stickyIds);
   summary.included += roster.included.length;
 
   // Roster order: the campaigns held LONGEST are charged first and therefore

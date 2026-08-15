@@ -337,9 +337,27 @@ export const BOOSTED_CAMPAIGN_WHERE = Object.freeze({
  * ON), so a NEW boost can only ever land at the BACK of the queue and can only
  * ever charge for ITSELF.
  *
- * The consequence is the one people expect: un-boosting an OLD campaign PROMOTES
- * the next one into the free slot for the following period, and nothing else
- * moves.
+ * The consequence is the one people expect for a campaign that has NEVER been
+ * charged: un-boosting an OLD, still-free campaign PROMOTES the next
+ * never-charged one into the free slot for the following period.
+ *
+ * ⚠️ 2026-08-14 — THIS ORDERING NO LONGER GOVERNS A CAMPAIGN THAT HAS BEEN
+ * CHARGED. Owner, verbatim: *"boosted is campaign level after you pay for
+ * additional boosted campaigns it doesnt transfer to another campaign"*. Under
+ * boostedAt-only ordering, un-boosting a DIFFERENT, older campaign shrinks the
+ * live roster and can slide an already-PAID campaign back into the free
+ * bucket by pure arithmetic — the paid slot silently "transfers" from the
+ * campaign that bought it to whichever campaign the reshuffled count now
+ * favours. {@link splitBoostedCampaignRoster}'s new `stickyPaidIds` parameter
+ * is the fix: a campaign the ledger shows was ALREADY CHARGED during its
+ * current boost streak is pinned chargeable and is excluded from this
+ * ordering's free-slot race, in both directions — it can never re-enter the
+ * inclusion by another campaign's departure, and it can never block a
+ * never-charged campaign from claiming a slot it never itself occupied. See
+ * `stickyPaidCampaignIds` (lib/plan/boosted-campaign-billing.ts) for how that
+ * set is derived from `CreditLedgerEntry` — no schema change, because the
+ * ledger already records "this campaign was charged this period" via
+ * {@link boostedCampaignChargeKey}.
  */
 export const BOOSTED_CAMPAIGN_ORDER_BY = Object.freeze([
   Object.freeze({ boostedAt: "asc" } as const),
@@ -464,6 +482,22 @@ export function splitBoostedCampaignRoster<T extends BoostedCampaignRow>(
   purchasedAddOns = 0,
   /** See `boostedCampaignEntitlement`'s `creditMetered` param. */
   creditMetered = true,
+  /**
+   * ⛳ 2026-08-14 — campaigns ALREADY CHARGED during their current boost
+   * streak (owner: a paid boosted slot "doesnt transfer to another
+   * campaign"). Read {@link BOOSTED_CAMPAIGN_ORDER_BY}'s docblock before
+   * touching this. A campaign in this set is pulled OUT of the
+   * boostedAt-ordered race for the free slots entirely: it is always
+   * `chargeable` and it never occupies (or vacates) an `included` slot, so
+   * un-boosting some OTHER campaign can never slide it back into "free", and
+   * it can never sit on a slot a never-charged campaign is waiting for.
+   * Omit it (every pre-2026-08-14 caller does, including every test that
+   * predates this parameter) to reproduce the original first-come-first-free
+   * ordering over every live campaign exactly — this is purely additive.
+   * Derive it with `stickyPaidCampaignIds`
+   * (lib/plan/boosted-campaign-billing.ts), never by guessing.
+   */
+  stickyPaidIds: ReadonlySet<string> = EMPTY_ID_SET,
 ): BoostedCampaignRoster<T> {
   const entitledCount = boostedCampaignEntitlement(plan, purchasedAddOns, creditMetered);
   const ordered = [...campaigns].sort((a, b) => {
@@ -475,8 +509,20 @@ export function splitBoostedCampaignRoster<T extends BoostedCampaignRow>(
     if (at !== bt) return at - bt;
     return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
   });
-  const included = ordered.slice(0, entitledCount);
-  const chargeable = ordered.slice(entitledCount);
+  // Single pass over boostedAt order: a sticky (already-charged) campaign is
+  // skipped straight to `chargeable` without consuming one of the
+  // `entitledCount` slots a never-charged campaign is competing for.
+  const included: T[] = [];
+  const chargeable: T[] = [];
+  for (const c of ordered) {
+    if (stickyPaidIds.has(c.id)) {
+      chargeable.push(c);
+    } else if (included.length < entitledCount) {
+      included.push(c);
+    } else {
+      chargeable.push(c);
+    }
+  }
   return {
     included,
     chargeable,
@@ -484,6 +530,9 @@ export function splitBoostedCampaignRoster<T extends BoostedCampaignRow>(
     periodCredits: chargeable.length * BOOSTED_CAMPAIGN_CREDITS_PER_MONTH,
   };
 }
+
+/** Shared empty set so an omitted `stickyPaidIds` allocates nothing new. */
+const EMPTY_ID_SET: ReadonlySet<string> = Object.freeze(new Set<string>());
 
 /**
  * What turning boosting ON for ONE MORE campaign costs, right now.
