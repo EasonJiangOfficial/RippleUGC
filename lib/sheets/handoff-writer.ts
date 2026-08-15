@@ -589,6 +589,14 @@ export type HandoffResult =
 export const HANDOFF_ROW_SUPERSEDED = "SUPERSEDED";
 
 /**
+ * The prefix for a row whose CONTENT changed after a staff member had already
+ * answered it (`post_link` filled). Not a retraction — the post DID go out — but
+ * what went out no longer matches what Ripple holds. See
+ * {@link syncHandoffSheetRowContent}'s race note.
+ */
+export const HANDOFF_ROW_CHANGED = "CHANGED";
+
+/**
  * The prefix for the OTHER reason a row stops being true: the post left the
  * schedule entirely — cancelled, deleted, sent back for approval, or stripped of
  * its video. `SUPERSEDED` says "publish the newer row instead"; this one says
@@ -874,12 +882,23 @@ function readPostForHandoff(postId: string): Promise<PostForHandoff | null> {
   });
 }
 
+/**
+ * The `ok: false` half every result type in this module shares, named once so a
+ * single failure helper can satisfy all of them.
+ */
+type HandoffFailure = {
+  readonly ok: false;
+  readonly kind: HandoffFailureKind;
+  readonly error: string;
+  readonly missing?: readonly string[];
+};
+
 /** Every Prisma failure in this module, worded the same way. */
 function dbUnavailable(
   postId: string,
   during: string,
   err: unknown,
-): HandoffResult {
+): HandoffFailure {
   const message = err instanceof Error ? `${err.name}: ${err.message}` : String(err);
   return {
     ok: false,
@@ -997,4 +1016,204 @@ export async function retractHandoffSheetRowsForPost(
   });
   if (!marked.ok) return marked;
   return { ok: true, retracted: marked.value };
+}
+
+/**
+ * ═══ THE CELLS THAT SAY *WHAT* TO POST ═════════════════════════════════════
+ *
+ * The staff row answers three separate questions, and each one has its own
+ * repair mechanism because each one fails differently:
+ *
+ *   WHEN  — `post_date` / `post_time_et`. Repaired by APPENDING A NEW ROW and
+ *           marking the old one `SUPERSEDED` (see `appendScheduledPostRow`).
+ *           A new slot is a new `handoffSheetRowKey`, so the two rows coexist
+ *           and staff can see the move happened. NOT this function's job.
+ *   WHETHER — `ripple_status`. Repaired by {@link retractHandoffSheetRowsForPost}.
+ *           NOT this function's job either.
+ *   WHAT  — these five. They change WITHOUT changing the slot, so the row keeps
+ *           its key, `appendScheduledPostRow` correctly answers "already
+ *           present" and appends nothing, and the row is left describing a
+ *           video, a caption or a set of accounts the post no longer has. That
+ *           hole is what this function closes, and it closes it by EDITING THE
+ *           ROW IN PLACE — the only one of the three questions where a second
+ *           row would be a duplicate instruction rather than a correction.
+ *
+ * ⛔ THE `satisfies` IS THE SAFETY PROPERTY, NOT A COMMENT: `RippleWrittenColumn`
+ * excludes every {@link RIPPLE_NEVER_WRITE_COLUMNS} name (and `ripple_status`),
+ * so adding one to this list does not compile. There is no way to reach a
+ * staff-owned cell from here.
+ */
+export const HANDOFF_CONTENT_COLUMNS = [
+  "platform",
+  "account_handle",
+  "video_url",
+  "caption",
+  "hashtags",
+] as const satisfies readonly RippleWrittenColumn[];
+
+/**
+ * Split column indices into ASCENDING CONTIGUOUS RUNS, so a set of columns
+ * costs one `values.update` per run rather than one per column. Derived from
+ * the live indices, never hardcoded, so a header reorder re-groups itself
+ * instead of writing a value under the wrong heading.
+ */
+function contiguousRuns(indices: readonly number[]): number[][] {
+  const runs: number[][] = [];
+  for (const i of [...indices].sort((a, b) => a - b)) {
+    const last = runs[runs.length - 1];
+    if (last && i === last[last.length - 1] + 1) last.push(i);
+    else runs.push([i]);
+  }
+  return runs;
+}
+
+/** What {@link syncHandoffSheetRowContent} answers. */
+export type HandoffContentSyncResult =
+  | {
+      readonly ok: true;
+      /** LIVE rows whose content cells were rewritten. `0` is legitimate. */
+      readonly updated: number;
+      /**
+       * Rows a staff member had ALREADY answered when the change landed. Their
+       * content cells were left ALONE and `ripple_status` was flagged — see the
+       * race note below.
+       */
+      readonly conflicted: number;
+    }
+  | {
+      readonly ok: false;
+      readonly kind: HandoffFailureKind;
+      readonly error: string;
+      /** Present only for NOT_CONFIGURED. */
+      readonly missing?: readonly string[];
+    };
+
+/**
+ * ═══ REWRITE A LIVE HANDOFF ROW SO IT DESCRIBES THE POST AS IT IS NOW ══════
+ *
+ * The creator edited the caption, swapped the video, or changed which accounts
+ * the post goes to — without moving it. The row in front of staff still carries
+ * the OLD values, and nothing on the mutation path noticed, because the only
+ * gate that reaches the Sheet is the publish-queue re-enqueue gate and a
+ * content-only edit never trips it.
+ *
+ * ═══ THE STAFF-MID-POST RACE, AND WHY THIS DOES NOT OVERWRITE THEIR ANSWER ══
+ * A staff member can be pasting a `post_link` at the exact moment the creator
+ * saves a new caption. Nothing can prevent that. What matters is what the row
+ * says AFTERWARDS, and the two outcomes must not be confused:
+ *
+ *   · `post_link` BLANK — nobody has published it. The row is an instruction
+ *     for the future, so it is rewritten to the truth. This is the ordinary
+ *     case.
+ *   · `post_link` FILLED — the post is ALREADY LIVE on the creator's account
+ *     with the OLD caption and the OLD cut. Rewriting the content cells here
+ *     would destroy the only record of what was actually published, and would
+ *     read as though staff had posted the new version. So the content cells are
+ *     left EXACTLY as they are, and the DISAGREEMENT is written into
+ *     `ripple_status` ({@link HANDOFF_ROW_CHANGED}) — Ripple's own column, so
+ *     no staff answer is touched. The row then shows both halves: what went
+ *     out, and that Ripple has since been told something else.
+ *
+ * A row that already carries ANY `ripple_status` is skipped outright: it is
+ * either retracted, superseded, or already flagged by this function. That skip
+ * is also what makes repeated calls IDEMPOTENT in the conflicted case, and
+ * rewriting identical bytes is what makes them idempotent in the live one.
+ *
+ * ⛔ NEVER REPORTS A WRITE IT DID NOT MAKE. Every Google failure comes back as
+ * a kind. `ok: true` means every cell this function decided to write was
+ * acknowledged.
+ *
+ * ⛔ DOES NOT TOUCH `publishHandoff`. The marker's write-before-append ordering
+ * (see this file's header) is untouched — this function neither sets nor clears
+ * it, and never appends.
+ */
+export async function syncHandoffSheetRowContent(
+  postId: string,
+  now: Date = new Date(),
+): Promise<HandoffContentSyncResult> {
+  const config = getHandoffSheetConfig();
+  if (!config.configured) {
+    return {
+      ok: false,
+      kind: "NOT_CONFIGURED",
+      missing: config.missing,
+      error:
+        `The staff handoff Sheet is not configured on this service ` +
+        `(${config.missing.join(", ")} missing or blank), so post ${postId}'s ` +
+        `row could NOT be brought up to date. If a row exists it still shows the ` +
+        `OLD video, caption or accounts and staff may post from it. Set ` +
+        `${HANDOFF_SHEET_ENV_VARS.join(" / ")} and retry.`,
+    };
+  }
+
+  let post: Awaited<ReturnType<typeof readPostForHandoff>>;
+  try {
+    post = await readPostForHandoff(postId);
+  } catch (err) {
+    return dbUnavailable(postId, "reading the post to re-sync", err);
+  }
+  if (!post) {
+    return {
+      ok: false,
+      kind: "POST_UNAVAILABLE",
+      error: `Scheduled post ${postId} no longer exists — nothing to re-sync.`,
+    };
+  }
+
+  const token = await getHandoffAccessToken(config.value);
+  if (!token.ok) return token;
+
+  // A failed read is "we do not know", never "there is no row" — the same rule
+  // the append and retraction paths state.
+  const rows = await fetchHandoffSheetRows(config.value, token.value);
+  if (!rows.ok) return rows;
+
+  // Located by `post_id` + the ET slot cells, both read BY NAME — never by
+  // sheet position. `handoffSheetRowKey` is the same identity the recovery
+  // sweep and the write-back use.
+  const key = handoffSheetRowKey(post.id, post.scheduledAt);
+  const values = buildAppendValues(post, now);
+  const runs = contiguousRuns(
+    HANDOFF_CONTENT_COLUMNS.map((name) => HANDOFF_SHEET_HEADER_ROW.indexOf(name)),
+  );
+
+  let updated = 0;
+  let conflicted = 0;
+  for (const row of rows.value) {
+    if (row.key !== key) continue;
+    if (row.rippleStatus.length > 0) continue;
+
+    if (row.postLink.length > 0) {
+      const flagged = await updateHandoffSheetRange(
+        config.value,
+        token.value,
+        `${config.value.tab}!${columnLetter(RIPPLE_STATUS_COLUMN)}${row.rowNumber}`,
+        [
+          [
+            `${HANDOFF_ROW_CHANGED} ${now.toISOString()} — this row was already ` +
+              `posted; the creator has since edited the video, caption or ` +
+              `accounts, so the live post no longer matches Ripple. The cells ` +
+              `here are what YOU posted — left as-is on purpose.`,
+          ],
+        ],
+      );
+      if (!flagged.ok) return flagged;
+      conflicted += 1;
+      continue;
+    }
+
+    for (const run of runs) {
+      const written = await updateHandoffSheetRange(
+        config.value,
+        token.value,
+        `${config.value.tab}!${columnLetter(run[0])}${row.rowNumber}:` +
+          `${columnLetter(run[run.length - 1])}${row.rowNumber}`,
+        [run.map((i) => values[i])],
+      );
+      if (!written.ok) return written;
+    }
+    updated += 1;
+  }
+
+  return { ok: true, updated, conflicted };
 }

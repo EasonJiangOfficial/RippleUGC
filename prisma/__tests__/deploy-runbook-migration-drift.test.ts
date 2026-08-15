@@ -41,10 +41,16 @@ const RUNBOOK_PATH = fileURLToPath(
 );
 
 /** Snapshot taken when docs/V2-DEPLOY-RUNBOOK.md was last verified (2026-08-15/16),
- *  plus four migrations merged after, all unapplied — see the runbook's §1
+ *  plus five migrations merged after, all unapplied — see the runbook's §1
  *  note. None re-triggered a full production re-verification: a migration
  *  authored after the scan cannot have been applied before it, so each one's
- *  place is the end of the pending list, in the order it landed:
+ *  place is the end of the pending list, in the order it landed — EXCEPT
+ *  `20260815120000_membership_personal_brand`, whose timestamp lexically
+ *  precedes several already-listed entries, so it sorts INTO the middle of
+ *  this list (disk order, not landing order — see `migrationDirs()` below):
+ *    20260815120000_membership_personal_brand         — additive only: one
+ *      nullable, defaultless TEXT column on `BrandMembership`. No index, no
+ *      backfill.
  *    20260816100000_creator_roadmap_overrides         — additive only.
  *    20260816110000_campaign_messaging_guild_unique    — ⚠️ the first entry in
  *      this list that can FAIL ON APPLY (a new UNIQUE index rejects
@@ -62,8 +68,12 @@ const RUNBOOK_PATH = fileURLToPath(
  *      status CHECK. It CANNOT fail on apply for a data reason — the new index
  *      is created before the old one is dropped and is strictly weaker than the
  *      constraint the data already satisfies — so unlike
- *      20260816110000 it carries no pre-flight query. */
-const EXPECTED_TOTAL_MIGRATION_DIRS = 103;
+ *      20260816110000 it carries no pre-flight query.
+ *    20260818090000_drive_watch_folder_premium_rail     — additive only: one
+ *      nullable, defaultless BOOLEAN on `DriveWatchFolder`. No index and no
+ *      constraint, so unlike the guild-unique entry it cannot reject existing
+ *      rows. */
+const EXPECTED_TOTAL_MIGRATION_DIRS = 105;
 
 /** Must match §1's fenced pending-migration list exactly, in order. */
 const EXPECTED_PENDING = [
@@ -89,6 +99,7 @@ const EXPECTED_PENDING = [
   "20260815090000_credit_cycle_event_decimal",
   "20260815100000_editor_org_applications",
   "20260815110000_edit_request_batch_group",
+  "20260815120000_membership_personal_brand",
   "20260815120000_roadmap_step_progress_completed_by",
   "20260815130000_discord_trending_drops_spine",
   "20260816090000_edit_request_revision",
@@ -96,6 +107,7 @@ const EXPECTED_PENDING = [
   "20260816110000_campaign_messaging_guild_unique",
   "20260817090000_editor_application_answers",
   "20260817120000_edit_request_issue",
+  "20260818090000_drive_watch_folder_premium_rail",
   "20260818120000_editor_earning_forfeit",
 ];
 

@@ -74,6 +74,13 @@ const {
     },
     postLog: { create: vi.fn() },
     engagementSession: { findMany: vi.fn(), updateMany: vi.fn() },
+    // The retarget path reconciles the post's PREMIUM_POST charge against its
+    // new platform count (`reconcilePremiumPostCharge`). No account ⇒ the post
+    // has net-paid nothing ⇒ the reconcile returns without touching the ledger,
+    // which is the right default here: this suite is about the RAIL FLAG, and it
+    // models no credit ledger at all. `premium-post-reconcile.test.ts` is where
+    // the money arithmetic itself is pinned.
+    creditAccount: { findUnique: vi.fn(async () => null) },
     user: { findUnique: vi.fn() },
     video: { findFirst: vi.fn() },
     $transaction: vi.fn(),
@@ -363,6 +370,10 @@ beforeEach(() => {
         findFirst: prismaMock.campaign.findFirst,
       },
       user: { findUnique: prismaMock.user.findUnique },
+      // ⬅️ 2026-08-15: the retarget reconciles the post's PREMIUM_POST charge
+      // against its new platform count inside this same transaction, so a
+      // refused debit rolls the target swap back with it.
+      creditAccount: { findUnique: prismaMock.creditAccount.findUnique },
       postTarget: {
         findMany: prismaMock.postTarget.findMany,
         updateMany: prismaMock.postTarget.updateMany,

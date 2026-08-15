@@ -72,6 +72,8 @@ function sanitizeWatchFolder(wf: {
   customTimes: string | null;
   timezone: string | null;
   autoApprove: boolean;
+  /** null = follow the campaign; false = normal rail; true = boosted rail. */
+  premiumRail: boolean | null;
   postToAccountIds: string[];
   driveTokenExpiry: Date | null;
   // Per-platform defaults
@@ -104,6 +106,9 @@ function sanitizeWatchFolder(wf: {
     customTimes: wf.customTimes,
     timezone: wf.timezone,
     autoApprove: wf.autoApprove,
+    // Returned so the settings UI can pre-fill the rail control, and can tell
+    // "never chose" (null) apart from "chose normal" (false).
+    premiumRail: wf.premiumRail,
     postToAccountIds: wf.postToAccountIds,
     driveConnected: !!wf.driveTokenExpiry,
     // Per-platform defaults (returned to the UI so it can pre-fill settings)
@@ -253,6 +258,11 @@ const createSchema = z.object({
   timezone: timezoneField.optional(),
   postToAccountIds: z.array(z.string()).min(1),
   autoApprove: z.boolean().optional(),
+  // ⛳ THE RAIL THIS FOLDER'S AUTO-POSTS GO OUT ON. Three states, so
+  // `.nullable()` is load-bearing: null = "follow the campaign" (a boosted
+  // campaign defaults to the boosted rail), false = "normal", true = "boosted".
+  // Stored INTENT only — see the note above `patchSchema`'s copy.
+  premiumRail: z.boolean().nullable().optional(),
 })
   .merge(youtubeDefaultsSchema)
   .merge(tiktokDefaultsSchema)
@@ -299,7 +309,7 @@ export async function POST(
     folderId, folderName, scheduleInterval, scheduleStartTime, customTimes,
     timezone,
     rawFolderId, rawFolderName, readyFolderId, readyFolderName,
-    postToAccountIds: submittedPostToAccountIds, autoApprove,
+    postToAccountIds: submittedPostToAccountIds, autoApprove, premiumRail,
     youtubePrivacy, youtubeCategoryId, youtubeMadeForKids,
     tiktokPrivacyLevel, tiktokAllowComment, tiktokAllowDuet, tiktokAllowStitch,
     tiktokIsBrandOrganic, tiktokIsBrandedContent,
@@ -430,6 +440,9 @@ export async function POST(
           customTimes: customTimes ? JSON.stringify(customTimes) : null,
           postToAccountIds,
           autoApprove: autoApprove ?? true,
+          // `?? null` keeps "the creator never chose" as NULL rather than
+          // collapsing it into "chose normal" — the three-state column.
+          premiumRail: premiumRail ?? null,
           isActive: true,
           ...platformDefaults,
           ...ultraFolderFields,
@@ -456,6 +469,7 @@ export async function POST(
         customTimes: customTimes ? JSON.stringify(customTimes) : null,
         postToAccountIds,
         autoApprove: autoApprove ?? true,
+        premiumRail: premiumRail ?? null,
         isActive: true,
         lastCheckedAt: new Date(),
         ...platformDefaults,
@@ -491,6 +505,19 @@ const patchSchema = z.object({
   postToAccountIds: z.array(z.string()).min(1).optional(),
   autoApprove: z.boolean().optional(),
   isActive: z.boolean().optional(),
+  // ⛳ THE RAIL THIS FOLDER'S AUTO-POSTS GO OUT ON (owner, 2026-08-14). Three
+  // states — null "follow the campaign", false "normal", true "boosted" — so
+  // `.nullable()` is load-bearing, and the generic `value !== undefined` loop
+  // below already writes an explicit null while ignoring an omitted field.
+  //
+  // ⚠️ NO `Campaign.fulfilment` CHECK HERE, ON PURPOSE. This stores a REQUEST;
+  // the rail is decided at dispatch time by `resolvePublishRouting`, which
+  // re-reads plan eligibility, Sheet availability and campaign fulfilment
+  // together. Gating here would be a SECOND home for the boosted rule, and it
+  // would be wrong across time anyway — a campaign can be un-boosted long after
+  // the folder is saved, so only the dispatch-time read is authoritative. Pinned
+  // by `__tests__/route-premium-rail.test.ts`.
+  premiumRail: z.boolean().nullable().optional(),
   // Per-platform defaults (nullable means "clear the value")
   youtubePrivacy: z.enum(["public", "unlisted", "private"]).nullable().optional(),
   youtubeCategoryId: z.string().min(1).nullable().optional(),

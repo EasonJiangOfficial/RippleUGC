@@ -49,7 +49,11 @@ import {
   debitCreditsInTx,
   type DebitRefusalReason,
 } from "@/lib/credits/debit";
-import { refundCredits, refundableCredits } from "@/lib/credits/refund";
+import {
+  refundCredits,
+  refundCreditsInTx,
+  refundableCredits,
+} from "@/lib/credits/refund";
 import type { PrismaTx } from "@/lib/credits/tx";
 import {
   CREDIT_EFFECTIVE_PLAN_SELECT,
@@ -1064,6 +1068,196 @@ export async function refundUnplaceableScheduledPost(
       context: { userId: intent.userId, origin: intent.origin, destination },
     });
   }
+}
+
+/**
+ * ═══ WHAT THIS POST HAS PAID, RECONCILED AGAINST WHAT IT NOW COSTS ═════════
+ *
+ * ⚠️ THIS DELIBERATELY NARROWS "THE PRICE IS FIXED AT FIRST CHARGE" (see
+ * `scheduledPostChargeState` above). Owner, 2026-08-15: *"when a post is
+ * scheduled already and a creator deselects or selects another platform to post
+ * on, make sure refunding and charging more credits works in that case"* and
+ * *"the creator can choose to switch it back to normal posting and get a refund
+ * of credits"*. The old policy priced a post ONCE and never revisited it, so a
+ * creator who dropped a platform kept paying for a post that would never happen
+ * and one who added a platform got it for free.
+ *
+ * ⛔ THE POLICY'S TECHNICAL REASON SURVIVES INTACT, AND THAT IS THE WHOLE
+ * DESIGN. The reason the price was frozen is quoted in `scheduledPostChargeState`:
+ * `debitCreditsInTx` REFUSES to ack a replay whose amount differs, and every
+ * later re-resolution (reschedule, release, approve) re-presents
+ * `scheduledPostChargeKey(postId)`. If a retarget changed the amount under THAT
+ * key, an ordinary edit would become a hard failure. So this function NEVER
+ * touches that key. It posts its adjustments under `…:sync#N` keys, the original
+ * key keeps its original amount forever, and the strict debit stays strict.
+ *
+ * ═══ RECONCILE TO A TARGET, DO NOT APPLY A DELTA ═══════════════════════════
+ * A delta ("the creator removed one, give back 0.5") is only correct if it is
+ * applied exactly once, which makes it a distributed-systems problem. A
+ * RECONCILE — "the ledger should net to `X`; move the difference" — is a
+ * FIXPOINT, so running it twice is a no-op by arithmetic rather than by a key:
+ * the second run computes `desired === net` and does nothing. That is what makes
+ * two identical PATCHes move money once, and it is why this takes a target
+ * COUNT rather than a diff.
+ *
+ * ⚠️ AND THE KEY IS THE LEDGER'S STATE, NOT THE RESULTING TARGET SET. Keying on
+ * `(post, resulting count)` looks safer and is wrong under OSCILLATION:
+ * 2 → 3 → 2 → 3 would find the `count=3` key already claimed on the second trip
+ * up, replay-ack it, and leave the creator with three platforms paid for two.
+ * Keying on `(Σ DEBIT, Σ REFUND)` cannot: a charge moves one sum and a refund
+ * moves the other, so every genuine adjustment mints a fresh key, while two
+ * CONCURRENT copies of one request read identical sums and collapse onto one
+ * entry.
+ *
+ * ⛔ NEVER REFUNDS PUBLISHED WORK. This function is only ever called from a path
+ * that has already refused to touch a post with a `PUBLISHING`/`PUBLISHED`
+ * target (the retarget transaction's `liveTargets` guard, under the row's
+ * `FOR UPDATE` lock). It prices what the post WILL do, never what it has done.
+ *
+ * Plan-agnostic on the refund side by construction: it calls `refundCreditsInTx`,
+ * which reads the LEDGER as the authority — no debit, no refund, whatever the
+ * plan. The debit side passes the plan through because `debitCreditsInTx`
+ * requires it and no-ops for a non-metered one.
+ *
+ * MUST run inside the caller's transaction, so a refused debit rolls the target
+ * swap back with it. A charge that commits beside a rollback is the overcharge
+ * this whole seam exists to prevent.
+ */
+export interface PremiumPostReconciliation {
+  /** Credits ADDED to the post's net charge (0 when nothing was owed). */
+  readonly charged: number;
+  /** Credits GIVEN BACK (0 when nothing was owed). */
+  readonly refunded: number;
+  /** What the post's ledger now nets to. */
+  readonly netCredits: number;
+}
+
+export async function reconcilePremiumPostCharge(args: {
+  tx: PrismaTx;
+  userId: string;
+  /**
+   * The user's EFFECTIVE plan — see `DebitCreditsInput.plan`. `null` when the
+   * owner row has vanished: nothing can be CHARGED to a user who is not there,
+   * but a REFUND still stands, because `refundCreditsInTx` reads the ledger and
+   * never the plan.
+   */
+  plan: Plan | null;
+  postId: string;
+  /** Platform targets the post will have AFTER this write. */
+  targetCount: number;
+  /**
+   * Is the post still on the premium (partner) rail? `false` reconciles the
+   * post's cost to ZERO — which is exactly "switch it back to normal posting and
+   * get a refund", expressed as the same arithmetic rather than a second path.
+   */
+  onPremiumRail: boolean;
+  origin: ScheduleOrigin;
+}): Promise<PremiumPostReconciliation> {
+  const { tx, userId, plan, postId, targetCount, onPremiumRail, origin } = args;
+
+  const desired = onPremiumRail
+    ? PREMIUM_POST_CREDITS * Math.max(0, targetCount)
+    : 0;
+
+  // No account ⇒ no ledger ⇒ the post has net-paid nothing. Identical to an
+  // account whose sum is 0, so the two stopped being two branches — the same
+  // simplification `premiumPostChargeState` already made.
+  const account = await tx.creditAccount.findUnique({ where: { userId } });
+  const { chargedCredits, alreadyRefundedCredits } = account
+    ? await refundableCredits(tx, account.id, SCHEDULED_POST_REF_TYPE, postId)
+    : { chargedCredits: 0, alreadyRefundedCredits: 0 };
+  const net = chargedCredits - alreadyRefundedCredits;
+
+  // ⛔ THIS CORRECTS A CHARGE. IT NEVER CREATES THE FIRST ONE. (2026-08-15)
+  //
+  // A post that has net-paid NOTHING is not a post that underpaid — it is a post
+  // whose charge has not fallen yet, or is deliberately not falling at all, and
+  // both belong to `recordScheduledPostPublishable`, which knows the difference.
+  // Charging here instead broke the approval defer: a premium finalize that
+  // re-enters PENDING_APPROVAL resolves to `PUBLISH_QUEUE` and is deliberately
+  // NOT billed (see `PromotionChargeReceipt`'s `legitimatelyDeferred` list in
+  // `app/api/posts/[id]/route.ts` — it pays later, at `handleApprovalDecision`,
+  // against the rail that is real THEN). A retarget in that same request found
+  // `premiumRail = true` with targets and billed it early, against a rail the
+  // post might never reach.
+  //
+  // It also keeps a NOT-CREDIT-METERED account (a trial-funded MAX, the dominant
+  // population) out of here entirely: their ledger is empty by design, so there
+  // is nothing to correct in either direction.
+  if (net === 0) return { charged: 0, refunded: 0, netCredits: 0 };
+
+  if (desired === net) return { charged: 0, refunded: 0, netCredits: net };
+
+  // A PURE FUNCTION OF THE LEDGER, and it costs no extra query — both halves
+  // were already read above. It is the same idiom `scheduledPostChargeState`
+  // uses for `@r${alreadyRefundedCredits}`, widened to both sums because a
+  // CHARGE moves one and a REFUND moves the other.
+  //
+  // Monotonic where it matters: every adjustment this function makes changes one
+  // of the two, so the next genuine adjustment always gets a fresh key, while a
+  // RETRY (which finds the ledger already moved) never reaches here at all — the
+  // `desired === net` fixpoint above returns first. Two CONCURRENT copies of one
+  // request read identical sums, mint identical keys, and collapse onto one
+  // entry, which is the only thing the key still has to do.
+  const idempotencyKey =
+    `${scheduledPostChargeKey(postId)}:sync@` +
+    `${chargedCredits}/${alreadyRefundedCredits}`;
+
+  if (desired > net) {
+    // No owner ⇒ nobody to bill. Never a reason to fail the edit: the row is
+    // already unreachable and the enqueue paths gate on the post, not on this.
+    if (plan == null) return { charged: 0, refunded: 0, netCredits: net };
+    // Expressed in UNITS, never in credits: the rate table prices the action, so
+    // a hardcoded credit amount here would silently diverge from it at the next
+    // repricing. Both sides are multiples of the unit price, so this is integral.
+    const unitCount = Math.round((desired - net) / PREMIUM_POST_CREDITS);
+    const debit = await debitCreditsInTx(tx, {
+      userId,
+      plan,
+      action: SCHEDULED_POST_BILLABLE_ACTION,
+      unitCount,
+      refType: SCHEDULED_POST_REF_TYPE,
+      refId: postId,
+      idempotencyKey,
+      memo:
+        `Premium post adjustment: +${unitCount} platform(s) — ${origin} ` +
+        `(now ${targetCount} platform(s))`,
+    });
+    if (!debit.ok) {
+      // Thrown, not returned: this runs INSIDE the caller's transaction and the
+      // target swap must roll back with it. The route turns it into a 402 with
+      // the buy-top-ups numbers, exactly as the release-from-hold path does.
+      throw new ScheduleCreditsRefusedError({
+        reason: debit.reason,
+        requiredCredits: debit.requiredCredits,
+        balanceCredits: debit.balanceCredits,
+        shortfallCredits: debit.shortfallCredits,
+        userId,
+        origin,
+        message: debit.message,
+      });
+    }
+    return {
+      charged: desired - net,
+      refunded: 0,
+      netCredits: desired,
+    };
+  }
+
+  const refund = await refundCreditsInTx(tx, {
+    userId,
+    refType: SCHEDULED_POST_REF_TYPE,
+    refId: postId,
+    idempotencyKey,
+    credits: net - desired,
+    memo: onPremiumRail
+      ? `Premium post adjustment: now ${targetCount} platform(s) — ${origin}`
+      : `Premium post refund: moved off the partner rail — ${origin}`,
+  });
+  // `NOTHING_TO_REFUND` is not an error — it means the ledger says this post
+  // never paid, which is the honest answer and never a reason to fail an edit.
+  const refunded = refund.ok ? refund.refundedCredits : 0;
+  return { charged: 0, refunded, netCredits: net - refunded };
 }
 
 /**

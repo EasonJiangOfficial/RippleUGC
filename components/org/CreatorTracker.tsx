@@ -470,8 +470,12 @@ function TrackerRow({
 /** What the leader-maintained personal-info endpoint returns that we use. */
 interface MemberInfo {
   portfolioUrl: string | null;
+  personalBrand: string | null;
   email: string | null;
 }
+
+/** The info columns this dropdown can WRITE (email is read-only). */
+type EditableInfoField = "portfolioUrl" | "personalBrand";
 
 /**
  * The Notes cell. Collapsed it shows a one-line summary; expanded it holds the
@@ -508,12 +512,16 @@ function NotesDropdown({
   useEffect(() => setMilestone(t.milestone ?? ""), [t.milestone]);
   useEffect(() => setNotes(t.notes ?? ""), [t.notes]);
 
-  // Personal-info block (portfolio link + account email). Fetched lazily the
-  // first time this row's dropdown is opened, never on render, so a tracker of
-  // N members costs zero extra requests until a leader actually opens one.
+  // Personal-info block (portfolio link + personal brand + account email).
+  // Fetched lazily the first time this row's dropdown is opened, never on
+  // render, so a tracker of N members costs zero extra requests until a leader
+  // actually opens one.
   const [info, setInfo] = useState<MemberInfo | null>(null);
   const [portfolio, setPortfolio] = useState("");
-  const [portfolioError, setPortfolioError] = useState<string | null>(null);
+  const [brand, setBrand] = useState("");
+  const [infoErrors, setInfoErrors] = useState<
+    Partial<Record<EditableInfoField, string>>
+  >({});
   const infoRequested = useRef(false);
 
   const loadInfo = async () => {
@@ -523,15 +531,17 @@ function NotesDropdown({
       const res = await fetch(`/api/${orgKind}/creators/${c.id}/info`);
       if (!res.ok) return;
       const data = (await res.json()) as {
-        info?: { portfolioUrl?: string | null };
+        info?: { portfolioUrl?: string | null; personalBrand?: string | null };
         email?: string | null;
       };
       const loaded: MemberInfo = {
         portfolioUrl: data.info?.portfolioUrl ?? null,
+        personalBrand: data.info?.personalBrand ?? null,
         email: data.email ?? null,
       };
       setInfo(loaded);
       setPortfolio(loaded.portfolioUrl ?? "");
+      setBrand(loaded.personalBrand ?? "");
     } catch {
       // A failed info load leaves the two optional fields blank. The tracker's
       // own columns are already rendered and editable — one dead sub-request
@@ -552,39 +562,69 @@ function NotesDropdown({
   };
 
   /**
-   * Save the portfolio link through the personal-info endpoint, which is the
-   * ONE validated write path to that column (http(s)-only zod schema). A
-   * rejected URL surfaces the server's own reason inline and leaves the stored
-   * value untouched — junk is never persisted, and the leader is told why.
+   * Save ONE personal-info field through the personal-info endpoint, which is
+   * the ONE validated write path to these columns (http(s)-only URL schema;
+   * cleaned + length-bounded free text). A rejected value surfaces the
+   * server's own reason inline and rolls the input back to the stored value,
+   * so junk is never persisted and the leader is told why.
+   *
+   * Shared by both editable fields on purpose: a second near-verbatim copy is
+   * exactly how one of them later loses its rollback or its error handling.
    */
-  const commitPortfolio = async () => {
-    const value = portfolio.trim();
-    const current = info?.portfolioUrl ?? null;
+  const commitInfoField = async (
+    field: EditableInfoField,
+    raw: string,
+    setLocal: (v: string) => void,
+    // `reject` is shown when the server rejects the value but sends no reason
+    // of its own; `network` when the request never completed. Kept distinct
+    // because "fix your input" and "we could not reach the server" are
+    // different instructions to the leader.
+    fallbackError: { reject: string; network: string },
+  ) => {
+    const value = raw.trim();
+    const current = info?.[field] ?? null;
     if ((value === "" ? null : value) === current) return;
-    setPortfolioError(null);
+    setInfoErrors((e) => ({ ...e, [field]: undefined }));
     try {
       const res = await fetch(`/api/${orgKind}/creators/${c.id}/info`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ portfolioUrl: value }),
+        body: JSON.stringify({ [field]: value }),
       });
       if (!res.ok) {
         const body = (await res
           .json()
           .catch(() => ({}))) as { error?: string };
-        setPortfolioError(body.error ?? "Enter a valid http(s) link");
-        setPortfolio(current ?? "");
+        setInfoErrors((e) => ({
+          ...e,
+          [field]: body.error ?? fallbackError.reject,
+        }));
+        setLocal(current ?? "");
         return;
       }
       setInfo((cur) => ({
-        portfolioUrl: value === "" ? null : value,
+        portfolioUrl: cur?.portfolioUrl ?? null,
+        personalBrand: cur?.personalBrand ?? null,
         email: cur?.email ?? null,
+        [field]: value === "" ? null : value,
       }));
     } catch {
-      setPortfolioError("Could not save the portfolio link");
-      setPortfolio(current ?? "");
+      setInfoErrors((e) => ({ ...e, [field]: fallbackError.network }));
+      setLocal(current ?? "");
     }
   };
+
+  const commitPortfolio = () =>
+    commitInfoField("portfolioUrl", portfolio, setPortfolio, {
+      reject: "Enter a valid http(s) link",
+      network: "Could not save the portfolio link",
+    });
+
+  const commitBrand = () =>
+    commitInfoField("personalBrand", brand, setBrand, {
+      reject: "Personal brand must be 200 characters or fewer",
+      network: "Could not save the personal brand",
+    });
 
   // The collapsed one-liner: the milestone leads (it is the forward-looking
   // field), the bottleneck stands in when there is no milestone, and an empty
@@ -664,19 +704,57 @@ function NotesDropdown({
               placeholder="https://"
               onChange={(e) => {
                 setPortfolio(e.target.value);
-                setPortfolioError(null);
+                setInfoErrors((err) => ({ ...err, portfolioUrl: undefined }));
               }}
               onBlur={commitPortfolio}
               onKeyDown={(e) => {
                 if (e.key === "Enter") (e.target as HTMLInputElement).blur();
               }}
-              aria-invalid={portfolioError !== null}
+              aria-invalid={infoErrors.portfolioUrl !== undefined}
               className="glass-input rounded-lg px-2 py-1 text-xs text-themed"
             />
           )}
-          {portfolioError && (
+          {infoErrors.portfolioUrl && (
             <span role="alert" className="text-[var(--color-danger)]">
-              {portfolioError}
+              {infoErrors.portfolioUrl}
+            </span>
+          )}
+        </label>
+
+        {/* Personal brand — the leader-maintained free-text column that the
+            tracker shipped without (PR #1309) for want of anywhere to store
+            it. Bounded client-side by maxLength so the common case never even
+            reaches the server; the server still rejects an over-long value
+            (a paste past maxLength, or any non-browser client) rather than
+            truncating it. */}
+        <label className="flex flex-col gap-1 text-xs text-themed-dim">
+          Personal brand
+          {readOnly ? (
+            <span className="truncate text-themed-muted">
+              {info?.personalBrand || "—"}
+            </span>
+          ) : (
+            <input
+              type="text"
+              aria-label={`Personal brand for ${displayName}`}
+              value={brand}
+              maxLength={200}
+              placeholder="How they brand themselves"
+              onChange={(e) => {
+                setBrand(e.target.value);
+                setInfoErrors((err) => ({ ...err, personalBrand: undefined }));
+              }}
+              onBlur={commitBrand}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") (e.target as HTMLInputElement).blur();
+              }}
+              aria-invalid={infoErrors.personalBrand !== undefined}
+              className="glass-input rounded-lg px-2 py-1 text-xs text-themed"
+            />
+          )}
+          {infoErrors.personalBrand && (
+            <span role="alert" className="text-[var(--color-danger)]">
+              {infoErrors.personalBrand}
             </span>
           )}
         </label>

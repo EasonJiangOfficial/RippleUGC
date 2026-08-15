@@ -90,8 +90,17 @@ function mockFetch({
   /** Tracker PATCH success/failure. */
   ok?: boolean;
   responseTracker?: TrackerFieldsPayload;
-  /** What the info GET returns; pass null to simulate a failed GET. */
-  infoGet?: { portfolioUrl: string | null; email: string | null } | null;
+  /**
+   * What the info GET returns; pass null to simulate a failed GET.
+   * `personalBrand` is OPTIONAL here on purpose: omitting it reproduces a
+   * membership row that predates the column, which must render as an empty
+   * field rather than "undefined".
+   */
+  infoGet?: {
+    portfolioUrl: string | null;
+    personalBrand?: string | null;
+    email: string | null;
+  } | null;
   /** Info PATCH (portfolio link) success/failure. */
   infoPatchOk?: boolean;
   infoPatchError?: string;
@@ -124,7 +133,10 @@ function mockFetch({
             ok: true,
             status: 200,
             json: async () => ({
-              info: { portfolioUrl: infoGet.portfolioUrl },
+              info: {
+                portfolioUrl: infoGet.portfolioUrl,
+                personalBrand: infoGet.personalBrand ?? null,
+              },
               email: infoGet.email,
             }),
           };
@@ -719,6 +731,150 @@ describe("CreatorTracker · portfolio link (Notes dropdown)", () => {
     );
     expect(infoPatchCalls).toHaveLength(1);
     expect(infoPatchCalls[0].body).toEqual({ portfolioUrl: "javascript:alert(1)" });
+  });
+});
+
+describe("CreatorTracker · personal brand (Notes dropdown)", () => {
+  it("populates the input from the info GET on first open", async () => {
+    mockFetch({
+      infoGet: {
+        portfolioUrl: null,
+        personalBrand: "Wander & Co.",
+        email: "alice@example.com",
+      },
+    });
+    render(<CreatorTracker orgKind="brand" creators={[creator()]} phaseOptions={[]} />);
+    openNotes("Alice");
+    await waitFor(() => {
+      const input = screen.getByLabelText(
+        /personal brand for alice/i,
+      ) as HTMLInputElement;
+      expect(input.value).toBe("Wander & Co.");
+    });
+  });
+
+  it("renders an EMPTY field (not 'undefined' or 'null') for a row that predates the column", async () => {
+    // The info GET omits personalBrand entirely, exactly as an old membership
+    // row would read before the migration is applied.
+    mockFetch({ infoGet: { portfolioUrl: null, email: "alice@example.com" } });
+    render(<CreatorTracker orgKind="brand" creators={[creator()]} phaseOptions={[]} />);
+    openNotes("Alice");
+    const input = (await screen.findByLabelText(
+      /personal brand for alice/i,
+    )) as HTMLInputElement;
+    await waitFor(() =>
+      expect(
+        screen.getByLabelText(/portfolio link for alice/i),
+      ).toBeTruthy(),
+    );
+    expect(input.value).toBe("");
+  });
+
+  it("PATCHes the new value on blur, and only that field", async () => {
+    const calls = mockFetch({
+      infoGet: {
+        portfolioUrl: "https://old.example.com",
+        personalBrand: null,
+        email: "alice@example.com",
+      },
+    });
+    render(<CreatorTracker orgKind="brand" creators={[creator()]} phaseOptions={[]} />);
+    openNotes("Alice");
+    const input = (await screen.findByLabelText(
+      /personal brand for alice/i,
+    )) as HTMLInputElement;
+
+    fireEvent.change(input, { target: { value: "  Wander & Co.  " } });
+    fireEvent.blur(input);
+
+    await waitFor(() => {
+      const patches = calls.filter(
+        (c) => c.method === "PATCH" && c.url.includes("/info"),
+      );
+      expect(patches).toHaveLength(1);
+      // Trimmed client-side, and the portfolio link is NOT resent alongside it.
+      expect(patches[0].body).toEqual({ personalBrand: "Wander & Co." });
+    });
+  });
+
+  it("does not PATCH when the value is unchanged", async () => {
+    const calls = mockFetch({
+      infoGet: {
+        portfolioUrl: null,
+        personalBrand: "Wander & Co.",
+        email: "alice@example.com",
+      },
+    });
+    render(<CreatorTracker orgKind="brand" creators={[creator()]} phaseOptions={[]} />);
+    openNotes("Alice");
+    const input = (await screen.findByLabelText(
+      /personal brand for alice/i,
+    )) as HTMLInputElement;
+    await waitFor(() => expect(input.value).toBe("Wander & Co."));
+
+    fireEvent.blur(input);
+    expect(
+      calls.filter((c) => c.method === "PATCH" && c.url.includes("/info")),
+    ).toHaveLength(0);
+  });
+
+  it("shows the server's rejection reason and reverts the input on a rejected value", async () => {
+    mockFetch({
+      infoGet: {
+        portfolioUrl: null,
+        personalBrand: "Wander & Co.",
+        email: "alice@example.com",
+      },
+      infoPatchOk: false,
+      infoPatchError: "Personal brand must be 200 characters or fewer",
+    });
+    render(<CreatorTracker orgKind="brand" creators={[creator()]} phaseOptions={[]} />);
+    openNotes("Alice");
+    const input = (await screen.findByLabelText(
+      /personal brand for alice/i,
+    )) as HTMLInputElement;
+    await waitFor(() => expect(input.value).toBe("Wander & Co."));
+
+    fireEvent.change(input, { target: { value: "x".repeat(201) } });
+    fireEvent.blur(input);
+
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toBe(
+      "Personal brand must be 200 characters or fewer",
+    );
+    // Rolled back to the stored value — a rejected brand is never left in the box.
+    expect(input.value).toBe("Wander & Co.");
+  });
+
+  it("bounds the input client-side so the common case never reaches the server", async () => {
+    mockFetch({ infoGet: { portfolioUrl: null, email: "alice@example.com" } });
+    render(<CreatorTracker orgKind="brand" creators={[creator()]} phaseOptions={[]} />);
+    openNotes("Alice");
+    const input = (await screen.findByLabelText(
+      /personal brand for alice/i,
+    )) as HTMLInputElement;
+    expect(input.getAttribute("maxLength")).toBe("200");
+  });
+
+  it("is read-only under view-as: static text, no input", async () => {
+    mockFetch({
+      infoGet: {
+        portfolioUrl: null,
+        personalBrand: "Wander & Co.",
+        email: "alice@example.com",
+      },
+    });
+    render(
+      <CreatorTracker
+        orgKind="brand"
+        readOnly
+        creators={[creator()]}
+        phaseOptions={[]}
+      />,
+    );
+    openNotes("Alice");
+    expect(screen.queryByLabelText(/personal brand for alice/i)).toBeNull();
+    expect(await screen.findByText("Wander & Co.")).toBeTruthy();
   });
 });
 

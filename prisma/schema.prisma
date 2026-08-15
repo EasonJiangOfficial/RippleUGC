@@ -3920,6 +3920,33 @@ model DriveWatchFolder {
   autoApprove       Boolean  @default(true)
   postToAccountIds  String[] // connected account IDs to post to
 
+  /// ⛳ THE RAIL THIS FOLDER'S AUTO-POSTS GO OUT ON (owner, 2026-08-14:
+  /// *"For Google Drive I should be able to choose whether post should be
+  /// posted normally or boosted depending on the campaign status, boosted or
+  /// normal"*).
+  ///
+  /// NULLABLE, NO `@default`, deliberately — the same shape, for the same
+  /// reason, as `ScheduledPost.creatorRequireApproval`. THREE states, and the
+  /// third is the point:
+  ///   NULL  — the creator never chose. Follow the campaign: BOOSTED campaigns
+  ///           default to the boosted rail, which is what they are paid for.
+  ///   false — the creator explicitly chose the normal API rail.
+  ///   true  — the creator explicitly chose the boosted rail.
+  /// A `@default(false)` would erase the difference between "never chose" and
+  /// "chose normal", and every existing folder on a boosted campaign would
+  /// silently opt OUT of the rail its campaign exists to provide.
+  ///
+  /// ⚠️ THIS IS A REQUEST, NOT A GRANT, AND IT IS NOT A GATE. It is only ever
+  /// a DEFAULT stamped onto the `ScheduledPost.premiumRail` of rows the Drive
+  /// poller CREATES. The rail is still decided in one place,
+  /// `resolvePublishDestination`, which independently re-checks plan
+  /// eligibility, Sheet availability and campaign fulfilment — so `true` here
+  /// on a NORMAL campaign silently downgrades exactly like any other stray
+  /// opt-in. A slot FILL ignores this entirely: it inherits the creator's own
+  /// per-post choice from the row it claims, because an explicit per-post
+  /// choice beats a folder default.
+  premiumRail       Boolean?
+
   // ─── Per-platform posting defaults ──────────────────────────────────────
   // YouTube: required by the publish worker's COPPA guard. Stored once per
   // watch folder so every auto-imported video gets valid PostTarget settings
@@ -4014,11 +4041,15 @@ model BrandMembership {
   // wall-clock "HH:MM" STRING (NOT a DateTime) so it never day-shifts across
   // timezones (the UTC bug we hit on dated to-dos); meetingDayOfWeek is 0=Sun..
   // 6=Sat. portfolioUrl is typed manually or auto-filled from the member's live
-  // Ripple portfolio.
+  // Ripple portfolio. personalBrand is free text (the creator's brand/handle as
+  // the leader knows it) — length-bounded and stripped of control/bidi
+  // characters at the ONE write path (lib/org/member-ops-http.ts), never
+  // truncated silently.
   phone            String?
   meetingDayOfWeek Int?
   meetingTime      String?
   portfolioUrl     String?
+  personalBrand    String?
 
   // ─── Daily Discord digest (per-creator, leader-configured) ───────────────────
   // When enabled, the daily-discord-digest worker DMs this creator's private
