@@ -178,10 +178,21 @@ describe("⛳ THE AFFORDABILITY PRE-CHECK — disabled, not hidden", () => {
     const offer = evaluatePremiumRailOffer(gate({ balanceCredits: 0 }));
     expect(offer.offered).toBe(true);
     if (!offer.offered) throw new Error("unreachable");
-    expect(offer.blocked?.detail).toContain(
-      premiumRailCredits(PREMIUM_RAIL_CREDIT_COST),
-    );
     expect(offer.blocked?.detail).toMatch(/top up/i);
+
+    // ⛳ UPDATED 2026-08-14, NOT WEAKENED. This used to also assert the detail
+    // string CONTAINED the price, because the prose was the only place any
+    // figure appeared. The figures now render as their own typographic mark
+    // (`CostMark`) directly above this sentence, in the unit they are charged
+    // in, so restating them here would print every number twice one line
+    // apart. The assertion moves to the FIELDS the mark reads — which is the
+    // stronger place for it, since those are what the component renders and
+    // the prose never was.
+    expect(offer.requiredCredits).toBe(PREMIUM_RAIL_CREDIT_COST);
+    expect(offer.shortfallCredits).toBe(PREMIUM_RAIL_CREDIT_COST);
+    expect(offer.balanceCredits).toBe(0);
+    // And the instruction must stay free of figures, or the duplication is back.
+    expect(offer.blocked?.detail).not.toMatch(/\d/);
   });
 
   it("a FROZEN account outranks the balance — 'top up' would be the wrong instruction", () => {

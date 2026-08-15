@@ -136,8 +136,23 @@ describe("⛳ THE AFFORDABILITY PRE-CHECK, ENFORCED", () => {
         onChange={vi.fn()}
       />,
     );
+    // ⛳ UPDATED 2026-08-14, NOT WEAKENED — THE FIGURES MOVED, THEY DID NOT GO.
+    // "How short they are" used to be prose inside the blocked line, which was
+    // also the only place the price appeared. It is now rendered as its own
+    // typographic mark (`CostMark`, the spec's status recipe) with the unit,
+    // the total and the gap, directly above; the blocked line kept the half a
+    // sentence cannot be replaced by a figure — the WAY OUT. Both halves are
+    // still asserted, each where it now lives.
+    const cost = screen.getByTestId(`${TOGGLE}-cost`);
+    expect(cost.getAttribute("data-tone")).toBe("short");
+    expect(
+      screen.getByTestId(`${TOGGLE}-cost-detail`).textContent ?? "",
+    ).toContain("short");
+    expect(
+      screen.getByTestId(`${TOGGLE}-cost-amount`).textContent ?? "",
+    ).toBe(premiumRailCredits(PREMIUM_RAIL_CREDIT_COST));
+
     const blocked = screen.getByTestId(`${TOGGLE}-blocked`).textContent ?? "";
-    expect(blocked).toContain(premiumRailCredits(0));
     expect(blocked).toMatch(/top up/i);
   });
 

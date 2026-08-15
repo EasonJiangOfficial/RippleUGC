@@ -41,7 +41,13 @@
  */
 import { Smartphone } from "lucide-react";
 
+import { CostMark } from "@/components/credits/CostMark";
 import { Toggle } from "@/components/ui/Toggle";
+import {
+  balanceAfterNote,
+  creditsLabel,
+  shortfallNote,
+} from "@/lib/plan/cost-copy";
 import {
   PREMIUM_RAIL_DEFAULT_NOTE,
   PREMIUM_RAIL_DESCRIPTION,
@@ -108,7 +114,26 @@ export function PremiumRailControl({
   // balance can fall between the toggle and the submit). Locking the control
   // outright would strand them opted-in and facing a 402 with no way back.
   const lockOn = blocked !== null && !checked;
-  const costNote = premiumRailCostNote(offer);
+  // ⛳ THE SAME `platformCount` FEEDS BOTH the offer's platform-scaled total and
+  // this breakdown, so the sentence always multiplies out to the figure beside
+  // it. See `premiumRailCostNote`'s docblock for why that has to be one value.
+  const costNote = premiumRailCostNote(offer, platformCount);
+  /**
+   * ⛳ THE PRICE, AT THE CONTROL THAT SPENDS IT (owner, 2026-08-14).
+   *
+   * `costNote` is `null` on a plan that is not credit-metered, which is what
+   * keeps spec Q8 STRUCTURAL rather than a condition someone can simplify
+   * away — so the whole mark, figure and all, is absent for LITE/FREE/ADMIN
+   * rather than conditionally blanked.
+   *
+   * SHORT vs COST: the shortfall is the creator's OWN state and is fixable, so
+   * it changes the mark's label word (not merely its hue — see CostMark) and
+   * the detail line becomes the gap rather than the remainder.
+   */
+  const short = offer.blocked?.reason === "INSUFFICIENT_CREDITS";
+  const costDetail = short
+    ? shortfallNote(offer.balanceCredits, offer.requiredCredits)
+    : balanceAfterNote(offer.balanceCredits, offer.requiredCredits);
 
   return (
     <div
@@ -145,12 +170,14 @@ export function PremiumRailControl({
                 not credit-metered, so the price is absent STRUCTURALLY rather
                 than by a condition someone can simplify away. */}
             {costNote && (
-              <p
-                data-testid={`${testId}-cost`}
-                className="text-control text-themed-muted"
-              >
-                {costNote}
-              </p>
+              <CostMark
+                testId={`${testId}-cost`}
+                tone={short ? "short" : "cost"}
+                label={short ? "Short" : "Cost"}
+                amount={creditsLabel(offer.requiredCredits)}
+                unitNote={costNote}
+                detail={costDetail}
+              />
             )}
             {blocked ? (
               <p

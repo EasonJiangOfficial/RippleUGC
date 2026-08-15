@@ -120,23 +120,36 @@ describe("metered (PRO/MAX)", () => {
    * passing after a rate change while the component rendered the new number,
    * which is the exact failure this guard exists to catch.
    */
-  it("says what the next actions cost, read from the wire and not restated", () => {
+  /**
+   * ⛳ UPDATED 2026-08-14 — THE LINE GREW ITS UNITS, AND THAT IS THE ASSERTION.
+   * It used to read `Post 2 · Edit 4` and this test pinned exactly that. Owner:
+   * *"make sure it's pretty obvious editing costs 4 credits while posting costs
+   * .50 per platform"* — and the old line was wrong in two ways that a
+   * fixture-derived assertion happily let through:
+   *   • "Post" is NOT metered. `postCostCredits` prices the PREMIUM phone-farm
+   *     rail; ordinary auto-posting is free on every plan.
+   *   • the two figures are in DIFFERENT units (per platform vs per video), and
+   *     printing them as two bare numbers implied they were comparable.
+   * The prices are still derived from the fixture, never typed.
+   */
+  it("says what the next actions cost, IN THEIR UNITS, read from the wire", () => {
     render(<SidebarCredits balance={METERED} />);
-    const costs = screen.getByTestId("sidebar-credits-costs");
-    expect(costs.textContent).toContain(
-      `Post ${METERED.postCostCredits} · Edit ${METERED.editCostCredits}`,
-    );
+    const costs = screen.getByTestId("sidebar-credits-costs").textContent ?? "";
+    expect(costs).toContain(`Edit ${METERED.editCostCredits}/video`);
+    expect(costs).toContain(`Premium post ${METERED.postCostCredits}/platform`);
+    // The free rail is named, so the balance is not read as a posting budget.
+    expect(costs).toMatch(/normal posting is free/i);
   });
 
   it("moves with the rate table instead of pinning today's prices", () => {
-    // Not vacuous: the SAME query above found 1/4, so this proves the numbers
-    // are rendered from props rather than hard-coded anywhere.
+    // Not vacuous: the SAME query above found the fixture's prices, so this
+    // proves the numbers are rendered from props rather than hard-coded.
     render(
       <SidebarCredits balance={{ ...METERED, postCostCredits: 7, editCostCredits: 9 }} />,
     );
-    expect(screen.getByTestId("sidebar-credits-costs").textContent).toContain(
-      "Post 7 · Edit 9",
-    );
+    const costs = screen.getByTestId("sidebar-credits-costs").textContent ?? "";
+    expect(costs).toContain("Edit 9/video");
+    expect(costs).toContain("Premium post 7/platform");
   });
 
   it("a FROZEN account still sees the prices — it is a price list, not an offer", () => {
@@ -217,10 +230,13 @@ describe("the collapsed icon rail", () => {
     // Derived from the fixture, never literals: the rate table is versioned and
     // a hard-coded 4 would keep passing after a rate change while the component
     // rendered the new number.
+    // ⛳ UPDATED 2026-08-14: the spoken string now leads with the edit (the
+    // larger charge) and states BOTH units, matching the visible lines.
     expect(
       screen.getByText(
         new RegExp(
-          `premium post costs ${METERED.postCostCredits} credit.*edit costs ${METERED.editCostCredits} credits`,
+          `edit costs ${METERED.editCostCredits} credits per video.*` +
+            `premium post costs ${METERED.postCostCredits} credit.* per platform`,
         ),
       ),
     ).toBeTruthy();

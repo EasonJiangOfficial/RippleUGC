@@ -55,6 +55,7 @@
 import Link from "next/link";
 import { Coins, Plus } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { STANDARD_POSTING_FREE_SHORT } from "@/lib/plan/cost-copy";
 import {
   credits,
   useCreditBalance,
@@ -170,16 +171,38 @@ export function SidebarCredits({
    * What the next two actions cost. Read from the wire, never restated: these
    * are `priceCredits("PREMIUM_POST")` and `priceCredits("EDIT")` resolved
    * server-side from the versioned table the ledger charges against, so
-   * appending a rate version moves this line with it.
+   * appending a rate version moves these lines with it.
    *
-   * The screen-reader string spells the nouns out; the visible one is a compact
-   * `Post 2 · Edit 4`, because this is a 240px rail and a sentence would wrap
-   * to three lines under a meter.
+   * ⛳ IT NAMES THE UNIT NOW, AND THE OLD LINE WAS ACTIVELY MISLEADING (owner,
+   * 2026-08-14: *"make sure it's pretty obvious editing costs 4 credits while
+   * posting costs .50 per platform"*). It used to read `Post 2 · Edit 4`, which
+   * was wrong twice over the moment rate table v3 landed:
+   *
+   *   1. "Post" IS NOT METERED. Ordinary auto-posting through the API is free
+   *      on every plan (lib/plan-features.ts's `PLAN_RAILS_SUMMARY`) and
+   *      `postCostCredits` is the PREMIUM phone-farm rail's price. A creator
+   *      reading "Post 0.5" beside their balance would divide it out and
+   *      conclude they had a posting budget. Hence the explicit third line.
+   *   2. THE TWO PRICES ARE IN DIFFERENT UNITS. `PREMIUM_POST` is per PLATFORM
+   *      TARGET and multiplies with fan-out; `EDIT` is per VIDEO and does not.
+   *      Printing them as two bare numbers in a row implies they are the same
+   *      kind of thing, which is precisely the mis-prediction this change
+   *      exists to stop.
+   *
+   * Three short mono lines rather than one, because at 240px a sentence
+   * carrying two units would wrap to five. Edit leads: it is the larger charge
+   * and the one a creator meets first.
    */
-  const costs = `Post ${balance.postCostCredits} · Edit ${balance.editCostCredits}`;
-  const costsSpoken = `A premium post costs ${credits(
-    balance.postCostCredits,
-  )}, an edit costs ${credits(balance.editCostCredits)}`;
+  const costLines = [
+    `Edit ${balance.editCostCredits}/video`,
+    `Premium post ${balance.postCostCredits}/platform`,
+    STANDARD_POSTING_FREE_SHORT,
+  ];
+  const costs = costLines.join(" · ");
+  const costsSpoken =
+    `An edit costs ${credits(balance.editCostCredits)} per video. ` +
+    `A premium post costs ${credits(balance.postCostCredits)} per platform. ` +
+    `${STANDARD_POSTING_FREE_SHORT}.`;
 
   if (collapsed) {
     // Sane degrade, not a clipped bar: the figure survives, the meter and the
@@ -258,10 +281,14 @@ export function SidebarCredits({
           account still needs to know the prices it will face when the hold
           lifts, and this is a price list, not an offer to sell. */}
       <p
-        className="mt-2 font-mono text-[11px] leading-none nums text-themed-dim"
+        className="mt-2 font-mono text-[11px] leading-[1.5] nums text-themed-dim"
         data-testid="sidebar-credits-costs"
       >
-        <span aria-hidden="true">{costs}</span>
+        {costLines.map((line) => (
+          <span key={line} className="block" aria-hidden="true">
+            {line}
+          </span>
+        ))}
         <span className="sr-only">{costsSpoken}</span>
       </p>
 

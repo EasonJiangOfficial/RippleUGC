@@ -42,7 +42,14 @@
 import { useState } from "react";
 import { Clock, Coins, RotateCcw, Scissors, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/Button";
+import { CostMark } from "@/components/credits/CostMark";
 import { ComposerAssetsStep } from "@/components/posts/composer/ComposerAssetsStep";
+import {
+  EDIT_UNIT_NOTE,
+  balanceAfterNote,
+  shortfallNote,
+  trialEditsNote,
+} from "@/lib/plan/cost-copy";
 import { evaluateEditRequestReadiness } from "@/lib/editor/ingredients";
 import {
   CREATOR_REQUEST_STATE_META,
@@ -170,6 +177,16 @@ export function PostEditRequestPanel({
     autoEdit,
   });
   const blockedOnCredits = readiness.blockers.includes("INSUFFICIENT_CREDITS");
+  /**
+   * What a TRIAL creator is told where a metered one is quoted a price.
+   *
+   * `resolveCreatorEditRequestGate` returns `creditMetered: false` AND a real
+   * `trialEditsRemaining` for a trialing account — the one cohort that is both
+   * outside the credit system and still bounded — so this is the only honest
+   * figure to put in the price's place. `null` for everyone else, which is what
+   * keeps LITE/FREE/ADMIN silent rather than quoted.
+   */
+  const trialNote = trialEditsNote(gate?.trialEditsRemaining ?? null);
 
   /**
    * ⛳ THE SUBMIT LABEL — IT NAMES THE PRICE (owner, 2026-08-08: *"the button at
@@ -316,6 +333,52 @@ export function PostEditRequestPanel({
                 </Button>
               )}
 
+              {/* ⛳ THE PRICE, AND CRUCIALLY **ITS UNIT** (owner, 2026-08-14:
+                  *"make sure it's pretty obvious editing costs 4 credits while
+                  posting costs .50 per platform"*).
+
+                  ⚠️ THE UNIT IS THE WHOLE POINT HERE, because this creator has
+                  just been quoted a PER-PLATFORM price on the schedule step and
+                  a bare "4 credits" beside a post that fans out to three
+                  platforms reads as 12. An edit is ONE charge on ONE video
+                  however many platforms the finished cut later goes to
+                  (lib/credits/rates.ts: "EDIT DOES NOT MULTIPLY"), and
+                  `EDIT_UNIT_NOTE` says exactly that, in words, every time.
+
+                  THREE BRANCHES, one per kind of account, and none of them
+                  invents a figure the account could not be charged:
+                    metered      the mark, with the total and what is left after.
+                    trial        NO credit figure at all — a trialing creator is
+                                 not credit-metered (owner, 2026-08-13: *"just
+                                 dont even do credits for the trial"*), so they
+                                 get the subsidy budget that actually binds them.
+                    LITE/FREE/   nothing. Spec Q8. They also never reach here:
+                    ADMIN        `planEligible` is false and the plan gate above
+                                 renders instead. Silence is the second guard. */}
+              {gate?.creditMetered ? (
+                <CostMark
+                  testId="post-edit-request-cost"
+                  tone={blockedOnCredits ? "short" : "cost"}
+                  label={blockedOnCredits ? "Short" : "Cost"}
+                  amount={credits(gate.requiredCredits)}
+                  unitNote={EDIT_UNIT_NOTE}
+                  detail={
+                    blockedOnCredits
+                      ? shortfallNote(gate.balanceCredits, gate.requiredCredits)
+                      : balanceAfterNote(gate.balanceCredits, gate.requiredCredits)
+                  }
+                />
+              ) : (
+                trialNote && (
+                  <p
+                    data-testid="post-edit-request-trial-note"
+                    className="border-t border-[var(--hairline)] pt-2 text-control text-themed-muted"
+                  >
+                    {trialNote}
+                  </p>
+                )
+              )}
+
               <div className="flex flex-wrap items-center gap-3">
                 <Button
                   size="sm"
@@ -333,17 +396,6 @@ export function PostEditRequestPanel({
                 >
                   Cancel
                 </button>
-                {/* The BALANCE context, beside the price ON the button. Owner,
-                    2026-08-08: "the button at the bottom should tell me how much
-                    credits it costs." The cost moved onto the control itself;
-                    what is left here is what a bare number cannot say — how much
-                    is left afterwards. Q8: never rendered for a non-metered
-                    plan, which is why it stays inside the same guard. */}
-                {gate?.creditMetered && (
-                  <span className="ml-auto text-xs text-themed-dim">
-                    {credits(gate.balanceCredits)} left
-                  </span>
-                )}
               </div>
             </div>
           )}

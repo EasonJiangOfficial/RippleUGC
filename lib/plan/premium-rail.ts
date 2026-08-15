@@ -82,6 +82,7 @@
 import { priceCredits } from "@/lib/credits/rates";
 import type { Plan as PrismaPlan } from "@prisma/client";
 
+import { creditsLabel, premiumPostUnitNote } from "./cost-copy";
 import { isExternalHandoffPlan } from "./publish-routing";
 
 /**
@@ -169,10 +170,17 @@ export type PremiumRailOffer =
       readonly shortfallCredits: number;
     };
 
-/** `1 credit` / `2 credits`. A hard-coded plural reads as a bug to whoever has
- *  exactly one left — the same shape `components/credits` uses. */
+/**
+ * `1 credit` / `2 credits`. A hard-coded plural reads as a bug to whoever has
+ * exactly one left.
+ *
+ * DELEGATES to `creditsLabel` (lib/plan/cost-copy.ts) rather than carrying its
+ * own ternary: this was one of three identical copies, and three places to get
+ * "0.5 credit" wrong is three places too many. The name is kept because it is
+ * what the existing tests and call sites import.
+ */
 export function premiumRailCredits(n: number): string {
-  return `${n} ${n === 1 ? "credit" : "credits"}`;
+  return creditsLabel(n);
 }
 
 /**
@@ -283,10 +291,16 @@ export function evaluatePremiumRailOffer(
       offered: true,
       blocked: {
         reason: "INSUFFICIENT_CREDITS",
-        detail:
-          `You have ${premiumRailCredits(gate.balanceCredits)}. ` +
-          `A premium post to ${platformCount} platform${platformCount === 1 ? "" : "s"} costs ` +
-          `${premiumRailCredits(requiredCredits)}. Top up to use it.`,
+        // ⛳ THE INSTRUCTION ONLY — THE NUMBERS MOVED (2026-08-14). This used to
+        // restate the balance, the platform count and the total in prose, which
+        // was the only place any of them appeared. They are now rendered by
+        // `CostMark` (components/credits/CostMark.tsx) directly above this
+        // sentence, in the unit they are charged in, from the same
+        // `requiredCredits` / `shortfallCredits` / `balanceCredits` fields
+        // below — so repeating them here would print every figure twice, one
+        // line apart, which is the shape a creator skips instead of reads. The
+        // fields are still the data; this string is now only the WAY OUT.
+        detail: PREMIUM_RAIL_INSUFFICIENT_DETAIL,
       },
       creditMetered: true,
       requiredCredits,
@@ -335,6 +349,15 @@ export const PREMIUM_RAIL_DESCRIPTION =
 export const PREMIUM_RAIL_DEFAULT_NOTE =
   "Leave this off and the post goes out the normal way, free, like every other post.";
 
+/**
+ * The way OUT of a shortfall. Deliberately carries no figures: the price, the
+ * platform count, the total and the shortfall are all rendered by `CostMark`
+ * immediately above it (see the `INSUFFICIENT_CREDITS` branch above). Keeps
+ * "top up", which `__tests__` pins as the actionable half.
+ */
+export const PREMIUM_RAIL_INSUFFICIENT_DETAIL =
+  "Top up to post this one from a real device.";
+
 export const PREMIUM_RAIL_FROZEN_DETAIL =
   "Your credit account is on hold, so it can't pay for a premium post. Contact support to lift it.";
 
@@ -352,16 +375,27 @@ export const PREMIUM_RAIL_CAMPAIGN_NOT_BOOSTED_DETAIL =
  * Q8 structural. A caller renders whatever comes back and never has to
  * remember the rule.
  *
- * ⚠️ `offer.requiredCredits` IS ALREADY THE PLATFORM-SCALED TOTAL (see
- * `evaluatePremiumRailOffer`'s `platformCount` argument) — this function does
- * not multiply again. That is what makes the cost shown here TRACK the
- * composer's selected-account count as platforms are toggled: deselect a
- * platform, re-evaluate the offer with the new count, and this sentence's
- * number falls with it.
+ * ⛳ IT NOW STATES THE **UNIT**, NOT JUST THE TOTAL (owner, 2026-08-14: *"make
+ * sure it's pretty obvious … posting costs .50 per platform"*). It used to
+ * read `"1.5 credits total, taken when it's scheduled."` — true, and unusable
+ * for predicting a bill, because nothing on the surface said what the 1.5 was
+ * 1.5 OF. A creator who deselects a platform could not tell what would change.
+ * It now reads `"0.5 credits per platform, 3 platforms selected. Taken when
+ * it's scheduled."` and the TOTAL is rendered as its own figure beside it by
+ * `CostMark` from `offer.requiredCredits`, which is already platform-scaled by
+ * `evaluatePremiumRailOffer` — this function does not multiply again.
+ *
+ * ⚠️ `platformCount` MUST BE THE SAME COUNT THE OFFER WAS EVALUATED WITH.
+ * Passing a different one would print a breakdown that does not multiply out
+ * to the total shown next to it, which is worse than printing no breakdown.
+ * `PremiumRailControl` passes its one `platformCount` prop to both.
  */
-export function premiumRailCostNote(offer: PremiumRailOffer): string | null {
+export function premiumRailCostNote(
+  offer: PremiumRailOffer,
+  platformCount = 1,
+): string | null {
   if (!offer.offered || !offer.creditMetered) return null;
-  return `${premiumRailCredits(offer.requiredCredits)} total, taken when it's scheduled.`;
+  return `${premiumPostUnitNote(platformCount)}. Taken when it's scheduled.`;
 }
 
 /**

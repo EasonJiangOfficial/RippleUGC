@@ -144,6 +144,8 @@ import { MAX_INGREDIENTS_PER_REQUEST } from "@/lib/editor/ingredients";
 import { PremiumRailControl } from "@/components/posts/composer/PremiumRailControl";
 import { usePremiumRailGate } from "@/components/posts/composer/use-premium-rail-gate";
 import { PREMIUM_RAIL_OPT_IN_DEFAULT } from "@/lib/plan/publish-routing";
+import { creditsLabel } from "@/lib/plan/cost-copy";
+import { evaluatePremiumRailOffer } from "@/lib/plan/premium-rail";
 // The ONE way out of a credit wall. NOT a hand-rolled `/credits` link: this
 // preflights `GET /api/credits/packs` and refuses to navigate when nothing is
 // sellable, so a blocked creator is never walked to a page that can only say no.
@@ -519,6 +521,39 @@ export function NewVideoComposer({
     settingsGaps,
   };
   const isLastStep = path !== null && nextStep(path, step, flowOptions) === null;
+
+  /**
+   * ⛳ WHAT PRESSING "Schedule it" IS ABOUT TO COST (owner, 2026-08-14: *"make
+   * sure it's pretty obvious editing costs 4 credits while posting costs .50
+   * per platform"*).
+   *
+   * The same rule the editor request's Submit already follows (owner,
+   * 2026-08-08: *"the button at the bottom should tell me how much credits it
+   * costs"*), applied to the other metered action. `PremiumRailControl` shows
+   * the breakdown four rows up; this puts the TOTAL on the irreversible press
+   * itself, so the last thing read before committing is the price.
+   *
+   * `null` — and the button keeps its plain label — in every case where a
+   * number would be a lie:
+   *   • the premium rail is OFF (the default). This post uses the free API rail
+   *     and costs nothing; a credit figure here would price posting itself,
+   *     which is unmetered on every plan (lib/plan/cost-copy.ts's header).
+   *   • the plan is not credit-metered (LITE / FREE / ADMIN / a trial). Spec Q8.
+   *   • the rail is not offered at all, so nothing is being bought.
+   *
+   * The figure is the OFFER's `requiredCredits`, already multiplied by the
+   * selected platform count — never a literal, and never re-multiplied here.
+   */
+  const scheduleCostLabel = useMemo(() => {
+    if (!premiumRail) return null;
+    const offer = evaluatePremiumRailOffer(
+      premiumRailGate,
+      selectedAccounts.length,
+      campaign?.fulfilment === "BOOSTED",
+    );
+    if (!offer.offered || !offer.creditMetered) return null;
+    return creditsLabel(offer.requiredCredits);
+  }, [premiumRail, premiumRailGate, selectedAccounts.length, campaign?.fulfilment]);
 
   /**
    * Will THIS post actually be sent for an automated first pass, and is the
@@ -1704,7 +1739,12 @@ export function NewVideoComposer({
             ) : isLastStep ? (
               <span className="inline-flex items-center gap-2">
                 <Check className="h-4 w-4" />
-                Schedule it
+                {/* The price rides ON the commit, never instead of the verb:
+                    the label still starts "Schedule it", which is what every
+                    composer-walk test and the visual capture select by. */}
+                {scheduleCostLabel
+                  ? `Schedule it · ${scheduleCostLabel}`
+                  : "Schedule it"}
               </span>
             ) : (
               "Continue"
