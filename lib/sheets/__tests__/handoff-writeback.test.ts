@@ -31,6 +31,11 @@ const db = vi.hoisted(() => ({
   postTarget: {
     updateMany: vi.fn(),
     count: vi.fn(),
+    // The DURABLE untracked-check's own query (checkUntrackedPublishedPosts)
+    // — deliberately a SEPARATE mock from scheduledPost.findMany (the
+    // per-tick SHEET_WRITTEN scan) so the two can be stubbed independently
+    // and neither test contaminates the other's fixture.
+    findMany: vi.fn(),
   },
   postLog: { create: vi.fn() },
 }));
@@ -207,6 +212,9 @@ beforeEach(() => {
   db.scheduledPost.updateMany.mockResolvedValue({ count: 1 });
   db.postTarget.updateMany.mockResolvedValue({ count: 1 });
   db.postTarget.count.mockResolvedValue(1);
+  // The durable untracked-check finds nothing by default in every test that
+  // doesn't specifically opt in — see the dedicated describe block below.
+  db.postTarget.findMany.mockResolvedValue([]);
   db.postLog.create.mockResolvedValue({ id: "log-1" });
   shared.recompute.mockResolvedValue(null);
   shared.track.mockResolvedValue({ platformPostRowId: "pp-1" });
@@ -856,7 +864,7 @@ describe("INSTAGRAM is published but never MINTED — the double-earnings guard"
 describe("audit 2.5 — a staff publish with NO mintable tracking renders its honest state", () => {
   beforeEach(() => configure(FULL_ENV));
 
-  it("no matching post_link on a MINTABLE platform: settles, but is reported untracked and alerted", async () => {
+  it("no matching post_link on a MINTABLE platform: settles, and reports it in THIS TICK's untracked list (informational)", async () => {
     db.scheduledPost.findMany.mockResolvedValue([writtenPost()]); // TikTok target
     stubToken();
     // "posted" has no URL at all, so assignStaffPostUrls has nothing to give
@@ -873,7 +881,10 @@ describe("audit 2.5 — a staff publish with NO mintable tracking renders its ho
     expect(result.settled).toBe(1);
     expect(shared.track).not.toHaveBeenCalled();
     // The gap the audit calls "indistinguishable from a tracked one" is now
-    // reported, not silent:
+    // reported, not silent — `result.untrackedPublished` is INFORMATIONAL
+    // (what this tick observed), not the alert's source of truth. See the
+    // "DURABLE alert lifecycle" describe block below for what actually
+    // drives SHEET_WRITEBACK_PUBLISHED_UNTRACKED.
     expect(result.untrackedPublished).toEqual([
       {
         postId: "post-1",
@@ -881,18 +892,13 @@ describe("audit 2.5 — a staff publish with NO mintable tracking renders its ho
         reason: "no post_link could be matched to this account",
       },
     ]);
-    const alert = recorded().find(
-      (a) => a.code === ALERT_CODES.SHEET_WRITEBACK_PUBLISHED_UNTRACKED,
-    );
-    expect(alert?.severity).toBe("ERROR");
-    expect(alert?.source).toBe(ALERT_SOURCES.CRON_SHEET_HANDOFF_WRITEBACK);
     // The paper trail (PostLog) is also honest, not just the return value —
     // this is the "visible state" half of the fix, inspectable on the post.
     const logMessage = db.postLog.create.mock.calls[0][0].data.message;
     expect(logMessage).toMatch(/NO view\/earnings tracking/);
   });
 
-  it("a mint FAILURE (trackPublishedPost throws) is also reported untracked and alerted, and does NOT un-publish", async () => {
+  it("a mint FAILURE (trackPublishedPost throws) is also reported untracked (informational), and does NOT un-publish", async () => {
     db.scheduledPost.findMany.mockResolvedValue([writtenPost()]); // TikTok target
     shared.track.mockRejectedValue(new Error("upstream mint failed"));
     stubToken();
@@ -912,17 +918,97 @@ describe("audit 2.5 — a staff publish with NO mintable tracking renders its ho
     expect(result.untrackedPublished).toEqual([
       { postId: "post-1", platform: "TIKTOK", reason: "mint failed: upstream mint failed" },
     ]);
-    expect(
-      recorded().some((a) => a.code === ALERT_CODES.SHEET_WRITEBACK_PUBLISHED_UNTRACKED),
-    ).toBe(true);
+  });
+});
+
+describe("SHEET_WRITEBACK_PUBLISHED_UNTRACKED — the DURABLE alert lifecycle (Codex review of c3835129)", () => {
+  // ⚠️ THE BUG THIS PINS: the first version derived this alert from
+  // `result.untrackedPublished` — the targets THIS TICK happened to settle
+  // untracked. A settled post leaves the SHEET_WRITTEN scan PERMANENTLY the
+  // instant it settles, so the very next tick — even an entirely EMPTY one
+  // (`written: []`, the exact early-return path) — unconditionally RESOLVED
+  // the alert with no query of the real state at all. Green board, real gap,
+  // invisible forever. Fixed by deriving the alert from a durable query
+  // (`checkUntrackedPublishedPosts`, `prisma.postTarget.findMany`) that
+  // re-observes the TRUE cumulative state on every call, independent of
+  // `result`/`written` entirely.
+  beforeEach(() => configure(FULL_ENV));
+
+  it("queries only MINTABLE platforms — Instagram is structurally excluded from the count, not filtered after the fact", async () => {
+    await syncStaffPublishedHandoffs(NOW);
+    const args = db.postTarget.findMany.mock.calls[0][0];
+    expect(args.where.status).toBe("PUBLISHED");
+    expect(args.where.platformPost).toEqual({ is: null });
+    expect(args.where.scheduledPost).toEqual({ publishHandoff: "SHEET_PUBLISHED" });
+    expect(args.where.connectedAccount.platform.in).toEqual(["TIKTOK", "YOUTUBE", "FACEBOOK"]);
+    expect(args.where.connectedAccount.platform.in).not.toContain("INSTAGRAM");
   });
 
-  it("resolves the alert once nothing is untracked (a later tick with a real permalink)", async () => {
+  it("a tick that finds an untracked publish (durably, via the query) raises the alert", async () => {
+    db.postTarget.findMany.mockResolvedValue([
+      { scheduledPostId: "post-9", connectedAccount: { platform: "TIKTOK" } },
+    ]);
+
+    await syncStaffPublishedHandoffs(NOW);
+
+    const alert = recorded().find(
+      (a) => a.code === ALERT_CODES.SHEET_WRITEBACK_PUBLISHED_UNTRACKED,
+    );
+    expect(alert?.severity).toBe("ERROR");
+    expect(alert?.source).toBe(ALERT_SOURCES.CRON_SHEET_HANDOFF_WRITEBACK);
+    expect(alert?.context).toMatchObject({ count: 1 });
+  });
+
+  it("⛔ THE REGRESSION: a LATER tick that scans/settles NOTHING does NOT resolve the alert while the post remains untracked", async () => {
+    // Reproduces the reported bug's exact trigger: zero rows SHEET_WRITTEN
+    // this tick (the early-return path) — which used to unconditionally
+    // resolve this code — while the durable query proves the post from an
+    // earlier tick is STILL untracked.
     db.scheduledPost.findMany.mockResolvedValue([]);
+    db.postTarget.findMany.mockResolvedValue([
+      { scheduledPostId: "post-9", connectedAccount: { platform: "TIKTOK" } },
+    ]);
+
     const result = await syncStaffPublishedHandoffs(NOW);
-    expect(result).toEqual(expect.objectContaining({ untrackedPublished: [] }));
+
+    expect(result.scanned).toBe(0); // the bug's exact trigger condition
     expect(
       resolved().some((a) => a.code === ALERT_CODES.SHEET_WRITEBACK_PUBLISHED_UNTRACKED),
+    ).toBe(false); // THE FIX: must NOT resolve
+    const alert = recorded().find(
+      (a) => a.code === ALERT_CODES.SHEET_WRITEBACK_PUBLISHED_UNTRACKED,
+    );
+    expect(alert?.severity).toBe("ERROR"); // stays (re-)raised, durably
+  });
+
+  it("clears itself once the post is genuinely tracked — the durable query finds nothing", async () => {
+    db.scheduledPost.findMany.mockResolvedValue([]);
+    db.postTarget.findMany.mockResolvedValue([]); // backfilled / never untracked
+
+    await syncStaffPublishedHandoffs(NOW);
+
+    expect(
+      resolved().some((a) => a.code === ALERT_CODES.SHEET_WRITEBACK_PUBLISHED_UNTRACKED),
+    ).toBe(true);
+    expect(
+      recorded().some((a) => a.code === ALERT_CODES.SHEET_WRITEBACK_PUBLISHED_UNTRACKED),
+    ).toBe(false);
+  });
+
+  it("runs BEFORE the Sheet is reached — fires even when the handoff Sheet is unconfigured", async () => {
+    // No configure(FULL_ENV): the handoff env vars stay unset, so
+    // `getHandoffSheetConfig()` would refuse before any Google call. The
+    // durable check is DB-only and must not depend on the Sheet being
+    // reachable at all.
+    db.postTarget.findMany.mockResolvedValue([
+      { scheduledPostId: "post-9", connectedAccount: { platform: "YOUTUBE" } },
+    ]);
+
+    await syncStaffPublishedHandoffs(NOW);
+
+    expect(db.postTarget.findMany).toHaveBeenCalled();
+    expect(
+      recorded().some((a) => a.code === ALERT_CODES.SHEET_WRITEBACK_PUBLISHED_UNTRACKED),
     ).toBe(true);
   });
 });
