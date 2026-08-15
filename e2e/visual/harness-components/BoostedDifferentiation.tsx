@@ -25,6 +25,7 @@ import type { PremiumRailGate } from "@/lib/plan/premium-rail";
 
 import {
   BOOSTED_CAMPAIGN_ID,
+  NORMAL_CAMPAIGN_ID,
   HARNESS_CAMPAIGNS,
   HARNESS_POSTS,
   boostPreview,
@@ -165,8 +166,8 @@ export function BoostedDifferentiation() {
       </Section>
 
       <Section
-        title="4 — Per-post rail control (composer + slideout schedule step)"
-        note="The real PremiumRailControl. Left: campaign IS boosted, so the offer stands. Right: campaign is NOT boosted, so it is blocked."
+        title="4 — Per-post rail picker (composer + slideout schedule step)"
+        note="The real PremiumRailControl. Left: campaign IS boosted, so the choice is live. Right: campaign is NOT boosted — the option stays VISIBLE, greyed, says why, and the reason is a link to the campaign page where boosting is turned on. Both carry the 'What is the difference?' note."
       >
         <div className="grid gap-4 lg:grid-cols-2">
           <PremiumRailControl
@@ -176,6 +177,7 @@ export function BoostedDifferentiation() {
             testId="harness-rail-boosted"
             platformCount={2}
             campaignBoosted
+            campaignId={BOOSTED_CAMPAIGN_ID}
           />
           <PremiumRailControl
             gate={GATE}
@@ -184,6 +186,7 @@ export function BoostedDifferentiation() {
             testId="harness-rail-normal"
             platformCount={2}
             campaignBoosted={false}
+            campaignId={NORMAL_CAMPAIGN_ID}
           />
         </div>
       </Section>

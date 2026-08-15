@@ -93,7 +93,7 @@ function installStubFetch(boosted: boolean) {
       typeof input === "string" ? input : ((input as Request).url ?? input),
     );
     if (url.includes("/api/user/plan")) return jsonResponse({ isPro: true });
-    if (url.includes("/premium-rail") || url.includes("/api/credits")) {
+    if (url.includes("/api/posts/premium-rail") || url.includes("/api/credits")) {
       return jsonResponse({
         plan: "PRO",
         planEligible: true,

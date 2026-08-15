@@ -25,7 +25,7 @@
  *      would charge a creator for a rail we told them nothing about.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
 import type { RenderResult } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
@@ -258,12 +258,20 @@ describe("the control lives on the SCHEDULE step", () => {
     expect(await screen.findByTestId(TOGGLE)).toBeTruthy();
   });
 
-  it("starts OFF and quotes the rate table's price", async () => {
+  // ⛳ POLARITY FLIPPED 2026-08-15 (owner: "for boosted campaigns boosted
+  // posting should be selected on default and should allow the user to switch
+  // to normal posting if they wanted"). This file's fixture campaign is
+  // BOOSTED — premium posting requires one — so ON is the correct opening
+  // state here. The unconditional "stays free unless asked" guarantee is
+  // unchanged for a NORMAL campaign, where the control is blocked outright,
+  // and for anyone who cannot afford it (see the affordability case below).
+  it("starts ON on a BOOSTED campaign, and quotes the rate table's price", async () => {
     setupFetch(gate());
     const user = userEvent.setup();
     await walkToSchedule(user);
     const toggle = await screen.findByTestId(TOGGLE);
-    expect(toggle.getAttribute("aria-checked")).toBe("false");
+    // Applied once the gate lands, so wait rather than assert on first paint.
+    await waitFor(() => expect(toggle.getAttribute("aria-checked")).toBe("true"));
     expect(screen.getByTestId(`${TOGGLE}-cost`).textContent).toContain(
       String(PREMIUM_RAIL_CREDIT_COST),
     );
@@ -271,14 +279,17 @@ describe("the control lives on the SCHEDULE step", () => {
 });
 
 describe("⛳ WHAT ACTUALLY REACHES THE SERVER", () => {
-  it("the DEFAULT post sends NO premiumRail key — it stays free, forever", async () => {
+  it("switching to normal sends NO premiumRail key — byte-identical to a free post", async () => {
     // "Every existing client omits the field and therefore keeps posting free,
-    // which is exactly right" (app/api/posts/route.ts). The composer joins them
-    // unless the creator opts in.
+    // which is exactly right" (app/api/posts/route.ts). Switching the rail off
+    // must produce EXACTLY that request — not `premiumRail: false`, which is a
+    // different thing on the wire.
     setupFetch(gate());
     const user = userEvent.setup();
     await walkToSchedule(user);
-    await screen.findByTestId(TOGGLE);
+    const toggle = await screen.findByTestId(TOGGLE);
+    await waitFor(() => expect(toggle.getAttribute("aria-checked")).toBe("true"));
+    await user.click(toggle);
     await user.click(screen.getByRole("button", { name: /Schedule it/ }));
 
     expect(patchBodies.length).toBeGreaterThan(0);
@@ -286,11 +297,26 @@ describe("⛳ WHAT ACTUALLY REACHES THE SERVER", () => {
     expect(finalize).not.toHaveProperty("premiumRail");
   });
 
-  it("opting in sends premiumRail: true", async () => {
+  it("⛔ a creator who cannot AFFORD it is NOT defaulted on", async () => {
+    // The hole a naive "boosted ⇒ on" default opens: `PremiumRailControl` only
+    // locks a blocked toggle while it is OFF, so a defaulted-ON creator who is
+    // short would be unlockable and would eat a 402 at submit.
+    setupFetch(gate({ balanceCredits: 0 }));
+    const user = userEvent.setup();
+    await walkToSchedule(user);
+    const toggle = await screen.findByTestId(TOGGLE);
+    expect(toggle.getAttribute("aria-checked")).toBe("false");
+    await user.click(screen.getByRole("button", { name: /Schedule it/ }));
+    const finalize = patchBodies[patchBodies.length - 1];
+    expect(finalize).not.toHaveProperty("premiumRail");
+  });
+
+  it("the boosted default sends premiumRail: true", async () => {
     setupFetch(gate());
     const user = userEvent.setup();
     await walkToSchedule(user);
-    await user.click(await screen.findByTestId(TOGGLE));
+    const toggle = await screen.findByTestId(TOGGLE);
+    await waitFor(() => expect(toggle.getAttribute("aria-checked")).toBe("true"));
     await user.click(screen.getByRole("button", { name: /Schedule it/ }));
 
     const finalize = patchBodies[patchBodies.length - 1];

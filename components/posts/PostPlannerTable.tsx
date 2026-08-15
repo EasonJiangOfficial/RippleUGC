@@ -3186,7 +3186,22 @@ function Row({
       className={`group relative grid grid-cols-[44px_minmax(0,1fr)_auto] gap-x-3 gap-y-2 sm:grid-cols-[44px_minmax(0,3fr)_minmax(110px,1fr)_minmax(130px,165px)] sm:gap-3 px-3 py-3 text-body-sm items-center transition-[background-color,border-color,opacity] duration-state ease-state ${
         isPlaceholder
           ? "border border-dashed border-[var(--hairline)] bg-transparent hover:bg-[var(--surface-secondary)] opacity-70 hover:opacity-100 cursor-pointer"
-          : `border border-[var(--hairline)] bg-[var(--surface)] hover:bg-[var(--surface-hover)] hover:border-[var(--border-strong)] ${dragEnabled ? "cursor-grab active:cursor-grabbing" : "cursor-pointer"}`
+          : `border border-[var(--hairline)] ${
+              // ⛳ A BOOSTED ROW IS A DIFFERENT KIND OF ROW (owner, 2026-08-14:
+              // "when a creator shows boosted it should change the color, or
+              // show some kind of effect"). A tag alone made it a LABELLED
+              // version of the same thing; a Klein-tinted ground makes the
+              // boosted rows a visibly separate population on the board — the
+              // ones that cost money and are published by a human.
+              //
+              // NOT zebra (the spec kills striping): the tint is DATA, exactly
+              // like the campaign-colour left edge beside it, and it is never
+              // the only signal — the rocket mark on the title line carries
+              // the same fact in shape and in words.
+              campaignBoosted
+                ? "bg-[color-mix(in_srgb,var(--color-primary)_6%,var(--surface))] hover:bg-[color-mix(in_srgb,var(--color-primary)_11%,var(--surface))]"
+                : "bg-[var(--surface)] hover:bg-[var(--surface-hover)]"
+            } hover:border-[var(--border-strong)] ${dragEnabled ? "cursor-grab active:cursor-grabbing" : "cursor-pointer"}`
       } ${isDragging ? "outline outline-1 outline-[var(--focus)] outline-offset-2" : ""}`}
       style={{ borderLeft: `3px ${isPlaceholder ? "dashed" : "solid"} ${brandColor}` }}
     >
