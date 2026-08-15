@@ -125,6 +125,13 @@ function installFetch(config: FetchConfig = {}) {
 
       if (url === "/api/campaigns/limit") return ok(limit);
 
+      if (url === "/api/campaigns" && method === "POST") {
+        const body = init?.body ? JSON.parse(String(init.body)) : {};
+        const created = ownCampaign({ id: "created1", ...body });
+        campaigns["created1"] = created;
+        return ok(created, 201);
+      }
+
       const m = url.match(/^\/api\/campaigns\/([^/]+)$/);
       if (m) {
         const id = m[1];
@@ -159,13 +166,23 @@ function installFetch(config: FetchConfig = {}) {
 }
 
 function seedDraft(
-  campaignId: string,
+  campaignId: string | null,
   step: number,
   fulfilment?: "NORMAL" | "BOOSTED",
+  extras?: {
+    basicsDraft?: { name: string; color: string };
+    stepDraft?: { defaultHashtags?: string; dailyVideos?: number };
+  },
 ) {
   window.localStorage.setItem(
     CREATE_KEY,
-    JSON.stringify({ campaignId, step, ...(fulfilment ? { fulfilment } : {}) }),
+    JSON.stringify({
+      campaignId,
+      step,
+      ...(fulfilment ? { fulfilment } : {}),
+      ...(extras?.basicsDraft ? { basicsDraft: extras.basicsDraft } : {}),
+      ...(extras?.stepDraft ? { stepDraft: extras.stepDraft } : {}),
+    }),
   );
 }
 function rawDraft(): unknown {
@@ -402,5 +419,159 @@ describe("CreateCampaignWizard · abandonment cluster", () => {
       screen.getByRole("heading", { name: /daily video limit/i }),
     ).toBeInTheDocument();
     expect(screen.queryByText("pay-continue")).not.toBeInTheDocument();
+  });
+});
+
+// Owner, 2026-08-14: "if I refresh mid creating campaign it should store my
+// answers and remember which step i was at" — "with all the answers loaded
+// in". A real browser refresh re-mounts the whole React tree from scratch;
+// seeding localStorage BEFORE render() (as every test above already does for
+// a post-creation resume) is the faithful way to simulate that here.
+describe("CreateCampaignWizard · resume on refresh (owner, 2026-08-14)", () => {
+  beforeEach(() => {
+    vi.restoreAllMocks();
+    pushSpy.mockReset();
+    window.localStorage.clear();
+  });
+
+  it("PRE-creation: refreshing after choosing Boosted at Step 1 (never advanced) restores Step 1 with the choice pre-selected", async () => {
+    seedDraft(null, 1, "BOOSTED");
+    installFetch();
+
+    render(<CreateCampaignWizardPage />);
+
+    await screen.findByRole("heading", { name: /choose your campaign type/i });
+    expect(
+      screen.getByRole("radio", { name: /boosted: auto-posting and auto-warmup/i }),
+    ).toBeChecked();
+    // Still gated behind the plan cap on a pre-creation resume, same as fresh.
+    expect(calls.some((c) => c.url === "/api/campaigns/limit")).toBe(true);
+    // Nothing was ever created.
+    expect(calls.some((c) => c.method === "POST")).toBe(false);
+  });
+
+  it("PRE-creation: refreshing after typing a name/color at Step 2 (never Created) restores Step 2 with the typed values loaded in", async () => {
+    seedDraft(null, 2, "NORMAL", {
+      basicsDraft: { name: "Half Typed", color: "#10b981" },
+    });
+    installFetch();
+
+    render(<CreateCampaignWizardPage />);
+
+    await screen.findByRole("heading", { name: /create your campaign/i });
+    expect(screen.getByLabelText(/campaign name/i)).toHaveValue("Half Typed");
+    expect(
+      screen.getByRole("button", { name: /use color #10b981/i }),
+    ).toBeInTheDocument();
+
+    // The resumed draft still creates correctly from here.
+    await userEvent.click(
+      screen.getByRole("button", { name: /create campaign/i }),
+    );
+    await waitFor(() =>
+      expect(
+        calls.some((c) => c.url === "/api/campaigns" && c.method === "POST"),
+      ).toBe(true),
+    );
+  });
+
+  it("PRE-creation cap re-check: if the cap was hit since the draft was saved, resuming shows the upgrade screen, not a name form", async () => {
+    seedDraft(null, 2, "NORMAL", { basicsDraft: { name: "X", color: "#111111" } });
+    installFetch({ limit: { used: 1, limit: 1 } });
+
+    render(<CreateCampaignWizardPage />);
+
+    await screen.findByRole("heading", { name: /campaign limit reached/i });
+    expect(screen.queryByLabelText(/campaign name/i)).not.toBeInTheDocument();
+  });
+
+  it("Cancel from a PRE-creation draft clears it — the next visit does not resume a ghost", async () => {
+    seedDraft(null, 1, "NORMAL");
+    installFetch();
+
+    render(<CreateCampaignWizardPage />);
+    await screen.findByRole("heading", { name: /choose your campaign type/i });
+
+    await userEvent.click(
+      screen.getByRole("button", { name: /back to campaigns/i }),
+    );
+    expect(pushSpy).toHaveBeenCalledWith("/campaigns");
+    expect(rawDraft()).toBeNull();
+  });
+
+  it("POST-creation: a value typed but not yet Continued past on the daily-limit step survives a refresh", async () => {
+    seedDraft("existing1", 4, "NORMAL", { stepDraft: { dailyVideos: 9 } });
+    installFetch({ campaigns: { existing1: ownCampaign({ dailyVideos: 2 }) } });
+
+    render(<CreateCampaignWizardPage />);
+
+    // Shows the TYPED-but-unsaved 9, not the last-saved 2.
+    await screen.findByRole("heading", { name: /daily video limit/i });
+    expect(screen.getByText("9 videos per day")).toBeInTheDocument();
+  });
+
+  it("POST-creation: a value typed but not yet Continued past on the hashtags step survives a refresh", async () => {
+    seedDraft("existing1", 3, "NORMAL", {
+      stepDraft: { defaultHashtags: "#unsaved" },
+    });
+    installFetch({ campaigns: { existing1: ownCampaign({ defaultHashtags: "#old" }) } });
+
+    render(<CreateCampaignWizardPage />);
+
+    await screen.findByRole("heading", { name: /default hashtags/i });
+    expect(screen.getByLabelText(/hashtags/i)).toHaveValue("#unsaved");
+  });
+
+  it("the current-step draft is dropped once the user navigates away — Back from daily-limit to hashtags never shows a stale value", async () => {
+    seedDraft("existing1", 4, "NORMAL", { stepDraft: { dailyVideos: 9 } });
+    installFetch({
+      campaigns: { existing1: ownCampaign({ defaultHashtags: "#saved", dailyVideos: 2 }) },
+    });
+
+    render(<CreateCampaignWizardPage />);
+    await screen.findByRole("heading", { name: /daily video limit/i });
+    expect(screen.getByText("9 videos per day")).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("button", { name: /^back$/i }));
+    await screen.findByRole("heading", { name: /default hashtags/i });
+    // The real, saved value — not a leaked/stale stepDraft from the step we left.
+    expect(screen.getByLabelText(/hashtags/i)).toHaveValue("#saved");
+    // The persisted draft no longer carries the stale dailyVideos value either.
+    expect((rawDraft() as { stepDraft?: unknown })?.stepDraft).toBeUndefined();
+  });
+
+  it("a resumed wizard cannot re-trigger a boost charge that already succeeded — Finish clears the draft before navigating", async () => {
+    seedDraft("existing1", 7, "BOOSTED");
+    // Boost route succeeds — the scenario where a stray resume into an
+    // already-charged state would matter most.
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: RequestInit) => {
+        const method = init?.method ?? "GET";
+        if (url === "/api/campaigns/existing1/boost" && method === "POST") {
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({ ok: true, campaignId: "existing1", chargeCredits: 50 }),
+          } as Response;
+        }
+        if (url === "/api/campaigns/existing1" && method === "GET") {
+          return { ok: true, status: 200, json: async () => ownCampaign() } as Response;
+        }
+        return { ok: true, status: 200, json: async () => ({}) } as Response;
+      }) as unknown as typeof fetch,
+    );
+
+    render(<CreateCampaignWizardPage />);
+    await screen.findByRole("heading", { name: /review & finish/i });
+    await userEvent.click(screen.getByRole("button", { name: /go to campaign/i }));
+
+    await waitFor(() =>
+      expect(pushSpy).toHaveBeenCalledWith("/campaigns/existing1"),
+    );
+    // The draft (including the BOOSTED choice) is gone — a refresh landing
+    // "here" after this point has nothing to resume into that could replay
+    // the charge.
+    expect(rawDraft()).toBeNull();
   });
 });

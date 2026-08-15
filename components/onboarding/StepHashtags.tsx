@@ -46,6 +46,12 @@ export interface StepHashtagsProps {
    * wizards (where the fulfilment step now leads, shifting it to step 3).
    */
   readonly stepNumber?: number;
+  /** Seed the input from an unsaved draft (a refresh resume) instead of the
+   *  last-saved `campaign` value — the create/join wizards pass this. */
+  readonly draftValue?: string;
+  /** Reports every keystroke so a refresh doesn't lose a value typed but not
+   *  yet Continued past. Optional — onboarding never passes this. */
+  readonly onDraftChange?: (value: string) => void;
 }
 
 export function StepHashtags({
@@ -55,8 +61,10 @@ export function StepHashtags({
   readOnly = false,
   onBack,
   stepNumber = 2,
+  draftValue,
+  onDraftChange,
 }: StepHashtagsProps) {
-  const [value, setValue] = useState(campaign.defaultHashtags ?? "");
+  const [value, setValue] = useState(draftValue ?? campaign.defaultHashtags ?? "");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -120,7 +128,10 @@ export function StepHashtags({
               value={value}
               maxLength={2200}
               disabled={readOnly}
-              onChange={(e) => setValue(e.target.value)}
+              onChange={(e) => {
+                setValue(e.target.value);
+                onDraftChange?.(e.target.value);
+              }}
               onKeyDown={(e) => {
                 if (e.key === "Enter") void handleContinue();
               }}

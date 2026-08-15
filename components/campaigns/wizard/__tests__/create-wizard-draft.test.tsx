@@ -95,4 +95,53 @@ describe("create-wizard draft persistence", () => {
     );
     expect(readCreateDraft()?.fulfilment).toBeUndefined();
   });
+
+  // Owner, 2026-08-14: "if I refresh mid creating campaign it should store my
+  // answers and remember which step i was at" — including BEFORE the
+  // campaign exists (Step 1 fulfilment / Step 2 name & color, never
+  // submitted). `campaignId: null` is the pre-creation marker: there is
+  // nothing to re-fetch or validate ownership of yet.
+  it("round-trips a PRE-creation draft (campaignId: null)", () => {
+    storeCreateDraft(null, 2, "NORMAL", { basicsDraft: { name: "Draft Name", color: "#111111" } });
+    expect(readCreateDraft()).toEqual({
+      campaignId: null,
+      step: 2,
+      fulfilment: "NORMAL",
+      basicsDraft: { name: "Draft Name", color: "#111111" },
+    });
+  });
+
+  it("round-trips the current-step live draft (hashtags/daily-limit), and omits it when absent", () => {
+    storeCreateDraft("camp1", 3, "NORMAL", { stepDraft: { defaultHashtags: "#a #b" } });
+    expect(readCreateDraft()?.stepDraft).toEqual({ defaultHashtags: "#a #b" });
+
+    storeCreateDraft("camp1", 4, "NORMAL", { stepDraft: { dailyVideos: 5 } });
+    expect(readCreateDraft()?.stepDraft).toEqual({ dailyVideos: 5 });
+
+    // A later call with no stepDraft (e.g. goToStep leaving the step behind)
+    // must not leave the PREVIOUS step's stale value sitting in storage —
+    // every write REPLACES the whole record.
+    storeCreateDraft("camp1", 5, "NORMAL");
+    expect(readCreateDraft()?.stepDraft).toBeUndefined();
+  });
+
+  it("rejects a malformed basicsDraft/stepDraft rather than trusting them", () => {
+    window.localStorage.setItem(
+      CREATE_KEY,
+      JSON.stringify({
+        campaignId: "camp1",
+        step: 2,
+        basicsDraft: { name: 5, color: null },
+        stepDraft: { defaultHashtags: 123, dailyVideos: "five" },
+      }),
+    );
+    const draft = readCreateDraft();
+    expect(draft?.basicsDraft).toBeUndefined();
+    expect(draft?.stepDraft).toBeUndefined();
+  });
+
+  it("an empty stepDraft object round-trips as absent (never a phantom key)", () => {
+    storeCreateDraft("camp1", 3, "NORMAL", { stepDraft: {} });
+    expect(readCreateDraft()?.stepDraft).toBeUndefined();
+  });
 });

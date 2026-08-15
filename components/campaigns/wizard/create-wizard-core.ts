@@ -167,8 +167,35 @@ export function dailyVideosLabel(
  */
 const CREATE_DRAFT_KEY = "ripple-create-campaign-progress";
 
+/**
+ * The name & color draft (Step 2, StepBasics) — held whether or not the
+ * campaign exists yet: pre-creation it's the only copy; post-creation it's a
+ * safety net for a value typed but not yet Continued past (see StepDraft).
+ */
+export interface BasicsDraft {
+  readonly name: string;
+  readonly color: string;
+}
+
+/**
+ * Live, NOT-YET-SAVED edits on whichever leaf step is CURRENTLY showing —
+ * separate from `campaign`, which only reflects what has actually been
+ * PATCHed. Owner, 2026-08-14: "if I refresh mid creating campaign it should
+ * store my answers... with all the answers loaded in" — read as: a value
+ * you've TYPED, not just one you've committed past, should survive a
+ * refresh. Cleared on every step transition (the value is durable in
+ * `campaign` by then, since Continue always saves before advancing) so it
+ * can never go stale or leak onto the wrong step.
+ */
+export interface StepDraft {
+  readonly defaultHashtags?: string;
+  readonly dailyVideos?: number;
+}
+
 export interface CreateDraft {
-  readonly campaignId: string;
+  /** `null` before the campaign exists (Step 1 fulfilment / Step 2 basics,
+   *  not yet submitted) — there is nothing to re-fetch or validate yet. */
+  readonly campaignId: string | null;
   readonly step: number;
   /**
    * The Step-1 normal-vs-boosted choice, carried along so a resume (page
@@ -179,6 +206,8 @@ export interface CreateDraft {
    * value both mean "not chosen yet" — never assume a default.
    */
   readonly fulfilment?: FulfilmentValue;
+  readonly basicsDraft?: BasicsDraft;
+  readonly stepDraft?: StepDraft;
 }
 
 function isBrowser(): boolean {
@@ -189,6 +218,25 @@ function isFulfilmentValue(v: unknown): v is FulfilmentValue {
   return v === "NORMAL" || v === "BOOSTED";
 }
 
+/** Exported so wizard-connect-persist.ts (the join wizard's sessionStorage
+ *  sibling) validates the same shapes rather than re-deriving them. */
+export function readBasicsDraft(v: unknown): BasicsDraft | undefined {
+  if (typeof v !== "object" || v === null) return undefined;
+  const { name, color } = v as Partial<BasicsDraft>;
+  return typeof name === "string" && typeof color === "string" ? { name, color } : undefined;
+}
+
+export function readStepDraft(v: unknown): StepDraft | undefined {
+  if (typeof v !== "object" || v === null) return undefined;
+  const { defaultHashtags, dailyVideos } = v as Partial<StepDraft>;
+  const out: { defaultHashtags?: string; dailyVideos?: number } = {};
+  if (typeof defaultHashtags === "string") out.defaultHashtags = defaultHashtags;
+  if (typeof dailyVideos === "number" && Number.isFinite(dailyVideos)) {
+    out.dailyVideos = dailyVideos;
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
 /** Read the stored create-wizard draft (id + clamped step); null when absent. */
 export function readCreateDraft(): CreateDraft | null {
   if (!isBrowser()) return null;
@@ -196,25 +244,39 @@ export function readCreateDraft(): CreateDraft | null {
     const raw = window.localStorage.getItem(CREATE_DRAFT_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as Partial<CreateDraft>;
-    if (typeof parsed.campaignId !== "string" || typeof parsed.step !== "number") {
+    if (
+      (typeof parsed.campaignId !== "string" && parsed.campaignId !== null) ||
+      typeof parsed.step !== "number"
+    ) {
       return null;
     }
+    const basicsDraft = readBasicsDraft(parsed.basicsDraft);
+    const stepDraft = readStepDraft(parsed.stepDraft);
     return {
       campaignId: parsed.campaignId,
       step: clampCreateStep(parsed.step),
       ...(isFulfilmentValue(parsed.fulfilment) ? { fulfilment: parsed.fulfilment } : {}),
+      ...(basicsDraft ? { basicsDraft } : {}),
+      ...(stepDraft ? { stepDraft } : {}),
     };
   } catch {
     return null;
   }
 }
 
-/** Persist the furthest step reached for the draft campaign, plus the Step-1
- *  fulfilment choice once made (omit/`null` while still unset). */
+/**
+ * Persist the furthest step reached for the draft campaign (`campaignId`
+ * `null` before it exists), the Step-1 fulfilment choice once made, the
+ * Step-2 name/color draft, and whatever's typed-but-unsaved on the CURRENT
+ * leaf step. Every call REPLACES the whole record — callers that don't have
+ * a value for `basicsDraft`/`stepDraft` at this moment (e.g. navigating away
+ * from the step that owned it) correctly drop it rather than let it go stale.
+ */
 export function storeCreateDraft(
-  campaignId: string,
+  campaignId: string | null,
   step: number,
   fulfilment?: FulfilmentValue | null,
+  extras?: { basicsDraft?: BasicsDraft; stepDraft?: StepDraft },
 ): void {
   if (!isBrowser()) return;
   try {
@@ -222,6 +284,8 @@ export function storeCreateDraft(
       campaignId,
       step: clampCreateStep(step),
       ...(isFulfilmentValue(fulfilment) ? { fulfilment } : {}),
+      ...(extras?.basicsDraft ? { basicsDraft: extras.basicsDraft } : {}),
+      ...(extras?.stepDraft ? { stepDraft: extras.stepDraft } : {}),
     };
     window.localStorage.setItem(CREATE_DRAFT_KEY, JSON.stringify(next));
   } catch {
