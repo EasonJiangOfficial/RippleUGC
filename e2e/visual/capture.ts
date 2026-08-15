@@ -1736,6 +1736,31 @@ const SURFACES: Surface[] = [
   {
     slug: "admin-costs-default",
     path: "/review/harness/admin-costs-sorting",
+    // A wide admin table must scroll INSIDE its own container — never drag the
+    // document sideways. Asserted rather than eyeballed, because at 390px the
+    // difference is invisible in a screenshot until you try to scroll.
+    action: async (page) => {
+      const m = await page.evaluate(() => {
+        const wrapper = document.querySelector("table")?.parentElement as HTMLElement | null;
+        return {
+          docScroll: document.documentElement.scrollWidth,
+          docClient: document.documentElement.clientWidth,
+          bodyScroll: document.body.scrollWidth,
+          bodyClient: document.body.clientWidth,
+          wrapperScrolls: wrapper ? wrapper.scrollWidth > wrapper.clientWidth : false,
+        };
+      });
+      if (m.docScroll > m.docClient || m.bodyScroll > m.bodyClient) {
+        throw new Error(
+          `costs table makes the PAGE scroll sideways: doc ${m.docScroll}/${m.docClient}, ` +
+            `body ${m.bodyScroll}/${m.bodyClient}`,
+        );
+      }
+      console.log(
+        `    [assert] page does not scroll sideways (doc ${m.docScroll}/${m.docClient}); ` +
+          `table container scrolls: ${m.wrapperScrolls}`,
+      );
+    },
   },
   {
     slug: "admin-costs-highest-cost",
