@@ -63,6 +63,7 @@ import {
 import {
   writeScheduledPostToHandoffSheet,
   retractHandoffSheetRowsForPost,
+  syncHandoffSheetRowContent,
 } from "@/lib/sheets/handoff-writer";
 import {
   isVaGridManaged,
@@ -1120,6 +1121,63 @@ async function retractStaffSheetRow(
     context: { postId, handoff, reason, kind: result.kind },
   }).catch((err) =>
     console.error(`[posts] the retraction alert itself failed for ${postId}:`, err),
+  );
+  return { ok: false, kind: result.kind, error: result.error };
+}
+
+/**
+ * ═══ THE OTHER HALF OF THE KILL SWITCH: THE ROW THAT STAYS, BUT LIES ═══════
+ *
+ * `retractStaffSheetRow` above covers a post that LEAVES the schedule. This
+ * covers the post that STAYS on it and changes underneath the row — a new
+ * caption, a swapped cut, a different set of accounts. Nothing on that path
+ * reached the Sheet, because the ONLY gate that does is `canEnqueue`, and
+ * `canEnqueue` is a publish-QUEUE gate: it needs an `effectiveScheduledAt`,
+ * which a content-only PATCH never sets. So staff kept an instruction naming
+ * the old caption and the old cut.
+ *
+ * ⚠️ AND A RE-HANDOFF DOES NOT FIX IT EITHER, WHICH IS THE NON-OBVIOUS HALF.
+ * A retarget DOES set `effectiveScheduledAt` (the C2 re-arm, ~line 3223) and so
+ * DOES reach `writeScheduledPostToHandoffSheet` — but it reaches it with the
+ * post's time UNCHANGED, so `handoffSheetRowKey` is the SAME key, the writer
+ * correctly answers `alreadyPresent` and appends nothing, and the
+ * `platform` / `account_handle` cells keep the accounts the creator just
+ * removed. Editing the row in place is the only repair for a same-slot change.
+ *
+ * ⛔ NOT AN ALERT, AND THAT IS A KNOWN GAP, NOT A CHOICE. The operator-facing
+ * surface this deserves is a new `ALERT_CODES.SHEET_HANDOFF_CONTENT_SYNC_FAILED`
+ * in `lib/alerts/registry.ts`. Reusing `SHEET_HANDOFF_RETRACTION_FAILED` was
+ * rejected: its own docblock scopes it to a post that LEFT the schedule, and an
+ * alert whose text contradicts its registry entry is worse than none at 3am.
+ * Until that code exists the failure is logged AND returned to the caller
+ * (`handoffSheetStale` on the PATCH response) — loud, never silent, but not yet
+ * paged.
+ */
+async function syncStaffSheetRow(
+  postId: string,
+  handoff: string | null | undefined,
+): Promise<{ ok: boolean; kind?: string; error?: string }> {
+  // `== null` — an absent column means "we do not know of a handoff", and an
+  // ordinary post has no Sheet row to keep honest. Same rule as the retraction.
+  if (handoff == null) return { ok: true };
+
+  let result: Awaited<ReturnType<typeof syncHandoffSheetRowContent>>;
+  try {
+    result = await syncHandoffSheetRowContent(postId);
+  } catch (err) {
+    result = {
+      ok: false,
+      kind: "DB_UNAVAILABLE",
+      error: err instanceof Error ? `${err.name}: ${err.message}` : String(err),
+    };
+  }
+  if (result.ok) return { ok: true };
+
+  console.error(
+    `[posts] FAILED to bring the staff-Sheet row up to date for ${postId} ` +
+      `(${result.kind}): ${result.error} — the row still shows the OLD video, ` +
+      `caption or accounts and staff may post from it. Fix it by hand: find the ` +
+      `row by Post ID.`,
   );
   return { ok: false, kind: result.kind, error: result.error };
 }
@@ -4551,6 +4609,35 @@ async function patchHandler(
     }
   }
 
+  // ⛳ THE FIFTH EXIT THAT ISN'T AN EXIT (2026-08-15). See `syncStaffSheetRow`.
+  //
+  // Gated on the request BODY carrying a Sheet-visible field, not on a value
+  // diff: a body-shape check cannot silently miss a column the way a hand-written
+  // diff of five fields eventually does, and it keeps an ordinary planner drag
+  // (`sortOrder` only) off the Google round-trip entirely.
+  //
+  // The three states that have their OWN repair are excluded explicitly rather
+  // than left to the sync's own skip: cancel, detach and re-hold all retract the
+  // row, and that retraction is BEST-EFFORT — if it failed, `ripple_status` is
+  // still blank and the sync would happily rewrite fresh content into a row that
+  // is supposed to be dead.
+  const sheetVisibleFieldSent =
+    description !== undefined ||
+    hashtags !== undefined ||
+    videoId !== undefined ||
+    postToAccountIds !== undefined;
+  let handoffSheetStale: { kind?: string; error?: string } | undefined;
+  if (
+    sheetVisibleFieldSent &&
+    updated.publishHandoff != null &&
+    updated.status !== "CANCELLED" &&
+    updated.videoId != null &&
+    !reHoldForApproval
+  ) {
+    const synced = await syncStaffSheetRow(id, updated.publishHandoff);
+    if (!synced.ok) handoffSheetStale = { kind: synced.kind, error: synced.error };
+  }
+
   if (videoId !== undefined) {
     await syncReviewLinkForPostSafe(id);
     const linkRow = await prisma.scheduledPost.findUnique({
@@ -4567,6 +4654,7 @@ async function patchHandler(
     return NextResponse.json({
       ...updated,
       ...REVIEW_LINK_RAW_COLUMNS,
+      ...(handoffSheetStale ? { handoffSheetStale } : {}),
       reviewLink: linkRow
         ? buildReviewLinkSurface({
             videoId: linkRow.videoId,
@@ -4580,7 +4668,11 @@ async function patchHandler(
     });
   }
 
-  return NextResponse.json({ ...updated, ...REVIEW_LINK_RAW_COLUMNS });
+  return NextResponse.json({
+    ...updated,
+    ...REVIEW_LINK_RAW_COLUMNS,
+    ...(handoffSheetStale ? { handoffSheetStale } : {}),
+  });
 }
 
 /**
