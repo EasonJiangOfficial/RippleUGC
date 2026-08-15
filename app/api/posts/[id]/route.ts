@@ -52,8 +52,10 @@ import type { PlanTier } from "@/lib/plan-tiers";
 import {
   isScheduleCreditsRefusedError,
   premiumPostChargeState,
+  reconcilePremiumPostCharge,
   recordScheduledPostPublishable,
   refundUnplaceableScheduledPost,
+  type PremiumPostReconciliation,
 } from "@/lib/scheduling/hooks";
 import type { ScheduleIntent } from "@/lib/scheduling/types";
 import {
@@ -2776,6 +2778,13 @@ async function patchHandler(
   // `effectiveScheduledAt` is the time actually written + used for the publish-job
   // re-enqueue: the SNAPPED grid slot for a managed row, else the raw client time.
   let updated: ScheduledPost;
+  // ⛳ WHAT ACTUALLY MOVED, FOR THE UI. Owner: *"make it obvious in the UI,
+  // refund or charge more"*. Silent money movement is the thing he is objecting
+  // to, so the response carries the real figures rather than leaving the client
+  // to re-derive them from a target count it would have to guess the price of.
+  // Declared at handler scope because the money moves inside the retarget
+  // transaction and is reported at the response, ~1,900 lines apart.
+  let creditsAdjustment: PremiumPostReconciliation | undefined;
   let effectiveScheduledAt: Date | undefined = newDate;
   // The accounts-retarget path (postToAccountIds present) folds its parent write
   // INTO the FOR UPDATE transaction below (so the row lock covers the parent
@@ -3160,6 +3169,16 @@ async function patchHandler(
     // FOR UPDATE lock), so no target is mid-publish; (3) additionally covers the
     // retry-target path, which flips a single target to PUBLISHING WITHOUT
     // touching the parent status.
+    // Resolved BEFORE the transaction: `requestEffectivePlan` reads the owner
+    // row through the global client, and a read on a second connection inside an
+    // open `FOR UPDATE` transaction is exactly how this path would deadlock.
+    //
+    // Only for a post on the partner rail — the same reason the reconcile itself
+    // is gated below. An ordinary retarget must not pay for an owner read it has
+    // no use for.
+    const retargetPlan = effectivePremiumRail
+      ? await requestEffectivePlan()
+      : null;
     const retarget = await prisma.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT "id" FROM "ScheduledPost" WHERE "id" = ${id} FOR UPDATE`;
       const locked = await tx.scheduledPost.findUnique({
@@ -3215,10 +3234,81 @@ async function patchHandler(
       }
       await tx.postTarget.deleteMany({ where: { scheduledPostId: id } });
       await tx.postTarget.createMany({ data: targetRows });
-      return { ok: true as const, row };
+
+      // ⛳ THE PLATFORM SET IS THE PRICE (owner, 2026-08-15). `PREMIUM_POST` is
+      // 0.5 credits PER TARGET and the charge falls at schedule time, so the
+      // amount billed is a function of the platform set at that instant. Change
+      // the set afterwards and the charge is stale: a creator who dropped a
+      // platform kept paying for a post that will never happen, and one who
+      // added a platform got it for free. Nothing on this path touched the
+      // ledger before today — the retarget block only reshaped `PostTarget` rows
+      // and re-armed the job.
+      //
+      // INSIDE the transaction, and AFTER the swap, on purpose: `reconcile…`
+      // prices what the row NOW says, and a refused debit throws, which rolls
+      // the swap back with it. Charging outside would leave a post carrying
+      // three platforms it paid for two of.
+      //
+      // The `liveTargets` guard above has already refused the whole request if
+      // ANY target is PUBLISHING/PUBLISHED, so published work can never be
+      // refunded here.
+      //
+      // ⛳ AND IT COSTS AN ORDINARY POST NOTHING. `premiumRail === false` implies
+      // this post has NO `PREMIUM_POST` debit to reconcile against, by
+      // construction: the charge only falls when the destination resolves to
+      // EXTERNAL_SHEET (which requires the column), and the column can only be
+      // turned back off while `railLocked` is false — i.e. on a row that was
+      // never enqueued and never handed off, so never charged. Skipping keeps
+      // the two ledger reads off the free rail's hot path entirely.
+      // ⚠️ IF THE true → false FLIP IS EVER UNLOCKED FOR A CHARGED ROW, that
+      // path must run its own reconcile (with `onPremiumRail: false`) rather
+      // than relying on a later retarget to notice — this gate will not see it.
+      const money = row.premiumRail
+        ? await reconcilePremiumPostCharge({
+        tx,
+        userId: userId!,
+        plan: retargetPlan,
+        postId: id,
+        targetCount: targetRows.length,
+        // From the LOCKED row, never the request: a retarget must not move a
+        // post between rails as a side effect of changing its platforms.
+        onPremiumRail: row.premiumRail,
+        // `ScheduleOrigin` has no RETARGET member and `lib/scheduling/types.ts`
+        // is another unit's file, so this reuses the origin a retarget genuinely
+        // has — it arrived on the creator API. The memo carries the specifics.
+        origin: "CREATOR_API",
+          })
+        : { charged: 0, refunded: 0, netCredits: 0 };
+      return { ok: true as const, row, money };
+    }).catch((err: unknown) => {
+      // Same shape as the release-from-hold block below: a credits refusal is a
+      // 402 with the buy-top-ups numbers, never a 500 and never a silent drop of
+      // the platform the creator asked for.
+      if (isScheduleCreditsRefusedError(err)) {
+        return { ok: false as const, reason: "credits" as const, err };
+      }
+      throw err;
     });
 
     if (!retarget.ok) {
+      // ⛳ CANNOT AFFORD THE PLATFORM THEY JUST ADDED — REFUSE, never silently
+      // drop it and never go negative. Owner spec Q6's shape, and the same body
+      // the release-from-hold 402 sends, so one client branch renders both.
+      // The transaction rolled back, so the target set is untouched and the
+      // request is simply retryable after a top-up.
+      if (retarget.reason === "credits") {
+        return NextResponse.json(
+          {
+            error: retarget.err.message,
+            reason: retarget.err.reason,
+            requiredCredits: retarget.err.requiredCredits,
+            balanceCredits: retarget.err.balanceCredits,
+            shortfallCredits: retarget.err.shortfallCredits,
+            buyCreditsUrl: "/pricing",
+          },
+          { status: 402 },
+        );
+      }
       if (retarget.reason === "gone") {
         return NextResponse.json({ error: "Not found" }, { status: 404 });
       }
@@ -3262,6 +3352,9 @@ async function patchHandler(
     // above (folded under the FOR UPDATE lock). Adopt its returned row as
     // `updated` for the rest of the handler.
     updated = retarget.row;
+    if (retarget.money.charged > 0 || retarget.money.refunded > 0) {
+      creditsAdjustment = retarget.money;
+    }
 
     // C2 — re-arm publication after the target set changed. A retarget on a
     // SCHEDULED post left the queued publish job pointing at target rows that no
@@ -4655,6 +4748,7 @@ async function patchHandler(
       ...updated,
       ...REVIEW_LINK_RAW_COLUMNS,
       ...(handoffSheetStale ? { handoffSheetStale } : {}),
+      ...(creditsAdjustment ? { creditsAdjustment } : {}),
       reviewLink: linkRow
         ? buildReviewLinkSurface({
             videoId: linkRow.videoId,
@@ -4672,6 +4766,7 @@ async function patchHandler(
     ...updated,
     ...REVIEW_LINK_RAW_COLUMNS,
     ...(handoffSheetStale ? { handoffSheetStale } : {}),
+    ...(creditsAdjustment ? { creditsAdjustment } : {}),
   });
 }
 
