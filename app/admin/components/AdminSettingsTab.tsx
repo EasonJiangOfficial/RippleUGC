@@ -21,6 +21,7 @@ import {
   X,
   Send,
   CalendarClock,
+  ShieldCheck,
 } from "lucide-react";
 import {
   SettingField,
@@ -30,6 +31,7 @@ import {
 import { AdminSectionHeader } from "./AdminSectionHeader";
 import { AdminToggle } from "./AdminPrimitives";
 import { DiscordTrendingFeedSettings } from "@/components/alerts/DiscordTrendingFeedSettings";
+import { AdminDiscordHealthCard } from "./AdminDiscordHealthCard";
 import { ToastProvider } from "@/lib/toast-context";
 import { ToastWrapper } from "@/components/ui/ToastWrapper";
 
@@ -1045,6 +1047,17 @@ export default function AdminSettingsTab({
               </p>
             </SettingsGroup>
 
+            <SettingsGroup
+              icon={ShieldCheck}
+              iconBg="bg-[var(--surface-secondary)]"
+              iconColor="text-themed-muted"
+              title="Discord health"
+              hint="Live, read-only checks against Ripple's own Discord server"
+              className="lg:col-span-2"
+            >
+              <AdminDiscordHealthCard />
+            </SettingsGroup>
+
             <div className="lg:col-span-2">
               {/* DiscordTrendingFeedSettings calls useToast(), and app/admin has
                   no ToastProvider ancestor (AppLayout — which mounts one — is
@@ -1056,7 +1069,6 @@ export default function AdminSettingsTab({
                   title="Platform trending feed (Ripple's own Discord)"
                   description="Automatically post trending videos into a channel in Ripple's own Discord server. Off by default: nothing posts until you turn it on below. The kill switch above still gates every send."
                   notConnectedMessage="Set the platform Discord bot's env vars to enable."
-                  lazy
                 />
                 <ToastWrapper />
               </ToastProvider>
