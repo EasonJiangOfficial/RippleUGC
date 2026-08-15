@@ -47,6 +47,7 @@ import { Zap } from "lucide-react";
 
 import { Button } from "@/components/ui/Button";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
+import { BoostedMark } from "@/components/posts/BoostedMark";
 
 export interface BoostPreviewWire {
   available: boolean;
@@ -176,14 +177,7 @@ export function BoostCampaignPanel({
             <h2 className="text-heading-3 text-themed">
               {preview.boosted ? "Boosted" : "Normal posting"}
             </h2>
-            {preview.boosted && (
-              <span
-                data-testid="boost-badge"
-                className="shrink-0 rounded-sm border border-current px-1.5 py-0.5 font-mono text-micro uppercase text-[var(--link)]"
-              >
-                Boosted
-              </span>
-            )}
+            {preview.boosted && <BoostedMark />}
           </div>
           <p className="mt-1.5 text-body-sm text-themed-muted">
             {preview.boosted
@@ -336,9 +330,12 @@ export function BoostCampaignPanel({
           {confirming === "off" ? (
             <div className="space-y-3">
               <p data-testid="unboost-confirm-copy" className="text-body-sm text-themed">
-                Turning boosting off stops every future charge. The month you have
-                already paid for is not refunded, and this campaign keeps running
-                on the partner rail until it ends.
+                Turning boosting off switches new posts back to normal API
+                posting right away. Anything the partner has already picked up
+                keeps going out on their rail as scheduled; nothing is pulled
+                back. Your connected accounts stay connected, nothing is
+                disconnected. The month you have already paid for is not
+                refunded.
               </p>
               <div className="flex flex-wrap gap-2">
                 <Button

@@ -167,14 +167,25 @@ describe("⛔ A PAID BOOST IS TWO-STEP — one stray tap is not 50 credits", () 
 });
 
 describe("turning boosting OFF", () => {
-  it("is two-step and states the no-refund rule where it is actionable", async () => {
+  // 2026-08-14: the copy this asserts on was rewritten. It used to say the
+  // campaign "keeps running on the partner rail until it ends" — which read
+  // as though the WHOLE campaign stayed boosted for the rest of the period.
+  // The driver (`unboostCampaign`, lib/plan/boosted-campaign-billing.ts)
+  // actually flips `fulfilment` to NORMAL immediately: only posts ALREADY
+  // handed off to the partner are unaffected, new/pending posts re-resolve
+  // to the free API rail right away. See that module's "WHAT HAPPENS TO
+  // PREMIUM POSTS ALREADY SCHEDULED" section. The connected-account claim is
+  // asserted against `lib/plan/__tests__/boosted-unboost-leaves-accounts-alone.test.ts`,
+  // which proves the driver performs no ConnectedAccount write at all.
+  it("is two-step and tells the creator what happens to posting, accounts, and the charge", async () => {
     mountWith(preview({ boosted: true, activeCount: 1, boostedAt: "2026-07-01T00:00:00.000Z" }));
 
     fireEvent.click(await screen.findByRole("button", { name: /Turn boosting off/i }));
 
     const confirm = await screen.findByTestId("unboost-confirm-copy");
     expect(confirm.textContent).toMatch(/not refunded/i);
-    expect(confirm.textContent).toMatch(/stops every future charge/i);
+    expect(confirm.textContent).toMatch(/normal API posting/i);
+    expect(confirm.textContent).toMatch(/connected accounts stay connected/i);
     expect(fetchMock.mock.calls.filter((c) => c[1]?.method === "DELETE")).toHaveLength(0);
   });
 
@@ -193,7 +204,9 @@ describe("turning boosting OFF", () => {
   it("a boosted campaign says so, and since when", async () => {
     mountWith(preview({ boosted: true, activeCount: 1, boostedAt: "2026-07-01T00:00:00.000Z" }));
 
-    expect(await screen.findByTestId("boost-badge")).toBeTruthy();
+    // The shared BoostedMark component (components/posts/BoostedMark.tsx) —
+    // one visual treatment for "boosted", not a second badge invented here.
+    expect(await screen.findByTestId("boosted-mark")).toBeTruthy();
     expect(screen.getByText(/Boosted since Jul 1, 2026/)).toBeTruthy();
   });
 });
