@@ -47,13 +47,34 @@ export const DISCORD_PROVISIONING_ENV_VARS = [
 ] as const;
 
 /**
- * Public invite fallback. This exact link is already hard-coded in
- * `components/layout/JoinDiscordCard.tsx`; it is lifted here so the gate's
- * "join first" message and the sidebar card cannot drift apart, and so an
- * operator can override it with DISCORD_COMMUNITY_INVITE_URL when the invite
- * is rotated without a redeploy.
+ * Public invite FALLBACK. `components/layout/JoinDiscordCard.tsx` imports this
+ * exact constant (it is a client component and cannot read process.env), so the
+ * gate's "join first" message and the sidebar card cannot drift apart, and an
+ * operator can override it with DISCORD_COMMUNITY_INVITE_URL when the invite is
+ * rotated without a redeploy.
+ *
+ * ⚠️ A LITERAL IN THE CODE IS THE WORST PLACE FOR THIS VALUE, AND 2026-08-15
+ * PROVED IT. The previous default, `https://discord.gg/KCC4QztBh`, was DEAD —
+ * Discord answered its public invite endpoint with code 50270 "Invite is
+ * expired". DISCORD_COMMUNITY_INVITE_URL was unset in development AND absent
+ * from production, so every environment fell back to this constant, and joining
+ * Discord is MANDATORY onboarding for every creator
+ * (`lib/creator/onboarding-roadmap-shared.ts`). Every new creator was sent to a
+ * dead link and could not finish onboarding. Nothing in the product noticed,
+ * because nothing ever asked Discord whether the link still worked.
+ *
+ * Two things came out of that and BOTH must survive:
+ *   1. this value is a fallback of last resort — set DISCORD_COMMUNITY_INVITE_URL
+ *      so the link can be rotated without a deploy; and
+ *   2. `lib/discord/health.ts` now RESOLVES this link against Discord's public
+ *      invite endpoint on every health run, so a dead (or wrong-server) invite
+ *      is a red row instead of a silent onboarding outage.
+ *
+ * The current value was minted by the owner with Expire after: Never and Max
+ * uses: No limit, and verified live on 2026-08-15: it resolves to "RippleUGC",
+ * guild id 1521288715736055808, with `expires_at: null`.
  */
-export const DEFAULT_DISCORD_COMMUNITY_INVITE_URL = "https://discord.gg/KCC4QztBh";
+export const DEFAULT_DISCORD_COMMUNITY_INVITE_URL = "https://discord.gg/yPn8EYmjAu";
 
 export interface DiscordMembershipConfig {
   readonly botToken: string;

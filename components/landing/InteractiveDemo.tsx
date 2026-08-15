@@ -959,6 +959,10 @@ export function InteractiveDemo({ mouseX = 0, mouseY = 0, onHoverChange }: Inter
           <div className="w-10 md:w-[140px] shrink-0 bg-[var(--surface)] border-r border-[var(--hairline)] flex flex-col py-2 md:py-3 px-1 md:px-2">
             {/* Logo */}
             <div className="px-1 md:px-2 mb-3 md:mb-4 flex justify-center md:justify-start">
+              {/* Black lockup, no dark: swap — deliberate. This component has exactly
+                  one consumer (app/page.tsx), and that page force-lights itself on
+                  mount, so --surface here is always the Day value (#FFFFFF). A swap
+                  would put the white lockup on white. */}
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img src="/logo-black.webp" alt="RippleUGC logo" className="hidden md:block h-5" />
               <div className="md:hidden w-5 h-5 bg-[var(--accent-fill)] flex items-center justify-center">

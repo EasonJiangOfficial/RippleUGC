@@ -162,6 +162,13 @@ describe("canCreatePost — the trial budget counts the IN-FLIGHT commitment", (
     const tx = {
       $executeRaw: executeRaw,
       scheduledPost: { count: vi.fn().mockResolvedValue(0) },
+      // The trial WINDOW (`User.creatorTrialGrantedAt`, lib/trial-posts.ts) is
+      // read on the SAME client as the count, so the two see one snapshot —
+      // which is the whole point of taking the lock. The double has to provide
+      // it or the locked read cannot run at all.
+      user: {
+        findUnique: vi.fn().mockResolvedValue({ creatorTrialGrantedAt: null }),
+      },
     };
     (prismaMock as Record<string, unknown>).$transaction = vi.fn(
       async (fn: (t: unknown) => Promise<unknown>) => fn(tx),

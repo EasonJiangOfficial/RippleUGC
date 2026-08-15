@@ -68,8 +68,17 @@ vi.mock("@/lib/admin/use-admin-impersonation", () => ({
 }));
 
 import { SidebarContent } from "@/components/layout/Sidebar";
+import { DEFAULT_DISCORD_COMMUNITY_INVITE_URL } from "@/lib/discord/community-config";
 
-const DISCORD_URL = "https://discord.gg/KCC4QztBh";
+// ⚠️ IMPORTED, NOT RE-TYPED (2026-08-15). This used to be a third hardcoded
+// copy of the invite string, and it went stale the moment the invite was
+// rotated: the previous literal (https://discord.gg/KCC4QztBh) had EXPIRED —
+// Discord answered code 50270 — and this assertion was pinning the card to the
+// dead link. lib/discord/community-config.ts is the one source of truth, and
+// asserting against it means a rotation can never leave this test defending a
+// value nobody serves any more. `lib/discord/health.ts` now resolves that
+// constant against Discord's public invite endpoint on every health run.
+const DISCORD_URL = DEFAULT_DISCORD_COMMUNITY_INVITE_URL;
 const DISMISS_KEY = "ripple:joinDiscordDismissed";
 
 const fetchMock = vi.fn((_url: RequestInfo | URL, _init?: RequestInit) =>

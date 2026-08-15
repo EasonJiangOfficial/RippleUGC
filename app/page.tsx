@@ -1397,6 +1397,11 @@ export default function LandingPage() {
             : "bg-transparent border-b border-transparent"
         }`}
       >
+        {/* Black lockup with NO dark: swap is correct here: this page force-lights
+            itself on mount (see "Force light mode on landing page" above), so the
+            nav never sits on a dark ground. Adding `dark:hidden` + `hidden dark:block`
+            would render the WHITE lockup on the light nav — invisible. If the
+            force-light effect is ever removed, both logos on this page need the swap. */}
         {/* eslint-disable-next-line @next/next/no-img-element */}
         <img src="/logo-black.webp" alt="RippleUGC logo" className="h-7 w-auto" width={1353} height={341} />
 

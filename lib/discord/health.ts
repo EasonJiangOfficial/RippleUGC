@@ -26,12 +26,31 @@
  *    be reported as a failure of the thing it was going to check: "we could
  *    not tell" and "it is broken" send an operator to two different places.
  *
+ * ═══ 4. ONLY DISCORD MAY SET `fail` ════════════════════════════════════════
+ * A row is `fail` ONLY when Discord gave a DEFINITIVE, REPRODUCIBLE answer —
+ * 401, 403, a 404 that genuinely means "not a member" / "no such thing" — or
+ * when a configured value is provably wrong without asking anybody (not a
+ * snowflake, a role position that is not above). Anything where we did not get
+ * a clear answer — a network error, DNS, a timeout, a 5xx, a 429, an aborted
+ * request — is `unknown`, and its fix says RE-RUN and NEVER names an
+ * environment variable.
+ *
+ * This is not pedantry. On 2026-08-14 an operator was told their bot token was
+ * dead when Discord had simply not answered; they pushed back ("I swear it
+ * still works"), and had they believed the panel they would have regenerated a
+ * WORKING credential and caused a real outage. A panel that says "your config
+ * is broken" when the truth is "Discord did not answer" sends the person who
+ * trusts it to break something that was fine. `isDefinitive()` below is the one
+ * place that judgement is made.
+ *
  * ═══ RATE LIMITS ═══════════════════════════════════════════════════════════
  * This runs on a click, not on a schedule, and it is deliberately frugal: ONE
  * call for every role question (the guild roles list answers "does it exist",
  * "what is it called" and "is the bot above it" together), ONE for the bot's
  * own member record (which also infers the SERVER MEMBERS intent), and one per
- * configured category. Seven requests at the absolute maximum, and the run
+ * configured category, and ONE UNAUTHENTICATED public read of the community
+ * invite (which needs no token, so it runs even when everything above it
+ * could not). Eight requests at the absolute maximum, and the run
  * SHORT-CIRCUITS the moment a prerequisite fails — an invalid token or a guild
  * the bot is not in makes every downstream call pointless, so they are not
  * made. If Discord does answer 429, `rateLimited` is set and the affected rows
@@ -46,10 +65,16 @@ import {
   fetchGuildMember,
   fetchGuildRoles,
   CHANNEL_TYPE_GUILD_CATEGORY,
+  DISCORD_API,
   type DiscordFailure,
   type DiscordRole,
 } from "./rest";
-import { isSnowflake, parseSnowflakeList } from "./community-config";
+import {
+  DEFAULT_DISCORD_COMMUNITY_INVITE_URL,
+  isSnowflake,
+  parseSnowflakeList,
+} from "./community-config";
+import { httpRequest, MessagingApiError } from "@/lib/messaging/http";
 
 export type DiscordCheckState = "pass" | "fail" | "unknown";
 
@@ -161,11 +186,172 @@ function describeFailure(failure: DiscordFailure): string {
     case "not_found":
       return "Discord answered 404.";
     default:
+      // BOTH of these are outages, not answers. The status-bearing form is a
+      // 5xx (Discord's own server erred); the status-less form is a thrown
+      // network error — DNS, connection refused, a timeout, an abort — where
+      // the request may never have reached Discord at all. Neither says
+      // anything whatsoever about this deployment's configuration, and the
+      // copy says so, because a message like "Discord could not be reached"
+      // sitting on a red row still reads as "something here is broken".
       return failure.status === undefined
-        ? "Discord could not be reached."
-        : `Discord answered ${failure.status}.`;
+        ? "Discord could not be reached at all (network error, DNS failure, timeout or abort). The request got no answer, so this says nothing about the setting it was checking."
+        : `Discord answered ${failure.status}, which is an error on Discord's side, not an answer about this setting.`;
   }
 }
+
+/**
+ * ⚖️ DID DISCORD ACTUALLY ANSWER THE QUESTION? The single judgement that
+ * decides whether a row may read `fail`.
+ *
+ * TRUE only for a definitive, reproducible answer FROM Discord:
+ *   401 unauthorized — the token really is rejected,
+ *   403 forbidden    — the permission or intent really is missing,
+ *   404 not_found    — the thing really is not visible to this bot.
+ *
+ * FALSE for `rate_limited` (429) and for EVERY `unavailable` — a 5xx, a DNS
+ * failure, a refused connection, a timeout, an abort, or a response body that
+ * did not parse. `unavailable` deliberately covers both "a definite 5xx" and
+ * "a thrown network error" (see lib/discord/rest.ts), and NEITHER is an answer
+ * about configuration. Calling one of those a failure sends an operator to
+ * change a setting that was correct — which is the exact mistake this whole
+ * module exists to stop.
+ */
+function isDefinitive(failure: DiscordFailure): boolean {
+  return (
+    failure.kind === "unauthorized" ||
+    failure.kind === "forbidden" ||
+    failure.kind === "not_found"
+  );
+}
+
+/**
+ * The fix for a row we could not answer. It says RE-RUN and it names NO
+ * environment variable, on purpose: a "check your configuration" fix attached
+ * to a transient outage is worse than a vague one, because it is actionable
+ * and wrong.
+ */
+const RETRY_FIX =
+  "Re-run in a moment. Nothing is known to be misconfigured from this row — do not change any setting because of it.";
+
+// ─────────────────────────────────────────────────────────────────────────
+// ─── THE COMMUNITY INVITE ────────────────────────────────────────────────
+// ─────────────────────────────────────────────────────────────────────────
+//
+// ═══ WHY A HEALTH CHECK FOR A LINK ══════════════════════════════════════
+// On 2026-08-15 the invite baked into this repo — https://discord.gg/KCC4QztBh
+// — was DEAD (Discord: code 50270, "Invite is expired"). DISCORD_COMMUNITY_
+// INVITE_URL was unset in development AND absent from production, so every
+// environment served that default. Joining Discord is MANDATORY onboarding for
+// every creator, so every new creator was sent to an expired link and could not
+// finish onboarding. Nothing anywhere in the product noticed, because nothing
+// ever asked Discord whether the link still worked.
+//
+// A link is not configuration you can verify by reading it. `discord.gg/xxxx`
+// looks identical whether it is alive, expired, revoked, or pointing at
+// somebody else's server. The ONLY way to know is to resolve it.
+
+/** Discord JSON error codes this check has to tell apart. */
+const DISCORD_ERROR_UNKNOWN_INVITE = 10006;
+const DISCORD_ERROR_INVITE_EXPIRED = 50270;
+
+/** The public invite payload, narrowed to the fields this check reads. */
+interface DiscordPublicInvite {
+  readonly code?: string;
+  readonly guild?: { readonly id?: string; readonly name?: string };
+  /** ISO timestamp, or null for an invite that never expires. */
+  readonly expires_at?: string | null;
+  readonly approximate_member_count?: number;
+  readonly approximate_presence_count?: number;
+}
+
+type InviteProbe =
+  /** Discord resolved it. Whether it is OUR server is a separate question. */
+  | { readonly kind: "resolved"; readonly invite: DiscordPublicInvite }
+  /** Discord said, definitively, that this invite does not work. */
+  | { readonly kind: "gone"; readonly errorCode: number | null }
+  /** No definitive answer. NEVER a failure — see isDefinitive() above. */
+  | { readonly kind: "unknown"; readonly why: string; readonly rateLimited?: boolean };
+
+/**
+ * Pull the invite code out of whatever an operator pasted into
+ * DISCORD_COMMUNITY_INVITE_URL. Accepts the three forms Discord's own UI
+ * produces — `discord.gg/CODE`, `discord.com/invite/CODE`,
+ * `discordapp.com/invite/CODE` — with or without a scheme, a `www.`, a query
+ * string, a fragment or a trailing slash.
+ *
+ * Returns null for anything else, and that null is a genuine FAILURE rather
+ * than a "cannot tell": a string with no invite code in it can never resolve,
+ * and no amount of re-running will change that. The host is matched strictly
+ * (only at the start of the string, after `//`, or after a `.` of a subdomain)
+ * so `https://example.com/discord.gg/abc` does not read as a Discord invite.
+ */
+export function parseDiscordInviteCode(url: string): string | null {
+  const withoutQuery = url.trim().split(/[?#]/)[0]!.replace(/\/+$/, "");
+  const match =
+    /(?:^|\/\/|\.)(?:discord\.gg|discord(?:app)?\.com\/invite)\/([A-Za-z0-9-]{1,64})$/.exec(
+      withoutQuery,
+    );
+  return match ? match[1]! : null;
+}
+
+/** Discord's numeric JSON error code from an error body, when there is one. */
+function discordErrorCode(body: unknown): number | null {
+  const code =
+    typeof body === "object" && body !== null ? (body as { code?: unknown }).code : undefined;
+  return typeof code === "number" ? code : null;
+}
+
+/**
+ * GET /invites/{code}?with_counts=true — **UNAUTHENTICATED**.
+ *
+ * ⚠️ NO BOT TOKEN IS SENT, DELIBERATELY. This is Discord's public invite
+ * endpoint: it is exactly what a browser hits when a creator clicks the link,
+ * so an unauthenticated read is the only probe that answers the question the
+ * creator will actually ask. It is read-only, it touches no guild state, and it
+ * needs no permission — which is also why it is the one check that still runs
+ * when the token is missing or the bot is not in the server.
+ */
+async function probeDiscordInvite(code: string): Promise<InviteProbe> {
+  try {
+    const invite = await httpRequest<DiscordPublicInvite>(
+      `${DISCORD_API}/invites/${encodeURIComponent(code)}?with_counts=true`,
+      { method: "GET" },
+    );
+    if (!invite || typeof invite !== "object") {
+      return { kind: "unknown", why: "Discord answered, but not with an invite." };
+    }
+    return { kind: "resolved", invite };
+  } catch (err) {
+    if (err instanceof MessagingApiError) {
+      const errorCode = discordErrorCode(err.body);
+      // The two DEFINITIVE verdicts, plus a bare 404 (no such invite).
+      if (
+        errorCode === DISCORD_ERROR_INVITE_EXPIRED ||
+        errorCode === DISCORD_ERROR_UNKNOWN_INVITE ||
+        err.status === 404
+      ) {
+        return { kind: "gone", errorCode };
+      }
+      if (err.status === 429) {
+        return { kind: "unknown", why: "Discord rate limited this check.", rateLimited: true };
+      }
+      // Everything else — a 5xx, or a thrown network error (which httpRequest
+      // wraps with NO status) — is an outage, not a verdict on the invite.
+      return {
+        kind: "unknown",
+        why:
+          err.status === undefined
+            ? "Discord could not be reached at all (network error, DNS failure, timeout or abort)."
+            : `Discord answered ${err.status}, which is an error on Discord's side, not a verdict on the invite.`,
+      };
+    }
+    return { kind: "unknown", why: "Discord could not be reached at all." };
+  }
+}
+
+/** What a human does about a bad invite. Every non-pass invite row carries it. */
+const INVITE_FIX =
+  "In Discord: right-click the channel, Invite People, Edit invite link, set Expire after: Never and Max uses: No limit, copy the link, then set DISCORD_COMMUNITY_INVITE_URL to it and re-run. The invite built into the code (DEFAULT_DISCORD_COMMUNITY_INVITE_URL in lib/discord/community-config.ts) is a FALLBACK ONLY and must not be relied on: rotating it needs a deploy, and when it dies every creator's mandatory Discord onboarding step dies with it.";
 
 export async function runDiscordHealthChecks(): Promise<DiscordHealthReport> {
   const checks: DiscordHealthCheck[] = [];
@@ -258,21 +444,28 @@ export async function runDiscordHealthChecks(): Promise<DiscordHealthReport> {
       });
     } else {
       note(guild.failure);
-      const limited = guild.failure.kind === "rate_limited";
+      // ⚠️ ONLY A DEFINITIVE ANSWER MAY FAIL THIS ROW. This used to read
+      // `state: limited ? "unknown" : "fail"`, so a 5xx or a thrown network
+      // error — anything that is not a 429 — was reported as a broken server
+      // configuration with the fix "Check the bot's access to this server in
+      // Discord". Discord being down is not the operator's access being wrong.
+      const definitive = isDefinitive(guild.failure);
       checks.push({
         id: "guild-membership",
         label: "Bot is a member of the configured server",
-        state: limited ? "unknown" : "fail",
-        detail: limited
-          ? describeFailure(guild.failure)
-          : guild.failure.kind === "not_found"
+        state: definitive ? "fail" : "unknown",
+        detail:
+          guild.failure.kind === "not_found"
             ? `Discord answered 404 Unknown Guild for ${guildId}. That means THE BOT IS NOT IN THIS SERVER. It does NOT mean the id is wrong: a bot token can only see servers it has been invited to, so a perfectly correct id answers 404 until the bot is added.`
-            : describeFailure(guild.failure),
-        fix: limited
-          ? "Re-run in a moment."
-          : guild.failure.kind === "not_found"
+            : definitive
+              ? describeFailure(guild.failure)
+              : `Could not tell. ${describeFailure(guild.failure)}`,
+        fix:
+          guild.failure.kind === "not_found"
             ? "Invite the bot to the server with an OAuth2 URL using the bot and applications.commands scopes, then re-run. Do not change the server id."
-            : "Check the bot's access to this server in Discord, then re-run.",
+            : definitive
+              ? "Check the bot's access to this server in Discord, then re-run."
+              : RETRY_FIX,
       });
     }
   }
@@ -577,13 +770,19 @@ export async function runDiscordHealthChecks(): Promise<DiscordHealthReport> {
       return;
     }
     note(result.failure);
-    if (result.failure.kind === "rate_limited") {
+    // ⚠️ ONLY A DEFINITIVE ANSWER MAY FAIL THIS ROW. This used to special-case
+    // 429 alone and fail everything else, so a 5xx or a thrown network error
+    // produced a red row reading "Discord could not be reached" with the fix
+    // "Check DISCORD_EDITOR_CATEGORY_ID, and confirm the category still exists
+    // in this server" — a transient outage dressed up as a wrong env var, sent
+    // to an operator who would then go and change a correct value.
+    if (!isDefinitive(result.failure)) {
       checks.push({
         id: spec.id,
         label,
         state: "unknown",
-        detail: describeFailure(result.failure),
-        fix: "Re-run in a moment.",
+        detail: `Could not tell. ${describeFailure(result.failure)}`,
+        fix: RETRY_FIX,
       });
       return;
     }
@@ -603,6 +802,110 @@ export async function runDiscordHealthChecks(): Promise<DiscordHealthReport> {
           : `Check ${spec.envVar}, and confirm the category still exists in this server.`,
     });
   });
+
+  // ── 9. THE COMMUNITY INVITE ─────────────────────────────────────────────
+  //
+  // Unauthenticated, so it runs no matter what happened above: a dead invite
+  // takes creator onboarding down even when the bot, the guild and every
+  // category are perfect.
+  const inviteFromEnv = env("DISCORD_COMMUNITY_INVITE_URL");
+  const inviteUrl = inviteFromEnv ?? DEFAULT_DISCORD_COMMUNITY_INVITE_URL;
+  // ⚠️ WHICH SOURCE WAS READ IS PART OF THE ANSWER. "It works on my machine"
+  // here is entirely a question of whether this environment has the env var or
+  // fell back to the literal in the source, and the row says which, every time.
+  const inviteSource =
+    inviteFromEnv !== null
+      ? "This link comes from DISCORD_COMMUNITY_INVITE_URL."
+      : "This link comes from the built-in default in lib/discord/community-config.ts — DISCORD_COMMUNITY_INVITE_URL is NOT set in this environment.";
+  const inviteCode = parseDiscordInviteCode(inviteUrl);
+  const inviteId = "community-invite";
+  const inviteLabel = "Community invite link works and leads to this server";
+
+  if (inviteCode === null) {
+    checks.push({
+      id: inviteId,
+      label: inviteLabel,
+      state: "fail",
+      detail: `${inviteSource} "${inviteUrl}" holds no Discord invite code, so it can never resolve and nobody can join through it.`,
+      fix: INVITE_FIX,
+    });
+  } else {
+    const probe = await probeDiscordInvite(inviteCode);
+    if (probe.kind === "unknown") {
+      if (probe.rateLimited) rateLimited = true;
+      checks.push({
+        id: inviteId,
+        label: inviteLabel,
+        state: "unknown",
+        detail: `${inviteSource} Could not tell whether the invite still works. ${probe.why}`,
+        fix: RETRY_FIX,
+      });
+    } else if (probe.kind === "gone") {
+      const expired = probe.errorCode === DISCORD_ERROR_INVITE_EXPIRED;
+      checks.push({
+        id: inviteId,
+        label: inviteLabel,
+        state: "fail",
+        detail: expired
+          ? `${inviteSource} Discord answered code 50270: THE INVITE IS EXPIRED. Every creator sent to it right now hits a dead link, and joining Discord is a MANDATORY onboarding step, so they cannot finish onboarding at all.`
+          : `${inviteSource} Discord does not recognise this invite${probe.errorCode === DISCORD_ERROR_UNKNOWN_INVITE ? " (code 10006, Unknown Invite)" : ""} — it was deleted, revoked, or never existed. Every creator sent to it hits a dead link, and joining Discord is a MANDATORY onboarding step.`,
+        fix: INVITE_FIX,
+      });
+    } else {
+      const invitedGuildId =
+        typeof probe.invite.guild?.id === "string" ? probe.invite.guild.id : null;
+      const guildName = probe.invite.guild?.name ?? "an unnamed server";
+      const members =
+        typeof probe.invite.approximate_member_count === "number"
+          ? `${probe.invite.approximate_member_count} members`
+          : "an unknown number of members";
+      const online =
+        typeof probe.invite.approximate_presence_count === "number"
+          ? `, ${probe.invite.approximate_presence_count} online`
+          : "";
+      const expiry = probe.invite.expires_at
+        ? ` ⚠️ It EXPIRES on ${probe.invite.expires_at} and onboarding breaks the moment it does — re-mint it with Expire after: Never.`
+        : " It never expires.";
+
+      if (guildId === null || !isSnowflake(guildId)) {
+        checks.push({
+          id: inviteId,
+          label: inviteLabel,
+          state: "unknown",
+          detail: `${inviteSource} The invite resolves to "${guildName}" (${invitedGuildId ?? "no server id"}, ${members}${online}), but DISCORD_COMMUNITY_GUILD_ID is not a usable server id in this environment, so there is nothing to check it against.${expiry}`,
+          fix: "Set DISCORD_COMMUNITY_GUILD_ID to the numeric server id, then re-run. Until then this row can only say the link resolves, not that it leads anywhere useful.",
+        });
+      } else if (invitedGuildId === null) {
+        checks.push({
+          id: inviteId,
+          label: inviteLabel,
+          state: "fail",
+          detail: `${inviteSource} Discord resolved the invite but returned no server for it, so it does not lead into a guild at all.`,
+          fix: INVITE_FIX,
+        });
+      } else if (invitedGuildId !== guildId) {
+        // ⚠️ ITS OWN MESSAGE, ON PURPOSE. This is NASTIER than expiry: the
+        // invite works, the creator joins successfully, and everything looks
+        // fine to them — while every membership check, role grant and private
+        // channel this product makes is aimed at a server they are not in. A
+        // dead link at least announces itself.
+        checks.push({
+          id: inviteId,
+          label: inviteLabel,
+          state: "fail",
+          detail: `${inviteSource} THE INVITE LEADS TO A DIFFERENT SERVER. It resolves to "${guildName}" (${invitedGuildId}, ${members}${online}), but DISCORD_COMMUNITY_GUILD_ID is ${guildId}. Creators who follow it JOIN SUCCESSFULLY — into the wrong server — so nothing looks broken to them, while membership checks, role grants and private channels all keep missing them. That is worse than a dead link, which at least announces itself.`,
+          fix: `Point DISCORD_COMMUNITY_INVITE_URL at an invite for server ${guildId}, or, if ${invitedGuildId} is now the real Ripple server, change DISCORD_COMMUNITY_GUILD_ID to it. Do not leave the two disagreeing. ${INVITE_FIX}`,
+        });
+      } else {
+        checks.push({
+          id: inviteId,
+          label: inviteLabel,
+          state: "pass",
+          detail: `${inviteSource} It resolves to "${guildName}" (${invitedGuildId}, ${members}${online}), which is the configured server.${expiry}`,
+        });
+      }
+    }
+  }
 
   return {
     checkedAt: new Date().toISOString(),
