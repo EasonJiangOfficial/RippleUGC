@@ -437,3 +437,64 @@ export async function resolvePublishDestination(
 
   return "EXTERNAL_SHEET";
 }
+
+/**
+ * ═══ THE BOOSTED CHANGE FREEZE — THE LAST THREE HOURS BELONG TO A HUMAN ════
+ *
+ * Owner, 2026-08-15: *"if a creator is posting with boosted they should be able
+ * to change the posting time 3 hours before, after it's within 3 hours they
+ * can't cancel or switch to normal posting or change the posting time"*.
+ *
+ * ═══ WHY THIS EXISTS, WHICH IS ALSO WHY THE COPY SAYS IT ═══════════════════
+ * A boosted post is published BY HAND, by partner staff, off the staff Sheet, on
+ * a real device. Inside the last few hours a person may already be holding that
+ * device: the account warmed up, the video downloaded, the caption pasted. A
+ * change landing then either never reaches them (they are working from the row
+ * as it was when they picked it up) or reaches them mid-action. This is not an
+ * arbitrary cut-off — it is the only window in which a machine edit can damage a
+ * person's work, so the refusals name the person rather than the rule.
+ *
+ * ⛔ NORMAL POSTS ARE NEVER FROZEN. They publish through the creator's own OAuth
+ * on a worker; nobody is standing by, and a change at T-1 minute costs nothing.
+ * The gate is `premiumRail`, and it is the ONLY reason this function can ever
+ * return non-null.
+ */
+export const BOOSTED_CHANGE_FREEZE_MS = 3 * 60 * 60 * 1000;
+
+/**
+ * The instant a boosted post stopped being changeable, or `null` if it is still
+ * open (or was never on the partner rail).
+ *
+ * ⚠️ THIS IS INSTANT ARITHMETIC, AND THAT IS DELIBERATE — IT IS *WHY* IT IS
+ * DST-CORRECT, NOT A GAP IN IT. "Three hours before an instant" is a DURATION
+ * between two instants, and `Date.getTime()` is UTC milliseconds, so no timezone
+ * participates and none can distort it. DST changes the WALL-CLOCK LABEL of an
+ * instant, never the distance between two of them.
+ *
+ * Converting to `America/New_York` wall time and subtracting there is what WOULD
+ * break: across the spring-forward transition the wall clock jumps an hour, so a
+ * post at 03:30 EDT would read 3.0 wall-hours from 23:30 EST the night before
+ * while being only 2.0 real hours away — unfreezing a post a human is already
+ * holding. `handoff-content-sync.test.ts` and this unit's own DST cases pin the
+ * real-duration behaviour on both transitions.
+ *
+ * (`utcToEtCells` is still the right tool for TELLING the creator when the
+ * freeze began — that is a wall-clock label, which is exactly what it makes.)
+ *
+ * A post whose time has already PASSED but has not published reads as frozen:
+ * `scheduledAt - now` is negative, which is inside the window. That is the
+ * protective answer — staff are overdue on that row and may be posting it right
+ * now — and it needs no special case.
+ */
+export function boostedChangeFrozenFrom(
+  post: { premiumRail: boolean; scheduledAt: Date | null },
+  now: Date = new Date(),
+): Date | null {
+  if (!post.premiumRail || !post.scheduledAt) return null;
+  // Strictly LESS than the window: at exactly T-3h the creator may still change
+  // it, matching "they should be able to change the posting time 3 hours before".
+  if (post.scheduledAt.getTime() - now.getTime() >= BOOSTED_CHANGE_FREEZE_MS) {
+    return null;
+  }
+  return new Date(post.scheduledAt.getTime() - BOOSTED_CHANGE_FREEZE_MS);
+}
