@@ -15,7 +15,7 @@ import {
   UGC_VIDEO_RATE,
   vidsForPrice,
   formatPrice,
-  ANNUAL_MONTHS_FREE,
+  ANNUAL_DISCOUNT_PERCENT_MAX,
   PLAN_CARD_TAGLINES,
   PLAN_CARD_HIGHLIGHTS,
   type SoldTier,
@@ -310,7 +310,7 @@ export default function PricingDecidePage() {
           >
             Yearly
             <span className="ml-2 font-mono text-micro uppercase text-[var(--color-success)]">
-              {ANNUAL_MONTHS_FREE} months free
+              save up to {ANNUAL_DISCOUNT_PERCENT_MAX}%
             </span>
           </span>
         </div>
@@ -382,7 +382,7 @@ export default function PricingDecidePage() {
                       <span className="nums">
                         ${c.price.yearlyTotal.toLocaleString("en-US")}
                       </span>
-                      /year billed annually
+                      /year billed annually &middot; {c.price.annualDiscountPercent}% off
                     </p>
                   ) : (
                     <p className="mt-1 text-body-sm text-themed-dim">

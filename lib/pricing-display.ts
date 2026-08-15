@@ -8,11 +8,7 @@
  *
  * ═══ CURRENT DECISION — owner, 2026-07-31 (Ripple V2 tier restructure) ══════
  * The tiers SOLD are LITE / PRO / MAX. There is no $0 tier on sale.
- *
- *   | Tier | Monthly | Yearly per-month | Billed yearly |
- *   | LITE | $49     | $40.83           | $490          |
- *   | PRO  | $149    | $124.17          | $1,490        |
- *   | MAX  | $349    | $290.83          | $3,490        |
+ * Monthly list prices: LITE $49, PRO $149, MAX $349.
  *
  * ⚠️ PRO MOVED ON 2026-08-08 ($129 → $149); MAX is UNCHANGED at $349. Owner,
  * verbatim: *"im willing to increase price to 149 and 349"*. It is one half of
@@ -34,18 +30,44 @@
  * purchasable tier". {@link SOLD_TIERS} is the enumeration every display
  * surface must iterate; a test asserts "free" never appears in it.
  *
- * ═══ THE ANNUAL DISCOUNT IS A RULE, NOT THREE LITERALS ══════════════════════
- * Annual = **2 months free**: you pay for {@link ANNUAL_MONTHS_CHARGED} months
- * and get {@link MONTHS_PER_YEAR}. Every yearly figure is DERIVED from the
- * monthly list price by {@link annualise}, so the discount is identical on all
- * three tiers by construction.
+ * ═══ THE ANNUAL DISCOUNT IS NOW PER-TIER, AND DELIBERATELY UNEQUAL ══════════
+ * Owner, 2026-08-14: the previous "one rule, same discount on every tier"
+ * scheme (2 months free, i.e. yearly = monthly × 10 ÷ 12) is retired. The
+ * owner picked three yearly per-month prices directly and they do NOT reduce
+ * to one shared rate — and that is intentional: discount RISES with tier, so
+ * a MAX subscriber has a bigger annual incentive than a LITE one. See
+ * {@link YEARLY_MONTHLY_PRICE} for the hand-entered figures and
+ * {@link ANNUAL_DISCOUNT_PERCENT} for the declared discount each one implies.
  *
- * This replaces the 2026-07-02 scheme, where the three yearly prices were
- * hand-written literals ($69→$49/mo, $99→$79/mo) and had silently drifted to
- * DIFFERENT discounts per tier — Pro was ~29% off, Max only ~20%. Nothing
- * detected it because there was no rule to violate. Do not reintroduce a
- * hand-written `yearlyMonthly` or `yearlyTotal`; change the monthly price (or
- * the rule) and let the arithmetic follow.
+ * This is exactly the shape the OLD scheme (2026-07-02) broke on: three
+ * hand-written yearly literals that silently drifted to different, UNRANKED
+ * discounts per tier (Pro ~29% off, Max only ~20% — Pro discounted MORE than
+ * the tier above it, an accident nobody chose) — and nothing caught it,
+ * because there was no rule to violate. The fix then was to force one shared
+ * rule. The fix now is different because the input changed: the owner wants
+ * per-tier discounts on purpose. So the protection moves from "all three
+ * discounts must be equal" to two assertions that still catch an accident:
+ *
+ *   1. {@link YEARLY_MONTHLY_PRICE} and {@link ANNUAL_DISCOUNT_PERCENT} are
+ *      hand-entered TOGETHER, right next to each other, so a reader sees both
+ *      halves of the same decision in one place — never a lone price with no
+ *      stated discount to check it against.
+ *   2. `annualise()` below COMPUTES the discount implied by
+ *      `YEARLY_MONTHLY_PRICE` and throws at import time if it doesn't match
+ *      the declared {@link ANNUAL_DISCOUNT_PERCENT}. Editing one number
+ *      without the other is the exact failure mode that went undetected
+ *      before; now it is a crash, not a silent drift.
+ *
+ * `yearlyTotal` is still DERIVED (`yearlyMonthly × 12`), never a second
+ * hand-typed figure — that half of the old rule stands. Do not reintroduce a
+ * hand-written `yearlyTotal`.
+ *
+ * A THIRD invariant is asserted in `lib/__tests__/pricing-v2-tiers.test.ts`,
+ * outside this file because it is a test, not a load-time guard: the declared
+ * discounts must be STRICTLY ASCENDING, lite < pro < max. That is a product
+ * decision ("higher tiers get a bigger annual incentive"), and it is exactly
+ * the kind of relationship that can invert silently when someone edits one
+ * tier's number later without checking the other two.
  */
 import { MONTHLY_CREDIT_ALLOTMENT } from "@/lib/credits/plans";
 import {
@@ -66,35 +88,22 @@ export const SOLD_TIERS = ["lite", "pro", "max"] as const;
 /** A tier a customer can buy. Never includes `free`. */
 export type SoldTier = (typeof SOLD_TIERS)[number];
 
-/** Months in a year. Named so the annual rule reads as arithmetic, not magic. */
+/** Months in a year. Named so the annual math reads as arithmetic, not magic. */
 export const MONTHS_PER_YEAR = 12;
-
-/**
- * Months actually billed on an annual plan. `12 - 10 = 2` months free — THE
- * rule. Change this one number to change the annual discount on every tier at
- * once; that is the entire point of it being a constant.
- */
-export const ANNUAL_MONTHS_CHARGED = 10;
-
-/** Months a yearly subscriber gets for free (2). Derived, never typed twice. */
-export const ANNUAL_MONTHS_FREE = MONTHS_PER_YEAR - ANNUAL_MONTHS_CHARGED;
-
-/** The annual discount as a whole percent (17) — for "Save 17%" style copy. */
-export const ANNUAL_DISCOUNT_PERCENT = Math.round(
-  (ANNUAL_MONTHS_FREE / MONTHS_PER_YEAR) * 100,
-);
 
 export interface TierDisplayPrice {
   monthly: number;
   /** Effective per-month price when billed yearly. */
   yearlyMonthly: number;
-  /** Total charged once per year. */
+  /** Total charged once per year. Always `yearlyMonthly × 12`, never a second hand-typed figure. */
   yearlyTotal: number;
+  /** This tier's declared annual discount off `monthly × 12`, as a whole percent. */
+  annualDiscountPercent: number;
 }
 
 /**
- * Monthly list price per sold tier — the ONLY hand-entered prices in this file.
- * Everything annual is derived from these by {@link annualise}.
+ * Monthly list price per sold tier — hand-entered, unchanged by the 2026-08-14
+ * per-tier-yearly rewrite.
  */
 export const MONTHLY_LIST_PRICE: Readonly<Record<SoldTier, number>> =
   Object.freeze({
@@ -104,23 +113,75 @@ export const MONTHLY_LIST_PRICE: Readonly<Record<SoldTier, number>> =
   });
 
 /**
- * Apply the 2-months-free rule to a monthly price.
+ * Yearly effective PER-MONTH price per sold tier — owner's final figures,
+ * signed off 2026-08-14. Hand-entered, and deliberately sits right next to
+ * {@link MONTHLY_LIST_PRICE} above it so the two halves of one pricing
+ * decision — what it costs monthly, what it costs yearly — are readable
+ * together instead of scattered.
  *
- * `yearlyTotal` is exact (monthly × 10). `yearlyMonthly` is that total spread
- * over 12 months and rounded to CENTS — $1,290/12 = $107.50 divides evenly,
- * $490/12 = $40.8333… does not. The rounding is display-only; Stripe charges
- * `yearlyTotal` once, so a rounded per-month figure can never mis-bill anyone.
+ * Yearly totals this implies (`× 12`, what Stripe must actually bill):
+ * LITE $528, PRO $1,428, MAX $3,108.
  */
-function annualise(monthly: number): TierDisplayPrice {
-  const yearlyTotal = monthly * ANNUAL_MONTHS_CHARGED;
-  const yearlyMonthly = Math.round((yearlyTotal / MONTHS_PER_YEAR) * 100) / 100;
-  return { monthly, yearlyMonthly, yearlyTotal };
+export const YEARLY_MONTHLY_PRICE: Readonly<Record<SoldTier, number>> =
+  Object.freeze({
+    lite: 44,
+    pro: 119,
+    max: 259,
+  });
+
+/**
+ * The discount each tier is DECLARED to carry off `monthly × 12`, as a whole
+ * percent, hand-entered ALONGSIDE {@link YEARLY_MONTHLY_PRICE} above. This is
+ * the guard: `annualise()` below recomputes the discount `YEARLY_MONTHLY_PRICE`
+ * actually implies and throws at import time if it disagrees with what's
+ * declared here. Editing one without the other — the exact failure mode that
+ * went undetected in the pre-2026-07-31 scheme — now crashes instead of
+ * silently drifting.
+ *
+ * lite (49-44)/49 = 10.20% -> 10, pro (149-119)/149 = 20.13% -> 20,
+ * max (349-259)/349 = 25.79% -> 26. Strictly ascending, lite < pro < max
+ * (owner decision, 2026-08-14: higher tiers get a bigger annual incentive).
+ * Also asserted in `lib/__tests__/pricing-v2-tiers.test.ts`.
+ */
+export const ANNUAL_DISCOUNT_PERCENT: Readonly<Record<SoldTier, number>> =
+  Object.freeze({
+    lite: 10,
+    pro: 20,
+    max: 26,
+  });
+
+/** The single largest declared discount — for "up to N% off" style copy that can't claim one number for all three tiers. */
+export const ANNUAL_DISCOUNT_PERCENT_MAX = Math.max(
+  ...SOLD_TIERS.map((tier) => ANNUAL_DISCOUNT_PERCENT[tier]),
+);
+
+/**
+ * Combine one tier's monthly + declared yearly-monthly price into a full
+ * {@link TierDisplayPrice}, asserting the declared discount actually matches
+ * what the numbers imply.
+ */
+function annualise(tier: SoldTier): TierDisplayPrice {
+  const monthly = MONTHLY_LIST_PRICE[tier];
+  const yearlyMonthly = YEARLY_MONTHLY_PRICE[tier];
+  const yearlyTotal = yearlyMonthly * MONTHS_PER_YEAR;
+  const computedDiscountPercent = Math.round(
+    (1 - yearlyTotal / (monthly * MONTHS_PER_YEAR)) * 100,
+  );
+  const declaredDiscountPercent = ANNUAL_DISCOUNT_PERCENT[tier];
+  if (computedDiscountPercent !== declaredDiscountPercent) {
+    throw new Error(
+      `pricing-display: ${tier} YEARLY_MONTHLY_PRICE ($${yearlyMonthly}/mo, $${yearlyTotal}/yr) implies ` +
+        `${computedDiscountPercent}% off, but ANNUAL_DISCOUNT_PERCENT.${tier} declares ${declaredDiscountPercent}%. ` +
+        `Update one to match the other — this is the drift guard, not a bug.`,
+    );
+  }
+  return { monthly, yearlyMonthly, yearlyTotal, annualDiscountPercent: declaredDiscountPercent };
 }
 
 export const PRICING: Record<SoldTier, TierDisplayPrice> = {
-  lite: annualise(MONTHLY_LIST_PRICE.lite),
-  pro: annualise(MONTHLY_LIST_PRICE.pro),
-  max: annualise(MONTHLY_LIST_PRICE.max),
+  lite: annualise("lite"),
+  pro: annualise("pro"),
+  max: annualise("max"),
 };
 
 /**
