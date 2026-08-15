@@ -6,6 +6,11 @@ import {
   PARTNER_CALL_STEP_TITLE,
   PARTNER_CALL_SURFACE_PATH,
 } from "@/lib/creator/partner-call";
+// TYPE-ONLY, and it has to stay that way: the overrides module imports
+// `CreatorOnboardingStepId` back from here, so a runtime import in either
+// direction would be a module cycle. `import type` is erased at compile time,
+// so this pair is a type-level cycle only — which is legal and free.
+import type { CreatorRoadmapOverrides } from "@/lib/creator/onboarding-roadmap-overrides";
 
 /**
  * Where the Discord connection card is mounted. Declared here rather than
@@ -347,8 +352,19 @@ export function requiresDriveForPlan(_plan: CreatorPlan, _isTrialing: boolean): 
 export function buildCreatorOnboardingRoadmap(
   signals: CreatorOnboardingSignals,
   effectivePlan: CreatorPlan = "FREE",
+  /**
+   * ADMIN CONTENT OVERRIDES, and they are OPTIONAL on purpose.
+   *
+   * Absent — which is what every caller passed before 2026-08-15, what every
+   * test and fixture still passes, and what an unseeded/unedited deployment
+   * resolves to — produces byte-identically the roadmap this function has
+   * always produced. There is no seeded copy anywhere: the defaults ARE the
+   * literals below. See lib/creator/onboarding-roadmap-overrides.ts for what an
+   * override may and may not touch, and why.
+   */
+  overrides?: CreatorRoadmapOverrides,
 ): CreatorOnboardingRoadmap {
-  const steps: CreatorOnboardingStep[] = [
+  const baseSteps: CreatorOnboardingStep[] = [
     {
       id: "discord",
       title: "Join the Ripple Discord",
@@ -474,6 +490,14 @@ export function buildCreatorOnboardingRoadmap(
       skipped: false,
     },
   ];
+
+  // Admin CONTENT overrides land HERE — after the code has decided every
+  // predicate, before anything is derived from the list. That ordering is the
+  // whole safety story: `completed` is already computed from live state and is
+  // not in the override's reach, while `done`/`total`/`pct`/`trail`/`nextStep`
+  // below are computed from the FINAL list, so a hidden or reordered step can
+  // never leave the percentage disagreeing with what the creator sees.
+  const steps = applyCreatorRoadmapOverrides(baseSteps, overrides);
 
   // COUNTABLE = neither skipped (does not apply) nor optional (applies, but is
   // encouraged rather than required). See `CreatorOnboardingStep.optional`.
@@ -633,6 +657,121 @@ const NAV_RULES: Record<string, CreatorOnboardingStepId | readonly CreatorOnboar
  */
 function stepSatisfied(step: CreatorOnboardingStep): boolean {
   return step.completed || step.skipped || step.optional === true;
+}
+
+/**
+ * Every step id that gates at least one route, DERIVED from `NAV_RULES` rather
+ * than hand-listed.
+ *
+ * This is the set an admin may NOT mark optional or hidden, and the derivation
+ * is the point. `stepSatisfied` treats both `skipped` and `optional` as
+ * satisfied, so either flag on a gating step silently OPENS its routes — making
+ * "partner-call" optional from a form would hand the accounts surface to a
+ * creator who never took the call, and a partner would then attach accounts to
+ * a boosted campaign with no call having happened. Reading the rule table means
+ * a route lock added later protects its step automatically, with no second edit
+ * and no list to forget.
+ *
+ * Today: discord, campaign, partner-call, accounts, plan. Only "publish" is
+ * toggleable, and that is the honest count, not an oversight.
+ */
+export const CREATOR_ROADMAP_NAV_GATED_STEP_IDS: ReadonlySet<CreatorOnboardingStepId> = new Set(
+  Object.values(NAV_RULES).flatMap((need) => (typeof need === "string" ? [need] : [...need])),
+);
+
+/** True when an admin may change this step's required/optional or hidden state. */
+export function isCreatorRoadmapStepToggleable(id: CreatorOnboardingStepId): boolean {
+  return !CREATOR_ROADMAP_NAV_GATED_STEP_IDS.has(id);
+}
+
+/**
+ * Apply admin CONTENT overrides to already-built steps.
+ *
+ * Three deliberate refusals, each of which is a bug someone would otherwise
+ * ship from an admin form:
+ *
+ *   1. `completed` is NEVER touched. It is a predicate over live state; an
+ *      admin restating a step's copy must not change whether a creator has
+ *      actually connected an account.
+ *   2. `optional` / `hidden` are IGNORED for any step in
+ *      `CREATOR_ROADMAP_NAV_GATED_STEP_IDS` — see that constant.
+ *   3. An override can only ever ADD `optional`/`skipped`, never clear one the
+ *      code computed. The override type says `?: true`, so `false` is not even
+ *      representable; that is what keeps the Discord step's fail-open valve
+ *      (indeterminate membership ⇒ optional) beyond the reach of an admin edit
+ *      and of a hand-written database row.
+ */
+function applyCreatorRoadmapOverrides(
+  steps: CreatorOnboardingStep[],
+  overrides: CreatorRoadmapOverrides | undefined,
+): CreatorOnboardingStep[] {
+  if (!overrides || (!overrides.steps && !overrides.order)) return steps;
+
+  const byId = overrides.steps ?? {};
+  const edited = steps.map((step) => {
+    const o = byId[step.id];
+    if (!o) return step;
+    const toggles = isCreatorRoadmapStepToggleable(step.id)
+      ? {
+          ...(o.optional ? { optional: true as const } : {}),
+          ...(o.hidden ? { skipped: true } : {}),
+        }
+      : {};
+    return {
+      ...step,
+      ...(o.title ? { title: o.title } : {}),
+      ...(o.description ? { description: o.description } : {}),
+      ...(o.href ? { href: o.href } : {}),
+      ...toggles,
+    };
+  });
+
+  const order = overrides.order;
+  if (!order || order.length === 0) return edited;
+
+  // Unknown ids are dropped and any step the order omits is appended in CODE
+  // order. So a stored order that predates a step being added, or that names a
+  // step since deleted, degrades to "the new step goes last" rather than
+  // vanishing a step the roadmap still depends on.
+  const seen = new Set<string>();
+  const ordered: CreatorOnboardingStep[] = [];
+  for (const id of order) {
+    if (seen.has(id)) continue;
+    const step = edited.find((s) => s.id === id);
+    if (!step) continue;
+    seen.add(id);
+    ordered.push(step);
+  }
+  for (const step of edited) {
+    if (!seen.has(step.id)) ordered.push(step);
+  }
+  return ordered;
+}
+
+/**
+ * The CODE DEFAULT for every step, with nothing skipped — the authoring
+ * surface's baseline, and the value "reset this field" restores.
+ *
+ * Built by running the real builder with a neutral signal set rather than by
+ * keeping a second copy of the copy. That is the entire reason reset can be
+ * trusted: there is exactly ONE place the default title/description/href for a
+ * step is written (the literals in `buildCreatorOnboardingRoadmap`), so the
+ * admin panel cannot drift from what a creator actually sees, and editing the
+ * literal is still all it takes to change the product default.
+ *
+ * The two configuration signals are forced ON so the Discord and partner-call
+ * steps are present to edit. `completed` is meaningless here and callers must
+ * ignore it — this is a copy baseline, not anybody's roadmap.
+ */
+export function creatorRoadmapStepDefaults(): CreatorOnboardingStep[] {
+  return buildCreatorOnboardingRoadmap({
+    campaignCount: 0,
+    accountCount: 0,
+    plannedPostCount: 0,
+    publishedPostCount: 0,
+    discordJoinConfigured: true,
+    partnerCallRequired: true,
+  }).steps;
 }
 
 /**

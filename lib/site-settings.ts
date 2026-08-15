@@ -79,6 +79,11 @@ function defaultSiteSettings(): SiteSettings {
     autoRefreshHour: 6,
     refreshOrchestratorHour: null,
     costOverrides: {},
+    // Mirrors the schema `@default("{}")`. EMPTY is the meaningful default, not
+    // a placeholder: no overrides ⇒ the creator onboarding roadmap renders from
+    // its code definition exactly as it did before the column existed. Seeding
+    // today's copy in here would be the freeze this design exists to avoid.
+    creatorRoadmapOverrides: {},
     brandSeatPriceUsd: new Prisma.Decimal(49),
     brandCalendlyUrl: null,
     // Mirrors the schema `@default(...)`. NOT null, unlike every other

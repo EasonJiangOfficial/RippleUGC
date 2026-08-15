@@ -20,6 +20,7 @@ import {
   Film,
   GraduationCap,
   Map as MapIcon,
+  Route as RouteIcon,
   FolderOpen,
   Link2,
 } from "lucide-react";
@@ -44,6 +45,7 @@ import AdminSystemHealthTab from "./components/AdminSystemHealthTab";
 import AdminEditorsTab from "./components/AdminEditorsTab";
 import AdminEditorCourseTab from "./components/AdminEditorCourseTab";
 import AdminEditorRoadmapTab from "./components/AdminEditorRoadmapTab";
+import AdminCreatorRoadmapTab from "./components/AdminCreatorRoadmapTab";
 import AdminEditorResourcesTab from "./components/AdminEditorResourcesTab";
 import { AdminNav, type AdminNavItem } from "./components/AdminNav";
 import { PageHeader } from "@/components/ui/PageHeader";
@@ -735,6 +737,10 @@ export default function AdminPage() {
     { id: "editor-course", label: "Editor Course", icon: GraduationCap },
     // Ripple's own editor onboarding roadmap. The learner half is /editor/roadmap.
     { id: "editor-roadmap", label: "Editor Roadmap", icon: MapIcon },
+    // The creator half of the same request. Sits beside the editor roadmap
+    // because the owner asked for both together; it is a different mechanism
+    // (see AdminCreatorRoadmapTab), not a second copy of the one above.
+    { id: "creator-roadmap", label: "Creator Roadmap", icon: RouteIcon },
     { id: "editor-resources", label: "Editor Resources", icon: FolderOpen },
     {
       id: "system-health",
@@ -859,6 +865,8 @@ export default function AdminPage() {
             <AdminEditorCourseTab />
           ) : activeTab === "editor-roadmap" ? (
             <AdminEditorRoadmapTab />
+          ) : activeTab === "creator-roadmap" ? (
+            <AdminCreatorRoadmapTab />
           ) : activeTab === "editor-resources" ? (
             <AdminEditorResourcesTab />
           ) : activeTab === "system-health" ? (

@@ -49,6 +49,18 @@ describe("ADMIN_TABS allowlist", () => {
     }
   });
 
+  it("exposes BOTH onboarding roadmap tabs — the editor one and the creator one", () => {
+    // The owner asked for both halves in one sentence (*"allow me to change
+    // onboarding steps for the creator side and editor side on admin panel"*)
+    // and only the editor half shipped, which they then had to report a second
+    // time. A slug missing here silently falls back to "stats", so the tab is
+    // simply not there — exactly the symptom that was reported.
+    expect(ADMIN_TABS).toContain("editor-roadmap");
+    expect(ADMIN_TABS).toContain("creator-roadmap");
+    expect(resolveAdminTab("creator-roadmap")).toBe("creator-roadmap");
+    expect(isAdminTab("creator-roadmap")).toBe(true);
+  });
+
   it("no longer exposes the retired manual Debug tab", () => {
     // The standalone Debug tab was retired (#181) — manual bug reporting is
     // superseded by automatic error capture (SystemAlert), and the historical

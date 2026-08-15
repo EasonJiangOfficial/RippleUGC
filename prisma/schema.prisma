@@ -2253,6 +2253,37 @@ model SiteSettings {
   // Admin cost overrides — JSON map of service name → { monthlyCost, usage, plan }
   costOverrides Json @default("{}")
 
+  /// SPARSE admin overrides for the CREATOR onboarding roadmap (owner 2026-08-15:
+  /// *"allow me to change onboarding steps for the creator side and editor side
+  /// on admin panel"*). Authored at /admin?tab=creator-roadmap.
+  ///
+  /// ⚠️ A SPARSE OVERRIDE BLOB, NOT THE ROADMAP. The roadmap itself is and stays
+  /// CODE — `lib/creator/onboarding-roadmap-shared.ts` owns the step SET and
+  /// every satisfied-predicate, because a step is a live query over the
+  /// creator's state (has a campaign, has a connected account, has published),
+  /// and a row in a table has nothing to evaluate. This column carries only the
+  /// CONTENT an admin may restate: `{ order?: stepId[], steps?: { [stepId]:
+  /// { title?, description?, href?, optional?: true, hidden?: true } } }`.
+  ///
+  /// ⚠️ EVERY KEY IS OPTIONAL AND ABSENCE MEANS "USE THE CODE DEFAULT". An empty
+  /// `{}` — the default, and the state of every deployment until an admin saves
+  /// — renders byte-identically to a build with no overrides at all. That is why
+  /// this is a sparse blob rather than a table of step rows: a table would have
+  /// to be seeded with today's copy, and would then silently freeze the roadmap
+  /// at whatever the seed happened to say on the day it shipped. Resetting a
+  /// field is DELETING its key, which is a thing you can only do to a blob.
+  ///
+  /// ⚠️ NOT the editor roadmap's `RoadmapStep` model, deliberately. That model is
+  /// scoped to a community Org (the platform org, for Ripple's own editors).
+  /// The creator roadmap is PLATFORM-WIDE and has no org, so reusing an
+  /// org-scoped table for it would be the same class of bug that mis-scoped the
+  /// editor course. See lib/creator/onboarding-roadmap-overrides.ts.
+  ///
+  /// Read through `parseCreatorRoadmapOverrides`, never raw: this is `Json`, so
+  /// a direct DB edit can put any shape here and the creator dashboard must
+  /// degrade to code defaults rather than throw.
+  creatorRoadmapOverrides Json @default("{}")
+
   // Brand billing — money column, Decimal(12,2) (audit P1-8)
   brandSeatPriceUsd Decimal @default(49) @db.Decimal(12, 2) // per-seat monthly price for brands
   brandCalendlyUrl  String? // Calendly link for brand demo booking (BRAND SALES — see below)
