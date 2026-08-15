@@ -45,9 +45,10 @@ import { prisma } from "@/lib/prisma";
 import { getRetryDeadline, setRetryDeadline } from "@/lib/cron-lock";
 import { EDITOR_STAFF_ROLES } from "@/lib/editor/session";
 import {
+  categoryEnvVarFor,
   discordCreatorRoleId,
-  discordEditorCategoryId,
   discordEditorRoleId,
+  resolveChannelCategoryId,
   getDiscordProvisioningConfig,
   warnOnWideDiscordStaffGrant,
   type DiscordProvisioningConfig,
@@ -524,44 +525,40 @@ export async function provisionMemberChannels(
     };
   }
 
-  // ── 2b. NO CATEGORY TO FILE THEM UNDER ⇒ CREATE NOTHING. ────────────────
+  // ── 2b. EVERY CHANNEL NEEDS A CATEGORY, AND THE TWO ARE NOT THE SAME ONE.
   //
-  // Owner, 2026-08-14: *"for their prviate channel I dont thin you have any
-  // discord ids for that … you only ahve the channel ids for the editors"*. He
-  // is right, and production confirms it: DISCORD_EDITOR_CATEGORY_ID is set,
-  // DISCORD_COMMUNITY_MEMBER_CATEGORY_ID is not.
+  // Owner, 2026-08-15: a creator's support chat and their editor chat live in
+  // DIFFERENT categories. `resolveChannelCategoryId` is the only thing that
+  // decides which, precisely so no caller has to choose between three
+  // similarly-named ids ("Ripple-Creator", "Editor-chats", "Editors") — see
+  // that function's docblock for the trap.
   //
-  // `buildChannelCreatePayload` OMITS `parent_id` entirely when no category is
-  // configured (it is not sent as null, so Discord does not reject it). That is
-  // the quiet failure: every creator channel would be created successfully, at
-  // the TOP LEVEL of the guild, loose among the real channels. Hundreds of
-  // them. Nothing would error, the sweep would report success, and the row
-  // would be stamped `provisionedAt` — so the honest "we could not open your
-  // channels" state would never fire and nobody would find out until the guild
-  // channel list was unusable.
+  // ⚠️ REFUSE BOTH OR CREATE BOTH, NEVER HALF A PAIR. `buildChannelCreatePayload`
+  // OMITS `parent_id` when the category is absent — it does not send null — so
+  // Discord accepts it and the channel is created successfully at the TOP
+  // LEVEL of the guild. Nothing errors, the sweep reports success, and the row
+  // is stamped `provisionedAt`, so the honest "we could not open your channels"
+  // state never fires. Hundreds of loose channels, discovered only when the
+  // guild's channel list becomes unusable, and undone only by hand.
   //
-  // The category was documented as cosmetic, and for ONE channel it is. For an
-  // unbounded per-member fan-out it is not: a channel nobody can locate is a
-  // channel that does not do its job, and undoing it means hand-deleting them.
-  // So this refuses, loudly and reversibly, and the creator is told the
-  // truth by `resolveCreatorChannelState` ("not switched on for this
-  // deployment yet") instead of being handed a room nobody can find.
+  // Half a pair is WORSE than none: the creator sees one channel and assumes
+  // that is all they get, so the missing one is never reported. So this checks
+  // BOTH categories up front and provisions neither until both are set.
   //
-  // ⚠️ IT DOES NOT COUNT AS A FAILURE and does not touch `failedAttempts`:
-  // nothing was attempted and nothing is wrong with this member. The moment
-  // the id is set, the next tick provisions them normally. Editors are
-  // unaffected in practice — DISCORD_EDITOR_CATEGORY_ID is set, and only a
-  // deployment with NEITHER id lands here.
-  const categoryId = (isEditor ? discordEditorCategoryId() : null) ?? config.categoryId;
-  if (!categoryId) {
+  // ⚠️ NOT A FAILURE. `failedAttempts` is untouched — nothing was attempted and
+  // nothing is wrong with this member. The moment the id is set the next tick
+  // provisions them normally, and `resolveCreatorChannelState` reports
+  // "unavailable" meanwhile rather than a ten-minute promise nobody is keeping.
+  const missingCategory = (["support", "editing"] as const).find(
+    (kind) => resolveChannelCategoryId(config, kind, isEditor) === null,
+  );
+  if (missingCategory) {
     return {
       status: "skipped",
       reason:
-        "no category configured to file the channel under — set " +
-        (isEditor
-          ? "DISCORD_EDITOR_CATEGORY_ID or DISCORD_COMMUNITY_MEMBER_CATEGORY_ID"
-          : "DISCORD_COMMUNITY_MEMBER_CATEGORY_ID") +
-        " (refusing to create a loose channel at the guild root)",
+        `no category configured for the ${missingCategory} channel — set ` +
+        `${categoryEnvVarFor(missingCategory, isEditor)} ` +
+        "(refusing to create a loose channel at the guild root)",
       editorRoleGranted,
       roleWrites: roleResult.writes,
     };
@@ -587,18 +584,14 @@ export async function provisionMemberChannels(
         discordUserId,
         displayName,
         staffRoleIds: config.staffRoleIds,
-        // ⚠️ AN EDITOR'S PRIVATE CHANNELS ARE FILED UNDER THE EDITOR CATEGORY.
-        // Owner 2026-08-14: *"creates a private chat under the editor
-        // category"*. Falls back to the ordinary member category when
-        // DISCORD_EDITOR_CATEGORY_ID is unset, because a channel in the wrong
-        // category is cosmetic while a channel that was never created is not —
-        // the PRIVACY of the channel comes from its permission overwrites
-        // (`buildPrivateChannelOverwrites`), never from where it is filed.
+        // PER KIND, not per member: a creator's support chat and their editor
+        // chat go to DIFFERENT categories. Guaranteed non-null by the 2b guard
+        // above, which refuses the whole member unless BOTH are configured.
         //
-        // Resolved ONCE above (step 2b) and guaranteed non-null by the guard
-        // there, so this can no longer silently fall through to a loose
-        // channel at the guild root.
-        categoryId,
+        // The PRIVACY of a channel still comes from its permission overwrites
+        // (`buildPrivateChannelOverwrites`), never from where it is filed —
+        // the category decides findability, not who can read it.
+        categoryId: resolveChannelCategoryId(config, step.kind, isEditor),
         botUserId: config.botUserId,
       }),
     );

@@ -119,7 +119,7 @@ describe("provisioning config", () => {
     const cfg = getDiscordProvisioningConfig();
     if (!cfg.configured) throw new Error("expected configured");
     expect(cfg.value.staffRoleIds).toEqual([ROLE]);
-    expect(cfg.value.categoryId).toBeNull();
+    expect(cfg.value.creatorSupportCategoryId).toBeNull();
     expect(cfg.value.botUserId).toBeNull();
   });
 
@@ -129,7 +129,7 @@ describe("provisioning config", () => {
     process.env.DISCORD_APP_ID = "555555555555555555";
     const cfg = getDiscordProvisioningConfig();
     if (!cfg.configured) throw new Error("expected configured");
-    expect(cfg.value.categoryId).toBe("666666666666666666");
+    expect(cfg.value.creatorSupportCategoryId).toBe("666666666666666666");
     expect(cfg.value.botUserId).toBe("555555555555555555");
   });
 
@@ -146,7 +146,7 @@ describe("provisioning config", () => {
     process.env.DISCORD_COMMUNITY_MEMBER_CATEGORY_ID = "Creators";
     const cfg = getDiscordProvisioningConfig();
     if (!cfg.configured) throw new Error("expected configured");
-    expect(cfg.value.categoryId).toBeNull();
+    expect(cfg.value.creatorSupportCategoryId).toBeNull();
   });
 
   it("reports the membership variables too when they are ALSO missing", () => {

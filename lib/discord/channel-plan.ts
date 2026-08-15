@@ -15,13 +15,24 @@
  * of these channels, and the owner's live configuration (2026-08-14) puts the
  * EDITOR role in that list — so a creator's editor can read their channels.
  *
- * The copy used to say "only you and the Ripple team can see this", which is
- * true but invites a creator to picture a support desk rather than the person
- * editing their videos. It now says "nobody else in the server", which is the
- * promise the overwrites actually keep, and the EDITING channel names editors
- * outright, because that is the channel where a creator would be most surprised
- * to learn who is reading. A privacy promise the product cannot keep is worse
- * than a narrower one it can.
+ * ⚠️ THIS COPY HAS MOVED TWICE AND BOTH MOVES WERE THE SAME RULE: say exactly
+ * what the overwrites grant, no more and no less.
+ *
+ *   1. It said "only you and the Ripple team can see this". True, but it
+ *      invited a creator to picture a support desk — while the owner's staff
+ *      list at the time included the EDITOR role, so a creator's editor could
+ *      read their editing channel. The copy was widened to name editors.
+ *   2. Owner, 2026-08-15: the editor role was REMOVED from
+ *      DISCORD_COMMUNITY_STAFF_ROLE_IDS, which is now the Admin role alone.
+ *      Editors can no longer read a creator's channels, so naming them became
+ *      wrong in the OTHER direction — it would tell a creator their editor is
+ *      reading a room the editor cannot open.
+ *
+ * So it now says "nobody else in the server can see it, only you and the Ripple
+ * team", which is the promise the overwrites keep under the CURRENT list and
+ * stays true for any narrow staff list. The moment a role that is not "the
+ * Ripple team" is added back, this copy has to move again — it is a statement
+ * about DISCORD_COMMUNITY_STAFF_ROLE_IDS, not decoration.
  *
  * ═══ WHAT "PRIVATE" MEANS, AS A BITFIELD ═══════════════════════════════════
  * Discord has no `private: true`. A channel is private only because of its
@@ -244,8 +255,7 @@ const KIND_TOPIC: Record<ProvisionedChannelKind, string> = {
     "and Ripple staff. Ask anything about your account, posting, or payouts here.",
   editing:
     "Private editing channel: hidden from everyone in the server except you " +
-    "and Ripple staff, including the editors who work on your videos. Drop raw " +
-    "footage, edit requests and feedback here.",
+    "and the Ripple team. Drop raw footage, edit requests and feedback here.",
 };
 
 /**
@@ -296,7 +306,7 @@ export function buildWelcomeMessage(
   }
   return (
     `${intro} This is your private editing channel: nobody else in the server can ` +
-    "see it, only you and Ripple staff, including the editors who work on your " +
-    "videos. Post raw footage and edit requests here and an editor will pick them up."
+    "see it, only you and the Ripple team. Post raw footage and edit requests here " +
+    "and the team will pick them up."
   );
 }

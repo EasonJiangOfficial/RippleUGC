@@ -115,7 +115,7 @@ const VALUE_ROWS: ReadonlyArray<{ label: string; body: string }> = [
   {
     label: "Editing",
     body:
-      "Your own channel for raw footage and edit requests. Private to you and Ripple staff, including the editor who works on your videos.",
+      "Your own channel for raw footage and edit requests. Nobody else in the server can see it, only you and the Ripple team.",
   },
 ];
 

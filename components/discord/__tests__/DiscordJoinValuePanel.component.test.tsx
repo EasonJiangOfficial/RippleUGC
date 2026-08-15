@@ -139,21 +139,22 @@ describe("DiscordJoinValuePanel — what it renders", () => {
     // Both channels, named, with what each is for.
     expect(screen.getByText("Support")).toBeTruthy();
     expect(screen.getByText("Editing")).toBeTruthy();
-    expect(screen.getByText(/nobody else in the server can see it/i)).toBeTruthy();
+    // BOTH rows carry the promise now that editors no longer read either
+    // channel, so this is getAll rather than get.
+    expect(screen.getAllByText(/nobody else in the server can see it/i).length).toBe(2);
   });
 
-  it("does not promise privacy it cannot keep — staff and editors are named", () => {
-    // ⚠️ RE-KEYED 2026-08-14. The copy used to say "only you and the Ripple
-    // team can see it", which is true but invites a creator to picture a
-    // support desk rather than the person editing their videos. The owner's
-    // live DISCORD_COMMUNITY_STAFF_ROLE_IDS includes the EDITOR role, so a
-    // creator's editor really can read these channels. The EDITING row now
-    // says so outright, because that is where a creator would be most
-    // surprised to learn who is reading.
+  it("states exactly what the overwrites grant, and names nobody who cannot read", () => {
+    // ⚠️ RE-KEYED TWICE, SAME RULE BOTH TIMES: say what the overwrites grant.
+    // On 2026-08-14 the owner's DISCORD_COMMUNITY_STAFF_ROLE_IDS included the
+    // EDITOR role, so this row named editors outright. On 2026-08-15 he removed
+    // it — the list is the Admin role alone — so naming editors became wrong in
+    // the OTHER direction, telling a creator their editor reads a room the
+    // editor cannot open.
     render(<DiscordJoinValuePanel gate={gate({})} />);
-    expect(screen.getByText(/including the editor who works on your videos/i)).toBeTruthy();
-    // And the old absolute claim is gone from every row.
-    expect(screen.queryByText(/only you and the ripple team/i)).toBeNull();
+    expect(screen.getAllByText(/nobody else in the server can see it/i).length).toBe(2);
+    // Nobody outside "the Ripple team" is claimed as a reader.
+    expect(screen.queryByText(/editor who works on your videos/i)).toBeNull();
   });
 
   it("shows the argument even when provisioning FAILED — they should know what is missing", () => {

@@ -47,6 +47,7 @@ const GUILD = "111111111111111111";
 const STAFF = "222222222222222222";
 const DISCORD_USER = "333333333333333333";
 const MEMBER_CATEGORY = "444444444444444444";
+const CREATOR_EDITOR_CHAT_CATEGORY = "555555555555555555";
 const USER_ID = "creator-1";
 /** Fixed clock, so "recently" is a fact rather than a race. */
 const NOW = Date.parse("2026-08-14T12:00:00.000Z");
@@ -56,6 +57,7 @@ const ENV_KEYS = [
   "DISCORD_COMMUNITY_GUILD_ID",
   "DISCORD_COMMUNITY_STAFF_ROLE_IDS",
   "DISCORD_COMMUNITY_MEMBER_CATEGORY_ID",
+  "DISCORD_CREATOR_EDITOR_CHAT_CATEGORY_ID",
   "DISCORD_COMMUNITY_INVITE_URL",
 ] as const;
 const saved: Record<string, string | undefined> = {};
@@ -65,9 +67,12 @@ function configureAll() {
   process.env.DISCORD_BOT_TOKEN = "bot-token";
   process.env.DISCORD_COMMUNITY_GUILD_ID = GUILD;
   process.env.DISCORD_COMMUNITY_STAFF_ROLE_IDS = STAFF;
-  // The creator category is part of "fully configured" since 2026-08-14: the
-  // sweep refuses to file a creator channel at the guild root.
+  // BOTH creator categories are part of "fully configured". Since 2026-08-15 a
+  // creator gets TWO channels in TWO categories (support under
+  // "Ripple-Creator", editor chat under "Editor-chats"), and the sweep refuses
+  // to provision unless both are set — half a pair is worse than none.
   process.env.DISCORD_COMMUNITY_MEMBER_CATEGORY_ID = MEMBER_CATEGORY;
+  process.env.DISCORD_CREATOR_EDITOR_CHAT_CATEGORY_ID = CREATOR_EDITOR_CHAT_CATEGORY;
 }
 
 beforeEach(() => {
@@ -263,6 +268,15 @@ describe("resolveCreatorChannelState — never claims a channel that is not ther
     mocks.prisma.discordMemberProvision.findUnique.mockResolvedValue(null);
     mocks.prisma.discordMemberProvision.findFirst.mockRejectedValue(new Error("db down"));
     await expect(resolveCreatorChannelState(DISCORD_USER, NOW)).resolves.toBe("pending");
+  });
+
+  it("is UNAVAILABLE when only ONE of the two creator categories is set", async () => {
+    // Half a pair is worse than none, so the creator-facing state answers with
+    // the SAME rule the sweep provisions by. Reporting "pending" here would
+    // promise a second channel that is never coming.
+    configureAll();
+    delete process.env.DISCORD_CREATOR_EDITOR_CHAT_CATEGORY_ID;
+    await expect(resolveCreatorChannelState(DISCORD_USER, NOW)).resolves.toBe("unavailable");
   });
 
   it("is UNAVAILABLE when the CREATOR CATEGORY is unset, even with staff roles set", async () => {
