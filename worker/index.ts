@@ -224,6 +224,9 @@ import { canUploadVideo } from "@/lib/plan";
 import { precondition } from "@/lib/guards";
 import { verifyTargetCampaignIntact } from "@/lib/publish-guard";
 import { postNeedsApproval } from "@/lib/approval/gate";
+// Read-only: the campaign fulfilment enum the Drive new-row create stamps its
+// rail default from. Same constant `lib/scheduling/destination.ts` routes on.
+import { CAMPAIGN_FULFILMENT } from "@/lib/plan/boosted-campaigns";
 import { generateHashes } from "@/lib/matching/hash";
 import { matchByHash } from "@/lib/matching/match";
 import { matchByCaption } from "@/lib/matching/caption-match";
@@ -5249,6 +5252,29 @@ async function processDriveWatchFolder(
                     // either side wholesale would have dropped the other —
                     // silently unbilling the post, or re-stranding Drive
                     // imports at the bottom of the planner.
+                    // ⛳ THE FOLDER'S RAIL DEFAULT (owner, 2026-08-14): *"For
+                    // Google Drive I should be able to choose whether post
+                    // should be posted normally or boosted depending on the
+                    // campaign status"*, with BOOSTED the default on a boosted
+                    // campaign.
+                    //
+                    // Derived from the CAMPAIGN, not hardcoded: on a NORMAL
+                    // campaign the premium rail is unavailable and
+                    // `resolvePublishRouting` refuses it anyway, so stamping an
+                    // unconditional `true` would only produce rows that lie
+                    // about which rail they wanted.
+                    //
+                    // This is the NEW-ROW path only. A slot FILL inherits the
+                    // creator's own per-post choice from the row it claims —
+                    // an explicit choice beats a folder default.
+                    //
+                    // ponytail: no per-folder opt-out yet — `DriveWatchFolder`
+                    // has no `premiumRail` column, so a creator on a boosted
+                    // campaign cannot currently send a Drive post out on the
+                    // normal rail. Add the nullable column and this becomes
+                    // `campaignBoosted && (folder.premiumRail ?? true)`.
+                    premiumRail:
+                      folder.campaign.fulfilment === CAMPAIGN_FULFILMENT.BOOSTED,
                     sortOrder: INITIAL_TOP_SORT_ORDER + fileIndex,
                   },
                 }),

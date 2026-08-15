@@ -172,3 +172,39 @@ describe("worker/index.ts dispatchDriveImportedPost — source sentinel", () => 
     ).toBe(true);
   });
 });
+
+/**
+ * ⛳ THE FOLDER DEFAULT (owner, 2026-08-14): *"For Google Drive I should be able
+ * to choose whether post should be posted normally or boosted depending on the
+ * campaign status, boosted or normal."* — with boosted as the DEFAULT on a
+ * boosted campaign.
+ *
+ * A row the Drive poller CREATES has no creator opt-in to inherit, so the
+ * campaign is what decides it. On a NORMAL campaign the premium rail is not
+ * available at all, and `resolvePublishRouting` would refuse it anyway — so the
+ * stamp must be the campaign's own answer, not an unconditional `true`.
+ */
+describe("worker/index.ts new-row ingest — the folder's rail default", () => {
+  it("stamps `premiumRail` from the campaign's fulfilment on rows it creates", () => {
+    const src = stripComments(
+      fs.readFileSync(path.resolve(__dirname, "..", "index.ts"), "utf8"),
+    );
+    // `INITIAL_TOP_SORT_ORDER + fileIndex` appears only in the Drive
+    // new-row create's data block — anchor on it and read that block.
+    const anchor = src.indexOf("INITIAL_TOP_SORT_ORDER + fileIndex");
+    expect(anchor, "the Drive new-row create was restructured").toBeGreaterThan(-1);
+    const block = src.slice(Math.max(0, anchor - 2500), anchor);
+
+    expect(
+      /premiumRail:/.test(block),
+      "the Drive new-row create must write `premiumRail` onto the row it makes, " +
+        "or a boosted campaign's Drive auto-posts silently stay on the API rail",
+    ).toBe(true);
+    expect(
+      /CAMPAIGN_FULFILMENT\.BOOSTED/.test(block),
+      "the stamp must be derived from the CAMPAIGN's fulfilment — an " +
+        "unconditional true would put a normal campaign's posts on a rail it " +
+        "cannot use",
+    ).toBe(true);
+  });
+});
