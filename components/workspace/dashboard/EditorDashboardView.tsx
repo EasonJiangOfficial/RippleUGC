@@ -66,6 +66,32 @@ interface EditorStudent {
   videos: { id: string }[];
 }
 
+/**
+ * The 30-day hand-back record `GET /api/editor/dashboard` now returns.
+ *
+ * ⚠️ ITS WINDOW IS FIXED AND IS **NOT** THE PAGE'S `period`. The server
+ * computes it over `EDITOR_RELEASE_WINDOW_DAYS` because that is the window the
+ * ADMIN ALERT fires on — an editor looking at this card has to be reading the
+ * same number the owner is. Rendering it inside the 7d/30d/90d tile band, or
+ * relabelling it with `withPeriod`, would make it look like it followed the
+ * selector when nothing about it does.
+ *
+ * Declared HERE rather than in `./types` so this stays a UI-local extension of
+ * the response type — no `any` cast anywhere on the path.
+ */
+interface EditorReleaseStats {
+  releases: number;
+  completions: number;
+  /** releases + completions. ZERO ⇒ there is no rate, not a rate of 0%. */
+  decided: number;
+  ratePct: number;
+  windowDays: number;
+}
+
+type EditorDashboardData = EditorDashboardResponse & {
+  releaseStats?: EditorReleaseStats;
+};
+
 function formatAvgRevisions(value: number | null | undefined): string {
   if (value == null || !Number.isFinite(value)) return "—";
   return value.toFixed(1);
@@ -77,13 +103,61 @@ const ACTIVITY_PAGE_SIZE = 5;
 
 export interface EditorDashboardViewProps {
   /** Optional injected data for tests / storybook. */
-  initialData?: EditorDashboardResponse | null;
+  initialData?: EditorDashboardData | null;
+}
+
+/**
+ * "Handed back", over the server's fixed window.
+ *
+ * Every string here names WHAT is counted and OVER WHAT WINDOW, and the window
+ * comes off the payload (`windowDays`) — a literal "30" in this file is a
+ * second source of truth that goes stale the day the alert threshold moves.
+ *
+ * `decided === 0` gets a sentence, never `0%`: a rate over no jobs is not a
+ * measurement of zero, it is the absence of a measurement, and this card is
+ * read next to an alert that can cost an editor work.
+ */
+function ReleaseStatCard({ stats }: { stats: EditorReleaseStats }) {
+  const windowLabel = `last ${stats.windowDays} days`;
+  const none = stats.decided === 0;
+  return (
+    <div
+      data-testid="editor-release-stat"
+      data-releases={stats.releases}
+      data-decided={stats.decided}
+      className="surface-card flex flex-col gap-1 p-4 sm:max-w-md"
+    >
+      <p className="flex items-center gap-2 text-xs font-medium uppercase tracking-wide text-themed-dim">
+        <RotateCcw className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+        Handed back ({windowLabel})
+      </p>
+      {none ? (
+        <p className="text-body-sm text-themed-muted">
+          No jobs finished or handed back yet.
+        </p>
+      ) : (
+        <>
+          <p className="text-heading-2 tabular-nums text-themed">
+            {stats.releases} of {stats.decided} jobs
+          </p>
+          <p className="text-body-sm text-themed-muted">
+            {stats.ratePct}% of the jobs you finished or handed back in the{" "}
+            {windowLabel}.
+          </p>
+        </>
+      )}
+      <p className="text-xs text-themed-dim">
+        This one card always covers the {windowLabel} — it does not follow the period
+        selector above.
+      </p>
+    </div>
+  );
 }
 
 export function EditorDashboardView({ initialData = null }: EditorDashboardViewProps) {
   const { data: session } = useSession();
   const [period, setPeriod] = useState<WorkspacePeriod>("30d");
-  const [dashboard, setDashboard] = useState<EditorDashboardResponse | null>(initialData);
+  const [dashboard, setDashboard] = useState<EditorDashboardData | null>(initialData);
   const [students, setStudents] = useState<EditorStudent[] | null>(null);
   // Shared gate (lib/editor/auth.ts `hasOrgRelationship`): false is the safe
   // default while unknown/loading, matching "must NOT render at all" for a
@@ -138,9 +212,9 @@ export function EditorDashboardView({ initialData = null }: EditorDashboardViewP
         fetch("/api/editor/videos"),
       ]);
 
-      let dash: EditorDashboardResponse | null = null;
+      let dash: EditorDashboardData | null = null;
       if (dashRes.ok) {
-        dash = (await dashRes.json()) as EditorDashboardResponse;
+        dash = (await dashRes.json()) as EditorDashboardData;
       } else if (dashRes.status !== 404) {
         throw new Error(`Dashboard failed (${dashRes.status})`);
       }
@@ -379,6 +453,14 @@ export function EditorDashboardView({ initialData = null }: EditorDashboardViewP
           clients tile hides for an editor with no org), so a hardcoded 7 would
           reopen the unclosed-grid-edge bug the tile work just fixed. */}
       <WorkspaceOverviewTiles tiles={overviewTiles} loading={loading} columns={overviewColumns} />
+
+      {/* ⚠️ ITS OWN CARD, DELIBERATELY NOT A NINTH TILE. The tile band is
+          typed and laid out for 7 or 8 (`overviewColumns`), and every tile on
+          it follows the 7d/30d/90d selector. This figure does neither: its
+          window is FIXED at the server's release window, because that is the
+          window the owner's alert fires on. A tile would inherit the band's
+          period label and quietly misstate it. */}
+      {dashboard?.releaseStats && <ReleaseStatCard stats={dashboard.releaseStats} />}
 
       {/* ⛳ EVERY TITLE BELOW GOES THROUGH `withPeriod`. These cards all follow
           the 7d/30d/90d selector, and a chart heading that names a fixed

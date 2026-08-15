@@ -65,6 +65,9 @@ import {
   EDIT_REQUEST_ISSUE_KIND,
   validateIssueReason,
 } from "@/lib/editor/issue-reasons";
+// WORKER-SAFE: lib/alerts/record.ts is Prisma + crypto + the Redis throttle, and
+// is already called from worker-side lib code (lib/editor/stale-nudge.ts).
+import { alertEditorRevisionEscalated } from "@/lib/alerts/editor-releases";
 import { AUTO_EDIT_STAGE, initialAutoEditStage } from "@/lib/editor/auto-edit";
 import { assertAutoEditingAllowed } from "@/lib/discord/auto-edit-gate";
 import { discordJoinBlocks } from "@/lib/discord/creator-join-gate";
@@ -1231,9 +1234,11 @@ export type ReleaseEditRequestResult =
  *
  * So the release is REFUSED, and it is refused rather than reversed for three
  * independent reasons:
- *   1. `EditorEarning.status` is bounded by the DB CHECK
- *      `EditorEarning_status_recorded_only`; there is no VOIDED value and
- *      minting one means widening a CHECK on a money table.
+ *   1. `EditorEarning.status` is bounded by a DB CHECK to RECORDED | PAID |
+ *      FAILED (widened once already, in
+ *      20260731130000_publish_handoff_and_editor_payout). There is no VOIDED
+ *      value, and minting one means widening a CHECK on a money table inside a
+ *      unit whose schema mandate is additive columns.
  *   2. The FK is `onDelete: Restrict` precisely so that "deleting a request that
  *      owes an editor money should FAIL LOUDLY, not silently erase the debt" —
  *      deleting the accrual here would be doing by hand what the schema forbids.
@@ -1318,11 +1323,18 @@ export async function releaseEditRequestByEditor(
         brandId: true,
         title: true,
         caption: true,
-        // ⚠️ THE MONEY CHECK. Selected as part of the SAME read that decides
-        // ownership so there is no separate window in which an accrual could
-        // appear between the two.
-        earning: { select: { id: true } },
       },
+    });
+
+    // ⚠️ THE MONEY CHECK, inside the SAME transaction as the CAS below, so an
+    // accrual cannot appear between the two. A separate `findUnique` rather than
+    // a relation `select` on the read above: `EditorEarning.editRequestId` is
+    // @unique, this is the one fact that decides the whole refusal, and a
+    // relation select that silently resolved to `undefined` would turn the
+    // refusal off without failing anything.
+    const earning = await tx.editorEarning.findUnique({
+      where: { editRequestId },
+      select: { id: true },
     });
 
     if (!row) {
@@ -1349,7 +1361,7 @@ export async function releaseEditRequestByEditor(
         message: `This request is ${row.status.toLowerCase()} and cannot be handed back.`,
       };
     }
-    if (row.earning) {
+    if (earning) {
       // See the docblock. This is a job that has already been delivered once and
       // sent back for changes — the editor has been paid for it, and re-pooling
       // it would pay the next editor nothing.
@@ -1520,14 +1532,26 @@ export async function escalateEditRequestByEditor(
     };
   }
 
+  const reasonCode = (reason.reasonCode ?? "").trim();
   await prisma.editRequestIssue.create({
     data: {
       editRequestId,
       kind: EDIT_REQUEST_ISSUE_KIND.EDITOR_ESCALATION,
       actorUserId: editorUserId,
-      reasonCode: (reason.reasonCode ?? "").trim(),
+      reasonCode,
       reasonNote: validated.note,
     },
+  });
+
+  // THE ADMIN QUEUE. `recordAlert` never throws (its documented contract), so
+  // this cannot undo the row above; and it dedupes per EDIT REQUEST, so an
+  // editor pressing the button twice on one job bumps an occurrence count
+  // rather than opening a second incident.
+  await alertEditorRevisionEscalated({
+    editRequestId,
+    editorUserId,
+    reasonCode,
+    reasonNote: validated.note,
   });
 
   return { ok: true, editRequestId };
@@ -1549,7 +1573,32 @@ export async function escalateEditRequestByEditor(
 export async function cancelEditRequestByCreator(
   editRequestId: string,
   creatorUserId: string,
-): Promise<{ ok: true; refundedCredits: number } | { ok: false; status: 404 | 409; message: string }> {
+  reason: { reasonCode?: string | null; reasonNote?: string | null } = {},
+): Promise<
+  | { ok: true; refundedCredits: number }
+  | { ok: false; status: 400 | 404 | 409; message: string }
+> {
+  // ═══ THE REASON IS OPTIONAL HERE, AND THAT ASYMMETRY IS DELIBERATE ═══════
+  // An editor releasing CLAIMED work owes the platform an explanation — that
+  // release is the event the owner's alert is built on. A creator withdrawing
+  // their OWN still-unclaimed request owes nobody one, and a mandatory field on
+  // a cancel button is a dark pattern. It is captured when offered because
+  // "nobody picked it up" and "I attached the wrong footage" are different
+  // platform problems, but omitting it never blocks the cancel.
+  //
+  // Validated BEFORE the state change: a malformed reason must not cancel the
+  // request and then fail, which would leave the creator refunded with no
+  // recorded reason and no way to tell that apart from a plain cancel.
+  const validated = validateIssueReason(
+    EDIT_REQUEST_ISSUE_KIND.CREATOR_CANCEL,
+    reason.reasonCode,
+    reason.reasonNote,
+    { required: false },
+  );
+  if (!validated.ok) {
+    return { ok: false, status: 400, message: validated.message ?? "Invalid reason." };
+  }
+
   const cancelled = await prisma.editRequest.updateMany({
     where: {
       id: editRequestId,
@@ -1577,6 +1626,28 @@ export async function cancelEditRequestByCreator(
       message:
         "This request has already been claimed by an editor and can no longer be withdrawn.",
     };
+  }
+
+  // ⚠️ AFTER the CAS, and ONLY when this call is the one that flipped the row.
+  // `cancelled.count === 0` returned above, so a second cancel of the same
+  // request cannot append a second reason — the refund is idempotent and the
+  // reason trail has to be too, or one request could carry three contradictory
+  // explanations from three double-clicks.
+  if (validated.note !== null || (reason.reasonCode ?? "").trim()) {
+    await prisma.editRequestIssue
+      .create({
+        data: {
+          editRequestId,
+          kind: EDIT_REQUEST_ISSUE_KIND.CREATOR_CANCEL,
+          actorUserId: creatorUserId,
+          reasonCode: (reason.reasonCode ?? "").trim(),
+          reasonNote: validated.note,
+        },
+      })
+      // Best-effort: the cancel and the refund have already happened and are
+      // correct. Losing an OPTIONAL reason must never turn a successful
+      // withdrawal into an error the creator sees.
+      .catch(() => undefined);
   }
 
   const refunded = await refundEditRequestCredits(editRequestId, creatorUserId);

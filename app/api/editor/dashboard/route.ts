@@ -8,6 +8,7 @@ import {
   editorQueueTotal,
 } from "@/lib/editor/queue";
 import { parseWorkspacePeriod } from "@/lib/workspace/period";
+import { getEditorReleaseStats } from "@/lib/alerts/editor-releases";
 import { formatEditTimeLabel } from "@/components/posts/viewerPostTiming";
 import type {
   EditorDashboardResponse,
@@ -92,14 +93,29 @@ export async function GET(req: Request) {
   // — that module is explicitly MONEY-FREE by contract (see its header). The
   // route composing the money-visible response is the right seam for a money
   // field, not the money-free data layer it calls.
-  const [dashboard, earnings] = await Promise.all([
+  const [dashboard, earnings, releaseStats] = await Promise.all([
     getEditorDashboard(userId, creatorUserIds, { since, period }),
     getEditorEarningsSeriesSince(userId, since),
+    // ⚠️ DELIBERATELY NOT ROUTED THROUGH `parseWorkspacePeriod`. Every other
+    // figure on this page follows the 7d/30d/90d selector; this one is pinned to
+    // EDITOR_RELEASE_WINDOW_DAYS because it is the SAME number the admin alert
+    // fires on. An editor reading "you've handed back 40% (7d)" while the owner
+    // is looking at a 30-day alert is two surfaces describing one editor with
+    // two different facts. It renders in its own labelled card rather than in
+    // the period-driven tile band, so the fixed window is stated, not implied.
+    getEditorReleaseStats(userId),
   ]);
 
   return NextResponse.json({
     ...toResponse(dashboard),
     hasOrgRelationship,
+    releaseStats: {
+      releases: releaseStats.releases,
+      completions: releaseStats.completions,
+      decided: releaseStats.decided,
+      ratePct: Math.round(releaseStats.rate * 100),
+      windowDays: releaseStats.windowDays,
+    },
     // ONE aggregation feeds both the "Earned" tile and the earnings chart:
     // `totalCents` IS the sum of `points`, so the tile cannot read a different
     // number than the chart draws. See getEditorEarningsSeriesSince.

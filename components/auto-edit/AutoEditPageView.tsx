@@ -56,8 +56,18 @@ import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { AutoEditDeliveryFolders } from "@/components/auto-edit/AutoEditDeliveryFolders";
 import { AutoEditQueue } from "@/components/auto-edit/AutoEditQueue";
 import { AutoEditSendForms } from "@/components/auto-edit/AutoEditSendForms";
+import { Button } from "@/components/ui/Button";
+import { Modal } from "@/components/ui/Modal";
 import { safeJson } from "@/lib/safe-json";
 import { useToast } from "@/lib/toast-context";
+// PURE leaf, zero imports — safe in this client component, and the ONE list the
+// server validates against. Restating these options here as JSX literals is how
+// a client control drifts out of step with its own validator.
+import {
+  CREATOR_CANCEL_REASONS,
+  EDIT_REQUEST_ISSUE_NOTE_MAX,
+  ISSUE_REASON_OTHER,
+} from "@/lib/editor/issue-reasons";
 import { useImpersonationStatus } from "@/lib/community/use-impersonation";
 import { isEditingSurfaceHiddenForPlan } from "@/lib/editor/editing-surface";
 import type {
@@ -105,6 +115,8 @@ export function AutoEditPageView({
   const [loaded, setLoaded] = useState(false);
   const [tab, setTab] = useState<Tab>(initialTab);
   const [busyIds, setBusyIds] = useState<Set<string>>(new Set());
+  /** The request whose withdraw dialog is open, or null. */
+  const [cancelId, setCancelId] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -180,28 +192,55 @@ export function AutoEditPageView({
     [load, toast, withBusy],
   );
 
-  const handleWithdraw = useCallback(
-    (requestId: string) =>
-      withBusy(requestId, async () => {
+  /**
+   * The withdraw BUTTON no longer withdraws — it asks why first, and the
+   * reason is OPTIONAL. `CREATOR_CANCEL_REASONS` exists so "nobody claimed it
+   * fast enough" and "I uploaded the wrong footage" stop looking like the same
+   * event, but a creator withdrawing their OWN request owes nobody an
+   * explanation: the dialog's Skip button withdraws with no body at all.
+   */
+  const handleWithdraw = useCallback(async (requestId: string) => {
+    setCancelId(requestId);
+  }, []);
+
+  const confirmWithdraw = useCallback(
+    (requestId: string, reasonCode: string | null, reasonNote: string) => {
+      setCancelId(null);
+      return withBusy(requestId, async () => {
         try {
           const res = await fetch(`/api/editing/requests/${requestId}`, {
             method: "DELETE",
+            // Skipped ⇒ NO body and no content-type, exactly as before this
+            // dialog existed. The route reads the reason as optional.
+            ...(reasonCode
+              ? {
+                  headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify({
+                    reasonCode,
+                    reasonNote: reasonNote.trim() || undefined,
+                  }),
+                }
+              : {}),
           });
           const body = await safeJson<{ error?: string; refundedCredits?: number }>(res);
           if (!res.ok) {
             toast.error(body?.error ?? "Couldn't withdraw that request.");
             return;
           }
+          // Never announce a refund that did not happen: an unclaimed request
+          // refunds, a request that already cost the platform an editor may
+          // not, and "0 credits refunded" is a worse lie than saying nothing.
           toast.success(
             body?.refundedCredits
-              ? `Withdrawn. ${body.refundedCredits} credits went back to your balance.`
-              : "Withdrawn.",
+              ? `Request withdrawn. ${body.refundedCredits} credits refunded.`
+              : "Request withdrawn.",
           );
           await load();
         } catch {
           toast.error("Couldn't withdraw that request.");
         }
-      }),
+      });
+    },
     [load, toast, withBusy],
   );
 
@@ -332,6 +371,132 @@ export function AutoEditPageView({
           }}
         />
       )}
+
+      {cancelId && (
+        <CreatorCancelDialog
+          title={
+            requests.find((r) => r.id === cancelId)?.title ?? "this request"
+          }
+          onClose={() => setCancelId(null)}
+          onConfirm={(reasonCode, reasonNote) =>
+            void confirmWithdraw(cancelId, reasonCode, reasonNote)
+          }
+        />
+      )}
     </div>
+  );
+}
+
+/**
+ * Why are you withdrawing? — OPTIONAL, and it says so.
+ *
+ * ⚠️ BOTH BUTTONS WITHDRAW. "Skip" skips the REASON, not the withdrawal, and
+ * the copy says that in as many words: a creator who reads "Skip" as "never
+ * mind" and loses their request would be the dialog's fault. Closing the box
+ * (X, Escape, backdrop) is the way out.
+ *
+ * The one place the note is mandatory is `OTHER`, mirroring the server's
+ * `validateIssueReason` — "something else" with no sentence carries no
+ * information, which is the whole reason a reason is captured at all.
+ */
+function CreatorCancelDialog({
+  title,
+  onClose,
+  onConfirm,
+}: {
+  title: string;
+  onClose: () => void;
+  onConfirm: (reasonCode: string | null, reasonNote: string) => void;
+}) {
+  const [code, setCode] = useState("");
+  const [note, setNote] = useState("");
+  const noteRequired = code === ISSUE_REASON_OTHER;
+  const canConfirm =
+    code !== "" && (!noteRequired || note.trim() !== "");
+
+  return (
+    <Modal isOpen onClose={onClose} title="Withdraw this request?">
+      <div className="flex flex-col gap-5">
+        <p className="text-sm leading-relaxed text-themed-muted">
+          <span className="font-medium text-themed">{title}</span> will be
+          withdrawn and any credits it is holding go back to your balance.
+          Telling us why is optional — both buttons below withdraw it. Close
+          this box to keep the request.
+        </p>
+
+        <fieldset className="flex flex-col gap-2">
+          <legend className="mb-2 text-xs font-medium uppercase tracking-wide text-themed-dim">
+            Why? (optional)
+          </legend>
+          {CREATOR_CANCEL_REASONS.map((opt) => (
+            <label
+              key={opt.code}
+              className={`flex cursor-pointer items-start gap-2.5 rounded-lg border px-3 py-2 text-sm transition-colors ${
+                code === opt.code
+                  ? "border-[var(--color-primary)] text-themed"
+                  : "border-themed text-themed-muted hover:text-themed"
+              }`}
+            >
+              <input
+                type="radio"
+                name="creator-cancel-reason"
+                value={opt.code}
+                checked={code === opt.code}
+                onChange={() => setCode(opt.code)}
+                data-testid={`creator-cancel-reason-${opt.code}`}
+                // Same UA-painted-radio problem the release dialog hit in dark
+                // mode: without a declared color-scheme every UNCHECKED radio
+                // renders as a solid white dot on a dark surface.
+                className="mt-0.5 shrink-0 accent-[var(--color-primary)] [color-scheme:light] dark:[color-scheme:dark]"
+              />
+              <span>{opt.label}</span>
+            </label>
+          ))}
+        </fieldset>
+
+        <div className="flex flex-col gap-1.5">
+          <div className="flex flex-wrap items-baseline justify-between gap-2">
+            <label
+              htmlFor="creator-cancel-note"
+              className="text-xs font-medium uppercase tracking-wide text-themed-dim"
+            >
+              {noteRequired ? "Tell us what happened (required)" : "Anything to add? (optional)"}
+            </label>
+            <span className="text-xs tabular-nums text-themed-dim">
+              {note.length}/{EDIT_REQUEST_ISSUE_NOTE_MAX}
+            </span>
+          </div>
+          <textarea
+            id="creator-cancel-note"
+            rows={3}
+            value={note}
+            maxLength={EDIT_REQUEST_ISSUE_NOTE_MAX}
+            onChange={(e) => setNote(e.target.value)}
+            data-testid="creator-cancel-note"
+            className="glass-input w-full resize-none px-3 py-2 text-sm"
+          />
+        </div>
+
+        <div className="flex flex-wrap justify-end gap-3">
+          <Button
+            variant="secondary"
+            size="sm"
+            data-testid="creator-cancel-skip"
+            onClick={() => onConfirm(null, "")}
+          >
+            Skip
+          </Button>
+          <Button
+            variant="danger"
+            size="sm"
+            disabled={!canConfirm}
+            data-testid="creator-cancel-confirm"
+            onClick={() => onConfirm(code, note)}
+          >
+            Cancel request
+          </Button>
+        </div>
+      </div>
+    </Modal>
   );
 }

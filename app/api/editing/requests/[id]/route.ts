@@ -53,6 +53,7 @@ import {
   requestEditRevision,
 } from "@/lib/editor/requests";
 import { notifyEditorRevisionRequested } from "@/lib/editor/notifications";
+import { EDIT_REQUEST_ISSUE_NOTE_MAX } from "@/lib/editor/issue-reasons";
 
 const revisionSchema = z.object({
   /**
@@ -113,8 +114,24 @@ async function patchHandler(
   });
 }
 
+/**
+ * The withdraw reason — OPTIONAL, and the asymmetry with the editor's release
+ * (where it is required) is deliberate: see `cancelEditRequestByCreator`.
+ *
+ * ⚠️ A DELETE WITH A BODY IS UNUSUAL BUT VALID, and it is the smaller change
+ * than moving withdrawal to a POST sub-route: this file's own docblock explains
+ * that every new route file is an entry in the impersonation bijection plus a
+ * guard-test update, and the operation genuinely is a delete of the request. An
+ * absent or unparseable body is treated as "no reason given", never as an error,
+ * so every existing caller keeps working unchanged.
+ */
+const withdrawSchema = z.object({
+  reasonCode: z.string().trim().max(64).optional(),
+  reasonNote: z.string().trim().max(EDIT_REQUEST_ISSUE_NOTE_MAX).optional(),
+});
+
 async function deleteHandler(
-  _req: NextRequest,
+  req: NextRequest,
   ctx: { params: Promise<{ id: string }> },
 ) {
   const { userId, error } = await requireCreatorWithPlan();
@@ -133,7 +150,13 @@ async function deleteHandler(
     );
   }
 
-  const result = await cancelEditRequestByCreator(id, userId!);
+  const parsed = withdrawSchema.safeParse((await parseJsonBody(req)) ?? {});
+  const reason = parsed.success ? parsed.data : {};
+
+  const result = await cancelEditRequestByCreator(id, userId!, {
+    reasonCode: reason.reasonCode ?? null,
+    reasonNote: reason.reasonNote ?? null,
+  });
   if (!result.ok) {
     return NextResponse.json(
       { error: result.message },

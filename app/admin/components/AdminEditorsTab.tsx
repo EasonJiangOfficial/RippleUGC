@@ -88,6 +88,26 @@ interface EditorRow {
   portfolioUrl: string | null;
   weeklyVideoCapacity: number | null;
   user: { name: string | null; email: string };
+  /**
+   * HAND-BACKS over the server's fixed release window. Optional only so an
+   * older cached payload still types — absent is rendered as "—", never as 0,
+   * because "we have no figure" and "they have never handed one back" are
+   * different facts about a person's record.
+   *
+   * `alertOpen` is the OWNER'S ALERT, surfaced on the row it is about: it is
+   * true when the release alert for this editor is currently open, and it is
+   * decided server-side (lib/alerts/editor-releases.ts) so this table cannot
+   * disagree with the alert that actually fired.
+   */
+  releaseStats?: {
+    releases: number;
+    completions: number;
+    /** releases + completions. ZERO ⇒ no rate exists, not a rate of 0%. */
+    decided: number;
+    ratePct: number;
+    windowDays: number;
+    alertOpen: boolean;
+  } | null;
 }
 
 /**
@@ -128,6 +148,12 @@ export default function AdminEditorsTab() {
    * stay shut so the table is still scannable.
    */
   const [openIds, setOpenIds] = useState<Set<string>>(new Set());
+  /**
+   * The hand-back window, IN DAYS, straight off the payload. `null` until the
+   * first response lands — the column header says "Handed back" with no window
+   * rather than naming one this page invented.
+   */
+  const [releaseWindowDays, setReleaseWindowDays] = useState<number | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -136,6 +162,9 @@ export default function AdminEditorsTab() {
         const data = await res.json();
         const rows = (data.editors ?? []) as EditorRow[];
         setEditors(rows);
+        if (typeof data.releaseWindowDays === "number") {
+          setReleaseWindowDays(data.releaseWindowDays);
+        }
         setOpenIds(
           new Set(
             rows
@@ -312,6 +341,15 @@ export default function AdminEditorsTab() {
   const pendingCount = (editors ?? []).filter(
     (r) => editorRowState(r) === "pending",
   ).length;
+  // The owner's alert surface on this page: how many editors are handing jobs
+  // back often enough that the alert is currently OPEN. Counted off the same
+  // server-decided flag the row badge reads, so the two can never disagree.
+  const releaseAlertCount = (editors ?? []).filter(
+    (r) => r.releaseStats?.alertOpen,
+  ).length;
+  // e.g. " (30d)". Empty until the payload says — never a literal.
+  const releaseWindowLabel =
+    releaseWindowDays == null ? "" : ` (${releaseWindowDays}d)`;
 
   return (
     <motion.div
@@ -390,6 +428,14 @@ export default function AdminEditorsTab() {
               {pendingCount} waiting for approval
             </span>
           )}
+          {releaseAlertCount > 0 && (
+            <span
+              data-testid="editors-release-alert-count"
+              className="rounded-full bg-[color-mix(in_srgb,var(--color-warning)_18%,transparent)] px-2 py-0.5 text-xs font-semibold text-[var(--color-warning)]"
+            >
+              {releaseAlertCount} with a high hand-back rate
+            </span>
+          )}
         </h2>
         {editors === null ? (
           <div className="flex justify-center py-10">
@@ -429,12 +475,17 @@ export default function AdminEditorsTab() {
                 resolved by CRUSHING columns — the pills broke mid-word and
                 Approve/Decline fell off the right edge unreachable. A
                 min-width makes the overflow real. */}
-            <table className="w-full min-w-[720px] text-sm">
+            {/* 720 → 820 for the hand-back column. The min-width is what makes
+                the container's `overflow-x-auto` real, so the extra column
+                scrolls INSIDE the card at 390px instead of widening the page —
+                dropping it back would crush the pills again. */}
+            <table className="w-full min-w-[820px] text-sm">
               <thead>
                 <tr className="border-b border-themed text-left text-xs font-medium uppercase tracking-wide text-themed-dim">
                   <th className="py-2 pr-4">Editor</th>
                   <th className="w-px py-2 pr-4">Scope</th>
                   <th className="w-px py-2 pr-4">Status</th>
+                  <th className="w-px py-2 pr-4">Handed back{releaseWindowLabel}</th>
                   <th className="w-px py-2 pr-4">Granted</th>
                   <th className="w-px py-2 pr-4 text-right">Actions</th>
                 </tr>
@@ -545,6 +596,32 @@ export default function AdminEditorsTab() {
                               : "Revoked"}
                         </span>
                       </td>
+                      <td className="w-px py-2.5 pr-4">
+                        {/* `{releases}/{decided} · {ratePct}%` — the numerator
+                            and the denominator TOGETHER, because a rate alone
+                            hides that "100%" can mean one job out of one. "—"
+                            when nothing has been decided in the window: there
+                            is no rate to state, and 0% would read as a
+                            measurement that was actually taken. */}
+                        <div className="flex flex-col items-start gap-1">
+                          <span
+                            data-testid={`editor-release-rate-${row.id}`}
+                            className="whitespace-nowrap tabular-nums text-themed-muted"
+                          >
+                            {row.releaseStats && row.releaseStats.decided > 0
+                              ? `${row.releaseStats.releases}/${row.releaseStats.decided} · ${row.releaseStats.ratePct}%`
+                              : "—"}
+                          </span>
+                          {row.releaseStats?.alertOpen && (
+                            <span
+                              data-testid="editor-release-alert"
+                              className="whitespace-nowrap rounded-full bg-[color-mix(in_srgb,var(--color-warning)_18%,transparent)] px-2 py-0.5 text-xs font-semibold text-[var(--color-warning)]"
+                            >
+                              High hand-back rate
+                            </span>
+                          )}
+                        </div>
+                      </td>
                       <td className="w-px whitespace-nowrap py-2.5 pr-4 text-themed-muted">
                         {/* A pending row has no grant date to show — `grantedAt`
                             defaults to the row's creation and would read as
@@ -614,7 +691,7 @@ export default function AdminEditorsTab() {
                     </tr>
                     {hasApplication && open && (
                       <tr className="border-b border-themed last:border-0">
-                        <td colSpan={5} className="bg-black/5 px-4 py-4 dark:bg-white/5">
+                        <td colSpan={6} className="bg-black/5 px-4 py-4 dark:bg-white/5">
                           <p className="mb-3 text-xs font-medium uppercase tracking-wide text-themed-dim">
                             {row.user.name || row.user.email}&apos;s application
                           </p>

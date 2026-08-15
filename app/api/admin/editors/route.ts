@@ -36,6 +36,11 @@ import {
 } from "@/lib/editor/provisioning";
 import { buildEditorApplicationApprovedEmail } from "@/lib/email/editor-marketplace";
 import { routeHandler } from "@/lib/api/json-boundary";
+import {
+  EDITOR_RELEASE_WINDOW_DAYS,
+  getEditorReleaseStatsBatch,
+  getOpenEditorReleaseAlertIds,
+} from "@/lib/alerts/editor-releases";
 
 // Admin picks a target by whichever they have handy — a raw userId, or (the
 // common case, since nobody has a User.id memorized) the email address on the
@@ -106,7 +111,42 @@ async function getHandler() {
     ],
     take: 500,
   });
-  return NextResponse.json({ editors });
+
+  // ─── THE RELEASE STAT + THE OPEN ALERT (owner, 2026-08-15) ────────────────
+  // "if theres an editor thats cancelling a lot of jobs I should get notified,
+  // also it should show up in admin dashboard... give me alerts about them in
+  // the admin panel editor management page I have" — so the signal is attached
+  // to the row he is already looking at rather than to a new destination.
+  //
+  // ⚠️ THREE QUERIES FOR THE WHOLE PAGE, not two per row. This list takes up to
+  // 500 editors; a per-row read would be 1,000 round trips to draw one table.
+  // `alertOpen` is READ FROM THE ALERT FEED rather than recomputed, so the badge
+  // here and the incident in system health can never tell different stories.
+  const editorUserIds = editors.map((e) => e.userId);
+  const [releaseStats, alertedIds] = await Promise.all([
+    getEditorReleaseStatsBatch(editorUserIds),
+    getOpenEditorReleaseAlertIds(editorUserIds),
+  ]);
+
+  return NextResponse.json({
+    editors: editors.map((e) => {
+      const stats = releaseStats.get(e.userId);
+      return {
+        ...e,
+        releaseStats: {
+          releases: stats?.releases ?? 0,
+          completions: stats?.completions ?? 0,
+          decided: stats?.decided ?? 0,
+          // Rounded ONCE, on the server, so every surface prints the same
+          // integer rather than each rounding a float its own way.
+          ratePct: Math.round((stats?.rate ?? 0) * 100),
+          windowDays: EDITOR_RELEASE_WINDOW_DAYS,
+          alertOpen: alertedIds.has(e.userId),
+        },
+      };
+    }),
+    releaseWindowDays: EDITOR_RELEASE_WINDOW_DAYS,
+  });
 }
 
 async function postHandler(req: Request) {
