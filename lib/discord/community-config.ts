@@ -64,12 +64,32 @@ export interface DiscordProvisioningConfig extends DiscordMembershipConfig {
   /** Role ids that get read/write access to EVERY provisioned channel. */
   readonly staffRoleIds: readonly string[];
   /**
-   * Optional category (channel type 4) to nest provisioned channels under.
-   * Null = created at the top level of the guild. Optional on purpose: a
-   * missing category is cosmetic, not a security property, so it must not
-   * block the feature the way a missing staff role does.
+   * ⚠️ THREE SIMILARLY-NAMED CATEGORIES EXIST IN THE OWNER'S GUILD. Read this
+   * before touching any of them; filing a customer's room among staff rooms is
+   * a privacy incident, not a cosmetic mistake.
+   *
+   *   creatorSupportCategoryId     DISCORD_COMMUNITY_MEMBER_CATEGORY_ID
+   *                                "Ripple-Creator" (1538082222425251910)
+   *                                A CREATOR's private SUPPORT channel.
+   *
+   *   creatorEditorChatCategoryId  DISCORD_CREATOR_EDITOR_CHAT_CATEGORY_ID
+   *                                "Editor-chats" (1538103069068501122)
+   *                                A CREATOR's private EDITING channel — the
+   *                                room where THAT CREATOR talks about their
+   *                                edits. Still the creator's room.
+   *
+   *   discordEditorCategoryId()    DISCORD_EDITOR_CATEGORY_ID
+   *                                "Editors" (1537693667828047902)
+   *                                A RIPPLE EDITOR's OWN two channels. STAFF
+   *                                rooms. Nothing a creator owns goes here.
+   *
+   * The middle one is the trap: "Editor-chats" and "Editors" sound
+   * interchangeable and are not. A creator's editing channel belongs to the
+   * CUSTOMER; an editor's channels belong to STAFF.
    */
-  readonly categoryId: string | null;
+  readonly creatorSupportCategoryId: string | null;
+  /** See {@link DiscordProvisioningConfig.creatorSupportCategoryId}. */
+  readonly creatorEditorChatCategoryId: string | null;
   /**
    * The bot's own user id. For a bot account this equals the application id,
    * so DISCORD_APP_ID (or DISCORD_CLIENT_ID) is the right source. Used to
@@ -161,7 +181,8 @@ export function getDiscordProvisioningConfig(): DiscordConfigLookup<DiscordProvi
   if (staffRoleIds.length === 0) missing.push("DISCORD_COMMUNITY_STAFF_ROLE_IDS");
   if (missing.length > 0) return { configured: false, missing };
 
-  const categoryId = readTrimmed("DISCORD_COMMUNITY_MEMBER_CATEGORY_ID");
+  const creatorSupportCategoryId = readTrimmed("DISCORD_COMMUNITY_MEMBER_CATEGORY_ID");
+  const creatorEditorChatCategoryId = readTrimmed("DISCORD_CREATOR_EDITOR_CHAT_CATEGORY_ID");
   const botUserId = readTrimmed("DISCORD_APP_ID") ?? readTrimmed("DISCORD_CLIENT_ID");
 
   return {
@@ -171,7 +192,12 @@ export function getDiscordProvisioningConfig(): DiscordConfigLookup<DiscordProvi
       botToken: membership.configured ? membership.value.botToken : "",
       guildId: membership.configured ? membership.value.guildId : "",
       staffRoleIds,
-      categoryId: isSnowflake(categoryId) ? categoryId : null,
+      creatorSupportCategoryId: isSnowflake(creatorSupportCategoryId)
+        ? creatorSupportCategoryId
+        : null,
+      creatorEditorChatCategoryId: isSnowflake(creatorEditorChatCategoryId)
+        ? creatorEditorChatCategoryId
+        : null,
       botUserId: isSnowflake(botUserId) ? botUserId : null,
     },
   };
@@ -282,6 +308,54 @@ export function warnOnWideDiscordStaffGrant(): void {
       "DISCORD_COMMUNITY_STAFF_ROLE_IDS (existing channels keep the overwrite and must " +
       "be corrected in Discord).",
   );
+}
+
+/**
+ * ⛳ WHERE DOES THIS CHANNEL GO? The single answer, so no caller has to pick
+ * between three similarly-named ids.
+ *
+ * Owner, 2026-08-15: *"when the creator onboards onto the discord they shuold
+ * get thier private support chat and their editor chat"* — with the editor
+ * chat in its own category, not alongside the support chat.
+ *
+ *   RIPPLE EDITOR (staff)  both channels → "Editors"
+ *   CREATOR, support       → "Ripple-Creator"
+ *   CREATOR, editing       → "Editor-chats"
+ *
+ * Returns null when the category this member+kind needs is unset. The caller
+ * MUST refuse to provision rather than letting the channel fall to the guild
+ * root — see `buildChannelCreatePayload`, which omits `parent_id` entirely
+ * when the category is absent, so a missing id fails SILENTLY and successfully.
+ *
+ * PURE: it reads env through the accessors and nothing else, so every one of
+ * the six combinations is asserted directly in a unit test.
+ */
+export function resolveChannelCategoryId(
+  config: Pick<
+    DiscordProvisioningConfig,
+    "creatorSupportCategoryId" | "creatorEditorChatCategoryId"
+  >,
+  kind: "support" | "editing",
+  isRippleEditor: boolean,
+): string | null {
+  // A Ripple editor's OWN pair stays together in the staff category. Their
+  // "editing" channel is where THEY receive work, not a customer's room.
+  if (isRippleEditor) return discordEditorCategoryId();
+  return kind === "support"
+    ? config.creatorSupportCategoryId
+    : config.creatorEditorChatCategoryId;
+}
+
+/** The env var name behind {@link resolveChannelCategoryId}, for error copy
+ *  an operator can act on without reading the source. */
+export function categoryEnvVarFor(
+  kind: "support" | "editing",
+  isRippleEditor: boolean,
+): string {
+  if (isRippleEditor) return "DISCORD_EDITOR_CATEGORY_ID";
+  return kind === "support"
+    ? "DISCORD_COMMUNITY_MEMBER_CATEGORY_ID"
+    : "DISCORD_CREATOR_EDITOR_CHAT_CATEGORY_ID";
 }
 
 /**

@@ -195,7 +195,10 @@ import {
   MAX_PROVISION_ATTEMPTS,
   MAX_PROVISIONS_PER_TICK,
 } from "../provisioning";
-import { getDiscordProvisioningConfig } from "../community-config";
+import {
+  getDiscordProvisioningConfig,
+  resolveChannelCategoryId,
+} from "../community-config";
 import { getRetryDeadline, setRetryDeadline } from "@/lib/cron-lock";
 
 const GUILD = "111111111111111111";
@@ -208,6 +211,8 @@ const STAFF = "333333333333333333";
 // above it, not 500 lines down.
 const EDITOR_CATEGORY = "666666666666666666";
 const MEMBER_CATEGORY = "888888888888888888";
+// "Editor-chats" — a CREATOR's editing channel. NOT the editors' own category.
+const CREATOR_EDITOR_CHAT_CATEGORY = "999999999999999999";
 // Declared up here (they were local to the editor-role block) because the
 // default fixture now needs a member category — see the beforeEach.
 const NOW = new Date("2026-08-03T09:00:00.000Z");
@@ -250,6 +255,7 @@ beforeEach(() => {
     DISCORD_COMMUNITY_GUILD_ID: process.env.DISCORD_COMMUNITY_GUILD_ID,
     DISCORD_COMMUNITY_STAFF_ROLE_IDS: process.env.DISCORD_COMMUNITY_STAFF_ROLE_IDS,
     DISCORD_COMMUNITY_MEMBER_CATEGORY_ID: process.env.DISCORD_COMMUNITY_MEMBER_CATEGORY_ID,
+    DISCORD_CREATOR_EDITOR_CHAT_CATEGORY_ID: process.env.DISCORD_CREATOR_EDITOR_CHAT_CATEGORY_ID,
     DISCORD_EDITOR_ROLE_ID: process.env.DISCORD_EDITOR_ROLE_ID,
     DISCORD_EDITOR_CATEGORY_ID: process.env.DISCORD_EDITOR_CATEGORY_ID,
     DISCORD_CREATOR_ROLE_ID: process.env.DISCORD_CREATOR_ROLE_ID,
@@ -268,6 +274,12 @@ beforeEach(() => {
   // case is asserted explicitly in its own block below rather than being the
   // accidental default of every other test in this file.
   process.env.DISCORD_COMMUNITY_MEMBER_CATEGORY_ID = MEMBER_CATEGORY;
+  // ⚠️ THE CONFIGURED PATH IS NOW THE EVERYDAY ONE (owner, 2026-08-15: the bot
+  // is live in the guild at position 3, every category reachable, every
+  // variable set on Vercel and Railway). The baseline fixture matches
+  // production, and the UNCONFIGURED cases are asserted explicitly in their own
+  // blocks rather than being the accidental default of every other test.
+  process.env.DISCORD_CREATOR_EDITOR_CHAT_CATEGORY_ID = CREATOR_EDITOR_CHAT_CATEGORY;
   delete process.env.DISCORD_EDITOR_ROLE_ID;
   delete process.env.DISCORD_EDITOR_CATEGORY_ID;
   delete process.env.DISCORD_CREATOR_ROLE_ID;
@@ -843,10 +855,20 @@ describe("the editor role and the editor category", () => {
 
     expect(out).toMatchObject({ status: "created", editorRoleGranted: false });
     expect(restMock.addGuildMemberRole).not.toHaveBeenCalled();
-    // …and their channels stay in the ordinary member category.
+    // …and NEITHER of their channels lands in the EDITORS' category, which is
+    // the property this test is really about.
+    //
+    // ⚠️ UPDATED 2026-08-15. It used to assert both channels sat in
+    // MEMBER_CATEGORY. A creator's two channels now go to two DIFFERENT
+    // categories (support → "Ripple-Creator", editing → "Editor-chats"), so
+    // the old assertion was made false by an intended change rather than by a
+    // regression. The staff-category exclusion is the part that must not move.
     for (const call of restMock.createGuildChannel.mock.calls) {
-      expect(call[2].parent_id).toBe(MEMBER_CATEGORY);
+      expect(call[2].parent_id).not.toBe(EDITOR_CATEGORY);
     }
+    expect(restMock.createGuildChannel.mock.calls.map((c) => c[2].parent_id).sort()).toEqual(
+      [MEMBER_CATEGORY, CREATOR_EDITOR_CHAT_CATEGORY].sort(),
+    );
   });
 
   it("⚠️ STILL GRANTS THE ROLE TO AN EDITOR WHOSE CHANNELS ALREADY EXIST", async () => {
@@ -1214,5 +1236,96 @@ describe("RETAINED BY DECISION: what leaving does NOT take away", () => {
     await runDiscordMemberProvisioning(NOW);
 
     expect(restMock.removeGuildMemberRole).not.toHaveBeenCalled();
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════════════════
+/**
+ * TWO CHANNELS, TWO CATEGORIES (owner, 2026-08-15: *"when the creator onboards
+ * onto the discord they shuold get thier private support chat and their editor
+ * chat"*, with the editor chat in its own category).
+ *
+ * ⚠️ THREE SIMILARLY-NAMED CATEGORIES EXIST and getting them wrong is a
+ * privacy incident, not a cosmetic slip: a creator's editing channel filed
+ * into the EDITORS' category would put a customer's room among staff rooms.
+ * Every one of the six member-kind combinations is pinned.
+ */
+describe("channel categories: creator support vs creator editor-chat vs editors' own", () => {
+  it("a CREATOR's support chat goes to Ripple-Creator and their editor chat to Editor-chats", async () => {
+    await provisionMemberChannels(configured(), member(BOB), NOW, new Map());
+
+    const byName = Object.fromEntries(
+      restMock.createGuildChannel.mock.calls.map((c) => [
+        (c[2] as { name: string }).name.split("-")[0],
+        (c[2] as { parent_id?: string }).parent_id,
+      ]),
+    );
+    expect(byName.support).toBe(MEMBER_CATEGORY);
+    expect(byName.editing).toBe(CREATOR_EDITOR_CHAT_CATEGORY);
+    // THE TRAP: the creator's editing channel must NOT land in the editors'
+    // own category, which is where staff rooms live.
+    expect(byName.editing).not.toBe(EDITOR_CATEGORY);
+  });
+
+  it("a RIPPLE EDITOR's own pair both stay in the editors' category", async () => {
+    process.env.DISCORD_EDITOR_CATEGORY_ID = EDITOR_CATEGORY;
+    process.env.DISCORD_EDITOR_ROLE_ID = EDITOR_ROLE;
+    store.editors = [{ userId: "ed_1", discordUserId: ALICE }];
+
+    await provisionMemberChannels(
+      configured(),
+      member(ALICE),
+      NOW,
+      new Map([[ALICE, "ed_1"]]),
+    );
+
+    for (const call of restMock.createGuildChannel.mock.calls) {
+      expect((call[2] as { parent_id?: string }).parent_id).toBe(EDITOR_CATEGORY);
+    }
+  });
+
+  it("REFUSES BOTH when the creator editor-chat category is unset — never half a pair", async () => {
+    // Half a pair is worse than none: the creator sees one channel and assumes
+    // that is all they get, so the missing one is never reported.
+    delete process.env.DISCORD_CREATOR_EDITOR_CHAT_CATEGORY_ID;
+
+    const out = await provisionMemberChannels(configured(), member(BOB), NOW, new Map());
+
+    expect(out.status).toBe("skipped");
+    expect((out as { reason: string }).reason).toContain(
+      "DISCORD_CREATOR_EDITOR_CHAT_CATEGORY_ID",
+    );
+    // NOTHING was created, not even the support channel whose category IS set.
+    expect(restMock.createGuildChannel).not.toHaveBeenCalled();
+  });
+
+  it("REFUSES BOTH when the support category is unset", async () => {
+    delete process.env.DISCORD_COMMUNITY_MEMBER_CATEGORY_ID;
+
+    const out = await provisionMemberChannels(configured(), member(BOB), NOW, new Map());
+
+    expect(out.status).toBe("skipped");
+    expect(restMock.createGuildChannel).not.toHaveBeenCalled();
+  });
+
+  it("a refusal does not count as a failure — nothing is wrong with this member", async () => {
+    delete process.env.DISCORD_CREATOR_EDITOR_CHAT_CATEGORY_ID;
+    await provisionMemberChannels(configured(), member(BOB), NOW, new Map());
+    const row = (store.rows as Row[]).find((r) => r.discordUserId === BOB);
+    expect(row?.failedAttempts).toBe(0);
+    expect(row?.provisionedAt).toBeNull();
+  });
+
+  it("resolves all six combinations from ONE function", () => {
+    process.env.DISCORD_EDITOR_CATEGORY_ID = EDITOR_CATEGORY;
+    const cfg = configured();
+    expect(resolveChannelCategoryId(cfg, "support", false)).toBe(MEMBER_CATEGORY);
+    expect(resolveChannelCategoryId(cfg, "editing", false)).toBe(CREATOR_EDITOR_CHAT_CATEGORY);
+    expect(resolveChannelCategoryId(cfg, "support", true)).toBe(EDITOR_CATEGORY);
+    expect(resolveChannelCategoryId(cfg, "editing", true)).toBe(EDITOR_CATEGORY);
+
+    delete process.env.DISCORD_EDITOR_CATEGORY_ID;
+    expect(resolveChannelCategoryId(cfg, "support", true)).toBeNull();
+    expect(resolveChannelCategoryId(cfg, "editing", true)).toBeNull();
   });
 });

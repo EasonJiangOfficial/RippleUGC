@@ -281,12 +281,25 @@ export async function resolveCreatorChannelState(
   // state exists for, and it is a DIFFERENT missing id from the one the
   // `configured` check above covers, which is why it needs its own line.
   //
-  // NOTE this deliberately reads the MEMBER category only. A Ripple editor
-  // whose channels are filed under DISCORD_EDITOR_CATEGORY_ID is served by the
-  // EDITOR roadmap, not by this creator gate, so widening it to "either
-  // category" would report a working editor setup as available to a creator
-  // for whom nothing will be created.
-  if (!provisioning.value.categoryId) return "unavailable";
+  // ⚠️ BOTH CREATOR CATEGORIES, NOT EITHER (owner, 2026-08-15). A creator gets
+  // TWO channels in TWO DIFFERENT categories: the support chat under
+  // "Ripple-Creator" and the editor chat under "Editor-chats". The sweep
+  // refuses to provision unless BOTH are configured — half a pair is worse
+  // than none, because the creator sees one channel and assumes that is all
+  // they get — so the creator-facing state has to answer with the SAME rule or
+  // it would promise channels the sweep will never create.
+  //
+  // NOTE it deliberately reads neither DISCORD_EDITOR_CATEGORY_ID nor any
+  // editor id. A Ripple editor whose own channels are filed under "Editors" is
+  // served by the EDITOR roadmap, not by this creator gate; counting that as
+  // "configured" would report a working staff setup as availability to a
+  // creator for whom nothing will be created.
+  if (
+    !provisioning.value.creatorSupportCategoryId ||
+    !provisioning.value.creatorEditorChatCategoryId
+  ) {
+    return "unavailable";
+  }
 
   if (typeof discordUserId !== "string" || discordUserId.length === 0) return "unknown";
 
