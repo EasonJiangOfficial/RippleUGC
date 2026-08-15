@@ -87,8 +87,12 @@ describe("every pricing surface states the two-rail rule, from ONE source", () =
     // A hand-copied twin is how one surface ends up saying something softer
     // after a later edit. The phrase below is distinctive enough that an
     // inlined copy is unmistakable.
+    // ⚠️ KEEP THIS FRAGMENT IN STEP WITH `PLAN_RAILS_SUMMARY`. It was pinned to
+    // the pre-2026-08-15 "credits are only for the phone-farm" wording, which
+    // the customer-language rewrite deleted — leaving this assertion true of
+    // every file in the repo and therefore proving nothing.
     for (const [file, code] of SURFACE_CODE) {
-      expect(code, file).not.toContain("credits are only for the phone-farm");
+      expect(code, file).not.toContain("credits are only for hands-on posting");
     }
   });
 
@@ -99,6 +103,22 @@ describe("every pricing surface states the two-rail rule, from ONE source", () =
     expect(s).toMatch(/edit/);
     // Same object, not a copy — pricing-display re-exports it.
     expect(REEXPORTED_SUMMARY).toBe(PLAN_RAILS_SUMMARY);
+  });
+
+  it("it speaks CUSTOMER language, not SUPPLIER vocabulary", () => {
+    // ⛳ 2026-08-15. This sentence used to tell a paying customer their credits
+    // were "only for the phone-farm rail (warm up + post by hand)". "Phone farm"
+    // is how we describe our own SUPPLY internally — it is not a thing a
+    // customer should read about their own account, and it renders on
+    // app/page.tsx and every pricing surface.
+    const s = PLAN_RAILS_SUMMARY.toLowerCase();
+    expect(s).not.toMatch(/phone[\s-]?farm/);
+
+    // And it must not merely DELETE the words — the benefit still has to be
+    // stated, in the ONE canonical customer phrasing
+    // (lib/plan/boosted-campaigns.ts's benefit copy), so this surface can never
+    // drift into a private fifth wording of the same promise.
+    expect(s).toContain("warms your accounts up and posts for you");
   });
 });
 

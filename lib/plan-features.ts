@@ -312,12 +312,26 @@ function creditsCell(tier: "LITE" | "PRO" | "MAX"): string | boolean {
  *                 (lib/plan/publish-routing.ts), and the ONLY posting that
  *                 spends credits.
  *
- * Credits therefore buy exactly two things — the phone farm and editing — and a
- * customer who never opts in never spends one. A pricing page that presents
+ * Credits therefore buy exactly two things — the premium rail and editing — and
+ * a customer who never opts in never spends one. A pricing page that presents
  * credits as "your posting budget" is describing a product we do not sell.
+ *
+ * ═══ ⛳ IT IS WRITTEN IN CUSTOMER LANGUAGE, NOT SUPPLIER LANGUAGE ═══════════
+ * Through 2026-08-15 this sentence told a paying customer their credits were
+ * "only for the phone-farm rail (warm up + post by hand)". "Phone farm" is how
+ * we describe our own SUPPLY — the docblock above still uses it, correctly,
+ * because a docblock is read by us. The STRING is read by a buyer on
+ * app/page.tsx, /pricing, /pricing/decide and the campaign wizard, and what a
+ * buyer needs to know is what they GET, not how we source it.
+ *
+ * The replacement is not a new phrasing: it is the canonical benefit copy the
+ * boosted-campaign unit exports ("The Ripple team warms your accounts up and
+ * posts for you"), so the promise reads identically wherever it appears. Pinned
+ * by lib/__tests__/pricing-two-rails-honesty.test.ts, which fails both on
+ * supplier vocabulary reappearing AND on a private fifth wording replacing it.
  */
 export const PLAN_RAILS_SUMMARY =
-  "Auto-posting through the API is free on every plan: credits are only for the phone-farm rail (warm up + post by hand) and for editing.";
+  "Auto-posting through the API is free on every plan: credits are only for hands-on posting — the Ripple team warms your accounts up and posts for you — and for editing.";
 
 export const PLAN_FEATURES: readonly PlanFeature[] = [
   {

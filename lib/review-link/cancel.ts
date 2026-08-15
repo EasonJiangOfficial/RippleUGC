@@ -24,9 +24,39 @@
  * reports ALREADY_CANCELLED. A cancel that arrives after the worker published
  * finds status PUBLISHING/PUBLISHED, matches 0 rows, and reports TOO_LATE —
  * it never tries to "un-publish" anything.
+ *
+ * ═══ ⛳ AND IT REFUNDS (MONEY, 2026-08-15) ═════════════════════════════════
+ * Approving through the public link DEBITS the creator — `approveScheduledPost`
+ * (lib/messaging/index.ts) routes the release through
+ * `recordScheduledPostPublishable`, exactly like an authenticated approval.
+ * Nothing on this path compensated for that, so the undo the 30-minute hold
+ * exists to enable reversed the APPROVAL and silently kept the CHARGE: an
+ * anonymous holder clicks approve, the creator pays, the brand pulls it back,
+ * the post never publishes, and the money is gone. The party who spent it
+ * cannot even be identified.
+ *
+ * THE REFUND IS PART OF THE SAME TRANSACTION AS THE RECLAIM, and that ordering
+ * is the whole point. The two states this must never produce are:
+ *   · reclaimed but NOT refunded — un-approved AND charged, the worst of both;
+ *   · refunded but NOT reclaimed — free post, since the row would go on to
+ *     publish on the job that is still in the queue.
+ * A throw from either side unwinds both, and the caller is told
+ * `REFUND_FAILED` rather than `CANCELLED` so nothing upstream reports an undo
+ * that did not happen.
+ *
+ * ⛔ THE REFUNDABLE STATE IS EXACTLY THE STATE THE CAS RECLAIMS. Anything the
+ * worker already took (`TOO_LATE`) is DELIVERED work, and giving credits back
+ * for it would be a free premium post. That boundary needs no new check — the
+ * CAS already is it, and the refund simply lives inside the winner's branch.
  */
 import { prisma } from "@/lib/prisma";
 import { postQueue } from "@/lib/queue";
+import { refundCreditsInTx } from "@/lib/credits/refund";
+import { CREDIT_TX_OPTIONS } from "@/lib/credits/tx";
+import {
+  premiumPostChargeState,
+  SCHEDULED_POST_REF_TYPE,
+} from "@/lib/scheduling/hooks";
 import { REVIEW_DECIDED_VIA_PUBLIC_LINK } from "./constants";
 
 export type CancelLinkApprovalResult =
@@ -37,7 +67,12 @@ export type CancelLinkApprovalResult =
   /** The worker already took it; publication cannot be undone. */
   | { readonly ok: false; readonly outcome: "TOO_LATE" }
   /** No such post, or its approval did not come from the public link. */
-  | { readonly ok: false; readonly outcome: "NOT_LINK_APPROVED" };
+  | { readonly ok: false; readonly outcome: "NOT_LINK_APPROVED" }
+  /** The reclaim was sound but the give-back was not, so NEITHER committed.
+   *  The post is still SCHEDULED and still charged — consistent, and safe to
+   *  retry. Deliberately `ok: false`: an undo that did not refund must never be
+   *  reported as an undo that worked. */
+  | { readonly ok: false; readonly outcome: "REFUND_FAILED" };
 
 /**
  * @param postId the post to pull back.
@@ -50,6 +85,10 @@ export async function cancelLinkApproval(
     where: { id: postId },
     select: {
       id: true,
+      // Whose credits the approval spent — the refund is posted against the
+      // post's OWNER, never the caller (the brand route's caller is a
+      // different user entirely).
+      userId: true,
       status: true,
       publishJobId: true,
       reviewDecidedVia: true,
@@ -75,24 +114,80 @@ export async function cancelLinkApproval(
     return { ok: false, outcome: "TOO_LATE" };
   }
 
-  // (1) Atomic reclaim. Guarded on the EXACT publishJobId we read, so a
-  // concurrent re-approve (which mints a NEW jobId) can never be clobbered by
-  // this cancel.
-  const claim = await prisma.scheduledPost.updateMany({
-    where: {
-      id: postId,
-      status: "SCHEDULED",
-      publishJobId: post.publishJobId,
-    },
-    data: {
-      status: "PENDING_APPROVAL",
-      publishJobId: null,
-      // Clear the link-decision provenance: the decision has been undone, so
-      // the post is genuinely pending again rather than "approved via link".
-      reviewDecidedVia: null,
-      reviewDecidedAt: null,
-    },
-  });
+  // (1) Atomic reclaim, AND the give-back, in ONE transaction — see the header.
+  // The CAS is guarded on the EXACT publishJobId we read, so a concurrent
+  // re-approve (which mints a NEW jobId) can never be clobbered by this cancel.
+  let claim: { count: number };
+  try {
+    claim = await prisma.$transaction(async (tx) => {
+      const reclaimed = await tx.scheduledPost.updateMany({
+        where: {
+          id: postId,
+          status: "SCHEDULED",
+          publishJobId: post.publishJobId,
+        },
+        data: {
+          status: "PENDING_APPROVAL",
+          publishJobId: null,
+          // Clear the link-decision provenance: the decision has been undone,
+          // so the post is genuinely pending again rather than "approved via
+          // link".
+          reviewDecidedVia: null,
+          reviewDecidedAt: null,
+        },
+      });
+
+      // ⛳ ONLY THE CAS WINNER GIVES THE CREDITS BACK. A loser that refunded
+      // anyway would double-refund with whoever won.
+      if (reclaimed.count > 0) {
+        // `premiumPostChargeState` answers "has this post NET paid" (Σ DEBIT −
+        // Σ REFUND over the `(SCHEDULED_POST, postId)` reference) AND hands
+        // back the key that charge went under — read in the SAME transaction as
+        // the reclaim, so what was charged and what is given back are one
+        // snapshot. `paid: false` covers both a free-rail post and a
+        // trial-funded creator the credit system never meters; refunding either
+        // would mint credits from nothing.
+        const { paid, idempotencyKey } = await premiumPostChargeState(
+          post.userId,
+          postId,
+          tx,
+        );
+        if (paid) {
+          await refundCreditsInTx(tx, {
+            userId: post.userId,
+            refType: SCHEDULED_POST_REF_TYPE,
+            refId: postId,
+            // The house convention, same shape as
+            // `${key}:unplaceable-refund` (lib/scheduling/hooks.ts) and
+            // `${key}:tutorial-cleanup-refund` (app/api/tutorial/cleanup):
+            // distinct from the DEBIT's key (claimed on the ledger forever) but
+            // still a PURE FUNCTION OF THE LEDGER. A retry collapses to one
+            // refund, while a post that was charged → refunded → re-approved
+            // gets a genuinely new key (`…@r<refunded>`) and so a genuinely new
+            // give-back, instead of replay-acking the first one and leaving the
+            // second cycle paid-for-nothing.
+            idempotencyKey: `${idempotencyKey}:link-approval-undo-refund`,
+            memo:
+              "Refund: public-link approval undone before publish " +
+              "(post returned to PENDING_APPROVAL)",
+          });
+        }
+      }
+
+      return { count: reclaimed.count };
+    }, CREDIT_TX_OPTIONS);
+  } catch (err) {
+    // NEITHER half committed — the row is still SCHEDULED with its job, still
+    // charged. Consistent and retryable, but NOT an undo, so it must not be
+    // reported as one.
+    console.error(
+      `[review-link] undo of ${postId} rolled back: the approval could be ` +
+        `reversed but the credits could not be refunded, so neither happened. ` +
+        `The post is still SCHEDULED and still charged; retry the cancel.`,
+      err,
+    );
+    return { ok: false, outcome: "REFUND_FAILED" };
+  }
 
   if (claim.count === 0) {
     // Lost the race — re-read to report WHY rather than guessing.
