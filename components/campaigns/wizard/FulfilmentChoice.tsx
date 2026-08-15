@@ -41,6 +41,8 @@ import type { Plan as PrismaPlan } from "@prisma/client";
 
 import { useCreditBalance } from "@/components/credits/use-credit-balance";
 import {
+  BOOSTED_BENEFIT_HEADLINE,
+  BOOSTED_BENEFIT_POINTS,
   BOOSTED_CAMPAIGN_CREDITS_PER_MONTH,
   includedBoostedCampaigns,
 } from "@/lib/plan/boosted-campaigns";
@@ -146,11 +148,27 @@ export function FulfilmentChoice({
               Boosted: auto-posting + auto-warmup
             </span>
           </div>
-          <p className="text-xs text-themed-muted">
-            Your connected accounts are warmed up and the posts are placed by
-            hand on our partner&apos;s phone farm, so the platform treats them
-            the way it treats a real person posting.
-          </p>
+          {/*
+            THE VALUE, BESIDE THE PRICE. This is the screen where someone first
+            chooses boosted, so it is the one that most has to say what boosted
+            DOES — a price with no benefit next to it reads as a tax.
+
+            Read from lib/plan/boosted-campaigns.ts rather than written here, so
+            every boosted surface describes the same product the same way. Two
+            screens describing one product differently is the thing this shares
+            a source to prevent.
+
+            What it replaced said "our partner's phone farm" — our words, not the
+            customer's — and "so the platform treats them the way it treats a
+            real person posting", which promises how Instagram and TikTok will
+            behave. We do not control that.
+          */}
+          <p className="text-xs text-themed-muted">{BOOSTED_BENEFIT_HEADLINE}</p>
+          <ul className="list-disc space-y-1 pl-4 text-xs text-themed-muted">
+            {BOOSTED_BENEFIT_POINTS.map((point) => (
+              <li key={point}>{point}</li>
+            ))}
+          </ul>
 
           {!planKnown && (
             <p className="text-xs text-themed-dim" data-testid="boosted-loading">
@@ -179,9 +197,9 @@ export function FulfilmentChoice({
               className="text-xs text-[var(--color-warning)]"
               data-testid="boosted-ineligible"
             >
-              Boosting runs on the partner rail, which your plan
-              doesn&apos;t include. Upgrade to Pro or Max to boost a
-              campaign.
+              Your plan doesn&apos;t include boosted campaigns. Upgrade to Pro
+              or Max to have your accounts warmed up and your posts sent for
+              you.
             </p>
           )}
         </label>
