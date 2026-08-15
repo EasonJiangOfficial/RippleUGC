@@ -2647,26 +2647,16 @@ export default function CampaignDetailPage() {
         <CampaignIncomeOutlook campaignId={campaign.id} />
       </div>
 
-      {/* Video Inspiration — Pro only. The gate is the scrim token + one Klein
-          primary; the old backdrop-blur glass plate is gone (blur is killed). */}
-      <div className="relative">
-        {!isPro && (
-          <div className="absolute inset-0 z-10 flex items-center justify-center bg-[var(--scrim)]">
-            <Link
-              href="/pricing"
-              // Hover edge: `--loud-link`, the lifted Klein that is legal on a
-              // theme-stable Klein fill. Was a raw `#7C96FF` here.
-              className="inline-flex h-9 items-center gap-1.5 border border-[var(--accent-fill-border)] bg-[var(--accent-fill)] px-4 text-body-sm font-medium text-[var(--accent-fill-label)] transition-colors duration-state ease-state hover:border-[var(--loud-link)]"
-            >
-              <Sparkles className="h-3.5 w-3.5" />
-              Upgrade to Pro
-            </Link>
-          </div>
-        )}
-        <div className={!isPro ? "pointer-events-none opacity-60 grayscale" : ""}>
-          <InspirationSection campaignId={campaign.id} />
-        </div>
-      </div>
+      {/* Video Inspiration. ⚠️ 2026-08-14 — NO LONGER a blanket scrim on
+          `!isPro`. Adding a NEW tracked competitor is the Pro-gated action
+          (server: POST requireProUser); VIEWING and REMOVING an already-
+          tracked one is session-only server-side and must stay reachable — a
+          trial-funded account that tracked competitors before this gate
+          existed must still be able to see and untrack them. `canAddSource`
+          withholds only the Add form (and re-scrape retry) inside the
+          section itself, with its own inline upgrade note. Gate the ACTION,
+          not the VIEW. */}
+      <InspirationSection campaignId={campaign.id} canAddSource={isPro} />
 
       {/* Program leaderboard (brand campaigns only) */}
       {campaign.brandId && <CampaignLeaderboard campaignId={campaign.id} />}

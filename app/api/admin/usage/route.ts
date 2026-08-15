@@ -147,14 +147,7 @@ async function fetchBoostedCampaignCost(): Promise<BoostedCampaignRollup> {
           [
             u.id,
             isCreditMeteredUser({
-              // Cast: `isCreditMeteredUser` types `plan` against the raw
-              // `@prisma/client` enum, and this worktree's generated client
-              // predates the LITE tier (pre-existing environment staleness —
-              // see the tsc gate note in this task's report). `planById`'s
-              // value is the real, already-narrowed effective plan.
-              plan: planById.get(u.id)! as unknown as Parameters<
-                typeof isCreditMeteredUser
-              >[0]["plan"],
+              plan: planById.get(u.id)!,
               trialEndsAt: u.trialEndsAt,
               stripeSubscriptionId: u.stripeSubscriptionId,
             }),

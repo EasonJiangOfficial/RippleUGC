@@ -95,19 +95,13 @@ describe("isProTierFeatureEligible", () => {
   });
 
   it("DENIES LITE (a paid tier since V2, but not a PRO-tier feature member)", () => {
-    // Cast, not a contextual literal: this worktree's generated Prisma client
-    // predates the LITE tier (a pre-existing environment staleness — every
-    // other "LITE" plan literal in this tree hits the same DbPlan mismatch),
-    // so an inline object literal fails structural typing against
-    // EffectivePlanUser.plan's raw DbPlan type. The assertion is a type-only
-    // workaround; the runtime value and the behaviour under test are real.
     expect(
       isProTierFeatureEligible({
         plan: "LITE",
         trialEndsAt: null,
         stripeSubscriptionId: "sub_lite",
         trialDecisionMade: true,
-      } as unknown as EffectivePlanUser),
+      }),
     ).toBe(false);
   });
 });

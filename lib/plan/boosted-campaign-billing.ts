@@ -1013,15 +1013,7 @@ async function sweepOneUser(
   // over-cap trial boosts (if ever wanted) needs a deliberate one-time
   // operator action, not an automatic side effect of this constant.
   const creditMetered = isCreditMeteredUser(
-    {
-      // Cast: `isCreditMeteredUser` types `plan` against the raw
-      // `@prisma/client` enum, and this worktree's generated client predates
-      // the LITE tier (pre-existing environment staleness). `plan` here is
-      // `resolveEffectivePlan`'s real, already-narrowed effective plan.
-      plan: plan as unknown as Parameters<typeof isCreditMeteredUser>[0]["plan"],
-      trialEndsAt: user.trialEndsAt,
-      stripeSubscriptionId: user.stripeSubscriptionId,
-    },
+    { plan, trialEndsAt: user.trialEndsAt, stripeSubscriptionId: user.stripeSubscriptionId },
     now,
   );
   const roster = splitBoostedCampaignRoster(plan, live, 0, creditMetered);

@@ -175,7 +175,15 @@ function wireFetch(config: ReturnType<typeof watchConfig> | null) {
     const url = String(input);
     const method = (init?.method ?? "GET").toUpperCase();
     if (url === "/api/user/plan") {
-      return jsonRes(200, { isPro: true, isUltra: false, trial: { isTrialing: false } });
+      // A genuinely paying Pro/Max account (never trialing) — real
+      // isProTierFeatureEligible would admit it. See DriveAutoPostSettings'
+      // 2026-08-14 move off `isPro || trial.isTrialing` to proFeaturesAvailable.
+      return jsonRes(200, {
+        isPro: true,
+        isUltra: false,
+        trial: { isTrialing: false },
+        proFeaturesAvailable: true,
+      });
     }
     if (url === "/api/campaigns") return jsonRes(200, CAMPAIGNS);
     if (url.endsWith("/drive-watch") && method === "GET") {

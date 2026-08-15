@@ -3002,11 +3002,17 @@ export function PlannerSlideout({
             chooser as the planner table row. Pro-gated; the picker enforces
             the gate, the UI greys out for non-Pro. The post always has a saved
             id here, which the picker needs to attach. */}
-        <div className={!isPro ? "pointer-events-none grayscale opacity-50" : ""}>
+        <div>
           <label className="block text-xs font-medium text-themed-dim mb-1.5">
             Inspiration &amp; reference video
           </label>
           {attachedReference ? (
+            // ⚠️ 2026-08-14 — VIEWING an already-attached reference stays
+            // clickable regardless of plan (read-only, already-fetched client
+            // state; no server call). Only "Change" — attaching a DIFFERENT
+            // reference, the actual Pro-gated action — is withheld for a
+            // non-Pro account, so a trial user who attached one before this
+            // gate existed can still see what it is.
             <div className="flex items-center gap-2">
               <button
                 type="button"
@@ -3035,19 +3041,27 @@ export function PlannerSlideout({
                   </span>
                 </span>
               </button>
-              <button
-                type="button"
-                onClick={() => setReferencePickerOpen(true)}
-                className="text-body-sm text-[var(--link)] hover:text-[var(--color-primary-hover)] transition-colors duration-state ease-state shrink-0 px-2"
-              >
-                Change
-              </button>
+              {isPro && (
+                <button
+                  type="button"
+                  onClick={() => setReferencePickerOpen(true)}
+                  className="text-body-sm text-[var(--link)] hover:text-[var(--color-primary-hover)] transition-colors duration-state ease-state shrink-0 px-2"
+                >
+                  Change
+                </button>
+              )}
             </div>
           ) : (
             <button
               type="button"
               onClick={() => setReferencePickerOpen(true)}
-              className="flex items-center gap-2 w-full surface-secondary border border-dashed border-themed p-2.5 text-body text-themed-muted hover:text-themed hover:border-[var(--color-primary)] transition-colors duration-state ease-state"
+              disabled={!isPro}
+              className={
+                "flex items-center gap-2 w-full surface-secondary border border-dashed border-themed p-2.5 text-body text-themed-muted transition-colors duration-state ease-state" +
+                (isPro
+                  ? " hover:text-themed hover:border-[var(--color-primary)]"
+                  : " pointer-events-none grayscale opacity-50")
+              }
             >
               <Plus className="w-4 h-4 shrink-0" />
               Browse inspiration · add reference
@@ -3876,15 +3890,16 @@ export function PlannerSlideout({
             browsing entry point — there's no separate browse button near
             Caption/Script below. */}
         {existingPostId && (
-          <div
-            data-testid="reference-video-section"
-            className={!isPro ? "pointer-events-none grayscale opacity-50" : ""}
-          >
+          <div data-testid="reference-video-section">
             <label className="block text-sm font-medium text-themed-muted mb-2 flex items-center gap-2">
               <VideoIcon className="w-4 h-4" />
               Inspiration &amp; reference video
             </label>
             {attachedReference ? (
+              // ⚠️ 2026-08-14 — VIEWING an already-attached reference stays
+              // clickable regardless of plan (read-only, already-fetched
+              // client state; no server call). Only "Change" — the actual
+              // Pro-gated action — is withheld for a non-Pro account.
               <div className="flex items-center gap-2">
                 <button
                   type="button"
@@ -3913,19 +3928,27 @@ export function PlannerSlideout({
                     </span>
                   </span>
                 </button>
-                <button
-                  type="button"
-                  onClick={() => setReferencePickerOpen(true)}
-                  className="text-body-sm text-[var(--link)] hover:text-[var(--color-primary-hover)] transition-colors duration-state ease-state shrink-0 px-2"
-                >
-                  Change
-                </button>
+                {isPro && (
+                  <button
+                    type="button"
+                    onClick={() => setReferencePickerOpen(true)}
+                    className="text-body-sm text-[var(--link)] hover:text-[var(--color-primary-hover)] transition-colors duration-state ease-state shrink-0 px-2"
+                  >
+                    Change
+                  </button>
+                )}
               </div>
             ) : (
               <button
                 type="button"
                 onClick={() => setReferencePickerOpen(true)}
-                className="flex items-center gap-2 w-full surface-secondary border border-dashed border-themed p-2.5 text-body text-themed-muted hover:text-themed hover:border-[var(--color-primary)] transition-colors duration-state ease-state"
+                disabled={!isPro}
+                className={
+                  "flex items-center gap-2 w-full surface-secondary border border-dashed border-themed p-2.5 text-body text-themed-muted transition-colors duration-state ease-state" +
+                  (isPro
+                    ? " hover:text-themed hover:border-[var(--color-primary)]"
+                    : " pointer-events-none grayscale opacity-50")
+                }
               >
                 <Plus className="w-4 h-4 shrink-0" />
                 Browse inspiration · add reference

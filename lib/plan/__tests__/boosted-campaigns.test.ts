@@ -225,17 +225,7 @@ describe("the trial cap (owner, 2026-08-14: \"cap it to 1 boosted for trial\")",
   });
 
   it("a plan with no premium rail is still 0 regardless of creditMetered", () => {
-    // Cast, not a contextual literal: this worktree's generated Prisma client
-    // predates the LITE tier (pre-existing environment staleness — every
-    // other "LITE" plan literal in this file hits the same mismatch, see the
-    // for-loop above). The runtime value and the behaviour under test are real.
-    expect(
-      boostedCampaignEntitlement(
-        "LITE" as unknown as Parameters<typeof boostedCampaignEntitlement>[0],
-        0,
-        false,
-      ),
-    ).toBe(0);
+    expect(boostedCampaignEntitlement("LITE", 0, false)).toBe(0);
     expect(boostedCampaignEntitlement("FREE", 0, false)).toBe(0);
   });
 
