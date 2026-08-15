@@ -81,7 +81,14 @@ const DISCORD_NOT_A_MEMBER = {
   actionLabel: "Join the Discord",
   userActionable: true,
 };
-const DISCORD_CANNOT_CHECK = {
+/**
+ * ⚠️ `not_configured` IS NOT "WE COULD NOT CHECK". It is "THERE IS NOTHING TO
+ * CHECK ON THIS DEPLOYMENT" — the bot token / guild id are unset, so the
+ * onboarding roadmap SKIPS the Discord step entirely and tells the editor they
+ * are all set. See `DISCORD_NOT_LINKED` / `discordUnverifiable` below for the
+ * two states that genuinely refuse.
+ */
+const DISCORD_NOT_CONFIGURED = {
   allowed: false,
   reason: "not_configured",
   message: "Withdrawals are temporarily unavailable: the Discord check isn't set up on our side yet. Nothing you did, and your balance is untouched — we're on it.",
@@ -89,6 +96,26 @@ const DISCORD_CANNOT_CHECK = {
   actionLabel: "Join the Discord",
   userActionable: false,
 };
+const DISCORD_NOT_LINKED = {
+  allowed: false,
+  reason: "not_linked",
+  message: "Connect your Discord account before requesting a withdrawal. We pay editors who are in the Ripple Discord, and connecting takes a few seconds, and we only read your username.",
+  joinUrl: "https://discord.gg/KCC4QztBh",
+  actionLabel: "Connect Discord",
+  userActionable: true,
+};
+/** The three INDETERMINATE answers: our bot, our rate limit, Discord's uptime. */
+function discordUnverifiable(reason: "bot_misconfigured" | "rate_limited" | "unreachable") {
+  return {
+    allowed: false,
+    reason,
+    message:
+      "We couldn't check your Discord membership because our own Discord bot is misconfigured. This is on us, not you. Your balance is untouched; try again once we've fixed it.",
+    joinUrl: "https://discord.gg/KCC4QztBh",
+    actionLabel: "Join the Discord",
+    userActionable: false,
+  };
+}
 
 import {
   EDITOR_WITHDRAWAL_MINIMUM_CENTS,
@@ -101,6 +128,11 @@ import {
   requestEditorWithdrawal,
   settleEditorWithdrawalRequest,
 } from "../withdrawal";
+import { editorDiscordRequirement } from "../onboarding";
+import {
+  buildEditorOnboardingRoadmap,
+  isEditorOnboardingComplete,
+} from "../onboarding-roadmap-shared";
 
 const DESTINATION = {
   paypalEmailEncrypted: "gcm:cipher",
@@ -883,33 +915,168 @@ describe("the Discord membership gate", () => {
     expect(result.request.amountCents).toBe(5000);
   });
 
-  it("⚠️ 'WE COULD NOT CHECK' IS NOT 'YOU ARE NOT A MEMBER'", async () => {
-    // The realistic case: DISCORD_BOT_TOKEN is unset on this deployment. The
-    // editor may well be in the server. Refuse — fail CLOSED — but do NOT say
-    // they failed to join.
-    discordGate.current = { ...DISCORD_CANNOT_CHECK };
+  /**
+   * ⛔ REGRESSION — LAUNCH BLOCKER 3: AN EDITOR WORKED, EARNED, AND COULD NEVER
+   * BE PAID.
+   *
+   * ⚠️ IT IS A STRUCTURAL DEFECT, NOT A MISSING ENV VAR. Onboarding decided the
+   * Discord step from `reason` while this file decided it from `discord.allowed`
+   * — two predicates over ONE fact. They agree only when the answer is exactly
+   * "member"; on every other answer the roadmap can read "all set" while the
+   * payout refuses. All five Discord vars ARE set on this deployment, so
+   * `not_configured` is NOT the live path: the reachable reproduction is an
+   * INDETERMINATE answer (`rate_limited` / `unreachable`), covered by the next
+   * test. This case pins the other end of the same one-predicate rule — if
+   * onboarding does not require Discord at all, the payout must not either.
+   *
+   * A requirement for being paid MUST be enforced at onboarding. Proven by
+   * construction in the `editorDiscordRequirement` block below.
+   */
+  it("REGRESSION (launch blocker 3): `not_configured` — onboarding did not require Discord, so payout must not either", async () => {
+    discordGate.current = { ...DISCORD_NOT_CONFIGURED };
+    db.editorWithdrawalRequest.create.mockResolvedValue({
+      id: "wr_1",
+      amountCents: 5000,
+      status: "REQUESTED",
+      paypalEmailMasked: "ed****@example.com",
+      requestedAt: new Date("2026-08-14T12:00:00Z"),
+      settledAt: null,
+      cancelledAt: null,
+    });
     const result = await requestEditorWithdrawal("ed_1");
+    expect(result.ok).toBe(true);
+    expect((await getEditorWithdrawalSummary("ed_1")).canRequest).toBe(true);
+  });
 
-    expect(result.ok).toBe(false);
-    if (result.ok) throw new Error("unreachable");
-    expect(result.refusal).toBe("NO_DISCORD");
-    expect(result.error).toContain("temporarily unavailable");
-    // THE ACCUSATION MUST BE ABSENT, not merely softened.
-    expect(result.error).not.toMatch(/you (are not|haven't|have not)/i);
-    expect(result.error).not.toContain("Join the Ripple Discord with the account");
-    // And the surface is told this is OURS to fix, so it hides the join CTA.
-    expect(result.summary.discord.userActionable).toBe(false);
-    expect(result.summary.discord.reason).toBe("not_configured");
-    expect(db.editorWithdrawalRequest.create).not.toHaveBeenCalled();
+  /**
+   * ⛳ THE REACHABLE REPRODUCTION OF BLOCKER 3, on a FULLY CONFIGURED
+   * deployment. `rate_limited` (Discord 429s our bot token) and `unreachable`
+   * (Discord is down, or our egress is) need no missing env var and no operator
+   * mistake — they happen. `bot_misconfigured` needs only a rotated token or
+   * the bot removed from the guild.
+   *
+   * With blocker 1 fixed the editor is deliberately NOT blocked from working in
+   * that state, so they claim, deliver and earn. That makes THIS the sentence
+   * they meet at the end, and a flat `NO_DISCORD` here would tell somebody who
+   * is in the server, and who has just done real labour, that they never joined.
+   *
+   * ⚠️ DIRECTION FLIPS HERE, AND IT IS DELIBERATE. Blockers 1 and 2 fail OPEN on
+   * an indeterminate answer because the cost is a person briefly kept from work.
+   * MONEY fails CLOSED: if the check is switched ON and we genuinely cannot tell
+   * whether this editor is in the guild, we do not release cash.
+   *
+   * But the editor is NOT stranded silently and is NOT accused. A distinct
+   * refusal (`DISCORD_UNVERIFIED`) carries the honest "this is on us, try again"
+   * sentence.
+   */
+  it("REGRESSION (launch blocker 3): an INDETERMINATE answer fails CLOSED for money, but never says 'you did not join'", async () => {
+    for (const reason of ["bot_misconfigured", "rate_limited", "unreachable"] as const) {
+      db.editorWithdrawalRequest.create.mockClear();
+      discordGate.current = discordUnverifiable(reason);
+      const result = await requestEditorWithdrawal("ed_1");
+
+      expect(result.ok, `reason=${reason} must not release money`).toBe(false);
+      if (result.ok) throw new Error("unreachable");
+      // NOT the definitive code. The editor did nothing wrong.
+      expect(result.refusal, `reason=${reason}`).toBe("DISCORD_UNVERIFIED");
+      expect(result.refusal).not.toBe("NO_DISCORD");
+      // Names the situation and says it is ours.
+      expect(result.error).toMatch(/on us|couldn't (check|reach)/i);
+      // THE FALSE REASON MUST BE ABSENT, not merely softened.
+      expect(result.error).not.toMatch(/you (are not|aren't|haven't|have not)/i);
+      expect(result.error).not.toContain("Join the Ripple Discord with the account");
+      expect(result.summary.discord.userActionable).toBe(false);
+      expect(db.editorWithdrawalRequest.create).not.toHaveBeenCalled();
+    }
+  });
+
+  it("REGRESSION (launch blocker 3): a DEFINITIVE refusal still stops the money, with the actionable sentence", async () => {
+    for (const gate of [DISCORD_NOT_A_MEMBER, DISCORD_NOT_LINKED]) {
+      db.editorWithdrawalRequest.create.mockClear();
+      discordGate.current = { ...gate };
+      const result = await requestEditorWithdrawal("ed_1");
+      expect(result.ok, `reason=${gate.reason}`).toBe(false);
+      if (result.ok) throw new Error("unreachable");
+      expect(result.refusal, `reason=${gate.reason}`).toBe("NO_DISCORD");
+      expect(result.summary.discord.userActionable).toBe(true);
+      expect(db.editorWithdrawalRequest.create).not.toHaveBeenCalled();
+    }
   });
 
   it("`canRequest` is FALSE while the gate is shut — the button must not lie", async () => {
     discordGate.current = { ...DISCORD_NOT_A_MEMBER };
     expect((await getEditorWithdrawalSummary("ed_1")).canRequest).toBe(false);
-    discordGate.current = { ...DISCORD_CANNOT_CHECK };
+    discordGate.current = discordUnverifiable("unreachable");
     expect((await getEditorWithdrawalSummary("ed_1")).canRequest).toBe(false);
     discordGate.current = { ...DISCORD_MEMBER };
     expect((await getEditorWithdrawalSummary("ed_1")).canRequest).toBe(true);
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════════════════
+/**
+ * ⛔ REGRESSION — LAUNCH BLOCKER 3, THE ANTI-DRIFT HALF.
+ *
+ * Onboarding and withdrawal must agree BY CONSTRUCTION about what Discord
+ * answered — sharing the function, not sharing a comment. `editorDiscordRequirement`
+ * is that function; both surfaces read it and nothing re-derives the split from
+ * `reason`. What each surface then DOES with the verdict differs on purpose
+ * (work fails open, money fails closed) and that is spelled out per row below.
+ */
+describe("editorDiscordRequirement — ONE predicate, both surfaces", () => {
+  const CASES = [
+    { reason: "member", allowed: true, requirement: "met" },
+    { reason: "not_configured", allowed: false, requirement: "not_required" },
+    { reason: "not_linked", allowed: false, requirement: "unmet" },
+    { reason: "not_in_guild", allowed: false, requirement: "unmet" },
+    { reason: "bot_misconfigured", allowed: false, requirement: "indeterminate" },
+    { reason: "rate_limited", allowed: false, requirement: "indeterminate" },
+    { reason: "unreachable", allowed: false, requirement: "indeterminate" },
+  ] as const;
+
+  it("classifies all seven membership answers, and the onboarding roadmap agrees", () => {
+    for (const c of CASES) {
+      const gate = { allowed: c.allowed, reason: c.reason } as const;
+      expect(editorDiscordRequirement(gate), `reason=${c.reason}`).toBe(c.requirement);
+
+      // THE SAME verdict drives the roadmap, so "all set" and "you may be paid"
+      // cannot come apart the way they did on 2026-08-15.
+      const roadmap = buildEditorOnboardingRoadmap({
+        discord: { ...gate, message: "", joinUrl: "", actionLabel: "", userActionable: false },
+        discordRequirement: editorDiscordRequirement(gate),
+        hasDestination: true,
+        paypalEmailMasked: null,
+        usPerson: false,
+        hasTaxForm: true,
+        taxSatisfied: true,
+      });
+      // Onboarding blocks on, and ONLY on, a definitive refusal.
+      expect(isEditorOnboardingComplete(roadmap), `reason=${c.reason}`).toBe(
+        c.requirement !== "unmet",
+      );
+    }
+  });
+
+  it("onboarding NEVER says 'all set' while withdrawal would refuse NO_DISCORD", async () => {
+    // The exact shape of the launch blocker: a state where the roadmap is
+    // complete but the money path calls the editor a non-member.
+    for (const c of CASES) {
+      const gate = { allowed: c.allowed, reason: c.reason } as const;
+      const roadmap = buildEditorOnboardingRoadmap({
+        discord: { ...gate, message: "", joinUrl: "", actionLabel: "", userActionable: false },
+        discordRequirement: editorDiscordRequirement(gate),
+        hasDestination: true,
+        paypalEmailMasked: null,
+        usPerson: false,
+        hasTaxForm: true,
+        taxSatisfied: true,
+      });
+      if (!isEditorOnboardingComplete(roadmap)) continue;
+      expect(
+        editorDiscordRequirement(gate),
+        `reason=${c.reason}: onboarding says done, so payout must not call them a non-member`,
+      ).not.toBe("unmet");
+    }
   });
 });
 

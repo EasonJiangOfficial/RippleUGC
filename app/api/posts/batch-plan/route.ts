@@ -108,6 +108,7 @@ import {
 } from "@/lib/plan";
 import { resolvePremiumRailGate } from "@/lib/plan/premium-rail-gate";
 import { assertAutoEditingAllowed } from "@/lib/discord/auto-edit-gate";
+import { discordJoinBlocks } from "@/lib/discord/creator-join-gate";
 import { resolveCreatorEditRequestGate } from "@/lib/editor/creator-requests";
 import { isCreditMeteredUser } from "@/lib/credits/plans";
 import { assignBatchEditRequest } from "@/lib/editor/batch-edit-assign";
@@ -516,13 +517,25 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
         );
       }
 
-      // ⛳ THE DISCORD GATE (owner: *"for autoediting the user must be in the
-      // discord server, add a check to see if theyre in there"*). Batch-level,
-      // because it is a fact about the creator and not about a clip. Fail
-      // closed — `assertAutoEditingAllowed` never throws and never reports
-      // `allowed` on anything short of a confirmed membership.
+      // ⛳ THE DISCORD PRE-FLIGHT (owner: *"for autoediting the user must be in
+      // the discord server, add a check to see if theyre in there"*).
+      // Batch-level, because it is a fact about the creator and not about a
+      // clip, and up here so a refused batch writes NO planner rows at all
+      // rather than planning twenty and failing twenty handoffs.
+      //
+      // ⚠️ NOT THE AUTHORITY, AND IT NO LONGER FAILS CLOSED. `createEditRequest`
+      // holds the real gate (step 2d) and every door runs through it. This
+      // check exists only to fail the batch early, and it asks the SAME
+      // predicate: `discordJoinBlocks`.
+      //
+      // ⚠️ IT USED TO READ `!discordGate.allowed`, AND THAT WAS A LAUNCH
+      // BLOCKER. `allowed` is false for SEVEN reasons; five of them are about
+      // OUR infrastructure, not about the creator. One rate limit on our bot
+      // token and every batch every creator submitted was 403'd. Only a
+      // DEFINITIVE refusal — they have not linked, or Discord answered 404 —
+      // may block a person. Do not "restore fail-closed" here.
       const discordGate = await assertAutoEditingAllowed(userId!);
-      if (!discordGate.allowed) {
+      if (discordJoinBlocks(discordGate)) {
         return NextResponse.json(
           { error: discordGate.message, code: "AUTO_EDIT_GATE_CLOSED", gate: discordGate },
           { status: 403 },

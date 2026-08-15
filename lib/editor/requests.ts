@@ -61,6 +61,8 @@ import {
   notifyEditorsRequestAvailable,
 } from "@/lib/editor/notifications";
 import { AUTO_EDIT_STAGE, initialAutoEditStage } from "@/lib/editor/auto-edit";
+import { assertAutoEditingAllowed } from "@/lib/discord/auto-edit-gate";
+import { discordJoinBlocks } from "@/lib/discord/creator-join-gate";
 import {
   EDITOR_MAX_ACTIVE_CLAIMS,
   acquireEditorClaimLock,
@@ -458,6 +460,12 @@ export type CreateEditRequestResult =
       reason:
         | "NO_REFERENCE_VIDEO"
         | "INVALID_ASSET_PATH"
+        /**
+         * The creator is definitively not in the Ripple Discord (`not_linked`
+         * or `not_in_guild`). ⚠️ NEVER returned for an outage, a rate limit or a
+         * misconfigured bot — see step (2c).
+         */
+        | "DISCORD_NOT_JOINED"
         /** `autoEdit: true` with an empty ingredient bundle (owner, 2026-08-08). */
         | "AUTO_EDIT_WITHOUT_MATERIAL"
         | "PLAN_NOT_ELIGIBLE"
@@ -482,6 +490,10 @@ export type CreateEditRequestResult =
  *      malformed request can never charge and then fail.
  *   2a. AN EDITOR JOB NEEDS MATERIAL (owner, 2026-08-08) — same reason: the
  *      charge happens at submit, so an empty job must never reach it.
+ *   2d. THE DISCORD GATE — LAST of the pre-checks because it is the only one
+ *      that makes a network call, and it is THE authority for every door into
+ *      this module. It blocks on a DEFINITIVE refusal only; an outage must
+ *      never stop a creator sending work to an editor. See step (2d).
  *   3. Only then the debit, inside the creating transaction.
  *
  * The id is minted up-front so the debit's idempotency key and reference can be
@@ -554,6 +566,45 @@ export async function createEditRequest(
           "One of the uploaded files could not be verified. Re-upload your ingredients and try again.",
       };
     }
+  }
+
+  // ── (2d) THE DISCORD GATE. ONE GATE, HERE, FOR EVERY DOOR. ──────────────
+  //
+  // Owner: *"for autoediting the user must be in the discord server, add a
+  // check to see if theyre in there"*.
+  //
+  // ⚠️ IT LIVES HERE BECAUSE IT LIVED IN TWO PLACES AND BOTH WERE WRONG
+  // (2026-08-15). `POST /api/posts/batch-plan` 403'd on ANY non-member answer
+  // — our own rate limit refused every batch — while `POST /api/editing/requests`,
+  // the composer/slideout path creators actually use, had NO check at all. The
+  // rarely-used door was over-locked, the main door was wide open, and the
+  // SPLIT is why neither was noticed. Every path that creates an `EditRequest`
+  // runs through THIS function, so a gate here cannot be skipped by adding a
+  // caller. The batch route keeps a pre-flight (so a whole batch is refused
+  // before any planner row is written) but it asks the SAME predicate and is
+  // not the authority — `lib/editor/__tests__/edit-request-discord-gate.test.ts`
+  // fails if a third door ever appears.
+  //
+  // ⚠️ ONLY A DEFINITIVE REFUSAL BLOCKS. `allowed` is false for SEVEN reasons
+  // and only two are statements about the creator. `bot_misconfigured`,
+  // `rate_limited` and `unreachable` are statements about OUR infrastructure;
+  // blocking on them means a Discord hiccup stops every creator sending work to
+  // an editor. `discordJoinBlocks` is the one predicate that draws that line
+  // (creator roadmap, editor onboarding and this gate all read it).
+  //
+  // AFTER the cheap checks: this is the only network hop on the path, so a
+  // malformed request is refused without a Discord round trip. BEFORE the
+  // transaction: a refusal here charges nothing and writes nothing.
+  const discord = await assertAutoEditingAllowed(input.creatorUserId);
+  if (discordJoinBlocks(discord)) {
+    return {
+      ok: false,
+      status: 403,
+      reason: "DISCORD_NOT_JOINED",
+      // The gate's own sentence: "connect your account" vs "join the server"
+      // are different next actions and it already knows which one applies.
+      message: discord.message,
+    };
   }
 
   const editRequestId = createId();

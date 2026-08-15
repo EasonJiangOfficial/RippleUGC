@@ -586,20 +586,56 @@ describe("⛳ a closed auto-edit gate refuses the WHOLE batch, creating nothing"
     expect(mockAssign).not.toHaveBeenCalled();
   });
 
-  it("fails CLOSED on an unreachable Discord, and says so honestly", async () => {
+  it("403s a creator who has not LINKED Discord either — the other definitive answer", async () => {
     mockAutoEditGate.mockResolvedValue({
       allowed: false,
-      reason: "unreachable",
-      message: "We couldn't reach Discord to confirm your membership.",
+      reason: "not_linked",
+      message: "Connect your Discord account to turn auto-editing on.",
       joinUrl: "https://discord.gg/x",
-      actionLabel: "Join the Discord",
-      userActionable: false,
+      actionLabel: "Connect Discord",
+      userActionable: true,
     });
     const res = await POST(
       req({ referenceVideoId: REF, items: [item(1, { autoEdit: true })] }),
     );
     expect(res.status).toBe(403);
     expect(mockCreateRow).not.toHaveBeenCalled();
+  });
+
+  /**
+   * ⛔ REGRESSION — LAUNCH BLOCKER 2(a): THIS ROUTE 403'd ON *ANY* NON-MEMBER
+   * ANSWER, OUTAGES INCLUDED.
+   *
+   * `bot_misconfigured`, `rate_limited` and `unreachable` are not answers about
+   * the creator at all — they are answers about OUR infrastructure. A rate limit
+   * on our bot token used to refuse every batch every creator submitted.
+   *
+   * Only a DEFINITIVE refusal (`discordJoinBlocks`: not_linked / not_in_guild)
+   * may block. This route's pre-flight is NOT the authority — `createEditRequest`
+   * is, and it applies the SAME predicate — so a wrong answer here cannot let an
+   * un-joined creator through either.
+   *
+   * DO NOT "RESTORE FAIL-CLOSED" HERE. See `discordJoinBlocks`.
+   */
+  it("REGRESSION (launch blocker 2a): an INDETERMINATE Discord answer must NOT refuse the batch", async () => {
+    for (const reason of ["bot_misconfigured", "rate_limited", "unreachable"] as const) {
+      mockCreateRow.mockClear();
+      mockAssign.mockClear();
+      mockAutoEditGate.mockResolvedValue({
+        allowed: false,
+        reason,
+        message: "We couldn't check your Discord membership. This is on us, not you.",
+        joinUrl: "https://discord.gg/x",
+        actionLabel: "Join the Discord",
+        userActionable: false,
+      });
+      const res = await POST(
+        req({ referenceVideoId: REF, items: [item(1, { autoEdit: true })] }),
+      );
+      expect(res.status, `reason=${reason} must not 403 the batch`).toBe(200);
+      expect(mockCreateRow, `reason=${reason} must still plan`).toHaveBeenCalled();
+      expect(mockAssign, `reason=${reason} must still reach the editors`).toHaveBeenCalled();
+    }
   });
 });
 

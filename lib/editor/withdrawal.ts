@@ -81,18 +81,37 @@
  * Owner, 2026-08-14: *"the editor should be forced to join the discord … only
  * if theyre on the discord they should be able to be paid out"*.
  *
- * Same shape as the other two: a REFUSAL (`NO_DISCORD`) that sits beside them,
- * not a banner an editor scrolls past. The check itself is NOT written here —
- * it is `lib/discord/payout-gate.ts`, which calls the ONE membership check this
- * repo has (`checkDiscordMembershipForUser`), the same one the creator-side
- * auto-editing gate uses. No second implementation, no second cache.
+ * Same shape as the other two: a REFUSAL that sits beside them, not a banner an
+ * editor scrolls past. The check itself is NOT written here — it is
+ * `lib/discord/payout-gate.ts`, which calls the ONE membership check this repo
+ * has (`checkDiscordMembershipForUser`). No second implementation, no cache.
  *
- * ⚠️ "NOT A MEMBER" AND "WE COULD NOT CHECK" ARE BOTH REFUSALS AND ARE NOT THE
- * SAME SENTENCE. An unset DISCORD_BOT_TOKEN, a 429, or a Discord outage all
- * close the gate (fail CLOSED — a gate that opens on an error is not a gate),
- * but the message says it is OUR problem and the summary carries
- * `discord.userActionable: false` so the surface can say "temporarily
- * unavailable" rather than accusing an editor who has in fact joined.
+ * ⚠️ THE RULE IS THE SAME PREDICATE ONBOARDING USES, AND THAT IS THE FIX
+ * (2026-08-15). `editorDiscordRequirement` (lib/editor/onboarding.ts) is read
+ * by BOTH surfaces. Before it, this file refused on a raw `!discord.allowed`
+ * while the roadmap decided the same step from `reason` — two predicates over
+ * ONE fact, and they disagree whenever the answer is anything but "member".
+ * When they disagree the roadmap reads 100% / "you're all set", the editor
+ * claims work, delivers it and earns — and then this gate refuses their money
+ * at the end. Real labour done, no way to be paid, discovered last.
+ *
+ * ⚠️ IT IS A STRUCTURAL DEFECT, NOT A CONFIGURATION ONE. It does not need an
+ * unset env var (production has all five set): a 429 on our bot token, a
+ * rotated token, a category id changed, or the bot removed from the guild all
+ * reproduce it on a fully-configured deployment. A requirement for being paid
+ * must be enforced BEFORE the work or it is a trap.
+ *
+ * ⚠️ THREE OUTCOMES, NOT TWO, AND THE MONEY DIRECTION IS THE OPPOSITE OF THE
+ * REST OF THE FEATURE:
+ *   not_required  → no Discord requirement on this deployment. ALLOW.
+ *   unmet         → Discord answered about this editor: no. `NO_DISCORD`.
+ *   indeterminate → we could not ask (bad token, 429, outage). Everywhere else
+ *                   in this feature that fails OPEN, because the cost is
+ *                   somebody briefly kept from work. HERE it fails CLOSED —
+ *                   cash does not move on a guess — but as `DISCORD_UNVERIFIED`
+ *                   with the gate's "this is on us, your balance is untouched"
+ *                   sentence and `discord.userActionable: false`, never an
+ *                   accusation aimed at an editor who has in fact joined.
  *
  * ═══ THE EDITOR CHOOSES THE AMOUNT (owner 2026-08-14) ══════════════════════
  * *"also allow them to choose the amount the editor can withdrawl"*. Previously
@@ -135,6 +154,9 @@ import {
 } from "@/lib/discord/payout-gate";
 import { getEditorPayoutAccountView } from "./payout-account";
 import { getEditorTaxFormStatus, getFiledEditorTaxFormId } from "./tax-form";
+// ⛳ THE SAME FUNCTION THE ONBOARDING ROADMAP READS. See its docblock — this
+// import IS the fix for "onboards fine, works, earns, cannot be paid".
+import { editorDiscordRequirement } from "./onboarding";
 
 type PrismaOrTx = typeof prisma | Prisma.TransactionClient;
 
@@ -338,15 +360,27 @@ export type EditorWithdrawalRefusal =
    */
   | "NO_TAX_FORM"
   /**
-   * NOT IN THE RIPPLE DISCORD — or we could not find out. Deliberately ONE
-   * refusal covering both, for exactly the reason `NO_TAX_FORM` is one refusal
-   * covering two missing things: the money is equally not requestable either
-   * way, and the surface distinguishes the cases from `summary.discord`
-   * (`reason` + `userActionable`), which is richer than a second code would be.
+   * NOT IN THE RIPPLE DISCORD, definitively: `not_linked` or `not_in_guild`.
+   * Discord answered about THIS EDITOR and the answer was no. The editor can
+   * fix it, and `summary.discord.message` says how.
    *
-   * ⚠️ It is NOT an assertion that the editor failed to join. See the header.
+   * ⚠️ IT USED TO ALSO COVER "WE COULD NOT FIND OUT", AND THAT WAS A BUG.
+   * Told to an editor who HAS joined — because our bot token is stale, or
+   * Discord 500'd — it is a false accusation attached to their pay. Those cases
+   * now refuse under `DISCORD_UNVERIFIED`. Do not merge the two back together.
    */
   | "NO_DISCORD"
+  /**
+   * WE COULD NOT CHECK: `bot_misconfigured`, `rate_limited`, `unreachable`.
+   *
+   * ⚠️ MONEY IS THE ONE PLACE AN INDETERMINATE ANSWER STILL REFUSES. Everywhere
+   * else in this feature an outage fails OPEN, because the cost is somebody
+   * briefly kept from work. Cash does not move on a guess, so this fails CLOSED
+   * — but under its own name, with the gate's "this is on us, your balance is
+   * untouched, try again" sentence, so the editor is never told they did
+   * something wrong when the fault is ours.
+   */
+  | "DISCORD_UNVERIFIED"
   /**
    * Under 10 credits. The refusal names the shortfall — and says WHICH of the
    * two things is short, because "your balance is $4 below the floor" and "you
@@ -479,6 +513,10 @@ export async function getEditorWithdrawalSummary(
     0,
     EDITOR_WITHDRAWAL_MINIMUM_CENTS - availableCents,
   );
+  // Money moves only on "met" (confirmed member) or "not_required" (this
+  // deployment has no Discord requirement — and onboarding said so).
+  const requirement = editorDiscordRequirement(discord);
+  const discordSatisfied = requirement === "met" || requirement === "not_required";
 
   return {
     recordedCents,
@@ -495,9 +533,13 @@ export async function getEditorWithdrawalSummary(
       tax.satisfied &&
       // ⚠️ AND THE DISCORD GATE, for the same reason the tax gate is here: a
       // button that is enabled and then refuses teaches an editor the product
-      // is broken. `allowed` is true ONLY on a confirmed membership, so a
-      // Discord outage disables the button and the surface explains why.
-      discord.allowed &&
+      // is broken.
+      //
+      // ⛳ THE SHARED VERDICT, NOT `discord.allowed`. `allowed` is false on
+      // `not_configured` too — a deployment with no bot token — and reading it
+      // raw is what disabled the button forever for editors whose onboarding
+      // had already told them they were all set.
+      discordSatisfied &&
       shortfallCents === 0 &&
       openRow === null,
     hasDestination: destination.configured,
@@ -636,13 +678,21 @@ export async function requestEditorWithdrawal(
   // the only check on the path that makes a NETWORK call, so an editor who has
   // not added a PayPal address yet is told that without a Discord round trip,
   // while nobody reaches the insert without a confirmed membership.
-  if (!summary.discord.allowed) {
+  //
+  // ⛳ THE SHARED VERDICT DECIDES, AND IT DECIDES THREE WAYS, NOT TWO.
+  //   not_required  → this deployment has no Discord requirement and onboarding
+  //                   never asked for one. Refusing here is the trap that let
+  //                   an editor work, earn, and never be paid. Falls through.
+  //   unmet         → a real answer about them. NO_DISCORD, and it is fair.
+  //   indeterminate → we could not ask. Fail CLOSED (money), but say so.
+  const discordRequirement = editorDiscordRequirement(summary.discord);
+  if (discordRequirement === "unmet" || discordRequirement === "indeterminate") {
     return {
       ok: false,
-      refusal: "NO_DISCORD",
-      // Written by the gate, per outcome. On `not_configured` / `unreachable`
-      // this says the check is on US and the balance is untouched — it must
-      // never read as "you did not join" when the truth is "we could not ask".
+      refusal: discordRequirement === "unmet" ? "NO_DISCORD" : "DISCORD_UNVERIFIED",
+      // Written by the gate, per outcome. On the indeterminate branch it says
+      // the check is on US and the balance is untouched — it must never read as
+      // "you did not join" when the truth is "we could not ask".
       error: summary.discord.message,
       summary,
     };
