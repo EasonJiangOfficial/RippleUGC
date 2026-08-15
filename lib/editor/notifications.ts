@@ -45,14 +45,15 @@
  *      constant.
  *
  *   THE FAN-OUT IS NOT. `notifyEditorsRequestAvailable` writes to EVERY editor
- *      in scope, and one email per editor per request is how an editor gets
- *      forty a day and the sending domain gets a spam complaint. Its email half
- *      is BATCHED into a periodic digest in worker/editor-job-digest.ts —
- *      one message per editor per interval, gated on
- *      `EditorProfile.emailOnNewJobs`, and skipping editors who are at the
- *      active-job cap and therefore could not accept anyway. So the in-app
- *      fan-out below stays exactly as fast as it was: no email work of any kind
- *      happens on the creator's request path.
+ *      in scope, and doing the email work inline (a `User.findUnique` + an
+ *      outbox insert per editor) would put it on the critical path of a PAID
+ *      creator request. So the email half runs from a SEPARATE, near-real-time
+ *      worker tick instead — worker/editor-job-notify.ts, one message per
+ *      (job, editor) pair, gated on `EditorProfile.emailOnNewJobs` (owner,
+ *      2026-08-14: "an email for every job", "make it opt out" — this
+ *      REPLACED an earlier 4-hourly BATCHED digest that also lived off this
+ *      path). So the in-app fan-out below stays exactly as fast as it was: no
+ *      email work of any kind happens on the creator's request path.
  *
  * Every email call is `.catch`-ed and every function in lib/editor/request-emails.ts
  * is non-throwing by construction, so the failure-isolation property asserted

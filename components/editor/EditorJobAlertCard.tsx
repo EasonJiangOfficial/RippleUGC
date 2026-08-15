@@ -24,7 +24,11 @@
  * accent must not become a broken banner, and an unknown count is not zero.
  *
  * It does NOT send anything. The alert is a pull; the push half is the existing
- * in-app fan-out plus the 4-hourly digest (worker/editor-job-digest.ts).
+ * in-app fan-out plus the near-real-time per-job email
+ * (worker/editor-job-notify.ts). The toggle below and the one on
+ * app/editor/settings/page.tsx read/write the SAME `emailOnNewJobs`
+ * preference through the same `/api/editor/job-alerts` route, so they can
+ * never disagree.
  */
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
@@ -133,14 +137,14 @@ export function EditorJobAlertCard() {
 
       <label className="mt-4 flex items-center justify-between gap-4 border-t border-themed pt-4">
         <span className="text-xs text-themed-muted">
-          Email me a summary of new jobs (at most once every 4 hours)
+          Email me when a new job is posted
         </span>
         <input
           type="checkbox"
           checked={emailOnNewJobs}
           disabled={saving}
           onChange={(e) => void toggleEmail(e.target.checked)}
-          aria-label="Email me a summary of new jobs"
+          aria-label="Email me when a new job is posted"
           // `accent-[var(--link)]`, not `accent-blue-600`: the V2.1 palette guard
           // (__tests__/design/no-hardcoded-palette.test.ts) bans raw Tailwind
           // palette classes in new code, and --link is the token that already

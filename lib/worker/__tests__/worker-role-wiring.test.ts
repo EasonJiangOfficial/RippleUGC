@@ -234,6 +234,13 @@ describe("worker/index.ts — cron.schedule( sites are role-gated", () => {
     // registration the whole feature in the 46->47 sense again. See
     // worker/editor-job-digest.ts.
     //
+    // (2026-08-14, same site REPURPOSED, count unchanged): the owner's later,
+    // more specific ask — "an email for every job", "make it opt out" —
+    // overrides the batching decision above. The SAME cron.schedule site now
+    // registers "editor-job-notify" ("*/5 * * * *") instead of the 4-hourly
+    // digest: one cron.schedule removed, one added, net 50. See
+    // worker/editor-job-notify.ts.
+    //
     // 50 -> 47 (2026-08-08, in-app warmup DELETED): THREE crons removed in one
     // change — "va-warmup-missed-sweep" ("* * * * *", role `warmup`),
     // "va-warmup-queue" ("15 8 * * *", role `warmup`) and "va-trend-alerts"

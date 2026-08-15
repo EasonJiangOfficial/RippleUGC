@@ -230,7 +230,7 @@ function eyebrow(text: string, color: string = EMAIL_BRAND.accent): string {
 function editorFootnote(optOutable: boolean): string {
   return emailFootnote(
     optOutable
-      ? `You're getting this because you're an active editor in the Ripple editing marketplace. You can turn these job digests off from your editor settings; the messages about jobs you already hold will keep coming.`
+      ? `You're getting this because you're an active editor in the Ripple editing marketplace. You can turn these new-job emails off from your editor settings; the messages about jobs you already hold will keep coming.`
       : `You're getting this because it's about a job you claimed in the Ripple editing marketplace.`,
   );
 }
@@ -250,91 +250,57 @@ function link(path: string): string {
 // EDITOR-FACING
 // ═══════════════════════════════════════════════════════════════════════════
 
-export interface EditorJobDigestEmail {
+export interface EditorJobAvailableEmail {
   editorName: string | null;
-  /** Jobs that entered the pool inside this digest's window. */
-  newJobs: number;
-  /** Everything claimable in this editor's scope right now — context. */
-  totalWaiting: number;
-  /** How many of `maxActive` slots the editor is currently holding. */
-  activeClaims: number;
-  maxActiveClaims: number;
-  /** Up to a handful of the new jobs, most urgent first. */
-  samples: ReadonlyArray<{
-    title: string | null;
-    creatorName: string | null;
-    clocks: JobClocks;
-  }>;
+  title: string | null;
+  creatorName: string | null;
+  clocks: JobClocks;
   marketplacePath: string;
   now: Date;
 }
 
 /**
- * ═══ THE FAN-OUT EMAIL, AND WHY IT IS A DIGEST ═════════════════════════════
+ * ═══ ONE EMAIL PER NEW JOB, PER IN-SCOPE EDITOR ════════════════════════════
  *
- * `notifyEditorsRequestAvailable` writes one IN-APP row per (editor, request),
- * immediately, inside the creator's charged submit. Doing the same with EMAIL
- * would be the exact failure lib/editor/notifications.ts's `skipEmail: true`
- * was protecting against: a `User.findUnique` + an outbox insert PER EDITOR on
- * the critical path of a paid request, and — at any real editor count — one
- * editor receiving dozens of emails a day about jobs a colleague claimed
- * ninety seconds later.
+ * Owner, 2026-08-14: *"they should get an email for every job and they can
+ * choose to disable that in their settings"* / *"make it opt out"*.
  *
- * So the email half is BATCHED and lives in a worker
- * (worker/editor-job-digest.ts): one message per editor per interval, listing
- * what arrived. The in-app notification stays instant; the email is the nudge
- * for someone who is not looking at the board.
+ * REPLACES the batched digest (`buildEditorJobDigestEmail`, retired). The
+ * digest existed because the per-request IN-APP fan-out
+ * (`notifyEditorsRequestAvailable`) cannot afford a `User.findUnique` + an
+ * outbox insert PER EDITOR on the critical path of a paid creator submit — so
+ * the email half was moved to a periodic worker sweep instead of the inline
+ * fan-out. That constraint is UNCHANGED, and this template still ships from a
+ * worker tick (`worker/editor-job-notify.ts`), just a near-real-time one
+ * (every few minutes) sending ONE job per message instead of batching a
+ * window's worth into one. See that worker's docblock for the send-side
+ * bounds (per-job recipient cap, per-tick job cap, per-recipient failure
+ * isolation) and the idempotency key that makes a retried/overlapping tick
+ * safe.
  *
- * `activeClaims` / `maxActiveClaims` are in the body because the cap
- * (EDITOR_MAX_ACTIVE_CLAIMS) makes "6 new jobs" meaningless on its own — an
- * editor holding 6 cannot take any of them, and the digest says so rather than
- * inviting a click that ends in a refusal.
+ * Gated on `EditorProfile.emailOnNewJobs` at the SEND layer
+ * (`lib/editor/request-emails.ts`'s `sendEditorJobAvailableEmail`), not here —
+ * this builder is a pure `(params) => {subject, html}` like every other
+ * template in this file.
  */
-export function buildEditorJobDigestEmail(p: EditorJobDigestEmail): MarketplaceEmail {
-  const atCap = p.activeClaims >= p.maxActiveClaims;
-  const plural = p.newJobs === 1 ? "job" : "jobs";
-  const subject =
-    p.newJobs === 1
-      ? "1 new edit job is waiting in the Ripple marketplace"
-      : `${p.newJobs} new edit jobs are waiting in the Ripple marketplace`;
-
-  const rows = p.samples
-    .map((s) => {
-      const d = describeDeadlines(s.clocks, p.now);
-      return `<tr><td style="padding:10px 0;border-bottom:1px solid ${EMAIL_BRAND.border};">
-        <div style="font-size:15px;font-weight:600;color:${EMAIL_BRAND.ink};">${jobLabel(s.title)}</div>
-        <div style="font-size:13px;color:${EMAIL_BRAND.faint};margin-top:2px;">${escapeHtml(s.creatorName ?? "A Ripple creator")}</div>
-        <div style="font-size:13px;color:${EMAIL_BRAND.body};margin-top:4px;line-height:1.5;">${escapeHtml(d.sentence)}</div>
-      </td></tr>`;
-    })
-    .join("");
-
+export function buildEditorJobAvailableEmail(
+  p: EditorJobAvailableEmail,
+): MarketplaceEmail {
+  const d = describeDeadlines(p.clocks, p.now);
+  const label = p.title?.trim() || "an edit request";
   const inner = [
     eyebrow("Editing marketplace"),
-    heading(
-      p.newJobs === 1 ? "A new edit job is open" : `${p.newJobs} new edit jobs are open`,
-    ),
+    heading("A new edit job is open"),
     para(`Hi ${escapeHtml(firstName(p.editorName))},`),
     para(
-      `${p.newJobs} new ${plural} ${p.newJobs === 1 ? "has" : "have"} entered the pool since the last digest. ` +
-        `${p.totalWaiting} ${p.totalWaiting === 1 ? "job is" : "jobs are"} claimable in your scope right now: first editor to claim owns it.`,
+      `<strong style="color:${EMAIL_BRAND.ink};">${jobLabel(p.title)}</strong> from ${escapeHtml(p.creatorName ?? "a Ripple creator")} just entered the pool. First editor to claim it owns it.`,
     ),
-    rows
-      ? `<table role="presentation" style="width:100%;border-collapse:collapse;margin:0 0 16px;">${rows}</table>`
-      : "",
-    atCap
-      ? para(
-          `<strong style="color:${EMAIL_BRAND.warning};">You're at your limit of ${p.maxActiveClaims} active jobs.</strong> ` +
-            `Deliver one before you can claim another: these will still be there (or gone to another editor) when you have a free slot.`,
-        )
-      : para(
-          `You're holding ${p.activeClaims} of ${p.maxActiveClaims} active jobs, so you can claim ${p.maxActiveClaims - p.activeClaims} more.`,
-        ),
-    emailButton(link(p.marketplacePath), atCap ? "Open the marketplace" : "Claim a job"),
+    para(escapeHtml(d.sentence)),
+    emailButton(link(p.marketplacePath), "Claim this job"),
     editorFootnote(true),
   ].join("");
 
-  return { subject, html: emailShell(inner) };
+  return { subject: `New edit job: “${label}”`, html: emailShell(inner) };
 }
 
 export interface EditorClaimConfirmedEmail {

@@ -34,6 +34,7 @@ import {
   sendCreatorRequestDeliveredEmail,
   sendEditorClaimReturnedEmail,
   sendEditorClaimConfirmedEmail,
+  sendEditorJobAvailableEmail,
 } from "@/lib/editor/request-emails";
 import { EDIT_REQUEST_STATUS } from "@/lib/editor/requests";
 
@@ -326,6 +327,127 @@ describe("cost attribution", () => {
     await sendCreatorRequestClaimedEmail({ editRequestId: REQ, linkPath: "/p" });
     // Never `null` — an unattributed row meters as system:email-unattributed and
     // the cost dashboard loses the feature entirely.
+    expect(rows()[0].costOwnerUserId).toBe(CREATOR);
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════════════════
+// sendEditorJobAvailableEmail — owner 2026-08-14: "an email for every job",
+// "make it opt out". THE ONE editor-facing send in this file gated on
+// `EditorProfile.emailOnNewJobs` — every other one (claim confirmed, claim
+// returned) is about work the editor already holds and cannot opt out of.
+// ═══════════════════════════════════════════════════════════════════════════
+describe("sendEditorJobAvailableEmail", () => {
+  beforeEach(() => {
+    seedRequest({ status: EDIT_REQUEST_STATUS.AVAILABLE, editorUserId: null });
+  });
+
+  it("sends when the editor is opted in (the column default)", async () => {
+    fake.seedEditor(EDITOR, { globalScope: true, emailOnNewJobs: true });
+
+    const res = await sendEditorJobAvailableEmail({
+      editRequestId: REQ,
+      editorUserId: EDITOR,
+      marketplacePath: "/editor/marketplace",
+    });
+    expect(res).toEqual({ sent: true, deduped: false });
+    expect(rows()).toHaveLength(1);
+    expect(rows()[0].to).toBe("sam@example.test");
+  });
+
+  it("⚠️ an editor with emailOnNewJobs=false gets NOTHING — the opt-out", async () => {
+    fake.seedEditor(EDITOR, { globalScope: true, emailOnNewJobs: false });
+
+    const res = await sendEditorJobAvailableEmail({
+      editRequestId: REQ,
+      editorUserId: EDITOR,
+      marketplacePath: "/editor/marketplace",
+    });
+    expect(res).toEqual({ sent: false, reason: "OPTED_OUT" });
+    expect(rows()).toHaveLength(0);
+  });
+
+  it("an editor with NO EditorProfile at all is refused, not upgraded to opted-in", async () => {
+    const res = await sendEditorJobAvailableEmail({
+      editRequestId: REQ,
+      editorUserId: "ed_no_profile",
+      marketplacePath: "/editor/marketplace",
+    });
+    expect(res).toEqual({ sent: false, reason: "OPTED_OUT" });
+    expect(rows()).toHaveLength(0);
+  });
+
+  it("═══ IDEMPOTENCY: the SAME (job, editor) pair sent twice — including a simulated retry — yields ONE outbox row", async () => {
+    fake.seedEditor(EDITOR, { globalScope: true });
+
+    const send = () =>
+      sendEditorJobAvailableEmail({
+        editRequestId: REQ,
+        editorUserId: EDITOR,
+        marketplacePath: "/editor/marketplace",
+      });
+
+    const first = await send();
+    // Simulates a worker retry (a rejected tick promise re-run, or two
+    // overlapping ticks both scanning the still-AVAILABLE job).
+    const second = await send();
+
+    expect(first).toEqual({ sent: true, deduped: false });
+    expect(second).toEqual({ sent: true, deduped: true });
+    expect(rows()).toHaveLength(1);
+    expect([...fake.outbox.keys()]).toEqual([`editor-job-available:${REQ}:${EDITOR}`]);
+  });
+
+  it("a DIFFERENT editor for the SAME job is a separate email, not deduped", async () => {
+    fake.seedEditor(EDITOR, { globalScope: true });
+    fake.seedEditor("ed_2", { globalScope: true });
+    fake.seedUser({ id: "ed_2", name: "Kai", email: "kai@example.test" });
+
+    await sendEditorJobAvailableEmail({
+      editRequestId: REQ,
+      editorUserId: EDITOR,
+      marketplacePath: "/editor/marketplace",
+    });
+    await sendEditorJobAvailableEmail({
+      editRequestId: REQ,
+      editorUserId: "ed_2",
+      marketplacePath: "/editor/marketplace",
+    });
+
+    expect(rows()).toHaveLength(2);
+  });
+
+  it("an unmailable editor is refused, not silently upgraded to sent", async () => {
+    fake.seedEditor(EDITOR, { globalScope: true });
+    fake.users.get(EDITOR)!.email = null;
+
+    const res = await sendEditorJobAvailableEmail({
+      editRequestId: REQ,
+      editorUserId: EDITOR,
+      marketplacePath: "/editor/marketplace",
+    });
+    expect(res).toEqual({ sent: false, reason: "NO_RECIPIENT" });
+    expect(rows()).toHaveLength(0);
+  });
+
+  it("a request that no longer exists is NOT_FOUND, never a phantom email", async () => {
+    fake.seedEditor(EDITOR, { globalScope: true });
+    const res = await sendEditorJobAvailableEmail({
+      editRequestId: "er_gone",
+      editorUserId: EDITOR,
+      marketplacePath: "/editor/marketplace",
+    });
+    expect(res).toEqual({ sent: false, reason: "NOT_FOUND" });
+    expect(rows()).toHaveLength(0);
+  });
+
+  it("costs the send to the CREATOR whose job caused it, not to the recipient editor", async () => {
+    fake.seedEditor(EDITOR, { globalScope: true });
+    await sendEditorJobAvailableEmail({
+      editRequestId: REQ,
+      editorUserId: EDITOR,
+      marketplacePath: "/editor/marketplace",
+    });
     expect(rows()[0].costOwnerUserId).toBe(CREATOR);
   });
 });
