@@ -29,6 +29,9 @@ import {
 } from "./AdminUI";
 import { AdminSectionHeader } from "./AdminSectionHeader";
 import { AdminToggle } from "./AdminPrimitives";
+import { DiscordTrendingFeedSettings } from "@/components/alerts/DiscordTrendingFeedSettings";
+import { ToastProvider } from "@/lib/toast-context";
+import { ToastWrapper } from "@/components/ui/ToastWrapper";
 
 // ─── Props ──────────────────────────────────────────────────────────────────
 
@@ -1041,6 +1044,23 @@ export default function AdminSettingsTab({
                 need their own opt-in before anything is delivered.
               </p>
             </SettingsGroup>
+
+            <div className="lg:col-span-2">
+              {/* DiscordTrendingFeedSettings calls useToast(), and app/admin has
+                  no ToastProvider ancestor (AppLayout — which mounts one — is
+                  not used under /admin). A LOCAL provider + renderer keeps this
+                  card self-contained without adding a global one. */}
+              <ToastProvider>
+                <DiscordTrendingFeedSettings
+                  apiBase="/api/admin/discord-trending-feed"
+                  title="Platform trending feed (Ripple's own Discord)"
+                  description="Automatically post trending videos into a channel in Ripple's own Discord server. Off by default: nothing posts until you turn it on below. The kill switch above still gates every send."
+                  notConnectedMessage="Set the platform Discord bot's env vars to enable."
+                  lazy
+                />
+                <ToastWrapper />
+              </ToastProvider>
+            </div>
           </div>
 
           {/* Save action */}

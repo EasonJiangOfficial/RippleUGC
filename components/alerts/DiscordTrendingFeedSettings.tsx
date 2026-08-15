@@ -36,6 +36,8 @@ interface TrendingFeedResponse {
   connected: boolean;
   channels: readonly AvailableChannel[];
   config: FeedConfig | null;
+  /** Admin (platform-feed) variant only — names of missing env vars when `connected` is false. */
+  missingEnvVars?: readonly string[];
 }
 
 const NONE = "";
@@ -48,12 +50,39 @@ const CADENCES: readonly { value: string; label: string }[] = [
 const REQUIRED_PERMISSIONS =
   "View Channel, Send Messages, Embed Links, Create Public Threads, Send Messages in Threads";
 
-export function DiscordTrendingFeedSettings() {
+export interface DiscordTrendingFeedSettingsProps {
+  /** GET/PUT base; POST {apiBase}/retry. Defaults to the org-scoped brand route. */
+  apiBase?: string;
+  title?: string;
+  description?: string;
+  /** Shown in place of the channel picker while `connected` is false and no env vars are reported missing. */
+  notConnectedMessage?: string;
+  /**
+   * When true, do NOT fetch on mount — render a "Load settings" affordance
+   * instead, and fetch only once it's clicked. Off by default (eager load,
+   * matching the org-settings card this component started as). The admin
+   * Settings tab passes `lazy` so embedding this card doesn't add a
+   * background fetch to every admin settings-page render — several sibling
+   * settings-group tests assert "zero fetch on mount" against a shared
+   * per-test fetch mock, which an eager fetch here would silently break.
+   */
+  lazy?: boolean;
+}
+
+export function DiscordTrendingFeedSettings({
+  apiBase = "/api/brand/messaging/discord/trending-feed",
+  title = "Trending video drops",
+  description = "Automatically post trending videos (with scripts, when available) into a channel of your choosing. Off by default: nothing posts until you turn it on below.",
+  notConnectedMessage = "Connect Discord above to set this up.",
+  lazy = false,
+}: DiscordTrendingFeedSettingsProps = {}) {
   const toast = useToast();
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(!lazy);
+  const [hasLoaded, setHasLoaded] = useState(false);
   const [connected, setConnected] = useState(false);
   const [channels, setChannels] = useState<readonly AvailableChannel[]>([]);
   const [config, setConfig] = useState<FeedConfig | null>(null);
+  const [missingEnvVars, setMissingEnvVars] = useState<readonly string[]>([]);
   const [selectedChannelId, setSelectedChannelId] = useState<string>(NONE);
   const [cadence, setCadence] = useState("DAILY");
   const [maxPerDrop, setMaxPerDrop] = useState(3);
@@ -64,12 +93,13 @@ export function DiscordTrendingFeedSettings() {
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const res = await fetch("/api/brand/messaging/discord/trending-feed");
+      const res = await fetch(apiBase);
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const json: TrendingFeedResponse = await res.json();
       setConnected(!!json.connected);
       setChannels(json.channels ?? []);
       setConfig(json.config);
+      setMissingEnvVars(json.missingEnvVars ?? []);
       if (json.config) {
         setSelectedChannelId(json.config.channelId);
         setCadence(json.config.cadence);
@@ -80,12 +110,14 @@ export function DiscordTrendingFeedSettings() {
       // Silent — optional config, matches AlertRoutingMatrix's posture.
     } finally {
       setLoading(false);
+      setHasLoaded(true);
     }
-  }, []);
+  }, [apiBase]);
 
   useEffect(() => {
-    load();
-  }, [load]);
+    if (!lazy) load();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [lazy]);
 
   const channelOptions: AvailableChannel[] = (() => {
     if (config?.channelId && !channels.some((c) => c.id === config.channelId)) {
@@ -102,7 +134,7 @@ export function DiscordTrendingFeedSettings() {
       }
       setSaving(true);
       try {
-        const res = await fetch("/api/brand/messaging/discord/trending-feed", {
+        const res = await fetch(apiBase, {
           method: "PUT",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
@@ -126,13 +158,13 @@ export function DiscordTrendingFeedSettings() {
         setSaving(false);
       }
     },
-    [selectedChannelId, channelOptions, cadence, maxPerDrop, recencyDays, config, toast],
+    [apiBase, selectedChannelId, channelOptions, cadence, maxPerDrop, recencyDays, config, toast],
   );
 
   const retry = useCallback(async () => {
     setRetrying(true);
     try {
-      const res = await fetch("/api/brand/messaging/discord/trending-feed/retry", {
+      const res = await fetch(`${apiBase}/retry`, {
         method: "POST",
       });
       const data = await res.json().catch(() => ({}));
@@ -148,23 +180,43 @@ export function DiscordTrendingFeedSettings() {
     } finally {
       setRetrying(false);
     }
-  }, [toast, load]);
+  }, [apiBase, toast, load]);
 
   if (loading) return null;
+
+  if (lazy && !hasLoaded) {
+    return (
+      <GlassCard className="p-6 space-y-4">
+        <div className="flex items-center gap-2">
+          <TrendingUp className="h-5 w-5 text-white/70" />
+          <h3 className="text-base font-medium text-white">{title}</h3>
+        </div>
+        <p className="text-sm text-white/60">{description}</p>
+        <button
+          type="button"
+          className="rounded-md bg-white/10 px-3 py-1.5 text-sm text-white hover:bg-white/20"
+          onClick={() => load()}
+        >
+          Load settings
+        </button>
+      </GlassCard>
+    );
+  }
 
   return (
     <GlassCard className="p-6 space-y-4">
       <div className="flex items-center gap-2">
         <TrendingUp className="h-5 w-5 text-white/70" />
-        <h3 className="text-base font-medium text-white">Trending video drops</h3>
+        <h3 className="text-base font-medium text-white">{title}</h3>
       </div>
-      <p className="text-sm text-white/60">
-        Automatically post trending videos (with scripts, when available) into a channel of your
-        choosing. Off by default: nothing posts until you turn it on below.
-      </p>
+      <p className="text-sm text-white/60">{description}</p>
 
       {!connected ? (
-        <p className="text-sm text-white/50">Connect Discord above to set this up.</p>
+        <p className="text-sm text-white/50">
+          {missingEnvVars.length > 0
+            ? `Missing env var(s): ${missingEnvVars.join(", ")}.`
+            : notConnectedMessage}
+        </p>
       ) : (
         <div className="space-y-4">
           <div className="flex items-center justify-between gap-4">
