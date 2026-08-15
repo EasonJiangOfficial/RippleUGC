@@ -257,6 +257,11 @@ export default function HarnessIndex() {
       label:
         "Auto Poster — Planner; hover, tap or Enter on a row's date opens the calendar (§4-rev D12)",
     },
+    {
+      href: "/review/harness/admin-costs-sorting",
+      label:
+        "Admin per-user costs — sortable columns + community/brand filters. Add ?costSort=cost&costDir=asc, or ?costCommunity=Apex Creators / ?costBrand=Northside Studio, to open on that view",
+    },
   ];
 
   return (

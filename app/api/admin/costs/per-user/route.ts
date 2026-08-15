@@ -19,6 +19,12 @@ import {
   getCostsPerUser,
   isValidMonthParam,
 } from "@/lib/admin/costs-per-user";
+import {
+  isSortKey,
+  isSortDir,
+  DEFAULT_SORT_KEY,
+  DEFAULT_SORT_DIR,
+} from "@/lib/admin/costs-per-user-sort";
 
 const DEFAULT_LIMIT = 20;
 const MAX_LIMIT = 50;
@@ -57,7 +63,31 @@ export async function GET(req: NextRequest) {
     Math.max(1, Number(searchParams.get("limit") ?? DEFAULT_LIMIT) || DEFAULT_LIMIT),
   );
 
-  const result = await getCostsPerUser({ month: monthParam, page, limit });
+  // Sort key/direction are validated against a fixed ALLOW-LIST and REJECTED
+  // when unknown — never coerced to the default, which would hide a broken
+  // client, and never passed through as a raw client string.
+  const sortParam = searchParams.get("sort");
+  if (sortParam !== null && !isSortKey(sortParam)) {
+    return NextResponse.json({ error: "Invalid sort key" }, { status: 400 });
+  }
+  const dirParam = searchParams.get("dir");
+  if (dirParam !== null && !isSortDir(dirParam)) {
+    return NextResponse.json({ error: "Invalid sort direction" }, { status: 400 });
+  }
+
+  // Org FILTERS are free-text names, matched by EQUALITY in memory against the
+  // already-loaded rows — never interpolated into a query, so there is no
+  // allow-list to keep in sync. An unknown name matches nothing (an empty
+  // table), which is the correct answer rather than an error.
+  const result = await getCostsPerUser({
+    month: monthParam,
+    page,
+    limit,
+    sortKey: sortParam ?? DEFAULT_SORT_KEY,
+    sortDir: dirParam ?? DEFAULT_SORT_DIR,
+    community: searchParams.get("community"),
+    brand: searchParams.get("brand"),
+  });
 
   // BigInt fields (storage bytes, usage quantities) were already converted to
   // decimal strings by the aggregator — NextResponse.json's JSON.stringify

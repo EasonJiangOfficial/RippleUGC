@@ -44,6 +44,14 @@ export function formatMonthLabel(month: string): string {
   return d.toLocaleDateString("en-US", { year: "numeric", month: "long", timeZone: "UTC" });
 }
 
+/** ISO instant -> "12 Aug 2026". "—" for null/unparseable — never "Invalid Date". */
+export function formatDateShort(iso: string | null): string {
+  if (!iso) return "—";
+  const at = new Date(iso);
+  if (Number.isNaN(at.getTime())) return "—";
+  return at.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
+}
+
 /** True when `month` (YYYY-MM) is strictly before `coverageStartsAt` (YYYY-MM-DD)'s month. */
 export function isBeforeCoverage(month: string, coverageStartsAt: string): boolean {
   const coverageMonth = coverageStartsAt.slice(0, 7);
