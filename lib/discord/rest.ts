@@ -46,6 +46,11 @@ export const DISCORD_API = "https://discord.com/api/v10";
 /** Discord channel type 0 — a normal guild text channel. */
 export const CHANNEL_TYPE_GUILD_TEXT = 0;
 
+/** Discord channel type 4 — a CATEGORY. Every id this product files a channel
+ *  under must be this type; a role id or a text-channel id pasted into a
+ *  category env var is invisible until a provision run fails. */
+export const CHANNEL_TYPE_GUILD_CATEGORY = 4;
+
 /**
  * Sanity ceiling on an honoured retry-after — NOT calibrated to any caller's
  * tick length (nothing in this module sleeps, so there is no tick to wedge).
@@ -163,6 +168,153 @@ export function classifyDiscordError(err: unknown): DiscordFailure {
 
 function botAuth(botToken: string): Record<string, string> {
   return { Authorization: `Bot ${botToken}`, "Content-Type": "application/json" };
+}
+
+// ─────────────────────────────────────────────────────────────────────────
+// ─── READ-ONLY introspection (the admin Discord health panel) ────────────
+// ─────────────────────────────────────────────────────────────────────────
+// Four GETs and nothing else. Tonight three separate things were broken and
+// none of them showed anywhere in Ripple: the bot was not in the guild at
+// all, a category denied it access, and the bot's own role sat BELOW the
+// roles it must grant. Every one of those is answerable from a plain read,
+// and every one of them cost an hour of hand-rolled API probing to find.
+//
+// ⚠️ NOTHING HERE WRITES. These helpers exist so an operator can be told what
+// is wrong; fixing it is a human action in Discord's own UI.
+
+/** GET /users/@me for a BOT token — identity, and therefore token validity. */
+export interface DiscordCurrentUser {
+  readonly id: string;
+  readonly username?: string;
+  readonly global_name?: string | null;
+  readonly bot?: boolean;
+}
+
+/**
+ * GET /users/@me — "is this token valid, and WHICH bot is it?".
+ *
+ * The cheapest possible liveness probe: it needs no guild, no intent and no
+ * permission, so a 401 here is unambiguously "the token is wrong or revoked"
+ * rather than "the bot is misconfigured somewhere in the guild". That
+ * separation is the whole reason this is the FIRST check.
+ */
+export async function fetchCurrentUser(
+  botToken: string,
+): Promise<DiscordResult<DiscordCurrentUser>> {
+  try {
+    const user = await httpRequest<DiscordCurrentUser>(`${DISCORD_API}/users/@me`, {
+      method: "GET",
+      headers: botAuth(botToken),
+    });
+    if (!user || typeof user.id !== "string" || user.id.length === 0) {
+      return { ok: false, failure: { kind: "unavailable", message: "Discord returned no user." } };
+    }
+    return { ok: true, value: user };
+  } catch (err) {
+    return { ok: false, failure: classifyDiscordError(err) };
+  }
+}
+
+export interface DiscordGuild {
+  readonly id: string;
+  readonly name?: string;
+}
+
+/**
+ * GET /guilds/{guild} — "IS THE BOT IN THIS SERVER?".
+ *
+ * ⚠️ A 404 HERE MEANS NOT INVITED, NOT "WRONG ID", and the distinction is the
+ * single most expensive thing to get wrong. A bot token can only see guilds it
+ * has been added to, so Discord answers 404 Unknown Guild for a perfectly
+ * correct id belonging to a server the bot was never invited to. Reading that
+ * 404 as a typo sends an operator to re-check a value that was right all along
+ * — which is exactly what happened, and it cost an hour.
+ */
+export async function fetchGuild(
+  botToken: string,
+  guildId: string,
+): Promise<DiscordResult<DiscordGuild>> {
+  try {
+    const guild = await httpRequest<DiscordGuild>(
+      `${DISCORD_API}/guilds/${encodeURIComponent(guildId)}`,
+      { method: "GET", headers: botAuth(botToken) },
+    );
+    if (!guild || typeof guild.id !== "string" || guild.id.length === 0) {
+      return { ok: false, failure: { kind: "unavailable", message: "Discord returned no guild." } };
+    }
+    return { ok: true, value: guild };
+  } catch (err) {
+    return { ok: false, failure: classifyDiscordError(err) };
+  }
+}
+
+/** A guild role. `position` is what decides whether the bot may grant it. */
+export interface DiscordRole {
+  readonly id: string;
+  readonly name: string;
+  readonly position: number;
+}
+
+/**
+ * GET /guilds/{guild}/roles — every role with its NAME and its POSITION.
+ *
+ * ONE call answers three separate questions (does each configured role id
+ * exist? what is it called? is the bot's own highest role above it?), which is
+ * why the health panel never fires a request per role.
+ *
+ * Requires no privileged intent.
+ */
+export async function fetchGuildRoles(
+  botToken: string,
+  guildId: string,
+): Promise<DiscordResult<DiscordRole[]>> {
+  try {
+    const roles = await httpRequest<DiscordRole[]>(
+      `${DISCORD_API}/guilds/${encodeURIComponent(guildId)}/roles`,
+      { method: "GET", headers: botAuth(botToken) },
+    );
+    return { ok: true, value: Array.isArray(roles) ? roles : [] };
+  } catch (err) {
+    return { ok: false, failure: classifyDiscordError(err) };
+  }
+}
+
+export interface DiscordChannel {
+  readonly id: string;
+  readonly name?: string;
+  readonly type: number;
+  readonly parent_id?: string | null;
+}
+
+/**
+ * GET /channels/{channel} — resolve one channel/category DIRECTLY.
+ *
+ * ⚠️ THE DIRECT READ IS THE POINT. A category can appear in the guild's own
+ * channel listing and still answer 403 on this endpoint, because the listing
+ * reflects the guild while this reflects the CHANNEL's permission overwrites.
+ * That is the exact shape of the "Editors" failure: it looked present
+ * everywhere an operator would think to look, and denied the bot access at the
+ * only moment that mattered.
+ */
+export async function fetchChannel(
+  botToken: string,
+  channelId: string,
+): Promise<DiscordResult<DiscordChannel>> {
+  try {
+    const channel = await httpRequest<DiscordChannel>(
+      `${DISCORD_API}/channels/${encodeURIComponent(channelId)}`,
+      { method: "GET", headers: botAuth(botToken) },
+    );
+    if (!channel || typeof channel.id !== "string" || channel.id.length === 0) {
+      return {
+        ok: false,
+        failure: { kind: "unavailable", message: "Discord returned no channel." },
+      };
+    }
+    return { ok: true, value: channel };
+  } catch (err) {
+    return { ok: false, failure: classifyDiscordError(err) };
+  }
 }
 
 /** Shape of a guild member as far as anything here cares. */
