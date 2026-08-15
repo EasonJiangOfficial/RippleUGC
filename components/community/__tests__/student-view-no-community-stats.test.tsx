@@ -74,11 +74,18 @@ describe("student view: no community-wide stats, Course/Opportunities kept, reso
     render(<CommunityMemberTabs communityId="c-1" opportunitiesEnabled />);
 
     // The three requested surfaces are present.
-    expect(screen.getByRole("button", { name: /course/i })).toBeTruthy();
-    expect(screen.getByRole("button", { name: /opportunities/i })).toBeTruthy();
+    //
+    // UPDATED, forward-merge: role="tab", not "button" — the tab bar this
+    // file guards now renders via the shared components/ui/Tabs primitive
+    // (V2, plan unit 0.5, merged in the same forward-merge as this file's
+    // own "no Members tab" removal), which carries a real
+    // role="tablist"/"tab"/aria-selected contract. Same assertions, same
+    // intent (presence, absence, no Members), under the real accessible role.
+    expect(screen.getByRole("tab", { name: /course/i })).toBeTruthy();
+    expect(screen.getByRole("tab", { name: /opportunities/i })).toBeTruthy();
 
-    // No "Members" tab button, by name.
-    expect(screen.queryByRole("button", { name: /members/i })).toBeNull();
+    // No "Members" tab, by name.
+    expect(screen.queryByRole("tab", { name: /members/i })).toBeNull();
 
     // The community-wide stats component is never mounted — not by name, not
     // by any deep-link (there is no "members" entry in `tabs` for one to
@@ -164,7 +171,7 @@ describe("student view: no community-wide stats, Course/Opportunities kept, reso
     expect(screen.getByText("Creator Fundamentals")).toBeTruthy();
 
     // Still no Members tab and no community-stats component on this render.
-    expect(screen.queryByRole("button", { name: /members/i })).toBeNull();
+    expect(screen.queryByRole("tab", { name: /members/i })).toBeNull();
     expect(mocks.memberLeaderboard).not.toHaveBeenCalled();
   });
 });

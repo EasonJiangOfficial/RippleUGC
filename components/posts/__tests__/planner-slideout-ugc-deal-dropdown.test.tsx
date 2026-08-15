@@ -8,7 +8,7 @@
  * to the shadcn Select primitive.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, fireEvent } from "@testing-library/react";
+import { render, screen, fireEvent, within } from "@testing-library/react";
 import { PlannerSlideout } from "@/components/posts/PlannerSlideout";
 
 vi.mock("next/navigation", () => ({
@@ -109,11 +109,21 @@ describe("PlannerSlideout — UGC deal picker is a dropdown", () => {
     const option = await screen.findByRole("option", { name: /Fall Launch/i });
     fireEvent.click(option);
 
-    // Selecting a campaign flips `needsCampaignPicker` false — the section
-    // swaps to the campaign Badge, same as it did before the dropdown
-    // change. Its presence proves the click drove the real
-    // `setSelectedCampaignId` state (not a no-op dropdown).
-    expect(await screen.findByText("Fall Launch")).toBeInTheDocument();
+    // UPDATED, 2026-08-14 (forward-merge, PR #1309): selecting a campaign no
+    // longer swaps the section to a static Badge when MORE THAN ONE postable
+    // campaign exists (this fixture has three) — the dropdown now stays
+    // mounted so the creator can switch again without reopening anything.
+    // That means the selected value shows up in TWO places at once by
+    // design: the trigger's own `SelectValue` text, and Radix's hidden
+    // native `<select>` proxy's matching `<option>` (kept mounted for
+    // autofill/accessibility) — both legitimately carry "Fall Launch" now,
+    // so a bare `findByText` is ambiguous. Scoping to the trigger is what
+    // still proves the click drove the real `setSelectedCampaignId` state
+    // (not a no-op dropdown), without asserting the now-untrue "swaps to a
+    // Badge" behaviour.
+    expect(
+      await within(trigger).findByText("Fall Launch"),
+    ).toBeInTheDocument();
     expect(screen.queryByText("Select a campaign to continue")).not.toBeInTheDocument();
   });
 });

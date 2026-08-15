@@ -249,7 +249,7 @@ export function ProgressLogTimeline({ orgKind, creatorId, readOnly = false }: Pr
                         and so nobody replies to a private note as though it
                         were shared. */}
                     {entry.authorRole === "LEADER" && (
-                      <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 px-2 py-0.5 font-medium text-amber-700 dark:text-amber-400">
+                      <span className="inline-flex items-center gap-1 rounded-full bg-[color-mix(in_srgb,var(--color-warning)_15%,transparent)] px-2 py-0.5 font-medium text-[var(--color-warning)]">
                         <Lock className="h-3 w-3" aria-hidden />
                         Private
                       </span>
