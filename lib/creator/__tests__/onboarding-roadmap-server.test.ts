@@ -37,6 +37,12 @@ vi.mock("@/lib/site-settings", () => ({
 vi.mock("@/lib/discord/creator-join-gate", () => ({
   isDiscordJoinConfigured: () => mocks.isDiscordJoinConfigured(),
   assertCreatorDiscordJoin: () => mocks.assertCreatorDiscordJoin(),
+  // NOT a mock function: the loader derives `discordIndeterminate` from this,
+  // and stubbing it would let the test agree with itself about which Discord
+  // failures are real. This is the REAL predicate, so these cases exercise the
+  // same definitive/indeterminate split production uses.
+  discordJoinBlocks: (gate: { allowed: boolean; reason: string }) =>
+    !gate.allowed && (gate.reason === "not_linked" || gate.reason === "not_in_guild"),
 }));
 
 import {
@@ -347,13 +353,39 @@ describe("the 2026-08-08 gates, wired end to end through the loader", () => {
     expect(roadmap.nextStep?.id).not.toBe("discord");
   });
 
-  it("DISCORD CONFIGURED + not joined → the step is live, optional, and never the next thing", async () => {
+  it("DISCORD CONFIGURED + a DEFINITIVE not-joined → required, and the next thing", async () => {
+    // `seedGates` reports `not_linked` for a configured-but-unjoined creator,
+    // which the REAL `discordJoinBlocks` (unstubbed in this file's mock)
+    // classifies as definitive. Mandatory since 2026-08-14.
     seedGates({ discordConfigured: true, discordJoined: false });
     const roadmap = await getCreatorOnboardingRoadmap(USER_ID);
     const step = roadmap.steps.find((s) => s.id === "discord");
     expect(step?.skipped).toBe(false);
     expect(step?.completed).toBe(false);
+    expect(step?.optional).toBe(false);
+    expect(roadmap.nextStep?.id).toBe("discord");
+  });
+
+  it("DISCORD CONFIGURED + an INDETERMINATE refusal → shown, but never enforced", async () => {
+    // The escape valve, asserted at the SERVER boundary rather than only
+    // against the pure builder: a rate limit is not evidence about the creator,
+    // and a mandatory step must not wall anyone on our own outage.
+    mocks.isDiscordJoinConfigured.mockReturnValue(true);
+    mocks.assertCreatorDiscordJoin.mockResolvedValue({
+      allowed: false,
+      reason: "rate_limited",
+      message: "Discord is rate limiting us.",
+      joinUrl: "https://discord.gg/seeded",
+      actionLabel: "Join the Discord",
+      userActionable: false,
+      channels: "unknown",
+      channelMessage: null,
+    });
+    const roadmap = await getCreatorOnboardingRoadmap(USER_ID);
+    const step = roadmap.steps.find((s) => s.id === "discord");
     expect(step?.optional).toBe(true);
+    expect(step?.skipped).toBe(false);
+    expect(step?.completed).toBe(false);
     expect(roadmap.nextStep?.id).not.toBe("discord");
   });
 

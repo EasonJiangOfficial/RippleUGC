@@ -119,6 +119,44 @@ describe("a CONFINED VA can reach them too (same two routes, same argument)", ()
   }
 });
 
+describe("THE CREATOR SIDE was never confined, and the join step is reachable", () => {
+  // Asked for explicitly, and PROVEN here rather than reasoned about: the
+  // editor/VA confinement blocks are wrapped in `if (isEditor)` / `if (isVa)`,
+  // so a plain creator never entered them. But "the code looks like it does not
+  // apply" is exactly the kind of claim that turns out to be wrong, and the new
+  // creator join step is mandatory now, so a creator who could not reach the
+  // link route would be walled with no way out.
+  const CREATOR_TOKEN = { role: "CREATOR", teamMemberships: [] };
+  const CREATOR_SURFACES = [
+    ...LINK_ROUTES,
+    "/settings", // where the callback lands them and the Discord card lives
+    "/api/discord/link", // the link status/disconnect api the card reads
+    "/api/discord/auto-edit-gate",
+    "/api/creator/onboarding-roadmap", // carries the new join gate
+  ];
+
+  for (const path of CREATOR_SURFACES) {
+    it(`a plain CREATOR reaches ${path}`, async () => {
+      mockGetToken.mockResolvedValue(CREATOR_TOKEN);
+      const res = await middleware(reqFor(path));
+      expect(res?.status).not.toBe(403);
+      expect(res?.headers.get("location") ?? "").not.toContain("/login");
+    });
+  }
+
+  it("a BRAND owner can still reach the link routes and /settings", async () => {
+    // The callback redirects EVERY authenticated session to /settings, brand
+    // owners included — which is why DiscordConnectionCard is mounted above the
+    // facet groups rather than inside the creator one. The routes have to match
+    // that or a brand owner lands on a 403.
+    mockGetToken.mockResolvedValue({ role: "BRAND", teamMemberships: [] });
+    for (const path of [...LINK_ROUTES, "/settings"]) {
+      const res = await middleware(reqFor(path));
+      expect(res?.status, path).not.toBe(403);
+    }
+  });
+});
+
 describe("THE EXEMPTION IS EXACTLY TWO GET ROUTES — everything else stays closed", () => {
   for (const token of [
     { name: "editor", value: EDITOR_TOKEN, home: "/editor" },

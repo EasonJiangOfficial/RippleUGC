@@ -32,9 +32,17 @@
  * files for exactly this reuse (v2/editor-discord-join) — Earnings imports
  * them too, unchanged in behaviour.
  */
-import { useCallback, useEffect, useRef, useState } from "react";
+import { Suspense, useCallback, useEffect, useRef, useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
 import { Map as MapIcon, CheckCircle2 } from "lucide-react";
 import { Card } from "@/components/shadcn/card";
+import { DiscordLinkCallbackNotice } from "@/components/settings/DiscordConnectionCard";
+import {
+  DISCORD_LINK_START_PATH,
+  describeDiscordLinkStatus,
+  parseDiscordLinkStatus,
+  type DiscordLinkNotice,
+} from "@/lib/discord/link-status";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { RoadmapJourneyTrack } from "@/components/community/RoadmapJourneyTrack";
 import { AutoEditGateNoticeBody } from "@/components/discord/AutoEditGateNotice";
@@ -166,6 +174,21 @@ export function EditorOnboardingView() {
       {/* ── STEP 1: DISCORD ── */}
       <Card className="p-6 space-y-3" data-testid="editor-onboarding-step-discord">
         <StepHeading title="Join the Ripple Discord" done={roadmap.discord.allowed} />
+        {/* ⚠️ THE OUTCOME OF THE LINK THEY JUST FINISHED (2026-08-14).
+            The OAuth callback lands an EDITOR here (it used to send everyone to
+            /settings, which an editor is bounced off — see the callback's
+            `linkRedirect`). Without this the editor got the live gate state and
+            nothing else: a cancelled consent screen, an expired request and a
+            Discord account already claimed by another Ripple user ALL read as
+            the same flat "connect your Discord account". Creators have had the
+            specific sentence since link-status.ts shipped; this gives the
+            editor the identical nine-status copy from the identical source. */}
+        {/* `useSearchParams()` forces a client bailout at build time unless it
+            sits under a Suspense boundary — the same wrapper
+            DiscordConnectionCard uses for the same reason. */}
+        <Suspense fallback={null}>
+          <DiscordLinkOutcome />
+        </Suspense>
         {roadmap.discord.allowed ? (
           <p className="text-sm text-themed-muted">
             You&apos;re in the Ripple Discord. Your editor role and private
@@ -195,6 +218,55 @@ export function EditorOnboardingView() {
         />
       </div>
     </div>
+  );
+}
+
+/**
+ * The `?discord=<status>` outcome of a just-finished link, rendered with the
+ * SAME nine-status copy the creator settings card uses.
+ *
+ * ═══ NOTHING HERE IS NEW COPY ══════════════════════════════════════════════
+ * `parseDiscordLinkStatus` + `describeDiscordLinkStatus` (lib/discord/link-status.ts)
+ * and `DiscordLinkCallbackNotice` (the settings card's presentational half) are
+ * reused verbatim. An editor and a creator now read the identical sentence for
+ * the identical outcome, which is the only way they stay identical.
+ *
+ * The param is read ONCE and the URL is then cleaned, so a refresh does not
+ * re-announce an outcome the editor has already dealt with — the same rule the
+ * settings card documents. Retrying restarts the flow at the link route; the
+ * callback will send them back here.
+ */
+function DiscordLinkOutcome() {
+  const router = useRouter();
+  const searchParams = useSearchParams();
+  const [notice, setNotice] = useState<DiscordLinkNotice | null>(null);
+  const consumed = useRef(false);
+
+  useEffect(() => {
+    if (consumed.current) return;
+    const parsed = parseDiscordLinkStatus(searchParams?.get("discord"));
+    consumed.current = true;
+    if (parsed === null) return;
+    setNotice(describeDiscordLinkStatus(parsed));
+    // Strip only OUR param; anything else the page carries survives.
+    const next = new URLSearchParams(searchParams?.toString() ?? "");
+    next.delete("discord");
+    const qs = next.toString();
+    router.replace(qs ? `/editor/onboarding?${qs}` : "/editor/onboarding", {
+      scroll: false,
+    });
+  }, [router, searchParams]);
+
+  if (notice === null) return null;
+  return (
+    <DiscordLinkCallbackNotice
+      notice={notice}
+      onRetry={() => {
+        // A full navigation, not a fetch: the route answers with a 302 to
+        // discord.com, which fetch() would follow into an opaque CORS failure.
+        window.location.href = DISCORD_LINK_START_PATH;
+      }}
+    />
   );
 }
 

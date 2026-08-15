@@ -152,16 +152,34 @@ describe("schema.prisma agrees with the migration", () => {
 });
 
 describe("the community invite link has one value", () => {
-  it("matches the literal the sidebar Join Discord card renders", () => {
+  // ⚠️ STRENGTHENED 2026-08-14, NOT RELAXED.
+  //
+  // This used to allow the sidebar card to hold its OWN copy of the invite
+  // string and assert the two literals were equal. That is a guard against the
+  // symptom; the card now IMPORTS `DEFAULT_DISCORD_COMMUNITY_INVITE_URL`, so
+  // there is no second literal that could disagree in the first place.
+  //
+  // Both halves are asserted, because either one alone is weak: "no literal"
+  // without "imports the constant" would pass if somebody deleted the link
+  // entirely, and "imports the constant" without "no literal" would pass if
+  // somebody imported it and then kept a hardcoded string next to it.
+  it("the sidebar Join Discord card holds NO invite literal of its own", () => {
     // Strip comments first: the card's docblock discusses links, and a prose
     // mention must not be able to satisfy (or break) this guard.
     const card = readFileSync(path.join(ROOT, "components/layout/JoinDiscordCard.tsx"), "utf8")
       .replace(/\/\*[\s\S]*?\*\//g, "")
       .replace(/^\s*\/\/.*$/gm, "");
     const found = [...card.matchAll(/["'](https:\/\/discord\.gg\/[^"']+)["']/g)].map((m) => m[1]);
-    expect(found.length).toBeGreaterThan(0);
-    for (const url of found) {
-      expect(url).toBe(DEFAULT_DISCORD_COMMUNITY_INVITE_URL);
-    }
+    expect(found).toEqual([]);
+  });
+
+  it("the sidebar Join Discord card imports the ONE invite constant", () => {
+    const card = readFileSync(path.join(ROOT, "components/layout/JoinDiscordCard.tsx"), "utf8");
+    expect(card).toMatch(
+      /import\s*\{[^}]*DEFAULT_DISCORD_COMMUNITY_INVITE_URL[^}]*\}\s*from\s*["']@\/lib\/discord\/community-config["']/,
+    );
+    expect(card).toMatch(/DISCORD_INVITE_URL\s*=\s*DEFAULT_DISCORD_COMMUNITY_INVITE_URL/);
+    // And the constant it imports is still the real one.
+    expect(DEFAULT_DISCORD_COMMUNITY_INVITE_URL).toMatch(/^https:\/\/discord\.gg\//);
   });
 });

@@ -88,6 +88,12 @@ export function resolveJoinStatus(gate: CreatorDiscordJoinGateView): JoinStatusL
       return { label: "Channels open", tone: "success", detail: gate.channelMessage };
     case "pending":
       return { label: "Opening channels", tone: "primary", detail: gate.channelMessage };
+    case "stalled":
+      // Distinct from BOTH "pending" and "unavailable" on purpose. The app's
+      // own config is complete, so "not enabled" would be wrong; but the sweep
+      // that creates the channels runs on a different service and is not
+      // running, so "about ten minutes" would be a promise nobody is keeping.
+      return { label: "Not running", tone: "warning", detail: gate.channelMessage };
     case "failed":
       return { label: "Could not open", tone: "danger", detail: gate.channelMessage };
     case "unavailable":
@@ -104,12 +110,12 @@ const VALUE_ROWS: ReadonlyArray<{ label: string; body: string }> = [
   {
     label: "Support",
     body:
-      "Your own channel for anything about your account, posting or payouts. Only you and the Ripple team can see it.",
+      "Your own channel for anything about your account, posting or payouts. Nobody else in the server can see it, only you and Ripple staff.",
   },
   {
     label: "Editing",
     body:
-      "Your own channel for raw footage and edit requests. An editor picks them up there.",
+      "Your own channel for raw footage and edit requests. Private to you and Ripple staff, including the editor who works on your videos.",
   },
 ];
 

@@ -211,6 +211,80 @@ export function discordEditorCategoryId(): string | null {
 }
 
 /**
+ * The role granted to a CREATOR on successful provisioning, mirroring
+ * {@link discordEditorRoleId}. Owner-supplied 2026-08-14.
+ *
+ * ⚠️ THIS IS A LABEL, NOT AN ACCESS CONTROL, AND THE DISTINCTION MATTERS.
+ * A creator's private channels are private because of their PERMISSION
+ * OVERWRITES (`buildPrivateChannelOverwrites`), never because of a role. This
+ * role exists so the owner can @mention creators, gate community channels and
+ * see at a glance who is a customer. Nothing in this repo reads it back, and
+ * nothing should start: if a future feature needs "is this person a creator",
+ * the answer is in our own database, not in a mutable Discord role anybody with
+ * Manage Roles can hand out.
+ *
+ * OPTIONAL and fail-soft, exactly like the editor role: unset means the grant
+ * is skipped and says so, and a failed grant NEVER fails a provision.
+ */
+export function discordCreatorRoleId(): string | null {
+  const raw = readTrimmed("DISCORD_CREATOR_ROLE_ID");
+  return isSnowflake(raw) ? raw : null;
+}
+
+/**
+ * ⚠️ WHICH ROLES WITH A NARROWER JOB ALSO HOLD BLANKET READ ON EVERY PRIVATE
+ * CHANNEL? Returns the overlapping ids, or an empty array.
+ *
+ * `DISCORD_COMMUNITY_STAFF_ROLE_IDS` grants a permanent read overwrite on EVERY
+ * creator's private support and editing channel, forever, for everyone holding
+ * that role. It is the widest grant this product makes.
+ *
+ * The owner's supplied configuration (2026-08-14) puts the EDITOR role in that
+ * list. That is a legitimate choice — editors work with creators, and somebody
+ * has to answer the editing channel — but it is not an obvious one, and it is
+ * the kind of thing that gets set once and never revisited. So it is DETECTED
+ * and REPORTED rather than silently accepted or silently stripped: stripping it
+ * would override an explicit operator decision, and staying quiet is how a wide
+ * grant becomes permanent by default.
+ *
+ * Pure and side-effect free so it can be asserted directly; the logging caller
+ * is `warnOnWideDiscordStaffGrant`.
+ */
+export function overlappingDiscordStaffRoles(): string[] {
+  const staff = parseSnowflakeList(readTrimmed("DISCORD_COMMUNITY_STAFF_ROLE_IDS"));
+  if (staff.length === 0) return [];
+  const narrower = [discordEditorRoleId(), discordCreatorRoleId()].filter(
+    (id): id is string => id !== null,
+  );
+  return narrower.filter((id) => staff.includes(id));
+}
+
+/**
+ * Log the overlap once, at the point the provisioning config is first resolved.
+ *
+ * A one-line warning is cheap and would have surfaced this before it became
+ * permanent. It NEVER throws and never blocks provisioning — the operator's
+ * choice stands; this only makes sure it was a choice.
+ */
+export function warnOnWideDiscordStaffGrant(): void {
+  const overlap = overlappingDiscordStaffRoles();
+  if (overlap.length === 0) return;
+  const editorRoleId = discordEditorRoleId();
+  const creatorRoleId = discordCreatorRoleId();
+  const named = overlap.map((id) =>
+    id === editorRoleId ? `${id} (the EDITOR role)` : id === creatorRoleId ? `${id} (the CREATOR role)` : id,
+  );
+  console.warn(
+    "[discord/config] DISCORD_COMMUNITY_STAFF_ROLE_IDS includes a role that also " +
+      `has a narrower job: ${named.join(", ")}. Everyone holding it gets a permanent ` +
+      "read overwrite on EVERY creator's private support and editing channel. If that " +
+      "is intended, nothing to do. If not, remove it from " +
+      "DISCORD_COMMUNITY_STAFF_ROLE_IDS (existing channels keep the overwrite and must " +
+      "be corrected in Discord).",
+  );
+}
+
+/**
  * ─── The OWNER-ONLY alert channel (owner 2026-08-14) ───────────────────────
  *
  * Owner, verbatim: *"when the editor hits the request button it should ping me

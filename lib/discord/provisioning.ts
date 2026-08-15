@@ -45,9 +45,11 @@ import { prisma } from "@/lib/prisma";
 import { getRetryDeadline, setRetryDeadline } from "@/lib/cron-lock";
 import { EDITOR_STAFF_ROLES } from "@/lib/editor/session";
 import {
+  discordCreatorRoleId,
   discordEditorCategoryId,
   discordEditorRoleId,
   getDiscordProvisioningConfig,
+  warnOnWideDiscordStaffGrant,
   type DiscordProvisioningConfig,
 } from "./community-config";
 import {
@@ -249,7 +251,48 @@ async function grantEditorRole(
   config: DiscordProvisioningConfig,
   discordUserId: string,
 ): Promise<boolean> {
-  const roleId = discordEditorRoleId();
+  return grantRole(config, discordUserId, discordEditorRoleId(), "editor", "DISCORD_EDITOR_ROLE_ID");
+}
+
+/**
+ * Give one CREATOR the Discord creator role. Owner-supplied id, 2026-08-14.
+ *
+ * Same contract as {@link grantEditorRole} in every respect that matters, which
+ * is why they share `grantRole` rather than being two near-copies: idempotent at
+ * Discord (re-adding a held role answers 204), fail-soft, and it NEVER fails a
+ * provision. A missing DISCORD_CREATOR_ROLE_ID means the owner has not made the
+ * role; a 403 means the bot's role sits below it. Both are operator problems and
+ * neither is a reason to deny somebody the channels they came for.
+ *
+ * ⚠️ THE ROLE IS A LABEL, NOT THE PRIVACY MECHANISM. See
+ * `discordCreatorRoleId`'s docblock: the channels are private because of their
+ * permission overwrites. If this grant fails, the channels are still correct and
+ * still private, so there is nothing to roll back.
+ *
+ * ⚠️ EVERY MEMBER WHO IS NOT A RIPPLE EDITOR IS TREATED AS A CREATOR, because
+ * that is what the provisioning sweep already assumes when it files their
+ * channels under the member category. A guild member with no Ripple account at
+ * all therefore gets the creator role. That is deliberate and matches the
+ * existing behaviour one line up (they already get the channels); tightening it
+ * would mean the role and the channels disagreed about who counts, which is a
+ * worse inconsistency than a generous label.
+ */
+async function grantCreatorRole(
+  config: DiscordProvisioningConfig,
+  discordUserId: string,
+): Promise<boolean> {
+  return grantRole(config, discordUserId, discordCreatorRoleId(), "creator", "DISCORD_CREATOR_ROLE_ID");
+}
+
+/** The shared half. Returns false on "not configured" and on failure alike:
+ *  the caller only ever reports "was a role granted", and both answers are no. */
+async function grantRole(
+  config: DiscordProvisioningConfig,
+  discordUserId: string,
+  roleId: string | null,
+  label: string,
+  envName: string,
+): Promise<boolean> {
   if (!roleId) return false;
   const res = await addGuildMemberRole(
     config.botToken,
@@ -259,8 +302,8 @@ async function grantEditorRole(
   );
   if (!res.ok) {
     console.error(
-      `[discord/provisioning] could not grant the editor role to ${discordUserId}: ` +
-        `${res.failure.kind}. Check DISCORD_EDITOR_ROLE_ID and that the bot's own ` +
+      `[discord/provisioning] could not grant the ${label} role to ${discordUserId}: ` +
+        `${res.failure.kind}. Check ${envName} and that the bot's own ` +
         "role is ABOVE it in the guild's role list.",
     );
     return false;
@@ -319,10 +362,18 @@ export async function provisionMemberChannels(
   //        "already provisioned" exit below: an existing member who is
   //        promoted to editor next month must still get the role, and that
   //        member's channels already exist. See `grantEditorRole`.
+  // An editor gets the EDITOR role; everybody else gets the CREATOR role
+  // (owner-supplied id, 2026-08-14). Exclusive on purpose: the two roles are
+  // labels for "which side of the marketplace are you on", and holding both
+  // would make every roster and every @mention ambiguous. Same "runs on EVERY
+  // tick, including for members whose channels already exist" reasoning as the
+  // editor half — somebody's first Ripple campaign happens long after they join
+  // the Discord, and a role granted only at first provisioning would never
+  // reach them.
   const isEditor = editors.has(discordUserId);
   const editorRoleGranted = isEditor
     ? await grantEditorRole(config, discordUserId)
-    : false;
+    : await grantCreatorRole(config, discordUserId);
 
   // ── 2. Already done? Nothing to do — this is the rejoin / duplicate path.
   if (row.supportChannelId && row.editingChannelId) {
@@ -339,6 +390,48 @@ export async function provisionMemberChannels(
     return {
       status: "skipped",
       reason: `parked after ${row.failedAttempts} failed attempts`,
+      editorRoleGranted,
+    };
+  }
+
+  // ── 2b. NO CATEGORY TO FILE THEM UNDER ⇒ CREATE NOTHING. ────────────────
+  //
+  // Owner, 2026-08-14: *"for their prviate channel I dont thin you have any
+  // discord ids for that … you only ahve the channel ids for the editors"*. He
+  // is right, and production confirms it: DISCORD_EDITOR_CATEGORY_ID is set,
+  // DISCORD_COMMUNITY_MEMBER_CATEGORY_ID is not.
+  //
+  // `buildChannelCreatePayload` OMITS `parent_id` entirely when no category is
+  // configured (it is not sent as null, so Discord does not reject it). That is
+  // the quiet failure: every creator channel would be created successfully, at
+  // the TOP LEVEL of the guild, loose among the real channels. Hundreds of
+  // them. Nothing would error, the sweep would report success, and the row
+  // would be stamped `provisionedAt` — so the honest "we could not open your
+  // channels" state would never fire and nobody would find out until the guild
+  // channel list was unusable.
+  //
+  // The category was documented as cosmetic, and for ONE channel it is. For an
+  // unbounded per-member fan-out it is not: a channel nobody can locate is a
+  // channel that does not do its job, and undoing it means hand-deleting them.
+  // So this refuses, loudly and reversibly, and the creator is told the
+  // truth by `resolveCreatorChannelState` ("not switched on for this
+  // deployment yet") instead of being handed a room nobody can find.
+  //
+  // ⚠️ IT DOES NOT COUNT AS A FAILURE and does not touch `failedAttempts`:
+  // nothing was attempted and nothing is wrong with this member. The moment
+  // the id is set, the next tick provisions them normally. Editors are
+  // unaffected in practice — DISCORD_EDITOR_CATEGORY_ID is set, and only a
+  // deployment with NEITHER id lands here.
+  const categoryId = (isEditor ? discordEditorCategoryId() : null) ?? config.categoryId;
+  if (!categoryId) {
+    return {
+      status: "skipped",
+      reason:
+        "no category configured to file the channel under — set " +
+        (isEditor
+          ? "DISCORD_EDITOR_CATEGORY_ID or DISCORD_COMMUNITY_MEMBER_CATEGORY_ID"
+          : "DISCORD_COMMUNITY_MEMBER_CATEGORY_ID") +
+        " (refusing to create a loose channel at the guild root)",
       editorRoleGranted,
     };
   }
@@ -370,8 +463,11 @@ export async function provisionMemberChannels(
         // category is cosmetic while a channel that was never created is not —
         // the PRIVACY of the channel comes from its permission overwrites
         // (`buildPrivateChannelOverwrites`), never from where it is filed.
-        categoryId:
-          (isEditor ? discordEditorCategoryId() : null) ?? config.categoryId,
+        //
+        // Resolved ONCE above (step 2b) and guaranteed non-null by the guard
+        // there, so this can no longer silently fall through to a loose
+        // channel at the guild root.
+        categoryId,
         botUserId: config.botUserId,
       }),
     );
@@ -481,6 +577,11 @@ export async function runDiscordMemberProvisioning(
   now: Date = new Date(),
 ): Promise<ProvisionSummary> {
   const config = getDiscordProvisioningConfig();
+  // One line, once per tick, and it never throws: surface a staff-read role
+  // that also has a narrower job (e.g. the EDITOR role) instead of letting the
+  // widest grant this product makes become permanent by default. See
+  // `overlappingDiscordStaffRoles`.
+  warnOnWideDiscordStaffGrant();
   if (!config.configured) {
     return { ...EMPTY_SUMMARY, stoppedReason: `not configured: ${config.missing.join(", ")}` };
   }

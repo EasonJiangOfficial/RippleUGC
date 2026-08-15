@@ -172,6 +172,14 @@ const GUILD = "111111111111111111";
 const ALICE = "222222222222222222";
 const BOB = "777777777777777777";
 const STAFF = "333333333333333333";
+// Hoisted from the editor-role block below: the DEFAULT fixture now needs a
+// member category, because the sweep refuses to create a loose channel at the
+// guild root without one. A `const` used in `beforeEach` has to be declared
+// above it, not 500 lines down.
+const EDITOR_CATEGORY = "666666666666666666";
+const MEMBER_CATEGORY = "888888888888888888";
+// Declared up here (they were local to the editor-role block) because the
+// default fixture now needs a member category — see the beforeEach.
 const NOW = new Date("2026-08-03T09:00:00.000Z");
 
 let savedEnv: Record<string, string | undefined>;
@@ -203,13 +211,25 @@ beforeEach(() => {
     DISCORD_COMMUNITY_MEMBER_CATEGORY_ID: process.env.DISCORD_COMMUNITY_MEMBER_CATEGORY_ID,
     DISCORD_EDITOR_ROLE_ID: process.env.DISCORD_EDITOR_ROLE_ID,
     DISCORD_EDITOR_CATEGORY_ID: process.env.DISCORD_EDITOR_CATEGORY_ID,
+    DISCORD_CREATOR_ROLE_ID: process.env.DISCORD_CREATOR_ROLE_ID,
   };
   process.env.DISCORD_BOT_TOKEN = "bot-tok";
   process.env.DISCORD_COMMUNITY_GUILD_ID = GUILD;
   process.env.DISCORD_COMMUNITY_STAFF_ROLE_IDS = STAFF;
-  delete process.env.DISCORD_COMMUNITY_MEMBER_CATEGORY_ID;
+  // ⚠️ NOW SET BY DEFAULT (2026-08-14). This used to be deleted here, because
+  // the category was documented as cosmetic and unset meant "created at the
+  // guild root". `provisionMemberChannels` now REFUSES to provision a member it
+  // has no category for — a few hundred loose channels at the top level of the
+  // guild is not a cosmetic outcome, and it is silent (nothing errors, the
+  // sweep reports success, and undoing it means hand-deleting each one).
+  //
+  // So the baseline fixture is a CONFIGURED deployment, and the "no category"
+  // case is asserted explicitly in its own block below rather than being the
+  // accidental default of every other test in this file.
+  process.env.DISCORD_COMMUNITY_MEMBER_CATEGORY_ID = MEMBER_CATEGORY;
   delete process.env.DISCORD_EDITOR_ROLE_ID;
   delete process.env.DISCORD_EDITOR_CATEGORY_ID;
+  delete process.env.DISCORD_CREATOR_ROLE_ID;
 
   restMock.createGuildChannel.mockImplementation(async () => ({
     ok: true,
@@ -749,8 +769,6 @@ describe("fetchAllGuildMembers pagination", () => {
  * exist — being promoted months after joining is the normal case.
  */
 const EDITOR_ROLE = "555555555555555555";
-const EDITOR_CATEGORY = "666666666666666666";
-const MEMBER_CATEGORY = "888888888888888888";
 
 describe("the editor role and the editor category", () => {
   beforeEach(() => {

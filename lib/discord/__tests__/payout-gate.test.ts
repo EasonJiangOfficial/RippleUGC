@@ -64,7 +64,9 @@ describe("fail closed", () => {
     expect(gate.reason).toBe("unreachable");
     // An editor staring at a 500 on the page holding their money is the second
     // worst outcome after paying the wrong person.
-    expect(gate.message).toContain("your balance is untouched");
+    // Sentence-cased when the em dash was removed from this copy (2026-08-14),
+    // so match case-insensitively rather than pinning the capital.
+    expect(gate.message.toLowerCase()).toContain("your balance is untouched");
   });
 });
 

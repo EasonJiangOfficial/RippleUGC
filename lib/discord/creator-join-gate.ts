@@ -64,6 +64,26 @@ export type CreatorChannelState =
   | "ready"
   /** Member, provisioning IS configured, the sweep has not finished yet. */
   | "pending"
+  /**
+   * ⚠️ THE SPLIT-DEPLOYMENT TRAP, AND IT IS LIVE RIGHT NOW (2026-08-14).
+   *
+   * The APP (Vercel) answers "are you a member?" and reads this state. The
+   * SWEEP that actually creates the channels runs on the RAILWAY WORKER, a
+   * separate service with its own environment. The owner has set the creator
+   * ids on Vercel and NOT on Railway.
+   *
+   * So every config check the app can make comes back green, no channel is
+   * ever created, and a naive reading reports `pending` — "about ten minutes"
+   * — forever. That is the silent-success failure wearing a different hat, and
+   * config alone cannot detect it because the app cannot see the worker's
+   * environment.
+   *
+   * What it CAN see is evidence of work: the sweep stamps `lastSeenAt` on every
+   * row it touches, every tick. No rows at all, or a newest row that has not
+   * been touched in far longer than the tick interval, means the sweep is not
+   * running against this guild whatever the app's own environment says.
+   */
+  | "stalled"
   /** The sweep tried and Discord refused enough times to park this member. */
   | "failed"
   /**
@@ -179,8 +199,45 @@ function describeChannels(state: CreatorChannelState): string | null {
       return "We couldn't open your private channels. Discord kept refusing, so the Ripple team has to look at it. Nothing is wrong with your account.";
     case "unavailable":
       return "Private channels aren't switched on for this deployment yet, so none will be created. Nothing you did.";
+    case "stalled":
+      return "We can't open your private channels right now: the service that creates them hasn't run recently. Nothing you did, and nothing else in Ripple is affected.";
     default:
       return null;
+  }
+}
+
+/**
+ * How long after the last sweep touch we stop calling it "pending".
+ *
+ * The cron is every 10 minutes, so three missed ticks is a confident signal
+ * rather than a slow minute. Deliberately generous: calling a healthy sweep
+ * stalled would be its own dishonesty, and the cost of waiting a bit longer to
+ * say so is one more "about ten minutes" message.
+ */
+const SWEEP_STALE_MS = 35 * 60_000;
+
+/**
+ * Has the provisioning sweep touched THIS guild recently?
+ *
+ * Reads `lastSeenAt`, which the sweep stamps on every row it sees on every
+ * tick. Returns TRUE on a database error: inventing an outage because one query
+ * failed would be exactly the false alarm this state exists to avoid, and
+ * "pending" is the safer thing to say when we do not know.
+ */
+async function sweepIsLive(guildId: string, now: number): Promise<boolean> {
+  try {
+    const latest = (await prisma.discordMemberProvision.findFirst({
+      where: { guildId },
+      orderBy: { lastSeenAt: "desc" },
+      select: { lastSeenAt: true },
+    })) as { lastSeenAt: Date } | null;
+    // NO ROWS AT ALL means the sweep has never successfully run against this
+    // guild — not that this creator is early. The sweep upserts a row for
+    // EVERY member it lists, so a single completed tick leaves hundreds.
+    if (!latest) return false;
+    return now - latest.lastSeenAt.getTime() < SWEEP_STALE_MS;
+  } catch {
+    return true;
   }
 }
 
@@ -207,9 +264,30 @@ interface ProvisionSnapshot {
  */
 export async function resolveCreatorChannelState(
   discordUserId: string | null,
+  now: number = Date.now(),
 ): Promise<CreatorChannelState> {
   const provisioning = getDiscordProvisioningConfig();
   if (!provisioning.configured) return "unavailable";
+
+  // ⚠️ NO CREATOR CATEGORY ⇒ UNAVAILABLE, NOT PENDING (owner, 2026-08-14:
+  // *"for their prviate channel I dont thin you have any discord ids for
+  // that"* — and production confirms DISCORD_COMMUNITY_MEMBER_CATEGORY_ID is
+  // unset while the editor one is set).
+  //
+  // `provisionMemberChannels` now REFUSES to create a loose channel at the
+  // guild root when there is no category to file it under, so in this state no
+  // channel is ever coming. Reporting "pending" would tell the creator to wait
+  // ten minutes, forever. This is the half-configured trap the `unavailable`
+  // state exists for, and it is a DIFFERENT missing id from the one the
+  // `configured` check above covers, which is why it needs its own line.
+  //
+  // NOTE this deliberately reads the MEMBER category only. A Ripple editor
+  // whose channels are filed under DISCORD_EDITOR_CATEGORY_ID is served by the
+  // EDITOR roadmap, not by this creator gate, so widening it to "either
+  // category" would report a working editor setup as available to a creator
+  // for whom nothing will be created.
+  if (!provisioning.value.categoryId) return "unavailable";
+
   if (typeof discordUserId !== "string" || discordUserId.length === 0) return "unknown";
 
   let row: ProvisionSnapshot | null = null;
@@ -229,9 +307,12 @@ export async function resolveCreatorChannelState(
     return "unknown";
   }
 
-  // No row at all: the sweep has simply not reached them yet. That IS pending —
-  // provisioning is configured, so the next tick will claim them.
-  if (row === null) return "pending";
+  // No row at all: EITHER the sweep has not reached them yet, or it is not
+  // running at all against this guild (the split-deployment trap — see the
+  // `stalled` docblock). Those need different sentences, so ask.
+  if (row === null) {
+    return (await sweepIsLive(provisioning.value.guildId, now)) ? "pending" : "stalled";
+  }
 
   // BOTH channels, not either: a half-provisioned member (support created,
   // editing 429'd) must not read as done. `provisionedAt` alone is not enough
@@ -242,7 +323,9 @@ export async function resolveCreatorChannelState(
   // NOT self-heal on the next tick and telling the creator to wait would be a lie.
   if (row.failedAttempts >= MAX_PROVISION_ATTEMPTS) return "failed";
 
-  return "pending";
+  // A HALF-PROVISIONED row, or one claimed but never finished. Same question
+  // as above: is anything still working on it, or did the sweep stop?
+  return (await sweepIsLive(provisioning.value.guildId, now)) ? "pending" : "stalled";
 }
 
 /** Turn a membership answer plus a channel state into the gate payload. PURE. */
@@ -308,6 +391,52 @@ async function readLinkedDiscordUserId(userId: string): Promise<string | null> {
   } catch {
     return null;
   }
+}
+
+/**
+ * ⛔ MAY THIS REFUSAL BE USED TO BLOCK A CREATOR?
+ *
+ * Owner, 2026-08-14: *"joining discord should just be mandatory across all
+ * creators"*. Joining is a REQUIRED onboarding step for everyone, keyed to
+ * nothing — not plan, not boosted campaigns, not tenure. That makes the
+ * question below the single most load-bearing line in this feature: it is what
+ * decides whether "mandatory" is safe to ship at all.
+ *
+ * ═══ ONLY A DEFINITIVE NO FROM DISCORD BLOCKS ══════════════════════════════
+ * `allowed` is false for SEVEN reasons and only TWO of them are statements
+ * about the creator:
+ *
+ *   not_linked   — they have not told us which Discord account is theirs.
+ *   not_in_guild — Discord affirmatively answered 404: they are not a member.
+ *
+ * The other five (`not_configured`, `bot_misconfigured`, `rate_limited`,
+ * `unreachable`, and anything unforeseen) are statements about US or about
+ * Discord's uptime. Treating those as "not joined" would mean:
+ *   · Discord rate-limits us or has an outage ⇒ EVERY new creator is stuck in
+ *     onboarding, including ones who have just paid us;
+ *   · a stale bot token or an unset guild id ⇒ the same, permanently. AND
+ *     THAT IS THE STATE OF SEVERAL ENVIRONMENTS RIGHT NOW — the creator half
+ *     of the Discord configuration is unset in production. Without this split,
+ *     making the step mandatory today would wall every single new creator on
+ *     day one.
+ *
+ * So this FAILS OPEN on infrastructure and CLOSED only on a real answer. The
+ * cost of failing open is a creator who is briefly not in the Discord, which
+ * the provisioning sweep reconciles the moment the outage ends. The cost of
+ * failing closed is an unrecoverable dead end on a product they pay for.
+ *
+ * ⚠️ ONE PREDICATE, ONE MEANING. The onboarding roadmap reads it to decide
+ * whether the step is ENFORCED (`discordIndeterminate` is its negation for a
+ * closed gate). Anything else that ever wants to refuse a creator over Discord
+ * must read THIS, never re-derive it from `reason` — two hand-written copies of
+ * "which failures are real" is how one surface blocks somebody another surface
+ * has already let through.
+ */
+export function discordJoinBlocks(
+  gate: Pick<CreatorDiscordJoinGate, "allowed" | "reason">,
+): boolean {
+  if (gate.allowed) return false;
+  return gate.reason === "not_linked" || gate.reason === "not_in_guild";
 }
 
 /**

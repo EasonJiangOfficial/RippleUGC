@@ -76,7 +76,7 @@ function describe(reason: MembershipReason): {
         message:
           "Connect your Discord account before requesting a withdrawal. We pay " +
           "editors who are in the Ripple Discord, and connecting takes a few " +
-          "seconds — we only read your username.",
+          "seconds, and we only read your username.",
         actionLabel: "Connect Discord",
         userActionable: true,
       };
@@ -92,7 +92,7 @@ function describe(reason: MembershipReason): {
       return {
         message:
           "Withdrawals are temporarily unavailable: the Discord check isn't set " +
-          "up on our side yet. Nothing you did, and your balance is untouched — " +
+          "up on our side yet. Nothing you did, your balance is untouched, and " +
           "we're on it.",
         actionLabel: "Join the Discord",
         userActionable: false,
@@ -110,7 +110,7 @@ function describe(reason: MembershipReason): {
       return {
         message:
           "Discord is rate limiting us, so we can't confirm your membership right " +
-          "now. Try again in a moment — nothing is wrong with your balance.",
+          "now. Try again in a moment. Nothing is wrong with your balance.",
         actionLabel: "Join the Discord",
         userActionable: false,
       };
@@ -118,7 +118,7 @@ function describe(reason: MembershipReason): {
       return {
         message:
           "We couldn't reach Discord to confirm your membership, so we can't open " +
-          "the withdrawal yet. Try again in a moment — your balance is untouched.",
+          "the withdrawal yet. Try again in a moment. Your balance is untouched.",
         actionLabel: "Join the Discord",
         userActionable: false,
       };

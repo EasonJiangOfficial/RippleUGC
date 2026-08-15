@@ -103,16 +103,26 @@ describe("UNCONFIGURED DISCORD MUST NOT BLOCK ANYTHING", () => {
     );
   });
 
-  it("no route is locked by the discord step, EVEN WHEN IT IS CONFIGURED AND UNLINKED", () => {
-    // This is a DELIBERATE product decision, not an oversight, and it is
-    // pinned so a later change has to argue with it: a creator can fail to
-    // link Discord for reasons the app cannot fix (their Discord account is
-    // already attached to another Ripple account, they are banned from the
-    // guild, Discord is down). Hard-blocking the product on that would strand
-    // them with no in-app recovery. Discord membership is already enforced
-    // where it genuinely matters — lib/discord/auto-edit-gate.ts fails CLOSED
-    // for auto-editing — and this step exists to PROMPT, not to wall.
-    const configuredUnlinked = buildCreatorOnboardingRoadmap({
+  it("the discord step locks the accounts surface AND NOTHING ELSE", () => {
+    // ⚠️ INVERTED 2026-08-14, deliberately, and the history matters.
+    //
+    // This test used to assert that NO route is ever locked by the discord
+    // step, and argued it well: a creator can fail to join for reasons the app
+    // cannot fix (their Discord account is attached to another Ripple account,
+    // they are banned from the guild, Discord is down), and hard-blocking the
+    // product on that strands them with no in-app recovery.
+    //
+    // The owner overruled the product half (*"joining discord should just be
+    // mandatory across all creators"*), so the step does gate now. The SAFETY
+    // half of that old argument was NOT discarded — it moved to
+    // `discordJoinBlocks`, and every one of the unfixable cases it named lands
+    // in the INDETERMINATE bucket, which still locks nothing. See the
+    // "AN INDETERMINATE ANSWER MUST NEVER WALL A CREATOR" block below.
+    //
+    // What is pinned here is the RESTRAINT: a definitive "not a member" gates
+    // exactly one surface, not the planner, the composer, publishing,
+    // finances or the dashboard.
+    const definitivelyUnjoined = buildCreatorOnboardingRoadmap({
       ...newCreator,
       campaignCount: 1,
       accountCount: 1,
@@ -120,52 +130,119 @@ describe("UNCONFIGURED DISCORD MUST NOT BLOCK ANYTHING", () => {
       publishedPostCount: 1,
       discordJoinConfigured: true,
       discordJoined: false,
+      discordIndeterminate: false,
     }).steps;
 
+    expect(navLockStep(ACCOUNTS_SURFACE_PATH, definitivelyUnjoined)?.id).toBe("discord");
+
     for (const href of GATED_ROUTES) {
-      expect(navLockStep(href, configuredUnlinked)?.id, href).not.toBe("discord");
-      expect(isNavUnlocked(href, configuredUnlinked), href).toBe(true);
+      if (href === ACCOUNTS_SURFACE_PATH) continue;
+      expect(navLockStep(href, definitivelyUnjoined)?.id, href).not.toBe("discord");
+      expect(isNavUnlocked(href, definitivelyUnjoined), href).toBe(true);
     }
   });
 
-  it("a configured-and-unjoined creator IS still shown the step (it prompts, it just does not wall)", () => {
+  it("A DEFINITIVE 'not a member' DOES block — the step is required and gates the accounts surface", () => {
+    // Owner, 2026-08-14: *"joining discord should just be mandatory across all
+    // creators"*. Half of the safety argument: when Discord gives a REAL
+    // answer, the step behaves like every other required step.
     const r = buildCreatorOnboardingRoadmap({
       ...newCreator,
       discordJoinConfigured: true,
       discordJoined: false,
+      discordIndeterminate: false,
     });
     const step = r.steps.find((s) => s.id === "discord");
     expect(step?.skipped).toBe(false);
     expect(step?.completed).toBe(false);
-
-    // ⚠️ RE-KEYED 2026-08-14. This used to assert `nextStep?.id === "discord"`
-    // and `total === 5`. The step is now `optional: true` — ENCOURAGED, not
-    // required — so it is shown but is neither countable nor eligible to be
-    // the next thing. It is deliberately unticked NEXT TO the same four-step
-    // total an un-Discorded deployment shows.
-    expect(step?.optional).toBe(true);
-    expect(r.nextStep?.id).toBe("campaign");
-    expect(r.total).toBe(4);
-    // Still RENDERED, which is what separates optional from skipped.
-    expect(r.steps.filter((s) => !s.skipped).some((s) => s.id === "discord")).toBe(true);
+    expect(step?.optional).toBe(false);
+    // Countable, first in the checklist, and therefore the next thing to do.
+    expect(r.total).toBe(5);
+    expect(r.nextStep?.id).toBe("discord");
+    // And it really gates the route, rather than being a mandatory-in-name-only
+    // step that locks nothing.
+    expect(navLockStep(ACCOUNTS_SURFACE_PATH, r.steps)?.id).toBe("discord");
+    expect(isNavUnlocked(ACCOUNTS_SURFACE_PATH, r.steps)).toBe(false);
   });
 
-  it("a creator who never joins still reaches 100% — an optional step cannot strand the checklist", () => {
-    // The card's ONLY exit condition is `done >= total`. If the optional step
-    // counted, a creator who declines Discord would sit at 4/5 forever on a
-    // checklist that can never finish, which is how a checklist gets ignored.
+  it("joining satisfies it and reopens the accounts surface", () => {
     const r = buildCreatorOnboardingRoadmap({
       ...newCreator,
       campaignCount: 1,
-      accountCount: 1,
-      plannedPostCount: 1,
-      publishedPostCount: 1,
+      discordJoinConfigured: true,
+      discordJoined: true,
+    });
+    expect(r.steps.find((s) => s.id === "discord")?.completed).toBe(true);
+    expect(navLockStep(ACCOUNTS_SURFACE_PATH, r.steps)?.id).not.toBe("discord");
+  });
+
+  // ══ THE OTHER HALF OF THE SAFETY ARGUMENT ════════════════════════════════
+  // Making a third-party signup mandatory is only safe because an INDETERMINATE
+  // answer never enforces. Without this, a Discord rate limit, a Discord
+  // outage, a stale bot token or an unset guild id would wall EVERY creator —
+  // and the creator half of the Discord config is unset in production right
+  // now, so this is not a hypothetical.
+  //
+  // One case per indeterminate kind, asserting BOTH halves: not blocked, and
+  // still visible so the state is surfaced rather than silently passed.
+  describe("AN INDETERMINATE ANSWER MUST NEVER WALL A CREATOR", () => {
+    const blocked = {
+      ...newCreator,
+      campaignCount: 1,
       discordJoinConfigured: true,
       discordJoined: false,
+      discordIndeterminate: true,
+    };
+
+    it("does not count toward the checklist, so 100% is still reachable", () => {
+      const r = buildCreatorOnboardingRoadmap({
+        ...blocked,
+        accountCount: 1,
+        plannedPostCount: 1,
+        publishedPostCount: 1,
+      });
+      expect(r.total).toBe(4);
+      expect(r.pct).toBe(100);
+      expect(r.nextStep).toBeNull();
     });
-    expect(r.pct).toBe(100);
-    expect(r.done).toBe(r.total);
-    expect(r.nextStep).toBeNull();
+
+    it("never becomes nextStep, so it cannot capture the one CTA", () => {
+      expect(buildCreatorOnboardingRoadmap(blocked).nextStep?.id).not.toBe("discord");
+    });
+
+    it("locks NO route — every gated route stays open", () => {
+      const steps = buildCreatorOnboardingRoadmap({
+        ...blocked,
+        accountCount: 1,
+        plannedPostCount: 1,
+        publishedPostCount: 1,
+      }).steps;
+      for (const href of GATED_ROUTES) {
+        expect(navLockStep(href, steps)?.id, href).not.toBe("discord");
+        expect(isNavUnlocked(href, steps), href).toBe(true);
+      }
+      // Including the one route it gates when the answer IS definitive.
+      expect(isNavUnlocked(ACCOUNTS_SURFACE_PATH, steps)).toBe(true);
+    });
+
+    it("is STILL VISIBLE — surfaced honestly, not silently passed", () => {
+      // `skipped` would hide the row. An outage has to be shown: the creator is
+      // about to be required to join and needs to see that we could not check,
+      // plus the "try again" the join panel renders beneath it.
+      const step = buildCreatorOnboardingRoadmap(blocked).steps.find(
+        (s) => s.id === "discord",
+      );
+      expect(step?.skipped).toBe(false);
+      expect(step?.optional).toBe(true);
+      expect(step?.completed).toBe(false);
+    });
+
+    it("is NEVER reported as completed — not blocking is not the same as done", () => {
+      expect(
+        buildCreatorOnboardingRoadmap(blocked).steps.find((s) => s.id === "discord")
+          ?.completed,
+      ).toBe(false);
+    });
   });
 
   it("JOINING THE GUILD completes it — linking the OAuth account alone does not", () => {

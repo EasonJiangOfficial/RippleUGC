@@ -83,27 +83,36 @@ export interface CreatorOnboardingStep {
   completed: boolean;
   skipped: boolean;
   /**
-   * ENCOURAGED, NOT REQUIRED (2026-08-14). An optional step is SHOWN and can be
-   * completed, but it is excluded from `done`/`total`/`pct`/`trail` and can
-   * never be `nextStep`.
+   * SHOWN, BUT NOT ENFORCED — because we could not get a definitive answer
+   * about it, not because the product decided it does not matter.
    *
-   * ═══ WHY A THIRD FLAG RATHER THAN REUSING `skipped` ════════════════════════
-   * `skipped` means "this does not apply to you" and the card does not render
-   * it at all (`steps.filter((s) => !s.skipped)`). "Join the Discord" DOES
-   * apply to every creator; we simply refuse to hold their onboarding hostage
-   * to a third-party signup. Those are different statements and the UI has to
-   * tell them apart: a skipped step is invisible, an optional one is visible
-   * with its own permanent CTA.
+   * An optional step renders in the checklist, is labelled as not required
+   * right now, and is excluded from `done`/`total`/`pct`/`trail`, can never be
+   * `nextStep`, and counts as satisfied for `NAV_RULES`.
+   *
+   * ═══ IT HAS EXACTLY ONE PRODUCER, AND ONE MEANING ══════════════════════════
+   * The "discord" step sets it when the membership check came back
+   * INDETERMINATE: our bot is misconfigured, Discord rate-limited us, or
+   * Discord was unreachable. Joining is MANDATORY (owner, 2026-08-14:
+   * *"joining discord should just be mandatory across all creators"*) — this
+   * flag is not a softer product decision, it is the admission that we cannot
+   * currently prove anything, and that walling a creator on our own outage is
+   * not a thing we are willing to do.
+   *
+   * ═══ WHY NOT `skipped`, WHICH IS ALSO NON-BLOCKING ═════════════════════════
+   * `skipped` HIDES the row (`steps.filter((s) => !s.skipped)`). An outage must
+   * be SURFACED, not silently passed: a creator who is about to be required to
+   * join needs to see that we tried and could not check, and needs the "try
+   * again" affordance the join panel renders beneath it. `skipped` stays
+   * reserved for its existing meaning — this deployment has no Discord at all,
+   * so there is genuinely nothing to join and nothing to say.
    *
    * ═══ WHY IT IS EXCLUDED FROM THE PERCENTAGE ════════════════════════════════
-   * Counting it would leave a creator who never joins Discord permanently short
-   * of 100%, on a card whose only exit condition is `done >= total`. A checklist
-   * that can never finish is a checklist people learn to ignore, which would
-   * cost us the four steps that DO matter. Excluding it also keeps the promise
-   * honest in the other direction: a creator who joins is not rewarded with a
-   * bigger number, they are rewarded with the channels.
+   * The card's only exit condition is `done >= total`. Counting a step nobody
+   * can currently complete would strand every creator below 100% for the
+   * duration of a Discord outage, on a checklist that visibly cannot finish.
    *
-   * Absent ⇒ required, so every existing step is unchanged.
+   * Absent ⇒ required, so every other step is unchanged.
    */
   optional?: boolean;
 }
@@ -166,7 +175,18 @@ export interface CreatorDiscordJoinGateView {
   readonly actionLabel: string;
   readonly userActionable: boolean;
   readonly retryAfterSeconds?: number;
-  readonly channels: "ready" | "pending" | "failed" | "unavailable" | "unknown";
+  // Mirrors `CreatorChannelState`. "stalled" was added 2026-08-14 for the
+  // split-deployment trap (the app is configured, the Railway worker that runs
+  // the sweep is not). The mismatch was caught by tsc at the server builder's
+  // assignment, which is exactly the drift detector this duplicated-shape
+  // arrangement is for.
+  readonly channels:
+    | "ready"
+    | "pending"
+    | "stalled"
+    | "failed"
+    | "unavailable"
+    | "unknown";
   readonly channelMessage: string | null;
 }
 
@@ -243,6 +263,18 @@ export interface CreatorOnboardingSignals {
    * "the caller did not tell us" is not evidence that it can be.
    */
   discordJoinConfigured?: boolean;
+  /**
+   * Discord answered INDETERMINATELY: our bot is misconfigured, we were rate
+   * limited, or Discord was unreachable. TRUE ⇒ the step is shown and honest
+   * but NOT enforced (see `CreatorOnboardingStep.optional`).
+   *
+   * Computed by the server loader as `!gate.allowed && !discordJoinBlocks(gate)`
+   * so the roadmap and `boostCampaign` can never disagree about what counts as
+   * a real answer. Absent ⇒ false, i.e. treat the answer as definitive, which
+   * is safe because a caller that passes no gate also passes
+   * `discordJoinConfigured: false` and gets a SKIPPED step.
+   */
+  discordIndeterminate?: boolean;
   /**
    * The whole gate, carried through to `CreatorOnboardingRoadmap.discord` so
    * the surface can render the honest state without a second fetch. Optional:
@@ -321,7 +353,7 @@ export function buildCreatorOnboardingRoadmap(
       id: "discord",
       title: "Join the Ripple Discord",
       description:
-        "Join and we open two private channels just for you: one for support, one for editing. Only you and the Ripple team can see them.",
+        "Join and we open two private channels just for you: one for support, one for editing. Nobody else in the server can see them.",
       // The Discord card lives at the top of /settings — see
       // components/settings/DiscordConnectionCard.tsx, which explains why the
       // OAuth callback made that the only sane home. Deliberately NOT
@@ -338,26 +370,33 @@ export function buildCreatorOnboardingRoadmap(
       completed: signals.discordJoined === true,
       // Not configured ⇒ not a step. See the signal's docblock.
       skipped: signals.discordJoinConfigured !== true,
-      // ── ENCOURAGED, NOT REQUIRED. ────────────────────────────────────────
-      // Owner's own read, and the correct one. Unlike the partner call —
-      // where a human literally has to attach the creator's accounts before a
-      // boosted campaign can post, so the product genuinely cannot proceed —
-      // NOTHING in Ripple breaks if a creator never joins Discord. Campaigns,
-      // the planner, publishing, payouts and analytics all work exactly the
-      // same. The only things behind Discord are auto-editing (which has its
-      // own gate at its own call site, with its own honest copy) and the
-      // private channels, and both of those refuse for themselves.
+      // ── MANDATORY FOR EVERY CREATOR, WITH ONE ESCAPE VALVE. ──────────────
       //
-      // Against that, a hard block would be a third-party signup, on a
-      // third-party's uptime, wearing OUR product's failure — placed in front
-      // of a creator who has just paid us and has not yet done a single thing
-      // they came here to do. It would also be a block we cannot honour: this
-      // gate refuses on `rate_limited` and `unreachable` too, so a Discord
-      // outage would lock every new paying creator out of onboarding.
+      // Owner, 2026-08-14: *"joining discord should just be mandatory across
+      // all creators"*. So this is a REQUIRED step like any other: it counts
+      // toward done/total/pct, it can be `nextStep`, and it gates a route
+      // through `NAV_RULES`. Not keyed to plan, not keyed to boosted
+      // campaigns, not conditional on anything about the creator.
       //
-      // So it is optional: visible, argued for, with a permanent CTA, and
-      // never in `NAV_RULES` (checked — no route names "discord").
-      optional: true,
+      // ⚠️ THE ESCAPE VALVE IS THE ENTIRE SAFETY ARGUMENT FOR SHIPPING IT.
+      // The membership check refuses for SEVEN reasons and only TWO of them
+      // are statements about the creator (`not_linked`, `not_in_guild`). The
+      // rest are statements about US or about Discord's uptime. Enforcing a
+      // mandatory step on those would mean:
+      //   · Discord rate-limits us or has an outage ⇒ EVERY new creator is
+      //     stuck in onboarding, including ones who just paid us;
+      //   · a stale bot token or an unset guild id ⇒ the same, permanently,
+      //     and that is the state of several environments RIGHT NOW.
+      // So an INDETERMINATE answer sets `optional`, which shows the step and
+      // says honestly what happened while enforcing nothing. See
+      // `discordJoinBlocks` for the definitive/indeterminate split, and
+      // `CreatorOnboardingStep.optional` for what the flag does.
+      //
+      // Fail OPEN on infrastructure, CLOSED only on a real answer. The cost of
+      // failing open is a creator who is briefly not in the Discord, which the
+      // sweep reconciles the moment the outage ends. The cost of failing
+      // closed is an unrecoverable dead end on a product they have paid for.
+      optional: signals.discordIndeterminate === true,
     },
     {
       id: "campaign",
@@ -539,7 +578,29 @@ const NAV_RULES: Record<string, CreatorOnboardingStepId | readonly CreatorOnboar
   // (e.g. via a stale roadmap fetch) still cannot self-connect that one
   // campaign's account. See lib/creator/partner-call.ts's module header for
   // the full before/after.
-  [ACCOUNTS_SURFACE_PATH]: ["campaign", "partner-call"],
+  // THREE prerequisites since 2026-08-14: "discord" joined the pair above.
+  //
+  // Owner: *"joining discord should just be mandatory across all creators"*. A
+  // mandatory step that gates nothing is a suggestion, so it enters the rule
+  // table like any other required step. It is FIRST because that is its order
+  // in the checklist and `navLockStep` returns the FIRST unmet prerequisite —
+  // the creator is told about the earliest thing they can act on.
+  //
+  // ⚠️ THIS SURFACE AND NOTHING ELSE, and the restraint is the point. Discord
+  // does NOT gate the planner, the composer, publishing, finances, the
+  // dashboard or any campaign surface. A creator who has not joined keeps
+  // every part of the product they pay for; what they hit is one modal, with
+  // one sentence naming exactly what to do. Making it broader would turn a
+  // third-party signup into a hostage situation, which is the failure the
+  // indeterminate escape valve exists to prevent — do not undo it here by
+  // adding "discord" to five more routes.
+  //
+  // ⚠️ SAFE BY CONSTRUCTION DURING AN OUTAGE. `stepSatisfied` treats both
+  // `skipped` and `optional` as satisfied, and an indeterminate membership
+  // answer sets `optional`. So a rate limit, an unreachable Discord, a
+  // misconfigured bot or an unconfigured deployment can NEVER lock this route.
+  // That is why the rule can be added at all.
+  [ACCOUNTS_SURFACE_PATH]: ["discord", "campaign", "partner-call"],
   "/inspiration": "plan",
   "/dashboard/portfolio": "plan",
   "/referrals": "plan",

@@ -10,6 +10,7 @@ import {
 } from "@/lib/creator/onboarding-roadmap-shared";
 import {
   assertCreatorDiscordJoin,
+  discordJoinBlocks,
   isDiscordJoinConfigured,
 } from "@/lib/discord/creator-join-gate";
 import { getPartnerCallBookingUrl } from "@/lib/site-settings";
@@ -176,6 +177,12 @@ export async function loadCreatorOnboardingSignals(userId: string) {
     // the step for a creator who finished Discord's consent screen and never
     // entered the server, while the step's own copy promised them a channel.
     discordJoined: discordJoin.allowed,
+    // ⚠️ THE ESCAPE VALVE FOR A MANDATORY STEP. True when the gate is closed
+    // but the refusal was INDETERMINATE (our bot, a 429, an outage) rather
+    // than a real "they are not a member". Derived from the ONE shared
+    // predicate so nothing can drift into a second opinion about which
+    // failures are real. See `discordJoinBlocks`.
+    discordIndeterminate: !discordJoin.allowed && !discordJoinBlocks(discordJoin),
     discord: discordJoin,
     partnerCallRequired: partnerCall.required,
     partnerCallSatisfied: partnerCall.satisfied,

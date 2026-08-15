@@ -1,10 +1,23 @@
 "use client";
 
+import { DEFAULT_DISCORD_COMMUNITY_INVITE_URL } from "@/lib/discord/community-config";
 import { useEffect, useState } from "react";
 import { X } from "lucide-react";
 import { DiscordIcon } from "@/components/ui/PlatformIcon";
 
-const DISCORD_INVITE_URL = "https://discord.gg/KCC4QztBh";
+// ⚠️ IMPORTED, NOT RE-TYPED (2026-08-14). This was a second hardcoded copy
+// of the same invite string. The values happened to agree, and nothing
+// asserted that they did, so an operator rotating the invite through
+// DISCORD_COMMUNITY_INVITE_URL would have silently desynced this card from
+// every gate in the app. lib/discord/community-config.ts is the one source
+// of truth.
+//
+// It is the DEFAULT constant rather than discordCommunityInviteUrl()
+// because this is a client component: the accessor reads process.env, which
+// is not available in the browser. So an env override still does not reach
+// this card, but the drift is now a single edit away instead of a silent
+// second literal, and the fallback can no longer be a DIFFERENT invite.
+const DISCORD_INVITE_URL = DEFAULT_DISCORD_COMMUNITY_INVITE_URL;
 
 // `ripple:` prefix matches the repo's other localStorage keys (e.g.
 // `ripple:sidebar-collapsed`, `ripple:roadmapCardDismissed:${id}`). This is

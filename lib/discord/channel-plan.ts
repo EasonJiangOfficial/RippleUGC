@@ -8,6 +8,21 @@
  * so the leak-shaped cases can be asserted directly in unit tests, with no
  * network and no database.
  *
+ * ═══ "PRIVATE" MEANS PRIVATE FROM THE SERVER, NOT FROM RIPPLE ══════════════
+ * Every sentence this module writes into a channel is worded against what the
+ * overwrites BELOW actually grant. The staff roles in
+ * DISCORD_COMMUNITY_STAFF_ROLE_IDS get a permanent read overwrite on every one
+ * of these channels, and the owner's live configuration (2026-08-14) puts the
+ * EDITOR role in that list — so a creator's editor can read their channels.
+ *
+ * The copy used to say "only you and the Ripple team can see this", which is
+ * true but invites a creator to picture a support desk rather than the person
+ * editing their videos. It now says "nobody else in the server", which is the
+ * promise the overwrites actually keep, and the EDITING channel names editors
+ * outright, because that is the channel where a creator would be most surprised
+ * to learn who is reading. A privacy promise the product cannot keep is worse
+ * than a narrower one it can.
+ *
  * ═══ WHAT "PRIVATE" MEANS, AS A BITFIELD ═══════════════════════════════════
  * Discord has no `private: true`. A channel is private only because of its
  * permission overwrites, evaluated in this order:
@@ -225,11 +240,12 @@ export function buildPrivateChannelOverwrites(input: {
 /** Channel topic per kind — visible in the header, so it doubles as the brief. */
 const KIND_TOPIC: Record<ProvisionedChannelKind, string> = {
   support:
-    "Private support channel: only you and the Ripple team can see this. " +
-    "Ask anything about your account, posting, or payouts here.",
+    "Private support channel: hidden from everyone in the server except you " +
+    "and Ripple staff. Ask anything about your account, posting, or payouts here.",
   editing:
-    "Private editing channel: only you and the Ripple team can see this. " +
-    "Drop raw footage, edit requests and feedback here.",
+    "Private editing channel: hidden from everyone in the server except you " +
+    "and Ripple staff, including the editors who work on your videos. Drop raw " +
+    "footage, edit requests and feedback here.",
 };
 
 /**
@@ -274,12 +290,13 @@ export function buildWelcomeMessage(
   const intro = `<@${discordUserId}> welcome to Ripple.`;
   if (kind === "support") {
     return (
-      `${intro} This is your private support channel: only you and the Ripple team ` +
-      "can see it. Ask us anything here."
+      `${intro} This is your private support channel: nobody else in the server ` +
+      "can see it, only you and Ripple staff. Ask us anything here."
     );
   }
   return (
-    `${intro} This is your private editing channel: only you and the Ripple team ` +
-    "can see it. Post raw footage and edit requests here and an editor will pick them up."
+    `${intro} This is your private editing channel: nobody else in the server can ` +
+    "see it, only you and Ripple staff, including the editors who work on your " +
+    "videos. Post raw footage and edit requests here and an editor will pick them up."
   );
 }

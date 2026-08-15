@@ -74,20 +74,21 @@ export function CreatorOnboardingRoadmapCard({
 
   if (loading || !roadmap) return null;
 
-  // "Complete" = every REQUIRED step is done. Optional steps are excluded from
-  // done/total by the builder, so this is unchanged for them by construction.
+  // "Complete" = every REQUIRED step is done. The Discord step is required, so
+  // it counts here like any other — EXCEPT while Discord is giving us an
+  // indeterminate answer, when the builder marks it `optional` and drops it
+  // from done/total so an outage cannot strand the card below 100%.
+  //
+  // ⛔ TOMBSTONE: an `outstandingOptional` clause stood here for the few
+  // minutes the Discord step was a permanent product-level "optional". It kept
+  // the card alive past completion so the join prompt could not vanish. The
+  // step is MANDATORY now (owner: "joining discord should just be mandatory
+  // across all creators"), so an unjoined creator is never at `done >= total`
+  // in the first place and the clause guarded nothing. It was REMOVED rather
+  // than left, because a dead branch that resurrects a finished checklist
+  // during an unrelated Discord outage is a bug waiting for its trigger. The
+  // permanent home for the join CTA is /settings, which is always reachable.
   const complete = roadmap.done >= roadmap.total;
-
-  // ⚠️ AN OUTSTANDING OPTIONAL STEP KEEPS THE CARD ALIVE (2026-08-14).
-  // Without this, making the Discord step optional would have DELETED the only
-  // in-app place a creator is ever asked to join: excluding it from
-  // done/total means a creator who finishes the four required steps hits
-  // `done >= total` immediately, and the card — the surface that carries the
-  // Discord row — returns null with that row still outstanding. The step would
-  // have been "encouraged" by a prompt nobody could see.
-  const outstandingOptional = roadmap.steps.some(
-    (s) => s.optional === true && !s.skipped && !s.completed,
-  );
 
   // The Discord row, when it applies to this creator at all. `skipped` means
   // the membership check is unconfigured on this deployment, in which case
@@ -117,7 +118,7 @@ export function CreatorOnboardingRoadmapCard({
   // with "Connect your accounts" and "Publish your first video" still to do.
   //
   // `compact` now means what its name says: render denser, not disappear.
-  if (complete && !outstandingOptional && !alwaysShow) return null;
+  if (complete && !alwaysShow) return null;
 
   return (
     <div className="rounded-2xl surface-card p-5">
@@ -131,18 +132,11 @@ export function CreatorOnboardingRoadmapCard({
 
       <RoadmapJourneyTrack trail={roadmap.trail} />
 
-      {complete && (
+      {complete ? (
         <p className="mt-4 text-sm font-medium text-[var(--color-success)]">You&apos;re all set: full dashboard unlocked.</p>
-      )}
-
-      {/* The list renders while there is required work OUTSTANDING, and also
-          once everything required is done but an optional step is not — in
-          which case it narrows to just that step, under the "all set" line.
-          A finished creator sees "you're all set" plus one thing they may
-          still want, never a checklist that reads as unfinished. */}
-      {(!complete || outstandingOptional) && (
+      ) : (
         <ul className="mt-4 space-y-2">
-          {roadmap.steps.filter((s) => !s.skipped && (!complete || s.optional === true)).map((step) => (
+          {roadmap.steps.filter((s) => !s.skipped).map((step) => (
             <li
               key={step.id}
               data-testid={`onboarding-step-${step.id}`}
@@ -157,14 +151,18 @@ export function CreatorOnboardingRoadmapCard({
               <div className="min-w-0 flex-1">
                 <p className={step.completed ? "text-themed-dim line-through" : "text-themed"}>
                   {step.title}
-                  {/* An optional step is LABELLED, not just quietly excluded
-                      from the count. A creator who sees an unticked row next to
-                      "100%" and no explanation reads the checklist as broken.
-                      Typographic status per the V2 spec: micro mono caps, no
-                      pill, no colour carrying the meaning on its own. */}
+                  {/* `optional` here means ONE thing: we could not get a
+                      definitive answer from Discord, so this required step is
+                      not being enforced right now (see the flag's docblock).
+                      It is LABELLED rather than quietly uncounted, because an
+                      unticked row next to "100%" with no explanation reads as a
+                      broken checklist. "Not checked" is the honest word: it
+                      says nothing about whether they joined. Typographic status
+                      per the V2 spec: micro mono caps, no pill, and the word
+                      carries the meaning without the colour. */}
                   {step.optional === true && (
                     <span className="ml-2 font-mono text-micro uppercase text-themed-dim">
-                      Optional
+                      Not checked
                     </span>
                   )}
                 </p>
@@ -172,18 +170,21 @@ export function CreatorOnboardingRoadmapCard({
                   <p className="text-xs text-themed-muted">{step.description}</p>
                 )}
               </div>
-              {/* An optional step is never `nextStep` (by construction — see
-                  buildCreatorOnboardingRoadmap), so it needs its OWN permanent
-                  affordance or it would render as dead text nobody could act
-                  on. Required steps keep the original "only the next one gets a
-                  link" rule, which is what makes the checklist feel like one
-                  thing to do rather than six. */}
-              {!step.completed && (step.optional === true || roadmap.nextStep?.id === step.id) && (
+              {/* ⛔ TOMBSTONE: this briefly gave an `optional` step its own
+                  permanent "Join" link, because a permanently-optional step is
+                  never `nextStep` and would have rendered as dead text. The
+                  Discord step is MANDATORY now, so it becomes `nextStep` on its
+                  own and needs no special case; and in the one state where it
+                  IS optional (Discord gave us no usable answer) there is
+                  nothing useful to click anyway — the panel below renders the
+                  honest state and a "Try again". Back to the original rule:
+                  only the next step gets a link. */}
+              {!step.completed && roadmap.nextStep?.id === step.id && (
                 <Link
                   href={ctaHref(step)}
                   className="shrink-0 text-xs font-medium text-[var(--color-primary)] hover:opacity-80"
                 >
-                  {step.optional === true ? "Join" : "Start"}
+                  Start
                 </Link>
               )}
             </li>

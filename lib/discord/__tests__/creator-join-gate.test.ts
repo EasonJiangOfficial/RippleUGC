@@ -19,7 +19,10 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   prisma: {
-    discordMemberProvision: { findUnique: vi.fn() },
+    // `findFirst` backs `sweepIsLive` — "has the provisioning sweep touched
+    // this guild recently?" — which is how the app detects that the RAILWAY
+    // worker is not running even though its own config is complete.
+    discordMemberProvision: { findUnique: vi.fn(), findFirst: vi.fn() },
     user: { findUnique: vi.fn() },
   },
   checkDiscordMembershipForUser: vi.fn(),
@@ -43,12 +46,16 @@ import type { MembershipCheck, MembershipReason } from "@/lib/discord/membership
 const GUILD = "111111111111111111";
 const STAFF = "222222222222222222";
 const DISCORD_USER = "333333333333333333";
+const MEMBER_CATEGORY = "444444444444444444";
 const USER_ID = "creator-1";
+/** Fixed clock, so "recently" is a fact rather than a race. */
+const NOW = Date.parse("2026-08-14T12:00:00.000Z");
 
 const ENV_KEYS = [
   "DISCORD_BOT_TOKEN",
   "DISCORD_COMMUNITY_GUILD_ID",
   "DISCORD_COMMUNITY_STAFF_ROLE_IDS",
+  "DISCORD_COMMUNITY_MEMBER_CATEGORY_ID",
   "DISCORD_COMMUNITY_INVITE_URL",
 ] as const;
 const saved: Record<string, string | undefined> = {};
@@ -58,6 +65,9 @@ function configureAll() {
   process.env.DISCORD_BOT_TOKEN = "bot-token";
   process.env.DISCORD_COMMUNITY_GUILD_ID = GUILD;
   process.env.DISCORD_COMMUNITY_STAFF_ROLE_IDS = STAFF;
+  // The creator category is part of "fully configured" since 2026-08-14: the
+  // sweep refuses to file a creator channel at the guild root.
+  process.env.DISCORD_COMMUNITY_MEMBER_CATEGORY_ID = MEMBER_CATEGORY;
 }
 
 beforeEach(() => {
@@ -67,6 +77,11 @@ beforeEach(() => {
   }
   vi.clearAllMocks();
   mocks.prisma.user.findUnique.mockResolvedValue({ discordUserId: DISCORD_USER });
+  // Default: the sweep ran a minute ago, so "no row yet" genuinely means
+  // "not reached yet". The stalled case sets its own value.
+  mocks.prisma.discordMemberProvision.findFirst.mockResolvedValue({
+    lastSeenAt: new Date(NOW - 60_000),
+  });
 });
 
 afterEach(() => {
@@ -122,20 +137,20 @@ describe("resolveCreatorChannelState — never claims a channel that is not ther
     // no-op. "We're opening your channels" would be false forever here.
     process.env.DISCORD_BOT_TOKEN = "bot-token";
     process.env.DISCORD_COMMUNITY_GUILD_ID = GUILD;
-    return expect(resolveCreatorChannelState(DISCORD_USER)).resolves.toBe("unavailable");
+    return expect(resolveCreatorChannelState(DISCORD_USER, NOW)).resolves.toBe("unavailable");
   });
 
   it("does not touch the database when provisioning is unconfigured", async () => {
     process.env.DISCORD_BOT_TOKEN = "bot-token";
     process.env.DISCORD_COMMUNITY_GUILD_ID = GUILD;
-    await resolveCreatorChannelState(DISCORD_USER);
+    await resolveCreatorChannelState(DISCORD_USER, NOW);
     expect(mocks.prisma.discordMemberProvision.findUnique).not.toHaveBeenCalled();
   });
 
   it("is PENDING when no row exists yet — the sweep simply has not reached them", async () => {
     configureAll();
     mocks.prisma.discordMemberProvision.findUnique.mockResolvedValue(null);
-    await expect(resolveCreatorChannelState(DISCORD_USER)).resolves.toBe("pending");
+    await expect(resolveCreatorChannelState(DISCORD_USER, NOW)).resolves.toBe("pending");
   });
 
   it("looks the row up by the (guildId, discordUserId) UNIQUE key, not by userId", async () => {
@@ -145,7 +160,7 @@ describe("resolveCreatorChannelState — never claims a channel that is not ther
     // that most need to read "failed".
     configureAll();
     mocks.prisma.discordMemberProvision.findUnique.mockResolvedValue(null);
-    await resolveCreatorChannelState(DISCORD_USER);
+    await resolveCreatorChannelState(DISCORD_USER, NOW);
     expect(mocks.prisma.discordMemberProvision.findUnique).toHaveBeenCalledWith(
       expect.objectContaining({
         where: { guildId_discordUserId: { guildId: GUILD, discordUserId: DISCORD_USER } },
@@ -161,7 +176,7 @@ describe("resolveCreatorChannelState — never claims a channel that is not ther
       provisionedAt: new Date(),
       failedAttempts: 0,
     });
-    await expect(resolveCreatorChannelState(DISCORD_USER)).resolves.toBe("ready");
+    await expect(resolveCreatorChannelState(DISCORD_USER, NOW)).resolves.toBe("ready");
   });
 
   it("a HALF-PROVISIONED member is PENDING, never READY", async () => {
@@ -175,7 +190,7 @@ describe("resolveCreatorChannelState — never claims a channel that is not ther
       provisionedAt: null,
       failedAttempts: 1,
     });
-    await expect(resolveCreatorChannelState(DISCORD_USER)).resolves.toBe("pending");
+    await expect(resolveCreatorChannelState(DISCORD_USER, NOW)).resolves.toBe("pending");
   });
 
   it("a PARKED row is FAILED, not pending — it will not self-heal", async () => {
@@ -188,7 +203,7 @@ describe("resolveCreatorChannelState — never claims a channel that is not ther
       provisionedAt: null,
       failedAttempts: MAX_PROVISION_ATTEMPTS,
     });
-    await expect(resolveCreatorChannelState(DISCORD_USER)).resolves.toBe("failed");
+    await expect(resolveCreatorChannelState(DISCORD_USER, NOW)).resolves.toBe("failed");
   });
 
   it("a half-provisioned row that is ALSO parked reports FAILED, not pending", async () => {
@@ -199,18 +214,73 @@ describe("resolveCreatorChannelState — never claims a channel that is not ther
       provisionedAt: null,
       failedAttempts: MAX_PROVISION_ATTEMPTS + 3,
     });
-    await expect(resolveCreatorChannelState(DISCORD_USER)).resolves.toBe("failed");
+    await expect(resolveCreatorChannelState(DISCORD_USER, NOW)).resolves.toBe("failed");
   });
 
   it("is UNKNOWN when the database throws — silence, not a guess", async () => {
     configureAll();
     mocks.prisma.discordMemberProvision.findUnique.mockRejectedValue(new Error("db down"));
-    await expect(resolveCreatorChannelState(DISCORD_USER)).resolves.toBe("unknown");
+    await expect(resolveCreatorChannelState(DISCORD_USER, NOW)).resolves.toBe("unknown");
+  });
+
+  // ── THE SPLIT-DEPLOYMENT TRAP ────────────────────────────────────────────
+  // The app (Vercel) is fully configured; the RAILWAY worker that runs the
+  // sweep is not. Every config check the app can make comes back green and no
+  // channel is ever created, so a naive reading says "about ten minutes"
+  // forever. This is the live state of production as of 2026-08-14.
+  it("is STALLED, not pending, when the sweep has NEVER touched this guild", async () => {
+    configureAll();
+    mocks.prisma.discordMemberProvision.findUnique.mockResolvedValue(null);
+    mocks.prisma.discordMemberProvision.findFirst.mockResolvedValue(null);
+    await expect(resolveCreatorChannelState(DISCORD_USER, NOW)).resolves.toBe("stalled");
+  });
+
+  it("is STALLED when the sweep last ran far longer ago than its interval", async () => {
+    configureAll();
+    mocks.prisma.discordMemberProvision.findUnique.mockResolvedValue(null);
+    mocks.prisma.discordMemberProvision.findFirst.mockResolvedValue({
+      lastSeenAt: new Date(NOW - 6 * 60 * 60_000),
+    });
+    await expect(resolveCreatorChannelState(DISCORD_USER, NOW)).resolves.toBe("stalled");
+  });
+
+  it("a HALF-PROVISIONED row also reports STALLED when nothing is working on it", async () => {
+    configureAll();
+    mocks.prisma.discordMemberProvision.findUnique.mockResolvedValue({
+      supportChannelId: "c1",
+      editingChannelId: null,
+      provisionedAt: null,
+      failedAttempts: 1,
+    });
+    mocks.prisma.discordMemberProvision.findFirst.mockResolvedValue(null);
+    await expect(resolveCreatorChannelState(DISCORD_USER, NOW)).resolves.toBe("stalled");
+  });
+
+  it("stays PENDING when a liveness read THROWS — no invented outage", async () => {
+    // Calling a healthy sweep stalled because one query failed would be its own
+    // dishonesty. "Pending" is the safer thing to say when we do not know.
+    configureAll();
+    mocks.prisma.discordMemberProvision.findUnique.mockResolvedValue(null);
+    mocks.prisma.discordMemberProvision.findFirst.mockRejectedValue(new Error("db down"));
+    await expect(resolveCreatorChannelState(DISCORD_USER, NOW)).resolves.toBe("pending");
+  });
+
+  it("is UNAVAILABLE when the CREATOR CATEGORY is unset, even with staff roles set", async () => {
+    // The owner's exact situation before 2026-08-14: editor ids configured,
+    // creator ids not. `provisionMemberChannels` refuses to create a loose
+    // channel at the guild root, so no channel is ever coming and "pending"
+    // would be a lie with a ten-minute deadline attached.
+    process.env.DISCORD_BOT_TOKEN = "bot-token";
+    process.env.DISCORD_COMMUNITY_GUILD_ID = GUILD;
+    process.env.DISCORD_COMMUNITY_STAFF_ROLE_IDS = STAFF;
+    delete process.env.DISCORD_COMMUNITY_MEMBER_CATEGORY_ID;
+    await expect(resolveCreatorChannelState(DISCORD_USER, NOW)).resolves.toBe("unavailable");
+    expect(mocks.prisma.discordMemberProvision.findUnique).not.toHaveBeenCalled();
   });
 
   it("is UNKNOWN with no linked Discord id", async () => {
     configureAll();
-    await expect(resolveCreatorChannelState(null)).resolves.toBe("unknown");
+    await expect(resolveCreatorChannelState(null, NOW)).resolves.toBe("unknown");
   });
 });
 
