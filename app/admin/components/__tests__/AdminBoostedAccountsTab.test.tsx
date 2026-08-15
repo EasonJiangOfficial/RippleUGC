@@ -178,6 +178,9 @@ describe("attach — each refusal reason renders its OWN, DISTINCT message", () 
     ["That account is disconnected. Reconnect it before binding it to a boosted campaign.", "ACCOUNT_DISCONNECTED"],
     ["That account does not belong to this campaign's creator.", "ACCOUNT_NOT_FOUND"],
     ["This campaign is not boosted, so its accounts are the creator's to connect.", "NOT_BOOSTED"],
+    // 2026-08-14 staleness fix: a Serializable write-conflict caught by the
+    // driver — the campaign/account/slot moved underneath the request.
+    ["This campaign or account changed at the same moment. Reload this campaign and try again.", "CONFLICT"],
   ];
 
   it.each(CASES)("%s (%s)", async (message, reason) => {
@@ -197,6 +200,51 @@ describe("attach — each refusal reason renders its OWN, DISTINCT message", () 
     const attachButton = await selectCampaignAndOpenAttach();
     fireEvent.click(attachButton);
     await waitFor(() => expect(screen.getByRole("status").textContent).toBe(message));
+  });
+
+  it("⛔⛔ STALENESS: a CONFLICT refusal triggers a FRESH GET reload — the admin must never keep looking at stale detail next to a 'this changed' message", async () => {
+    let getCount = 0;
+    let campaignStillBoosted = true; // flips to false to simulate the world having moved
+    fetchMock.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url === "/api/admin/campaigns/boosted") {
+        return jsonResponse({ unavailable: false, campaigns: CAMPAIGNS });
+      }
+      if (url === "/api/admin/campaigns/camp_1/connected-accounts" && init?.method === "POST") {
+        // The write is refused — and, in the world this refusal describes,
+        // the campaign has ALSO since gone un-boosted (a concurrent change).
+        campaignStillBoosted = false;
+        return jsonResponse(
+          {
+            error: "This campaign or account changed at the same moment. Reload this campaign and try again.",
+            reason: "CONFLICT",
+          },
+          409,
+        );
+      }
+      if (url === "/api/admin/campaigns/camp_1/connected-accounts") {
+        getCount += 1;
+        return jsonResponse(
+          campaignStillBoosted
+            ? DETAIL_ADMIN_CONTROLLED
+            : { ...DETAIL_ADMIN_CONTROLLED, connectMode: "CREATOR_CONNECTED" },
+        );
+      }
+      throw new Error(`unexpected fetch: ${url}`);
+    });
+    const attachButton = await selectCampaignAndOpenAttach();
+    const getsBeforeAttach = getCount;
+    fireEvent.click(attachButton);
+    await waitFor(() =>
+      expect(screen.getByRole("status").textContent).toBe(
+        "This campaign or account changed at the same moment. Reload this campaign and try again.",
+      ),
+    );
+    // A SECOND GET fired automatically after the refusal — no manual refresh
+    // needed — and it picked up the world having moved (no longer admin-
+    // controlled), proving this is a REAL reload, not a re-render of stale data.
+    await waitFor(() => expect(getCount).toBeGreaterThan(getsBeforeAttach));
+    await waitFor(() => expect(screen.getByText("Creator-connected")).toBeTruthy());
   });
 
   it("a successful attach shows the account that was attached", async () => {
@@ -291,5 +339,52 @@ describe("detach", () => {
     await waitFor(() =>
       expect(screen.getByText(/not available in this environment yet/)).toBeTruthy(),
     );
+  });
+
+  it("⛔⛔ STALENESS: a NOT_FOUND detach refusal (someone else already detached this pair) triggers a FRESH reload, clearing the stale 'Live' row", async () => {
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    let getCount = 0;
+    let stillLive = true; // flips to false once the "other admin" detach lands
+    fetchMock.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url === "/api/admin/campaigns/boosted") {
+        return jsonResponse({ unavailable: false, campaigns: CAMPAIGNS });
+      }
+      if (url === "/api/admin/campaigns/camp_1/connected-accounts" && init?.method === "DELETE") {
+        stillLive = false;
+        return jsonResponse(
+          {
+            error: "No live admin connection exists for that account and campaign. It may already have been detached.",
+            reason: "NOT_FOUND",
+          },
+          404,
+        );
+      }
+      if (url === "/api/admin/campaigns/camp_1/connected-accounts") {
+        getCount += 1;
+        return jsonResponse({
+          ...DETAIL_ADMIN_CONTROLLED,
+          connections: stillLive
+            ? DETAIL_ADMIN_CONTROLLED.connections
+            : DETAIL_ADMIN_CONTROLLED.connections.map((c) => ({
+                ...c,
+                detachedAt: "2026-08-14T12:00:00.000Z",
+              })),
+        });
+      }
+      throw new Error(`unexpected fetch: ${url}`);
+    });
+    render(<AdminBoostedAccountsTab />);
+    fireEvent.click(await screen.findByRole("button", { name: /Summer push/ }));
+    await waitFor(() => expect(screen.getByText("Admin-controlled")).toBeTruthy());
+    const getsBeforeDetach = getCount;
+    fireEvent.click(screen.getByRole("button", { name: /Detach/ }));
+    await waitFor(() =>
+      expect(screen.getByText(/may already have been detached/)).toBeTruthy(),
+    );
+    // A fresh GET fired after the refusal, and the row is no longer shown as
+    // "Live" — the stale row does not linger next to the error message.
+    await waitFor(() => expect(getCount).toBeGreaterThan(getsBeforeDetach));
+    await waitFor(() => expect(screen.queryByText("Live")).toBeNull());
   });
 });

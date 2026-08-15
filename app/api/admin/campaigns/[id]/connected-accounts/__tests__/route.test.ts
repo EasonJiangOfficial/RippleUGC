@@ -143,6 +143,10 @@ describe("refusals map to statuses that mean something", () => {
     ["ACCOUNT_NOT_FOUND", 404],
     ["ACCOUNT_DISCONNECTED", 409],
     ["PLATFORM_SLOT_TAKEN", 409],
+    // 2026-08-14 staleness fix: a Serializable write-conflict caught inside
+    // the driver's transaction — the campaign/account/slot moved underneath
+    // the request. 409, not 500: well-formed request, wrong-state world.
+    ["CONFLICT", 409],
   ])("%s → %i", async (reason, status) => {
     driver.connect.mockResolvedValue({ ok: false, reason, message: "nope" });
     const res = await POST(post({ accountId: "a1" }), params("c1"));

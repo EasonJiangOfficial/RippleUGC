@@ -33,6 +33,41 @@
  *    that the publish path (which fences on `ConnectedAccount.userId`) would
  *    then quietly disagree with. Enforced in the WHERE, not after the fetch.
  *
+ * ═══ 2026-08-14 — STALENESS: EVERY CHECK IS ATOMIC WITH THE WRITE ══════════
+ * An independent review (Finding 2) caught that the checks above were real
+ * but not ATOMIC with the write they gated: `adminConnectAccountToCampaign`
+ * read the campaign's boosted status, the account's ownership/live state, and
+ * the platform-slot occupancy, ALL before ever opening a transaction — then
+ * wrote inside one. Between the reads and the write, another admin action (or
+ * the creator un-boosting the campaign) could land, and the write would still
+ * go through on now-stale evidence: two admins racing the same platform slot
+ * could BOTH pass the "is it free" check and both write, leaving two live
+ * accounts on one slot; a campaign un-boosted mid-request could still receive
+ * a new admin-bound account.
+ *
+ * FIXED by moving every re-validation INSIDE a single `Prisma.
+ * TransactionIsolationLevel.Serializable` transaction, re-reading the
+ * campaign, the account and the platform-slot occupancy from the
+ * transaction's own snapshot immediately before the write. Postgres's
+ * serializable snapshot isolation aborts (P2034, "could not serialize
+ * access") whichever of two racing transactions would otherwise produce an
+ * anomaly — that abort is caught and reported as `reason: "CONFLICT"`, a
+ * refusal that NAMES what may have changed and tells the caller to reload,
+ * rather than silently retrying (see `adminConnectAccountToCampaign`'s own
+ * docblock). No `prisma/schema.prisma` change was needed or made: Serializable
+ * isolation is an existing, already-used pattern in this codebase (see
+ * `lib/db/tx-conflict.ts`, `app/api/admin/ultra/staff/route.ts` for the same
+ * "Serializable tx + catch P2034 + 409" shape).
+ *
+ * `adminDetachAccountFromCampaign` had the SAME shape of bug (a stale read
+ * outside the transaction, then an unconditional write inside it — able to
+ * mis-attribute an ALREADY-detached row to a second admin). Fixed differently
+ * and more simply: the detach's invariant ("this row is still live") is a
+ * SINGLE row's state, so a single conditional `updateMany` — WHERE
+ * `detachedAt: null` — is atomic with the write at ANY isolation level; a
+ * concurrent second detach attempt matches zero rows instead of silently
+ * overwriting the first. No Serializable isolation needed there.
+ *
  * ═══ WHY THE ATTRIBUTION IS ITS OWN TABLE ══════════════════════════════════
  * `AdminAccountConnection` is a NEW table with NO relation fields on
  * `ConnectedAccount`, `Campaign` or `User`. That is a containment decision, not
@@ -50,6 +85,7 @@
 import { Prisma } from "@prisma/client";
 
 import { prisma } from "@/lib/prisma";
+import { isRetryableTxConflict } from "@/lib/db/tx-conflict";
 import {
   CAMPAIGN_CONNECT_MODE,
   CAMPAIGN_CONNECT_MODE_SELECT,
@@ -239,7 +275,32 @@ export type AdminConnectRefusal =
   /** The account is soft-disconnected — reconnect it before binding it. */
   | "ACCOUNT_DISCONNECTED"
   /** This campaign already has a live account on that platform. */
-  | "PLATFORM_SLOT_TAKEN";
+  | "PLATFORM_SLOT_TAKEN"
+  /**
+   * The campaign, the account, or the platform slot changed underneath this
+   * request — a concurrent write raced it (another admin's attach/detach, or
+   * the creator un-boosting/re-boosting) and Postgres's Serializable
+   * isolation caught and aborted the conflict rather than let it land on
+   * stale evidence. NOT a bug and not the caller's fault — reload and retry.
+   */
+  | "CONFLICT";
+
+/**
+ * Thrown INSIDE the atomic transaction in {@link adminConnectAccountToCampaign}
+ * to abort it and report a REFUSAL. An interactive `$transaction` rolls back
+ * automatically on ANY throw from its callback — this is how a refusal
+ * discovered mid-transaction (state re-read fresh, found stale) stops the
+ * write before it happens, the same mechanism Postgres itself uses to abort a
+ * losing transaction on a write conflict.
+ */
+class AdminConnectRefusalError extends Error {
+  constructor(
+    readonly reason: AdminConnectRefusal,
+    message: string,
+  ) {
+    super(message);
+  }
+}
 
 export interface AdminConnectResult {
   ok: boolean;
@@ -284,6 +345,18 @@ export interface AdminConnectInput {
  * admin-controlled is WHICH account runs the boosted campaign, and the fact
  * that the creator can no longer change it — not the token exchange.
  *
+ * ⚠️⚠️ 2026-08-14 — EVERY CHECK BELOW RE-READS INSIDE ONE SERIALIZABLE
+ * TRANSACTION, IMMEDIATELY BEFORE THE WRITE. See the module docblock's
+ * "STALENESS" section for the finding this fixes: the campaign's boosted
+ * status, the account's ownership/live state and the platform-slot occupancy
+ * are ALL re-verified against the transaction's own snapshot, not against a
+ * value read before the transaction opened. A refusal discovered mid-way
+ * throws {@link AdminConnectRefusalError} to abort and roll back — nothing
+ * this function writes can ever be based on stale evidence. Two admins racing
+ * the SAME platform slot: Postgres's serializable snapshot isolation aborts
+ * the LOSING transaction with a write-conflict (P2034), caught below and
+ * reported as `reason: "CONFLICT"` — never two accounts on one slot.
+ *
  * The attach and the attribution are ONE transaction. An attached account with
  * no audit row is precisely the state this feature exists to make impossible.
  */
@@ -292,124 +365,153 @@ export async function adminConnectAccountToCampaign(
 ): Promise<AdminConnectResult> {
   const now = input.now ?? new Date();
 
-  const resolved = await resolveCampaignConnectMode(input.campaignId);
-  if (resolved.mode !== CAMPAIGN_CONNECT_MODE.ADMIN_CONTROLLED) {
-    return {
-      ok: false,
-      reason: "NOT_BOOSTED",
-      message: resolved.unavailable
-        ? "Boosted campaigns are not switched on for this environment yet."
-        : NOT_ADMIN_CONTROLLED_MESSAGE,
-    };
-  }
-  // Unreachable unless the resolver is changed to return ADMIN_CONTROLLED
-  // without a row — kept so `campaign!` below is a fact rather than a hope.
-  if (!resolved.campaign) {
-    return { ok: false, reason: "CAMPAIGN_NOT_FOUND", message: "Campaign not found" };
-  }
-  const creatorUserId = resolved.campaign.userId;
+  try {
+    const written = await prisma.$transaction(
+      async (tx) => {
+        // ── Campaign: re-read FRESH, inside the transaction ────────────────
+        let campaign: {
+          id: string;
+          userId: string;
+          fulfilment: string | null;
+          archivedAt: Date | null;
+          masterCampaignId: string | null;
+        } | null;
+        try {
+          campaign = await tx.campaign.findUnique({
+            where: { id: input.campaignId },
+            select: CAMPAIGN_CONNECT_MODE_SELECT,
+          });
+        } catch (err) {
+          // Total fail-closed, same as `resolveCampaignConnectMode` — an
+          // arbitrary error here must read as NOT_BOOSTED, never propagate
+          // as an unrelated 500 (see that function's own docblock for why
+          // the catch is unconditional, not narrowed to the migration case).
+          throw new AdminConnectRefusalError(
+            "NOT_BOOSTED",
+            isBoostedColumnMissing(err)
+              ? "Boosted campaigns are not switched on for this environment yet."
+              : NOT_ADMIN_CONTROLLED_MESSAGE,
+          );
+        }
+        if (!campaign) {
+          throw new AdminConnectRefusalError("CAMPAIGN_NOT_FOUND", "Campaign not found");
+        }
+        if (campaignConnectMode(campaign) !== CAMPAIGN_CONNECT_MODE.ADMIN_CONTROLLED) {
+          throw new AdminConnectRefusalError("NOT_BOOSTED", NOT_ADMIN_CONTROLLED_MESSAGE);
+        }
+        const creatorUserId = campaign.userId;
 
-  // Cross-tenant fence, IN the query: the account must be the campaign
-  // OWNER's. Fetching by id and comparing afterwards would leak the row's
-  // existence (and its username) to a mistyped id.
-  const account = await prisma.connectedAccount.findFirst({
-    where: { id: input.connectedAccountId, userId: creatorUserId },
-    select: {
-      id: true,
-      userId: true,
-      platform: true,
-      username: true,
-      campaignId: true,
-      disconnectedAt: true,
-    },
-  });
-  if (!account) {
-    return {
-      ok: false,
-      reason: "ACCOUNT_NOT_FOUND",
-      message: "That account does not belong to this campaign's creator.",
-    };
-  }
-  if (account.disconnectedAt != null) {
-    return {
-      ok: false,
-      reason: "ACCOUNT_DISCONNECTED",
-      message:
-        "That account is disconnected. Reconnect it before binding it to a boosted campaign.",
-    };
-  }
+        // ── Account: re-read FRESH, cross-tenant fence IN the query ────────
+        const account = await tx.connectedAccount.findFirst({
+          where: { id: input.connectedAccountId, userId: creatorUserId },
+          select: {
+            id: true,
+            userId: true,
+            platform: true,
+            username: true,
+            campaignId: true,
+            disconnectedAt: true,
+          },
+        });
+        if (!account) {
+          throw new AdminConnectRefusalError(
+            "ACCOUNT_NOT_FOUND",
+            "That account does not belong to this campaign's creator.",
+          );
+        }
+        if (account.disconnectedAt != null) {
+          throw new AdminConnectRefusalError(
+            "ACCOUNT_DISCONNECTED",
+            "That account is disconnected. Reconnect it before binding it to a boosted campaign.",
+          );
+        }
 
-  // One live account per platform per campaign — the same rule the creator's
-  // attach route enforces. Re-binding the SAME account is idempotent and must
-  // not trip on itself.
-  if (account.campaignId !== input.campaignId) {
-    const occupied = await prisma.connectedAccount.findFirst({
-      where: {
-        campaignId: input.campaignId,
-        platform: account.platform,
-        disconnectedAt: null,
-        id: { not: account.id },
+        // ── Platform slot: re-checked FRESH ─────────────────────────────────
+        // One live account per platform per campaign — the same rule the
+        // creator's attach route enforces. Re-binding the SAME account is
+        // idempotent and must not trip on itself.
+        if (account.campaignId !== input.campaignId) {
+          const occupied = await tx.connectedAccount.findFirst({
+            where: {
+              campaignId: input.campaignId,
+              platform: account.platform,
+              disconnectedAt: null,
+              id: { not: account.id },
+            },
+            select: { username: true },
+          });
+          if (occupied) {
+            throw new AdminConnectRefusalError(
+              "PLATFORM_SLOT_TAKEN",
+              `This campaign already has a ${String(account.platform).toLowerCase()} ` +
+                `account (@${occupied.username}). Detach it first.`,
+            );
+          }
+        }
+
+        const updated = await tx.connectedAccount.update({
+          where: { id: account.id },
+          data: { campaignId: input.campaignId },
+          select: { id: true, platform: true, username: true, campaignId: true },
+        });
+        // Upsert on (account, campaign): re-running the same bind is idempotent and
+        // re-stamps WHO did it last, while a move to a DIFFERENT boosted campaign
+        // keeps the previous campaign's row — the history is per pair, never
+        // overwritten across campaigns.
+        const attribution = await tx.adminAccountConnection.upsert({
+          where: {
+            connectedAccountId_campaignId: {
+              connectedAccountId: account.id,
+              campaignId: input.campaignId,
+            },
+          },
+          create: {
+            connectedAccountId: account.id,
+            campaignId: input.campaignId,
+            creatorUserId,
+            connectedByAdminId: input.adminUserId,
+            connectedAt: now,
+            note: input.note ?? null,
+          },
+          update: {
+            connectedByAdminId: input.adminUserId,
+            connectedAt: now,
+            detachedAt: null,
+            detachedByAdminId: null,
+            ...(input.note === undefined ? {} : { note: input.note ?? null }),
+          },
+          select: { id: true },
+        });
+        return { updated, attribution };
       },
-      select: { username: true },
-    });
-    if (occupied) {
+      { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+    );
+
+    return {
+      ok: true,
+      account: {
+        id: written.updated.id,
+        platform: String(written.updated.platform),
+        username: written.updated.username,
+        campaignId: written.updated.campaignId,
+      },
+      attributionId: written.attribution.id,
+    };
+  } catch (err) {
+    if (err instanceof AdminConnectRefusalError) {
+      return { ok: false, reason: err.reason, message: err.message };
+    }
+    if (isRetryableTxConflict(err)) {
       return {
         ok: false,
-        reason: "PLATFORM_SLOT_TAKEN",
+        reason: "CONFLICT",
         message:
-          `This campaign already has a ${String(account.platform).toLowerCase()} ` +
-          `account (@${occupied.username}). Detach it first.`,
+          "This campaign or account changed at the same moment (another admin action, or the " +
+          "campaign's boosted status changed). Reload this campaign and try again.",
       };
     }
+    throw err;
   }
-
-  const written = await prisma.$transaction(async (tx) => {
-    const updated = await tx.connectedAccount.update({
-      where: { id: account.id },
-      data: { campaignId: input.campaignId },
-      select: { id: true, platform: true, username: true, campaignId: true },
-    });
-    // Upsert on (account, campaign): re-running the same bind is idempotent and
-    // re-stamps WHO did it last, while a move to a DIFFERENT boosted campaign
-    // keeps the previous campaign's row — the history is per pair, never
-    // overwritten across campaigns.
-    const attribution = await tx.adminAccountConnection.upsert({
-      where: {
-        connectedAccountId_campaignId: {
-          connectedAccountId: account.id,
-          campaignId: input.campaignId,
-        },
-      },
-      create: {
-        connectedAccountId: account.id,
-        campaignId: input.campaignId,
-        creatorUserId,
-        connectedByAdminId: input.adminUserId,
-        connectedAt: now,
-        note: input.note ?? null,
-      },
-      update: {
-        connectedByAdminId: input.adminUserId,
-        connectedAt: now,
-        detachedAt: null,
-        detachedByAdminId: null,
-        ...(input.note === undefined ? {} : { note: input.note ?? null }),
-      },
-      select: { id: true },
-    });
-    return { updated, attribution };
-  });
-
-  return {
-    ok: true,
-    account: {
-      id: written.updated.id,
-      platform: String(written.updated.platform),
-      username: written.updated.username,
-      campaignId: written.updated.campaignId,
-    },
-    attributionId: written.attribution.id,
-  };
 }
 
 // ─── The admin detach ────────────────────────────────────────────────────────
@@ -450,52 +552,74 @@ export interface AdminDetachInput {
  * is no longer boosted would make a stale row permanently un-fixable from
  * this screen.
  *
- * ⚠️ THE `ConnectedAccount.campaignId` CLEAR IS AN `updateMany` KEYED ON THE
- * CURRENT `campaignId`, NOT A BARE `update` BY ACCOUNT ID. If the account has
- * since been re-pointed elsewhere (by a later admin attach, or — on a
+ * ⚠️⚠️ 2026-08-14 — NO STALE READ: THE "IS IT STILL LIVE" CHECK IS THE WRITE
+ * ITSELF. The original version read the `AdminAccountConnection` row FIRST
+ * (`findUnique`, outside any transaction), decided "it's live" from that
+ * READ, and only THEN wrote an unconditional `update` keyed by the row's id.
+ * Between the read and the write, a second detach on the SAME pair (a
+ * double-click, two admin tabs, another admin) could land first — and this
+ * request's unconditional `update` would still fire, silently RE-detaching an
+ * already-detached row and OVERWRITING `detachedByAdminId` with the SECOND
+ * admin's id, corrupting the audit trail's attribution.
+ *
+ * FIXED by making the liveness check and the write ONE atomic statement: the
+ * `adminAccountConnection.updateMany` below has `detachedAt: null` IN ITS
+ * WHERE, so it only affects a row that is STILL live at the exact instant
+ * Postgres executes the UPDATE — not a value read and trusted earlier. A
+ * concurrent second detach attempt matches zero rows (`count === 0`) and
+ * reports `NOT_FOUND` honestly, rather than silently "succeeding" over
+ * someone else's detach. This is atomic at ANY isolation level (a single SQL
+ * UPDATE's WHERE is evaluated under Postgres's own row lock), so — unlike
+ * {@link adminConnectAccountToCampaign} — no Serializable transaction is
+ * needed here; the invariant is single-row, not cross-row.
+ *
+ * ⚠️ THE `ConnectedAccount.campaignId` CLEAR IS ALSO AN `updateMany` KEYED ON
+ * THE CURRENT `campaignId`, NOT A BARE `update` BY ACCOUNT ID. If the account
+ * has since been re-pointed elsewhere (by a later admin attach, or — on a
  * now-normal campaign — by the creator themselves), this detach must not
  * reach across and null out a DIFFERENT binding it has no evidence is still
  * this one's.
  *
  * FAILS CLOSED to `UNAVAILABLE` on ANY database error, matching
  * {@link listAdminConnections}: the `AdminAccountConnection` table is a
- * written-but-unapplied migration in every environment today, so a bare
- * `findUnique` against it throws before this function can do anything else.
- * That must render as "not available yet" on the admin screen, never as a 500.
+ * written-but-unapplied migration in every environment today, so the very
+ * first `updateMany` against it throws before this function can do anything
+ * else. That must render as "not available yet" on the admin screen, never as
+ * a 500.
  */
 export async function adminDetachAccountFromCampaign(
   input: AdminDetachInput,
 ): Promise<AdminDetachResult> {
   const now = input.now ?? new Date();
   try {
-    const existing = await prisma.adminAccountConnection.findUnique({
-      where: {
-        connectedAccountId_campaignId: {
+    const detached = await prisma.$transaction(async (tx) => {
+      // ⛳ THE ATOMIC CONDITIONAL WRITE. `detachedAt: null` in the WHERE is
+      // what makes this safe against a race — see the docblock above.
+      const attribution = await tx.adminAccountConnection.updateMany({
+        where: {
           connectedAccountId: input.connectedAccountId,
           campaignId: input.campaignId,
+          detachedAt: null,
         },
-      },
-      select: { id: true, detachedAt: true },
-    });
-    if (!existing || existing.detachedAt != null) {
-      return {
-        ok: false,
-        reason: "NOT_FOUND",
-        message: "No live admin connection exists for that account and campaign.",
-      };
-    }
+        data: { detachedAt: now, detachedByAdminId: input.adminUserId },
+      });
+      if (attribution.count === 0) return false;
 
-    await prisma.$transaction(async (tx) => {
       await tx.connectedAccount.updateMany({
         where: { id: input.connectedAccountId, campaignId: input.campaignId },
         data: { campaignId: null },
       });
-      await tx.adminAccountConnection.update({
-        where: { id: existing.id },
-        data: { detachedAt: now, detachedByAdminId: input.adminUserId },
-      });
+      return true;
     });
 
+    if (!detached) {
+      return {
+        ok: false,
+        reason: "NOT_FOUND",
+        message:
+          "No live admin connection exists for that account and campaign. It may already have been detached.",
+      };
+    }
     return { ok: true };
   } catch {
     return {

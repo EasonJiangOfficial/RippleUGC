@@ -74,7 +74,7 @@ describe("resolvePartnerCallState — NO BOOKING URL MEANS NO GATE", () => {
       hasBoostedCampaign: true,
       bookingUrlConfigured: false,
       selfAttestedBooked: false,
-      boostedCampaignAccountCount: 0,
+      boostedCampaignsMissingAccountCount: 0,
     });
     expect(state.required).toBe(false);
     expect(state.satisfied).toBe(true);
@@ -89,7 +89,7 @@ describe("resolvePartnerCallState — NO BOOKING URL MEANS NO GATE", () => {
           hasBoostedCampaign,
           bookingUrlConfigured: false,
           selfAttestedBooked: false,
-          boostedCampaignAccountCount: 0,
+          boostedCampaignsMissingAccountCount: 0,
         }).required,
       ).toBe(false);
     },
@@ -97,7 +97,9 @@ describe("resolvePartnerCallState — NO BOOKING URL MEANS NO GATE", () => {
 });
 
 describe("resolvePartnerCallState — who is actually held", () => {
-  const configured = { bookingUrlConfigured: true, selfAttestedBooked: false, boostedCampaignAccountCount: 0 };
+  // `boostedCampaignsMissingAccountCount: 1` — "no accounts attached yet" is
+  // modelled as ONE boosted campaign still missing one, not zero missing.
+  const configured = { bookingUrlConfigured: true, selfAttestedBooked: false, boostedCampaignsMissingAccountCount: 1 };
 
   it("a creator with a BOOSTED campaign, no accounts, no attestation IS held", () => {
     const state = resolvePartnerCallState({ ...configured, hasBoostedCampaign: true });
@@ -127,12 +129,12 @@ describe("resolvePartnerCallState — who is actually held", () => {
 });
 
 describe("EXISTING creators are not retroactively locked out", () => {
-  it("a boosted-campaign creator who ALREADY has a connected account is satisfied without attesting", () => {
+  it("a boosted-campaign creator whose boosted campaigns ALL already have an account is satisfied without attesting", () => {
     const state = resolvePartnerCallState({
       hasBoostedCampaign: true,
       bookingUrlConfigured: true,
       selfAttestedBooked: false,
-      boostedCampaignAccountCount: 1,
+      boostedCampaignsMissingAccountCount: 0,
     });
     expect(state.satisfied).toBe(true);
     expect(state.satisfiedBy).toBe("accounts-already-attached");
@@ -143,30 +145,160 @@ describe("EXISTING creators are not retroactively locked out", () => {
       hasBoostedCampaign: true,
       bookingUrlConfigured: true,
       selfAttestedBooked: true,
-      boostedCampaignAccountCount: 3,
+      boostedCampaignsMissingAccountCount: 0,
     });
     expect(state.satisfiedBy).toBe("accounts-already-attached");
   });
 
-  it("zero accounts is the ONLY count that holds anyone", () => {
-    for (const boostedCampaignAccountCount of [1, 2, 7]) {
+  it("ZERO missing is the ONLY count that holds anyone — even ONE missing keeps the gate up", () => {
+    for (const boostedCampaignsMissingAccountCount of [1, 2, 7]) {
       expect(
         resolvePartnerCallState({
           hasBoostedCampaign: true,
           bookingUrlConfigured: true,
           selfAttestedBooked: false,
-          boostedCampaignAccountCount,
+          boostedCampaignsMissingAccountCount,
         }).satisfied,
-      ).toBe(true);
+      ).toBe(false);
     }
     expect(
       resolvePartnerCallState({
         hasBoostedCampaign: true,
         bookingUrlConfigured: true,
         selfAttestedBooked: false,
-        boostedCampaignAccountCount: 0,
+        boostedCampaignsMissingAccountCount: 0,
       }).satisfied,
-    ).toBe(false);
+    ).toBe(true);
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════════════════
+describe("FINDING 1 (independent Codex review, 2026-08-14) — campaign A cannot borrow campaign B's state", () => {
+  /**
+   * The precise question the review asked: "can a creator satisfy the
+   * boosted-campaign call requirement for campaign A using state that
+   * belongs to campaign B, or to no campaign at all?"
+   *
+   * Answer, pinned here: NO, not any more. The SECOND correction (see
+   * `resolvePartnerCallState`'s docblock) changed the escape hatch from "does
+   * ANY boosted campaign of mine have an account" (bug: A's account could
+   * satisfy B's requirement) to "are ALL of my boosted campaigns missing
+   * nothing" (fixed: B being unset up keeps the count non-zero regardless of
+   * A). This block is the direct, named regression test for that finding —
+   * `boostedCampaignsMissingAccountCount` is computed by the caller as
+   * `COUNT(boosted campaigns with NO live account)`, so "campaign A has an
+   * account, campaign B does not" is modelled as `1` (B alone), not `0`.
+   */
+  it("campaign A already set up, campaign B (the one being gated) is NOT — the count is 1, gate stays up", () => {
+    // The caller counts MISSING boosted campaigns. A is set up (contributes
+    // 0), B is not (contributes 1) — the aggregate is 1, not 0, precisely
+    // because a satisfied campaign cannot cancel out an unsatisfied one.
+    const state = resolvePartnerCallState({
+      hasBoostedCampaign: true, // true because B (and A) exist
+      bookingUrlConfigured: true,
+      selfAttestedBooked: false,
+      boostedCampaignsMissingAccountCount: 1, // B is missing an account
+    });
+    expect(state.required).toBe(true);
+    expect(state.satisfied).toBe(false);
+    expect(state.satisfiedBy).toBeNull();
+  });
+
+  it("only when EVERY boosted campaign (A and B both) has an account does the count reach 0 and satisfy", () => {
+    const state = resolvePartnerCallState({
+      hasBoostedCampaign: true,
+      bookingUrlConfigured: true,
+      selfAttestedBooked: false,
+      boostedCampaignsMissingAccountCount: 0, // neither A nor B is missing one
+    });
+    expect(state.satisfied).toBe(true);
+    expect(state.satisfiedBy).toBe("accounts-already-attached");
+  });
+
+  it("'or to no campaign at all' — an unscoped account (campaignId: null) is not modelled as ANY boosted campaign's account, so it cannot zero the count", () => {
+    // The caller's query (`connectedAccounts: { none: { disconnectedAt: null } }`
+    // on the Campaign relation) only ever counts a campaign as "has an
+    // account" via `ConnectedAccount.campaignId` pointing AT that campaign.
+    // An account with `campaignId: null` participates in NO campaign's
+    // relation, so it can never make a boosted campaign's "missing" count
+    // drop — pinned here as: the ONLY way to reach `satisfied: true` is a
+    // caller-computed `0`, never inferred from account existence in general.
+    const state = resolvePartnerCallState({
+      hasBoostedCampaign: true,
+      bookingUrlConfigured: true,
+      selfAttestedBooked: false,
+      // Even a creator drowning in unscoped/other-campaign accounts is
+      // represented here as "1 boosted campaign still missing one" — the
+      // signal has no OTHER way to see those accounts as relevant.
+      boostedCampaignsMissingAccountCount: 1,
+    });
+    expect(state.satisfied).toBe(false);
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════════════════
+describe("FINDING 1's .catch() sub-question — what does a zero/error count DO to the gate", () => {
+  /**
+   * The review asked specifically: does any caller treat a zero-or-error
+   * count as "no boosted campaigns, so no call needed"? Traced precisely,
+   * caller by caller (lib/creator/onboarding-roadmap.ts,
+   * app/api/creator/partner-call/route.ts):
+   *
+   *   `hasBoostedCampaign`'s query `.catch(() => 0)` → `hasBoostedCampaign:
+   *   false` → `required: false`. This IS "no boosted campaigns, so no call
+   *   needed" — but it is FAILING CLOSED, not open, and this test proves why:
+   *   it is a UX NUDGE ONLY. It never reaches `adminConnectAccountToCampaign`
+   *   or `isAdminControlledConnect`, which independently re-read
+   *   `Campaign.fulfilment` at the moment a bind is attempted and fail closed
+   *   to CREATOR_CONNECTED on THEIR OWN error — so a false `required: false`
+   *   here can, at worst, fail to show a card. It can never let a self-serve
+   *   OAuth bind land on a campaign the driver can independently prove is
+   *   boosted.
+   *
+   *   `boostedCampaignsMissingAccountCount`'s query `.catch(() => 1)` — the
+   *   OPPOSITE direction, asserted below: this is the signal that GRANTS an
+   *   escape hatch, so `0` (not an error, but ALSO not what an error may ever
+   *   produce) is the one value that must be earned, never assumed.
+   */
+  it("required:false (from a failed hasBoostedCampaign query) is indistinguishable from 'genuinely no boosted campaigns' — BY DESIGN, because both skip only the nudge", () => {
+    const genuinelyNone = resolvePartnerCallState({
+      hasBoostedCampaign: false,
+      bookingUrlConfigured: true,
+      selfAttestedBooked: false,
+      boostedCampaignsMissingAccountCount: 0,
+    });
+    const failedQuery = resolvePartnerCallState({
+      // The caller's `.catch(() => 0)` produces this exact same `false` —
+      // there is no THIRD "unknown" state this function can express, and
+      // that is fine precisely because this predicate never gates the real
+      // enforcement (see the describe block docblock).
+      hasBoostedCampaign: false,
+      bookingUrlConfigured: true,
+      selfAttestedBooked: false,
+      boostedCampaignsMissingAccountCount: 0,
+    });
+    expect(failedQuery).toEqual(genuinelyNone);
+    expect(failedQuery.required).toBe(false);
+  });
+
+  it("a FAILED boostedCampaignsMissingAccountCount query must NEVER be able to produce 0 — the caller's fallback is 1, not 0", () => {
+    // This function has no opinion on what a caller passes — the safety
+    // property lives in the CALLER's `.catch(() => 1)`, pinned directly at
+    // lib/creator/__tests__/onboarding-roadmap-server.test.ts and
+    // app/api/creator/partner-call/__tests__/route.test.ts. This test states
+    // the CONTRACT `resolvePartnerCallState` relies on: `0` always means
+    // "positively confirmed nothing missing", never "we don't know".
+    const ifCallerWronglyFellBackToZero = resolvePartnerCallState({
+      hasBoostedCampaign: true,
+      bookingUrlConfigured: true,
+      selfAttestedBooked: false,
+      boostedCampaignsMissingAccountCount: 0, // the WRONG fallback, if a caller used it
+    });
+    // Demonstrates WHY the caller's fallback direction matters: a 0 here,
+    // whether earned or wrongly assumed, satisfies the gate. The caller
+    // contract (fallback to 1, never 0) is what keeps this honest — verified
+    // at the caller, not knowable from this pure function alone.
+    expect(ifCallerWronglyFellBackToZero.satisfied).toBe(true);
   });
 });
 
@@ -192,7 +324,7 @@ describe("THE LOOSENING (2026-08-14) — a PRO/MAX creator with no boosted campa
         hasBoostedCampaign,
         bookingUrlConfigured: true,
         selfAttestedBooked: false,
-        boostedCampaignAccountCount: 0,
+        boostedCampaignsMissingAccountCount: 0,
       });
       expect(state.required).toBe(false);
       expect(state.satisfied).toBe(true);
@@ -205,7 +337,7 @@ describe("THE LOOSENING (2026-08-14) — a PRO/MAX creator with no boosted campa
       hasBoostedCampaign: true,
       bookingUrlConfigured: true,
       selfAttestedBooked: false,
-      boostedCampaignAccountCount: 0,
+      boostedCampaignsMissingAccountCount: 1,
     });
     expect(state.required).toBe(true);
     expect(state.satisfied).toBe(false);
@@ -213,66 +345,62 @@ describe("THE LOOSENING (2026-08-14) — a PRO/MAX creator with no boosted campa
 });
 
 // ═══════════════════════════════════════════════════════════════════════════
-describe("THE FIX (2026-08-14, same day) — the grandfather clause is SCOPED to boosted accounts, not global", () => {
+describe("THE FIX, TWO PASSES (2026-08-14, same day) — the grandfather clause is SCOPED to boosted accounts, AND per-campaign-honest", () => {
   /**
-   * The bug this closes: the FIRST cut of the re-key kept `accountCount` as a
-   * GLOBAL, campaign-agnostic count (a straight rename of the pre-existing
-   * field). Once NORMAL campaigns self-serve OAuth freely — this SAME re-key
-   * — almost every returning creator has SOME connected account somewhere,
-   * and a global count would satisfy the partner-call gate for a BRAND NEW
-   * boosted campaign off the strength of an account that has nothing to do
-   * with it. `PartnerCallSignals` no longer even HAS an `accountCount` field
-   * — only `boostedCampaignAccountCount` — so this is a compile-time
-   * guarantee, not just a runtime one, but the scenario is worth pinning at
-   * the behavioural level too.
+   * BUG 1: the FIRST cut kept `accountCount` GLOBAL (a straight rename of the
+   * pre-existing field, campaign-agnostic). Once NORMAL campaigns self-serve
+   * OAuth freely — this SAME re-key — almost every returning creator has
+   * SOME connected account somewhere, and a global count would satisfy the
+   * partner-call gate for a BRAND NEW boosted campaign off an account that
+   * has nothing to do with it.
+   *
+   * BUG 2 (caught by an independent review of the fix for bug 1): scoping to
+   * "does ANY boosted campaign of mine have an account" was STILL wrong — a
+   * creator with an ALREADY-SET-UP boosted campaign A and a BRAND NEW boosted
+   * campaign B would read as satisfied on A's strength, even though B (the
+   * one actually being gated) has nothing attached. See the "FINDING 1"
+   * describe block above for the direct regression tests; this block covers
+   * the bug-1 scenario and the owner's explicit requirement, re-expressed
+   * under the CORRECT (bug-2-fixed) query semantics: `0` means "every boosted
+   * campaign has an account", not "an account exists somewhere".
    */
-  it("a creator with accounts on a NORMAL campaign is STILL required to book the call for a NEW boosted one", () => {
-    // The exact scenario: this creator has live connected accounts (from a
-    // NORMAL campaign, self-served, no call needed there) — but ZERO of them
-    // are bound to a BOOSTED campaign. `hasBoostedCampaign: true` because
-    // they just created one. The grandfather clause must NOT fire on the
-    // strength of the NORMAL-campaign accounts.
+  it("a creator with accounts ONLY on a NORMAL campaign, and one brand-new BOOSTED campaign with nothing attached — STILL required", () => {
+    // This creator's NORMAL-campaign accounts don't touch the count at all
+    // (the caller's query only counts BOOSTED campaigns). Their one boosted
+    // campaign has no account yet, so the caller-computed count is 1.
     const state = resolvePartnerCallState({
       hasBoostedCampaign: true,
       bookingUrlConfigured: true,
       selfAttestedBooked: false,
-      // The caller (lib/creator/onboarding-roadmap.ts) computes this by
-      // filtering ConnectedAccount to campaigns matching BOOSTED_CAMPAIGN_WHERE
-      // — a NORMAL-campaign account is excluded by construction, so this is
-      // correctly 0 even though the creator's GLOBAL account count is > 0.
-      boostedCampaignAccountCount: 0,
+      boostedCampaignsMissingAccountCount: 1,
     });
     expect(state.required).toBe(true);
     expect(state.satisfied).toBe(false);
     expect(state.satisfiedBy).toBeNull();
   });
 
-  it("owner requirement: a legacy creator picking WHICH campaign to keep boosted must redo the call for it", () => {
+  it("owner requirement: a legacy creator picking WHICH campaign to keep boosted must redo the call for THAT one", () => {
     // Owner, verbatim: "Obviously the one they choose they'll need to reset
-    // up the account connections on the call." Modelled here as: this
-    // creator has accounts bound to campaign A (already boosted, already set
-    // up) but is now being asked about campaign B, which just became their
-    // chosen boosted campaign and has NOTHING attached yet.
-    // `boostedCampaignAccountCount` answers "any boosted campaign of mine",
-    // an aggregate the module header documents as a residual, bounded gap —
-    // but it must NEVER be satisfied by accounts that are not on a boosted
-    // campaign AT ALL, which is what this pins.
-    const noBoostedAccountsYet = resolvePartnerCallState({
+    // up the account connections on the call." Modelled as: whichever
+    // boosted campaign(s) still lack an account keep the count above 0,
+    // regardless of how many OTHER boosted campaigns this creator has
+    // already set up.
+    const oneStillUnset = resolvePartnerCallState({
       hasBoostedCampaign: true,
       bookingUrlConfigured: true,
       selfAttestedBooked: false,
-      boostedCampaignAccountCount: 0,
+      boostedCampaignsMissingAccountCount: 1,
     });
-    expect(noBoostedAccountsYet.required).toBe(true);
-    expect(noBoostedAccountsYet.satisfied).toBe(false);
+    expect(oneStillUnset.required).toBe(true);
+    expect(oneStillUnset.satisfied).toBe(false);
   });
 
-  it("an account bound to a boosted campaign DOES satisfy it — the escape hatch still works, correctly scoped", () => {
+  it("only when NOTHING is missing does the escape hatch fire — correctly scoped AND correctly per-campaign-honest", () => {
     const state = resolvePartnerCallState({
       hasBoostedCampaign: true,
       bookingUrlConfigured: true,
       selfAttestedBooked: false,
-      boostedCampaignAccountCount: 1,
+      boostedCampaignsMissingAccountCount: 0,
     });
     expect(state.satisfied).toBe(true);
     expect(state.satisfiedBy).toBe("accounts-already-attached");
