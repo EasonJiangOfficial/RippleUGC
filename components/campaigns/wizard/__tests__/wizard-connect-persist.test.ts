@@ -56,6 +56,38 @@ describe("persist + read round-trip", () => {
     ]);
   });
 
+  // Owner, 2026-08-14: "the first step should be choosing whether it's
+  // boosted or normal" — Step 1 is the ONLY place the join wizard sets this,
+  // so a same-tab OAuth round-trip (or any refresh mid-wizard) that restores
+  // PAST step 1 without carrying it forward would strand the joiner at
+  // Review: Finish permanently disabled, no picker in sight to fix it.
+  it("round-trips the Step-1 fulfilment choice across a simulated round-trip", () => {
+    persistWizardConnectState(MASTER, {
+      step: 6,
+      edits: {},
+      connectedPlatforms: [],
+      selectedAccountIds: [],
+      fulfilment: "BOOSTED",
+    });
+    expect(readWizardConnectState(MASTER)?.fulfilment).toBe("BOOSTED");
+  });
+
+  it("a snapshot written before the fulfilment choice existed restores with it undefined (never throws, never defaults)", () => {
+    window.sessionStorage.setItem(
+      `ripple-join-wizard-connect:${MASTER}`,
+      JSON.stringify({ step: 6, edits: {}, connectedPlatforms: [] }),
+    );
+    expect(readWizardConnectState(MASTER)?.fulfilment).toBeUndefined();
+  });
+
+  it("rejects a tampered/invalid fulfilment value rather than trusting it", () => {
+    window.sessionStorage.setItem(
+      `ripple-join-wizard-connect:${MASTER}`,
+      JSON.stringify({ step: 6, edits: {}, connectedPlatforms: [], fulfilment: "FREE" }),
+    );
+    expect(readWizardConnectState(MASTER)?.fulfilment).toBeUndefined();
+  });
+
   it("a snapshot written BEFORE account picking existed restores with an empty selection (never throws)", () => {
     window.sessionStorage.setItem(
       `ripple-join-wizard-connect:${MASTER}`,

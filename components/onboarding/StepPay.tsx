@@ -59,6 +59,12 @@ export interface StepPayProps {
    * there is no brand to have set them.
    */
   readonly lockedLanes?: PayStructureFormProps["lockedLanes"];
+  /**
+   * Override the "Step N" kicker. This leaf is shared by the onboarding
+   * wizard (where it really is step 4, the default) and the create/join
+   * wizards (where the fulfilment step now leads, shifting it to step 5).
+   */
+  readonly stepNumber?: number;
 }
 
 export function StepPay({
@@ -68,6 +74,7 @@ export function StepPay({
   onBack,
   readOnly = false,
   lockedLanes,
+  stepNumber = 4,
 }: StepPayProps) {
   // Snapshot the editor's initial values once per campaign — the form owns
   // its drafts after mount, so re-renders from parent state churn must not
@@ -96,7 +103,7 @@ export function StepPay({
     <motion.div variants={stepListVariants} initial="hidden" animate="show">
       <StepHeading
         icon={DollarSign}
-        kicker="Step 4"
+        kicker={`Step ${stepNumber}`}
         title="Pay structure"
         sub={
           readOnly

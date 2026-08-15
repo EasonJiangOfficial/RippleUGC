@@ -37,6 +37,15 @@ export interface StepHashtagsProps {
    * WITHOUT any PATCH. Defaults to false.
    */
   readonly readOnly?: boolean;
+  /** Optional Back handler — the onboarding wizard never passes this (step 2
+   *  there has nothing before it); the create/join wizards do. */
+  readonly onBack?: () => void;
+  /**
+   * Override the "Step N" kicker. This leaf is shared by the onboarding
+   * wizard (where it really is step 2, the default) and the create/join
+   * wizards (where the fulfilment step now leads, shifting it to step 3).
+   */
+  readonly stepNumber?: number;
 }
 
 export function StepHashtags({
@@ -44,6 +53,8 @@ export function StepHashtags({
   onSave,
   onNext,
   readOnly = false,
+  onBack,
+  stepNumber = 2,
 }: StepHashtagsProps) {
   const [value, setValue] = useState(campaign.defaultHashtags ?? "");
   const [saving, setSaving] = useState(false);
@@ -80,7 +91,7 @@ export function StepHashtags({
     <motion.div variants={stepListVariants} initial="hidden" animate="show">
       <StepHeading
         icon={Hash}
-        kicker="Step 2"
+        kicker={`Step ${stepNumber}`}
         title="Default hashtags"
         sub={
           readOnly
@@ -154,6 +165,7 @@ export function StepHashtags({
         onPrimary={() => void handleContinue()}
         primaryDisabled={tooMany}
         loading={saving}
+        onBack={onBack}
       />
     </motion.div>
   );

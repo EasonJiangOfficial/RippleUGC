@@ -40,6 +40,7 @@ import { Spinner } from "@/components/ui/Spinner";
 import { GlassCard } from "@/components/ui/GlassCard";
 import { Button } from "@/components/ui/Button";
 import { CreateWizardShell } from "@/components/campaigns/wizard/CreateWizardChrome";
+import { StepFulfilment } from "@/components/campaigns/wizard/StepFulfilment";
 import { JoinStepBasics } from "@/components/campaigns/wizard/JoinStepBasics";
 import { JoinStepReview } from "@/components/campaigns/wizard/JoinStepReview";
 import { JoinStepConnect } from "@/components/campaigns/wizard/JoinStepConnect";
@@ -52,13 +53,12 @@ import {
   type WizardCampaign,
 } from "@/components/onboarding/wizard-core";
 import {
-  clampCreateStep,
   TOTAL_CREATE_STEPS,
   CONNECT_ACCOUNTS_STEP,
 } from "@/components/campaigns/wizard/create-wizard-core";
 import {
   JOIN_FIRST_STEP,
-  joinFirstStep,
+  resolveVisibleStep,
   isStepReadOnly,
   isBrandReplica,
   interpretPreviewResponse,
@@ -203,6 +203,14 @@ export default function JoinCampaignWizardPage() {
   useEffect(() => {
     stepRef.current = step;
   }, [step]);
+  // Mirror of `fulfilment` (the Step-1 choice) for the same reason — without
+  // carrying it into the persisted snapshot, a same-tab OAuth round-trip or a
+  // plain refresh mid-wizard would restore PAST step 1 (the only place it's
+  // set) and strand the joiner at Review with Finish permanently disabled.
+  const fulfilmentRef = useRef(fulfilment);
+  useEffect(() => {
+    fulfilmentRef.current = fulfilment;
+  }, [fulfilment]);
   // Guard against a double preview fetch (React strict-mode dev double-invoke).
   const startedRef = useRef(false);
   // Bumped on every loadPreview() call and on unmount; a response whose
@@ -219,16 +227,21 @@ export default function JoinCampaignWizardPage() {
    * (mobile / popup-blocked) restores it. Client-only — no DB write, so an
    * abandoned wizard still commits nothing.
    */
-  const persistState = useCallback((stepOverride?: number) => {
-    const masterId = masterIdRef.current;
-    if (!masterId) return;
-    persistWizardConnectState(masterId, {
-      step: stepOverride ?? stepRef.current,
-      edits: editsRef.current,
-      connectedPlatforms: Array.from(connectedPlatformsRef.current),
-      selectedAccountIds: selectedAccountIdsRef.current,
-    });
-  }, []);
+  const persistState = useCallback(
+    (stepOverride?: number, fulfilmentOverride?: FulfilmentValue | null) => {
+      const masterId = masterIdRef.current;
+      if (!masterId) return;
+      const fulfilmentValue = fulfilmentOverride ?? fulfilmentRef.current;
+      persistWizardConnectState(masterId, {
+        step: stepOverride ?? stepRef.current,
+        edits: editsRef.current,
+        connectedPlatforms: Array.from(connectedPlatformsRef.current),
+        selectedAccountIds: selectedAccountIdsRef.current,
+        ...(fulfilmentValue ? { fulfilment: fulfilmentValue } : {}),
+      });
+    },
+    [],
+  );
 
   /**
    * Load (or re-load, on Retry) the entry preview. ZERO writes. Bounded by
@@ -334,18 +347,21 @@ export default function JoinCampaignWizardPage() {
               outcome.campaign
             : outcome.campaign;
 
-        const floor = joinFirstStep(outcome.brandSponsored);
         // A same-tab connect return (success OR failure) lands on the connect
-        // step; otherwise restore the saved step (or the campaign's first step on
-        // a fresh entry).
+        // step; otherwise restore the saved step (or the fulfilment step, 1,
+        // on a fresh entry — always visible/first for BOTH cases).
         const targetStep =
           justConnected || errorParam
             ? CONNECT_ACCOUNTS_STEP
-            : saved?.step ?? floor;
+            : (saved?.step ?? JOIN_FIRST_STEP);
 
         setCampaign(seededCampaign);
         setBrandSponsored(outcome.brandSponsored);
-        setStep(Math.max(floor, clampCreateStep(targetStep)));
+        setStep(resolveVisibleStep(targetStep, outcome.brandSponsored, 1));
+        // Restore the Step-1 choice too — without this, a restore landing
+        // past step 1 (the only place it's set) would show Finish
+        // permanently disabled with no picker in sight to fix it.
+        setFulfilment(saved?.fulfilment ?? null);
         setJustConnectedPlatform(justConnected);
         setConnectError(errorParam);
         setConnectErrorPlatform(errorPlatformParam);
@@ -409,16 +425,19 @@ export default function JoinCampaignWizardPage() {
 
   const goToStep = useCallback(
     (next: number) => {
-      // Never fall below this campaign's first visible step (CASE A: 2 — step
-      // 1 is brand-owned and skipped; CASE B: 1 — step 1 is now shown) or past
-      // the review step. `brandSponsored` defaults locked pre-preview, so the
-      // floor is safe even before the master resolves.
-      const floor = joinFirstStep(brandSponsored);
-      const clamped = Math.max(floor, clampCreateStep(next));
-      setStep(clamped);
-      // Persist the new step so an OAuth round-trip from the connect step
-      // resumes exactly here.
-      persistState(clamped);
+      setStep((current) => {
+        // Walk over the ONE case-dependent skip (CASE A's brand-owned name &
+        // color) in whichever direction this jump is heading, so a Next past
+        // it or a Back into it both land on the nearest VISIBLE step instead
+        // of a screen this campaign never shows. `brandSponsored` defaults
+        // locked pre-preview, so this is safe even before the master resolves.
+        const direction = next >= current ? 1 : -1;
+        const resolved = resolveVisibleStep(next, brandSponsored, direction);
+        // Persist the new step so an OAuth round-trip from the connect step
+        // resumes exactly here.
+        persistState(resolved);
+        return resolved;
+      });
     },
     [brandSponsored, persistState],
   );
@@ -670,38 +689,60 @@ export default function JoinCampaignWizardPage() {
   const brandControlled = isBrandReplica(brandSponsored);
 
   return (
-    <CreateWizardShell step={step} onExit={requestExit}>
-      {step === 1 && !brandControlled && (
-        <JoinStepBasics
-          campaign={campaign}
-          onSave={saveCampaign}
+    <CreateWizardShell
+      step={step}
+      onExit={requestExit}
+      onStepClick={finishing ? undefined : goToStep}
+    >
+      {step === 1 && (
+        <StepFulfilment
+          value={fulfilment}
+          onChange={(next) => {
+            setFulfilment(next);
+            // Persist immediately (not just on nav) so a refresh right after
+            // choosing, before any further click, doesn't lose it. Pass the
+            // value explicitly — `fulfilmentRef` hasn't caught up to this
+            // same-tick state update yet.
+            persistState(undefined, next);
+          }}
           onNext={() => goToStep(2)}
         />
       )}
-      {step === 2 && (
-        <StepHashtags
+      {step === 2 && !brandControlled && (
+        <JoinStepBasics
           campaign={campaign}
           onSave={saveCampaign}
           onNext={() => goToStep(3)}
-          readOnly={isStepReadOnly(brandSponsored, 2)}
         />
       )}
       {step === 3 && (
-        <StepDailyLimit
+        <StepHashtags
           campaign={campaign}
           onSave={saveCampaign}
           onNext={() => goToStep(4)}
           onBack={() => goToStep(2)}
           readOnly={isStepReadOnly(brandSponsored, 3)}
+          stepNumber={3}
         />
       )}
       {step === 4 && (
-        <StepPay
+        <StepDailyLimit
           campaign={campaign}
           onSave={saveCampaign}
           onNext={() => goToStep(5)}
           onBack={() => goToStep(3)}
           readOnly={isStepReadOnly(brandSponsored, 4)}
+          stepNumber={4}
+        />
+      )}
+      {step === 5 && (
+        <StepPay
+          campaign={campaign}
+          onSave={saveCampaign}
+          onNext={() => goToStep(6)}
+          onBack={() => goToStep(4)}
+          readOnly={isStepReadOnly(brandSponsored, 5)}
+          stepNumber={5}
           // WHO ACTUALLY OWNS THESE THREE LANES (owner report 2026-08: "there
           // are two options that are locked and only set by campaign, which
           // doesn't even make sense because these are open campaigns. There are
@@ -735,7 +776,7 @@ export default function JoinCampaignWizardPage() {
           }
         />
       )}
-      {step === 5 && masterIdRef.current && (
+      {step === 6 && masterIdRef.current && (
         <JoinStepConnect
           masterId={masterIdRef.current}
           justConnectedPlatform={justConnectedPlatform}
@@ -747,22 +788,21 @@ export default function JoinCampaignWizardPage() {
           onPlatformConnected={handlePlatformConnected}
           initialSelectedAccountIds={selectedAccountIdsRef.current}
           onSelectedAccountIdsChange={handleSelectedAccountIdsChange}
-          onNext={() => goToStep(6)}
-          onBack={() => goToStep(4)}
+          onNext={() => goToStep(7)}
+          onBack={() => goToStep(5)}
         />
       )}
-      {step === 6 && (
+      {step === 7 && (
         <JoinStepReview
           campaign={campaign}
           initialNotes={null}
           onSaveNotes={(notes) => saveCampaign({ notes })}
           onFinish={handleFinish}
-          onBack={() => goToStep(5)}
+          onBack={() => goToStep(6)}
           finishing={finishing}
           finishError={finishError}
           brandControlled={brandControlled}
           fulfilment={fulfilment}
-          onFulfilmentChange={setFulfilment}
           boostError={boostError}
           onSkipBoost={handleSkipBoostAndFinish}
         />

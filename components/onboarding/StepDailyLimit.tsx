@@ -36,6 +36,12 @@ export interface StepDailyLimitProps {
    * any PATCH. Defaults to false.
    */
   readonly readOnly?: boolean;
+  /**
+   * Override the "Step N" kicker. This leaf is shared by the onboarding
+   * wizard (where it really is step 3, the default) and the create/join
+   * wizards (where the fulfilment step now leads, shifting it to step 4).
+   */
+  readonly stepNumber?: number;
 }
 
 export function StepDailyLimit({
@@ -44,6 +50,7 @@ export function StepDailyLimit({
   onNext,
   onBack,
   readOnly = false,
+  stepNumber = 3,
 }: StepDailyLimitProps) {
   const [count, setCount] = useState(
     Math.min(Math.max(campaign.dailyVideos, MIN_DAILY_VIDEOS), MAX_DAILY_VIDEOS),
@@ -77,7 +84,7 @@ export function StepDailyLimit({
     <motion.div variants={stepListVariants} initial="hidden" animate="show">
       <StepHeading
         icon={CalendarClock}
-        kicker="Step 3"
+        kicker={`Step ${stepNumber}`}
         title="Daily video limit"
         sub={
           readOnly

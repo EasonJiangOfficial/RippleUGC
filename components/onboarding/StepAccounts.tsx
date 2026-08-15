@@ -80,9 +80,20 @@ export interface StepAccountsProps {
   readonly campaign: WizardCampaign;
   readonly onNext: () => void;
   readonly onBack: () => void;
+  /**
+   * Override the "Step N" kicker. This leaf is shared by the onboarding
+   * wizard (where it really is step 5, the default) and the create/join
+   * wizards (where the fulfilment step now leads, shifting it to step 6).
+   */
+  readonly stepNumber?: number;
 }
 
-export function StepAccounts({ campaign, onNext, onBack }: StepAccountsProps) {
+export function StepAccounts({
+  campaign,
+  onNext,
+  onBack,
+  stepNumber = 5,
+}: StepAccountsProps) {
   const [accounts, setAccounts] = useState<readonly ConnectedAccount[]>([]);
   const [connecting, setConnecting] = useState<WizardPlatform | null>(null);
   // Platform → the outcome of the last connect attempt that couldn't attach
@@ -487,7 +498,7 @@ export function StepAccounts({ campaign, onNext, onBack }: StepAccountsProps) {
     <motion.div variants={stepListVariants} initial="hidden" animate="show">
       <StepHeading
         icon={Share2}
-        kicker="Step 5"
+        kicker={`Step ${stepNumber}`}
         title="Connect your accounts"
         sub="Link the Instagram and TikTok accounts this campaign posts to. Use warmed-up accounts: you can always add more later from the Accounts page."
       />

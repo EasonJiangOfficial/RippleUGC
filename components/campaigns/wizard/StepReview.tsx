@@ -1,12 +1,16 @@
 "use client";
 
 /**
- * Step 6 — Review & finish.
+ * Step 7 — Review & finish.
  *
  * Presentational summary of the campaign the earlier steps created and
  * configured (name/color, default hashtags, daily limit, pay). The campaign
- * already exists at this point — it was created at Step 1 and each subsequent
+ * already exists at this point — it was created at Step 2 and each subsequent
  * step PATCHed it — so "Go to campaign" simply navigates to its page.
+ *
+ * The normal-vs-boosted CHOICE was already made at Step 1 (StepFulfilment) —
+ * `fulfilment` arrives here already non-null in the normal flow; the
+ * `primaryDisabled` check stays as a defensive belt, never a place to pick.
  */
 
 import React from "react";
@@ -26,19 +30,16 @@ import {
   summarizePay,
   dailyVideosLabel,
 } from "@/components/campaigns/wizard/create-wizard-core";
-import {
-  FulfilmentChoice,
-  type FulfilmentValue,
-} from "@/components/campaigns/wizard/FulfilmentChoice";
+import type { FulfilmentValue } from "@/components/campaigns/wizard/FulfilmentChoice";
 
 export interface StepReviewProps {
   readonly campaign: WizardCampaign;
   readonly onFinish: () => void;
   readonly onBack: () => void;
   readonly finishing: boolean;
-  /** Normal-vs-boosted choice. Starts `null` — Finish is disabled until set. */
+  /** The normal-vs-boosted choice made at Step 1. Defensive gate only — the
+   *  step 1 Continue button already blocks reaching here with `null`. */
   readonly fulfilment: FulfilmentValue | null;
-  readonly onFulfilmentChange: (next: FulfilmentValue) => void;
   /** A finish-time boost-charge failure (insufficient credits, network). The
    *  campaign itself already exists at this point — see the page's handleFinish. */
   readonly boostError?: string | null;
@@ -71,7 +72,6 @@ export function StepReview({
   onBack,
   finishing,
   fulfilment,
-  onFulfilmentChange,
   boostError,
   onSkipBoost,
 }: StepReviewProps) {
@@ -81,7 +81,7 @@ export function StepReview({
     <motion.div variants={stepListVariants} initial="hidden" animate="show">
       <StepHeading
         icon={CheckCircle2}
-        kicker="Step 6"
+        kicker="Step 7"
         title="Review &amp; finish"
         sub="Here's your new campaign. Everything below is editable later from the campaign page. Finish now to start scheduling posts."
       />
@@ -135,16 +135,6 @@ export function StepReview({
               from the campaign page.
             </span>
           </ReviewRow>
-        </Card>
-      </motion.div>
-
-      <motion.div variants={stepItemVariants} className="mt-4">
-        <Card className="p-5">
-          <FulfilmentChoice
-            value={fulfilment}
-            onChange={onFulfilmentChange}
-            disabled={finishing}
-          />
         </Card>
       </motion.div>
 

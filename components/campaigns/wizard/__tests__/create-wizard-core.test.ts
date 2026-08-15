@@ -7,6 +7,7 @@ import { describe, it, expect } from "vitest";
 import {
   CREATE_WIZARD_STEPS,
   TOTAL_CREATE_STEPS,
+  BASICS_STEP,
   CONNECT_ACCOUNTS_STEP,
   clampCreateStep,
   resolveResumeStep,
@@ -48,10 +49,14 @@ function campaign(overrides: Partial<WizardCampaign> = {}): WizardCampaign {
 }
 
 describe("create-wizard-core · step registry", () => {
-  it("has exactly six ordered steps ending in review", () => {
-    expect(TOTAL_CREATE_STEPS).toBe(6);
-    expect(CREATE_WIZARD_STEPS).toHaveLength(6);
+  it("has exactly seven ordered steps, fulfilment first, ending in review", () => {
+    // Owner, 2026-08-14: "the first step should be choosing whether it's
+    // boosted or normal" — fulfilment now leads. INVERTED from the prior
+    // six-step/no-fulfilment-step assertion, never deleted.
+    expect(TOTAL_CREATE_STEPS).toBe(7);
+    expect(CREATE_WIZARD_STEPS).toHaveLength(7);
     expect(CREATE_WIZARD_STEPS.map((s) => s.id)).toEqual([
+      "fulfilment",
       "basics",
       "hashtags",
       "daily-limit",
@@ -66,14 +71,21 @@ describe("create-wizard-core · step registry", () => {
     expect(new Set(ids).size).toBe(ids.length);
   });
 
-  it("keeps the reused-onboarding-leaf order: hashtags=2, daily=3, pay=4, accounts=5", () => {
-    // These 1-based indices MUST match the hardcoded "Step N" kickers in the
-    // reused onboarding leaves; a reorder here would desync the on-screen
-    // numbering.
-    expect(CREATE_WIZARD_STEPS[1].id).toBe("hashtags");
-    expect(CREATE_WIZARD_STEPS[2].id).toBe("daily-limit");
-    expect(CREATE_WIZARD_STEPS[3].id).toBe("pay");
-    expect(CREATE_WIZARD_STEPS[4].id).toBe("accounts");
+  it("keeps the reused-onboarding-leaf order: basics=2, hashtags=3, daily=4, pay=5, accounts=6", () => {
+    // These 1-based indices MUST match the "Step N" kicker each reused
+    // onboarding leaf renders via its `stepNumber` prop (the create/join
+    // wizards pass one; onboarding itself doesn't, keeping its own numbering).
+    expect(CREATE_WIZARD_STEPS[0].id).toBe("fulfilment");
+    expect(CREATE_WIZARD_STEPS[1].id).toBe("basics");
+    expect(CREATE_WIZARD_STEPS[2].id).toBe("hashtags");
+    expect(CREATE_WIZARD_STEPS[3].id).toBe("daily-limit");
+    expect(CREATE_WIZARD_STEPS[4].id).toBe("pay");
+    expect(CREATE_WIZARD_STEPS[5].id).toBe("accounts");
+  });
+
+  it("BASICS_STEP and CONNECT_ACCOUNTS_STEP are derived, not hand-typed", () => {
+    expect(BASICS_STEP).toBe(2);
+    expect(CONNECT_ACCOUNTS_STEP).toBe(6);
   });
 });
 
@@ -84,8 +96,8 @@ describe("create-wizard-core · clampCreateStep", () => {
   });
 
   it("clamps above the range down to the total", () => {
-    expect(clampCreateStep(7)).toBe(6);
-    expect(clampCreateStep(999)).toBe(6);
+    expect(clampCreateStep(8)).toBe(7);
+    expect(clampCreateStep(999)).toBe(7);
   });
 
   it("rounds fractional steps", () => {
@@ -101,34 +113,35 @@ describe("create-wizard-core · clampCreateStep", () => {
 });
 
 describe("create-wizard-core · resolveResumeStep (mobile draft-loop fix)", () => {
-  it("locates the connect step at 5 (1-based)", () => {
-    expect(CONNECT_ACCOUNTS_STEP).toBe(5);
+  it("locates the connect step at 6 (1-based)", () => {
+    expect(CONNECT_ACCOUNTS_STEP).toBe(6);
   });
 
   it("advances a connect-step draft to review once an account is connected", () => {
     // Mobile: connect redirected away and attached the account, but the draft
-    // is still pinned at step 5 → jump past it to review (6) so it can finish.
-    expect(resolveResumeStep(5, true)).toBe(TOTAL_CREATE_STEPS);
+    // is still pinned at the connect step. Jump past it to review so it can
+    // finish.
+    expect(resolveResumeStep(CONNECT_ACCOUNTS_STEP, true)).toBe(TOTAL_CREATE_STEPS);
   });
 
-  it("keeps a connect-step draft with NO connected account exactly at step 5", () => {
-    // A genuinely in-progress draft is never skipped forward.
-    expect(resolveResumeStep(5, false)).toBe(5);
+  it("keeps a connect-step draft with NO connected account exactly at the connect step", () => {
+    // A genuinely in-progress draft is never fast-forwarded.
+    expect(resolveResumeStep(CONNECT_ACCOUNTS_STEP, false)).toBe(CONNECT_ACCOUNTS_STEP);
   });
 
   it("does not fast-forward an earlier step even once an account exists", () => {
     // Connecting mid-wizard must not skip the pay/hashtags steps still ahead.
-    expect(resolveResumeStep(3, true)).toBe(3);
     expect(resolveResumeStep(4, true)).toBe(4);
+    expect(resolveResumeStep(5, true)).toBe(5);
   });
 
   it("leaves a review-step draft on review regardless of accounts", () => {
-    expect(resolveResumeStep(6, true)).toBe(6);
-    expect(resolveResumeStep(6, false)).toBe(6);
+    expect(resolveResumeStep(TOTAL_CREATE_STEPS, true)).toBe(TOTAL_CREATE_STEPS);
+    expect(resolveResumeStep(TOTAL_CREATE_STEPS, false)).toBe(TOTAL_CREATE_STEPS);
   });
 
   it("clamps an out-of-range step before deciding", () => {
-    expect(resolveResumeStep(99, false)).toBe(6);
+    expect(resolveResumeStep(99, false)).toBe(TOTAL_CREATE_STEPS);
     expect(resolveResumeStep(0, true)).toBe(1);
   });
 });

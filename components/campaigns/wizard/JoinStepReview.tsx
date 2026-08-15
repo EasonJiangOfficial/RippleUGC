@@ -1,11 +1,13 @@
 "use client";
 
 /**
- * Join wizard — Review & finish (step 6).
+ * Join wizard — Review & finish (step 7).
  *
  * A sibling of the create wizard's StepReview: it summarises the campaign the
  * joiner is about to commit to (name/color, default hashtags, daily limit, pay)
- * and adds an editable PERSONAL NOTES field.
+ * and adds an editable PERSONAL NOTES field. The normal-vs-boosted CHOICE was
+ * already made at Step 1 (StepFulfilment); `fulfilment` arrives here already
+ * non-null in the normal flow — `primaryDisabled` stays a defensive belt.
  *
  * Notes are the creator's OWN free-form field (Campaign.notes) — never
  * propagated from the brand and never stripped — so they are editable for BOTH
@@ -43,10 +45,7 @@ import {
   summarizePay,
   dailyVideosLabel,
 } from "@/components/campaigns/wizard/create-wizard-core";
-import {
-  FulfilmentChoice,
-  type FulfilmentValue,
-} from "@/components/campaigns/wizard/FulfilmentChoice";
+import type { FulfilmentValue } from "@/components/campaigns/wizard/FulfilmentChoice";
 
 /** Campaign.notes is capped at 10k chars server-side (patchSchema). */
 const MAX_NOTES = 10_000;
@@ -72,9 +71,8 @@ export interface JoinStepReviewProps {
    * regardless.
    */
   readonly brandControlled: boolean;
-  /** Normal-vs-boosted choice. Starts `null` — Finish is disabled until set. */
+  /** The normal-vs-boosted choice made at Step 1. Defensive gate only. */
   readonly fulfilment: FulfilmentValue | null;
-  readonly onFulfilmentChange: (next: FulfilmentValue) => void;
   /** A finish-time boost-charge failure (insufficient credits, network) on the
    *  campaign the join just created. Distinct from `finishError`, which blocks
    *  the join itself — this fires AFTER the replica already exists. */
@@ -112,7 +110,6 @@ export function JoinStepReview({
   finishError,
   brandControlled,
   fulfilment,
-  onFulfilmentChange,
   boostError,
   onSkipBoost,
 }: JoinStepReviewProps) {
@@ -145,7 +142,7 @@ export function JoinStepReview({
     <motion.div variants={stepListVariants} initial="hidden" animate="show">
       <StepHeading
         icon={CheckCircle2}
-        kicker="Step 6"
+        kicker="Step 7"
         title="Review &amp; finish"
         sub={
           brandControlled
@@ -215,16 +212,6 @@ export function JoinStepReview({
               className="w-full bg-black/5 dark:bg-white/5 border border-themed focus:border-[color-mix(in_srgb,var(--color-primary)_50%,transparent)] rounded-xl px-3 py-2 text-themed text-sm focus:outline-none transition-all resize-y"
             />
           </ReviewRow>
-        </GlassCard>
-      </motion.div>
-
-      <motion.div variants={stepItemVariants} className="mt-4">
-        <GlassCard className="p-6">
-          <FulfilmentChoice
-            value={fulfilment}
-            onChange={onFulfilmentChange}
-            disabled={finishing}
-          />
         </GlassCard>
       </motion.div>
 
