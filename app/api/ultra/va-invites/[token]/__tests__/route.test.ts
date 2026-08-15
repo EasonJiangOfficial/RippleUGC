@@ -1,5 +1,9 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { createHash } from "crypto";
+import {
+  activeTrialPlanFields,
+  ENTITLED_PRO_PLAN_FIELDS,
+} from "@/lib/va/__tests__/fixtures/managed-fulfilment";
 
 const mockPrisma = vi.hoisted(() => ({
   vaInvite: { findUnique: vi.fn() },
@@ -93,6 +97,26 @@ describe("GET /api/ultra/va-invites/[token]", () => {
     const res = await GET(new Request("http://localhost"), ctx(RAW_TOKEN));
     const body = await res.json();
     expect(body.invite.expired).toBe(true);
+  });
+
+  it("a creator on an ACTIVE TRIAL is NOT creatorStillEntitled (a trial would give away real human labour)", async () => {
+    mockPrisma.vaInvite.findUnique.mockResolvedValue({
+      ...dbInvite,
+      creator: { name: "Trial Creator", ...activeTrialPlanFields() },
+    });
+    const res = await GET(new Request("http://localhost"), ctx(RAW_TOKEN));
+    const body = await res.json();
+    expect(body.invite.creatorStillEntitled).toBe(false);
+  });
+
+  it("a genuinely paid PRO creator is still creatorStillEntitled (control)", async () => {
+    mockPrisma.vaInvite.findUnique.mockResolvedValue({
+      ...dbInvite,
+      creator: { name: "Pro Creator", ...ENTITLED_PRO_PLAN_FIELDS },
+    });
+    const res = await GET(new Request("http://localhost"), ctx(RAW_TOKEN));
+    const body = await res.json();
+    expect(body.invite.creatorStillEntitled).toBe(true);
   });
 
   it("flags accepted + a creator whose entitlement lapsed", async () => {

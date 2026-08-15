@@ -51,6 +51,10 @@ const postReq = (body: unknown) =>
 
 beforeEach(() => {
   vi.clearAllMocks();
+  // Default: no campaigns already boosted. POST now queries this (the fix
+  // below) to compare a selection against the REMAINING allowance, not the
+  // total — individual tests override this to simulate slots already used.
+  findManyMock.mockResolvedValue([]);
 });
 
 describe("GET — what the picker shows", () => {
@@ -202,5 +206,75 @@ describe("POST — server-authoritative selection", () => {
     const res = await POST(postReq({ boostIds: "not-an-array" }));
 
     expect(res.status).toBe(400);
+  });
+});
+
+// ══════════════════════════════════════════════════════════════════════════
+// REGRESSION: the route compared a selection to the TOTAL allowance
+// (`entitledCount`) instead of the REMAINING one. A creator who already had
+// slots used (from a prior visit here, or from boosting directly on a
+// campaign's own page) could pick MORE "free" campaigns than were actually
+// left and get silently charged — 150 credits on a page that said "3 free
+// included". `quoteCampaignBoost` already priced correctly against REMAINING;
+// this route was the one that disagreed with it.
+// ══════════════════════════════════════════════════════════════════════════
+describe("POST — the REMAINING allowance, not the TOTAL (the 150-credit bug)", () => {
+  it("selecting a campaign when the user has 3 included and 0 already boosted charges NOTHING", async () => {
+    requireCreatorWithPlanMock.mockResolvedValue(asSession("MAX")); // 3 included
+    findManyMock.mockResolvedValue([]); // 0 already boosted
+    boostCampaignMock.mockResolvedValue({ ok: true, chargedCredits: 0 });
+
+    const res = await POST(postReq({ boostIds: ["c1"] }));
+
+    expect(res.status).toBe(200);
+    expect(boostCampaignMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("selecting the 2nd and 3rd charge NOTHING", async () => {
+    requireCreatorWithPlanMock.mockResolvedValue(asSession("MAX")); // 3 included
+    findManyMock.mockResolvedValue([{ id: "b1" }]); // 1 already boosted -> 2 remaining
+    boostCampaignMock.mockResolvedValue({ ok: true, chargedCredits: 0 });
+
+    const res = await POST(postReq({ boostIds: ["c2", "c3"] }));
+
+    expect(res.status).toBe(200);
+    expect(boostCampaignMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("selecting the 4th charges 150", async () => {
+    // "The 4th" and beyond: all 3 included slots are ALREADY used (0
+    // remaining), so a batch of 3 new picks — exactly what the old
+    // `ids.length > entitledCount` check let through, since 3 <= 3 — would
+    // have routed all 3 through `boostCampaign` at 50 credits each = 150.
+    // The fix must refuse this BEFORE `boostCampaign` ever runs.
+    requireCreatorWithPlanMock.mockResolvedValue(asSession("MAX")); // 3 included
+    findManyMock.mockResolvedValue([{ id: "b1" }, { id: "b2" }, { id: "b3" }]); // 0 remaining
+    boostCampaignMock.mockResolvedValue({ ok: true, chargedCredits: 50 });
+
+    const res = await POST(postReq({ boostIds: ["c4", "c5", "c6"] }));
+
+    expect(res.status).toBe(400);
+    expect(boostCampaignMock).not.toHaveBeenCalled();
+    expect(await res.json()).toMatchObject({ entitledCount: 3, remainingIncluded: 0 });
+  });
+
+  it("the route's charge decision and quoteCampaignBoost's price AGREE for the same inputs", async () => {
+    const { quoteCampaignBoost } = await import("@/lib/plan/boosted-campaigns");
+
+    requireCreatorWithPlanMock.mockResolvedValue(asSession("MAX")); // 3 included
+    findManyMock.mockResolvedValue([{ id: "b1" }, { id: "b2" }]); // 2 already boosted -> 1 remaining
+    boostCampaignMock.mockResolvedValue({ ok: true, chargedCredits: 0 });
+
+    // quoteCampaignBoost says exactly 1 slot remains for 2 already active...
+    expect(quoteCampaignBoost("MAX", 2).remainingIncluded).toBe(1);
+
+    // ...and the route must allow exactly 1 and refuse 2, the SAME boundary.
+    const withinRemaining = await POST(postReq({ boostIds: ["c3"] }));
+    expect(withinRemaining.status).toBe(200);
+
+    findManyMock.mockResolvedValue([{ id: "b1" }, { id: "b2" }]);
+    const beyondRemaining = await POST(postReq({ boostIds: ["c3", "c4"] }));
+    expect(beyondRemaining.status).toBe(400);
+    expect(await beyondRemaining.json()).toMatchObject({ remainingIncluded: 1 });
   });
 });

@@ -1,6 +1,11 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { NextRequest } from "next/server";
 import { hashInviteToken } from "@/lib/va/invite-token";
+import {
+  activeTrialPlanFields,
+  ENTITLED_PLAN_FIELDS,
+  ENTITLED_PRO_PLAN_FIELDS,
+} from "@/lib/va/__tests__/fixtures/managed-fulfilment";
 
 const mockRequireSession = vi.hoisted(() => vi.fn());
 const mockEnqueue = vi.hoisted(() =>
@@ -339,6 +344,49 @@ describe("POST /api/ultra/va-invites", () => {
       acceptedAt: null,
       expiresAt: { gt: expect.any(Date) },
     });
+  });
+});
+
+describe("ENTITLEMENT — trial vs paid (site: requireUltraCreator)", () => {
+  it("a user on an ACTIVE TRIAL is refused a VA (a trial would give away real human labour)", async () => {
+    mockPrisma.user.findUnique.mockResolvedValue({
+      ...activeTrialPlanFields(),
+      name: "Trial Creator",
+      email: "trial@test.com",
+    });
+    const res = await POST(postReq({ email: "va@test.com" }));
+    expect(res.status).toBe(403);
+    expect(mockPrisma.vaInvite.create).not.toHaveBeenCalled();
+  });
+
+  it("a genuinely paid MAX user is still admitted (control)", async () => {
+    mockPrisma.user.findUnique.mockResolvedValue({
+      ...ENTITLED_PLAN_FIELDS,
+      name: "Creator",
+      email: "c@test.com",
+    });
+    mockPrisma.vaInvite.create.mockResolvedValue({
+      id: "inv1",
+      vaEmail: "va@test.com",
+      expiresAt: new Date("2026-07-15"),
+    });
+    const res = await POST(postReq({ email: "va@test.com" }));
+    expect(res.status).toBe(200);
+  });
+
+  it("a genuinely paid PRO user is still admitted (control)", async () => {
+    mockPrisma.user.findUnique.mockResolvedValue({
+      ...ENTITLED_PRO_PLAN_FIELDS,
+      name: "Creator",
+      email: "c@test.com",
+    });
+    mockPrisma.vaInvite.create.mockResolvedValue({
+      id: "inv1",
+      vaEmail: "va@test.com",
+      expiresAt: new Date("2026-07-15"),
+    });
+    const res = await POST(postReq({ email: "va@test.com" }));
+    expect(res.status).toBe(200);
   });
 });
 

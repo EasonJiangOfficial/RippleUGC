@@ -13,9 +13,29 @@ import {
   emitRecomputedPostStatus,
   type RecomputeOutcome,
 } from "@/lib/posts/recompute-status";
+import {
+  refuseAdminControlledCampaignWrite,
+  adminControlledCampaignWriteResponse,
+} from "@/lib/connected-account/campaign-bind-guard";
 
 const patchSchema = z.object({
-  campaignId: z.string().optional(),
+  /**
+   * `null` DETACHES. `""` IS A 400, NOT A DETACH.
+   *
+   * This was `z.string().optional()`, so `{"campaignId":""}` parsed clean, fell
+   * past the `if (campaignId)` ownership branch as though no campaign had been
+   * supplied, and then `campaignId || null` wrote NULL — a self-serve detach of
+   * an account an admin had bound to a BOOSTED campaign, with no ownership
+   * check and no connect-mode check on the way through. An empty string is a
+   * malformed campaign id, not the absence of one, and a money invariant must
+   * never be reachable through a hole in a validator.
+   *
+   * `.nullable()` is the other half: the accounts page sends an explicit
+   * `null` to detach (components/accounts/AccountsContent.tsx sends
+   * `campaignId || null`), which the old schema REJECTED with a 400. So the
+   * documented way to detach was broken and the undocumented one worked.
+   */
+  campaignId: z.string().min(1).nullable().optional(),
   // Manual @handle override — needed for TikTok-via-PFM because PFM's
   // SocialAccountDto exposes `username` as TikTok's *display_name*, not the
   // @handle (TikTok's `username` field requires the `user.info.profile`
@@ -48,6 +68,20 @@ export async function PATCH(req: NextRequest, { params }: Params) {
   });
   if (!account) {
     return NextResponse.json({ error: "Not found" }, { status: 404 });
+  }
+
+  // ─── THE BOOSTED INVARIANT — BOTH ENDS OF THE MOVE ────────────────────────
+  // A boosted campaign's posting account is bound by an ADMIN and is not the
+  // creator's to re-point (lib/connected-account/admin-connect-policy.ts).
+  // Checked here through the ONE shared guard every write path routes through,
+  // and given BOTH campaign ids because the reported damage was a DETACH —
+  // which has no target campaign at all, so a target-only check sees nothing.
+  if (campaignId !== undefined) {
+    const refusal = await refuseAdminControlledCampaignWrite([
+      account.campaignId,
+      campaignId,
+    ]);
+    if (refusal) return adminControlledCampaignWriteResponse(refusal);
   }
 
   // Verify the campaign belongs to this user (if setting one)
@@ -95,7 +129,9 @@ export async function PATCH(req: NextRequest, { params }: Params) {
   const updated = await prisma.connectedAccount.update({
     where: { id },
     data: {
-      ...(campaignId !== undefined ? { campaignId: campaignId || null } : {}),
+      // `?? null`, not `|| null`: "" can no longer reach here (the schema 400s
+      // it), and `??` says what this actually means — an explicit null detaches.
+      ...(campaignId !== undefined ? { campaignId: campaignId ?? null } : {}),
       ...(username !== undefined ? { username } : {}),
     },
     select: {
@@ -132,11 +168,21 @@ export async function DELETE(
       username: true,
       provider: true,
       providerAccountId: true,
+      campaignId: true,
     },
   });
   if (!account) {
     return NextResponse.json({ error: "Not found" }, { status: 404 });
   }
+
+  // ─── THE BOOSTED INVARIANT ────────────────────────────────────────────────
+  // Deleting the account is a detach with extra steps: the row is HARD-deleted
+  // below, so an admin-bound boosted campaign silently loses the account it
+  // posts from and the admin board keeps reading "Live". Same shared guard as
+  // PATCH — a creator who wants this account off a boosted campaign goes
+  // through support, which is what the refusal says.
+  const refusal = await refuseAdminControlledCampaignWrite([account.campaignId]);
+  if (refusal) return adminControlledCampaignWriteResponse(refusal);
 
   // Propagate to Post for Me so they release the underlying auth on their
   // side. We AWAIT this (with a tight timeout below) before hard-deleting

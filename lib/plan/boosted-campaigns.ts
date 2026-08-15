@@ -98,6 +98,41 @@ export type CampaignFulfilment =
   (typeof CAMPAIGN_FULFILMENT)[keyof typeof CAMPAIGN_FULFILMENT];
 
 /**
+ * ⛳ THE CUSTOMER-FACING BENEFIT COPY FOR "BOOSTED" — ONE PLACE, so every
+ * screen that offers or prices a boost (the slot picker, the fulfilment
+ * choice, `BoostCampaignPanel`, …) says the SAME true thing instead of each
+ * inventing its own.
+ *
+ * Owner, verbatim: "make sure people understand that a boosted campaign
+ * allows them to auto-post and auto-warm up when they try to upgrade to a
+ * boosted campaign across all the different screens." A price with no
+ * benefit next to it reads as a tax — this exists so the benefit is never
+ * missing.
+ *
+ * ⚠️ GROUNDED IN THIS FILE'S OWN HEADER (read it before editing either
+ * string) — both traps below have bitten this repo before:
+ *   · BOOSTED is a HUMAN partner operation ("warms up... and posts by
+ *     hand"), never software automation. From the CUSTOMER's side it is
+ *     hands-off, which is the honest thing to say — "automatic"/"bot" is
+ *     not, and would misrepresent what they're paying for.
+ *   · Never say "auto warmup" / "autoWarmup" — that name belongs to the
+ *     DELETED in-app warmup product (`lib/posts/warmup-gate.ts`'s
+ *     tombstone). Reusing it re-promises a product that no longer exists.
+ *   · No internal vocabulary ("partner rail", "phone farm", "fulfilment") —
+ *     those are our words, not the customer's. "The Ripple team" is the
+ *     established customer-facing term for the same partner operation (see
+ *     `ADMIN_CONTROLLED_CONNECT_MESSAGE`, lib/connected-account/admin-connect-policy.ts).
+ *     This module still MUST NOT name the vendor — see the header above.
+ */
+export const BOOSTED_BENEFIT_HEADLINE =
+  "The Ripple team warms your accounts up and posts for you.";
+
+export const BOOSTED_BENEFIT_POINTS = [
+  "Posting is handled for you — nothing to schedule or publish yourself.",
+  "Your connected accounts are warmed up before they post.",
+] as const;
+
+/**
  * What the partner charges the OWNER for ONE boosted campaign, per MONTH.
  *
  * A recurring cost, not a setup fee — which is why an abandoned boosted campaign

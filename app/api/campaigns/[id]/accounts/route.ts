@@ -19,6 +19,10 @@ import {
   ADMIN_CONTROLLED_CONNECT_MESSAGE,
   isAdminControlledConnect,
 } from "@/lib/connected-account/admin-connect-policy";
+import {
+  refuseAdminControlledCampaignWrite,
+  adminControlledCampaignWriteResponse,
+} from "@/lib/connected-account/campaign-bind-guard";
 
 const schema = z.object({
   accountId: z.string().min(1),
@@ -83,6 +87,20 @@ async function postHandler(req: NextRequest, { params }: Params) {
   if (!account) {
     return NextResponse.json({ error: "Account not found" }, { status: 404 });
   }
+
+  // ─── THE OTHER END OF THE MOVE ────────────────────────────────────────────
+  // The check above asks about the campaign being attached TO. That is half a
+  // check: an account currently bound to a BOOSTED campaign could be moved OFF
+  // it onto a NORMAL one and the target-only test waved it through — the same
+  // detach the report found on PATCH /api/accounts/[id], reached by a different
+  // door. Routed through the shared guard so both doors ask one question.
+  //
+  // No extra round-trip in the ordinary case: attaching an ORPHAN passes an
+  // empty id list and the guard returns without querying at all.
+  const originRefusal = await refuseAdminControlledCampaignWrite([
+    account.campaignId,
+  ]);
+  if (originRefusal) return adminControlledCampaignWriteResponse(originRefusal);
 
   // Enforce 1 account per platform per campaign
   const existingSamePlatform = await prisma.connectedAccount.findFirst({
