@@ -1993,10 +1993,44 @@ export function buildAskUserPrompt(
     sections.push(
       `User-provided videos (from links pasted in the question):\n\n${userVideoBlocks.join("\n\n")}`,
     );
+    // Owner 2026-08-14: "if the person puts in a link and they say something
+    // about getting script or transcript it should know to activate it still
+    // and get the transcript."
+    //
+    // The transcript was ALREADY here — every pasted link is transcribed and
+    // its text lands in the block above as `transcript:`. What was missing is
+    // the INSTRUCTION. `aspect` has been computed by classifyAskEntityIntent
+    // since it was written and had ZERO consumers anywhere in the codebase:
+    // the agent was handed the script and never told to hand it back, so
+    // under a research-agent prompt ("ground, cite, analyse") it summarised
+    // the video instead of quoting it. This is that missing wire.
+    if (classifyAskEntityIntent(question).aspect === "script") {
+      sections.push(ASK_VERBATIM_SCRIPT_NOTE);
+    }
   }
   sections.push(`Question: ${question}`);
   return sections.join("\n\n");
 }
+
+/**
+ * Threaded in when the question asks for a SCRIPT/TRANSCRIPT and at least one
+ * pasted link resolved — see {@link buildAskUserPrompt}.
+ *
+ * Deliberately says "already transcribed": without it the model treats a
+ * request for a script as a request to WRITE one, and invents a script in the
+ * style of the video rather than returning what was actually said. It also
+ * forbids paraphrase, because a near-miss transcript is worse than none — the
+ * user is going to reuse these words as a real script.
+ */
+export const ASK_VERBATIM_SCRIPT_NOTE = [
+  "The user is asking for the SCRIPT/TRANSCRIPT of the video(s) they linked.",
+  "Those videos have ALREADY been transcribed — the spoken words are in the",
+  "`transcript:` field of each User-provided video above. Return that text",
+  "VERBATIM, as the body of your answer. Do not summarise it, do not",
+  "paraphrase it, and do not write a NEW script in its style. If a video's",
+  "transcript is empty or missing, say so plainly for that video rather than",
+  "inventing one. Any analysis the user also asked for goes AFTER the script.",
+].join(" ");
 
 /**
  * The grounded "no corpus hits" answer. No longer wired into
