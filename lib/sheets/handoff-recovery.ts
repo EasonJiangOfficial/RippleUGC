@@ -166,7 +166,7 @@ export interface HandoffRecoveryResult {
    * ran (including one with nothing to do).
    */
   blocked: null | {
-    kind: "NOT_CONFIGURED" | "AUTH" | "NOT_FOUND" | "TRANSIENT";
+    kind: "NOT_CONFIGURED" | "AUTH" | "NOT_FOUND" | "TRANSIENT" | "SCHEMA_MISMATCH";
     error: string;
     missing: readonly string[];
   };

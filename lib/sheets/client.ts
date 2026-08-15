@@ -36,7 +36,17 @@ export type SheetsFailureKind =
   /** The spreadsheet or tab does not exist, or we lack access to it. */
   | "NOT_FOUND"
   /** Anything else: 5xx, rate limit, timeout, network. Retryable. */
-  | "TRANSIENT";
+  | "TRANSIENT"
+  /**
+   * The live sheet's header row no longer matches the columns this code
+   * expects at their expected positions (owner reordered/renamed/deleted a
+   * column). NOT retryable — an operator must reconcile the sheet or the code.
+   * See `findHandoffSheetHeaderMismatch` in ./handoff-writer.ts. Refusing here
+   * is what makes "column indices stay derived from the header, never a
+   * literal" an ENFORCED property instead of a comment: a drifted header fails
+   * loudly instead of silently writing a value under the wrong heading.
+   */
+  | "SCHEMA_MISMATCH";
 
 export type SheetsResult<T> =
   | { readonly ok: true; readonly value: T }

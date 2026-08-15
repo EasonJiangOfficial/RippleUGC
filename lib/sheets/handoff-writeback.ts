@@ -18,16 +18,35 @@
  *   • and the planner/finances pages showed a post that had been live for days
  *     as still "scheduled".
  *
- * This sweep is the missing half. It reads the staff-filled "Posted at (UTC)"
- * column back off the Sheet and settles the row through the SAME helpers the
- * ordinary publish path uses, so a staff-published post is indistinguishable
- * from an auto-published one everywhere downstream.
+ * This sweep is the missing half. It reads the owner's existing `post_link`
+ * column (L) back off the Sheet — non-blank IS the published signal — and
+ * settles the row through the SAME helpers the ordinary publish path uses, so
+ * a staff-published post is indistinguishable from an auto-published one
+ * everywhere downstream.
  *
- * ═══ WHAT STAFF MUST ADD TO THE SHEET ══════════════════════════════════════
- * Two columns, APPENDED to the right of the ten Ripple writes — K and L. See
- * `HANDOFF_SHEET_STAFF_COLUMNS` in ./handoff-writer.ts for why they can never
- * be inserted anywhere earlier (columns A and C are the recovery sweep's
- * identity key, computed as a LETTER range).
+ * ═══ 2026-08-14: REMAPPED ONTO THE OWNER'S EXISTING SHEET ══════════════════
+ * The owner's sheet has no cell a staff member types an exact publish TIME
+ * into — `status` (K) is a free-text workflow label with no known fixed
+ * vocabulary to trust, and `post_link` (L) is a URL, not a timestamp. So the
+ * signal and the timestamp are now two DIFFERENT things:
+ *
+ *   • THE SIGNAL: `post_link` non-blank. Staff pasting the real permalink is
+ *     strictly stronger evidence than a status word, and it doubles as the
+ *     source `parseStaffPostUrls` extracts a platform post id from — no sheet
+ *     change was needed for this.
+ *   • THE TIMESTAMP: `publishedAt = new Date(now)` — the instant THIS SWEEP
+ *     TICK observed the signal, not a value staff typed. Nothing in the sheet
+ *     carries the real publish moment, so this is the smallest thing that (a)
+ *     needs zero changes to the owner's sheet and (b) is a genuine
+ *     measurement, not an invention — accurate to within one sweep interval
+ *     (60s), which `WRITEBACK_OVERDUE_MS` below already treats as the
+ *     tolerance for "how promptly does this have to happen" elsewhere in this
+ *     module. If exact-to-the-minute publish times ever matter, the smallest
+ *     addition is a staff-filled timestamp column — this sweep does not need
+ *     one to close the loop correctly.
+ *
+ * See `HANDOFF_SHEET_HEADER_ROW` in ./handoff-writer.ts for the full column
+ * map and per-column ownership (which columns Ripple may never write).
  *
  * ═══ IDEMPOTENCY — THE SWEEP RUNS EVERY 60 SECONDS ═════════════════════════
  * The "posted" cell is still there on the next tick, and the tick after that,
@@ -90,7 +109,7 @@ const ALERT_SAMPLE_IDS = 20;
 
 /**
  * How far past its scheduled slot a SHEET_WRITTEN row may sit with an EMPTY
- * "Posted at" before it is reported as overdue.
+ * `post_link` before it is reported as overdue.
  *
  * Not a correctness knob — nothing is written on this timer, it only decides
  * when silence becomes a WARN. 6h is deliberately generous: staff publish in
@@ -99,28 +118,6 @@ const ALERT_SAMPLE_IDS = 20;
  * or "it went out and nobody filled the column", and both need the same human.
  */
 export const WRITEBACK_OVERDUE_MS = 6 * 60 * 60 * 1000;
-
-/**
- * How far in the FUTURE a staff-typed "Posted at" may be before it is refused.
- *
- * A post cannot have been published later than now. The tolerance exists only
- * for clock skew and for the staff member who types the time they are ABOUT to
- * post at; a value beyond it is a typo (the classic being next year's date), and
- * a typo must never become a `publishedAt` that freezes an earnings window in
- * the future.
- */
-export const POSTED_AT_FUTURE_TOLERANCE_MS = 6 * 60 * 60 * 1000;
-
-/**
- * How far BEFORE the post's scheduled slot a staff-typed "Posted at" may be.
- *
- * Staff sometimes publish early, and a timezone mix-up shifts a value by hours,
- * so this cannot be zero. Seven days is wide enough to swallow both and narrow
- * enough that a wrong YEAR, a wrong month, or a Sheets serial read against the
- * wrong epoch lands outside it and is refused rather than silently backdating a
- * post's earnings.
- */
-export const POSTED_AT_EARLY_TOLERANCE_MS = 7 * 24 * 60 * 60 * 1000;
 
 /**
  * The ONLY parent statuses a write-back may settle onto.
@@ -164,135 +161,12 @@ const SETTLEABLE_POST_STATUSES = new Set<string>([
  */
 const MINTABLE_PLATFORMS = new Set<string>(["TIKTOK", "YOUTUBE", "FACEBOOK"]);
 
-/**
- * Days between the Google Sheets / Excel serial-date epoch (1899-12-30) and the
- * Unix epoch. Serial 25569 IS 1970-01-01.
- */
-const SHEETS_SERIAL_UNIX_EPOCH = 25569;
-const MS_PER_DAY = 86_400_000;
-
-// ─── "Posted at (UTC)" ───────────────────────────────────────────────────────
-
-/** What a staff-typed "Posted at" cell turned out to be. */
-export type StaffPostedAt =
-  /** The cell is empty — staff have NOT said this post went out. Not an error. */
-  | { readonly kind: "BLANK" }
-  | { readonly kind: "OK"; readonly at: Date }
-  /** Present but untrustworthy. `reason` is quoted verbatim into the alert. */
-  | { readonly kind: "REJECTED"; readonly reason: string };
-
-/**
- * Turn one staff-typed cell into a trustworthy instant, or refuse it.
- *
- * ═══ WHY THIS IS NOT `new Date(cell)` ══════════════════════════════════════
- * `new Date("2026-08-01 14:32")` parses as LOCAL time — on a Railway container
- * that is UTC, on a developer's laptop it is not, so the same sheet would
- * produce different `publishedAt` values in different environments. Worse,
- * `new Date("posted!")` is `Invalid Date`, whose `.getTime()` is `NaN`, which
- * compares FALSE against every bound — so a naive range check lets garbage
- * through rather than catching it.
- *
- * ═══ THE TWO SHAPES A REAL SHEET PRODUCES ══════════════════════════════════
- * 1. A NUMBER. This is the common case and it surprises people: the sheet is
- *    read with `valueRenderOption=UNFORMATTED_VALUE`, so a cell Sheets has
- *    typed as a date comes back as its SERIAL (days since 1899-12-30), not as
- *    the text the human typed. Read as UTC, which is what the column header
- *    instructs; a sheet whose display timezone is not UTC therefore shifts the
- *    recorded minute, and the range check below is what bounds the damage.
- * 2. TEXT, when the cell is formatted as plain text. Accepted ONLY in ISO
- *    order (`YYYY-MM-DD`, optional time, optional offset). `8/1/2026` is
- *    REFUSED on purpose: it is 1 August to half the world and 8 January to the
- *    other half, and there is no way to tell which human typed it.
- *
- * Anything else — "yes", "TRUE", "posted", a stray apostrophe — is REJECTED
- * and alerted. It is never silently coerced into `now`.
- */
-export function parseStaffPostedAt(
-  raw: string,
-  bounds: { scheduledAt: Date; now: number },
-): StaffPostedAt {
-  const cell = raw.trim();
-  if (cell.length === 0) return { kind: "BLANK" };
-
-  const at = interpretPostedAtCell(cell);
-  if (!at) {
-    return {
-      kind: "REJECTED",
-      reason:
-        `"Posted at (UTC)" is ${JSON.stringify(cell)}, which is not a date this ` +
-        `sweep will trust. Use ISO order — 2026-08-01, 2026-08-01 14:32, or ` +
-        `2026-08-01T14:32:00Z — or let Sheets format the cell as a date. ` +
-        `Day/month-ambiguous formats like 8/1/2026 are refused on purpose.`,
-    };
-  }
-
-  const earliest = bounds.scheduledAt.getTime() - POSTED_AT_EARLY_TOLERANCE_MS;
-  const latest = bounds.now + POSTED_AT_FUTURE_TOLERANCE_MS;
-  if (at.getTime() < earliest || at.getTime() > latest) {
-    return {
-      kind: "REJECTED",
-      reason:
-        `"Posted at (UTC)" reads ${at.toISOString()}, which is outside the ` +
-        `window this post could have been published in ` +
-        `(${new Date(earliest).toISOString()} … ${new Date(latest).toISOString()}, ` +
-        `derived from its ${bounds.scheduledAt.toISOString()} slot). That is a ` +
-        `typo or a wrong-epoch/wrong-timezone value, and writing it would ` +
-        `back- or forward-date the post's earnings window.`,
-    };
-  }
-  return { kind: "OK", at };
-}
-
-/** ISO-ORDER text only. Deliberately narrow — see {@link parseStaffPostedAt}. */
-const ISO_ORDER_RE =
-  /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2}))?(?:\.(\d{1,3}))?\s*(Z|z|[+-]\d{2}:?\d{2})?)?$/;
-
-/** The shape decoding half of {@link parseStaffPostedAt}. Null = untrustworthy. */
-function interpretPostedAtCell(cell: string): Date | null {
-  // ── Shape 1: a Sheets serial date. ──
-  if (/^\d+(\.\d+)?$/.test(cell)) {
-    const serial = Number(cell);
-    // Serial 1 is 1899-12-31 and 100000 is year 2173. Outside that it is not a
-    // date at all — most likely a pasted view count or an order number.
-    if (!Number.isFinite(serial) || serial < 1 || serial > 100_000) return null;
-    return new Date(Math.round((serial - SHEETS_SERIAL_UNIX_EPOCH) * MS_PER_DAY));
-  }
-
-  // ── Shape 2: ISO-order text. ──
-  const m = ISO_ORDER_RE.exec(cell);
-  if (!m) return null;
-  const [, y, mo, d, hh, mm, ss, ms, zone] = m;
-  // A bare date, or a date-time with NO offset, is read as UTC — the column is
-  // headed "(UTC)" and that instruction is the only disambiguator that exists.
-  const offsetSuffix = zone && zone.toUpperCase() !== "Z" ? zone : "Z";
-  const normalized =
-    `${y}-${mo}-${d}T${hh ?? "00"}:${mm ?? "00"}:${ss ?? "00"}` +
-    `.${(ms ?? "0").padEnd(3, "0")}${normalizeOffset(offsetSuffix)}`;
-  const parsed = Date.parse(normalized);
-  if (Number.isNaN(parsed)) return null;
-  // `Date.parse` accepts out-of-range components by rolling them over
-  // (2026-02-31 becomes 3 March). A rolled-over date is a typo, not a date, so
-  // round-trip the calendar fields and refuse any that moved.
-  const back = new Date(parsed);
-  if (
-    back.getUTCFullYear() !== Number(y) ||
-    back.getUTCMonth() + 1 !== Number(mo) ||
-    back.getUTCDate() !== Number(d)
-  ) {
-    // A non-UTC offset legitimately shifts the calendar day, so only refuse the
-    // rollover when we read the value as UTC.
-    if (offsetSuffix === "Z") return null;
-  }
-  return back;
-}
-
-/** `+0200` / `+02:00` / `Z` -> a form `Date.parse` accepts. */
-function normalizeOffset(zone: string): string {
-  if (zone.toUpperCase() === "Z") return "Z";
-  return zone.includes(":") ? zone : `${zone.slice(0, 3)}:${zone.slice(3)}`;
-}
-
-// ─── "Post URLs" ─────────────────────────────────────────────────────────────
+// ─── "post_link" — the published signal AND the URL source ─────────────────
+//
+// ⚠️ NO DATE-PARSING SECTION LIVES HERE ANYMORE (removed 2026-08-14). The
+// owner's sheet has no staff-typed timestamp cell to validate — see the
+// module docblock's "REMAPPED ONTO THE OWNER'S EXISTING SHEET" section for
+// where the publish TIME now comes from instead (the sweep's own clock).
 
 /** One permalink a staff member pasted, decoded as far as it can be. */
 export interface ParsedStaffPostUrl {
@@ -305,13 +179,18 @@ export interface ParsedStaffPostUrl {
 }
 
 /**
- * Decode the free-text "Post URLs" cell.
+ * Decode the free-text `post_link` cell.
  *
- * OPTIONAL BY DESIGN — an empty cell never blocks a settle, it only costs the
- * post its platform id. What is NOT optional is refusing to guess: a token that
- * is not an absolute http(s) URL, or is on a host we do not publish to, is
- * dropped rather than stored, because a `platformPostId` is a key other systems
- * join on and a wrong one is worse than a missing one.
+ * The cell being NON-BLANK is the published signal (checked by the caller,
+ * before this ever runs) — this function's job is narrower: pull a
+ * `platformPostId` out of whatever staff pasted, WHEN it is confidently
+ * extractable, and never otherwise. A permalink that fails to parse, or text
+ * that carries no id at all, still lets the settle proceed with NO id — this
+ * function only decides what the URL is worth, never whether the row counts as
+ * published. What is NOT optional is refusing to guess: a token that is not an
+ * absolute http(s) URL, or is on a host we do not publish to, is dropped rather
+ * than stored, because a `platformPostId` is a key other systems join on and a
+ * wrong one is worse than a missing one.
  */
 export function parseStaffPostUrls(raw: string): ParsedStaffPostUrl[] {
   const out: ParsedStaffPostUrl[] = [];
@@ -408,8 +287,10 @@ export interface WritebackTarget {
  * that it CANNOT be decided and assign nothing.
  *
  * A post can hold two accounts on the SAME platform (that is why the sheet's
- * "Platforms" column carries `platform (@username)` per target). Two IG URLs
- * and two IG targets in a free-text cell have no reliable ordering, and putting
+ * `platform` / `account_handle` cells carry one entry per target, joined
+ * `", "`-separated in parallel — see `uniqueSortedHandoffTargets` in
+ * ./handoff-writer.ts). Two IG URLs and two IG targets in a free-text cell
+ * have no reliable ordering, and putting
  * account A's post id on account B's target would attribute A's views and
  * earnings to B. So the rule is unambiguity or nothing:
  *
@@ -469,7 +350,7 @@ export interface HandoffWritebackResult {
   scanned: number;
   /** Rows settled: targets published, parent recomputed, marker terminal. */
   settled: number;
-  /** Rows whose "Posted at" is still blank — staff have not published yet. */
+  /** Rows whose `post_link` is still blank — staff have not published yet. */
   awaitingStaff: number;
   /** Rows whose identity key is not in the sheet at all (row deleted/edited). */
   missingFromSheet: number;
@@ -479,7 +360,7 @@ export interface HandoffWritebackResult {
   overdue: number;
   /** Why the sweep could not even try. `null` on a tick that ran. */
   blocked: null | {
-    kind: "NOT_CONFIGURED" | "AUTH" | "NOT_FOUND" | "TRANSIENT";
+    kind: "NOT_CONFIGURED" | "AUTH" | "NOT_FOUND" | "TRANSIENT" | "SCHEMA_MISMATCH";
     error: string;
     missing: readonly string[];
   };
@@ -599,7 +480,7 @@ export async function syncStaffPublishedHandoffs(
       result.missingFromSheet += 1;
       continue;
     }
-    if (row.postedAt.length === 0) {
+    if (row.postLink.length === 0) {
       result.awaitingStaff += 1;
       continue;
     }
@@ -669,21 +550,15 @@ async function settleOneStaffPublishedPost(
   row: HandoffSheetStaffRow,
   now: number,
 ): Promise<{ settled: true } | { settled: false; reason: string }> {
-  const postedAt = parseStaffPostedAt(row.postedAt, {
-    scheduledAt: post.scheduledAt,
-    now,
-  });
-  if (postedAt.kind === "BLANK") {
-    // Unreachable — the caller checked. Kept because "blank" must never fall
-    // through to a settle if this function is ever called from somewhere else.
-    return { settled: false, reason: `sheet row ${row.rowNumber} has no posted-at` };
+  if (row.postLink.trim().length === 0) {
+    // Unreachable — the caller checked. Kept so a blank post_link can never
+    // fall through to a settle if this function is ever called from elsewhere.
+    return { settled: false, reason: `sheet row ${row.rowNumber} has no post_link` };
   }
-  if (postedAt.kind === "REJECTED") {
-    return {
-      settled: false,
-      reason: `sheet row ${row.rowNumber}: ${postedAt.reason}`,
-    };
-  }
+  // THE TIMESTAMP: the instant THIS TICK observed the signal, not a value
+  // staff typed — the owner's sheet has no such cell. See the module
+  // docblock's "REMAPPED ONTO THE OWNER'S EXISTING SHEET" section.
+  const publishedAt = new Date(now);
 
   if (!SETTLEABLE_POST_STATUSES.has(post.status)) {
     return {
@@ -712,7 +587,7 @@ async function settleOneStaffPublishedPost(
     };
   }
 
-  const assigned = assignStaffPostUrls(targets, parseStaffPostUrls(row.postUrls));
+  const assigned = assignStaffPostUrls(targets, parseStaffPostUrls(row.postLink));
 
   // ── 1. The targets. Same columns the worker's success path writes. ────────
   const claimed: { target: WritebackTarget; url: ParsedStaffPostUrl | undefined }[] = [];
@@ -725,7 +600,7 @@ async function settleOneStaffPublishedPost(
       where: { id: target.id, status: "SCHEDULED" },
       data: {
         status: "PUBLISHED",
-        publishedAt: postedAt.at,
+        publishedAt,
         // `providerPostId` stays NULL on purpose, and it is load-bearing TWICE.
         // (a) The stuck-PUBLISHING recovery sweep resolves rows by asking
         //     Post-for-Me about that id; a fabricated one sends it looking for a
@@ -773,7 +648,7 @@ async function settleOneStaffPublishedPost(
         // we have nothing better than "unknown" and a wrong caption is worse.
         caption: null,
         mediaUrl: null,
-        postedAt: postedAt.at,
+        postedAt: publishedAt,
       });
       minted += 1;
     } catch (err) {
@@ -796,7 +671,7 @@ async function settleOneStaffPublishedPost(
           scheduledPostId: post.id,
           level: "INFO",
           message:
-            `Published at ${postedAt.at.toISOString()} — confirmed from the ` +
+            `Published at ${publishedAt.toISOString()} — confirmed from the ` +
             `scheduling queue and recorded against ${claimed.length} account(s)` +
             (minted > 0 ? `, ${minted} now tracked for views and earnings` : "") +
             `.`,
@@ -963,7 +838,7 @@ async function alertWritebackOverdue(
   const hours = Math.round(WRITEBACK_OVERDUE_MS / (60 * 60 * 1000));
   console.warn(
     `[sheet-handoff-writeback] ${result.overdue} post(s) have sat in the staff Sheet ` +
-      `more than ${hours}h past their scheduled time with no "Posted at (UTC)" filled in. ` +
+      `more than ${hours}h past their scheduled time with no "post_link" filled in. ` +
       `Sample (${sampleIds.length} of ${result.overdue}): ${sampleIds.join(", ")}`,
   );
   await recordAlert({
@@ -972,7 +847,7 @@ async function alertWritebackOverdue(
     code: ALERT_CODES.SHEET_WRITEBACK_OVERDUE,
     message:
       `${result.overdue} scheduled post(s) are in the staff Sheet more than ${hours}h past ` +
-      `their slot with the "Posted at (UTC)" column still empty. Either they were never ` +
+      `their slot with the "post_link" column still empty. Either they were never ` +
       `published — the creator's post is late and spec Q10 means the creator has not been ` +
       `told — or they WERE published and nobody filled the column, in which case Ripple ` +
       `will never mark them live and they will never earn. Both need the same human.`,

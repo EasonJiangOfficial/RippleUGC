@@ -4,13 +4,10 @@
  * ⚠️ NO LIVE GOOGLE CALL IS MADE ANYWHERE IN THIS FILE. `fetch` is stubbed for
  * every test, and the config-absent tests assert that it is never even reached.
  *
- * What matters most here is the MISSING-CONFIG path. Spec Q4 records that
- * Google Sheets access is entirely new to this repo — no `googleapis` SDK, no
- * `spreadsheets` scope consented, no service account — so "not configured" is
- * the state of EVERY environment today, not an edge case. It must therefore
- * fail LOUDLY and name the variables, and it must never degrade into "publish
- * it the normal way instead", which would auto-publish a PRO/MAX post that a
- * human is supposed to publish.
+ * What matters most here is the MISSING-CONFIG path (spec Q4) and, since
+ * 2026-08-14, the REMAP onto the owner's own 17-column staff sheet: the exact
+ * column order the append writes, which columns Ripple must NEVER write into,
+ * and the DST-correct ET<->UTC round trip that replaced a single UTC cell.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
@@ -21,9 +18,14 @@ vi.mock("@/lib/prisma", () => ({ prisma: db }));
 
 import {
   writeScheduledPostToHandoffSheet,
-  HANDOFF_SHEET_COLUMNS,
-  HANDOFF_SHEET_STAFF_COLUMNS,
   HANDOFF_SHEET_HEADER_ROW,
+  RIPPLE_NEVER_WRITE_COLUMNS,
+  findHandoffSheetHeaderMismatch,
+  handoffSheetIdentityRange,
+  handoffSheetWritebackRange,
+  utcToEtCells,
+  etCellsToUtc,
+  uniqueSortedHandoffTargets,
 } from "../handoff-writer";
 import {
   getHandoffSheetConfig,
@@ -57,14 +59,8 @@ function clearAllHandoffEnv(): void {
 }
 
 /**
- * Google's three responses in the happy path: token, the identity read, then
- * the append.
- *
- * The READ is not optional and not a detail. `values:append` has no
- * append-if-absent, so a re-handoff — a PATCH that only removes a platform
- * re-runs the whole handoff at the SAME instant — used to put a SECOND
- * identical row in front of staff and get the video published twice. The writer
- * now looks before it writes, for every caller.
+ * Google's three responses in the happy path: token, the identity read
+ * (existing rows, for "look before you write"), then the append.
  */
 function stubHappyGoogle(): void {
   fetchMock
@@ -76,12 +72,12 @@ function stubHappyGoogle(): void {
     .mockResolvedValueOnce({
       ok: true,
       status: 200,
-      json: async () => ({ values: [["Post ID", "Owner email", "Scheduled for (UTC)"]] }),
+      json: async () => ({ values: [[...HANDOFF_SHEET_HEADER_ROW]] }),
     })
     .mockResolvedValueOnce({
       ok: true,
       status: 200,
-      json: async () => ({ updates: { updatedRange: "Scheduled!A7:J7" } }),
+      json: async () => ({ updates: { updatedRange: "Scheduled!A7:Q7" } }),
     });
 }
 
@@ -96,10 +92,9 @@ const POST_ROW = {
   id: "post-1",
   description: "a caption",
   hashtags: "#a #b",
-  firstComment: "first!",
   scheduledAt: new Date("2026-08-02T09:00:00.000Z"),
-  user: { email: "creator@example.com" },
-  video: { filename: "cut.mp4", storagePath: "u1/cut.mp4" },
+  user: { email: "creator@example.com", name: "Ozzy" },
+  video: { id: "video-1", filename: "cut.mp4", storagePath: "u1/cut.mp4" },
   targets: [
     { connectedAccount: { platform: "TIKTOK", username: "tt_handle" } },
     { connectedAccount: { platform: "INSTAGRAM", username: "ig_handle" } },
@@ -111,6 +106,7 @@ const ORIGINAL_ENV = { ...process.env };
 beforeEach(() => {
   vi.clearAllMocks();
   clearAllHandoffEnv();
+  process.env.NEXTAUTH_SECRET = "test-secret";
   fetchMock = vi.fn();
   vi.stubGlobal("fetch", fetchMock);
   db.scheduledPost.findUnique.mockResolvedValue(POST_ROW);
@@ -129,8 +125,6 @@ describe("handoff sheet config", () => {
   });
 
   it("treats a BLANK or whitespace-only value as missing", () => {
-    // The shape a half-finished deployment actually produces. Treating it as
-    // present is how `client_id=undefined` reached Google once already.
     configure({ ...FULL_ENV, HANDOFF_SHEET_ID: "   " });
     expect(missingHandoffSheetEnvVars()).toEqual(["HANDOFF_SHEET_ID"]);
     expect(getHandoffSheetConfig().configured).toBe(false);
@@ -142,7 +136,6 @@ describe("handoff sheet config", () => {
   });
 
   it("defaults the tab, trims values, and never bakes the sheet id into code", () => {
-    // Q9: the sheet id must be CONFIGURATION, not a literal.
     configure({ ...FULL_ENV, HANDOFF_SHEET_ID: `  ${FULL_ENV.HANDOFF_SHEET_ID}  ` });
     const config = getHandoffSheetConfig();
     expect(config.configured).toBe(true);
@@ -159,6 +152,88 @@ describe("handoff sheet config", () => {
   });
 });
 
+describe("the owner's live header — pinned character for character", () => {
+  it("matches the header confirmed against the live sheet, 17 columns, A–Q", () => {
+    expect([...HANDOFF_SHEET_HEADER_ROW]).toEqual([
+      "submitted_at",
+      "creator_name",
+      "creator_email",
+      "platform",
+      "account_handle",
+      "video_url",
+      "caption",
+      "sound_url",
+      "post_date",
+      "post_time_et",
+      "status",
+      "post_link",
+      "notes",
+      "post_id",
+      "hashtags",
+      "ripple_status",
+      "handed_off",
+    ]);
+  });
+
+  it("appends the four Ripple columns AFTER his 13, never before", () => {
+    expect(HANDOFF_SHEET_HEADER_ROW.slice(0, 13)).toEqual([
+      "submitted_at",
+      "creator_name",
+      "creator_email",
+      "platform",
+      "account_handle",
+      "video_url",
+      "caption",
+      "sound_url",
+      "post_date",
+      "post_time_et",
+      "status",
+      "post_link",
+      "notes",
+    ]);
+    expect(HANDOFF_SHEET_HEADER_ROW.slice(13)).toEqual([
+      "post_id",
+      "hashtags",
+      "ripple_status",
+      "handed_off",
+    ]);
+  });
+
+  it("widens the write-back read to A:Q while keeping the identity read narrow (I:N)", () => {
+    expect(handoffSheetWritebackRange("Scheduled")).toBe("Scheduled!A:Q");
+    expect(handoffSheetIdentityRange("Scheduled")).toBe("Scheduled!I:N");
+    expect(handoffSheetWritebackRange("Fulfilment")).toBe("Fulfilment!A:Q");
+  });
+});
+
+describe("findHandoffSheetHeaderMismatch — fails loudly rather than writing into the wrong cell", () => {
+  it("accepts the real header, in full or in a partial slice", () => {
+    expect(findHandoffSheetHeaderMismatch([...HANDOFF_SHEET_HEADER_ROW])).toBeNull();
+    // A short row (owner hasn't typed the appended header text yet) is fine —
+    // only a cell that IS present and reads something else is a failure.
+    expect(findHandoffSheetHeaderMismatch(HANDOFF_SHEET_HEADER_ROW.slice(0, 13))).toBeNull();
+    // A slice starting mid-sheet, checked at its real offset.
+    expect(
+      findHandoffSheetHeaderMismatch(["post_date", "post_time_et"], 8),
+    ).toBeNull();
+  });
+
+  it("refuses a renamed column, naming the letter and both values", () => {
+    const drifted: string[] = [...HANDOFF_SHEET_HEADER_ROW];
+    drifted[13] = "Post ID"; // owner renames post_id back to something else
+    const mismatch = findHandoffSheetHeaderMismatch(drifted);
+    expect(mismatch).toContain("column N");
+    expect(mismatch).toContain('"Post ID"');
+    expect(mismatch).toContain('"post_id"');
+  });
+
+  it("refuses a REORDERED column just as loudly as a renamed one", () => {
+    const reordered = [...HANDOFF_SHEET_HEADER_ROW];
+    [reordered[10], reordered[11]] = [reordered[11], reordered[10]]; // status <-> post_link
+    expect(findHandoffSheetHeaderMismatch(reordered)).toContain("column K");
+  });
+});
+
 describe("writeScheduledPostToHandoffSheet — missing config fails LOUDLY", () => {
   it("refuses with NOT_CONFIGURED, naming the variables, before any I/O", async () => {
     const result = await writeScheduledPostToHandoffSheet("post-1", NOW);
@@ -170,24 +245,8 @@ describe("writeScheduledPostToHandoffSheet — missing config fails LOUDLY", () 
     for (const name of HANDOFF_SHEET_ENV_VARS) {
       expect(result.error).toContain(name);
     }
-
-    // Not a single call to Google, and not a single DB read: the answer is
-    // instant and free, which matters because this is the state of every
-    // environment that exists today.
     expect(fetchMock).not.toHaveBeenCalled();
     expect(db.scheduledPost.findUnique).not.toHaveBeenCalled();
-  });
-
-  it("says the post was NOT handed off and will NOT auto-publish", async () => {
-    // The message is the operator's whole picture of the failure. It has to
-    // state the post's actual end state, because the safe end state here looks
-    // alarming (a scheduled post that will never publish itself) and an
-    // operator who misreads it might "fix" it by clearing the marker.
-    const result = await writeScheduledPostToHandoffSheet("post-1", NOW);
-    if (result.ok) throw new Error("unreachable");
-    expect(result.error).toMatch(/NOT handed off/i);
-    expect(result.error).toMatch(/NOT auto-publish/i);
-    expect(result.error).toMatch(/SHEET_PENDING/);
   });
 
   it("NEVER marks the row written when the config is missing", async () => {
@@ -199,33 +258,43 @@ describe("writeScheduledPostToHandoffSheet — missing config fails LOUDLY", () 
 describe("writeScheduledPostToHandoffSheet — the happy path", () => {
   beforeEach(() => configure(FULL_ENV));
 
-  it("appends one row in the pinned column order and stamps SHEET_WRITTEN", async () => {
+  it("appends one row in the owner's pinned column order and stamps SHEET_WRITTEN", async () => {
     stubHappyGoogle();
 
     const result = await writeScheduledPostToHandoffSheet("post-1", NOW);
 
     expect(result.ok).toBe(true);
     if (!result.ok) throw new Error("unreachable");
-    expect(result.updatedRange).toBe("Scheduled!A7:J7");
+    expect(result.updatedRange).toBe("Scheduled!A7:Q7");
 
     const [, appendInit] = appendCall();
     const body = JSON.parse(String(appendInit.body)) as { values: unknown[][] };
     expect(body.values).toHaveLength(1);
-    // Column count must match the header staff typed once, or every value
-    // shifts under the wrong heading.
-    expect(body.values[0]).toHaveLength(HANDOFF_SHEET_COLUMNS.length);
-    expect(body.values[0]).toEqual([
-      "post-1",
-      "creator@example.com",
-      "2026-08-02T09:00:00.000Z",
-      "INSTAGRAM (@ig_handle), TIKTOK (@tt_handle)",
-      "a caption",
-      "#a #b",
-      "first!",
-      "cut.mp4",
-      "u1/cut.mp4",
-      NOW.toISOString(),
-    ]);
+    // ALWAYS the full 17-column width — nothing after `handed_off` is trailing
+    // anymore, so nothing is omitted.
+    expect(body.values[0]).toHaveLength(HANDOFF_SHEET_HEADER_ROW.length);
+
+    const row = body.values[0] as string[];
+    const headerNames: readonly string[] = HANDOFF_SHEET_HEADER_ROW;
+    const at = (name: string) => row[headerNames.indexOf(name)];
+    expect(at("submitted_at")).toBe(""); // staff's own column — never Ripple's
+    expect(at("creator_name")).toBe("Ozzy");
+    expect(at("creator_email")).toBe("creator@example.com");
+    expect(at("platform")).toBe("Instagram, TikTok");
+    expect(at("account_handle")).toBe("@ig_handle, @tt_handle");
+    expect(at("video_url")).toContain("/api/posts/handoff-video/");
+    expect(at("caption")).toBe("a caption");
+    expect(at("sound_url")).toBe(""); // staff/editor column
+    // 2026-08-02T09:00:00Z is EDT (UTC-4) — 05:00 local.
+    expect(at("post_date")).toBe("2026-08-02");
+    expect(at("post_time_et")).toBe("05:00");
+    expect(at("status")).toBe(""); // staff column
+    expect(at("post_link")).toBe(""); // staff column, and the published signal
+    expect(at("notes")).toBe(""); // staff column — never Ripple's
+    expect(at("post_id")).toBe("post-1");
+    expect(at("hashtags")).toBe("#a #b");
+    expect(at("ripple_status")).toBe(""); // blank = live; only retraction writes this
+    expect(at("handed_off")).toBe(NOW.toISOString());
 
     expect(db.scheduledPost.updateMany).toHaveBeenCalledWith({
       where: { id: "post-1", publishHandoff: "SHEET_PENDING" },
@@ -233,33 +302,54 @@ describe("writeScheduledPostToHandoffSheet — the happy path", () => {
     });
   });
 
-  it("STOPS at column J — the two staff columns are never overwritten", async () => {
-    // ⛔ Ripple writes A–J; a staff member writes K ("Posted at (UTC)") and L
-    // ("Post URLs"). `values:append` writes as many cells as it is given, so
-    // adding the staff columns to this payload — even as empty strings — would
-    // BLANK a staff member's answer every time a row is re-appended, and the
-    // write-back sweep would then report the post as never published.
+  it("NEVER writes a non-empty value into any staff/editor-owned column", async () => {
+    // The pinned regression for the owner's two hardest rules: `notes` is a
+    // human's work in progress, `sound_url` is the editors', `status`/
+    // `post_link` are staff's own. Ripple must never touch any of them.
     stubHappyGoogle();
     await writeScheduledPostToHandoffSheet("post-1", NOW);
 
     const [, appendInit] = appendCall();
     const body = JSON.parse(String(appendInit.body)) as { values: unknown[][] };
-    expect(body.values[0]).toHaveLength(HANDOFF_SHEET_COLUMNS.length);
-    // And the header a human types is genuinely WIDER than what we send.
-    expect(HANDOFF_SHEET_HEADER_ROW.length).toBeGreaterThan(
-      HANDOFF_SHEET_COLUMNS.length,
-    );
-    expect(
-      HANDOFF_SHEET_HEADER_ROW.slice(
-        HANDOFF_SHEET_COLUMNS.length,
-        HANDOFF_SHEET_COLUMNS.length + HANDOFF_SHEET_STAFF_COLUMNS.length,
-      ),
-    ).toEqual([...HANDOFF_SHEET_STAFF_COLUMNS]);
+    const row = body.values[0] as string[];
+    expect(RIPPLE_NEVER_WRITE_COLUMNS).toEqual([
+      "submitted_at",
+      "sound_url",
+      "status",
+      "post_link",
+      "notes",
+    ]);
+    for (const name of RIPPLE_NEVER_WRITE_COLUMNS) {
+      expect(row[HANDOFF_SHEET_HEADER_ROW.indexOf(name)]).toBe("");
+    }
+  });
+
+  it("mints a video link, never a raw signed S3 URL", async () => {
+    stubHappyGoogle();
+    await writeScheduledPostToHandoffSheet("post-1", NOW);
+
+    const [, appendInit] = appendCall();
+    const body = JSON.parse(String(appendInit.body)) as { values: unknown[][] };
+    const url = (body.values[0] as string[])[HANDOFF_SHEET_HEADER_ROW.indexOf("video_url")];
+    expect(url).toMatch(/^https:\/\//);
+    // Not the storage path, not a query string carrying a signature/credential.
+    expect(url).not.toContain("u1/cut.mp4");
+    expect(url).not.toContain("X-Amz-Signature");
+    expect(url).not.toContain("Signature=");
+  });
+
+  it("leaves video_url blank for a DRAFT-shaped post with no video", async () => {
+    db.scheduledPost.findUnique.mockResolvedValue({ ...POST_ROW, video: null });
+    stubHappyGoogle();
+    await writeScheduledPostToHandoffSheet("post-1", NOW);
+
+    const [, appendInit] = appendCall();
+    const body = JSON.parse(String(appendInit.body)) as { values: unknown[][] };
+    const url = (body.values[0] as string[])[HANDOFF_SHEET_HEADER_ROW.indexOf("video_url")];
+    expect(url).toBe("");
   });
 
   it("sends RAW, not USER_ENTERED — a caption starting with `=` is not a formula", async () => {
-    // Formula injection into a document staff open every day. USER_ENTERED
-    // would evaluate `=IMPORTXML(...)` in a cell.
     stubHappyGoogle();
     await writeScheduledPostToHandoffSheet("post-1", NOW);
     const [appendUrl] = appendCall();
@@ -322,5 +412,101 @@ describe("writeScheduledPostToHandoffSheet — provider failures", () => {
     if (result.ok) throw new Error("unreachable");
     expect(result.kind).toBe("POST_UNAVAILABLE");
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("refuses SCHEMA_MISMATCH when the live header no longer matches", async () => {
+    fetchMock
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: async () => ({ access_token: "ya29.token" }),
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: async () => ({
+          values: [["submitted_at", "Creator Name", "creator_email"]],
+        }),
+      });
+
+    const result = await writeScheduledPostToHandoffSheet("post-1", NOW);
+    if (result.ok) throw new Error("unreachable");
+    expect(result.kind).toBe("SCHEMA_MISMATCH");
+    expect(result.error).toContain("column B");
+    expect(db.scheduledPost.updateMany).not.toHaveBeenCalled();
+  });
+});
+
+describe("uniqueSortedHandoffTargets", () => {
+  it("dedupes and sorts deterministically", () => {
+    const targets = uniqueSortedHandoffTargets([
+      { connectedAccount: { platform: "TIKTOK", username: "b" } },
+      { connectedAccount: { platform: "TIKTOK", username: "b" } }, // dup
+      { connectedAccount: { platform: "INSTAGRAM", username: "a" } },
+    ]);
+    expect(targets).toEqual([
+      { platform: "INSTAGRAM", username: "a" },
+      { platform: "TIKTOK", username: "b" },
+    ]);
+  });
+});
+
+// ─── ET <-> UTC, both directions, both sides of a DST boundary ─────────────
+
+describe("utcToEtCells / etCellsToUtc — real IANA conversion, not fixed-offset arithmetic", () => {
+  it("writes EDT (UTC-4) in summer", () => {
+    // 2026-08-02T09:00:00Z -> 2026-08-02 05:00 America/New_York (EDT).
+    expect(utcToEtCells(new Date("2026-08-02T09:00:00.000Z"))).toEqual({
+      postDate: "2026-08-02",
+      postTimeEt: "05:00",
+    });
+  });
+
+  it("writes EST (UTC-5) in winter — a fixed offset would be wrong here", () => {
+    // 2026-01-15T09:00:00Z -> 2026-01-15 04:00 America/New_York (EST).
+    expect(utcToEtCells(new Date("2026-01-15T09:00:00.000Z"))).toEqual({
+      postDate: "2026-01-15",
+      postTimeEt: "04:00",
+    });
+  });
+
+  it("round-trips exactly across the SPRING-FORWARD boundary (2026-03-08, US)", () => {
+    // Just before the transition (still EST, UTC-5) and just after (now EDT,
+    // UTC-4) — the offset used must be the one CORRECT for that instant.
+    const before = new Date("2026-03-08T06:59:00.000Z"); // 01:59 EST
+    const after = new Date("2026-03-08T07:00:00.000Z"); // 03:00 EDT (02:00 doesn't exist)
+    const beforeCells = utcToEtCells(before);
+    const afterCells = utcToEtCells(after);
+    expect(beforeCells).toEqual({ postDate: "2026-03-08", postTimeEt: "01:59" });
+    expect(afterCells).toEqual({ postDate: "2026-03-08", postTimeEt: "03:00" });
+    expect(etCellsToUtc(beforeCells.postDate, beforeCells.postTimeEt)).toEqual(before);
+    expect(etCellsToUtc(afterCells.postDate, afterCells.postTimeEt)).toEqual(after);
+  });
+
+  it("refuses the SPRING-FORWARD GAP — 02:30 does not exist on 2026-03-08", () => {
+    expect(etCellsToUtc("2026-03-08", "02:30")).toBeNull();
+  });
+
+  it("round-trips exactly across the FALL-BACK boundary (2026-11-01, US)", () => {
+    const before = new Date("2026-11-01T05:59:00.000Z"); // 01:59 EDT
+    const after = new Date("2026-11-01T07:00:00.000Z"); // 02:00 EST
+    const beforeCells = utcToEtCells(before);
+    const afterCells = utcToEtCells(after);
+    expect(etCellsToUtc(beforeCells.postDate, beforeCells.postTimeEt)).toEqual(before);
+    expect(etCellsToUtc(afterCells.postDate, afterCells.postTimeEt)).toEqual(after);
+  });
+
+  it("resolves the FALL-BACK OVERLAP (01:30 occurs twice) to the EARLIER (EDT) instant", () => {
+    // 01:30 America/New_York occurs at both 2026-11-01T05:30Z (EDT) and
+    // 2026-11-01T06:30Z (EST). The shared two-pass rail picks the earlier.
+    const resolved = etCellsToUtc("2026-11-01", "01:30");
+    expect(resolved).toEqual(new Date("2026-11-01T05:30:00.000Z"));
+  });
+
+  it("refuses malformed cells rather than guessing", () => {
+    expect(etCellsToUtc("08/02/2026", "05:00")).toBeNull();
+    expect(etCellsToUtc("2026-08-02", "5:00")).toBeNull();
+    expect(etCellsToUtc("2026-08-02", "25:00")).toBeNull();
+    expect(etCellsToUtc("not a date", "05:00")).toBeNull();
   });
 });

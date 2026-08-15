@@ -12,12 +12,18 @@
  *
  *   1. The RE-handoff appends unconditionally. A PATCH that carries no new time
  *      (removing a platform) re-runs the handoff at the SAME instant, so the
- *      Sheet gets a SECOND row with the identical (Post ID, Scheduled for) pair
+ *      Sheet gets a SECOND row with the identical (post_id, scheduled-for) pair
  *      — and `fetchHandoffSheetStaffRows` collapses duplicates to one winner, so
  *      Ripple cannot even see the second live post.
  *   2. The RESCHEDULE appends the new time and leaves the OLD row untouched:
- *      no marker, blank "Posted at", still reading the old slot. Staff publish
+ *      no marker, blank `post_link`, still reading the old slot. Staff publish
  *      both.
+ *
+ * 2026-08-14: remapped onto the owner's 17-column staff sheet. `post_id`
+ * (N) is now the identity id (his own name), and `scheduled for` is
+ * reconstructed from `post_date` (I) + `post_time_et` (J) rather than read
+ * from a single UTC cell — see `utcToEtCells` / `etCellsToUtc` in
+ * `lib/sheets/handoff-writer.ts`.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
@@ -31,7 +37,9 @@ import {
   fetchHandoffSheetRowKeys,
   fetchHandoffSheetStaffRows,
   handoffSheetRowKey,
-  HANDOFF_SHEET_COLUMNS,
+  HANDOFF_SHEET_HEADER_ROW,
+  utcToEtCells,
+  etCellsToUtc,
 } from "@/lib/sheets/handoff-writer";
 import { getHandoffSheetConfig, HANDOFF_SHEET_ENV_VARS } from "@/lib/sheets/handoff-config";
 
@@ -53,28 +61,38 @@ function postRow(scheduledAt: Date) {
     id: "post-1",
     description: "a caption",
     hashtags: "#a #b",
-    firstComment: "first!",
     scheduledAt,
-    user: { email: "creator@example.com" },
-    video: { filename: "cut.mp4", storagePath: "u1/cut.mp4" },
+    user: { email: "creator@example.com", name: "Ozzy" },
+    video: { id: "video-1", filename: "cut.mp4", storagePath: "u1/cut.mp4" },
     targets: [{ connectedAccount: { platform: "TIKTOK", username: "tt_handle" } }],
   };
 }
 
-/** A full Ripple-written row (A–J) as `appendScheduledPostRow` writes it. */
-function sheetRow(over: { postId?: string; scheduledAt?: string; handedOffAt?: string } = {}): string[] {
-  return [
-    over.postId ?? "post-1",
-    "creator@example.com",
-    over.scheduledAt ?? SLOT.toISOString(),
-    "TIKTOK (@tt_handle)",
-    "a caption",
-    "#a #b",
-    "first!",
-    "cut.mp4",
-    "u1/cut.mp4",
-    over.handedOffAt ?? "2026-08-01T10:00:00.000Z",
-  ];
+/** A full Ripple-written row, in {@link HANDOFF_SHEET_HEADER_ROW} order. */
+function sheetRow(
+  over: { postId?: string; scheduledAt?: Date; handedOffAt?: string } = {},
+): string[] {
+  const { postDate, postTimeEt } = utcToEtCells(over.scheduledAt ?? SLOT);
+  const values: Record<string, string> = {
+    submitted_at: "",
+    creator_name: "Ozzy",
+    creator_email: "creator@example.com",
+    platform: "TikTok",
+    account_handle: "@tt_handle",
+    video_url: "https://www.rippleugc.com/api/posts/handoff-video/tok",
+    caption: "a caption",
+    sound_url: "",
+    post_date: postDate,
+    post_time_et: postTimeEt,
+    status: "",
+    post_link: "",
+    notes: "",
+    post_id: over.postId ?? "post-1",
+    hashtags: "#a #b",
+    ripple_status: "",
+    handed_off: over.handedOffAt ?? "2026-08-01T10:00:00.000Z",
+  };
+  return HANDOFF_SHEET_HEADER_ROW.map((name) => values[name] ?? "");
 }
 
 interface Recorded {
@@ -103,13 +121,13 @@ function stubGoogle(rows: string[][]): void {
       return {
         ok: true,
         status: 200,
-        json: async () => ({ updates: { updatedRange: "Scheduled!A9:J9" } }),
+        json: async () => ({ updates: { updatedRange: "Scheduled!A9:Q9" } }),
       };
     }
     if ((init?.method ?? "GET") === "PUT") {
       const body = JSON.parse(String(init?.body)) as { values: unknown[][] };
       recorded.update.push({ url: u, values: body.values });
-      return { ok: true, status: 200, json: async () => ({ updatedRange: "Scheduled!M2" }) };
+      return { ok: true, status: 200, json: async () => ({ updatedRange: "Scheduled!P2" }) };
     }
     recorded.reads.push(u);
     return { ok: true, status: 200, json: async () => ({ values: rows }) };
@@ -123,6 +141,7 @@ beforeEach(() => {
   for (const name of HANDOFF_SHEET_ENV_VARS) delete process.env[name];
   delete process.env.HANDOFF_SHEET_TAB;
   for (const [k, v] of Object.entries(FULL_ENV)) process.env[k] = v;
+  process.env.NEXTAUTH_SECRET = "test-secret";
   recorded = { append: [], update: [], reads: [] };
   fetchMock = vi.fn();
   vi.stubGlobal("fetch", fetchMock);
@@ -141,13 +160,19 @@ function configValue() {
   return config.value;
 }
 
-/** The (Post ID, Scheduled for) pair of every row the writer appended. */
+/** The (post_id, scheduled-for) pair of every row the writer appended. */
 function appendedKeys(): string[] {
-  const postIdColumn = HANDOFF_SHEET_COLUMNS.indexOf("Post ID");
-  const slotColumn = HANDOFF_SHEET_COLUMNS.indexOf("Scheduled for (UTC)");
-  return recorded.append.map((row) =>
-    handoffSheetRowKey(String(row[postIdColumn]), String(row[slotColumn])),
-  );
+  const postIdColumn = HANDOFF_SHEET_HEADER_ROW.indexOf("post_id");
+  const postDateColumn = HANDOFF_SHEET_HEADER_ROW.indexOf("post_date");
+  const postTimeColumn = HANDOFF_SHEET_HEADER_ROW.indexOf("post_time_et");
+  return recorded.append.map((row) => {
+    const postId = String(row[postIdColumn]);
+    // The date/time cells are ET text, not UTC — route through the same
+    // conversion the reader uses.
+    const at = etCellsToUtc(String(row[postDateColumn]), String(row[postTimeColumn]));
+    if (!at) throw new Error("unparseable ET cells in an appended test row");
+    return handoffSheetRowKey(postId, at);
+  });
 }
 
 describe("D1 — a re-handoff at the SAME time must not append a second row", () => {
@@ -155,7 +180,7 @@ describe("D1 — a re-handoff at the SAME time must not append a second row", ()
     // The confirmed first handoff: one row, key (post-1, SLOT). Then the
     // creator removes a platform — no new time — and the PATCH re-runs the
     // handoff at the SAME instant.
-    stubGoogle([[...HANDOFF_SHEET_COLUMNS], sheetRow()]);
+    stubGoogle([[...HANDOFF_SHEET_HEADER_ROW], sheetRow()]);
 
     const result = await writeScheduledPostToHandoffSheet("post-1", NOW);
 
@@ -171,7 +196,7 @@ describe("D1 — a re-handoff at the SAME time must not append a second row", ()
   });
 
   it("still appends exactly ONE row on a genuine first handoff", async () => {
-    stubGoogle([[...HANDOFF_SHEET_COLUMNS]]);
+    stubGoogle([[...HANDOFF_SHEET_HEADER_ROW]]);
 
     const result = await writeScheduledPostToHandoffSheet("post-1", NOW);
 
@@ -210,9 +235,9 @@ describe("D1 — a re-handoff at the SAME time must not append a second row", ()
 });
 
 describe("D2 — the superseded row is retracted before the new one is appended", () => {
-  it("marks the old row's Ripple status column, then appends the new time", async () => {
+  it("marks the old row's ripple_status column, then appends the new time", async () => {
     // Row A is at sheet row 2 (row 1 is the header the owner typed once).
-    stubGoogle([[...HANDOFF_SHEET_COLUMNS], sheetRow()]);
+    stubGoogle([[...HANDOFF_SHEET_HEADER_ROW], sheetRow()]);
     db.scheduledPost.findUnique.mockResolvedValue(postRow(NEW_SLOT));
 
     const result = await writeScheduledPostToHandoffSheet("post-1", NOW);
@@ -221,18 +246,20 @@ describe("D2 — the superseded row is retracted before the new one is appended"
     // The new row is appended for the new slot...
     expect(appendedKeys()).toEqual([handoffSheetRowKey("post-1", NEW_SLOT)]);
     // ...and row A carries a Ripple-owned retraction marker so staff do not
-    // publish it on the old day.
+    // publish it on the old day. `ripple_status` is column P (index 15).
     expect(recorded.update).toHaveLength(1);
-    expect(recorded.update[0]!.url).toContain(encodeURIComponent("Scheduled!M2"));
+    expect(recorded.update[0]!.url).toContain(encodeURIComponent("Scheduled!P2"));
     expect(String(recorded.update[0]!.values[0]![0])).toMatch(/SUPERSEDED/);
-    // ⛔ It must NOT be written into either STAFF column (K/L) — the write-back
-    // reads those and would mis-settle.
-    expect(recorded.update[0]!.url).not.toContain(encodeURIComponent("Scheduled!K2"));
-    expect(recorded.update[0]!.url).not.toContain(encodeURIComponent("Scheduled!L2"));
+    // ⛔ It must NOT be written into any STAFF column (H/K/L/M) — the
+    // write-back reads `post_link` and a staff member owns `notes`/`status`/
+    // `sound_url`.
+    for (const letter of ["H", "K", "L", "M"]) {
+      expect(recorded.update[0]!.url).not.toContain(encodeURIComponent(`Scheduled!${letter}2`));
+    }
   });
 
   it("does NOT append when the retraction write fails — fail closed", async () => {
-    stubGoogle([[...HANDOFF_SHEET_COLUMNS], sheetRow()]);
+    stubGoogle([[...HANDOFF_SHEET_HEADER_ROW], sheetRow()]);
     db.scheduledPost.findUnique.mockResolvedValue(postRow(NEW_SLOT));
     const routed = fetchMock.getMockImplementation() as (
       url: unknown,
@@ -253,8 +280,10 @@ describe("D2 — the superseded row is retracted before the new one is appended"
   });
 
   it("leaves an ALREADY-retracted row alone on a third handoff", async () => {
-    const retracted = [...sheetRow(), "", "", "SUPERSEDED 2026-07-31T00:00:00.000Z"];
-    stubGoogle([[...HANDOFF_SHEET_COLUMNS], retracted]);
+    const retracted = sheetRow();
+    const rippleStatusIdx = HANDOFF_SHEET_HEADER_ROW.indexOf("ripple_status");
+    retracted[rippleStatusIdx] = "SUPERSEDED 2026-07-31T00:00:00.000Z";
+    stubGoogle([[...HANDOFF_SHEET_HEADER_ROW], retracted]);
     db.scheduledPost.findUnique.mockResolvedValue(postRow(NEW_SLOT));
 
     await writeScheduledPostToHandoffSheet("post-1", NOW);
@@ -264,8 +293,9 @@ describe("D2 — the superseded row is retracted before the new one is appended"
   });
 
   it("never retracts a row a STAFF MEMBER has already answered", async () => {
-    const published = [...sheetRow(), "2026-08-02T09:05:00.000Z", "https://tiktok.com/x"];
-    stubGoogle([[...HANDOFF_SHEET_COLUMNS], published]);
+    const published = sheetRow();
+    published[HANDOFF_SHEET_HEADER_ROW.indexOf("post_link")] = "https://tiktok.com/x";
+    stubGoogle([[...HANDOFF_SHEET_HEADER_ROW], published]);
     db.scheduledPost.findUnique.mockResolvedValue(postRow(NEW_SLOT));
 
     await writeScheduledPostToHandoffSheet("post-1", NOW);
@@ -275,9 +305,9 @@ describe("D2 — the superseded row is retracted before the new one is appended"
 
   it("never retracts ANOTHER post's row", async () => {
     stubGoogle([
-      [...HANDOFF_SHEET_COLUMNS],
+      [...HANDOFF_SHEET_HEADER_ROW],
       sheetRow({ postId: "post-2" }),
-      sheetRow({ postId: "post-3", scheduledAt: NEW_SLOT.toISOString() }),
+      sheetRow({ postId: "post-3", scheduledAt: NEW_SLOT }),
     ]);
     db.scheduledPost.findUnique.mockResolvedValue(postRow(NEW_SLOT));
 
@@ -290,7 +320,7 @@ describe("D2 — the superseded row is retracted before the new one is appended"
 
 describe("D3 — appendScheduledPostRow NEVER THROWS, as its docblock promises", () => {
   it("returns DB_UNAVAILABLE when the post read throws", async () => {
-    stubGoogle([[...HANDOFF_SHEET_COLUMNS]]);
+    stubGoogle([[...HANDOFF_SHEET_HEADER_ROW]]);
     db.scheduledPost.findUnique.mockRejectedValue(
       new Error("P1001: Can't reach database server"),
     );
@@ -307,7 +337,7 @@ describe("D3 — appendScheduledPostRow NEVER THROWS, as its docblock promises",
     // The exact D3 hole: the Sheet append landed, then the connection dropped.
     // Anything that escapes as an exception misses the ExternalSheetHandoffError
     // branch and produces a 201 with no warning and no operator alert.
-    stubGoogle([[...HANDOFF_SHEET_COLUMNS]]);
+    stubGoogle([[...HANDOFF_SHEET_HEADER_ROW]]);
     db.scheduledPost.updateMany.mockRejectedValue(
       new Error("P1001: Can't reach database server"),
     );
@@ -323,14 +353,17 @@ describe("D3 — appendScheduledPostRow NEVER THROWS, as its docblock promises",
 
 describe("D4 — the two readers trim identically, so a typed-in space cannot duplicate a row", () => {
   it("trims the identity cells in fetchHandoffSheetRowKeys", async () => {
+    const { postDate, postTimeEt } = utcToEtCells(SLOT);
     stubGoogle([]);
     fetchMock.mockResolvedValue({
       ok: true,
       status: 200,
+      // Narrow identity range is I:N: post_date, post_time_et, status,
+      // post_link, notes, post_id.
       json: async () => ({
         values: [
-          [...HANDOFF_SHEET_COLUMNS],
-          [" post-1 ", "creator@example.com", ` ${SLOT.toISOString()} `],
+          ["post_date", "post_time_et", "status", "post_link", "notes", "post_id"],
+          [` ${postDate} `, ` ${postTimeEt} `, "", "", "", " post-1 "],
         ],
       }),
     });
@@ -341,27 +374,16 @@ describe("D4 — the two readers trim identically, so a typed-in space cannot du
     if (!keys.ok) throw new Error("unreachable");
     // The key a real post can match — not the one with the spaces still in it.
     expect(keys.value.has(handoffSheetRowKey("post-1", SLOT))).toBe(true);
-    expect(keys.value.has(handoffSheetRowKey(" post-1 ", ` ${SLOT.toISOString()} `))).toBe(
-      false,
-    );
+    expect(keys.value.size).toBe(1);
   });
 
   it("suppresses the append when only the SPACES differ", async () => {
-    stubGoogle([
-      [...HANDOFF_SHEET_COLUMNS],
-      [
-        " post-1 ",
-        "creator@example.com",
-        ` ${SLOT.toISOString()} `,
-        "TIKTOK (@tt_handle)",
-        "a caption",
-        "#a #b",
-        "first!",
-        "cut.mp4",
-        "u1/cut.mp4",
-        "2026-08-01T10:00:00.000Z",
-      ],
-    ]);
+    const spaced = sheetRow();
+    spaced[HANDOFF_SHEET_HEADER_ROW.indexOf("post_id")] = " post-1 ";
+    const { postDate, postTimeEt } = utcToEtCells(SLOT);
+    spaced[HANDOFF_SHEET_HEADER_ROW.indexOf("post_date")] = ` ${postDate} `;
+    spaced[HANDOFF_SHEET_HEADER_ROW.indexOf("post_time_et")] = ` ${postTimeEt} `;
+    stubGoogle([[...HANDOFF_SHEET_HEADER_ROW], spaced]);
 
     await writeScheduledPostToHandoffSheet("post-1", NOW);
 
@@ -369,13 +391,17 @@ describe("D4 — the two readers trim identically, so a typed-in space cannot du
   });
 });
 
-describe("a sheet that predates the status column still parses", () => {
-  it("reads a SHORT legacy row (A–J only) without shifting a value", async () => {
+describe("a sheet row missing the trailing handed_off cell still parses", () => {
+  it("reads a SHORT row (Sheets' trailing-empty omission) without shifting a value", async () => {
     stubGoogle([]);
+    const full = sheetRow();
+    // Sheets omits trailing empty cells — a row whose LAST column (handed_off)
+    // was somehow never written comes back one cell short.
+    const short = full.slice(0, full.length - 1);
     fetchMock.mockResolvedValue({
       ok: true,
       status: 200,
-      json: async () => ({ values: [[...HANDOFF_SHEET_COLUMNS], sheetRow()] }),
+      json: async () => ({ values: [[...HANDOFF_SHEET_HEADER_ROW], short] }),
     });
 
     const rows = await fetchHandoffSheetStaffRows(configValue(), "ya29.token");
@@ -384,9 +410,8 @@ describe("a sheet that predates the status column still parses", () => {
     if (!rows.ok) throw new Error("unreachable");
     const row = rows.value.get(handoffSheetRowKey("post-1", SLOT));
     expect(row).toBeDefined();
-    expect(row!.postedAt).toBe("");
-    expect(row!.postUrls).toBe("");
-    expect(row!.handedOffAt).toBe("2026-08-01T10:00:00.000Z");
+    expect(row!.postLink).toBe("");
+    expect(row!.handedOffAt).toBe("");
     expect(row!.rowNumber).toBe(2);
   });
 });

@@ -21,6 +21,11 @@
  *      appended, so the retry must be able to tell "Google never saw it" from
  *      "Google took it and we lost the answer". Getting this wrong puts the same
  *      video in front of staff twice, and a human posts it twice.
+ *
+ * 2026-08-14: remapped onto the owner's 17-column staff sheet. The identity read
+ * is now I:N (post_date, post_time_et, status, post_link, notes, post_id) — six
+ * columns, not three — because the owner's sheet has no single UTC "scheduled
+ * for" cell; it is reconstructed from `post_date` + `post_time_et` (ET).
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
@@ -62,7 +67,12 @@ import {
   recoverPendingSheetHandoffs,
   HANDOFF_PENDING_GRACE_MS,
 } from "../handoff-recovery";
-import { handoffSheetRowKey, handoffSheetIdentityRange } from "../handoff-writer";
+import {
+  handoffSheetRowKey,
+  handoffSheetIdentityRange,
+  HANDOFF_SHEET_HEADER_ROW,
+  utcToEtCells,
+} from "../handoff-writer";
 import { HANDOFF_SHEET_ENV_VARS } from "../handoff-config";
 import { ALERT_SOURCES, ALERT_CODES } from "@/lib/alerts/registry";
 
@@ -82,12 +92,54 @@ const POST_ROW = {
   id: "post-1",
   description: "a caption",
   hashtags: null,
-  firstComment: null,
   scheduledAt: SLOT,
-  user: { email: "creator@example.com" },
-  video: { filename: "cut.mp4", storagePath: "u1/cut.mp4" },
+  user: { email: "creator@example.com", name: "Ozzy" },
+  video: { id: "video-1", filename: "cut.mp4", storagePath: "u1/cut.mp4" },
   targets: [{ connectedAccount: { platform: "TIKTOK", username: "tt" } }],
 };
+
+/** The narrow I:N identity header. */
+const IDENTITY_HEADER = [
+  "post_date",
+  "post_time_et",
+  "status",
+  "post_link",
+  "notes",
+  "post_id",
+];
+
+/** One row of the narrow I:N identity read for `(postId, scheduledAt)`. */
+function identityRow(postId: string, scheduledAt: Date | string): string[] {
+  const at = scheduledAt instanceof Date ? scheduledAt : new Date(scheduledAt);
+  const { postDate, postTimeEt } = utcToEtCells(at);
+  return [postDate, postTimeEt, "", "", "", postId];
+}
+
+/** A full A:Q row, in {@link HANDOFF_SHEET_HEADER_ROW} order. */
+function fullRow(postId: string, scheduledAt: Date | string): string[] {
+  const at = scheduledAt instanceof Date ? scheduledAt : new Date(scheduledAt);
+  const { postDate, postTimeEt } = utcToEtCells(at);
+  const values: Record<string, string> = {
+    submitted_at: "",
+    creator_name: "Ozzy",
+    creator_email: "creator@example.com",
+    platform: "TikTok",
+    account_handle: "@tt",
+    video_url: "https://www.rippleugc.com/api/posts/handoff-video/tok",
+    caption: "a caption",
+    sound_url: "",
+    post_date: postDate,
+    post_time_et: postTimeEt,
+    status: "",
+    post_link: "",
+    notes: "",
+    post_id: postId,
+    hashtags: "",
+    ripple_status: "",
+    handed_off: "2026-08-01T10:00:00.000Z",
+  };
+  return HANDOFF_SHEET_HEADER_ROW.map((name) => values[name] ?? "");
+}
 
 let fetchMock: ReturnType<typeof vi.fn>;
 const ORIGINAL_ENV = { ...process.env };
@@ -109,15 +161,13 @@ function stubToken(): void {
 }
 
 /**
- * A `values:get` answer. Rows are `[postId, ownerEmail, scheduledAtIso]`.
+ * A `values:get` answer.
  *
  * ⚠️ TWO of these are queued wherever the sweep goes on to APPEND. The sweep's
- * own read answers "which rows are already there"; `appendScheduledPostRow`
- * then re-reads for itself, because it is shared with the delivery path — where
- * a re-handoff that appended unconditionally put the same post in front of
- * staff twice and got the video published twice. See the identity read in
- * `../handoff-writer.ts`. Hand the rows through from here to drop the second
- * read (it takes the wider `fetchHandoffSheetRows`, not the A:C key set).
+ * own read answers "which rows are already there" over the NARROW identity
+ * range; `appendScheduledPostRow` then re-reads for itself over the WIDE range,
+ * because it is shared with the delivery path. See the identity read in
+ * `../handoff-writer.ts`.
  */
 function stubRead(rows: string[][]): void {
   fetchMock.mockResolvedValueOnce({
@@ -131,7 +181,7 @@ function stubAppendOk(): void {
   fetchMock.mockResolvedValueOnce({
     ok: true,
     status: 200,
-    json: async () => ({ updates: { updatedRange: "Scheduled!A9:J9" } }),
+    json: async () => ({ updates: { updatedRange: "Scheduled!A9:Q9" } }),
   });
 }
 
@@ -140,7 +190,7 @@ function stubUpdateOk(): void {
   fetchMock.mockResolvedValueOnce({
     ok: true,
     status: 200,
-    json: async () => ({ updatedRange: "Scheduled!M2" }),
+    json: async () => ({ updatedRange: "Scheduled!P2" }),
   });
 }
 
@@ -156,6 +206,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   for (const name of HANDOFF_SHEET_ENV_VARS) delete process.env[name];
   delete process.env.HANDOFF_SHEET_TAB;
+  process.env.NEXTAUTH_SECRET = "test-secret";
   fetchMock = vi.fn();
   vi.stubGlobal("fetch", fetchMock);
   db.scheduledPost.findMany.mockResolvedValue([]);
@@ -229,10 +280,7 @@ describe("recoverPendingSheetHandoffs — IDEMPOTENCY (the reason this is a swee
     // blind puts the same video in the staff queue twice and a human posts it
     // twice. So the sweep looks first.
     stubToken();
-    stubRead([
-      ["Post ID", "Owner email", "Scheduled for (UTC)"],
-      ["post-1", "creator@example.com", SLOT.toISOString()],
-    ]);
+    stubRead([IDENTITY_HEADER, identityRow("post-1", SLOT)]);
 
     const result = await recoverPendingSheetHandoffs(NOW);
 
@@ -253,8 +301,8 @@ describe("recoverPendingSheetHandoffs — IDEMPOTENCY (the reason this is a swee
 
   it("DOES append when the row is genuinely absent from the sheet", async () => {
     stubToken();
-    stubRead([["Post ID", "Owner email", "Scheduled for (UTC)"]]);
-    stubRead([["Post ID", "Owner email", "Scheduled for (UTC)"]]);
+    stubRead([IDENTITY_HEADER]);
+    stubRead([[...HANDOFF_SHEET_HEADER_ROW]]);
     stubAppendOk();
 
     const result = await recoverPendingSheetHandoffs(NOW);
@@ -268,17 +316,18 @@ describe("recoverPendingSheetHandoffs — IDEMPOTENCY (the reason this is a swee
     expect(append?.url).toContain("valueInputOption=RAW");
   });
 
-  it("keys identity on (post id, scheduled-for) — a RESCHEDULED row is re-appended", async () => {
+  it("keys identity on (post_id, scheduled-for) — a RESCHEDULED row is re-appended", async () => {
     // A post rescheduled after it was handed off is deliberately re-marked
     // SHEET_PENDING so staff see the corrected time. If the sweep keyed on the
     // post id alone it would see the OLD row, declare the handoff confirmed, and
     // leave staff publishing at the wrong time — a silent regression that only
     // shows up as a mistimed post.
+    const oldSlot = new Date("2026-07-30T09:00:00.000Z");
     stubToken();
-    stubRead([["post-1", "creator@example.com", "2026-07-30T09:00:00.000Z"]]);
+    stubRead([IDENTITY_HEADER, identityRow("post-1", oldSlot)]);
     // The writer's own read sees the OLD row too — and retracts it, so staff
     // stop seeing an instruction for a slot this post no longer has.
-    stubRead([["post-1", "creator@example.com", "2026-07-30T09:00:00.000Z"]]);
+    stubRead([[...HANDOFF_SHEET_HEADER_ROW], fullRow("post-1", oldSlot)]);
     stubUpdateOk();
     stubAppendOk();
 
@@ -287,14 +336,14 @@ describe("recoverPendingSheetHandoffs — IDEMPOTENCY (the reason this is a swee
     expect(result.reWritten).toBe(1);
     expect(result.confirmedAlreadyWritten).toBe(0);
     expect(handoffSheetRowKey("post-1", SLOT)).not.toBe(
-      handoffSheetRowKey("post-1", "2026-07-30T09:00:00.000Z"),
+      handoffSheetRowKey("post-1", oldSlot),
     );
   });
 
   it("reads the identity columns only, unformatted, from the configured tab", async () => {
     // UNFORMATTED_VALUE is load-bearing: the default render option applies the
-    // sheet's display formatting, which would rewrite the ISO timestamp the
-    // identity check compares against into whatever a staff member last picked.
+    // sheet's display formatting, which would rewrite text cells into whatever
+    // a staff member last picked for that column's display format.
     configure({ ...FULL_ENV, HANDOFF_SHEET_TAB: "Fulfilment" });
     stubToken();
     stubRead([]);
@@ -307,7 +356,7 @@ describe("recoverPendingSheetHandoffs — IDEMPOTENCY (the reason this is a swee
     expect(read.method).toBe("GET");
     expect(read.url).toContain(encodeURIComponent(handoffSheetIdentityRange("Fulfilment")));
     expect(read.url).toContain("valueRenderOption=UNFORMATTED_VALUE");
-    expect(handoffSheetIdentityRange("Fulfilment")).toBe("Fulfilment!A:C");
+    expect(handoffSheetIdentityRange("Fulfilment")).toBe("Fulfilment!I:N");
   });
 
   it("NEVER appends when the sheet could not be READ — an unreadable sheet is not an empty one", async () => {
@@ -514,12 +563,12 @@ describe("GUARDS THE GUARD", () => {
 
   it("a blank/short sheet row can never collide with a real post", async () => {
     // Google omits TRAILING empty cells, so a row read back can be shorter than
-    // three columns. Those must not produce a key at all.
+    // six columns. Those must not produce a key at all.
     configure(FULL_ENV);
     db.scheduledPost.findMany.mockResolvedValue([PENDING_ROW]);
     stubToken();
-    stubRead([[], ["post-1"], ["", "", ""]]);
-    stubRead([[], ["post-1"], ["", "", ""]]);
+    stubRead([[], ["2026-08-01"], ["", "", "", "", "", ""]]);
+    stubRead([[], fullRow("post-1", SLOT).slice(0, 8)]);
     stubAppendOk();
 
     const result = await recoverPendingSheetHandoffs(NOW);
