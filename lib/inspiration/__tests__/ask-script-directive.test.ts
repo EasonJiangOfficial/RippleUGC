@@ -68,7 +68,7 @@ describe("a resolved link brings its transcript and its instructions", () => {
     expect(prompt).not.toContain(ASK_LINKED_VIDEO_NOTE);
   });
 
-  it("gives the model BOTH behaviours, not just one", () => {
+  it("gives the model ALL THREE behaviours, not a false binary", () => {
     // A note that only described verbatim return would re-introduce the
     // inversion the classifier caused: creative asks would dump the source.
     expect(ASK_LINKED_VIDEO_NOTE).toMatch(/VERBATIM/);
@@ -76,6 +76,14 @@ describe("a resolved link brings its transcript and its instructions", () => {
     // …and tells it to judge from the whole question, which is the actual
     // owner requirement ("understand any wording and the context").
     expect(ASK_LINKED_VIDEO_NOTE).toMatch(/not from single keywords/i);
+
+    /* THE THIRD BRANCH. The note attaches to EVERY resolved link, including
+       "why did this blow up" — which is neither a request for the words nor a
+       request to write. With only two branches on offer the model is pushed
+       to pick one of them for a plain analysis question, and both are wrong:
+       it dumps the transcript, or it writes a script nobody asked for. */
+    expect(ASK_LINKED_VIDEO_NOTE).toMatch(/answer the question that was asked/i);
+    expect(ASK_LINKED_VIDEO_NOTE).toMatch(/asked for analysis/i);
   });
 
   it("forbids inventing a transcript that is missing", () => {
