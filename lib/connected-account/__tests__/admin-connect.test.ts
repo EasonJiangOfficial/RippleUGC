@@ -24,8 +24,11 @@ const db = vi.hoisted(() => ({
   campaignFindUnique: vi.fn(),
   accountFindFirst: vi.fn(),
   accountUpdate: vi.fn(),
+  accountUpdateMany: vi.fn(),
   adminUpsert: vi.fn(),
   adminFindMany: vi.fn(),
+  adminFindUnique: vi.fn(),
+  adminUpdate: vi.fn(),
   txDepth: 0,
   writesInsideTx: 0,
   writesTotal: 0,
@@ -43,10 +46,13 @@ vi.mock("@/lib/prisma", () => {
       connectedAccount: {
         findFirst: (...a: unknown[]) => db.accountFindFirst(...a),
         update: write((...a) => db.accountUpdate(...a)),
+        updateMany: write((...a) => db.accountUpdateMany(...a)),
       },
       adminAccountConnection: {
         upsert: write((...a) => db.adminUpsert(...a)),
         findMany: (...a: unknown[]) => db.adminFindMany(...a),
+        findUnique: (...a: unknown[]) => db.adminFindUnique(...a),
+        update: write((...a) => db.adminUpdate(...a)),
       },
       $transaction: async (fn: (tx: unknown) => unknown) => {
         db.txDepth += 1;
@@ -66,6 +72,7 @@ import { Prisma } from "@prisma/client";
 
 import {
   adminConnectAccountToCampaign,
+  adminDetachAccountFromCampaign,
   listAdminConnections,
   resolveCampaignConnectMode,
 } from "@/lib/connected-account/admin-connect";
@@ -274,6 +281,85 @@ describe("§4 idempotency and the platform slot", () => {
     expect(
       (db.adminUpsert.mock.calls[0][0] as { update: Record<string, unknown> }).update,
     ).toMatchObject({ note: null });
+  });
+});
+
+describe("§4b adminDetachAccountFromCampaign — the mirror of the attach", () => {
+  it("clears campaignId AND stamps the audit row, in one transaction", async () => {
+    db.adminFindUnique.mockResolvedValue({ id: "aac_1", detachedAt: null });
+    const now = new Date("2026-08-14T10:00:00Z");
+    const r = await adminDetachAccountFromCampaign({
+      adminUserId: "admin_9",
+      campaignId: "camp_b",
+      connectedAccountId: "acct_1",
+      now,
+    });
+    expect(r.ok).toBe(true);
+    expect(db.accountUpdateMany).toHaveBeenCalledWith({
+      where: { id: "acct_1", campaignId: "camp_b" },
+      data: { campaignId: null },
+    });
+    expect(db.adminUpdate).toHaveBeenCalledWith({
+      where: { id: "aac_1" },
+      data: { detachedAt: now, detachedByAdminId: "admin_9" },
+    });
+    // Both writes are inside $transaction — an unbound account with a still-live
+    // audit row (or vice versa) is exactly the inconsistent state this exists
+    // to prevent, the same property §3 pins for the attach.
+    expect(db.writesInsideTx).toBe(2);
+  });
+
+  it("⛔ no live admin connection for that pair → NOT_FOUND, writes nothing", async () => {
+    db.adminFindUnique.mockResolvedValue(null);
+    const r = await adminDetachAccountFromCampaign({
+      adminUserId: "admin_9",
+      campaignId: "camp_b",
+      connectedAccountId: "acct_1",
+    });
+    expect(r.ok).toBe(false);
+    expect(r.reason).toBe("NOT_FOUND");
+    expect(db.writesTotal).toBe(0);
+  });
+
+  it("⛔ an ALREADY-detached row → NOT_FOUND, not a silent no-op success", async () => {
+    db.adminFindUnique.mockResolvedValue({ id: "aac_1", detachedAt: new Date() });
+    const r = await adminDetachAccountFromCampaign({
+      adminUserId: "admin_9",
+      campaignId: "camp_b",
+      connectedAccountId: "acct_1",
+    });
+    expect(r.reason).toBe("NOT_FOUND");
+    expect(db.writesTotal).toBe(0);
+  });
+
+  it("⛔ the UNDEPLOYED table → UNAVAILABLE, never a throw", async () => {
+    db.adminFindUnique.mockRejectedValue(
+      Object.assign(new Error('relation "AdminAccountConnection" does not exist'), {
+        code: "P2021",
+      }),
+    );
+    const r = await adminDetachAccountFromCampaign({
+      adminUserId: "admin_9",
+      campaignId: "camp_b",
+      connectedAccountId: "acct_1",
+    });
+    expect(r.ok).toBe(false);
+    expect(r.reason).toBe("UNAVAILABLE");
+  });
+
+  it("the updateMany is scoped to the CURRENT campaignId — it cannot null out a re-pointed account", async () => {
+    // If the account has since moved to a different campaign (another admin
+    // attach, or the creator re-pointing it on a now-normal campaign), this
+    // detach must not reach across and clear THAT binding.
+    db.adminFindUnique.mockResolvedValue({ id: "aac_1", detachedAt: null });
+    await adminDetachAccountFromCampaign({
+      adminUserId: "admin_9",
+      campaignId: "camp_stale",
+      connectedAccountId: "acct_1",
+    });
+    expect(db.accountUpdateMany.mock.calls[0][0]).toMatchObject({
+      where: { id: "acct_1", campaignId: "camp_stale" },
+    });
   });
 });
 

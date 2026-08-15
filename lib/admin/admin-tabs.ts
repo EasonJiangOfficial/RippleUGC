@@ -25,6 +25,9 @@ export const ADMIN_TABS = [
   "stats",
   "manage",
   "campaigns",
+  // Admin-controlled account connection for BOOSTED campaigns (owner, 2026-08).
+  // The attach/detach/audit-trail screen — see AdminBoostedAccountsTab.tsx.
+  "boosted-accounts",
   "settings",
   "referrals",
   "costs",

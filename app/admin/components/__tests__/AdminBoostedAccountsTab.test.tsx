@@ -1,0 +1,295 @@
+// @vitest-environment jsdom
+/**
+ * AdminBoostedAccountsTab — the admin attach/detach/audit-trail screen for
+ * admin-controlled account connection on BOOSTED campaigns.
+ *
+ * Task brief pins, specifically:
+ *   1. The admin screen renders each refusal reason DISTINCTLY (never one
+ *      generic failure).
+ *   2. The not-yet-migrated state renders legibly rather than crashing.
+ */
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { render, screen, waitFor, fireEvent } from "@testing-library/react";
+
+import AdminBoostedAccountsTab from "@/app/admin/components/AdminBoostedAccountsTab";
+
+const fetchMock = vi.fn();
+
+function jsonResponse(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "Content-Type": "application/json" },
+  });
+}
+
+const CAMPAIGNS = [{ id: "camp_1", name: "Summer push", ownerLabel: "Jamie" }];
+
+const DETAIL_ADMIN_CONTROLLED = {
+  campaignId: "camp_1",
+  campaignName: "Summer push",
+  connectMode: "ADMIN_CONTROLLED",
+  determined: true,
+  unavailable: false,
+  connections: [
+    {
+      id: "aac_1",
+      connectedAccountId: "acct_1",
+      creatorUserId: "creator_1",
+      connectedByAdminId: "admin_1",
+      connectedAt: "2026-08-13T10:00:00.000Z",
+      detachedAt: null,
+      note: "partner device 4",
+    },
+  ],
+  hasStaleAdminConnections: false,
+  creatorAccounts: [
+    { id: "acct_1", platform: "INSTAGRAM", username: "handle1", disconnectedAt: null, campaignId: "camp_1" },
+    { id: "acct_2", platform: "TIKTOK", username: "handle2", disconnectedAt: null, campaignId: null },
+  ],
+};
+
+function mockFetchDefault() {
+  fetchMock.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    if (url === "/api/admin/campaigns/boosted") {
+      return jsonResponse({ unavailable: false, campaigns: CAMPAIGNS });
+    }
+    if (url === "/api/admin/campaigns/camp_1/connected-accounts" && (!init || init.method === undefined)) {
+      return jsonResponse(DETAIL_ADMIN_CONTROLLED);
+    }
+    throw new Error(`unexpected fetch: ${url} ${init?.method ?? "GET"}`);
+  });
+}
+
+beforeEach(() => {
+  vi.stubGlobal("fetch", fetchMock);
+  fetchMock.mockReset();
+  mockFetchDefault();
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+describe("the campaign picker", () => {
+  it("lists boosted campaigns and lets an admin select one", async () => {
+    render(<AdminBoostedAccountsTab />);
+    const btn = await screen.findByRole("button", { name: /Summer push/ });
+    fireEvent.click(btn);
+    await waitFor(() => expect(screen.getByText("Admin-controlled")).toBeTruthy());
+  });
+
+  it("⛔ THE UNDEPLOYED-MIGRATION STATE: renders a legible banner, not a crash or a blank list", async () => {
+    fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url === "/api/admin/campaigns/boosted") {
+        return jsonResponse({ unavailable: true, campaigns: [] });
+      }
+      throw new Error(`unexpected fetch: ${url}`);
+    });
+    render(<AdminBoostedAccountsTab />);
+    const banner = await screen.findByTestId("campaigns-unavailable-banner");
+    expect(banner.textContent).toContain("isn't available yet");
+    expect(banner.textContent).toContain("Campaign.fulfilment");
+    expect(banner.textContent).toContain("AdminAccountConnection");
+    // Never an empty list masquerading as "nobody has boosted anything" — the
+    // "No live boosted campaigns" copy must NOT render alongside the banner.
+    expect(screen.queryByText(/No live boosted campaigns/)).toBeNull();
+  });
+
+  it("a network failure loading the picker is reported, not silently blank", async () => {
+    fetchMock.mockImplementation(async () => jsonResponse({ error: "boom" }, 500));
+    render(<AdminBoostedAccountsTab />);
+    await waitFor(() =>
+      expect(screen.getByText(/Failed to load boosted campaigns/)).toBeTruthy(),
+    );
+  });
+});
+
+describe("the campaign detail panel, once a campaign is selected", () => {
+  it("shows the un-migrated state legibly when THIS campaign's detail is unavailable", async () => {
+    fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url === "/api/admin/campaigns/boosted") {
+        return jsonResponse({ unavailable: false, campaigns: CAMPAIGNS });
+      }
+      if (url === "/api/admin/campaigns/camp_1/connected-accounts") {
+        return jsonResponse({
+          campaignId: "camp_1",
+          campaignName: "Summer push",
+          connectMode: "CREATOR_CONNECTED",
+          determined: false,
+          unavailable: true,
+          connections: [],
+          hasStaleAdminConnections: false,
+          creatorAccounts: [
+            { id: "acct_1", platform: "INSTAGRAM", username: "handle1", disconnectedAt: null, campaignId: null },
+          ],
+        });
+      }
+      throw new Error(`unexpected fetch: ${url}`);
+    });
+    render(<AdminBoostedAccountsTab />);
+    fireEvent.click(await screen.findByRole("button", { name: /Summer push/ }));
+
+    // The campaign name and its owner's accounts still render — the picker
+    // reads Campaign/ConnectedAccount directly and does not depend on the
+    // missing `fulfilment` column.
+    await waitFor(() => expect(screen.getByText("Summer push")).toBeTruthy());
+    expect(screen.getByText(/Attach is disabled here/)).toBeTruthy();
+    expect(screen.getByText(/Can't be shown: the audit table/)).toBeTruthy();
+
+    // Attach control is disabled, not merely absent-looking.
+    const attachButton = screen.getByRole("button", { name: /^Attach$/ });
+    expect(attachButton).toBeDisabled();
+  });
+
+  it("shows a stale-admin-connection warning when the campaign fell back to normal", async () => {
+    fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url === "/api/admin/campaigns/boosted") {
+        return jsonResponse({ unavailable: false, campaigns: CAMPAIGNS });
+      }
+      if (url === "/api/admin/campaigns/camp_1/connected-accounts") {
+        return jsonResponse({ ...DETAIL_ADMIN_CONTROLLED, connectMode: "CREATOR_CONNECTED", hasStaleAdminConnections: true });
+      }
+      throw new Error(`unexpected fetch: ${url}`);
+    });
+    render(<AdminBoostedAccountsTab />);
+    fireEvent.click(await screen.findByRole("button", { name: /Summer push/ }));
+    await waitFor(() =>
+      expect(screen.getByText(/no longer boosted/)).toBeTruthy(),
+    );
+  });
+});
+
+describe("attach — each refusal reason renders its OWN, DISTINCT message", () => {
+  async function selectCampaignAndOpenAttach() {
+    render(<AdminBoostedAccountsTab />);
+    fireEvent.click(await screen.findByRole("button", { name: /Summer push/ }));
+    await waitFor(() => expect(screen.getByText("Admin-controlled")).toBeTruthy());
+    const select = screen.getByLabelText("Account to attach") as HTMLSelectElement;
+    fireEvent.change(select, { target: { value: "acct_2" } });
+    return screen.getByRole("button", { name: /^Attach$/ });
+  }
+
+  const CASES: Array<[string, string]> = [
+    ["This campaign already has a instagram account (@other). Detach it first.", "PLATFORM_SLOT_TAKEN"],
+    ["That account is disconnected. Reconnect it before binding it to a boosted campaign.", "ACCOUNT_DISCONNECTED"],
+    ["That account does not belong to this campaign's creator.", "ACCOUNT_NOT_FOUND"],
+    ["This campaign is not boosted, so its accounts are the creator's to connect.", "NOT_BOOSTED"],
+  ];
+
+  it.each(CASES)("%s (%s)", async (message, reason) => {
+    fetchMock.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url === "/api/admin/campaigns/boosted") {
+        return jsonResponse({ unavailable: false, campaigns: CAMPAIGNS });
+      }
+      if (url === "/api/admin/campaigns/camp_1/connected-accounts" && init?.method === "POST") {
+        return jsonResponse({ error: message, reason }, 409);
+      }
+      if (url === "/api/admin/campaigns/camp_1/connected-accounts") {
+        return jsonResponse(DETAIL_ADMIN_CONTROLLED);
+      }
+      throw new Error(`unexpected fetch: ${url}`);
+    });
+    const attachButton = await selectCampaignAndOpenAttach();
+    fireEvent.click(attachButton);
+    await waitFor(() => expect(screen.getByRole("status").textContent).toBe(message));
+  });
+
+  it("a successful attach shows the account that was attached", async () => {
+    fetchMock.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url === "/api/admin/campaigns/boosted") {
+        return jsonResponse({ unavailable: false, campaigns: CAMPAIGNS });
+      }
+      if (url === "/api/admin/campaigns/camp_1/connected-accounts" && init?.method === "POST") {
+        return jsonResponse({
+          ok: true,
+          account: { id: "acct_2", platform: "TIKTOK", username: "handle2", campaignId: "camp_1" },
+          attributionId: "aac_2",
+        });
+      }
+      if (url === "/api/admin/campaigns/camp_1/connected-accounts") {
+        return jsonResponse(DETAIL_ADMIN_CONTROLLED);
+      }
+      throw new Error(`unexpected fetch: ${url}`);
+    });
+    const attachButton = await selectCampaignAndOpenAttach();
+    fireEvent.click(attachButton);
+    await waitFor(() =>
+      expect(screen.getByRole("status").textContent).toBe("Attached @handle2 (tiktok)."),
+    );
+  });
+});
+
+describe("detach", () => {
+  it("confirms, then DELETEs and reports success", async () => {
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    fetchMock.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url === "/api/admin/campaigns/boosted") {
+        return jsonResponse({ unavailable: false, campaigns: CAMPAIGNS });
+      }
+      if (url === "/api/admin/campaigns/camp_1/connected-accounts" && init?.method === "DELETE") {
+        return jsonResponse({ ok: true });
+      }
+      if (url === "/api/admin/campaigns/camp_1/connected-accounts") {
+        return jsonResponse(DETAIL_ADMIN_CONTROLLED);
+      }
+      throw new Error(`unexpected fetch: ${url}`);
+    });
+    render(<AdminBoostedAccountsTab />);
+    fireEvent.click(await screen.findByRole("button", { name: /Summer push/ }));
+    await waitFor(() => expect(screen.getByText("Admin-controlled")).toBeTruthy());
+    fireEvent.click(screen.getByRole("button", { name: /Detach/ }));
+    await waitFor(() =>
+      expect(screen.getByRole("status", { name: undefined }).textContent).toMatch(/^Detached/),
+    );
+    const deleteCalls = fetchMock.mock.calls.filter(
+      (c) => (c[1] as RequestInit | undefined)?.method === "DELETE",
+    );
+    expect(deleteCalls).toHaveLength(1);
+  });
+
+  it("does not call DELETE when the confirm dialog is declined", async () => {
+    vi.spyOn(window, "confirm").mockReturnValue(false);
+    render(<AdminBoostedAccountsTab />);
+    fireEvent.click(await screen.findByRole("button", { name: /Summer push/ }));
+    await waitFor(() => expect(screen.getByText("Admin-controlled")).toBeTruthy());
+    fireEvent.click(screen.getByRole("button", { name: /Detach/ }));
+    await new Promise((r) => setTimeout(r, 0));
+    expect(
+      fetchMock.mock.calls.some((c) => (c[1] as RequestInit | undefined)?.method === "DELETE"),
+    ).toBe(false);
+  });
+
+  it("UNAVAILABLE detach refusal renders its own message", async () => {
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    fetchMock.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url === "/api/admin/campaigns/boosted") {
+        return jsonResponse({ unavailable: false, campaigns: CAMPAIGNS });
+      }
+      if (url === "/api/admin/campaigns/camp_1/connected-accounts" && init?.method === "DELETE") {
+        return jsonResponse(
+          { error: "Admin-controlled connections are not available in this environment yet.", reason: "UNAVAILABLE" },
+          409,
+        );
+      }
+      if (url === "/api/admin/campaigns/camp_1/connected-accounts") {
+        return jsonResponse(DETAIL_ADMIN_CONTROLLED);
+      }
+      throw new Error(`unexpected fetch: ${url}`);
+    });
+    render(<AdminBoostedAccountsTab />);
+    fireEvent.click(await screen.findByRole("button", { name: /Summer push/ }));
+    await waitFor(() => expect(screen.getByText("Admin-controlled")).toBeTruthy());
+    fireEvent.click(screen.getByRole("button", { name: /Detach/ }));
+    await waitFor(() =>
+      expect(screen.getByText(/not available in this environment yet/)).toBeTruthy(),
+    );
+  });
+});

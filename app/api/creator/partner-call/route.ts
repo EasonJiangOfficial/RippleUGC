@@ -34,9 +34,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
-import { getPlanStatus, type Plan } from "@/lib/plan";
-import { planTierFromDb } from "@/lib/plan-tiers";
 import { getPartnerCallBookingUrl } from "@/lib/site-settings";
+import { BOOSTED_CAMPAIGN_WHERE } from "@/lib/plan/boosted-campaigns";
 import {
   PARTNER_CALL_SELF_ATTESTED_NOTE,
   resolvePartnerCallState,
@@ -71,25 +70,41 @@ export interface PartnerCallStatusPayload {
  * POST and a following GET can never describe different worlds.
  */
 async function loadStatus(userId: string): Promise<PartnerCallStatusPayload> {
-  const [status, row, accountCount, bookingUrl] = await Promise.all([
-    getPlanStatus(userId),
+  const [row, boostedCampaignAccountCount, boostedCampaignCount, bookingUrl] = await Promise.all([
     prisma.user.findUnique({
       where: { id: userId },
       select: { partnerCallBookedAt: true },
     }),
-    // `disconnectedAt: null` — the same "live account" predicate the onboarding
-    // roadmap's accounts step uses. A disconnected account must not silently
-    // satisfy the gate.
-    prisma.connectedAccount.count({ where: { userId, disconnectedAt: null } }),
+    // ⚠️⚠️ SCOPED TO BOOSTED CAMPAIGNS, CORRECTED 2026-08-14 (was a GLOBAL
+    // `connectedAccount.count({ where: { userId, disconnectedAt: null } })`).
+    // See lib/creator/partner-call.ts's `resolvePartnerCallState` docblock:
+    // a global count let ANY account anywhere — including a self-serve OAuth
+    // connect on an unrelated NORMAL campaign — silently satisfy the gate for
+    // a BOOSTED campaign that never had the partner touch it. `.catch` fails
+    // closed to "no boosted account yet" ⇒ the grandfather clause does not
+    // fire on a database error, which can only make the gate MORE strict
+    // in that edge case, never less — the safe direction for a write-adjacent
+    // failure mode.
+    prisma.connectedAccount
+      .count({
+        where: { userId, disconnectedAt: null, campaign: { is: { ...BOOSTED_CAMPAIGN_WHERE } } },
+      })
+      .catch(() => 0),
+    // Re-keyed 2026-08-14: the gate no longer reads plan (getPlanStatus is
+    // gone from this route entirely — nothing else here needed it). See
+    // lib/creator/partner-call.ts's module header. `.catch` fails closed to
+    // "no boosted campaign" ⇒ not required, the same fail-open direction
+    // lib/creator/onboarding-roadmap.ts uses for the identical query — an
+    // undeployed `fulfilment` migration must never turn into a false gate.
+    prisma.campaign.count({ where: { userId, ...BOOSTED_CAMPAIGN_WHERE } }).catch(() => 0),
     getPartnerCallBookingUrl(),
   ]);
 
-  const plan = (status?.plan ?? "FREE") as Plan;
   const state = resolvePartnerCallState({
-    plan: planTierFromDb(plan),
+    hasBoostedCampaign: boostedCampaignCount > 0,
     bookingUrlConfigured: bookingUrl !== null,
     selfAttestedBooked: row?.partnerCallBookedAt != null,
-    accountCount,
+    boostedCampaignAccountCount,
   });
 
   return {

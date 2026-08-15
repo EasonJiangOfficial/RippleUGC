@@ -11,7 +11,7 @@ import {
 import { isDiscordLinkConfigured } from "@/lib/discord/community-config";
 import { getPartnerCallBookingUrl } from "@/lib/site-settings";
 import { resolvePartnerCallState } from "@/lib/creator/partner-call";
-import { planTierFromDb } from "@/lib/plan-tiers";
+import { BOOSTED_CAMPAIGN_WHERE } from "@/lib/plan/boosted-campaigns";
 
 export * from "@/lib/creator/onboarding-roadmap-shared";
 
@@ -23,6 +23,8 @@ export async function loadCreatorOnboardingSignals(userId: string) {
 
   const [
     campaignCount,
+    boostedCampaignCount,
+    boostedCampaignAccountCount,
     linkedDriveCount,
     accountCount,
     plannedPostCount,
@@ -32,12 +34,47 @@ export async function loadCreatorOnboardingSignals(userId: string) {
   ] =
     await Promise.all([
       prisma.campaign.count({ where: { userId, archivedAt: null } }),
+      // ⚠️ FAILS CLOSED TO ZERO ⇒ NOT REQUIRED. `BOOSTED_CAMPAIGN_WHERE` selects
+      // `fulfilment`, which is a WRITTEN-BUT-UNAPPLIED migration in every
+      // environment today (prisma/migrations/20260809120000_v2_pricing_ladder)
+      // — selecting it throws P2022 at the database. The `.catch` — not a
+      // narrow P2022 check — is deliberate: this signal only ever LOOSENS the
+      // gate (see the module header's 2026-08-14 note), so treating an
+      // ARBITRARY failure the same as "column missing" cannot lock anyone out;
+      // it can only, in the worst case, skip a call that should have fired.
+      // That is the same fail-open direction `resolveCampaignConnectMode` and
+      // `creatorBindableCampaignId` already use for the CONNECT action (never
+      // the CONNECT REFUSAL's own database read, which fails closed the other
+      // way because a false ADMIN_CONTROLLED would block a paying creator).
+      prisma.campaign.count({ where: { userId, ...BOOSTED_CAMPAIGN_WHERE } }).catch(() => 0),
+      // ⚠️⚠️ SCOPED TO BOOSTED CAMPAIGNS, CORRECTED 2026-08-14 (was a GLOBAL
+      // `connectedAccount.count` shared with `accountCount` below — a real
+      // bug: once NORMAL campaigns self-serve OAuth freely, almost every
+      // returning creator has SOME account somewhere, which would satisfy the
+      // partner-call grandfather clause off accounts that have nothing to do
+      // with the boosted campaign in question. See partner-call.ts's
+      // `resolvePartnerCallState` docblock for the owner quote this fixes
+      // against ("the one they choose they'll need to reset up the account
+      // connections on the call"). Same `.catch(() => 0)` fail-open direction
+      // as the boosted-campaign-count query above, and for the same reason:
+      // this signal can only ever make the gate MORE lenient, never less.
+      prisma.connectedAccount
+        .count({
+          where: { userId, disconnectedAt: null, campaign: { is: { ...BOOSTED_CAMPAIGN_WHERE } } },
+        })
+        .catch(() => 0),
       prisma.driveWatchFolder.count({ where: { userId, driveTokenExpiry: { not: null } } }),
       // A DISCONNECTED account (disconnectedAt set) no longer backs a live
       // platform connection — only a live one should satisfy the "accounts"
       // step, which gates /finances. Matches the `disconnectedAt: null`
       // convention used everywhere else a "live account" is counted (e.g.
       // lib/brand-inspiration.ts, lib/token-refresh.ts).
+      //
+      // ⚠️ THIS IS THE GLOBAL COUNT, DELIBERATELY UNSCOPED — it feeds the
+      // "accounts" roadmap step (any live account, any campaign) and is a
+      // DIFFERENT question from the partner-call gate's
+      // `boostedCampaignAccountCount` above. Do not fold these back into one
+      // variable; that fold is exactly the 2026-08-14 bug this fixes.
       prisma.connectedAccount.count({ where: { userId, disconnectedAt: null } }),
       prisma.scheduledPost.count({
         where: {
@@ -71,14 +108,16 @@ export async function loadCreatorOnboardingSignals(userId: string) {
     ]);
 
   const partnerCall = resolvePartnerCallState({
-    // planTierFromDb, not a cast: `plan` is the RAW Prisma enum and can still
-    // be the ULTRA tombstone, which is not a PlanTier.
-    plan: planTierFromDb(plan),
+    // Re-keyed 2026-08-14: was `plan: planTierFromDb(plan)`. See
+    // lib/creator/partner-call.ts's module header for why plan tier was the
+    // wrong signal and boosted-campaign existence is the right one.
+    hasBoostedCampaign: boostedCampaignCount > 0,
     bookingUrlConfigured: partnerCallBookingUrl !== null,
     selfAttestedBooked: onboardingUser?.partnerCallBookedAt != null,
-    // The already-set-up escape hatch. Same count the "accounts" step uses, so
-    // the two can never disagree about what "has accounts" means.
-    accountCount,
+    // The already-set-up escape hatch — SCOPED to boosted-campaign accounts
+    // only, not the global `accountCount` returned below. See the query's
+    // own comment for why folding these back together is the bug this fixes.
+    boostedCampaignAccountCount,
   });
 
   return {
