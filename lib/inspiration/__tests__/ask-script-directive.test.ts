@@ -22,6 +22,7 @@ import { describe, it, expect } from "vitest";
 import {
   buildAskUserPrompt,
   ASK_VERBATIM_SCRIPT_NOTE,
+  wantsVerbatimScript,
 } from "@/lib/inspiration/ask";
 import { classifyAskEntityIntent } from "@/lib/inspiration/ask-intent";
 
@@ -60,6 +61,51 @@ describe("script/transcript intent reaches the prompt", () => {
         `"${phrasing}" should get the verbatim directive`,
       ).toContain(ASK_VERBATIM_SCRIPT_NOTE);
     }
+  });
+
+  it("reads the VERB 'transcribe', not just the noun", () => {
+    // "transcribe this" is the plainest phrasing there is and originally
+    // scored as no aspect at all, so it missed the directive entirely.
+    const prompt = buildAskUserPrompt(
+      "transcribe https://www.tiktok.com/@a/video/1",
+      [],
+      [VIDEO_BLOCK],
+    );
+    expect(prompt).toContain(ASK_VERBATIM_SCRIPT_NOTE);
+  });
+
+  /* ═══ THE SECOND BUG: asking for a script MADE is not asking for one READ ══
+     `aspect` fires on the NOUN, so the first version of this directive could
+     not tell "what's the script of this video" from "write me a script based
+     on this video" — and told the second one "do not write a NEW script in
+     its style", the exact opposite of the request. Creation wording must
+     suppress it while still leaving the transcript in context as material. */
+  it("does NOT force verbatim when the user wants a NEW script written", () => {
+    for (const creative of [
+      "write me a script based on https://www.tiktok.com/@a/video/1",
+      "adapt this script for my niche https://www.tiktok.com/@a/video/1",
+      "give me 5 script ideas like https://www.tiktok.com/@a/video/1",
+      "rewrite the script from https://www.tiktok.com/@a/video/1",
+      "make me a script like this https://www.tiktok.com/@a/video/1",
+      "a script similar to https://www.tiktok.com/@a/video/1",
+      "come up with a script inspired by https://www.tiktok.com/@a/video/1",
+    ]) {
+      const prompt = buildAskUserPrompt(creative, [], [VIDEO_BLOCK]);
+      expect(
+        prompt,
+        `"${creative}" asks for a NEW script — the verbatim directive would invert it`,
+      ).not.toContain(ASK_VERBATIM_SCRIPT_NOTE);
+      // …but the transcript is STILL there to write from. Suppressing the
+      // directive must never suppress the material.
+      expect(prompt).toContain("stop scrolling if you want more clients");
+    }
+  });
+
+  it("wantsVerbatimScript is the whole distinction, testable on its own", () => {
+    expect(wantsVerbatimScript("whats the script for this")).toBe(true);
+    expect(wantsVerbatimScript("write me a script")).toBe(false);
+    // No script word at all — not this directive's business either way.
+    expect(wantsVerbatimScript("why did this do well")).toBe(false);
   });
 
   /* The directive must NOT leak onto ordinary questions — it would turn every

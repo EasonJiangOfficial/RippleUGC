@@ -2004,12 +2004,51 @@ export function buildAskUserPrompt(
     // the agent was handed the script and never told to hand it back, so
     // under a research-agent prompt ("ground, cite, analyse") it summarised
     // the video instead of quoting it. This is that missing wire.
-    if (classifyAskEntityIntent(question).aspect === "script") {
+    if (wantsVerbatimScript(question)) {
       sections.push(ASK_VERBATIM_SCRIPT_NOTE);
     }
   }
   sections.push(`Question: ${question}`);
   return sections.join("\n\n");
+}
+
+/**
+ * Words that mean the user wants a NEW script MADE, not the existing one read
+ * back. `aspect === "script"` alone cannot tell these apart — it fires on the
+ * noun, so "write me a script based on this video" scored identically to
+ * "what's the script of this video" and got told "do not write a NEW script
+ * in its style", which is the exact opposite of the request.
+ *
+ * NOT reusing CREATIVE_ASK_PATTERNS: that set contains /\bscript(s)?\b/
+ * itself, so it matches every script question including pure retrieval, and
+ * as a suppressor it would switch this feature off entirely.
+ *
+ * Kept TIGHT on purpose, because the two failure directions are not equally
+ * bad. Suppressing wrongly returns a verbatim transcript to someone who
+ * wanted a draft — they read the real script and re-ask. Firing wrongly is
+ * the ORIGINAL owner-reported bug: they asked for the script and got a
+ * summary or an invented one. So ambiguity falls to VERBATIM, and only an
+ * unmistakable creation signal turns it off.
+ */
+const SCRIPT_CREATION_PATTERNS: readonly RegExp[] = [
+  /\b(write|rewrite|adapt|remix|draft|generate|create|compose)\b/i,
+  /\bmake (me|us|a|an)\b/i,
+  /\bcome up with\b/i,
+  /\b(inspired by|in the style of|based (on|off)|version of|my own|similar to)\b/i,
+  /\bidea(s)?\b/i,
+  /\blike (this|that|it|these|thes)\b/i,
+  /\bfor (my|our) (niche|brand|product|audience|account)\b/i,
+];
+
+/**
+ * True when the question wants the EXISTING script read back verbatim: it
+ * names a script/transcript/voiceover AND carries no signal that a new one
+ * should be written. Exported so the distinction is testable on its own —
+ * it is the whole difference between this feature working and inverting.
+ */
+export function wantsVerbatimScript(question: string): boolean {
+  if (classifyAskEntityIntent(question).aspect !== "script") return false;
+  return !SCRIPT_CREATION_PATTERNS.some((re) => re.test(question));
 }
 
 /**

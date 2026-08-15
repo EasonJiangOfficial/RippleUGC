@@ -128,6 +128,11 @@ const HOOK_ASPECT_TOKENS: ReadonlySet<string> = new Set([
 const SCRIPT_ASPECT_TOKENS: ReadonlySet<string> = new Set([
   "script", "scripts", "transcript", "transcripts", "voiceover", "voiceovers",
   "caption", "captions", "dialogue",
+  // The VERB, not just the noun. "transcribe this link" is the plainest way
+  // to ask for a transcript and scored as no aspect at all, so it missed the
+  // verbatim directive (lib/inspiration/ask.ts#wantsVerbatimScript). It is
+  // unambiguously a retrieval word — no creation sense to confuse it with.
+  "transcribe", "transcribes", "transcribing", "transcription",
 ]);
 
 /**
