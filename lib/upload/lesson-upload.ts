@@ -187,13 +187,38 @@ async function uploadMultipart(
   const base = `/api/community/courses/lessons/${lessonId}/multipart`;
   const contentType = resolveContentType(file, kind);
 
+  // NO SIGNAL ON THIS CALL — deliberately, and this is a fix, not an
+  // oversight (Codex review of the previous round's commit: "cancelling
+  // during multipart creation can orphan a billable S3 upload").
+  //
+  // `create` is one request that either fails outright or SUCCEEDS AND
+  // ALLOCATES A LIVE, BILLABLE UPLOAD ON S3 — there is no partial state in
+  // between, and the upload id that names it exists ONLY in this response
+  // body. Attaching `signal` here (as the previous round did, to make cancel
+  // feel instant) meant that a cancel landing WHILE this fetch was in flight
+  // discarded the response the moment it aborted — browsers never deliver an
+  // aborted fetch's body. If the server had already finished
+  // `CreateMultipartUpload` by then (entirely possible; it is a fast call but
+  // not an instant one), its upload id was lost with nothing left anywhere
+  // that could ever call `/abort` on it: invisible in a normal bucket
+  // listing, billed by S3 indefinitely.
+  //
+  // The fix is the same shape as `405220e7` (this file's own history) fixed
+  // the analogous complete-phase race: let the fast operation finish and
+  // RE-CHECK `aborted` afterward, rather than fighting to interrupt it. The
+  // check already exists — `runMultipartUpload`'s first line aborts on a
+  // signal that fired before it started — so simply always reaching it with
+  // a real upload id is the whole fix. This costs nothing perceptible: create
+  // is a single small POST with no file bytes in it, not the multi-minute
+  // transfer #1215's "instant cancel" was actually about (that guarantee is
+  // untouched — the per-part PUTs and `complete` still carry `signal` and
+  // still abort immediately).
   const createRes = await callApi(
     deps,
     `${base}/create`,
     { contentType, ext: safeExt(file.name), sizeBytes: file.size },
     "presign",
     "Could not start the upload",
-    options.signal,
   );
   const { path, uploadId, partSize, parts } = (await createRes.json()) as CreateResponse;
 

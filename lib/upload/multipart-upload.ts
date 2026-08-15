@@ -325,9 +325,24 @@ export async function runMultipartUpload(
   { onProgress, onFinalizing, signal }: UploadOptions,
   deps: UploadDeps,
 ): Promise<void> {
-  /** Abort is MANDATORY on both cancel and unrecoverable error — the parts
-   *  already uploaded are billed by S3 until the upload is aborted. Wrapped so
-   *  a failing abort can never mask the original error. */
+  /**
+   * Abort is MANDATORY on both cancel and unrecoverable error — the parts
+   * already uploaded are billed by S3 until the upload is aborted. Wrapped so
+   * a failing abort can never mask the original error (or, now, ever reach
+   * the caller as an error at all — see below).
+   *
+   * NEVER AWAITED AT ITS CALL SITES, ON PURPOSE (Codex review, 2026-08-14:
+   * cancelling used to block on this). `session.abort()` is a real network
+   * round trip, and every call site below is on the path that rejects the
+   * user-facing promise — `await`ing it there meant a cancel (or a genuine
+   * failure) did not resolve until cleanup finished, so an unresponsive
+   * `/abort` endpoint made the CANCEL BUTTON feel hung, which is the exact
+   * regression #1215 fixed. Cleanup is best-effort and must never be a
+   * blocker: fired here, left to finish on its own, and its own internal
+   * catch (and `lesson-upload.ts`'s `abortOrphanedUpload`) is what logs a
+   * failure so a leak is still visible without ever surfacing to the user —
+   * from their point of view the cancel already succeeded.
+   */
   const abort = async () => {
     try {
       await session.abort();
@@ -341,7 +356,7 @@ export async function runMultipartUpload(
   // without aborting would strand a created upload holding no parts but a live
   // uploadId.
   if (signal?.aborted) {
-    await abort();
+    void abort();
     throw new UploadCancelledError();
   }
 
@@ -481,12 +496,12 @@ export async function runMultipartUpload(
       Array.from({ length: Math.min(MAX_CONCURRENT_PARTS, plan.length) }, () => worker()),
     );
   } catch (err) {
-    await abort();
+    void abort();
     throw err;
   }
 
   if (signal?.aborted) {
-    await abort();
+    void abort();
     throw new UploadCancelledError();
   }
 
@@ -512,7 +527,7 @@ export async function runMultipartUpload(
     // assembled but the parts still bill. The complete route aborts on its own
     // failures, but a network error never reaches that path — abort from here
     // too. Abort is idempotent, so doing it twice is harmless.
-    await abort();
+    void abort();
     if (signal?.aborted || (err as { name?: string })?.name === "AbortError") {
       throw new UploadCancelledError();
     }
@@ -527,7 +542,7 @@ export async function runMultipartUpload(
   // indefinitely with nothing pointing at it, and the bucket's
   // incomplete-upload lifecycle rule would never reap it.
   if (signal?.aborted) {
-    await abort();
+    void abort();
     throw new UploadCancelledError();
   }
 

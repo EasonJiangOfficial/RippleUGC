@@ -654,6 +654,213 @@ describe("failure classes report what actually happened, not a generic message",
   });
 });
 
+/**
+ * Codex review of `f6c7ffbc` (the honest-errors round): "cancelling during
+ * multipart creation can orphan a billable S3 upload." Real, and reproduced
+ * before this fix existed — `create` is one request that either fails
+ * outright or SUCCEEDS AND ALLOCATES A LIVE UPLOAD ON S3, and the previous
+ * round attached the caller's `signal` to that fetch to make cancel feel
+ * instant. That meant a cancel landing while `create` was still in flight
+ * discarded the response — including the upload id inside it — the instant
+ * it aborted, even if the server had ALREADY finished
+ * `CreateMultipartUpload` by then. Nothing was ever left holding that id, so
+ * nothing could ever call `/abort` on it: invisible in a normal bucket
+ * listing, billed by S3 indefinitely, one leaked upload per mistimed cancel.
+ *
+ * Fixed the same shape as this file's own history fixed the analogous
+ * complete-phase race (405220e7): `create` no longer carries the signal, so
+ * it always runs to completion and the upload id is always captured: what
+ * changed is the caller now WAITS for the id rather than discarding it, and
+ * `runMultipartUpload`'s own signal check (already there, already tested
+ * above for "cancel after create, before parts") does the actual abort.
+ */
+describe("multipart upload ids are never orphaned by a mistimed cancel", () => {
+  it("cancelling exactly when create's response lands (after it, before the first part) issues an abort for that upload id", async () => {
+    const f = makeFetch({ size: 100 * MiB });
+    const controller = new AbortController();
+    const fetchMock = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+      if (String(url) === `${BASE}/create`) {
+        // The cancel lands the instant the server's response is in hand —
+        // the earliest possible moment after an upload id exists.
+        controller.abort();
+      }
+      return (f.fetch as unknown as typeof fetch)(url, init);
+    }) as unknown as typeof fetch;
+
+    const err: unknown = await uploadLessonFile(
+      LESSON,
+      fakeFile(100 * MiB),
+      "video",
+      { signal: controller.signal },
+      { fetch: fetchMock, put: okPut() },
+    ).catch((e) => e);
+
+    expect(isUploadCancelled(err)).toBe(true);
+    expect(f.bodiesFor(`${BASE}/abort`)[0]).toEqual({ path: PATH, uploadId: "upload-1" });
+    // Cancelled before any bytes moved.
+    expect(f.urlsHit()).not.toContain(`${BASE}/complete`);
+  });
+
+  it("cancelling WHILE create is still in flight still aborts once the upload id arrives, rather than discarding it (the reproduced leak)", async () => {
+    const controller = new AbortController();
+    const calls: { url: string; body: unknown }[] = [];
+    // A mutable box, not a bare `let` re-assigned from inside the Promise
+    // executor below — TS narrows a closure-captured `let` in a way that
+    // makes a later optional call on it type-error, even though this is
+    // exactly the pattern used to resolve `create` "server-side" later.
+    const createResolver: { current: (() => void) | null } = { current: null };
+
+    const fetchMock = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+      const href = String(url);
+      calls.push({ url: href, body: init?.body ? JSON.parse(String(init.body)) : undefined });
+      if (href === `${BASE}/create`) {
+        // The server keeps working (and already created the upload on S3)
+        // after the client has stopped listening — this promise resolves
+        // LATER, simulating exactly that.
+        return new Promise<Response>((resolve) => {
+          createResolver.current = () =>
+            resolve(
+              new Response(
+                JSON.stringify({
+                  path: "orphan.mp4",
+                  uploadId: "upload-orphan-1",
+                  partSize: 5 * MiB,
+                  totalParts: 1,
+                  parts: [],
+                }),
+                { status: 200, headers: { "Content-Type": "application/json" } },
+              ),
+            );
+        });
+      }
+      if (href === `${BASE}/abort`) {
+        return new Response(JSON.stringify({ aborted: true, storageCleared: true }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      throw new Error(`unexpected fetch: ${href}`);
+    }) as unknown as typeof fetch;
+
+    const uploadPromise = uploadLessonFile(
+      LESSON,
+      fakeFile(100 * MiB),
+      "video",
+      { signal: controller.signal },
+      { fetch: fetchMock, put: okPut() },
+    );
+
+    // Cancel while `create` is still pending. If this fetch still carried
+    // the signal (the regression), the promise below would already be
+    // settled by the time we resolve `create` — proving the leak.
+    controller.abort();
+    await new Promise((r) => setTimeout(r, 5));
+    createResolver.current?.();
+
+    const err: unknown = await uploadPromise.catch((e) => e);
+    expect(isUploadCancelled(err)).toBe(true);
+    const abortCall = calls.find((c) => c.url === `${BASE}/abort`);
+    expect(abortCall?.body).toEqual({ path: "orphan.mp4", uploadId: "upload-orphan-1" });
+  });
+
+  it("a genuine (non-cancel) throw right after create still aborts — the id is never known without a cleanup path armed", async () => {
+    // MULTI_BATCH forces a second /sign call; failing it is the first thing
+    // that can go wrong after create succeeds, before any part uploads.
+    const f = makeFetch({ size: MULTI_BATCH });
+    const brokenSignMock = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+      if (String(url) === `${BASE}/sign`) {
+        return new Response(JSON.stringify({ error: "signing unavailable" }), {
+          status: 500,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      return (f.fetch as unknown as typeof fetch)(url, init);
+    });
+    const brokenSign = brokenSignMock as unknown as typeof fetch;
+
+    await expect(
+      uploadLessonFile(LESSON, fakeFile(MULTI_BATCH), "video", {}, { fetch: brokenSign, put: okPut() }),
+    ).rejects.toThrow(/signing unavailable/);
+
+    expect(brokenSignMock.mock.calls.some((call) => String(call[0]) === `${BASE}/abort`)).toBe(true);
+  });
+
+  it("a failed abort is logged, never surfaced to the user — a cancel already succeeded from their point of view", async () => {
+    const f = makeFetch({ size: MULTI_BATCH });
+    const controller = new AbortController();
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    const put: PutWithProgress = async ({ url }) => {
+      if (partNumberOf(url) === 2) {
+        controller.abort();
+        throw new UploadCancelledError();
+      }
+      return { status: 200, etag: `"e${partNumberOf(url)}"` };
+    };
+    const fetchMock = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+      if (String(url) === `${BASE}/abort`) {
+        return new Response(JSON.stringify({ error: "S3 unavailable" }), {
+          status: 500,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      return (f.fetch as unknown as typeof fetch)(url, init);
+    }) as unknown as typeof fetch;
+
+    const err: unknown = await uploadLessonFile(
+      LESSON,
+      fakeFile(MULTI_BATCH),
+      "video",
+      { signal: controller.signal },
+      { fetch: fetchMock, put },
+    ).catch((e) => e);
+
+    // Still reads as a plain cancel to the caller — no UploadError, no
+    // message to show. This settles BEFORE the fire-and-forget abort call
+    // below is even guaranteed to have finished — that is the point.
+    expect(isUploadCancelled(err)).toBe(true);
+    expect(err).not.toBeInstanceOf(UploadError);
+
+    // But it is NOT silent — a human can find the leak from the console,
+    // once the detached abort call (not awaited by the promise above) has
+    // had a moment to finish.
+    for (let i = 0; i < 20 && !errorSpy.mock.calls.some((c) => String(c[0]).includes("abort refused")); i++) {
+      await new Promise((r) => setTimeout(r, 5));
+    }
+    expect(
+      errorSpy.mock.calls.some((c) => String(c[0]).includes("abort refused")),
+    ).toBe(true);
+    errorSpy.mockRestore();
+  });
+
+  it("cancelling resolves without waiting on the abort call — cleanup is fire-and-forget, not a blocker", async () => {
+    const f = makeFetch({ size: MULTI_BATCH });
+    const controller = new AbortController();
+    const put: PutWithProgress = async ({ url }) => {
+      if (partNumberOf(url) === 2) {
+        controller.abort();
+        throw new UploadCancelledError();
+      }
+      return { status: 200, etag: `"e${partNumberOf(url)}"` };
+    };
+    // The abort request never resolves — if the uploader waited on it, this
+    // test would time out instead of finishing quickly.
+    const fetchMock = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+      if (String(url) === `${BASE}/abort`) return new Promise<Response>(() => {});
+      return (f.fetch as unknown as typeof fetch)(url, init);
+    }) as unknown as typeof fetch;
+
+    const err: unknown = await uploadLessonFile(
+      LESSON,
+      fakeFile(MULTI_BATCH),
+      "video",
+      { signal: controller.signal },
+      { fetch: fetchMock, put },
+    ).catch((e) => e);
+
+    expect(isUploadCancelled(err)).toBe(true);
+  });
+});
+
 describe("finalization is visible — the 'stuck at 100%' report", () => {
   /**
    * Byte progress reaches 100 when the last part leaves the browser, but the
