@@ -208,6 +208,32 @@ export interface CreatorRequestRow {
   reclaimCount: number;
   createdAt: Date;
   /**
+   * `EditRequest.autoEdit` — the "auto editing" TOGGLE, in the owner's words,
+   * which mean the HUMAN editing service (2026-08-08: *"auto editing is human
+   * editing… the editor is doing it for them"*), NOT the engine-less machine
+   * pre-pass `lib/editor/auto-edit.ts` describes under the same name.
+   *
+   * ⚠️ ON THE WIRE SO THE QUEUE VIEW AND THE PLANNER CANNOT DISAGREE. Together
+   * with a non-CANCELLED `state` this is exactly `isLiveAutoEditRequest`
+   * (lib/posts/edit-gates.ts) — the SAME predicate whose Prisma twin
+   * (`LIVE_AUTO_EDIT_REQUEST`, spread as `EDIT_GATED_WHERE` /
+   * `NOT_EDIT_GATED_WHERE`) decides whether the publish pipeline HOLDS the
+   * linked planner row. The queue does not re-derive that rule; it calls the
+   * same exported function on the same two columns.
+   */
+  autoEdit: boolean;
+  /**
+   * The planner row this request was RAISED FROM (composer Plan path / the row
+   * slideout), or null for one raised standalone from `/auto-edit`.
+   *
+   * ⚠️ THE SYNC LINK, AND IT IS A COLUMN RATHER THAN A JOIN RESULT. It is the
+   * identical `EditRequest.scheduledPostId` that `ScheduledPost.plannedEditRequests`
+   * is the reverse of — so "which planner rows are using auto editing" and
+   * "which of my editing jobs sit on a planner row" are two readings of ONE
+   * foreign key, not two stores to keep in step.
+   */
+  scheduledPostId: string | null;
+  /**
    * The `/auto-edit` deliveries page's batch-folder id, or `null` for a
    * request raised one at a time. See `EditRequest.batchGroupId`.
    */
@@ -239,6 +265,12 @@ const CREATOR_SELECT = {
   deliveryNote: true,
   reclaimCount: true,
   createdAt: true,
+  // The two columns `isLiveAutoEditRequest` reads (`autoEdit` + `status`, the
+  // latter already above) plus the planner FK. Selected HERE, on the one
+  // projection both creator reads share, so the queue view and the slideout
+  // see the same fact about the same row.
+  autoEdit: true,
+  scheduledPostId: true,
   batchGroupId: true,
   editor: { select: { id: true, name: true } },
   assets: {
@@ -372,6 +404,8 @@ function toCreatorRequestRow(
       : null,
     reclaimCount: r.reclaimCount,
     createdAt: r.createdAt,
+    autoEdit: r.autoEdit,
+    scheduledPostId: r.scheduledPostId,
     batchGroupId: r.batchGroupId,
     editor: r.editor,
   };
