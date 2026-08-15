@@ -16,16 +16,17 @@ directly. Sections 1–4 are the reasoning; §5 is the checklist.**
 
 ## 1. The exact ordered migration list
 
-`prisma/migrations/` on this branch has **101** migration directories (98 at this doc's
+`prisma/migrations/` on this branch has **102** migration directories (98 at this doc's
 original 2026-08-15/16 verification; `20260816100000_creator_roadmap_overrides`,
-`20260816110000_campaign_messaging_guild_unique`, and `20260817090000_editor_application_answers`
-landed after, from three separate branches merged independently — all additive-only, see
+`20260816110000_campaign_messaging_guild_unique`, `20260817090000_editor_application_answers`
+and `20260818090000_drive_watch_folder_premium_rail`
+landed after, from four separate branches merged independently — all additive-only, see
 each migration's own header — and all unapplied like the rest of this list, so they are
 added below rather than re-triggering a full re-verification).
 Querying production's `_prisma_migrations` directly (287 rows, 281 distinct
 `migration_name`s recorded `applied`) and diffing against those directory names:
 
-**28 are pending**, in apply order (this is also filesystem/lexical order, which is what
+**29 are pending**, in apply order (this is also filesystem/lexical order, which is what
 `prisma migrate deploy` uses — Prisma does NOT reorder by dependency):
 
 ```
@@ -57,6 +58,7 @@ Querying production's `_prisma_migrations` directly (287 rows, 281 distinct
 20260816100000_creator_roadmap_overrides
 20260816110000_campaign_messaging_guild_unique   ← ⚠️ PRE-FLIGHT QUERY REQUIRED — see below
 20260817090000_editor_application_answers
+20260818090000_drive_watch_folder_premium_rail
 ```
 
 ⚠️ **`20260816110000_campaign_messaging_guild_unique` is the one migration in this batch
@@ -99,7 +101,11 @@ constraint — but the new UNIQUE index can REJECT existing data, which is a dif
 hazard from destructiveness and is why it has its own pre-flight query above.
 The 28th, `20260817090000_editor_application_answers`, added after this scan: three
 `ADD COLUMN IF NOT EXISTS` on `EditorProfile`, all nullable, no default, no
-DROP/TRUNCATE/RENAME — also safe.)
+DROP/TRUNCATE/RENAME — also safe.
+The 29th, `20260818090000_drive_watch_folder_premium_rail`, added after this scan: one
+`ADD COLUMN IF NOT EXISTS "premiumRail" BOOLEAN` on `DriveWatchFolder` — nullable, NO
+DEFAULT, no DROP/TRUNCATE/RENAME. It adds no index and no constraint, so unlike the 27th
+it cannot reject existing data either — also safe.)
 
 - `20260731130000_publish_handoff_and_editor_payout` does one
   `DROP CONSTRAINT "EditorEarning_status_recorded_only"` — removes a CHECK constraint,
