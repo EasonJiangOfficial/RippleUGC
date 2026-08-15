@@ -85,6 +85,7 @@ export async function handleGetMemberInfo(
         meetingDayOfWeek: true,
         meetingTime: true,
         portfolioUrl: true,
+        personalBrand: true,
       },
     }),
     prisma.user.findUnique({ where: { id: scope.memberId }, select: { email: true } }),
@@ -101,6 +102,7 @@ export async function handleGetMemberInfo(
       meetingDayOfWeek: membership?.meetingDayOfWeek ?? null,
       meetingTime: membership?.meetingTime ?? null,
       portfolioUrl: membership?.portfolioUrl ?? null,
+      personalBrand: membership?.personalBrand ?? null,
     },
     email: member?.email ?? null,
     suggestedPortfolioUrl,
@@ -112,6 +114,33 @@ const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
 // Map "" → null (cleared field) but leave undefined as undefined (omitted →
 // not updated), so this is a true partial PATCH.
 const blankToNull = (v: unknown) => (v === "" ? null : v);
+
+/**
+ * Characters that must never reach a stored free-text field a DIFFERENT user
+ * later reads: C0/C1 control codes (including newlines, which a one-line brand
+ * name has no use for), the bidi embedding/override/isolate marks
+ * (U+200E/U+200F, U+202A-U+202E, U+2066-U+2069) and the zero-width joiners.
+ *
+ * React escapes markup on render, so `<script>` is a non-problem here. The
+ * bidi marks are the real one: they are INVISIBLE and they reorder the text
+ * around them, so a member could otherwise set a "personal brand" that renders
+ * in a leader's roster as something other than what is stored.
+ */
+const UNSAFE_TEXT_CHARS =
+  // eslint-disable-next-line no-control-regex
+  /[\u0000-\u001F\u007F-\u009F\u200B-\u200F\u202A-\u202E\u2066-\u2069\uFEFF]/g;
+
+/**
+ * Clean a free-text field: strip the unsafe characters (to a SPACE, so
+ * "Acme\nStudios" stays two words), collapse the resulting whitespace, trim,
+ * and map an emptied value to null. Length is NOT clamped here on purpose —
+ * the zod `.max()` after this rejects an over-long value with a 400 rather
+ * than silently storing a truncated brand name.
+ */
+const cleanFreeText = (v: unknown) =>
+  typeof v === "string"
+    ? blankToNull(v.replace(UNSAFE_TEXT_CHARS, " ").replace(/\s+/g, " ").trim())
+    : v;
 
 /**
  * The info PATCH body. Deliberately does NOT accept `discordDigestEnabled`:
@@ -143,6 +172,19 @@ const infoPatchSchema = z.object({
     blankToNull,
     httpUrlSchema().nullable().optional(),
   ),
+  // Free text (the creator's brand/handle as the leader knows it). Cleaned
+  // first, then BOUNDED: 200 characters is the same ceiling the tracker's
+  // milestone field uses, and over-long input is REJECTED with a 400 rather
+  // than truncated, so a leader is never shown a brand name the database
+  // quietly cut in half.
+  personalBrand: z.preprocess(
+    cleanFreeText,
+    z
+      .string()
+      .max(200, "Personal brand must be 200 characters or fewer")
+      .nullable()
+      .optional(),
+  ),
 });
 
 /** PATCH — partial update of the leader-maintained info columns. */
@@ -167,12 +209,15 @@ export async function handlePatchMemberInfo(
     meetingDayOfWeek?: number | null;
     meetingTime?: string | null;
     portfolioUrl?: string | null;
+    personalBrand?: string | null;
   } = {};
   if (parsed.data.phone !== undefined) data.phone = parsed.data.phone;
   if (parsed.data.meetingDayOfWeek !== undefined)
     data.meetingDayOfWeek = parsed.data.meetingDayOfWeek;
   if (parsed.data.meetingTime !== undefined) data.meetingTime = parsed.data.meetingTime;
   if (parsed.data.portfolioUrl !== undefined) data.portfolioUrl = parsed.data.portfolioUrl;
+  if (parsed.data.personalBrand !== undefined)
+    data.personalBrand = parsed.data.personalBrand;
 
   await prisma.brandMembership.update({
     where: { brandId_creatorId: { brandId: scope.orgId, creatorId: scope.memberId } },
