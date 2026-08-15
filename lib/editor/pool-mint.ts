@@ -16,7 +16,6 @@
  */
 import { prisma } from "@/lib/prisma";
 import { mintEditTask } from "@/lib/editor/pool";
-import { createNotification } from "@/lib/notification-service";
 import { ultraPlannerMintWhere } from "@/lib/editor/pool-eligibility";
 
 /** Cap per sweep so a backlog can't build an unbounded mint batch. */
@@ -58,76 +57,21 @@ function openUltraScriptRowWhere(creatorUserId?: string): Record<string, unknown
 }
 
 /**
- * Find open Ultra script rows without a pool task and mint AVAILABLE tasks. On
- * a fresh mint, notify every editor of that row's org (best-effort, dedupe-
- * keyed per task+editor so a re-sweep can't spam). Returns the count actually
- * created (idempotent skips are not counted).
+ * TOMBSTONE (2026-08-14) — `mintPoolTasksForOpenUltraRows` and its private
+ * `notifyPoolEditors` helper were deleted with the Ripple-operated
+ * managed-creator program (owner: "VA and editor service should be on brand and
+ * community side not ripple side").
+ *
+ * It was the GLOBAL 5-minute sweep behind the `editor-pool-mint` cron. Its
+ * predicate ({@link ultraPlannerMintWhere}) requires `ultraScriptDroppedAt !=
+ * null`, and the ONLY writer of that column was the `ultra-script-drop` cron,
+ * which went in the same change. So the sweep could never match a row again;
+ * production held 0 such rows and 0 VaAssignment rows when it was removed.
+ *
+ * The per-creator sibling below is deliberately KEPT: it is wired into the
+ * shared Drive tick via lib/editor/raw-footage-signal.ts, which serves the live
+ * editing marketplace, and it sends its own footage-ready notification.
  */
-export async function mintPoolTasksForOpenUltraRows(): Promise<PoolMintSummary> {
-  const rows = await prisma.scheduledPost.findMany({
-    where: openUltraScriptRowWhere(),
-    orderBy: { createdAt: "asc" },
-    take: MAX_MINT,
-    select: {
-      id: true,
-      description: true,
-      script: true,
-      campaign: { select: { brandId: true } },
-    },
-  });
-
-  let minted = 0;
-  for (const row of rows) {
-    const result = await mintEditTask(row.id);
-    if (!result.created) continue;
-    minted += 1;
-    const brandId = row.campaign?.brandId ?? null;
-    if (brandId) {
-      // Brand / community rows notify that org's pool editors. A brand-null
-      // Ultra OWN-content row has no brand team to notify — the task is still
-      // minted (it reaches the VA queue via the Drive READY import, which sets
-      // PENDING_APPROVAL independently of the in-app pool read).
-      await notifyPoolEditors(brandId, row.id, row.description || row.script || "");
-    }
-  }
-  return { minted };
-}
-
-/**
- * Alert every pool editor (EDITOR / HEAD_EDITOR team member) of the org that a
- * new edit is available. Best-effort — a notify failure never fails the mint.
- * (Email throttle to still-unclaimed-after-~15min per plan §1 is deferred to
- * the Inc-8 Drive-poll wiring; this is the instant in-app + email signal.)
- */
-async function notifyPoolEditors(
-  brandId: string,
-  scheduledPostId: string,
-  label: string,
-): Promise<void> {
-  const editors = await prisma.brandTeamMember
-    .findMany({
-      where: { brandId, role: { in: ["EDITOR", "HEAD_EDITOR"] } },
-      select: { userId: true },
-    })
-    .catch(() => [] as { userId: string }[]);
-
-  const title = "New edit available";
-  const trimmed = label.trim();
-  const body = trimmed
-    ? `A new video is ready to claim in the editor queue: "${trimmed.slice(0, 120)}".`
-    : "A new video is ready to claim in the editor queue.";
-
-  for (const { userId } of editors) {
-    await createNotification({
-      userId,
-      type: "EDITOR_POOL_TASK_AVAILABLE",
-      title,
-      body,
-      linkUrl: "/editor/queue",
-      dedupeKey: `editor-pool-available:${scheduledPostId}:${userId}`,
-    }).catch(() => {});
-  }
-}
 
 /**
  * The per-creator RAW-arrival mint. Mints an AVAILABLE pool task for every OPEN

@@ -41,7 +41,6 @@ import AdminInvoicesTab from "./components/AdminInvoicesTab";
 import AdminInspirationTab from "./components/AdminInspirationTab";
 import AdminPortfolioBuilderTab from "./components/AdminPortfolioBuilderTab";
 import AdminSystemHealthTab from "./components/AdminSystemHealthTab";
-import AdminUltraTab from "./components/AdminUltraTab";
 import AdminEditorsTab from "./components/AdminEditorsTab";
 import AdminEditorCourseTab from "./components/AdminEditorCourseTab";
 import AdminEditorRoadmapTab from "./components/AdminEditorRoadmapTab";
@@ -725,10 +724,12 @@ export default function AdminPage() {
     { id: "invoices", label: "Invoices", icon: FileText },
     { id: "inspiration-content", label: "Inspiration", icon: Sparkles },
     { id: "portfolio-builder", label: "Portfolio Builder", icon: LayoutTemplate },
-    // Slug stays `ultra-managed` — it is the persisted tab key shared with
-    // lib/admin/admin-tabs.ts; only the LABEL changed (the ULTRA plan is gone,
-    // the roster it named is not).
-    { id: "ultra-managed", label: "Managed Creators", icon: Crown },
+    // TOMBSTONE (2026-08-14): the `ultra-managed` "Managed Creators" tab was
+    // deleted with the Ripple-operated managed-creator program (owner: "VA and
+    // editor service should be on brand and community side not ripple side").
+    // The VA/editor product itself lives on, org-side: /brand/team/va,
+    // /community/team/va and the VA's own /va workspace. Do not re-add a
+    // Ripple-run roster tab here.
     { id: "editors", label: "Editors", icon: Film },
     // Ripple's own editor-training course. The learner half is /editor/course.
     { id: "editor-course", label: "Editor Course", icon: GraduationCap },
@@ -852,8 +853,6 @@ export default function AdminPage() {
             <AdminInspirationTab />
           ) : activeTab === "portfolio-builder" ? (
             <AdminPortfolioBuilderTab />
-          ) : activeTab === "ultra-managed" ? (
-            <AdminUltraTab />
           ) : activeTab === "editors" ? (
             <AdminEditorsTab />
           ) : activeTab === "editor-course" ? (

@@ -259,7 +259,8 @@ const FULFILMENT_MODULES = [
   "lib/ultra/dispatch.ts",
   "lib/va/approval-queue.ts",
   "lib/ultra/schedule-context.ts",
-  "lib/ultra/script-drop.ts",
+  // TOMBSTONE (2026-08-14): `lib/ultra/script-drop.ts` was a tenth module here.
+  // It went with the Ripple-operated managed-creator program.
   "lib/ultra/snap-schedule.ts",
   "lib/posts/ensure-daily-rows.ts",
   "lib/drive/va-working-hours.ts",
@@ -267,10 +268,13 @@ const FULFILMENT_MODULES = [
 ];
 
 /** The ONLY files permitted to delete a VaAssignment row. */
+// TOMBSTONE (2026-08-14): `app/api/admin/ultra/creators/[id]/brand/route.ts`
+// was a third authorized deleter. It went with the Ripple-operated
+// managed-creator program; the org-side and remaining admin routes below still
+// own roster teardown.
 const AUTHORIZED_DELETERS = [
   "app/api/brand/team/va-assignments/route.ts",
   "app/api/admin/ultra/va-assignments/route.ts",
-  "app/api/admin/ultra/creators/[id]/brand/route.ts",
 ];
 
 /** `prisma.vaAssignment.delete(…)` / `.deleteMany(…)`, however it is spelled. */

@@ -11,7 +11,7 @@
  * existing inc8-dedupe test does that and proves nothing about reachability):
  *
  *   seed a brand-null Ultra SCRIPT row (as script-drop creates it)
- *     → mintPoolTasksForOpenUltraRows()  (real sweep + mintEditTask)
+ *     → mintOpenUltraRowsForCreator()    (real sweep + mintEditTask)
  *         → assert an EditTask is minted, brandId null, reason ≠ "no-brand"
  *     → attachReadyVideoToScriptRow()    (real Drive READY attach — the only
  *         Ultra PENDING_APPROVAL setter) → row → PENDING_APPROVAL/FEEDBACK/DONE
@@ -176,7 +176,7 @@ vi.mock("@/lib/storage", () => ({
   createSignedDownloadUrl: vi.fn(async () => "https://signed.example/preview.mp4"),
 }));
 
-import { mintPoolTasksForOpenUltraRows } from "@/lib/editor/pool-mint";
+import { mintOpenUltraRowsForCreator } from "@/lib/editor/pool-mint";
 import { attachReadyVideoToScriptRow } from "@/lib/drive/ready-attach";
 import { getVaApprovalQueue } from "@/lib/va/approval-queue";
 import { mintEditTask } from "@/lib/editor/pool";
@@ -300,11 +300,27 @@ async function attach(postId: string) {
 // ═════════════════════════════════════════════════════════════════════════
 // MARQUEE — a brand-null Ultra OWN post reaches the VA queue end-to-end.
 // ═════════════════════════════════════════════════════════════════════════
+/**
+ * TOMBSTONE (2026-08-14): this suite used to drive the GLOBAL sweep
+ * `mintPoolTasksForOpenUltraRows`, which was deleted with the Ripple-operated
+ * managed-creator program. The surviving per-creator sibling shares the EXACT
+ * same predicate (`ultraPlannerMintWhere` in lib/editor/pool-eligibility.ts), so
+ * fanning it over the seeded creators preserves every reachability and
+ * mutation-smoke assertion below unchanged.
+ */
+async function sweep(...creatorIds: readonly string[]) {
+  let minted = 0;
+  for (const id of creatorIds) {
+    minted += (await mintOpenUltraRowsForCreator(id)).minted;
+  }
+  return { minted };
+}
+
 describe("brand-null Ultra own post — mint → attach → VA queue (reachability)", () => {
-  it("mintPoolTasksForOpenUltraRows mints a brand-null task (created, brandId null, NOT no-brand)", async () => {
+  it("mintOpenUltraRowsForCreator mints a brand-null task (created, brandId null, NOT no-brand)", async () => {
     seedScriptRow({ id: "sp-own", user: rosteredUser("creator-1"), campaignId: "camp-own", brandId: null });
 
-    const summary = await mintPoolTasksForOpenUltraRows();
+    const summary = await sweep("creator-1");
 
     expect(summary.minted).toBe(1);
     const task = taskFor("sp-own");
@@ -317,7 +333,7 @@ describe("brand-null Ultra own post — mint → attach → VA queue (reachabili
   it("the minted brand-null row drives through ready-attach to PENDING_APPROVAL and reaches the VA queue", async () => {
     seedScriptRow({ id: "sp-own", user: rosteredUser("creator-1"), campaignId: "camp-own", brandId: null });
 
-    await mintPoolTasksForOpenUltraRows();
+    await sweep("creator-1");
     const attachResult = await attach("sp-own");
     expect(attachResult).toEqual({ ok: true });
 
@@ -367,7 +383,7 @@ describe("COMMUNITY Ultra post — included by pool-mint + reaches the VA queue"
       brandName: "The Community",
     });
 
-    const summary = await mintPoolTasksForOpenUltraRows();
+    const summary = await sweep("creator-2");
     expect(summary.minted).toBe(1);
     expect(taskFor("sp-comm")!.brandId).toBe("community-org");
 
@@ -390,7 +406,7 @@ describe("COMMUNITY Ultra post — included by pool-mint + reaches the VA queue"
       brandOrgType: COMMUNITY_ORG,
     });
 
-    const summary = await mintPoolTasksForOpenUltraRows();
+    const summary = await sweep("c1", "c2");
     // Re-adding `campaign: { brandId not null, brand.orgType not COMMUNITY }`
     // would drop BOTH → minted 0, so this count going RED catches the revert.
     expect(summary.minted).toBe(2);

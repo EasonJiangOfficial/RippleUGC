@@ -266,7 +266,12 @@ describe("worker/index.ts — cron.schedule( sites are role-gated", () => {
     // "discord-trending-drops" ("0 15 * * *", the scheduled sweep) and
     // "discord-trend-drop-resume" ("*/5 * * * *", the self-healing resume
     // sweep), both role `housekeeping`.
-    expect(cronLineIdxs.length).toBe(50);
+    //
+    // 50 -> 47 (2026-08-14): the Ripple-operated managed-creator program was
+    // deleted, taking THREE `housekeeping` crons with it — "ultra-script-drop",
+    // "ultra-late-backlog-sweep" and "editor-pool-mint". See the same note in
+    // worker/__tests__/cron-nesting.test.ts.
+    expect(cronLineIdxs.length).toBe(47);
   });
 
   it("every cron.schedule( site is role-gated — either inline on the same line (`if (roles.has(\"role\")) cron.schedule(`) or wrapped by an `if (publishActive) {` / `if (roles.has(\"role\")) {` block opener within the preceding 15 lines", () => {

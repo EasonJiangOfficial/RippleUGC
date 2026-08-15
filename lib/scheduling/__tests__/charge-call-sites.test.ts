@@ -41,7 +41,11 @@ const ALL_ORIGINS: readonly ScheduleOrigin[] = [
   "CREATOR_DRAFT",
   "DRIVE_BATCH_IMPORT",
   "DRIVE_WATCH_WORKER",
-  "ULTRA_SCRIPT_DROP",
+  // TOMBSTONE (2026-08-14): "ULTRA_SCRIPT_DROP" was a ninth origin. Its only
+  // creation site was lib/ultra/script-drop.ts, deleted with the
+  // Ripple-operated managed-creator program. The ScheduleOrigin value itself is
+  // KEPT in lib/scheduling/types.ts because it is persisted on real
+  // ScheduledPost rows; this list is "origins with a live creation site".
   "PLANNER_DAILY_ROWS",
   "EDIT_REQUEST_DELIVERY",
   "BATCH_PLAN",
