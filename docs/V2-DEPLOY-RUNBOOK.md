@@ -1,0 +1,404 @@
+# V2 DEPLOY RUNBOOK — order matters, and one migration must be held back
+
+Verified against **production** (`SELECT` on `_prisma_migrations`, via the repo-root
+`.env.local`) and against **this branch's `prisma/migrations/`** on 2026-08-15/16.
+Supersedes the untracked `tmp/plans/V2-DEPLOY-RUNBOOK.md` (last verified 2026-08-10,
+"16 pending migrations" — stale; see "What changed since the old runbook" below).
+
+This file is tracked (`docs/`), not gitignored (`tmp/`) — it lives in the repo, not on one
+laptop. A guard test (`prisma/__tests__/deploy-runbook-migration-drift.test.ts`) fails the
+suite if `prisma/migrations/` changes without this document being re-verified.
+
+**⚠️ If you are reading this under pressure at 3am: read "Order of operations" (§5)
+directly. Sections 1–4 are the reasoning; §5 is the checklist.**
+
+---
+
+## 1. The exact ordered migration list
+
+`prisma/migrations/` on this branch has **98** migration directories.
+Querying production's `_prisma_migrations` directly (287 rows, 281 distinct
+`migration_name`s recorded `applied`) and diffing against those 98 directory names:
+
+**25 are pending**, in apply order (this is also filesystem/lexical order, which is what
+`prisma migrate deploy` uses — Prisma does NOT reorder by dependency):
+
+```
+20260730000000_hyper_credits
+20260730010000_editor_marketplace
+20260731130000_publish_handoff_and_editor_payout
+20260731140000_delete_ultra_plan_tier
+20260803090000_discord_member_provisioning
+20260803090000_user_stripe_price_amount
+20260803120000_edit_request_auto_edit_and_planner_link
+20260803140000_publish_handoff_sheet_published
+20260808120000_editor_job_digest_optout
+20260808120000_partner_call_onboarding_gate
+20260808150000_edit_request_trial_subsidy
+20260808170000_delete_in_app_warmup_product   ← THE DESTRUCTIVE ONE — see §2
+20260809120000_v2_pricing_ladder
+20260810120000_campaign_boosted_at
+20260811120000_editor_payout_destination_and_withdrawal_requests
+20260812120000_editor_tax_forms
+20260813120000_admin_account_connection
+20260814120000_editor_self_signup_and_batch_operation
+20260814130000_credit_amounts_decimal
+20260815090000_credit_cycle_event_decimal
+20260815100000_editor_org_applications
+20260815110000_edit_request_batch_group
+20260815120000_roadmap_step_progress_completed_by
+20260815130000_discord_trending_drops_spine
+20260816090000_edit_request_revision
+```
+
+Note `20260810120000_campaign_boosted_at` sits lexically *before* migrations production
+already has applied (e.g. `20260810180000_weekly_goal_completed_by`) — parallel branches on
+this repo interleave timestamps, so "pending" is a genuine set difference against
+`_prisma_migrations`, not just "everything after some cutoff date." Re-verify with the
+query in §6, don't eyeball dates.
+
+I scanned every one of the 25 for destructive SQL (`DROP TABLE|COLUMN|TYPE|CONSTRAINT`,
+`TRUNCATE`, `RENAME`). Two other findings, neither of which changes the hold-back plan:
+
+- `20260731130000_publish_handoff_and_editor_payout` does one
+  `DROP CONSTRAINT "EditorEarning_status_recorded_only"` — removes a CHECK constraint,
+  no data loss.
+- `20260814130000_credit_amounts_decimal` and `20260815090000_credit_cycle_event_decimal`
+  widen `Int`/`BigInt` columns on `CreditAccount`/`CreditLedgerEntry`/`CreditCycleEvent` to
+  `DECIMAL`. The migration's own header states both tables have **zero rows in every
+  environment** (verified 2026-08-12 in the file, **re-verified live 2026-08-15/16**:
+  `VaTrendAlert`/`WarmupTask`/`VaWarmupTask`/`WarmupEntitlement` all still 0 — see §6 for
+  the query; `CreditAccount`/`CreditLedgerEntry` don't exist in production yet, they're
+  created earlier in this same pending batch by `hyper_credits`). Pure type widening on an
+  empty table takes a brief ACCESS EXCLUSIVE lock but converts nothing, so it's safe with
+  the build — no hold-back needed.
+
+## 2. The destructive one — held out of `prisma migrate deploy`
+
+`20260808170000_delete_in_app_warmup_product` drops **4 tables** (`VaWarmupTask`,
+`WarmupTask`, `WarmupEntitlement`, `VaTrendAlert`), **1 enum** (`WarmupTaskStatus`), and
+**3 columns** (`ConnectedAccount.autoWarmup`, `ScheduledPost.recordWarmup`,
+`ScheduledPost.warmupScheduled`). Confirmed still the only one of its kind among the 25.
+
+**Verified today, not assumed:**
+- `origin/main` (what's currently serving production) still has live routes selecting/
+  writing these columns: `app/api/accounts/[id]/auto-warmup/route.ts`,
+  `app/api/accounts/route.ts`, `app/api/campaigns/[id]/route.ts`. The hazard is real today.
+- **This branch** has already removed every real read/write of those columns — every
+  remaining reference is a `TOMBSTONE (2026-08-08)` comment or one dead frontend TS
+  interface field (`app/campaigns/[id]/page.tsx:179`, never populated since the API no
+  longer selects it). "Code first, then this migration" (the migration's own header) is
+  already satisfied on this branch.
+- The four target tables are still empty in production (§6 query), so the drop itself is
+  data-safe whenever it runs — the risk is purely the **timing** relative to which code is
+  live, not the data.
+
+### ⚠️ CORRECTION vs. the old runbook — this is the one that matters
+
+The old runbook's plan was: `mv prisma/migrations/20260808170000_.../ /tmp/` on your local
+machine, deploy, then `mv` it back. **This does not work, and would have shipped exactly
+the outage it was trying to prevent.**
+
+Verified in `railway.toml` and `docs/RUNBOOK.md` "Migration deploy procedure": **both**
+Vercel (`package.json`'s `build` script: `prisma migrate deploy && next build` when
+`VERCEL_ENV=production`) **and every Railway service** (`railway.toml`:
+`releaseCommand = "npx prisma migrate deploy"`, runs before the worker boots) build from a
+**fresh git checkout of the pushed commit** — not from your local filesystem. Both are
+GitHub-integration deploys (`docs/DEPLOYMENT.md` §1/§2: "Deploy from GitHub Repo"), not
+`vercel --prod` from a local checkout. A local `mv` changes nothing about what either
+platform clones and builds.
+
+**The correct sequence:**
+
+1. The commit that ships V2 to `main` must **not contain**
+   `prisma/migrations/20260808170000_delete_in_app_warmup_product/` in its tree — `git rm -r`
+   it from the launch PR/branch (or from a follow-up commit) before merging to `main`, and
+   keep a copy of `migration.sql` somewhere outside git (or just `git show <sha>:path` later
+   — it's in this branch's history) for the manual apply step. With the folder absent from
+   the pushed tree, `prisma migrate deploy` on **both** Vercel and Railway simply never sees
+   it and applies the other 24 cleanly.
+2. Push to `main`. Confirm both deploys succeed and promote (§5 steps 3–4).
+3. Apply the destructive migration **by hand**, once, against production, using
+   `npx prisma db execute` (see §5 step 6 for the exact command — needs `migration.sql`,
+   which does not need to be back in git yet, just on your local disk).
+4. Mark it applied with **`npx prisma migrate resolve --applied
+   20260808170000_delete_in_app_warmup_product`** — this is Prisma's own supported
+   command for exactly this (`docs/RUNBOOK.md` §"What to do when a migration fails on
+   deploy" names it too) and computes/stores the correct checksum. **Do not hand-write an
+   INSERT into `_prisma_migrations`** — a checksum mismatch on a future `migrate deploy`
+   makes Prisma refuse to proceed at all.
+   `migrate resolve` needs the migration folder present **locally** (to compute the
+   checksum) — restore it to your working tree first (it's never left git history even
+   though it left the pushed branch), just don't commit it yet.
+5. **Then** commit the folder back into `main` and push. Subsequent `migrate deploy` runs
+   (on any later, unrelated deploy) will see it on disk, check `_prisma_migrations`, find a
+   matching name+checksum already recorded, and skip it — no double-apply, no error.
+
+If you skip step 1 (leave the folder in the pushed tree) and instead rely on a local `mv`:
+the **next unrelated PR anyone merges to `main`** before you've manually applied and
+resolved the migration will trigger a fresh Vercel + Railway deploy from git, which WILL
+see the destructive migration on disk, WILL run it automatically inside `migrate deploy`,
+and will do so with **no coordination with your manual timing** — the exact split-brain
+window the old runbook was trying to prevent, just moved to whenever the next PR merges
+instead of to your launch deploy.
+
+## 3. Forward-merge requirement
+
+**Verified as of 2026-08-15/16: this branch (HEAD `f3eabc65`) already contains all of
+`origin/main`** — `git log HEAD..origin/main` returns 0 commits, `git merge-base HEAD
+origin/main` equals `origin/main`'s tip. The branch is currently forward-merged. This can
+change the moment anyone merges another PR to `main`, so **re-check immediately before
+deploying**, not just once:
+
+```bash
+git fetch origin main
+git log --oneline HEAD..origin/main | wc -l   # must print 0
+```
+
+A non-zero count means `origin/main` has commits (and possibly migrations) this branch
+doesn't — merge `origin/main` into the branch and re-run every check in this document
+before proceeding. Never rebase a published branch; never force-push.
+
+## 4. Environment variables that must change on launch day
+
+Verified by name against Vercel (`vercel env ls production --project ripple-ugc`) and
+three Railway services (`railway variables --service <name> --kv`, names only — **values
+were never printed to any log this document is derived from**). Per repo convention,
+values are never included below; get them from Stripe/Vercel/Railway dashboards directly.
+
+### Stripe — subscription tiers
+
+| Var | Today | Must become |
+|---|---|---|
+| `STRIPE_PRICE_MONTHLY` (Pro, unprefixed — historical, do not rename, see `lib/stripe.ts`) | **Verified live**: $69.00/mo, ACTIVE | New Pro price. **Verified exists in Stripe**, created 2026-08-15, product "Ripple Pro": $149.00/mo |
+| `STRIPE_PRICE_YEARLY` (Pro) | **Verified live**: $588.00/yr | New Pro yearly. **Verified exists**: $1,428.00/yr |
+| `STRIPE_PRICE_MAX_MONTHLY` | **Verified live**: $99.00/mo | New Max price. **Verified exists**, product "Ripple Max": $349.00/mo |
+| `STRIPE_PRICE_MAX_YEARLY` | **Verified live**: $948.00/yr | New Max yearly. **Verified exists**: $3,108.00/yr |
+| `STRIPE_PRICE_LEGACY_PRO` | Set on Vercel + Scheduler-Poster (comma-separated) | **Add the current $69/$588 ids** to this list before flipping `STRIPE_PRICE_MONTHLY`/`_YEARLY` — existing Pro subscribers renewing on the old price must keep resolving to PRO (`lib/stripe.ts` — owner decision: no forced migration of existing subscribers). |
+| `STRIPE_PRICE_LEGACY_MAX` | Set on Vercel + Scheduler-Poster | Same pattern: add the current $99/$948 ids before flipping. |
+| `STRIPE_LITE_PRICE_MONTHLY` / `STRIPE_LITE_PRICE_YEARLY` | **Already set on Vercel** (added ~6h before this verification). **Verified exists in Stripe**: $49.00/mo, product "Ripple Lite". **NOT SET on any of the 3 Railway services checked** (Scheduler-Poster, Inspiration-Scraper, Portfolio-builder). | Set on Vercel already; **add to Railway too** — see gap below. |
+| `STRIPE_PRICE_LEGACY_LITE` | Absent everywhere | Correctly absent — Lite is new in V2, there is no prior Lite subscriber to grandfather. Not a gap. |
+
+**Gap found, not in the old runbook:** `worker/referral-withdrawal-reconcile.ts` and
+`worker/escrow-reconcile.ts` import `lib/stripe.ts` (`planForPriceId`), and Scheduler-Poster
+runs the `housekeeping` role that owns those reconcile jobs. `STRIPE_LITE_PRICE_MONTHLY`/
+`_YEARLY` being absent on Railway means any Lite-tier subscription event those reconcile
+jobs touch will resolve to `planForPriceId(...) === null` → `STRIPE_UNMAPPED_PRICE_ID`
+alert (§7) on Railway even though the same lookup succeeds on Vercel. Set the Lite price
+vars on every Railway service that has `housekeeping` in `WORKER_ROLES`, not just Vercel.
+
+### Stripe — credit packs (`/credits`)
+
+| Var | Today | Must become |
+|---|---|---|
+| `STRIPE_CREDIT_PACK_REFILL_PRICE_ID` (25 credits) | Absent everywhere (Vercel + all 3 Railway services checked) | Create |
+| `STRIPE_CREDIT_TOPUP_PRICE_ID` (100 credits, "Starter") | Absent everywhere | Create |
+| `STRIPE_CREDIT_PACK_CREATOR_PRICE_ID` (300 credits) | Absent everywhere | Create |
+| `STRIPE_CREDIT_PACK_STUDIO_PRICE_ID` (750 credits) | Absent everywhere | Create |
+
+**This is a bigger gap than the old runbook implied.** It's not just missing env vars —
+**verified directly against the Stripe API: zero products with "credit" in the name exist
+in this Stripe account at all**, and no active one-time price matches $25.00/$100.00/
+$300.00/$750.00. The four Stripe **Products and Prices themselves** need to be created
+first (`sellablePacks()` in `lib/credits/packs.ts` only offers a pack once its env var is
+set and non-empty, so a partially-configured launch is safe — it just sells fewer packs —
+but today it's zero of four).
+
+### Handoff sheet (staff scheduling handoff, spec Q9)
+
+| Var | Today | Must become |
+|---|---|---|
+| `HANDOFF_SHEET_REFRESH_TOKEN` | Absent on Vercel and on Scheduler-Poster (the Railway service that owns `lib/scheduling/enqueue.ts`, which transitively imports the handoff config) | A staff Google refresh token carrying the `spreadsheets` scope — **not** a per-user Drive grant (see `lib/sheets/handoff-config.ts`'s doc comment for why). Set on **both** Vercel and Scheduler-Poster. |
+| `HANDOFF_SHEET_ID` | Absent everywhere | The spreadsheet id. Set on both. |
+| `HANDOFF_SHEET_TAB` (optional) | Absent (defaults to `"Scheduled"`) | ⚠️ Still UNVERIFIED against the live sheet as of this writing (per the code's own doc comment) — the default is copied from a worktree's local `.env.local`, not read from Google. If the real tab isn't literally named "Scheduled", every append fails loud (`NOT_FOUND`), never silent — but confirm the real tab title with a live `spreadsheets.get` call before launch rather than relying on the default. |
+| `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | Already set everywhere (reused from the existing Drive integration) | No change needed — deliberately the same pair, not a new OAuth client. |
+
+### Code constant (not an env var)
+
+`V2_LIST_PRICING_LIVE_AT` (`lib/pricing-legacy.ts:174`) is currently `export const
+V2_LIST_PRICING_LIVE_AT: Date | null = null;` — **hardcoded in source**, not
+configuration. It gates which price-matching logic `lib/pricing-revenue.ts` uses. On
+launch day this requires a **code change and redeploy**, not a dashboard edit — there is no
+env var to flip.
+
+### Discord trending-drops kill switch (found while verifying "the trending kill switch"
+mentioned in this unit's brief — not an env var either)
+
+`SiteSettings.trendingDropsEnabled` (DB column, default `false`) —
+`lib/site-settings.ts:getTrendingDropsEnabled()`. Platform-wide, fail-closed. Confirm it
+reads `false` before launch unless intentionally turned on; there's no admin UI for it yet
+(direct SQL / `prisma studio` only, same pattern as the Wise switches in
+`docs/DEPLOYMENT.md` §10.3).
+
+### ⚠️ Unverified: the fourth Railway service
+
+`docs/DEPLOYMENT.md` names four non-Portfolio-builder-equivalent services:
+Scheduler-Poster, Inspiration-Scraper, and "prepost-warmup." I could reach and verify
+Scheduler-Poster, Inspiration-Scraper, and Portfolio-builder by exact name via the Railway
+CLI; **`prepost-warmup` (that literal string) returned "Service not found."** Either the
+name differs from what the docs say, or the service was renamed/removed. Confirm the exact
+name in the Railway dashboard before assuming any of the tables above are complete for it —
+none of the billing/handoff vars checked above were found needed by worker code paths
+this service would run that the other three don't already cover, but that's inferred from
+code, not independently checked against that specific service's variable list.
+
+## 5. Order of operations (the 3am checklist)
+
+**No-rollback steps are marked ⛔ explicitly. Read the whole step before running it.**
+
+1. **Pre-flight** — run every check in §6. Do not proceed on a red pre-flight.
+2. **Forward-merge check** (§3). `git log HEAD..origin/main` must be 0. If not, merge
+   `origin/main` in and re-run §6 before continuing. *Rollback: `git reset` the merge commit
+   if not yet pushed — trivial before push, impossible after (never force-push a published
+   branch).*
+3. **Remove the destructive migration from the tree.** `git rm -r
+   prisma/migrations/20260808170000_delete_in_app_warmup_product`, commit. Keep the deleted
+   `migration.sql` available locally (it's in git history — `git show
+   <pre-removal-sha>:prisma/migrations/20260808170000_delete_in_app_warmup_product/migration.sql`
+   works even after the `git rm` lands on `main`). *Rollback: `git revert` the removal commit
+   if caught before the next deploy — but see step 5's warning about doing this quickly.*
+4. **Add the four Stripe env vars** (Vercel + Scheduler-Poster, at minimum) for the new
+   Pro/Max prices, **plus the legacy-price ids for the OLD $69/$99 prices** (§4) — do this
+   in the same change as step 5, not after, or existing subscribers' renewals will fire
+   `STRIPE_UNMAPPED_PRICE_ID` (§7) the moment the new build is live. *No rollback once a
+   renewal has already tried to sync against the wrong mapping — get this right before
+   push, not after.*
+5. **Push to `main`.** This triggers both the Vercel production build and every Railway
+   service's release phase. ⚠️ **No rollback for the 24 additive migrations once applied**
+   — they're additive, so "rollback" means a new forward migration, not `migrate
+   reset`. Watch both platforms' deploy logs for `Applying migration` / `No pending
+   migrations to apply` (`docs/RUNBOOK.md` §"Verifying both paths after a deploy").
+6. **Confirm the new build is actually promoted and serving**, not just built — hit a page
+   or endpoint that only works under the new schema/code. *Rollback: standard Vercel/Railway
+   rollback to the prior deployment SHA — safe, the schema is still additive-only at this
+   point (the destructive migration hasn't run yet).*
+7. **Re-confirm the four warmup tables are still empty** — §6's query. If any is non-zero,
+   **stop, do not proceed to step 8** — investigate before dropping anything with rows in
+   it. *No rollback for a drop that already ran against non-empty tables — this is why the
+   check comes before, not after.*
+8. **Apply the destructive migration by hand:**
+   ```bash
+   export DATABASE_URL="<pooler URL>"   # or DIRECT_URL per docs/RUNBOOK.md — this
+   export DIRECT_URL="<direct URL>"     # migration has no prepared-statement-heavy SQL,
+                                         # but db execute conventionally uses DIRECT_URL
+   SET lock_timeout = '3s';   -- run this as the first statement in the same session,
+                              -- or pass it via a wrapper; do not let the DROP COLUMNs
+                              -- queue indefinitely behind a long-running query on
+                              -- ConnectedAccount/ScheduledPost
+   npx prisma db execute --schema prisma/schema.prisma \
+     --file <path-to-restored-migration.sql-from-step-3>
+   ```
+   ⛔ **No rollback** — this drops tables and columns. If it fails partway, the manual SQL in
+   the migration file is written to be safe to re-run (`DROP ... IF EXISTS` throughout) —
+   confirm that's still true by reading the file before re-running, don't assume.
+9. **Mark it resolved:**
+   ```bash
+   npx prisma migrate resolve --applied 20260808170000_delete_in_app_warmup_product
+   ```
+   (Needs the migration folder present locally — restore it to your working tree, don't
+   commit yet.) *Rollback: `prisma migrate resolve --rolled-back <name>` if you resolved by
+   mistake before actually running the SQL — but if the SQL already ran, resolving is
+   correct and required, not optional; skipping it makes the NEXT `migrate deploy` try to
+   re-run already-dropped DDL and fail.*
+10. **Commit the migration folder back to `main`, push.** Now every future `migrate deploy`
+    on any platform sees it on disk, matches the checksum against the resolved record, and
+    skips it cleanly. *No rollback needed here — this step is purely additive to the repo.*
+11. **Set the credit-pack Stripe products/prices** (§4 — these don't exist in Stripe yet,
+    this is more than an env var change) and their four env vars, and the two handoff-sheet
+    vars, on Vercel and Scheduler-Poster.
+12. **Edit `V2_LIST_PRICING_LIVE_AT` in `lib/pricing-legacy.ts`** to the launch timestamp,
+    commit, push, confirm deploy. *No rollback other than another code change — it's a
+    normal deploy, not a migration.*
+
+## 6. Pre-flight checklist (read-only)
+
+Run all of these before touching anything in §5:
+
+```bash
+# 1. Forward-merge status (§3)
+git fetch origin main && git log --oneline HEAD..origin/main | wc -l   # expect 0
+
+# 2. Pending migration count/list still matches §1 (production _prisma_migrations,
+#    SELECT only — see prisma/__tests__/deploy-runbook-migration-drift.test.ts for the
+#    offline half of this check; production drift can only be checked live)
+#    Compare readdirSync('prisma/migrations') against a fresh SELECT migration_name,
+#    finished_at FROM "_prisma_migrations" — do not trust this document's §1 list past
+#    a few days without re-running the comparison.
+
+# 3. The four warmup tables are still empty (data-safety precondition for §2/§5 step 8)
+#    SELECT (SELECT count(*) FROM "VaTrendAlert") a, (SELECT count(*) FROM "WarmupTask") b,
+#           (SELECT count(*) FROM "VaWarmupTask") c,
+#           (SELECT count(*) FROM "WarmupEntitlement") d;
+#    Verified 0/0/0/0 on 2026-08-15/16. Must still be 0/0/0/0 immediately before §5 step 8.
+
+# 4. tsc + full vitest clean on this branch, forward-merged (per CLAUDE.md ## CI)
+NODE_OPTIONS=--max-old-space-size=5120 npx tsc --noEmit
+NODE_OPTIONS="--no-experimental-webstorage --max-old-space-size=5120" npx vitest run
+```
+
+## 7. What to watch after, and what means stop
+
+- **`SHEET_HANDOFF_SWEEP_BLOCKED`** (`lib/alerts/registry.ts` /
+  `lib/sheets/handoff-recovery.ts`) — CRITICAL if the failure is `NOT_CONFIGURED` or `AUTH`
+  (neither clears on its own; every tick that passes is a creator's post not going out).
+  Fires if the handoff-sheet env vars (§4) are missing or wrong.
+- **`SHEET_HANDOFF_PENDING_STALE`** — WARN, aggregated, means N scheduled posts are stuck
+  `SHEET_PENDING` (handed to the sheet, never confirmed written, will NOT auto-publish).
+  Healthy is a *resolved* alert (0 pending); this fires the moment the count leaves 0 and
+  clears automatically when it returns to 0 — it does not need a manual resolve.
+- **`STRIPE_UNMAPPED_PRICE_ID`** (`lib/plan.ts`) — fires the instant a subscription's Stripe
+  price id doesn't resolve through `planForPriceId`. This is the direct, immediate signal
+  that the legacy-price env vars (§4) are missing or wrong: every existing subscriber
+  renewing on the OLD $69/$99 price after the new prices go live in the env vars, without
+  the legacy ids also being set, fires this. Watch it closely in the first hour after §5
+  step 4/5.
+- **Discord provisioning sweep `roleWrites`** (`lib/discord/provisioning.ts`, cron every 10
+  min in `worker/index.ts`, gated on the `housekeeping` role) — ⚠️ **correction to this
+  unit's brief**: the sweep's own code comment claims `DISCORD_COMMUNITY_GUILD_ID` /
+  `DISCORD_COMMUNITY_STAFF_ROLE_IDS` are "unset in every environment" and the sweep is a
+  no-op — **verified false today**: both vars, plus
+  `DISCORD_COMMUNITY_MEMBER_CATEGORY_ID`, are set on Vercel and on Scheduler-Poster (set
+  within the last ~5 hours of this verification). The sweep is live. `roleWrites` is **not**
+  "0 forever" — it's legitimately non-zero on any tick where a new member joins or a role
+  needs granting. The actual signal: after the initial backfill settles, `roleWrites` should
+  trend to 0 and stay near 0 across ticks with no new joins; a **sustained** non-zero value
+  tick after tick (not a one-off) means something is repeatedly re-writing roles it should
+  only write once — check `worker/index.ts`'s `[cron] discord provisioning:` log line for a
+  `failed` count alongside it.
+- **Stripe price/amount agreement** — `syncPlanFromStripe` (`lib/plan.ts`) records
+  `stripePriceAmountCents`/`stripePriceInterval` from what Stripe actually billed, not just
+  which price id matched. `lib/pricing-revenue.ts` uses this to detect grandfathered
+  subscribers. Spot-check a handful of fresh post-launch subscriptions: their
+  `stripePriceAmountCents` should read $14900/$34900 (new Pro/Max monthly) unless they're a
+  legacy renewal, in which case $6900/$9900 is correct and expected — a fresh signup landing
+  on the old amount, or a legacy renewal landing on the new amount, means the price-id
+  mapping in §4 is wrong.
+
+---
+
+## What changed since the old runbook (`tmp/plans/V2-DEPLOY-RUNBOOK.md`, 2026-08-10)
+
+- Pending count: 16 → **25** (5–6 more days of merges).
+- The hold-back mechanism was **wrong** — see the correction in §2. `mv`-ing the migration
+  folder locally does nothing to what Vercel/Railway build from git. This is the most
+  important fix in this revision.
+- Added: forward-merge re-verification is now a named, repeatable step (§3), not a one-time
+  fact.
+- Added: full environment-variable diff (§4) — the old runbook only listed Stripe prices and
+  two other vars in one paragraph; this revision checked every variable named in this unit's
+  brief by name against Vercel and three Railway services, and found the credit-pack Stripe
+  **products don't exist yet at all** (not just the env vars), and a Vercel/Railway parity
+  gap on the Lite prices.
+- Dropped: the old runbook's media-bucket `PublicAccessBlockConfiguration` note — out of
+  scope for this revision's brief; not re-verified, not carried forward as fact.
+
+## What I could not verify (marked explicitly, not silently assumed)
+
+- **`HANDOFF_SHEET_TAB`'s real value** — the code's own comment says this is unverified
+  against the live sheet; I did not have `HANDOFF_SHEET_REFRESH_TOKEN` to check it myself
+  either. Confirm before launch.
+- **The fourth Railway service's exact name and variable list** (§4) — `prepost-warmup`
+  wasn't reachable under that name via the CLI.
+- **Whether the new $149/$349 Stripe prices are correctly attached to the live product/
+  webhook configuration end-to-end** (checkout flow, webhook mapping) — I verified the
+  Price *objects* exist with the right amounts and are ACTIVE; I did not run a live checkout.

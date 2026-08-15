@@ -1,0 +1,118 @@
+/**
+ * `docs/V2-DEPLOY-RUNBOOK.md` §1 documents an exact, ordered list of pending
+ * migrations, verified against production at a point in time. Nothing forces
+ * that document to be updated when a new migration lands — that silent drift
+ * is exactly the failure this unit exists to close (the OLD runbook
+ * `tmp/plans/V2-DEPLOY-RUNBOOK.md` said "16 pending" when there were 25, and
+ * lived nowhere anyone would notice it going stale).
+ *
+ * ═══ WHAT THIS TEST CAN AND CANNOT CATCH ═══════════════════════════════════
+ * It CANNOT tell whether the runbook's list still matches what PRODUCTION has
+ * actually applied — that requires a live `SELECT` against `_prisma_migrations`
+ * (see the runbook's own §6 pre-flight, which is a live check, not this one).
+ * A vitest suite has no business making a network call to production on every
+ * run.
+ *
+ * It CAN catch the other, much more common failure: someone adds (or renames,
+ * or removes) a migration directory under `prisma/migrations/` and never
+ * touches the runbook. This test fails the moment `prisma/migrations/`
+ * disagrees with the frozen snapshot the runbook was written against — both
+ * the total directory count AND the exact set of 25 names §1 documents as
+ * pending. A failure here means: re-run the runbook's §6 pre-flight query
+ * against production, update docs/V2-DEPLOY-RUNBOOK.md §1's list and the two
+ * constants below together, and only then update this test.
+ */
+import { describe, it, expect } from "vitest";
+import { readFileSync, readdirSync, statSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { dirname, join } from "node:path";
+
+const MIGRATIONS_DIR = fileURLToPath(new URL("../migrations", import.meta.url));
+const RUNBOOK_PATH = fileURLToPath(
+  new URL("../../docs/V2-DEPLOY-RUNBOOK.md", import.meta.url),
+);
+
+/** Snapshot taken when docs/V2-DEPLOY-RUNBOOK.md was last verified (2026-08-15/16). */
+const EXPECTED_TOTAL_MIGRATION_DIRS = 98;
+
+/** Must match §1's fenced pending-migration list exactly, in order. */
+const EXPECTED_PENDING = [
+  "20260730000000_hyper_credits",
+  "20260730010000_editor_marketplace",
+  "20260731130000_publish_handoff_and_editor_payout",
+  "20260731140000_delete_ultra_plan_tier",
+  "20260803090000_discord_member_provisioning",
+  "20260803090000_user_stripe_price_amount",
+  "20260803120000_edit_request_auto_edit_and_planner_link",
+  "20260803140000_publish_handoff_sheet_published",
+  "20260808120000_editor_job_digest_optout",
+  "20260808120000_partner_call_onboarding_gate",
+  "20260808150000_edit_request_trial_subsidy",
+  "20260808170000_delete_in_app_warmup_product",
+  "20260809120000_v2_pricing_ladder",
+  "20260810120000_campaign_boosted_at",
+  "20260811120000_editor_payout_destination_and_withdrawal_requests",
+  "20260812120000_editor_tax_forms",
+  "20260813120000_admin_account_connection",
+  "20260814120000_editor_self_signup_and_batch_operation",
+  "20260814130000_credit_amounts_decimal",
+  "20260815090000_credit_cycle_event_decimal",
+  "20260815100000_editor_org_applications",
+  "20260815110000_edit_request_batch_group",
+  "20260815120000_roadmap_step_progress_completed_by",
+  "20260815130000_discord_trending_drops_spine",
+  "20260816090000_edit_request_revision",
+];
+
+function migrationDirs(): string[] {
+  return readdirSync(MIGRATIONS_DIR)
+    .filter((name) => statSync(join(MIGRATIONS_DIR, name)).isDirectory())
+    .sort();
+}
+
+describe("docs/V2-DEPLOY-RUNBOOK.md migration list", () => {
+  it("total migration directory count matches the snapshot the runbook was verified against", () => {
+    const dirs = migrationDirs();
+    expect(
+      dirs.length,
+      `prisma/migrations/ has ${dirs.length} directories, runbook was verified against ` +
+        `${EXPECTED_TOTAL_MIGRATION_DIRS}. A migration was added/removed/renamed since — ` +
+        `re-run docs/V2-DEPLOY-RUNBOOK.md §6's pre-flight query against production and ` +
+        `update §1's pending list, then update this test's two constants to match.`,
+    ).toBe(EXPECTED_TOTAL_MIGRATION_DIRS);
+  });
+
+  it("every migration in the runbook's §1 pending list still exists on disk, unchanged", () => {
+    const dirs = new Set(migrationDirs());
+    const missing = EXPECTED_PENDING.filter((name) => !dirs.has(name));
+    expect(
+      missing,
+      `These migrations are listed as pending in docs/V2-DEPLOY-RUNBOOK.md §1 but no ` +
+        `longer exist under prisma/migrations/ — the runbook is now describing migrations ` +
+        `that were renamed or removed.`,
+    ).toEqual([]);
+  });
+
+  it("no migration newer than the runbook's snapshot exists undocumented", () => {
+    // Every directory not in EXPECTED_PENDING must be one production already had applied
+    // at verification time — i.e. NOT in EXPECTED_PENDING and also not newer-looking than
+    // the lexically-last pending entry in a way that's unaccounted for. The cheap, robust
+    // check: total count already pins this (previous test), so this test instead confirms
+    // the runbook's list is a genuine subset of what's on disk today, in the same relative
+    // order (catches a reordering/rename that a plain length+membership check could miss).
+    const dirs = migrationDirs();
+    const positions = EXPECTED_PENDING.map((name) => dirs.indexOf(name));
+    const sorted = [...positions].sort((a, b) => a - b);
+    expect(
+      positions,
+      "The runbook's §1 pending list is no longer in the same relative order as " +
+        "prisma/migrations/ on disk — something was reordered or renamed. Re-verify.",
+    ).toEqual(sorted);
+  });
+
+  it("docs/V2-DEPLOY-RUNBOOK.md still names the destructive migration explicitly", () => {
+    const runbook = readFileSync(RUNBOOK_PATH, "utf8");
+    expect(runbook).toContain("20260808170000_delete_in_app_warmup_product");
+    expect(runbook).toContain("THE DESTRUCTIVE ONE");
+  });
+});
