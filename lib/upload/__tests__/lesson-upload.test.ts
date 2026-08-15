@@ -21,6 +21,7 @@ import { describe, it, expect, vi } from "vitest";
 import { uploadLessonFile } from "@/lib/upload/lesson-upload";
 import {
   UploadCancelledError,
+  UploadError,
   isUploadCancelled,
   type PutWithProgress,
   type UploadableFile,
@@ -495,6 +496,161 @@ describe("failure handling", () => {
     expect(res.path).toBe(PATH);
     const body = f.bodiesFor(`${BASE}/complete`)[0] as { parts: { etag: string | null }[] };
     expect(body.parts.every((p) => p.etag === null)).toBe(true);
+  });
+});
+
+/**
+ * Owner report 2026-08-14: a lesson upload showed a bare red box reading
+ * exactly "Upload failed" — no status, no reason, no next step. The fix isn't
+ * to guess what happened that day (the report says so explicitly); it's that
+ * every way THIS uploader can fail must now say what actually happened. One
+ * pinned test per class, asserting the real message content (not just that
+ * SOMETHING rejected).
+ */
+describe("failure classes report what actually happened, not a generic message", () => {
+  it("a 403 from any API call (e.g. the admin-platform-scope refusal) reports an access problem, not a generic failure", async () => {
+    const f = makeFetch({ size: 4 * MiB });
+    const forbiddenFetch = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+      if (String(url) === `/api/community/courses/lessons/${LESSON}/upload-url`) {
+        return new Response(JSON.stringify({ error: "Forbidden" }), {
+          status: 403,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      return (f.fetch as unknown as typeof fetch)(url, init);
+    }) as unknown as typeof fetch;
+
+    const err: unknown = await uploadLessonFile(
+      LESSON,
+      fakeFile(4 * MiB),
+      "video",
+      {},
+      { fetch: forbiddenFetch, put: okPut() },
+    ).catch((e) => e);
+
+    expect(err).toBeInstanceOf(UploadError);
+    expect((err as UploadError).phase).toBe("auth");
+    expect((err as UploadError).status).toBe(403);
+    expect((err as Error).message).toContain("403");
+    expect((err as Error).message).toMatch(/access/i);
+    expect((err as Error).message).toContain("Forbidden");
+  });
+
+  it("a 401 from the presign call is also reported as an access problem, distinctly from a 403", async () => {
+    const f = makeFetch({ size: 4 * MiB });
+    const unauthedFetch = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+      if (String(url) === `/api/community/courses/lessons/${LESSON}/upload-url`) {
+        return new Response(JSON.stringify({ error: "Unauthorized" }), {
+          status: 401,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      return (f.fetch as unknown as typeof fetch)(url, init);
+    }) as unknown as typeof fetch;
+
+    const err: unknown = await uploadLessonFile(
+      LESSON,
+      fakeFile(4 * MiB),
+      "video",
+      {},
+      { fetch: unauthedFetch, put: okPut() },
+    ).catch((e) => e);
+
+    expect((err as UploadError).phase).toBe("auth");
+    expect((err as UploadError).status).toBe(401);
+    expect((err as Error).message).toContain("401");
+  });
+
+  it("the multipart create/presign call failing reports the server's OWN status and message, not a generic one", async () => {
+    const f = makeFetch({ size: 100 * MiB });
+    const brokenFetch = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+      if (String(url) === `${BASE}/create`) {
+        return new Response(JSON.stringify({ error: "S3 credentials missing or empty" }), {
+          status: 503,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      return (f.fetch as unknown as typeof fetch)(url, init);
+    }) as unknown as typeof fetch;
+
+    const err: unknown = await uploadLessonFile(
+      LESSON,
+      fakeFile(100 * MiB),
+      "video",
+      {},
+      { fetch: brokenFetch, put: okPut() },
+    ).catch((e) => e);
+
+    expect((err as UploadError).phase).toBe("presign");
+    expect((err as UploadError).status).toBe(503);
+    expect((err as Error).message).toContain("503");
+    expect((err as Error).message).toContain("S3 credentials missing or empty");
+  });
+
+  it("a complete-phase failure after every part uploaded is reported AS a complete-phase failure — the worst case, bytes billed, lesson not updated", async () => {
+    const f = makeFetch({ size: 100 * MiB, completeOk: false });
+    const err: unknown = await uploadLessonFile(
+      LESSON,
+      fakeFile(100 * MiB),
+      "video",
+      {},
+      { fetch: f.fetch, put: okPut() },
+    ).catch((e) => e);
+
+    expect(err).toBeInstanceOf(UploadError);
+    expect((err as UploadError).phase).toBe("complete");
+    // Distinct from a presign/create failure: it says every byte already
+    // reached storage and that a retry is safe, not a generic "failed".
+    expect((err as Error).message).toMatch(/every byte was sent/i);
+    expect((err as Error).message).toMatch(/safe to retry/i);
+    expect(f.urlsHit()).toContain(`${BASE}/abort`);
+  });
+
+  it("a network drop reaching our own API (not S3) is reported as a network problem, never a generic server failure", async () => {
+    const networkDeadFetch = vi.fn(async (url: string | URL | Request) => {
+      if (String(url) === `/api/community/courses/lessons/${LESSON}/upload-url`) {
+        // What `fetch` itself throws for a genuine network failure.
+        throw new TypeError("Failed to fetch");
+      }
+      throw new Error(`unexpected fetch: ${String(url)}`);
+    }) as unknown as typeof fetch;
+
+    const err: unknown = await uploadLessonFile(
+      LESSON,
+      fakeFile(4 * MiB),
+      "video",
+      {},
+      { fetch: networkDeadFetch, put: okPut() },
+    ).catch((e) => e);
+
+    expect(err).toBeInstanceOf(UploadError);
+    expect((err as UploadError).phase).toBe("network");
+    expect(isUploadCancelled(err)).toBe(false);
+    expect((err as Error).message).toMatch(/reach the server/i);
+  });
+
+  it("cancelling mid-upload never surfaces as any of the above — no message, no UploadError", async () => {
+    const f = makeFetch({ size: MULTI_BATCH });
+    const controller = new AbortController();
+    const put: PutWithProgress = async ({ url, onProgress, body }) => {
+      if (partNumberOf(url) === 2) {
+        controller.abort();
+        throw new UploadCancelledError();
+      }
+      onProgress?.((body as unknown as { size: number }).size);
+      return { status: 200, etag: `"e${partNumberOf(url)}"` };
+    };
+
+    const err: unknown = await uploadLessonFile(
+      LESSON,
+      fakeFile(MULTI_BATCH),
+      "video",
+      { signal: controller.signal },
+      { fetch: f.fetch, put },
+    ).catch((e) => e);
+
+    expect(isUploadCancelled(err)).toBe(true);
+    expect(err).not.toBeInstanceOf(UploadError);
   });
 });
 

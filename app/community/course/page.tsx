@@ -951,6 +951,14 @@ function LessonRow({
     const controller = new AbortController();
     setUpload({ pct: 0, controller });
     setError(null);
+    // Set once `uploadLessonFile` resolves — the bytes are durably in storage
+    // at that point (see its docblock). Tracked so a failure in the PATCH
+    // below is reported as ITS OWN thing, not folded into "the upload
+    // failed": storage is already billed for this path and there is no
+    // automatic cleanup for this step (unlike the multipart /complete
+    // failure, which the engine aborts) — the worst case the report asked
+    // for, and the actual place it can still happen after this round's fix.
+    let uploadedPath: string | null = null;
     try {
       const { path } = await uploadLessonFile(lesson.id, file, kind, {
         signal: controller.signal,
@@ -960,6 +968,7 @@ function LessonRow({
         // reads as progress rather than a hang.
         onFinalizing: () => setUpload((s) => (s ? { ...s, pct: 100, finalizing: true } : s)),
       });
+      uploadedPath = path;
       if (kind === "video") {
         const durationSec = await readDuration(file).catch(() => null);
         await api(`/api/community/courses/lessons/${lesson.id}`, "PATCH", {
@@ -974,8 +983,20 @@ function LessonRow({
       // A cancel is the user getting what they asked for, not a failure. The
       // uploader has already aborted the multipart upload server-side by the
       // time this lands, so there is nothing to report and nothing to clean up.
-      if (!isUploadCancelled(e)) {
-        setError(e instanceof Error ? e.message : "Upload failed");
+      if (isUploadCancelled(e)) {
+        // no-op
+      } else if (uploadedPath) {
+        console.error(
+          `[course/lesson ${lesson.id}] uploaded to ${uploadedPath} but could not attach it to the lesson:`,
+          e,
+        );
+        setError(
+          `The file finished uploading, but could not be attached to the lesson: ${
+            e instanceof Error ? e.message : "unknown reason"
+          }. Do not re-upload yet - the file already exists in storage.`,
+        );
+      } else {
+        setError(e instanceof Error ? e.message : "Upload failed (no error details available)");
       }
     } finally {
       setUpload(null);

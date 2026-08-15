@@ -26,16 +26,70 @@ import { shouldUseMultipart, aggregateProgress } from "@/lib/upload/part-plan";
 import { adminPlatformScopeHeader } from "@/lib/community/admin-platform-scope";
 import {
   UploadCancelledError,
+  UploadError,
+  readApiError,
   readError,
   resolveDeps,
   runMultipartUpload,
   type MultipartSession,
   type SignedPartUrl,
   type UploadDeps,
+  type UploadFailurePhase,
   type UploadOptions,
   type UploadableFile,
   type UploadedPart,
 } from "@/lib/upload/multipart-upload";
+
+/**
+ * Wrap one call to OUR OWN upload API (presign / create / sign / complete),
+ * turning every way it can fail into an `UploadError` with a distinct,
+ * honest message — the fix for the owner's bare "Upload failed" report
+ * (2026-08-14). Three outcomes:
+ *
+ *  - The request never left the browser (offline, DNS, connection dropped) →
+ *    "network" phase. Only reclassified when it LOOKS like a genuine network
+ *    failure (`TypeError`, which is what `fetch` throws for one) — anything
+ *    else rethrows untouched rather than mislabelling a real bug as "network".
+ *  - The signal fired mid-request → `UploadCancelledError`, never rendered as
+ *    an error (see `isUploadCancelled` at the call sites).
+ *  - The server answered but refused → `readApiError` classifies it by
+ *    status (401/403 → auth, 400/413 → validation, else the given `phase`)
+ *    and carries the SERVER'S OWN message, never a generic one.
+ */
+async function callApi(
+  deps: UploadDeps,
+  url: string,
+  body: unknown,
+  phase: Exclude<UploadFailurePhase, "auth" | "validation" | "network" | "unknown">,
+  leadText: string,
+  signal?: AbortSignal,
+): Promise<Response> {
+  let res: Response;
+  try {
+    res = await deps.fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...adminPlatformScopeHeader() },
+      body: JSON.stringify(body),
+      signal,
+    });
+  } catch (err) {
+    if (signal?.aborted || (err as { name?: string })?.name === "AbortError") {
+      throw new UploadCancelledError();
+    }
+    // `fetch` throws a TypeError specifically for network-level failures
+    // (offline, DNS, CORS preflight, connection reset). Anything else is a
+    // real bug, not a network drop, and must not be relabelled as one.
+    if (err instanceof TypeError) {
+      throw new UploadError(
+        "Could not reach the server. Check your connection and try again.",
+        "network",
+      );
+    }
+    throw err;
+  }
+  if (!res.ok) throw await readApiError(res, phase, leadText);
+  return res;
+}
 
 /** What the lesson upload routes accept as an extension: `[a-z0-9]{1,10}`. */
 const SAFE_EXT = /^[a-z0-9]{1,10}$/;
@@ -88,12 +142,14 @@ async function uploadSinglePut(
   if (signal?.aborted) throw new UploadCancelledError();
 
   const contentType = resolveContentType(file, kind);
-  const res = await deps.fetch(`/api/community/courses/lessons/${lessonId}/upload-url`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json", ...adminPlatformScopeHeader() },
-    body: JSON.stringify({ contentType, ext: safeExt(file.name), sizeBytes: file.size }),
-  });
-  if (!res.ok) throw new Error(await readError(res, "Failed to get upload URL"));
+  const res = await callApi(
+    deps,
+    `/api/community/courses/lessons/${lessonId}/upload-url`,
+    { contentType, ext: safeExt(file.name), sizeBytes: file.size },
+    "presign",
+    "Could not start the upload",
+    signal,
+  );
   const { uploadUrl, path } = (await res.json()) as { uploadUrl: string; path: string };
 
   await deps.put({
@@ -131,53 +187,75 @@ async function uploadMultipart(
   const base = `/api/community/courses/lessons/${lessonId}/multipart`;
   const contentType = resolveContentType(file, kind);
 
-  const createRes = await deps.fetch(`${base}/create`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json", ...adminPlatformScopeHeader() },
-    body: JSON.stringify({ contentType, ext: safeExt(file.name), sizeBytes: file.size }),
-  });
-  if (!createRes.ok) throw new Error(await readError(createRes, "Failed to start upload"));
+  const createRes = await callApi(
+    deps,
+    `${base}/create`,
+    { contentType, ext: safeExt(file.name), sizeBytes: file.size },
+    "presign",
+    "Could not start the upload",
+    options.signal,
+  );
   const { path, uploadId, partSize, parts } = (await createRes.json()) as CreateResponse;
 
   const session: MultipartSession = {
     partSize,
     signedParts: parts,
     // Batched, just-in-time signing — the reason an arbitrarily long upload
-    // does not die on an expired URL partway through.
+    // does not die on an expired URL partway through. No `signal` here: the
+    // engine's own `MultipartSession.signParts` type takes none (see its
+    // docblock in multipart-upload.ts) — a mid-batch cancel is still caught
+    // by the per-part loop's own signal check.
     signParts: async (fromPartNumber, count) => {
-      const res = await deps.fetch(`${base}/sign`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json", ...adminPlatformScopeHeader() },
-        body: JSON.stringify({
-          path,
-          uploadId,
-          contentType,
-          sizeBytes: file.size,
-          fromPartNumber,
-          count,
-        }),
-      });
-      if (!res.ok) throw new Error(await readError(res, "Failed to sign upload parts"));
+      const res = await callApi(
+        deps,
+        `${base}/sign`,
+        { path, uploadId, contentType, sizeBytes: file.size, fromPartNumber, count },
+        "presign",
+        "Could not renew the upload link",
+      );
       const body = (await res.json()) as { parts: SignedPartUrl[] };
       return body.parts;
     },
+    // THE WORST-CASE PHASE: every byte already reached S3 by the time this
+    // runs. A failure here is tagged "complete" specifically so the caller
+    // can say so, rather than showing the same message a failure BEFORE any
+    // bytes moved would get. The engine (`runMultipartUpload`) always calls
+    // `abort()` when this rejects, which reclaims the now-orphaned object —
+    // see `multipart/abort`'s "completed-upload race" handling — so the
+    // retry-safe wording in `readApiError` is accurate, not aspirational.
     complete: async (completedParts: readonly UploadedPart[], signal?: AbortSignal) => {
-      const res = await deps.fetch(`${base}/complete`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json", ...adminPlatformScopeHeader() },
-        body: JSON.stringify({ path, uploadId, parts: completedParts }),
+      await callApi(
+        deps,
+        `${base}/complete`,
+        { path, uploadId, parts: completedParts },
+        "complete",
+        "Every byte was sent, but finishing the upload failed",
         signal,
-      });
-      if (!res.ok) throw new Error(await readError(res, "Failed to finish upload"));
+      );
     },
     // Sent WITHOUT the caller's signal, so cancelling the upload does not also
-    // cancel its own cleanup request.
+    // cancel its own cleanup request. Best-effort by design (the engine
+    // swallows whatever this throws) — but a silent failure here is exactly
+    // how a cancel leaves parts billing forever with nothing in the DB
+    // pointing at them, so it is still logged for whoever has to find that.
     abort: async () => {
-      await deps.fetch(`${base}/abort`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json", ...adminPlatformScopeHeader() },
-        body: JSON.stringify({ path, uploadId }),
-      });
+      let res: Response;
+      try {
+        res = await deps.fetch(`${base}/abort`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", ...adminPlatformScopeHeader() },
+          body: JSON.stringify({ path, uploadId }),
+        });
+      } catch (err) {
+        console.error(`[lesson-upload] abort request failed for lesson ${lessonId}:`, err);
+        return;
+      }
+      if (!res.ok) {
+        const message = await readError(res, "no reason given").catch(() => "no reason given");
+        console.error(
+          `[lesson-upload] abort refused for lesson ${lessonId} (${res.status}): ${message}`,
+        );
+      }
     },
   };
 
