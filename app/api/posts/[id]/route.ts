@@ -4179,6 +4179,151 @@ async function patchHandler(
     });
   }
 
+  // ⛳ LEAVING THE PARTNER RAIL AFTER SCHEDULING — THE DOOR THAT DID NOT EXIST.
+  //
+  // Owner, 2026-08-15: *"after a post has been scheduled the creator can choose
+  // to switch it back to normal posting and get a refund of credits"*.
+  //
+  // Until now this was IMPOSSIBLE, and silently so. `railLocked` (~line 1462)
+  // closes the `premiumRail` window at the first `publishJobId` /
+  // `publishHandoff`, and a locked flag is IGNORED, not refused — so a creator
+  // toggling it off on a scheduled post got a 200 and no change at all. The
+  // freeze's own docblock names exactly why the OFF direction was locked:
+  // "true → false on a charged row = credits taken for an API post. There is no
+  // refund path for a rail the creator chose to leave." Building the refund path
+  // is therefore what makes the direction safe to open, so it is opened HERE and
+  // only here — the freeze above is untouched and still governs `true`.
+  //
+  // ⛔ THE SHEET IS RETRACTED FIRST, AND IT FAILS CLOSED. Order is the whole
+  // safety argument. Clearing `publishHandoff` puts the post back on the MACHINE
+  // rail; if the staff row were still live at that moment, both rails would
+  // publish the same video to a real audience — irreversible. So: retract, prove
+  // it, and only then move the row. A retraction we could not make means the
+  // creator stays on the partner rail, which costs them nothing but a retry.
+  // (Unlike the hard-delete path, `SHEET_PENDING` blocks too: refusing here is
+  // harmless, whereas letting a possibly-appended row stand while the queue also
+  // takes the post is the double-post this whole seam exists to prevent.)
+  let leftPremiumRail = false;
+  if (
+    requestedPremiumRail === false &&
+    post.premiumRail &&
+    updated.premiumRail &&
+    !isTutorialPost
+  ) {
+    if (updated.status !== "SCHEDULED") {
+      return NextResponse.json(
+        {
+          error:
+            updated.status === "PUBLISHING" ||
+            updated.status === "PUBLISHED" ||
+            updated.status === "PARTIALLY_PUBLISHED"
+              ? "This post has already gone out, so it cannot be moved off boosted posting and there is nothing to refund."
+              : "This post is not scheduled right now, so it cannot be moved off boosted posting. Schedule it first.",
+          reason: "premium-rail-exit-unavailable",
+          status: updated.status,
+        },
+        { status: 409 },
+      );
+    }
+    // A single live target is enough: the work is partly done, the credits are
+    // spent, and there is no half-refund that would be honest.
+    const liveCount = await prisma.postTarget.count({
+      where: { scheduledPostId: id, status: { in: ["PUBLISHING", "PUBLISHED"] } },
+    });
+    if (liveCount > 0) {
+      return NextResponse.json(
+        {
+          error: `This post has ${liveCount} platform(s) already publishing or published; it cannot be moved off boosted posting.`,
+          reason: "premium-rail-exit-live-targets",
+        },
+        { status: 409 },
+      );
+    }
+
+    const retraction = await retractStaffSheetRow(
+      id,
+      updated.publishHandoff,
+      "the creator moved this post off boosted posting and back onto Ripple's own publishing.",
+    );
+    if (!retraction.ok) {
+      return NextResponse.json(
+        {
+          error:
+            "We could not withdraw this post from our publishing partner, so it " +
+            "has been left on boosted posting. Nothing was charged or refunded. " +
+            "Try again in a few minutes.",
+          reason: "handoff-retraction-failed",
+        },
+        { status: 409 },
+      );
+    }
+
+    const exitPlan = await requestEffectivePlan();
+    const exit = await prisma
+      .$transaction(async (tx) => {
+        await tx.$queryRaw`SELECT "id" FROM "ScheduledPost" WHERE "id" = ${id} FOR UPDATE`;
+        // The CAS: nothing may have moved the row since the guards above.
+        const locked = await tx.scheduledPost.findUnique({
+          where: { id },
+          select: { status: true, publishJobId: true, publishHandoff: true, premiumRail: true },
+        });
+        if (
+          !locked ||
+          locked.status !== "SCHEDULED" ||
+          !locked.premiumRail ||
+          locked.publishJobId !== updated.publishJobId ||
+          locked.publishHandoff !== updated.publishHandoff
+        ) {
+          return { ok: false as const };
+        }
+        // ⛳ REFUND WHAT *THIS POST* PAID, NEVER THE CAMPAIGN'S MONTHLY FEE.
+        // Boosted is 50 credits/month at the CAMPAIGN level and is a different
+        // ledger reference entirely; `reconcilePremiumPostCharge` is scoped to
+        // (SCHEDULED_POST, postId), so one post moving rails can never claw back
+        // a campaign charge. `onPremiumRail: false` reconciles the post's cost to
+        // ZERO, which is the refund — expressed as the same arithmetic the
+        // retarget uses rather than a second, divergent path. Idempotent by
+        // fixpoint: a second click computes `desired === net` and moves nothing.
+        const money = await reconcilePremiumPostCharge({
+          tx,
+          userId: userId!,
+          plan: exitPlan,
+          postId: id,
+          targetCount: 0,
+          onPremiumRail: false,
+          origin: "CREATOR_API",
+        });
+        const row = await tx.scheduledPost.update({
+          where: { id },
+          // `publishHandoff: null` is what re-arms the machine rail — `canEnqueue`
+          // below sees a rail-less SCHEDULED row and mints its publish job. The
+          // staff row is already retracted, proven, above.
+          data: { premiumRail: false, publishHandoff: null, publishHandoffAt: null },
+        });
+        return { ok: true as const, row, money };
+      })
+      .catch((err: unknown) => {
+        // A refund cannot be refused for want of credits, but the shared helper
+        // can still throw one on a path that grows a charge later. Never a 500.
+        if (isScheduleCreditsRefusedError(err)) {
+          return { ok: false as const };
+        }
+        throw err;
+      });
+
+    if (!exit.ok) return concurrentPublishConflictResponse();
+
+    leftPremiumRail = true;
+    updated = exit.row;
+    if (exit.money.refunded > 0) creditsAdjustment = exit.money;
+    // Re-arm the machine rail through the EXISTING enqueue site rather than a
+    // second one: `canEnqueue` needs a slot, and a flag-only PATCH sets none.
+    // Same fallback idiom as the retarget's C2 re-arm and the `gainsVideo` fix.
+    if (effectiveScheduledAt === undefined) {
+      effectiveScheduledAt = updated.scheduledAt ?? undefined;
+    }
+  }
+
   // A held (re-entered PENDING_APPROVAL) post never enqueues a publish job —
   // only the brand's /approve does. Gate canEnqueue on !reHoldForApproval.
   // releaseFromHold has its own enqueue above, so exclude it here to avoid a
@@ -4749,6 +4894,7 @@ async function patchHandler(
       ...REVIEW_LINK_RAW_COLUMNS,
       ...(handoffSheetStale ? { handoffSheetStale } : {}),
       ...(creditsAdjustment ? { creditsAdjustment } : {}),
+      ...(leftPremiumRail ? { leftPremiumRail: true } : {}),
       reviewLink: linkRow
         ? buildReviewLinkSurface({
             videoId: linkRow.videoId,
@@ -4767,6 +4913,7 @@ async function patchHandler(
     ...REVIEW_LINK_RAW_COLUMNS,
     ...(handoffSheetStale ? { handoffSheetStale } : {}),
     ...(creditsAdjustment ? { creditsAdjustment } : {}),
+    ...(leftPremiumRail ? { leftPremiumRail: true } : {}),
   });
 }
 
