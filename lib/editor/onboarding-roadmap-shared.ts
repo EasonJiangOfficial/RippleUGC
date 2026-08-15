@@ -17,21 +17,57 @@
  * pattern (`CreatorOnboardingRoadmapCard`) are REUSED, not re-invented — see
  * `components/editor/EditorOnboardingView.tsx`.
  *
- * ═══ ONLY THREE STEPS, AND NONE OF THEM ARE EVER "SKIPPED" AS A ROUTE, ═════
- * ═══ EXCEPT ONE ═════════════════════════════════════════════════════════
- * Unlike the creator roadmap (whose Discord step is skipped whenever the
- * per-user OAuth LINK is unconfigured), the editor "discord" step is skipped
- * only when the MEMBERSHIP check itself is unconfigured
- * (`DISCORD_BOT_TOKEN` / `DISCORD_COMMUNITY_GUILD_ID` unset — `discord.reason
- * === "not_configured"`). That is deliberate and mirrors the creator
- * precedent exactly: a required step nobody can complete would lock every
- * editor in every environment out of the marketplace forever, since NEITHER
- * env var is set on any deployment today (`lib/discord/community-config.ts`).
- * The moment the owner configures the bot, the step stops skipping and starts
- * counting for real. Every OTHER outcome (not_linked, not_in_guild,
- * bot_misconfigured, rate_limited, unreachable) is NOT skipped — it is simply
- * unmet, and blocks completion until it resolves.
+ * ═══ THE DISCORD STEP HAS FOUR STATES, NOT TWO ═════════════════════════════
+ * `EditorDiscordRequirement` (below) is the ONE verdict this step reads, and
+ * `editorDiscordRequirement` in `lib/editor/onboarding.ts` is the ONE function
+ * that produces it — from `discordJoinBlocks`, the same predicate the creator
+ * roadmap and the auto-editing gate read. Nothing here re-derives it from
+ * `discord.reason`; two hand-written copies of "which failures are real" is
+ * how one surface blocks somebody another surface has already let through.
+ *
+ * ⚠️ THE INDETERMINATE VALVE IS A LAUNCH BLOCKER FIX, NOT A NICETY (2026-08-15).
+ * The step used to be skipped only on `not_configured`, so `bot_misconfigured`,
+ * `rate_limited` and `unreachable` left it INCOMPLETE — and `roadmap.complete`
+ * is what `claimEditRequest` refuses on. One rate limit on our bot token and NO
+ * EDITOR ANYWHERE could claim any job, which is to say could earn anything.
+ * Those three answers are not statements about the editor at all; they are
+ * statements about our infrastructure. So they set `optional`: the step is
+ * shown, honest, and NOT enforced — exactly the creator roadmap's escape valve
+ * (`CreatorOnboardingStep.optional`), copied on purpose so the two cannot drift.
+ *
+ * Fail OPEN on infrastructure, CLOSED only on a real answer. The cost of
+ * failing open is an editor briefly not in the Discord, which the provisioning
+ * sweep reconciles the moment the outage ends. The cost of failing closed is
+ * every editor locked out of work, and out of pay.
  */
+
+/**
+ * What Discord actually told us about THIS editor, as one verdict.
+ *
+ * ⚠️ PRODUCED IN EXACTLY ONE PLACE — `editorDiscordRequirement`
+ * (lib/editor/onboarding.ts) — and read by BOTH the roadmap and
+ * `lib/editor/withdrawal.ts`. That is the whole point: the requirement for
+ * getting PAID and the requirement shown at ONBOARDING are the same fact, so
+ * an editor can never be told "all set", do the work, and then be refused.
+ */
+export type EditorDiscordRequirement =
+  /** Discord affirmatively confirmed the linked account is in the guild. */
+  | "met"
+  /**
+   * The membership check is not configured on this deployment, so there is no
+   * Discord requirement to meet and nothing for the editor to join. The step is
+   * SKIPPED — and the payout gate must not refuse on it either, or an editor
+   * onboards successfully and then can never be paid.
+   */
+  | "not_required"
+  /** `not_linked` / `not_in_guild` — a real answer ABOUT THE EDITOR. Blocks. */
+  | "unmet"
+  /**
+   * `bot_misconfigured` / `rate_limited` / `unreachable` — answers about US, not
+   * about the editor. Never blocks WORK. Money is the one place this still
+   * refuses (fail closed), and it refuses under its own honest name.
+   */
+  | "indeterminate";
 
 /** What the roadmap needs to know about the Discord half of onboarding. */
 export interface EditorOnboardingDiscordGate {
@@ -53,6 +89,14 @@ export interface EditorOnboardingStep {
   /** See the module docblock — only ever true for "discord", and only when
    *  the bot is unconfigured on this deployment. */
   skipped: boolean;
+  /**
+   * SHOWN, but not required: it applies, we just cannot enforce it honestly.
+   * Only ever true for "discord", and only on an INDETERMINATE membership
+   * answer. Excluded from `done`/`total`/`pct`/`trail`/`nextStep` and from
+   * `complete` — see the module docblock, and `CreatorOnboardingStep.optional`,
+   * which this mirrors.
+   */
+  optional?: boolean;
 }
 
 export interface EditorOnboardingRoadmap {
@@ -78,6 +122,14 @@ export interface EditorOnboardingRoadmap {
 
 export interface EditorOnboardingSignals {
   discord: EditorOnboardingDiscordGate;
+  /**
+   * ⚠️ REQUIRED, DELIBERATELY. Making it optional would let a future caller
+   * forget it and silently fall back to a second reading of `discord.reason` —
+   * which is the drift this whole type exists to prevent. There is exactly one
+   * production caller (`getEditorOnboardingRoadmap`); a new one gets a compile
+   * error rather than a wrong answer.
+   */
+  discordRequirement: EditorDiscordRequirement;
   hasDestination: boolean;
   paypalEmailMasked: string | null;
   usPerson: boolean | null;
@@ -90,9 +142,8 @@ export interface EditorOnboardingSignals {
 export function buildEditorOnboardingRoadmap(
   signals: EditorOnboardingSignals,
 ): EditorOnboardingRoadmap {
-  // See the module docblock: skip ONLY the specific, in-every-environment
-  // "we haven't configured the bot" outcome. Every other refusal blocks.
-  const discordSkipped = signals.discord.reason === "not_configured";
+  // ONE verdict, produced once, read here. See the module docblock.
+  const requirement = signals.discordRequirement;
 
   const steps: EditorOnboardingStep[] = [
     {
@@ -100,8 +151,13 @@ export function buildEditorOnboardingRoadmap(
       title: "Join the Ripple Discord",
       description:
         "We assign your editor role and open your private channel once you're in.",
-      completed: signals.discord.allowed,
-      skipped: discordSkipped,
+      completed: requirement === "met",
+      // Nothing to join on this deployment: the step does not apply at all.
+      skipped: requirement === "not_required",
+      // ── THE ESCAPE VALVE. Shown and honest, but never enforced. ──────────
+      // Without it a Discord outage blocks the roadmap, which blocks claiming,
+      // which stops every editor earning. See the module docblock.
+      optional: requirement === "indeterminate",
     },
     {
       id: "paypal",
@@ -120,7 +176,9 @@ export function buildEditorOnboardingRoadmap(
     },
   ];
 
-  const countable = steps.filter((s) => !s.skipped);
+  // COUNTABLE = neither skipped (does not apply) nor optional (applies, but is
+  // not enforceable honestly right now). Same rule as the creator roadmap.
+  const countable = steps.filter((s) => !s.skipped && s.optional !== true);
   const done = countable.filter((s) => s.completed).length;
   const total = countable.length;
   const pct = total > 0 ? Math.round((done / total) * 100) : 100;
@@ -128,7 +186,10 @@ export function buildEditorOnboardingRoadmap(
     status: s.completed ? ("done" as const) : ("upcoming" as const),
     completed: s.completed,
   }));
-  const nextStep = steps.find((s) => !s.skipped && !s.completed) ?? null;
+  // An optional step is never THE next thing: Discord is FIRST, so an outage
+  // would otherwise capture the card's one "Continue" CTA for every editor.
+  const nextStep =
+    steps.find((s) => !s.skipped && s.optional !== true && !s.completed) ?? null;
 
   return {
     steps,

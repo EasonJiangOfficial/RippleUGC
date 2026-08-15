@@ -15,11 +15,16 @@
  */
 import { prisma } from "@/lib/prisma";
 import type { Prisma } from "@prisma/client";
-import { assertEditorPayoutAllowed } from "@/lib/discord/payout-gate";
+import {
+  assertEditorPayoutAllowed,
+  type EditorPayoutDiscordGate,
+} from "@/lib/discord/payout-gate";
+import { discordJoinBlocks } from "@/lib/discord/creator-join-gate";
 import { getEditorPayoutAccountView } from "./payout-account";
 import { getEditorTaxFormStatus } from "./tax-form";
 import {
   buildEditorOnboardingRoadmap,
+  type EditorDiscordRequirement,
   type EditorOnboardingRoadmap,
 } from "./onboarding-roadmap-shared";
 
@@ -30,6 +35,38 @@ type PrismaOrTx = typeof prisma | Prisma.TransactionClient;
 /** See the module docblock. Flip to `false` to make onboarding informational
  *  only (still shown, still tracked) without touching either call site. */
 export const EDITOR_ONBOARDING_BLOCKS_CLAIMING = true;
+
+/**
+ * ⛳ THE ONE DISCORD VERDICT, FOR EVERY EDITOR SURFACE.
+ *
+ * Read by the onboarding roadmap (what the editor is TOLD they must do) AND by
+ * `lib/editor/withdrawal.ts` (what they must have done to be PAID). Sharing the
+ * FUNCTION, not a comment, is the point: on 2026-08-15 the two disagreed and an
+ * editor could onboard successfully, claim work, deliver it, earn — and then be
+ * refused their money with `NO_DISCORD`. A requirement for getting paid has to
+ * be enforced BEFORE the work, or it is a trap.
+ *
+ * It does NOT re-derive the definitive/indeterminate split: it asks
+ * `discordJoinBlocks`, the same predicate the creator roadmap and the
+ * auto-editing gate ask. There is one answer to "which Discord failures are
+ * real" in this repo and this is not a second copy of it.
+ *
+ * ⚠️ WHAT EACH SURFACE DOES WITH THE VERDICT DIFFERS, ON PURPOSE:
+ *   met / not_required → work allowed, money allowed.
+ *   unmet             → work blocked, money blocked. A real answer about them.
+ *   indeterminate     → WORK ALLOWED (an outage must not stop anyone earning),
+ *                       MONEY BLOCKED (cash does not move on a guess) — but
+ *                       under its own honest refusal, never `NO_DISCORD`.
+ */
+export function editorDiscordRequirement(
+  gate: Pick<EditorPayoutDiscordGate, "allowed" | "reason">,
+): EditorDiscordRequirement {
+  if (gate.allowed) return "met";
+  // No bot token / no guild id ⇒ there is no requirement on this deployment.
+  // The roadmap skips the step, so the payout gate must not enforce it either.
+  if (gate.reason === "not_configured") return "not_required";
+  return discordJoinBlocks(gate) ? "unmet" : "indeterminate";
+}
 
 /**
  * Load one editor's onboarding roadmap. Read-only, scoped to their OWN rows —
@@ -53,6 +90,7 @@ export async function getEditorOnboardingRoadmap(
 
   return buildEditorOnboardingRoadmap({
     discord,
+    discordRequirement: editorDiscordRequirement(discord),
     hasDestination: destination.configured,
     paypalEmailMasked: destination.paypalEmailMasked,
     usPerson: tax.usPerson,
