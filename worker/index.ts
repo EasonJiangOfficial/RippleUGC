@@ -192,7 +192,10 @@ import {
   notifyCreatorPostHeldByEditGate,
   notifyCreatorPostNeedsReschedule,
 } from "@/lib/editor/notifications";
-import { scheduleCapRetryIfEligible } from "@/lib/posts/cap-retry";
+import {
+  scheduleCapRetryIfEligible,
+  capRetryPendingMessage,
+} from "@/lib/posts/cap-retry";
 import {
   isTransientPublishError,
   scheduleTransientRetryIfEligible,
@@ -1473,11 +1476,8 @@ const worker = !publishActive ? null : new Worker<PublishJobData>(
           // Follow the raw provider error with a plain-English line in the
           // Activity Log so the creator understands the FAILED TikTok target is
           // a transient platform limit that auto-recovers — not a broken post.
-          if (sched?.scheduled) {
-            await log(
-              "INFO",
-              `TikTok hit its daily posting limit for ${label} — this is a TikTok limit on the publishing app, not your post. We'll retry automatically after it resets (~24h). No action needed.`,
-            );
+          if (sched?.scheduled && sched.nextAt) {
+            await log("INFO", capRetryPendingMessage(label, sched.nextAt));
           }
         } else if (transient) {
           // TRANSIENT provider failure (5xx / network) with no post upstream

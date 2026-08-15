@@ -57,7 +57,13 @@ function outcomeFor(status: RetryResultStatus): Outcome {
       return {
         emoji: "⏱",
         heading: "TikTok daily cap reached",
-        body: "TikTok limits how many posts can publish in a 24-hour window. This resets within 24 hours. Try again then.",
+        // ⚠️ NOT "resets within 24h" — that names a wrong mechanism (see
+        // lib/posts/cap-retry.ts's docblock). This is TikTok's cap on how many
+        // distinct creators may post through Ripple's single API client in a
+        // 24h window, shared across every Ripple creator, lifted only by an
+        // audit — not by waiting out a fixed clock. Ripple auto-retries this
+        // post on its own schedule; nothing for the visitor to do or time.
+        body: "TikTok limits how many creators can post through Ripple's app in a 24-hour window — this is shared across every Ripple creator, not a limit on this account. Ripple is retrying it automatically. No action needed here.",
         accent: "#d97706",
       };
     case "invalid":
