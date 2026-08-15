@@ -16,15 +16,16 @@ directly. Sections 1–4 are the reasoning; §5 is the checklist.**
 
 ## 1. The exact ordered migration list
 
-`prisma/migrations/` on this branch has **100** migration directories (98 at this doc's
-original 2026-08-15/16 verification; `20260816100000_creator_roadmap_overrides` and
-`20260816110000_campaign_messaging_guild_unique` both landed after, additive-only — see
-their own migration headers — and are unapplied like the rest of this list, so they are
+`prisma/migrations/` on this branch has **101** migration directories (98 at this doc's
+original 2026-08-15/16 verification; `20260816100000_creator_roadmap_overrides`,
+`20260816110000_campaign_messaging_guild_unique`, and `20260817090000_editor_application_answers`
+landed after, from three separate branches merged independently — all additive-only, see
+each migration's own header — and all unapplied like the rest of this list, so they are
 added below rather than re-triggering a full re-verification).
 Querying production's `_prisma_migrations` directly (287 rows, 281 distinct
 `migration_name`s recorded `applied`) and diffing against those directory names:
 
-**27 are pending**, in apply order (this is also filesystem/lexical order, which is what
+**28 are pending**, in apply order (this is also filesystem/lexical order, which is what
 `prisma migrate deploy` uses — Prisma does NOT reorder by dependency):
 
 ```
@@ -55,6 +56,7 @@ Querying production's `_prisma_migrations` directly (287 rows, 281 distinct
 20260816090000_edit_request_revision
 20260816100000_creator_roadmap_overrides
 20260816110000_campaign_messaging_guild_unique   ← ⚠️ PRE-FLIGHT QUERY REQUIRED — see below
+20260817090000_editor_application_answers
 ```
 
 ⚠️ **`20260816110000_campaign_messaging_guild_unique` is the one migration in this batch
@@ -94,7 +96,10 @@ The 27th, `20260816110000_campaign_messaging_guild_unique`, added after this sca
 `DROP INDEX IF EXISTS` + one `CREATE UNIQUE INDEX IF NOT EXISTS` on
 `CampaignMessaging."guildId"`. It touches no rows and drops no table, column, type or
 constraint — but the new UNIQUE index can REJECT existing data, which is a different
-hazard from destructiveness and is why it has its own pre-flight query above.)
+hazard from destructiveness and is why it has its own pre-flight query above.
+The 28th, `20260817090000_editor_application_answers`, added after this scan: three
+`ADD COLUMN IF NOT EXISTS` on `EditorProfile`, all nullable, no default, no
+DROP/TRUNCATE/RENAME — also safe.)
 
 - `20260731130000_publish_handoff_and_editor_payout` does one
   `DROP CONSTRAINT "EditorEarning_status_recorded_only"` — removes a CHECK constraint,

@@ -33,15 +33,17 @@ const RUNBOOK_PATH = fileURLToPath(
 );
 
 /** Snapshot taken when docs/V2-DEPLOY-RUNBOOK.md was last verified (2026-08-15/16),
- *  plus 20260816100000_creator_roadmap_overrides and
- *  20260816110000_campaign_messaging_guild_unique (both merged after, both
- *  unapplied — see the runbook's §1 note). Neither re-triggered a full
- *  production re-verification: a migration authored after the scan cannot have
- *  been applied before it, so its place is the end of the pending list.
- *  ⚠️ 20260816110000 is the first entry in this list that can FAIL ON APPLY
- *  (a new UNIQUE index rejects pre-existing duplicates), so the runbook's §1
- *  carries a mandatory pre-flight query for it. */
-const EXPECTED_TOTAL_MIGRATION_DIRS = 100;
+ *  plus three migrations merged after, all unapplied — see the runbook's §1
+ *  note. None re-triggered a full production re-verification: a migration
+ *  authored after the scan cannot have been applied before it, so each one's
+ *  place is the end of the pending list, in the order it landed:
+ *    20260816100000_creator_roadmap_overrides         — additive only.
+ *    20260816110000_campaign_messaging_guild_unique    — ⚠️ the first entry in
+ *      this list that can FAIL ON APPLY (a new UNIQUE index rejects
+ *      pre-existing duplicates), so the runbook's §1 carries a mandatory
+ *      pre-flight query for it.
+ *    20260817090000_editor_application_answers          — additive only. */
+const EXPECTED_TOTAL_MIGRATION_DIRS = 101;
 
 /** Must match §1's fenced pending-migration list exactly, in order. */
 const EXPECTED_PENDING = [
@@ -72,6 +74,7 @@ const EXPECTED_PENDING = [
   "20260816090000_edit_request_revision",
   "20260816100000_creator_roadmap_overrides",
   "20260816110000_campaign_messaging_guild_unique",
+  "20260817090000_editor_application_answers",
 ];
 
 function migrationDirs(): string[] {

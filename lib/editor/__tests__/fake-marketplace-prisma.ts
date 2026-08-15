@@ -101,6 +101,12 @@ export interface FakeEditorProfileRow {
   approvedAt: Date | null;
   grantedByUserId: string | null;
   grantedAt: Date;
+  /** The self-serve application answers (owner, 2026-08-15). NULL ⇒ an editor
+   *  an admin added directly, who never filled a form in. */
+  applicationAnswers: unknown | null;
+  /** Promoted out of the blob by `registerSelfServeEditor`, never separately. */
+  portfolioUrl: string | null;
+  weeklyVideoCapacity: number | null;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -502,6 +508,13 @@ export function createFakeMarketplacePrisma() {
         emailOnNewJobs: (data.emailOnNewJobs as boolean | undefined) ?? true,
         grantedByUserId: (data.grantedByUserId as string | null) ?? null,
         grantedAt: now,
+        // Mirrors the NULLABLE, NO-DEFAULT columns. An admin-direct grant
+        // passes none of these and the row reads null — which is the truth,
+        // not missing data.
+        applicationAnswers: data.applicationAnswers ?? null,
+        portfolioUrl: (data.portfolioUrl as string | null | undefined) ?? null,
+        weeklyVideoCapacity:
+          (data.weeklyVideoCapacity as number | null | undefined) ?? null,
         createdAt: now,
         updatedAt: now,
       };
@@ -1001,6 +1014,11 @@ export function createFakeMarketplacePrisma() {
         emailOnNewJobs: opts.emailOnNewJobs ?? true,
         grantedByUserId: "admin_1",
         grantedAt: now,
+        // `seedEditor` means "an editor an admin put here", so there is no
+        // application — the same NULL a real ADMIN_DIRECT grant leaves.
+        applicationAnswers: null,
+        portfolioUrl: null,
+        weeklyVideoCapacity: null,
         createdAt: now,
         updatedAt: now,
       };
