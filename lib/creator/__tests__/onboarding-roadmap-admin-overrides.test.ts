@@ -1,0 +1,380 @@
+/**
+ * Admin CONTENT overrides for the CREATOR onboarding roadmap (owner 2026-08-15).
+ *
+ * The boundary these tests pin, in one sentence: an admin may restate a step's
+ * COPY, LINK and ORDER, and may relax only a step that gates no route — while
+ * every satisfied-predicate, every `NAV_RULES` lock, and the Discord fail-open
+ * valve stay exactly where the code put them.
+ *
+ * The most important test in this file is the FIRST one. A deployment nobody
+ * has edited must render byte-identically to the roadmap that shipped before
+ * this feature existed; every other guarantee here is worth nothing if adding
+ * an authoring surface silently changed the product for everyone.
+ */
+import { describe, it, expect } from "vitest";
+import { ACCOUNTS_SURFACE_PATH } from "@/lib/accounts-surface";
+import {
+  buildCreatorOnboardingRoadmap,
+  creatorRoadmapStepDefaults,
+  isCreatorRoadmapStepToggleable,
+  navLockStep,
+  CREATOR_ROADMAP_NAV_GATED_STEP_IDS,
+  type CreatorOnboardingSignals,
+} from "@/lib/creator/onboarding-roadmap-shared";
+import {
+  isSafeRoadmapHref,
+  parseCreatorRoadmapOverrides,
+  CREATOR_ROADMAP_TITLE_MAX,
+  CREATOR_ROADMAP_DESCRIPTION_MAX,
+} from "@/lib/creator/onboarding-roadmap-overrides";
+
+/** A creator with every gate configured and nothing done — every step present. */
+const newCreator: CreatorOnboardingSignals = {
+  campaignCount: 0,
+  accountCount: 0,
+  plannedPostCount: 0,
+  publishedPostCount: 0,
+  discordJoinConfigured: true,
+  partnerCallRequired: true,
+};
+
+describe("an untouched deployment is byte-identical to today", () => {
+  it("no overrides argument at all", () => {
+    // The pre-2026-08-15 call shape. Every existing caller, fixture and harness
+    // still uses it.
+    expect(buildCreatorOnboardingRoadmap(newCreator, "FREE")).toEqual(
+      buildCreatorOnboardingRoadmap(newCreator, "FREE", undefined),
+    );
+  });
+
+  it("an EMPTY blob — the column default on every row until an admin saves", () => {
+    expect(buildCreatorOnboardingRoadmap(newCreator, "FREE", {})).toEqual(
+      buildCreatorOnboardingRoadmap(newCreator, "FREE"),
+    );
+    expect(
+      buildCreatorOnboardingRoadmap(newCreator, "FREE", parseCreatorRoadmapOverrides({})),
+    ).toEqual(buildCreatorOnboardingRoadmap(newCreator, "FREE"));
+  });
+
+  it("a MALFORMED blob degrades to the code default rather than throwing", () => {
+    // This column is `Json`, so a direct DB edit can put anything in it. The
+    // failure mode must be "the copy edit did not take", never a 500 on the
+    // creator dashboard.
+    for (const junk of [null, 42, "steps", [], { steps: [] }, { steps: { campaign: 7 } }, { order: "campaign" }]) {
+      expect(
+        buildCreatorOnboardingRoadmap(newCreator, "FREE", parseCreatorRoadmapOverrides(junk)),
+      ).toEqual(buildCreatorOnboardingRoadmap(newCreator, "FREE"));
+    }
+  });
+
+  it("the authoring baseline is the SAME copy the builder produces, not a second copy", () => {
+    // If these ever diverge, "reset to the code default" would restore
+    // something no creator has ever seen.
+    const defaults = creatorRoadmapStepDefaults();
+    const live = buildCreatorOnboardingRoadmap(newCreator, "FREE").steps;
+    for (const step of live) {
+      const baseline = defaults.find((d) => d.id === step.id);
+      expect(baseline).toBeDefined();
+      expect(baseline!.title).toBe(step.title);
+      expect(baseline!.description).toBe(step.description);
+      expect(baseline!.href).toBe(step.href);
+    }
+  });
+});
+
+describe("editing copy and order changes what a creator sees", () => {
+  it("title, description and link are replaced", () => {
+    const r = buildCreatorOnboardingRoadmap(newCreator, "FREE", {
+      steps: {
+        campaign: {
+          title: "Start your first campaign",
+          description: "Pick a brand programme or make your own.",
+          href: "/campaigns?new=1",
+        },
+      },
+    });
+    const step = r.steps.find((s) => s.id === "campaign")!;
+    expect(step.title).toBe("Start your first campaign");
+    expect(step.description).toBe("Pick a brand programme or make your own.");
+    expect(step.href).toBe("/campaigns?new=1");
+  });
+
+  it("an omitted field keeps the code default — overriding is per FIELD, not per step", () => {
+    const r = buildCreatorOnboardingRoadmap(newCreator, "FREE", {
+      steps: { campaign: { title: "Renamed" } },
+    });
+    const step = r.steps.find((s) => s.id === "campaign")!;
+    const base = creatorRoadmapStepDefaults().find((s) => s.id === "campaign")!;
+    expect(step.title).toBe("Renamed");
+    expect(step.description).toBe(base.description);
+    expect(step.href).toBe(base.href);
+  });
+
+  it("REMOVING a field's key restores the code default — that is what reset does", () => {
+    const base = buildCreatorOnboardingRoadmap(newCreator, "FREE");
+    const edited = buildCreatorOnboardingRoadmap(newCreator, "FREE", {
+      steps: { campaign: { title: "Renamed" } },
+    });
+    expect(edited.steps.find((s) => s.id === "campaign")!.title).not.toBe(
+      base.steps.find((s) => s.id === "campaign")!.title,
+    );
+    // Reset = the key is gone from the stored blob. Nothing else is needed.
+    const reset = buildCreatorOnboardingRoadmap(newCreator, "FREE", { steps: {} });
+    expect(reset).toEqual(base);
+  });
+
+  it("order is applied to the steps AND to the trail the card renders", () => {
+    const r = buildCreatorOnboardingRoadmap(newCreator, "FREE", {
+      order: ["publish", "plan", "accounts", "partner-call", "campaign", "discord"],
+    });
+    expect(r.steps.map((s) => s.id)).toEqual([
+      "publish",
+      "plan",
+      "accounts",
+      "partner-call",
+      "campaign",
+      "discord",
+    ]);
+    // `nextStep` follows the new order — the checklist's one CTA now points at
+    // whatever the owner put first.
+    expect(r.nextStep?.id).toBe("publish");
+    expect(r.trail).toHaveLength(r.total);
+  });
+
+  it("a partial or stale order never loses a step", () => {
+    const r = buildCreatorOnboardingRoadmap(newCreator, "FREE", {
+      // "drive" was deleted from the code in 2026-08-08; a blob saved before a
+      // step is added or after one is removed must still be safe.
+      order: ["publish", "drive", "publish"],
+    });
+    expect(r.steps.map((s) => s.id)).toEqual([
+      "publish",
+      "discord",
+      "campaign",
+      "partner-call",
+      "accounts",
+      "plan",
+    ]);
+  });
+});
+
+describe("the satisfied-predicates still evaluate from live state", () => {
+  it("copy edits cannot mark a step done, and cannot un-do a done one", () => {
+    const done = buildCreatorOnboardingRoadmap(
+      { ...newCreator, campaignCount: 3, accountCount: 1 },
+      "FREE",
+      { steps: { campaign: { title: "Renamed" }, accounts: { title: "Also renamed" } } },
+    );
+    expect(done.steps.find((s) => s.id === "campaign")!.completed).toBe(true);
+    expect(done.steps.find((s) => s.id === "accounts")!.completed).toBe(true);
+
+    const notDone = buildCreatorOnboardingRoadmap(newCreator, "FREE", {
+      steps: { campaign: { title: "Renamed" } },
+    });
+    expect(notDone.steps.find((s) => s.id === "campaign")!.completed).toBe(false);
+  });
+
+  it("a `completed` key in the stored blob is not even parsed", () => {
+    const parsed = parseCreatorRoadmapOverrides({
+      steps: { campaign: { completed: true, title: "Renamed" } },
+    });
+    expect(parsed.steps?.campaign).toEqual({ title: "Renamed" });
+    const r = buildCreatorOnboardingRoadmap(newCreator, "FREE", parsed);
+    expect(r.steps.find((s) => s.id === "campaign")!.completed).toBe(false);
+  });
+
+  it("progress still counts live state, not stored copy", () => {
+    const r = buildCreatorOnboardingRoadmap(
+      { ...newCreator, campaignCount: 1, plannedPostCount: 4 },
+      "FREE",
+      { steps: { campaign: { title: "Renamed" } }, order: ["plan", "campaign"] },
+    );
+    expect(r.done).toBe(2);
+    expect(r.focusMode).toBe(false); // the "plan" step is what clears focus mode
+  });
+});
+
+describe("required/optional toggling cannot open a gated route", () => {
+  it("every step named in NAV_RULES is refused the toggles", () => {
+    // Derived, not hand-listed: a route lock added later protects its own step.
+    expect([...CREATOR_ROADMAP_NAV_GATED_STEP_IDS].sort()).toEqual([
+      "accounts",
+      "campaign",
+      "discord",
+      "partner-call",
+      "plan",
+    ]);
+    for (const id of CREATOR_ROADMAP_NAV_GATED_STEP_IDS) {
+      expect(isCreatorRoadmapStepToggleable(id)).toBe(false);
+    }
+    expect(isCreatorRoadmapStepToggleable("publish")).toBe(true);
+  });
+
+  it("marking partner-call optional or hidden is IGNORED, so the gate is not orphaned", () => {
+    // Without this refusal a creator could skip the call and then have accounts
+    // attached by a partner with no call ever happening.
+    const held = buildCreatorOnboardingRoadmap(newCreator, "FREE", {
+      steps: { "partner-call": { optional: true, hidden: true } },
+    });
+    const step = held.steps.find((s) => s.id === "partner-call")!;
+    expect(step.optional).toBeUndefined();
+    expect(step.skipped).toBe(false);
+
+    // And the lock itself still bites. The FIRST unmet prerequisite for the
+    // accounts surface is "discord" here; clear that and partner-call holds.
+    expect(navLockStep(ACCOUNTS_SURFACE_PATH, held.steps)?.id).toBe("discord");
+    const joined = buildCreatorOnboardingRoadmap(
+      { ...newCreator, discordJoined: true, campaignCount: 1 },
+      "FREE",
+      { steps: { "partner-call": { optional: true, hidden: true } } },
+    );
+    expect(navLockStep(ACCOUNTS_SURFACE_PATH, joined.steps)?.id).toBe("partner-call");
+  });
+
+  it("marking campaign, accounts or plan optional is IGNORED for the same reason", () => {
+    const r = buildCreatorOnboardingRoadmap(newCreator, "FREE", {
+      steps: {
+        campaign: { optional: true },
+        accounts: { hidden: true },
+        plan: { optional: true, hidden: true },
+      },
+    });
+    for (const id of ["campaign", "accounts", "plan"] as const) {
+      const step = r.steps.find((s) => s.id === id)!;
+      expect(step.optional).toBeUndefined();
+      expect(step.skipped).toBe(false);
+    }
+    expect(navLockStep("/finances", r.steps)?.id).toBe("accounts");
+    expect(navLockStep("/dashboard", r.steps)?.id).toBe("plan");
+  });
+
+  it("the one ungated step CAN be relaxed, and that is all the toggle changes", () => {
+    const base = buildCreatorOnboardingRoadmap(newCreator, "FREE");
+    const optional = buildCreatorOnboardingRoadmap(newCreator, "FREE", {
+      steps: { publish: { optional: true } },
+    });
+    expect(optional.steps.find((s) => s.id === "publish")!.optional).toBe(true);
+    // Shown, excluded from the count, never the next step. Nothing else moves.
+    expect(optional.total).toBe(base.total - 1);
+    expect(optional.steps).toHaveLength(base.steps.length);
+    expect(optional.nextStep?.id).not.toBe("publish");
+
+    const hidden = buildCreatorOnboardingRoadmap(newCreator, "FREE", {
+      steps: { publish: { hidden: true } },
+    });
+    expect(hidden.steps.find((s) => s.id === "publish")!.skipped).toBe(true);
+    expect(hidden.total).toBe(base.total - 1);
+  });
+});
+
+describe("the Discord fail-open valve is out of reach", () => {
+  const indeterminate: CreatorOnboardingSignals = {
+    ...newCreator,
+    discordJoined: false,
+    discordIndeterminate: true,
+  };
+
+  it("an indeterminate membership answer still makes the step optional", () => {
+    const r = buildCreatorOnboardingRoadmap(indeterminate, "FREE", {
+      steps: { discord: { title: "Join us on Discord" } },
+    });
+    const step = r.steps.find((s) => s.id === "discord")!;
+    expect(step.title).toBe("Join us on Discord");
+    expect(step.optional).toBe(true);
+    // The whole point: our own outage cannot wall a new signup out of the
+    // accounts surface.
+    expect(navLockStep(ACCOUNTS_SURFACE_PATH, r.steps)?.id).not.toBe("discord");
+  });
+
+  it("no stored blob can turn the valve off — `false` is not representable", () => {
+    // A hand-written database row is the realistic threat here, not the UI.
+    const parsed = parseCreatorRoadmapOverrides({
+      steps: { discord: { optional: false, hidden: false } },
+    });
+    expect(parsed.steps).toBeUndefined();
+
+    const r = buildCreatorOnboardingRoadmap(indeterminate, "FREE", parsed);
+    expect(r.steps.find((s) => s.id === "discord")!.optional).toBe(true);
+    expect(navLockStep(ACCOUNTS_SURFACE_PATH, r.steps)?.id).not.toBe("discord");
+  });
+
+  it("a DEFINITIVE refusal is still enforced, overrides or not", () => {
+    const r = buildCreatorOnboardingRoadmap(
+      { ...newCreator, discordJoined: false },
+      "FREE",
+      { steps: { discord: { title: "Renamed", optional: true, hidden: true } } },
+    );
+    const step = r.steps.find((s) => s.id === "discord")!;
+    // `false`, not absent: the discord step always spells `optional` out from
+    // `discordIndeterminate`. What matters is that the override did not raise
+    // it, so assert the enforcement, not the key's shape.
+    expect(step.optional).not.toBe(true);
+    expect(step.skipped).toBe(false);
+    expect(navLockStep(ACCOUNTS_SURFACE_PATH, r.steps)?.id).toBe("discord");
+  });
+
+  it("a step the code SKIPPED (gate not configured) cannot be un-skipped", () => {
+    const r = buildCreatorOnboardingRoadmap(
+      { ...newCreator, discordJoinConfigured: false },
+      "FREE",
+      { steps: { discord: { title: "Renamed" } } },
+    );
+    expect(r.steps.find((s) => s.id === "discord")!.skipped).toBe(true);
+  });
+});
+
+describe("the parser is the trust boundary for a Json column", () => {
+  it("refuses an href that is not an in-app path or an http(s) URL", () => {
+    // The value is rendered into an `href` a creator clicks, so a stored
+    // `javascript:` string would be stored XSS handed to the browser.
+    for (const bad of [
+      "javascript:alert(1)",
+      "data:text/html,<script>alert(1)</script>",
+      "//evil.example.com/phish",
+      "campaigns",
+      "",
+      "   ",
+      null,
+      7,
+    ]) {
+      expect(isSafeRoadmapHref(bad)).toBe(false);
+    }
+    for (const ok of ["/campaigns", "/posts/create?tab=planner", "https://ripple.example/x", "http://x.test"]) {
+      expect(isSafeRoadmapHref(ok)).toBe(true);
+    }
+  });
+
+  it("drops a refused href instead of storing it, keeping the code default", () => {
+    const parsed = parseCreatorRoadmapOverrides({
+      steps: { campaign: { href: "javascript:alert(1)", title: "Renamed" } },
+    });
+    expect(parsed.steps?.campaign).toEqual({ title: "Renamed" });
+    const r = buildCreatorOnboardingRoadmap(newCreator, "FREE", parsed);
+    expect(r.steps.find((s) => s.id === "campaign")!.href).toBe("/campaigns");
+  });
+
+  it("caps title and description length", () => {
+    const parsed = parseCreatorRoadmapOverrides({
+      steps: {
+        campaign: { title: "t".repeat(500), description: "d".repeat(5000) },
+      },
+    });
+    expect(parsed.steps!.campaign.title!.length).toBe(CREATOR_ROADMAP_TITLE_MAX);
+    expect(parsed.steps!.campaign.description!.length).toBe(CREATOR_ROADMAP_DESCRIPTION_MAX);
+  });
+
+  it("an empty or whitespace-only value is a RESET, never stored copy", () => {
+    const parsed = parseCreatorRoadmapOverrides({
+      steps: { campaign: { title: "   ", description: "" } },
+    });
+    expect(parsed.steps).toBeUndefined();
+  });
+
+  it("unknown keys are dropped, so a future shape cannot leak through", () => {
+    const parsed = parseCreatorRoadmapOverrides({
+      nope: 1,
+      steps: { campaign: { title: "Renamed", navRules: ["/finances"], completed: true } },
+    });
+    expect(parsed).toEqual({ steps: { campaign: { title: "Renamed" } } });
+  });
+});

@@ -1,0 +1,199 @@
+/**
+ * ADMIN-EDITABLE CONTENT for the creator onboarding roadmap — the types, the
+ * limits, and the tolerant parser. Client-safe: no Prisma, no server deps.
+ *
+ * ═══ WHAT IS EDITABLE, AND WHY THE REST IS NOT ═══════════════════════════════
+ *
+ * The creator roadmap is CODE (`lib/creator/onboarding-roadmap-shared.ts`), and
+ * the editor roadmap is a database model with a CRUD screen. That asymmetry is
+ * not an oversight anyone forgot to fix — the two things are not the same kind
+ * of object:
+ *
+ *   · An EDITOR roadmap step is a task somebody ticks off. Its completion is a
+ *     row a human writes. A step created from an admin form is therefore a
+ *     complete, working step the moment it is saved.
+ *
+ *   · A CREATOR roadmap step is a PREDICATE OVER LIVE STATE. "Set up your
+ *     campaign" is `campaignCount > 0`. "Connect your accounts" is a count of
+ *     live `ConnectedAccount` rows. "Join the Ripple Discord" is a guild
+ *     membership check against Discord's API, with its own fail-open handling.
+ *     Those are queries, and a query cannot be typed into a form.
+ *
+ * So the split this module implements is:
+ *
+ *   EDITABLE (content)         title, description, href, order, and — for the
+ *                              steps that gate no route — optional/hidden.
+ *   NOT EDITABLE (behaviour)   every `completed` predicate, and `NAV_RULES`.
+ *   NOT CREATABLE              nothing. There is no "add step". A new step
+ *                              would have no predicate, so it could never
+ *                              complete, and every creator would be stuck
+ *                              behind a checklist that cannot finish.
+ *
+ * ═══ WHY THE TOGGLES ARE ONE-DIRECTIONAL (READ THIS BEFORE WIDENING THEM) ════
+ *
+ * `optional` and `hidden` are typed as `?: true` — literally the value `true`,
+ * never `false`. That is a TYPE-LEVEL safety property, not a stylistic choice:
+ *
+ *   · An override can only ever ADD optionality/hiding on top of what the code
+ *     computed. It can never CLEAR a code-computed one.
+ *   · The one producer of a code-computed `optional` is the Discord step's
+ *     INDETERMINATE membership answer (our bot is down, Discord rate-limited
+ *     us, Discord is unreachable). That is the fail-open valve that stops an
+ *     outage from walling every new signup. Because `false` is not
+ *     representable here, no admin edit — and no hand-written database row —
+ *     can switch that valve off.
+ *   · Same for `skipped`: the code sets it when a gate is not configured on
+ *     this deployment. An override cannot un-skip a step nobody can complete.
+ *
+ * ═══ WHY NAV-GATED STEPS CANNOT BE TOGGLED AT ALL ═══════════════════════════
+ *
+ * `stepSatisfied` treats BOTH `skipped` and `optional` as satisfied, so marking
+ * a step optional or hidden does not merely change a checklist — it UNLOCKS
+ * every route `NAV_RULES` gates on that step. Making "partner-call" optional
+ * from an admin form would open the accounts surface to a creator who never
+ * took the call, and a partner would then attach accounts to a boosted campaign
+ * with no call ever having happened.
+ *
+ * So the toggles are refused for any step named in `NAV_RULES`. That set is
+ * DERIVED from the rule table itself (`CREATOR_ROADMAP_NAV_GATED_STEP_IDS` in
+ * onboarding-roadmap-shared.ts), not hand-listed here — add a route lock later
+ * and the corresponding step protects itself with no second edit.
+ *
+ * Today that leaves exactly one toggleable step ("publish"). That is the honest
+ * answer, not a bug: five of the six creator steps are load-bearing gates.
+ */
+
+import type { CreatorOnboardingStepId } from "@/lib/creator/onboarding-roadmap-shared";
+
+/** Title cap. Roughly two lines on a 390px checklist row. */
+export const CREATOR_ROADMAP_TITLE_MAX = 80;
+/** Description cap. The card renders this at `text-xs` under the title. */
+export const CREATOR_ROADMAP_DESCRIPTION_MAX = 300;
+/** Href cap, matching the admin settings route's other URL fields. */
+export const CREATOR_ROADMAP_HREF_MAX = 512;
+
+/**
+ * The per-step overrides an admin may store. EVERY field is optional and
+ * absence means "use the code default" — that is what makes reset possible
+ * (delete the key) and what makes an untouched deployment byte-identical.
+ */
+export interface CreatorRoadmapStepOverride {
+  title?: string;
+  description?: string;
+  /** The step's CTA destination. See `isSafeRoadmapHref` for what is accepted. */
+  href?: string;
+  /**
+   * Show the step but stop enforcing it. `true` ONLY — see the module header.
+   * Ignored entirely for a step named in `NAV_RULES`.
+   */
+  optional?: true;
+  /**
+   * Hide the step from the checklist. `true` ONLY. Ignored entirely for a step
+   * named in `NAV_RULES` — hiding a gating step would unlock its routes.
+   */
+  hidden?: true;
+}
+
+export interface CreatorRoadmapOverrides {
+  /**
+   * Display order, by step id. Unknown ids are dropped and any step the order
+   * omits is appended in CODE order, so this survives a step being added to or
+   * removed from the code definition without stranding it.
+   */
+  order?: string[];
+  steps?: Record<string, CreatorRoadmapStepOverride>;
+}
+
+/**
+ * A roadmap href is rendered straight into an `href` a creator clicks, so the
+ * accepted set is narrow: an in-app path starting with a single "/" (never
+ * "//", which the browser reads as protocol-relative and sends off-site), or an
+ * absolute http(s) URL. Everything else — `javascript:`, `data:`, a bare word —
+ * is refused. Checked on write AND on read, because the column is also
+ * reachable by a direct database edit.
+ */
+export function isSafeRoadmapHref(raw: unknown): raw is string {
+  if (typeof raw !== "string") return false;
+  const v = raw.trim();
+  if (v.length === 0 || v.length > CREATOR_ROADMAP_HREF_MAX) return false;
+  if (v.startsWith("//")) return false;
+  if (v.startsWith("/")) return true;
+  let parsed: URL;
+  try {
+    parsed = new URL(v);
+  } catch {
+    return false;
+  }
+  return parsed.protocol === "https:" || parsed.protocol === "http:";
+}
+
+/** Trim, cap, and refuse an empty result — an empty string is a reset, not copy. */
+function text(raw: unknown, max: number): string | undefined {
+  if (typeof raw !== "string") return undefined;
+  const v = raw.trim().slice(0, max).trim();
+  return v.length > 0 ? v : undefined;
+}
+
+/** `true` and nothing else. `false`, 0, "no" and friends all mean "no override". */
+function onlyTrue(raw: unknown): true | undefined {
+  return raw === true ? true : undefined;
+}
+
+/**
+ * Turn an arbitrary `Json` value into overrides we are willing to apply.
+ *
+ * TOLERANT BY DESIGN, and the tolerance is the point: this column is `Json`, so
+ * a hand-edited row, a half-written migration or a future shape change can put
+ * anything here. Every unrecognised or malformed piece is DROPPED rather than
+ * throwing, because the fallback for a dropped piece is the code default — i.e.
+ * exactly today's roadmap. The failure mode of a bad blob must be "the owner's
+ * copy edit did not take", never "the creator dashboard 500s".
+ *
+ * Returns a NEW object with only known, validated keys. Step ids are NOT checked
+ * here (this module has no runtime list of them); the applier drops ids it
+ * cannot find in the built steps, which is the same check done later and
+ * against the real source of truth.
+ */
+export function parseCreatorRoadmapOverrides(raw: unknown): CreatorRoadmapOverrides {
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return {};
+  const input = raw as Record<string, unknown>;
+  const out: CreatorRoadmapOverrides = {};
+
+  if (Array.isArray(input.order)) {
+    const order = input.order.filter((id): id is string => typeof id === "string" && id.length > 0);
+    if (order.length > 0) out.order = order;
+  }
+
+  const rawSteps = input.steps;
+  if (typeof rawSteps === "object" && rawSteps !== null && !Array.isArray(rawSteps)) {
+    const steps: Record<string, CreatorRoadmapStepOverride> = {};
+    for (const [id, value] of Object.entries(rawSteps as Record<string, unknown>)) {
+      if (typeof value !== "object" || value === null || Array.isArray(value)) continue;
+      const v = value as Record<string, unknown>;
+      const step: CreatorRoadmapStepOverride = {};
+      const title = text(v.title, CREATOR_ROADMAP_TITLE_MAX);
+      if (title) step.title = title;
+      const description = text(v.description, CREATOR_ROADMAP_DESCRIPTION_MAX);
+      if (description) step.description = description;
+      if (isSafeRoadmapHref(v.href)) step.href = (v.href as string).trim();
+      const optional = onlyTrue(v.optional);
+      if (optional) step.optional = optional;
+      const hidden = onlyTrue(v.hidden);
+      if (hidden) step.hidden = hidden;
+      // An entry with no surviving field is not an override — drop it, so a
+      // saved-then-fully-reset step leaves no residue in the stored blob.
+      if (Object.keys(step).length > 0) steps[id] = step;
+    }
+    if (Object.keys(steps).length > 0) out.steps = steps;
+  }
+
+  return out;
+}
+
+/** Narrow helper for surfaces that only care about one step's override. */
+export function stepOverride(
+  overrides: CreatorRoadmapOverrides | undefined,
+  id: CreatorOnboardingStepId,
+): CreatorRoadmapStepOverride | undefined {
+  return overrides?.steps?.[id];
+}

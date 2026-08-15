@@ -48,6 +48,13 @@ export const ADMIN_TABS = [
   // Ripple's own editor onboarding roadmap. Authored here, worked at
   // /editor/roadmap — same builder + same learner surface as brand/community.
   "editor-roadmap",
+  // The CREATOR onboarding roadmap (owner 2026-08-15: *"I should be able to
+  // change onboarding roadmap for creators onto ripple"*). Deliberately a
+  // DIFFERENT kind of tab from "editor-roadmap" above, which re-exports the
+  // org-scoped community roadmap builder: the creator roadmap is platform-wide
+  // and its steps are live predicates in code, so this tab edits CONTENT over a
+  // fixed step set. See app/admin/components/AdminCreatorRoadmapTab.tsx.
+  "creator-roadmap",
   // The platform org's resource library (images/PDFs/videos/links attached to
   // the editor course/roadmap). A THIRD admin tab, not a navigation to
   // /community/resources — an admin account with no org at all is refused by

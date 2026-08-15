@@ -14,6 +14,12 @@ const mocks = vi.hoisted(() => ({
   },
   getPlanStatus: vi.fn(),
   getPartnerCallBookingUrl: vi.fn(),
+  // The CREATOR roadmap's admin CONTENT overrides live in one Json column on
+  // the SiteSettings singleton, so the loader now reads the row too. Defaults
+  // to an EMPTY blob — which is the state of every unedited deployment, and is
+  // therefore what keeps every expectation in this file describing exactly the
+  // roadmap that shipped before the authoring tab existed.
+  getSiteSettings: vi.fn(),
   isDiscordJoinConfigured: vi.fn(),
   assertCreatorDiscordJoin: vi.fn(),
 }));
@@ -24,6 +30,7 @@ vi.mock("@/lib/plan", () => ({ getPlanStatus: mocks.getPlanStatus }));
 // resolver rather than by poking process.env.
 vi.mock("@/lib/site-settings", () => ({
   getPartnerCallBookingUrl: () => mocks.getPartnerCallBookingUrl(),
+  getSiteSettings: () => mocks.getSiteSettings(),
 }));
 // ⚠️ RE-POINTED 2026-08-14, and the module it points AT is the change.
 //
@@ -149,6 +156,11 @@ function seedGates(over: {
   mocks.getPartnerCallBookingUrl.mockResolvedValue(
     over.bookingUrl === undefined ? "https://calendar.app.google/seeded" : over.bookingUrl,
   );
+  // NO admin overrides — the state of every deployment until someone saves in
+  // /admin?tab=creator-roadmap. Seeded here rather than per-suite so every
+  // expectation in this file keeps describing the CODE definition of the
+  // roadmap; a suite that wants to prove an override applies must say so.
+  mocks.getSiteSettings.mockResolvedValue({ creatorRoadmapOverrides: {} });
 }
 
 describe("loadCreatorOnboardingSignals", () => {
@@ -621,5 +633,60 @@ describe("the 2026-08-08 gates, wired end to end through the loader", () => {
     const roadmap = await getCreatorOnboardingRoadmap(USER_ID);
     expect(roadmap.steps.find((s) => s.id === "discord")?.completed).toBe(false);
     expect(roadmap.steps.find((s) => s.id === "partner-call")?.completed).toBe(true);
+  });
+});
+
+/**
+ * The admin CONTENT overrides, wired end to end (owner 2026-08-15). The
+ * override RULES are pinned next door in onboarding-roadmap-admin-overrides.ts;
+ * what these prove is only that the loader reads the column, and what happens
+ * when it cannot.
+ */
+describe("admin roadmap overrides reach the creator", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    seedPlan("PRO");
+    seedGates();
+    seedCounts({ campaigns: 1 });
+  });
+
+  it("a stored copy edit and reorder are what the creator gets", async () => {
+    mocks.getSiteSettings.mockResolvedValue({
+      creatorRoadmapOverrides: {
+        order: ["publish", "campaign"],
+        steps: { campaign: { title: "Start your first campaign" } },
+      },
+    });
+    const roadmap = await getCreatorOnboardingRoadmap(USER_ID);
+    expect(roadmap.steps[0].id).toBe("publish");
+    expect(roadmap.steps.find((s) => s.id === "campaign")?.title).toBe(
+      "Start your first campaign",
+    );
+    // Live state still decides done-ness — the campaign count, not the copy.
+    expect(roadmap.steps.find((s) => s.id === "campaign")?.completed).toBe(true);
+  });
+
+  it("an UNREADABLE settings row degrades to the code default, it does not 500", async () => {
+    // The realistic cause is this repo's recurring deploy-ordering window: the
+    // app ships ahead of its migration and selecting the new column throws
+    // P2022. A copy edit failing to apply is cosmetic; a throw here is an
+    // outage on the creator dashboard.
+    mocks.getSiteSettings.mockRejectedValue(new Error("P2022 column does not exist"));
+    const roadmap = await getCreatorOnboardingRoadmap(USER_ID);
+    expect(roadmap.steps.find((s) => s.id === "campaign")?.title).toBe("Set up your campaign");
+    expect(roadmap.steps.map((s) => s.id)).toEqual([
+      "discord",
+      "campaign",
+      "partner-call",
+      "accounts",
+      "plan",
+      "publish",
+    ]);
+  });
+
+  it("a garbage blob is ignored rather than applied", async () => {
+    mocks.getSiteSettings.mockResolvedValue({ creatorRoadmapOverrides: "not an object" });
+    const roadmap = await getCreatorOnboardingRoadmap(USER_ID);
+    expect(roadmap.steps.find((s) => s.id === "campaign")?.title).toBe("Set up your campaign");
   });
 });

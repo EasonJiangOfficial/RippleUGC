@@ -13,7 +13,8 @@ import {
   discordJoinBlocks,
   isDiscordJoinConfigured,
 } from "@/lib/discord/creator-join-gate";
-import { getPartnerCallBookingUrl } from "@/lib/site-settings";
+import { getPartnerCallBookingUrl, getSiteSettings } from "@/lib/site-settings";
+import { parseCreatorRoadmapOverrides } from "@/lib/creator/onboarding-roadmap-overrides";
 import { resolvePartnerCallState } from "@/lib/creator/partner-call";
 import { BOOSTED_CAMPAIGN_WHERE } from "@/lib/plan/boosted-campaigns";
 
@@ -191,8 +192,27 @@ export async function loadCreatorOnboardingSignals(userId: string) {
   };
 }
 
+/**
+ * The admin's CONTENT overrides for the creator roadmap, or `{}`.
+ *
+ * ⚠️ FAILS TO THE CODE DEFAULT, never to an error. `SiteSettings` is cached 30s
+ * and is already read on this request path (`getPartnerCallBookingUrl`), so the
+ * catch is not about the common case — it is about the deploy-ordering window
+ * this repo has hit before, where the app ships ahead of its migration and a
+ * `SELECT` of the new column throws P2022. An unreadable override blob must
+ * degrade to exactly today's hardcoded roadmap; a copy edit failing to apply is
+ * a cosmetic miss, a 500 on the creator dashboard is an outage.
+ */
+async function loadCreatorRoadmapOverrides() {
+  const settings = await getSiteSettings().catch(() => null);
+  return parseCreatorRoadmapOverrides(settings?.creatorRoadmapOverrides);
+}
+
 export async function getCreatorOnboardingRoadmap(userId: string): Promise<CreatorOnboardingRoadmap> {
-  const loaded = await loadCreatorOnboardingSignals(userId);
+  const [loaded, overrides] = await Promise.all([
+    loadCreatorOnboardingSignals(userId),
+    loadCreatorRoadmapOverrides(),
+  ]);
   const { effectivePlan, isTrialing: _t, ...signals } = loaded;
-  return buildCreatorOnboardingRoadmap(signals, effectivePlan);
+  return buildCreatorOnboardingRoadmap(signals, effectivePlan, overrides);
 }

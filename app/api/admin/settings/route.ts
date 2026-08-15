@@ -6,10 +6,12 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { getSiteSettings, invalidateSettingsCache } from "@/lib/site-settings";
 import { prisma } from "@/lib/prisma";
+import { Prisma } from "@prisma/client";
 import { requireAdmin } from "@/lib/admin-auth";
 import { toNum } from "@/lib/money";
 import { normaliseEmail } from "@/lib/email/outbox";
 import { routeHandler } from "@/lib/api/json-boundary";
+import { parseCreatorRoadmapOverrides } from "@/lib/creator/onboarding-roadmap-overrides";
 
 /**
  * Ops-alert recipients (task #183): a comma-separated list of email addresses
@@ -159,6 +161,41 @@ const patchSchema = z.object({
     .nullish(),
   // Ops-alert recipients (admin-managed override; see schema above)
   opsAlertEmails: opsAlertEmailsSchema,
+  /**
+   * CREATOR onboarding roadmap content overrides (owner 2026-08-15). Authored
+   * at /admin?tab=creator-roadmap.
+   *
+   * ⚠️ SANITISED ON WRITE, NOT MERELY SHAPE-CHECKED. `parseCreatorRoadmapOverrides`
+   * is the trust boundary for this column: it caps title/description length,
+   * refuses any href that is not an in-app path or an http(s) URL (the value is
+   * rendered as an `href` a creator clicks, so a stored `javascript:` string
+   * would be stored XSS), drops unknown keys, and cannot represent
+   * `optional: false` / `hidden: false` — so no admin PATCH can clear a
+   * code-computed optional and switch off the Discord fail-open valve.
+   *
+   * ⚠️ THE BLOB IS REPLACED WHOLE, NOT MERGED, AND THAT IS THE RESET MECHANISM.
+   * Resetting a field means sending the blob without that key. A server-side
+   * deep merge would make "delete this key" unexpressible and freeze every
+   * value the owner ever saved.
+   *
+   * ⚠️ Applying the parser here rather than trusting the client also means a
+   * blob written before a later shape change is re-normalised on the next save.
+   */
+  creatorRoadmapOverrides: z
+    .unknown()
+    .optional()
+    .transform((v) =>
+      v === undefined
+        ? undefined
+        : // Prisma's `InputJsonValue` demands a string index signature, which a
+          // named interface does not have. The parser's output IS a plain JSON
+          // object by construction — it only ever assigns string/`true` leaves
+          // it built itself — so this asserts a fact the type system cannot see
+          // rather than papering over an unchecked value. `costOverrides`, the
+          // other Json column on this row, is `z.record(...)` and needs no cast
+          // for exactly the reason this one does.
+          (parseCreatorRoadmapOverrides(v) as Prisma.InputJsonObject),
+    ),
 });
 
 // ─── GET ─────────────────────────────────────────────────────────────────────
