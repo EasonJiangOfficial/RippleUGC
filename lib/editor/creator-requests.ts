@@ -214,6 +214,54 @@ export interface CreatorRequestRow {
   reclaimCount: number;
   createdAt: Date;
   /**
+   * `EditRequest.autoEdit` — the "auto editing" TOGGLE, in the owner's words,
+   * which mean the HUMAN editing service (2026-08-08: *"auto editing is human
+   * editing… the editor is doing it for them"*), NOT the engine-less machine
+   * pre-pass `lib/editor/auto-edit.ts` describes under the same name.
+   *
+   * ⚠️ ON THE WIRE SO THE QUEUE VIEW AND THE PLANNER CANNOT DISAGREE. Together
+   * with a non-CANCELLED `state` this is exactly `isLiveAutoEditRequest`
+   * (lib/posts/edit-gates.ts) — the SAME predicate whose Prisma twin
+   * (`LIVE_AUTO_EDIT_REQUEST`, spread as `EDIT_GATED_WHERE` /
+   * `NOT_EDIT_GATED_WHERE`) decides whether the publish pipeline HOLDS the
+   * linked planner row. The queue does not re-derive that rule; it calls the
+   * same exported function on the same two columns.
+   */
+  autoEdit: boolean;
+  /**
+   * The remake rounds on this job, NEWEST FIRST, capped at
+   * {@link MAX_REVISIONS_ON_THE_WIRE}.
+   *
+   * ⚠️ BOUNDED BECAUSE THERE IS NO CAP ON ROUNDS. The owner ruled revisions
+   * unlimited, so a long-running job can accumulate arbitrarily many; sending
+   * all of them would make one row's payload grow without bound. The page shows
+   * the most recent ones and states the true total from `revisionCount`, so
+   * "unlimited" never becomes "the page falls over at twenty".
+   */
+  revisions: Array<{
+    id: string;
+    revisionNumber: number;
+    note: string;
+    createdAt: Date;
+  }>;
+  /**
+   * How many rounds this job has actually had, from `_count` rather than a
+   * counter column — see the model's docblock for why a stored counter was
+   * rejected. May exceed `revisions.length`, which is the point of sending it.
+   */
+  revisionCount: number;
+  /**
+   * The planner row this request was RAISED FROM (composer Plan path / the row
+   * slideout), or null for one raised standalone from `/auto-edit`.
+   *
+   * ⚠️ THE SYNC LINK, AND IT IS A COLUMN RATHER THAN A JOIN RESULT. It is the
+   * identical `EditRequest.scheduledPostId` that `ScheduledPost.plannedEditRequests`
+   * is the reverse of — so "which planner rows are using auto editing" and
+   * "which of my editing jobs sit on a planner row" are two readings of ONE
+   * foreign key, not two stores to keep in step.
+   */
+  scheduledPostId: string | null;
+  /**
    * The `/auto-edit` deliveries page's batch-folder id, or `null` for a
    * request raised one at a time. See `EditRequest.batchGroupId`.
    */
@@ -223,6 +271,17 @@ export interface CreatorRequestRow {
    *  (`EditRequest.editor` is SetNull). */
   editor: { id: string; name: string | null } | null;
 }
+
+/**
+ * How many remake rounds one row carries on the wire.
+ *
+ * Revisions are UNLIMITED (owner, 2026-08-14), so this is the bound that keeps
+ * "unlimited" from meaning "an unbounded JSON payload per row on a page that
+ * loads a hundred rows". Ten is the most recent ten; `revisionCount` still
+ * reports the real total, so the page can say "showing 10 of 23" rather than
+ * quietly implying there were ten.
+ */
+export const MAX_REVISIONS_ON_THE_WIRE = 10;
 
 const CREATOR_SELECT = {
   id: true,
@@ -245,6 +304,20 @@ const CREATOR_SELECT = {
   deliveryNote: true,
   reclaimCount: true,
   createdAt: true,
+  // The two columns `isLiveAutoEditRequest` reads (`autoEdit` + `status`, the
+  // latter already above) plus the planner FK. Selected HERE, on the one
+  // projection both creator reads share, so the queue view and the slideout
+  // see the same fact about the same row.
+  autoEdit: true,
+  scheduledPostId: true,
+  // The remake history, newest first and BOUNDED (revisions are unlimited, the
+  // payload is not), plus the true total from `_count`.
+  revisions: {
+    select: { id: true, revisionNumber: true, note: true, createdAt: true },
+    orderBy: { revisionNumber: "desc" },
+    take: MAX_REVISIONS_ON_THE_WIRE,
+  },
+  _count: { select: { revisions: true } },
   batchGroupId: true,
   editor: { select: { id: true, name: true } },
   assets: {
@@ -378,6 +451,10 @@ function toCreatorRequestRow(
       : null,
     reclaimCount: r.reclaimCount,
     createdAt: r.createdAt,
+    autoEdit: r.autoEdit,
+    scheduledPostId: r.scheduledPostId,
+    revisions: r.revisions,
+    revisionCount: r._count.revisions,
     batchGroupId: r.batchGroupId,
     editor: r.editor,
   };

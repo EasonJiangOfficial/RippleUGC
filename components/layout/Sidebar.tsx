@@ -20,6 +20,12 @@ import {
   Sun,
   Moon,
   Sparkles,
+  // The creator "Editing" mark. Chosen over `Film` (already the BRAND nav's
+  // Editors item) and over `Clapperboard`, and it collides with neither
+  // `ListVideo` (Auto Poster) nor `Sparkles` (Inspiration). It is also the mark
+  // the editing surface already wears (components/auto-edit/*), so the nav and
+  // the destination agree.
+  Scissors,
   AlertCircle,
   AlertTriangle,
   Users,
@@ -199,21 +205,37 @@ const creatorCoreNavigation: CreatorNavItem[] = [
   // agent's placement; "Inspiration directly under Auto Poster" is an explicit
   // owner directive, so the directive keeps the slot and Editing follows it.
   { name: "Inspiration", href: "/inspiration", icon: Sparkles, proOnly: true },
-  // ⚠️ THERE IS NO "Editing" ITEM, AND ITS ABSENCE IS THE FEATURE.
+  // ═══ "Editing" IS BACK, AND THE 2026-08-08 RULING IS RECORDED, NOT ERASED ══
   // Owner, 2026-08-08: "editing shouldnt be it's own page. this should be built
   // into the plan post flow and also the auto poster slideout when I click on a
-  // row." The edit-request marketplace (owner spec Q12.5) now lives INSIDE Auto
-  // Poster — the composer's Plan path raises the request, the row slideout
-  // shows its state and puts the finished cut on the post — so a nav entry
-  // would point at a destination that no longer holds the feature. `/editing`
-  // itself is kept as a REDIRECT into Auto Poster, because notification links
-  // already sitting in inboxes cannot be recalled (app/editing/page.tsx).
+  // row." That shipped and STILL STANDS — RAISING a request is still done from
+  // the composer's Plan path and the planner row slideout, and nothing here
+  // moves it back out.
   //
-  // The PRO gate did NOT move with the feature: `isEditRequestEligiblePlan`
-  // (PRO/MAX, off the EFFECTIVE plan) still decides server-side in
-  // `resolveCreatorEditRequestGate`, and the slideout section renders the plan
-  // refusal instead of an uploader. Removing a `proOnly` nav item therefore
-  // widened nothing. Pinned by components/layout/__tests__/sidebar-editing-nav.test.tsx.
+  // Owner, 2026-08-14, asking for something the slideout cannot be: "add a
+  // editing page too showing all things editing in que… for the creator side,
+  // all the jobs htey sent out, the finished ones, ect". A per-row slideout
+  // answers "what is happening to THIS post"; it can never answer "what is
+  // happening to ALL my jobs", and a standalone job (no planner row) has no
+  // slideout to appear in at all. So this is an ADDITIVE list view over the
+  // same rows, not a return of the retired Q12.5 board.
+  //
+  // ⚠️ POINTS AT `/auto-edit`, NOT `/editing`. `/editing` is a 307 redirect that
+  // three creator notification types and a pre-2026-08-08 Stripe `success_url`
+  // still target; it is load-bearing and stays exactly as it is
+  // (app/editing/page.tsx). `/auto-edit` is the real page.
+  //
+  // ⚠️ DELIBERATELY NOT `proOnly`, AND THAT IS NOT AN OVERSIGHT. `proOnly` is
+  // filtered by `hasProFeatureAccess` (`proFeaturesAvailable`), which EXCLUDES
+  // a trial-funded account — but auto-editing is one of the trial's three
+  // promised capabilities and a trialing creator gets `TRIAL_FREE_EDITS` real
+  // edits. Gating this item that way would hide the page from precisely the
+  // creators Ripple is subsidising edits for. The page itself resolves the
+  // truth server-side (`resolveCreatorEditRequestGate`) and says so honestly:
+  // LITE is told it is not part of their plan, a plan-ineligible creator gets
+  // the Pro/Max explanation and a link to pricing. One gate, server-side,
+  // rather than a second copy of the plan rules in the nav.
+  { name: "Editing", href: "/auto-edit", icon: Scissors },
   { name: "Analytics", href: "/dashboard", icon: LayoutDashboard },
   { name: "Finances", href: "/finances", icon: DollarSign },
 ];

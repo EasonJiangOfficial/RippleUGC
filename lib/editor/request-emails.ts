@@ -60,6 +60,7 @@ import {
   buildEditorClaimConfirmedEmail,
   buildEditorClaimReturnedEmail,
   buildEditorJobAvailableEmail,
+  buildEditorRevisionRequestedEmail,
   type JobClocks,
   type MarketplaceEmail,
 } from "@/lib/email/editor-marketplace";
@@ -374,6 +375,56 @@ export async function sendEditorClaimReturnedEmail(params: {
       user.email,
       mail,
       params.editorUserId,
+    );
+  } catch {
+    return ERRORED;
+  }
+}
+
+/**
+ * "The creator asked for changes."
+ *
+ * ⚠️ NOT GATED ON `EditorProfile.emailOnNewJobs`, and that is deliberate — see
+ * `buildEditorRevisionRequestedEmail`'s docblock. That flag governs the fan-out
+ * advertising UNCLAIMED work; this is a 1:1 message about a job the recipient
+ * already holds, exactly like `sendEditorClaimConfirmedEmail` and
+ * `sendEditorClaimReturnedEmail`, neither of which consults it either.
+ *
+ * `revisionNumber` is what makes the key unique per round: the same creator may
+ * ask for changes on the same request many times (there is no cap), and every
+ * one of those is a separate event that must be delivered rather than deduped
+ * away as a repeat of the last.
+ *
+ * `costOwnerUserId` is the CREATOR: their rejection is what incurs the send.
+ */
+export async function sendEditorRevisionRequestedEmail(params: {
+  editRequestId: string;
+  editorUserId: string;
+  creatorUserId: string;
+  creatorName: string | null;
+  title: string | null;
+  revisionNumber: number;
+  note: string;
+  deliveryDeadlineAt: Date | null;
+  marketplacePath: string;
+}): Promise<MarketplaceEmailResult> {
+  try {
+    const user = await resolveMailableUser(params.editorUserId);
+    if (!user) return { sent: false, reason: "NO_RECIPIENT" };
+    const mail = buildEditorRevisionRequestedEmail({
+      editorName: user.name,
+      creatorName: params.creatorName,
+      title: params.title,
+      revisionNumber: params.revisionNumber,
+      note: params.note,
+      deliveryDeadlineAt: params.deliveryDeadlineAt,
+      marketplacePath: params.marketplacePath,
+    });
+    return await enqueue(
+      `editor-revision-requested:${params.editRequestId}:${params.revisionNumber}`,
+      user.email,
+      mail,
+      params.creatorUserId,
     );
   } catch {
     return ERRORED;

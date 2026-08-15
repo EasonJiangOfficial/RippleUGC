@@ -1,29 +1,44 @@
 // @vitest-environment jsdom
 /**
- * Sidebar · there is NO "Editing" nav item, and that is the assertion.
+ * Sidebar · the "Editing" nav item EXISTS, points at `/auto-edit`, and is not
+ * plan-gated in the nav.
  *
- * ═══ THIS FILE WAS INVERTED, NOT DELETED (2026-08-08) ══════════════════════
- * It used to pin the OPPOSITE: `/editing` (the standalone creator edit-request
- * board, owner spec Q12.5) had been built and linked from nowhere, so this test
- * pinned a `proOnly` nav item — PRESENT for PRO/MAX/trialing/ADMIN, ABSENT for
- * FREE/LITE — pointing at `/editing`.
+ * ═══ THIS FILE HAS NOW BEEN INVERTED TWICE, AND NEVER DELETED ══════════════
+ * v1 (owner spec Q12.5) pinned a `proOnly` item pointing at `/editing`.
  *
- * Owner, 2026-08-08, reversing that: *"editing shouldnt be it's own page. this
- * should be built into the plan post flow and also the auto poster slideout
- * when I click on a row."* The feature moved into Auto Poster (the composer's
- * Plan path raises the request; the row slideout shows its state and puts the
- * finished cut on the post), so a nav entry would now point at a destination
- * that no longer holds it. `/editing` survives ONLY as a redirect for links
- * already sitting in inboxes.
+ * v2 (owner, 2026-08-08) pinned its ABSENCE: *"editing shouldnt be it's own
+ * page. this should be built into the plan post flow and also the auto poster
+ * slideout when I click on a row."*
  *
- * ⚠️ THE PLAN GATE DID NOT MOVE WITH THE FEATURE, so this file still tests it —
- * from the other end. Removing a `proOnly` item must not hand editing to a FREE
- * creator: `isEditRequestEligiblePlan` (PRO/MAX, off the EFFECTIVE plan) still
- * decides in `resolveCreatorEditRequestGate`, which every edit-request route
- * calls, and the slideout's section renders the plan refusal instead of an
- * uploader. That server-side half is pinned by
- * `lib/editor/__tests__/creator-request-link.test.ts` and the panel's own test;
- * what is pinned HERE is that no nav surface offers `/editing` to anybody.
+ * v3 (owner, 2026-08-14) — THIS FILE: *"add a editing page too showing all
+ * things editing in que"*, clarified as *"for the creator side, all the jobs
+ * htey sent out, the finished ones, ect"*.
+ *
+ * ⚠️ v2 IS NOT REVERSED, IT IS SCOPED. Where a request is RAISED is still the
+ * composer's Plan path and the planner row slideout — nothing here adds a
+ * second raise surface. What v2 could not provide is a view of ALL the
+ * creator's jobs at once, and a standalone job (`scheduledPostId` null) has no
+ * planner row to hold a slideout at all. So the nav item is additive.
+ *
+ * ⚠️ TWO THINGS THIS FILE STILL PINS FROM v2, BECAUSE THEY DID NOT CHANGE:
+ *
+ *   1. `/editing` IS STILL NOT A NAV HREF. It is a 307 redirect that three
+ *      creator notification types and a pre-2026-08-08 Stripe `success_url`
+ *      still point at (app/editing/page.tsx). The nav goes to `/auto-edit`,
+ *      the real page. A regression that re-points the nav at `/editing` is
+ *      exactly what the source walk below still catches.
+ *
+ *   2. THE PLAN GATE STAYS SERVER-SIDE. `isEditRequestEligiblePlan` (PRO/MAX,
+ *      off the EFFECTIVE plan) decides in `resolveCreatorEditRequestGate`,
+ *      which every edit-request route calls, and `AutoEditPageView` renders
+ *      the LITE "not part of your plan" absence and the plan refusal. So the
+ *      item is deliberately NOT `proOnly`: `proFeaturesAvailable` EXCLUDES a
+ *      trial-funded account, and auto-editing is one of the trial's three
+ *      promised capabilities (a trialing creator gets `TRIAL_FREE_EDITS` real
+ *      edits). Gating the nav on it would hide the page from precisely the
+ *      creators Ripple subsidises edits for. THAT is what the FREE/LITE cases
+ *      below assert: the item is present for everyone, and the honesty lives
+ *      on the page.
  *
  * framer-motion is mocked with a CACHED per-tag proxy (uncached proxies
  * remount subtrees per render — a known flake source, matches the other
@@ -122,26 +137,30 @@ beforeEach(() => {
 
 import { SidebarContent } from "@/components/layout/Sidebar";
 
-describe("Sidebar · the Editing destination is gone (owner 2026-08-08)", () => {
+describe("Sidebar · the Editing destination exists (owner 2026-08-14)", () => {
   it.each(["FREE", "LITE", "PRO", "MAX"])(
-    "renders no Editing nav item for a %s creator",
+    "renders the Editing nav item for a %s creator",
     async (plan) => {
       stubPlan(plan);
       render(<SidebarContent />);
 
-      // Wait for the plan fetch to settle, so "absent" is a resolved state and
-      // not merely "the nav has not finished deciding yet".
+      // Wait for the plan fetch to settle, so this is a resolved state and not
+      // merely "the nav has not finished deciding yet".
       await waitFor(() =>
         expect(
           fetchMock.mock.calls.some((c) => String(c[0]).includes("/api/user/plan")),
         ).toBe(true),
       );
-      expect(screen.queryByRole("link", { name: "Editing" })).toBeNull();
+
+      // Present for EVERY plan, including FREE and LITE: the nav does not
+      // re-derive the editing plan rules, the page states them honestly.
+      const link = await screen.findByRole("link", { name: "Editing" });
+      expect(link.getAttribute("href")).toBe("/auto-edit");
     },
   );
 
   it.each(["PRO", "MAX"])(
-    "renders no link to /editing anywhere in the nav for a %s creator",
+    "never points the nav at the /editing redirect for a %s creator",
     async (plan) => {
       stubPlan(plan);
       const { container } = render(<SidebarContent />);
@@ -151,31 +170,61 @@ describe("Sidebar · the Editing destination is gone (owner 2026-08-08)", () => 
           fetchMock.mock.calls.some((c) => String(c[0]).includes("/api/user/plan")),
         ).toBe(true),
       );
-      // The PRO nav is the one that used to carry it — a `proOnly` item is
-      // invisible to FREE either way, so FREE alone could never catch a
-      // regression here.
       await waitFor(() =>
-        expect(
-          screen.queryByRole("link", { name: "Inspiration" }),
-        ).not.toBeNull(),
+        expect(screen.queryByRole("link", { name: "Inspiration" })).not.toBeNull(),
       );
       const hrefs = Array.from(container.querySelectorAll("a")).map((a) =>
         a.getAttribute("href"),
       );
+      // `/editing` is a load-bearing 307 for links already sitting in inboxes.
+      // The nav must reach the real page instead.
       expect(hrefs).not.toContain("/editing");
+      expect(hrefs).toContain("/auto-edit");
     },
   );
+
+  it("orders Editing inside the creator group, after Inspiration", async () => {
+    stubPlan("MAX");
+    const { container } = render(<SidebarContent />);
+
+    await waitFor(() =>
+      expect(screen.queryByRole("link", { name: "Editing" })).not.toBeNull(),
+    );
+
+    const all = Array.from(container.querySelectorAll("a"))
+      .map((a) => a.getAttribute("href"))
+      .filter((h): h is string =>
+        ["/posts/create", "/inspiration", "/auto-edit", "/dashboard", "/finances"].includes(
+          h ?? "",
+        ),
+      );
+    // The masthead logo links to /dashboard and sits ABOVE the nav list, so the
+    // nav group starts at the first Auto Poster href — slicing there keeps this
+    // about ORDER WITHIN THE GROUP rather than about the chrome around it.
+    const creatorHrefs = all.slice(all.indexOf("/posts/create"));
+
+    // Owner directive 2026-08-01 keeps Inspiration directly under Auto Poster;
+    // Editing follows it, ahead of Analytics and Finances.
+    expect(creatorHrefs).toEqual([
+      "/posts/create",
+      "/inspiration",
+      "/auto-edit",
+      "/dashboard",
+      "/finances",
+    ]);
+  });
 });
 
-describe("Sidebar source · the nav table itself no longer names /editing", () => {
+describe("Sidebar source · the nav table names /auto-edit, never /editing", () => {
   /**
    * The rendered assertions above can only see what the CURRENT plan stub
-   * makes visible. This reads the nav table itself, so a re-added item behind
-   * some other condition (an admin branch, a feature flag) still trips.
+   * makes visible. This reads the nav table itself, so a re-added `/editing`
+   * href behind some other condition (an admin branch, a feature flag) still
+   * trips.
    *
    * COMMENTS ARE STRIPPED FIRST: Sidebar.tsx explains at length WHY the item
-   * is gone and names `/editing` while doing so. Punishing a file for
-   * documenting the rule it obeys is the failure mode this repo has shipped
+   * points where it does, and names `/editing` while doing so. Punishing a file
+   * for documenting the rule it obeys is the failure mode this repo has shipped
    * four times.
    */
   const source = readFileSync(
@@ -190,7 +239,19 @@ describe("Sidebar source · the nav table itself no longer names /editing", () =
     expect(codeOnly).not.toMatch(/["'`]\/editing["'`]/);
   });
 
+  it("carries the /auto-edit href", () => {
+    expect(codeOnly).toMatch(/["'`]\/auto-edit["'`]/);
+  });
+
   it("still carries the Inspiration item (the walker is not vacuously passing)", () => {
     expect(codeOnly).toMatch(/["'`]\/inspiration["'`]/);
+  });
+
+  it("does not mark the Editing item proOnly (the trial keeps its editing)", () => {
+    // The nav entry and any `proOnly` flag sit in ONE object literal, so a flag
+    // added later lands between the href and the closing brace.
+    const item = codeOnly.match(/\{[^{}]*["'`]\/auto-edit["'`][^{}]*\}/);
+    expect(item).not.toBeNull();
+    expect(item![0]).not.toMatch(/proOnly/);
   });
 });

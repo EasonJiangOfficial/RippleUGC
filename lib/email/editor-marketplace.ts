@@ -412,6 +412,73 @@ export function buildEditorClaimReturnedEmail(
   };
 }
 
+export interface EditorRevisionRequestedEmail {
+  editorName: string | null;
+  creatorName: string | null;
+  title: string | null;
+  /** 1-based round this feedback opened. */
+  revisionNumber: number;
+  /** The creator's own words. Rendered verbatim, escaped. */
+  note: string;
+  /** When round N is due back, or null if no deadline was set. */
+  deliveryDeadlineAt: Date | null;
+  marketplacePath: string;
+}
+
+/**
+ * "THE CREATOR ASKED FOR CHANGES" — the remake alert (owner, 2026-08-14:
+ * *"revisions dont cost money for editors so yes unlimited free revisions"*).
+ *
+ * ⚠️ THIS FOLLOWS THE CLAIM-CONFIRMED PRECEDENT, NOT THE NEW-JOB ONE, AND THE
+ * DISTINCTION IS NOT COSMETIC. `EditorProfile.emailOnNewJobs` gates exactly one
+ * thing — `sendEditorJobAvailableEmail`, the fan-out advertising work an editor
+ * has NOT taken. This is a 1:1 message about a job they already hold and are
+ * still on the hook for, which is the same category as "you claimed this" and
+ * "your claim expired", neither of which consults that opt-out. Gating a remake
+ * request on a new-job preference would let an editor silently opt out of being
+ * told their delivered work was rejected, while the clock on it kept running.
+ *
+ * ⚠️ IT SAYS THE ROUND IS FREE, PLAINLY. The editor is paid once per job no
+ * matter how many rounds (`EditorEarning.editRequestId` is @unique), and an
+ * editor who discovers that on round four rather than round one has every right
+ * to feel misled. Saying it in the message is the honest version of a fact the
+ * schema already enforces.
+ *
+ * ⚠️ AND IT NEVER IMPLIES A CAP. No "revision 2 of 3", no "final round" — the
+ * count is stated as a plain ordinal because there is no maximum to compare it
+ * against.
+ */
+export function buildEditorRevisionRequestedEmail(
+  p: EditorRevisionRequestedEmail,
+): MarketplaceEmail {
+  const label = p.title?.trim() || "an edit request";
+  const due = p.deliveryDeadlineAt
+    ? `Round ${p.revisionNumber} is due back by ${formatInstantUtc(p.deliveryDeadlineAt)}.`
+    : `Round ${p.revisionNumber} has no deadline set.`;
+  const inner = [
+    eyebrow("Editing marketplace", EMAIL_BRAND.warning),
+    heading("Changes requested"),
+    para(`Hi ${escapeHtml(firstName(p.editorName))},`),
+    para(
+      `${escapeHtml(p.creatorName ?? "The creator")} looked at your cut of <strong style="color:${EMAIL_BRAND.ink};">${jobLabel(p.title)}</strong> and asked for changes. The job is still yours: it has gone back to in-progress with you, not into the pool.`,
+    ),
+    para("What they asked for:"),
+    // The creator's verbatim words, set apart so they cannot be mistaken for
+    // Ripple's copy. Escaped: this is untrusted creator input in an HTML email.
+    `<blockquote style="margin:0 0 16px 0;padding:12px 16px;border-left:3px solid ${EMAIL_BRAND.warning};color:${EMAIL_BRAND.ink};">${escapeHtml(p.note)}</blockquote>`,
+    para(escapeHtml(due)),
+    para(
+      "Revisions are free: you are paid once for this job, and asking for changes does not change what you earn on it.",
+    ),
+    emailButton(link(p.marketplacePath), "Open the job"),
+    editorFootnote(false),
+  ].join("");
+  return {
+    subject: `Changes requested on “${label}”`,
+    html: emailShell(inner),
+  };
+}
+
 // ═══════════════════════════════════════════════════════════════════════════
 // CREATOR-FACING
 // ═══════════════════════════════════════════════════════════════════════════

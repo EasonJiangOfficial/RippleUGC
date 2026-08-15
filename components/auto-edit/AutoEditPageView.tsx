@@ -18,6 +18,20 @@
  * nothing to do with credit top-ups. A fresh route leaves it untouched and
  * carries no such baggage.
  *
+ * ═══ AND SINCE 2026-08-14 IT IS ALSO THE "Editing" NAV DESTINATION ═════════
+ * Owner: *"add a editing page too showing all things editing in que, posts in
+ * post planner that are using auto editing should sync with stuff in here, it
+ * should just be kinda a different view"*, clarified as *"for the creator side,
+ * all the jobs htey sent out, the finished ones, ect"*.
+ *
+ * That is the `queue` tab (components/auto-edit/AutoEditQueue.tsx) and it is
+ * the DEFAULT tab, because the queue is the thing he asked for. "A different
+ * view" is taken literally: the queue renders the SAME `requests` array this
+ * component already fetched once from `GET /api/editing/requests` — the same
+ * `listCreatorEditRequests` rows the deliveries tab groups into folders and the
+ * planner row slideout narrows to one row. No second fetch, no second store,
+ * nothing to keep in step.
+ *
  * ═══ WHAT THIS PAGE IS, AND WHAT IT DELIBERATELY IS NOT ════════════════════
  * RAISING an edit request still happens where it already does — the
  * composer's Plan path and the planner row slideout
@@ -40,9 +54,11 @@
 import { useCallback, useEffect, useState } from "react";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { AutoEditDeliveryFolders } from "@/components/auto-edit/AutoEditDeliveryFolders";
+import { AutoEditQueue } from "@/components/auto-edit/AutoEditQueue";
 import { AutoEditSendForms } from "@/components/auto-edit/AutoEditSendForms";
 import { safeJson } from "@/lib/safe-json";
 import { useToast } from "@/lib/toast-context";
+import { useImpersonationStatus } from "@/lib/community/use-impersonation";
 import { isEditingSurfaceHiddenForPlan } from "@/lib/editor/editing-surface";
 import type {
   CampaignDto,
@@ -56,15 +72,33 @@ interface EditingRequestsResponse {
   campaigns?: CampaignDto[];
 }
 
-type Tab = "deliveries" | "send";
+/**
+ * ⚠️ `queue` IS FIRST AND IS THE DEFAULT, because this page is now a NAV
+ * DESTINATION rather than only a contextual link. Owner, 2026-08-14: *"add a
+ * editing page too showing all things editing in que… all the jobs htey sent
+ * out, the finished ones, ect"* — the queue IS the page he asked for, so
+ * landing anywhere else would answer a question he did not ask. The deliveries
+ * library and the send forms keep their tabs, unchanged.
+ */
+type Tab = "queue" | "deliveries" | "send";
+
+const TAB_LABEL: Record<Tab, string> = {
+  queue: "Queue",
+  deliveries: "Deliveries",
+  send: "Send to editors",
+};
 
 export function AutoEditPageView({
-  initialTab = "deliveries",
+  initialTab = "queue",
 }: {
   /** Harness seam — never set by the real route (app/auto-edit/page.tsx). */
   readonly initialTab?: Tab;
 } = {}) {
   const toast = useToast();
+  // Read-only "view as": the middleware refuses every non-GET while a leader
+  // impersonates a creator, so the queue renders its mutations as an
+  // explanation rather than as buttons that would 403 on click.
+  const { impersonating } = useImpersonationStatus();
   const [gate, setGate] = useState<EditRequestGateDto | null>(null);
   const [requests, setRequests] = useState<CreatorRequestDto[]>([]);
   const [campaigns, setCampaigns] = useState<CampaignDto[]>([]);
@@ -146,6 +180,59 @@ export function AutoEditPageView({
     [load, toast, withBusy],
   );
 
+  const handleWithdraw = useCallback(
+    (requestId: string) =>
+      withBusy(requestId, async () => {
+        try {
+          const res = await fetch(`/api/editing/requests/${requestId}`, {
+            method: "DELETE",
+          });
+          const body = await safeJson<{ error?: string; refundedCredits?: number }>(res);
+          if (!res.ok) {
+            toast.error(body?.error ?? "Couldn't withdraw that request.");
+            return;
+          }
+          toast.success(
+            body?.refundedCredits
+              ? `Withdrawn. ${body.refundedCredits} credits went back to your balance.`
+              : "Withdrawn.",
+          );
+          await load();
+        } catch {
+          toast.error("Couldn't withdraw that request.");
+        }
+      }),
+    [load, toast, withBusy],
+  );
+
+  /**
+   * Reject a delivered cut and ask for a remake. PATCH on the request itself
+   * (app/api/editing/requests/[id]/route.ts) — no new endpoint, and no credit
+   * call anywhere on the path, because a revision is free.
+   */
+  const handleRequestRevision = useCallback(
+    (requestId: string, note: string) =>
+      withBusy(requestId, async () => {
+        try {
+          const res = await fetch(`/api/editing/requests/${requestId}`, {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ note }),
+          });
+          const body = await safeJson<{ error?: string; revisionNumber?: number }>(res);
+          if (!res.ok) {
+            toast.error(body?.error ?? "Couldn't send that back to the editor.");
+            return;
+          }
+          toast.success("Sent back to your editor with your notes.");
+          await load();
+        } catch {
+          toast.error("Couldn't send that back to the editor.");
+        }
+      }),
+    [load, toast, withBusy],
+  );
+
   if (!loaded) {
     return (
       <div className="flex items-center justify-center py-24">
@@ -191,14 +278,14 @@ export function AutoEditPageView({
 
   return (
     <div className="mx-auto max-w-3xl px-4 py-8" data-testid="auto-edit-page">
-      <h1 className="text-heading-3 font-semibold text-themed">Auto Edit</h1>
+      <h1 className="text-heading-3 font-semibold text-themed">Editing</h1>
       <p className="mt-1 text-sm text-themed-muted">
-        Send clips to the editors, and find the finished cuts here, grouped
-        into the batch they came from.
+        Every video you have sent to a Ripple editor: what they are working on,
+        what has come back, and what needs you.
       </p>
 
       <div className="mt-6 mb-6 inline-flex rounded-xl border border-themed p-1">
-        {(["deliveries", "send"] as const).map((t) => (
+        {(["queue", "deliveries", "send"] as const).map((t) => (
           <button
             key={t}
             type="button"
@@ -210,12 +297,24 @@ export function AutoEditPageView({
                 : "text-themed-muted hover:text-themed"
             }`}
           >
-            {t === "deliveries" ? "Deliveries" : "Send to editors"}
+            {TAB_LABEL[t]}
           </button>
         ))}
       </div>
 
-      {tab === "deliveries" ? (
+      {tab === "queue" ? (
+        <AutoEditQueue
+          requests={requests}
+          campaigns={campaigns}
+          busyIds={busyIds}
+          onDownload={handleDownload}
+          onAddToPlanner={handleAddToPlanner}
+          onWithdraw={handleWithdraw}
+          onRequestRevision={handleRequestRevision}
+          onStartSending={() => setTab("send")}
+          canMutate={!impersonating}
+        />
+      ) : tab === "deliveries" ? (
         <AutoEditDeliveryFolders
           requests={requests}
           campaigns={campaigns}

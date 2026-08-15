@@ -110,6 +110,11 @@ function row(over: Record<string, unknown> = {}) {
     reclaimCount: 0,
     createdAt: new Date("2026-08-08T09:00:00.000Z"),
     assets: [],
+    // The remake history (owner, 2026-08-14: unlimited free revisions). Both
+    // are part of `CREATOR_SELECT`, so a row from the real query always carries
+    // them; a fixture without them is a fixture that does not model the query.
+    revisions: [],
+    _count: { revisions: 0 },
     ...over,
   };
 }
