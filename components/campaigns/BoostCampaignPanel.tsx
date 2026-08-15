@@ -244,6 +244,15 @@ export function BoostCampaignPanel({
         </p>
       )}
 
+      {/* Trial-funded account beyond its 1-campaign cap (owner, 2026-08-14).
+          Same reason server-side: TRIAL_BOOST_CAP. */}
+      {preview.eligible && preview.blockedReason === "TRIAL_BOOST_CAP" && (
+        <p data-testid="boost-trial-cap" className="text-body-sm text-themed-muted">
+          Your trial includes 1 boosted campaign. Upgrade to Pro or Max to boost
+          more.
+        </p>
+      )}
+
       {/* ── OFF → ON ─────────────────────────────────────────────────────── */}
       {preview.eligible && !preview.boosted && preview.blockedReason === null && (
         <div className="space-y-3 border-t border-[var(--hairline)] pt-4">

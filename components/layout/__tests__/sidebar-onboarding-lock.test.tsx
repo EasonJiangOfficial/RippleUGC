@@ -115,6 +115,7 @@ const fetchMock = vi.fn((url: RequestInfo | URL) => {
           plan: "FREE",
           trialUser: false,
           trial: { isTrialing: false, trialExpired: false, daysLeft: 0 },
+          proFeaturesAvailable: false,
         }),
     });
   }
@@ -131,6 +132,11 @@ function stubPlan(plan: string) {
             plan,
             trialUser: false,
             trial: { isTrialing: false, trialExpired: false, daysLeft: 0 },
+            // These fixtures are genuinely-paying accounts (never trialing —
+            // see `trial.isTrialing: false` above), so `proFeaturesAvailable`
+            // mirrors real PRO/MAX/ADMIN tier membership exactly like the
+            // server's isProTierFeatureEligible would for a non-trial user.
+            proFeaturesAvailable: plan === "PRO" || plan === "MAX" || plan === "ADMIN",
           }),
       });
     }

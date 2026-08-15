@@ -121,12 +121,16 @@ export function StepTour({ campaign, onFinish, finishing, onBack }: StepTourProp
       const res = await fetch("/api/user/plan?drive=1");
       if (!res.ok) return null;
       const data = (await res.json()) as {
-        isPro?: boolean;
-        trial?: { isTrialing?: boolean };
+        proFeaturesAvailable?: boolean;
         driveLinked?: boolean;
       };
+      // ⚠️ 2026-08-14 — `proFeaturesAvailable`, NOT `isPro || trial.isTrialing`.
+      // Drive auto-post is server-gated via requireProUser →
+      // isProTierFeatureEligible (lib/plan-entitlement.ts), which excludes a
+      // trial-funded account. The old OR let a trial user click "Connect
+      // Google Drive" here only to have the watch-folder route 403.
       const status: DriveStatus = {
-        canConnect: Boolean(data.isPro || data.trial?.isTrialing),
+        canConnect: Boolean(data.proFeaturesAvailable),
         linked: data.driveLinked === true,
       };
       setDrive(status);

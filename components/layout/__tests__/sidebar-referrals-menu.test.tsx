@@ -106,6 +106,7 @@ const fetchMock = vi.fn((url: RequestInfo | URL) => {
           plan: "FREE",
           trialUser: false,
           trial: { isTrialing: false, trialExpired: false, daysLeft: 0 },
+          proFeaturesAvailable: false,
         }),
     });
   }
@@ -214,6 +215,9 @@ describe("Sidebar · Referrals lives in the account dropdown, not the nav", () =
               plan: "PRO",
               trialUser: false,
               trial: { isTrialing: false, trialExpired: false, daysLeft: 0 },
+              // A genuinely paying PRO fixture (never trialing) — real
+              // isProTierFeatureEligible would admit it.
+              proFeaturesAvailable: true,
             }),
         });
       }

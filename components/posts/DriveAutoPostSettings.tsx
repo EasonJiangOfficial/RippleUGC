@@ -381,7 +381,14 @@ export function DriveAutoPostSettings({
     fetch("/api/user/plan")
       .then((r) => (r.ok ? r.json() : null))
       .then((data) => {
-        setIsPro(data?.isPro || data?.trial?.isTrialing || false);
+        // ⚠️ 2026-08-14 — `proFeaturesAvailable`, NOT `isPro || trial.isTrialing`.
+        // Drive batch import is server-gated via requireProUser →
+        // isProTierFeatureEligible (lib/plan-entitlement.ts), which excludes a
+        // trial-funded account (not one of the trial's three capabilities:
+        // auto-posting/auto-warmup/auto-editing). The old OR treated any active
+        // trial as Pro and left this whole panel active for a feature the
+        // server would then 403.
+        setIsPro(Boolean(data?.proFeaturesAvailable));
         setIsVaManaged(data?.isVaManaged ?? false);
       })
       .catch(() => {});

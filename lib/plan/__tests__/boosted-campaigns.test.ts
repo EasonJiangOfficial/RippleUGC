@@ -204,6 +204,48 @@ describe("entitlement — who may run a boosted campaign at all", () => {
   });
 });
 
+describe("the trial cap (owner, 2026-08-14: \"cap it to 1 boosted for trial\")", () => {
+  it("a trial-funded MAX account (creditMetered=false) is capped at 1, not 3", () => {
+    expect(boostedCampaignEntitlement("MAX", 0, false)).toBe(1);
+  });
+
+  it("a trial-funded PRO account is unaffected by the cap — 1 either way", () => {
+    // PRO's own inclusion is already 1, so min(1, 1) === 1: the cap never
+    // LOWERS anyone below what their tier already gave them.
+    expect(boostedCampaignEntitlement("PRO", 0, false)).toBe(1);
+  });
+
+  it("a genuinely paying MAX account (creditMetered=true, the default) still gets 3", () => {
+    expect(boostedCampaignEntitlement("MAX")).toBe(3);
+    expect(boostedCampaignEntitlement("MAX", 0, true)).toBe(3);
+  });
+
+  it("a genuinely paying PRO account is unchanged: 1", () => {
+    expect(boostedCampaignEntitlement("PRO", 0, true)).toBe(1);
+  });
+
+  it("a plan with no premium rail is still 0 regardless of creditMetered", () => {
+    // Cast, not a contextual literal: this worktree's generated Prisma client
+    // predates the LITE tier (pre-existing environment staleness — every
+    // other "LITE" plan literal in this file hits the same mismatch, see the
+    // for-loop above). The runtime value and the behaviour under test are real.
+    expect(
+      boostedCampaignEntitlement(
+        "LITE" as unknown as Parameters<typeof boostedCampaignEntitlement>[0],
+        0,
+        false,
+      ),
+    ).toBe(0);
+    expect(boostedCampaignEntitlement("FREE", 0, false)).toBe(0);
+  });
+
+  it("purchased add-ons cannot lift a trial-funded account above the cap", () => {
+    // Today this is moot (no purchase flow exists for a non-metered account),
+    // but the arithmetic itself must not let an add-on count buy past the cap.
+    expect(boostedCampaignEntitlement("MAX", 5, false)).toBe(1);
+  });
+});
+
 describe("usage — REPORTING, never a gate", () => {
   it("a PRO creator inside their inclusion has no overage and costs nothing extra", () => {
     const u = boostedCampaignUsage("PRO", 1);

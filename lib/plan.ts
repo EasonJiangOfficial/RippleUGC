@@ -1107,12 +1107,37 @@ export async function getPlanStatus(userId: string) {
       isCoachingAccount: user.isCoachingAccount,
     });
 
+  // ⚠️ NEW 2026-08-14 — THE SINGLE SOURCE OF TRUTH FOR CLIENT-SIDE PRO/MAX
+  // FEATURE GATES. `isPro`/`isMax` below are TIER-membership booleans and
+  // stay `true` for an active trial on purpose (they drive things the trial
+  // legitimately gets — the credit-metered display, `editingAvailable`, the
+  // trial countdown UI). They are NOT "may this account use the PRO/MAX
+  // FEATURE set" (Drive batch import, the inspiration/research agent, AI
+  // Video Feedback, Discord/Slack auto-feedback) — a trial-funded account
+  // resolves to MAX but is NOT entitled to those (owner, 2026-08-14: the
+  // trial is 5 videos with auto-posting/auto-warmup/auto-editing, not the
+  // full feature set).
+  //
+  // Every client surface that decides whether to SHOW or ENABLE one of those
+  // four features MUST read THIS field, not re-derive `isPro || trial.isTrialing`
+  // itself — that re-derivation is exactly how the client and server drifted
+  // apart in the first place (a trial-funded user saw an active control that
+  // the server's `isProTierFeatureEligible` (lib/plan-entitlement.ts) then
+  // refused). Same predicate the server route guards use, computed once here.
+  const proFeaturesAvailable = isProTierFeatureEligible({
+    plan: user.plan,
+    trialEndsAt: user.trialEndsAt,
+    stripeSubscriptionId: user.stripeSubscriptionId,
+    trialDecisionMade: user.trialDecisionMade,
+  });
+
   return {
     plan,
     storedPlan: user.plan,
     planExpiresAt: user.planExpiresAt,
     isPro,
     isMax,
+    proFeaturesAvailable,
     isVaManaged,
     isAdmin,
     // THE gate the UI must read to decide credit-balance vs. legacy daily-quota
@@ -1222,6 +1247,11 @@ export function impersonationViewPlanStatus() {
     planExpiresAt: null,
     isPro: true,
     isMax: true,
+    // A leader "viewing as" is a paying community/brand owner viewing a
+    // read-only MAX-level render — never trial-funded, so it gets every
+    // PRO/MAX feature exactly like the real MAX branch of
+    // isProTierFeatureEligible would for a genuinely paying account.
+    proFeaturesAvailable: true,
     // MAX is credit-metered (lib/credits/plans.ts) — kept consistent with the
     // real getPlanStatus field rather than hand-picking `true`, so a future
     // change to which plans meter credits can't silently diverge here.

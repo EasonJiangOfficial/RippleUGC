@@ -531,12 +531,18 @@ export function PlannerSlideout({
   const sessionUserId =
     (sessionData?.user as { id?: string } | undefined)?.id ?? null;
 
-  // ─── Pro plan check ───────────────────────────────────────────────────────
+  // ─── Pro FEATURE check (reference-video / inspiration picker) ─────────────
+  // ⚠️ 2026-08-14 — `proFeaturesAvailable`, NOT `isPro || trial.isTrialing`.
+  // The reference-video picker is Pro-gated server-side via requireProUser →
+  // isProTierFeatureEligible (lib/plan-entitlement.ts), which excludes a
+  // trial-funded account (not one of the trial's three capabilities). The old
+  // `isPro || trial.isTrialing` OR treated any active trial as Pro and left
+  // this section ungreyed for a control the server would then 403.
   const [isPro, setIsPro] = useState(false);
   useEffect(() => {
     fetch("/api/user/plan")
       .then((r) => (r.ok ? r.json() : null))
-      .then((d) => setIsPro(d?.isPro || d?.trial?.isTrialing || false))
+      .then((d) => setIsPro(Boolean(d?.proFeaturesAvailable)))
       .catch(() => {});
   }, []);
 

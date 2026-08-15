@@ -625,13 +625,18 @@ export default function CampaignDetailPage() {
   const [editingRevenue, setEditingRevenue] = useState(false);
   const [savingRevenue, setSavingRevenue] = useState(false);
 
-  // Plan status — used to gate Pro-only features
+  // Plan status — used to gate Pro-only features (Video Inspiration below).
+  // ⚠️ 2026-08-14 — `proFeaturesAvailable`, NOT `isPro || trial.isTrialing`.
+  // The old OR treated any active trial as Pro; the server gate
+  // (isProTierFeatureEligible, lib/plan-entitlement.ts) excludes a
+  // trial-funded account, since Video Inspiration is not one of the trial's
+  // three capabilities.
   const [isPro, setIsPro] = useState(false);
 
   useEffect(() => {
     fetch("/api/user/plan")
       .then((r) => r.ok ? r.json() : null)
-      .then((data) => { setIsPro(data?.isPro || data?.trial?.isTrialing || false); })
+      .then((data) => { setIsPro(Boolean(data?.proFeaturesAvailable)); })
       .catch(() => {});
   }, []);
 

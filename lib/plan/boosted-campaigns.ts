@@ -205,27 +205,64 @@ export function includedBoostedCampaigns(plan: PrismaPlan): number {
 }
 
 /**
+ * ═══ THE TRIAL'S BOOSTED-CAMPAIGN CAP (owner, 2026-08-14, verbatim: "cap it
+ * to 1 boosted for trial") ═══════════════════════════════════════════════════
+ *
+ * A trial-funded account resolves `effectivePlan` to MAX (lib/plan-entitlement.ts),
+ * so without this it inherits MAX's FULL inclusion of 3 boosted campaigns —
+ * real partner cost, not a marketing number: `BOOSTED_CAMPAIGN_COST_CENTS_PER_MONTH`
+ * (below) is $25/month PER campaign, so one trial signup could cost up to
+ * $75/month against a trial the owner otherwise budgets at $17.50 of editor
+ * pay (5 edits × `EDITOR_PAY_RATE_CENTS_V3`, lib/trial-gate.ts). That is the
+ * leak this constant closes.
+ *
+ * ⚠️ 1, NOT 0. One boosted campaign is what makes "auto-warmup" REACHABLE AT
+ * ALL: `isExternalHandoffPlan` (the premium rail) also requires the post's
+ * campaign to be `campaignBoosted` (lib/plan/publish-routing.ts), so a trial
+ * account with ZERO boosted campaigns could never demonstrate the auto-warmup
+ * capability the owner explicitly promises the trial ("auto-posting,
+ * auto-warm up, and auto editing"). 1 is the floor that keeps that promise
+ * while cutting the worst-case exposure from $75/month to $25/month — two
+ * thirds of the leak, without breaking the product.
+ */
+export const TRIAL_BOOSTED_CAMPAIGN_CAP = 1;
+
+/**
  * ⛳ HOW MANY BOOSTED CAMPAIGNS MAY THIS CREATOR RUN?
  *
- * `included + purchased add-ons`. Today that is `0 + 0` for everyone, because
- * the add-on has no Stripe price and therefore no purchase flow —
- * `purchasedAddOns` exists as an explicit parameter rather than being read from
- * somewhere so that the checkout unit has one obvious place to feed it, and so
- * that this function is honest about the fact that it is currently zero for a
- * REASON and not by omission.
+ * `included + purchased add-ons`, clamped to {@link TRIAL_BOOSTED_CAMPAIGN_CAP}
+ * for a trial-funded account. Today `purchasedAddOns` is `0 + 0` for everyone
+ * (no Stripe price exists for the add-on yet) — `purchasedAddOns` exists as an
+ * explicit parameter rather than being read from somewhere so that the
+ * checkout unit has one obvious place to feed it, and so that this function is
+ * honest about the fact that it is currently zero for a REASON and not by
+ * omission.
  *
  * ⚠️ A PLAN THAT CANNOT REACH THE PREMIUM RAIL AT ALL GETS 0, WHATEVER IT
  * BOUGHT. LITE / FREE / ADMIN are not partner-fulfilled tiers
  * (lib/plan/publish-routing.ts), so an add-on attached to one of them entitles
  * nothing. That is the fail-safe direction: it can only ever refuse a boost, and
  * a boost that should not exist costs the owner $25/month forever.
+ *
+ * @param creditMetered Is this ACCOUNT credit-metered right now — i.e. is it
+ *   genuinely paying, not merely trial-funded? Pass `isCreditMeteredUser(user)`
+ *   (lib/credits/plans.ts), the SAME predicate `requireCreatorWithPlan` already
+ *   computes for every caller with a session. Defaults to `true` (the pre-2026-08-14
+ *   behaviour: no cap) so a caller that has not been updated to pass it is
+ *   unchanged rather than newly, silently capped. For any plan-eligible
+ *   (PRO/MAX) account, `creditMetered === false` can only mean an active,
+ *   undecided trial — a real PRO/MAX subscription is ALWAYS credit-metered
+ *   (`isCreditMeteredPlan`) — so this parameter IS the trial signal for this
+ *   domain; it is not a second, parallel concept.
  */
 export function boostedCampaignEntitlement(
   plan: PrismaPlan,
   purchasedAddOns = 0,
+  creditMetered = true,
 ): number {
   if (!isExternalHandoffPlan(plan)) return 0;
-  return includedBoostedCampaigns(plan) + Math.max(0, purchasedAddOns);
+  const total = includedBoostedCampaigns(plan) + Math.max(0, purchasedAddOns);
+  return creditMetered ? total : Math.min(total, TRIAL_BOOSTED_CAMPAIGN_CAP);
 }
 
 /**
@@ -425,8 +462,10 @@ export function splitBoostedCampaignRoster<T extends BoostedCampaignRow>(
   plan: PrismaPlan,
   campaigns: readonly T[],
   purchasedAddOns = 0,
+  /** See `boostedCampaignEntitlement`'s `creditMetered` param. */
+  creditMetered = true,
 ): BoostedCampaignRoster<T> {
-  const entitledCount = boostedCampaignEntitlement(plan, purchasedAddOns);
+  const entitledCount = boostedCampaignEntitlement(plan, purchasedAddOns, creditMetered);
   const ordered = [...campaigns].sort((a, b) => {
     // A null `boostedAt` sorts LAST. It means "we do not know when this was
     // boosted", and the fail-safe direction for an unknown is the PAID tier:
@@ -477,9 +516,11 @@ export function quoteCampaignBoost(
   plan: PrismaPlan,
   activeCountExcludingThis: number,
   purchasedAddOns = 0,
+  /** See `boostedCampaignEntitlement`'s `creditMetered` param. */
+  creditMetered = true,
 ): BoostedCampaignQuote {
   const eligible = isExternalHandoffPlan(plan);
-  const entitledCount = boostedCampaignEntitlement(plan, purchasedAddOns);
+  const entitledCount = boostedCampaignEntitlement(plan, purchasedAddOns, creditMetered);
   const remainingIncluded = Math.max(0, entitledCount - activeCountExcludingThis);
   const withinInclusion = eligible && remainingIncluded > 0;
   const chargeCredits = !eligible || withinInclusion
@@ -533,8 +574,10 @@ export function boostedCampaignUsage(
   plan: PrismaPlan,
   activeCount: number,
   purchasedAddOns = 0,
+  /** See `boostedCampaignEntitlement`'s `creditMetered` param. */
+  creditMetered = true,
 ): BoostedCampaignUsage {
-  const entitledCount = boostedCampaignEntitlement(plan, purchasedAddOns);
+  const entitledCount = boostedCampaignEntitlement(plan, purchasedAddOns, creditMetered);
   const overageCount = Math.max(0, activeCount - entitledCount);
   return {
     activeCount,
