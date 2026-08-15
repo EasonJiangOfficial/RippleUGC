@@ -29,6 +29,11 @@ import { Zap, Check, ArrowRight } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { PARTNER_CALL_SURFACE_PATH } from "@/lib/creator/partner-call";
+import {
+  BOOSTED_CAMPAIGN_CREDITS_PER_MONTH,
+  BOOSTED_BENEFIT_HEADLINE,
+  BOOSTED_BENEFIT_POINTS,
+} from "@/lib/plan/boosted-campaigns";
 
 interface PickerCampaign {
   id: string;
@@ -76,9 +81,18 @@ export default function BoostedSlotPickerPage() {
     void load();
   }, [load]);
 
-  const limit = data?.entitledCount ?? 0;
+  const totalIncluded = data?.entitledCount ?? 0;
   const normalCampaigns = (data?.campaigns ?? []).filter((c) => !c.boosted);
   const alreadyBoosted = (data?.campaigns ?? []).filter((c) => c.boosted);
+  // ⛔ REGRESSION (the 150-credit bug): this used to be `data?.entitledCount`
+  // directly — the TOTAL allowance, not what's actually left. A campaign
+  // already boosted (from a previous visit here, or from BoostCampaignPanel)
+  // already spent part of the allowance; capping selection at the TOTAL let a
+  // creator pick more "free" campaigns than were really free, and the server
+  // (app/api/campaigns/boosted-picker/route.ts) had the identical bug, so
+  // nothing caught it before the charge landed. `limit` is now what the
+  // header/cap copy below actually promises: REMAINING, never negative.
+  const limit = Math.max(0, totalIncluded - alreadyBoosted.length);
 
   const toggle = useCallback(
     (id: string) => {
@@ -193,13 +207,32 @@ export default function BoostedSlotPickerPage() {
     );
   }
 
-  if (!data.eligible || limit === 0) {
+  if (!data.eligible) {
     return (
       <div className="mx-auto max-w-xl px-4 py-16 text-center">
         <p className="text-body-sm text-themed-muted">
           Your plan doesn&apos;t include any free boosted campaigns. Upgrade to
-          Pro or Max to get one included, or boost a campaign for 50 credits a
-          month from its own page.
+          Pro or Max to get one included, or boost a campaign for{" "}
+          {BOOSTED_CAMPAIGN_CREDITS_PER_MONTH} credits a month from its own
+          page.
+        </p>
+      </div>
+    );
+  }
+
+  // ⛔ REGRESSION: this used to share the `!data.eligible` branch above via
+  // `|| limit === 0`, so it rendered "your plan doesn't include any free
+  // boosted campaigns" for a PRO/MAX creator who DOES have an inclusion and
+  // has simply used all of it — a lie next to the truth (they have 3, they
+  // used 3, extra costs credits — not "you have none").
+  if (limit === 0) {
+    return (
+      <div className="mx-auto max-w-xl px-4 py-16 text-center">
+        <p className="text-body-sm text-themed-muted">
+          You&apos;ve already used all {totalIncluded} of your plan&apos;s
+          included boosted {totalIncluded === 1 ? "campaign" : "campaigns"}.
+          Boost another for {BOOSTED_CAMPAIGN_CREDITS_PER_MONTH} credits a
+          month from that campaign&apos;s own page.
         </p>
       </div>
     );
@@ -215,11 +248,16 @@ export default function BoostedSlotPickerPage() {
           <Zap className="h-5 w-5 text-[var(--color-primary)]" aria-hidden="true" />
           {limit} free boosted {limit === 1 ? "campaign" : "campaigns"}
         </h1>
+        <p className="mt-2 text-body-sm text-themed">{BOOSTED_BENEFIT_HEADLINE}</p>
+        <ul className="mt-1 list-disc space-y-0.5 pl-5 text-body-sm text-themed-muted">
+          {BOOSTED_BENEFIT_POINTS.map((point) => (
+            <li key={point}>{point}</li>
+          ))}
+        </ul>
         <p className="mt-2 text-body-sm text-themed-muted">
-          Boosted campaigns are warmed up and posted by hand on the partner
-          rail, at no extra cost up to your plan&apos;s included count. Pick up
-          to {limit} of your campaigns below, or skip this and decide later
-          from any campaign&apos;s own page.
+          At no extra cost up to your plan&apos;s included count. Pick up to{" "}
+          {limit} of your campaigns below, or skip this and decide later from
+          any campaign&apos;s own page.
         </p>
       </div>
 
