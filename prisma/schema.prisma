@@ -4041,11 +4041,15 @@ model BrandMembership {
   // wall-clock "HH:MM" STRING (NOT a DateTime) so it never day-shifts across
   // timezones (the UTC bug we hit on dated to-dos); meetingDayOfWeek is 0=Sun..
   // 6=Sat. portfolioUrl is typed manually or auto-filled from the member's live
-  // Ripple portfolio.
+  // Ripple portfolio. personalBrand is free text (the creator's brand/handle as
+  // the leader knows it) — length-bounded and stripped of control/bidi
+  // characters at the ONE write path (lib/org/member-ops-http.ts), never
+  // truncated silently.
   phone            String?
   meetingDayOfWeek Int?
   meetingTime      String?
   portfolioUrl     String?
+  personalBrand    String?
 
   // ─── Daily Discord digest (per-creator, leader-configured) ───────────────────
   // When enabled, the daily-discord-digest worker DMs this creator's private

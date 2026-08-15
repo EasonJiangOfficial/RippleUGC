@@ -52,8 +52,10 @@ import type { PlanTier } from "@/lib/plan-tiers";
 import {
   isScheduleCreditsRefusedError,
   premiumPostChargeState,
+  reconcilePremiumPostCharge,
   recordScheduledPostPublishable,
   refundUnplaceableScheduledPost,
+  type PremiumPostReconciliation,
 } from "@/lib/scheduling/hooks";
 import type { ScheduleIntent } from "@/lib/scheduling/types";
 import {
@@ -63,6 +65,7 @@ import {
 import {
   writeScheduledPostToHandoffSheet,
   retractHandoffSheetRowsForPost,
+  syncHandoffSheetRowContent,
 } from "@/lib/sheets/handoff-writer";
 import {
   isVaGridManaged,
@@ -1120,6 +1123,63 @@ async function retractStaffSheetRow(
     context: { postId, handoff, reason, kind: result.kind },
   }).catch((err) =>
     console.error(`[posts] the retraction alert itself failed for ${postId}:`, err),
+  );
+  return { ok: false, kind: result.kind, error: result.error };
+}
+
+/**
+ * ═══ THE OTHER HALF OF THE KILL SWITCH: THE ROW THAT STAYS, BUT LIES ═══════
+ *
+ * `retractStaffSheetRow` above covers a post that LEAVES the schedule. This
+ * covers the post that STAYS on it and changes underneath the row — a new
+ * caption, a swapped cut, a different set of accounts. Nothing on that path
+ * reached the Sheet, because the ONLY gate that does is `canEnqueue`, and
+ * `canEnqueue` is a publish-QUEUE gate: it needs an `effectiveScheduledAt`,
+ * which a content-only PATCH never sets. So staff kept an instruction naming
+ * the old caption and the old cut.
+ *
+ * ⚠️ AND A RE-HANDOFF DOES NOT FIX IT EITHER, WHICH IS THE NON-OBVIOUS HALF.
+ * A retarget DOES set `effectiveScheduledAt` (the C2 re-arm, ~line 3223) and so
+ * DOES reach `writeScheduledPostToHandoffSheet` — but it reaches it with the
+ * post's time UNCHANGED, so `handoffSheetRowKey` is the SAME key, the writer
+ * correctly answers `alreadyPresent` and appends nothing, and the
+ * `platform` / `account_handle` cells keep the accounts the creator just
+ * removed. Editing the row in place is the only repair for a same-slot change.
+ *
+ * ⛔ NOT AN ALERT, AND THAT IS A KNOWN GAP, NOT A CHOICE. The operator-facing
+ * surface this deserves is a new `ALERT_CODES.SHEET_HANDOFF_CONTENT_SYNC_FAILED`
+ * in `lib/alerts/registry.ts`. Reusing `SHEET_HANDOFF_RETRACTION_FAILED` was
+ * rejected: its own docblock scopes it to a post that LEFT the schedule, and an
+ * alert whose text contradicts its registry entry is worse than none at 3am.
+ * Until that code exists the failure is logged AND returned to the caller
+ * (`handoffSheetStale` on the PATCH response) — loud, never silent, but not yet
+ * paged.
+ */
+async function syncStaffSheetRow(
+  postId: string,
+  handoff: string | null | undefined,
+): Promise<{ ok: boolean; kind?: string; error?: string }> {
+  // `== null` — an absent column means "we do not know of a handoff", and an
+  // ordinary post has no Sheet row to keep honest. Same rule as the retraction.
+  if (handoff == null) return { ok: true };
+
+  let result: Awaited<ReturnType<typeof syncHandoffSheetRowContent>>;
+  try {
+    result = await syncHandoffSheetRowContent(postId);
+  } catch (err) {
+    result = {
+      ok: false,
+      kind: "DB_UNAVAILABLE",
+      error: err instanceof Error ? `${err.name}: ${err.message}` : String(err),
+    };
+  }
+  if (result.ok) return { ok: true };
+
+  console.error(
+    `[posts] FAILED to bring the staff-Sheet row up to date for ${postId} ` +
+      `(${result.kind}): ${result.error} — the row still shows the OLD video, ` +
+      `caption or accounts and staff may post from it. Fix it by hand: find the ` +
+      `row by Post ID.`,
   );
   return { ok: false, kind: result.kind, error: result.error };
 }
@@ -2718,6 +2778,13 @@ async function patchHandler(
   // `effectiveScheduledAt` is the time actually written + used for the publish-job
   // re-enqueue: the SNAPPED grid slot for a managed row, else the raw client time.
   let updated: ScheduledPost;
+  // ⛳ WHAT ACTUALLY MOVED, FOR THE UI. Owner: *"make it obvious in the UI,
+  // refund or charge more"*. Silent money movement is the thing he is objecting
+  // to, so the response carries the real figures rather than leaving the client
+  // to re-derive them from a target count it would have to guess the price of.
+  // Declared at handler scope because the money moves inside the retarget
+  // transaction and is reported at the response, ~1,900 lines apart.
+  let creditsAdjustment: PremiumPostReconciliation | undefined;
   let effectiveScheduledAt: Date | undefined = newDate;
   // The accounts-retarget path (postToAccountIds present) folds its parent write
   // INTO the FOR UPDATE transaction below (so the row lock covers the parent
@@ -3102,6 +3169,16 @@ async function patchHandler(
     // FOR UPDATE lock), so no target is mid-publish; (3) additionally covers the
     // retry-target path, which flips a single target to PUBLISHING WITHOUT
     // touching the parent status.
+    // Resolved BEFORE the transaction: `requestEffectivePlan` reads the owner
+    // row through the global client, and a read on a second connection inside an
+    // open `FOR UPDATE` transaction is exactly how this path would deadlock.
+    //
+    // Only for a post on the partner rail — the same reason the reconcile itself
+    // is gated below. An ordinary retarget must not pay for an owner read it has
+    // no use for.
+    const retargetPlan = effectivePremiumRail
+      ? await requestEffectivePlan()
+      : null;
     const retarget = await prisma.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT "id" FROM "ScheduledPost" WHERE "id" = ${id} FOR UPDATE`;
       const locked = await tx.scheduledPost.findUnique({
@@ -3157,10 +3234,81 @@ async function patchHandler(
       }
       await tx.postTarget.deleteMany({ where: { scheduledPostId: id } });
       await tx.postTarget.createMany({ data: targetRows });
-      return { ok: true as const, row };
+
+      // ⛳ THE PLATFORM SET IS THE PRICE (owner, 2026-08-15). `PREMIUM_POST` is
+      // 0.5 credits PER TARGET and the charge falls at schedule time, so the
+      // amount billed is a function of the platform set at that instant. Change
+      // the set afterwards and the charge is stale: a creator who dropped a
+      // platform kept paying for a post that will never happen, and one who
+      // added a platform got it for free. Nothing on this path touched the
+      // ledger before today — the retarget block only reshaped `PostTarget` rows
+      // and re-armed the job.
+      //
+      // INSIDE the transaction, and AFTER the swap, on purpose: `reconcile…`
+      // prices what the row NOW says, and a refused debit throws, which rolls
+      // the swap back with it. Charging outside would leave a post carrying
+      // three platforms it paid for two of.
+      //
+      // The `liveTargets` guard above has already refused the whole request if
+      // ANY target is PUBLISHING/PUBLISHED, so published work can never be
+      // refunded here.
+      //
+      // ⛳ AND IT COSTS AN ORDINARY POST NOTHING. `premiumRail === false` implies
+      // this post has NO `PREMIUM_POST` debit to reconcile against, by
+      // construction: the charge only falls when the destination resolves to
+      // EXTERNAL_SHEET (which requires the column), and the column can only be
+      // turned back off while `railLocked` is false — i.e. on a row that was
+      // never enqueued and never handed off, so never charged. Skipping keeps
+      // the two ledger reads off the free rail's hot path entirely.
+      // ⚠️ IF THE true → false FLIP IS EVER UNLOCKED FOR A CHARGED ROW, that
+      // path must run its own reconcile (with `onPremiumRail: false`) rather
+      // than relying on a later retarget to notice — this gate will not see it.
+      const money = row.premiumRail
+        ? await reconcilePremiumPostCharge({
+        tx,
+        userId: userId!,
+        plan: retargetPlan,
+        postId: id,
+        targetCount: targetRows.length,
+        // From the LOCKED row, never the request: a retarget must not move a
+        // post between rails as a side effect of changing its platforms.
+        onPremiumRail: row.premiumRail,
+        // `ScheduleOrigin` has no RETARGET member and `lib/scheduling/types.ts`
+        // is another unit's file, so this reuses the origin a retarget genuinely
+        // has — it arrived on the creator API. The memo carries the specifics.
+        origin: "CREATOR_API",
+          })
+        : { charged: 0, refunded: 0, netCredits: 0 };
+      return { ok: true as const, row, money };
+    }).catch((err: unknown) => {
+      // Same shape as the release-from-hold block below: a credits refusal is a
+      // 402 with the buy-top-ups numbers, never a 500 and never a silent drop of
+      // the platform the creator asked for.
+      if (isScheduleCreditsRefusedError(err)) {
+        return { ok: false as const, reason: "credits" as const, err };
+      }
+      throw err;
     });
 
     if (!retarget.ok) {
+      // ⛳ CANNOT AFFORD THE PLATFORM THEY JUST ADDED — REFUSE, never silently
+      // drop it and never go negative. Owner spec Q6's shape, and the same body
+      // the release-from-hold 402 sends, so one client branch renders both.
+      // The transaction rolled back, so the target set is untouched and the
+      // request is simply retryable after a top-up.
+      if (retarget.reason === "credits") {
+        return NextResponse.json(
+          {
+            error: retarget.err.message,
+            reason: retarget.err.reason,
+            requiredCredits: retarget.err.requiredCredits,
+            balanceCredits: retarget.err.balanceCredits,
+            shortfallCredits: retarget.err.shortfallCredits,
+            buyCreditsUrl: "/pricing",
+          },
+          { status: 402 },
+        );
+      }
       if (retarget.reason === "gone") {
         return NextResponse.json({ error: "Not found" }, { status: 404 });
       }
@@ -3204,6 +3352,9 @@ async function patchHandler(
     // above (folded under the FOR UPDATE lock). Adopt its returned row as
     // `updated` for the rest of the handler.
     updated = retarget.row;
+    if (retarget.money.charged > 0 || retarget.money.refunded > 0) {
+      creditsAdjustment = retarget.money;
+    }
 
     // C2 — re-arm publication after the target set changed. A retarget on a
     // SCHEDULED post left the queued publish job pointing at target rows that no
@@ -4028,6 +4179,151 @@ async function patchHandler(
     });
   }
 
+  // ⛳ LEAVING THE PARTNER RAIL AFTER SCHEDULING — THE DOOR THAT DID NOT EXIST.
+  //
+  // Owner, 2026-08-15: *"after a post has been scheduled the creator can choose
+  // to switch it back to normal posting and get a refund of credits"*.
+  //
+  // Until now this was IMPOSSIBLE, and silently so. `railLocked` (~line 1462)
+  // closes the `premiumRail` window at the first `publishJobId` /
+  // `publishHandoff`, and a locked flag is IGNORED, not refused — so a creator
+  // toggling it off on a scheduled post got a 200 and no change at all. The
+  // freeze's own docblock names exactly why the OFF direction was locked:
+  // "true → false on a charged row = credits taken for an API post. There is no
+  // refund path for a rail the creator chose to leave." Building the refund path
+  // is therefore what makes the direction safe to open, so it is opened HERE and
+  // only here — the freeze above is untouched and still governs `true`.
+  //
+  // ⛔ THE SHEET IS RETRACTED FIRST, AND IT FAILS CLOSED. Order is the whole
+  // safety argument. Clearing `publishHandoff` puts the post back on the MACHINE
+  // rail; if the staff row were still live at that moment, both rails would
+  // publish the same video to a real audience — irreversible. So: retract, prove
+  // it, and only then move the row. A retraction we could not make means the
+  // creator stays on the partner rail, which costs them nothing but a retry.
+  // (Unlike the hard-delete path, `SHEET_PENDING` blocks too: refusing here is
+  // harmless, whereas letting a possibly-appended row stand while the queue also
+  // takes the post is the double-post this whole seam exists to prevent.)
+  let leftPremiumRail = false;
+  if (
+    requestedPremiumRail === false &&
+    post.premiumRail &&
+    updated.premiumRail &&
+    !isTutorialPost
+  ) {
+    if (updated.status !== "SCHEDULED") {
+      return NextResponse.json(
+        {
+          error:
+            updated.status === "PUBLISHING" ||
+            updated.status === "PUBLISHED" ||
+            updated.status === "PARTIALLY_PUBLISHED"
+              ? "This post has already gone out, so it cannot be moved off boosted posting and there is nothing to refund."
+              : "This post is not scheduled right now, so it cannot be moved off boosted posting. Schedule it first.",
+          reason: "premium-rail-exit-unavailable",
+          status: updated.status,
+        },
+        { status: 409 },
+      );
+    }
+    // A single live target is enough: the work is partly done, the credits are
+    // spent, and there is no half-refund that would be honest.
+    const liveCount = await prisma.postTarget.count({
+      where: { scheduledPostId: id, status: { in: ["PUBLISHING", "PUBLISHED"] } },
+    });
+    if (liveCount > 0) {
+      return NextResponse.json(
+        {
+          error: `This post has ${liveCount} platform(s) already publishing or published; it cannot be moved off boosted posting.`,
+          reason: "premium-rail-exit-live-targets",
+        },
+        { status: 409 },
+      );
+    }
+
+    const retraction = await retractStaffSheetRow(
+      id,
+      updated.publishHandoff,
+      "the creator moved this post off boosted posting and back onto Ripple's own publishing.",
+    );
+    if (!retraction.ok) {
+      return NextResponse.json(
+        {
+          error:
+            "We could not withdraw this post from our publishing partner, so it " +
+            "has been left on boosted posting. Nothing was charged or refunded. " +
+            "Try again in a few minutes.",
+          reason: "handoff-retraction-failed",
+        },
+        { status: 409 },
+      );
+    }
+
+    const exitPlan = await requestEffectivePlan();
+    const exit = await prisma
+      .$transaction(async (tx) => {
+        await tx.$queryRaw`SELECT "id" FROM "ScheduledPost" WHERE "id" = ${id} FOR UPDATE`;
+        // The CAS: nothing may have moved the row since the guards above.
+        const locked = await tx.scheduledPost.findUnique({
+          where: { id },
+          select: { status: true, publishJobId: true, publishHandoff: true, premiumRail: true },
+        });
+        if (
+          !locked ||
+          locked.status !== "SCHEDULED" ||
+          !locked.premiumRail ||
+          locked.publishJobId !== updated.publishJobId ||
+          locked.publishHandoff !== updated.publishHandoff
+        ) {
+          return { ok: false as const };
+        }
+        // ⛳ REFUND WHAT *THIS POST* PAID, NEVER THE CAMPAIGN'S MONTHLY FEE.
+        // Boosted is 50 credits/month at the CAMPAIGN level and is a different
+        // ledger reference entirely; `reconcilePremiumPostCharge` is scoped to
+        // (SCHEDULED_POST, postId), so one post moving rails can never claw back
+        // a campaign charge. `onPremiumRail: false` reconciles the post's cost to
+        // ZERO, which is the refund — expressed as the same arithmetic the
+        // retarget uses rather than a second, divergent path. Idempotent by
+        // fixpoint: a second click computes `desired === net` and moves nothing.
+        const money = await reconcilePremiumPostCharge({
+          tx,
+          userId: userId!,
+          plan: exitPlan,
+          postId: id,
+          targetCount: 0,
+          onPremiumRail: false,
+          origin: "CREATOR_API",
+        });
+        const row = await tx.scheduledPost.update({
+          where: { id },
+          // `publishHandoff: null` is what re-arms the machine rail — `canEnqueue`
+          // below sees a rail-less SCHEDULED row and mints its publish job. The
+          // staff row is already retracted, proven, above.
+          data: { premiumRail: false, publishHandoff: null, publishHandoffAt: null },
+        });
+        return { ok: true as const, row, money };
+      })
+      .catch((err: unknown) => {
+        // A refund cannot be refused for want of credits, but the shared helper
+        // can still throw one on a path that grows a charge later. Never a 500.
+        if (isScheduleCreditsRefusedError(err)) {
+          return { ok: false as const };
+        }
+        throw err;
+      });
+
+    if (!exit.ok) return concurrentPublishConflictResponse();
+
+    leftPremiumRail = true;
+    updated = exit.row;
+    if (exit.money.refunded > 0) creditsAdjustment = exit.money;
+    // Re-arm the machine rail through the EXISTING enqueue site rather than a
+    // second one: `canEnqueue` needs a slot, and a flag-only PATCH sets none.
+    // Same fallback idiom as the retarget's C2 re-arm and the `gainsVideo` fix.
+    if (effectiveScheduledAt === undefined) {
+      effectiveScheduledAt = updated.scheduledAt ?? undefined;
+    }
+  }
+
   // A held (re-entered PENDING_APPROVAL) post never enqueues a publish job —
   // only the brand's /approve does. Gate canEnqueue on !reHoldForApproval.
   // releaseFromHold has its own enqueue above, so exclude it here to avoid a
@@ -4551,6 +4847,35 @@ async function patchHandler(
     }
   }
 
+  // ⛳ THE FIFTH EXIT THAT ISN'T AN EXIT (2026-08-15). See `syncStaffSheetRow`.
+  //
+  // Gated on the request BODY carrying a Sheet-visible field, not on a value
+  // diff: a body-shape check cannot silently miss a column the way a hand-written
+  // diff of five fields eventually does, and it keeps an ordinary planner drag
+  // (`sortOrder` only) off the Google round-trip entirely.
+  //
+  // The three states that have their OWN repair are excluded explicitly rather
+  // than left to the sync's own skip: cancel, detach and re-hold all retract the
+  // row, and that retraction is BEST-EFFORT — if it failed, `ripple_status` is
+  // still blank and the sync would happily rewrite fresh content into a row that
+  // is supposed to be dead.
+  const sheetVisibleFieldSent =
+    description !== undefined ||
+    hashtags !== undefined ||
+    videoId !== undefined ||
+    postToAccountIds !== undefined;
+  let handoffSheetStale: { kind?: string; error?: string } | undefined;
+  if (
+    sheetVisibleFieldSent &&
+    updated.publishHandoff != null &&
+    updated.status !== "CANCELLED" &&
+    updated.videoId != null &&
+    !reHoldForApproval
+  ) {
+    const synced = await syncStaffSheetRow(id, updated.publishHandoff);
+    if (!synced.ok) handoffSheetStale = { kind: synced.kind, error: synced.error };
+  }
+
   if (videoId !== undefined) {
     await syncReviewLinkForPostSafe(id);
     const linkRow = await prisma.scheduledPost.findUnique({
@@ -4567,6 +4892,9 @@ async function patchHandler(
     return NextResponse.json({
       ...updated,
       ...REVIEW_LINK_RAW_COLUMNS,
+      ...(handoffSheetStale ? { handoffSheetStale } : {}),
+      ...(creditsAdjustment ? { creditsAdjustment } : {}),
+      ...(leftPremiumRail ? { leftPremiumRail: true } : {}),
       reviewLink: linkRow
         ? buildReviewLinkSurface({
             videoId: linkRow.videoId,
@@ -4580,7 +4908,13 @@ async function patchHandler(
     });
   }
 
-  return NextResponse.json({ ...updated, ...REVIEW_LINK_RAW_COLUMNS });
+  return NextResponse.json({
+    ...updated,
+    ...REVIEW_LINK_RAW_COLUMNS,
+    ...(handoffSheetStale ? { handoffSheetStale } : {}),
+    ...(creditsAdjustment ? { creditsAdjustment } : {}),
+    ...(leftPremiumRail ? { leftPremiumRail: true } : {}),
+  });
 }
 
 /**
