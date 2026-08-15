@@ -30,6 +30,12 @@ import {
   MANAGED_CREATOR_SELECT,
   isVaManagedCreator,
 } from "@/lib/va/managed-creator";
+import {
+  EDITOR_ONBOARDING_BLOCKS_CLAIMING,
+  editorOnboardingRefusalMessage,
+  getEditorOnboardingRoadmap,
+  isEditorOnboardingComplete,
+} from "@/lib/editor/onboarding";
 
 export { submitEditTask } from "@/lib/editor/pool-submit";
 
@@ -224,7 +230,7 @@ export interface AcceptedTask {
   readonly creatorUserId: string;
 }
 
-type AcceptFailure = { ok: false; status: 404 | 409; message: string };
+type AcceptFailure = { ok: false; status: 403 | 404 | 409; message: string };
 
 /**
  * Uber-ACCEPT — the atomic claim, ATOMIC with the post's validated phase entry
@@ -247,12 +253,31 @@ type AcceptFailure = { ok: false; status: 404 | 409; message: string };
  *       re-claim / concurrent stamp) → the claim stands and the START stamp is a
  *       legitimate no-op, exactly as before. The transition failure is NEVER
  *       swallowed silently — it is classified, not `.catch(()=>{})`'d.
+ *
+ * ⚠️ THE ONBOARDING GATE — BEFORE the transaction, same placement and same
+ * predicate as `claimEditRequest` (lib/editor/requests.ts): Discord + PayPal +
+ * a signed tax form come "before they're able to accept jobs" (owner,
+ * 2026-08-14), and that applies to EVERY accept path, not only the paid
+ * marketplace one. `EditTask` is the money-free ULTRA/queue pool, but the
+ * editor doing the work is the same person under the same rule — one
+ * predicate, checked at every place work is handed out.
  */
 export async function acceptEditTask(
   editTaskId: string,
   editorUserId: string,
   brandId: string | null,
 ): Promise<AcceptedTask | AcceptFailure> {
+  if (EDITOR_ONBOARDING_BLOCKS_CLAIMING) {
+    const onboarding = await getEditorOnboardingRoadmap(editorUserId);
+    if (!isEditorOnboardingComplete(onboarding)) {
+      return {
+        ok: false,
+        status: 403,
+        message: editorOnboardingRefusalMessage(onboarding),
+      };
+    }
+  }
+
   const now = new Date();
   return prisma.$transaction<AcceptedTask | AcceptFailure>(async (tx) => {
     // (a) The atomic claim.

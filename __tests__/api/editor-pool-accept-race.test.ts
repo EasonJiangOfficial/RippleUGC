@@ -55,7 +55,37 @@ type ScheduledPostRow = {
 const store = vi.hoisted(() => ({
   editTasks: new Map<string, Record<string, unknown>>(),
   posts: new Map<string, Record<string, unknown>>(),
+  // ⚠️ ONBOARDING (v2/editor-discord-join): `acceptEditTask` now calls
+  // `getEditorOnboardingRoadmap` before its transaction, same as
+  // `claimEditRequest`. DISCORD_BOT_TOKEN/DISCORD_COMMUNITY_GUILD_ID are unset
+  // in every test env, so the Discord step SKIPS itself
+  // (checkDiscordMembershipForUser short-circuits on "not_configured" before
+  // ever touching `prisma.user`) — completion here is purely
+  // hasDestination + taxSatisfied. Absent from these two maps = fully
+  // onboarded (the default every pre-existing race test in this file
+  // implicitly relies on); explicitly seeded `null` = not onboarded, used by
+  // the "onboarding gate" describe block below.
+  payoutAccounts: new Map<string, Record<string, unknown> | null>(),
+  taxForms: new Map<string, Record<string, unknown> | null>(),
 }));
+
+const DEFAULT_PAYOUT_ACCOUNT = {
+  paypalEmailMasked: "e***@example.com",
+  version: 1,
+  updatedAt: new Date("2026-01-01T00:00:00Z"),
+  usPerson: true,
+};
+
+const DEFAULT_TAX_FORM = {
+  id: "tax-1",
+  formType: "W9",
+  status: "FILED",
+  contentType: "application/pdf",
+  sizeBytes: 1024,
+  uploadedAt: new Date("2026-01-01T00:00:00Z"),
+  supersededAt: null,
+  createdAt: new Date("2026-01-01T00:00:00Z"),
+};
 
 /** Does a stored row satisfy every key present in a Prisma `where` clause?
  *  Understands flat equality (incl. explicit null) plus the `{ in }` / `{ notIn }`
@@ -144,6 +174,32 @@ const mockPrisma = vi.hoisted(() => ({
   $transaction: vi.fn(
     async (fn: (tx: typeof mockPrisma) => unknown) => fn(mockPrisma),
   ),
+  // ── ONBOARDING GATE deps — see the store docblock above. ──────────────────
+  editorPayoutAccount: {
+    findUnique: vi.fn(async ({ where }: { where: { userId: string } }) =>
+      store.payoutAccounts.has(where.userId)
+        ? store.payoutAccounts.get(where.userId) ?? null
+        : DEFAULT_PAYOUT_ACCOUNT,
+    ),
+  },
+  editorTaxForm: {
+    findFirst: vi.fn(async ({ where }: { where: { userId: string } }) =>
+      store.taxForms.has(where.userId)
+        ? store.taxForms.get(where.userId) ?? null
+        : DEFAULT_TAX_FORM,
+    ),
+  },
+  // Never reached in this test env: the Discord membership check short-circuits
+  // on `not_configured` before it touches `prisma.user` (see the store
+  // docblock). Present only so an accidental real call fails loudly rather
+  // than with a "not a function" crash that hides which mock was missing.
+  user: {
+    findUnique: vi.fn(async () => {
+      throw new Error(
+        "unexpected prisma.user.findUnique — Discord config should have short-circuited first",
+      );
+    }),
+  },
 }));
 
 vi.mock("@/lib/prisma", () => ({ prisma: mockPrisma }));
@@ -207,6 +263,8 @@ function getPost(id = "post-1"): ScheduledPostRow {
 beforeEach(() => {
   store.editTasks.clear();
   store.posts.clear();
+  store.payoutAccounts.clear();
+  store.taxForms.clear();
   vi.clearAllMocks();
 });
 
@@ -530,6 +588,70 @@ describe("acceptEditTask — brand-null Ultra task (debrand)", () => {
     expect(res.ok).toBe(false);
     expect((res as { status: number }).status).toBe(409);
     expect(getTask().editorUserId).toBe("editor-1"); // not stolen
+  });
+});
+
+// ── ONBOARDING GATE (v2/editor-discord-join scope-fix) ──────────────────────
+// `acceptEditTask` is the EditTask/ULTRA accept path — a SEPARATE lane from
+// the marketplace's `claimEditRequest`, which already had this gate. A
+// not-yet-onboarded editor could still accept EditTask work with no gate at
+// all, which is the exact bypass this suite pins shut. Same predicate
+// (`isEditorOnboardingComplete`), same placement (before the transaction, so
+// a refusal touches nothing).
+describe("acceptEditTask — the onboarding gate", () => {
+  it("refuses an editor with no PayPal destination on file, touching nothing", async () => {
+    seedTask();
+    seedPost();
+    store.payoutAccounts.set("editor-1", null); // not configured → not onboarded
+
+    const res = await acceptEditTask("task-1", "editor-1", BRAND_A);
+
+    expect(res.ok).toBe(false);
+    expect((res as { status: number }).status).toBe(403);
+    expect((res as { message: string }).message).toMatch(/PayPal payout email/i);
+
+    // Untouched — the task never left AVAILABLE, and the transaction was
+    // never entered.
+    expect(getTask().status).toBe("AVAILABLE");
+    expect(getTask().editorUserId).toBeNull();
+    expect(mockPrisma.$transaction).not.toHaveBeenCalled();
+  });
+
+  it("refuses an editor with PayPal set but no tax form filed", async () => {
+    seedTask();
+    seedPost();
+    store.taxForms.set("editor-1", null);
+
+    const res = await acceptEditTask("task-1", "editor-1", BRAND_A);
+
+    expect(res.ok).toBe(false);
+    expect((res as { status: number }).status).toBe(403);
+    expect((res as { message: string }).message).toMatch(/tax form/i);
+    expect(getTask().status).toBe("AVAILABLE");
+  });
+
+  it("a fully onboarded editor (the default in this file) still accepts normally", async () => {
+    seedTask();
+    seedPost();
+
+    const res = await acceptEditTask("task-1", "editor-1", BRAND_A);
+
+    expect(res.ok).toBe(true);
+    expect(getTask().status).toBe("CLAIMED");
+  });
+
+  it("an editor who finishes onboarding after an earlier refusal can then accept", async () => {
+    seedTask();
+    seedPost();
+    store.payoutAccounts.set("editor-1", null);
+
+    const first = await acceptEditTask("task-1", "editor-1", BRAND_A);
+    expect(first.ok).toBe(false);
+
+    store.payoutAccounts.delete("editor-1"); // back to the fully-onboarded default
+    const second = await acceptEditTask("task-1", "editor-1", BRAND_A);
+    expect(second.ok).toBe(true);
+    expect(getTask().status).toBe("CLAIMED");
   });
 });
 
