@@ -59,6 +59,7 @@ import {
   buildCreatorRequestReturnedEmail,
   buildEditorClaimConfirmedEmail,
   buildEditorClaimReturnedEmail,
+  buildEditorJobAvailableEmail,
   type JobClocks,
   type MarketplaceEmail,
 } from "@/lib/email/editor-marketplace";
@@ -259,6 +260,79 @@ export async function sendEditorClaimConfirmedEmail(params: {
       user.email,
       mail,
       params.editorUserId,
+    );
+  } catch {
+    return ERRORED;
+  }
+}
+
+/**
+ * ═══ ONE EMAIL PER NEW JOB, PER IN-SCOPE EDITOR ════════════════════════════
+ *
+ * Owner, 2026-08-14: *"they should get an email for every job and they can
+ * choose to disable that in their settings"* / *"make it opt out"*.
+ *
+ * Called from `worker/editor-job-notify.ts`, once per (job, in-scope editor)
+ * pair it finds in its window — never from the creator's submit path (same
+ * reasoning `buildEditorJobAvailableEmail`'s docblock gives).
+ *
+ * ⚠️ THE ONLY SEND IN THIS FILE GATED ON `EditorProfile.emailOnNewJobs`. Every
+ * other editor-facing email here (claim confirmed, claim returned) is about
+ * work the editor already holds and cannot opt out of; this one is an
+ * INVITATION to take new work, which is exactly what the owner asked to make
+ * opt-out-able. Checked here, not by the caller, so a caller can never forget
+ * the gate — the same reason the suppression check lives in
+ * `resolveMailableUser` rather than at each call site.
+ */
+export async function sendEditorJobAvailableEmail(params: {
+  editRequestId: string;
+  editorUserId: string;
+  marketplacePath: string;
+  now?: Date;
+}): Promise<MarketplaceEmailResult> {
+  try {
+    const profile = await prisma.editorProfile.findUnique({
+      where: { userId: params.editorUserId },
+      select: { emailOnNewJobs: true },
+    });
+    // No profile at all ⇒ this editor could not have been in scope in the
+    // first place (editorsInScopeForRequest requires one), so this branch is
+    // only ever reached for a real opt-out, never a missing row standing in
+    // for one.
+    if (!profile?.emailOnNewJobs) {
+      return { sent: false, reason: "OPTED_OUT" };
+    }
+
+    const [row, user] = await Promise.all([
+      readRequest(params.editRequestId),
+      resolveMailableUser(params.editorUserId),
+    ]);
+    if (!row) return NOT_FOUND;
+    if (!user) return { sent: false, reason: "NO_RECIPIENT" };
+
+    const mail = buildEditorJobAvailableEmail({
+      editorName: user.name,
+      title: labelOf(row),
+      creatorName: row.creator?.name ?? null,
+      clocks: clocksOf(row),
+      marketplacePath: params.marketplacePath,
+      now: params.now ?? new Date(),
+    });
+    // ═══ THE IDEMPOTENCY GUARANTEE ═══════════════════════════════════════
+    // One (editRequestId, editorUserId) pair can enqueue AT MOST ONCE, EVER.
+    // `enqueueEmail` is idempotent on `messageKey` — a real DB unique
+    // constraint (`EmailOutbox.messageKey @unique`), not an in-memory guard —
+    // so a retried worker tick, two cron replicas racing the same tick (the
+    // Redis cron-lock already prevents this, but the key makes it harmless
+    // even if it didn't), or this job somehow surfacing in two window reads
+    // all collapse to the SAME outbox row. No new state (no "already
+    // notified" table) was needed: the key IS the state.
+    return await enqueue(
+      `editor-job-available:${row.id}:${params.editorUserId}`,
+      user.email,
+      mail,
+      // The creator's submission is what caused this mail.
+      row.creatorUserId,
     );
   } catch {
     return ERRORED;

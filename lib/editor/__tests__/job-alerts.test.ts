@@ -249,20 +249,21 @@ describe("THE ANTI-SPAM POLICY: this surface is a PULL", () => {
 });
 
 // ═══════════════════════════════════════════════════════════════════════════
-describe("the digest opt-out is the EDITOR's to set", () => {
+describe("the new-job email opt-out is the EDITOR's to set", () => {
   it("defaults on, matching the column", async () => {
     fake.seedEditor(EDITOR, { globalScope: true });
     expect((await getEditorJobAlert(EDITOR, null)).emailOnNewJobs).toBe(true);
   });
 
-  it("turning it off is what the digest worker reads", async () => {
+  it("turning it off is what worker/editor-job-notify.ts reads per (job, editor) pair", async () => {
     fake.seedEditor(EDITOR, { globalScope: true });
 
     expect(await setEditorJobEmails(EDITOR, false)).toBe(true);
     expect((await getEditorJobAlert(EDITOR, null)).emailOnNewJobs).toBe(false);
-    // The digest's recipient query is `{ active: true, emailOnNewJobs: true }`
-    // (worker/editor-job-digest.ts) — asserted against the stored ROW, so this
-    // pins the column the worker actually reads, not just our own read-back.
+    // `sendEditorJobAvailableEmail` (lib/editor/request-emails.ts) reads this
+    // SAME column via `editorProfile.findUnique` before building the mail —
+    // asserted against the stored ROW, so this pins the column the send layer
+    // actually reads, not just our own read-back.
     const recipients = [...fake.editorProfiles.values()].filter(
       (p) => p.active && p.emailOnNewJobs,
     );

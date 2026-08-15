@@ -31,7 +31,6 @@ export type ServiceName =
   | "campaign-pace-alerts"
   | "creator-performance-emails"
   | "post-milestone-emails"
-  | "editor-job-digest"
   | "auto-pay-cycles"
   | "maturity-settlement-sweep"
   | "payday-view-refresh"
@@ -130,11 +129,13 @@ export const STALE_THRESHOLDS: Record<ServiceName, number> = {
   "creator-performance-emails": 25 * 60 * 60 * 1000,
   // Post view-milestone congrats emails — runs daily at 06:45 UTC.
   "post-milestone-emails": 25 * 60 * 60 * 1000,
-  // Editing-marketplace "new jobs waiting" digest — every 4h on the hour
-  // (DIGEST_INTERVAL_MS in worker/editor-job-digest.ts). 5h, not 4h+epsilon:
-  // the once-daily crons above learned the hard way that a tight margin turns
-  // an ordinary late run into a false CRITICAL "worker down".
-  "editor-job-digest": 5 * 60 * 60 * 1000,
+  // TOMBSTONE (2026-08-14): "editor-job-digest" was here (4h digest cron).
+  // Replaced by worker/editor-job-notify.ts, a 5-minute cron that — like its
+  // sibling 5-minute housekeeping sweeps (editor-pool-mint,
+  // edit-request-timeout-sweep, both above with no entry here either) —
+  // does not call `heartbeat()` at all; `safeWithCronLock` already
+  // logs + alerts a rejected tick, so a dedicated staleness threshold would
+  // be redundant.
   // Auto pay-cycle creation — runs daily at 05:15 UTC.
   "auto-pay-cycles":       25 * 60 * 60 * 1000,
   // Cycle payout maturity window settlement sweep (pay stack 3) — runs daily

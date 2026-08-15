@@ -29,6 +29,7 @@ import {
   GraduationCap,
   LayoutDashboard,
   ListChecks,
+  Settings as SettingsIcon,
   Store,
   UserCog,
   Wallet,
@@ -71,14 +72,19 @@ const EDITOR_NAV = [
   // editor's own balance + payout destination + withdrawal ask. A SEPARATE
   // entry from the job board on purpose — see app/editor/earnings/page.tsx.
   { name: "Earnings", href: "/editor/earnings", icon: Wallet },
-  // LAST page link, deliberately: reference/onboarding material, not daily
-  // work — after every job-board/money entry, but still before the clients
-  // block (assigneeNavPosition="bottom" below renders that after ALL of
-  // EDITOR_NAV, so being last here already puts Course right above it).
-  // Built on v2/editor-course (commit 45372477) — that agent was correctly
-  // forbidden from touching this file, so the route existed with no nav
-  // entry until now.
+  // Reference/onboarding material, not daily work — after every
+  // job-board/money entry. Built on v2/editor-course (commit 45372477) — that
+  // agent was correctly forbidden from touching this file, so the route
+  // existed with no nav entry until now.
   { name: "Course", href: "/editor/course", icon: GraduationCap },
+  // LAST page link, deliberately: settings is meta to the workspace, not
+  // reference material for it, so it goes after even Course — but still
+  // before the clients block (assigneeNavPosition="bottom" below renders that
+  // after ALL of EDITOR_NAV, so being last here already puts Settings right
+  // above it). Owner, verbatim: "Also there should be a settings page for the
+  // editor side... Have notification settings in there." See
+  // app/editor/settings/page.tsx.
+  { name: "Settings", href: "/editor/settings", icon: SettingsIcon },
 ] as const;
 
 export default function EditorLayout({ children }: { children: React.ReactNode }) {

@@ -25,7 +25,7 @@ import {
   buildCreatorRequestDeliveredEmail,
   buildEditorClaimConfirmedEmail,
   buildEditorClaimReturnedEmail,
-  buildEditorJobDigestEmail,
+  buildEditorJobAvailableEmail,
   describeDeadlines,
   formatInstantUtc,
   formatSpan,
@@ -179,72 +179,77 @@ describe("user-controlled strings are ESCAPED at the point of interpolation", ()
     expect(mail.html).toContain("&lt;script&gt;");
   });
 
-  it("a creator name cannot inject markup into the editor digest", () => {
-    const mail = buildEditorJobDigestEmail({
+  it("a creator name cannot inject markup into the new-job editor email", () => {
+    const mail = buildEditorJobAvailableEmail({
       editorName: null,
-      newJobs: 1,
-      totalWaiting: 1,
-      activeClaims: 0,
-      maxActiveClaims: 6,
-      samples: [{ title: XSS, creatorName: XSS, clocks: {} }],
+      title: XSS,
+      creatorName: XSS,
+      clocks: {},
       marketplacePath: "/editor/marketplace",
       now: NOW,
     });
     expect(mail.html).not.toContain("<script>");
+    expect(mail.html).toContain("&lt;script&gt;");
   });
 });
 
 // ═══════════════════════════════════════════════════════════════════════════
 describe("the copy says the right thing for each state", () => {
-  it("the digest names the CAP when the editor is at it, and does not invite a click they cannot act on", () => {
-    const mail = buildEditorJobDigestEmail({
+  it("names the job and the creator, and invites a claim", () => {
+    const mail = buildEditorJobAvailableEmail({
       editorName: "Sam Rivera",
-      newJobs: 3,
-      totalWaiting: 9,
-      activeClaims: 6,
-      maxActiveClaims: 6,
-      samples: [],
+      title: "Gym bag essentials",
+      creatorName: "Nova Fitness",
+      clocks: {},
       marketplacePath: "/editor/marketplace",
       now: NOW,
     });
-    expect(mail.subject).toBe("3 new edit jobs are waiting in the Ripple marketplace");
-    expect(mail.html).toMatch(/at your limit of 6 active jobs/i);
-    // The CTA degrades from "Claim a job" to "Open the marketplace" — telling a
-    // capped editor to claim is an instruction that ends in a refusal.
-    expect(mail.html).toContain("Open the marketplace");
-    expect(mail.html).not.toContain(">Claim a job<");
+    expect(mail.subject).toBe('New edit job: “Gym bag essentials”');
+    expect(mail.html).toContain("Gym bag essentials");
+    expect(mail.html).toContain("Nova Fitness");
+    expect(mail.html).toContain("Claim this job");
   });
 
-  it("the digest counts headroom when there is some", () => {
-    const mail = buildEditorJobDigestEmail({
-      editorName: "Sam",
-      newJobs: 1,
-      totalWaiting: 4,
-      activeClaims: 2,
-      maxActiveClaims: 6,
-      samples: [],
-      marketplacePath: "/editor/marketplace",
-      now: NOW,
-    });
-    expect(mail.subject).toBe("1 new edit job is waiting in the Ripple marketplace");
-    expect(mail.html).toMatch(/holding 2 of 6 active jobs, so you can claim 4 more/i);
-  });
-
-  it("the digest footer names the opt-out that ACTUALLY exists, and scopes it", () => {
-    const mail = buildEditorJobDigestEmail({
+  it("falls back to honest defaults when the job has no title and the creator has no name", () => {
+    const mail = buildEditorJobAvailableEmail({
       editorName: null,
-      newJobs: 1,
-      totalWaiting: 1,
-      activeClaims: 0,
-      maxActiveClaims: 6,
-      samples: [],
+      title: null,
+      creatorName: null,
+      clocks: {},
+      marketplacePath: "/editor/marketplace",
+      now: NOW,
+    });
+    expect(mail.subject).toBe("New edit job: “an edit request”");
+    expect(mail.html).toContain("a Ripple creator");
+    expect(mail.html).toContain("Hi there,");
+  });
+
+  it("renders the binding deadline sentence, same as every other job-clock email", () => {
+    const mail = buildEditorJobAvailableEmail({
+      editorName: "Sam",
+      title: "A cut",
+      creatorName: "Nova",
+      clocks: { scheduledAt: new Date("2026-08-16T09:00:00Z") },
+      marketplacePath: "/editor/marketplace",
+      now: NOW,
+    });
+    expect(mail.html).toContain("09:00 UTC");
+    expect(mail.html).toMatch(/scheduled to go live/i);
+  });
+
+  it("the footer names the opt-out that ACTUALLY exists, and scopes it", () => {
+    const mail = buildEditorJobAvailableEmail({
+      editorName: null,
+      title: "A cut",
+      creatorName: null,
+      clocks: {},
       marketplacePath: "/editor/marketplace",
       now: NOW,
     });
     // Promising an unsubscribe the product does not have is worse than none —
-    // and the scope matters: turning the digest off must not read as turning off
-    // messages about jobs the editor already holds.
-    expect(mail.html).toMatch(/turn these job digests off/i);
+    // and the scope matters: turning new-job emails off must not read as
+    // turning off messages about jobs the editor already holds.
+    expect(mail.html).toMatch(/turn these new-job emails off/i);
     expect(mail.html).toMatch(/jobs you already hold will keep coming/i);
   });
 
@@ -260,7 +265,7 @@ describe("the copy says the right thing for each state", () => {
       marketplacePath: "/editor/marketplace",
       now: NOW,
     });
-    expect(mail.html).not.toMatch(/turn these job digests off/i);
+    expect(mail.html).not.toMatch(/turn these new-job emails off/i);
     expect(mail.html).toMatch(/about a job you claimed/i);
     // At the cap after this claim ⇒ say so, rather than letting them find out
     // on the next row.
@@ -396,9 +401,8 @@ describe("the copy says the right thing for each state", () => {
         activeClaims: 1, maxActiveClaims: 6, assetCount: 0,
         marketplacePath: "/editor/marketplace", now: NOW,
       }),
-      buildEditorJobDigestEmail({
-        editorName: "E", newJobs: 1, totalWaiting: 1, activeClaims: 0,
-        maxActiveClaims: 6, samples: [],
+      buildEditorJobAvailableEmail({
+        editorName: "E", title: "T", creatorName: "N", clocks: {},
         marketplacePath: "/editor/marketplace", now: NOW,
       }),
     ];

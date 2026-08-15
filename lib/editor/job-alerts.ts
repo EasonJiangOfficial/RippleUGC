@@ -1,6 +1,6 @@
 /**
  * lib/editor/job-alerts.ts — THE EDITOR DASHBOARD'S "there is work waiting"
- * READ, and the editor-owned switch for the job-digest email.
+ * READ, and the editor-owned switch for the new-job email.
  *
  * Owner: *"make it so that editors get allerts on their dashboard for new jobs
  * and also get email notifications about them"*, said while looking at
@@ -13,16 +13,16 @@
  *   · the per-request IN-APP fan-out — `notifyEditorsRequestAvailable`
  *     (lib/editor/notifications.ts), writing one `EDITOR_REQUEST_AVAILABLE` row
  *     per (editor, request);
- *   · the batched EMAIL — `runEditorJobDigest` (worker/editor-job-digest.ts),
- *     one message per editor per 4h window, gated on `EditorProfile.
- *     emailOnNewJobs`, skipping at-capacity editors, registered on the worker
- *     cron.
+ *   · the per-job EMAIL — `runEditorJobNotify` (worker/editor-job-notify.ts),
+ *     one message per (job, in-scope editor) pair, gated on `EditorProfile.
+ *     emailOnNewJobs`, registered on the worker cron.
  * This module adds the DASHBOARD read that was missing, and the write that lets
- * an editor actually turn that email off — the preference column existed and was
- * honoured by the worker, but nothing in the product could set it (a default-on
- * email with no off switch is an unsubscribe complaint waiting to happen, and
- * /settings is unreachable for a confined editor, so the switch has to live on
- * the editor surface).
+ * an editor actually turn that email off. `app/editor/settings/page.tsx` is now
+ * the OTHER surface that reads/writes the same preference through this same
+ * `/api/editor/job-alerts` route (a settings page for editors did not exist
+ * when this module was written — see that page's docblock), so this dashboard
+ * tile and the settings toggle can never disagree: both are thin views over one
+ * server-held preference.
  *
  * ═══ SCOPE IS THE MARKETPLACE'S, NOT A SECOND OPINION ══════════════════════
  * The count runs through `editRequestScopeWhere` (lib/editor/scope.ts) — the
@@ -67,14 +67,14 @@ export interface EditorJobAlert {
    */
   readonly openJobs: number;
   readonly capacity: EditorCapacity;
-  /** The digest opt-in. FALSE when the editor has no profile at all. */
+  /** The new-job email opt-in. FALSE when the editor has no profile at all. */
   readonly emailOnNewJobs: boolean;
 }
 
 /**
  * One editor's job-alert state. Read-only: this NEVER writes a notification and
- * NEVER enqueues an email — a dashboard poll that sent mail would be the spam
- * bug the digest was built to avoid.
+ * NEVER enqueues an email — a dashboard poll that sent mail would be a spam
+ * bug of its own.
  */
 export async function getEditorJobAlert(
   editorUserId: string,

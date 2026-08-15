@@ -149,7 +149,7 @@ describe("the email opt-out", () => {
     render(<EditorJobAlertCard />);
 
     const box = (await screen.findByLabelText(
-      "Email me a summary of new jobs",
+      "Email me when a new job is posted",
     )) as HTMLInputElement;
     expect(box.checked).toBe(true);
 
@@ -178,7 +178,7 @@ describe("the email opt-out", () => {
     render(<EditorJobAlertCard />);
 
     const box = (await screen.findByLabelText(
-      "Email me a summary of new jobs",
+      "Email me when a new job is posted",
     )) as HTMLInputElement;
     fireEvent.click(box);
 

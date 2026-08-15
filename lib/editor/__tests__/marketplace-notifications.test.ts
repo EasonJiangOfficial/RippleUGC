@@ -274,12 +274,12 @@ describe("the recipient set — exactly the editors who could take the job", () 
 
   /**
    * ⚠️ THE FAN-OUT DELIBERATELY SENDS NO EMAIL, and this is the guard that
-   * keeps it that way. One email per editor per request is how an editor gets
-   * forty a day and the sending domain collects a spam complaint; the email
-   * half is the batched worker/editor-job-digest.ts instead. A future "just add
-   * an email here too" would be a one-line change to a bounded loop that runs
-   * inside a CHARGED creator submit, and nothing else in the suite would
-   * notice.
+   * keeps it that way. Even now that every job gets its own email (owner:
+   * "an email for every job"), that send still does not belong on the
+   * creator's charged submit path — it happens from the near-real-time
+   * worker/editor-job-notify.ts tick instead. A future "just add an email
+   * here too" would be a one-line change to a bounded loop that runs inside a
+   * CHARGED creator submit, and nothing else in the suite would notice.
    */
   it("notifyEditorsRequestAvailable enqueues NO email, however many editors are in scope", async () => {
     await seedFundedCreator(ORG_A);

@@ -8,15 +8,15 @@
  * ═══ WHY THIS IS ITS OWN LEAF MODULE ═══════════════════════════════════════
  * FOUR unrelated places need the number: the claim gate (lib/editor/requests.ts),
  * the board's capacity read (lib/editor/request-queue.ts), the notification and
- * email copy (lib/editor/notifications.ts), and the digest worker
- * (worker/editor-job-digest.ts). `requests.ts` already imports `notifications.ts`,
+ * email copy (lib/editor/notifications.ts), and the editor-job-notify worker
+ * (worker/editor-job-notify.ts). `requests.ts` already imports `notifications.ts`,
  * so putting the constant there and importing it back would close a genuine
  * module cycle — and a cycle around a `const` is the kind that resolves to
  * `undefined` at import time in exactly one bundling configuration and nowhere
  * else. A leaf that imports nothing but Prisma cannot do that.
  *
- * lib-only + WORKER-SAFE: Prisma only. No next/*, no next-auth. The digest cron
- * runs in the Railway worker.
+ * lib-only + WORKER-SAFE: Prisma only. No next/*, no next-auth. The
+ * editor-job-notify cron runs in the Railway worker.
  */
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
