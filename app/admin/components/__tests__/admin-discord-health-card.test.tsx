@@ -214,6 +214,50 @@ describe("AdminDiscordHealthCard", () => {
     expect(document.body.textContent).not.toContain(BOT_TOKEN);
   });
 
+  it("renders the community-invite row, including the wrong-server case", async () => {
+    // The check that would have caught the 2026-08-15 launch blocker: the
+    // invite baked into the code was expired, joining Discord is MANDATORY
+    // onboarding, and nothing in the product noticed.
+    stubFetch(
+      report({
+        checks: [
+          {
+            id: "community-invite",
+            label: "Community invite link works and leads to this server",
+            state: "fail",
+            detail:
+              "This link comes from the built-in default in lib/discord/community-config.ts — DISCORD_COMMUNITY_INVITE_URL is NOT set in this environment. Discord answered code 50270: THE INVITE IS EXPIRED.",
+            fix: "Set Expire after: Never and Max uses: No limit, then set DISCORD_COMMUNITY_INVITE_URL.",
+          },
+          {
+            id: "community-invite-wrong-server",
+            label: "Community invite link works and leads to this server",
+            state: "fail",
+            detail:
+              "THE INVITE LEADS TO A DIFFERENT SERVER. Creators who follow it JOIN SUCCESSFULLY — into the wrong server.",
+            fix: "Point DISCORD_COMMUNITY_INVITE_URL at an invite for the configured server.",
+          },
+        ],
+      }),
+    );
+    render(<AdminDiscordHealthCard />);
+    fireEvent.click(screen.getByRole("button", { name: /run checks/i }));
+    await screen.findByTestId("discord-health-row-community-invite");
+
+    const expired = screen.getByTestId("discord-health-row-community-invite");
+    expect(expired).toHaveAttribute("data-state", "fail");
+    expect(expired).toHaveTextContent(/THE INVITE IS EXPIRED/);
+    // WHICH SOURCE the link came from is part of the answer, and it is on screen.
+    expect(expired).toHaveTextContent(/built-in default/);
+    expect(within(expired).getByText("Fail")).toBeInTheDocument();
+
+    // The wrong-server case gets its OWN message, not a shared one.
+    const wrong = screen.getByTestId("discord-health-row-community-invite-wrong-server");
+    expect(wrong).toHaveTextContent(/DIFFERENT SERVER/);
+    expect(wrong).toHaveTextContent(/JOIN SUCCESSFULLY/);
+    expect(wrong).not.toHaveTextContent(/EXPIRED/);
+  });
+
   it("says Discord rate limited us instead of showing the affected rows as failures", async () => {
     stubFetch(
       report({
