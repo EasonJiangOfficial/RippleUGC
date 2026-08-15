@@ -82,6 +82,30 @@ export interface CreatorOnboardingStep {
   href: string;
   completed: boolean;
   skipped: boolean;
+  /**
+   * ENCOURAGED, NOT REQUIRED (2026-08-14). An optional step is SHOWN and can be
+   * completed, but it is excluded from `done`/`total`/`pct`/`trail` and can
+   * never be `nextStep`.
+   *
+   * ═══ WHY A THIRD FLAG RATHER THAN REUSING `skipped` ════════════════════════
+   * `skipped` means "this does not apply to you" and the card does not render
+   * it at all (`steps.filter((s) => !s.skipped)`). "Join the Discord" DOES
+   * apply to every creator; we simply refuse to hold their onboarding hostage
+   * to a third-party signup. Those are different statements and the UI has to
+   * tell them apart: a skipped step is invisible, an optional one is visible
+   * with its own permanent CTA.
+   *
+   * ═══ WHY IT IS EXCLUDED FROM THE PERCENTAGE ════════════════════════════════
+   * Counting it would leave a creator who never joins Discord permanently short
+   * of 100%, on a card whose only exit condition is `done >= total`. A checklist
+   * that can never finish is a checklist people learn to ignore, which would
+   * cost us the four steps that DO matter. Excluding it also keeps the promise
+   * honest in the other direction: a creator who joins is not rewarded with a
+   * bigger number, they are rewarded with the channels.
+   *
+   * Absent ⇒ required, so every existing step is unchanged.
+   */
+  optional?: boolean;
 }
 
 export interface CreatorOnboardingRoadmap {
@@ -110,6 +134,40 @@ export interface CreatorOnboardingRoadmap {
    */
   driveLinked: boolean;
   effectivePlan: CreatorPlan;
+  /**
+   * The Discord join gate, carried through verbatim so a surface can render
+   * the honest state (joined / not linked / our bot is down / channels still
+   * opening / channels could not be opened) WITHOUT a second fetch. Exactly
+   * what the editor roadmap does with its own `discord` field.
+   *
+   * OPTIONAL: absent means the caller did not resolve it (a fixture, a review
+   * harness, a client-side rebuild), and a surface must then render the step
+   * as a plain checklist row rather than invent a status. Never render an
+   * absent gate as "all good".
+   */
+  discord?: CreatorDiscordJoinGateView;
+}
+
+/**
+ * The client-safe shape of `lib/discord/creator-join-gate.ts`'s gate.
+ *
+ * Structurally declared here rather than imported: that module reaches prisma,
+ * and this file is imported by client components. Same "one literal, two
+ * importers, no drift" reasoning `DISCORD_LINK_START_PATH` already uses — and
+ * the server builder assigns the real type into this one, so a drift between
+ * the two is a COMPILE error at `lib/creator/onboarding-roadmap.ts`, not a
+ * runtime surprise.
+ */
+export interface CreatorDiscordJoinGateView {
+  readonly allowed: boolean;
+  readonly reason: string;
+  readonly message: string;
+  readonly joinUrl: string;
+  readonly actionLabel: string;
+  readonly userActionable: boolean;
+  readonly retryAfterSeconds?: number;
+  readonly channels: "ready" | "pending" | "failed" | "unavailable" | "unknown";
+  readonly channelMessage: string | null;
 }
 
 export interface CreatorOnboardingSignals {
@@ -147,14 +205,50 @@ export interface CreatorOnboardingSignals {
   // knew existed.
 
   /**
-   * The per-user Discord identity link is startable on this deployment
-   * (`isDiscordLinkConfigured()` — DISCORD_CLIENT_ID + NEXTAUTH_SECRET).
-   * FALSE ⇒ the "discord" step is skipped entirely. It is false in every
-   * environment today, which is exactly why this flag exists.
+   * ⚠️ ACCEPTED AND IGNORED since 2026-08-14. See `discordJoinConfigured`.
+   *
+   * It meant `isDiscordLinkConfigured()` (DISCORD_CLIENT_ID + NEXTAUTH_SECRET)
+   * — "can a creator START the OAuth link?" — which is the WRONG question for
+   * a step that promises a private channel in a guild. Still declared (and
+   * still optional) so every existing caller, fixture and harness compiles.
    */
   discordLinkConfigured?: boolean;
-  /** `User.discordUserId` is set. */
+  /**
+   * ⚠️ ACCEPTED AND IGNORED since 2026-08-14. See `discordJoined`.
+   *
+   * It meant `User.discordUserId != null` — the creator finished the OAuth
+   * identify handshake. That is NOT joining: a creator could link and never
+   * enter the server, tick this step, and get no channel. The step's own copy
+   * promised the channel, so this signal made the checklist lie.
+   */
   discordLinked?: boolean;
+
+  /**
+   * The creator is CONFIRMED present in the Ripple guild
+   * (`assertCreatorDiscordJoin(...).allowed` → the one membership check,
+   * `checkDiscordMembershipForUser`). This is the SAME mechanism the editor
+   * roadmap's Discord step uses, deliberately rather than a second one.
+   *
+   * Absent ⇒ not joined, which is the safe direction: an un-ticked optional
+   * step nags, it never blocks.
+   */
+  discordJoined?: boolean;
+  /**
+   * The MEMBERSHIP check is configured on this deployment
+   * (`isDiscordJoinConfigured()` — DISCORD_BOT_TOKEN +
+   * DISCORD_COMMUNITY_GUILD_ID). FALSE ⇒ the step is skipped entirely, exactly
+   * as the editor roadmap skips on `reason === "not_configured"`.
+   *
+   * Absent ⇒ skipped. A step nobody can complete must never be shown, and
+   * "the caller did not tell us" is not evidence that it can be.
+   */
+  discordJoinConfigured?: boolean;
+  /**
+   * The whole gate, carried through to `CreatorOnboardingRoadmap.discord` so
+   * the surface can render the honest state without a second fetch. Optional:
+   * a caller that only wants the checklist passes the two booleans above.
+   */
+  discord?: CreatorDiscordJoinGateView;
 
   /**
    * This creator has a live BOOSTED campaign AND a booking URL is configured
@@ -227,7 +321,7 @@ export function buildCreatorOnboardingRoadmap(
       id: "discord",
       title: "Join the Ripple Discord",
       description:
-        "Connect Discord and we open your private support and editing channels.",
+        "Join and we open two private channels just for you: one for support, one for editing. Only you and the Ripple team can see them.",
       // The Discord card lives at the top of /settings — see
       // components/settings/DiscordConnectionCard.tsx, which explains why the
       // OAuth callback made that the only sane home. Deliberately NOT
@@ -235,9 +329,35 @@ export function buildCreatorOnboardingRoadmap(
       // discord.com, so a creator who arrived by mistake would be thrown at a
       // consent screen with no context and no way back.
       href: DISCORD_SETTINGS_PATH,
-      completed: signals.discordLinked === true,
+      // ⚠️ MEMBERSHIP, NOT THE OAUTH LINK (2026-08-14). Was
+      // `signals.discordLinked` (= `User.discordUserId != null`), which ticked
+      // the moment a creator finished Discord's consent screen — while they
+      // were still not in the server and no channel existed. The step's copy
+      // promises the channels, so the completion signal has to be the fact the
+      // channels depend on. Same mechanism the editor step uses.
+      completed: signals.discordJoined === true,
       // Not configured ⇒ not a step. See the signal's docblock.
-      skipped: signals.discordLinkConfigured !== true,
+      skipped: signals.discordJoinConfigured !== true,
+      // ── ENCOURAGED, NOT REQUIRED. ────────────────────────────────────────
+      // Owner's own read, and the correct one. Unlike the partner call —
+      // where a human literally has to attach the creator's accounts before a
+      // boosted campaign can post, so the product genuinely cannot proceed —
+      // NOTHING in Ripple breaks if a creator never joins Discord. Campaigns,
+      // the planner, publishing, payouts and analytics all work exactly the
+      // same. The only things behind Discord are auto-editing (which has its
+      // own gate at its own call site, with its own honest copy) and the
+      // private channels, and both of those refuse for themselves.
+      //
+      // Against that, a hard block would be a third-party signup, on a
+      // third-party's uptime, wearing OUR product's failure — placed in front
+      // of a creator who has just paid us and has not yet done a single thing
+      // they came here to do. It would also be a block we cannot honour: this
+      // gate refuses on `rate_limited` and `unreachable` too, so a Discord
+      // outage would lock every new paying creator out of onboarding.
+      //
+      // So it is optional: visible, argued for, with a permanent CTA, and
+      // never in `NAV_RULES` (checked — no route names "discord").
+      optional: true,
     },
     {
       id: "campaign",
@@ -316,7 +436,9 @@ export function buildCreatorOnboardingRoadmap(
     },
   ];
 
-  const countable = steps.filter((s) => !s.skipped);
+  // COUNTABLE = neither skipped (does not apply) nor optional (applies, but is
+  // encouraged rather than required). See `CreatorOnboardingStep.optional`.
+  const countable = steps.filter((s) => !s.skipped && s.optional !== true);
   const done = countable.filter((s) => s.completed).length;
   const total = countable.length;
   const pct = total > 0 ? Math.round((done / total) * 100) : 0;
@@ -324,7 +446,13 @@ export function buildCreatorOnboardingRoadmap(
     status: s.completed ? ("done" as const) : ("upcoming" as const),
     completed: s.completed,
   }));
-  const nextStep = steps.find((s) => !s.skipped && !s.completed) ?? null;
+  // An optional step is never THE next thing. Before this rule the Discord
+  // step — which is FIRST — captured `nextStep` for every un-joined creator,
+  // so the card's one "Continue:" CTA and its only per-step "Start" link both
+  // pointed at Discord and the four required steps had no affordance at all.
+  // Making the step harder to complete (membership, not a link) would have
+  // made that permanent.
+  const nextStep = steps.find((s) => !s.skipped && s.optional !== true && !s.completed) ?? null;
   // Owner directive 2026-07-17: focus mode now clears at the same point the
   // four plan-gated nav tabs unlock (#890/#891) — the PLAN step, not publish.
   // Reuse the "plan" step's own completed flag (built above from
@@ -347,6 +475,7 @@ export function buildCreatorOnboardingRoadmap(
     requiresDrive: false,
     driveLinked: signals.driveLinked === true,
     effectivePlan,
+    ...(signals.discord ? { discord: signals.discord } : {}),
   };
 }
 
@@ -431,9 +560,18 @@ const NAV_RULES: Record<string, CreatorOnboardingStepId | readonly CreatorOnboar
   "/dashboard": "plan",
 };
 
-/** A step counts as satisfied when it is done OR not applicable. */
+/**
+ * A step counts as satisfied when it is done, not applicable, or OPTIONAL.
+ *
+ * Optional is included so the two facts can never contradict each other: a
+ * step the roadmap refuses to make anyone's `nextStep` must not be able to
+ * lock a route either. No rule in `NAV_RULES` names an optional step today
+ * (`"discord"` has never appeared there), so this changes nothing live — it
+ * makes the invariant true by construction instead of by inspection, the same
+ * way `no-drive-onboarding.test.ts` pins the Drive removal.
+ */
 function stepSatisfied(step: CreatorOnboardingStep): boolean {
-  return step.completed || step.skipped;
+  return step.completed || step.skipped || step.optional === true;
 }
 
 /**

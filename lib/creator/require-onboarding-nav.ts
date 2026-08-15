@@ -51,9 +51,14 @@ export async function redirectIfCreatorNavLocked(href: string): Promise<void> {
   // second locked surface. `nextStep` is the earliest thing they can actually
   // DO, which is the only destination guaranteed not to be locked as well.
   //
-  // Consequence of the 2026-08-08 additions, stated rather than discovered: on
-  // a deployment where Discord IS configured, an early direct hit on a locked
-  // route now lands on /settings (link Discord) rather than /campaigns, because
-  // that genuinely is the first outstanding step.
+  // ⛔ CORRECTED 2026-08-14. This used to say that on a deployment where
+  // Discord IS configured, an early direct hit on a locked route lands on
+  // /settings (Discord) rather than /campaigns, "because that genuinely is the
+  // first outstanding step". It no longer can: the Discord step is now
+  // `optional: true`, and `buildCreatorOnboardingRoadmap` excludes optional
+  // steps from `nextStep` by construction. So the destination here is again the
+  // first outstanding REQUIRED step, which is what this redirect always wanted
+  // — sending a creator who direct-hit /finances to a third-party signup was
+  // never the right answer.
   redirect(roadmap.nextStep?.href ?? "/dashboard");
 }

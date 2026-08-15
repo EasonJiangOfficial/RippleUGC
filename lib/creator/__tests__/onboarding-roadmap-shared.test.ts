@@ -662,7 +662,7 @@ describe("isStepComplete", () => {
 describe("the two 2026-08-08 onboarding steps (discord + partner call)", () => {
   const configured = {
     ...base,
-    discordLinkConfigured: true,
+    discordJoinConfigured: true,
     partnerCallRequired: true,
   };
 
@@ -691,13 +691,19 @@ describe("the two 2026-08-08 onboarding steps (discord + partner call)", () => {
     ]);
   });
 
-  it("both steps land in the countable total when they apply", () => {
-    // 7 → 6: exactly one step (drive) left the list, and it was the only one.
+  it("the partner call lands in the countable total; the OPTIONAL discord step does not", () => {
+    // 7 → 6 when "drive" left the list (2026-08-08), then 6 → 5 when the
+    // discord step became `optional: true` (2026-08-14). The step is still in
+    // `steps` and still rendered — see the order test above — it is simply not
+    // required work, so it is excluded from done/total/pct/trail.
     const r = buildCreatorOnboardingRoadmap(
       { ...configured, requiresDrive: true },
       "PRO",
     );
-    expect(r.total).toBe(6);
+    expect(r.total).toBe(5);
+    expect(r.trail).toHaveLength(5);
+    expect(r.steps.find((s) => s.id === "discord")?.optional).toBe(true);
+    expect(r.steps.find((s) => s.id === "partner-call")?.optional).toBeUndefined();
   });
 
   it("the partner-call step's href is a real page, not an external calendar link", () => {

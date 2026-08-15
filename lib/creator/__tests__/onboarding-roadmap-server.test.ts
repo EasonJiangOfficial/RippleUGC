@@ -14,7 +14,8 @@ const mocks = vi.hoisted(() => ({
   },
   getPlanStatus: vi.fn(),
   getPartnerCallBookingUrl: vi.fn(),
-  isDiscordLinkConfigured: vi.fn(),
+  isDiscordJoinConfigured: vi.fn(),
+  assertCreatorDiscordJoin: vi.fn(),
 }));
 
 vi.mock("@/lib/prisma", () => ({ prisma: mocks.prisma }));
@@ -24,11 +25,18 @@ vi.mock("@/lib/plan", () => ({ getPlanStatus: mocks.getPlanStatus }));
 vi.mock("@/lib/site-settings", () => ({
   getPartnerCallBookingUrl: () => mocks.getPartnerCallBookingUrl(),
 }));
-// Discord link configuration IS an env read. Mocked so these cases state the
-// deployment posture explicitly instead of inheriting whatever the test
-// environment happens to have set.
-vi.mock("@/lib/discord/community-config", () => ({
-  isDiscordLinkConfigured: () => mocks.isDiscordLinkConfigured(),
+// ⚠️ RE-POINTED 2026-08-14, and the module it points AT is the change.
+//
+// This used to mock `@/lib/discord/community-config`'s
+// `isDiscordLinkConfigured` — "can a creator START the OAuth link?" — which
+// was never the right question for a step that promises a private channel in a
+// guild. The loader now asks `@/lib/discord/creator-join-gate` two things: is
+// the MEMBERSHIP check configured at all, and is this creator confirmed
+// present in the guild. Both are mocked here so each case states the
+// deployment posture explicitly rather than inheriting the environment's.
+vi.mock("@/lib/discord/creator-join-gate", () => ({
+  isDiscordJoinConfigured: () => mocks.isDiscordJoinConfigured(),
+  assertCreatorDiscordJoin: () => mocks.assertCreatorDiscordJoin(),
 }));
 
 import {
@@ -94,20 +102,40 @@ function seedPlan(plan: string, isTrialing = false) {
 }
 
 /**
- * The 2026-08-08 gate inputs. DEFAULTS ARE THE PRODUCTION-TODAY POSTURE:
- * Discord is unconfigured everywhere (no DISCORD_CLIENT_ID) and nobody has
- * attested. The booking URL DOES default to configured, because the settings
- * column is seeded with a real link — so the partner-call step is live on a
- * handoff plan out of the box, and every pre-existing case below therefore
- * exercises the change rather than tiptoeing around it.
+ * The gate inputs. DEFAULTS ARE THE PRODUCTION-TODAY POSTURE: the Discord
+ * MEMBERSHIP check is unconfigured everywhere (no DISCORD_BOT_TOKEN +
+ * DISCORD_COMMUNITY_GUILD_ID pair on any deployment) and nobody has attested.
+ * The booking URL DOES default to configured, because the settings column is
+ * seeded with a real link — so the partner-call step is live on a handoff plan
+ * out of the box, and every pre-existing case below therefore exercises the
+ * change rather than tiptoeing around it.
+ *
+ * ⚠️ `discordJoined` IS GUILD MEMBERSHIP, NOT THE OAUTH LINK (2026-08-14).
+ * `discordUserId` is still seeded because the partner-call half reads the same
+ * row, but it no longer has any bearing on the Discord step: a creator can
+ * hold a linked Discord id and not be in the server.
  */
 function seedGates(over: {
   discordConfigured?: boolean;
+  discordJoined?: boolean;
+  discordChannels?: "ready" | "pending" | "failed" | "unavailable" | "unknown";
   discordUserId?: string | null;
   partnerCallBookedAt?: Date | null;
   bookingUrl?: string | null;
 } = {}) {
-  mocks.isDiscordLinkConfigured.mockReturnValue(over.discordConfigured ?? false);
+  const configured = over.discordConfigured ?? false;
+  const joined = over.discordJoined ?? false;
+  mocks.isDiscordJoinConfigured.mockReturnValue(configured);
+  mocks.assertCreatorDiscordJoin.mockResolvedValue({
+    allowed: joined,
+    reason: joined ? "member" : configured ? "not_linked" : "not_configured",
+    message: "seeded",
+    joinUrl: "https://discord.gg/seeded",
+    actionLabel: joined ? "Open Discord" : "Connect Discord",
+    userActionable: !joined && configured,
+    channels: joined ? (over.discordChannels ?? "ready") : "unknown",
+    channelMessage: joined ? "seeded channels" : null,
+  });
   mocks.prisma.user.findUnique.mockResolvedValue({
     discordUserId: over.discordUserId ?? null,
     partnerCallBookedAt: over.partnerCallBookedAt ?? null,
@@ -310,27 +338,52 @@ describe("the 2026-08-08 gates, wired end to end through the loader", () => {
   });
 
   it("DISCORD UNCONFIGURED (production today) → the step is skipped, nobody is held", async () => {
-    // isDiscordLinkConfigured() reads process.env, and NO environment sets
-    // DISCORD_CLIENT_ID as this ships. That must produce an ABSENT step, not a
-    // blocked one.
+    // isDiscordJoinConfigured() reads process.env, and NO deployment sets both
+    // DISCORD_BOT_TOKEN and DISCORD_COMMUNITY_GUILD_ID as this ships. That must
+    // produce an ABSENT step, not a blocked one.
     seedGates({ discordConfigured: false });
     const roadmap = await getCreatorOnboardingRoadmap(USER_ID);
     expect(roadmap.steps.find((s) => s.id === "discord")?.skipped).toBe(true);
     expect(roadmap.nextStep?.id).not.toBe("discord");
   });
 
-  it("DISCORD CONFIGURED + unlinked → the step is live and becomes the next thing to do", async () => {
-    seedGates({ discordConfigured: true, discordUserId: null });
+  it("DISCORD CONFIGURED + not joined → the step is live, optional, and never the next thing", async () => {
+    seedGates({ discordConfigured: true, discordJoined: false });
     const roadmap = await getCreatorOnboardingRoadmap(USER_ID);
     const step = roadmap.steps.find((s) => s.id === "discord");
     expect(step?.skipped).toBe(false);
     expect(step?.completed).toBe(false);
+    expect(step?.optional).toBe(true);
+    expect(roadmap.nextStep?.id).not.toBe("discord");
   });
 
-  it("DISCORD CONFIGURED + linked → complete", async () => {
-    seedGates({ discordConfigured: true, discordUserId: "123456789012345678" });
+  it("DISCORD CONFIGURED + JOINED THE GUILD → complete", async () => {
+    seedGates({ discordConfigured: true, discordJoined: true });
     const roadmap = await getCreatorOnboardingRoadmap(USER_ID);
     expect(roadmap.steps.find((s) => s.id === "discord")?.completed).toBe(true);
+  });
+
+  it("a LINKED-but-not-joined creator does NOT complete the step", async () => {
+    // The 2026-08-14 fix, asserted at the SERVER boundary: holding a Discord
+    // id (the OAuth identify handshake finished) is not being in the server,
+    // and the step promises channels that only exist for a member.
+    seedGates({
+      discordConfigured: true,
+      discordJoined: false,
+      discordUserId: "123456789012345678",
+    });
+    const roadmap = await getCreatorOnboardingRoadmap(USER_ID);
+    expect(roadmap.steps.find((s) => s.id === "discord")?.completed).toBe(false);
+  });
+
+  it("carries the gate through to roadmap.discord so the surface needs no second fetch", async () => {
+    seedGates({ discordConfigured: true, discordJoined: true, discordChannels: "pending" });
+    const roadmap = await getCreatorOnboardingRoadmap(USER_ID);
+    expect(roadmap.discord?.allowed).toBe(true);
+    // The CHANNEL fact is separate from the MEMBERSHIP fact and must survive
+    // the trip: "you're in" while nothing was created is the exact silent
+    // success this feature exists to prevent.
+    expect(roadmap.discord?.channels).toBe("pending");
   });
 
   it("PRO with a BOOSTED campaign, no accounts, no attestation → the partner call is live and unmet", async () => {

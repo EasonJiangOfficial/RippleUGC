@@ -8,7 +8,10 @@ import {
   requiresDriveForPlan,
   type CreatorOnboardingRoadmap,
 } from "@/lib/creator/onboarding-roadmap-shared";
-import { isDiscordLinkConfigured } from "@/lib/discord/community-config";
+import {
+  assertCreatorDiscordJoin,
+  isDiscordJoinConfigured,
+} from "@/lib/discord/creator-join-gate";
 import { getPartnerCallBookingUrl } from "@/lib/site-settings";
 import { resolvePartnerCallState } from "@/lib/creator/partner-call";
 import { BOOSTED_CAMPAIGN_WHERE } from "@/lib/plan/boosted-campaigns";
@@ -31,6 +34,7 @@ export async function loadCreatorOnboardingSignals(userId: string) {
     publishedPostCount,
     onboardingUser,
     partnerCallBookingUrl,
+    discordJoin,
   ] =
     await Promise.all([
       prisma.campaign.count({ where: { userId, archivedAt: null } }),
@@ -131,6 +135,13 @@ export async function loadCreatorOnboardingSignals(userId: string) {
       // in practice. Null (unset/blank/non-http) ⇒ the partner-call step is
       // skipped, never blocked.
       getPartnerCallBookingUrl(),
+      // ⚠️ NEVER THROWS and never 500s this loader — see
+      // `assertCreatorDiscordJoin`'s own catch. It is memoised per process
+      // (5 min on a confirmed member, 45 s on "not in the guild") by
+      // lib/discord/membership.ts, and an UNLINKED creator — the common case —
+      // short-circuits with NO network call at all, so this adds nothing to
+      // the hot path for the creators who have not started the flow.
+      assertCreatorDiscordJoin(userId),
     ]);
 
   const partnerCall = resolvePartnerCallState({
@@ -152,11 +163,20 @@ export async function loadCreatorOnboardingSignals(userId: string) {
     plannedPostCount,
     publishedPostCount,
     requiresDrive,
-    // ⚠️ Reads process.env, NOT the database. False on every environment today
-    // (no DISCORD_CLIENT_ID), which is exactly the state that must SKIP the
-    // Discord step rather than block on it.
-    discordLinkConfigured: isDiscordLinkConfigured(),
-    discordLinked: onboardingUser?.discordUserId != null,
+    // ⚠️ MEMBERSHIP CONFIG, reading process.env, NOT the database. Re-keyed
+    // 2026-08-14 from `isDiscordLinkConfigured()` (DISCORD_CLIENT_ID +
+    // NEXTAUTH_SECRET), which answered a different question — see
+    // `isDiscordJoinConfigured`. Still false on every environment that has not
+    // set DISCORD_BOT_TOKEN + DISCORD_COMMUNITY_GUILD_ID, which is exactly the
+    // state that must SKIP the Discord step rather than show one nobody can
+    // complete.
+    discordJoinConfigured: isDiscordJoinConfigured(),
+    // ⚠️ CONFIRMED GUILD MEMBERSHIP, not `User.discordUserId != null`. Linking
+    // is a prerequisite for checking, never the answer: the old signal ticked
+    // the step for a creator who finished Discord's consent screen and never
+    // entered the server, while the step's own copy promised them a channel.
+    discordJoined: discordJoin.allowed,
+    discord: discordJoin,
     partnerCallRequired: partnerCall.required,
     partnerCallSatisfied: partnerCall.satisfied,
     effectivePlan: plan,

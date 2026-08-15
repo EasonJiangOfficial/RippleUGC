@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { Map, ArrowRight, CheckCircle2, Circle } from "lucide-react";
 import { RoadmapJourneyTrack } from "@/components/community/RoadmapJourneyTrack";
+import { DiscordJoinValuePanel } from "@/components/discord/DiscordJoinValuePanel";
 import { useCreatorOnboardingRoadmap } from "./useCreatorOnboardingRoadmap";
 import { withSpotlight } from "@/lib/spotlight";
 import type { CreatorOnboardingStep, CreatorOnboardingStepId } from "@/lib/creator/onboarding-roadmap-shared";
@@ -73,7 +74,25 @@ export function CreatorOnboardingRoadmapCard({
 
   if (loading || !roadmap) return null;
 
+  // "Complete" = every REQUIRED step is done. Optional steps are excluded from
+  // done/total by the builder, so this is unchanged for them by construction.
   const complete = roadmap.done >= roadmap.total;
+
+  // ⚠️ AN OUTSTANDING OPTIONAL STEP KEEPS THE CARD ALIVE (2026-08-14).
+  // Without this, making the Discord step optional would have DELETED the only
+  // in-app place a creator is ever asked to join: excluding it from
+  // done/total means a creator who finishes the four required steps hits
+  // `done >= total` immediately, and the card — the surface that carries the
+  // Discord row — returns null with that row still outstanding. The step would
+  // have been "encouraged" by a prompt nobody could see.
+  const outstandingOptional = roadmap.steps.some(
+    (s) => s.optional === true && !s.skipped && !s.completed,
+  );
+
+  // The Discord row, when it applies to this creator at all. `skipped` means
+  // the membership check is unconfigured on this deployment, in which case
+  // there is nothing to join and the panel must not appear.
+  const discordStep = roadmap.steps.find((s) => s.id === "discord" && !s.skipped) ?? null;
 
   // Self-hide ONLY when the checklist is actually finished.
   //
@@ -98,7 +117,7 @@ export function CreatorOnboardingRoadmapCard({
   // with "Connect your accounts" and "Publish your first video" still to do.
   //
   // `compact` now means what its name says: render denser, not disappear.
-  if (complete && !alwaysShow) return null;
+  if (complete && !outstandingOptional && !alwaysShow) return null;
 
   return (
     <div className="rounded-2xl surface-card p-5">
@@ -112,34 +131,84 @@ export function CreatorOnboardingRoadmapCard({
 
       <RoadmapJourneyTrack trail={roadmap.trail} />
 
-      {complete ? (
+      {complete && (
         <p className="mt-4 text-sm font-medium text-[var(--color-success)]">You&apos;re all set: full dashboard unlocked.</p>
-      ) : (
+      )}
+
+      {/* The list renders while there is required work OUTSTANDING, and also
+          once everything required is done but an optional step is not — in
+          which case it narrows to just that step, under the "all set" line.
+          A finished creator sees "you're all set" plus one thing they may
+          still want, never a checklist that reads as unfinished. */}
+      {(!complete || outstandingOptional) && (
         <ul className="mt-4 space-y-2">
-          {roadmap.steps.filter((s) => !s.skipped).map((step) => (
-            <li key={step.id} className="flex items-start gap-2 text-sm">
+          {roadmap.steps.filter((s) => !s.skipped && (!complete || s.optional === true)).map((step) => (
+            <li
+              key={step.id}
+              data-testid={`onboarding-step-${step.id}`}
+              data-optional={step.optional === true ? "true" : undefined}
+              className="flex items-start gap-2 text-sm"
+            >
               {step.completed ? (
                 <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-[var(--color-success)]" />
               ) : (
                 <Circle className="mt-0.5 h-4 w-4 shrink-0 text-themed-dim" />
               )}
               <div className="min-w-0 flex-1">
-                <p className={step.completed ? "text-themed-dim line-through" : "text-themed"}>{step.title}</p>
+                <p className={step.completed ? "text-themed-dim line-through" : "text-themed"}>
+                  {step.title}
+                  {/* An optional step is LABELLED, not just quietly excluded
+                      from the count. A creator who sees an unticked row next to
+                      "100%" and no explanation reads the checklist as broken.
+                      Typographic status per the V2 spec: micro mono caps, no
+                      pill, no colour carrying the meaning on its own. */}
+                  {step.optional === true && (
+                    <span className="ml-2 font-mono text-micro uppercase text-themed-dim">
+                      Optional
+                    </span>
+                  )}
+                </p>
                 {!step.completed && !compact && (
                   <p className="text-xs text-themed-muted">{step.description}</p>
                 )}
               </div>
-              {!step.completed && roadmap.nextStep?.id === step.id && (
+              {/* An optional step is never `nextStep` (by construction — see
+                  buildCreatorOnboardingRoadmap), so it needs its OWN permanent
+                  affordance or it would render as dead text nobody could act
+                  on. Required steps keep the original "only the next one gets a
+                  link" rule, which is what makes the checklist feel like one
+                  thing to do rather than six. */}
+              {!step.completed && (step.optional === true || roadmap.nextStep?.id === step.id) && (
                 <Link
                   href={ctaHref(step)}
                   className="shrink-0 text-xs font-medium text-[var(--color-primary)] hover:opacity-80"
                 >
-                  Start
+                  {step.optional === true ? "Join" : "Start"}
                 </Link>
               )}
             </li>
           ))}
         </ul>
+      )}
+
+      {/* ── THE JOIN STEP'S ARGUMENT, IN PLACE ──────────────────────────────
+          Rendered HERE rather than only behind the step's /settings link,
+          because an OPTIONAL step has to earn its click: a one-line row that
+          links away is how "encouraged" quietly becomes "ignored". The panel
+          carries its own Connect / Join CTA, so the creator never has to leave
+          this surface to act on it.
+
+          Only when the panel can say something TRUE — `roadmap.discord` is
+          resolved server-side and is absent on a fixture or a stale client, and
+          an absent gate must render nothing rather than a guessed state.
+
+          Suppressed in `compact` mode: that placement is a dense sidebar
+          summary, where a four-row panel would dominate the four steps it is
+          meant to sit beside. */}
+      {!compact && discordStep && !discordStep.completed && (
+        <div className="mt-4">
+          <DiscordJoinValuePanel gate={roadmap.discord ?? null} />
+        </div>
       )}
 
       {roadmap.nextStep && !complete && (

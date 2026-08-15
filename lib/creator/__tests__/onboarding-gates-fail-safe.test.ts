@@ -71,8 +71,8 @@ describe("UNCONFIGURED DISCORD MUST NOT BLOCK ANYTHING", () => {
   it("the discord step is SKIPPED when the link is not configured", () => {
     const r = buildCreatorOnboardingRoadmap({
       ...newCreator,
-      discordLinkConfigured: false,
-      discordLinked: false,
+      discordJoinConfigured: false,
+      discordJoined: false,
     });
     const step = r.steps.find((s) => s.id === "discord");
     expect(step?.skipped).toBe(true);
@@ -83,7 +83,7 @@ describe("UNCONFIGURED DISCORD MUST NOT BLOCK ANYTHING", () => {
   });
 
   it("an unconfigured deployment leaves nextStep exactly where it was: campaign", () => {
-    const r = buildCreatorOnboardingRoadmap({ ...newCreator, discordLinkConfigured: false });
+    const r = buildCreatorOnboardingRoadmap({ ...newCreator, discordJoinConfigured: false });
     expect(r.nextStep?.id).toBe("campaign");
   });
 
@@ -93,7 +93,7 @@ describe("UNCONFIGURED DISCORD MUST NOT BLOCK ANYTHING", () => {
     const absent = buildCreatorOnboardingRoadmap(newCreator);
     const explicit = buildCreatorOnboardingRoadmap({
       ...newCreator,
-      discordLinkConfigured: false,
+      discordJoinConfigured: false,
       partnerCallRequired: false,
     });
     expect(absent.total).toBe(explicit.total);
@@ -118,8 +118,8 @@ describe("UNCONFIGURED DISCORD MUST NOT BLOCK ANYTHING", () => {
       accountCount: 1,
       plannedPostCount: 1,
       publishedPostCount: 1,
-      discordLinkConfigured: true,
-      discordLinked: false,
+      discordJoinConfigured: true,
+      discordJoined: false,
     }).steps;
 
     for (const href of GATED_ROUTES) {
@@ -128,27 +128,68 @@ describe("UNCONFIGURED DISCORD MUST NOT BLOCK ANYTHING", () => {
     }
   });
 
-  it("a configured-and-unlinked creator IS still shown the step (it prompts, it just does not wall)", () => {
+  it("a configured-and-unjoined creator IS still shown the step (it prompts, it just does not wall)", () => {
     const r = buildCreatorOnboardingRoadmap({
       ...newCreator,
-      discordLinkConfigured: true,
-      discordLinked: false,
+      discordJoinConfigured: true,
+      discordJoined: false,
     });
     const step = r.steps.find((s) => s.id === "discord");
     expect(step?.skipped).toBe(false);
     expect(step?.completed).toBe(false);
-    expect(r.nextStep?.id).toBe("discord");
-    expect(r.total).toBe(5);
+
+    // ⚠️ RE-KEYED 2026-08-14. This used to assert `nextStep?.id === "discord"`
+    // and `total === 5`. The step is now `optional: true` — ENCOURAGED, not
+    // required — so it is shown but is neither countable nor eligible to be
+    // the next thing. It is deliberately unticked NEXT TO the same four-step
+    // total an un-Discorded deployment shows.
+    expect(step?.optional).toBe(true);
+    expect(r.nextStep?.id).toBe("campaign");
+    expect(r.total).toBe(4);
+    // Still RENDERED, which is what separates optional from skipped.
+    expect(r.steps.filter((s) => !s.skipped).some((s) => s.id === "discord")).toBe(true);
   });
 
-  it("linking completes it", () => {
+  it("a creator who never joins still reaches 100% — an optional step cannot strand the checklist", () => {
+    // The card's ONLY exit condition is `done >= total`. If the optional step
+    // counted, a creator who declines Discord would sit at 4/5 forever on a
+    // checklist that can never finish, which is how a checklist gets ignored.
     const r = buildCreatorOnboardingRoadmap({
       ...newCreator,
-      discordLinkConfigured: true,
-      discordLinked: true,
+      campaignCount: 1,
+      accountCount: 1,
+      plannedPostCount: 1,
+      publishedPostCount: 1,
+      discordJoinConfigured: true,
+      discordJoined: false,
     });
-    expect(r.steps.find((s) => s.id === "discord")?.completed).toBe(true);
-    expect(r.nextStep?.id).toBe("campaign");
+    expect(r.pct).toBe(100);
+    expect(r.done).toBe(r.total);
+    expect(r.nextStep).toBeNull();
+  });
+
+  it("JOINING THE GUILD completes it — linking the OAuth account alone does not", () => {
+    // The 2026-08-14 fix. `discordJoined` is confirmed guild membership
+    // (`assertCreatorDiscordJoin(...).allowed`), NOT `User.discordUserId !=
+    // null`. A creator could finish Discord's consent screen and never enter
+    // the server; the step's own copy promises them private channels, which
+    // only exist for a MEMBER.
+    const joined = buildCreatorOnboardingRoadmap({
+      ...newCreator,
+      discordJoinConfigured: true,
+      discordJoined: true,
+    });
+    expect(joined.steps.find((s) => s.id === "discord")?.completed).toBe(true);
+
+    // The retired signal is accepted and IGNORED: passing it must not tick the
+    // step, or the old lie comes back through a stale caller.
+    const linkedOnly = buildCreatorOnboardingRoadmap({
+      ...newCreator,
+      discordJoinConfigured: true,
+      discordLinked: true,
+      discordLinkConfigured: true,
+    });
+    expect(linkedOnly.steps.find((s) => s.id === "discord")?.completed).toBe(false);
   });
 });
 
@@ -254,8 +295,8 @@ describe("NEITHER new step changes focusMode", () => {
     expect(
       buildCreatorOnboardingRoadmap({
         ...planDone,
-        discordLinkConfigured: true,
-        discordLinked: false,
+        discordJoinConfigured: true,
+        discordJoined: false,
         partnerCallRequired: true,
         partnerCallSatisfied: false,
       }).focusMode,
@@ -266,8 +307,8 @@ describe("NEITHER new step changes focusMode", () => {
     expect(
       buildCreatorOnboardingRoadmap({
         ...planNotDone,
-        discordLinkConfigured: true,
-        discordLinked: true,
+        discordJoinConfigured: true,
+        discordJoined: true,
         partnerCallRequired: true,
         partnerCallSatisfied: true,
       }).focusMode,

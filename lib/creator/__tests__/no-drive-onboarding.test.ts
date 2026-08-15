@@ -220,7 +220,7 @@ describe("NAV_RULES cannot reference a step that does not exist", () => {
 
   const realStepIds = new Set<string>(
     buildCreatorOnboardingRoadmap(
-      signals({ discordLinkConfigured: true, partnerCallRequired: true }),
+      signals({ discordJoinConfigured: true, partnerCallRequired: true }),
       "PRO",
     ).steps.map((s) => s.id),
   );

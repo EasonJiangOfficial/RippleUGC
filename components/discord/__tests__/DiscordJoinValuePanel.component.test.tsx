@@ -1,0 +1,221 @@
+// @vitest-environment jsdom
+/**
+ * DiscordJoinValuePanel — the creator join step's argument, and its status.
+ *
+ * ═══ THE ONE FAILURE THIS FILE EXISTS TO PREVENT ═══════════════════════════
+ * Telling a creator "you're in, your channels are open" when no channel was
+ * created. Membership and provisioning are two separate facts with two separate
+ * failure modes, and this panel is the only place they are rendered together,
+ * so every combination is asserted rather than assumed.
+ *
+ * The status is also asserted as TEXT, not as a colour. The V2 spec's status
+ * treatment is a 7px square dot plus a micro mono caps label; the label is what
+ * carries the meaning, and a reader who cannot distinguish the dot colours must
+ * still get the state.
+ */
+import { describe, it, expect, afterEach } from "vitest";
+import { render, screen, cleanup } from "@testing-library/react";
+import {
+  DiscordJoinValuePanel,
+  resolveJoinStatus,
+} from "@/components/discord/DiscordJoinValuePanel";
+import type { CreatorDiscordJoinGateView } from "@/lib/creator/onboarding-roadmap-shared";
+
+const INVITE = "https://discord.gg/example";
+
+function gate(over: Partial<CreatorDiscordJoinGateView>): CreatorDiscordJoinGateView {
+  return {
+    allowed: false,
+    reason: "not_in_guild",
+    message: "Join the Ripple Discord with the account you connected.",
+    joinUrl: INVITE,
+    actionLabel: "Join the Discord",
+    userActionable: true,
+    channels: "unknown",
+    channelMessage: null,
+    ...over,
+  };
+}
+
+afterEach(cleanup);
+
+// ───────────────────────────────────────────────────────────────────────────
+describe("resolveJoinStatus — membership first, then the channels", () => {
+  it("a joined creator with both channels reads CHANNELS OPEN", () => {
+    const s = resolveJoinStatus(
+      gate({ allowed: true, reason: "member", channels: "ready", channelMessage: "open" }),
+    );
+    expect(s.label).toBe("Channels open");
+    expect(s.tone).toBe("success");
+  });
+
+  it("a joined creator whose channels are still coming reads OPENING, not OPEN", () => {
+    // The reconciler runs every ten minutes, so this window is normal, not an
+    // error — but it is emphatically not "done".
+    const s = resolveJoinStatus(
+      gate({ allowed: true, reason: "member", channels: "pending", channelMessage: "soon" }),
+    );
+    expect(s.label).toBe("Opening channels");
+    expect(s.label).not.toBe("Channels open");
+  });
+
+  it("a joined creator whose provisioning FAILED reads COULD NOT OPEN, never success", () => {
+    const s = resolveJoinStatus(
+      gate({ allowed: true, reason: "member", channels: "failed", channelMessage: "nope" }),
+    );
+    expect(s.label).toBe("Could not open");
+    expect(s.tone).toBe("danger");
+  });
+
+  it("a deployment that cannot provision at all says so instead of promising forever", () => {
+    // The half-configured state: bot token + guild id set (membership works)
+    // but no DISCORD_COMMUNITY_STAFF_ROLE_IDS, so the sweep is a permanent
+    // no-op. "Opening your channels" here would never come true.
+    const s = resolveJoinStatus(
+      gate({ allowed: true, reason: "member", channels: "unavailable", channelMessage: "off" }),
+    );
+    expect(s.label).toBe("Channels not enabled");
+    expect(s.tone).toBe("warning");
+  });
+
+  it("a joined creator with an UNKNOWN channel state reports the membership only", () => {
+    const s = resolveJoinStatus(
+      gate({ allowed: true, reason: "member", channels: "unknown", channelMessage: null }),
+    );
+    expect(s.label).toBe("Joined");
+    // It must not invent a channel it knows nothing about.
+    expect(s.label).not.toMatch(/channel/i);
+  });
+
+  it("NEVER SAYS 'NOT JOINED' WHEN WE SIMPLY COULD NOT CHECK", () => {
+    // `userActionable` is the branch, not `reason`. A missing bot token, a 429
+    // and a Discord outage are ours, and accusing a creator who IS in the
+    // server is the failure this whole lane was built to remove.
+    for (const reason of ["bot_misconfigured", "rate_limited", "unreachable"]) {
+      const s = resolveJoinStatus(gate({ allowed: false, reason, userActionable: false }));
+      expect(s.label, reason).toBe("Cannot check");
+      expect(s.label, reason).not.toBe("Not joined");
+    }
+  });
+
+  it("an unconfigured deployment reads NOT ENABLED, which is about us, not them", () => {
+    const s = resolveJoinStatus(
+      gate({ allowed: false, reason: "not_configured", userActionable: false }),
+    );
+    expect(s.label).toBe("Not enabled");
+  });
+
+  it("the two outcomes a creator can fix read NOT JOINED", () => {
+    for (const reason of ["not_linked", "not_in_guild"]) {
+      const s = resolveJoinStatus(gate({ allowed: false, reason, userActionable: true }));
+      expect(s.label, reason).toBe("Not joined");
+    }
+  });
+
+  it("every label is distinct — the state is legible from the word alone", () => {
+    const labels = [
+      resolveJoinStatus(gate({ allowed: true, reason: "member", channels: "ready" })).label,
+      resolveJoinStatus(gate({ allowed: true, reason: "member", channels: "pending" })).label,
+      resolveJoinStatus(gate({ allowed: true, reason: "member", channels: "failed" })).label,
+      resolveJoinStatus(gate({ allowed: true, reason: "member", channels: "unavailable" })).label,
+      resolveJoinStatus(gate({ allowed: true, reason: "member", channels: "unknown" })).label,
+      resolveJoinStatus(gate({ allowed: false, reason: "not_in_guild", userActionable: true })).label,
+      resolveJoinStatus(gate({ allowed: false, reason: "unreachable", userActionable: false })).label,
+      resolveJoinStatus(gate({ allowed: false, reason: "not_configured", userActionable: false })).label,
+    ];
+    expect(new Set(labels).size).toBe(labels.length);
+  });
+});
+
+// ───────────────────────────────────────────────────────────────────────────
+describe("DiscordJoinValuePanel — what it renders", () => {
+  it("renders NOTHING when the gate is unresolved — it never guesses a state", () => {
+    const { container } = render(<DiscordJoinValuePanel gate={null} />);
+    expect(container.firstChild).toBeNull();
+  });
+
+  it("makes the VALUE obvious before it asks for anything", () => {
+    render(<DiscordJoinValuePanel gate={gate({})} />);
+    // Both channels, named, with what each is for.
+    expect(screen.getByText("Support")).toBeTruthy();
+    expect(screen.getByText("Editing")).toBeTruthy();
+    expect(screen.getByText(/only you and the ripple team can see it/i)).toBeTruthy();
+  });
+
+  it("shows the argument even when provisioning FAILED — they should know what is missing", () => {
+    render(
+      <DiscordJoinValuePanel
+        gate={gate({ allowed: true, reason: "member", channels: "failed", channelMessage: "we could not open them" })}
+      />,
+    );
+    expect(screen.getByText("Support")).toBeTruthy();
+    expect(screen.getByText("we could not open them")).toBeTruthy();
+  });
+
+  it("exposes the membership AND channel state as data attributes for the surface", () => {
+    render(
+      <DiscordJoinValuePanel
+        gate={gate({ allowed: true, reason: "member", channels: "pending", channelMessage: "soon" })}
+      />,
+    );
+    const panel = screen.getByTestId("discord-join-value-panel");
+    expect(panel.getAttribute("data-channels")).toBe("pending");
+    expect(panel.getAttribute("data-reason")).toBe("member");
+    expect(panel.getAttribute("data-status")).toBe("Opening channels");
+  });
+
+  it("offers the way forward ONLY while the gate is closed", () => {
+    const { rerender } = render(<DiscordJoinValuePanel gate={gate({})} />);
+    expect(screen.queryByTestId("auto-edit-gate-notice")).toBeTruthy();
+
+    rerender(
+      <DiscordJoinValuePanel
+        gate={gate({ allowed: true, reason: "member", channels: "ready", channelMessage: "open" })}
+      />,
+    );
+    // A member with open channels has nothing left to do; a CTA here would be
+    // a button that accomplishes nothing.
+    expect(screen.queryByTestId("auto-edit-gate-notice")).toBeNull();
+  });
+
+  it("does NOT print the server's sentence twice when the gate is closed", () => {
+    // The blocked state's sentence IS `gate.message`, and the reused notice
+    // renders it verbatim alongside the one right CTA. Printing it above as
+    // well would say the same thing twice in two boxes.
+    const message = "Join the Ripple Discord with the account you connected.";
+    render(<DiscordJoinValuePanel gate={gate({ message })} />);
+    expect(screen.getAllByText(message)).toHaveLength(1);
+  });
+
+  it("sends a NOT-LINKED creator to the link route, not to the guild invite", () => {
+    // Inherited from the reused AutoEditGateNoticeBody, asserted here because
+    // this panel is a new entry point to it: the invite cannot fix "we do not
+    // know which Discord account is yours".
+    render(
+      <DiscordJoinValuePanel
+        gate={gate({ reason: "not_linked", actionLabel: "Connect Discord", userActionable: true })}
+      />,
+    );
+    const cta = screen.getByText("Connect Discord").closest("a");
+    expect(cta?.getAttribute("href")).toBe("/api/oauth/discord/link");
+    expect(cta?.getAttribute("href")).not.toBe(INVITE);
+  });
+
+  it("offers NO join/connect link when the block is ours to fix", () => {
+    render(
+      <DiscordJoinValuePanel
+        gate={gate({ reason: "bot_misconfigured", userActionable: false })}
+        onRetry={() => {}}
+      />,
+    );
+    expect(screen.queryByText("Join the Discord")).toBeNull();
+    expect(screen.getByText("Try again")).toBeTruthy();
+  });
+
+  it("uses no filled pill and keeps radius 0 on the frame (V2 spec)", () => {
+    render(<DiscordJoinValuePanel gate={gate({})} />);
+    const panel = screen.getByTestId("discord-join-value-panel");
+    expect(panel.className).not.toMatch(/rounded-full/);
+    expect(panel.className).not.toMatch(/rounded-(sm|md|lg|xl|2xl)/);
+  });
+});

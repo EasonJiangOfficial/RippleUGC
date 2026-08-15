@@ -219,8 +219,8 @@ describe("the 2026-08-08 gates and the redirect destination", () => {
       plannedPostCount: 1,
       publishedPostCount: 1,
       requiresDrive: true,
-      discordLinkConfigured: true,
-      discordLinked: false,
+      discordJoinConfigured: true,
+      discordJoined: false,
     });
     mockGetCreatorOnboardingRoadmap.mockResolvedValue(roadmap);
 
