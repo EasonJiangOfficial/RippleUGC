@@ -212,6 +212,14 @@ async function openPanel(opts: Parameters<typeof wireFetch>[0]) {
 
 const toggle = () => screen.queryByTestId("drive-premium-rail-toggle");
 const block = () => screen.queryByTestId("drive-premium-rail-toggle-block");
+/**
+ * The Drive-only scope note. The shared control's copy is written for ONE post
+ * ("Post this one...", "N credits total"), which is misleading on a FOLDER
+ * default that applies to every import and is charged for each one — so the
+ * note has to be there whenever the control is, and absent whenever it is not.
+ */
+const scopeNote = () =>
+  screen.queryByText(/default for every video this folder auto-posts/i);
 
 async function save() {
   fireEvent.click(screen.getByRole("button", { name: /Save Settings/ }));
@@ -234,6 +242,8 @@ describe("Drive auto-post — the folder's rail control", () => {
     await openPanel({ fulfilment: "BOOSTED" });
     await waitFor(() => expect(block()).not.toBeNull());
     expect(toggle()).toBeChecked();
+    // The price on the shared control reads as a one-off; this says otherwise.
+    expect(scopeNote()).not.toBeNull();
   });
 
   it("sends premiumRail: null when the creator never touched it", async () => {
@@ -267,6 +277,9 @@ describe("Drive auto-post — the folder's rail control", () => {
     });
     await screen.findByRole("button", { name: /Save Settings/ });
     expect(block()).toBeNull();
+    // ...and the note must go with it, or the panel advertises a rail we are
+    // deliberately not offering.
+    expect(scopeNote()).toBeNull();
   });
 
   it("renders NOTHING when this deployment's handoff Sheet is unconfigured", async () => {
@@ -276,5 +289,6 @@ describe("Drive auto-post — the folder's rail control", () => {
     });
     await screen.findByRole("button", { name: /Save Settings/ });
     expect(block()).toBeNull();
+    expect(scopeNote()).toBeNull();
   });
 });

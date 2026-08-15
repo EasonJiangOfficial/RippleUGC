@@ -29,6 +29,7 @@
 import { useState, useEffect, useCallback, useRef } from "react";
 import { PremiumRailControl } from "@/components/posts/composer/PremiumRailControl";
 import { usePremiumRailGate } from "@/components/posts/composer/use-premium-rail-gate";
+import { evaluatePremiumRailOffer } from "@/lib/plan/premium-rail";
 import { Button } from "@/components/ui/Button";
 import { Spinner } from "@/components/ui/Spinner";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
@@ -532,6 +533,18 @@ export function DriveAutoPostSettings({
           selectableDriveAccountIds.has(id),
         )
       : Array.from(driveSelectedAccounts);
+
+  /**
+   * ⛳ IS THE CONTROL ACTUALLY ON SCREEN? The SAME predicate the control calls
+   * internally, not a second rule — reused so the scope note below can never
+   * appear beneath a control that rendered nothing (an ineligible plan, an
+   * unconfigured Sheet), which would advertise a rail we are not offering.
+   */
+  const drivePremiumRailOffered = evaluatePremiumRailOffer(
+    drivePremiumRailGate,
+    driveAccountIdsToSave.length || 1,
+    driveCampaignBoosted,
+  ).offered;
   // Fallback mirrors the Campaign.dailyVideos column default (1), so an
   // unloaded/absent campaign displays the real default rather than a stale 3.
   const dailyTarget = driveCampaign?.dailyVideos ?? 1;
@@ -1537,6 +1550,24 @@ export function DriveAutoPostSettings({
                       platformCount={driveAccountIdsToSave.length || 1}
                       campaignBoosted={driveCampaignBoosted}
                     />
+
+                    {/* ⛳ SCOPE + RECURRENCE, because the shared control cannot
+                        say either. Its copy is written for ONE post ("Post this
+                        one...", "N credits total, taken when it's scheduled") —
+                        true on the two composer surfaces, and misleading here,
+                        where this is a FOLDER DEFAULT that applies to every
+                        video the folder imports and is charged again for each
+                        one. Left unsaid, the price on screen reads as a one-off.
+                        Added beside the control rather than changed inside it:
+                        the composer surfaces share that copy and are right. */}
+                    {drivePremiumRailOffered && (
+                      <p className="-mt-1 text-xs text-themed-dim">
+                        This is the default for every video this folder
+                        auto-posts, and each one is charged when it is
+                        scheduled. A planned post that already chose its own
+                        setting keeps it.
+                      </p>
+                    )}
 
                     {/* TikTok settings — folder-level defaults applied to every
                         TikTok video this folder auto-posts. Only shown when a
