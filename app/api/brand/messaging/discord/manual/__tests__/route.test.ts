@@ -23,6 +23,7 @@ const findUnique = vi.fn();
 const upsert = vi.fn();
 const deleteMany = vi.fn();
 const $transaction = vi.fn();
+const userFindUnique = vi.fn();
 vi.mock("@/lib/prisma", () => ({
   prisma: {
     campaignMessaging: {
@@ -32,6 +33,9 @@ vi.mock("@/lib/prisma", () => ({
     },
     creatorApprovalChannel: {
       deleteMany: (...a: unknown[]) => deleteMany(...a),
+    },
+    user: {
+      findUnique: (...a: unknown[]) => userFindUnique(...a),
     },
     $transaction: (...a: unknown[]) => $transaction(...a),
   },
@@ -72,6 +76,10 @@ import { GET, POST } from "../route";
 const GUILD = "123456789012345678";
 const CHANNEL = "987654321098765432";
 const BOT_TOKEN = "static-bot-token";
+/** The Discord snowflake that OWNS `GUILD`, and the caller's linked account. */
+const GUILD_OWNER_SNOWFLAKE = "555555555555555555";
+/** Somebody else's Discord account — an ordinary authenticated brand user. */
+const OUTSIDER_SNOWFLAKE = "666666666666666666";
 
 function postReq(body: unknown): NextRequest {
   return new NextRequest("https://app/api/brand/messaging/discord/manual", {
@@ -86,7 +94,7 @@ function mockDiscordHappy() {
   httpRequest.mockImplementation(async (url: unknown) => {
     const u = String(url);
     if (u === `https://discord.com/api/v10/guilds/${GUILD}`) {
-      return { id: GUILD, name: "My Guild" };
+      return { id: GUILD, name: "My Guild", owner_id: GUILD_OWNER_SNOWFLAKE };
     }
     if (u === `https://discord.com/api/v10/channels/${CHANNEL}`) {
       return { id: CHANNEL, guild_id: GUILD, type: 0, name: "general" };
@@ -110,6 +118,11 @@ beforeEach(() => {
     .mockReset()
     .mockImplementation((ops: unknown) => Promise.all(ops as Promise<unknown>[]));
   getOrCreateBrandCampaign.mockReset().mockResolvedValue({ id: "camp-brand-1" });
+  // The default world: the brand's Ripple login is linked to the Discord
+  // account that OWNS the guild they are pasting.
+  userFindUnique
+    .mockReset()
+    .mockResolvedValue({ discordUserId: GUILD_OWNER_SNOWFLAKE });
   httpRequest.mockReset();
   mockDiscordHappy();
 });
@@ -295,7 +308,8 @@ describe("POST /api/brand/messaging/discord/manual — Discord verification", ()
 
   it("422 when the channel belongs to a DIFFERENT guild", async () => {
     httpRequest.mockImplementation(async (url: unknown) => {
-      if (String(url).includes("/guilds/")) return { id: GUILD, name: "My Guild" };
+      if (String(url).includes("/guilds/"))
+        return { id: GUILD, name: "My Guild", owner_id: GUILD_OWNER_SNOWFLAKE };
       return { id: CHANNEL, guild_id: "111111111111111111", type: 0, name: "general" };
     });
     const res = await POST(postReq({ guildId: GUILD, defaultChannelId: CHANNEL }));
@@ -306,7 +320,8 @@ describe("POST /api/brand/messaging/discord/manual — Discord verification", ()
 
   it("422 when the channel isn't text-capable (e.g. voice, type 2)", async () => {
     httpRequest.mockImplementation(async (url: unknown) => {
-      if (String(url).includes("/guilds/")) return { id: GUILD, name: "My Guild" };
+      if (String(url).includes("/guilds/"))
+        return { id: GUILD, name: "My Guild", owner_id: GUILD_OWNER_SNOWFLAKE };
       return { id: CHANNEL, guild_id: GUILD, type: 2, name: "voice-chat" };
     });
     const res = await POST(postReq({ guildId: GUILD, defaultChannelId: CHANNEL }));
@@ -317,7 +332,8 @@ describe("POST /api/brand/messaging/discord/manual — Discord verification", ()
 
   it("accepts an announcement channel (type 5)", async () => {
     httpRequest.mockImplementation(async (url: unknown) => {
-      if (String(url).includes("/guilds/")) return { id: GUILD, name: "My Guild" };
+      if (String(url).includes("/guilds/"))
+        return { id: GUILD, name: "My Guild", owner_id: GUILD_OWNER_SNOWFLAKE };
       return { id: CHANNEL, guild_id: GUILD, type: 5, name: "announcements" };
     });
     const res = await POST(postReq({ guildId: GUILD, defaultChannelId: CHANNEL }));
@@ -327,7 +343,8 @@ describe("POST /api/brand/messaging/discord/manual — Discord verification", ()
 
   it("422 when the bot can't see the channel (404)", async () => {
     httpRequest.mockImplementation(async (url: unknown) => {
-      if (String(url).includes("/guilds/")) return { id: GUILD, name: "My Guild" };
+      if (String(url).includes("/guilds/"))
+        return { id: GUILD, name: "My Guild", owner_id: GUILD_OWNER_SNOWFLAKE };
       throw new MessagingApiError("Unknown Channel", 404);
     });
     const res = await POST(postReq({ guildId: GUILD, defaultChannelId: CHANNEL }));
@@ -338,7 +355,8 @@ describe("POST /api/brand/messaging/discord/manual — Discord verification", ()
 
   it("502 when Discord is unreachable for the channel check", async () => {
     httpRequest.mockImplementation(async (url: unknown) => {
-      if (String(url).includes("/guilds/")) return { id: GUILD, name: "My Guild" };
+      if (String(url).includes("/guilds/"))
+        return { id: GUILD, name: "My Guild", owner_id: GUILD_OWNER_SNOWFLAKE };
       throw new MessagingApiError("Request failed: timeout");
     });
     const res = await POST(postReq({ guildId: GUILD, defaultChannelId: CHANNEL }));
@@ -433,5 +451,80 @@ describe("POST /api/brand/messaging/discord/manual — persistence", () => {
     const body = await res.json();
     expect(body.error).toMatch(/save/i);
     expect(JSON.stringify(body)).not.toContain(BOT_TOKEN);
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════════════════
+/**
+ * ⛔ "THE BOT IS IN THAT SERVER" PROVES NOTHING ABOUT WHO OWNS IT.
+ *
+ * ONE static bot serves EVERY guild (see saveDiscordConnection's header), so
+ * `GET /guilds/{id}` answering 200 is true for every guild the bot has ever
+ * been invited to — including the Ripple community server itself. Anyone who
+ * can read a server id off Discord's UI could paste it here and take the
+ * binding. The consequence is not cosmetic: the binding is what
+ * lib/discord/commands/guild-org.ts reads to decide WHOSE roster a command
+ * writes to, and what lib/community/discord-digest.ts reads to decide which
+ * channel a creator's private digest is posted into.
+ *
+ * The proof that IS available from a bot token is `owner_id` on the guild
+ * object. So the caller must have linked the Discord account that owns the
+ * server. Cannot check ⇒ REFUSE (fail closed) — this decides whether one user
+ * may address another user's private channels.
+ */
+describe("⛔ pasting a server id is a CLAIM, and a claim must be proven", () => {
+  it("*** REFUSES a guild owned by somebody else (cross-tenant takeover) ***", async () => {
+    // An ordinary authenticated brand user, whose Discord account owns nothing.
+    userFindUnique.mockResolvedValue({ discordUserId: OUTSIDER_SNOWFLAKE });
+    const res = await POST(postReq({ guildId: GUILD }));
+    expect(res.status).toBe(403);
+    expect(upsert).not.toHaveBeenCalled();
+  });
+
+  it("*** REFUSES the RIPPLE community guild to a brand that does not own it ***", async () => {
+    // The worst case the audit named: claiming this binding makes every
+    // creator's private support/editor channel addressable by the claimant.
+    userFindUnique.mockResolvedValue({ discordUserId: OUTSIDER_SNOWFLAKE });
+    httpRequest.mockImplementation(async () => ({
+      id: GUILD,
+      name: "Ripple UGC",
+      owner_id: GUILD_OWNER_SNOWFLAKE,
+    }));
+    const res = await POST(postReq({ guildId: GUILD, defaultChannelId: CHANNEL }));
+    expect(res.status).toBe(403);
+    expect(upsert).not.toHaveBeenCalled();
+    expect($transaction).not.toHaveBeenCalled();
+  });
+
+  it("REFUSES when the caller has no linked Discord account (unverifiable ⇒ closed)", async () => {
+    userFindUnique.mockResolvedValue({ discordUserId: null });
+    const res = await POST(postReq({ guildId: GUILD }));
+    expect(res.status).toBe(403);
+    expect(upsert).not.toHaveBeenCalled();
+  });
+
+  it("REFUSES when Discord's guild object carries no owner_id to check against", async () => {
+    httpRequest.mockImplementation(async () => ({ id: GUILD, name: "My Guild" }));
+    const res = await POST(postReq({ guildId: GUILD }));
+    expect(res.status).toBe(403);
+    expect(upsert).not.toHaveBeenCalled();
+  });
+
+  it("409s when the guild is already bound to ANOTHER org (the DB unique index)", async () => {
+    upsert.mockRejectedValue(
+      Object.assign(new Error("Unique constraint failed on the fields: (`guildId`)"), {
+        code: "P2002",
+        meta: { target: ["guildId"] },
+      }),
+    );
+    const res = await POST(postReq({ guildId: GUILD }));
+    expect(res.status).toBe(409);
+    expect((await res.json()).error).toMatch(/already/i);
+  });
+
+  it("still lets the real owner connect their own server", async () => {
+    const res = await POST(postReq({ guildId: GUILD }));
+    expect(res.status).toBe(200);
+    expect(upsert).toHaveBeenCalled();
   });
 });
