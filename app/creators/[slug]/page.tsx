@@ -60,6 +60,12 @@ export default async function CreatorProfilePage({ params }: Params) {
       <nav className="border-b border-gray-200">
         <div className="mx-auto flex max-w-5xl items-center justify-between px-5 py-4">
           <Link href="/" aria-label="RippleUGC home">
+            {/* Black lockup, no dark: swap — this surface is `bg-white`, a raw
+                Tailwind literal with no dark variant, so it is white under `.dark`
+                too. NOTE this page is on the no-hardcoded-palette allowlist, i.e.
+                un-migrated DEBT rather than a decision: whoever converts it to
+                --background/--surface must give this logo the swap pair in the
+                same change, or it goes invisible in Night. */}
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img src="/logo-black.webp" alt="RippleUGC" className="h-7 w-auto" width={1353} height={341} />
           </Link>
