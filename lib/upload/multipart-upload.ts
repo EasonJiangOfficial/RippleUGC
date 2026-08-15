@@ -61,6 +61,88 @@ export function isUploadCancelled(err: unknown): boolean {
   return err instanceof UploadCancelledError || (err as { cancelled?: boolean })?.cancelled === true;
 }
 
+/**
+ * WHICH stage of an upload failed — the one fact a bare "Upload failed"
+ * throws away. Owner report 2026-08-14: a lesson-attachment upload failed with
+ * no status, no reason, and no next step, and the underlying cause (an
+ * unrelated compile break) turned out to be undiagnosable from that message
+ * alone. Every throw site in this module and in `lib/upload/lesson-upload.ts`
+ * now tags its `UploadError` with one of these, so a caller can tell "you
+ * don't have access" from "storage rejected the bytes" from "everything
+ * uploaded but we couldn't finish" — three failures that used to render
+ * identically.
+ */
+export type UploadFailurePhase =
+  | "auth" // our own API refused the request (401/403) — an access problem, not a generic failure
+  | "validation" // our own API rejected the request as invalid (400/413) — e.g. file too large/wrong type
+  | "presign" // getting (or renewing) permission to write to storage failed
+  | "storage" // the PUT of bytes to S3 itself failed, independent of our own API
+  | "complete" // every byte was sent, but assembling/finalizing the object failed
+  | "network" // our own API could not be reached at all — no response came back
+  | "unknown"; // genuinely cannot tell more than this — never guess past it
+
+/**
+ * Thrown by the upload machinery once a failure is classified. `message` is
+ * already the full, final sentence a caller should show verbatim — it names
+ * the phase, the status (when one exists), and the server's OWN error text
+ * rather than a generic label. Never carries a signed URL, credential, or
+ * token: those are bearer secrets and must never reach a log line or the
+ * screen.
+ */
+export class UploadError extends Error {
+  readonly phase: UploadFailurePhase;
+  readonly status?: number;
+  constructor(message: string, phase: UploadFailurePhase, status?: number) {
+    super(message);
+    this.name = "UploadError";
+    this.phase = phase;
+    this.status = status;
+  }
+}
+
+/**
+ * Read a failed API response's own error body and wrap it as an
+ * `UploadError` naming which phase failed and what status came back.
+ *
+ * 401/403 is ALWAYS reclassified to "auth" and 400/413 to "validation"
+ * regardless of the `phase` passed in — an access refusal or a rejected
+ * request reads the same at every call site (presign, create, sign, complete)
+ * and deserves one consistent message, not N phase-flavoured ones. Every
+ * other status keeps the caller's phase and is prefixed with `leadText` so
+ * "the presign call failed" and "the complete call failed" stay
+ * distinguishable even at the same HTTP status.
+ */
+export async function readApiError(
+  res: Response,
+  phase: Exclude<UploadFailurePhase, "auth" | "validation" | "network" | "unknown">,
+  leadText: string,
+): Promise<UploadError> {
+  const data = (await res.json().catch(() => ({}))) as { error?: unknown };
+  const serverMessage = typeof data.error === "string" ? data.error : "no reason given";
+  if (res.status === 401 || res.status === 403) {
+    return new UploadError(
+      `Access refused (${res.status}): ${serverMessage}. Sign in again or check your role.`,
+      "auth",
+      res.status,
+    );
+  }
+  if (res.status === 400 || res.status === 413) {
+    // The server already names the real cause (and, for a size cap, the
+    // actual limit) — passed through verbatim rather than wrapped, per the
+    // honesty rule: don't add words the server didn't say.
+    return new UploadError(serverMessage, "validation", res.status);
+  }
+  const retrySafe =
+    phase === "complete"
+      ? " Every byte reached storage; nothing was attached to the lesson, so it is safe to retry."
+      : "";
+  return new UploadError(
+    `${leadText} (${res.status}): ${serverMessage}.${retrySafe}`,
+    phase,
+    res.status,
+  );
+}
+
 /** The subset of `File` this module needs — keeps unit tests free of the DOM. */
 export type UploadableFile = {
   name: string;
@@ -171,12 +253,30 @@ export const xhrPut: PutWithProgress = ({ url, body, contentType, onProgress, si
         // the complete route falls back to S3's own ListParts in that case.
         resolve({ status: xhr.status, etag: xhr.getResponseHeader("ETag") });
       } else {
-        reject(new Error(`Upload failed (${xhr.status})`));
+        // This is STORAGE refusing the bytes, not our own API — S3 answers
+        // XML, not JSON, so there is no server message to surface here. Named
+        // honestly by category (expired link / CORS / blocked) rather than
+        // guessing which one, per the no-invented-cause rule.
+        reject(
+          new UploadError(
+            `Upload to storage failed (${xhr.status}). This can be an expired upload link, a storage/CORS problem, or the request being blocked - try again.`,
+            "storage",
+            xhr.status,
+          ),
+        );
       }
     });
     xhr.addEventListener("error", () => {
       cleanup();
-      reject(new Error("Upload failed"));
+      // No status at all reaches this event — a true network-level failure
+      // (connection dropped, DNS, offline), distinct from the non-2xx case
+      // above where storage at least answered.
+      reject(
+        new UploadError(
+          "Upload to storage failed: the connection was lost before it finished. Check your network and try again.",
+          "storage",
+        ),
+      );
     });
     xhr.addEventListener("abort", () => {
       cleanup();
@@ -225,9 +325,24 @@ export async function runMultipartUpload(
   { onProgress, onFinalizing, signal }: UploadOptions,
   deps: UploadDeps,
 ): Promise<void> {
-  /** Abort is MANDATORY on both cancel and unrecoverable error — the parts
-   *  already uploaded are billed by S3 until the upload is aborted. Wrapped so
-   *  a failing abort can never mask the original error. */
+  /**
+   * Abort is MANDATORY on both cancel and unrecoverable error — the parts
+   * already uploaded are billed by S3 until the upload is aborted. Wrapped so
+   * a failing abort can never mask the original error (or, now, ever reach
+   * the caller as an error at all — see below).
+   *
+   * NEVER AWAITED AT ITS CALL SITES, ON PURPOSE (Codex review, 2026-08-14:
+   * cancelling used to block on this). `session.abort()` is a real network
+   * round trip, and every call site below is on the path that rejects the
+   * user-facing promise — `await`ing it there meant a cancel (or a genuine
+   * failure) did not resolve until cleanup finished, so an unresponsive
+   * `/abort` endpoint made the CANCEL BUTTON feel hung, which is the exact
+   * regression #1215 fixed. Cleanup is best-effort and must never be a
+   * blocker: fired here, left to finish on its own, and its own internal
+   * catch (and `lesson-upload.ts`'s `abortOrphanedUpload`) is what logs a
+   * failure so a leak is still visible without ever surfacing to the user —
+   * from their point of view the cancel already succeeded.
+   */
   const abort = async () => {
     try {
       await session.abort();
@@ -241,7 +356,7 @@ export async function runMultipartUpload(
   // without aborting would strand a created upload holding no parts but a live
   // uploadId.
   if (signal?.aborted) {
-    await abort();
+    void abort();
     throw new UploadCancelledError();
   }
 
@@ -267,7 +382,10 @@ export async function runMultipartUpload(
 
     const sign = session.signParts;
     if (!sign) {
-      throw new Error(`Upload part ${partNumber} has no signed URL`);
+      throw new UploadError(
+        `Could not upload part ${partNumber}: no signed URL for it and this session cannot mint more.`,
+        "presign",
+      );
     }
 
     const from = batchStartFor(partNumber);
@@ -289,7 +407,10 @@ export async function runMultipartUpload(
 
     const url = signedByPart.get(partNumber);
     if (!url) {
-      throw new Error(`Server did not return a signed URL for part ${partNumber}`);
+      throw new UploadError(
+        `Could not upload part ${partNumber}: the server's signing response did not include it.`,
+        "presign",
+      );
     }
     return url;
   };
@@ -375,12 +496,12 @@ export async function runMultipartUpload(
       Array.from({ length: Math.min(MAX_CONCURRENT_PARTS, plan.length) }, () => worker()),
     );
   } catch (err) {
-    await abort();
+    void abort();
     throw err;
   }
 
   if (signal?.aborted) {
-    await abort();
+    void abort();
     throw new UploadCancelledError();
   }
 
@@ -406,7 +527,7 @@ export async function runMultipartUpload(
     // assembled but the parts still bill. The complete route aborts on its own
     // failures, but a network error never reaches that path — abort from here
     // too. Abort is idempotent, so doing it twice is harmless.
-    await abort();
+    void abort();
     if (signal?.aborted || (err as { name?: string })?.name === "AbortError") {
       throw new UploadCancelledError();
     }
@@ -421,7 +542,7 @@ export async function runMultipartUpload(
   // indefinitely with nothing pointing at it, and the bucket's
   // incomplete-upload lifecycle rule would never reap it.
   if (signal?.aborted) {
-    await abort();
+    void abort();
     throw new UploadCancelledError();
   }
 
