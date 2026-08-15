@@ -145,7 +145,17 @@ describe("drive-watch poller — survives plan lapse (#78 seam)", () => {
     expect(logged).toContain("[reason: plan-lapsed]");
   });
 
-  it("imports for an ACTIVE-trial owner and an ULTRA owner (both effective PRO+)", () => {
+  // ── INVERTED 2026-08-14 ──────────────────────────────────────────────────
+  // This case used to assert "imports for an ACTIVE-trial owner and an ULTRA
+  // owner (both effective PRO+)". The owner has since ruled the trial is
+  // "5 videos with auto-posting, auto-warmup and auto-editing" — NOT the
+  // PRO/MAX feature set — so Drive batch import (a PRO-tier FEATURE, not one
+  // of those three) must no longer run for a trial-funded owner even though
+  // its effective plan still reads MAX. The ULTRA owner is unaffected: it has
+  // no trial (`trialEndsAt: null`) so `isTrialFunded` is false, and it keeps
+  // importing exactly as before — this test now proves the split rather than
+  // the parity.
+  it("imports for the ULTRA owner but SKIPS the ACTIVE-trial owner as trial-not-entitled", () => {
     const folders: FolderRow[] = [
       {
         id: "f-trial",
@@ -166,9 +176,17 @@ describe("drive-watch poller — survives plan lapse (#78 seam)", () => {
     const onImport = vi.fn();
     const result = runPollTick(folders, warn, onImport);
 
-    expect(result.imported).toEqual(["f-trial", "f-ultra"]);
-    expect(result.skipped).toEqual([]);
-    expect(warn).not.toHaveBeenCalled();
+    expect(result.imported).toEqual(["f-ultra"]);
+    expect(result.skipped).toEqual(["f-trial"]);
+    expect(onImport).toHaveBeenCalledTimes(1);
+    expect(onImport).toHaveBeenCalledWith("f-ultra");
+
+    expect(warn).toHaveBeenCalledTimes(1);
+    const [logged] = warn.mock.calls[0];
+    expect(logged).toContain('drive-watch folder "Active Trial"');
+    expect(logged).toContain("user u-trial");
+    expect(logged).toContain("effective plan MAX");
+    expect(logged).toContain("[reason: trial-not-entitled]");
   });
 
   it("fails CLOSED and logs owner-missing when the owner relation is absent", () => {

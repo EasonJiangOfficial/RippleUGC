@@ -242,16 +242,24 @@ describe("MAX-only predicates are called from the registry and NOWHERE else", ()
   it("the three widened gates route through the PRO-or-above predicate", () => {
     // Positive half — without this, deleting the gates entirely would pass the
     // negative assertions above. Each file must still HAVE a gate.
+    //
+    // ⚠️ UPDATED 2026-08-14 — the literal call changed from `isProTierPlan(plan)`
+    // to `isProTierFeatureEligible(...)`, and that is a STRENGTHENING, not a
+    // gate removal: the owner ruled the trial is "5 videos with auto-posting,
+    // auto-warmup and auto-editing", not the PRO/MAX feature set these three
+    // gates protect, so `isProTierFeatureEligible` additionally excludes a
+    // trial-funded MAX that `isProTierPlan(plan)` alone would have admitted.
+    // See lib/plan-entitlement.ts#isProTierFeatureEligible.
     const sapient = CODE_BY_FILE.get("lib/sapient/access.ts")!;
-    expect(sapient).toContain("isProTierPlan(plan)");
+    expect(sapient).toContain("isProTierFeatureEligible(");
 
     const feedbackSend = CODE_BY_FILE.get("lib/messaging/feedback.ts")!;
-    expect(feedbackSend).toContain("isProTierPlan(plan)");
+    expect(feedbackSend).toContain("isProTierFeatureEligible(");
 
     const feedbackSetup = CODE_BY_FILE.get(
       "app/api/brand/messaging/[platform]/feedback-channel/route.ts",
     )!;
-    expect(feedbackSetup).toMatch(/isProTierPlan\(effectivePlan\(/);
+    expect(feedbackSetup).toContain("isProTierFeatureEligible(");
   });
 
   it("both Ask routes call requireProUser, and neither still calls requireMaxUser", () => {

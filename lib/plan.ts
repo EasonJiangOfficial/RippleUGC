@@ -31,6 +31,7 @@ import {
   effectivePlan,
   type EffectivePlanUser,
   isMaxTierPlan,
+  isProTierFeatureEligible,
   isProTierPlan,
   MAX_TIER_PLANS,
   PRO_TIER_PLANS,
@@ -191,6 +192,7 @@ export {
   EFFECTIVE_PLAN_SELECT,
   effectivePlan,
   isMaxTierPlan,
+  isProTierFeatureEligible,
   isProTierPlan,
   MAX_TIER_PLANS,
   PRO_TIER_PLANS,
@@ -882,7 +884,15 @@ async function requirePlanAccess(
   }
 
   const plan = effectivePlan(user as EffectivePlanUser);
-  if (!allowedPlans.includes(plan)) {
+  // ⚠️ TRIAL-FUNDED DENIAL (owner, 2026-08-14): the trial is "5 videos with
+  // auto-posting, auto-warmup and auto-editing", not the PRO/MAX feature set.
+  // `effectivePlan` still resolves an active trial to MAX so those THREE
+  // capabilities keep working (see isProTierFeatureEligible's docblock), but a
+  // Pro-tier-gated FEATURE (Drive import, inspiration/research agent, …) must
+  // still refuse a trial-funded account even though `allowedPlans` admits MAX.
+  // A genuinely paying subscriber is unaffected — isTrialFunded is false the
+  // moment a real stripeSubscriptionId exists.
+  if (!allowedPlans.includes(plan) || isTrialFunded(user as EffectivePlanUser)) {
     return {
       userId: null,
       error: NextResponse.json(
@@ -955,7 +965,11 @@ async function redirectIfMissingAccess(allowedPlans: readonly Plan[]): Promise<v
     return;
   }
   const plan = effectivePlan(user as EffectivePlanUser);
-  if (!allowedPlans.includes(plan)) redirect("/billing");
+  // See the matching note in requirePlanAccess above: a trial-funded MAX must
+  // not pass a Pro-tier-gated PAGE either.
+  if (!allowedPlans.includes(plan) || isTrialFunded(user as EffectivePlanUser)) {
+    redirect("/billing");
+  }
 }
 
 export async function redirectIfNotPro(): Promise<void> {
