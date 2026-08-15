@@ -20,10 +20,37 @@
  * an error card with Retry on a terminal error. A redirect fires ONLY on a
  * CONFIRMED not-impersonating result for a session that also lacks editor
  * access.
+ *
+ * ═══ THE ONBOARDING LOCK (owner, 2026-08-14) ═══════════════════════════════
+ * *"and if the editor isnt onboarded they shouldnt be able to access the
+ * pages, they should be locked"*. A SEPARATE gate from the access check
+ * above, layered the SAME way: never bounce on an unresolved
+ * (loading/idle/error) roadmap fetch, only on a CONFIRMED incomplete one — a
+ * transient network blip must not lock out an editor who has already
+ * finished onboarding, which is exactly why `status === "error"` FAILS OPEN
+ * here (render normally; the real gate is server-side — see below).
+ *
+ * Unlike the access check, this does NOT block the initial render: doing so
+ * would mean every editor sees a "Verifying…" flash on first load while the
+ * roadmap fetch is in flight, and the existing resilience suite
+ * (`layout-resilience.component.test.tsx`) already pins that a session-carried
+ * editor's children render IMMEDIATELY, with no waiting screen, regardless of
+ * ANY other check's state. So this is an EFFECT-ONLY redirect: children render
+ * as before, and a not-yet-onboarded editor on a locked page is bounced to
+ * `/editor/onboarding` the moment the roadmap confirms it. That is a real,
+ * accepted gap — a one-frame flash of a locked page before the redirect fires
+ * — and it is why this is explicitly NOT the enforcement boundary:
+ * `lib/editor/requests.ts`'s `claimEditRequest` refuses server-side
+ * regardless of what this layout does or does not render.
+ *
+ * `isEditorOnboardingComplete` is imported from the CLIENT-SAFE shared module
+ * (no Prisma) — the same predicate `app/api/editor/onboarding/route.ts` and
+ * `claimEditRequest` apply server-side, so the three surfaces cannot disagree
+ * about what "onboarded" means.
  */
 import { useEffect, useMemo } from "react";
 import { useSession } from "next-auth/react";
-import { useRouter } from "next/navigation";
+import { useRouter, usePathname } from "next/navigation";
 import {
   Building2,
   GraduationCap,
@@ -47,6 +74,26 @@ import {
   sessionIsHeadEditor,
   type EditorSessionUser,
 } from "@/lib/editor/session";
+import { useEditorOnboardingRoadmap } from "@/components/editor/useEditorOnboardingRoadmap";
+import { isEditorOnboardingComplete } from "@/lib/editor/onboarding-roadmap-shared";
+
+/**
+ * Reachable regardless of onboarding state. The onboarding page itself,
+ * obviously (or nobody could ever finish it). Course stays reachable too —
+ * OWNER DECISION (v2/editor-discord-join): its own nav comment already calls
+ * it "reference/onboarding material, not daily work", and gating training
+ * content behind a tax form upload would block the thing most likely to help
+ * a brand-new editor get UNSTUCK. Sign-out is a WorkspaceShell action, not a
+ * route, so it needs no entry here.
+ */
+const ONBOARDING_LOCK_EXEMPT_PATHS = ["/editor/onboarding", "/editor/course"];
+
+function isOnboardingLockExempt(pathname: string | null): boolean {
+  if (!pathname) return true; // fail open — see the docblock above
+  return ONBOARDING_LOCK_EXEMPT_PATHS.some(
+    (p) => pathname === p || pathname.startsWith(`${p}/`),
+  );
+}
 
 const EDITOR_HOME = "/editor/dashboard";
 
@@ -84,12 +131,24 @@ const EDITOR_NAV = [
 export default function EditorLayout({ children }: { children: React.ReactNode }) {
   const { data: session, status } = useSession();
   const router = useRouter();
+  const pathname = usePathname();
   const { status: adminActAs, retry: retryAdminActAs } =
     useAdminImpersonationStatus();
   const user = session?.user as EditorSessionUser | undefined;
   const isEditor = sessionIsEditor(user);
   const isHeadEditor = sessionIsHeadEditor(user);
   const confirmedImpersonating = adminActAs === "impersonating";
+  // ⚠️ ONLY for a session-carried editor, and ONLY off an exempt path — an
+  // admin act-as session never needs its own onboarding (there is no editor
+  // account of the admin's own to onboard), and there is no point fetching
+  // the roadmap for a page the lock would never touch anyway.
+  const onboardingExempt = isOnboardingLockExempt(pathname);
+  const { status: onboardingStatus, roadmap: onboardingRoadmap } =
+    useEditorOnboardingRoadmap({ enabled: isEditor && !onboardingExempt });
+  const onboardingConfirmedIncomplete =
+    onboardingStatus === "ready" &&
+    onboardingRoadmap !== null &&
+    !isEditorOnboardingComplete(onboardingRoadmap);
   const navItems = useMemo(
     () => [
       ...EDITOR_NAV,
@@ -134,6 +193,15 @@ export default function EditorLayout({ children }: { children: React.ReactNode }
 
     router.replace("/dashboard");
   }, [status, isEditor, router, adminActAs]);
+
+  // ═══ THE ONBOARDING LOCK — effect-only, see the docblock at the top. ═════
+  useEffect(() => {
+    if (!isEditor || onboardingExempt) return;
+    // Only act on a CONFIRMED incomplete roadmap — loading/idle/error all
+    // leave it unresolved, and an unresolved check must never bounce.
+    if (!onboardingConfirmedIncomplete) return;
+    router.replace("/editor/onboarding");
+  }, [isEditor, onboardingExempt, onboardingConfirmedIncomplete, router]);
 
   // Access confirmed — render the workspace.
   if (status === "authenticated" && (isEditor || confirmedImpersonating)) {
