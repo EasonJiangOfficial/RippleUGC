@@ -277,11 +277,42 @@ function trialPostBudgetLockKey(userId: string): string {
  * creation transaction (app/api/posts/*), which is a caller change, not one here.
  */
 async function countTrialPostBudgetUsed(userId: string): Promise<number> {
-  const read = async (client: PrismaTx) =>
-    (await countTrialPostsPublished(userId, client)) +
-    (await client.scheduledPost.count({
-      where: { userId, status: { in: [...TRIAL_IN_FLIGHT_POST_STATUSES] } },
-    }));
+  const read = async (client: PrismaTx) => {
+    // ⚠️ THE SAME WINDOW THE SETTLED HALF USES — one meter may not have two.
+    // Scoping only `countTrialPostsPublished` left the migration lockout alive
+    // behind this second door: at V2 cutover every pre-V2 creator is granted a
+    // fresh trial, so a LIFETIME in-flight count read their stale pre-cutover
+    // queue as trial commitments and refused their first post with the false
+    // line "you have posted all 5". Same anchor, same reason as
+    // lib/trial-posts.ts: `ScheduledPost` has no `publishedAt`, `updatedAt` is
+    // bumped by any write (one touch on a legacy row would re-enter the window
+    // and burn a slot), `scheduledAt` is user-settable — `createdAt` is
+    // `@default(now())` and never rewritten.
+    //
+    // NULL ⇒ NO FILTER ⇒ the whole lifetime, identical to the settled half. It
+    // is the fresh-signup shape, whose entire history IS its trial window, so
+    // this can never make the meter read HIGHER than it did before — the fix
+    // cannot itself lock anybody out.
+    const since = (
+      await client.user.findUnique({
+        where: { id: userId },
+        select: { creatorTrialGrantedAt: true },
+      })
+    )?.creatorTrialGrantedAt;
+
+    return (
+      (await countTrialPostsPublished(userId, client)) +
+      (await client.scheduledPost.count({
+        where: {
+          userId,
+          status: { in: [...TRIAL_IN_FLIGHT_POST_STATUSES] },
+          // Spread, not `createdAt: undefined` — the null case must send NO
+          // filter, matching lib/trial-posts.ts exactly.
+          ...(since ? { createdAt: { gte: since } } : {}),
+        },
+      }))
+    );
+  };
 
   // A client without `$transaction` / `$executeRaw` is a light unit-test double,
   // matching the precedent in lib/editor/trial-subsidy.ts. Not a prod fallback.
