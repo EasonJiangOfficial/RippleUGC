@@ -129,9 +129,42 @@ describe("script/transcript intent reaches the prompt", () => {
       "generate a transcript of this",
       "create a transcript",
       "make me a transcript",
-      "what are the captions",
     ]) {
       expect(wantsVerbatimScript(q), `"${q}" asks for existing words`).toBe(true);
+    }
+  });
+
+  /* ═══ THE FOURTH BUG: "retrieval-only" was too generous ═══════════════════
+     voiceover / caption / dialogue were briefly treated as nouns you cannot
+     author, on the theory that they are "the video's words". In a POSTING
+     product they are the opposite: they are the things a creator asks the
+     agent to write for them. Every one of these was forced to dump the source
+     transcript instead. Only the transcript family is truly retrieval-only —
+     a transcript is a record of what was already said. */
+  it("still WRITES the things creators actually ask to have written", () => {
+    for (const q of [
+      "write me a new voiceover for this",
+      "write me some captions for this video",
+      "write captions for my post",
+      "generate captions for this",
+      "write a voiceover for this clip",
+      "write the dialogue for my skit",
+      "draft captions for this",
+    ]) {
+      expect(
+        wantsVerbatimScript(q),
+        `"${q}" asks the agent to AUTHOR — forcing verbatim dumps the source instead`,
+      ).toBe(false);
+    }
+  });
+
+  it("…while the same nouns still READ back when no creation verb is present", () => {
+    for (const q of [
+      "what are the captions",
+      "whats the voiceover on this",
+      "whats the dialogue in this",
+    ]) {
+      expect(wantsVerbatimScript(q), `"${q}" is a plain read`).toBe(true);
     }
   });
 

@@ -2054,19 +2054,23 @@ const SCRIPT_DICTATION_PATTERNS: readonly RegExp[] = [
 ];
 
 /**
- * Nouns you cannot author for someone else. A video's TRANSCRIPT already
- * exists — "generate a transcript", "create a transcript", "make me a
- * transcript" are all retrieval, so a creation verb next to one of these is
- * not evidence of a creative ask. "script" is deliberately NOT in this list:
- * it is the one genuinely ambiguous word ("the script of this" vs "a script
- * for me"), and resolving that ambiguity is what the verb check below is for.
+ * The ONLY nouns you cannot author for someone else. A video's TRANSCRIPT is
+ * a record of what was already said, so "generate a transcript", "create a
+ * transcript" and "make me a transcript" are retrieval however they are
+ * phrased, and a creation verb beside one proves nothing.
+ *
+ * ⚠️ KEEP THIS LIST AS SHORT AS IT IS. It was briefly widened to include
+ * voiceover, caption and dialogue on the theory that they are "the video's
+ * words" — but in a posting product those are precisely the things a creator
+ * asks the agent to WRITE. "write me captions for this video" and "write a
+ * voiceover for this clip" were forced to dump the source transcript instead.
+ * A noun belongs here only if authoring one is INCOHERENT, not merely
+ * uncommon; voiceover/caption/dialogue/script are all ambiguous and are left
+ * to the verb check below, which reads both directions correctly.
  */
 const RETRIEVAL_ONLY_NOUN_PATTERNS: readonly RegExp[] = [
   /\btranscript(s|ion)?\b/i,
   /\btranscrib(e|es|ed|ing)\b/i,
-  /\bvoice ?over(s)?\b/i,
-  /\bcaption(s)?\b/i,
-  /\bdialogue\b/i,
 ];
 
 /** Verbs that mean AUTHOR — only decisive once the checks above have passed. */
