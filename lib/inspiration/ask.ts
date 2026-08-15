@@ -2030,14 +2030,50 @@ export function buildAskUserPrompt(
  * summary or an invented one. So ambiguity falls to VERBATIM, and only an
  * unmistakable creation signal turns it off.
  */
+/**
+ * NEWNESS markers — these mean a new artifact, whatever the verb. Unambiguous
+ * in a way the verbs are not: nothing that "is based on" / "is like this" /
+ * "is an idea" can also be the existing transcript.
+ */
+const SCRIPT_NEWNESS_PATTERNS: readonly RegExp[] = [
+  /\b(inspired by|in the style of|based (on|off)|version of|my own|similar to)\b/i,
+  /\bidea(s)?\b/i,
+  /\blike (this|that|it|these)\b/i,
+  /\bfor (my|our) (niche|brand|product|audience|account)\b/i,
+];
+
+/**
+ * Phrasings where a "creation" verb actually means TRANSCRIBE. "write out the
+ * script" and "type up the transcript" are how people ask for the existing
+ * words, not for a draft.
+ */
+const SCRIPT_DICTATION_PATTERNS: readonly RegExp[] = [
+  /\b(write|type|spell|lay|set) (out|down|up)\b/i,
+  /\bword for word\b/i,
+  /\bverbatim\b/i,
+];
+
+/**
+ * Nouns you cannot author for someone else. A video's TRANSCRIPT already
+ * exists — "generate a transcript", "create a transcript", "make me a
+ * transcript" are all retrieval, so a creation verb next to one of these is
+ * not evidence of a creative ask. "script" is deliberately NOT in this list:
+ * it is the one genuinely ambiguous word ("the script of this" vs "a script
+ * for me"), and resolving that ambiguity is what the verb check below is for.
+ */
+const RETRIEVAL_ONLY_NOUN_PATTERNS: readonly RegExp[] = [
+  /\btranscript(s|ion)?\b/i,
+  /\btranscrib(e|es|ed|ing)\b/i,
+  /\bvoice ?over(s)?\b/i,
+  /\bcaption(s)?\b/i,
+  /\bdialogue\b/i,
+];
+
+/** Verbs that mean AUTHOR — only decisive once the checks above have passed. */
 const SCRIPT_CREATION_PATTERNS: readonly RegExp[] = [
   /\b(write|rewrite|adapt|remix|draft|generate|create|compose)\b/i,
   /\bmake (me|us|a|an)\b/i,
   /\bcome up with\b/i,
-  /\b(inspired by|in the style of|based (on|off)|version of|my own|similar to)\b/i,
-  /\bidea(s)?\b/i,
-  /\blike (this|that|it|these|thes)\b/i,
-  /\bfor (my|our) (niche|brand|product|audience|account)\b/i,
 ];
 
 /**
@@ -2048,7 +2084,23 @@ const SCRIPT_CREATION_PATTERNS: readonly RegExp[] = [
  */
 export function wantsVerbatimScript(question: string): boolean {
   if (classifyAskEntityIntent(question).aspect !== "script") return false;
-  return !SCRIPT_CREATION_PATTERNS.some((re) => re.test(question));
+
+  // ORDER IS THE WHOLE ALGORITHM — each rung only decides the cases the rungs
+  // above could not, and moving any of them changes real answers.
+  //
+  // 1. Newness wins outright. "write a script based on the transcript" names a
+  //    retrieval noun AND a dictation-ish verb, and is still a creative ask.
+  if (SCRIPT_NEWNESS_PATTERNS.some((re) => re.test(question))) return false;
+  // 2. "write OUT the script" is dictation, not authoring — before the verbs.
+  if (SCRIPT_DICTATION_PATTERNS.some((re) => re.test(question))) return true;
+  // 3. You cannot author someone else's transcript, so a creation verb aimed
+  //    at one ("generate a transcript") is still retrieval — before the verbs.
+  if (RETRIEVAL_ONLY_NOUN_PATTERNS.some((re) => re.test(question))) return true;
+  // 4. Only now, with the ambiguous noun "script" and no other signal, does a
+  //    creation verb decide it.
+  if (SCRIPT_CREATION_PATTERNS.some((re) => re.test(question))) return false;
+  // 5. Nothing said "make me a new one" — read the existing one back.
+  return true;
 }
 
 /**

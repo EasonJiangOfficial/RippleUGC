@@ -101,6 +101,47 @@ describe("script/transcript intent reaches the prompt", () => {
     }
   });
 
+  /* ═══ THE THIRD BUG: a creation VERB is not a creation REQUEST ════════════
+     The first suppressor was a flat verb list, which then misread the most
+     ordinary ways of asking for a transcript. Two separate reasons:
+
+       · "write out / write down / type up the script" — the verb means
+         DICTATE, not author.
+       · "generate a transcript", "create a transcript", "make me a
+         transcript" — you cannot author someone ELSE'S transcript, so the
+         verb carries no creative intent when its object already exists.
+
+     "script" is the only genuinely ambiguous noun, which is why it alone is
+     left to the verb check. */
+  it("treats dictation phrasings as retrieval, not authoring", () => {
+    for (const q of [
+      "write out the script for this",
+      "write down the transcript",
+      "type out the script",
+      "give me the exact script word for word",
+    ]) {
+      expect(wantsVerbatimScript(q), `"${q}" is dictation`).toBe(true);
+    }
+  });
+
+  it("a creation verb aimed at a transcript is still retrieval", () => {
+    for (const q of [
+      "generate a transcript of this",
+      "create a transcript",
+      "make me a transcript",
+      "what are the captions",
+    ]) {
+      expect(wantsVerbatimScript(q), `"${q}" asks for existing words`).toBe(true);
+    }
+  });
+
+  it("newness still wins over both — even next to a retrieval noun", () => {
+    // Names a transcript AND a creation verb, and is still a creative ask:
+    // this is why the newness check runs FIRST.
+    expect(wantsVerbatimScript("write a script based on the transcript")).toBe(false);
+    expect(wantsVerbatimScript("draft a script for my brand")).toBe(false);
+  });
+
   it("wantsVerbatimScript is the whole distinction, testable on its own", () => {
     expect(wantsVerbatimScript("whats the script for this")).toBe(true);
     expect(wantsVerbatimScript("write me a script")).toBe(false);
