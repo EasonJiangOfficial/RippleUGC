@@ -799,6 +799,7 @@ function AutoPosterPageInner() {
           refreshSetupState();
         }}
         roadmapSteps={roadmap?.steps ?? []}
+        roadmapNavRules={roadmap?.navRules}
         nextStep={roadmap?.nextStep ?? null}
         onAccountsChanged={refreshSetupState}
       />

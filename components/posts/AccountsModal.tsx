@@ -46,6 +46,7 @@ import { DriveAutoPostSettings } from "@/components/posts/DriveAutoPostSettings"
 import { ACCOUNTS_SURFACE_PATH } from "@/lib/accounts-surface";
 import {
   navLockStep,
+  type CreatorNavRules,
   type CreatorOnboardingStep,
 } from "@/lib/creator/onboarding-roadmap-shared";
 
@@ -54,6 +55,12 @@ export interface AccountsModalProps {
   readonly onClose: () => void;
   /** Roadmap steps from `useCreatorOnboardingRoadmap` (empty ⇒ fail open). */
   readonly roadmapSteps: ReadonlyArray<CreatorOnboardingStep>;
+  /**
+   * `roadmap.navRules` — the EFFECTIVE gating table (code rules plus the
+   * admin's route configuration). Omitted ⇒ the code rules, so an older caller
+   * still gets today's behaviour rather than an ungated modal.
+   */
+  readonly roadmapNavRules?: CreatorNavRules;
   /** Where the roadmap says to go next, for the locked state's CTA. */
   readonly nextStep?: { readonly title: string; readonly href: string } | null;
   /** Bubbled up so the host can refresh anything account-derived. */
@@ -81,6 +88,7 @@ export function AccountsModal({
   open,
   onClose,
   roadmapSteps,
+  roadmapNavRules,
   nextStep,
   onAccountsChanged,
   initialSection = "accounts",
@@ -95,7 +103,7 @@ export function AccountsModal({
   // different prerequisite from the one enforcing the lock, whatever gets added
   // to NAV_RULES next. Still fails OPEN while the roadmap loads (null ⇒
   // unlocked), so a lock never flashes on a legitimate user.
-  const lockedBy = navLockStep(ACCOUNTS_SURFACE_PATH, [...roadmapSteps]);
+  const lockedBy = navLockStep(ACCOUNTS_SURFACE_PATH, [...roadmapSteps], roadmapNavRules);
   const unlocked = lockedBy === null;
 
   // Re-apply on every OPEN, not just on mount: this modal stays mounted with

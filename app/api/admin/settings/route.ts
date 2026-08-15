@@ -15,6 +15,10 @@ import {
   creatorRoadmapOverridesFingerprint,
   parseCreatorRoadmapOverrides,
 } from "@/lib/creator/onboarding-roadmap-overrides";
+import {
+  buildCreatorOnboardingRoadmap,
+  resolveCreatorNavRules,
+} from "@/lib/creator/onboarding-roadmap-shared";
 
 /**
  * Ops-alert recipients (task #183): a comma-separated list of email addresses
@@ -279,6 +283,49 @@ async function patchHandler(req: NextRequest) {
         },
         { status: 503 },
       );
+    }
+
+    /**
+     * ROUTE GATING IS THE ONE BEHAVIOUR AN ADMIN CAN CHANGE, SO IT IS REFUSED
+     * LOUDLY RATHER THAN SANITISED QUIETLY.
+     *
+     * Everything else in this blob is copy: a dropped field is a cosmetic miss,
+     * so the parser silently drops it. A dropped GATE is different — the admin
+     * would believe a feature is locked when it is not, or the reverse. So an
+     * unsafe mapping comes back 422 with the reason, and nothing is stored.
+     *
+     * Validated against the EFFECTIVE steps of the blob being saved (its own
+     * href overrides included), because moving a step's link is what turns a
+     * safe gating table into a circular one.
+     */
+    const incoming = parseCreatorRoadmapOverrides(rawBody.creatorRoadmapOverrides);
+    if (incoming.navRules) {
+      const { violations } = resolveCreatorNavRules(
+        incoming.navRules,
+        buildCreatorOnboardingRoadmap(
+          {
+            campaignCount: 0,
+            accountCount: 0,
+            plannedPostCount: 0,
+            publishedPostCount: 0,
+            discordJoinConfigured: true,
+            partnerCallRequired: true,
+          },
+          "FREE",
+          // Copy/href overrides only. Passing the navRules here would let the
+          // builder drop them before we get to judge them.
+          { steps: incoming.steps, order: incoming.order },
+        ).steps,
+      );
+      if (violations.length > 0) {
+        return NextResponse.json(
+          {
+            error: "Those feature gates would lock creators out, so nothing was saved.",
+            violations,
+          },
+          { status: 422 },
+        );
+      }
     }
 
     const storedNow = creatorRoadmapOverridesFingerprint(current.creatorRoadmapOverrides);

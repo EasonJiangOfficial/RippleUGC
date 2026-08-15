@@ -115,6 +115,46 @@ describe("a failed read can never become a write", () => {
   });
 });
 
+describe("the gating editor shows the consequence before it is saved", () => {
+  async function renderLoaded(overrides: unknown = {}) {
+    fetchMock.mockResolvedValueOnce(okGet({ creatorRoadmapOverrides: overrides }));
+    render(<AdminCreatorRoadmapTab />);
+    await screen.findByTestId("creator-roadmap-row-campaign");
+  }
+
+  it("shows the exact sentence a blocked creator reads", async () => {
+    await renderLoaded();
+    // /finances is gated on "accounts" by the code table.
+    const row = screen.getByTestId("creator-roadmap-gate-/finances");
+    expect(row.textContent).toContain("Locked: Connect your accounts to unlock");
+  });
+
+  it("says so plainly when a feature is open to everyone", async () => {
+    await renderLoaded({ navRules: { "/finances": [] } });
+    const row = screen.getByTestId("creator-roadmap-gate-/finances");
+    expect(row.textContent).toContain("Open to every creator");
+  });
+
+  it("refuses a trap in the form, before any request is made", async () => {
+    await renderLoaded();
+    // Gate the accounts modal on the accounts step itself: the step's own
+    // destination, so nobody could ever complete it.
+    fireEvent.click(
+      screen.getByRole("checkbox", { name: "Gate Connect accounts panel behind accounts" }),
+    );
+    await screen.findByTestId("creator-roadmap-gate-violations");
+    expect(
+      (screen.getByRole("button", { name: /save roadmap/i }) as HTMLButtonElement).disabled,
+    ).toBe(true);
+    expect(patchBodies()).toHaveLength(0);
+  });
+
+  it("names the escape hatches it will never let you gate", async () => {
+    await renderLoaded();
+    expect(screen.getByText(/can never be locked/i).textContent).toContain("/settings");
+  });
+});
+
 describe("a save carries the baseline it read, so a stale write is detectable", () => {
   async function renderLoaded() {
     fetchMock.mockResolvedValueOnce(okGet({ creatorRoadmapOverrides: STORED }));

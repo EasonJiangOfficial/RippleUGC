@@ -45,7 +45,12 @@ import { PageHeader } from "@/components/ui/PageHeader";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import {
   creatorRoadmapStepDefaults,
+  defaultCreatorNavRules,
   isCreatorRoadmapStepToggleable,
+  navLockReason,
+  resolveCreatorNavRules,
+  CREATOR_GATEABLE_ROUTES,
+  CREATOR_UNGATEABLE_PATHS,
   type CreatorOnboardingStep,
   type CreatorOnboardingStepId,
 } from "@/lib/creator/onboarding-roadmap-shared";
@@ -258,11 +263,20 @@ export default function AdminCreatorRoadmapTab() {
         return;
       }
       if (!res.ok) {
-        const detail = await res
-          .json()
-          .then((b) => (typeof b?.error === "string" ? b.error : null))
-          .catch(() => null);
-        throw new Error(detail ?? `Nothing was saved (${res.status})`);
+        // 422 carries the gating violations the server refused. Surface the
+        // server's reasons rather than a status code: the client already has
+        // the same validator, so a 422 means the two disagreed and the admin
+        // needs to see which rule the SERVER rejected.
+        const body = await res.json().catch(() => null);
+        const violations = Array.isArray(body?.violations)
+          ? (body.violations as Array<{ detail?: string }>)
+              .map((v) => v.detail)
+              .filter((d): d is string => typeof d === "string")
+          : [];
+        const detail = typeof body?.error === "string" ? body.error : null;
+        throw new Error(
+          [detail ?? `Nothing was saved (${res.status})`, ...violations].join(" "),
+        );
       }
       const body = await res.json();
       // Adopt what the SERVER stored, not what we sent — it re-runs the same
@@ -294,6 +308,43 @@ export default function AdminCreatorRoadmapTab() {
     setSavedNote(false);
     setDraft((d) => withStepField(d, id, field, on ? true : undefined));
   }, []);
+
+  // ── Feature gating ─────────────────────────────────────────────────────────
+
+  /** The effective table for the CURRENT draft, plus why anything was refused. */
+  const gating = useMemo(
+    () => resolveCreatorNavRules(draft.navRules, ordered),
+    [draft.navRules, ordered],
+  );
+
+  const setGate = useCallback(
+    (route: string, stepId: CreatorOnboardingStepId, on: boolean) => {
+      setSavedNote(false);
+      setDraft((d) => {
+        const effective = resolveCreatorNavRules(d.navRules, ordered).rules;
+        const currentForRoute = d.navRules?.[route] ?? effective[route] ?? [];
+        const next = on
+          ? [...currentForRoute.filter((id) => id !== stepId), stepId]
+          : currentForRoute.filter((id) => id !== stepId);
+        const rules = { ...(d.navRules ?? {}), [route]: next };
+        // Back to exactly the code rule for this route ⇒ drop the entry, so
+        // "put it back how it was" leaves no override behind. Same reset shape
+        // as every copy field on this screen.
+        const codeRule = defaultCreatorNavRules()[route] ?? [];
+        if (
+          next.length === codeRule.length &&
+          next.every((id, i) => id === codeRule[i])
+        ) {
+          delete rules[route];
+        }
+        const out = { ...d };
+        if (Object.keys(rules).length === 0) delete out.navRules;
+        else out.navRules = rules;
+        return out;
+      });
+    },
+    [ordered],
+  );
 
   if (readState === "loading") {
     return (
@@ -373,7 +424,9 @@ export default function AdminCreatorRoadmapTab() {
             <button
               type="button"
               className={BTN_PRIMARY}
-              disabled={!dirty || saving || invalidHrefIds.length > 0}
+              disabled={
+                !dirty || saving || invalidHrefIds.length > 0 || gating.violations.length > 0
+              }
               onClick={save}
             >
               {saving ? "Saving" : "Save roadmap"}
@@ -556,6 +609,81 @@ export default function AdminCreatorRoadmapTab() {
           );
         })}
       </ol>
+
+      {/* ── Feature gating ─────────────────────────────────────────────── */}
+      <div className="mt-10">
+        <p className={MICRO}>Locked features</p>
+        <p className={`mt-2 ${HELP}`}>
+          Choose which parts of Ripple a creator can only open once a step is done.
+          Untick everything on a row to leave that feature open to everyone.
+        </p>
+
+        <ul className="mt-4 space-y-2">
+          {CREATOR_GATEABLE_ROUTES.map((route) => {
+            const required = gating.rules[route.href] ?? [];
+            // What a creator would actually read, from the same function the
+            // sidebar uses — so the preview cannot drift from the product.
+            const preview = navLockReason(
+              route.href,
+              ordered.map((s) => ({ ...s, completed: false })),
+              gating.rules,
+            );
+            return (
+              <li
+                key={route.href}
+                data-testid={`creator-roadmap-gate-${route.href}`}
+                className={`${CARD} px-4 py-3`}
+              >
+                <div className="flex flex-wrap items-baseline justify-between gap-2">
+                  <span className="text-body-sm text-themed">{route.label}</span>
+                  <span className={MICRO}>{route.href}</span>
+                </div>
+                <div className="mt-3 flex flex-wrap items-center gap-x-5 gap-y-2">
+                  {ordered.map((step) => (
+                    <label key={step.id} className={`flex items-center gap-1.5 ${MICRO}`}>
+                      <input
+                        type="checkbox"
+                        className="h-4 w-4 rounded-sm accent-[var(--color-primary)]"
+                        aria-label={`Gate ${route.label} behind ${step.id}`}
+                        checked={required.includes(step.id)}
+                        onChange={(e) => setGate(route.href, step.id, e.target.checked)}
+                      />
+                      {step.id}
+                    </label>
+                  ))}
+                </div>
+                <p className={`mt-3 ${HELP}`}>
+                  {preview === null
+                    ? "Open to every creator."
+                    : `A creator who has not finished sees: "${preview}"`}
+                </p>
+              </li>
+            );
+          })}
+        </ul>
+
+        {gating.violations.length > 0 && (
+          <div
+            data-testid="creator-roadmap-gate-violations"
+            className={`${CARD} mt-4 border-[var(--color-danger)] px-4 py-3`}
+          >
+            <StatusDot tone="var(--color-danger)">Cannot save</StatusDot>
+            <ul className="mt-2 space-y-1">
+              {gating.violations.map((v) => (
+                <li key={`${v.route}-${v.reason}`} className="text-body-sm text-themed">
+                  {v.detail}
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+
+        <p className={`mt-4 ${MICRO}`}>Always reachable</p>
+        <p className={`mt-2 ${HELP}`}>
+          {CREATOR_UNGATEABLE_PATHS.join(", ")} can never be locked. A creator shut out of
+          those has no way back into the product, and no way to pay or get help.
+        </p>
+      </div>
 
       <div className="mt-6 flex flex-wrap items-center gap-3">
         <button

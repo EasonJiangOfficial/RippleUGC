@@ -225,6 +225,111 @@ describe("a whole-blob write must prove it read the blob it replaces", () => {
   });
 });
 
+/**
+ * FEATURE GATING is the one piece of BEHAVIOUR an admin can change, so unlike
+ * the copy fields it is refused LOUDLY rather than sanitised quietly: an
+ * admin who believes a feature is locked when it is not has been lied to.
+ */
+describe("feature gating is validated on write", () => {
+  beforeEach(() => {
+    asAdmin();
+    siteSettingsMock.getSiteSettings.mockResolvedValue({ creatorRoadmapOverrides: {} });
+  });
+
+  it("accepts a safe gate", async () => {
+    const res = await PATCH(
+      patchReq({
+        creatorRoadmapOverrides: { navRules: { "/auto-edit": ["campaign"] } },
+        creatorRoadmapOverridesBaseline: {},
+      }),
+    );
+    expect(res.status).toBe(200);
+    expect(upsert.mock.calls[0][0].update.creatorRoadmapOverrides).toEqual({
+      navRules: { "/auto-edit": ["campaign"] },
+    });
+  });
+
+  it("refuses a configuration that would trap every creator, with a reason", async () => {
+    const res = await PATCH(
+      patchReq({
+        creatorRoadmapOverrides: { navRules: { "/campaigns": ["campaign"] } },
+        creatorRoadmapOverridesBaseline: {},
+      }),
+    );
+    expect(res.status).toBe(422);
+    expect(upsert).not.toHaveBeenCalled();
+    const body = await res.json();
+    expect(body.violations.map((v: { reason: string }) => v.reason)).toContain("cycle");
+    // A reason an admin can act on, not a code.
+    expect(typeof body.violations[0].detail).toBe("string");
+  });
+
+  it("refuses gating an escape hatch", async () => {
+    const res = await PATCH(
+      patchReq({
+        creatorRoadmapOverrides: { navRules: { "/settings": ["plan"] } },
+        creatorRoadmapOverridesBaseline: {},
+      }),
+    );
+    expect(res.status).toBe(422);
+    expect(upsert).not.toHaveBeenCalled();
+  });
+
+  it("refuses an unknown step id", async () => {
+    const res = await PATCH(
+      patchReq({
+        creatorRoadmapOverrides: { navRules: { "/finances": ["ship-it"] } },
+        creatorRoadmapOverridesBaseline: {},
+      }),
+    );
+    expect(res.status).toBe(422);
+    expect(upsert).not.toHaveBeenCalled();
+  });
+
+  it("a step href moved in the SAME save can turn a safe gate into a cycle", async () => {
+    // The publish step normally links to the composer. Repoint it at /finances
+    // and gate /finances on publish, and publish can never be done. Validating
+    // against the code hrefs would have waved this through.
+    const res = await PATCH(
+      patchReq({
+        creatorRoadmapOverrides: {
+          steps: { publish: { href: "/finances" } },
+          navRules: { "/finances": ["publish"] },
+        },
+        creatorRoadmapOverridesBaseline: {},
+      }),
+    );
+    expect(res.status).toBe(422);
+    expect(upsert).not.toHaveBeenCalled();
+  });
+
+  it("a FAILED read still cannot erase the gating config", async () => {
+    siteSettingsMock.getSiteSettings.mockRejectedValue(new Error("P2022"));
+    const res = await PATCH(
+      patchReq({
+        creatorRoadmapOverrides: { navRules: { "/auto-edit": ["campaign"] } },
+        creatorRoadmapOverridesBaseline: {},
+      }),
+    );
+    expect(res.status).toBe(503);
+    expect(upsert).not.toHaveBeenCalled();
+  });
+
+  it("a STALE tab cannot wipe gating another admin just saved", async () => {
+    siteSettingsMock.getSiteSettings.mockResolvedValue({
+      creatorRoadmapOverrides: { navRules: { "/finances": [] } },
+    });
+    const res = await PATCH(
+      patchReq({
+        creatorRoadmapOverrides: { navRules: { "/auto-edit": ["campaign"] } },
+        creatorRoadmapOverridesBaseline: {},
+      }),
+    );
+    expect(res.status).toBe(409);
+    expect(upsert).not.toHaveBeenCalled();
+  });
+});
+
 describe("the server sanitises the blob, not the browser", () => {
   beforeEach(() => {
     // UPDATED 2026-08-15 for the baseline handshake — see the concurrency
