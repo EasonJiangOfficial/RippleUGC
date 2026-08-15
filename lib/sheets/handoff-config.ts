@@ -7,13 +7,18 @@
  * today does not justify baking the id into code" — so the owner-provided id
  * lives in the environment and this module is the only reader of it.
  *
- * ═══ NOTHING HERE IS PRESENT IN THE REPO TODAY, AND THAT IS EXPECTED ════════
- * Spec Q4 records the state of the world: Google Sheets access is entirely NEW.
- * There is no `googleapis` SDK (every Google call in this repo is a hand-rolled
- * `fetch`), no `spreadsheets` OAuth scope consented anywhere, and no service
- * account. So in EVERY environment as it stands — local, preview, production —
- * `getHandoffSheetConfig()` returns `configured: false`, and the handoff path
- * refuses LOUDLY rather than pretending to have written a row.
+ * ═══ STATUS AS OF 2026-08-15 ══════════════════════════════════════════════
+ * Spec Q4 recorded Google Sheets access as entirely NEW: no `googleapis` SDK
+ * (every Google call in this repo is a hand-rolled `fetch`), no `spreadsheets`
+ * OAuth scope consented anywhere, and no service account. That has since been
+ * done — `HANDOFF_SHEET_REFRESH_TOKEN` is minted, scoped to
+ * `https://www.googleapis.com/auth/spreadsheets`, and set in the `ripple-v2`
+ * worktree's `.env.local`, on Vercel production, and on Railway
+ * Scheduler-Poster. `getHandoffSheetConfig()` now returns `configured: true`
+ * in those three places. Any environment still missing one of
+ * `HANDOFF_SHEET_ENV_VARS` still gets `configured: false`, and the handoff
+ * path still refuses LOUDLY there rather than pretending to have written a
+ * row — that refusal behavior is unchanged and still the point.
  *
  * ═══ THE ENV CONTRACT ══════════════════════════════════════════════════════
  * `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` are the SAME pair every Drive
@@ -49,15 +54,24 @@ export const HANDOFF_SHEET_ENV_VARS = [
  * fulfilment tab is the Q9 shape, so a sensible default beats forcing every
  * deployment to set a fourth variable.
  *
- * ⚠️ UNVERIFIED against the live sheet as of 2026-08-14 — this is copied from
- * `HANDOFF_SHEET_TAB` in the `ripple-v2` worktree's `.env.local`, not read from
- * Google. The owner's sheet link carries `gid=523328449`, and confirming that
- * gid's tab TITLE requires a live `spreadsheets.get` call, which requires
- * `HANDOFF_SHEET_REFRESH_TOKEN` — not set in any environment this change was
- * made in. If the real tab is not literally named "Scheduled", every append
- * targets the wrong tab and fails NOT_FOUND (loudly — see client.ts's
- * `SheetsFailureKind`), never silently. Confirm the title before relying on
- * this default; set `HANDOFF_SHEET_TAB` explicitly if it differs.
+ * VERIFIED live against the real spreadsheet on 2026-08-15 (a `spreadsheets.get`
+ * call using `HANDOFF_SHEET_REFRESH_TOKEN`): the sheet ("RippleUGC x Swello —
+ * Posting Queue") has exactly ONE tab. Its title is literally "Untitled", and
+ * its gid is 523328449 — the same gid in the owner's sheet link. The header
+ * row A1:Q1 is a 17/17 exact match, same order, with `HANDOFF_SHEET_HEADER_ROW`
+ * in `lib/sheets/handoff-writer.ts`.
+ *
+ * The default below is deliberately still "Scheduled", NOT "Untitled" — that
+ * is a real mismatch with the only tab that exists, kept on purpose. "Untitled"
+ * is Google's own default name for an unrenamed tab; the owner can rename it
+ * at any moment, and if this default silently followed along, a rename could
+ * make appends land on the wrong (newly-"Untitled") tab without anyone
+ * noticing. A loud NOT_FOUND (see client.ts's `SheetsFailureKind`) when
+ * `HANDOFF_SHEET_TAB` is unset is preferable to a silent write to whatever
+ * tab happens to be called Untitled. Practical effect: every real deployment
+ * MUST set `HANDOFF_SHEET_TAB=Untitled` explicitly (it already is, in the
+ * three environments above) — this default exists only to fail loudly if
+ * that var is ever dropped, not to be relied on as a working value.
  */
 export const DEFAULT_HANDOFF_SHEET_TAB = "Scheduled";
 
