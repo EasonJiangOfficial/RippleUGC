@@ -1,12 +1,12 @@
 /**
  * Shared signal: "this course/roadmap/org-resource request originated from
- * the ADMIN panel's Editor Course / Editor Roadmap tabs", not the leader's
- * own org dashboard.
+ * the ADMIN panel's Editor Course / Editor Roadmap / Editor Resources tabs",
+ * not the leader's own org dashboard.
  *
- * WHY THIS EXISTS (owner bug report, 2026-08-14): those two admin tabs are
- * bare re-exports of the community course/roadmap builder
- * (app/admin/components/AdminEditor{Course,Roadmap}Tab.tsx) — same
- * component, same `/api/community/courses|roadmap/*` + `/api/org/resources/*`
+ * WHY THIS EXISTS (owner bug report, 2026-08-14): those admin tabs are bare
+ * re-exports of the community course/roadmap/resources builders
+ * (app/admin/components/AdminEditor{Course,Roadmap,Resources}Tab.tsx) — same
+ * components, same `/api/community/courses|roadmap/*` + `/api/org/resources/*`
  * handlers, same `requireOrgLeader()` guard. `requireOrgLeader()` used to
  * resolve the platform org for an admin ONLY as a fallback when
  * `requireOrgSession()` refused — but `requireOrgSession()` succeeds for ANY
@@ -22,64 +22,48 @@
  * a non-admin sending this header gains nothing (falls through to the normal
  * org-session resolution, unaffected).
  *
- * `window.location.pathname` / `usePathname()`, not a cookie or module-level
- * flag: read FRESH per request and inherently per-tab, so a second browser
- * tab open on the leader's own org at the same time can never be tainted.
+ * TWO PRIOR SHAPES OF THIS SIGNAL WERE FOUND INCOMPLETE BY EXTERNAL REVIEW —
+ * both because they tried to carry admin intent ACROSS a real navigation:
  *
- * SECOND HOLE (external review, same day): resource CREATION does not happen
- * on `/admin` at all — there is no admin resources tab. The only route in is
- * `OrgResourcePicker`'s "add some to the library" link, which sends the admin
- * OFF `/admin` to `/community/resources` (`components/org/OrgResourcesPage.tsx`).
- * Once there, `pathname` is genuinely `/community/resources` — the pathname
- * check is correctly "false", but the admin's platform-scope INTENT has been
- * lost across that navigation. `ADMIN_PLATFORM_SCOPE_QUERY_PARAM` carries it:
- * the picker appends it to that one link ONLY when rendered on the admin
- * surface, and every fetch `OrgResourcesPage` issues for the rest of that
- * page's lifetime (folder CRUD, link/file create, the presigned upload's
- * sign + confirm legs — but NOT the raw PUT straight to S3, whose signature
- * doesn't cover this header) carries it forward via `adminPlatformScopeHeader()`.
- * Same non-grant invariant as the header: a non-admin who hand-types this
- * query param onto their own `/community/resources` URL gains nothing.
+ *  1. Round 1 shipped ONLY the pathname check below — correct for the course
+ *     and roadmap tabs (which never leave `/admin`) but silent for resource
+ *     CREATION, which had no admin surface at all: the one route in was a
+ *     link off `/admin` to `/community/resources`.
+ *  2. Round 2 tried to carry the signal across that ONE navigation with a
+ *     query param appended to the link. That survived exactly one hop: the
+ *     moment the admin did anything ELSE on the resources page (open a
+ *     folder, follow a breadcrumb, refresh, get redirected after a create),
+ *     the param was gone and every following call fell back to
+ *     `requireOrgSession()` → whatever org the admin's account also leads.
+ *     Worse, `/community/resources` is wrapped by `app/community/layout.tsx`,
+ *     which refuses to even RENDER for an admin with no community access at
+ *     all and no active impersonation — a query param can't fix a page that
+ *     never mounts.
+ *
+ * THE FIX: resources got its OWN admin tab
+ * (app/admin/components/AdminEditorResourcesTab.tsx), exactly like course and
+ * roadmap already had. There is no more navigation to carry a signal across —
+ * `window.location.pathname` stays `/admin` for the tab's entire lifetime
+ * (folder navigation inside `OrgResourcesPage` is local React state, never a
+ * route change), so the ORIGINAL pathname check below is sufficient again,
+ * survives any number of in-page actions by construction, and sidesteps
+ * `CommunityLayout`'s community-access gate entirely (the admin panel has its
+ * own, separate auth). Nothing to carry, so nothing left to drop.
  */
 export const ADMIN_PLATFORM_SCOPE_HEADER = "x-admin-platform-scope";
-export const ADMIN_PLATFORM_SCOPE_QUERY_PARAM = "adminPlatformScope";
 
-/** True when `pathname` is under the admin panel, where the two tabs live. */
+/** True when `pathname` is under the admin panel, where these tabs live. */
 export function pathnameIsAdminPlatformSurface(
   pathname: string | null | undefined,
 ): boolean {
   return !!pathname && pathname.startsWith("/admin");
 }
 
-/** True when the CURRENT url carries the query-param carry-through signal
- * (set only by a link generated from the admin surface — see above). */
-export function searchIsAdminPlatformSurface(
-  search: string | null | undefined,
-): boolean {
-  if (!search) return false;
-  return new URLSearchParams(search).get(ADMIN_PLATFORM_SCOPE_QUERY_PARAM) === "1";
-}
-
 /** Client-only: the header to attach to a course/roadmap/org-resource fetch,
- * or `{}` off the admin surface. Spread directly into a `headers` object.
- * Checks BOTH signals — the admin tabs themselves (pathname) and a page
- * reached FROM them across a real navigation (query param). */
+ * or `{}` off the admin surface. Spread directly into a `headers` object. */
 export function adminPlatformScopeHeader(): Record<string, string> {
   if (typeof window === "undefined") return {};
-  const onAdminSurface =
-    pathnameIsAdminPlatformSurface(window.location.pathname) ||
-    searchIsAdminPlatformSurface(window.location.search);
-  return onAdminSurface ? { [ADMIN_PLATFORM_SCOPE_HEADER]: "1" } : {};
-}
-
-/** Append the query-param carry-through signal to `href` when currently on
- * the admin surface — for a link that navigates OFF the admin tabs to a page
- * (like `/community/resources`) that needs to keep resolving the platform org. */
-export function withAdminPlatformScopeParam(
-  href: string,
-  pathname: string | null | undefined,
-): string {
-  if (!pathnameIsAdminPlatformSurface(pathname)) return href;
-  const sep = href.includes("?") ? "&" : "?";
-  return `${href}${sep}${ADMIN_PLATFORM_SCOPE_QUERY_PARAM}=1`;
+  return pathnameIsAdminPlatformSurface(window.location.pathname)
+    ? { [ADMIN_PLATFORM_SCOPE_HEADER]: "1" }
+    : {};
 }

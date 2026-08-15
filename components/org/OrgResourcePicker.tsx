@@ -13,7 +13,7 @@ import type { OrgResourceKind } from "@prisma/client";
 import { KindIcon } from "@/components/org/resource-kind-icon";
 import {
   adminPlatformScopeHeader,
-  withAdminPlatformScopeParam,
+  pathnameIsAdminPlatformSurface,
 } from "@/lib/community/admin-platform-scope";
 
 export type OrgResourceOpt = {
@@ -38,20 +38,22 @@ export function OrgResourcePicker({
     .map((id) => byId.get(id))
     .filter((r): r is OrgResourceOpt => !!r);
   const available = resources.filter((r) => !selectedIds.includes(r.id));
-  // Both /brand/course|roadmap and /community/course|roadmap render this
-  // exact client component (see app/brand/course/page.tsx's re-export), so
-  // the empty-library link has to resolve per-surface at runtime rather than
-  // via a prop threaded through every call site.
+  // /brand/course|roadmap, /community/course|roadmap, AND the admin's Editor
+  // Course/Roadmap tabs all render this exact client component (see
+  // app/brand/course/page.tsx's re-export), so the empty-library link has to
+  // resolve per-surface at runtime rather than via a prop threaded through
+  // every call site. The admin case points at the admin's OWN Editor
+  // Resources TAB (still `/admin`, just `?tab=editor-resources`) rather than
+  // navigating off `/admin` to `/community/resources` — that navigation used
+  // to be the write hole here: the destination page is unreachable for an
+  // admin with no org, and no signal carried onto it survives a second
+  // in-page action. Staying on `/admin` needs no signal at all.
   const pathname = usePathname();
-  // On the admin surface neither branch is "wrong" per se (pathname starts
-  // with "/admin", not "/brand"), so this always picks "/community/resources"
-  // for an admin — carry the platform-scope intent across that navigation or
-  // the destination page resolves the admin's own led org instead (the write
-  // hole this file used to have).
-  const libraryHref = withAdminPlatformScopeParam(
-    pathname?.startsWith("/brand") ? "/brand/resources" : "/community/resources",
-    pathname,
-  );
+  const libraryHref = pathnameIsAdminPlatformSurface(pathname)
+    ? "/admin?tab=editor-resources"
+    : pathname?.startsWith("/brand")
+      ? "/brand/resources"
+      : "/community/resources";
 
   return (
     <div className="space-y-2">

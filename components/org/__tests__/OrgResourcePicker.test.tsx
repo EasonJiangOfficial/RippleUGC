@@ -3,10 +3,13 @@
  * OrgResourcePicker's "add some to the library" empty-state link — the exact
  * vector an external review found still writing into UGM: this link is the
  * ONLY route from the admin's Editor Course/Roadmap tabs to resource
- * CREATION (there is no admin resources tab). It has to carry the
- * admin-platform-scope intent across a REAL navigation, or the destination
- * page (`/community/resources`) resolves the admin's own led org instead.
- * See lib/community/admin-platform-scope.ts.
+ * CREATION. It used to send the admin off `/admin` to `/community/resources`
+ * (with a query param trying to carry admin intent along) — that page is
+ * unreachable for an admin with no org, and the param didn't survive a
+ * second in-page action anyway. It now points at the admin's OWN Editor
+ * Resources TAB, which never leaves `/admin` — see
+ * app/admin/components/AdminEditorResourcesTab.tsx and
+ * lib/community/admin-platform-scope.ts.
  */
 import { describe, expect, it, vi } from "vitest";
 import { render, screen } from "@testing-library/react";
@@ -17,17 +20,15 @@ vi.mock("next/navigation", () => ({
   usePathname: () => mockPathname(),
 }));
 
-describe("empty-library link carries the carry-through param ONLY from the admin surface", () => {
-  it("appends adminPlatformScope=1 when rendered under /admin", () => {
+describe("empty-library link resolves per-surface", () => {
+  it("points at the admin's OWN Editor Resources tab (still /admin) when rendered under /admin", () => {
     mockPathname.mockReturnValue("/admin");
     render(
       <OrgResourcePicker resources={[]} selectedIds={[]} onChange={() => {}} />,
     );
     const link = screen.getByRole("link", { name: /add some to the library/i });
-    expect(link).toHaveAttribute(
-      "href",
-      "/community/resources?adminPlatformScope=1",
-    );
+    // Never a navigation off /admin — a tab switch on the SAME route.
+    expect(link).toHaveAttribute("href", "/admin?tab=editor-resources");
   });
 
   it("a real community leader's own link is untouched", () => {

@@ -360,26 +360,30 @@ describe("upload uses presigned direct-to-S3 PUT (fix 1)", () => {
 });
 
 /**
- * External-review finding, same day: "Admin resource creation can still
- * write into UGM." Root cause — resource creation lives ENTIRELY on this
- * page (there is no admin resources tab), reached from the admin's Editor
- * Course/Roadmap tabs by a REAL navigation to /community/resources. The
- * pathname-only signal from round 1 correctly reads "false" here — the fix
- * is the carry-through query param (ADMIN_PLATFORM_SCOPE_QUERY_PARAM),
- * appended to that one link ONLY when it originates on /admin (see
- * OrgResourcePicker), and read back by every fetch this page issues via
- * `adminPlatformScopeHeader()` — EXCEPT the raw presigned PUT to S3, whose
- * signature does not cover a custom header.
+ * External-review findings on the admin resource-creation write hole.
+ *
+ * Round 2 tried to carry admin intent across a navigation to
+ * /community/resources with a query param — a THIRD review found that (a)
+ * the param does not survive a SECOND in-page action (open a folder, create
+ * inside it, refresh, ...) and (b) /community/resources is unreachable for
+ * an admin with no org at all (app/community/layout.tsx's guard). Both are
+ * fixed by giving resources its own admin tab
+ * (app/admin/components/AdminEditorResourcesTab.tsx — this SAME component,
+ * mounted at `/admin`) instead of navigating anywhere. These tests render
+ * this page AS that tab would (pathname `/admin`) and prove the header
+ * survives however many in-page actions happen, because there is nothing
+ * carried to lose: `adminPlatformScopeHeader()` re-reads the URL fresh on
+ * every call, and the URL never changes.
  */
-describe("admin-platform-scope header survives the navigation off /admin (fix for the resource-creation hole)", () => {
+describe("mounted as the admin's Editor Resources tab (pathname /admin — the fix for the resource-creation hole)", () => {
   function headerOf(init?: RequestInit): string | null {
     return (init?.headers as Record<string, string> | undefined)?.[
       "x-admin-platform-scope"
     ] ?? null;
   }
 
-  it("with the carry-through param: list, presign, and confirm all carry the header — the raw S3 PUT never does", async () => {
-    window.history.pushState({}, "", "/community/resources?adminPlatformScope=1");
+  it("upload (presign + confirm) carries the header — the raw S3 PUT never does", async () => {
+    window.history.pushState({}, "", "/admin?tab=editor-resources");
     const calls: { url: string; method?: string; header: string | null }[] = [];
     const fn = vi.fn(async (url: unknown, init?: RequestInit) => {
       const u = String(url);
@@ -441,8 +445,73 @@ describe("admin-platform-scope header survives the navigation off /admin (fix fo
     expect(s3Call?.header).toBeNull();
   });
 
+  /**
+   * THE TWO-STEP ASSERTION that would have caught round 2: arrive, take a
+   * SECOND independent action (open a folder), THEN create a resource
+   * inside it. A query-param-based signal dies exactly here — a
+   * pathname-based one, mounted as a real admin tab, cannot.
+   */
+  it("SECOND action still targets the platform org: open a folder, then create a link resource inside it", async () => {
+    window.history.pushState({}, "", "/admin?tab=editor-resources");
+    const calls: { url: string; method?: string; header: string | null }[] = [];
+    const fn = vi.fn(async (url: unknown, init?: RequestInit) => {
+      const u = String(url);
+      calls.push({ url: u, method: init?.method, header: headerOf(init) });
+      if (init?.method === "POST" && u === "/api/org/resources") {
+        return new Response(JSON.stringify({ resource: resource() }), {
+          status: 201,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      if (u.includes("folderId=f1")) {
+        return new Response(
+          JSON.stringify(
+            contents({
+              folderId: "f1",
+              breadcrumbs: [{ id: "f1", name: "Ripple Assets" }],
+            }),
+          ),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      return new Response(JSON.stringify(contents({ folders: [folder()] })), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    });
+    vi.stubGlobal("fetch", fn);
+
+    const user = userEvent.setup();
+    render(<OrgResourcesPage />);
+
+    // Step 1: arrive, list loads (already proven above) — now take a SECOND
+    // action: open the folder.
+    const openFolder = await screen.findByRole("button", { name: /Brand kit/ });
+    await user.click(openFolder);
+    await waitFor(() =>
+      expect(calls.some((c) => c.url.includes("folderId=f1"))).toBe(true),
+    );
+    expect(calls.find((c) => c.url.includes("folderId=f1"))?.header).toBe("1");
+
+    // Step 2: THIRD action — create a link resource while inside that folder.
+    await user.click(screen.getByRole("button", { name: /Add link/ }));
+    await user.type(screen.getByPlaceholderText("Title"), "Brand kit PDF");
+    await user.type(screen.getByPlaceholderText("https://…"), "https://example.com/kit.pdf");
+    await user.click(screen.getAllByRole("button", { name: /^Add link$/ })[1]);
+
+    await waitFor(() =>
+      expect(calls.some((c) => c.url === "/api/org/resources" && c.method === "POST")).toBe(
+        true,
+      ),
+    );
+    const createCall = calls.find(
+      (c) => c.url === "/api/org/resources" && c.method === "POST",
+    );
+    expect(createCall?.header).toBe("1");
+  });
+
   it("folder creation carries the header too (a second write route, same fetch chokepoint)", async () => {
-    window.history.pushState({}, "", "/community/resources?adminPlatformScope=1");
+    window.history.pushState({}, "", "/admin?tab=editor-resources");
     const calls: { url: string; method?: string; header: string | null }[] = [];
     const fn = vi.fn(async (url: unknown, init?: RequestInit) => {
       const u = String(url);
@@ -477,11 +546,17 @@ describe("admin-platform-scope header survives the navigation off /admin (fix fo
     expect(calls.find((c) => c.url === "/api/org/resources/folders")?.header).toBe("1");
   });
 
-  it("WITHOUT the param — a real leader's own /community/resources visit — no call ever carries the header (byte-identical, nothing gained by an admin who is not really here)", async () => {
+  it("a real leader's own /community/resources visit never carries the header, no matter how many actions they take", async () => {
     window.history.pushState({}, "", "/community/resources");
     const calls: { url: string; header: string | null }[] = [];
     const fn = vi.fn(async (url: unknown, init?: RequestInit) => {
       calls.push({ url: String(url), header: headerOf(init) });
+      if (init?.method === "POST" && String(url) === "/api/org/resources/folders") {
+        return new Response(JSON.stringify({ folder: folder() }), {
+          status: 201,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
       return new Response(JSON.stringify(contents()), {
         status: 200,
         headers: { "Content-Type": "application/json" },
@@ -489,8 +564,18 @@ describe("admin-platform-scope header survives the navigation off /admin (fix fo
     });
     vi.stubGlobal("fetch", fn);
 
+    const user = userEvent.setup();
     render(<OrgResourcesPage />);
-    await waitFor(() => expect(calls.length).toBeGreaterThan(0));
+    const newFolderButtons = await screen.findAllByRole("button", {
+      name: /New folder/,
+    });
+    await user.click(newFolderButtons[0]);
+    await user.type(screen.getByPlaceholderText("Folder name"), "My Org's Folder");
+    await user.click(screen.getByRole("button", { name: /^Create$/ }));
+
+    await waitFor(() =>
+      expect(calls.some((c) => c.url === "/api/org/resources/folders")).toBe(true),
+    );
     expect(calls.every((c) => c.header === null)).toBe(true);
   });
 });

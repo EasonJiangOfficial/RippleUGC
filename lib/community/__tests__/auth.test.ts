@@ -439,6 +439,62 @@ describe("lib/community/auth — requireOrgLeader (shared Course/Roadmap guard)"
       expect(result.orgId).toBe("ugm-org-id");
       expect(mocks.getOrCreatePlatformOrg).not.toHaveBeenCalled();
     });
+
+    /**
+     * THE THREE IDENTITIES this guard has to get right (external review,
+     * round 3): admin with no org at all -> platform org; admin who ALSO
+     * leads a real org -> platform org (pinned above); non-admin org leader
+     * -> their own org, unchanged (pinned above). Ripple staff accounts are
+     * the LIKELY common case here, not the edge case — most admins hold no
+     * BrandTeamMember seat and no BRAND-role account of their own.
+     */
+    it("an admin with NO org at all (no BRAND role, no team seat) gets THE PLATFORM ORG, with the header present", async () => {
+      mocks.headerValue = "1";
+      mocks.requireAdmin.mockResolvedValue({ userId: "staff-1", error: null });
+      // Mirrors what requireOrgSession actually returns for an org-less
+      // account — a real refusal, not a mock that never gets consulted.
+      mocks.requireOrgSession.mockResolvedValue({
+        userId: null,
+        brandId: null,
+        teamRole: null,
+        error: NextResponse.json({ error: "Forbidden" }, { status: 403 }),
+      });
+      mocks.prisma.user.findUnique.mockResolvedValue({
+        orgType: "BRAND",
+        brandName: "Ripple",
+        roadmapEnabled: false,
+      });
+
+      const result = await requireOrgLeader();
+
+      expect(result.error).toBeNull();
+      expect(result.orgId).toBe("platform-org");
+      // The header path resolves before requireOrgSession would even run.
+      expect(mocks.requireOrgSession).not.toHaveBeenCalled();
+    });
+
+    it("an admin with NO org at all ALSO resolves the platform org WITHOUT the header — the pre-existing requireOrgSession-refusal fallback still works", async () => {
+      mocks.headerValue = null;
+      mocks.requireAdmin.mockResolvedValue({ userId: "staff-1", error: null });
+      mocks.requireOrgSession.mockResolvedValue({
+        userId: null,
+        brandId: null,
+        teamRole: null,
+        error: NextResponse.json({ error: "Forbidden" }, { status: 403 }),
+      });
+      mocks.prisma.user.findUnique.mockResolvedValue({
+        orgType: "BRAND",
+        brandName: "Ripple",
+        roadmapEnabled: false,
+      });
+
+      const result = await requireOrgLeader();
+
+      expect(result.error).toBeNull();
+      expect(result.orgId).toBe("platform-org");
+      // This time the fallback DOES run through requireOrgSession's refusal.
+      expect(mocks.requireOrgSession).toHaveBeenCalled();
+    });
   });
 });
 
