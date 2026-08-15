@@ -277,6 +277,15 @@ export function AccountsContent({
   const [connectCampaignId, setConnectCampaignId] = useState<string | null>(
     null,
   );
+  /**
+   * Did `/api/campaigns` actually ANSWER? "We asked and got nothing back" is
+   * not evidence of a creator with no campaigns — and the notice below tells
+   * them to go make one. On a 500 that would be a false instruction shown to
+   * someone with three campaigns, which is the same "unknown rendered as
+   * brand-new" failure the Auto Poster's own setup gate is documented against
+   * (app/posts/create/page.tsx, `setupUnknown`). Unknown ⇒ say nothing.
+   */
+  const [campaignsAnswered, setCampaignsAnswered] = useState(false);
 
   // Connect-flow UI state. connectingPlatform → a placeholder card with a
   // spinner while the account binds; syncingAccountIds → a loading bar on
@@ -891,6 +900,7 @@ export function AccountsContent({
             prev === null ? (data[0] as Campaign).id : prev,
           );
         }
+        if (Array.isArray(data)) setCampaignsAnswered(true);
       }
     } catch (err) {
       console.error(err);
@@ -1164,7 +1174,7 @@ export function AccountsContent({
           The first-run checklist already enforces the same order — it shows
           only "Set up a campaign" until one exists — so this is the same
           sentence for the creator who reached this surface by another door. */}
-      {!isLoading && campaigns.length === 0 && (
+      {campaignsAnswered && campaigns.length === 0 && (
         <PlanRefusalNotice
           testId="accounts-no-campaign-notice"
           label="Set up first"

@@ -201,6 +201,29 @@ describe("a creator with NO campaign is not left at a dead end", () => {
     expect(await screen.findByTestId("connect-account-trigger")).toBeEnabled();
   });
 
+  it("stays SILENT when /api/campaigns fails — unknown is not 'you have none'", async () => {
+    // Otherwise a 500 tells a creator with three campaigns to go make one.
+    // Same failure the Auto Poster's own setup gate is documented against.
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = typeof input === "string" ? input : input.toString();
+        if (url.startsWith("/api/campaigns")) {
+          return { ok: false, json: async () => ({}) } as Response;
+        }
+        if (url.startsWith("/api/user/plan")) {
+          return { ok: true, json: async () => ({}) } as Response;
+        }
+        return { ok: true, json: async () => [] } as Response;
+      }),
+    );
+    render(<AccountsContent hideHeading />);
+    await screen.findByTestId("connect-account-trigger");
+    expect(
+      screen.queryByTestId("accounts-no-campaign-notice"),
+    ).not.toBeInTheDocument();
+  });
+
   it("drops the notice once a campaign exists", async () => {
     installFetch([{ id: "camp-1", name: "Study Content", color: null }]);
     render(<AccountsContent hideHeading />);
