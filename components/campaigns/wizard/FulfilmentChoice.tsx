@@ -148,25 +148,32 @@ export function FulfilmentChoice({
               Boosted: auto-posting + auto-warmup
             </span>
           </div>
-          {/*
-            THE VALUE, BESIDE THE PRICE. This is the screen where someone first
-            chooses boosted, so it is the one that most has to say what boosted
-            DOES — a price with no benefit next to it reads as a tax.
-
-            Read from lib/plan/boosted-campaigns.ts rather than written here, so
-            every boosted surface describes the same product the same way. Two
-            screens describing one product differently is the thing this shares
-            a source to prevent.
-
-            What it replaced said "our partner's phone farm" — our words, not the
-            customer's — and "so the platform treats them the way it treats a
-            real person posting", which promises how Instagram and TikTok will
-            behave. We do not control that.
-          */}
-          <p className="text-xs text-themed-muted">{BOOSTED_BENEFIT_HEADLINE}</p>
-          <ul className="list-disc space-y-1 pl-4 text-xs text-themed-muted">
+          {/* ⛳ WHAT BOOSTED ACTUALLY BUYS — the SHARED constants
+              (lib/plan/boosted-campaigns.ts), not a fourth phrasing (owner,
+              2026-08-14: "make sure people understand that a boosted campaign
+              allows them to auto-post and auto-warm up … across all the
+              different screens"). This is the screen where someone chooses
+              the rail for the FIRST time, so it is the most consequential
+              place for the benefit to be missing; what stood here named "our
+              partner's phone farm", which is our supplier, not the customer's
+              product. See lib/plan/boosted-campaigns.ts's docblock for why
+              the wording avoids both "automatic" and the deleted in-app
+              warmup product's name. */}
+          <p className="text-xs text-themed-muted">
+            {BOOSTED_BENEFIT_HEADLINE}
+          </p>
+          <ul data-testid="boosted-benefits" className="space-y-1">
             {BOOSTED_BENEFIT_POINTS.map((point) => (
-              <li key={point}>{point}</li>
+              <li
+                key={point}
+                className="flex items-start gap-2 text-xs text-themed-muted"
+              >
+                <span
+                  aria-hidden="true"
+                  className="mt-[5px] h-[7px] w-[7px] shrink-0 bg-[var(--color-primary)]"
+                />
+                <span>{point}</span>
+              </li>
             ))}
           </ul>
 
