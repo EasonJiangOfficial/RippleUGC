@@ -108,7 +108,12 @@ const STATUS_COLORS: Record<string, string> = {
   FAILED: "bg-[color-mix(in_srgb,var(--color-danger)_20%,transparent)] border-[color-mix(in_srgb,var(--color-danger)_40%,transparent)] text-[var(--color-danger)]",
   SCHEDULED: "bg-[color-mix(in_srgb,var(--color-primary)_20%,transparent)] border-[color-mix(in_srgb,var(--color-primary)_40%,transparent)] text-[var(--color-primary)]",
   PUBLISHING: "bg-[color-mix(in_srgb,var(--color-warning)_20%,transparent)] border-[color-mix(in_srgb,var(--color-warning)_40%,transparent)] text-[var(--color-warning)]",
-  CANCELLED: "bg-zinc-500/20 border-zinc-500/40 text-zinc-400",
+  // Raw zinc left over when its four siblings above moved onto tokens: the
+  // whole pill — label, time and the currentColor platform glyph — measured
+  // 1.63:1 on the white calendar in Day. `--glass-text-*` is the neutral the
+  // token set actually has, and it flips with the theme like the rest.
+  CANCELLED:
+    "bg-[color-mix(in_srgb,var(--glass-text-dim)_20%,transparent)] border-[color-mix(in_srgb,var(--glass-text-dim)_45%,transparent)] text-[var(--glass-text-muted)]",
 };
 
 const STATUS_DOT_COLORS: Record<string, string> = {

@@ -115,7 +115,12 @@ const RANK_ONE_AVATAR_RING = "ring-2 ring-amber-400";
 
 /** Rank-chip treatment — gold #1 ("top"), neutral otherwise. */
 function rankChipClass(rank: number): string {
-  if (rank === 1) return "border-amber-400 bg-amber-400 text-white";
+  // The GOLD stays (see the docblock above — it is a medal hue, deliberately
+  // literal, and `__tests__/identity-visuals` asserts amber-400 on the card
+  // and the avatar ring). Only the LABEL changed: white on amber-400 measured
+  // 1.67:1 in BOTH themes, so the "1" on the podium chip was unreadable. Dark
+  // ink on it is 12.6:1, and it is theme-independent exactly like the fill.
+  if (rank === 1) return "border-amber-400 bg-amber-400 text-black";
   return "border-themed bg-[var(--surface)] text-themed-muted";
 }
 

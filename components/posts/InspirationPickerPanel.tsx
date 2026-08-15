@@ -1254,18 +1254,30 @@ function PickerNotice({
 
 // ─── Card ──────────────────────────────────────────────────────────────────
 
-function PlatformGlyph({ platform }: { platform: string }) {
+/**
+ * Exported ONLY so the visual harness (`/review/harness/contrast-sev1`) renders
+ * the REAL glyph instead of a copy that silently drifts.
+ */
+export function PlatformGlyph({ platform }: { platform: string }) {
   const common = "w-3.5 h-3.5";
   switch (platform.toLowerCase()) {
     case "instagram":
       return <InstagramIcon className={`${common} text-[var(--color-instagram)]`} />;
+    // ON-DARK, not theme-following. This glyph only ever renders inside the
+    // `bg-black/60` chip below, so a token that flips with the theme is wrong
+    // in one theme by construction: `text-themed` resolved to the #1B2A4A ink
+    // in Day and sat on a near-black chip, and `text-themed-dim` measured
+    // 2.14:1 there — the chip is the card's only platform signal, so a user
+    // could not tell which platform an inspiration video came from.
+    // (Instagram above keeps its brand pink deliberately; it is a platform
+    // colour, and it clears 4.5:1 on the chip over a real thumbnail.)
     case "tiktok":
-      return <TikTokIcon className={`${common} text-themed`} />;
+      return <TikTokIcon className={`${common} text-white`} />;
     case "youtube":
-      return <YouTubeIcon className={common} />;
+      return <YouTubeIcon className={`${common} text-white`} />;
     default:
       return (
-        <span className="text-[10px] text-themed-dim uppercase">
+        <span className="text-[10px] text-white uppercase">
           {platform.slice(0, 2)}
         </span>
       );

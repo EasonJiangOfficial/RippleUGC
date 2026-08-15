@@ -366,7 +366,7 @@ export default function BrandLibrarySection() {
                         patch(b.id, { status: "APPROVED" }, "approve")
                       }
                       disabled={busy === `${b.id}:approve`}
-                      className="flex items-center gap-1.5 rounded-lg bg-[var(--color-success)] px-3 py-1.5 text-xs font-medium text-white disabled:opacity-50"
+                      className="flex items-center gap-1.5 rounded-lg bg-[var(--success-fill)] px-3 py-1.5 text-xs font-medium text-[var(--success-fill-label)] disabled:opacity-50"
                     >
                       <Check className="h-3 w-3" /> Approve
                     </button>

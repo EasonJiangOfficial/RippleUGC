@@ -139,7 +139,7 @@ export function ProposalQueue({
                       ? "You proposed this. A different admin must approve it"
                       : "Approve"
                   }
-                  className="flex items-center gap-1 rounded-lg bg-[var(--color-success)] px-2.5 py-1.5 text-xs font-semibold text-white disabled:cursor-not-allowed disabled:opacity-40"
+                  className="flex items-center gap-1 rounded-lg bg-[var(--success-fill)] px-2.5 py-1.5 text-xs font-semibold text-[var(--success-fill-label)] disabled:cursor-not-allowed disabled:opacity-40"
                 >
                   <Check className="h-3.5 w-3.5" />
                   Approve
