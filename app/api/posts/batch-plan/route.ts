@@ -95,7 +95,6 @@ import { createScheduledPostRow } from "@/lib/scheduling/create";
 import { INITIAL_TOP_SORT_ORDER } from "@/lib/planner/sort-order";
 import { PLANNER_OPTIMISTIC_DRAFTS } from "@/lib/feature-flags";
 import { isOrgRootBrandCampaign } from "@/lib/campaigns/creator-scope";
-import { CAMPAIGN_FULFILMENT } from "@/lib/plan/boosted-campaigns";
 import {
   hasLinkedAccountCampaign,
   LINKED_ACCOUNT_CAMPAIGN_REFUSAL,
@@ -377,10 +376,8 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
         (id): id is string => typeof id === "string" && id.length > 0,
       ),
     );
-    // ⛳ `fulfilment` RIDES ALONG ON A READ WE ALREADY DO. The boosted gate
-    // below needs it per campaign, and adding a column to this existing
-    // ownership check costs nothing — a second pass would be a second query per
-    // campaign AND a second chance for the two to disagree.
+    // fulfilment rides along on this ownership read so the rail stamp and the
+    // premium quote cannot disagree about which campaigns are boosted.
     const campaignBoostedById = new Map<string, boolean>();
     for (const id of campaignIdsInPlay) {
       const campaign = await prisma.campaign.findFirst({
