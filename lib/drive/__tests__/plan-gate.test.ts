@@ -180,7 +180,7 @@ describe("evaluateDriveWatchPlan — fail-closed (plan lapsed)", () => {
   // ends on 5 posted videos, not a date — with no post count on this shape the
   // plan stays PRO, and the poller still pauses it, but for the trial-funded
   // reason rather than a lapsed plan.
-  it("SKIPS a PRO plan whose expired trial forces trial-not-entitled — the plan stays PRO, not FREE", () => {
+  it("SKIPS a PRO plan whose PAST trial date is still a trial — MAX, not FREE", () => {
     const proLapsed: EffectivePlanUser = {
       plan: "PRO",
       trialEndsAt: past(),
@@ -190,7 +190,7 @@ describe("evaluateDriveWatchPlan — fail-closed (plan lapsed)", () => {
     expect(evaluateDriveWatchPlan(proLapsed)).toEqual({
       allowed: false,
       reason: "trial-not-entitled",
-      plan: "PRO",
+      plan: "MAX",
     });
   });
 });
