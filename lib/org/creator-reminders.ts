@@ -9,8 +9,12 @@
  * WHAT THIS IS NOT
  * ────────────────
  * It is NOT a notification to the creator. Nothing in this feature writes a
- * Notification row, enqueues an email, or pings Discord. The creator is the
- * SUBJECT of the reminder, never its audience.
+ * Notification row to the creator, emails the creator, or pings Discord at
+ * them. The creator is the SUBJECT of the reminder, never its audience.
+ *
+ * The TEAM does get mail on the reminder date (worker/creator-reminder-emails.ts,
+ * same 14:00 UTC sweep as the other reminder crons). That mail is org-authority
+ * staff only — never the person the note is about.
  *
  * WHO SEES IT — THE WHOLE ORG. THIS WAS REVERSED ON 2026-08-09, READ BOTH QUOTES
  * ──────────────────────────────────────────────────────────────────────────────
@@ -373,6 +377,35 @@ export function isReminderDue(
 ): boolean {
   if (reminder.doneAt !== null) return false;
   return reminder.dueOn <= today;
+}
+
+/**
+ * Should the team-email sweep fire for this reminder on `today`?
+ *
+ * Stricter than {@link isReminderDue}: overdue rows stay on the dashboard but
+ * do NOT blast historical mail. Only the calendar day itself emails, so a
+ * first deploy cannot fan out every old undone reminder.
+ *
+ * `today` is the sweep's UTC `YYYY-MM-DD` ({@link utcCalendarDate}) — same
+ * UTC-day convention as the other 14:00 reminder crons.
+ */
+export function isReminderEmailDue(
+  reminder: { dueOn: string; doneAt: Date | string | null },
+  today: string,
+): boolean {
+  if (reminder.doneAt !== null) return false;
+  return reminder.dueOn === today;
+}
+
+/**
+ * The UTC calendar day of `now` as "YYYY-MM-DD". Used by the worker sweep so
+ * "the reminder date" does not depend on the Railway replica's local zone.
+ */
+export function utcCalendarDate(now: Date = new Date()): string {
+  const y = now.getUTCFullYear();
+  const m = String(now.getUTCMonth() + 1).padStart(2, "0");
+  const d = String(now.getUTCDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
 }
 
 /**
