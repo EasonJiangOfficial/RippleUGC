@@ -65,12 +65,18 @@ export interface FulfilmentChoiceProps {
   readonly value: FulfilmentValue | null;
   readonly onChange: (next: FulfilmentValue) => void;
   readonly disabled?: boolean;
+  /**
+   * Join wizard only. A joined replica is JOINED_REPLICA at the boost route,
+   * so offering BOOSTED here is a doomed charge. Default true (create wizard).
+   */
+  readonly allowBoosted?: boolean;
 }
 
 export function FulfilmentChoice({
   value,
   onChange,
   disabled,
+  allowBoosted = true,
 }: FulfilmentChoiceProps) {
   const { balance, loading } = useCreditBalance();
   const plan = (balance?.plan ?? null) as PrismaPlan | null;
@@ -87,12 +93,18 @@ export function FulfilmentChoice({
           Normal or boosted?
         </p>
         <p className="mt-1 text-sm text-themed-muted">{PLAN_RAILS_SUMMARY}</p>
+        {!allowBoosted && (
+          <p className="mt-2 text-sm text-themed" data-testid="join-replica-rail-note">
+            A campaign you join stays on the program&apos;s posting rail.
+            Boosting is only for campaigns you create.
+          </p>
+        )}
       </div>
 
       <div
         role="radiogroup"
         aria-label="Campaign fulfilment"
-        className="grid gap-3 sm:grid-cols-2"
+        className={allowBoosted ? "grid gap-3 sm:grid-cols-2" : "grid gap-3"}
       >
         <label
           className={`flex cursor-pointer flex-col gap-2 rounded-xl border p-4 transition-colors ${
@@ -123,6 +135,7 @@ export function FulfilmentChoice({
           </p>
         </label>
 
+        {allowBoosted && (
         <label
           className={`flex flex-col gap-2 rounded-xl border p-4 transition-colors ${
             eligible ? "cursor-pointer" : "opacity-60"
@@ -210,6 +223,7 @@ export function FulfilmentChoice({
             </p>
           )}
         </label>
+        )}
       </div>
     </div>
   );

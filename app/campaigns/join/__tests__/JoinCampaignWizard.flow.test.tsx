@@ -29,9 +29,6 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, waitFor, act } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { PREVIEW_LOAD_TIMEOUT_MS } from "@/components/campaigns/wizard/join-wizard-core";
-import { BOOSTED_CAMPAIGN_CREDITS_PER_MONTH } from "@/lib/plan/boosted-campaigns";
-import { PREMIUM_POST_CREDITS } from "@/lib/plan/max-benefits";
-import { PLAN_RAILS_SUMMARY } from "@/lib/plan-features";
 
 vi.mock("framer-motion", () => {
   const React = require("react");
@@ -246,13 +243,10 @@ async function chooseFulfilment(
   which: "normal" | "boosted" = "normal",
 ) {
   await screen.findByRole("heading", { name: /choose your campaign type/i });
-  const radioName =
-    which === "normal" ? /normal: auto-posting/i : /boosted: auto-posting and auto-warmup/i;
-  if (which === "boosted") {
-    // Boosted is disabled until the plan resolves — wait for the price block.
-    await screen.findByTestId("boosted-price");
-  }
-  await user.click(screen.getByRole("radio", { name: radioName }));
+  // Join never offers BOOSTED (JOINED_REPLICA). The second arg is kept so
+  // older call sites compile; boosted is treated as normal.
+  void which;
+  await user.click(screen.getByRole("radio", { name: /normal: auto-posting/i }));
   await user.click(screen.getByRole("button", { name: /continue/i }));
 }
 
@@ -1229,23 +1223,18 @@ async function walkJoinToReview(user: ReturnType<typeof userEvent.setup>) {
 }
 
 describe("JoinCampaignWizard · normal vs boosted choice (owner, 2026-08-14)", () => {
-  it("fulfilment choice renders as Step 1: Continue disabled until chosen, and explains the two rails in the owner's exact words", async () => {
+  it("Step 1 does not offer Boosted — a joined replica is JOINED_REPLICA at the charge", async () => {
     setMaster("master-a");
     installFetch(brandPreview(), FINISH_OK("replica-1"), undefined, "PRO");
     render(<JoinCampaignWizardPage />);
     await screen.findByRole("heading", { name: /choose your campaign type/i });
 
-    expect(screen.getByRole("radio", { name: /normal: auto-posting/i })).not.toBeChecked();
-    await waitFor(() =>
-      expect(
-        screen.getByRole("radio", { name: /boosted: auto-posting and auto-warmup/i }),
-      ).not.toBeChecked(),
-    );
-    expect(screen.getByRole("button", { name: /continue/i })).toBeDisabled();
-    expect(screen.getByText(PLAN_RAILS_SUMMARY)).toBeInTheDocument();
-
-    const user = userEvent.setup();
-    await user.click(screen.getByRole("radio", { name: /normal: auto-posting/i }));
+    expect(screen.getByTestId("join-replica-rail-note")).toBeInTheDocument();
+    expect(
+      screen.queryByRole("radio", { name: /boosted: auto-posting and auto-warmup/i }),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByTestId("boosted-price")).not.toBeInTheDocument();
+    expect(screen.getByRole("radio", { name: /normal: auto-posting/i })).toBeChecked();
     expect(screen.getByRole("button", { name: /continue/i })).toBeEnabled();
   });
 
@@ -1257,153 +1246,29 @@ describe("JoinCampaignWizard · normal vs boosted choice (owner, 2026-08-14)", (
     expect(screen.queryByRole("button", { name: /^back$/i })).not.toBeInTheDocument();
   });
 
-  it("the boosted price shown is read from the rate constants, not a hardcoded literal", async () => {
+  it("Finish never calls /boost — CASE A brand-sponsored", async () => {
     setMaster("master-a");
-    installFetch(brandPreview(), FINISH_OK("replica-1"), undefined, "PRO");
-    render(<JoinCampaignWizardPage />);
-    await screen.findByRole("heading", { name: /choose your campaign type/i });
-
-    const price = await screen.findByTestId("boosted-price");
-    expect(price.textContent).toContain(String(BOOSTED_CAMPAIGN_CREDITS_PER_MONTH));
-    expect(price.textContent).toContain(
-      `$${BOOSTED_CAMPAIGN_CREDITS_PER_MONTH.toFixed(2)}`,
-    );
-    expect(price.textContent).toContain(String(PREMIUM_POST_CREDITS));
-    expect(price.textContent).toContain(`$${PREMIUM_POST_CREDITS.toFixed(2)}`);
-  });
-
-  it("a plan that cannot boost (LITE) shows why, and Boosted stays unselectable", async () => {
-    setMaster("master-a");
-    installFetch(brandPreview(), FINISH_OK("replica-1"), undefined, "LITE");
-    render(<JoinCampaignWizardPage />);
-    await screen.findByRole("heading", { name: /choose your campaign type/i });
-
-    expect(await screen.findByTestId("boosted-ineligible")).toBeInTheDocument();
-    expect(
-      screen.getByRole("radio", { name: /boosted: auto-posting and auto-warmup/i }),
-    ).toBeDisabled();
-  });
-
-  // ─── STRUCTURAL: a joined replica can NEVER be boosted ──────────────────
-  //
-  // lib/plan/boosted-campaign-billing.ts's boostCampaign() refuses ANY
-  // campaign with `masterCampaignId !== null` (reason "JOINED_REPLICA",
-  // 403): "A JOINED replica belongs to somebody else's program... must not
-  // eat a boost entitlement." Every replica the join commit creates carries
-  // masterCampaignId (app/api/campaigns/joinable/[id]/join/route.ts:206) —
-  // so choosing Boosted in THIS wizard can reach Finish and attempt the
-  // charge, but the charge itself is deterministically refused. This
-  // predates the Step-1 reorder entirely: FulfilmentChoice was ALREADY
-  // rendered on the join wizard's old Review step at this same base SHA, and
-  // the SAME refusal already fired there — moving it to Step 1 only moved
-  // WHERE the doomed choice is offered, not whether it can succeed.
-  //
-  // The wizard's EXISTING boostError + "Finish without boosting" affordance
-  // (built for a transient failure — insufficient credits, network) already
-  // handles this refusal gracefully: the join stays committed as NORMAL, and
-  // the joiner can proceed without the boost. These tests pin that this is
-  // exactly what happens — never a silent "boosted" success, never a crash,
-  // never a double commit — using the REAL route's response shape instead of
-  // the blanket 200 the other tests in this file stub for `/boost` (a mock
-  // that would hide this exact refusal, which is how it went uncaught).
-  function installFetchWithRealBoostRefusal(preview: Resp, finish: Resp) {
-    calls = [];
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async (url: string, init?: RequestInit) => {
-        const method = init?.method ?? "GET";
-        const body = init?.body ? JSON.parse(String(init.body)) : undefined;
-        calls.push({ url, method, body });
-        const mk = (r: Resp) =>
-          ({ ok: r.ok, status: r.status, json: async () => r.body }) as Response;
-        if (url.endsWith("/boost") && method === "POST") {
-          return {
-            ok: false,
-            status: 403,
-            json: async () => ({
-              error:
-                "This is your copy of a campaign you joined. Ask the brand or community to boost their program: boosting is set on the campaign you own.",
-              reason: "JOINED_REPLICA",
-            }),
-          } as Response;
-        }
-        if (url.includes("/join") && method === "POST") return mk(finish);
-        if (method === "GET" && url.includes("/api/campaigns/joinable/")) return mk(preview);
-        if (url === "/api/credits/balance") {
-          return {
-            ok: true,
-            status: 200,
-            json: async () => ({
-              metered: true,
-              plan: "PRO",
-              balanceCredits: 200,
-              monthlyAllotmentCredits: 90,
-              postCostCredits: 0,
-              editCostCredits: 4,
-              accountStatus: "ACTIVE",
-              currentCycleKey: null,
-              lowBalance: false,
-            }),
-          } as Response;
-        }
-        return { ok: true, status: 200, json: async () => ({}) } as Response;
-      }) as unknown as typeof fetch,
-    );
-  }
-
-  /** Assert the shared post-refusal contract: one join, one boost attempt,
-   *  refused, no navigation yet, then "Finish without boosting" completes to
-   *  the campaign that already exists (unboosted) — one attempt each, no
-   *  re-run of the join commit. */
-  async function expectBoostRefusedThenSkipCompletes(
-    user: ReturnType<typeof userEvent.setup>,
-    campaignId: string,
-  ) {
-    await waitFor(() =>
-      expect(
-        calls.filter(
-          (c) => c.url === `/api/campaigns/${campaignId}/boost` && c.method === "POST",
-        ),
-      ).toHaveLength(1),
-    );
-    // The join committed (the replica exists, as NORMAL) but the boost was
-    // structurally refused — the wizard does NOT navigate away pretending it
-    // succeeded, and offers the existing retry/skip affordance instead.
-    expect(pushSpy).not.toHaveBeenCalled();
-    expect(joinPostCalls()).toHaveLength(1);
-
-    await user.click(
-      await screen.findByRole("button", { name: /finish without boosting/i }),
-    );
-    await waitFor(() =>
-      expect(pushSpy).toHaveBeenCalledWith(`/campaigns/${campaignId}`),
-    );
-    expect(joinPostCalls()).toHaveLength(1);
-    expect(
-      calls.filter(
-        (c) => c.url === `/api/campaigns/${campaignId}/boost` && c.method === "POST",
-      ),
-    ).toHaveLength(1);
-  }
-
-  it("STRUCTURAL (CASE A, brand-sponsored skip route): Boosted commits the join, attempts the boost exactly once against the real campaign id, and the join-replica ownership rule refuses it — 'Finish without boosting' still completes", async () => {
-    setMaster("master-a");
-    installFetchWithRealBoostRefusal(brandPreview(), FINISH_OK("replica-1"));
+    installFetch(brandPreview(), FINISH_OK("replica-1"));
     const user = userEvent.setup();
     render(<JoinCampaignWizardPage />);
-    await chooseFulfilment(user, "boosted");
+    await chooseFulfilment(user, "normal");
     await walkJoinToReview(user);
 
     await user.click(screen.getByRole("button", { name: /go to campaign/i }));
-    await expectBoostRefusedThenSkipCompletes(user, "replica-1");
+
+    await waitFor(() =>
+      expect(pushSpy).toHaveBeenCalledWith("/campaigns/replica-1"),
+    );
+    expect(joinPostCalls()).toHaveLength(1);
+    expect(calls.some((c) => c.url.endsWith("/boost"))).toBe(false);
   });
 
-  it("STRUCTURAL (CASE B, standalone route through name & color): same Boosted refusal via the OTHER route through the steps", async () => {
+  it("Finish never calls /boost — CASE B standalone", async () => {
     setMaster("master-b");
-    installFetchWithRealBoostRefusal(standalonePreview(), FINISH_OK("replica-2"));
+    installFetch(standalonePreview(), FINISH_OK("replica-2"));
     const user = userEvent.setup();
     render(<JoinCampaignWizardPage />);
-    await chooseFulfilment(user, "boosted");
+    await chooseFulfilment(user, "normal");
     await screen.findByRole("heading", { name: /name & color/i });
     await user.click(screen.getByRole("button", { name: /continue/i }));
     await screen.findByRole("heading", { name: /default hashtags/i });
@@ -1417,7 +1282,11 @@ describe("JoinCampaignWizard · normal vs boosted choice (owner, 2026-08-14)", (
     await screen.findByRole("heading", { name: /review & finish/i });
 
     await user.click(screen.getByRole("button", { name: /go to campaign/i }));
-    await expectBoostRefusedThenSkipCompletes(user, "replica-2");
+
+    await waitFor(() =>
+      expect(pushSpy).toHaveBeenCalledWith("/campaigns/replica-2"),
+    );
+    expect(calls.some((c) => c.url.endsWith("/boost"))).toBe(false);
   });
 
   it("choosing Normal finishes without any boost call at all", async () => {
@@ -1437,21 +1306,21 @@ describe("JoinCampaignWizard · normal vs boosted choice (owner, 2026-08-14)", (
     expect(calls.some((c) => c.url.endsWith("/boost"))).toBe(false);
   });
 
-  it("Back returns from hashtags to Step 1 with the fulfilment choice still selected (skipping the brand-owned name/color step)", async () => {
+  it("Back returns from hashtags to Step 1 with Normal still selected", async () => {
     setMaster("master-a");
     installFetch(brandPreview(), FINISH_OK("replica-1"), undefined, "PRO");
     const user = userEvent.setup();
     render(<JoinCampaignWizardPage />);
-    await chooseFulfilment(user, "boosted");
+    await chooseFulfilment(user, "normal");
 
     await screen.findByRole("heading", { name: /default hashtags/i });
     await user.click(screen.getByRole("button", { name: /^back$/i }));
 
-    // CASE A skips name & color entirely — Back lands straight on Step 1.
     await screen.findByRole("heading", { name: /choose your campaign type/i });
+    expect(screen.getByRole("radio", { name: /normal: auto-posting/i })).toBeChecked();
     expect(
-      screen.getByRole("radio", { name: /boosted: auto-posting and auto-warmup/i }),
-    ).toBeChecked();
+      screen.queryByRole("radio", { name: /boosted: auto-posting and auto-warmup/i }),
+    ).not.toBeInTheDocument();
   });
 
   it("Back is frozen while the finish (join commit + boost charge) request is in flight — cannot cross the charge boundary", async () => {

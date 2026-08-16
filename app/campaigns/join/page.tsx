@@ -400,7 +400,9 @@ export default function JoinCampaignWizardPage() {
         // Restore the Step-1 choice too — without this, a restore landing
         // past step 1 (the only place it's set) would show Finish
         // permanently disabled with no picker in sight to fix it.
-        setFulfilment(saved?.fulfilment ?? null);
+        // Joined replicas cannot be boosted (JOINED_REPLICA). A leftover
+        // BOOSTED snapshot from before this fix is coerced to NORMAL.
+        setFulfilment("NORMAL");
         setBasicsDraft(saved?.basicsDraft);
         setNotesDraft(saved?.notesDraft);
         // The live current-step draft only matters if we land back on the
@@ -594,42 +596,8 @@ export default function JoinCampaignWizardPage() {
           `/campaigns/${outcome.campaignId}`,
           (body as { boundElsewhere?: unknown } | null)?.boundElsewhere,
         );
-        // BOOSTED chosen → apply it through the SAME route BoostCampaignPanel
-        // uses (POST /api/campaigns/[id]/boost) now that the replica actually
-        // exists. A failure never strands the join: the campaign is already
-        // committed as NORMAL, so stay on this screen and offer retry / skip
-        // rather than silently redirecting past an unboosted campaign.
-        if (fulfilment === "BOOSTED") {
-          try {
-            const boostRes = await fetch(
-              `/api/campaigns/${outcome.campaignId}/boost`,
-              { method: "POST" },
-            );
-            const boostBody: unknown = await boostRes.json().catch(() => null);
-            if (!boostRes.ok) {
-              const err = (boostBody as { error?: unknown })?.error;
-              setBoostError(
-                typeof err === "string" && err.trim() !== ""
-                  ? err
-                  : "Couldn't boost this campaign.",
-              );
-              setFinishing(false);
-              // The campaign exists — remember it so a Retry/Skip acts on the
-              // SAME replica instead of re-running the whole join commit.
-              committedCampaignDestRef.current = dest;
-              return;
-            }
-          } catch {
-            setBoostError(
-              "Couldn't reach the server to boost this campaign. Check your connection and try again.",
-            );
-            setFinishing(false);
-            committedCampaignDestRef.current = dest;
-            return;
-          }
-        }
-        // Redirect BEFORE clearing `finishing` — the page unmounts, so the
-        // button stays disabled through navigation (no double-submit).
+        // Never call /boost here. Every join creates a replica with
+        // masterCampaignId, and boostCampaign refuses JOINED_REPLICA.
         router.push(dest);
         return;
       }
@@ -761,6 +729,7 @@ export default function JoinCampaignWizardPage() {
     >
       {step === 1 && (
         <StepFulfilment
+          allowBoosted={false}
           value={fulfilment}
           onChange={(next) => {
             setFulfilment(next);
