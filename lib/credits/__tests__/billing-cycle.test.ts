@@ -17,6 +17,7 @@ import {
   billingCycleKey,
   billingPeriodStart,
   formatCycleKey,
+  nextBillingCycleKey,
   previousBillingCycleKey,
   previousBillingPeriodStart,
 } from "@/lib/credits/billing-cycle";
@@ -146,6 +147,49 @@ describe("previous vs current — the pair the driver uses", () => {
     const now = new Date("2026-08-20T03:00:00Z");
     expect(billingCycleKey(user, now)).toBe("2026-08-15");
     expect(previousBillingCycleKey(user, now)).toBe("2026-07-15");
+  });
+
+  it("NEXT is exactly one period after current — the V2-cutover grant key", () => {
+    // `nextBillingCycleKey` is what the driver grants to an account that has
+    // NEVER been granted anything (cycle-driver.ts). If it were ever off by a
+    // period, every cutover subscriber would be paid for a period they cannot
+    // reach, and the anniversary tick would grant AGAIN — the exact double
+    // grant it exists to remove.
+    const user = on("2025-03-15T09:30:00.000Z");
+    const now = new Date("2026-07-20T03:00:00Z");
+    expect(billingCycleKey(user, now)).toBe("2026-07-15");
+    expect(nextBillingCycleKey(user, now)).toBe("2026-08-15");
+    // Round trip: next-then-previous is the identity on the containing period.
+    expect(previousBillingCycleKey(user, new Date("2026-08-20T03:00:00Z"))).toBe(
+      billingCycleKey(user, now),
+    );
+  });
+
+  it("NEXT rolls the YEAR over, and never spills into a neighbouring month", () => {
+    // December → January needs no special case (Date.UTC normalises), and the
+    // 1..28 clamp is what makes `+1 month` exact for a 29/30/31 signup.
+    expect(nextBillingCycleKey(on("2025-12-20T00:00:00Z"), new Date("2026-12-25T03:00:00Z"))).toBe(
+      "2027-01-20",
+    );
+    // Anchored on the 31st ⇒ clamped to the 28th; +1 month must stay the 28th,
+    // including across February.
+    expect(nextBillingCycleKey(on("2025-01-31T00:00:00Z"), new Date("2026-01-30T03:00:00Z"))).toBe(
+      "2026-02-28",
+    );
+    expect(nextBillingCycleKey(on("2025-01-31T00:00:00Z"), new Date("2026-02-28T03:00:00Z"))).toBe(
+      "2026-03-28",
+    );
+  });
+
+  it("NEXT depends on the PERIOD, not on the day inside it", () => {
+    // Two ticks anywhere inside one period must name the same next key, or a
+    // cron that ran late would defer a cutover grant to a different period than
+    // the one it deferred to yesterday — and mint a second allotment.
+    const user = on("2025-03-15T09:30:00.000Z");
+    const early = nextBillingCycleKey(user, new Date("2026-07-16T03:00:00Z"));
+    const late = nextBillingCycleKey(user, new Date("2026-08-14T23:59:59Z"));
+    expect(early).toBe(late);
+    expect(early).toBe("2026-08-15");
   });
 
   it("today's previous key equals the key that was current one period ago", () => {

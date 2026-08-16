@@ -184,3 +184,25 @@ export function billingCycleKey(user: BillingAnchorUser, now: Date): string {
 export function previousBillingCycleKey(user: BillingAnchorUser, now: Date): string {
   return formatCycleKey(previousBillingPeriodStart(user, now));
 }
+
+/**
+ * The period immediately AFTER the one containing `now` — the one ABOUT TO OPEN.
+ *
+ * ⚠️ THIS IS A GRANT KEY, AND ITS ONE CALLER IS THE V2-CUTOVER RULE. A user who
+ * has NEVER been granted anything is standing in a period that opened before
+ * they had credits at all: `lib/credits/cycle-driver.ts` pays them for the
+ * period about to open instead, so the cutover allotment and their next billing
+ * turnover are the SAME event rather than two. `activation.ts` reaches the same
+ * key by the same arithmetic for the same reason (a creator who buys mid-period
+ * did not pay for the stub they are standing in); it derives it inline because
+ * it needs the `Date`, not the string, and this module owns no transaction.
+ *
+ * The anchor day is clamped to 1..28 (`MAX_BILLING_ANCHOR_DAY`), so `+1 month`
+ * is exact and cannot spill into a neighbouring month.
+ */
+export function nextBillingCycleKey(user: BillingAnchorUser, now: Date): string {
+  const start = billingPeriodStart(user, now);
+  return formatCycleKey(
+    new Date(Date.UTC(start.getUTCFullYear(), start.getUTCMonth() + 1, start.getUTCDate())),
+  );
+}
