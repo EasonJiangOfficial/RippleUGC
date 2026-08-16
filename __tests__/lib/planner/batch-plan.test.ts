@@ -27,6 +27,24 @@ import {
 } from "@/lib/planner/batch-plan";
 import { PREMIUM_RAIL_CREDIT_COST, type PremiumRailGate } from "@/lib/plan/premium-rail";
 
+/**
+ * ⛳ THE 1-PLATFORM, BOOSTED CASE — WHICH IS WHAT EVERY CASE BELOW ALREADY WAS.
+ *
+ * `evaluateBatchPremium` gained two REQUIRED arguments (2026-08-15): the
+ * PLATFORM count and the campaign's BOOSTED state. Both used to be silently
+ * defaulted inside the function — `platformCount = 1` quoted a third of a
+ * 3-platform bill, and `campaignBoosted = true` defaulted an entitlement ON.
+ *
+ * ⛔ THIS FILE IS NOT INVALIDATED BY THAT, IT IS PINNED BY IT. Its subject is
+ * the BATCH ARITHMETIC (N rows, one balance) and every case here was already
+ * running at exactly these two values — implicitly, via the defaults. Naming
+ * them makes that explicit instead of deleting the coverage. The per-platform
+ * price and the un-boosted refusal are pinned separately, in
+ * lib/planner/__tests__/batch-premium-platform-price.test.ts.
+ */
+const batchOffer = (g: PremiumRailGate | null, n: number) =>
+  evaluateBatchPremium(g, n, 1, true);
+
 // ─── Fixtures ───────────────────────────────────────────────────────────────
 
 /** A PRO creator on a deployment whose handoff Sheet IS configured. */
@@ -60,7 +78,7 @@ const failed = (ref: string, code: BatchFailureCode): BatchOutcome => ({
 // ═══════════════════════════════════════════════════════════════════════════
 describe("a plain batch cannot be quoted a price — the silent-charge guard", () => {
   it("quotes NOTHING when no item is marked premium, however large the batch", () => {
-    const offer = evaluateBatchPremium(gate(), 0);
+    const offer = batchOffer(gate(), 0);
     expect(offer.offered).toBe(true);
     if (!offer.offered) return;
     expect(offer.totalCredits).toBe(0);
@@ -71,11 +89,11 @@ describe("a plain batch cannot be quoted a price — the silent-charge guard", (
   it("renders NO credit sentence for an unmarked batch of twenty", () => {
     // The owner's rule, verbatim: "A batch of 20 plain rows must not silently
     // charge." Nothing on screen may imply otherwise.
-    expect(batchPremiumCostNote(evaluateBatchPremium(gate(), 0))).toBeNull();
+    expect(batchPremiumCostNote(batchOffer(gate(), 0))).toBeNull();
   });
 
   it("renders NO credit sentence on a plan outside the credit system (spec Q8)", () => {
-    const offer = evaluateBatchPremium(
+    const offer = batchOffer(
       gate({ creditMetered: false, balanceCredits: 0 }),
       20,
     );
@@ -90,7 +108,7 @@ describe("a plain batch cannot be quoted a price — the silent-charge guard", (
 // ═══════════════════════════════════════════════════════════════════════════
 describe("the premium total is the BATCH's, not one post's", () => {
   it("multiplies: 20 premium rows cost 20x the per-post price", () => {
-    const offer = evaluateBatchPremium(gate({ balanceCredits: 1000 }), 20);
+    const offer = batchOffer(gate({ balanceCredits: 1000 }), 20);
     expect(offer.offered).toBe(true);
     if (!offer.offered) return;
     expect(offer.perPostCredits).toBe(PREMIUM_RAIL_CREDIT_COST);
@@ -102,7 +120,7 @@ describe("the premium total is the BATCH's, not one post's", () => {
     // so a creator holding exactly the single-post price passes it — and would
     // be shown a green control for a batch costing twenty times that.
     const balance = PREMIUM_RAIL_CREDIT_COST; // affords exactly one
-    const offer = evaluateBatchPremium(gate({ balanceCredits: balance }), 20);
+    const offer = batchOffer(gate({ balanceCredits: balance }), 20);
 
     expect(offer.offered).toBe(true);
     if (!offer.offered) return;
@@ -113,7 +131,7 @@ describe("the premium total is the BATCH's, not one post's", () => {
   });
 
   it("allows the batch when the balance covers the WHOLE total", () => {
-    const offer = evaluateBatchPremium(
+    const offer = batchOffer(
       gate({ balanceCredits: PREMIUM_RAIL_CREDIT_COST * 20 }),
       20,
     );
@@ -125,7 +143,7 @@ describe("the premium total is the BATCH's, not one post's", () => {
 
   it("the cost note quotes ONE total, before anything is committed", () => {
     const note = batchPremiumCostNote(
-      evaluateBatchPremium(gate({ balanceCredits: 1000 }), 20),
+      batchOffer(gate({ balanceCredits: 1000 }), 20),
     );
     expect(note).toContain("20");
     expect(note).toContain(String(PREMIUM_RAIL_CREDIT_COST * 20));
@@ -139,21 +157,21 @@ describe("the premium total is the BATCH's, not one post's", () => {
 // ═══════════════════════════════════════════════════════════════════════════
 describe("the two HIDE conditions are delegated, never re-derived", () => {
   it("hides while the gate is still loading", () => {
-    expect(evaluateBatchPremium(null, 20)).toEqual({
+    expect(batchOffer(null, 20)).toEqual({
       offered: false,
       reason: "LOADING",
     });
   });
 
   it("hides for a tier the partner does not serve", () => {
-    const offer = evaluateBatchPremium(gate({ planEligible: false }), 20);
+    const offer = batchOffer(gate({ planEligible: false }), 20);
     expect(offer).toEqual({ offered: false, reason: "PLAN_INELIGIBLE" });
   });
 
   it("hides when this deployment cannot reach the partner at all", () => {
     // `resolvePublishRouting` silently downgrades here, so an offered control
     // would mark twenty rows premium and deliver twenty ordinary API posts.
-    const offer = evaluateBatchPremium(gate({ railAvailable: false }), 20);
+    const offer = batchOffer(gate({ railAvailable: false }), 20);
     expect(offer).toEqual({ offered: false, reason: "RAIL_UNAVAILABLE" });
   });
 
@@ -163,7 +181,7 @@ describe("the two HIDE conditions are delegated, never re-derived", () => {
       gate({ planEligible: false }),
       gate({ railAvailable: false }),
     ]) {
-      expect(batchPremiumCostNote(evaluateBatchPremium(g, 20))).toBeNull();
+      expect(batchPremiumCostNote(batchOffer(g, 20))).toBeNull();
     }
   });
 });
@@ -171,7 +189,7 @@ describe("the two HIDE conditions are delegated, never re-derived", () => {
 // ═══════════════════════════════════════════════════════════════════════════
 describe("an operator freeze outranks the balance", () => {
   it("reports ACCOUNT_FROZEN even when the balance covers the total", () => {
-    const offer = evaluateBatchPremium(
+    const offer = batchOffer(
       gate({ accountStatus: "FROZEN", balanceCredits: 10_000 }),
       20,
     );

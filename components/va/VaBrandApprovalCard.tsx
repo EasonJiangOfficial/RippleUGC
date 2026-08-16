@@ -28,6 +28,10 @@ import {
   type ApprovalBusy,
 } from "@/components/brand/approvals/ApprovalCard";
 import type { VaApprovalQueueRow } from "@/lib/va/approval-queue";
+import {
+  approveSpendsCreditsCopy,
+  premiumApproveCredits,
+} from "@/lib/plan/premium-rail";
 
 interface VaBrandApprovalCardProps {
   readonly post: VaApprovalQueueRow;
@@ -147,6 +151,14 @@ export function VaBrandApprovalCard({
       scheduledAt={post.scheduledAt}
       platforms={post.platforms}
       caption={post.caption}
+      spendNote={
+        post.premiumRail
+          ? approveSpendsCreditsCopy({
+              audience: "reviewer",
+              credits: premiumApproveCredits(post.platforms.length),
+            })
+          : null
+      }
       onApprove={() => onApprove(post.id)}
       reject={{
         label: "Needs changes",

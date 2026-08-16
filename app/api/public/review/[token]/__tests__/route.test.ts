@@ -110,6 +110,7 @@ describe("GET — the public payload", () => {
         thumbnailUrl: null,
         submittedFeedback: null,
         expiresAt: "2026-08-01T00:00:00.000Z",
+        approveSpendsCredits: false,
       },
     });
   });

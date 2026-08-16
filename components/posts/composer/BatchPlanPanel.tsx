@@ -149,6 +149,18 @@ import {
 export interface BatchPlanCampaign {
   readonly id: string;
   readonly name: string;
+  /**
+   * ⛳ IS THIS A BOOSTED CAMPAIGN? (2026-08-15). Premium posting only exists
+   * inside one, and this panel used to take `evaluateBatchPremium`'s
+   * `campaignBoosted = true` default — quoting a price for rows the server then
+   * silently downgraded to the free API rail.
+   *
+   * Optional, and ABSENT ⇒ NOT BOOSTED, which is the same fail-safe direction
+   * `ComposerCampaign.fulfilment` and `PlannerSlideout` already take: never
+   * offer what the server would refuse. `NewVideoComposer` passes
+   * `ComposerCampaign[]` straight through, so this arrives for free.
+   */
+  readonly fulfilment?: string | null;
 }
 
 export interface BatchPlanPanelProps {
@@ -342,9 +354,37 @@ export function BatchPlanPanel({
    */
   const rowCount = autoEdit ? videos.length : items.length;
   const premiumCount = premium ? rowCount : 0;
+  /**
+   * ⛳ EVERY ROW'S DEAL, AND ALL OF THEM MUST BE BOOSTED (2026-08-15).
+   *
+   * `evaluateBatchPremium`'s `campaignBoosted` used to default to `true` — an
+   * entitlement defaulted ON — so marking a batch premium on a NORMAL campaign
+   * quoted a price and then silently downgraded every row to the free API rail.
+   * `POST /api/posts/batch-plan` now refuses that outright; this is the same
+   * question asked before the click so the control greys out instead of
+   * collecting a submission the server will reject.
+   *
+   * `every`, not `some`: a batch straddles per-row deals (`dealByRef`), and the
+   * server refuses the WHOLE batch for one un-boosted row.
+   */
+  const allDealsBoosted = useMemo(() => {
+    const refs = autoEdit ? videos.map((v) => v.id) : items.map((i) => i.ref);
+    const dealIds =
+      refs.length > 0
+        ? refs.map((r) => (r in dealByRef ? (dealByRef[r] ?? "") : campaignId))
+        : [campaignId];
+    return dealIds.every(
+      (id) => campaigns.find((c) => c.id === id)?.fulfilment === "BOOSTED",
+    );
+  }, [autoEdit, videos, items, dealByRef, campaignId, campaigns]);
   const premiumOffer = useMemo(
-    () => evaluateBatchPremium(gate, premiumCount),
-    [gate, premiumCount],
+    () =>
+      // ⛳ `platformCount: null` — a PLAN batch mints TARGETLESS rows, so the
+      // platforms genuinely are not chosen yet and the quote is a FLOOR that
+      // `batchPremiumCostNote` labels as one. The alternative (silently taking
+      // the old 1-platform default) is what showed a third of the real bill.
+      evaluateBatchPremium(gate, premiumCount, null, allDealsBoosted),
+    [gate, premiumCount, allDealsBoosted],
   );
   const costNote = batchPremiumCostNote(premiumOffer);
   const premiumBlocked =

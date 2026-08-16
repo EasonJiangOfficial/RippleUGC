@@ -114,7 +114,11 @@ import { usePlannerServerDraft } from "@/lib/hooks/usePlannerServerDraft";
 import { PremiumRailControl } from "@/components/posts/composer/PremiumRailControl";
 import { usePremiumRailGate } from "@/components/posts/composer/use-premium-rail-gate";
 import { PREMIUM_RAIL_OPT_IN_DEFAULT } from "@/lib/plan/publish-routing";
-import { evaluatePremiumRailOffer } from "@/lib/plan/premium-rail";
+import {
+  approveSpendsCreditsCopy,
+  evaluatePremiumRailOffer,
+  premiumApproveCredits,
+} from "@/lib/plan/premium-rail";
 
 // ─── Types ──────────────────────────────────────────────────────────────────
 
@@ -286,6 +290,8 @@ interface ExistingPost {
    * default-ON state, which is about a post that does not exist yet.
    */
   creatorRequireApproval?: boolean | null;
+  /** True when self-approve will debit boosted credits. */
+  premiumRail?: boolean;
   targets: Array<{
     id: string;
     status: string;
@@ -2740,7 +2746,12 @@ export function PlannerSlideout({
                 Approve &amp; schedule
               </Button>
               <span className="text-xs text-themed-dim">
-                Publishes at the scheduled time once approved.
+                {existingPost.premiumRail
+                  ? approveSpendsCreditsCopy({
+                      audience: "creator",
+                      credits: premiumApproveCredits(existingPost.targets.length),
+                    })
+                  : "Publishes at the scheduled time once approved."}
               </span>
             </div>
           </div>

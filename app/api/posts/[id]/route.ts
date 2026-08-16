@@ -5263,6 +5263,74 @@ async function deleteHandler(_req: NextRequest, { params }: Params) {
     );
   }
 
+  // ⛳ AND THIS IS WHERE THE MONEY COMES BACK (2026-08-15).
+  //
+  // Until now this handler had ZERO refund calls. It retracts the staff-Sheet row
+  // above — so the partner does no warmup and no post — and then destroys the
+  // row, while the creator keeps paying 0.5 credits PER PLATFORM for a video that
+  // will never be published by anyone. Worse than an ordinary overcharge: the
+  // ledger reference is `(SCHEDULED_POST, postId)` and the post is about to be
+  // deleted, so nothing downstream can ever notice it happened.
+  //
+  // ⛔ NOT A SECOND REFUND PATH. This is the SAME call the PATCH "move off
+  // boosted posting" exit makes (~4380): `targetCount: 0, onPremiumRail: false`
+  // reconciles this post's cost to ZERO, which IS the refund, expressed as the
+  // fixpoint arithmetic the retarget already uses. Scoped to (SCHEDULED_POST,
+  // postId), so it can never claw back the campaign's monthly BOOSTED_CAMPAIGN
+  // fee, and idempotent by fixpoint, so a retried delete moves nothing twice.
+  //
+  // ⛔ BEFORE THE DESTRUCTIVE STEPS, AND IT FAILS CLOSED. Storage, the queue job
+  // and the row itself are all still intact here. If the ledger write fails, the
+  // delete answers 502 and is RETRYABLE — the post is already CANCELLED and
+  // unpublishable by the gate above, so waiting costs the creator nothing.
+  // Refunding after the row is gone would leave nothing to retry against.
+  //
+  // ⚠️ THE FREEZE OWNS THE OTHER HALF. A delete inside the 3-hour boosted window
+  // is refused at `deleteFrozenFrom` above and never reaches here: that post is
+  // still going out, so it stays charged. The refund case is the UN-frozen one.
+  //
+  // Gated on `premiumRail` only to keep a `User` read and a transaction off every
+  // ordinary delete — the helper itself returns a no-op for any post whose ledger
+  // nets to 0, which is every post that never rode the partner rail.
+  if (post.premiumRail) {
+    const owner = await prisma.user.findUnique({
+      where: { id: post.userId },
+      select: EFFECTIVE_PLAN_SELECT,
+    });
+    try {
+      await prisma.$transaction((tx) =>
+        reconcilePremiumPostCharge({
+          tx,
+          userId: post.userId,
+          plan: owner ? effectivePlan(owner as EffectivePlanUser) : null,
+          postId: id,
+          targetCount: 0,
+          onPremiumRail: false,
+          origin: "CREATOR_API",
+        }),
+      );
+    } catch (err) {
+      console.error(
+        `[posts] FAILED to refund the boosted credits for ${id} on delete; the post is ` +
+          `CANCELLED and the delete was refused so it stays retryable:`,
+        err,
+      );
+      publishPostEvent(id, { status: "CANCELLED" });
+      return NextResponse.json(
+        {
+          error:
+            "This post has been cancelled and will not publish, but we could not " +
+            "return its boosted credits yet. Retry the delete in a few minutes — " +
+            "you will not be charged for a post that never goes out.",
+          reason: "boosted-refund-failed",
+          cancelled: true,
+          status: "CANCELLED",
+        },
+        { status: 502 },
+      );
+    }
+  }
+
   // Remove queued publish job (non-fatal if Redis is down)
   //
   // HARDENING (MEDIUM — correct jobId lookup): the publish job is always

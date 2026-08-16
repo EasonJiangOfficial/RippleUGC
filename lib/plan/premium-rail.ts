@@ -372,3 +372,44 @@ export function premiumRailCostNote(offer: PremiumRailOffer): string | null {
 export function mayBeOfferedPremiumRail(plan: PrismaPlan): boolean {
   return isExternalHandoffPlan(plan);
 }
+
+/**
+ * ⛳ APPROVE IS THE CHARGE MOMENT (2026-08-15).
+ *
+ * Held boosted posts are not charged at create. `handleApprovalDecision`
+ * charges when someone clicks Approve — including a stranger on
+ * `/review/[token]`. These helpers are the one sentence every approval
+ * screen must show. Amounts stay off the anonymous payload (a rate is
+ * money); authenticated reviewers and the creator may see the number.
+ */
+export type ApproveCreditAudience = "anonymous" | "reviewer" | "creator";
+
+/** `PREMIUM_POST` is 0.5 credits per platform target. Floor is one platform. */
+export function premiumApproveCredits(platformCount: number): number {
+  return PREMIUM_RAIL_CREDIT_COST * Math.max(1, Math.trunc(platformCount));
+}
+
+export function approveSpendsCreditsCopy(args: {
+  readonly audience: ApproveCreditAudience;
+  readonly credits?: number | null;
+}): string {
+  switch (args.audience) {
+    case "anonymous":
+      return (
+        "Approving spends this creator's credits for a boosted post. " +
+        "They will not get those credits back from this page."
+      );
+    case "reviewer":
+      return args.credits != null
+        ? `Approving spends ${premiumRailCredits(args.credits)} from this creator. Charged now, not at publish.`
+        : "Approving spends this creator's credits for a boosted post. Charged now, not at publish.";
+    case "creator":
+      return args.credits != null
+        ? `Approving spends ${premiumRailCredits(args.credits)}. Charged when you approve.`
+        : "Approving spends your boosted credits. Charged when you approve.";
+    default: {
+      const _exhaustive: never = args.audience;
+      return _exhaustive;
+    }
+  }
+}

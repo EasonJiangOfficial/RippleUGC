@@ -419,6 +419,12 @@ export type BatchPremiumOffer =
       readonly perPostCredits: number;
       /** How many items in this batch are marked premium. */
       readonly premiumCount: number;
+      /**
+       * Platforms each premium row posts to, or `null` when they are not chosen
+       * yet (a PLAN batch mints targetless rows). `null` makes `totalCredits` a
+       * FLOOR rather than a promise — see {@link batchPremiumCostNote}.
+       */
+      readonly platformCount: number | null;
       /** ⛳ THE NUMBER THE CREATOR IS SHOWN. `perPostCredits × premiumCount`. */
       readonly totalCredits: number;
       readonly balanceCredits: number;
@@ -457,15 +463,60 @@ export type BatchPremiumOffer =
  * @param premiumCount how many items carry the premium mark. **0 is a real
  *             answer**: an unmarked batch is free and quotes 0, so a plain
  *             batch of twenty can never render a credit figure.
+ * @param platformCount how many PLATFORMS each premium row posts to, or `null`
+ *             when they are not chosen yet.
+ *
+ *             ⛔ REQUIRED, AND THAT IS THE FIX (2026-08-15). This argument used
+ *             to be absent, so `evaluatePremiumRailOffer`'s `platformCount = 1`
+ *             default applied: `PREMIUM_POST` is 0.5 credits PER PLATFORM at
+ *             rate table v3, so twenty rows across three platforms were QUOTED
+ *             at 10 credits and CHARGED 30. Every other caller of that function
+ *             passes it; this one silently did not, and an optional parameter is
+ *             exactly what let it. A required one makes the omission a compile
+ *             error rather than a bill.
+ *
+ *             `null` is the third real answer, not a shrug: a PLAN batch mints
+ *             TARGETLESS rows (see "WHAT IT DOES *NOT* CLAIM" above), so its
+ *             platforms genuinely do not exist yet. It prices at the 1-platform
+ *             FLOOR and {@link batchPremiumCostNote} says so ("from N credits …
+ *             per platform"), which is the honest shape for a number that can
+ *             only go up. A caller that KNOWS the count must pass it.
+ * @param campaignBoosted is every premium row's campaign a BOOSTED campaign?
+ *
+ *             ⛔ REQUIRED, AND FOR A SHARPER REASON. This used to take
+ *             `evaluatePremiumRailOffer`'s `campaignBoosted = true` default —
+ *             an ENTITLEMENT defaulted ON. Marking premium on a NORMAL campaign
+ *             was quoted a price and then silently downgraded to the free API
+ *             rail at resolution time (`lib/scheduling/destination.ts` logs one
+ *             `console.warn` and moves on), so the creator believed they had
+ *             bought warmup and had not. There is no safe default in either
+ *             direction — `true` sells something undeliverable, `false` would
+ *             blank a legitimate control — so the caller must know and say.
  */
 export function evaluateBatchPremium(
   gate: PremiumRailGate | null,
   premiumCount: number,
+  platformCount: number | null,
+  campaignBoosted: boolean,
 ): BatchPremiumOffer {
-  const single = evaluatePremiumRailOffer(gate);
+  // The floor is 1 platform for BOTH the unknown case and a momentarily-empty
+  // selection — the same flooring `evaluatePremiumRailOffer` applies, so a batch
+  // and a single post can never disagree about the price of one row.
+  const perRowPlatforms =
+    platformCount == null ? 1 : Math.max(1, Math.trunc(platformCount));
+  const count = Math.max(0, Math.trunc(premiumCount));
+  // Zero premium rows ⇒ the campaign gate does not apply. An unmarked batch
+  // on a normal campaign must stay free and clickable; CAMPAIGN_NOT_BOOSTED
+  // is only a refusal for rows that actually carry the premium mark.
+  const single = evaluatePremiumRailOffer(
+    gate,
+    perRowPlatforms,
+    count === 0 ? true : campaignBoosted,
+  );
   if (!single.offered) return { offered: false, reason: single.reason };
 
-  const count = Math.max(0, Math.trunc(premiumCount));
+  // ⛳ ALREADY THE PLATFORM-SCALED PRICE OF ONE ROW. `evaluatePremiumRailOffer`
+  // multiplied the unit price by `perRowPlatforms`; this must not multiply again.
   const perPostCredits = single.requiredCredits;
   const totalCredits = perPostCredits * count;
 
@@ -477,6 +528,7 @@ export function evaluateBatchPremium(
       creditMetered: false,
       perPostCredits,
       premiumCount: count,
+      platformCount: platformCount == null ? null : perRowPlatforms,
       totalCredits: 0,
       balanceCredits: 0,
       shortfallCredits: 0,
@@ -486,16 +538,28 @@ export function evaluateBatchPremium(
   const balanceCredits = single.balanceCredits;
   const shortfallCredits = Math.max(0, totalCredits - balanceCredits);
 
-  // The operator freeze outranks the balance, exactly as it does for one post:
-  // a frozen account cannot spend a credit it holds, so "top up" is the wrong
-  // instruction. Delegated verbatim rather than re-derived.
-  if (single.blocked?.reason === "ACCOUNT_FROZEN") {
+  // ⛳ EVERY REFUSAL THE SINGLE-POST PREDICATE MAKES IS FORWARDED — EXCEPT THE
+  // ONE THIS FUNCTION EXISTS TO RE-DERIVE.
+  //
+  // This used to name ACCOUNT_FROZEN alone, so a reason added to
+  // `PremiumRailBlockedReason` later was computed and then DROPPED: that is
+  // exactly what happened to CAMPAIGN_NOT_BOOSTED, which arrived in 2026-08-12
+  // and has been silently discarded here ever since — the batch rail's whole
+  // missing gate. Listing the one EXCEPTION instead of the whole set is what
+  // makes the next reason forward itself.
+  //
+  // INSUFFICIENT_CREDITS is that exception, and only it: the single-post
+  // predicate computes affordability for ONE row, and the batch's own shortfall
+  // (below) is the answer at N. Every other reason — a frozen account, an
+  // un-boosted campaign — is true at any N and needs no re-derivation.
+  if (single.blocked && single.blocked.reason !== "INSUFFICIENT_CREDITS") {
     return {
       offered: true,
       blocked: single.blocked,
       creditMetered: true,
       perPostCredits,
       premiumCount: count,
+      platformCount: platformCount == null ? null : perRowPlatforms,
       totalCredits,
       balanceCredits,
       shortfallCredits,
@@ -515,6 +579,7 @@ export function evaluateBatchPremium(
       creditMetered: true,
       perPostCredits,
       premiumCount: count,
+      platformCount: platformCount == null ? null : perRowPlatforms,
       totalCredits,
       balanceCredits,
       shortfallCredits,
@@ -527,6 +592,7 @@ export function evaluateBatchPremium(
     creditMetered: true,
     perPostCredits,
     premiumCount: count,
+    platformCount: platformCount == null ? null : perRowPlatforms,
     totalCredits,
     balanceCredits,
     shortfallCredits: 0,
@@ -569,6 +635,20 @@ export function batchPremiumCostNote(offer: BatchPremiumOffer): string | null {
   // each other — measured in the dark-mode harness shot, and the reason this
   // branch exists rather than an `&&` in the panel.
   if (offer.blocked !== null) return null;
+  // ⛳ A FLOOR IS NOT A TOTAL, AND THE SENTENCE MUST NOT PRETEND OTHERWISE
+  // (2026-08-15). `PREMIUM_POST` is 0.5 credits PER PLATFORM, so a batch whose
+  // rows are still TARGETLESS — the PLAN path's normal case — has no total to
+  // quote yet. It used to quote one anyway, at the 1-platform floor, and the
+  // creator was then charged per platform. Saying "from" and naming the unit is
+  // the difference between an estimate and a lie.
+  if (offer.platformCount === null) {
+    return (
+      `${offer.premiumCount} of these will post from a real device — ` +
+      `from ${premiumRailCredits(offer.totalCredits)}, ` +
+      `${premiumRailCredits(offer.perPostCredits)} per platform each, ` +
+      `charged when each one goes out.`
+    );
+  }
   return (
     `${offer.premiumCount} of these will post from a real device, ` +
     `${premiumRailCredits(offer.totalCredits)} in total, charged when each one goes out.`

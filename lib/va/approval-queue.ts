@@ -57,6 +57,8 @@ export interface VaApprovalQueueRow {
    * a creator's own / community post shows the VA's OWN-decision surface instead.
    */
   readonly isBrandSponsored: boolean;
+  /** True when Approve will debit the creator's boosted credits. */
+  readonly premiumRail?: boolean;
   readonly campaign: {
     readonly id: string;
     readonly name: string;
@@ -133,6 +135,7 @@ export async function getVaApprovalQueue(
       createdAt: true,
       vaSentToBrandAt: true,
       vaDecidedAt: true,
+      premiumRail: true,
       // MANAGED_FULFILMENT_SELECT feeds the entitlement half of the gate below;
       // id + name feed the card.
       user: { select: { id: true, name: true, ...MANAGED_FULFILMENT_SELECT } },
@@ -192,6 +195,7 @@ export async function getVaApprovalQueue(
         vaDecidedAt: post.vaDecidedAt ? post.vaDecidedAt.toISOString() : null,
         student: { id: post.user.id, name: post.user.name },
         isBrandSponsored: isBrandSponsoredCampaign(post.campaign),
+        premiumRail: post.premiumRail,
         campaign: post.campaign
           ? {
               id: post.campaign.id,

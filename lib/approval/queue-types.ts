@@ -37,6 +37,11 @@ export interface ApprovalQueuePost {
     readonly videoUrl: string | null;
   } | null;
   readonly targets: readonly ApprovalQueueTarget[];
+  /**
+   * True when Approve will debit the creator's boosted credits.
+   * Optional so older cached payloads still typecheck; absent ⇒ no spend.
+   */
+  readonly premiumRail?: boolean;
 }
 
 /** Display name for the creator who submitted a held post. */

@@ -95,6 +95,7 @@ import { createScheduledPostRow } from "@/lib/scheduling/create";
 import { INITIAL_TOP_SORT_ORDER } from "@/lib/planner/sort-order";
 import { PLANNER_OPTIMISTIC_DRAFTS } from "@/lib/feature-flags";
 import { isOrgRootBrandCampaign } from "@/lib/campaigns/creator-scope";
+import { CAMPAIGN_FULFILMENT } from "@/lib/plan/boosted-campaigns";
 import {
   hasLinkedAccountCampaign,
   LINKED_ACCOUNT_CAMPAIGN_REFUSAL,
@@ -376,10 +377,15 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
         (id): id is string => typeof id === "string" && id.length > 0,
       ),
     );
+    // ⛳ `fulfilment` RIDES ALONG ON A READ WE ALREADY DO. The boosted gate
+    // below needs it per campaign, and adding a column to this existing
+    // ownership check costs nothing — a second pass would be a second query per
+    // campaign AND a second chance for the two to disagree.
+    const campaignBoostedById = new Map<string, boolean>();
     for (const id of campaignIdsInPlay) {
       const campaign = await prisma.campaign.findFirst({
         where: { id, userId: userId!, archivedAt: null },
-        select: { id: true, userId: true, brandId: true },
+        select: { id: true, userId: true, brandId: true, fulfilment: true },
       });
       if (!campaign || isOrgRootBrandCampaign(campaign)) {
         return NextResponse.json(
@@ -387,6 +393,10 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
           { status: 404 },
         );
       }
+      campaignBoostedById.set(
+        id,
+        campaign.fulfilment === CAMPAIGN_FULFILMENT.BOOSTED,
+      );
     }
 
     // ── The premium quote, RE-PROVEN SERVER-SIDE ───────────────────────────
@@ -427,8 +437,59 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
     }
 
     if (premiumCount > 0) {
+      // ⛳ THE BOOSTED-CAMPAIGN GATE, AT THE BATCH DOOR (2026-08-15).
+      //
+      // `POST /api/posts` has refused this since 2026-08-12 (route.ts ~441,
+      // `PREMIUM_REQUIRES_BOOSTED_CAMPAIGN`) — owner, verbatim: "premium posts
+      // are boosted posts from boosted campaigns enabled, if it's a normal
+      // campaign it shouldnt allow the premium boosted posting only the api
+      // posting". THIS door had no such check, so a batch was the way around it:
+      // the rows stored `premiumRail: true`, the creator was quoted a price, and
+      // `resolvePublishRouting` then downgraded every one of them to the free
+      // API rail — a `console.warn` in lib/scheduling/destination.ts is the only
+      // trace, and the customer believes they bought warmup they never got.
+      //
+      // ⛔ EXPLICIT REFUSAL, NOT THE SILENT DOWNGRADE. Fail CLOSED here: this is
+      // a fresh, creator-facing request, and the whole point is that nobody pays
+      // for — or believes they have bought — something we cannot deliver.
+      //
+      // ⛔ AND THE WHOLE BATCH, EVEN FOR ONE ROW. Each row's deal is its own
+      // (`resolveRowDeal`), so a batch can straddle campaigns. Planning the
+      // boosted rows and dropping the rest is the half-sold batch this route
+      // refuses everywhere else; un-marking is one click and no re-upload.
+      // No campaign at all ⇒ nothing backs a boost either, exactly as
+      // `POST /api/posts` reads it.
+      const everyPremiumRowIsBoosted = items.every(
+        (i) =>
+          i.premiumRail !== true ||
+          campaignBoostedById.get(resolveRowDeal(i.campaignId, campaignId) ?? "") ===
+            true,
+      );
+      if (!everyPremiumRowIsBoosted) {
+        return NextResponse.json(
+          {
+            error:
+              "Premium posting is part of a boosted campaign. Boost this campaign, or " +
+              "un-mark these rows to plan them on the normal API rail.",
+            code: "PREMIUM_REQUIRES_BOOSTED_CAMPAIGN",
+          },
+          { status: 400 },
+        );
+      }
+
       const gate = await resolvePremiumRailGate(userId!, plan!, creditMetered);
-      const offer = evaluateBatchPremium(gate, premiumCount);
+      // ⛳ BOTH ARGUMENTS ARE REQUIRED, AND BOTH USED TO BE ABSENT — see
+      // `evaluateBatchPremium`'s docblock for the two bugs their defaults were.
+      //
+      // `platformCount: null` is the honest answer HERE and not a shrug: a batch
+      // row lands TARGETLESS by construction (that is what makes `BATCH_PLAN` a
+      // free origin), so the platforms these rows will fan out to do not exist
+      // yet. The quote is a FLOOR and the cost note says so; the real
+      // per-platform debit falls later, at `recordScheduledPostPublishable`.
+      //
+      // `campaignBoosted: true` is PROVEN one line above, not assumed — the
+      // refusal returned already if any premium row's campaign was not boosted.
+      const offer = evaluateBatchPremium(gate, premiumCount, null, true);
 
       if (!offer.offered) {
         // PLAN_INELIGIBLE / RAIL_UNAVAILABLE. `resolvePublishRouting` would

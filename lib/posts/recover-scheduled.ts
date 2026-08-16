@@ -60,7 +60,10 @@ import { hasActiveProductionMarker } from "@/lib/posts/active-production-marker"
 // auto-publishes to the platforms. `NOT_HANDED_OFF_WHERE` is `publishHandoff:
 // null` — the state of every row that exists today and of every LITE/FREE/ADMIN
 // row forever — so adding it changes nothing for anyone but PRO/MAX.
-import { NOT_HANDED_OFF_WHERE } from "@/lib/scheduling/destination";
+import {
+  NOT_HANDED_OFF_WHERE,
+  resolvePublishDestination,
+} from "@/lib/scheduling/destination";
 // ⛔ Ripple V2 (owner 2026-08-04). A post whose creator asked for AUTO EDITING
 // must not publish until the edit is delivered, attached, and approved — and,
 // once those clear, must not publish at a time that has already gone by. This
@@ -424,13 +427,76 @@ export async function recoverOverdueScheduledPosts(
     where: publishableWhere,
     orderBy: { scheduledAt: "asc" },
     take: SWEEP_BATCH,
-    select: { id: true, publishJobId: true, scheduledAt: true },
+    // ⛳ FOUR COLUMNS ADDED FOR THE RAIL RE-RESOLUTION BELOW. All scalars on a
+    // row this query already reads — no extra query, no join.
+    select: {
+      id: true,
+      publishJobId: true,
+      scheduledAt: true,
+      premiumRail: true,
+      userId: true,
+      videoId: true,
+      campaignId: true,
+    },
   });
 
   let reEnqueued = 0;
   const recoveredIds: string[] = [];
+  const leftToThePartner: string[] = [];
 
   for (const post of overdue) {
+    // ⛔ WHICH RAIL DOES THIS POST BELONG ON? ASK BEFORE PUBLISHING IT
+    //    (2026-08-15). This sweep used to be RAIL-BLIND.
+    //
+    // `NOT_HANDED_OFF_WHERE` is `publishHandoff: null` — and that is EXACTLY the
+    // state of a boosted row whose Sheet handoff never landed (the marker write
+    // itself failed, or `refundUnplaceableScheduledPost`'s best-effort refund
+    // was swallowed by its own catch, leaving the row CHARGED). So the creator
+    // paid 0.5 credits per platform for a video hand-posted from a real device,
+    // the handoff failed, and this sweep put it on the free API rail ~2 minutes
+    // later. The exclusion was never a rail check; it only ever meant "no marker
+    // was written", which is not the same question.
+    //
+    // ⛳ RE-RESOLVE, DO NOT EXCLUDE — the decision, stated so it is not undone.
+    // `premiumRail: false` on the query above is one line and it is WRONG: a
+    // premium row legitimately downgrades all the time (plan lapsed, campaign
+    // un-boosted, Sheet unconfigured — the majority state on any deployment
+    // without a Sheet), and `recoverPendingSheetHandoffs`
+    // (lib/sheets/handoff-recovery.ts) owns ONLY the `SHEET_PENDING` set. A
+    // `publishHandoff: null` premium row excluded here would belong to NOBODY —
+    // trading a wrong publish for a silent content loss, which is worse.
+    //
+    // So it asks the ONE shared predicate every other re-enqueue site asks
+    // (`app/api/posts/[id]/route.ts`'s reschedule path, the approval path).
+    // `EXTERNAL_SHEET` ⇒ this post is still the partner's; leave it alone. It is
+    // not dropped on the floor: the row keeps ageing and lands in
+    // `skippedAncientPublishable` past the floor, which is the STRANDED alert —
+    // a human then decides to place it or cancel-and-refund it, the same
+    // terminal owner `handoff-recovery.ts` hands its unplaceable rows to.
+    //
+    // ⚠️ ONLY FOR A PREMIUM ROW. `resolvePublishRouting` returns AUTO_PUBLISH on
+    // its first line for any post that did not opt in, so the answer cannot
+    // change for the overwhelming majority — and every row in production today
+    // is `premiumRail: false`. Asking anyway would put a user (and campaign)
+    // read on every overdue post in the product to re-derive a constant.
+    // No plan is threaded: this sweep has no session, so
+    // `resolvePublishDestination` reloads it from the row — the fail-CLOSED
+    // fallback its own docblock documents for exactly this caller shape.
+    if (post.premiumRail) {
+      const destination = await resolvePublishDestination({
+        origin: "RECOVERY_SWEEP",
+        userId: post.userId,
+        hasVideo: Boolean(post.videoId),
+        willPublish: true,
+        premiumRail: post.premiumRail,
+        campaignId: post.campaignId,
+      });
+      if (destination === "EXTERNAL_SHEET") {
+        leftToThePartner.push(post.id);
+        continue;
+      }
+    }
+
     const won = await reEnqueueScheduledPublish({
       postId: post.id,
       expectedPublishJobId: post.publishJobId,
@@ -447,6 +513,18 @@ export async function recoverOverdueScheduledPosts(
   if (reEnqueued > 0) {
     console.log(
       `[scheduled-recovery] re-enqueued ${reEnqueued} overdue SCHEDULED post(s): ${recoveredIds.join(", ")}`,
+    );
+  }
+
+  if (leftToThePartner.length > 0) {
+    // WARN, not INFO: an overdue boosted post with no handoff marker is a post
+    // the creator has PAID for and nobody has delivered. Publishing it here
+    // would be free fulfilment; saying nothing would be silence over money.
+    console.warn(
+      `[scheduled-recovery] left ${leftToThePartner.length} overdue BOOSTED post(s) ` +
+        `alone — they still resolve to the partner rail and must not be published ` +
+        `on the API rail after the creator paid for hand-posting: ` +
+        `${leftToThePartner.join(", ")}`,
     );
   }
 

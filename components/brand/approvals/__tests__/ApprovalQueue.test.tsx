@@ -170,4 +170,15 @@ describe("ApprovalQueue", () => {
     expect(card.className).toContain("border-themed");
     expect(card.className).not.toMatch(/(^|\s)bg-white($|\s)/);
   });
+
+  it("a boosted post says Approve spends the creator's credits", async () => {
+    fetchMock.mockResolvedValueOnce({
+      ok: true,
+      json: async () => [makePost({ premiumRail: true })],
+    });
+    renderQueue();
+    const note = await screen.findByTestId("approve-spends-credits");
+    expect(note.textContent).toMatch(/spends/i);
+    expect(note.textContent).toMatch(/credit/i);
+  });
 });
