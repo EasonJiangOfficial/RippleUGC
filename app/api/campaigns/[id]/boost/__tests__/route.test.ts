@@ -139,6 +139,19 @@ describe("POST — turning boosting on", () => {
     });
   });
 
+  it("PARTNER_CALL_REQUIRED is 403, NOT 402 — money cannot substitute for the call", async () => {
+    boostCampaignMock.mockResolvedValue({
+      ok: false,
+      reason: "PARTNER_CALL_REQUIRED",
+      message: "Book a partner call for this campaign before boosting.",
+    });
+
+    const res = await POST(req, params);
+
+    expect(res.status).toBe(403);
+    expect(await res.json()).not.toHaveProperty("shortfallCredits");
+  });
+
   it("⛔ PLAN_NOT_ELIGIBLE is 403, NOT 402 — money cannot fix it", async () => {
     boostCampaignMock.mockResolvedValue({
       ok: false,

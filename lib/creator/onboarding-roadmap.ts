@@ -30,11 +30,11 @@ export async function loadCreatorOnboardingSignals(userId: string) {
     campaignCount,
     boostedCampaignCount,
     boostedCampaignsMissingAccountCount,
+    boostedCampaignsAwaitingCallCount,
     linkedDriveCount,
     accountCount,
     plannedPostCount,
     publishedPostCount,
-    onboardingUser,
     partnerCallBookingUrl,
     discordJoin,
   ] =
@@ -95,6 +95,39 @@ export async function loadCreatorOnboardingSignals(userId: string) {
           },
         })
         .catch(() => 1),
+      // ⚠️⚠️⚠️ THE CALL GATE, RE-KEYED 2026-08-15 FROM THE USER TO THE CAMPAIGN.
+      // Owner, verbatim: *"Also require a booked meeting for each new boosted
+      // campaigns set up, book a call each time to connect accounts on boosted
+      // campaigns"*.
+      //
+      // This REPLACES `selfAttestedBooked: onboardingUser.partnerCallBookedAt
+      // != null` — one booking per USER, for life. That was BUG 3 of the same
+      // root cause the two queries above already fixed twice (an aggregate
+      // answering "ANY campaign of mine" when the question is "THIS campaign"),
+      // and the worst of the three: a creator who attested once satisfied the
+      // gate for every boosted campaign they would ever create, so a campaign
+      // boosted months later, with nothing attached and never mentioned to the
+      // partner, was silently covered. See partner-call.ts's
+      // `resolvePartnerCallState` docblock for the full three-bug history.
+      //
+      // Deliberately the query DIRECTLY ABOVE plus `partnerCallBookedAt: null`,
+      // so it cannot count a campaign that already has an account and the two
+      // signals cannot drift apart about what "set up" means.
+      //
+      // ⚠️ `.catch(() => 1)` — NOT `0` — for exactly the reason its sibling
+      // gives: `0` is the value that SATISFIES the gate, so it is the one value
+      // a database error must never silently produce. Opposite direction from
+      // `hasBoostedCampaign` above, and both are correct.
+      prisma.campaign
+        .count({
+          where: {
+            userId,
+            ...BOOSTED_CAMPAIGN_WHERE,
+            connectedAccounts: { none: { disconnectedAt: null } },
+            partnerCallBookedAt: null,
+          },
+        })
+        .catch(() => 1),
       prisma.driveWatchFolder.count({ where: { userId, driveTokenExpiry: { not: null } } }),
       // A DISCONNECTED account (disconnectedAt set) no longer backs a live
       // platform connection — only a live one should satisfy the "accounts"
@@ -126,13 +159,16 @@ export async function loadCreatorOnboardingSignals(userId: string) {
         },
       }),
       prisma.scheduledPost.count({ where: { userId, status: "PUBLISHED" } }),
-      // The two 2026-08-08 onboarding gates. One row, two columns — both are
-      // plain nullable fields on User, so this is a single indexed lookup
-      // rather than two more counts.
-      prisma.user.findUnique({
-        where: { id: userId },
-        select: { discordUserId: true, partnerCallBookedAt: true },
-      }),
+      // ⚠️ DELETED 2026-08-15 — this `user.findUnique` read the two 2026-08-08
+      // onboarding gates off `User`, and BOTH of its columns had already
+      // stopped being inputs:
+      //   · `discordUserId` was superseded 2026-08-14 by CONFIRMED guild
+      //     membership (`assertCreatorDiscordJoin`) — linking is a
+      //     prerequisite for checking, never the answer.
+      //   · `partnerCallBookedAt` was superseded 2026-08-15 by the
+      //     per-campaign count above.
+      // Leaving the query would have been a per-request lookup feeding
+      // nothing. The columns still exist; nothing here reads them.
       // Cached 30s in lib/site-settings.ts, so this is not a per-request query
       // in practice. Null (unset/blank/non-http) ⇒ the partner-call step is
       // skipped, never blocked.
@@ -175,10 +211,13 @@ export async function loadCreatorOnboardingSignals(userId: string) {
     // wrong signal and boosted-campaign existence is the right one.
     hasBoostedCampaign: boostedCampaignCount > 0,
     bookingUrlConfigured: partnerCallBookingUrl !== null,
-    selfAttestedBooked: onboardingUser?.partnerCallBookedAt != null,
     // The already-set-up escape hatch — counts MISSING boosted campaigns, not
     // present accounts. See the query's own comment for the two-bug history.
     boostedCampaignsMissingAccountCount,
+    // Re-keyed 2026-08-15 from `selfAttestedBooked: onboardingUser?.
+    // partnerCallBookedAt != null`. `User.partnerCallBookedAt` is a tombstone
+    // — this loader no longer reads it at all. See the query's own comment.
+    boostedCampaignsAwaitingCallCount,
   });
 
   return {

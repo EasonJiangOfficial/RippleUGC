@@ -126,6 +126,19 @@ export default function BoostedSlotPickerPage() {
           setSubmitError(body?.error || "Could not save your choice. Please try again.");
           return;
         }
+        const results = Array.isArray(body.results) ? body.results : [];
+        const failed = results.filter((r: { ok?: boolean }) => r.ok === false);
+        if (failed.length > 0) {
+          const callBlocked = failed.every(
+            (r: { reason?: string }) => r.reason === "PARTNER_CALL_REQUIRED",
+          );
+          setSubmitError(
+            callBlocked
+              ? "Book a partner call for each selected campaign before boosting. Open a campaign to book, then come back."
+              : body?.error || "Could not boost every selected campaign. Please try again.",
+          );
+          return;
+        }
         setConfirmedCount(ids.length);
       } catch {
         setSubmitError("Could not save your choice. Please try again.");
@@ -174,17 +187,17 @@ export default function BoostedSlotPickerPage() {
               "Every campaign is still on normal API posting. You can boost a campaign any time from its own page."
             ) : (
               <>
-                Boosted campaigns run on the partner rail, and the partner needs
-                to log into the accounts you want posting there. Book your
-                partner call to get those accounts connected. Nothing posts on
-                the partner rail until that happens.
+                Boosted campaigns are posted by a Ripple partner. You booked the
+                call for these campaigns — the partner attaches the accounts on
+                that call. Nothing posts on that rail until the accounts are
+                attached.
               </>
             )}
           </p>
           <div className="flex flex-wrap justify-center gap-2 pt-2">
             {confirmedCount > 0 && (
               <Button size="sm" onClick={() => router.push(PARTNER_CALL_SURFACE_PATH)}>
-                Book your partner call
+                See your partner call
                 <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
               </Button>
             )}

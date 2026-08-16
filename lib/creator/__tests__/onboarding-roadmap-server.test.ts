@@ -80,20 +80,24 @@ function seedCounts(counts: {
    * below that DOES care sets this explicitly.
    */
   boostedCampaignsMissingAccounts?: number;
+  /** Boosted campaigns still awaiting a call. Defaults to the missing-account count. */
+  boostedCampaignsAwaitingCall?: number;
   driveFolders?: number;
   /** Live connected accounts, ANY campaign — feeds the "accounts" roadmap step, NOT the partner-call gate. */
   accounts?: number;
   plannedPosts?: number;
   publishedPosts?: number;
 }) {
-  // THREE DISTINCT `campaign.count` calls now (total, boosted-only,
-  // boosted-missing-account), in the loader's Promise.all declaration order.
-  // `mockResolvedValueOnce` is consumed in CALL order.
+  // FOUR `campaign.count` calls (total, boosted-only, missing-account,
+  // awaiting-call), in the loader's Promise.all declaration order.
   mocks.prisma.campaign.count.mockReset();
   mocks.prisma.campaign.count
     .mockResolvedValueOnce(counts.campaigns ?? 0)
     .mockResolvedValueOnce(counts.boostedCampaigns ?? 0)
-    .mockResolvedValueOnce(counts.boostedCampaignsMissingAccounts ?? 0);
+    .mockResolvedValueOnce(counts.boostedCampaignsMissingAccounts ?? 0)
+    .mockResolvedValueOnce(
+      counts.boostedCampaignsAwaitingCall ?? counts.boostedCampaignsMissingAccounts ?? 0,
+    );
   mocks.prisma.driveWatchFolder.count.mockResolvedValue(counts.driveFolders ?? 0);
   // ONE `connectedAccount.count` call — the GLOBAL "accounts" step count.
   // The partner-call escape hatch no longer touches this model at all, which
@@ -541,9 +545,14 @@ describe("the 2026-08-08 gates, wired end to end through the loader", () => {
     });
   });
 
-  it("a boosted-campaign creator who attested → satisfied", async () => {
-    seedCounts({ campaigns: 1, boostedCampaigns: 1, boostedCampaignsMissingAccounts: 1, accounts: 0 });
-    seedGates({ partnerCallBookedAt: new Date("2026-08-08T09:00:00Z") });
+  it("a boosted-campaign creator who attested THIS campaign → satisfied", async () => {
+    seedCounts({
+      campaigns: 1,
+      boostedCampaigns: 1,
+      boostedCampaignsMissingAccounts: 1,
+      boostedCampaignsAwaitingCall: 0,
+      accounts: 0,
+    });
     const roadmap = await getCreatorOnboardingRoadmap(USER_ID);
     expect(roadmap.steps.find((s) => s.id === "partner-call")?.completed).toBe(true);
   });
@@ -568,7 +577,8 @@ describe("the 2026-08-08 gates, wired end to end through the loader", () => {
     mocks.prisma.campaign.count
       .mockResolvedValueOnce(1) // campaignCount — unaffected, no fulfilment select
       .mockRejectedValueOnce(p2022) // boostedCampaignCount
-      .mockRejectedValueOnce(p2022); // boostedCampaignsMissingAccountCount
+      .mockRejectedValueOnce(p2022) // boostedCampaignsMissingAccountCount
+      .mockRejectedValueOnce(p2022); // boostedCampaignsAwaitingCallCount
     const roadmap = await getCreatorOnboardingRoadmap(USER_ID);
     expect(roadmap.steps.find((s) => s.id === "partner-call")?.skipped).toBe(true);
   });
@@ -585,7 +595,8 @@ describe("the 2026-08-08 gates, wired end to end through the loader", () => {
     mocks.prisma.campaign.count
       .mockResolvedValueOnce(1) // campaignCount
       .mockResolvedValueOnce(1) // boostedCampaignCount — genuinely has one
-      .mockRejectedValueOnce(new Error("connection terminated")); // escape hatch query fails
+      .mockRejectedValueOnce(new Error("connection terminated")) // missing-account hatch
+      .mockRejectedValueOnce(new Error("connection terminated")); // awaiting-call hatch
     const roadmap = await getCreatorOnboardingRoadmap(USER_ID);
     const step = roadmap.steps.find((s) => s.id === "partner-call");
     expect(step?.skipped).toBe(false); // still required — hasBoostedCampaign was true
@@ -617,12 +628,9 @@ describe("the 2026-08-08 gates, wired end to end through the loader", () => {
     },
   );
 
-  it("reads BOTH gate columns from ONE user row, for the acting user", async () => {
+  it("no longer reads User.partnerCallBookedAt — the gate is per campaign", async () => {
     await loadCreatorOnboardingSignals(USER_ID);
-    expect(mocks.prisma.user.findUnique).toHaveBeenCalledWith({
-      where: { id: USER_ID },
-      select: { discordUserId: true, partnerCallBookedAt: true },
-    });
+    expect(mocks.prisma.user.findUnique).not.toHaveBeenCalled();
   });
 
   it("a MISSING user row does not throw and does not block", async () => {
