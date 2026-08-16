@@ -288,8 +288,43 @@ describe("where the control lives", () => {
     expect(screen.queryByTestId(TOGGLE)).toBeNull();
   });
 
-  it("is OFF on open", async () => {
+  // ⛳ POLARITY FLIPPED 2026-08-15 (owner: "for boosted campaigns boosted
+  // posting should be selected on default and should allow the user to switch
+  // to normal posting if they wanted"). `OWN_CAMPAIGN` is BOOSTED, so ON is
+  // now the correct opening state HERE. The absolute "stays free unless asked"
+  // guarantee has not gone anywhere — it moved to the NORMAL case below, which
+  // is where it still holds unconditionally.
+  it("is ON on open — the campaign is BOOSTED", async () => {
     stubServer(null, gate());
+    render(<PlannerSlideout {...slideoutProps()} />);
+    // The default is applied once the GATE lands (deciding before it would
+    // evaluate affordability against `null`), so this waits rather than
+    // asserting on first paint.
+    await waitFor(() =>
+      expect(screen.getByTestId(TOGGLE)).toHaveAttribute("aria-checked", "true"),
+    );
+  });
+
+  it("⛔ is OFF on open on a NORMAL campaign — the paid rail stays opt-in", async () => {
+    stubServer(null, gate());
+    render(
+      <PlannerSlideout
+        {...slideoutProps({
+          campaigns: [{ ...OWN_CAMPAIGN, fulfilment: "NORMAL" as const }],
+        })}
+      />,
+    );
+    expect(await screen.findByTestId(TOGGLE)).toHaveAttribute(
+      "aria-checked",
+      "false",
+    );
+  });
+
+  it("⛔ is OFF on open when the creator cannot AFFORD it, boosted or not", async () => {
+    // The hole a naive "boosted ⇒ on" default opens: `PremiumRailControl` only
+    // locks a blocked toggle while it is OFF, so a defaulted-ON creator who is
+    // short on credits could not be locked and would eat a 402 at submit.
+    stubServer(null, gate({ balanceCredits: 0 }));
     render(<PlannerSlideout {...slideoutProps()} />);
     expect(await screen.findByTestId(TOGGLE)).toHaveAttribute(
       "aria-checked",
@@ -297,28 +332,41 @@ describe("where the control lives", () => {
     );
   });
 
-  it("re-opening the slideout on a DIFFERENT slot resets it to OFF", async () => {
-    // The planner reuses one instance across day cells. An inherited opt-in
-    // would spend a creator's credits on a post they never opted in for.
+  it("re-opening on a DIFFERENT slot does not inherit the last post's choice", async () => {
+    // The planner reuses one instance across day cells. An inherited CHOICE —
+    // in either direction — would decide a new post's rail from an unrelated
+    // one. Post 1 is switched to normal; post 2 must come back to this
+    // campaign's default rather than staying where post 1 was left.
     stubServer(null, gate());
     const view = render(<PlannerSlideout {...slideoutProps()} />);
-    fireEvent.click(await screen.findByTestId(TOGGLE));
     await waitFor(() =>
       expect(screen.getByTestId(TOGGLE)).toHaveAttribute("aria-checked", "true"),
+    );
+    fireEvent.click(screen.getByTestId(TOGGLE));
+    await waitFor(() =>
+      expect(screen.getByTestId(TOGGLE)).toHaveAttribute("aria-checked", "false"),
     );
 
     view.rerender(<PlannerSlideout {...slideoutProps({ prefillDate: "2030-07-14" })} />);
     await waitFor(() =>
-      expect(screen.getByTestId(TOGGLE)).toHaveAttribute("aria-checked", "false"),
+      expect(screen.getByTestId(TOGGLE)).toHaveAttribute("aria-checked", "true"),
     );
   });
 });
 
 describe("⛳ WHAT REACHES THE SERVER — both verbs", () => {
-  it("new post (POST): no opt-in ⇒ NO premiumRail key", async () => {
+  it("new post (POST): switched to normal ⇒ NO premiumRail key", async () => {
     stubServer(null, gate());
     render(<PlannerSlideout {...slideoutProps()} />);
-    await screen.findByTestId(TOGGLE);
+    // Boosted campaign ⇒ starts ON; switching it off must produce the exact
+    // same free-rail request an un-migrated client sends: no key at all.
+    // Wait for the default to LAND before clicking — clicking first would turn
+    // it on from the pre-gate false and the default would then confirm it,
+    // which tests the opposite of what this asserts.
+    await waitFor(() =>
+      expect(screen.getByTestId(TOGGLE)).toHaveAttribute("aria-checked", "true"),
+    );
+    fireEvent.click(screen.getByTestId(TOGGLE));
     attachAndSubmit();
 
     await waitFor(() => expect(finalizeCall()).toBeDefined());
@@ -326,22 +374,27 @@ describe("⛳ WHAT REACHES THE SERVER — both verbs", () => {
     expect(finalizeCall()!.body).not.toHaveProperty("premiumRail");
   });
 
-  it("new post (POST): opting in ⇒ premiumRail: true", async () => {
+  it("new post (POST): the boosted default ⇒ premiumRail: true", async () => {
     stubServer(null, gate());
     render(<PlannerSlideout {...slideoutProps()} />);
-    fireEvent.click(await screen.findByTestId(TOGGLE));
+    await screen.findByTestId(TOGGLE);
     attachAndSubmit();
 
     await waitFor(() => expect(finalizeCall()).toBeDefined());
     expect(finalizeCall()!.body).toHaveProperty("premiumRail", true);
   });
 
-  it("blank draft (PATCH): opting in ⇒ premiumRail: true", async () => {
+  it("blank draft (PATCH): the boosted default ⇒ premiumRail: true", async () => {
     // The verb most posts take. Wiring only the POST above would leave this
     // green-looking and inert.
     stubServer(blankDraft(), gate());
     render(<PlannerSlideout {...slideoutProps({ existingPostId: "post-1" })} />);
-    fireEvent.click(await screen.findByTestId(TOGGLE));
+    // Wait for the default to have SETTLED, not merely for the control to
+    // exist: loading the draft re-decides this slot's rail, so submitting on
+    // the first paint would race that decision.
+    await waitFor(() =>
+      expect(screen.getByTestId(TOGGLE)).toHaveAttribute("aria-checked", "true"),
+    );
     fireEvent.click(screen.getByRole("button", { name: /schedule post/i }));
 
     await waitFor(() => expect(finalizeCall()).toBeDefined());
@@ -350,10 +403,13 @@ describe("⛳ WHAT REACHES THE SERVER — both verbs", () => {
     expect(finalizeCall()!.body).toHaveProperty("premiumRail", true);
   });
 
-  it("blank draft (PATCH): no opt-in ⇒ NO premiumRail key, so the column is untouched", async () => {
+  it("blank draft (PATCH): switched to normal ⇒ NO premiumRail key, so the column is untouched", async () => {
     stubServer(blankDraft(), gate());
     render(<PlannerSlideout {...slideoutProps({ existingPostId: "post-1" })} />);
-    await screen.findByTestId(TOGGLE);
+    await waitFor(() =>
+      expect(screen.getByTestId(TOGGLE)).toHaveAttribute("aria-checked", "true"),
+    );
+    fireEvent.click(screen.getByTestId(TOGGLE));
     fireEvent.click(screen.getByRole("button", { name: /schedule post/i }));
 
     await waitFor(() => expect(finalizeCall()).toBeDefined());

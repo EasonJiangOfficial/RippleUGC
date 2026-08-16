@@ -41,6 +41,41 @@ import { Rocket } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { BOOSTED_BENEFIT_HEADLINE } from "@/lib/plan/boosted-campaigns";
 
+/**
+ * ⛳ THE "THIS IS A DIFFERENT KIND OF SCREEN" STRIP (owner, 2026-08-14: *"when
+ * a creator shows boosted it should change the color, or show some kind of
+ * effect on the flow or planner slideout"*).
+ *
+ * The inline {@link BoostedMark} answers "which of these rows is boosted?" at
+ * a glance. It does NOT change the character of a screen you are already
+ * standing on — a boosted post's slide-out still opened looking like every
+ * other slide-out with one extra tag in it, which is what the owner was
+ * reacting to. This strip is the louder answer: a 3px Klein edge bled down the
+ * side, a Klein-tinted ground, the mark, and the one sentence that says what
+ * that means for this post.
+ *
+ * THREE CHANNELS AGAIN, none of them load-bearing alone: the STRUCTURE (a hard
+ * edge + a filled band, which survives greyscale), the WORDS, and the colour
+ * last. Radius 0 and a structural edge rather than a shadow — the spec's
+ * treatment for a callout, not a new one.
+ */
+export function BoostedRailNote({ className }: { readonly className?: string }) {
+  return (
+    <div
+      data-testid="boosted-rail-note"
+      className={cn(
+        "flex flex-wrap items-center gap-x-2 gap-y-1 border-l-[3px] border-[var(--color-primary)] bg-[color-mix(in_srgb,var(--color-primary)_8%,transparent)] px-3 py-2",
+        className,
+      )}
+    >
+      <BoostedMark className="shrink-0" />
+      <p className="min-w-0 text-body-sm text-themed">
+        {BOOSTED_BENEFIT_HEADLINE}
+      </p>
+    </div>
+  );
+}
+
 export function BoostedMark({ className }: { readonly className?: string }) {
   return (
     <span

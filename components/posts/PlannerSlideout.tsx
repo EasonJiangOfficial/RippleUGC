@@ -71,7 +71,7 @@ import {
 } from "@/components/posts/TikTokPostSettings";
 import { TikTokPreviewCard } from "@/components/posts/TikTokPreviewCard";
 import { ReviewLinkShare } from "@/components/posts/ReviewLinkShare";
-import { BoostedMark } from "@/components/posts/BoostedMark";
+import { BoostedMark, BoostedRailNote } from "@/components/posts/BoostedMark";
 // Editing moved INTO this slideout on 2026-08-08 (owner). Everything about it
 // — transport, state, pixels — is behind this one component.
 import { PostEditRequestSection } from "@/components/posts/PostEditRequestSection";
@@ -114,6 +114,7 @@ import { usePlannerServerDraft } from "@/lib/hooks/usePlannerServerDraft";
 import { PremiumRailControl } from "@/components/posts/composer/PremiumRailControl";
 import { usePremiumRailGate } from "@/components/posts/composer/use-premium-rail-gate";
 import { PREMIUM_RAIL_OPT_IN_DEFAULT } from "@/lib/plan/publish-routing";
+import { evaluatePremiumRailOffer } from "@/lib/plan/premium-rail";
 
 // ─── Types ──────────────────────────────────────────────────────────────────
 
@@ -728,6 +729,35 @@ export function PlannerSlideout({
   // rather than from the row is correct, not a missed hydration.
   const [premiumRail, setPremiumRail] = useState(PREMIUM_RAIL_OPT_IN_DEFAULT);
   /**
+   * ⛳ ON A BOOSTED CAMPAIGN, BOOSTED POSTING IS THE DEFAULT (owner,
+   * 2026-08-14: *"for boosted campaigns boosted posting should be selected on
+   * default and should allow the user to switch to normal posting if they
+   * wanted"*).
+   *
+   * ⚠️ THE MODULE CONSTANT IS NOT TOUCHED, AND MUST NOT BE.
+   * `PREMIUM_RAIL_OPT_IN_DEFAULT` (lib/plan/publish-routing.ts) is ALSO the
+   * SERVER's default for a request that carries no `premiumRail` key, and it
+   * is read by `BatchPostPanel` and the scheduling hooks. Flipping it would
+   * turn on a paid rail for callers that never render this control and never
+   * show a price. What is boosted-by-default is THIS FORM's opt-in, only when
+   * the campaign in front of the creator is boosted.
+   *
+   * ⚠️ KEYED ON THE CAMPAIGN, NOT RUN ONCE. Re-picking a deal in the dropdown
+   * changes which rail is even available, so the default is re-applied per
+   * campaign — and a deliberate switch to normal STICKS for as long as the
+   * creator stays on that campaign, which is the "allow the user to switch"
+   * half of the request. A run-once effect would silently re-arm the charge
+   * the moment they touched anything else.
+   *
+   * ⚠️ THE PRICE IS NEVER HIDDEN BY THIS. `PremiumRailControl` renders
+   * `premiumRailCostNote` whenever the plan is credit-metered, ON or OFF, so
+   * a defaulted-on rail states its own cost before Schedule is pressed.
+   * `PREMIUM_POST` is per-post, per-platform — it is NOT the campaign's 50
+   * credits a month, which was already charged when the campaign was boosted.
+   */
+  // The effect that applies it lives further down, next to `selectedAccounts`
+  // — the platform count is an input to affordability. See `boostedRailDefault`.
+  /**
    * ⛳ MAY THIS SLIDEOUT OFFER THE RAIL AT ALL?
    *
    * The create form is the only surface that does, AND only for a row the
@@ -986,6 +1016,69 @@ export function PlannerSlideout({
   const [selectedAccounts, setSelectedAccounts] = useState<Set<string>>(
     new Set()
   );
+  /**
+   * ⛳ THE BOOSTED-CAMPAIGN DEFAULT, GATED ON AFFORDABILITY.
+   *
+   * ⚠️⚠️ THE `!offer.blocked` HALF IS NOT DECORATION — IT IS THE WHOLE REASON
+   * THIS IS A FUNCTION AND NOT `campaignBoosted`. `PremiumRailControl` only
+   * locks a blocked toggle when it is currently OFF (`lockOn = blocked && !checked`),
+   * DELIBERATELY, so a creator whose balance falls after they opted in can
+   * still switch back off instead of being stranded facing a 402. Defaulting
+   * to ON walks straight through that hole: a creator who is short on credits
+   * would arrive pre-opted-in, unable to be locked, and eat
+   * `ScheduleCreditsRefusedError` at submit — a charge they never chose, which
+   * is the exact failure the affordability pre-check exists to prevent.
+   *
+   * So the default is ON only when the offer is genuinely live: right tier,
+   * rail configured, campaign boosted, account not frozen, balance sufficient
+   * for the platforms currently selected. Anything else falls back to the
+   * documented module default (OFF). A creator can still opt in by hand from
+   * there — this only decides where the switch STARTS.
+   */
+  const [railDefaultEpoch, setRailDefaultEpoch] = useState(0);
+  const boostedRailDefault =
+    campaignBoosted &&
+    (() => {
+      const offer = evaluatePremiumRailOffer(
+        premiumRailGate,
+        Math.max(1, selectedAccounts.size),
+        campaignBoosted,
+      );
+      return offer.offered && offer.blocked === null;
+    })();
+
+  /**
+   * ⚠️ APPLIED ONCE PER CAMPAIGN, AND ONLY AFTER THE GATE IS KNOWN.
+   *
+   * Two failure modes this ref closes, both of which a plain dependency array
+   * gets wrong:
+   *   · DECIDING BLIND. `premiumRailGate` arrives from a fetch. Running before
+   *     it lands evaluates the offer against `null`, which is "not offered",
+   *     so the default silently resolved to OFF and whether it ever corrected
+   *     itself depended on which unrelated effect re-ran next. A money default
+   *     must not be decided by a race.
+   *   · RE-ARMING. Re-running whenever the gate or the platform count moved
+   *     would flip the rail back ON after the creator deliberately switched it
+   *     off — turning "you may switch to normal" into "you may switch to
+   *     normal until you touch anything else".
+   */
+  const railDefaultAppliedFor = useRef<string | null>(null);
+  useEffect(() => {
+    if (!premiumRailGate) return;
+    // The epoch is bumped by the open/slot reset below, so "a second post in a
+    // reused slideout" counts as a new decision even on the same campaign.
+    const key = `${railDefaultEpoch}:${selectedCampaignId || initialCampaignId || ""}`;
+    if (railDefaultAppliedFor.current === key) return;
+    railDefaultAppliedFor.current = key;
+    setPremiumRail(boostedRailDefault ? true : PREMIUM_RAIL_OPT_IN_DEFAULT);
+  }, [
+    premiumRailGate,
+    railDefaultEpoch,
+    selectedCampaignId,
+    initialCampaignId,
+    boostedRailDefault,
+  ]);
+
   const [isDragging, setIsDragging] = useState(false);
   const [isUploading, setIsUploading] = useState(false);
   // Detaching the already-attached (early-attach) video via the "Remove
@@ -1055,12 +1148,22 @@ export function PlannerSlideout({
     // `effectiveRequireApproval` ignores this state once a row is loaded — but a
     // brand-new post must always start from the documented default.
     setRequireApproval(true);
-    // Back to the API rail. Same reason the approval default is re-asserted
-    // above — a slideout instance reused for a second compose session must not
-    // inherit the previous one's choice — but the stakes are higher here: this
-    // one costs credits, so an inherited opt-in would spend a creator's balance
-    // on a post they never opted in for.
+    // Back to THIS CAMPAIGN'S default rail. Same reason the approval default is
+    // re-asserted above — a slideout instance reused for a second compose
+    // session must not inherit the previous one's choice — but the stakes are
+    // higher here: this one costs credits, so an inherited opt-in would spend a
+    // creator's balance on a post they never opted in for.
+    //
+    // ⚠️ USES THE SAME EXPRESSION AS THE CAMPAIGN EFFECT ABOVE, DELIBERATELY.
+    // This reset runs on open; that effect runs on campaign change. When they
+    // disagreed, this one ran second and silently un-did the owner's
+    // boosted-by-default (2026-08-14) — a boosted campaign's slide-out opened
+    // on the API rail. Two writers, one value: change both or neither.
+    // Drop to the free rail immediately, then let the effect above re-decide
+    // this slot's default once the gate is known. Bumping the epoch is what
+    // makes that a NEW decision rather than a no-op on the same campaign.
     setPremiumRail(PREMIUM_RAIL_OPT_IN_DEFAULT);
+    setRailDefaultEpoch((e) => e + 1);
     setShowRestoredBanner(false);
     setRestoredAt(null);
     setNeedsReattachVideo(false);
@@ -2553,6 +2656,11 @@ export function PlannerSlideout({
 
     return (
       <div className="space-y-5">
+        {/* ⛳ THE BOOSTED RAIL, ANNOUNCED — same strip as the compose form, so
+            an already-scheduled boosted post opens looking like the different
+            kind of thing it is rather than a normal post wearing a tag. */}
+        {campaignBoosted && <BoostedRailNote />}
+
         {/* Header: Campaign + Status + Actions */}
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex min-w-0 flex-wrap items-center gap-2">
@@ -2566,13 +2674,10 @@ export function PlannerSlideout({
             >
               {existingPost.campaign?.name ?? campaignName}
             </Badge>
-            {/* ⛳ WHICH RAIL PUBLISHES THIS POST. A boosted post is hand-posted
-                by the Ripple team off admin-attached accounts and is billed
-                monthly; a normal one goes out through the API for free. Two
-                completely different answers to "what happens if I cancel" —
-                so the slide-out has to say which one it is, right next to the
-                campaign it belongs to. */}
-            {campaignBoosted && <BoostedMark className="shrink-0" />}
+            {/* The inline mark used to sit here. `BoostedRailNote` above now
+                carries the same fact louder and with the sentence that
+                explains it, so a second badge two lines below it was the
+                double-badging the shared mark exists to prevent. */}
           </div>
           <div className="flex items-center gap-2">
             <Badge variant={STATUS_BADGE_VARIANT[existingPost.status] ?? "default"}>
@@ -3720,6 +3825,13 @@ export function PlannerSlideout({
     const formatContext = existingPost ? formatContextFor(existingPost) : null;
     return (
       <form onSubmit={handleSubmit} className="space-y-5">
+        {/* ⛳ THE BOOSTED RAIL, ANNOUNCED (owner, 2026-08-14). First thing in
+            the form, above the deal picker, because it is the fact that
+            changes what everything below MEANS: who publishes this post, what
+            it costs, and why the rail control near the Schedule button is
+            live at all. Re-picking a deal below swaps it live. */}
+        {campaignBoosted && <BoostedRailNote />}
+
         {/* ─── Review outcome on a TARGET-LESS row ──────────────────────────
             THIS BRANCH IS THE OWNER'S BUG, and it is why the same panel is
             rendered twice rather than once.
@@ -4617,6 +4729,10 @@ export function PlannerSlideout({
             // CURRENTLY filed under (the creator can change it in the picker
             // above), so re-picking a campaign live-updates this gate.
             campaignBoosted={activeCampaign?.fulfilment === "BOOSTED"}
+            // ⛳ WHERE THE GREYED-OUT OPTION LEADS (owner, 2026-08-14).
+            // `activeCampaign` again, not the prop: re-picking a deal in the
+            // dropdown above must move the upgrade link with the gate.
+            campaignId={activeCampaign?.id ?? campaignId}
           />
         )}
 
