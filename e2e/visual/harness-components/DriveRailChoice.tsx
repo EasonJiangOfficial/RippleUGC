@@ -18,8 +18,8 @@
  * THREE WORLDS, because the control's whole design is that it behaves
  * differently in each and a single screenshot proves nothing about the others:
  *
- *   boosted    — offered, ON by default (stored `premiumRail` is NULL, which
- *                means "follow the campaign").
+ *   boosted    — the folder rail toggle is GONE. A boosted campaign only
+ *                boost-posts (owner, 2026-08-15).
  *   normal     — offered but GREYED with a reason. The owner's hide-vs-disable
  *                line: boosting a campaign is fixable from here.
  *   ineligible — renders NOTHING. A LITE plan cannot reach the partner at all,

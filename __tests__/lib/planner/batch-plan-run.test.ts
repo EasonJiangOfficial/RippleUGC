@@ -445,7 +445,7 @@ describe("cancelling", () => {
 
 // ═══════════════════════════════════════════════════════════════════════════
 describe("the wire payload", () => {
-  it("sends the premium mark only when it is set", async () => {
+  it("does not send a per-item rail toggle — the server stamps the campaign", async () => {
     const d = deps();
     await runBatchPlan({
       items: [uploadItem(1), uploadItem(2, { premiumRail: true })],
@@ -455,7 +455,7 @@ describe("the wire payload", () => {
       items: { ref: string; premiumRail?: boolean }[];
     };
     expect(body.items[0].premiumRail).toBeUndefined();
-    expect(body.items[1].premiumRail).toBe(true);
+    expect(body.items[1].premiumRail).toBeUndefined();
   });
 
   it("makes no plan call at all when every source failed", async () => {

@@ -91,6 +91,7 @@ const PROGRAM_TABS: ProgramTab[] = [
   { tab: "course", label: "Course" },
   { tab: "roadmap", label: "Roadmap" },
   { tab: "opportunities", label: "Opportunities" },
+  { tab: "resources", label: "Resources" },
   { tab: "todos", label: "To-Dos" },
   { tab: "weekly-goals", label: "Weekly Goals" },
 ];

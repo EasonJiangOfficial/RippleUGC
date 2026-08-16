@@ -5,7 +5,8 @@
  *
  * Moved verbatim from the old app/settings/page.tsx (composition/reflow, NOT a
  * rewrite): profile, password, appearance, email notifications, plan & billing,
- * connected accounts, creator payouts, setup guide, and the account danger zone.
+ * connected accounts, editor roster, creator payouts, setup guide, and the
+ * account danger zone.
  * The unified page (app/settings/page.tsx) decides WHETHER to mount this group
  * (creator-role OR creator-enabled users); this component renders the same cards
  * a pure creator saw before.
@@ -33,6 +34,7 @@ import {
 } from "@/components/settings/EmailNotificationsCard";
 import { MyDashboardVisibilityCard } from "@/components/settings/MyDashboardVisibilityCard";
 import { ConnectPayoutsCard } from "@/components/creator/ConnectPayoutsCard";
+import { CreatorEditorRoster } from "@/components/editor/CreatorEditorRoster";
 import { useToast } from "@/lib/toast-context";
 import { useTheme } from "@/lib/theme-context";
 import { safeJson } from "@/lib/safe-json";
@@ -903,6 +905,9 @@ export function CreatorSettingsSections() {
           </div>
         )}
       </Card>
+
+      {/* Org editor queue + avg time. Self-hides when the creator has none. */}
+      <CreatorEditorRoster />
 
       {/* ── Payouts (Stripe Connect) ────────────────────────────
           Self-gating: renders nothing unless STRIPE_CONNECT_ENABLED is on

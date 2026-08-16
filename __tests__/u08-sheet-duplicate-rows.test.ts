@@ -248,7 +248,7 @@ describe("D2 — the superseded row is retracted before the new one is appended"
     // ...and row A carries a Ripple-owned retraction marker so staff do not
     // publish it on the old day. `ripple_status` is column P (index 15).
     expect(recorded.update).toHaveLength(1);
-    expect(recorded.update[0]!.url).toContain(encodeURIComponent("Scheduled!P2"));
+    expect(recorded.update[0]!.url).toContain(encodeURIComponent("Scheduled!O2"));
     expect(String(recorded.update[0]!.values[0]![0])).toMatch(/SUPERSEDED/);
     // ⛔ It must NOT be written into any STAFF column (H/K/L/M) — the
     // write-back reads `post_link` and a staff member owns `notes`/`status`/
@@ -358,12 +358,15 @@ describe("D4 — the two readers trim identically, so a typed-in space cannot du
     fetchMock.mockResolvedValue({
       ok: true,
       status: 200,
-      // Narrow identity range is I:N: post_date, post_time_et, status,
-      // post_link, notes, post_id.
       json: async () => ({
         values: [
-          ["post_date", "post_time_et", "status", "post_link", "notes", "post_id"],
-          [` ${postDate} `, ` ${postTimeEt} `, "", "", "", " post-1 "],
+          [...HANDOFF_SHEET_HEADER_ROW],
+          HANDOFF_SHEET_HEADER_ROW.map((name) => {
+            if (name === "post_date") return ` ${postDate} `;
+            if (name === "post_time_et") return ` ${postTimeEt} `;
+            if (name === "post_id") return " post-1 ";
+            return "";
+          }),
         ],
       }),
     });

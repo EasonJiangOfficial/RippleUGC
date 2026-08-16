@@ -16,6 +16,7 @@ import {
   isSoftwareFeatureEligible,
 } from "@/lib/plan-entitlement";
 import { V1_MIGRATION_NOTICE_SELECT } from "@/lib/plan/v1-migration-notice";
+import { discordCommunityInviteUrl } from "@/lib/discord/community-config";
 import { z } from "zod";
 
 /**
@@ -328,6 +329,14 @@ export async function GET() {
       ? user.image.startsWith("http") ? user.image : `/api/user/avatar?v=${Date.now()}`
       : null,
     marketplaceAbout,
+    /**
+     * The live community invite. JoinDiscordCard is a client component and
+     * cannot read DISCORD_COMMUNITY_INVITE_URL; it already GETs this route
+     * for dismiss state, so this is how an operator rotation reaches the
+     * sidebar without a redeploy. Same accessor the support page and the
+     * onboarding gate use. Never a second literal.
+     */
+    discordCommunityInviteUrl: discordCommunityInviteUrl(),
   };
 
   return NextResponse.json(result);

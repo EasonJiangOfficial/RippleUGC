@@ -23,6 +23,7 @@ import {
   Route as RouteIcon,
   FolderOpen,
   Link2,
+  PhoneCall,
 } from "lucide-react";
 import type {
   AdminStats,
@@ -34,6 +35,7 @@ import AdminStatsTab from "./components/AdminStatsTab";
 import AdminManageTab from "./components/AdminManageTab";
 import AdminCampaignsTab from "./components/AdminCampaignsTab";
 import AdminBoostedAccountsTab from "./components/AdminBoostedAccountsTab";
+import AdminPartnerCallsTab from "./components/AdminPartnerCallsTab";
 import AdminSettingsTab from "./components/AdminSettingsTab";
 import AdminPayoutTreasuryCard from "./components/AdminPayoutTreasuryCard";
 import AdminReferralsTab from "./components/AdminReferralsTab";
@@ -720,6 +722,9 @@ export default function AdminPage() {
     { id: "manage", label: "Manage", icon: Users },
     { id: "campaigns", label: "Campaigns", icon: Megaphone },
     { id: "boosted-accounts", label: "Boosted Accounts", icon: Link2 },
+    // Beside Boosted Accounts on purpose: a row in the partner-call queue is
+    // resolved by attaching an account on that tab.
+    { id: "partner-calls", label: "Partner Calls", icon: PhoneCall },
     { id: "settings", label: "Settings", icon: Settings },
     { id: "referrals", label: "Referrals", icon: Gift },
     { id: "costs", label: "Costs", icon: DollarSign },
@@ -869,6 +874,8 @@ export default function AdminPage() {
             <AdminCreatorRoadmapTab />
           ) : activeTab === "editor-resources" ? (
             <AdminEditorResourcesTab />
+          ) : activeTab === "partner-calls" ? (
+            <AdminPartnerCallsTab />
           ) : activeTab === "system-health" ? (
             <AdminSystemHealthTab />
           ) : null}

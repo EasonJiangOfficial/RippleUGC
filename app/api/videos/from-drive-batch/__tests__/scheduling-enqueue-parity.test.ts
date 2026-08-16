@@ -64,7 +64,10 @@ vi.mock("@/lib/prisma", () => {
       findMany: (a: unknown) => connectedAccountFindManyMock(a),
       count: (a: unknown) => connectedAccountCountMock(a),
     },
-    campaign: { findFirst: (a: unknown) => campaignFindFirstMock(a) },
+    campaign: {
+      findFirst: (a: unknown) => campaignFindFirstMock(a),
+      findUnique: (a: unknown) => campaignFindFirstMock(a),
+    },
     video: { create: (a: unknown) => videoCreateMock(a), delete: vi.fn() },
     scheduledPost: {
       create: (a: unknown) => scheduledPostCreateMock(a),

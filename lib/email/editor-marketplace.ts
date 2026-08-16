@@ -370,7 +370,8 @@ export type EditorClaimReturnedCause =
   | "CLOCK"
   | "CREATOR_REPOOL"
   | "CREATOR_REFUND"
-  | "VOLUNTARY";
+  | "VOLUNTARY"
+  | "ADMIN";
 
 export interface EditorClaimReturnedEmail {
   editorName: string | null;
@@ -408,7 +409,9 @@ export function buildEditorClaimReturnedEmail(
         ? "The creator cancelled this job"
         : cause === "CREATOR_REPOOL"
           ? "The creator sent this job back to the pool"
-          : "Your claim expired";
+          : cause === "ADMIN"
+            ? "Ripple took this job back"
+            : "Your claim expired";
   const why =
     cause === "VOLUNTARY"
       ? `You released <strong style="color:${EMAIL_BRAND.ink};">${jobLabel(p.title)}</strong> back to the pool.`
@@ -416,7 +419,9 @@ export function buildEditorClaimReturnedEmail(
         ? `The creator cancelled <strong style="color:${EMAIL_BRAND.ink};">${jobLabel(p.title)}</strong> after you missed the deadline.`
         : cause === "CREATOR_REPOOL"
           ? `The creator sent <strong style="color:${EMAIL_BRAND.ink};">${jobLabel(p.title)}</strong> back to the pool after you missed the deadline.`
-          : `The delivery window on <strong style="color:${EMAIL_BRAND.ink};">${jobLabel(p.title)}</strong> ran out before a cut came back, so it is no longer yours.`;
+          : cause === "ADMIN"
+            ? `Ripple sent <strong style="color:${EMAIL_BRAND.ink};">${jobLabel(p.title)}</strong> back to the pool after you flagged a revision.`
+            : `The delivery window on <strong style="color:${EMAIL_BRAND.ink};">${jobLabel(p.title)}</strong> ran out before a cut came back, so it is no longer yours.`;
   const next =
     cause === "VOLUNTARY"
       ? "Another editor can pick it up. You keep no claim on it."
@@ -442,7 +447,7 @@ export function buildEditorClaimReturnedEmail(
         ? `You handed “${label}” back — ${pay} forfeited`
         : cause === "CREATOR_REFUND"
           ? `“${label}” was cancelled — ${pay} forfeited`
-          : cause === "CREATOR_REPOOL"
+          : cause === "CREATOR_REPOOL" || cause === "ADMIN"
             ? `“${label}” went back to the pool — ${pay} forfeited`
             : p.cancelled
               ? `“${label}” was cancelled: the delivery window ran out`

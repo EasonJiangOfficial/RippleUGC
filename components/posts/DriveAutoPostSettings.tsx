@@ -958,11 +958,9 @@ export function DriveAutoPostSettings({
         folderName: selectedFolderName,
         postToAccountIds: driveAccountIdsToSave,
         autoApprove,
-        // Sent as-is INCLUDING null: on PATCH an explicit null clears the
-        // column back to "follow the campaign", and the route's schema is
-        // `.nullable()` precisely so it can. Never coerced to a boolean —
-        // that would record a choice the creator did not make.
-        premiumRail: drivePremiumRail,
+        // A boosted campaign has no folder rail choice. Omit the field so a
+        // leftover stored `false` is not re-asserted from this save.
+        ...(driveCampaignBoosted ? {} : { premiumRail: drivePremiumRail }),
         isActive: true,
         // Capture the creator's browser timezone so the worker interprets
         // the custom/start times in their local time (not the worker's UTC).
@@ -1714,45 +1712,32 @@ export function DriveAutoPostSettings({
                       )}
                     </div>
 
-                    {/* ⛳ THE RAIL these auto-posts go out on (owner,
-                        2026-08-14). A FOLDER DEFAULT, not a per-post choice:
-                        it is stamped onto every row this folder's poller
-                        CREATES. A slot FILL ignores it and keeps the
-                        creator's own per-post choice from the row it fills.
-
-                        Same control as the two composer surfaces, so the
-                        silent-downgrade rule is stated once. It renders
-                        NOTHING on an ineligible plan or an unconfigured
-                        partner Sheet, and renders GREYED with an explanation
-                        on a normal campaign (CAMPAIGN_NOT_BOOSTED) — that is
-                        the owner's hide-vs-disable line: you can boost a
-                        campaign from here, you cannot fix the other two. */}
-                    <PremiumRailControl
-                      gate={drivePremiumRailGate}
-                      checked={drivePremiumRailChecked}
-                      onChange={setDrivePremiumRail}
-                      disabled={driveSaving}
-                      testId="drive-premium-rail-toggle"
-                      platformCount={driveAccountIdsToSave.length || 1}
-                      campaignBoosted={driveCampaignBoosted}
-                    />
-
-                    {/* ⛳ SCOPE + RECURRENCE, because the shared control cannot
-                        say either. Its copy is written for ONE post ("Post this
-                        one...", "N credits total, taken when it's scheduled") —
-                        true on the two composer surfaces, and misleading here,
-                        where this is a FOLDER DEFAULT that applies to every
-                        video the folder imports and is charged again for each
-                        one. Left unsaid, the price on screen reads as a one-off.
-                        Added beside the control rather than changed inside it:
-                        the composer surfaces share that copy and are right. */}
-                    {drivePremiumRailOffered && (
-                      <p className="-mt-1 text-xs text-themed-dim">
-                        This is the default for every video this folder
-                        auto-posts, and each one is charged when it is
-                        scheduled. A planned post that already chose its own
-                        setting keeps it.
-                      </p>
+                    {/* ⛳ KILLED ON A BOOSTED CAMPAIGN (owner, 2026-08-15).
+                        A boosted campaign only boost-posts. The folder toggle
+                        that let it post on the normal rail is gone, not
+                        disabled-and-still-posted. On a NORMAL campaign the
+                        greyed control stays so the creator can learn boosting
+                        exists. */}
+                    {!driveCampaignBoosted && (
+                      <>
+                        <PremiumRailControl
+                          gate={drivePremiumRailGate}
+                          checked={drivePremiumRailChecked}
+                          onChange={setDrivePremiumRail}
+                          disabled={driveSaving}
+                          testId="drive-premium-rail-toggle"
+                          platformCount={driveAccountIdsToSave.length || 1}
+                          campaignBoosted={driveCampaignBoosted}
+                        />
+                        {drivePremiumRailOffered && (
+                          <p className="-mt-1 text-xs text-themed-dim">
+                            This is the default for every video this folder
+                            auto-posts, and each one is charged when it is
+                            scheduled. A planned post that already chose its own
+                            setting keeps it.
+                          </p>
+                        )}
+                      </>
                     )}
 
                     {/* TikTok settings — folder-level defaults applied to every

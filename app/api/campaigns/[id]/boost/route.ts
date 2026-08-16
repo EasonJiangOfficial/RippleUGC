@@ -33,6 +33,13 @@
  * migrations are written and deliberately unapplied, so until an operator
  * deploys them this feature is off. Nothing is wrong with the request, nothing
  * was charged, and a retry after the deploy succeeds.
+ *
+ * ═══ FULFILMENT TRANSITIONS DETACH THE RIGHT ROWS (owner 2026-08-15) ═══════
+ * The rail belongs to the campaign. NORMAL → BOOSTED detaches OAuth accounts
+ * (they survive at account level). BOOSTED → NORMAL detaches token-less
+ * partner rows only — a token-less row left attached looks linked and
+ * silently produces nothing. Un-boost is refused while a stamped boosted
+ * post is inside the 3-hour freeze.
  */
 import { NextResponse } from "next/server";
 
@@ -65,6 +72,8 @@ const REFUSAL_STATUS: Record<BoostRefusalReason, number> = {
   // PLAN_NOT_ELIGIBLE, not 402: a trial account cannot top up its way past
   // the cap, only upgrade past being trial-funded at all.
   TRIAL_BOOST_CAP: 403,
+  // Book the call — money cannot substitute for it.
+  PARTNER_CALL_REQUIRED: 403,
 };
 
 export async function GET(_req: Request, { params }: Params) {
@@ -118,6 +127,16 @@ export async function DELETE(_req: Request, { params }: Params) {
   const result = await unboostCampaign({ userId, campaignId: id });
 
   if (!result.ok) {
+    if (result.reason === "FROZEN_POSTS") {
+      return NextResponse.json(
+        {
+          error: result.message,
+          reason: result.reason,
+          frozenFrom: result.frozenFrom?.toISOString(),
+        },
+        { status: 409 },
+      );
+    }
     return NextResponse.json(
       { error: result.message, reason: result.reason },
       { status: REFUSAL_STATUS[result.reason ?? "NOT_FOUND"] },

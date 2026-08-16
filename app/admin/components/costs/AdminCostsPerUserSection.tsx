@@ -35,12 +35,6 @@ interface UsageEntry {
 }
 
 type MrrBasis = "subscription" | "trial" | "granted" | "none";
-type MrrQuality =
-  | "billed-exact"
-  | "list-price"
-  | "legacy-price"
-  | "list-price-estimate"
-  | "unavailable";
 
 interface CostPerUserRow {
   userId: string;
@@ -56,37 +50,8 @@ interface CostPerUserRow {
   estCostCents: number;
   currentMrrCents: number;
   mrrBasis?: MrrBasis;
-  /** How well the AMOUNT is known (server: lib/admin/costs-per-user.ts). */
-  mrrQuality?: MrrQuality;
   marginCents: number;
   lastActiveAt: string | null;
-}
-
-/**
- * The badge to show on the MARGIN cell, or null for none.
- *
- * Margin is `currentMrrCents - estCostCents`, so it inherits EXACTLY the
- * revenue side's uncertainty. It is badged whenever the revenue figure is not a
- * per-row measurement:
- *   · "list-price-estimate" — a GUESS (no recorded amount, missing/RETIRED
- *     price id). This is the case that produced the owner's few-dollar margins.
- *   · "legacy-price" — a KNOWN cohort price rather than this row's own billed
- *     amount. Not a guess, but the admin should still see where it came from.
- * "billed-exact" and "list-price" are exact for the row, so they add nothing.
- *
- * Optional on the wire, so a stale/cached API response that predates the field
- * degrades to "not flagged" rather than crashing or flagging everything.
- */
-function marginRevenueBadge(row: CostPerUserRow): MrrQuality | null {
-  if (row.mrrQuality === "list-price-estimate") return "list-price-estimate";
-  if (row.mrrQuality === "legacy-price") return "legacy-price";
-  return null;
-}
-
-/** The margin cell's provenance badge — nothing at all when revenue is exact. */
-function MarginRevenueBadge({ row }: { row: CostPerUserRow }) {
-  const quality = marginRevenueBadge(row);
-  return quality ? <CostQualityBadge quality={quality} /> : null;
 }
 
 /**
@@ -400,7 +365,7 @@ export default function AdminCostsPerUserSection() {
         <div className="flex items-start gap-2 rounded-lg border border-[color-mix(in_srgb,var(--color-warning)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-warning)_10%,transparent)] px-3 py-2 text-xs text-[var(--color-warning)]">
           <AlertCircle className="w-3.5 h-3.5 mt-0.5 shrink-0" />
           <span>
-            Selected month is before metering coverage started. API usage figures below are
+            Selected month is before metering coverage started: API usage figures below are
             unavailable (posts, storage, and revenue are still shown from their own sources).
           </span>
         </div>
@@ -419,7 +384,7 @@ export default function AdminCostsPerUserSection() {
           <button
             type="button"
             onClick={() => fetchPage(query)}
-            className="mt-2 text-xs text-[var(--color-primary)] hover:text-[var(--color-primary)]"
+            className="mt-2 text-xs text-[var(--color-primary)] hover:text-[var(--color-primary-hover)]"
           >
             Retry
           </button>
@@ -519,21 +484,10 @@ export default function AdminCostsPerUserSection() {
                         row.marginCents >= 0 ? "text-[var(--color-success)]" : "text-[var(--color-danger)]"
                       }`}
                     >
-                      {formatCents(row.marginCents)}{" "}
-                      {/* Margin is currentMrrCents - estCostCents, so it
-                          inherits the revenue side's uncertainty exactly — the
-                          few-dollar margins that exposed this bug were V2
-                          list-price revenue minus real cost. Badged only when
-                          revenue is not a per-row measurement; the cost side's
-                          own estimation is already stated by the "Est. cost"
-                          column header. */}
-                      <MarginRevenueBadge row={row} />
+                      {formatCents(row.marginCents)}
                     </td>
                     <td className="px-3 py-2 text-right tabular-nums whitespace-nowrap text-themed">
-                      {formatCents(row.currentMrrCents)}{" "}
-                      {row.mrrQuality && row.mrrQuality !== "unavailable" && (
-                        <CostQualityBadge quality={row.mrrQuality} />
-                      )}
+                      {formatCents(row.currentMrrCents)}
                     </td>
                     <td className="sticky right-0 z-10 bg-[var(--surface)] px-3 py-2 text-right tabular-nums whitespace-nowrap font-semibold text-themed">
                       {formatCents(row.estCostCents)}

@@ -16,13 +16,14 @@ directly. Sections 1–4 are the reasoning; §5 is the checklist.**
 
 ## 1. The exact ordered migration list
 
-`prisma/migrations/` on this branch has **107** migration directories (98 at this doc's
+`prisma/migrations/` on this branch has **108** migration directories (98 at this doc's
 original 2026-08-15/16 verification; `20260816100000_creator_roadmap_overrides`,
 `20260816110000_campaign_messaging_guild_unique`, `20260817090000_editor_application_answers`,
 `20260817120000_edit_request_issue`, `20260818090000_drive_watch_folder_premium_rail`,
-`20260815120000_membership_personal_brand`, `20260818120000_editor_earning_forfeit` and
-`20260817090000_user_v1_migration_marker`
-landed after, from eight separate branches merged
+`20260815120000_membership_personal_brand`, `20260818120000_editor_earning_forfeit`,
+`20260817090000_user_v1_migration_marker` and
+`20260819120000_campaign_partner_call_booked_at`
+landed after, from nine separate branches merged
 independently — all additive to the DATA (⚠️ `editor_earning_forfeit` is the one that is
 NOT additive in DDL — see its note below), see each migration's own header — and all unapplied
 like the rest of this list, so they are added below rather than re-triggering a full
@@ -33,7 +34,7 @@ not landing order.
 Querying production's `_prisma_migrations` directly (287 rows, 281 distinct
 `migration_name`s recorded `applied`) and diffing against those directory names:
 
-**34 are pending**, in apply order (this is also filesystem/lexical order, which is what
+**35 are pending**, in apply order (this is also filesystem/lexical order, which is what
 `prisma migrate deploy` uses — Prisma does NOT reorder by dependency):
 
 ```
@@ -71,7 +72,18 @@ Querying production's `_prisma_migrations` directly (287 rows, 281 distinct
 20260817120000_edit_request_issue
 20260818090000_drive_watch_folder_premium_rail
 20260818120000_editor_earning_forfeit   ← ⚠️ NOT PURELY ADDITIVE IN DDL — see below
+20260819120000_campaign_partner_call_booked_at
 ```
+
+`20260819120000_campaign_partner_call_booked_at` is additive only: ONE nullable, defaultless
+`TIMESTAMP(3)` on `Campaign` (`partnerCallBookedAt`). No index, no constraint, no FK and no
+backfill — so it cannot fail on apply and carries no pre-flight query. It re-keys the partner
+onboarding call from the USER to the CAMPAIGN (owner: *"book a call each time to connect
+accounts on boosted campaigns"*). `User.partnerCallBookedAt` is deliberately **left in place
+and left un-copied**: dropping it would destroy the record of who attested under the old rule,
+and backfilling it forward onto campaigns would re-create the bug being fixed (one old booking
+silently covering campaigns nobody ever discussed). Either way it is a no-op for existing
+data — all 195 production campaigns are `NORMAL`, so not one is in scope for this gate.
 
 ⚠️ **`20260818120000_editor_earning_forfeit` is the only migration in this batch that DROPS
 an existing constraint.** It replaces the plain `UNIQUE` on `EditorEarning."editRequestId"`

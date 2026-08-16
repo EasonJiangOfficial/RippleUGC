@@ -73,6 +73,10 @@ export const ALERT_SOURCES = {
   // new creators got no channels and the E-2 overwrite-repair rotation
   // stopped running too. See DISCORD_MEMBER_PROVISION_SWEEP_FAILED below.
   DISCORD_MEMBER_PROVISION: "worker/discord-member-provision",
+  // Discord guild health sweep (worker/discord-health.ts). Until this
+  // source existed, runDiscordHealthChecks had exactly one caller: an
+  // admin click. A dead invite or missing category stayed silent.
+  CRON_DISCORD_HEALTH: "cron/discord-health",
   CRON_HEALTH_ALERT_DIGEST: "cron/health-alert-digest",
   CRON_CAPACITY_CHECK: "cron/capacity-check",
   CRON_CREATOR_TREND_ALERTS: "cron/creator-trend-alerts",
@@ -1045,8 +1049,10 @@ export const ALERT_CODES = {
   EDITOR_RELEASE_RATE_HIGH: "EDITOR_RELEASE_RATE_HIGH",
   // An editor flagged a creator's revision request as unreasonable. Owner,
   // 2026-08-15: revisions stay unlimited and free and the editor's protection is
-  // an escalation for him to arbitrate — this alert IS that queue. Entity-scoped
-  // per EDIT REQUEST (not per editor): each disputed job is its own decision.
+  // an escalation for him to arbitrate. The alert notifies; the admin Editors
+  // tab Escalations segment is the decision queue. Entity-scoped per EDIT
+  // REQUEST (not per editor): each disputed job is its own decision. ERROR so
+  // the health digest mails it (WARN never leaves the inbox).
   EDITOR_REVISION_ESCALATED: "EDITOR_REVISION_ESCALATED",
   // E-3 (Discord silent failures, 2026-08-15): the private-channel
   // provisioning sweep either threw or stopped early for a REAL reason (the
@@ -1067,6 +1073,9 @@ export const ALERT_CODES = {
   // Handle unknown after consecutive misses. Message MUST name the creator
   // (not just the handle) — this is the async backstop for a wrong-handle bind.
   PARTNER_ANALYTICS_HANDLE_UNKNOWN: "PARTNER_ANALYTICS_HANDLE_UNKNOWN",
+  // A scheduled Discord health tick found one or more DEFINITIVE fails
+  // (or the sweep threw). Unknown/unconfigured is not this code.
+  DISCORD_HEALTH_CHECK_FAILED: "DISCORD_HEALTH_CHECK_FAILED",
 } as const;
 
 export type AlertCode = (typeof ALERT_CODES)[keyof typeof ALERT_CODES];

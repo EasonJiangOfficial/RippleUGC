@@ -57,6 +57,7 @@ describe("ADMIN_TABS allowlist", () => {
     // simply not there — exactly the symptom that was reported.
     expect(ADMIN_TABS).toContain("editor-roadmap");
     expect(ADMIN_TABS).toContain("creator-roadmap");
+    expect(ADMIN_TABS).toContain("partner-calls");
     expect(resolveAdminTab("creator-roadmap")).toBe("creator-roadmap");
     expect(isAdminTab("creator-roadmap")).toBe(true);
   });

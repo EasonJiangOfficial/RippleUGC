@@ -483,3 +483,24 @@ describe("V2.1 palette adoption — the fallback surfaces stay converted", () =>
     expect(source).not.toMatch(/shadow-lg/);
   });
 });
+
+describe("--loud-link is the only place product UI may name the lifted Klein", () => {
+  it("is declared in globals.css and wired through tailwind", () => {
+    const css = readFileSync(path.join(REPO_ROOT, "app/globals.css"), "utf8");
+    expect(css).toMatch(/--loud-link:\s*#7C96FF/i);
+    const tw = readFileSync(path.join(REPO_ROOT, "tailwind.config.ts"), "utf8");
+    expect(tw).toMatch(/['"]loud-link['"]:\s*['"]var\(--loud-link\)['"]/);
+  });
+
+  it("does not hardcode #7C96FF in app/ or components/ code", () => {
+    const HEX = /#7[Cc]96[Ff]{2}\b/;
+    const hits: string[] = [];
+    for (const root of SCAN_ROOTS) {
+      for (const file of listSourceFiles(path.join(REPO_ROOT, root))) {
+        const source = codeOnly(readFileSync(file, "utf8"));
+        if (HEX.test(source)) hits.push(relPathOf(file));
+      }
+    }
+    expect(hits).toEqual([]);
+  });
+});

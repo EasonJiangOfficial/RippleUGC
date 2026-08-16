@@ -75,8 +75,14 @@ const RUNBOOK_PATH = fileURLToPath(
  *      rows.
  *    20260817090000_user_v1_migration_marker             — additive only: two
  *      nullable, defaultless TIMESTAMP(3) columns on `User`. No index, no
- *      backfill, no existing row touched. */
-const EXPECTED_TOTAL_MIGRATION_DIRS = 107;
+ *      backfill, no existing row touched.
+ *    20260819120000_campaign_partner_call_booked_at      — additive only: one
+ *      nullable, defaultless TIMESTAMP(3) column on `Campaign`. No index, no
+ *      constraint, no FK and no backfill, so like the two entries above it
+ *      cannot reject an existing row and needs no pre-flight query. Re-keys the
+ *      partner onboarding call from the USER to the CAMPAIGN;
+ *      `User.partnerCallBookedAt` is left in place and NOT copied forward. */
+const EXPECTED_TOTAL_MIGRATION_DIRS = 108;
 
 /** Must match §1's fenced pending-migration list exactly, in order. */
 const EXPECTED_PENDING = [
@@ -114,6 +120,7 @@ const EXPECTED_PENDING = [
   "20260817120000_edit_request_issue",
   "20260818090000_drive_watch_folder_premium_rail",
   "20260818120000_editor_earning_forfeit",
+  "20260819120000_campaign_partner_call_booked_at",
 ];
 
 function migrationDirs(): string[] {

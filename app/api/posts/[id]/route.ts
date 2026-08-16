@@ -61,6 +61,7 @@ import type { ScheduleIntent } from "@/lib/scheduling/types";
 import {
   BOOSTED_CHANGE_FREEZE_MS,
   boostedChangeFrozenFrom,
+  loadCampaignBoosted,
   resolvePublishDestination,
   SHEET_HANDOFF_CLAIM_DATA,
 } from "@/lib/scheduling/destination";
@@ -1504,6 +1505,26 @@ async function patchHandler(
         reason: "boosted-freeze-unboost",
         attempted: "switched back to normal posting",
       });
+    }
+  }
+
+  // ⛳ THE RAIL BELONGS TO THE CAMPAIGN. Per-post rail-exit is refused HERE,
+  // BEFORE any write — same discipline as the freeze above and hooks.ts:310.
+  if (
+    requestedPremiumRail === false &&
+    post.premiumRail &&
+    !isExistingTutorialPost
+  ) {
+    if (await loadCampaignBoosted(post.campaignId)) {
+      return NextResponse.json(
+        {
+          error:
+            "This campaign is boosted, so this post stays on boosted posting. " +
+            "Turn boosting off on the campaign first.",
+          reason: "boosted-campaign-rail-locked",
+        },
+        { status: 409 },
+      );
     }
   }
 
@@ -4303,6 +4324,7 @@ async function patchHandler(
     updated.premiumRail &&
     !isTutorialPost
   ) {
+    // Campaign-rail lock is gated at parse time, before any write.
     if (updated.status !== "SCHEDULED") {
       return NextResponse.json(
         {

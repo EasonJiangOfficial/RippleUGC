@@ -109,13 +109,12 @@ describe("Drive watch dispatch — the row's premium-rail opt-in", () => {
     expect(destination).toBe("EXTERNAL_SHEET");
   });
 
-  it("AUTO-PUBLISHES the same row when the opt-in is dropped — why the worker must thread it", async () => {
-    // The pre-fix worker intent. Same row, same boosted campaign, same plan.
+  it("still hands off when the per-post stamp is dropped — the rail is the campaign", async () => {
     const destination = await resolvePublishDestination(
       driveWatchIntent(),
       client("BOOSTED"),
     );
-    expect(destination).toBe("PUBLISH_QUEUE");
+    expect(destination).toBe("EXTERNAL_SHEET");
   });
 
   it("keeps a NON-boosted campaign on the API rail even with the opt-in", async () => {
@@ -208,24 +207,20 @@ describe("worker/index.ts new-row ingest — the folder's rail default", () => {
     ).toBe(true);
   });
 
-  it("lets the folder's own choice override the default, defaulting to boosted", () => {
+  it("ignores a leftover folder false — boosted Drive posts stay boosted", () => {
     const src = stripComments(
       fs.readFileSync(path.resolve(__dirname, "..", "index.ts"), "utf8"),
     );
     const anchor = src.indexOf("INITIAL_TOP_SORT_ORDER + fileIndex");
     const block = src.slice(Math.max(0, anchor - 2500), anchor);
 
-    // `&&` with the campaign FIRST, then `?? true` for "never chose".
-    // An `||` here, or `?? false`, would each break a different half:
-    // `||` lets a normal campaign reach the boosted rail; `?? false` makes
-    // every folder that never chose opt OUT of what its campaign pays for.
     expect(
-      /fulfilment === CAMPAIGN_FULFILMENT\.BOOSTED\s*&&\s*\(\s*folder\.premiumRail \?\? true\s*\)/.test(
-        block,
-      ),
-      "the new-row stamp must be `campaign is BOOSTED && (folder.premiumRail ?? true)` " +
-        "— the campaign conjunct first and unconditional, the folder's explicit " +
-        "`false` honoured, and an unset folder defaulting to boosted",
+      /fulfilment === CAMPAIGN_FULFILMENT\.BOOSTED/.test(block),
+      "the new-row stamp must be the campaign's fulfilment",
     ).toBe(true);
+    expect(
+      /folder\.premiumRail/.test(block),
+      "a leftover folder.premiumRail false must not be honoured on a boosted campaign",
+    ).toBe(false);
   });
 });

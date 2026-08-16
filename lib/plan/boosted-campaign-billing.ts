@@ -139,6 +139,21 @@ import {
   type BoostedCampaignQuote,
 } from "@/lib/plan/boosted-campaigns";
 import { isExternalHandoffPlan } from "@/lib/plan/publish-routing";
+import {
+  CAMPAIGN_CONNECT_MODE_SELECT,
+  isAdminControlledConnect,
+  type ConnectModeCampaign,
+} from "@/lib/connected-account/admin-connect-policy";
+import { hasApiRail } from "@/lib/connected-account/rails";
+import {
+  BOOSTED_CHANGE_FREEZE_MS,
+  boostedChangeFrozenFrom,
+} from "@/lib/scheduling/destination";
+// ⚠️ WORKER-SAFE. lib/site-settings imports `@/lib/prisma` and `@prisma/client`
+// and nothing else — no next/*, no fetch — so pulling it in here cannot break
+// `runBoostedCampaignCharges`, which the Railway worker calls directly. The
+// read is cached 30s, so it is not a per-call query in practice.
+import { getPartnerCallBookingUrl } from "@/lib/site-settings";
 
 /**
  * The notification type string for a suspended boost. A plain string like every
@@ -165,7 +180,7 @@ export function isBoostedBillingUnavailable(err: unknown): boolean {
   }
   const message = err instanceof Error ? err.message : String(err ?? "");
   return (
-    /column .*(fulfilment|boostedAt)/i.test(message) ||
+    /column .*(fulfilment|boostedAt|partnerCallBookedAt)/i.test(message) ||
     /type "CampaignFulfilment" does not exist/i.test(message)
   );
 }
@@ -203,6 +218,17 @@ async function acquireBoostedCampaignLock(tx: PrismaTx, userId: string): Promise
   );
 }
 
+/**
+ * Campaign-row write lock for the un-boost flip. Two DELETE /unboost
+ * requests can both read BOOSTED, the first flips to NORMAL, and the
+ * second's detach guard then sees NORMAL and strips token-less admin
+ * partner handles. Held until the enclosing transaction commits.
+ */
+async function lockCampaignRowForUpdate(tx: PrismaTx, campaignId: string): Promise<void> {
+  if (typeof (tx as { $queryRaw?: unknown }).$queryRaw !== "function") return;
+  await tx.$queryRaw`SELECT "id" FROM "Campaign" WHERE "id" = ${campaignId} FOR UPDATE`;
+}
+
 /** The campaign columns every path here reads. One constant so they cannot drift. */
 const BOOST_CAMPAIGN_SELECT = {
   id: true,
@@ -212,6 +238,10 @@ const BOOST_CAMPAIGN_SELECT = {
   boostedAt: true,
   archivedAt: true,
   masterCampaignId: true,
+  // ⚠️ ADDED 2026-08-15 so the PRE-CHARGE quote can tell the creator that a
+  // partner call is part of what they are buying. See
+  // `BoostPreview.partnerCallRequired`.
+  partnerCallBookedAt: true,
 } as const;
 
 interface BoostCampaignRow {
@@ -222,6 +252,8 @@ interface BoostCampaignRow {
   boostedAt: Date | null;
   archivedAt: Date | null;
   masterCampaignId: string | null;
+  /** The PER-CAMPAIGN self-attested partner-call marker. Never a verified booking. */
+  partnerCallBookedAt: Date | null;
 }
 
 export type BoostRefusalReason =
@@ -252,7 +284,13 @@ export type BoostRefusalReason =
    * returned BEFORE `debitCreditsInTx` is ever called, for exactly that
    * reason — see `boostCampaign`.
    */
-  | "TRIAL_BOOST_CAP";
+  | "TRIAL_BOOST_CAP"
+  /**
+   * Owner 2026-08-15: the partner call sits BEFORE the 50-credit charge.
+   * A booking URL is configured and this campaign has not been attested.
+   * Not 402 — no top-up unblocks it. Book the call, then boost.
+   */
+  | "PARTNER_CALL_REQUIRED";
 
 export type BoostCampaignResult =
   | {
@@ -266,6 +304,21 @@ export type BoostCampaignResult =
       balanceCredits: number | null;
       cycleKey: string;
       quote: BoostedCampaignQuote;
+      /**
+       * ⚠️ THE MOMENT THE CALL BECOMES REACHABLE (owner 2026-08-15: *"book a
+       * call each time to connect accounts on boosted campaigns"*).
+       *
+       * True when this campaign still needs a partner call booked. The
+       * campaign IS boosted and the 50 credits ARE spent by the time this is
+       * returned — that is deliberate and it is why this field exists: the
+       * creator has just bought a rail whose accounts only a partner can
+       * attach, and this is the response that can say so, at the exact moment
+       * they set the campaign up, instead of leaving them to discover it on
+       * /settings behind a gate a brand-new account cannot even reach.
+       *
+       * NEVER a failure. The boost succeeded; this is the next step.
+       */
+      partnerCallRequired: boolean;
     }
   | {
       ok: false;
@@ -410,6 +463,25 @@ export async function boostCampaign(input: {
         };
       }
 
+      // ⛳ THE CALL GATE, BEFORE ANY DEBIT (owner 2026-08-15: the booked
+      // meeting is required for every new boosted campaign, and it sits
+      // BEFORE the 50-credit charge). Already-boosted returns above, so this
+      // cannot re-lock an idempotent retry. Unset booking URL ⇒ gate ABSENT,
+      // matching resolvePartnerCallState — a forced step with no destination
+      // is a locked-out user.
+      if (campaign.partnerCallBookedAt === null) {
+        const bookingUrl = await getPartnerCallBookingUrl().catch(() => null);
+        if (bookingUrl !== null) {
+          return {
+            ok: false as const,
+            reason: "PARTNER_CALL_REQUIRED" as const,
+            message:
+              "Book a partner call for this campaign before boosting. " +
+              "The partner connects the accounts on that call.",
+          };
+        }
+      }
+
       const existing = await liveBoostedCampaigns(tx, input.userId);
       const existingStickyIds = await stickyPaidCampaignIds(tx, input.userId, existing);
       const quote = quoteCampaignBoost(
@@ -468,6 +540,11 @@ export async function boostCampaign(input: {
         balanceCredits = debit.metered ? debit.balanceCredits : null;
       }
 
+      // NORMAL → BOOSTED: detach OAuth while the campaign is still NORMAL so
+      // the bind guard allows the write. Same transaction as the charge — a
+      // detach failure rolls the debit back instead of 500-after-charge.
+      await detachOauthAccountsFromCampaign(campaign.id, tx);
+
       await tx.campaign.update({
         where: { id: campaign.id },
         // `boostedAt` is written in the SAME statement as `fulfilment`, so a
@@ -509,6 +586,27 @@ export async function boostCampaign(input: {
         entityId: boosted.campaignId,
         context: { campaignId: boosted.campaignId, userId: input.userId },
       });
+    }
+
+    // ⛳ TELL THEM ABOUT THE CALL, HERE, IN THE RESPONSE TO THE PURCHASE.
+    //
+    // Read AFTER commit and OUTSIDE the transaction, for the same reason
+    // `recordAlert` is: this is a settings lookup on a separate connection and
+    // it must never join the charge's atomicity or its rollback surface. It is
+    // also why a failure here cannot un-charge anybody — `.catch(() => null)`
+    // degrades to "no URL ⇒ no call to promise", exactly as
+    // `resolvePartnerCallState` treats an unset booking URL (ABSENT, never
+    // blocked). The boost has already succeeded either way.
+    if (result.ok) {
+      const bookingUrl = await getPartnerCallBookingUrl().catch(() => null);
+      // Re-read rather than trusting the pre-transaction row: an admin may have
+      // attached the account, or the creator attested, while this ran.
+      const stillUnbooked = await prisma.campaign
+        .count({
+          where: { id: result.campaignId, userId: input.userId, partnerCallBookedAt: null },
+        })
+        .catch(() => 0);
+      return { ...result, partnerCallRequired: bookingUrl !== null && stillUnbooked > 0 };
     }
 
     return result;
@@ -601,11 +699,116 @@ function nonStickyCount(
   return campaigns.filter((c) => !stickyIds.has(c.id)).length;
 }
 
+const LIVE_BOOSTED_POST_STATUSES = [
+  "PENDING_APPROVAL",
+  "SCHEDULED",
+  "PUBLISHING",
+] as const;
+
+/**
+ * How long after `scheduledAt` a stale un-handed-off row can still block
+ * un-boost. Without this, any past-dated SCHEDULED boosted post locks the
+ * campaign forever.
+ */
+export const UNBOOST_FROZEN_POST_GRACE_MS = 24 * 60 * 60 * 1000;
+
+type AccountDetachClient = Pick<PrismaTx, "campaign" | "connectedAccount">;
+
+/**
+ * Ask the bind-guard predicate without importing `campaign-bind-guard`
+ * (that file pulls `next/server`; this module runs in the worker).
+ * Fail closed to NORMAL — same as `refuseAdminControlledCampaignWrite`.
+ */
+async function campaignIsAdminControlled(
+  campaignId: string,
+  client: Pick<PrismaTx, "campaign">,
+): Promise<boolean> {
+  try {
+    const row = await client.campaign.findFirst({
+      where: { id: campaignId },
+      select: CAMPAIGN_CONNECT_MODE_SELECT,
+    });
+    return isAdminControlledConnect(row);
+  } catch {
+    return false;
+  }
+}
+
+/** A stamped boosted post inside the freeze window, or null. */
+export async function findFrozenBoostedPost(
+  campaignId: string,
+  now: Date = new Date(),
+  client: Pick<PrismaTx, "scheduledPost"> = prisma,
+): Promise<{ frozenFrom: Date } | null> {
+  const lower = new Date(now.getTime() - UNBOOST_FROZEN_POST_GRACE_MS);
+  const upper = new Date(now.getTime() + BOOSTED_CHANGE_FREEZE_MS);
+  const posts = await client.scheduledPost.findMany({
+    where: {
+      campaignId,
+      premiumRail: true,
+      status: { in: [...LIVE_BOOSTED_POST_STATUSES] },
+      scheduledAt: { gte: lower, lte: upper },
+    },
+    select: { premiumRail: true, scheduledAt: true },
+  });
+  for (const post of posts) {
+    const frozenFrom = boostedChangeFrozenFrom(post, now);
+    if (frozenFrom) return { frozenFrom };
+  }
+  return null;
+}
+
+/** NORMAL → BOOSTED: detach OAuth (has-token) accounts. They stay on the user. */
+export async function detachOauthAccountsFromCampaign(
+  campaignId: string,
+  client: AccountDetachClient = prisma,
+): Promise<number> {
+  if (await campaignIsAdminControlled(campaignId, client)) return 0;
+  const accounts = await client.connectedAccount.findMany({
+    where: { campaignId },
+    select: { id: true, accessToken: true },
+  });
+  const ids = accounts.filter((a) => hasApiRail(a)).map((a) => a.id);
+  if (ids.length === 0) return 0;
+  const res = await client.connectedAccount.updateMany({
+    where: { id: { in: ids } },
+    data: { campaignId: null },
+  });
+  return res.count;
+}
+
+/** BOOSTED → NORMAL: detach token-less partner rows only. */
+export async function detachPartnerAccountsFromCampaign(
+  campaignId: string,
+  client: AccountDetachClient = prisma,
+  lockedCampaign?: ConnectModeCampaign | null,
+): Promise<number> {
+  // Blocks a creator un-boost from stripping partner handles an admin attached.
+  // Prefer the locked snapshot: a concurrent un-boost can flip to NORMAL
+  // between this helper's own re-read and the caller's flip.
+  const admin = lockedCampaign
+    ? isAdminControlledConnect(lockedCampaign)
+    : await campaignIsAdminControlled(campaignId, client);
+  if (admin) return 0;
+  const accounts = await client.connectedAccount.findMany({
+    where: { campaignId },
+    select: { id: true, accessToken: true },
+  });
+  const ids = accounts.filter((a) => !hasApiRail(a)).map((a) => a.id);
+  if (ids.length === 0) return 0;
+  const res = await client.connectedAccount.updateMany({
+    where: { id: { in: ids } },
+    data: { campaignId: null },
+  });
+  return res.count;
+}
+
 export interface UnboostCampaignResult {
   ok: boolean;
-  reason?: "NOT_FOUND" | "BILLING_UNAVAILABLE";
+  reason?: "NOT_FOUND" | "BILLING_UNAVAILABLE" | "FROZEN_POSTS";
   message?: string;
   campaignId?: string;
+  frozenFrom?: Date;
   /** True when it was already NORMAL — nothing changed. */
   alreadyNormal?: boolean;
   /**
@@ -678,24 +881,50 @@ export async function unboostCampaign(input: {
     });
     if (!user) return { ok: false, reason: "NOT_FOUND", message: "Campaign not found" };
 
-    const campaign = (await prisma.campaign.findFirst({
-      where: { id: input.campaignId, userId: input.userId },
-      select: BOOST_CAMPAIGN_SELECT,
-    })) as BoostCampaignRow | null;
-    if (!campaign) return { ok: false, reason: "NOT_FOUND", message: "Campaign not found" };
-
     const paidThroughCycleKey = billingCycleKey(user, now);
 
-    if (campaign.fulfilment !== CAMPAIGN_FULFILMENT.BOOSTED) {
-      return { ok: true, campaignId: campaign.id, alreadyNormal: true, paidThroughCycleKey };
-    }
+    // Lock the campaign row, re-read fulfilment, detach, and flip in ONE
+    // transaction. A second concurrent un-boost waits, then sees NORMAL and
+    // no-ops — it must not pass the detach guard after the first flip.
+    return await prisma.$transaction(async (tx) => {
+      await acquireBoostedCampaignLock(tx, input.userId);
+      await lockCampaignRowForUpdate(tx, input.campaignId);
 
-    await prisma.campaign.update({
-      where: { id: campaign.id },
-      data: { fulfilment: CAMPAIGN_FULFILMENT.NORMAL, boostedAt: null },
-    });
+      const campaign = (await tx.campaign.findFirst({
+        where: { id: input.campaignId, userId: input.userId },
+        select: BOOST_CAMPAIGN_SELECT,
+      })) as BoostCampaignRow | null;
+      if (!campaign) return { ok: false, reason: "NOT_FOUND" as const, message: "Campaign not found" };
 
-    return { ok: true, campaignId: campaign.id, alreadyNormal: false, paidThroughCycleKey };
+      if (campaign.fulfilment !== CAMPAIGN_FULFILMENT.BOOSTED) {
+        return { ok: true, campaignId: campaign.id, alreadyNormal: true, paidThroughCycleKey };
+      }
+
+      const frozen = await findFrozenBoostedPost(campaign.id, now, tx);
+      if (frozen) {
+        return {
+          ok: false,
+          reason: "FROZEN_POSTS" as const,
+          message:
+            "A partner is already holding a boosted post on this campaign. " +
+            "You can turn boosting off after that post goes live, or more than " +
+            "3 hours before it.",
+          frozenFrom: frozen.frozenFrom,
+          campaignId: campaign.id,
+          paidThroughCycleKey,
+        };
+      }
+
+      // Locked BOOSTED snapshot — do not re-read after a concurrent flip.
+      await detachPartnerAccountsFromCampaign(campaign.id, tx, campaign);
+
+      await tx.campaign.update({
+        where: { id: campaign.id },
+        data: { fulfilment: CAMPAIGN_FULFILMENT.NORMAL, boostedAt: null },
+      });
+
+      return { ok: true, campaignId: campaign.id, alreadyNormal: false, paidThroughCycleKey };
+    }, CREDIT_TX_OPTIONS);
   } catch (err) {
     if (isBoostedBillingUnavailable(err)) {
       return {
@@ -734,6 +963,24 @@ export interface BoostPreview {
   shortfallCredits: number;
   /** True when this campaign cannot be boosted for a structural reason. */
   blockedReason: BoostRefusalReason | null;
+  /**
+   * ⚠️⚠️ THE GATE, SHOWN BEFORE THE MONEY MOVES (owner 2026-08-15: *"book a
+   * call each time to connect accounts on boosted campaigns"*).
+   *
+   * True when a booking URL is configured AND this campaign has not already
+   * been attested. Folded into `blockedReason: "PARTNER_CALL_REQUIRED"` on
+   * the same preview so the quote and the charge refuse the same way —
+   * owner 2026-08-15: the gate sits BEFORE the 50-credit charge.
+   */
+  partnerCallRequired: boolean;
+  /**
+   * Where to book, when the gate is up. Null when no usable URL is configured
+   * (⇒ the gate is ABSENT) or when this campaign does not need a call.
+   * The panel renders the calendar from this rather than a second fetch, so
+   * the quote and the booking destination cannot disagree about whether a
+   * call is required.
+   */
+  partnerCallBookingUrl: string | null;
 }
 
 /**
@@ -776,6 +1023,10 @@ export async function previewCampaignBoost(input: {
     balanceCredits: null,
     shortfallCredits: 0,
     blockedReason: null,
+    // FALSE on every short-circuit path (no user, no campaign, wrong plan):
+    // there is nothing to book a call ABOUT when the boost cannot happen.
+    partnerCallRequired: false,
+    partnerCallBookingUrl: null,
     ...over,
   });
 
@@ -822,7 +1073,7 @@ export async function previewCampaignBoost(input: {
     // A trial-funded account never holds a real balance (getCreditBalance
     // returns a zero-balance VIEW, spec Q8) — reading it here would show
     // "you need 50 credits" for a cap that no top-up can ever lift.
-    // TRIAL_BOOST_CAP is checked first and short-circuits to the true reason.
+    // The call gate still wins when both apply, matching boostCampaign.
     const balance = creditMetered
       ? await getCreditBalance(input.userId)
       : { balanceCredits: 0, status: null };
@@ -831,14 +1082,23 @@ export async function previewCampaignBoost(input: {
         ? Math.max(0, quote.chargeCredits - balance.balanceCredits)
         : 0;
 
+    const bookingUrl = await getPartnerCallBookingUrl().catch(() => null);
+    const partnerCallRequired =
+      !boosted && bookingUrl !== null && campaign.partnerCallBookedAt === null;
+
+    // Same order as boostCampaign: the call gate sits BEFORE the money
+    // question. A trial that is both over cap and unbooked therefore
+    // refuses as PARTNER_CALL_REQUIRED on quote and charge alike.
     const blockedReason: BoostRefusalReason | null =
       campaign.archivedAt !== null
         ? "ARCHIVED"
         : campaign.masterCampaignId !== null
           ? "JOINED_REPLICA"
-          : !creditMetered && quote.chargeCredits > 0
-            ? "TRIAL_BOOST_CAP"
-            : null;
+          : partnerCallRequired
+            ? "PARTNER_CALL_REQUIRED"
+            : !creditMetered && quote.chargeCredits > 0
+              ? "TRIAL_BOOST_CAP"
+              : null;
 
     return {
       available: true,
@@ -856,6 +1116,8 @@ export async function previewCampaignBoost(input: {
       balanceCredits: balance.balanceCredits,
       shortfallCredits,
       blockedReason,
+      partnerCallRequired,
+      partnerCallBookingUrl: partnerCallRequired ? bookingUrl : null,
     };
   } catch (err) {
     if (isBoostedBillingUnavailable(err)) {

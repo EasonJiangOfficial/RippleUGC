@@ -272,9 +272,10 @@ describe("worker/index.ts — cron.schedule( sites are role-gated", () => {
     // "ultra-late-backlog-sweep" and "editor-pool-mint". See the same note in
     // worker/__tests__/cron-nesting.test.ts.
     //
-    // 47 -> 48 (2026-08-15, boosted partner analytics): ONE cron added —
-    // "partner-analytics-refresh" ("0 */6 * * *", role `enrich`).
-    expect(cronLineIdxs.length).toBe(48);
+    // 47 -> 49 (2026-08-15): TWO crons added —
+    // "partner-analytics-refresh" ("0 */6 * * *", role `enrich`) and
+    // "discord-health" ("15 */6 * * *", role `housekeeping`).
+    expect(cronLineIdxs.length).toBe(49);
   });
 
   it("every cron.schedule( site is role-gated — either inline on the same line (`if (roles.has(\"role\")) cron.schedule(`) or wrapped by an `if (publishActive) {` / `if (roles.has(\"role\")) {` block opener within the preceding 15 lines", () => {

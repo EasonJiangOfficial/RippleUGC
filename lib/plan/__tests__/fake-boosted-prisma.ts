@@ -45,6 +45,8 @@ export interface FakeCampaignRow {
   boostedAt: Date | null;
   archivedAt: Date | null;
   masterCampaignId: string | null;
+  /** Per-campaign self-attested partner-call marker. Null = not booked. */
+  partnerCallBookedAt: Date | null;
 }
 
 export function createBoostedFakePrisma() {
@@ -57,6 +59,7 @@ export function createBoostedFakePrisma() {
     "fulfilment",
     "archivedAt",
     "masterCampaignId",
+    "partnerCallBookedAt",
   ]);
 
   const matchesCampaignWhere = (
@@ -82,6 +85,10 @@ export function createBoostedFakePrisma() {
         if (matchesCampaignWhere(row, where)) return { ...row };
       }
       return null;
+    },
+    async findUnique({ where }: { where: { id: string }; select?: unknown }) {
+      const row = campaigns.get(where.id);
+      return row ? { ...row } : null;
     },
     async findMany({
       where,
@@ -185,10 +192,88 @@ export function createBoostedFakePrisma() {
   // Spread-composed rather than proxied: every delegate on the credit fake is a
   // plain object literal closing over its own maps, with no `this`, so copying
   // the references is safe and keeps the SAME underlying stores.
+  const scheduledPosts: Array<{
+    campaignId: string;
+    premiumRail: boolean;
+    scheduledAt: Date | null;
+    status: string;
+  }> = [];
+  const connectedAccounts: Array<{
+    id: string;
+    campaignId: string | null;
+    accessToken: string;
+  }> = [];
+
+  const scheduledPost = {
+    async findMany({
+      where,
+      select: _select,
+    }: {
+      where?: {
+        campaignId?: string;
+        premiumRail?: boolean;
+        status?: { in: readonly string[] };
+        scheduledAt?: { gte?: Date; lte?: Date };
+      };
+      select?: unknown;
+    }) {
+      return scheduledPosts
+        .filter((row) => {
+          if (where?.campaignId != null && row.campaignId !== where.campaignId) return false;
+          if (where?.premiumRail != null && row.premiumRail !== where.premiumRail) return false;
+          if (where?.status?.in && !where.status.in.includes(row.status)) return false;
+          if (where?.scheduledAt) {
+            if (!row.scheduledAt) return false;
+            if (where.scheduledAt.gte && row.scheduledAt < where.scheduledAt.gte) return false;
+            if (where.scheduledAt.lte && row.scheduledAt > where.scheduledAt.lte) return false;
+          }
+          return true;
+        })
+        .map((row) => ({ premiumRail: row.premiumRail, scheduledAt: row.scheduledAt }));
+    },
+  };
+
+  const connectedAccount = {
+    async findMany({
+      where,
+      select: _select,
+    }: {
+      where?: { campaignId?: string | null };
+      select?: unknown;
+    }) {
+      return connectedAccounts
+        .filter((row) => where?.campaignId === undefined || row.campaignId === where.campaignId)
+        .map((row) => ({ id: row.id, accessToken: row.accessToken }));
+    },
+    async updateMany({
+      where,
+      data,
+    }: {
+      where?: { id?: { in: string[] } };
+      data?: { campaignId?: string | null };
+    }) {
+      const ids = new Set(where?.id?.in ?? []);
+      let count = 0;
+      for (const row of connectedAccounts) {
+        if (ids.has(row.id)) {
+          if (data && "campaignId" in data) row.campaignId = data.campaignId ?? null;
+          count += 1;
+        }
+      }
+      return { count };
+    },
+  };
+
   const client = {
     ...fp.client,
     user,
     campaign,
+    scheduledPost,
+    connectedAccount,
+    async $queryRaw(..._args: unknown[]) {
+      // Campaign FOR UPDATE (unboost) and any other lock-only raw read.
+      return [];
+    },
     async $transaction<T>(fn: (tx: unknown) => Promise<T>, options?: unknown): Promise<T> {
       // Re-enter the credit fake's transaction so LOCK SCOPE stays real, then
       // hand the caller THIS client (the one that has `campaign`).
@@ -201,6 +286,8 @@ export function createBoostedFakePrisma() {
     client,
     tx: client as unknown as PrismaTx,
     campaigns,
+    scheduledPosts,
+    connectedAccounts,
     /** Seed one campaign. Defaults describe an ordinary live, un-boosted, own campaign. */
     seedCampaign(row: Partial<FakeCampaignRow> & { id: string; userId: string }) {
       const full: FakeCampaignRow = {
@@ -209,6 +296,7 @@ export function createBoostedFakePrisma() {
         boostedAt: null,
         archivedAt: null,
         masterCampaignId: null,
+        partnerCallBookedAt: null,
         ...row,
       };
       campaigns.set(full.id, full);
@@ -217,6 +305,8 @@ export function createBoostedFakePrisma() {
     reset() {
       fp.reset();
       campaigns.clear();
+      scheduledPosts.length = 0;
+      connectedAccounts.length = 0;
     },
   };
 }

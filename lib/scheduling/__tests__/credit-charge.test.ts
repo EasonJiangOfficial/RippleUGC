@@ -83,7 +83,7 @@ function intent(over: Partial<ScheduleIntent> = {}): ScheduleIntent {
   return {
     origin: "CREATOR_API",
     userId: USER,
-    campaignId: null,
+    campaignId: "camp-1",
     hasVideo: true,
     hasTargets: true,
     willPublish: true,
@@ -587,7 +587,7 @@ describe("⛳ THE API RAIL IS FREE — the 2026-08-08 ladder, pinned as a POSITI
 
   it("a chargeable ORIGIN on the API rail costs NOTHING, even for a metered PRO creator", async () => {
     await grantCycleCredits({ userId: USER, plan: "PRO", cycleKey: "2026-07" });
-    await createScheduledPostRow(intent({ premiumRail: false }), insert("post_api"));
+    await createScheduledPostRow(intent({ premiumRail: false, campaignBoosted: false }), insert("post_api"));
 
     expect([...fp.accounts.values()][0].balanceCredits).toBe(PRO_CREDITS);
     expect([...fp.ledgerEntries.values()].filter((e) => e.type === "DEBIT")).toEqual([]);
@@ -595,7 +595,7 @@ describe("⛳ THE API RAIL IS FREE — the 2026-08-08 ladder, pinned as a POSITI
 
   it("an ABSENT premiumRail is the API rail — every production caller today omits it", async () => {
     await grantCycleCredits({ userId: USER, plan: "PRO", cycleKey: "2026-07" });
-    const noFlag = intent();
+    const noFlag = intent({ campaignBoosted: false });
     delete (noFlag as { premiumRail?: boolean | null }).premiumRail;
 
     await createScheduledPostRow(noFlag, insert("post_default"));
@@ -610,7 +610,7 @@ describe("⛳ THE API RAIL IS FREE — the 2026-08-08 ladder, pinned as a POSITI
     // creators about a charge that does not exist.
     await grantCycleCredits({ userId: USER, plan: "PRO", cycleKey: "2026-07" });
     await expect(
-      createScheduledPostRow(intent({ premiumRail: false, tx: null }), insert()),
+      createScheduledPostRow(intent({ premiumRail: false, campaignBoosted: false, tx: null }), insert()),
     ).resolves.toMatchObject({ id: "post_1" });
   });
 
@@ -619,16 +619,13 @@ describe("⛳ THE API RAIL IS FREE — the 2026-08-08 ladder, pinned as a POSITI
     // on edits must still be able to post 60 times a day.
     fp.seedUser({ id: USER, plan: "PRO" });
     await expect(
-      createScheduledPostRow(intent({ premiumRail: false }), insert("post_broke")),
+      createScheduledPostRow(intent({ premiumRail: false, campaignBoosted: false }), insert("post_broke")),
     ).resolves.toMatchObject({ id: "post_broke" });
     expect(fp.ledgerEntries.size).toBe(0);
   });
 
   it("an opted-in post is NOT charged when the partner rail cannot be DELIVERED", async () => {
-    // ⚠️ THE COUPLING. With the handoff Sheet unconfigured the destination
-    // resolver downgrades the post to the publish queue, so charging it would
-    // bill 2 credits for a partner post that quietly auto-published. Both sides
-    // read the same `resolvePublishRouting`.
+    // Availability is an input to the rail, not a schedule refusal.
     vi.unstubAllEnvs();
     for (const name of HANDOFF_SHEET_ENV_VARS) vi.stubEnv(name, "");
     await grantCycleCredits({ userId: USER, plan: "PRO", cycleKey: "2026-07" });

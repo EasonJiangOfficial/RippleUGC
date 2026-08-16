@@ -56,6 +56,9 @@ vi.mock("@/components/community/MemberRoadmapView", () => ({
 vi.mock("@/components/community/MemberOpportunitiesView", () => ({
   MemberOpportunitiesView: stub("view-opportunities"),
 }));
+vi.mock("@/components/community/MemberResourcesView", () => ({
+  MemberResourcesView: stub("view-resources"),
+}));
 vi.mock("@/components/community/MemberTodoView", () => ({
   MemberTodoView: stub("view-todos"),
 }));
@@ -328,5 +331,27 @@ describe("CommunityMemberTabs · To-Dos / Weekly Goals org setting", () => {
     );
 
     expect(screen.getByTestId("view-todos")).toBeTruthy();
+  });
+});
+
+describe("CommunityMemberTabs · Resources tab", () => {
+  it("Resources is always present (no master toggle)", () => {
+    searchParams.tab = null;
+    render(
+      <CommunityMemberTabs
+        communityId="c-1"
+        opportunitiesEnabled={false}
+        roadmapEnabled={false}
+        courseEnabled={false}
+        todosAndWeeklyGoalsEnabled={false}
+      />,
+    );
+    expect(screen.getByRole("tab", { name: /resources/i })).toBeTruthy();
+  });
+
+  it("`?tab=resources` opens MemberResourcesView", () => {
+    searchParams.tab = "resources";
+    render(<CommunityMemberTabs communityId="c-1" />);
+    expect(screen.getByTestId("view-resources")).toBeTruthy();
   });
 });

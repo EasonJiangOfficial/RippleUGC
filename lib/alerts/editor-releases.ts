@@ -483,7 +483,9 @@ export async function alertEditorRevisionEscalated(input: {
   reasonNote: string | null;
 }): Promise<void> {
   await recordAlert({
-    severity: "WARN",
+    // ERROR so the health digest actually mails the owner. WARN never leaves
+    // the inbox; A5's rule is raise severity at the call site, not in digest.ts.
+    severity: "ERROR",
     source: ALERT_SOURCES.CRON_EDITOR_RELEASE_ALERTS,
     code: ALERT_CODES.EDITOR_REVISION_ESCALATED,
     message:

@@ -788,17 +788,11 @@ export async function premiumPostChargeState(
 async function resolveCampaignBoosted(
   intent: ScheduleIntent,
 ): Promise<boolean> {
-  // ⛳ FAST PATH — NO READ WHEN THERE IS NOTHING TO GATE. `isPremiumRailIntent`
-  // returns false on its own first line for any intent that did not opt in
-  // (`resolvePublishRouting`'s `!args.premiumRail` check), so the answer here
-  // is never consulted for one. Skipping the read is not just an
-  // optimisation: every non-opted-in chargeable origin (DRIVE_BATCH_IMPORT,
-  // DRIVE_WATCH_WORKER, and CREATOR_API on the free default) would otherwise
-  // pay a `campaign.findUnique` on every single scheduled post, including
-  // every caller whose Prisma double does not model a `campaign` delegate at
-  // all — this call is unconditional (a function argument, not a lazily
-  // evaluated branch), so that would throw instead of just costing a query.
-  if (!intent.premiumRail) return false;
+  // ⛳ THE RAIL IS THE CAMPAIGN. Invert of the old `!intent.premiumRail`
+  // skip: no campaign ⇒ not boosted, no read. Threaded `campaignBoosted`
+  // still wins when there is a campaign, so the charge and the destination
+  // share one snapshot.
+  if (!intent.campaignId) return false;
   if (intent.campaignBoosted != null) return intent.campaignBoosted;
   return loadCampaignBoosted(intent.campaignId, intent.tx ?? prisma);
 }

@@ -270,7 +270,6 @@ export async function runBatchPost(
           description: item.description,
           scheduledAt: item.scheduledAt,
           accountIds: targets.accountIds,
-          premiumRail: targets.premiumRail,
           ...(targets.creatorRequireApproval !== undefined
             ? { creatorRequireApproval: targets.creatorRequireApproval }
             : {}),

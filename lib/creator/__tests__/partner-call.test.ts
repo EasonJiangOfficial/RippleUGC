@@ -73,7 +73,7 @@ describe("resolvePartnerCallState — NO BOOKING URL MEANS NO GATE", () => {
     const state = resolvePartnerCallState({
       hasBoostedCampaign: true,
       bookingUrlConfigured: false,
-      selfAttestedBooked: false,
+      boostedCampaignsAwaitingCallCount: 1,
       boostedCampaignsMissingAccountCount: 0,
     });
     expect(state.required).toBe(false);
@@ -88,7 +88,7 @@ describe("resolvePartnerCallState — NO BOOKING URL MEANS NO GATE", () => {
         resolvePartnerCallState({
           hasBoostedCampaign,
           bookingUrlConfigured: false,
-          selfAttestedBooked: false,
+          boostedCampaignsAwaitingCallCount: 1,
           boostedCampaignsMissingAccountCount: 0,
         }).required,
       ).toBe(false);
@@ -99,7 +99,17 @@ describe("resolvePartnerCallState — NO BOOKING URL MEANS NO GATE", () => {
 describe("resolvePartnerCallState — who is actually held", () => {
   // `boostedCampaignsMissingAccountCount: 1` — "no accounts attached yet" is
   // modelled as ONE boosted campaign still missing one, not zero missing.
-  const configured = { bookingUrlConfigured: true, selfAttestedBooked: false, boostedCampaignsMissingAccountCount: 1 };
+  //
+  // ⚠️ RE-KEYED 2026-08-15: `selfAttestedBooked: false` became
+  // `boostedCampaignsAwaitingCallCount: 1`. The signal stopped being "has this
+  // USER ever attested" (one booking, for life) and became "how many of their
+  // boosted campaigns still need a call". The translation throughout this file
+  // is exact: `false` ⇒ `1` (one campaign still waiting), `true` ⇒ `0` (none
+  // waiting). What that CANNOT express any more — deliberately — is "booked
+  // once, therefore everything is covered", which is the whole point. The
+  // per-campaign behaviour has its own suite:
+  // app/api/creator/partner-call/__tests__/per-campaign-gate.test.ts.
+  const configured = { bookingUrlConfigured: true, boostedCampaignsAwaitingCallCount: 1, boostedCampaignsMissingAccountCount: 1 };
 
   it("a creator with a BOOSTED campaign, no accounts, no attestation IS held", () => {
     const state = resolvePartnerCallState({ ...configured, hasBoostedCampaign: true });
@@ -118,7 +128,7 @@ describe("resolvePartnerCallState — who is actually held", () => {
     const state = resolvePartnerCallState({
       ...configured,
       hasBoostedCampaign: true,
-      selfAttestedBooked: true,
+      boostedCampaignsAwaitingCallCount: 0,
     });
     expect(state.satisfied).toBe(true);
     // `satisfiedBy` exists precisely so a surface can distinguish "they said
@@ -133,7 +143,7 @@ describe("EXISTING creators are not retroactively locked out", () => {
     const state = resolvePartnerCallState({
       hasBoostedCampaign: true,
       bookingUrlConfigured: true,
-      selfAttestedBooked: false,
+      boostedCampaignsAwaitingCallCount: 1,
       boostedCampaignsMissingAccountCount: 0,
     });
     expect(state.satisfied).toBe(true);
@@ -144,7 +154,7 @@ describe("EXISTING creators are not retroactively locked out", () => {
     const state = resolvePartnerCallState({
       hasBoostedCampaign: true,
       bookingUrlConfigured: true,
-      selfAttestedBooked: true,
+      boostedCampaignsAwaitingCallCount: 0,
       boostedCampaignsMissingAccountCount: 0,
     });
     expect(state.satisfiedBy).toBe("accounts-already-attached");
@@ -156,7 +166,7 @@ describe("EXISTING creators are not retroactively locked out", () => {
         resolvePartnerCallState({
           hasBoostedCampaign: true,
           bookingUrlConfigured: true,
-          selfAttestedBooked: false,
+          boostedCampaignsAwaitingCallCount: 1,
           boostedCampaignsMissingAccountCount,
         }).satisfied,
       ).toBe(false);
@@ -165,7 +175,7 @@ describe("EXISTING creators are not retroactively locked out", () => {
       resolvePartnerCallState({
         hasBoostedCampaign: true,
         bookingUrlConfigured: true,
-        selfAttestedBooked: false,
+        boostedCampaignsAwaitingCallCount: 1,
         boostedCampaignsMissingAccountCount: 0,
       }).satisfied,
     ).toBe(true);
@@ -196,7 +206,7 @@ describe("FINDING 1 (independent Codex review, 2026-08-14) — campaign A cannot
     const state = resolvePartnerCallState({
       hasBoostedCampaign: true, // true because B (and A) exist
       bookingUrlConfigured: true,
-      selfAttestedBooked: false,
+      boostedCampaignsAwaitingCallCount: 1,
       boostedCampaignsMissingAccountCount: 1, // B is missing an account
     });
     expect(state.required).toBe(true);
@@ -208,7 +218,7 @@ describe("FINDING 1 (independent Codex review, 2026-08-14) — campaign A cannot
     const state = resolvePartnerCallState({
       hasBoostedCampaign: true,
       bookingUrlConfigured: true,
-      selfAttestedBooked: false,
+      boostedCampaignsAwaitingCallCount: 1,
       boostedCampaignsMissingAccountCount: 0, // neither A nor B is missing one
     });
     expect(state.satisfied).toBe(true);
@@ -226,7 +236,7 @@ describe("FINDING 1 (independent Codex review, 2026-08-14) — campaign A cannot
     const state = resolvePartnerCallState({
       hasBoostedCampaign: true,
       bookingUrlConfigured: true,
-      selfAttestedBooked: false,
+      boostedCampaignsAwaitingCallCount: 1,
       // Even a creator drowning in unscoped/other-campaign accounts is
       // represented here as "1 boosted campaign still missing one" — the
       // signal has no OTHER way to see those accounts as relevant.
@@ -264,7 +274,7 @@ describe("FINDING 1's .catch() sub-question — what does a zero/error count DO 
     const genuinelyNone = resolvePartnerCallState({
       hasBoostedCampaign: false,
       bookingUrlConfigured: true,
-      selfAttestedBooked: false,
+      boostedCampaignsAwaitingCallCount: 1,
       boostedCampaignsMissingAccountCount: 0,
     });
     const failedQuery = resolvePartnerCallState({
@@ -274,7 +284,7 @@ describe("FINDING 1's .catch() sub-question — what does a zero/error count DO 
       // enforcement (see the describe block docblock).
       hasBoostedCampaign: false,
       bookingUrlConfigured: true,
-      selfAttestedBooked: false,
+      boostedCampaignsAwaitingCallCount: 1,
       boostedCampaignsMissingAccountCount: 0,
     });
     expect(failedQuery).toEqual(genuinelyNone);
@@ -291,7 +301,7 @@ describe("FINDING 1's .catch() sub-question — what does a zero/error count DO 
     const ifCallerWronglyFellBackToZero = resolvePartnerCallState({
       hasBoostedCampaign: true,
       bookingUrlConfigured: true,
-      selfAttestedBooked: false,
+      boostedCampaignsAwaitingCallCount: 1,
       boostedCampaignsMissingAccountCount: 0, // the WRONG fallback, if a caller used it
     });
     // Demonstrates WHY the caller's fallback direction matters: a 0 here,
@@ -323,7 +333,7 @@ describe("THE LOOSENING (2026-08-14) — a PRO/MAX creator with no boosted campa
       const state = resolvePartnerCallState({
         hasBoostedCampaign,
         bookingUrlConfigured: true,
-        selfAttestedBooked: false,
+        boostedCampaignsAwaitingCallCount: 1,
         boostedCampaignsMissingAccountCount: 0,
       });
       expect(state.required).toBe(false);
@@ -336,7 +346,7 @@ describe("THE LOOSENING (2026-08-14) — a PRO/MAX creator with no boosted campa
     const state = resolvePartnerCallState({
       hasBoostedCampaign: true,
       bookingUrlConfigured: true,
-      selfAttestedBooked: false,
+      boostedCampaignsAwaitingCallCount: 1,
       boostedCampaignsMissingAccountCount: 1,
     });
     expect(state.required).toBe(true);
@@ -371,7 +381,7 @@ describe("THE FIX, TWO PASSES (2026-08-14, same day) — the grandfather clause 
     const state = resolvePartnerCallState({
       hasBoostedCampaign: true,
       bookingUrlConfigured: true,
-      selfAttestedBooked: false,
+      boostedCampaignsAwaitingCallCount: 1,
       boostedCampaignsMissingAccountCount: 1,
     });
     expect(state.required).toBe(true);
@@ -388,7 +398,7 @@ describe("THE FIX, TWO PASSES (2026-08-14, same day) — the grandfather clause 
     const oneStillUnset = resolvePartnerCallState({
       hasBoostedCampaign: true,
       bookingUrlConfigured: true,
-      selfAttestedBooked: false,
+      boostedCampaignsAwaitingCallCount: 1,
       boostedCampaignsMissingAccountCount: 1,
     });
     expect(oneStillUnset.required).toBe(true);
@@ -399,7 +409,7 @@ describe("THE FIX, TWO PASSES (2026-08-14, same day) — the grandfather clause 
     const state = resolvePartnerCallState({
       hasBoostedCampaign: true,
       bookingUrlConfigured: true,
-      selfAttestedBooked: false,
+      boostedCampaignsAwaitingCallCount: 1,
       boostedCampaignsMissingAccountCount: 0,
     });
     expect(state.satisfied).toBe(true);

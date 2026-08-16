@@ -111,6 +111,13 @@ const prismaTransactionMock = vi.fn(async (arg: unknown) => {
         count: (a: unknown) => postTargetCountMock(a),
         findMany: (a: unknown) => postTargetFindManyMock(a),
       },
+      campaign: {
+        findUnique: (a: unknown) => campaignFindUniqueMock(a),
+        findFirst: (a: unknown) => campaignFindFirstMock(a),
+      },
+      user: {
+        findUnique: (a: unknown) => userFindUniqueMock(a),
+      },
     };
     return (arg as (tx: unknown) => unknown)(tx);
   }
