@@ -24,6 +24,7 @@
  *     set to this row, which is what makes `addDeliveredEditToPlanner` attach
  *     the finished cut to THIS post instead of minting a second planner row;
  *   - `DELETE /api/editing/requests/[id]`       — withdraw + refund;
+ *   - `PATCH  /api/editing/requests/[id]`       — send a delivered cut back;
  *   - `POST   /api/editing/requests/[id]/add-to-planner` — the Q12.6 return path.
  * The only new one is the READ (`GET /api/posts/[id]/edit-request`), because
  * "does this row have a request?" had no endpoint before.
@@ -86,6 +87,14 @@ export function PostEditRequestSection({
 }: PostEditRequestSectionProps) {
   const toast = useToast();
   const hasReferenceVideo = Boolean(referenceVideoId?.trim());
+  /**
+   * Bound to the raiser. A leader "view as" session must not get Keep /
+   * Send-back buttons that the middleware will 403. Fetched here (not via
+   * `useImpersonationStatus`) because that hook keys on `usePathname`, and this
+   * section is mounted inside PlannerSlideout tests that stub `useRouter`
+   * only.
+   */
+  const [impersonating, setImpersonating] = useState(false);
   const [gate, setGate] = useState<EditRequestGateDto | null>(null);
   const [request, setRequest] = useState<CreatorRequestDto | null>(null);
   const [loaded, setLoaded] = useState(false);
@@ -130,6 +139,20 @@ export function PostEditRequestSection({
   useEffect(() => {
     void load();
   }, [load]);
+
+  useEffect(() => {
+    let cancelled = false;
+    void fetch("/api/community/impersonate/status", { cache: "no-store" })
+      .then(async (res) => {
+        if (!res.ok) return;
+        const data = (await res.json()) as { impersonating?: unknown };
+        if (!cancelled && data.impersonating === true) setImpersonating(true);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const handlePickFiles = useCallback(
     async (files: FileList) => {
@@ -281,6 +304,32 @@ export function PostEditRequestSection({
     }
   }, [busy, campaignId, load, onPostUpdated, request, toast]);
 
+  const handleRequestRevision = useCallback(
+    async (note: string) => {
+      if (!request || busy) return;
+      setBusy(true);
+      try {
+        const res = await fetch(`/api/editing/requests/${request.id}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ note }),
+        });
+        const body = await safeJson<{ error?: string }>(res);
+        if (!res.ok) {
+          toast.error(body?.error ?? "Couldn't send that back to the editor.");
+          return;
+        }
+        toast.success("Sent back to your editor with your notes.");
+        await load();
+      } catch {
+        toast.error("Couldn't send that back to the editor.");
+      } finally {
+        setBusy(false);
+      }
+    },
+    [busy, load, request, toast],
+  );
+
   const handleBuyCredits = useCallback(async () => {
     // `/pricing` sells SUBSCRIPTIONS — it could never add credits to a creator
     // who is already on PRO/MAX, which is the only creator who ever sees this
@@ -329,9 +378,11 @@ export function PostEditRequestSection({
       onNotesChange={setNotes}
       onSubmit={handleSubmit}
       busy={busy}
+      canMutate={!impersonating}
       onWithdraw={handleWithdraw}
       onAddDelivery={handleAddDelivery}
       onLateChoiceDone={load}
+      onRequestRevision={handleRequestRevision}
       onBuyCredits={handleBuyCredits}
     />
   );

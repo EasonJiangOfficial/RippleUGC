@@ -120,6 +120,14 @@ export interface PostEditRequestPanelProps {
   readonly onWithdraw?: () => void;
   readonly onAddDelivery?: () => void;
   readonly onLateChoiceDone?: () => void;
+  /** Reject a delivered cut with feedback — same PATCH /auto-edit already uses. */
+  readonly onRequestRevision?: (note: string) => void;
+  /**
+   * FALSE while an admin/leader is viewing this creator. Mutations 403 under
+   * impersonation, so Keep / Send-back / withdraw / late-choice render as an
+   * explanation rather than as buttons. Defaults TRUE — the raiser.
+   */
+  readonly canMutate?: boolean;
   readonly onBuyCredits?: () => void;
 
   /** Harness seam — never set by the real slideout section. */
@@ -149,6 +157,8 @@ export function PostEditRequestPanel({
   onWithdraw,
   onAddDelivery,
   onLateChoiceDone,
+  onRequestRevision,
+  canMutate = true,
   onBuyCredits,
   initialComposerOpen = false,
 }: PostEditRequestPanelProps) {
@@ -236,9 +246,11 @@ export function PostEditRequestPanel({
           campaignId={campaignId}
           postHasVideo={postHasVideo}
           busy={busy}
+          canMutate={canMutate}
           onWithdraw={onWithdraw}
           onAddDelivery={onAddDelivery}
           onLateChoiceDone={onLateChoiceDone}
+          onRequestRevision={onRequestRevision}
         />
       ) : null}
 
@@ -407,24 +419,98 @@ export function PostEditRequestPanel({
   );
 }
 
+const VIEWING_READONLY =
+  "You are viewing this account, so you cannot change this job.";
+
+function PlannerRemakeForm({
+  busy,
+  onRequestRevision,
+}: {
+  busy: boolean;
+  onRequestRevision: (note: string) => void;
+}) {
+  const [note, setNote] = useState("");
+  const [open, setOpen] = useState(false);
+
+  if (!open) {
+    return (
+      <button
+        type="button"
+        onClick={() => setOpen(true)}
+        data-testid="post-edit-request-open-remake"
+        className="mt-3 text-xs font-medium text-[var(--link)] hover:underline"
+      >
+        Ask for changes
+      </button>
+    );
+  }
+
+  return (
+    <div className="mt-3" data-testid="post-edit-request-remake-form">
+      <label
+        htmlFor="post-edit-request-remake-note"
+        className="mb-1 block font-mono text-micro uppercase text-themed-muted"
+      >
+        What should the editor change?
+      </label>
+      <textarea
+        id="post-edit-request-remake-note"
+        value={note}
+        onChange={(e) => setNote(e.target.value)}
+        rows={4}
+        data-testid="post-edit-request-remake-note"
+        className="w-full border border-[var(--hairline)] bg-transparent p-2 text-sm text-themed focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--color-primary)]"
+      />
+      <p className="mt-1 text-xs text-themed-dim">
+        Revisions are free, and there is no limit on how many you can ask for.
+      </p>
+      <div className="mt-2 flex items-center gap-2">
+        <Button
+          size="sm"
+          disabled={busy || note.trim().length === 0}
+          onClick={() => {
+            onRequestRevision(note.trim());
+            setNote("");
+            setOpen(false);
+          }}
+          data-testid="post-edit-request-submit-remake"
+        >
+          Send it back
+        </Button>
+        <button
+          type="button"
+          onClick={() => setOpen(false)}
+          className="text-xs text-themed-dim hover:text-themed"
+        >
+          Cancel
+        </button>
+      </div>
+    </div>
+  );
+}
+
 function RequestState({
   request,
   postId,
   campaignId,
   postHasVideo,
   busy,
+  canMutate,
   onWithdraw,
   onAddDelivery,
   onLateChoiceDone,
+  onRequestRevision,
 }: {
   request: CreatorRequestDto;
   postId: string;
   campaignId: string | null;
   postHasVideo: boolean;
   busy: boolean;
+  canMutate: boolean;
   onWithdraw?: () => void;
   onAddDelivery?: () => void;
   onLateChoiceDone?: () => void;
+  onRequestRevision?: (note: string) => void;
 }) {
   const meta = CREATOR_REQUEST_STATE_META[request.state];
   const landedHere = request.addedScheduledPostId === postId;
@@ -497,7 +583,8 @@ function RequestState({
         View all your deliveries →
       </a>
 
-      {isEditRequestLate(request.state, request.deliveryDeadlineAt) && (
+      {isEditRequestLate(request.state, request.deliveryDeadlineAt) &&
+        canMutate && (
         <LateChoiceCard
           requestId={request.id}
           deliveryDeadlineAt={request.deliveryDeadlineAt}
@@ -506,18 +593,26 @@ function RequestState({
         />
       )}
 
-      {request.state === "AVAILABLE" && onWithdraw && (
-        <button
-          type="button"
-          onClick={onWithdraw}
-          disabled={busy}
-          data-testid="post-edit-request-withdraw"
-          className="mt-3 inline-flex items-center gap-1.5 text-xs font-medium text-themed-dim hover:text-[var(--color-danger)] disabled:opacity-50"
-        >
-          <Trash2 className="w-3.5 h-3.5" />
-          Withdraw and refund
-        </button>
-      )}
+      {request.state === "AVAILABLE" &&
+        (canMutate && onWithdraw ? (
+          <button
+            type="button"
+            onClick={onWithdraw}
+            disabled={busy}
+            data-testid="post-edit-request-withdraw"
+            className="mt-3 inline-flex items-center gap-1.5 text-xs font-medium text-themed-dim hover:text-[var(--color-danger)] disabled:opacity-50"
+          >
+            <Trash2 className="w-3.5 h-3.5" />
+            Withdraw and refund
+          </button>
+        ) : !canMutate ? (
+          <span
+            className="mt-3 block text-xs text-themed-dim"
+            data-testid="post-edit-request-withdraw-readonly"
+          >
+            {VIEWING_READONLY}
+          </span>
+        ) : null)}
 
       {/* ── Q12.6, ON THE ROW THE REQUEST CAME FROM ─────────────────────────
           `addDeliveredEditToPlanner` ATTACHES the delivered cut to this
@@ -533,24 +628,48 @@ function RequestState({
         </p>
       )}
 
-      {canAdd && (
-        <div className="mt-3">
-          <Button
-            size="sm"
-            onClick={onAddDelivery}
-            disabled={busy || !campaignId}
-            data-testid="post-edit-request-add"
+      {canAdd &&
+        (canMutate ? (
+          <div className="mt-3">
+            <Button
+              size="sm"
+              onClick={onAddDelivery}
+              disabled={busy || !campaignId}
+              data-testid="post-edit-request-add"
+            >
+              Put the finished cut on this post
+            </Button>
+            {!campaignId && (
+              <p className="mt-2 text-xs text-themed-dim">
+                Pick a campaign for this post first: it decides where the video
+                publishes.
+              </p>
+            )}
+          </div>
+        ) : (
+          <span
+            className="mt-3 block text-xs text-themed-dim"
+            data-testid="post-edit-request-add-readonly"
           >
-            Put the finished cut on this post
-          </Button>
-          {!campaignId && (
-            <p className="mt-2 text-xs text-themed-dim">
-              Pick a campaign for this post first: it decides where the video
-              publishes.
-            </p>
-          )}
-        </div>
-      )}
+            You are viewing this account, so you cannot put this cut on the post.
+          </span>
+        ))}
+
+      {request.state === "DELIVERED" &&
+        request.hasDelivery &&
+        (canMutate ? (
+          <PlannerRemakeForm
+            busy={busy}
+            onRequestRevision={onRequestRevision ?? (() => undefined)}
+          />
+        ) : (
+          <span
+            className="mt-3 block text-xs text-themed-dim"
+            data-testid="post-edit-request-remake-readonly"
+          >
+            You are viewing this account, so you cannot ask for changes.
+          </span>
+        ))}
 
       {request.state === "DELIVERED" &&
         request.hasDelivery &&

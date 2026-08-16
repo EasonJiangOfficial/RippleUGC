@@ -293,6 +293,89 @@ describe("the states the retired board used to own", () => {
     expect(onAddDelivery).toHaveBeenCalledTimes(1);
   });
 
+  it("DELIVERED offers Ask for changes — Keep (put on post) is not the only next step", () => {
+    // Delivery notifications deep-link HERE (creatorEditRequestLink → planner
+    // row). /auto-edit already has remake; a creator who follows the
+    // notification and does not like the cut was stuck with only "Put the
+    // finished cut on this post".
+    renderPanel({
+      request: request({
+        state: "DELIVERED",
+        hasDelivery: true,
+        deliveredAt: "2026-08-09T09:00:00.000Z",
+      }),
+    });
+
+    expect(screen.getByTestId("post-edit-request-open-remake").textContent).toMatch(
+      /Ask for changes/i,
+    );
+  });
+
+  it("DELIVERED and already landed HERE still offers a remake", () => {
+    // Same rule as /auto-edit: a creator who filed the cut and then watched it
+    // back is exactly who wants another round. The endpoint only cares that
+    // the request is DELIVERED.
+    renderPanel({
+      request: request({
+        state: "DELIVERED",
+        hasDelivery: true,
+        addedScheduledPostId: POST_ID,
+      }),
+    });
+
+    expect(screen.getByTestId("post-edit-request-landed")).toBeTruthy();
+    expect(screen.getByTestId("post-edit-request-open-remake")).toBeTruthy();
+  });
+
+  it("Keep / Send-back / withdraw / late-choice are bound to the raiser", () => {
+    // Mirror of AutoEditQueue's canMutate: a leader "view as" session must not
+    // be handed buttons that the middleware will 403.
+    renderPanel({
+      request: request({
+        state: "DELIVERED",
+        hasDelivery: true,
+        deliveredAt: "2026-08-09T09:00:00.000Z",
+      }),
+      onAddDelivery: vi.fn(),
+      onRequestRevision: vi.fn(),
+      canMutate: false,
+    });
+
+    expect(screen.queryByTestId("post-edit-request-add")).toBeNull();
+    expect(screen.getByTestId("post-edit-request-add-readonly").textContent).toMatch(
+      /viewing this account/i,
+    );
+    expect(screen.queryByTestId("post-edit-request-open-remake")).toBeNull();
+    expect(screen.getByTestId("post-edit-request-remake-readonly").textContent).toMatch(
+      /viewing this account/i,
+    );
+  });
+
+  it("a late job's choice is withheld under view-as, not shown as 403 buttons", () => {
+    renderPanel({
+      request: request({
+        state: "CLAIMED",
+        deliveryDeadlineAt: "2026-08-11T09:00:00.000Z",
+      }),
+      canMutate: false,
+    });
+
+    expect(screen.queryByTestId("late-choice-card")).toBeNull();
+  });
+
+  it("withdraw is withheld under view-as", () => {
+    renderPanel({
+      request: request({ state: "AVAILABLE" }),
+      onWithdraw: vi.fn(),
+      canMutate: false,
+    });
+
+    expect(screen.queryByTestId("post-edit-request-withdraw")).toBeNull();
+    expect(screen.getByTestId("post-edit-request-withdraw-readonly").textContent).toMatch(
+      /viewing this account/i,
+    );
+  });
+
   it("DELIVERED and already landed HERE — a confirmation, never a second Add", () => {
     renderPanel({
       request: request({

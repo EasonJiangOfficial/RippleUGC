@@ -71,7 +71,7 @@ const respond = (body: unknown, ok = true) =>
     json: async () => body,
   }) as unknown as Response;
 
-const fetchMock = vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
+const handleFetch = async (url: RequestInfo | URL, init?: RequestInit) => {
   const href = String(url);
   calls.push({ url: href, init });
   if (href.includes("/edit-request")) return respond(readBody);
@@ -88,7 +88,9 @@ const fetchMock = vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
     });
   }
   return respond({ ok: true });
-});
+};
+
+const fetchMock = vi.fn(handleFetch);
 
 /**
  * Put one file in the tray THROUGH THE REAL COMPONENT PATH — the file input the
@@ -127,6 +129,7 @@ beforeEach(() => {
   calls = [];
   readBody = { gate: GATE, request: null };
   vi.clearAllMocks();
+  fetchMock.mockImplementation(handleFetch);
   vi.stubGlobal("fetch", fetchMock);
 });
 
@@ -146,8 +149,9 @@ describe("the read", () => {
   });
 
   it("a failed read leaves the section silent rather than broken", async () => {
-    fetchMock.mockImplementationOnce(async () => {
-      throw new Error("offline");
+    fetchMock.mockImplementation(async (url: RequestInfo | URL) => {
+      if (String(url).includes("/edit-request")) throw new Error("offline");
+      return respond({ ok: true });
     });
     const { container } = renderSection();
     await waitFor(() => expect(fetchMock).toHaveBeenCalled());
@@ -392,5 +396,39 @@ describe("the delivered cut, and the withdrawal", () => {
       const del = calls.find((c) => c.url === "/api/editing/requests/er_1");
       expect(del?.init?.method).toBe("DELETE");
     });
+  });
+
+  it("Send it back PATCHes the existing remake route with the note", async () => {
+    readBody = { gate: GATE, request: DELIVERED_REQUEST };
+    renderSection();
+
+    fireEvent.click(await screen.findByTestId("post-edit-request-open-remake"));
+    fireEvent.change(screen.getByTestId("post-edit-request-remake-note"), {
+      target: { value: "Hook is too slow. Cut the first two seconds." },
+    });
+    fireEvent.click(screen.getByTestId("post-edit-request-submit-remake"));
+
+    await waitFor(() => {
+      const patch = calls.find((c) => c.url === "/api/editing/requests/er_1");
+      expect(patch?.init?.method).toBe("PATCH");
+    });
+    const patch = calls.find((c) => c.url === "/api/editing/requests/er_1")!;
+    expect(bodyOf(patch).note).toBe("Hook is too slow. Cut the first two seconds.");
+  });
+
+  it("a view-as session hides Keep / Send-back rather than offering 403 buttons", async () => {
+    fetchMock.mockImplementation(async (url: RequestInfo | URL, init?: RequestInit) => {
+      if (String(url).includes("/impersonate/status")) {
+        return respond({ impersonating: true });
+      }
+      return handleFetch(url, init);
+    });
+    readBody = { gate: GATE, request: DELIVERED_REQUEST };
+    renderSection();
+
+    expect(await screen.findByTestId("post-edit-request-remake-readonly")).toBeTruthy();
+    expect(screen.queryByTestId("post-edit-request-open-remake")).toBeNull();
+    expect(screen.queryByTestId("post-edit-request-add")).toBeNull();
+    expect(screen.getByTestId("post-edit-request-add-readonly")).toBeTruthy();
   });
 });
