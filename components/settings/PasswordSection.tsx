@@ -21,9 +21,6 @@ import { Input } from "@/components/ui/Input";
 import { useToast } from "@/lib/toast-context";
 import { KeyRound, Lock, AlertCircle } from "lucide-react";
 
-/** Field label: micro mono caps in `muted` (visual spec § Components → Inputs). */
-const FIELD_LABEL = "mb-1.5 block font-mono text-micro uppercase text-themed-muted";
-
 /** Pull a human-readable message out of either error shape the API returns:
  *  a plain string, or zod's flattened `{ field: ["msg"] }` map. */
 function extractErrorMessage(error: unknown): string {
@@ -82,24 +79,24 @@ export function PasswordSection() {
   };
 
   return (
-    <Card className="p-5" data-tutorial="settings-password">
-      <div className="mb-6 flex items-center gap-3">
-        <div className="border border-[var(--hairline)] bg-[var(--surface-secondary)] p-2.5 text-[var(--color-primary)]">
+    <Card className="p-4" data-tutorial="settings-password">
+      <div className="flex items-center gap-3 mb-6">
+        <div className="p-2.5 rounded-xl bg-blue-500/10 border border-themed text-blue-600 dark:text-blue-400">
           <KeyRound className="h-5 w-5" />
         </div>
-        <h2 className="text-heading-3 text-themed">Password</h2>
+        <h2 className="text-lg font-semibold text-themed">Password</h2>
       </div>
 
       <form onSubmit={handleSubmit} className="space-y-4">
         {error && (
-          <div className="flex items-center gap-2 border-l-2 border-[var(--color-danger)] bg-[var(--surface-secondary)] p-3 text-body-sm text-[var(--color-danger)]">
+          <div className="p-3 bg-red-500/10 border border-red-500/20 rounded-xl flex items-center gap-2 text-red-400 text-sm">
             <AlertCircle size={16} className="shrink-0" />
             <p>{error}</p>
           </div>
         )}
 
         <div>
-          <label className={FIELD_LABEL}>
+          <label className="text-sm text-themed-muted mb-1.5 block">
             Current password
           </label>
           <Input
@@ -113,7 +110,7 @@ export function PasswordSection() {
         </div>
 
         <div>
-          <label className={FIELD_LABEL}>
+          <label className="text-sm text-themed-muted mb-1.5 block">
             New password
           </label>
           <Input
@@ -128,7 +125,7 @@ export function PasswordSection() {
         </div>
 
         <div>
-          <label className={FIELD_LABEL}>
+          <label className="text-sm text-themed-muted mb-1.5 block">
             Confirm new password
           </label>
           <Input

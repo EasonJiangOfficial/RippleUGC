@@ -33,9 +33,9 @@ export function AudienceVisibilityCard({
   const [tab, setTab] = useState<AudienceTab>("creators");
 
   return (
-    <Card className="p-5" data-testid="audience-visibility-card">
-      <div className="mb-4 flex items-center gap-3 border-b border-themed pb-4">
-        <Eye className="h-5 w-5 text-[var(--color-primary)]" />
+    <Card className="p-4" data-testid="audience-visibility-card">
+      <div className="mb-3 flex items-center gap-2.5 border-b border-themed pb-3">
+        <Eye className="h-5 w-5 text-blue-500 dark:text-blue-400" />
         <h2 className="text-base font-semibold text-themed">What people see</h2>
         {disabled && <OwnerOnlyBadge className="ml-auto" />}
       </div>
@@ -43,7 +43,7 @@ export function AudienceVisibilityCard({
       <div
         role="tablist"
         aria-label="Creator or team member visibility"
-        className="mb-5 flex flex-wrap gap-1 border-b border-themed"
+        className="mb-3 flex flex-wrap gap-1 border-b border-themed"
       >
         {(
           [

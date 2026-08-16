@@ -368,6 +368,16 @@ describe("/settings facet groups — isOwner prop (authorization-UX fix, 2026-07
     clickTab("Community");
     expect(isOwnerOf("group-community")).toBe("false");
   });
+
+  it("uses a wide centered page shell", () => {
+    sessionState = authed({
+      role: "CREATOR",
+      isCreatorEnabled: true,
+      teamMemberships: [ownsCommunity],
+    });
+    render(<SettingsPage />);
+    expect(screen.getByTestId("settings-page").className).toContain("max-w-6xl");
+  });
 });
 
 describe("/settings — the Discord identity-link card is NOT a facet", () => {

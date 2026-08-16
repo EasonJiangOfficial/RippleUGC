@@ -453,9 +453,10 @@ export function CreatorSettingsSections() {
   }
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4">
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
       {/* ── Profile ─────────────────────────────────────────── */}
-      <Card className="p-5" data-tutorial="settings-profile">
+      <Card className="p-4" data-tutorial="settings-profile">
         <div className="flex items-center gap-3 mb-6">
           <div className="p-2.5 rounded-xl bg-[color-mix(in_srgb,var(--color-primary)_10%,transparent)] border border-themed text-[var(--color-primary)]">
             <User className="h-5 w-5" />
@@ -563,7 +564,7 @@ export function CreatorSettingsSections() {
       </Card>
 
       {/* ── About you (creator-written, shown on the community roster) ───── */}
-      <Card className="p-5">
+      <Card className="p-4">
         <div className="mb-6 flex items-center justify-between gap-3">
           <div className="flex items-center gap-3">
             <div className="rounded-xl border border-themed bg-[color-mix(in_srgb,var(--color-primary)_10%,transparent)] p-2.5 text-[var(--color-primary)]">
@@ -641,12 +642,14 @@ export function CreatorSettingsSections() {
           </div>
         </div>
       </Card>
+      </div>
 
       {/* ── Password ────────────────────────────────────────── */}
+      <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
       <PasswordSection />
 
       {/* ── Appearance ──────────────────────────────────────── */}
-      <Card className="p-5" data-tutorial="settings-appearance">
+      <Card className="p-4" data-tutorial="settings-appearance">
         <div className="flex items-center gap-3 mb-6">
           <div className="p-2.5 rounded-xl bg-[color-mix(in_srgb,var(--color-primary)_10%,transparent)] border border-themed text-[var(--color-primary)]">
             {theme === "dark" ? <Moon className="h-5 w-5" /> : <Sun className="h-5 w-5" />}
@@ -679,8 +682,10 @@ export function CreatorSettingsSections() {
           </button>
         </div>
       </Card>
+      </div>
 
       {/* ── Email Notifications ─────────────────────────────── */}
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
       <EmailNotificationsCard
         prefs={{
           emailOnPostSuccess: profile?.emailOnPostSuccess ?? true,
@@ -698,9 +703,10 @@ export function CreatorSettingsSections() {
         hideRoadmap={profile?.hideDashboardRoadmap ?? false}
         hideTodos={profile?.hideDashboardTodos ?? false}
       />
+      </div>
 
       {/* ── Plan & Billing ──────────────────────────────────── */}
-      <Card className="p-5">
+      <Card className="p-4">
         <div className="flex items-center gap-3 mb-6">
           <div className="p-2.5 rounded-xl bg-[color-mix(in_srgb,var(--color-primary)_10%,transparent)] border border-themed text-[var(--color-primary)]">
             <Crown className="h-5 w-5" />
@@ -825,12 +831,10 @@ export function CreatorSettingsSections() {
       </Card>
 
       {/* ── Connected Accounts ──────────────────────────────── */}
-      <Card className="p-5">
-        <div className="flex items-center gap-3 mb-6">
-          <div className="p-2.5 rounded-xl bg-[color-mix(in_srgb,var(--color-primary)_10%,transparent)] border border-themed text-[var(--color-primary)]">
-            <Share2 className="h-5 w-5" />
-          </div>
-          <h2 className="text-lg font-semibold text-themed">
+      <Card className="p-4" data-testid="connected-accounts-card">
+        <div className="mb-3 flex items-center gap-2.5">
+          <Share2 className="h-4 w-4 text-blue-600 dark:text-blue-400" />
+          <h2 className="text-base font-semibold text-themed">
             Connected Accounts
           </h2>
         </div>
@@ -844,46 +848,45 @@ export function CreatorSettingsSections() {
             .
           </p>
         ) : (
-          <div className="space-y-3">
+          <div className="space-y-1.5">
             {accounts.map((account) => (
               <div
                 key={account.id}
-                className="flex items-center justify-between p-3 rounded-xl surface-secondary border border-themed"
+                data-testid="connected-account-row"
+                className="flex min-h-11 items-center gap-2 rounded-lg border border-themed px-2.5 py-1.5 surface-secondary"
               >
-                <div className="flex items-center gap-3">
-                  <div
-                    className={`p-2 rounded-lg ${
-                      account.platform.toUpperCase() === "INSTAGRAM"
-                        ? "text-[var(--color-primary)] bg-[color-mix(in_srgb,var(--color-primary)_10%,transparent)]"
-                        : "text-themed bg-black/5 dark:bg-white/10"
-                    }`}
-                  >
-                    {account.platform.toUpperCase() === "INSTAGRAM" ? (
-                      <Instagram className="h-4 w-4" />
-                    ) : (
-                      <svg
-                        className="h-4 w-4 fill-current"
-                        viewBox="0 0 448 512"
-                        xmlns="http://www.w3.org/2000/svg"
-                      >
-                        <path d="M448,209.91a210.06,210.06,0,0,1-122.77-39.25V349.38A162.55,162.55,0,1,1,185,188.31V278.2a74.62,74.62,0,1,0,52.23,71.18V0l88,0a121.18,121.18,0,0,0,1.86,22.17h0A122.18,122.18,0,0,0,381,102.39a121.43,121.43,0,0,0,67,20.14Z" />
-                      </svg>
-                    )}
-                  </div>
-                  <div>
-                    <p className="text-sm font-medium text-themed">
-                      @{account.username || account.platformUserId}
-                    </p>
-                    <p className="text-xs text-themed-dim">
-                      {account.platform.charAt(0) +
-                        account.platform.slice(1).toLowerCase()}
-                    </p>
-                  </div>
+                <div
+                  className={`shrink-0 rounded-md p-1 ${
+                    account.platform.toUpperCase() === "INSTAGRAM"
+                      ? "text-blue-500 bg-blue-500/10"
+                      : "text-themed bg-black/5 dark:bg-white/10"
+                  }`}
+                >
+                  {account.platform.toUpperCase() === "INSTAGRAM" ? (
+                    <Instagram className="h-3.5 w-3.5" />
+                  ) : (
+                    <svg
+                      className="h-3.5 w-3.5 fill-current"
+                      viewBox="0 0 448 512"
+                      xmlns="http://www.w3.org/2000/svg"
+                    >
+                      <path d="M448,209.91a210.06,210.06,0,0,1-122.77-39.25V349.38A162.55,162.55,0,1,1,185,188.31V278.2a74.62,74.62,0,1,0,52.23,71.18V0l88,0a121.18,121.18,0,0,0,1.86,22.17h0A122.18,122.18,0,0,0,381,102.39a121.43,121.43,0,0,0,67,20.14Z" />
+                    </svg>
+                  )}
+                </div>
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-sm font-medium text-themed">
+                    @{account.username || account.platformUserId}
+                  </p>
+                  <p className="truncate text-xs text-themed-dim">
+                    {account.platform.charAt(0) +
+                      account.platform.slice(1).toLowerCase()}
+                  </p>
                 </div>
                 <Button
                   variant="danger"
                   size="sm"
-                  className="h-8 px-3"
+                  className="h-7 shrink-0 px-2 text-xs"
                   onClick={() => handleDisconnect(account.id)}
                 >
                   Disconnect
@@ -897,6 +900,8 @@ export function CreatorSettingsSections() {
       {/* Org editor queue + avg time. Self-hides when the creator has none. */}
       <CreatorEditorRoster />
 
+      <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+
       {/* ── Payouts (Stripe Connect) ────────────────────────────
           Self-gating: renders nothing unless STRIPE_CONNECT_ENABLED is on
           (the endpoint 404s otherwise). Skipped for BRAND/org accounts —
@@ -905,7 +910,7 @@ export function CreatorSettingsSections() {
       {profile?.role !== "BRAND" && <ConnectPayoutsCard />}
 
       {/* ── Setup guide ─────────────────────────────────────── */}
-      <Card className="p-5" data-tutorial="replay-tutorial">
+      <Card className="p-4" data-tutorial="replay-tutorial">
         <div className="flex items-center gap-3 mb-6">
           <div className="p-2.5 rounded-xl bg-[color-mix(in_srgb,var(--color-primary)_10%,transparent)] border border-themed text-[var(--color-primary)]">
             <RotateCcw className="h-5 w-5" />
@@ -938,9 +943,10 @@ export function CreatorSettingsSections() {
           </Button>
         </div>
       </Card>
+      </div>
 
       {/* ── Danger Zone ─────────────────────────────────────── */}
-      <Card className="p-5 border-[color-mix(in_srgb,var(--color-danger)_20%,transparent)]">
+      <Card className="p-4 border-red-500/20">
         <div className="flex items-center gap-3 mb-6">
           <div className="p-2.5 rounded-xl bg-[color-mix(in_srgb,var(--color-danger)_10%,transparent)] border border-[color-mix(in_srgb,var(--color-danger)_20%,transparent)] text-[var(--color-danger)]">
             <Shield className="h-5 w-5" />

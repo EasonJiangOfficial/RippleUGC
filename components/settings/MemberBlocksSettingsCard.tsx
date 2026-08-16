@@ -148,7 +148,7 @@ export function MemberBlocksSettingsCard({
   };
 
   const body = (
-      <div className="space-y-5">
+      <div className="space-y-3">
         <p className="-mt-2 text-xs text-themed-dim">
           Choose which blocks your team members see on the community page. Everything
           you switch off is withheld on the server, so the data never reaches
@@ -178,6 +178,10 @@ export function MemberBlocksSettingsCard({
           </p>
         )}
 
+        <div
+          data-testid="settings-toggle-grid"
+          className="grid grid-cols-1 gap-2"
+        >
         {MEMBER_BLOCKS.map((block) =>
           block.surfaces && !block.surfaces.includes("member") ? null : (
           <Toggle
@@ -193,14 +197,17 @@ export function MemberBlocksSettingsCard({
             }
             disabled={disabled}
             tone="blue"
+            size="sm"
+            className="min-h-11 min-w-0 rounded-lg border border-themed px-2.5 py-1.5 !mx-0"
             testId={`member-block-${block.key}-toggle`}
             label={block.label}
             description={block.description}
           />
           ),
         )}
+        </div>
 
-        <div className="pt-1">
+        <div className="flex justify-end border-t border-themed pt-3">
           <Button
             variant="primary"
             size="sm"
@@ -219,9 +226,9 @@ export function MemberBlocksSettingsCard({
   if (embedded) return body;
 
   return (
-    <Card className="p-5">
-      <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
-        <LayoutGrid className="h-5 w-5 text-[var(--color-primary)]" />
+    <Card className="p-4">
+      <div className="mb-3 flex items-center gap-2.5 border-b border-themed pb-3">
+        <LayoutGrid className="h-5 w-5 text-blue-500 dark:text-blue-400" />
         <h2 className="text-base font-semibold text-themed">Member blocks</h2>
         {disabled && <OwnerOnlyBadge className="ml-auto" />}
       </div>

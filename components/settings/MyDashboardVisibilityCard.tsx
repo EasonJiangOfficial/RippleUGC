@@ -85,12 +85,12 @@ export function MyDashboardVisibilityCard({
         toast.error(
           typeof (data as { error?: unknown })?.error === "string"
             ? (data as { error: string }).error
-            : "Couldn't update your dashboard preference. Please try again.",
+            : "Couldn't update your dashboard preference — please try again.",
         );
         setHidden((h) => ({ ...h, [field]: prevHide }));
       }
     } catch {
-      toast.error("Couldn't update your dashboard preference. Please try again.");
+      toast.error("Couldn't update your dashboard preference — please try again.");
       setHidden((h) => ({ ...h, [field]: prevHide }));
     } finally {
       // Remove only THIS field's marker — never clear the other field's.
@@ -103,32 +103,36 @@ export function MyDashboardVisibilityCard({
   };
 
   return (
-    <Card className="p-5">
-      <div className="flex items-center gap-3 mb-6">
-        <div className="p-2.5 rounded-xl bg-[color-mix(in_srgb,var(--color-primary)_10%,transparent)] border border-themed text-[var(--color-primary)]">
+    <Card className="p-4">
+      <div className="flex items-center gap-3 mb-4">
+        <div className="p-2.5 rounded-xl bg-blue-500/10 border border-themed text-blue-500 dark:text-blue-400">
           <LayoutDashboard className="h-5 w-5" />
         </div>
         <h2 className="text-lg font-semibold text-themed">My dashboard</h2>
       </div>
 
-      <div className="space-y-5">
+      <div className="grid grid-cols-1 gap-2 md:grid-cols-2">
         <Toggle
           checked={!hidden.hideDashboardRoadmap}
           onChange={(show) => handleToggle("hideDashboardRoadmap", show)}
           tone="blue"
+          size="sm"
+          className="min-h-11 rounded-lg border border-themed px-2.5 py-2 !mx-0"
           disabled={savingFields.has("hideDashboardRoadmap")}
           testId="show-my-dashboard-roadmap-toggle"
           label="Show the roadmap on my dashboard"
-          description="The Roadmap tab and its community/brand next-up card. Turning this off only hides the block from your own dashboard; nothing is deleted. If your community/brand has hidden it, it stays hidden regardless of this setting."
+          description="The Roadmap tab and its community/brand next-up card. Turning this off only hides the block from your own dashboard — nothing is deleted. If your community/brand has hidden it, it stays hidden regardless of this setting."
         />
         <Toggle
           checked={!hidden.hideDashboardTodos}
           onChange={(show) => handleToggle("hideDashboardTodos", show)}
           tone="blue"
+          size="sm"
+          className="min-h-11 rounded-lg border border-themed px-2.5 py-2 !mx-0"
           disabled={savingFields.has("hideDashboardTodos")}
           testId="show-my-dashboard-todos-toggle"
           label="Show to-dos & weekly goals on my dashboard"
-          description="The To-dos and Weekly goals tabs on your own dashboard. Turning this off only hides the tabs from your dashboard; you can still manage them from the community page, and your community/brand's setting still applies."
+          description="The To-dos and Weekly goals tabs on your own dashboard. Turning this off only hides the tabs from your dashboard — you can still manage them from the community page, and your community/brand's setting still applies."
         />
       </div>
     </Card>

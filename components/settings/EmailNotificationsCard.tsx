@@ -38,16 +38,16 @@ export function EmailNotificationsCard({
   onToggle,
 }: EmailNotificationsCardProps) {
   return (
-    <Card className="p-5" data-tutorial="settings-email-notifications">
-      <div className="flex items-center gap-3 mb-6">
-        <div className="p-2.5 rounded-xl bg-[color-mix(in_srgb,var(--color-primary)_10%,transparent)] border border-themed text-[var(--color-primary)]">
+    <Card className="p-4" data-tutorial="settings-email-notifications">
+      <div className="flex items-center gap-3 mb-4">
+        <div className="p-2.5 rounded-xl bg-blue-500/10 border border-themed text-blue-500 dark:text-blue-400">
           <Bell className="h-5 w-5" />
         </div>
         <h2 className="text-lg font-semibold text-themed">Email notifications</h2>
       </div>
 
-      <div className="space-y-4">
-        <div className="flex items-center justify-between gap-4">
+      <div className="grid grid-cols-1 gap-2 md:grid-cols-2">
+        <div className="flex min-h-11 items-start justify-between gap-3 rounded-lg border border-themed px-2.5 py-2">
           <div>
             <p className="text-sm font-medium text-themed">
               Email me when a post is successfully published
@@ -66,7 +66,7 @@ export function EmailNotificationsCard({
           />
         </div>
 
-        <div className="flex items-center justify-between gap-4">
+        <div className="flex min-h-11 items-start justify-between gap-3 rounded-lg border border-themed px-2.5 py-2">
           <div>
             <p className="text-sm font-medium text-themed">
               Email me when a post fails to publish
@@ -86,7 +86,7 @@ export function EmailNotificationsCard({
           />
         </div>
 
-        <div className="flex items-center justify-between gap-4">
+        <div className="flex min-h-11 items-start justify-between gap-3 rounded-lg border border-themed px-2.5 py-2">
           <div>
             <p className="text-sm font-medium text-themed">
               Remind me to warm up my accounts before a post goes live
@@ -106,7 +106,7 @@ export function EmailNotificationsCard({
           />
         </div>
 
-        <div className="flex items-center justify-between gap-4">
+        <div className="flex min-h-11 items-start justify-between gap-3 rounded-lg border border-themed px-2.5 py-2">
           <div>
             <p className="text-sm font-medium text-themed">
               Performance check-ins and milestone celebrations

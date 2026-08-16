@@ -118,4 +118,14 @@ describe("CreatorSettingsSections has no user-facing Ultra tier copy", () => {
     // prove the string is gone, not that the account is still served correctly.
     expect(planTierFromDb("ULTRA")).toBe("MAX");
   });
+
+  it("Connected Accounts rows truncate the handle and keep Disconnect on the row", () => {
+    expect(source).toContain('data-testid="connected-account-row"');
+    expect(source).toContain("truncate text-sm font-medium text-themed");
+    expect(source).toContain("h-7 shrink-0 px-2 text-xs");
+    expect(source).not.toMatch(
+      /Connected Accounts[\s\S]{0,400}xl:grid-cols-3/,
+    );
+
+  });
 });

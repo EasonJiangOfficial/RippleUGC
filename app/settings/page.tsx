@@ -41,7 +41,6 @@
 import { useState } from "react";
 import { useSession } from "next-auth/react";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
-import { PageHeader } from "@/components/ui/PageHeader";
 import { cn } from "@/lib/utils";
 import { CreatorSettingsSections } from "@/components/settings/CreatorSettingsSections";
 import { BrandSettingsSections } from "@/components/settings/BrandSettingsSections";
@@ -126,11 +125,16 @@ export default function SettingsPage() {
     facet && facets.some((f) => f.id === facet) ? facet : (facets[0]?.id ?? null);
 
   return (
-    <div className="max-w-3xl space-y-8">
-      <PageHeader
-        title="Settings"
-        description="Manage your account and workspace settings."
-      />
+    <div
+      data-testid="settings-page"
+      className="mx-auto w-full max-w-6xl space-y-5 animate-in fade-in slide-in-from-bottom-4 duration-500"
+    >
+      <div>
+        <h1 className="text-2xl font-bold text-themed">Settings</h1>
+        <p className="mt-2 text-themed-muted">
+          Manage your account and workspace settings.
+        </p>
+      </div>
 
       {/* ── Discord account link ────────────────────────────────────────────
           UNGATED, and mounted here rather than inside a facet group, because

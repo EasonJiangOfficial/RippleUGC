@@ -131,7 +131,12 @@ export function SidebarItemsSettingsCard({
                 showMemberDashboardTodos: showTodos,
                 opportunitiesEnabled: showOpportunities,
               }
-            : { hiddenNavItems: Array.from(hidden) },
+            : embedded
+              ? {
+                  hiddenNavItems: Array.from(hidden),
+                  hiddenMemberBlocks: Array.from(hiddenBlocks),
+                }
+              : { hiddenNavItems: Array.from(hidden) },
         ),
       });
       if (!res.ok) {
@@ -142,8 +147,10 @@ export function SidebarItemsSettingsCard({
       }
       const raw = (await res.json()) as SidebarItemsShape;
       setHidden(normalizeHidden(raw.hiddenNavItems));
-      if (matchCreatorSidebar) {
+      if (embedded || matchCreatorSidebar) {
         setHiddenBlocks(normalizeHiddenBlocks(raw.hiddenMemberBlocks));
+      }
+      if (matchCreatorSidebar) {
         setShowRoadmap(raw.showMemberDashboardRoadmap ?? showRoadmap);
         setShowTodos(raw.showMemberDashboardTodos ?? showTodos);
         setShowOpportunities(raw.opportunitiesEnabled ?? showOpportunities);
@@ -167,22 +174,34 @@ export function SidebarItemsSettingsCard({
     });
   };
 
-  const body = (
-      <div className="space-y-5">
-        <p className={embedded ? "text-xs text-themed-dim" : "-mt-2 text-xs text-themed-dim"}>
-          {matchCreatorSidebar
-            ? "Choose which items appear in the creator sidebar and on the community page. Dashboard and Resources always stay visible. Team, Editors, and VAs are on the Team members tab."
-            : embedded
-              ? "Choose which items appear in the creator sidebar. Dashboard and Creators always stay visible. Team, Editors, and VAs are on the Team members tab."
-              : "Choose which nav items appear in your creator sidebar. Dashboard and Creators always stay visible. Team, Editors, and VAs are on the Team members tab."}
-        </p>
+  const toggleCell =
+    "min-h-11 min-w-0 rounded-lg border border-themed px-2.5 py-1.5 !mx-0";
 
+  const body = (
+      <div className="space-y-4">
+        <section data-testid="creators-navbar-items" className="space-y-2">
+          <div>
+            <h3 className="text-sm font-semibold text-themed">Navbar items</h3>
+            <p className="mt-0.5 text-xs text-themed-dim">
+              {matchCreatorSidebar
+                ? "Sidebar tabs only. Dashboard and Resources stay on. Team, Editors, and VAs are on the Team members tab."
+                : embedded
+                  ? "Sidebar tabs only. Dashboard and Creators stay on. Team, Editors, and VAs are on the Team members tab."
+                  : "Choose which nav items appear in your creator sidebar. Dashboard and Creators always stay visible. Team, Editors, and VAs are on the Team members tab."}
+            </p>
+          </div>
+          <div
+            data-testid="settings-toggle-grid"
+            className="grid grid-cols-1 gap-2 sm:grid-cols-2"
+          >
         {matchCreatorSidebar && (
           <Toggle
             checked
             onChange={() => undefined}
             disabled
             tone="blue"
+            size="sm"
+            className={toggleCell}
             testId="creator-sidebar-dashboard-toggle"
             label="Dashboard"
             description="Always on. Creators keep a home in this community."
@@ -196,6 +215,8 @@ export function SidebarItemsSettingsCard({
               onChange={setShowRoadmap}
               disabled={disabled}
               tone="blue"
+              size="sm"
+              className={toggleCell}
               testId="show-member-dashboard-roadmap-toggle"
               label="Roadmap"
               description="The Roadmap tab on each creator's community sidebar."
@@ -205,6 +226,8 @@ export function SidebarItemsSettingsCard({
               onChange={setShowOpportunities}
               disabled={disabled}
               tone="blue"
+              size="sm"
+              className={toggleCell}
               testId="sidebar-item-opportunities-toggle"
               label="Opportunities"
             />
@@ -213,6 +236,8 @@ export function SidebarItemsSettingsCard({
               onChange={setShowTodos}
               disabled={disabled}
               tone="blue"
+              size="sm"
+              className={toggleCell}
               testId="creator-sidebar-todos-toggle"
               label="To-Dos"
             />
@@ -221,6 +246,8 @@ export function SidebarItemsSettingsCard({
               onChange={setShowTodos}
               disabled={disabled}
               tone="blue"
+              size="sm"
+              className={toggleCell}
               testId="creator-sidebar-weekly-goals-toggle"
               label="Weekly Goals"
             />
@@ -229,6 +256,8 @@ export function SidebarItemsSettingsCard({
               onChange={() => undefined}
               disabled
               tone="blue"
+              size="sm"
+              className={toggleCell}
               testId="creator-sidebar-resources-toggle"
               label="Resources"
               description="Always on. Creators can open community resources."
@@ -249,20 +278,37 @@ export function SidebarItemsSettingsCard({
               }
               disabled={disabled}
               tone="blue"
+              size="sm"
+              className={toggleCell}
               testId={`sidebar-item-${item.key}-toggle`}
               label={item.label}
             />
           ))
         )}
+          </div>
+        </section>
 
-        {matchCreatorSidebar &&
-          TOP_LEVEL_MEMBER_BLOCKS.map((block) => (
-            <div key={block.key} className="space-y-5">
+        {embedded && (
+        <section data-testid="creators-dashboard-cards" className="space-y-2">
+          <div>
+            <h3 className="text-sm font-semibold text-themed">Dashboard</h3>
+            <p className="mt-0.5 text-xs text-themed-dim">
+              Cards on the creator/org dashboard page — not the sidebar.
+            </p>
+          </div>
+          <div
+            data-testid="settings-dashboard-toggle-grid"
+            className="grid grid-cols-1 gap-2"
+          >
+          {TOP_LEVEL_MEMBER_BLOCKS.map((block) => (
+            <div key={block.key} className="space-y-2">
               <Toggle
                 checked={!hiddenBlocks.has(block.key)}
                 onChange={(next) => setBlockVisible(block.key, next)}
                 disabled={disabled}
                 tone="blue"
+                size="sm"
+                className={toggleCell}
                 testId={`member-block-${block.key}-toggle`}
                 label={block.label}
                 description={block.description}
@@ -270,7 +316,7 @@ export function SidebarItemsSettingsCard({
               {block.key === "trends" && !hiddenBlocks.has("trends") && (
                 <div
                   data-testid="trend-card-toggles"
-                  className="ml-4 space-y-5 border-l border-themed pl-4"
+                  className="ml-3 space-y-2 border-l border-themed pl-3"
                 >
                   {TREND_CARD_BLOCKS.map((child) => (
                     <Toggle
@@ -279,6 +325,8 @@ export function SidebarItemsSettingsCard({
                       onChange={(next) => setBlockVisible(child.key, next)}
                       disabled={disabled}
                       tone="blue"
+                      size="sm"
+                      className={toggleCell}
                       testId={`member-block-${child.key}-toggle`}
                       label={child.label}
                       description={child.description}
@@ -288,8 +336,11 @@ export function SidebarItemsSettingsCard({
               )}
             </div>
           ))}
+          </div>
+        </section>
+        )}
 
-        <div className="flex justify-center pt-1">
+        <div className="flex justify-end border-t border-themed pt-3">
           <Button
             variant="primary"
             size="sm"
@@ -309,9 +360,9 @@ export function SidebarItemsSettingsCard({
   if (embedded) return body;
 
   return (
-    <Card className="p-5">
-      <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
-        <PanelLeft className="h-5 w-5 text-[var(--color-primary)]" />
+    <Card className="p-4">
+      <div className="mb-3 flex items-center gap-2.5 border-b border-themed pb-3">
+        <PanelLeft className="h-5 w-5 text-blue-500 dark:text-blue-400" />
         <h2 className="text-base font-semibold text-themed">Sidebar Items</h2>
         {disabled && <OwnerOnlyBadge className="ml-auto" />}
       </div>

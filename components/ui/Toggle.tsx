@@ -179,7 +179,7 @@ export function Toggle({
   return (
     <Wrapper
       className={cn(
-        "flex items-start gap-3 rounded-xl p-2 -mx-2 transition-colors",
+        "flex min-w-0 items-start gap-3 rounded-xl p-2 -mx-2 transition-colors",
         label
           ? "cursor-pointer hover:bg-[var(--surface-hover)]"
           : "",

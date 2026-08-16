@@ -414,11 +414,12 @@ export function BrandSettingsSections({ isOwner = true }: { isOwner?: boolean })
   // ── Render ────────────────────────────────────────────────────────────
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4">
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
       {/* ── Program Details ────────────────────────────────────────── */}
-      <Card className="p-5">
+      <Card className="p-4">
         <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
-          <Building2 className="h-5 w-5 text-[var(--color-primary)]" />
+          <Building2 className="h-5 w-5 text-blue-500 dark:text-blue-400" />
           <h2 className="text-base font-semibold text-themed">Program Details</h2>
           {disabled && <OwnerOnlyBadge className="ml-auto" />}
         </div>
@@ -520,7 +521,7 @@ export function BrandSettingsSections({ isOwner = true }: { isOwner?: boolean })
                     type="button"
                     onClick={handleLogoDelete}
                     disabled={disabled}
-                    className="mt-2 text-xs text-[var(--color-danger)] disabled:opacity-50 disabled:hover:text-[var(--color-danger)] disabled:cursor-not-allowed"
+                    className="mt-2 text-xs text-red-500 hover:text-red-400 disabled:opacity-50 disabled:hover:text-red-500 disabled:cursor-not-allowed"
                   >
                     Remove logo
                   </button>
@@ -569,7 +570,7 @@ export function BrandSettingsSections({ isOwner = true }: { isOwner?: boolean })
               return (
                 <p
                   className={`mt-1 text-xs ${
-                    overLimit ? "text-[var(--color-danger)]" : "text-themed-dim"
+                    overLimit ? "text-red-500" : "text-themed-dim"
                   }`}
                 >
                   {tagCount}/5 hashtags · used on every creator post in this program
@@ -615,9 +616,9 @@ export function BrandSettingsSections({ isOwner = true }: { isOwner?: boolean })
       </Card>
 
       {/* ── Brand Colors ───────────────────────────────────────────── */}
-      <Card className="p-5">
+      <Card className="p-4">
         <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
-          <Palette className="h-5 w-5 text-[var(--color-primary)]" />
+          <Palette className="h-5 w-5 text-blue-500 dark:text-blue-400" />
           <h2 className="text-base font-semibold text-themed">Brand Colors</h2>
           {disabled && <OwnerOnlyBadge className="ml-auto" />}
         </div>
@@ -723,7 +724,7 @@ export function BrandSettingsSections({ isOwner = true }: { isOwner?: boolean })
                 type="button"
                 onClick={() => setColors({ ...colors, background: "#0B1020" })}
                 disabled={disabled}
-                className="w-full rounded-xl border border-dashed border-themed px-4 py-3 text-sm text-themed-muted hover:text-themed hover:border-[color-mix(in_srgb,var(--color-primary)_50%,transparent)] transition-colors disabled:cursor-not-allowed disabled:hover:text-themed-muted disabled:hover:border-themed"
+                className="w-full rounded-xl border border-dashed border-themed px-4 py-3 text-sm text-themed-muted hover:text-themed hover:border-blue-500/50 transition-colors disabled:cursor-not-allowed disabled:hover:text-themed-muted disabled:hover:border-themed"
               >
                 + Use a custom background
               </button>
@@ -791,7 +792,9 @@ export function BrandSettingsSections({ isOwner = true }: { isOwner?: boolean })
           </div>
         </div>
       </Card>
+      </div>
 
+      <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
       {/* ── Payout Cycle ───────────────────────────────────────────── */}
       {/* Manager-OK: PATCH /api/brand/campaign uses requireBrandSession (owner
           OR manager) — no owner-only field gate. */}
@@ -803,7 +806,12 @@ export function BrandSettingsSections({ isOwner = true }: { isOwner?: boolean })
 
       {/* ── Required platforms ────────────────────────────────────── */}
       <RequiredPlatformsCard />
+      </div>
 
+      <div
+        data-testid="settings-copy-card-stack"
+        className="grid grid-cols-1 gap-4"
+      >
       {/* Messaging Integrations (Discord / Slack) moved to the Alerts page,
           where alert routing now lives. */}
 
@@ -821,6 +829,7 @@ export function BrandSettingsSections({ isOwner = true }: { isOwner?: boolean })
 
       {/* ── Features ───────────────────────────────────────────────── */}
       <FeaturesSettingsCard endpoint="/api/brand/settings" disabled={disabled} />
+      </div>
 
       {/* ── What people see (Creators | Members) ─────────────────────── */}
       {/* Member blocks stay `inert` on brand: no /brand-view member surface. */}
@@ -831,6 +840,7 @@ export function BrandSettingsSections({ isOwner = true }: { isOwner?: boolean })
         memberBlocksInert
       />
 
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
       {/* ── Creator status (custom card statuses) ─────────────────── */}
       {/* Manager-OK: /api/org/member-statuses uses requireOrgSession (owner OR
           manager) with no owner-only field gate. */}
@@ -838,12 +848,13 @@ export function BrandSettingsSections({ isOwner = true }: { isOwner?: boolean })
 
       {/* ── Tracker phases (creator progress-tracker phases) ───────── */}
       <TrackerPhaseSettings orgKind="brand" />
+      </div>
 
       {/* ── Danger Zone ────────────────────────────────────────────── */}
-      <Card className="p-5 border-[color-mix(in_srgb,var(--color-danger)_20%,transparent)]">
+      <Card className="p-4 border-red-500/20">
         <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
-          <Shield className="h-5 w-5 text-[var(--color-danger)]" />
-          <h2 className="text-base font-semibold text-[var(--color-danger)] dark:text-[color-mix(in_srgb,var(--color-danger)_90%,transparent)]">
+          <Shield className="h-5 w-5 text-red-500 dark:text-red-400" />
+          <h2 className="text-base font-semibold text-red-500 dark:text-red-300/90">
             Danger Zone
           </h2>
           {disabled && <OwnerOnlyBadge className="ml-auto" />}
