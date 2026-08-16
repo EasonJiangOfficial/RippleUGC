@@ -47,8 +47,10 @@ import { evaluateEditRequestReadiness } from "@/lib/editor/ingredients";
 import {
   CREATOR_REQUEST_STATE_META,
   credits,
+  isEditRequestLate,
   shortDate,
 } from "@/lib/editor/creator-request-state-meta";
+import { LateChoiceCard } from "@/components/editing/LateChoiceCard";
 import type {
   CreatorRequestDto,
   CreatorRequestStateDto,
@@ -117,6 +119,7 @@ export interface PostEditRequestPanelProps {
   readonly busy?: boolean;
   readonly onWithdraw?: () => void;
   readonly onAddDelivery?: () => void;
+  readonly onLateChoiceDone?: () => void;
   readonly onBuyCredits?: () => void;
 
   /** Harness seam — never set by the real slideout section. */
@@ -145,6 +148,7 @@ export function PostEditRequestPanel({
   busy = false,
   onWithdraw,
   onAddDelivery,
+  onLateChoiceDone,
   onBuyCredits,
   initialComposerOpen = false,
 }: PostEditRequestPanelProps) {
@@ -234,6 +238,7 @@ export function PostEditRequestPanel({
           busy={busy}
           onWithdraw={onWithdraw}
           onAddDelivery={onAddDelivery}
+          onLateChoiceDone={onLateChoiceDone}
         />
       ) : null}
 
@@ -410,6 +415,7 @@ function RequestState({
   busy,
   onWithdraw,
   onAddDelivery,
+  onLateChoiceDone,
 }: {
   request: CreatorRequestDto;
   postId: string;
@@ -418,6 +424,7 @@ function RequestState({
   busy: boolean;
   onWithdraw?: () => void;
   onAddDelivery?: () => void;
+  onLateChoiceDone?: () => void;
 }) {
   const meta = CREATOR_REQUEST_STATE_META[request.state];
   const landedHere = request.addedScheduledPostId === postId;
@@ -489,6 +496,15 @@ function RequestState({
       >
         View all your deliveries →
       </a>
+
+      {isEditRequestLate(request.state, request.deliveryDeadlineAt) && (
+        <LateChoiceCard
+          requestId={request.id}
+          deliveryDeadlineAt={request.deliveryDeadlineAt}
+          disabled={busy}
+          onDone={onLateChoiceDone}
+        />
+      )}
 
       {request.state === "AVAILABLE" && onWithdraw && (
         <button

@@ -111,6 +111,7 @@ import {
   toPlayerPlatform,
 } from "@/lib/planner/reference-video";
 import { cn } from "@/lib/utils";
+import { editorPayCreditsLabel } from "@/lib/editor/earnings";
 
 /**
  * Tag: 1px current-colour border, 2px radius, transparent fill, mono caps.
@@ -1059,10 +1060,12 @@ interface IssueModeCopy {
   readonly failure: string;
 }
 
+const EDITOR_FORFEIT_PAY = editorPayCreditsLabel();
+
 const ISSUE_MODE_COPY: Record<IssueMode, IssueModeCopy> = {
   release: {
     title: "Hand this job back?",
-    lede: "It goes back to the open pool for another editor, and frees one of your active slots. You keep no claim on it.",
+    lede: `It goes back to the open pool for another editor, and frees one of your active slots. You forfeit $${EDITOR_FORFEIT_PAY} of pay on this job.`,
     confirm: "Hand it back",
     options: EDITOR_RELEASE_REASONS,
     path: "release",
@@ -1142,7 +1145,7 @@ function EditorIssueDialog({
           body.activeClaims != null && body.maxActiveClaims != null
             ? ` You're now on ${body.activeClaims} of ${body.maxActiveClaims} jobs.`
             : "";
-        toast.success(`Job handed back to the pool.${freed}`);
+        toast.success(`Job handed back. You forfeited $${EDITOR_FORFEIT_PAY} of pay.${freed}`);
       } else {
         toast.success("Flagged for review. We'll take a look and get back to you.");
       }

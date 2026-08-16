@@ -361,7 +361,7 @@ describe("deny — the creator is notified in-app, not only by email", () => {
     expect(creatorCall.title).toMatch(/denied/i);
     expect(creatorCall.linkUrl).toBe(`/posts/${POST_ID}`);
     // Deduped so a re-decision cannot spam the bell.
-    expect(creatorCall.dedupeKey).toBe(`review-link-denied:${POST_ID}`);
+    expect(creatorCall.dedupeKey).toMatch(new RegExp(`^review-link-denied:${POST_ID}:\\d+$`));
   });
 
   it("notifies the CREATOR with the reason on a reasoned deny", async () => {
@@ -482,7 +482,7 @@ describe("own-campaign approve — the CREATOR is alerted (R1)", () => {
     expect(creatorCall.body).toMatch(/30 minutes/);
     expect(creatorCall.body).toMatch(/Undo approval/);
     expect(creatorCall.linkUrl).toBe(`/posts/${POST_ID}`);
-    expect(creatorCall.dedupeKey).toBe(`review-link-approved:${POST_ID}`);
+    expect(creatorCall.dedupeKey).toMatch(new RegExp(`^review-link-approved:${POST_ID}:\\d+$`));
   });
 
   it("does NOT double-notify: with a brand present the BRAND is alerted and the creator is not", async () => {
@@ -509,7 +509,7 @@ describe("own-campaign approve — the CREATOR is alerted (R1)", () => {
     // Exactly one, and it is the denial notification — not two bells for one
     // decision.
     expect(creatorCalls).toHaveLength(1);
-    expect(creatorCalls[0].dedupeKey).toBe(`review-link-denied:${POST_ID}`);
+    expect(creatorCalls[0].dedupeKey).toMatch(new RegExp(`^review-link-denied:${POST_ID}:\\d+$`));
   });
 
   it("does NOT fire on an idempotent REPLAY of an own-campaign approve", async () => {

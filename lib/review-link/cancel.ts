@@ -51,6 +51,7 @@
  */
 import { prisma } from "@/lib/prisma";
 import { postQueue } from "@/lib/queue";
+import { createNotification } from "@/lib/notification-service";
 import { refundCreditsInTx } from "@/lib/credits/refund";
 import { CREDIT_TX_OPTIONS } from "@/lib/credits/tx";
 import {
@@ -117,9 +118,17 @@ export async function cancelLinkApproval(
   // (1) Atomic reclaim, AND the give-back, in ONE transaction — see the header.
   // The CAS is guarded on the EXACT publishJobId we read, so a concurrent
   // re-approve (which mints a NEW jobId) can never be clobbered by this cancel.
-  let claim: { count: number };
+  let claim: {
+    count: number;
+    /** Credits actually handed back, 0 when there was nothing to give back. */
+    refundedCredits: number;
+    /** The charge CYCLE this undo belongs to — the notification's dedupe scope. */
+    chargeKey: string | null;
+  };
   try {
     claim = await prisma.$transaction(async (tx) => {
+      let refundedCredits = 0;
+      let chargeKey: string | null = null;
       const reclaimed = await tx.scheduledPost.updateMany({
         where: {
           id: postId,
@@ -152,8 +161,9 @@ export async function cancelLinkApproval(
           postId,
           tx,
         );
+        chargeKey = idempotencyKey;
         if (paid) {
-          await refundCreditsInTx(tx, {
+          const given = await refundCreditsInTx(tx, {
             userId: post.userId,
             refType: SCHEDULED_POST_REF_TYPE,
             refId: postId,
@@ -171,10 +181,14 @@ export async function cancelLinkApproval(
               "Refund: public-link approval undone before publish " +
               "(post returned to PENDING_APPROVAL)",
           });
+          // What the creator is actually owed back, read from the ledger's own
+          // answer rather than re-derived from the price — a duplicate replay
+          // reports the FIRST give-back's amount, which is the true one.
+          if (given.ok) refundedCredits = given.refundedCredits;
         }
       }
 
-      return { count: reclaimed.count };
+      return { count: reclaimed.count, refundedCredits, chargeKey };
     }, CREDIT_TX_OPTIONS);
   } catch (err) {
     // NEITHER half committed — the row is still SCHEDULED with its job, still
@@ -218,6 +232,39 @@ export async function cancelLinkApproval(
       `[review-link] could not remove publish job for ${postId} (row already reclaimed):`,
       err,
     );
+  }
+
+  // ═══ AND THE PERSON WHOSE MONEY MOVED IS TOLD ════════════════════════════
+  // The refund above landed on the POST'S OWNER, who is not necessarily the
+  // caller (the brand route's caller is a different user entirely) and who was
+  // never told the money left in the first place — the approval that spent it
+  // was made by an anonymous link holder. A give-back nobody is told about is
+  // indistinguishable from no give-back at all.
+  //
+  // ONE `.catch()`-wrapped call AFTER the reclaim committed, exactly like
+  // `refundLateEditRequest` → `notifyCreatorRequestCancelled`: a notification
+  // failure must never be able to fail, or appear to fail, a refund.
+  // `createNotification` writes the bell row AND sends the branded email in the
+  // same call (`skipEmail` deliberately OFF).
+  //
+  // ⚠️ THE KEY CARRIES THE CHARGE CYCLE, NOT JUST THE POST. `cancel.ts` exists
+  // precisely so a post can be re-approved and undone AGAIN, and each cycle is
+  // a separate refund the creator must hear about. `chargeKey` is
+  // `premiumPostChargeState`'s ledger-derived key, which gains a `@r<refunded>`
+  // suffix on every completed charge→refund cycle, so it is exactly one key per
+  // give-back while a plain retry still collapses to one message.
+  if (claim.refundedCredits > 0) {
+    createNotification({
+      userId: post.userId,
+      type: "CREDITS_REFUNDED",
+      title: "Credits returned: an approval was undone",
+      body:
+        `${claim.refundedCredits} credit${claim.refundedCredits === 1 ? "" : "s"} went back to ` +
+        `your balance. This post was approved through its public review link and then pulled ` +
+        `back before it published, so the credits that approval spent have been returned.`,
+      linkUrl: `/posts/${postId}`,
+      dedupeKey: `review-link-undo-refund:${postId}:${claim.chargeKey ?? "unknown"}`,
+    }).catch(() => undefined);
   }
 
   return { ok: true, outcome: "CANCELLED" };

@@ -17,6 +17,7 @@ import type {
   CreatorRequestDto,
   CreatorRequestStateDto,
 } from "@/components/editing/edit-request-dto";
+import { EDIT_REQUEST_LATE_DECISION_GRACE_MS } from "@/lib/editor/windows";
 
 export interface CreatorRequestStateMeta {
   readonly label: string;
@@ -151,6 +152,26 @@ export const LATE_CHOICE_COPY = {
   ifIgnored:
     "If you do nothing, we cancel it and refund you automatically after another 24 hours.",
 } as const;
+
+/** Remaining grace, named in hours so the creator sees a clock, not a slogan. */
+export function lateChoiceIgnoredNote(
+  deliveryDeadlineAt: string | Date | null,
+  now: Date = new Date(),
+): string {
+  if (!deliveryDeadlineAt) return LATE_CHOICE_COPY.ifIgnored;
+  const due =
+    deliveryDeadlineAt instanceof Date
+      ? deliveryDeadlineAt
+      : new Date(deliveryDeadlineAt);
+  if (Number.isNaN(due.getTime())) return LATE_CHOICE_COPY.ifIgnored;
+  const remainingMs =
+    due.getTime() + EDIT_REQUEST_LATE_DECISION_GRACE_MS - now.getTime();
+  if (remainingMs <= 0) {
+    return "If you do nothing, we cancel it and refund you automatically any moment now.";
+  }
+  const hours = Math.max(1, Math.ceil(remainingMs / 3_600_000));
+  return `If you do nothing, we cancel it and refund you automatically in ${hours} hour${hours === 1 ? "" : "s"}.`;
+}
 
 /** `1 credit` / `4 credits` — a hard-coded plural reads as a bug to the person
  *  being told what their balance is. */

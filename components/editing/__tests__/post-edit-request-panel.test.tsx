@@ -19,6 +19,9 @@
  */
 import { describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen } from "@testing-library/react";
+vi.mock("@/lib/toast-context", () => ({
+  useToast: () => ({ success: vi.fn(), error: vi.fn() }),
+}));
 import { PostEditRequestPanel } from "@/components/editing/PostEditRequestPanel";
 import type {
   CreatorRequestDto,
@@ -247,13 +250,28 @@ describe("the states the retired board used to own", () => {
 
   it("CLAIMED — an editor has it, and there is nothing to withdraw", () => {
     renderPanel({
-      request: request({ state: "CLAIMED", deliveryDeadlineAt: "2026-08-11T09:00:00.000Z" }),
+      request: request({ state: "CLAIMED", deliveryDeadlineAt: "2026-08-20T09:00:00.000Z" }),
     });
 
     expect(screen.getByText(/Editor working/i)).toBeTruthy();
     expect(screen.queryByTestId("post-edit-request-withdraw")).toBeNull();
     // A claimed request is live: sending the same row again would double-charge.
     expect(screen.queryByTestId("post-edit-request-open")).toBeNull();
+    expect(screen.queryByTestId("late-choice-card")).toBeNull();
+  });
+
+  it("CLAIMED and past the deadline shows the late-choice card", () => {
+    renderPanel({
+      request: request({
+        state: "CLAIMED",
+        deliveryDeadlineAt: "2026-08-11T09:00:00.000Z",
+      }),
+    });
+
+    expect(screen.getByTestId("late-choice-card")).toBeTruthy();
+    expect(screen.getByText(/This edit is overdue/i)).toBeTruthy();
+    expect(screen.getByTestId("late-choice-repool")).toBeTruthy();
+    expect(screen.getByTestId("late-choice-refund")).toBeTruthy();
   });
 
   it("DELIVERED — the editor's note is shown and the cut can go onto this post", () => {

@@ -424,7 +424,7 @@ export async function reconcileEditorReleaseAlerts(
 
       const who = await describeEditor(g.actorUserId);
       await recordAlert({
-        severity: "WARN",
+        severity: "ERROR",
         source: ALERT_SOURCES.CRON_EDITOR_RELEASE_ALERTS,
         code: ALERT_CODES.EDITOR_RELEASE_RATE_HIGH,
         message: editorReleaseAlertMessage(stats, who),

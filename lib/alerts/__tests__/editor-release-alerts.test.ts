@@ -238,7 +238,7 @@ describe("the threshold — one release is information, a pattern is a signal", 
       message: string;
       context: Record<string, unknown>;
     };
-    expect(arg.severity).toBe("WARN");
+    expect(arg.severity).toBe("ERROR");
     // ENTITY-SCOPED per editor — this is what makes the fingerprint give one
     // open row per editor rather than one per release.
     expect(arg.entityType).toBe("user");
