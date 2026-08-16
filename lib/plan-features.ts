@@ -125,12 +125,37 @@ export const PLAN_LIMITS = {
    *                       here as a fail-closed floor, so no existing user
    *                       loses capacity. Production's heaviest single day
    *                       across 90 days and 44 paying users was 39 posts.
-   *   refreshesPerDay 0 — ⚠️ STILL NO OWNER NUMBER. Unchanged. View refresh
-   *                       burns metered RapidAPI provider budget
-   *                       (lib/scrape/*-budget.ts) and those guards FAIL OPEN,
-   *                       so a brand-new tier starts at 0. The most likely of
-   *                       the three to be wrong: the codebase repeatedly calls
-   *                       refresh "a paid feature" and LITE is a paid tier.
+   *   refreshesPerDay 1 — ⬅️ WAS 0, RAISED 2026-08-15. Still not a number the
+   *                       owner typed; what he DID rule is the category —
+   *                       *"give LITE everything except boosted"*, and
+   *                       separately that credit-metered things stay PRO+. View
+   *                       refresh is neither boosted nor credit-metered, so a
+   *                       hard 0 was the one remaining place LITE was denied a
+   *                       plain software feature. The old note here predicted
+   *                       exactly this ("the most likely of the three to be
+   *                       wrong: the codebase repeatedly calls refresh 'a paid
+   *                       feature' and LITE is a paid tier"), and it was right.
+   *
+   *                       WHY 1 AND NOT 3. Refresh is the ONE unlocked feature
+   *                       with a real per-use provider cost: it burns metered
+   *                       RapidAPI budget (lib/scrape/*-budget.ts) and those
+   *                       guards FAIL OPEN, so the entry tier gets the smallest
+   *                       non-zero step rather than parity. 1 / 3 / 5 also keeps
+   *                       the ladder intact — this row must not equal PRO's, or
+   *                       a numeric row that was a genuine reason to upgrade
+   *                       stops being one. Raising it later is cheap; it is a
+   *                       single number with one enforcement point per entry.
+   *
+   *                       ⚠️ ENFORCED FROM THIS CONSTANT, NOT FROM SiteSettings.
+   *                       PRO/MAX read `maxProRefreshes`/`maxMaxRefreshes` off
+   *                       the settings row so an operator can tune them live.
+   *                       There is no `maxLiteRefreshes` column and adding one
+   *                       is a schema change this unit was not authorised to
+   *                       make, so the three refresh entry points read
+   *                       `PLAN_LIMITS.LITE.refreshesPerDay` directly. If LITE's
+   *                       cap ever needs to be operator-tunable, that is the
+   *                       migration to write — until then this constant IS the
+   *                       enforced number, which is why it may not drift.
    *
    * (A fourth field, `warmupsPerDay: 0`, stood here and was CONFIRMED by the
    * same quote — LITE is "without auto warmup". It went with the field itself
@@ -144,7 +169,7 @@ export const PLAN_LIMITS = {
   lite: {
     campaigns: Infinity,
     postsPerDay: 40,
-    refreshesPerDay: 0,
+    refreshesPerDay: 1,
   },
   /**
    * `postsPerDay` 60 — OWNER, 2026-08-08: *"for pro do 60"* (his first message
@@ -207,14 +232,46 @@ export const LITE_LIMITS_ARE_PROVISIONAL = false;
  * pricing cards, the post-trial decide page, and the in-app pricing page. It
  * shows exactly the tiers on sale, so the columns are now LITE / PRO / MAX.
  *
- * ⚠️ EVERY `lite:` VALUE BELOW IS `false` OR THE FLOOR, AND THAT IS DELIBERATE.
- * Spec Q8 keeps LITE on the old Post-for-Me quota path and OUTSIDE the credit
- * system; `PRO_TIER_PLANS` (lib/plan-entitlement.ts) does NOT contain LITE, so
- * `requireProUser()` denies it Drive batch import, the inspiration scraper and
- * every other Pro-gated route. Marking any of these `true` for LITE would
- * advertise a feature the server refuses. If LITE is meant to have them, the
- * fix is to add LITE to `PRO_TIER_PLANS` — an entitlement decision — and only
- * then flip the column.
+ * ═══ ⚠️ THE `lite:` COLUMN WAS REWRITTEN ON 2026-08-15 (OWNER) ═════════════
+ * This header used to read: *"EVERY `lite:` VALUE BELOW IS `false` OR THE
+ * FLOOR, AND THAT IS DELIBERATE"*, on the reasoning that LITE sits outside the
+ * credit system (spec Q8) and outside `PRO_TIER_PLANS`. The owner has now drawn
+ * the line somewhere else entirely:
+ *
+ *   *"make sure the lite plan has the inspiration library and basically all the
+ *    features unlocked except the boosted campaigns and posting"*
+ *   — asked whether that included the AI features that cost real money per use:
+ *   *"Yes — give LITE everything except boosted."*
+ *   — asked whether LITE may request an edit, given editing costs 4 credits and
+ *     LITE can never hold credits: *"No — credit-metered things stay PRO+."*
+ *
+ * SO THE LINE IS: **software features on every sold tier; credit-metered
+ * services and human fulfilment are not.** The old reasoning conflated the two
+ * — "LITE has no credits" is a true statement about editing and premium
+ * posting, and simply not an argument about the inspiration scraper, which
+ * costs a provider call and no credits on any tier.
+ *
+ * The entitlement side moved WITH this table, in the same commit, and it moved
+ * by ADDING A PREDICATE rather than by widening `PRO_TIER_PLANS`:
+ * `SOFTWARE_FEATURE_PLANS` / `isSoftwareFeatureEligible` /
+ * `requireSoftwareFeatureUser` (lib/plan-entitlement.ts, lib/plan.ts) admit
+ * LITE; `PRO_TIER_PLANS` was left alone because the VA seats still key off it
+ * and widening it would have handed LITE a human being's working hours.
+ *
+ * WHAT IS STILL `false` FOR LITE, AND WHY IT IS NOT NEGOTIABLE:
+ *   · Boosted campaigns — the owner's explicit exclusion and the paid
+ *     differentiator. A person warms the accounts up and posts by hand.
+ *   · The credits row — LITE is OUTSIDE the credit system, not on a zero
+ *     balance (lib/credits/plans.ts, and `lite-not-metered.test.ts` pins it).
+ *     Editing (4 credits) and premium posting (0.5/platform) are unreachable in
+ *     consequence, not by a separate gate.
+ *   · Planner runway — additive MAX-only, never existed for any other tier.
+ *
+ * The rule that governs this table is UNCHANGED and now cuts both ways: a row
+ * must never claim more than the gate allows, and never less. Before flipping a
+ * `lite:` cell, check the route actually admits `SOFTWARE_FEATURE_PLANS` — a
+ * source-scan guard (lib/__tests__/lite-matrix-matches-gates.test.ts) fails the
+ * build when a row says `true` and its gate still says `requireProUser`.
  *
  * ⚠️ PRO vs MAX: spec Q17 says the two are "differentiated by credit volume
  * only, not by feature access". As of 2026-08 that is TRUE of the FEATURE rows
@@ -416,56 +473,85 @@ export const PLAN_FEATURES: readonly PlanFeature[] = [
     max: creditsCell("MAX"),
   },
   {
-    // Refresh is a paid feature — lite is enforced at 0 (see PLAN_LIMITS.lite
-    // above), so it renders as ✗ rather than a misleading "0 / day".
+    // ⬅️ LITE 0 → 1 / day (2026-08-15). Refresh is a paid feature and LITE is a
+    // paid tier; the ✗ was the last place a plain software feature was denied
+    // to it. It is DELIBERATELY not PRO's number — refresh is the one unlocked
+    // feature with a real per-use provider cost, so the ladder stays 1/3/5. See
+    // the per-field note on PLAN_LIMITS.lite for why, and for the fact that
+    // LITE's cap is enforced from this constant rather than from SiteSettings.
     feature: "Daily view refreshes",
     name: "Daily view refreshes",
-    lite: false,
+    lite: `${PLAN_LIMITS.lite.refreshesPerDay} / day`,
     pro: `${PLAN_LIMITS.pro.refreshesPerDay} / day`,
     max: `${PLAN_LIMITS.max.refreshesPerDay} / day`,
   },
   {
+    // ⬅️ LITE unlocked 2026-08-15. Gates moved in the same commit:
+    // /api/videos/from-drive-batch, /from-drive-folder, /api/drive/folders,
+    // /api/oauth/google-drive(+callback) and POST|PATCH
+    // /api/campaigns/[id]/drive-watch all now call `requireSoftwareFeatureUser`,
+    // and the worker's per-tick owner re-check (lib/drive/plan-gate.ts) moved to
+    // `isSoftwareFeaturePlan` so a LITE folder is not paused the tick after it
+    // is created.
     feature: "Google Drive batch auto-import",
     name: "Google Drive batch auto-import",
-    lite: false,
+    lite: true,
     pro: true,
     max: true,
   },
   {
+    // ⬅️ LITE unlocked 2026-08-15 — the owner named this one first ("make sure
+    // the lite plan has the inspiration library"). Every /api/inspiration/*
+    // route and every /api/campaigns/[id]/inspiration/* route now calls
+    // `requireSoftwareFeatureUser`.
     feature: "Video inspiration scraper",
     name: "Video inspiration scraper",
-    lite: false,
+    lite: true,
     pro: true,
     max: true,
   },
   {
-    // PRO gained this on 2026-08 (owner: Pro and Max get the same features).
-    // The gate is app/api/inspiration/ask(/[id])/route.ts → `requireProUser`,
-    // and its client twin is components/inspiration/InspirationCreatorsPage.tsx.
+    // PRO gained this on 2026-08 (owner: Pro and Max get the same features);
+    // LITE on 2026-08-15. The gate is app/api/inspiration/ask(/[id])/route.ts →
+    // `requireSoftwareFeatureUser`, and its client twin is
+    // components/inspiration/InspirationCreatorsPage.tsx, which reads
+    // `softwareFeaturesAvailable`.
     feature: "Research agent",
     name: "Research agent",
-    lite: false,
+    lite: true,
     pro: true,
     max: true,
   },
   {
-    // PRO gained this on 2026-08. Gate: lib/sapient/access.ts → `isProTierPlan`.
+    // PRO gained this on 2026-08, LITE on 2026-08-15. Gate: lib/sapient/access.ts
+    // → `isSoftwareFeatureEligible`. Asked directly whether "all the features"
+    // covered the AI ones that cost real money per use, the owner said yes; the
+    // COGS bound is the per-USER monthly scan cap in that module, which did not
+    // move, so widening admission raises nobody's ceiling.
     // (The creator-facing PAGE is separately disabled right now —
     // app/video-feedback/page.tsx redirects — but the API gate is live and the
     // marketed claim must match the gate, not the temporary UI closure.)
     feature: "AI Video Feedback (brain-response scoring)",
     name: "AI Video Feedback (brain-response scoring)",
-    lite: false,
+    lite: true,
     pro: true,
     max: true,
   },
   {
-    // PRO gained this on 2026-08. TWO gates move together and both are PRO+:
-    // the setup route (app/api/brand/messaging/[platform]/feedback-channel)
-    // and the sessionless send path (lib/messaging/feedback.ts).
+    // PRO gained this on 2026-08, LITE on 2026-08-15. TWO gates move together
+    // and both now admit LITE: the setup route
+    // (app/api/brand/messaging/[platform]/feedback-channel) and the sessionless
+    // send path (lib/messaging/feedback.ts). Moving only one produces a channel
+    // a brand can switch on and never receive a message from.
+    //
+    // ⚠️ NOT ON THE OWNER'S EXPLICIT LIST, AND UNLOCKED ANYWAY — flagged here
+    // rather than done quietly. It is pure software (a webhook post), costs no
+    // credits on any tier and involves no human, so "everything except boosted"
+    // covers it. If the owner meant to keep it PRO+, this row and those two
+    // gates are the revert.
     feature: "Auto-feedback via Discord & Slack",
     name: "Auto-feedback via Discord & Slack",
-    lite: false,
+    lite: true,
     pro: true,
     max: true,
   },

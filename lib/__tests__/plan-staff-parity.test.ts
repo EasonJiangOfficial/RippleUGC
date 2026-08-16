@@ -28,6 +28,10 @@ function listTsFiles(dir: string): string[] {
 const PLAN_GATE_PATTERNS = [
   /requireMaxUser/,
   /requireProUser/,
+  // ⬅️ ADDED 2026-08-15 alongside `requireProUser`. A new route guard that this
+  // sweep did not know about would let a plan gate onto the staff auth path
+  // without going red — the exact hole the list exists to close.
+  /requireSoftwareFeatureUser/,
   /requirePlanAccess/,
   /User\.plan\s*===\s*["']ULTRA["']/,
   /plan\s*===\s*["']ULTRA["']/,

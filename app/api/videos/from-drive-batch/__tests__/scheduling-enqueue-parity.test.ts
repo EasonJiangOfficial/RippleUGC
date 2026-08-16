@@ -50,7 +50,7 @@ vi.mock("@/lib/rate-limit", () => ({
 vi.mock("@/lib/plan", () => ({
   canCreatePost: (...a: unknown[]) => canCreatePostMock(...a),
   incrementPostUsage: (...a: unknown[]) => incrementPostUsageMock(...a),
-  requireProUser: (...a: unknown[]) => requireProUserMock(...a),
+  requireSoftwareFeatureUser: (...a: unknown[]) => requireProUserMock(...a),
   EFFECTIVE_PLAN_SELECT: {},
   effectivePlan: (u: { plan: string }) => u.plan,
 }));
@@ -71,7 +71,7 @@ vi.mock("@/lib/prisma", () => {
       update: (a: unknown) => scheduledPostUpdateMock(a),
     },
     // ADMIN, not PRO: this suite is about download integrity, storage cleanup and
-    // enqueue ordering, and ADMIN is a real `requireProUser`-passing tier that is
+    // enqueue ordering, and ADMIN is a real `requireSoftwareFeatureUser`-passing tier that is
     // NOT credit-metered (lib/credits/plans.ts) — so the schedule-time credit
     // debit returns before any balance read and cannot make these assertions
     // depend on a seeded balance. The charge itself is covered by

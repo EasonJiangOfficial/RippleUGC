@@ -21,7 +21,7 @@ import { prisma } from "@/lib/prisma";
 import { requireBrandSession } from "@/lib/brand-auth";
 import { routeHandler } from "@/lib/api/json-boundary";
 import {
-  isProTierFeatureEligible,
+  isSoftwareFeatureEligible,
   EFFECTIVE_PLAN_SELECT,
   type EffectivePlanUser,
 } from "@/lib/plan";
@@ -48,22 +48,29 @@ function parsePlatform(raw: string): Platform | null {
  * same commit — the two must never disagree, or a brand enables a channel that
  * silently never posts. FREE and LITE are still refused.
  *
- * ⚠️ 2026-08-14 — `isProTierFeatureEligible`, NOT `isProTierPlan(effectivePlan(...))`.
+ * ⚠️ 2026-08-15 — WIDENED AGAIN, TO LITE, and again in lockstep with the
+ * send-time twin. Owner: *"give LITE everything except boosted."* Auto-feedback
+ * is a webhook post — pure software, zero credits on any tier, no human — so it
+ * falls on the SOFTWARE side of the line the ruling draws. FREE is still
+ * refused. (This was NOT on the owner's explicit list; see the row comment in
+ * lib/plan-features.ts for why it was included anyway and what the revert is.)
+ *
+ * ⚠️ 2026-08-14 — `isSoftwareFeatureEligible`, NOT `isProTierPlan(effectivePlan(...))`.
  * Auto-feedback is not one of the trial's three capabilities (auto-posting,
  * auto-warmup, auto-editing), so a trial-funded brand resolving to MAX must
  * still be refused here even though its effective plan reads MAX. See
  * lib/plan-entitlement.ts.
  */
-async function requireProBrand(brandId: string): Promise<NextResponse | null> {
+async function requireSoftwareFeatureBrand(brandId: string): Promise<NextResponse | null> {
   const brandUser = await prisma.user.findUnique({
     where: { id: brandId },
     select: EFFECTIVE_PLAN_SELECT,
   });
-  if (!brandUser || !isProTierFeatureEligible(brandUser as EffectivePlanUser)) {
+  if (!brandUser || !isSoftwareFeatureEligible(brandUser as EffectivePlanUser)) {
     return NextResponse.json(
       {
         error:
-          "Auto-feedback via Discord & Slack is a Pro and Max feature. Upgrade to access it.",
+          "Auto-feedback via Discord & Slack needs a paid plan. Upgrade to access it.",
       },
       { status: 403 },
     );
@@ -154,7 +161,7 @@ async function putHandler(
   // connection lookup so a below-PRO brand can't probe whether a platform is
   // connected via a 404-vs-403 distinction.
   if (channelId !== null) {
-    const denied = await requireProBrand(brandId);
+    const denied = await requireSoftwareFeatureBrand(brandId);
     if (denied) return denied;
   }
 

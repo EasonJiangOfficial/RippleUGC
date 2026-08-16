@@ -4633,7 +4633,7 @@ async function processDriveWatchFolder(
   const label = `[drive-watch] [${driveWatchFolderLabel(folder)}]`;
 
   // #78 (drive-watch survives plan lapse): re-check the OWNER'S EFFECTIVE plan
-  // every tick. Creation gates the plan once (requireProUser in the route), but
+  // every tick. Creation gates the plan once (requireSoftwareFeatureUser in the route), but
   // nothing re-checked it here — so a folder provisioned during a trial kept
   // auto-importing FOREVER after the trial (or paid plan) lapsed to FREE. Fail
   // CLOSED: skip this tick and LOG a structured reason so ops can see why

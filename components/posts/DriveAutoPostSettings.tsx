@@ -390,14 +390,18 @@ export function DriveAutoPostSettings({
     fetch("/api/user/plan")
       .then((r) => (r.ok ? r.json() : null))
       .then((data) => {
-        // ⚠️ 2026-08-14 — `proFeaturesAvailable`, NOT `isPro || trial.isTrialing`.
-        // Drive batch import is server-gated via requireProUser →
-        // isProTierFeatureEligible (lib/plan-entitlement.ts), which excludes a
-        // trial-funded account (not one of the trial's three capabilities:
-        // auto-posting/auto-warmup/auto-editing). The old OR treated any active
-        // trial as Pro and left this whole panel active for a feature the
-        // server would then 403.
-        setIsPro(Boolean(data?.proFeaturesAvailable));
+        // ⚠️ A SERVER-COMPUTED field, never `isPro || trial.isTrialing`. That
+        // OR treated any active trial as Pro and left this whole panel active
+        // for a feature the server would then 403.
+        //
+        // ⚠️ 2026-08-15 — `softwareFeaturesAvailable`, NOT
+        // `proFeaturesAvailable`. Drive batch import became a feature of every
+        // SOLD tier including LITE (owner: "give LITE everything except
+        // boosted"); the routes AND the worker's per-tick owner re-check
+        // (lib/drive/plan-gate.ts) moved in the same commit. The trial-funded
+        // exclusion is unchanged — it is not one of the trial's three
+        // capabilities, and `isSoftwareFeatureEligible` still refuses it.
+        setIsPro(Boolean(data?.softwareFeaturesAvailable));
         setIsVaManaged(data?.isVaManaged ?? false);
       })
       .catch(() => {});
@@ -1122,9 +1126,11 @@ export function DriveAutoPostSettings({
   // ─── Render ────────────────────────────────────────────────────────────────
 
   // ⚠️ 2026-08-14 — GATE THE ACTION, NOT THE VIEW (Codex review of the
-  // trial-entitlement change). `isPro` here means `proFeaturesAvailable`
-  // (server: isProTierFeatureEligible) since the fetch above moved off
-  // `isPro || trial.isTrialing`. A trial user who already connected Drive
+  // trial-entitlement change). `isPro` here means `softwareFeaturesAvailable`
+  // (server: isSoftwareFeatureEligible) since the fetch above moved off
+  // `isPro || trial.isTrialing`, and off `proFeaturesAvailable` on 2026-08-15.
+  // The local name is kept because the READ-ONLY/LOCKED distinction below is
+  // what it really governs, not a tier. A trial user who already connected Drive
   // BEFORE that change must still be able to see the connection, understand
   // it is paused, and disconnect it — a Google account with no way to unlink
   // it from the product is worse than a paywall. So the blanket

@@ -116,6 +116,9 @@ const fetchMock = vi.fn((url: RequestInfo | URL) => {
           trialUser: false,
           trial: { isTrialing: false, trialExpired: false, daysLeft: 0 },
           proFeaturesAvailable: false,
+          // 2026-08-15: FREE gets neither field — see the note on `stubPlan`
+          // below for what this field now gates.
+          softwareFeaturesAvailable: false,
         }),
     });
   }
@@ -137,6 +140,15 @@ function stubPlan(plan: string) {
             // mirrors real PRO/MAX/ADMIN tier membership exactly like the
             // server's isProTierFeatureEligible would for a non-trial user.
             proFeaturesAvailable: plan === "PRO" || plan === "MAX" || plan === "ADMIN",
+            // 2026-08-15: the Sidebar's `proOnly` nav filter (Inspiration) was
+            // repointed at `hasSoftwareFeatureAccess` (`softwareFeaturesAvailable`)
+            // when the owner ruled LITE gets every SOFTWARE feature — only
+            // boosted campaigns and credit-metered work stay PRO+. A paying
+            // LITE subscriber is `softwareFeaturesAvailable: true` even though
+            // `proFeaturesAvailable` (narrowed to VA seats) is false for them,
+            // so this is deliberately a DIFFERENT predicate from the one above.
+            softwareFeaturesAvailable:
+              plan === "LITE" || plan === "PRO" || plan === "MAX" || plan === "ADMIN",
           }),
       });
     }

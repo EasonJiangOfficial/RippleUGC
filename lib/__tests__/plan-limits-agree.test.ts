@@ -61,7 +61,13 @@ describe("PLAN_LIMITS — backend and marketed modules agree", () => {
     // to land without also touching the pricing surfaces.
     expect(MARKETED.lite.postsPerDay).toBe(40);
     expect(MARKETED.lite.campaigns).toBe(Infinity);
-    expect(MARKETED.lite.refreshesPerDay).toBe(0);
+    // ⬅️ WAS 0 (2026-08-15). LITE is a paid tier and daily view refresh is a
+    // plain software feature, so the owner's "give LITE everything except
+    // boosted" ruling made a hard 0 the last place LITE was denied one. Pinned
+    // to the exact number because BOTH refresh entry points now enforce it from
+    // this very constant (there is no `maxLiteRefreshes` SiteSettings column),
+    // so a change here silently changes what the server allows.
+    expect(MARKETED.lite.refreshesPerDay).toBe(1);
     expect(MARKETED.pro.postsPerDay).toBe(60);
     expect(MARKETED.pro.campaigns).toBe(Infinity);
     expect(MARKETED.max.postsPerDay).toBe(100);

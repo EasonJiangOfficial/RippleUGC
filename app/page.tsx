@@ -2726,8 +2726,12 @@ export default function LandingPage() {
               </ul>
 
               {/* Lite is the one tier with real absences, and saying so is the
-                  honest option — `PLAN_LIMITS.lite.refreshesPerDay` is 0 and
-                  both refresh entry points enforce it. */}
+                  honest option. ⬅️ 2026-08-15: the absences CHANGED. They used
+                  to be four software features (view refreshes, Drive import,
+                  the scraper, the research agent); LITE has all four now, and
+                  `PLAN_LANDING_NOT_INCLUDED_LITE` lists the two that are real —
+                  boosted campaigns and credits. The list is rendered from that
+                  constant, so this card follows the ruling automatically. */}
               {card.key === "lite" ? (
                 <ul className="flex flex-col gap-2 text-sm text-themed-dim mt-5 border-t border-[var(--hairline)] pt-5">
                   {PLAN_LANDING_NOT_INCLUDED_LITE.map((item) => (

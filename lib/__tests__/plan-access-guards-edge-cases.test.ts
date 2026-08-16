@@ -66,11 +66,122 @@ import {
   redirectIfNotPro,
   requireMaxUser,
   requireProUser,
+  requireSoftwareFeatureUser,
 } from "@/lib/plan";
 
 beforeEach(() => {
   vi.clearAllMocks();
   vi.spyOn(console, "error").mockImplementation(() => {});
+});
+
+// ── requireSoftwareFeatureUser ───────────────────────────────────────────────
+//
+// The guard added on 2026-08-15 for the SOFTWARE feature set — the inspiration
+// library + scraper, the research agent, AI Video Feedback, Drive batch import,
+// Discord/Slack auto-feedback. Owner: *"give LITE everything except boosted."*
+//
+// It differs from `requireProUser` on exactly one cohort — a paying LITE
+// subscriber — and that single difference is what these cases pin from both
+// sides. Everything else (session passthrough, missing row, FREE, ADMIN,
+// trial-funded) must behave IDENTICALLY, because both guards are
+// `requirePlanAccess` with a different tier set and the shared trial denial
+// lives in the shared half.
+
+describe("requireSoftwareFeatureUser", () => {
+  beforeEach(() => {
+    mockRequireSession.mockResolvedValue({ userId: "u1", error: null });
+  });
+
+  it("⛳ ALLOWS a paying LITE user — the whole point of the guard", () => {
+    // Written as the FIRST case deliberately: if this one ever goes red the
+    // owner's ruling has been reverted, whatever else still passes.
+    mockUserFindUnique.mockResolvedValue({
+      plan: "LITE",
+      trialEndsAt: null,
+      stripeSubscriptionId: "sub_real",
+      trialDecisionMade: true,
+    });
+
+    return requireSoftwareFeatureUser().then((result) => {
+      expect(result.userId).toBe("u1");
+      expect(result.error).toBeNull();
+    });
+  });
+
+  it("and requireProUser still REFUSES that same LITE user", async () => {
+    // The other half of the difference. Without this, widening
+    // `PRO_TIER_PLANS` to contain LITE would make the case above pass while
+    // silently handing LITE the VA seats — a human being's working hours.
+    mockUserFindUnique.mockResolvedValue({
+      plan: "LITE",
+      trialEndsAt: null,
+      stripeSubscriptionId: "sub_real",
+      trialDecisionMade: true,
+    });
+
+    const result = await requireProUser();
+
+    expect(result.userId).toBeNull();
+    expect(result.error?.status).toBe(403);
+  });
+
+  it("blocks a FREE user with 403 — FREE is the lapsed state, not a sold tier", async () => {
+    mockUserFindUnique.mockResolvedValue({ plan: "FREE", trialEndsAt: null });
+
+    const result = await requireSoftwareFeatureUser();
+
+    expect(result.userId).toBeNull();
+    expect(result.error?.status).toBe(403);
+  });
+
+  it("BLOCKS a trial-funded user, exactly as requireProUser does", async () => {
+    // ⚠️ THE ASSERTION THAT MAKES THE WIDENING SAFE. `effectivePlan` resolves an
+    // active undecided trial to MAX, which IS in SOFTWARE_FEATURE_PLANS — so
+    // the tier set alone would admit every free trial. `requirePlanAccess`'s
+    // `isTrialFunded` denial is what stops it, and it is shared, not
+    // re-implemented. If this goes red, the trial has silently been given the
+    // whole feature set.
+    mockUserFindUnique.mockResolvedValue({
+      plan: "MAX",
+      trialEndsAt: new Date(Date.now() + 3 * 24 * 60 * 60 * 1000),
+      stripeSubscriptionId: null,
+      trialDecisionMade: false,
+    });
+
+    const result = await requireSoftwareFeatureUser();
+
+    expect(result.userId).toBeNull();
+    expect(result.error?.status).toBe(403);
+  });
+
+  it("allows an ADMIN user", async () => {
+    mockUserFindUnique.mockResolvedValue({ plan: "ADMIN", trialEndsAt: null });
+
+    const result = await requireSoftwareFeatureUser();
+
+    expect(result.userId).toBe("u1");
+    expect(result.error).toBeNull();
+  });
+
+  it("passes through the upstream session error without hitting the DB", async () => {
+    const unauth = NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    mockRequireSession.mockResolvedValue({ userId: null, error: unauth });
+
+    const result = await requireSoftwareFeatureUser();
+
+    expect(result.userId).toBeNull();
+    expect(result.error).toBe(unauth);
+    expect(mockUserFindUnique).not.toHaveBeenCalled();
+  });
+
+  it("returns 404 when the session is valid but the user row is gone", async () => {
+    mockUserFindUnique.mockResolvedValue(null);
+
+    const result = await requireSoftwareFeatureUser();
+
+    expect(result.userId).toBeNull();
+    expect(result.error?.status).toBe(404);
+  });
 });
 
 // ── requireProUser / requireMaxUser ──────────────────────────────────────────

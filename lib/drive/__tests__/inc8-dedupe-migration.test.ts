@@ -94,7 +94,7 @@ vi.mock("@/lib/session", () => ({
 }));
 
 const planMocks = vi.hoisted(() => ({
-  requireProUser: vi.fn(),
+  requireSoftwareFeatureUser: vi.fn(),
   canCreatePost: vi.fn(),
   // Inc 5b: consumed by the batch route's plan load + snap gate.
   EFFECTIVE_PLAN_SELECT: {},
@@ -226,7 +226,7 @@ function p2002(): Error {
 describe("POST /api/videos/from-drive-batch — re-import P2002 is an already-imported no-op", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    planMocks.requireProUser.mockResolvedValue({ userId: USER_ID, error: null });
+    planMocks.requireSoftwareFeatureUser.mockResolvedValue({ userId: USER_ID, error: null });
     planMocks.canCreatePost.mockResolvedValue({ allowed: true });
     rateLimitMock.mockResolvedValue({ allowed: true });
     db.connectedAccount.findMany.mockResolvedValue([

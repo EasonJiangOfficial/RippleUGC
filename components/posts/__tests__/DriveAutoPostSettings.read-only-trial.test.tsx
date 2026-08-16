@@ -99,9 +99,19 @@ function installFetch(driveWatch: typeof CONNECTED_DRIVE_WATCH | null) {
 
     if (url.includes("/api/user/plan")) {
       // Trial-funded: server's isProTierFeatureEligible answer is false.
+      // 2026-08-15: this component's read-only gate now keys on
+      // `softwareFeaturesAvailable`, not `proFeaturesAvailable` (owner ruling:
+      // LITE gets every software feature, so `proFeaturesAvailable` narrowed
+      // to VA seats no longer decides Drive access). An active/lapsed trial
+      // is false on BOTH fields — this persona is unchanged by the ruling.
       return Promise.resolve({
         ok: true,
-        json: () => Promise.resolve({ proFeaturesAvailable: false, isVaManaged: false }),
+        json: () =>
+          Promise.resolve({
+            proFeaturesAvailable: false,
+            softwareFeaturesAvailable: false,
+            isVaManaged: false,
+          }),
       } as unknown as Response);
     }
     if (url === "/api/campaigns") {
@@ -189,9 +199,17 @@ describe("DriveAutoPostSettings — trial user with an existing Drive connection
       const method = init?.method ?? "GET";
       if (url.includes("/api/user/plan")) {
         planCall += 1;
+        // 2026-08-15: `softwareFeaturesAvailable` is what the component's
+        // interactive/read-only split now reads — see the note on the
+        // trial-funded stub above. A real Pro/Max account is true on both.
         return Promise.resolve({
           ok: true,
-          json: () => Promise.resolve({ proFeaturesAvailable: true, isVaManaged: false }),
+          json: () =>
+            Promise.resolve({
+              proFeaturesAvailable: true,
+              softwareFeaturesAvailable: true,
+              isVaManaged: false,
+            }),
         } as unknown as Response);
       }
       if (url === "/api/campaigns") {

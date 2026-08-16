@@ -344,7 +344,14 @@ export interface CreatorOnboardingSignals {
  * LITE resolved to FALSE, and that was DELIBERATE, not an oversight. The Drive
  * batch-import routes (`/api/videos/from-drive-batch`, `/from-drive-folder`,
  * `/api/drive/folders`, `POST /api/campaigns/[id]/drive-watch`) are all behind
- * `requireProUser()`, whose tier set is PRO|MAX|ADMIN — LITE is not in it.
+ * `requireProUser()`, whose tier set was PRO|MAX|ADMIN — LITE was not in it.
+ * ⚠️ THAT TIER FACT IS NO LONGER TRUE (2026-08-15): those routes now call
+ * `requireSoftwareFeatureUser()` and LITE IS admitted (owner: "give LITE
+ * everything except boosted"). It changes nothing here — this function is a
+ * tombstone that returns `false` for every plan, because the owner separately
+ * removed the Drive REQUIREMENT from onboarding for everybody. The paragraph is
+ * corrected rather than deleted so the next reader is not left holding a stale
+ * tier fact as their model of the gate.
  * Putting a Drive step on a LITE roadmap would send the creator to a feature
  * their plan cannot use and the API would 403. FREE (non-trialing) was false
  * for the same reason. That tier fact has NOT changed: Drive remains a PRO+
@@ -355,8 +362,8 @@ export interface CreatorOnboardingSignals {
  *
  * @deprecated Kept as the tombstone for the Drive onboarding requirement. It
  * cannot return `true`. Do not add new callers; if you need "can this plan use
- * Drive at all", ask `requireProUser()` / `PRO_TIER_PLANS`, which is the
- * authority that actually enforces it.
+ * Drive at all", ask `requireSoftwareFeatureUser()` / `SOFTWARE_FEATURE_PLANS`,
+ * which is the authority that actually enforces it.
  */
 export function requiresDriveForPlan(_plan: CreatorPlan, _isTrialing: boolean): false {
   return false;

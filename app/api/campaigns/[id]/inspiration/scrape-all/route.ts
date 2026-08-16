@@ -2,7 +2,7 @@
  * POST /api/campaigns/[id]/inspiration/scrape-all — refresh all sources in a campaign
  */
 import { NextRequest, NextResponse } from "next/server";
-import { requireProUser } from "@/lib/plan";
+import { requireSoftwareFeatureUser } from "@/lib/plan";
 import { prisma } from "@/lib/prisma";
 import { refreshPublicCreator } from "@/lib/scrape/refresh-public-creator";
 import { checkRateLimit } from "@/lib/rate-limit";
@@ -13,7 +13,7 @@ import { routeHandler } from "@/lib/api/json-boundary";
 type Params = { params: Promise<{ id: string }> };
 
 async function postHandler(_req: NextRequest, { params }: Params) {
-  const { userId, error } = await requireProUser();
+  const { userId, error } = await requireSoftwareFeatureUser();
   if (error) return error;
 
   const rl = await checkRateLimit(`scrape-all:${userId}`, { maxRequests: 5, windowSec: 3600 });

@@ -124,6 +124,14 @@ describe("a TRIALING creator (stored plan MAX, no Pro features)", () => {
     plan: "MAX",
     effectivePlan: "MAX",
     proFeaturesAvailable: false,
+    // 2026-08-15: the "full access" / trial-detection branches now key on
+    // `softwareFeaturesAvailable`, not `proFeaturesAvailable` (owner ruling:
+    // LITE gets every software feature, so `proFeaturesAvailable` narrowed to
+    // the VA-seat gate). An active trial is false on both — unchanged by the
+    // ruling, but stubbed explicitly so the fixture states what a real server
+    // response for this persona looks like rather than relying on the field
+    // being merely absent.
+    softwareFeaturesAvailable: false,
     hasBillingAccount: false,
   };
 
@@ -158,6 +166,7 @@ describe("a LAPSED, undecided trial (column still MAX, effective FREE)", () => {
       plan: "MAX",
       effectivePlan: "FREE",
       proFeaturesAvailable: false,
+      softwareFeaturesAvailable: false,
       hasBillingAccount: false,
     });
     expect(screen.getByTestId("settings-plan-mark")).toHaveTextContent("FREE");
@@ -169,6 +178,13 @@ describe("a PAYING MAX subscriber", () => {
     plan: "MAX",
     effectivePlan: "MAX",
     proFeaturesAvailable: true,
+    // 2026-08-15: REQUIRED, not just documentation — the "full access"
+    // sentence this describe block asserts is now driven by
+    // `softwareFeaturesAvailable`, and a paying MAX subscriber is true on it
+    // exactly like `proFeaturesAvailable` above. Omitting it renders the
+    // "Choose a plan…" fallback instead and this describe block's own name
+    // ("still reads MAX with full access") stops being true.
+    softwareFeaturesAvailable: true,
     hasBillingAccount: true,
   };
 
@@ -194,6 +210,7 @@ describe("the billing button follows the Stripe customer, not the plan", () => {
       plan: "PRO",
       effectivePlan: "PRO",
       proFeaturesAvailable: true,
+      softwareFeaturesAvailable: true,
       hasBillingAccount: false,
     });
     expect(
@@ -206,6 +223,7 @@ describe("the billing button follows the Stripe customer, not the plan", () => {
       plan: "ADMIN",
       effectivePlan: "ADMIN",
       proFeaturesAvailable: true,
+      softwareFeaturesAvailable: true,
       hasBillingAccount: true,
     });
     expect(

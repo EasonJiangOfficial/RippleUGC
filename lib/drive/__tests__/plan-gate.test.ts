@@ -32,7 +32,21 @@ function paid(plan: Plan): EffectivePlanUser {
   };
 }
 
-describe("evaluateDriveWatchPlan — allowed tiers (PRO+)", () => {
+describe("evaluateDriveWatchPlan — allowed tiers (every SOLD tier)", () => {
+  it("⛳ ALLOWS a paid LITE owner (was SKIPPED until 2026-08-15)", () => {
+    // Drive batch import became a LITE feature — owner: "give LITE everything
+    // except boosted". The CREATION route (`requireSoftwareFeatureUser`) and
+    // THIS per-tick poller re-check had to move together: if only the route had
+    // widened, a LITE creator would connect a folder successfully and then the
+    // very next poll would pause it as `plan-lapsed`. Auto-import that silently
+    // never runs, with nothing but a log line to show for it — which is exactly
+    // the class of half-migration this suite exists to catch.
+    expect(evaluateDriveWatchPlan(paid("LITE"))).toEqual({
+      allowed: true,
+      plan: "LITE",
+    });
+  });
+
   it("allows a paid PRO owner", () => {
     expect(evaluateDriveWatchPlan(paid("PRO"))).toEqual({
       allowed: true,

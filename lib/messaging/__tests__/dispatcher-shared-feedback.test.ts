@@ -512,14 +512,38 @@ describe("shared feedback channel — PRO+ plan gate (send-time)", () => {
     expect(discordFeedbackSend).toHaveBeenCalledTimes(1);
   });
 
-  // The widening moved the PRO/MAX boundary only. LITE is a PAID tier and is
-  // still outside PRO_TIER_PLANS, so it must remain skipped — this is the case
-  // that fails if someone "simplifies" the gate to `plan !== "FREE"`.
-  it("a LITE owning brand sends NOTHING", async () => {
+  // ── INVERTED 2026-08-15 ───────────────────────────────────────────────
+  // Was "a LITE owning brand sends NOTHING". Owner: *"give LITE everything
+  // except boosted."* Auto-feedback costs no credits and involves no human, so
+  // it is a software feature and the gate moved to `isSoftwareFeatureEligible`.
+  // Its SETUP twin (app/api/brand/messaging/[platform]/feedback-channel) was
+  // inverted in the same commit — the two ends must never disagree.
+  it("a LITE owning brand sends exactly once (was skipped until 2026-08-15)", async () => {
     seedHeldPost("post-lite");
     seedDiscordIntegration({ campaign: { user: { ...PLAN_USER.LITE } } });
-    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
     const res = await reject("post-lite");
+    expect(res.success).toBe(true);
+    expect(discordFeedbackSend).toHaveBeenCalledTimes(1);
+  });
+
+  // The case that must NOT be swept along, and the one that fails if someone
+  // "simplifies" the gate to `plan !== "FREE"`: an ACTIVE TRIAL resolves to MAX
+  // and would pass any plan-name check. Auto-feedback was never one of the
+  // trial's three capabilities, so it must still send nothing.
+  it("an ACTIVE-TRIAL owning brand still sends NOTHING", async () => {
+    seedHeldPost("post-trial");
+    seedDiscordIntegration({
+      campaign: {
+        user: {
+          plan: "MAX",
+          trialEndsAt: new Date(Date.now() + 3 * 24 * 60 * 60 * 1000),
+          stripeSubscriptionId: null,
+          trialDecisionMade: false,
+        },
+      },
+    });
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const res = await reject("post-trial");
     expect(res.success).toBe(true);
     expect(discordFeedbackSend).not.toHaveBeenCalled();
     warnSpy.mockRestore();

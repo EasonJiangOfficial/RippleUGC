@@ -23,7 +23,7 @@ const linkReferenceVideoMock = vi.fn();
 const unlinkReferenceVideoMock = vi.fn();
 
 vi.mock("@/lib/plan", () => ({
-  requireProUser: () => requireProUserMock(),
+  requireSoftwareFeatureUser: () => requireProUserMock(),
 }));
 
 // Error classes are declared INSIDE the factory because vi.mock hoists

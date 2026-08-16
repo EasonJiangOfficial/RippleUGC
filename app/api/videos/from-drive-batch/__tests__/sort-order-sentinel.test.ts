@@ -50,7 +50,7 @@ vi.mock("@/lib/rate-limit", () => ({
 vi.mock("@/lib/plan", () => ({
   canCreatePost: (...args: unknown[]) => canCreatePostMock(...args),
   incrementPostUsage: (...args: unknown[]) => incrementPostUsageMock(...args),
-  requireProUser: (...args: unknown[]) => requireProUserMock(...args),
+  requireSoftwareFeatureUser: (...args: unknown[]) => requireProUserMock(...args),
   EFFECTIVE_PLAN_SELECT: {
     plan: true,
     trialEndsAt: true,

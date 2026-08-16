@@ -237,21 +237,41 @@ export function PostEditRequestPanel({
         />
       ) : null}
 
-      {/* ── Q12.1 + Q5 + Q8: AN INELIGIBLE PLAN IS TOLD, NOT OFFERED ──────
-          PRO/MAX is the gate, it did not move when the feature moved, and it
-          is still the server's (`isEditRequestEligiblePlan`). Rendering the
-          uploader for a plan that can never send would be an affordance that
-          exists to fail. ⚠️ NOT ONE CREDIT FIGURE HERE: LITE is outside the
-          credit system, not short of credits, and telling them to top up would
-          be a lie about a product they are not metered on. */}
+      {/* ── Q12.1 + Q5 + Q8: AN INELIGIBLE PLAN IS TOLD — AND NOW SHOWN ──
+          PRO/MAX is still the gate and it is still the server's
+          (`isEditRequestEligiblePlan`); nothing about ENTITLEMENT moved here.
+
+          ⚠️ 2026-08-15 — WHAT MOVED IS THE PRESENTATION. Owner: *"make sure
+          lite auto-editing in any of the flows is greyed out and shows that
+          they need to upgrade and allows them to skip it"*. This block used to
+          be the ONLY thing rendered for an ineligible plan — the "Send this to
+          an editor" button below was hidden outright — so a LITE creator was
+          told a feature exists in prose and never shown the control it names.
+          The button now renders DISABLED beneath this notice.
+
+          ⚠️ AND THE CREDIT FIGURE IS NOW NAMED, reversing the note that stood
+          here. The old argument was that LITE is "outside the credit system,
+          not short of credits, so telling them to top up would be a lie". The
+          first half is still true and the conclusion no longer follows: the
+          copy below does not tell anyone to top up — it states the PRICE of an
+          edit and that their plan includes no credits to pay it with. That is
+          precisely why the feature is unavailable, and it is the sentence the
+          owner asked for. A creator told only "Pro and Max" learns a tier name;
+          a creator told "4 credits, and your plan has none" learns what they
+          would be buying. */}
       {gate && !gate.planEligible && !request && canRaiseRequest && (
         <div
           className="bg-[var(--surface)] border border-themed p-4"
           data-testid="post-edit-request-plan-gate"
         >
+          {/* ⚠️ ONE TEMPLATE LITERAL, NOT `costs {n} credits` interpolated into
+              JSX text. The adjacent-text form renders "4credits" in the server
+              render — the whitespace either side of the expression collapses
+              there but is PRESERVED in jsdom, so a unit test passes while the
+              shipped page is wrong. Caught by a screenshot on the sibling copy
+              in ComposerAssetsStep; fixed identically here. */}
           <p className="text-sm text-themed leading-relaxed">
-            Editor requests are on Pro and Max. Send your raw footage to
-            Ripple&apos;s editors and the finished cut comes back onto this post.
+            {`Having an editor cut this costs ${gate.requiredCredits} credits, and your plan doesn't include credits. Planning and posting this video yourself carries on as normal.`}
           </p>
           <a
             href="/pricing"
@@ -259,6 +279,35 @@ export function PostEditRequestPanel({
           >
             See plans
           </a>
+        </div>
+      )}
+
+      {/* ── THE DISABLED ENTRY POINT (2026-08-15) ─────────────────────────
+          The same control the eligible branch renders below, greyed. Hiding it
+          meant a LITE creator never learned the feature existed at the moment
+          they would have wanted it; showing it disabled teaches them there and
+          then, with the reason directly above — visible, not on hover, because
+          a tooltip is unreadable on a phone.
+
+          It BLOCKS NOTHING: this panel is a section of the planner row, not a
+          step in a flow, so there is no "next" to reach. The creator closes the
+          slideout and carries on exactly as before.
+
+          Colour comes from tokens (`text-themed-dim`, `--surface`), never a
+          hardcoded hue — a disabled control drawn in fixed white has shipped
+          invisible in dark mode here twice. */}
+      {gate && !gate.planEligible && !request && canRaiseRequest && (
+        <div className="mt-3">
+          <button
+            type="button"
+            disabled
+            aria-disabled="true"
+            data-testid="post-edit-request-open-locked"
+            className="flex w-full cursor-not-allowed items-center gap-2 border border-dashed border-themed surface-secondary p-2.5 text-body text-themed-dim opacity-60"
+          >
+            <Scissors className="w-4 h-4 shrink-0" />
+            Send this to an editor
+          </button>
         </div>
       )}
 

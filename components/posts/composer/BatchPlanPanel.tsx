@@ -406,10 +406,14 @@ export function BatchPlanPanel({
   const editBlocked =
     editOffer.offered && editOffer.blocked !== null ? editOffer.blocked : null;
   // The Discord membership rule is the owner's, and it is a fact about the
-  // creator rather than about a clip — so it hides the whole control and shows
-  // the SHARED notice, never a bespoke sentence.
+  // creator rather than about a clip — so it disables the control and shows the
+  // SHARED notice, never a bespoke sentence.
   const autoEditGateClosed = autoEditGate !== null && !autoEditGate.allowed;
   const editOffered = editOffer.offered && !autoEditGateClosed;
+  // The material screen prints this beside the DISABLED toggle. `null` when the
+  // Discord gate is the blocker — that one already has its own notice, and two
+  // explanations for one dead control is worse than one.
+  const editUnavailable = editOffer.offered ? null : editOffer;
 
   /**
    * ⛳ A GATE THAT CLOSES UNDER A TOGGLE THAT IS ALREADY ON MUST TURN IT OFF.
@@ -850,6 +854,7 @@ export function BatchPlanPanel({
             autoEdit={autoEdit}
             onAutoEdit={setAutoEdit}
             editOffered={editOffered}
+            editUnavailable={editUnavailable}
             autoEditGate={autoEditGateClosed ? autoEditGate : null}
             material={material}
             onPickMaterial={(files) => void pickMaterial(files)}

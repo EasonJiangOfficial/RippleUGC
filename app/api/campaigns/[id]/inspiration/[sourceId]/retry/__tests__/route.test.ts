@@ -11,9 +11,9 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { NextRequest, NextResponse } from "next/server";
 
-const requireProUser = vi.hoisted(() => vi.fn());
+const requireSoftwareFeatureUser = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/plan", () => ({
-  requireProUser: (...a: unknown[]) => requireProUser(...a),
+  requireSoftwareFeatureUser: (...a: unknown[]) => requireSoftwareFeatureUser(...a),
 }));
 
 const checkRateLimit = vi.hoisted(() => vi.fn());
@@ -68,7 +68,7 @@ const ERRORED_LINK = {
 
 beforeEach(() => {
   vi.clearAllMocks();
-  requireProUser.mockResolvedValue({ userId: "u1", error: null });
+  requireSoftwareFeatureUser.mockResolvedValue({ userId: "u1", error: null });
   checkRateLimit.mockResolvedValue({ allowed: true, remaining: 9, retryAfterSec: 0 });
   mockPrisma.campaign.findFirst.mockResolvedValue({ id: CAMPAIGN_ID });
   mockPrisma.campaignRefreshLink.findFirst.mockResolvedValue(ERRORED_LINK);
@@ -83,8 +83,8 @@ beforeEach(() => {
 });
 
 describe("POST retry — auth propagation", () => {
-  it("propagates requireProUser's error response as-is (e.g. 401) without touching rate-limit/prisma", async () => {
-    requireProUser.mockResolvedValue({
+  it("propagates requireSoftwareFeatureUser's error response as-is (e.g. 401) without touching rate-limit/prisma", async () => {
+    requireSoftwareFeatureUser.mockResolvedValue({
       userId: null,
       error: NextResponse.json({ error: "Unauthorized" }, { status: 401 }),
     });

@@ -239,39 +239,51 @@ describe("MAX-only predicates are called from the registry and NOWHERE else", ()
     expect(registry).toContain("export function hasMaxOnlyBenefits");
   });
 
-  it("the three widened gates route through the PRO-or-above predicate", () => {
+  it("the three widened gates route through a USER-level entitlement predicate", () => {
     // Positive half — without this, deleting the gates entirely would pass the
     // negative assertions above. Each file must still HAVE a gate.
     //
     // ⚠️ UPDATED 2026-08-14 — the literal call changed from `isProTierPlan(plan)`
-    // to `isProTierFeatureEligible(...)`, and that is a STRENGTHENING, not a
-    // gate removal: the owner ruled the trial is "5 videos with auto-posting,
-    // auto-warmup and auto-editing", not the PRO/MAX feature set these three
-    // gates protect, so `isProTierFeatureEligible` additionally excludes a
-    // trial-funded MAX that `isProTierPlan(plan)` alone would have admitted.
-    // See lib/plan-entitlement.ts#isProTierFeatureEligible.
+    // to a USER-level predicate, and that is a STRENGTHENING, not a gate
+    // removal: the owner ruled the trial is "5 videos with auto-posting,
+    // auto-warmup and auto-editing", not the feature set these three gates
+    // protect, so the user-level predicate additionally excludes a trial-funded
+    // MAX that a plan-name check alone would have admitted.
+    //
+    // ⚠️ UPDATED AGAIN 2026-08-15 — the predicate is now
+    // `isSoftwareFeatureEligible`, because all three gates WIDENED TO LITE
+    // (owner: "give LITE everything except boosted"). What this test pins is
+    // unchanged in substance: each file still calls a predicate that takes the
+    // USER, so the trial-funded exclusion survives. Asserting the plain
+    // `isSoftwareFeaturePlan(` name here would NOT be equivalent — that one
+    // takes a resolved plan and would re-admit the trial.
     const sapient = CODE_BY_FILE.get("lib/sapient/access.ts")!;
-    expect(sapient).toContain("isProTierFeatureEligible(");
+    expect(sapient).toContain("isSoftwareFeatureEligible(");
 
     const feedbackSend = CODE_BY_FILE.get("lib/messaging/feedback.ts")!;
-    expect(feedbackSend).toContain("isProTierFeatureEligible(");
+    expect(feedbackSend).toContain("isSoftwareFeatureEligible(");
 
     const feedbackSetup = CODE_BY_FILE.get(
       "app/api/brand/messaging/[platform]/feedback-channel/route.ts",
     )!;
-    expect(feedbackSetup).toContain("isProTierFeatureEligible(");
+    expect(feedbackSetup).toContain("isSoftwareFeatureEligible(");
   });
 
-  it("both Ask routes call requireProUser, and neither still calls requireMaxUser", () => {
+  it("both Ask routes call the software guard, and neither still calls requireMaxUser", () => {
     // Their own suites MOCK the gate, so only a source-level check can pin
     // WHICH gate the route reaches for.
+    //
+    // ⚠️ 2026-08-15 — `requireSoftwareFeatureUser()`, was `requireProUser()`.
+    // The research agent is a LITE feature now. `requireMaxUser` is still
+    // asserted absent, which is the assertion that has never been allowed to
+    // regress.
     for (const file of [
       "app/api/inspiration/ask/route.ts",
       "app/api/inspiration/ask/[id]/route.ts",
     ]) {
       const code = CODE_BY_FILE.get(file);
       expect(code, `${file} not scanned`).toBeDefined();
-      expect(code).toContain("requireProUser()");
+      expect(code).toContain("requireSoftwareFeatureUser()");
       expect(code).not.toContain("requireMaxUser");
     }
   });
@@ -287,7 +299,7 @@ describe("no client control is gated on isMax while its server is Pro-gated", ()
       "components/inspiration/InspirationCreatorsPage.tsx",
     )!;
     // The Ask console is the whole reason `isMax` was ever read here. Its
-    // server twin is requireProUser now; reading isMax again would restore the
+    // server twin is requireSoftwareFeatureUser now; reading isMax again would restore the
     // "enabled button that 403s" class of bug from the opposite direction.
     expect(page).not.toMatch(/\bisMax\b/);
     expect(page).not.toContain("ResearchAgentMaxGate");
