@@ -23,6 +23,7 @@ import {
 } from "@/lib/creator/onboarding-roadmap-shared";
 import {
   isSafeRoadmapHref,
+  isSafeRoadmapMediaUrl,
   parseCreatorRoadmapOverrides,
   CREATOR_ROADMAP_TITLE_MAX,
   CREATOR_ROADMAP_DESCRIPTION_MAX,
@@ -97,6 +98,34 @@ describe("editing copy and order changes what a creator sees", () => {
     expect(step.title).toBe("Start your first campaign");
     expect(step.description).toBe("Pick a brand programme or make your own.");
     expect(step.href).toBe("/campaigns?new=1");
+  });
+
+  it("attaches http(s) media and drops javascript, data, and in-app paths", () => {
+    expect(isSafeRoadmapMediaUrl("https://cdn.example.com/how.mp4")).toBe(true);
+    expect(isSafeRoadmapMediaUrl("http://cdn.example.com/how.mp4")).toBe(true);
+    expect(isSafeRoadmapMediaUrl("/uploads/how.mp4")).toBe(false);
+    expect(isSafeRoadmapMediaUrl("javascript:alert(1)")).toBe(false);
+    expect(isSafeRoadmapMediaUrl("data:text/html,x")).toBe(false);
+    expect(isSafeRoadmapMediaUrl("")).toBe(false);
+
+    const parsed = parseCreatorRoadmapOverrides({
+      steps: {
+        campaign: {
+          mediaUrl: "https://cdn.example.com/how.mp4",
+        },
+        accounts: { mediaUrl: "javascript:alert(1)" },
+        publish: { mediaUrl: "/local.mp4" },
+      },
+    });
+    expect(parsed.steps?.campaign?.mediaUrl).toBe("https://cdn.example.com/how.mp4");
+    expect(parsed.steps?.accounts).toBeUndefined();
+    expect(parsed.steps?.publish).toBeUndefined();
+
+    const r = buildCreatorOnboardingRoadmap(newCreator, "FREE", parsed);
+    expect(r.steps.find((s) => s.id === "campaign")!.mediaUrl).toBe(
+      "https://cdn.example.com/how.mp4",
+    );
+    expect(r.steps.find((s) => s.id === "accounts")!.mediaUrl).toBeUndefined();
   });
 
   it("an omitted field keeps the code default — overriding is per FIELD, not per step", () => {

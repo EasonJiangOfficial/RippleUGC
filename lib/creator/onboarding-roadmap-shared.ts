@@ -127,6 +127,11 @@ export interface CreatorOnboardingStep {
    * Absent ⇒ required, so every other step is unchanged.
    */
   optional?: boolean;
+  /**
+   * Optional instructional media an admin attached (video, file, or link).
+   * Absent on an untouched deployment. http(s) only.
+   */
+  mediaUrl?: string;
 }
 
 export interface CreatorOnboardingRoadmap {
@@ -975,6 +980,7 @@ function applyCreatorRoadmapOverrides(
       ...(o.title ? { title: o.title } : {}),
       ...(o.description ? { description: o.description } : {}),
       ...(o.href ? { href: o.href } : {}),
+      ...(o.mediaUrl ? { mediaUrl: o.mediaUrl } : {}),
       ...toggles,
     };
   });

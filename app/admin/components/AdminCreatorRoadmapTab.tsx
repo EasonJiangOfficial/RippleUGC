@@ -59,6 +59,7 @@ import {
   CREATOR_ROADMAP_TITLE_MAX,
   isSafeRoadmapHref,
   parseCreatorRoadmapOverrides,
+  isSafeRoadmapMediaUrl,
   type CreatorRoadmapOverrides,
   type CreatorRoadmapStepOverride,
 } from "@/lib/creator/onboarding-roadmap-overrides";
@@ -90,7 +91,7 @@ function StatusDot({ tone, children }: { tone: string; children: React.ReactNode
   );
 }
 
-type StepTextField = "title" | "description" | "href";
+type StepTextField = "title" | "description" | "href" | "mediaUrl";
 
 /** Immutably set one field of one step's override, or DELETE it when cleared. */
 function withStepField(
@@ -463,6 +464,8 @@ export default function AdminCreatorRoadmapTab() {
           const hidden = override.hidden === true && toggleable;
           const optional = override.optional === true && toggleable;
           const hrefBad = override.href !== undefined && !isSafeRoadmapHref(override.href);
+          const mediaBad =
+            override.mediaUrl !== undefined && !isSafeRoadmapMediaUrl(override.mediaUrl);
           // What the row actually SHOWS. The move buttons name this and not the
           // code default, so a screen reader hears the same step the eye sees.
           const shown = override.title ?? step.title;
@@ -565,6 +568,24 @@ export default function AdminCreatorRoadmapTab() {
                       }
                       onChange={setField}
                       onReset={() => setDraft((d) => withStepField(d, step.id, "href", undefined))}
+                    />
+                    <FieldRow
+                      label="Media"
+                      id={step.id}
+                      field="mediaUrl"
+                      value={override.mediaUrl ?? ""}
+                      codeDefault=""
+                      overridden={override.mediaUrl !== undefined}
+                      maxLength={512}
+                      error={
+                        mediaBad
+                          ? "Use a full http(s) link to a video, file, or page"
+                          : null
+                      }
+                      onChange={setField}
+                      onReset={() =>
+                        setDraft((d) => withStepField(d, step.id, "mediaUrl", undefined))
+                      }
                     />
 
                     {toggleable ? (

@@ -180,6 +180,9 @@ export function CreatorOnboardingRoadmapCard({
                 {!step.completed && !compact && (
                   <p className="text-xs text-themed-muted">{step.description}</p>
                 )}
+                {!compact && step.mediaUrl && (
+                  <RoadmapStepMedia url={step.mediaUrl} title={step.title} />
+                )}
               </div>
               {/* ⛔ TOMBSTONE: this briefly gave an `optional` step its own
                   permanent "Join" link, because a permanently-optional step is
@@ -232,5 +235,60 @@ export function CreatorOnboardingRoadmapCard({
         </Link>
       )}
     </div>
+  );
+}
+
+function mediaKind(url: string): "video" | "image" | "link" {
+  try {
+    const parsed = new URL(url);
+    const host = parsed.hostname.replace(/^www\./, "");
+    if (host === "youtube.com" || host === "youtu.be" || host === "vimeo.com") {
+      return "video";
+    }
+    const path = parsed.pathname.toLowerCase();
+    if (/\.(mp4|webm|mov)$/.test(path)) return "video";
+    if (/\.(png|jpe?g|webp|gif)$/.test(path)) return "image";
+  } catch {
+    return "link";
+  }
+  return "link";
+}
+
+function RoadmapStepMedia({ url, title }: { url: string; title: string }) {
+  const kind = mediaKind(url);
+  if (kind === "image") {
+    return (
+      // eslint-disable-next-line @next/next/no-img-element
+      <img
+        src={url}
+        alt=""
+        data-testid="roadmap-step-media"
+        className="mt-2 max-h-40 w-full rounded-lg object-cover"
+      />
+    );
+  }
+  if (kind === "video") {
+    return (
+      <video
+        src={url}
+        controls
+        preload="metadata"
+        data-testid="roadmap-step-media"
+        className="mt-2 max-h-40 w-full rounded-lg"
+      >
+        Watch {title}
+      </video>
+    );
+  }
+  return (
+    <a
+      href={url}
+      target="_blank"
+      rel="noopener noreferrer"
+      data-testid="roadmap-step-media"
+      className="mt-1 inline-block text-xs font-medium text-[var(--color-primary)] hover:opacity-80"
+    >
+      Open media
+    </a>
   );
 }

@@ -21,8 +21,8 @@
  *
  * So the split this module implements is:
  *
- *   EDITABLE (content)         title, description, href, order, and — for the
- *                              steps that gate no route — optional/hidden.
+ *   EDITABLE (content)         title, description, href, mediaUrl, order, and
+ *                              — for the steps that gate no route — optional/hidden.
  *   NOT EDITABLE (behaviour)   every `completed` predicate, and `NAV_RULES`.
  *   NOT CREATABLE              nothing. There is no "add step". A new step
  *                              would have no predicate, so it could never
@@ -82,6 +82,11 @@ export interface CreatorRoadmapStepOverride {
   description?: string;
   /** The step's CTA destination. See `isSafeRoadmapHref` for what is accepted. */
   href?: string;
+  /**
+   * Optional instructional media (video, file, or link) shown on /roadmap.
+   * http(s) only — never an in-app path, never javascript:/data:.
+   */
+  mediaUrl?: string;
   /**
    * Show the step but stop enforcing it. `true` ONLY — see the module header.
    * Ignored entirely for a step named in `NAV_RULES`.
@@ -149,6 +154,25 @@ export function isSafeRoadmapHref(raw: unknown): raw is string {
   return parsed.protocol === "https:" || parsed.protocol === "http:";
 }
 
+/**
+ * Media is shown as an embed or a download link. Only absolute http(s) is
+ * accepted — an in-app path would render as a broken video, and javascript:/
+ * data: are the same XSS surface `isSafeRoadmapHref` already refuses.
+ */
+export function isSafeRoadmapMediaUrl(raw: unknown): raw is string {
+  if (typeof raw !== "string") return false;
+  const v = raw.trim();
+  if (v.length === 0 || v.length > CREATOR_ROADMAP_HREF_MAX) return false;
+  if (v.startsWith("/") || v.startsWith("//")) return false;
+  let parsed: URL;
+  try {
+    parsed = new URL(v);
+  } catch {
+    return false;
+  }
+  return parsed.protocol === "https:" || parsed.protocol === "http:";
+}
+
 /** Trim, cap, and refuse an empty result — an empty string is a reset, not copy. */
 function text(raw: unknown, max: number): string | undefined {
   if (typeof raw !== "string") return undefined;
@@ -198,6 +222,7 @@ export function parseCreatorRoadmapOverrides(raw: unknown): CreatorRoadmapOverri
       const description = text(v.description, CREATOR_ROADMAP_DESCRIPTION_MAX);
       if (description) step.description = description;
       if (isSafeRoadmapHref(v.href)) step.href = (v.href as string).trim();
+      if (isSafeRoadmapMediaUrl(v.mediaUrl)) step.mediaUrl = (v.mediaUrl as string).trim();
       const optional = onlyTrue(v.optional);
       if (optional) step.optional = optional;
       const hidden = onlyTrue(v.hidden);
