@@ -3553,8 +3553,9 @@ enum ProgressLogVisibility {
 /// the same day to "remind whoever set the reminder to check in on them").
 ///
 /// NOT a creator-facing notification. Nothing here is ever shown to the creator
-/// it is about, and nothing here enqueues an email or an inbox row — it surfaces
-/// ONLY on the dashboard of the manager who WROTE it.
+/// it is about. The TEAM (org account + OWNER/MANAGER seats) is emailed on
+/// `dueOn` by worker/creator-reminder-emails.ts; the creator never is.
+/// In-app it surfaces on every org-authority dashboard, not only the author.
 /// See lib/org/creator-reminders.ts.
 ///
 /// TWO KEYS, TWO DIFFERENT JOBS — both are load-bearing:

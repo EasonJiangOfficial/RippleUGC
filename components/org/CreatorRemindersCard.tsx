@@ -190,7 +190,7 @@ export function CreatorRemindersCard({
       </div>
       <p className="mb-4 text-sm text-themed-muted">
         Notes to check in on this person, on a date you choose. They show up on
-        your team&apos;s dashboard on the day.{" "}
+        your team&apos;s dashboard on the day, and the team gets an email.{" "}
         <span className="font-medium">
           Everyone on your team sees these — the creator never does.
         </span>
