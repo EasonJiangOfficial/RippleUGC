@@ -24,7 +24,7 @@ function canonicalValues(over: Partial<Record<string, string>> = {}): string[] {
 }
 
 function liveWithEmailAt(index: number, extra = 1): string[] {
-  const live = [...CANONICAL];
+  const live: string[] = [...CANONICAL];
   for (let i = 0; i < extra; i += 1) live.splice(index, 0, "creator_email");
   return live;
 }

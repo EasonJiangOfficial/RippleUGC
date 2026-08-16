@@ -164,7 +164,7 @@ export function MemberDashboardVisibilityCard({
             className="rounded-lg border border-themed bg-[var(--surface-secondary)] px-3 py-2 text-xs text-themed-muted"
           >
             Your creators reach you through a campaign, which has its own
-            leaderboard — there is no member view into a brand yet. These
+            leaderboard. There is no member view into a brand yet. These
             settings save, but they take effect only on a community.
           </p>
         )}
@@ -193,7 +193,7 @@ export function MemberDashboardVisibilityCard({
           tone="blue"
           testId="show-member-community-analytics-toggle"
           label="Show community analytics to team members"
-          description="Team members see community-wide totals, trend charts, and the ranked peer leaderboard on the community page. Turning this off hides all of that — a team member's OWN rank ('You're #N of M') always still shows. Enforced server-side, not just hidden."
+          description="Team members see community-wide totals, trend charts, and the ranked peer leaderboard on the community page. Turning this off hides all of that. A team member's OWN rank ('You're #N of M') always still shows. Enforced server-side, not just hidden."
         />
 
         {embedded && (

@@ -81,6 +81,7 @@ describe("6th video — canCreatePost is the server backstop", () => {
     const result = await canCreatePost("u_trial");
 
     expect(result.allowed).toBe(false);
+    if (result.allowed) throw new Error("unreachable");
     expect(result.reason).toMatch(/posted all 5 videos in your free trial/i);
     expect(result.reason).not.toMatch(/ended|expired|days?/i);
   });
@@ -101,6 +102,7 @@ describe("6th video — canCreatePost is the server backstop", () => {
     const result = await canCreatePost("u_trial");
 
     expect(result.allowed).toBe(false);
+    if (result.allowed) throw new Error("unreachable");
     expect(result.reason).toMatch(/posted all 5 videos/i);
   });
 });

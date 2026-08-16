@@ -178,7 +178,8 @@ export function MemberBlocksSettingsCard({
           </p>
         )}
 
-        {MEMBER_BLOCKS.map((block) => (
+        {MEMBER_BLOCKS.map((block) =>
+          block.surfaces && !block.surfaces.includes("member") ? null : (
           <Toggle
             key={block.key}
             checked={!hidden.has(block.key)}
@@ -196,7 +197,8 @@ export function MemberBlocksSettingsCard({
             label={block.label}
             description={block.description}
           />
-        ))}
+          ),
+        )}
 
         <div className="pt-1">
           <Button

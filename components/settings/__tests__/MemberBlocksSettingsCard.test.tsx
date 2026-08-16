@@ -9,7 +9,7 @@
  * currently-hidden set back.
  *
  * DERIVED from lib/org/member-blocks.ts throughout — every loop is over
- * MEMBER_BLOCKS, so a block added there without a toggle here fails these tests
+ * MEMBER_SURFACE_BLOCKS, so a block added there without a toggle here fails these tests
  * rather than shipping a key the settings UI cannot produce.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
@@ -26,7 +26,7 @@ vi.mock("@/lib/toast-context", () => ({
 }));
 
 import { MemberBlocksSettingsCard } from "@/components/settings/MemberBlocksSettingsCard";
-import { MEMBER_BLOCKS } from "@/lib/org/member-blocks";
+import { MEMBER_SURFACE_BLOCKS } from "@/lib/org/member-blocks";
 
 const fetchMock = vi.fn();
 const patchBodies: Record<string, unknown>[] = [];
@@ -60,15 +60,15 @@ describe("MemberBlocksSettingsCard · hydration", () => {
     stubFetch({ hiddenMemberBlocks: [] });
     render(<MemberBlocksSettingsCard endpoint="/api/community/settings" />);
     await waitFor(() => expect(fetchMock).toHaveBeenCalled());
-    expect(MEMBER_BLOCKS.length).toBeGreaterThan(0);
-    for (const block of MEMBER_BLOCKS) {
+    expect(MEMBER_SURFACE_BLOCKS.length).toBeGreaterThan(0);
+    for (const block of MEMBER_SURFACE_BLOCKS) {
       const toggle = await screen.findByTestId(`member-block-${block.key}-toggle`);
       expect(toggle.getAttribute("aria-checked")).toBe("true");
     }
   });
 
   it("a stored hidden key renders its toggle UNCHECKED (inverse of the array)", async () => {
-    const first = MEMBER_BLOCKS[0];
+    const first = MEMBER_SURFACE_BLOCKS[0];
     stubFetch({ hiddenMemberBlocks: [first.key] });
     render(<MemberBlocksSettingsCard endpoint="/api/community/settings" />);
     await waitFor(async () =>
@@ -78,7 +78,7 @@ describe("MemberBlocksSettingsCard · hydration", () => {
         ),
       ).toBe("false"),
     );
-    for (const block of MEMBER_BLOCKS.slice(1)) {
+    for (const block of MEMBER_SURFACE_BLOCKS.slice(1)) {
       expect(
         screen.getByTestId(`member-block-${block.key}-toggle`).getAttribute("aria-checked"),
       ).toBe("true");
@@ -89,7 +89,7 @@ describe("MemberBlocksSettingsCard · hydration", () => {
     stubFetch({ hiddenMemberBlocks: ["retiredBlock"] });
     render(<MemberBlocksSettingsCard endpoint="/api/community/settings" />);
     await waitFor(() => expect(fetchMock).toHaveBeenCalled());
-    for (const block of MEMBER_BLOCKS) {
+    for (const block of MEMBER_SURFACE_BLOCKS) {
       expect(
         (await screen.findByTestId(`member-block-${block.key}-toggle`)).getAttribute(
           "aria-checked",
@@ -101,7 +101,7 @@ describe("MemberBlocksSettingsCard · hydration", () => {
 
 describe("MemberBlocksSettingsCard · save", () => {
   it("switching a block OFF PATCHes exactly that key in hiddenMemberBlocks", async () => {
-    const target = MEMBER_BLOCKS[0];
+    const target = MEMBER_SURFACE_BLOCKS[0];
     stubFetch({ hiddenMemberBlocks: [] });
     render(<MemberBlocksSettingsCard endpoint="/api/community/settings" />);
     const toggle = await screen.findByTestId(`member-block-${target.key}-toggle`);
@@ -114,7 +114,7 @@ describe("MemberBlocksSettingsCard · save", () => {
   it("hides NOTHING by default — an untouched save writes an empty array", async () => {
     stubFetch({ hiddenMemberBlocks: [] });
     render(<MemberBlocksSettingsCard endpoint="/api/community/settings" />);
-    await screen.findByTestId(`member-block-${MEMBER_BLOCKS[0].key}-toggle`);
+    await screen.findByTestId(`member-block-${MEMBER_SURFACE_BLOCKS[0].key}-toggle`);
     fireEvent.click(screen.getByRole("button", { name: /save member blocks/i }));
     await waitFor(() => expect(patchBodies.length).toBe(1));
     expect(patchBodies[0]).toEqual({ hiddenMemberBlocks: [] });
@@ -123,7 +123,7 @@ describe("MemberBlocksSettingsCard · save", () => {
   it("never PATCHes any field but hiddenMemberBlocks (no coarse-flag stomping)", async () => {
     stubFetch({ hiddenMemberBlocks: [], showMemberCommunityAnalytics: false });
     render(<MemberBlocksSettingsCard endpoint="/api/community/settings" />);
-    await screen.findByTestId(`member-block-${MEMBER_BLOCKS[0].key}-toggle`);
+    await screen.findByTestId(`member-block-${MEMBER_SURFACE_BLOCKS[0].key}-toggle`);
     fireEvent.click(screen.getByRole("button", { name: /save member blocks/i }));
     await waitFor(() => expect(patchBodies.length).toBe(1));
     expect(Object.keys(patchBodies[0])).toEqual(["hiddenMemberBlocks"]);
@@ -142,14 +142,14 @@ describe("MemberBlocksSettingsCard · the master toggle is disclosed, not duplic
   it("no note when the master is ON (the per-block list is fully in charge)", async () => {
     stubFetch({ hiddenMemberBlocks: [], showMemberCommunityAnalytics: true });
     render(<MemberBlocksSettingsCard endpoint="/api/community/settings" />);
-    await screen.findByTestId(`member-block-${MEMBER_BLOCKS[0].key}-toggle`);
+    await screen.findByTestId(`member-block-${MEMBER_SURFACE_BLOCKS[0].key}-toggle`);
     expect(screen.queryByTestId("member-blocks-master-off-note")).toBeNull();
   });
 
   it("does NOT render a second 'show community analytics' switch", async () => {
     stubFetch({ hiddenMemberBlocks: [] });
     render(<MemberBlocksSettingsCard endpoint="/api/community/settings" />);
-    await screen.findByTestId(`member-block-${MEMBER_BLOCKS[0].key}-toggle`);
+    await screen.findByTestId(`member-block-${MEMBER_SURFACE_BLOCKS[0].key}-toggle`);
     // The coarse master keeps its ONE home on MemberDashboardVisibilityCard.
     expect(
       screen.queryByTestId("show-member-community-analytics-toggle"),
@@ -167,7 +167,7 @@ describe("MemberBlocksSettingsCard · brand honesty + owner-only", () => {
   it("the COMMUNITY mount shows no such note (the blocks do act on it)", async () => {
     stubFetch({ hiddenMemberBlocks: [] });
     render(<MemberBlocksSettingsCard endpoint="/api/community/settings" />);
-    await screen.findByTestId(`member-block-${MEMBER_BLOCKS[0].key}-toggle`);
+    await screen.findByTestId(`member-block-${MEMBER_SURFACE_BLOCKS[0].key}-toggle`);
     expect(screen.queryByTestId("member-blocks-inert-note")).toBeNull();
   });
 
@@ -175,7 +175,7 @@ describe("MemberBlocksSettingsCard · brand honesty + owner-only", () => {
     stubFetch({ hiddenMemberBlocks: [] });
     render(<MemberBlocksSettingsCard endpoint="/api/community/settings" disabled />);
     const toggle = await screen.findByTestId(
-      `member-block-${MEMBER_BLOCKS[0].key}-toggle`,
+      `member-block-${MEMBER_SURFACE_BLOCKS[0].key}-toggle`,
     );
     fireEvent.click(toggle);
     expect(toggle.getAttribute("aria-checked")).toBe("true");
@@ -191,7 +191,7 @@ describe("MemberBlocksSettingsCard · NO money toggle can be offered", () => {
     const { container } = render(
       <MemberBlocksSettingsCard endpoint="/api/community/settings" />,
     );
-    await screen.findByTestId(`member-block-${MEMBER_BLOCKS[0].key}-toggle`);
+    await screen.findByTestId(`member-block-${MEMBER_SURFACE_BLOCKS[0].key}-toggle`);
     const text = (container.textContent ?? "").toLowerCase();
     for (const term of ["earning", "payout", "revenue", "$"]) {
       expect(text.includes(term), `"${term}" surfaced in the block card`).toBe(

@@ -238,6 +238,11 @@ export const ANALYTICS_MASTER_BLOCK_KEYS: ReadonlySet<MemberBlockKey> = new Set(
   MEMBER_BLOCKS.filter((b) => b.coveredByAnalyticsMaster).map((b) => b.key),
 );
 
+/** Blocks a member can actually see. Leader-only cards stay off this list. */
+export const MEMBER_SURFACE_BLOCKS: readonly MemberBlock[] = MEMBER_BLOCKS.filter(
+  (block) => !block.surfaces || block.surfaces.includes("member"),
+);
+
 /** Top-level toggles on the Creators tab (children nest under their parent). */
 export const TOP_LEVEL_MEMBER_BLOCKS: readonly MemberBlock[] = MEMBER_BLOCKS.filter(
   (block) => !block.parent,
