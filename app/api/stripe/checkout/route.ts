@@ -27,6 +27,44 @@ const schema = z.object({
   interval: z.enum(["monthly", "yearly"]),
 });
 
+function moneyDownRefusal(): NextResponse {
+  return NextResponse.json(
+    {
+      error:
+        "Changing to a smaller plan happens in billing, so you can see the new price and when it starts.",
+      nextHref: "/billing",
+    },
+    { status: 409 },
+  );
+}
+
+/** Current yearly price ids. Empty env ids never match (see planForPriceId). */
+function isKnownYearlyPriceId(priceId: string | null | undefined): boolean {
+  if (!priceId) return false;
+  // Optional: checkout-route tests mock PLANS without LITE. A missing tier
+  // must not 500 a live PRO/MAX upgrade.
+  const yearlyIds = [
+    PLANS.LITE?.yearlyPriceId,
+    PLANS.PRO?.yearlyPriceId,
+    PLANS.MAX?.yearlyPriceId,
+  ];
+  return yearlyIds.includes(priceId);
+}
+
+function isYearlyCommitment(user: {
+  stripePriceInterval: string | null;
+  stripePriceId: string | null;
+}): boolean {
+  return user.stripePriceInterval === "year" || isKnownYearlyPriceId(user.stripePriceId);
+}
+
+function liveItemIsYearly(price: { id?: string; recurring?: { interval?: string } | null } | string | null | undefined): boolean {
+  if (!price || typeof price === "string") {
+    return typeof price === "string" && isKnownYearlyPriceId(price);
+  }
+  return price.recurring?.interval === "year" || isKnownYearlyPriceId(price.id);
+}
+
 export async function POST(req: NextRequest) {
   const { userId, error } = await requireSession();
   if (error) return error;
@@ -108,20 +146,14 @@ export async function POST(req: NextRequest) {
       : 0;
   const targetRank = SELF_SERVE_TIER_RANK[parsed.data.tier];
   const steppingDownTier = currentRank > targetRank;
+  // Interval shrink is money DOWN even when the tier goes UP. /pricing lets a
+  // yearly PRO subscriber toggle monthly and click Max; gating only on
+  // `currentRank === targetRank` used to swap that in place and eat the year.
   const shorteningCommitment =
-    currentRank === targetRank &&
-    user.stripePriceInterval === "year" &&
-    parsed.data.interval === "monthly";
+    isYearlyCommitment(user) && parsed.data.interval === "monthly";
 
   if (hasLiveSubscription && (steppingDownTier || shorteningCommitment)) {
-    return NextResponse.json(
-      {
-        error:
-          "Changing to a smaller plan happens in billing, so you can see the new price and when it starts.",
-        nextHref: "/billing",
-      },
-      { status: 409 },
-    );
+    return moneyDownRefusal();
   }
 
   // Price IDs come from env. A missing/empty id means this runtime isn't
@@ -194,6 +226,16 @@ export async function POST(req: NextRequest) {
           return NextResponse.json({
             url: `${process.env.NEXTAUTH_URL}/dashboard?upgraded=true`,
           });
+        }
+
+        // Live Stripe is the source of truth when the DB interval column is
+        // null or stale (it was added later). A yearly item must not be
+        // swapped to monthly here — that is the portal's job.
+        if (
+          parsed.data.interval === "monthly" &&
+          liveItemIsYearly(existingItem.price)
+        ) {
+          return moneyDownRefusal();
         }
 
         // Idempotency: collapse a double-submit / network-retry of THIS SAME

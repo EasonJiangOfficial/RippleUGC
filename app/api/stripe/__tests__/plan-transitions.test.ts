@@ -214,6 +214,70 @@ describe("same-tier interval change (P2 — was structurally unreachable)", () =
     expect(mockSubscriptionUpdate).not.toHaveBeenCalled();
   });
 
+  it("PRO yearly → MAX monthly is still money DOWN (interval), so it is routed to /billing", async () => {
+    // /pricing defaults to yearly but the toggle can send monthly. The old
+    // guard only fired when tier AND interval both shrank, so a yearly PRO
+    // subscriber clicking Max on the monthly toggle was swapped in place
+    // with create_prorations and lost the rest of the year.
+    subscriber("PRO", "price_pro_year");
+
+    const res = await POST(req({ tier: "MAX", interval: "monthly" }));
+    const body = await res.json();
+
+    expect(res.status).toBe(409);
+    expect(body.nextHref).toBe("/billing");
+    expect(mockSubscriptionUpdate).not.toHaveBeenCalled();
+    expect(mockCheckoutCreate).not.toHaveBeenCalled();
+  });
+
+  it("PRO yearly → MAX yearly is money UP, so it still swaps in place", async () => {
+    subscriber("PRO", "price_pro_year");
+    mockSubscriptionUpdate.mockResolvedValue({
+      id: "sub_1",
+      cancel_at: null,
+      items: { data: [{ id: "si_1", price: { id: "price_max_year" } }] },
+    });
+
+    const res = await POST(req({ tier: "MAX", interval: "yearly" }));
+
+    expect(res.status).toBe(200);
+    expect(mockSubscriptionUpdate).toHaveBeenCalled();
+    expect(mockCheckoutCreate).not.toHaveBeenCalled();
+  });
+
+  it("a yearly subscriber whose stripePriceInterval column is null still cannot shorten", async () => {
+    // The interval column was added later. A live yearly sub with a null
+    // column used to skip the DB guard and fall through to in-place update.
+    mockUserFindUnique.mockResolvedValue({
+      id: "u1",
+      email: "payer@example.com",
+      plan: "PRO",
+      stripeCustomerId: "cus_1",
+      stripeSubscriptionId: "sub_1",
+      stripePriceId: "price_pro_year",
+      stripePriceInterval: null,
+    });
+    mockSubscriptionRetrieve.mockResolvedValue({
+      id: "sub_1",
+      status: "active",
+      items: {
+        data: [
+          {
+            id: "si_1",
+            price: { id: "price_pro_year", recurring: { interval: "year" } },
+          },
+        ],
+      },
+    });
+
+    const res = await POST(req({ tier: "PRO", interval: "monthly" }));
+    const body = await res.json();
+
+    expect(res.status).toBe(409);
+    expect(body.nextHref).toBe("/billing");
+    expect(mockSubscriptionUpdate).not.toHaveBeenCalled();
+  });
+
   it("still 409s the genuine no-op: same tier, same price, live subscription", async () => {
     subscriber("PRO", "price_pro_month");
 

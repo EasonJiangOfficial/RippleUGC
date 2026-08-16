@@ -187,6 +187,15 @@ describe("the page tells a customer where they stand", () => {
     expect(actionProps().upgradeInterval).toBe("yearly");
   });
 
+  it("a live subscriber with a missing interval is upgraded as yearly, never shortened to monthly", async () => {
+    mockUserFindUnique.mockResolvedValue(
+      user({ stripePriceInterval: null, stripePriceAmountCents: null }),
+    );
+    await renderPage();
+    expect(actionProps().upgradeInterval).toBe("yearly");
+    expect(actionProps().yearlySwitch).toBeNull();
+  });
+
   it("never shows a trial countdown — the trial is five videos, not a date", async () => {
     mockUserFindUnique.mockResolvedValue(
       user({
