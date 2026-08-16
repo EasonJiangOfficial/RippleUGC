@@ -224,3 +224,31 @@ describe("worker/index.ts new-row ingest — the folder's rail default", () => {
     ).toBe(false);
   });
 });
+
+describe("worker/index.ts fillPlannedSlot — source sentinel", () => {
+  function fillBody(): string {
+    const src = stripComments(
+      fs.readFileSync(path.resolve(__dirname, "..", "index.ts"), "utf8"),
+    );
+    const start = src.indexOf("async function fillPlannedSlot(");
+    expect(start, "fillPlannedSlot was renamed or removed").toBeGreaterThan(-1);
+    const end = src.indexOf("\n}\n", start);
+    expect(end, "could not find the end of fillPlannedSlot").toBeGreaterThan(start);
+    return src.slice(start, end);
+  }
+
+  it("stamps premiumRail from the campaign fulfilment on the claimed row", () => {
+    const body = fillBody();
+    expect(
+      /premiumRail:\s*folder\.campaign\.fulfilment === CAMPAIGN_FULFILMENT\.BOOSTED/.test(
+        body,
+      ),
+      "fill must overwrite the claimed row's leftover premiumRail from Campaign.fulfilment, " +
+        "or a leftover-false row on a boosted campaign skips the 3-hour freeze and delete refund",
+    ).toBe(true);
+    expect(
+      /folder\.premiumRail/.test(body),
+      "fill must not honour leftover folder.premiumRail",
+    ).toBe(false);
+  });
+});

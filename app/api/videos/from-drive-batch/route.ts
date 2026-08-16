@@ -32,6 +32,7 @@ import { assertCreatorScopedCampaign } from "@/lib/campaigns/creator-scope";
 import { syncReviewLinkForPostSafe } from "@/lib/review-link/auto-mint";
 import { INITIAL_TOP_SORT_ORDER } from "@/lib/planner/sort-order";
 import { resolveDriveAutoCaption } from "@/lib/drive/auto-caption";
+import { CAMPAIGN_FULFILMENT } from "@/lib/plan/boosted-campaigns";
 
 const MAX_SIZE = 500 * 1024 * 1024; // 500 MB
 
@@ -48,13 +49,9 @@ const MAX_SCHEDULE_HORIZON_MS = 365 * 24 * 60 * 60 * 1000; // 1 year
 const fileSchema = z.object({
   driveFileId: z.string().regex(/^[a-zA-Z0-9_-]{10,80}$/, "Invalid Drive file ID"),
   filename: z.string().min(1),
-  // ⛳ `[Tutorial] ` IS A SYSTEM-OWNED PREFIX HERE TOO (2026-08-14). This route
-  // never sets `premiumRail` (only `POST /api/posts`'s composer UI does), so
-  // `isPremiumRailIntent` never charges it despite `DRIVE_BATCH_IMPORT` being
-  // a chargeable origin — no money is at risk here. It could still MINT the
-  // prefix `PATCH /api/posts/[id]`'s tutorial guard and the cleanup janitor
-  // both treat as a fact about the row. Same rule, same message, as every
-  // other door.
+  // ⛳ `[Tutorial] ` IS A SYSTEM-OWNED PREFIX HERE TOO (2026-08-14). Same
+  // rule, same message, as every other door. The rail stamp below is the
+  // campaign's fulfilment, not this caption.
   description: z.string().max(2200).optional().default("").refine(
     (val) => !val.startsWith("[Tutorial] "),
     { message: "Captions cannot start with \"[Tutorial] \" — that prefix is reserved for the onboarding demo." },
@@ -369,6 +366,9 @@ export async function POST(req: NextRequest) {
           name: true,
           requireApproval: true,
           approvalMode: true,
+          // ⛳ THE RAIL IS THE CAMPAIGN. Freeze and delete-refund key off
+          // ScheduledPost.premiumRail, so this import must stamp it here.
+          fulfilment: true,
           brand: { select: { orgType: true } },
           driveWatchFolder: {
             select: { captionMode: true, customCaption: true },
@@ -523,6 +523,10 @@ export async function POST(req: NextRequest) {
           sortOrder: INITIAL_TOP_SORT_ORDER + fileIndex,
           ...(file.hashtags ? { hashtags: file.hashtags } : {}),
           campaignId: file.campaignId,
+          // ⛳ STAMP THE RAIL FROM THE CAMPAIGN (worker new-row shape).
+          // This route used to leave the column at the false default, so a
+          // boosted import skipped the 3-hour freeze and delete refund.
+          premiumRail: campaign.fulfilment === CAMPAIGN_FULFILMENT.BOOSTED,
           // Inc 9: a VA-grid-managed import occupies a VA slot → flag it so the
           // narrowed partial slot-unique index constrains it. Non-managed Drive
           // imports keep the raw time and stay unflagged (free to collide).
@@ -583,6 +587,8 @@ export async function POST(req: NextRequest) {
             hasVideo: true,
             hasTargets: accounts.length > 0,
             willPublish: !needsApproval,
+            premiumRail: campaign.fulfilment === CAMPAIGN_FULFILMENT.BOOSTED,
+            campaignBoosted: campaign.fulfilment === CAMPAIGN_FULFILMENT.BOOSTED,
             tx: db,
             plan: requestEffectivePlan,
           },
@@ -718,6 +724,8 @@ export async function POST(req: NextRequest) {
             // previously omitted, which let the promotion seam and the
             // destination each reload it. See `requestEffectivePlan`.
             plan: requestEffectivePlan,
+            premiumRail: campaign.fulfilment === CAMPAIGN_FULFILMENT.BOOSTED,
+            campaignBoosted: campaign.fulfilment === CAMPAIGN_FULFILMENT.BOOSTED,
           },
           // TOMBSTONE (2026-08-08): the Next.js-coupled `afterEnqueue` tail
           // used to schedule the VA warmup reminders and mint the PRE/POST

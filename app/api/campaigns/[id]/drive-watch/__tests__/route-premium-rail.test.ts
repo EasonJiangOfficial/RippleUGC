@@ -1,39 +1,11 @@
 /**
- * PATCH /api/campaigns/[id]/drive-watch — the folder's RAIL choice.
+ * Drive-watch no longer accepts or persists folder premiumRail.
  *
- * Owner, 2026-08-14: *"For Google Drive I should be able to choose whether post
- * should be posted normally or boosted depending on the campaign status,
- * boosted or normal"*, with boosted the default on a boosted campaign.
- *
- * `DriveWatchFolder.premiumRail` is NULLABLE WITH NO DEFAULT and carries THREE
- * states — `null` "never chose, follow the campaign", `false` "chose normal",
- * `true` "chose boosted" — so the wire format has to be able to express all
- * three, and a PATCH that omits the field must not disturb the stored one.
- *
- * ═══ WHY THIS ROUTE DOES **NOT** CHECK `Campaign.fulfilment` ════════════════
- * It looks like a missing authorisation check, and it is not one. The route
- * stores an INTENT; the rail is decided later, in exactly one place
- * (`resolvePublishDestination` → `resolvePublishRouting`), which re-reads plan
- * eligibility, Sheet availability AND campaign fulfilment at the moment the
- * post is actually dispatched.
- *
- * A gate here would be WORSE than redundant, for two independent reasons:
- *   1. It would be a SECOND place the boosted rule lives, and this repo has
- *      been burned repeatedly by exactly that (the edit gate at two call sites
- *      that disagreed; the trial meter with two counters and two windows).
- *   2. It would be WRONG ACROSS TIME. A campaign can be boosted and un-boosted
- *      long after the folder is configured. Refusing the write would let a
- *      creator's stored preference be destroyed by a temporary campaign state,
- *      and permitting it would still prove nothing about the state at publish
- *      time. Only the dispatch-time read is authoritative.
- *
- * The last case below PINS that downgrade for real, so someone reading the
- * route in isolation and "helpfully" adding a fulfilment gate has to delete a
- * passing test that explains why not.
+ * Campaign owns the rail. Leftover folder `false` is ignored by the worker
+ * on new rows. This route used to be a second switch; that switch is dead.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { NextRequest } from "next/server";
-import { resolvePublishRouting } from "@/lib/plan/publish-routing";
 
 const { requireProUserMock, prismaMock, verifyDriveFoldersMock } = vi.hoisted(
   () => ({
@@ -62,7 +34,7 @@ vi.mock("@/lib/drive/watch-folder-validation", async (importOriginal) => {
   return { ...actual, verifyDriveFolders: verifyDriveFoldersMock };
 });
 
-import { PATCH } from "@/app/api/campaigns/[id]/drive-watch/route";
+import { POST, PATCH } from "@/app/api/campaigns/[id]/drive-watch/route";
 
 const USER_ID = "user-1";
 const CAMPAIGN_ID = "camp-1";
@@ -73,6 +45,17 @@ function patchReq(body: unknown): NextRequest {
     `http://localhost/api/campaigns/${CAMPAIGN_ID}/drive-watch`,
     {
       method: "PATCH",
+      body: JSON.stringify(body),
+      headers: { "Content-Type": "application/json" },
+    },
+  );
+}
+
+function postReq(body: unknown): NextRequest {
+  return new NextRequest(
+    `http://localhost/api/campaigns/${CAMPAIGN_ID}/drive-watch`,
+    {
+      method: "POST",
       body: JSON.stringify(body),
       headers: { "Content-Type": "application/json" },
     },
@@ -97,7 +80,7 @@ function row(overrides: Record<string, unknown> = {}) {
     customTimes: null,
     timezone: null,
     autoApprove: true,
-    premiumRail: null,
+    premiumRail: false,
     postToAccountIds: [],
     driveAccessToken: "enc-a",
     driveRefreshToken: "enc-r",
@@ -132,6 +115,9 @@ beforeEach(() => {
   prismaMock.driveWatchFolder.update.mockImplementation(
     async ({ data }: { data: Record<string, unknown> }) => row(data),
   );
+  prismaMock.driveWatchFolder.create.mockImplementation(
+    async ({ data }: { data: Record<string, unknown> }) => row(data),
+  );
   prismaMock.connectedAccount.findMany.mockImplementation(
     async ({ where }: { where: { id: { in: string[] } } }) =>
       where.id.in.map((id) => ({ id, userId: USER_ID })),
@@ -143,96 +129,83 @@ beforeEach(() => {
   });
 });
 
-/** The `data` object the route handed prisma, or null if it never wrote. */
-function writtenData(): Record<string, unknown> | null {
+function patchWritten(): Record<string, unknown> | null {
   const call = prismaMock.driveWatchFolder.update.mock.calls[0];
   return call ? (call[0] as { data: Record<string, unknown> }).data : null;
 }
 
-describe("PATCH drive-watch — premiumRail persistence", () => {
-  it("persists an explicit boosted choice", async () => {
-    const res = await PATCH(patchReq({ premiumRail: true }), { params });
+function postWritten(): Record<string, unknown> | null {
+  const create = prismaMock.driveWatchFolder.create.mock.calls[0];
+  if (create) return (create[0] as { data: Record<string, unknown> }).data;
+  const update = prismaMock.driveWatchFolder.update.mock.calls[0];
+  return update ? (update[0] as { data: Record<string, unknown> }).data : null;
+}
+
+describe("PATCH drive-watch — folder premiumRail is ignored", () => {
+  it("does not persist an explicit boosted choice", async () => {
+    const res = await PATCH(patchReq({ premiumRail: true, autoApprove: false }), {
+      params,
+    });
     expect(res.status).toBe(200);
-    expect(writtenData()).toMatchObject({ premiumRail: true });
+    expect(Object.hasOwn(patchWritten()!, "premiumRail")).toBe(false);
   });
 
-  it("persists an explicit NORMAL choice — false is a decision, not an absence", async () => {
-    const res = await PATCH(patchReq({ premiumRail: false }), { params });
+  it("does not persist leftover false", async () => {
+    const res = await PATCH(patchReq({ premiumRail: false, autoApprove: true }), {
+      params,
+    });
     expect(res.status).toBe(200);
-    expect(writtenData()).toMatchObject({ premiumRail: false });
+    expect(Object.hasOwn(patchWritten()!, "premiumRail")).toBe(false);
   });
 
-  it("persists an explicit null — back to 'follow the campaign'", async () => {
-    const res = await PATCH(patchReq({ premiumRail: null }), { params });
+  it("does not persist an explicit null", async () => {
+    const res = await PATCH(patchReq({ premiumRail: null, autoApprove: true }), {
+      params,
+    });
     expect(res.status).toBe(200);
-    const data = writtenData();
-    expect(data).not.toBeNull();
-    expect(Object.hasOwn(data!, "premiumRail")).toBe(true);
-    expect(data!.premiumRail).toBeNull();
+    expect(Object.hasOwn(patchWritten()!, "premiumRail")).toBe(false);
   });
 
-  it("leaves the stored value alone when the field is omitted", async () => {
-    const res = await PATCH(patchReq({ autoApprove: false }), { params });
+  it("does not 400 a leftover client that still sends the field", async () => {
+    const res = await PATCH(patchReq({ premiumRail: "yes", autoApprove: true }), {
+      params,
+    });
     expect(res.status).toBe(200);
-    expect(Object.hasOwn(writtenData()!, "premiumRail")).toBe(false);
+    expect(prismaMock.driveWatchFolder.update).toHaveBeenCalled();
+    expect(Object.hasOwn(patchWritten()!, "premiumRail")).toBe(false);
   });
 
-  it("rejects a non-boolean", async () => {
-    const res = await PATCH(patchReq({ premiumRail: "yes" }), { params });
-    expect(res.status).toBe(400);
-    expect(prismaMock.driveWatchFolder.update).not.toHaveBeenCalled();
-  });
-
-  it("returns the stored value so the UI can pre-fill the control", async () => {
+  it("does not return folder premiumRail as a writable control", async () => {
     prismaMock.driveWatchFolder.findUnique.mockResolvedValue(
       row({ premiumRail: false }),
     );
-    const res = await PATCH(patchReq({ premiumRail: false }), { params });
+    const res = await PATCH(patchReq({ autoApprove: false }), { params });
     const body = (await res.json()) as { watchFolder?: Record<string, unknown> };
     const shaped = body.watchFolder ?? (body as Record<string, unknown>);
-    expect(Object.hasOwn(shaped, "premiumRail")).toBe(true);
-    expect(shaped.premiumRail).toBe(false);
+    expect(Object.hasOwn(shaped, "premiumRail")).toBe(false);
   });
 });
 
-describe("the rail gate lives DOWNSTREAM, not on this route", () => {
-  it("does not consult Campaign.fulfilment when storing the preference", async () => {
-    await PATCH(patchReq({ premiumRail: true }), { params });
-    // The route reads the campaign for OWNERSHIP only. If someone adds a
-    // fulfilment gate here, it will have to select the column — and that is
-    // the second home for the boosted rule this test exists to prevent.
-    const select = prismaMock.campaign.findFirst.mock.calls
-      .map((c) => (c[0] as { select?: Record<string, unknown> })?.select)
-      .filter(Boolean);
-    for (const s of select) {
-      expect(
-        Object.hasOwn(s!, "fulfilment"),
-        "the drive-watch route must NOT gate on campaign fulfilment — the rail " +
-          "is decided at dispatch time by resolvePublishRouting, which re-reads " +
-          "it. A gate here is a second home for the rule AND is wrong across " +
-          "time, because a campaign can be un-boosted after the folder is saved.",
-      ).toBe(false);
-    }
+describe("POST drive-watch — folder premiumRail is ignored", () => {
+  const createBody = {
+    folderId: "legit-folder-id",
+    folderName: "Client Videos",
+    postToAccountIds: ["acct-1"],
+    premiumRail: false,
+  };
+
+  it("does not persist folder premiumRail on create", async () => {
+    prismaMock.driveWatchFolder.findUnique.mockResolvedValue(null);
+    const res = await POST(postReq(createBody), { params });
+    expect(res.status).toBe(201);
+    expect(Object.hasOwn(postWritten()!, "premiumRail")).toBe(false);
   });
 
-  it("and that downstream gate really does refuse a non-boosted campaign", () => {
-    // The stored `true` above is only ever a REQUEST. This is what makes
-    // storing it without a gate safe.
-    expect(
-      resolvePublishRouting({
-        plan: "PRO",
-        premiumRail: true,
-        premiumRailAvailable: true,
-        campaignBoosted: false,
-      }),
-    ).toBe("AUTO_PUBLISH");
-    expect(
-      resolvePublishRouting({
-        plan: "PRO",
-        premiumRail: true,
-        premiumRailAvailable: true,
-        campaignBoosted: true,
-      }),
-    ).toBe("EXTERNAL_HANDOFF");
+  it("does not persist folder premiumRail on POST upsert", async () => {
+    const res = await POST(postReq({ ...createBody, premiumRail: true }), {
+      params,
+    });
+    expect([200, 201]).toContain(res.status);
+    expect(Object.hasOwn(postWritten()!, "premiumRail")).toBe(false);
   });
 });
