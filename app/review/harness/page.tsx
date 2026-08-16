@@ -12,6 +12,10 @@ export default function HarnessIndex() {
 
   const pages = [
     {
+      href: "/review/harness/design-language",
+      label: "Ripple V2 — living design-language page (Signal · Grid · Klein; ?theme=dark)",
+    },
+    {
       href: "/review/harness/phase-pills",
       label:
         "Planner phase pills — all six states on card + page, both themes (contrast)",
@@ -39,6 +43,38 @@ export default function HarnessIndex() {
     {
       href: "/review/harness/inline-video-player",
       label: "InlineVideoPlayer — preparing / failed / unsupported shells",
+    },
+    {
+      href: "/review/harness/batch-plan?world=source",
+      label: "Batch plan vids — ① source (upload default, Drive a peer)",
+    },
+    {
+      href: "/review/harness/batch-plan?world=plan",
+      label: "Batch plan vids — ② plan, premium mark affordable (total quoted)",
+    },
+    {
+      href: "/review/harness/batch-plan?world=premiumShortfall",
+      label:
+        "Batch plan vids — ② 20 premium rows on a 1-post balance (blocked, total named)",
+    },
+    {
+      href: "/review/harness/batch-plan?world=capped",
+      label: "Batch plan vids — ② the day cap will truncate this batch",
+    },
+    {
+      href: "/review/harness/batch-plan?world=editAssign",
+      label:
+        "Batch plan vids — ② 5 clips assigned for auto editing (total quoted before commit)",
+    },
+    {
+      href: "/review/harness/batch-plan?world=editShortfall",
+      label:
+        "Batch plan vids — ② 4 clips assigned on a 1-edit balance (refused, real total named)",
+    },
+    {
+      href: "/review/harness/batch-plan?world=editGateClosed",
+      label:
+        "Batch plan vids — ② the Discord auto-edit gate is closed (shared notice, no control)",
     },
     {
       href: "/review/harness/account-reconnect-banner",
@@ -127,6 +163,11 @@ export default function HarnessIndex() {
     {
       href: "/review/harness/creator-identity-cards",
       label: "Creator card identity — displayName null vs populated",
+    },
+    {
+      href: "/review/harness/creators-roster-card",
+      label:
+        "Creators roster card + tracker — empty-state noise removed, date joined / days in program",
     },
     {
       href: "/review/harness/campaign-account-status",
@@ -240,6 +281,11 @@ export default function HarnessIndex() {
       label:
         "PlannerSlideout — defect-2 fix: Remove uploaded video actually detaches + clears the review link",
     },
+    {
+      href: "/review/harness/planner-ugc-deal-picker",
+      label:
+        "PlannerSlideout — UGC Deal dropdown: the portalled menu must paint ABOVE the slide-out panel (click it)",
+    },
     // The REAL Auto Poster page against stubbed transport. `?world=` picks the
     // situation and `?tab=` the panel — it was capture-only until now, which
     // made the three owner reversals of 2026-08-02 hard to eyeball by hand.
@@ -258,9 +304,9 @@ export default function HarnessIndex() {
         "Auto Poster — Planner; hover, tap or Enter on a row's date opens the calendar (§4-rev D12)",
     },
     {
-      href: "/review/harness/admin-costs-sorting",
+      href: "/review/harness/discord-connection",
       label:
-        "Admin per-user costs — sortable columns + community/brand filters. Add ?costSort=cost&costDir=asc, or ?costCommunity=Apex Creators / ?costBrand=Northside Studio, to open on that view",
+        "Discord connection card + auto-edit gate — all nine ?discord= outcomes, linked/unlinked/unconfigured, and every blocked-gate reason",
     },
   ];
 
@@ -278,7 +324,7 @@ export default function HarnessIndex() {
           <li key={p.href}>
             <Link
               href={p.href}
-              className="text-sm text-blue-500 hover:text-blue-400 underline"
+              className="text-sm text-[var(--color-primary)] hover:text-[var(--color-primary-hover)] underline"
             >
               {p.label}
             </Link>

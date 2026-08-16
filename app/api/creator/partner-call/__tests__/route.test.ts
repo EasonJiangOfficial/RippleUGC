@@ -292,7 +292,6 @@ describe("DELETE /api/creator/partner-call — the undo", () => {
 
   it("404s a named campaign that is not the session user's", async () => {
     mocks.prisma.campaign.updateMany.mockResolvedValue({ count: 0 });
-    mocks.prisma.campaign.count.mockResolvedValue(0);
     const res = await DELETE(deleteReq({ confirm: "NOT_BOOKED", campaignId: "not-yours" }));
     expect(res.status).toBe(404);
     expect(mocks.prisma.campaign.updateMany).toHaveBeenCalled();

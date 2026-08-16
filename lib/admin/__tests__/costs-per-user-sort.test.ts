@@ -143,23 +143,23 @@ describe("sortCostRows — each key orders by its own axis", () => {
   it("tier — ranked by plan value (ADMIN→FREE), never alphabetically", () => {
     const rows = [
       row({ userId: "free", currentTier: "FREE" }),
-      row({ userId: "ultra", currentTier: "ULTRA" }),
+      row({ userId: "lite", currentTier: "LITE" }),
       row({ userId: "pro", currentTier: "PRO" }),
       row({ userId: "admin", currentTier: "ADMIN" }),
       row({ userId: "max", currentTier: "MAX" }),
     ];
     expect(ids(sortCostRows(rows, "tier", "desc"))).toEqual([
       "admin",
-      "ultra",
       "max",
       "pro",
+      "lite",
       "free",
     ]);
     expect(ids(sortCostRows(rows, "tier", "asc"))).toEqual([
       "free",
+      "lite",
       "pro",
       "max",
-      "ultra",
       "admin",
     ]);
   });
