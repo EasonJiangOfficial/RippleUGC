@@ -57,6 +57,7 @@ import { ChevronDown, Building2, GraduationCap, LayoutDashboard } from "lucide-r
 import { cn } from "@/lib/utils";
 import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
 import { isTodosAndWeeklyGoalsTabHidden } from "@/lib/org/todos-weekly-goals";
+import { isStudentNavTab } from "@/lib/community/student-nav";
 
 type ProgramRelation = "MEMBER" | "OWNER" | "STAFF";
 
@@ -85,24 +86,20 @@ interface ProgramTab {
   label: string;
 }
 
-// Mirrors CommunityMemberTabs' Tab union (components/community/CommunityMemberTabs.tsx).
+// Mirrors the student allowlist (lib/community/student-nav.ts) and
+// CommunityMemberTabs. Members / Roadmap / To-Dos / Weekly Goals are not
+// student links.
 const PROGRAM_TABS: ProgramTab[] = [
-  { tab: "members", label: "Members" },
   { tab: "course", label: "Course" },
-  { tab: "roadmap", label: "Roadmap" },
   { tab: "opportunities", label: "Opportunities" },
-  { tab: "todos", label: "To-Dos" },
-  { tab: "weekly-goals", label: "Weekly Goals" },
+  { tab: "resources", label: "Resources" },
 ];
 
 function visibleTabsFor(program: CreatorProgram): ProgramTab[] {
   return PROGRAM_TABS.filter((t) => {
-    // The org's To-Dos + Weekly Goals MASTER toggle — the SAME one predicate
-    // the member tab bar reads (lib/org/todos-weekly-goals.ts). Without this
-    // the sidebar would keep deep-linking `?tab=todos` / `?tab=weekly-goals` at
-    // a tab bar that no longer has those tabs (the link would just land on
-    // Members) — the entry has to disappear here too. Fail OPEN on an
-    // older/cached payload that omits the field.
+    if (!isStudentNavTab(t.tab)) return false;
+    // Defense in depth: if a todos/weekly-goals id re-enters PROGRAM_TABS,
+    // the org master toggle still drops it.
     if (
       isTodosAndWeeklyGoalsTabHidden(
         t.tab,
@@ -111,11 +108,7 @@ function visibleTabsFor(program: CreatorProgram): ProgramTab[] {
     ) {
       return false;
     }
-    if (t.tab === "roadmap") return program.roadmapEnabled;
     if (t.tab === "opportunities") return program.opportunitiesEnabled;
-    // Per-block member visibility (owner, 2026-08-08). Without this the sidebar
-    // would keep deep-linking `?tab=course` at a tab bar that no longer has the
-    // tab — the same dead-link the temporary hide above had to fix.
     if (t.tab === "course") return program.courseEnabled !== false;
     return true;
   });

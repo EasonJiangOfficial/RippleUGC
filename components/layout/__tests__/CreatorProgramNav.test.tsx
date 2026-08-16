@@ -150,32 +150,19 @@ describe("CreatorProgramNav · community programs", () => {
     render(<CreatorProgramNav />);
 
     expect(await screen.findByText("Creator Catalyst")).toBeTruthy();
-    const membersLink = screen.getByRole("link", { name: /members/i });
-    expect(membersLink.getAttribute("href")).toBe(
-      "/community-view/community-1?tab=members",
-    );
     expect(screen.getByRole("link", { name: /course/i }).getAttribute("href")).toBe(
       "/community-view/community-1?tab=course",
-    );
-    expect(screen.getByRole("link", { name: /roadmap/i }).getAttribute("href")).toBe(
-      "/community-view/community-1?tab=roadmap",
     );
     expect(
       screen.getByRole("link", { name: /opportunities/i }).getAttribute("href"),
     ).toBe("/community-view/community-1?tab=opportunities");
-    // To-Dos + Weekly Goals are ON BY DEFAULT (owner, 2026-08-09) — this
-    // fixture omits `todosAndWeeklyGoalsEnabled` entirely, which is the
-    // fail-open path an older/cached /api/creator/programs payload takes, so
-    // both deep links must be present. INVERTED, not deleted: these two lines
-    // previously pinned the temporary 2026-08-08 hide. The OFF direction is
-    // just below, and all four surfaces are covered in
-    // components/community/__tests__/todos-weekly-goals-setting.test.tsx.
-    expect(screen.getByRole("link", { name: /to-dos/i }).getAttribute("href")).toBe(
-      "/community-view/community-1?tab=todos",
-    );
     expect(
-      screen.getByRole("link", { name: /weekly goals/i }).getAttribute("href"),
-    ).toBe("/community-view/community-1?tab=weekly-goals");
+      screen.getByRole("link", { name: /resources/i }).getAttribute("href"),
+    ).toBe("/community-view/community-1?tab=resources");
+    expect(screen.queryByRole("link", { name: /members/i })).toBeNull();
+    expect(screen.queryByRole("link", { name: /roadmap/i })).toBeNull();
+    expect(screen.queryByRole("link", { name: /to-dos/i })).toBeNull();
+    expect(screen.queryByRole("link", { name: /weekly goals/i })).toBeNull();
   });
 
   it("omits BOTH the To-Dos and Weekly Goals tabs when the org's todosAndWeeklyGoalsEnabled master toggle is off", async () => {
@@ -193,12 +180,12 @@ describe("CreatorProgramNav · community programs", () => {
 
     await screen.findByText("Creator Catalyst");
     await waitFor(() =>
-      expect(screen.getByRole("link", { name: /members/i })).toBeTruthy(),
+      expect(screen.getByRole("link", { name: /resources/i })).toBeTruthy(),
     );
     expect(screen.queryByRole("link", { name: /to-dos/i })).toBeNull();
     expect(screen.queryByRole("link", { name: /weekly goals/i })).toBeNull();
-    // Scoped: the tabs this setting does not govern stay.
-    expect(screen.getByRole("link", { name: /roadmap/i })).toBeTruthy();
+    expect(screen.queryByRole("link", { name: /roadmap/i })).toBeNull();
+    expect(screen.getByRole("link", { name: /course/i })).toBeTruthy();
   });
 
   it("omits the Roadmap tab when the org's roadmapEnabled master toggle is off", async () => {
@@ -215,7 +202,7 @@ describe("CreatorProgramNav · community programs", () => {
 
     await screen.findByText("Creator Catalyst");
     expect(screen.queryByRole("link", { name: /roadmap/i })).toBeNull();
-    expect(screen.getByRole("link", { name: /members/i })).toBeTruthy();
+    expect(screen.getByRole("link", { name: /resources/i })).toBeTruthy();
   });
 
   it("omits the Opportunities tab when the org's opportunitiesEnabled master toggle is off", async () => {
@@ -251,8 +238,8 @@ describe("CreatorProgramNav · community programs", () => {
     // The deep link goes with the tab — otherwise the sidebar would keep
     // pointing `?tab=course` at a tab bar that no longer has it.
     expect(screen.queryByRole("link", { name: /course/i })).toBeNull();
-    expect(screen.getByRole("link", { name: /members/i })).toBeTruthy();
-    expect(screen.getByRole("link", { name: /roadmap/i })).toBeTruthy();
+    expect(screen.getByRole("link", { name: /resources/i })).toBeTruthy();
+    expect(screen.queryByRole("link", { name: /roadmap/i })).toBeNull();
   });
 
   it("courseEnabled ABSENT (older payload) keeps the Course tab — fail open", async () => {
@@ -292,10 +279,10 @@ describe("CreatorProgramNav · community programs", () => {
 
     await screen.findByText("Creator Catalyst");
     expect(screen.getByText("Ripple Collective")).toBeTruthy();
-    const memberLinks = screen.getAllByRole("link", { name: /members/i });
-    expect(memberLinks.map((l) => l.getAttribute("href")).sort()).toEqual([
-      "/community-view/community-1?tab=members",
-      "/community-view/community-2?tab=members",
+    const resourceLinks = screen.getAllByRole("link", { name: /resources/i });
+    expect(resourceLinks.map((l) => l.getAttribute("href")).sort()).toEqual([
+      "/community-view/community-1?tab=resources",
+      "/community-view/community-2?tab=resources",
     ]);
   });
 
@@ -312,13 +299,13 @@ describe("CreatorProgramNav · community programs", () => {
     render(<CreatorProgramNav />);
 
     await screen.findByText("Creator Catalyst");
-    expect(screen.getByRole("link", { name: /members/i })).toBeTruthy();
+    expect(screen.getByRole("link", { name: /resources/i })).toBeTruthy();
 
     fireEvent.click(screen.getByRole("button", { name: /creator catalyst/i }));
-    expect(screen.queryByRole("link", { name: /members/i })).toBeNull();
+    expect(screen.queryByRole("link", { name: /resources/i })).toBeNull();
 
     fireEvent.click(screen.getByRole("button", { name: /creator catalyst/i }));
-    expect(screen.getByRole("link", { name: /members/i })).toBeTruthy();
+    expect(screen.getByRole("link", { name: /resources/i })).toBeTruthy();
   });
 });
 
