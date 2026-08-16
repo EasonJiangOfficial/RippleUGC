@@ -145,16 +145,26 @@ export interface TrialGateUser {
  * decision page before they can use the rest of the app.
  *
  * The user must have a trial at all (`trialEndsAt` set), must not have decided
- * yet, and must have no real paid subscription. Given that, EITHER budget
- * running out fires the gate — whichever happens first:
+ * yet, and must have no real paid subscription. Given that, exactly ONE thing
+ * fires the gate:
  *   - USAGE: `trialPostsPublished >= TRIAL_FREE_POSTS` (the 5 free videos —
- *     posts that ACTUALLY WENT OUT, never posts merely created or scheduled),
- *     or
- *   - TIME:  `trialEndsAt` is in the past.
+ *     posts that ACTUALLY WENT OUT, never posts merely created or scheduled).
  *
- * Both triggers, not one: an account that signs up and sits idle for a month
- * still gets asked to decide, and an account that burns its 5 videos on day one
- * does not get six more days of free posting.
+ * ═══ THERE IS NO CLOCK. DO NOT ADD ONE BACK. ═══════════════════════════════
+ * Owner ruling, 2026-08-15, verbatim: *"for trial contradctions fix them it
+ * should be 5 free psots"*. The trial is measured in VIDEOS, not days.
+ *
+ * This used to ALSO fire on `trialEndsAt <= now`, and that time trigger is what
+ * made the product lie: the landing page said "Not a countdown" while the code
+ * cut people off on day 7. Three surfaces promised three different things. The
+ * fix was to delete the clock, not to reword the promise — so
+ * "Not a countdown" is now simply true.
+ *
+ * `trialEndsAt` SURVIVES, and is still load-bearing, but ONLY as the marker that
+ * this account HAS a trial at all (see the `!user.trialEndsAt` check below — a
+ * team-provisioned account never gets one). It is no longer an expiry. Nothing
+ * may compare it to `now` to end anything. The column and its data are
+ * deliberately left in place rather than migrated away.
  *
  * A user on a real Stripe subscription (`stripeSubscriptionId` starting with
  * "sub_") has already committed to a paid plan — they are never gated. The
@@ -185,11 +195,8 @@ export function needsTrialDecision(
   if (!user.trialEndsAt) return false;
 
   // USAGE trigger — the 5 free videos are spent. Absent count reads as 0.
-  if ((user.trialPostsPublished ?? 0) >= TRIAL_FREE_POSTS) return true;
-
-  // TIME trigger — the 7 days are up.
-  const trialExpired = user.trialEndsAt.getTime() <= now.getTime();
-  return trialExpired;
+  // This is the ONLY trigger. `now` is deliberately unused: see the docblock.
+  return (user.trialPostsPublished ?? 0) >= TRIAL_FREE_POSTS;
 }
 
 /**
