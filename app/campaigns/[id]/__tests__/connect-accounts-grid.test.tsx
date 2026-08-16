@@ -196,4 +196,13 @@ describe("CampaignDetailPage — connect-accounts grid layout", () => {
     );
     expect(headings).toEqual(["Instagram", "TikTok", "YouTube", "Facebook"]);
   });
+
+  it("a boosted campaign with no accounts does not tell the creator to Connect", async () => {
+    mockFetchWithCampaign(campaignFixture({ fulfilment: "BOOSTED" }));
+    await renderPage();
+
+    expect(await screen.findByTestId("boosted-accounts-empty")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /^Connect$/ })).toBeNull();
+    expect(screen.queryByText(/Connect Instagram/i)).toBeNull();
+  });
 });

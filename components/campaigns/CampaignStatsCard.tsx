@@ -13,6 +13,7 @@ import {
   AlertOctagon,
 } from "lucide-react";
 import { StatCard } from "@/components/ui/StatCard";
+import { BOOSTED_EMPTY_ACCOUNTS_COPY } from "@/lib/creator/partner-call";
 import { Avatar } from "@/components/ui/Avatar";
 import { Tabs } from "@/components/ui/Tabs";
 import { TikTokIcon } from "@/components/ui/PlatformIcon";
@@ -90,6 +91,8 @@ const MICRO = "font-mono text-micro uppercase text-themed-muted";
 
 interface CampaignStatsCardProps {
   campaignId: string;
+  /** Boosted campaigns wait for admin/partner handles, not OAuth. */
+  boosted?: boolean;
 }
 
 // Match the compact-number format used in dashboard + PlannerSlideout
@@ -194,7 +197,7 @@ function StatsSkeleton() {
   );
 }
 
-export function CampaignStatsCard({ campaignId }: CampaignStatsCardProps) {
+export function CampaignStatsCard({ campaignId, boosted = false }: CampaignStatsCardProps) {
   const [data, setData] = useState<CampaignStatsResponse | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -341,8 +344,11 @@ export function CampaignStatsCard({ campaignId }: CampaignStatsCardProps) {
 
             <h3 className={`${MICRO} mb-2`}>Connected accounts</h3>
             {data.connectedAccounts.length === 0 ? (
-              <p className="py-2 text-body-sm text-themed-muted">
-                No accounts connected yet.
+              <p
+                className="py-2 text-body-sm text-themed-muted"
+                data-testid={boosted ? "boosted-accounts-empty" : undefined}
+              >
+                {boosted ? BOOSTED_EMPTY_ACCOUNTS_COPY : "No accounts connected yet."}
               </p>
             ) : (
               <div className="space-y-2">

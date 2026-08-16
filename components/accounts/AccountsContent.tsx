@@ -72,6 +72,7 @@ import {
   reportConnectTimeout,
   shouldStopFeedPoll,
 } from "@/lib/oauth-connect-helpers";
+import { BOOSTED_EMPTY_ACCOUNTS_COPY } from "@/lib/creator/partner-call";
 
 /**
  * Post-For-Me connect-failure copy — platform + detail-slug aware.
@@ -138,6 +139,8 @@ interface Campaign {
   id: string;
   name: string;
   color: string | null;
+  /** Absent on stale payloads → treated as not boosted. */
+  fulfilment?: "NORMAL" | "BOOSTED" | null;
 }
 
 interface ConnectedAccount {
@@ -294,6 +297,9 @@ export function AccountsContent({
    * (app/posts/create/page.tsx, `setupUnknown`). Unknown ⇒ say nothing.
    */
   const [campaignsAnswered, setCampaignsAnswered] = useState(false);
+  const allCampaignsBoosted =
+    campaigns.length > 0 &&
+    campaigns.every((c) => c.fulfilment === "BOOSTED");
 
   // Connect-flow UI state. connectingPlatform → a placeholder card with a
   // spinner while the account binds; syncingAccountIds → a loading bar on
@@ -1088,7 +1094,7 @@ export function AccountsContent({
               are legal here and only here); the select is a control, so it is
               sentence case at 36px height with a 1px load-bearing border and
               radius 0. No pill, no fill. */}
-          {campaigns.length > 0 && (
+          {campaigns.length > 0 && !allCampaignsBoosted && (
             <label className="flex items-center gap-2">
               <span className="text-micro font-mono uppercase text-themed-muted">
                 Posts go to
@@ -1112,6 +1118,7 @@ export function AccountsContent({
               </select>
             </label>
           )}
+          {!allCampaignsBoosted && (
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <button
@@ -1164,6 +1171,7 @@ export function AccountsContent({
               </DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
+          )}
           {headerAccessory}
         </div>
       </div>
@@ -1212,7 +1220,11 @@ export function AccountsContent({
         )}
         {accounts.length === 0 && !connectingPlatform ? (
           <div className="col-span-full py-12 text-center text-themed-dim border border-dashed border-themed rounded-2xl glass-panel">
-            <p>No accounts connected yet. Connect an account to get started.</p>
+            {allCampaignsBoosted ? (
+              <p data-testid="boosted-accounts-empty">{BOOSTED_EMPTY_ACCOUNTS_COPY}</p>
+            ) : (
+              <p>No accounts connected yet. Connect an account to get started.</p>
+            )}
           </div>
         ) : (
           accounts.map((account, i) => (

@@ -15,6 +15,7 @@
 
 import type { WizardCampaign } from "@/components/onboarding/wizard-core";
 import type { FulfilmentValue } from "@/components/campaigns/wizard/FulfilmentChoice";
+import { PARTNER_CALL_STEP_TITLE } from "@/lib/creator/partner-call";
 
 // ─── Steps ──────────────────────────────────────────────────────────────────
 
@@ -66,9 +67,24 @@ export const TOTAL_CREATE_STEPS = CREATE_WIZARD_STEPS.length;
  *  color are brand-owned) — see join-wizard-core.ts's isStepSkipped. */
 export const BASICS_STEP = CREATE_WIZARD_STEPS.findIndex((s) => s.id === "basics") + 1;
 
-/** 1-based index of the "connect accounts" screen (the connect step). */
+/** 1-based index of the "connect accounts" screen (the connect step).
+ *  BOOSTED swaps the leaf to StepPartnerCall but keeps this index. */
 export const CONNECT_ACCOUNTS_STEP =
   CREATE_WIZARD_STEPS.findIndex((s) => s.id === "accounts") + 1;
+
+/** Progress-rail label for a 1-based step. Boosted create uses the partner
+ *  call instead of OAuth at the accounts index. */
+export function createWizardStepLabel(
+  step: number,
+  fulfilment?: FulfilmentValue | null,
+): string {
+  const def = CREATE_WIZARD_STEPS[step - 1];
+  if (!def) return "";
+  if (def.id === "accounts" && fulfilment === "BOOSTED") {
+    return PARTNER_CALL_STEP_TITLE;
+  }
+  return def.label;
+}
 
 /** Clamp an arbitrary number into the valid 1-based step range. */
 export function clampCreateStep(step: number): number {

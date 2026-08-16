@@ -93,6 +93,7 @@ import CreateCampaignWizardPage from "@/app/campaigns/new/page";
 
 let store: Record<string, unknown>;
 let calls: { url: string; method: string; body?: unknown }[];
+let partnerCallAttested: boolean;
 
 function baseCampaign(): Record<string, unknown> {
   return {
@@ -129,6 +130,7 @@ function installFetch(
 ) {
   store = baseCampaign();
   calls = [];
+  partnerCallAttested = false;
   vi.stubGlobal(
     "fetch",
     vi.fn(async (url: string, init?: RequestInit) => {
@@ -168,6 +170,28 @@ function installFetch(
             currentCycleKey: null,
             lowBalance: false,
           }),
+        } as Response;
+      }
+      if (url === "/api/campaigns/new1/boost" && method === "GET") {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            available: true,
+            eligible: true,
+            boosted: false,
+            blockedReason: partnerCallAttested ? null : "PARTNER_CALL_REQUIRED",
+            partnerCallRequired: !partnerCallAttested,
+            partnerCallBookingUrl: "https://calendar.app.google/qxYquvptmbEYugkJA",
+          }),
+        } as Response;
+      }
+      if (url === "/api/creator/partner-call" && method === "POST") {
+        partnerCallAttested = true;
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ required: true, satisfied: true }),
         } as Response;
       }
       if (url === "/api/campaigns/new1/boost" && method === "POST") {
@@ -362,8 +386,16 @@ async function walkToReview(
   await user.click(screen.getByRole("button", { name: /continue/i }));
   await screen.findByText("pay-continue");
   await user.click(screen.getByText("pay-continue"));
-  await screen.findByText("accounts-continue");
-  await user.click(screen.getByText("accounts-continue"));
+  if (which === "boosted") {
+    await screen.findByTestId("create-step-partner-call");
+    expect(screen.queryByText("accounts-continue")).not.toBeInTheDocument();
+    await user.click(screen.getByTestId("create-step-partner-call-attest"));
+    await screen.findByTestId("create-step-partner-call-attested");
+    await user.click(screen.getByRole("button", { name: /^continue$/i }));
+  } else {
+    await screen.findByText("accounts-continue");
+    await user.click(screen.getByText("accounts-continue"));
+  }
   await screen.findByRole("heading", { name: /review & finish/i });
 }
 
@@ -458,6 +490,45 @@ describe("CreateCampaignWizard · normal vs boosted choice (owner, 2026-08-14)",
     expect(
       screen.getByRole("radio", { name: /boosted: auto-posting and auto-warmup/i }),
     ).toBeChecked();
+  });
+
+  it("boosted create never renders OAuth StepAccounts — the call step is required before POST /boost", async () => {
+    installFetch("PRO");
+    const user = userEvent.setup();
+    render(<CreateCampaignWizardPage />);
+    await walkToReview(user, "boosted");
+
+    expect(screen.queryByText("accounts-continue")).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /go to campaign/i }));
+    await waitFor(() => expect(pushSpy).toHaveBeenCalledWith("/campaigns/new1"));
+    expect(
+      calls.filter((c) => c.url === "/api/creator/partner-call" && c.method === "POST"),
+    ).toHaveLength(1);
+    expect(
+      calls.filter((c) => c.url === "/api/campaigns/new1/boost" && c.method === "POST"),
+    ).toHaveLength(1);
+  });
+
+  it("a PARTNER_CALL_REQUIRED finish is not reported as Couldn't boost", async () => {
+    installFetch("PRO", async () =>
+      ({
+        ok: false,
+        status: 403,
+        json: async () => ({
+          error: "Book a partner call first",
+          reason: "PARTNER_CALL_REQUIRED",
+        }),
+      }) as Response,
+    );
+    const user = userEvent.setup();
+    render(<CreateCampaignWizardPage />);
+    await walkToReview(user, "boosted");
+    await user.click(screen.getByRole("button", { name: /go to campaign/i }));
+    expect(
+      await screen.findByText(/book a partner call for this campaign before boosting/i),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/couldn't boost/i)).not.toBeInTheDocument();
+    expect(pushSpy).not.toHaveBeenCalled();
   });
 
   it("Back is frozen while the finish (boost charge) request is in flight — cannot cross the charge boundary", async () => {

@@ -39,6 +39,7 @@ import { StepHashtags } from "@/components/onboarding/StepHashtags";
 import { StepDailyLimit } from "@/components/onboarding/StepDailyLimit";
 import { StepPay } from "@/components/onboarding/StepPay";
 import { StepAccounts } from "@/components/onboarding/StepAccounts";
+import { StepPartnerCall } from "@/components/campaigns/wizard/StepPartnerCall";
 import {
   CAMPAIGN_COLORS,
   parseWizardCampaign,
@@ -66,6 +67,16 @@ function apiErrorMessage(data: unknown, fallback: string): string {
     if (first?.[0]) return first[0];
   }
   return fallback;
+}
+
+/** Finish-time boost refusal. PARTNER_CALL_REQUIRED is a 403 with a `reason`
+ *  field — never render it as a generic "Couldn't boost." */
+function boostFailureMessage(body: unknown): string {
+  const reason = (body as { reason?: unknown })?.reason;
+  if (reason === "PARTNER_CALL_REQUIRED") {
+    return "Book a partner call for this campaign before boosting. The partner connects the accounts on that call.";
+  }
+  return apiErrorMessage(body, "Couldn't boost this campaign.");
 }
 
 type Phase = "loading" | "capped" | "ready";
@@ -304,9 +315,7 @@ export default function CreateCampaignWizardPage() {
           const body: unknown = await res.json().catch(() => null);
           if (!res.ok) {
             setFinishing(false);
-            setBoostError(
-              apiErrorMessage(body, "Couldn't boost this campaign."),
-            );
+            setBoostError(boostFailureMessage(body));
             return;
           }
         } catch {
@@ -443,6 +452,7 @@ export default function CreateCampaignWizardPage() {
     <>
       <CreateWizardShell
         step={step}
+        fulfilment={fulfilment}
         onExit={requestExit}
         onStepClick={finishing ? undefined : goToStep}
       >
@@ -485,7 +495,15 @@ export default function CreateCampaignWizardPage() {
             stepNumber={5}
           />
         )}
-        {step === 6 && campaign && (
+        {step === 6 && campaign && fulfilment === "BOOSTED" && (
+          <StepPartnerCall
+            campaign={campaign}
+            onNext={() => goToStep(7)}
+            onBack={() => goToStep(5)}
+            stepNumber={6}
+          />
+        )}
+        {step === 6 && campaign && fulfilment !== "BOOSTED" && (
           <StepAccounts
             campaign={campaign}
             onNext={() => goToStep(7)}

@@ -145,6 +145,14 @@ export const PARTNER_CALL_API_PATH = "/api/creator/partner-call";
 export const PARTNER_CALL_STEP_TITLE = "Book your partner call";
 
 /**
+ * Empty-accounts copy for a BOOSTED campaign (or a creator whose campaigns
+ * are all boosted). Admin/partner attaches handles after the call — telling
+ * that creator to "Connect an account" is a lie. One string, every surface.
+ */
+export const BOOSTED_EMPTY_ACCOUNTS_COPY =
+  "A Ripple partner attaches your handles after the call. You don't connect them here.";
+
+/**
  * The caveat that must accompany any rendering of a `booked` state. Exported
  * (and asserted in tests) so the self-attested marker can never be presented
  * as a verified fact.

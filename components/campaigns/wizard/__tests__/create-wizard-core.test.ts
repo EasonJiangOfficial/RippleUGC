@@ -15,6 +15,7 @@ import {
   summarizeHashtags,
   summarizePay,
   dailyVideosLabel,
+  createWizardStepLabel,
 } from "@/components/campaigns/wizard/create-wizard-core";
 import type { WizardCampaign } from "@/components/onboarding/wizard-core";
 
@@ -86,6 +87,12 @@ describe("create-wizard-core · step registry", () => {
   it("BASICS_STEP and CONNECT_ACCOUNTS_STEP are derived, not hand-typed", () => {
     expect(BASICS_STEP).toBe(2);
     expect(CONNECT_ACCOUNTS_STEP).toBe(6);
+  });
+
+  it("boosted swaps the accounts-step label to the partner call, normal keeps Connect accounts", () => {
+    expect(createWizardStepLabel(CONNECT_ACCOUNTS_STEP, "NORMAL")).toBe("Connect accounts");
+    expect(createWizardStepLabel(CONNECT_ACCOUNTS_STEP, "BOOSTED")).toBe("Book your partner call");
+    expect(createWizardStepLabel(CONNECT_ACCOUNTS_STEP, null)).toBe("Connect accounts");
   });
 });
 
