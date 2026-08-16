@@ -935,37 +935,39 @@ describe("Q15 — editors are ONLY added in admin", () => {
   });
 });
 
+// ═══════════════════════════════════════════════════════════════════════════
+describe("clientKey submit idempotency — same key must not double-charge", () => {
+  function debitTotal(): number {
+    return [...fake.credits.ledgerEntries.values()]
+      .filter((e) => e.type === "DEBIT")
+      .reduce((sum, e) => sum + Math.abs(e.amountCredits), 0);
+  }
 
-describe("edit submit is idempotent on the same planner row", () => {
-  it("a second submit for the same scheduledPostId replays and charges once", async () => {
+  it("the same clientKey twice creates ONE request and charges 4 credits once", async () => {
     await seedFundedCreator();
-    const first = await submitRequest({ scheduledPostId: "sp_same" });
-    expect(first.ok).toBe(true);
-    if (!first.ok) throw new Error("unreachable");
+    const first = await submitRequest({ clientKey: "click-aaaa-1111" });
+    const second = await submitRequest({ clientKey: "click-aaaa-1111" });
 
-    const second = await submitRequest({ scheduledPostId: "sp_same" });
+    expect(first.ok).toBe(true);
     expect(second.ok).toBe(true);
-    if (!second.ok) throw new Error("unreachable");
+    if (!first.ok || !second.ok) throw new Error("unreachable");
+    expect(second.duplicate).toBe(true);
     expect(second.editRequestId).toBe(first.editRequestId);
-    expect(second.replayed).toBe(true);
     expect(fake.editRequests.size).toBe(1);
-
-    expect(fake.ledgerFor(EDIT_REQUEST_REF_TYPE, first.editRequestId)).toHaveLength(1);
+    expect(debitTotal()).toBe(4);
+    expect(first.creditsCharged).toBe(4);
+    expect(second.creditsCharged).toBe(4);
   });
 
-  it("a cancelled request does not block a later submit for the same post", async () => {
+  it("two different clientKeys are two charges", async () => {
     await seedFundedCreator();
-    const first = await submitRequest({ scheduledPostId: "sp_cancel" });
-    expect(first.ok).toBe(true);
-    if (!first.ok) throw new Error("unreachable");
-    const row = fake.editRequests.get(first.editRequestId);
-    expect(row).toBeTruthy();
-    row!.status = EDIT_REQUEST_STATUS.CANCELLED;
-
-    const second = await submitRequest({ scheduledPostId: "sp_cancel" });
-    expect(second.ok).toBe(true);
-    if (!second.ok) throw new Error("unreachable");
-    expect(second.editRequestId).not.toBe(first.editRequestId);
+    const a = await submitRequest({ clientKey: "click-aaaa-1111" });
+    const b = await submitRequest({ clientKey: "click-bbbb-2222" });
+    expect(a.ok && b.ok).toBe(true);
+    if (!a.ok || !b.ok) throw new Error("unreachable");
+    expect(a.editRequestId).not.toBe(b.editRequestId);
     expect(fake.editRequests.size).toBe(2);
+    expect(debitTotal()).toBe(8);
   });
+
 });

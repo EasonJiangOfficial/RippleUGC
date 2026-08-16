@@ -29,7 +29,7 @@
  * The only new one is the READ (`GET /api/posts/[id]/edit-request`), because
  * "does this row have a request?" had no endpoint before.
  */
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { PostEditRequestPanel } from "@/components/editing/PostEditRequestPanel";
 import { startCreditTopup } from "@/components/credits/start-topup";
 import { useToast } from "@/lib/toast-context";
@@ -116,6 +116,7 @@ export function PostEditRequestSection({
   /** The creator's directions for the editor (owner, 2026-08-08). */
   const [notes, setNotes] = useState("");
   const [uploading, setUploading] = useState(false);
+  const editSubmitKeyRef = useRef<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -192,6 +193,9 @@ export function PostEditRequestSection({
     setSubmitting(true);
     setError(null);
     try {
+      if (!editSubmitKeyRef.current) {
+        editSubmitKeyRef.current = crypto.randomUUID();
+      }
       const res = await fetch("/api/editing/requests", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -207,6 +211,7 @@ export function PostEditRequestSection({
           storagePaths: assets.map((a) => a.storagePath),
           scheduledPostId: postId,
           autoEdit,
+          clientKey: editSubmitKeyRef.current,
         }),
       });
       if (!res.ok) {
@@ -224,6 +229,7 @@ export function PostEditRequestSection({
       // pass" from "your editor cuts it by hand" — two descriptions of the same
       // product in the owner's vocabulary.
       toast.success("Your material is with the editors.");
+      editSubmitKeyRef.current = null;
       await load();
     } catch {
       setError("Couldn't reach the editing marketplace. Try again.");

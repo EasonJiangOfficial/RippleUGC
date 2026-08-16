@@ -146,6 +146,17 @@ const bodySchema = z.object({
    * *"material is exclusive to auto edit input"*.
    */
   autoEdit: z.boolean().default(false),
+  /**
+   * Browser-minted submit key. Same key must not double-charge 4 credits.
+   * Optional so older clients keep working (each POST is then a new charge).
+   */
+  clientKey: z
+    .string()
+    .trim()
+    .min(8)
+    .max(128)
+    .regex(/^[A-Za-z0-9._:-]+$/)
+    .optional(),
 });
 
 async function getHandler() {
@@ -309,6 +320,7 @@ async function postHandler(req: NextRequest) {
     assets: verified.assets,
     scheduledPostId: linkedScheduledPostId,
     autoEdit: parsed.data.autoEdit,
+    clientKey: parsed.data.clientKey ?? null,
   });
 
   if (!result.ok) {
@@ -344,6 +356,7 @@ async function postHandler(req: NextRequest) {
     ok: true,
     editRequestId: result.editRequestId,
     creditsCharged: result.creditsCharged,
+    duplicate: result.duplicate,
   });
 }
 

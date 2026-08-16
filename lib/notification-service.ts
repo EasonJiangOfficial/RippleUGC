@@ -254,6 +254,45 @@ export async function notifyPayoutConfirmed(
   };
 }
 
+
+export async function notifyPayoutInfoReminder(params: {
+  userId: string;
+  brandName?: string;
+  amount: number;
+  currency?: string;
+  linkUrl?: string;
+  dedupeKey: string;
+}): Promise<NotificationResult> {
+  const brand = params.brandName ?? "a brand";
+  const title = "Add your payout details";
+  const body =
+    `${brand} is ready to pay you ${formatAmount(params.amount, params.currency ?? "USD")}. ` +
+    "Add your PayPal or Wise details so they can send it.";
+  const linkUrl = params.linkUrl ?? "/settings";
+  const inbox = await createInAppNotification({
+    userId: params.userId,
+    type: "PAYOUT_INFO_REMINDER",
+    title,
+    body,
+    linkUrl,
+    dedupeKey: params.dedupeKey,
+  });
+  if (!inbox.ok || inbox.deduped || !inbox.notificationId) return inbox;
+  const email = await maybeEnqueueNotificationEmail({
+    userId: params.userId,
+    notificationId: inbox.notificationId,
+    type: "PAYOUT_INFO_REMINDER",
+    title,
+    body,
+    linkUrl,
+  });
+  return {
+    ok: true,
+    notificationId: inbox.notificationId,
+    ...(email.emailError ? { emailError: email.emailError } : {}),
+  };
+}
+
 export async function notifyPayoutFailed(
   params: PayoutNotifyParams,
 ): Promise<NotificationResult> {

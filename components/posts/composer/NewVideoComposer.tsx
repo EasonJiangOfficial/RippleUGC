@@ -380,6 +380,7 @@ export function NewVideoComposer({
   const uploadAbortRef = useRef<AbortController | null>(null);
   // The REF is the real lock — two fast clicks both pass a state-only guard.
   const submittingRef = useRef(false);
+  const editSubmitKeyRef = useRef<string | null>(null);
   const draftingRef = useRef(false);
 
   // Per-platform settings, keyed by accountId (same shape PlannerSlideout uses).
@@ -1021,6 +1022,9 @@ export function NewVideoComposer({
         return " Your files weren't sent: an editing request needs a reference video.";
       }
       try {
+        if (!editSubmitKeyRef.current) {
+          editSubmitKeyRef.current = crypto.randomUUID();
+        }
         const res = await fetch("/api/editing/requests", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -1041,6 +1045,7 @@ export function NewVideoComposer({
             scheduledPostId,
             // OFF unless the creator ticked the box on the assets step.
             autoEdit,
+            clientKey: editSubmitKeyRef.current,
           }),
         });
         if (!res.ok) {
@@ -1053,6 +1058,7 @@ export function NewVideoComposer({
         // automatic first pass" vs "your editor cuts it by hand" — which, in
         // the owner's vocabulary, described the SAME thing in opposite words.
         // Reaching this line at all means the toggle was on.
+        editSubmitKeyRef.current = null;
         return " Your material is with the editors.";
       } catch {
         return " Your post is planned, but the files couldn't be sent to an editor.";

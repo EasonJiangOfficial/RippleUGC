@@ -43,6 +43,7 @@
  * caller's already-resolved EFFECTIVE plan as an argument rather than reading
  * `User.plan` itself.
  */
+import { createHash } from "node:crypto";
 import { Prisma, type Plan } from "@prisma/client";
 import { createId } from "@paralleldrive/cuid2";
 import { prisma } from "@/lib/prisma";
@@ -393,6 +394,34 @@ export function editRequestChargeKey(editRequestId: string): string {
 }
 
 /**
+ * Client-supplied submit key. A UUID (or any 8–128 char token in this
+ * alphabet) from the browser so a double-click / retried POST reuses the
+ * SAME request id and therefore the SAME debit key.
+ */
+export const EDIT_REQUEST_CLIENT_KEY_RE = /^[A-Za-z0-9._:-]{8,128}$/;
+
+export function normalizeEditRequestClientKey(
+  raw: string | null | undefined,
+): string | null {
+  const key = raw?.trim() ?? "";
+  return EDIT_REQUEST_CLIENT_KEY_RE.test(key) ? key : null;
+}
+
+/** Stable EditRequest.id for a (creator, clientKey) pair. */
+export function editRequestIdFromClientKey(
+  creatorUserId: string,
+  clientKey: string,
+): string {
+  const digest = createHash("sha256")
+    .update(creatorUserId)
+    .update("\0")
+    .update(clientKey)
+    .digest("hex")
+    .slice(0, 24);
+  return `er_${digest}`;
+}
+
+/**
  * The refund idempotency key. STABLE across sweep retries on purpose: the sweep
  * WILL re-run, and a stable key means `refundCredits`' key guard catches the
  * replay. Its per-reference ledger bound is the second, independent guard that
@@ -482,16 +511,15 @@ export interface CreateEditRequestInput {
    * every request raised one at a time.
    */
   batchGroupId?: string | null;
+  /**
+   * Browser-minted submit key. Same key + same creator = the same request
+   * and ONE 4-credit debit. Omitted means every call is a new charge.
+   */
+  clientKey?: string | null;
 }
 
 export type CreateEditRequestResult =
-  | {
-      ok: true;
-      editRequestId: string;
-      creditsCharged: number;
-      /** Same live request, no second debit. */
-      replayed?: true;
-    }
+  | { ok: true; editRequestId: string; creditsCharged: number; duplicate: boolean }
   | {
       ok: false;
       status: 400 | 402 | 403;
@@ -544,7 +572,9 @@ export type CreateEditRequestResult =
  *   3. Only then the debit, inside the creating transaction.
  *
  * The id is minted up-front so the debit's idempotency key and reference can be
- * derived from it inside the same transaction.
+ * derived from it inside the same transaction. When the caller sends a
+ * `clientKey`, that id is DETERMINISTIC for (creator, key) so a double-click
+ * reuses the same debit key and cannot charge 4 credits twice.
  */
 export async function createEditRequest(
   input: CreateEditRequestInput,
@@ -615,32 +645,6 @@ export async function createEditRequest(
     }
   }
 
-
-  // ── (2c) SAME PLANNER ROW, SAME LIVE REQUEST — replay, do not re-charge.
-  // Composer/slideout always send scheduledPostId. A double-click used to mint
-  // a fresh createId() and debit 4 credits again. A cancelled request is not
-  // live, so a later submit after cancel still creates a new one.
-  const scheduledPostId = input.scheduledPostId?.trim() || null;
-  if (scheduledPostId) {
-    const prior = await prisma.editRequest.findFirst({
-      where: {
-        creatorUserId: input.creatorUserId,
-        scheduledPostId,
-        status: { not: EDIT_REQUEST_STATUS.CANCELLED },
-      },
-      select: { id: true, creditsCharged: true },
-      orderBy: { createdAt: "desc" },
-    });
-    if (prior) {
-      return {
-        ok: true,
-        editRequestId: prior.id,
-        creditsCharged: prior.creditsCharged,
-        replayed: true,
-      };
-    }
-  }
-
   // ── (2d) THE DISCORD GATE. ONE GATE, HERE, FOR EVERY DOOR. ──────────────
   //
   // Owner: *"for autoediting the user must be in the discord server, add a
@@ -680,9 +684,27 @@ export async function createEditRequest(
     };
   }
 
-  const editRequestId = createId();
+  const clientKey = normalizeEditRequestClientKey(input.clientKey);
+  const editRequestId = clientKey
+    ? editRequestIdFromClientKey(input.creatorUserId, clientKey)
+    : createId();
   const now = new Date();
   const claimDeadlineAt = new Date(now.getTime() + EDIT_REQUEST_CLAIM_WINDOW_MS);
+
+  if (clientKey) {
+    const existing = await prisma.editRequest.findUnique({
+      where: { id: editRequestId },
+      select: { id: true, creatorUserId: true, creditsCharged: true },
+    });
+    if (existing && existing.creatorUserId === input.creatorUserId) {
+      return {
+        ok: true,
+        editRequestId: existing.id,
+        creditsCharged: existing.creditsCharged,
+        duplicate: true,
+      };
+    }
+  }
 
   const outcome = await prisma.$transaction<CreateEditRequestResult>(
     async (tx) => {
@@ -718,6 +740,20 @@ export async function createEditRequest(
       //   · the trial columns are read in THIS transaction, so the trial state
       //     and the count come from one snapshot.
       await acquireTrialSubsidyLock(tx, input.creatorUserId);
+      if (clientKey) {
+        const existing = await tx.editRequest.findUnique({
+          where: { id: editRequestId },
+          select: { id: true, creatorUserId: true, creditsCharged: true },
+        });
+        if (existing && existing.creatorUserId === input.creatorUserId) {
+          return {
+            ok: true as const,
+            editRequestId: existing.id,
+            creditsCharged: existing.creditsCharged,
+            duplicate: true,
+          };
+        }
+      }
       const creator = await tx.user.findUnique({
         where: { id: input.creatorUserId },
         select: { stripeSubscriptionId: true, trialEndsAt: true },
@@ -768,6 +804,7 @@ export async function createEditRequest(
 
       const creditsCharged = debit.metered ? debit.chargedCredits : 0;
 
+      try {
       await tx.editRequest.create({
         data: {
           id: editRequestId,
@@ -817,8 +854,29 @@ export async function createEditRequest(
         },
         select: { id: true },
       });
+      } catch (err) {
+        const code =
+          typeof err === "object" && err !== null
+            ? (err as { code?: string }).code
+            : undefined;
+        if (clientKey && code === "P2002") {
+          const raced = await tx.editRequest.findUnique({
+            where: { id: editRequestId },
+            select: { id: true, creatorUserId: true, creditsCharged: true },
+          });
+          if (raced && raced.creatorUserId === input.creatorUserId) {
+            return {
+              ok: true as const,
+              editRequestId: raced.id,
+              creditsCharged: raced.creditsCharged,
+              duplicate: true,
+            };
+          }
+        }
+        throw err;
+      }
 
-      return { ok: true as const, editRequestId, creditsCharged };
+      return { ok: true as const, editRequestId, creditsCharged, duplicate: false };
     },
     CREDIT_TX_OPTIONS,
   );
@@ -830,7 +888,7 @@ export async function createEditRequest(
   // The fan-out is bounded (recipient cap + concurrency cap + wall-clock
   // deadline) and never throws; see lib/editor/notifications.ts. The `.catch`
   // is belt-and-braces against a future refactor reintroducing a throwing path.
-  if (outcome.ok && !outcome.replayed) {
+  if (outcome.ok && !outcome.duplicate) {
     await notifyEditorsRequestAvailable(
       editRequestId,
       input.brandId ?? null,

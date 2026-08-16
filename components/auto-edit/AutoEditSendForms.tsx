@@ -32,7 +32,7 @@
  * scope for this page's first cut. Each bulk tray below is deliberately
  * simple: add files, describe the video, repeat.
  */
-import { useCallback, useId, useState } from "react";
+import { useCallback, useId, useRef, useState } from "react";
 import { Plus, Trash2 } from "lucide-react";
 import { PlanRefusalNotice } from "@/components/plan/PlanRefusalNotice";
 import { planRefusalAction, type PlanRefusalAction } from "@/lib/plan/refusal-action";
@@ -82,6 +82,7 @@ function SingleSendForm({
   const [uploading, setUploading] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const editSubmitKeyRef = useRef<string | null>(null);
   const hasReferenceVideo = isValidReferenceUrl(referenceUrl);
 
   const handlePickFiles = useCallback(
@@ -116,6 +117,9 @@ function SingleSendForm({
     setSubmitting(true);
     setError(null);
     try {
+      if (!editSubmitKeyRef.current) {
+        editSubmitKeyRef.current = crypto.randomUUID();
+      }
       const res = await fetch("/api/editing/requests", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -126,6 +130,7 @@ function SingleSendForm({
           notes: notes.trim() || null,
           storagePaths: assets.map((a) => a.storagePath),
           autoEdit,
+          clientKey: editSubmitKeyRef.current,
         }),
       });
       if (!res.ok) {
@@ -137,6 +142,7 @@ function SingleSendForm({
       setNotes("");
       setReferenceUrl("");
       toast.success("Your material is with the editors.");
+      editSubmitKeyRef.current = null;
       onSent();
     } catch {
       setError("Couldn't reach the editing marketplace. Try again.");

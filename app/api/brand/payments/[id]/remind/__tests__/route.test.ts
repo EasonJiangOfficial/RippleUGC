@@ -1,103 +1,101 @@
-
-import { describe, it, expect, vi, beforeEach } from "vitest";
+/**
+ * POST /api/brand/payments/[id]/remind
+ */
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
 
-const mockRequireBrandSession = vi.hoisted(() => vi.fn());
-const mockGuardImpersonation = vi.hoisted(() => vi.fn());
-const mockBlockIfCommunityOrg = vi.hoisted(() => vi.fn());
-const mockCreateNotification = vi.hoisted(() =>
-  vi.fn(async () => ({ ok: true, notificationId: "n1" })),
-);
-const mockPrisma = vi.hoisted(() => ({
-  payment: { findUnique: vi.fn() },
-}));
+const mockRequireBrandManager = vi.hoisted(() => vi.fn());
+const mockRemind = vi.hoisted(() => vi.fn());
 
 vi.mock("@/lib/brand-auth", () => ({
-  requireBrandSession: () => mockRequireBrandSession(),
+  requireBrandManager: (...args: unknown[]) => mockRequireBrandManager(...args),
 }));
-vi.mock("@/lib/admin/impersonation", () => ({
-  guardAdminImpersonation: () => mockGuardImpersonation(),
+vi.mock("@/lib/payout/remind-creator", () => ({
+  remindCreatorToAddPayoutInfo: (...args: unknown[]) => mockRemind(...args),
 }));
-vi.mock("@/lib/community", () => ({
-  blockIfCommunityOrg: (...a: unknown[]) => mockBlockIfCommunityOrg(...a),
-}));
-vi.mock("@/lib/notification-service", () => ({
-  createNotification: (...a: unknown[]) => mockCreateNotification(...a),
-}));
-vi.mock("@/lib/prisma", () => ({ prisma: mockPrisma }));
 
 import { POST } from "../route";
 
-const ctx = (id: string) => ({ params: Promise.resolve({ id }) });
-const req = () => new NextRequest("http://localhost/api/brand/payments/pay-1/remind", { method: "POST" });
-
-function livePayment(overrides: Record<string, unknown> = {}) {
-  return {
-    id: "pay-1",
-    brandId: "brand-1",
-    status: "PENDING",
-    creatorId: "cr-1",
-    campaignId: "camp-1",
-    creator: { id: "cr-1", name: "Ada" },
-    brand: { name: "Acme" },
-    ...overrides,
-  };
+function req(body: unknown = { kind: "PAYMENT" }) {
+  return new NextRequest("http://localhost/api/brand/payments/pay-1/remind", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
 }
 
+function ctx(id = "pay-1") {
+  return { params: Promise.resolve({ id }) };
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  mockRequireBrandManager.mockResolvedValue({
+    userId: "brand-1",
+    brandId: "brand-1",
+    teamRole: "OWNER",
+    error: null,
+  });
+});
+
 describe("POST /api/brand/payments/[id]/remind", () => {
-  beforeEach(() => {
-    vi.clearAllMocks();
-    mockRequireBrandSession.mockResolvedValue({
-      userId: "brand-1",
-      brandId: "brand-1",
-      teamRole: "OWNER",
-      error: null,
+  it("403 when the caller is not a brand manager", async () => {
+    mockRequireBrandManager.mockResolvedValue({
+      userId: null,
+      brandId: null,
+      teamRole: null,
+      error: new Response(JSON.stringify({ error: "Forbidden" }), { status: 403 }),
     });
-    mockGuardImpersonation.mockResolvedValue(null);
-    mockBlockIfCommunityOrg.mockResolvedValue(null);
-    mockPrisma.payment.findUnique.mockResolvedValue(livePayment());
+    const res = await POST(req(), ctx());
+    expect(res.status).toBe(403);
+    expect(mockRemind).not.toHaveBeenCalled();
   });
 
-  it("sends a real notification with a stable dedupe key", async () => {
-    const res = await POST(req(), ctx("pay-1"));
-    expect(res.status).toBe(200);
-    const body = await res.json();
-    expect(body.ok).toBe(true);
-    expect(body.deduped).toBe(false);
-    expect(mockCreateNotification).toHaveBeenCalledTimes(1);
-    expect(mockCreateNotification).toHaveBeenCalledWith(
-      expect.objectContaining({
-        userId: "cr-1",
-        type: "PAYOUT_REMIND",
-        dedupeKey: "payout-remind:pay-1",
-      }),
-    );
-  });
-
-  it("refuses when there is no creator", async () => {
-    mockPrisma.payment.findUnique.mockResolvedValue(
-      livePayment({ creatorId: null, creator: null }),
-    );
-    const res = await POST(req(), ctx("pay-1"));
-    expect(res.status).toBe(400);
-    expect(mockCreateNotification).not.toHaveBeenCalled();
-  });
-
-  it("refuses when already paid", async () => {
-    mockPrisma.payment.findUnique.mockResolvedValue(livePayment({ status: "SENT" }));
-    const res = await POST(req(), ctx("pay-1"));
+  it("forwards NO_CREATOR as 409", async () => {
+    mockRemind.mockResolvedValue({
+      ok: false,
+      status: 409,
+      reason: "NO_CREATOR",
+      message: "This payment has no creator to remind.",
+    });
+    const res = await POST(req(), ctx());
     expect(res.status).toBe(409);
-    expect(mockCreateNotification).not.toHaveBeenCalled();
+    expect(await res.json()).toEqual({
+      error: "This payment has no creator to remind.",
+      reason: "NO_CREATOR",
+    });
   });
 
-  it("double click is a no-op send (deduped)", async () => {
-    mockCreateNotification.mockResolvedValueOnce({
-      ok: true,
-      notificationId: "n1",
-      deduped: true,
+  it("forwards ALREADY_PAID as 409", async () => {
+    mockRemind.mockResolvedValue({
+      ok: false,
+      status: 409,
+      reason: "ALREADY_PAID",
+      message: "This payment is already paid.",
     });
-    const res = await POST(req(), ctx("pay-1"));
+    const res = await POST(req(), ctx());
+    expect(res.status).toBe(409);
+    expect((await res.json()).reason).toBe("ALREADY_PAID");
+  });
+
+  it("double-click returns 200 with deduped:true", async () => {
+    mockRemind.mockResolvedValue({ ok: true, deduped: true, notificationId: undefined });
+    const res = await POST(req(), ctx());
     expect(res.status).toBe(200);
-    expect((await res.json()).deduped).toBe(true);
+    expect(await res.json()).toEqual({
+      ok: true,
+      deduped: true,
+      notificationId: undefined,
+    });
+  });
+
+  it("passes kind + payment id + brand id through", async () => {
+    mockRemind.mockResolvedValue({ ok: true, deduped: false, notificationId: "n1" });
+    await POST(req({ kind: "MATURITY_PAYMENT" }), ctx("mat-9"));
+    expect(mockRemind).toHaveBeenCalledWith({
+      brandId: "brand-1",
+      paymentId: "mat-9",
+      kind: "MATURITY_PAYMENT",
+    });
   });
 });

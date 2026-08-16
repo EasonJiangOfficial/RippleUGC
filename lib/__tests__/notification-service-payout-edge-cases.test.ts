@@ -36,6 +36,7 @@ import {
   notifyPayoutSent,
   notifyPayoutConfirmed,
   notifyPayoutFailed,
+  notifyPayoutInfoReminder,
 } from "@/lib/notification-service";
 
 function createdData(): {
@@ -172,5 +173,31 @@ describe("notifyPayoutFailed", () => {
     const result = await notifyPayoutFailed({ userId: "u1", amount: 25 });
     expect(result.ok).toBe(false);
     expect(result.error).toMatch(/deadlock/);
+  });
+});
+
+describe("notifyPayoutInfoReminder", () => {
+  it("writes PAYOUT_INFO_REMINDER with the brand + amount and the given dedupeKey", async () => {
+    await notifyPayoutInfoReminder({
+      userId: "cr-1",
+      brandName: "Acme",
+      amount: 40,
+      currency: "USD",
+      linkUrl: "/campaigns/c1",
+      dedupeKey: "payout-info-remind:PAYMENT:pay-1",
+    });
+    const data = createdData() as {
+      type: string;
+      title: string;
+      body: string;
+      linkUrl?: string;
+      dedupeKey?: string;
+    };
+    expect(data.type).toBe("PAYOUT_INFO_REMINDER");
+    expect(data.title).toBe("Add your payout details");
+    expect(data.body).toContain("Acme");
+    expect(data.body).toContain("$40.00");
+    expect(data.linkUrl).toBe("/campaigns/c1");
+    expect(data.dedupeKey).toBe("payout-info-remind:PAYMENT:pay-1");
   });
 });
