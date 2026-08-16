@@ -1474,6 +1474,14 @@ const SURFACES: Surface[] = [
     },
   },
   {
+    // /settings editor roster — REAL CreatorEditorRoster behind stubbed
+    // GET /api/creator/editors. Exists to prove the success/warning tokens
+    // (Assigned chip + "yours" count) against both themes at 1440 and 390.
+    slug: "creator-editor-roster",
+    path: "/review/harness/creator-editor-roster",
+    settleMs: 400,
+  },
+  {
     // /editor/queue — the surface that had NO capture at all, which is why the
     // `text-[var(--accent)]` contrast defect survived here. The populated case
     // is the one the contrast review is read from: it puts the rugc-code badge,

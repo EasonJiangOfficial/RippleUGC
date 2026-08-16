@@ -68,9 +68,14 @@ describe("CreatorEditorRoster", () => {
     expect(screen.getByText("Acme Studio")).toBeTruthy();
     expect(screen.getByText("Ada Editor")).toBeTruthy();
     expect(screen.getByText("sam@example.com")).toBeTruthy();
-    expect(screen.getByText("Assigned to you")).toBeTruthy();
+    const assigned = screen.getByText("Assigned to you");
+    expect(assigned).toBeTruthy();
+    expect(assigned.className).toContain("bg-[var(--color-success)]/10");
+    expect(assigned.className).toContain("text-[var(--color-success)]");
     expect(screen.getByText("4 in queue")).toBeTruthy();
-    expect(screen.getByText("2 yours")).toBeTruthy();
+    const yours = screen.getByText("2 yours");
+    expect(yours).toBeTruthy();
+    expect(yours.className).toContain("text-[var(--color-warning)]");
     expect(screen.getByText("30m avg")).toBeTruthy();
   });
 
