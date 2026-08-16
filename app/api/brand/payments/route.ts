@@ -6,6 +6,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { Prisma } from "@prisma/client";
 import { requireBrandManager } from "@/lib/brand-auth";
+import { guardAdminImpersonation } from "@/lib/admin/impersonation";
 import { prisma } from "@/lib/prisma";
 import { toNum } from "@/lib/money";
 import { blockIfCommunityOrg } from "@/lib/community";
@@ -119,6 +120,10 @@ export async function POST(req: NextRequest) {
   const brand = await requireBrandManager();
   if (brand.error) return brand.error;
   const brandId = brand.brandId;
+
+  // This creates a Payment row — real money.
+  const guarded = await guardAdminImpersonation();
+  if (guarded) return guarded;
 
   // COMMUNITY orgs are metrics-only — no payment creation. Checked against
   // the resolved brand ORG id (a team member's own user row has no orgType).

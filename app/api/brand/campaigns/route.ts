@@ -5,6 +5,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { requireBrandSession } from "@/lib/brand-auth";
+import { guardAdminImpersonation } from "@/lib/admin/impersonation";
 import { prisma } from "@/lib/prisma";
 import { toNumOrNull } from "@/lib/money";
 import { createId } from "@paralleldrive/cuid2";
@@ -101,6 +102,11 @@ export async function POST(req: NextRequest) {
   const brand = await requireBrandSession();
   if (brand.error) return brand.error;
   const brandId = brand.brandId;
+
+  // This creates a campaign with pay config (paymentPerVideo/viewBonuses) —
+  // real money.
+  const guarded = await guardAdminImpersonation();
+  if (guarded) return guarded;
 
   let body: unknown;
   try {

@@ -312,7 +312,16 @@ export const PLAN_CARD_TAGLINES: Record<SoldTier, string> = {
   // dominated by Pro plus top-ups at every level of usage". The tagline now
   // names the axis that is NOT purchasable at any price: API posting headroom,
   // which has no credit price at all (`POST` is absent from rate-table v2).
-  pro: "Every feature, plus the credits to run the phone-farm rail.",
+  //
+  // ⛳ AND NEITHER MAY USE SUPPLIER VOCABULARY (2026-08-15). PRO's read "the
+  // credits to run the phone-farm rail" — our word for our own SUPPLY, printed
+  // on a card a buyer reads about their own account, one line under
+  // `PLAN_RAILS_SUMMARY` (lib/plan-features.ts), which had the same defect and
+  // was fixed in the same change. Same rule the boosted-campaign benefit copy
+  // states outright (lib/plan/boosted-campaigns.ts): "no internal vocabulary
+  // ('partner rail', 'phone farm', 'fulfilment') — those are our words, not the
+  // customer's."
+  pro: "Every feature, plus the credits for hands-on posting and editing.",
   max: "The API-posting ceiling money can't buy on Pro: 100 a day.",
 };
 

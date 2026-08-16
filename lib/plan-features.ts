@@ -29,6 +29,7 @@
 // fourth hand-written copy of the Prisma enum. `import type` only, so nothing
 // from @prisma/client reaches the client bundles that import this module.
 import {
+  BOOSTED_BENEFIT_HEADLINE,
   BOOSTED_CAMPAIGN_CREDITS_PER_MONTH,
   INCLUDED_BOOSTED_CAMPAIGNS,
 } from "@/lib/plan/boosted-campaigns";
@@ -312,12 +313,29 @@ function creditsCell(tier: "LITE" | "PRO" | "MAX"): string | boolean {
  *                 (lib/plan/publish-routing.ts), and the ONLY posting that
  *                 spends credits.
  *
- * Credits therefore buy exactly two things — the phone farm and editing — and a
- * customer who never opts in never spends one. A pricing page that presents
+ * Credits therefore buy exactly two things — the premium rail and editing — and
+ * a customer who never opts in never spends one. A pricing page that presents
  * credits as "your posting budget" is describing a product we do not sell.
+ *
+ * ═══ ⛳ IT IS WRITTEN IN CUSTOMER LANGUAGE, NOT SUPPLIER LANGUAGE ═══════════
+ * Through 2026-08-15 this sentence told a paying customer their credits were
+ * "only for the phone-farm rail (warm up + post by hand)". "Phone farm" is how
+ * we describe our own SUPPLY — the docblock above still uses it, correctly,
+ * because a docblock is read by us. The STRING is read by a buyer on
+ * app/page.tsx, /pricing, /pricing/decide and the campaign wizard, and what a
+ * buyer needs to know is what they GET, not how we source it.
+ *
+ * The replacement is not a new phrasing: the benefit half is `BOOSTED_BENEFIT_
+ * HEADLINE` itself (lib/plan/boosted-campaigns.ts), IMPORTED rather than
+ * re-typed, so this surface and the campaign wizard make the customer the
+ * identical promise and cannot drift apart later. Pinned by
+ * lib/__tests__/pricing-two-rails-honesty.test.ts, which fails both on supplier
+ * vocabulary reappearing AND on the benefit sentence being replaced by a
+ * private wording of the same promise.
  */
 export const PLAN_RAILS_SUMMARY =
-  "Auto-posting through the API is free on every plan: credits are only for the phone-farm rail (warm up + post by hand) and for editing.";
+  "Auto-posting through the API is free on every plan: credits are only for " +
+  `hands-on posting and for editing. ${BOOSTED_BENEFIT_HEADLINE}`;
 
 export const PLAN_FEATURES: readonly PlanFeature[] = [
   {

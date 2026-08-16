@@ -37,6 +37,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { requireSession } from "@/lib/session";
+import { guardAdminImpersonation } from "@/lib/admin/impersonation";
 import { prisma } from "@/lib/prisma";
 import {
   OVERRIDE_SOURCE_SELF,
@@ -108,6 +109,10 @@ function buildUpdateData(input: {
 export async function PATCH(req: NextRequest) {
   const { userId, error } = await requireSession();
   if (error) return error;
+
+  // This writes excludeFromEarnings / manualEarningsOverride — real money.
+  const guarded = await guardAdminImpersonation();
+  if (guarded) return guarded;
 
   let body: unknown;
   try {
