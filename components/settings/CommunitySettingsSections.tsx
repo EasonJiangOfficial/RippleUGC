@@ -308,9 +308,10 @@ export function CommunitySettingsSections({ isOwner = true }: { isOwner?: boolea
   // ── Render ────────────────────────────────────────────────────────────
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4">
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
       {/* ── Community Profile ──────────────────────────────────────── */}
-      <Card className="p-5">
+      <Card className="p-4">
         <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
           <Building2 className="h-5 w-5 text-blue-500 dark:text-blue-400" />
           <h2 className="text-base font-semibold text-themed">
@@ -442,7 +443,7 @@ export function CommunitySettingsSections({ isOwner = true }: { isOwner?: boolea
       </Card>
 
       {/* ── Brand Colors ───────────────────────────────────────────── */}
-      <Card className="p-5">
+      <Card className="p-4">
         <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
           <Palette className="h-5 w-5 text-blue-500 dark:text-blue-400" />
           <h2 className="text-base font-semibold text-themed">Brand Colors</h2>
@@ -607,7 +608,9 @@ export function CommunitySettingsSections({ isOwner = true }: { isOwner?: boolea
           </div>
         </div>
       </Card>
+      </div>
 
+      <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
       {/* Discord (daily digest + alert routing) moved to the Alerts page,
           where alert routing now lives. */}
 
@@ -632,6 +635,7 @@ export function CommunitySettingsSections({ isOwner = true }: { isOwner?: boolea
         showOpportunities
         disabled={disabled}
       />
+      </div>
 
       {/* ── What people see (Creators | Members) ─────────────────────── */}
       {/* One card, inner tabs. Owner-only: hiddenNavItems, member-dashboard
@@ -642,6 +646,7 @@ export function CommunitySettingsSections({ isOwner = true }: { isOwner?: boolea
         disabled={disabled}
       />
 
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
       {/* ── Creator status (custom card statuses) ─────────────────── */}
       {/* Manager-OK: /api/org/member-statuses uses requireOrgSession (owner OR
           manager) with no owner-only field gate. */}
@@ -649,6 +654,7 @@ export function CommunitySettingsSections({ isOwner = true }: { isOwner?: boolea
 
       {/* ── Tracker phases (creator progress-tracker phases) ───────── */}
       <TrackerPhaseSettings orgKind="community" />
+      </div>
     </div>
   );
 }

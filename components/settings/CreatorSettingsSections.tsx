@@ -403,9 +403,10 @@ export function CreatorSettingsSections() {
   }
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4">
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
       {/* ── Profile ─────────────────────────────────────────── */}
-      <Card className="p-5" data-tutorial="settings-profile">
+      <Card className="p-4" data-tutorial="settings-profile">
         <div className="flex items-center gap-3 mb-6">
           <div className="p-2.5 rounded-xl bg-blue-600/10 border border-themed text-blue-600 dark:text-blue-500">
             <User className="h-5 w-5" />
@@ -513,7 +514,7 @@ export function CreatorSettingsSections() {
       </Card>
 
       {/* ── About you (creator-written, shown on the community roster) ───── */}
-      <Card className="p-5">
+      <Card className="p-4">
         <div className="mb-6 flex items-center justify-between gap-3">
           <div className="flex items-center gap-3">
             <div className="rounded-xl border border-themed bg-blue-600/10 p-2.5 text-blue-600 dark:text-blue-500">
@@ -591,12 +592,14 @@ export function CreatorSettingsSections() {
           </div>
         </div>
       </Card>
+      </div>
 
       {/* ── Password ────────────────────────────────────────── */}
+      <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
       <PasswordSection />
 
       {/* ── Appearance ──────────────────────────────────────── */}
-      <Card className="p-5" data-tutorial="settings-appearance">
+      <Card className="p-4" data-tutorial="settings-appearance">
         <div className="flex items-center gap-3 mb-6">
           <div className="p-2.5 rounded-xl bg-blue-500/10 border border-themed text-blue-500 dark:text-blue-400">
             {theme === "dark" ? <Moon className="h-5 w-5" /> : <Sun className="h-5 w-5" />}
@@ -629,8 +632,10 @@ export function CreatorSettingsSections() {
           </button>
         </div>
       </Card>
+      </div>
 
       {/* ── Email Notifications ─────────────────────────────── */}
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
       <EmailNotificationsCard
         prefs={{
           emailOnPostSuccess: profile?.emailOnPostSuccess ?? true,
@@ -648,9 +653,10 @@ export function CreatorSettingsSections() {
         hideRoadmap={profile?.hideDashboardRoadmap ?? false}
         hideTodos={profile?.hideDashboardTodos ?? false}
       />
+      </div>
 
       {/* ── Plan & Billing ──────────────────────────────────── */}
-      <Card className="p-5">
+      <Card className="p-4">
         <div className="flex items-center gap-3 mb-6">
           <div className="p-2.5 rounded-xl bg-blue-800/10 border border-themed text-blue-800 dark:text-blue-300">
             <Crown className="h-5 w-5" />
@@ -746,8 +752,9 @@ export function CreatorSettingsSections() {
         </div>
       </Card>
 
+      <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
       {/* ── Connected Accounts ──────────────────────────────── */}
-      <Card className="p-5">
+      <Card className="p-4">
         <div className="flex items-center gap-3 mb-6">
           <div className="p-2.5 rounded-xl bg-blue-500/10 border border-themed text-blue-600 dark:text-blue-400">
             <Share2 className="h-5 w-5" />
@@ -824,7 +831,7 @@ export function CreatorSettingsSections() {
       {profile?.role !== "BRAND" && <ConnectPayoutsCard />}
 
       {/* ── Setup guide ─────────────────────────────────────── */}
-      <Card className="p-5" data-tutorial="replay-tutorial">
+      <Card className="p-4" data-tutorial="replay-tutorial">
         <div className="flex items-center gap-3 mb-6">
           <div className="p-2.5 rounded-xl bg-blue-500/10 border border-themed text-blue-500 dark:text-blue-400">
             <RotateCcw className="h-5 w-5" />
@@ -857,9 +864,10 @@ export function CreatorSettingsSections() {
           </Button>
         </div>
       </Card>
+      </div>
 
       {/* ── Danger Zone ─────────────────────────────────────── */}
-      <Card className="p-5 border-red-500/20">
+      <Card className="p-4 border-red-500/20">
         <div className="flex items-center gap-3 mb-6">
           <div className="p-2.5 rounded-xl bg-red-500/10 border border-red-500/20 text-red-500 dark:text-red-400">
             <Shield className="h-5 w-5" />

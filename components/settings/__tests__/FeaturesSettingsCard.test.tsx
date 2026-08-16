@@ -69,6 +69,15 @@ describe("FeaturesSettingsCard · owner (default / disabled=false)", () => {
       .toBeDisabled();
     expect(screen.queryByText(/owner only/i)).toBeNull();
   });
+
+  it("lays toggles in a compact 2–3 column grid", async () => {
+    stubFetch({ roadmapEnabled: true, alertsEnabled: true });
+    render(<FeaturesSettingsCard endpoint="/api/brand/settings" />);
+    await waitFor(() => expect(fetchMock).toHaveBeenCalled());
+    const grid = screen.getByTestId("roadmap-enabled-toggle").closest(".grid");
+    expect(grid?.className).toContain("md:grid-cols-2");
+    expect(grid?.className).toContain("xl:grid-cols-3");
+  });
 });
 
 /**
