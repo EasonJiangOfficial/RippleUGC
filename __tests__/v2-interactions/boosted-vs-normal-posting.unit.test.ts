@@ -1,0 +1,149 @@
+/**
+ * Boosted vs normal posting vs campaign — the three gates must agree.
+ *
+ * `resolvePublishRouting` is the server backstop (never throws).
+ * `evaluatePremiumRailOffer` is the composer (never offers a silent downgrade).
+ * They must agree on every (plan, opt-in, campaign) triple.
+ */
+import { describe, expect, it } from "vitest";
+
+import {
+  evaluatePremiumRailOffer,
+  PREMIUM_RAIL_CAMPAIGN_NOT_BOOSTED_DETAIL,
+  PREMIUM_RAIL_CREDIT_COST,
+  premiumApproveCredits,
+  type PremiumRailGate,
+} from "@/lib/plan/premium-rail";
+import {
+  isExternalHandoffPlan,
+  PREMIUM_RAIL_OPT_IN_DEFAULT,
+  resolvePublishRouting,
+} from "@/lib/plan/publish-routing";
+import { PLAN_TIERS, type PlanTier } from "@/lib/plan-tiers";
+
+function gate(over: Partial<PremiumRailGate> = {}): PremiumRailGate {
+  return {
+    plan: "MAX",
+    planEligible: true,
+    railAvailable: true,
+    creditMetered: true,
+    balanceCredits: 50,
+    requiredCredits: PREMIUM_RAIL_CREDIT_COST,
+    accountStatus: "ACTIVE",
+    ...over,
+  };
+}
+
+describe("the default is OFF on every plan — a post that does not opt in is free", () => {
+  it("the routing default is OFF — a post that does not opt in is free", () => {
+    expect(PREMIUM_RAIL_OPT_IN_DEFAULT).toBe(false);
+  });
+
+  it.each(PLAN_TIERS)("%s + default opt-in + boosted still AUTO_PUBLISH", (plan) => {
+    expect(
+      resolvePublishRouting({
+        plan,
+        premiumRail: PREMIUM_RAIL_OPT_IN_DEFAULT,
+        premiumRailAvailable: true,
+        campaignBoosted: true,
+      }),
+    ).toBe("AUTO_PUBLISH");
+  });
+});
+
+describe("campaign owns the rail — no crossover", () => {
+  it("opt-in on a NORMAL campaign never hands off, even for MAX with a live Sheet", () => {
+    expect(
+      resolvePublishRouting({
+        plan: "MAX",
+        premiumRail: true,
+        premiumRailAvailable: true,
+        campaignBoosted: false,
+      }),
+    ).toBe("AUTO_PUBLISH");
+  });
+
+  it("opt-in on a BOOSTED campaign hands off only for handoff plans", () => {
+    for (const plan of PLAN_TIERS) {
+      const routed = resolvePublishRouting({
+        plan,
+        premiumRail: true,
+        premiumRailAvailable: true,
+        campaignBoosted: true,
+      });
+      expect(routed).toBe(isExternalHandoffPlan(plan) ? "EXTERNAL_HANDOFF" : "AUTO_PUBLISH");
+    }
+  });
+
+  it("the composer names the fix when the campaign is not boosted", () => {
+    const offer = evaluatePremiumRailOffer(gate(), 1, false);
+    expect(offer.offered).toBe(true);
+    if (!offer.offered) throw new Error("narrow");
+    expect(offer.blocked?.reason).toBe("CAMPAIGN_NOT_BOOSTED");
+    expect(offer.blocked?.detail).toBe(PREMIUM_RAIL_CAMPAIGN_NOT_BOOSTED_DETAIL);
+  });
+
+  it("CAMPAIGN_NOT_BOOSTED outranks a short balance — boosting is the first fix", () => {
+    const offer = evaluatePremiumRailOffer(gate({ balanceCredits: 0 }), 3, false);
+    expect(offer.offered).toBe(true);
+    if (!offer.offered) throw new Error("narrow");
+    expect(offer.blocked?.reason).toBe("CAMPAIGN_NOT_BOOSTED");
+    expect(offer.shortfallCredits).toBe(0);
+  });
+});
+
+describe("approve is the charge moment on a boosted post", () => {
+  it("floors at one platform and scales with the target count", () => {
+    expect(premiumApproveCredits(0)).toBe(PREMIUM_RAIL_CREDIT_COST);
+    expect(premiumApproveCredits(1)).toBe(PREMIUM_RAIL_CREDIT_COST);
+    expect(premiumApproveCredits(3)).toBe(PREMIUM_RAIL_CREDIT_COST * 3);
+  });
+
+  it("a normal-campaign opt-in is not a charge — routing already downgraded it", () => {
+    expect(
+      resolvePublishRouting({
+        plan: "PRO",
+        premiumRail: true,
+        campaignBoosted: false,
+        premiumRailAvailable: true,
+      }),
+    ).toBe("AUTO_PUBLISH");
+  });
+});
+
+describe("composer hide vs server downgrade stay aligned", () => {
+  it.each(["LITE", "FREE", "ADMIN"] as const)(
+    "%s: composer hides AND server downgrades",
+    (plan: PlanTier) => {
+      const offer = evaluatePremiumRailOffer(
+        gate({ plan, planEligible: isExternalHandoffPlan(plan) }),
+        1,
+        true,
+      );
+      expect(offer.offered).toBe(false);
+      expect(
+        resolvePublishRouting({
+          plan,
+          premiumRail: true,
+          premiumRailAvailable: true,
+          campaignBoosted: true,
+        }),
+      ).toBe("AUTO_PUBLISH");
+    },
+  );
+
+  it("Sheet down: composer hides AND server downgrades, even on a boosted MAX campaign", () => {
+    expect(evaluatePremiumRailOffer(gate({ railAvailable: false }), 1, true)).toEqual({
+      offered: false,
+      reason: "RAIL_UNAVAILABLE",
+    });
+    expect(
+      resolvePublishRouting({
+        plan: "MAX",
+        premiumRail: true,
+        premiumRailAvailable: false,
+        campaignBoosted: true,
+      }),
+    ).toBe("AUTO_PUBLISH");
+  });
+});
