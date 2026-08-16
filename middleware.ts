@@ -16,6 +16,7 @@ import {
   resolveLoginRedirect,
   type AccountHomeUser,
 } from "@/lib/account-home";
+import { relativizeInternalCallback } from "@/lib/safe-redirect";
 
 /**
  * In-memory sliding window rate limiter for Edge runtime.
@@ -81,6 +82,20 @@ export async function middleware(req: NextRequest) {
   }
 
   const { pathname } = req.nextUrl;
+
+  // The current request as a RELATIVE in-app path, for the `callbackUrl` on
+  // every "you must sign in first" bounce below.
+  //
+  // It used to be `req.url` — an ABSOLUTE URL. Google Safe Browsing flagged
+  // rippleugc.com as a deceptive site partly on that shape:
+  // `/login?callbackUrl=https://www.rippleugc.com/posts/create?...` on a page
+  // with a password field is indistinguishable, to a classifier, from a
+  // credential-harvesting kit pointing off-site. Relative only, always.
+  //
+  // This is also a BUG FIX: `safeInternalPath` rejects absolute URLs on read,
+  // so every one of these bounces silently discarded the deep link and dumped
+  // the user on /posts/create. The relative path actually resumes.
+  const selfPath = `${pathname}${req.nextUrl.search}`;
 
   // ── Read-only impersonation: hard mutation block ────────────────────────────
   // While a community leader is "viewing as" a member (rc_impersonate cookie
@@ -329,6 +344,52 @@ export async function middleware(req: NextRequest) {
       }
       return NextResponse.redirect(new URL(dest, req.url));
     }
+
+    // ── Safe Browsing: the login URL must never look like a phishing kit ────
+    // Runs ONLY for an anonymous visitor (the signed-in branch above already
+    // returned), so the established already-authenticated behaviour — including
+    // "an open-redirect callbackUrl falls back instead of being honoured" — is
+    // byte-for-byte unchanged.
+    //
+    // Two rewrites, both on the shape Google's classifier reads:
+    //
+    //  1. A failed OAuth round trip must not deposit the user on a page with a
+    //     password field. NextAuth hard-codes that route — a broken
+    //     /api/auth/callback/google?code=…&state=… 302s to /api/auth/error,
+    //     which 302s to /api/auth/signin?error=…, which 302s to
+    //     `pages.signIn` (= /login) with an ABSOLUTE callbackUrl glued on
+    //     (next-auth/core/index.js:168). It is not configurable — `pages.error`
+    //     is not consulted for these codes — so we intercept the landing here
+    //     and send it to /auth/notice, which has no form at all.
+    //     CredentialsSignin is deliberately EXCLUDED: that is a wrong password
+    //     typed on our own form, it is never reached from a credential-bearing
+    //     URL, and the user must stay put to retry.
+    //
+    //  2. An absolute same-origin callbackUrl is collapsed to a relative path.
+    //     `safeInternalPath` already REJECTED those on read (so they resolved
+    //     to the default landing anyway) — this only stops us from serving the
+    //     phishing-shaped URL. Idempotent: an already-relative value compares
+    //     equal and does not redirect, so there is no loop.
+    const rawCallback = req.nextUrl.searchParams.get("callbackUrl");
+    const relCallback = relativizeInternalCallback(
+      rawCallback,
+      req.nextUrl.origin,
+    );
+    const errorCode = req.nextUrl.searchParams.get("error") ?? "";
+
+    if (errorCode && errorCode !== "CredentialsSignin") {
+      const notice = new URL("/auth/notice", req.url);
+      notice.searchParams.set("reason", errorCode);
+      if (relCallback) notice.searchParams.set("callbackUrl", relCallback);
+      return NextResponse.redirect(notice, 302);
+    }
+
+    if (rawCallback !== null && relCallback !== rawCallback) {
+      const cleaned = new URL(req.url);
+      if (relCallback) cleaned.searchParams.set("callbackUrl", relCallback);
+      else cleaned.searchParams.delete("callbackUrl");
+      return NextResponse.redirect(cleaned, 302);
+    }
   }
 
   // ── Admin "Log in as" (act-as): VERIFIED, not merely present ───────────────
@@ -436,7 +497,7 @@ export async function middleware(req: NextRequest) {
         if (!token) {
           if (isEditorPage) {
             const loginUrl = new URL("/login", req.url);
-            loginUrl.searchParams.set("callbackUrl", req.url);
+            loginUrl.searchParams.set("callbackUrl", selfPath);
             return NextResponse.redirect(loginUrl);
           }
           return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
@@ -520,7 +581,7 @@ export async function middleware(req: NextRequest) {
         if (!token) {
           if (isVaPage) {
             const loginUrl = new URL("/login", req.url);
-            loginUrl.searchParams.set("callbackUrl", req.url);
+            loginUrl.searchParams.set("callbackUrl", selfPath);
             return NextResponse.redirect(loginUrl);
           }
           return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
@@ -546,7 +607,7 @@ export async function middleware(req: NextRequest) {
     if (!token) {
       if (isBrandPage) {
         const loginUrl = new URL("/login", req.url);
-        loginUrl.searchParams.set("callbackUrl", req.url);
+        loginUrl.searchParams.set("callbackUrl", selfPath);
         return NextResponse.redirect(loginUrl);
       }
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
@@ -568,7 +629,7 @@ export async function middleware(req: NextRequest) {
     // branch only redirected BRAND users.
     if (!token) {
       const loginUrl = new URL("/login", req.url);
-      loginUrl.searchParams.set("callbackUrl", req.url);
+      loginUrl.searchParams.set("callbackUrl", selfPath);
       return NextResponse.redirect(loginUrl);
     }
 
@@ -626,7 +687,7 @@ export async function middleware(req: NextRequest) {
     if (!token) {
       if (isAdminPage) {
         const loginUrl = new URL("/login", req.url);
-        loginUrl.searchParams.set("callbackUrl", req.url);
+        loginUrl.searchParams.set("callbackUrl", selfPath);
         return NextResponse.redirect(loginUrl);
       }
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });

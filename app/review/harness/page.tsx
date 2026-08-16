@@ -308,6 +308,11 @@ export default function HarnessIndex() {
       label:
         "Discord connection card + auto-edit gate — all nine ?discord= outcomes, linked/unlinked/unconfigured, and every blocked-gate reason",
     },
+    {
+      href: "/review/harness/admin-costs-sorting",
+      label:
+        "Admin per-user costs — sortable columns + community/brand filters. Add ?costSort=cost&costDir=asc, or ?costCommunity=Apex Creators / ?costBrand=Northside Studio, to open on that view",
+    },
   ];
 
   return (

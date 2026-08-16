@@ -1,10 +1,26 @@
 "use client";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { AlertCircle, ArrowDown, ArrowUp, ArrowUpDown } from "lucide-react";
 import { CostQualityBadge, type CostDataQuality } from "./cost-quality-badge";
-import { formatCents, formatBytes, formatQuantity, formatMonthLabel, isBeforeCoverage } from "./format";
+import {
+  formatCents,
+  formatBytes,
+  formatQuantity,
+  formatMonthLabel,
+  formatDateShort,
+  isBeforeCoverage,
+} from "./format";
+import {
+  isSortKey,
+  isSortDir,
+  defaultDirFor,
+  DEFAULT_SORT_KEY,
+  DEFAULT_SORT_DIR,
+  type SortKey,
+  type SortDir,
+} from "@/lib/admin/costs-per-user-sort";
 
 // ─── API response shapes (mirrors lib/admin/costs-per-user.ts) ─────────────
 
@@ -30,15 +46,19 @@ interface CostPerUserRow {
   name: string | null;
   email: string;
   currentTier: string;
+  communities: string[];
+  brands: string[];
   posts: { qty: number; quality: CostDataQuality };
   storage: { bytes: string; quality: CostDataQuality };
   usage: UsageEntry[];
+  usageCostCents: number;
   estCostCents: number;
   currentMrrCents: number;
   mrrBasis?: MrrBasis;
   /** How well the AMOUNT is known (server: lib/admin/costs-per-user.ts). */
   mrrQuality?: MrrQuality;
   marginCents: number;
+  lastActiveAt: string | null;
 }
 
 /**
@@ -109,14 +129,46 @@ interface CostsPerUserResponse {
   byCategory: CostsByCategoryCents;
   totalsCents: number;
   tierAverages: Record<string, TierAverage>;
+  orgs: { communities: string[]; brands: string[] };
+  selectionCostCents: number;
+  selectionMrrCents: number;
 }
-
-type SortKey = "estCostCents" | "currentMrrCents" | "marginCents" | "postsQty";
-type SortDir = "asc" | "desc";
 
 function currentMonthValue(): string {
   const now = new Date();
   return `${now.getUTCFullYear()}-${String(now.getUTCMonth() + 1).padStart(2, "0")}`;
+}
+
+/**
+ * Sort + filter state is kept in the URL (`?costSort=&costDir=&costCommunity=
+ * &costBrand=`) so a refresh — or a link pasted to someone else — lands on the
+ * same view. Read/written with the native History API rather than
+ * `router.replace`: App Router supports `history.replaceState` for shallow URL
+ * updates, and it avoids re-rendering the whole admin tree (and racing
+ * `useAdminTab`) on every header click.
+ */
+function initialParam<T>(param: string, guard: (v: unknown) => v is T, fallback: T): T {
+  if (typeof window === "undefined") return fallback;
+  const raw = new URLSearchParams(window.location.search).get(param);
+  return guard(raw) ? raw : fallback;
+}
+
+const isString = (v: unknown): v is string => typeof v === "string";
+
+/** The cell text for a creator's org affiliations: primary, plus a "+N" tail. */
+function orgLabel(names: string[]): string {
+  if (names.length === 0) return "—";
+  const [primary, ...rest] = names;
+  return rest.length > 0 ? `${primary} +${rest.length}` : primary;
+}
+
+interface TableQuery {
+  month: string;
+  page: number;
+  sortKey: SortKey;
+  sortDir: SortDir;
+  community: string;
+  brand: string;
 }
 
 function usageSummary(usage: UsageEntry[]): string {
@@ -132,22 +184,36 @@ export default function AdminCostsPerUserSection() {
   const [data, setData] = useState<CostsPerUserResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [sortKey, setSortKey] = useState<SortKey>("estCostCents");
-  const [sortDir, setSortDir] = useState<SortDir>("desc");
+  const [sortKey, setSortKey] = useState<SortKey>(() =>
+    initialParam("costSort", isSortKey, DEFAULT_SORT_KEY),
+  );
+  const [sortDir, setSortDir] = useState<SortDir>(() =>
+    initialParam("costDir", isSortDir, DEFAULT_SORT_DIR),
+  );
+  const [community, setCommunity] = useState<string>(() =>
+    initialParam("costCommunity", isString, ""),
+  );
+  const [brand, setBrand] = useState<string>(() => initialParam("costBrand", isString, ""));
 
   // Stale-response guard: a fast month/page switch can have an EARLIER
   // request resolve AFTER a later one. Only the response matching the
   // request ID issued most recently is ever applied.
   const requestIdRef = useRef(0);
 
-  const fetchPage = useCallback(async (forMonth: string, forPage: number) => {
+  const fetchPage = useCallback(async (query: TableQuery) => {
     const requestId = ++requestIdRef.current;
     setLoading(true);
     setError(null);
     try {
-      const res = await fetch(
-        `/api/admin/costs/per-user?month=${encodeURIComponent(forMonth)}&page=${forPage}`,
-      );
+      const params = new URLSearchParams({
+        month: query.month,
+        page: String(query.page),
+        sort: query.sortKey,
+        dir: query.sortDir,
+      });
+      if (query.community) params.set("community", query.community);
+      if (query.brand) params.set("brand", query.brand);
+      const res = await fetch(`/api/admin/costs/per-user?${params.toString()}`);
       if (requestId !== requestIdRef.current) return; // superseded — drop it
       if (!res.ok) {
         const body = await res.json().catch(() => null);
@@ -164,46 +230,64 @@ export default function AdminCostsPerUserSection() {
     }
   }, []);
 
+  const query: TableQuery = { month, page, sortKey, sortDir, community, brand };
+
   useEffect(() => {
-    fetchPage(month, page);
-  }, [month, page, fetchPage]);
+    fetchPage({ month, page, sortKey, sortDir, community, brand });
+  }, [month, page, sortKey, sortDir, community, brand, fetchPage]);
+
+  // Mirror sort + filter into the URL so the view survives a refresh. Defaults
+  // are REMOVED rather than written, keeping a plain /admin?tab=costs clean.
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const params = new URLSearchParams(window.location.search);
+    const sync = (name: string, value: string, fallback: string) => {
+      if (value === fallback) params.delete(name);
+      else params.set(name, value);
+    };
+    sync("costSort", sortKey, DEFAULT_SORT_KEY);
+    sync("costDir", sortDir, DEFAULT_SORT_DIR);
+    sync("costCommunity", community, "");
+    sync("costBrand", brand, "");
+    const search = params.toString();
+    window.history.replaceState(
+      null,
+      "",
+      search.length > 0 ? `${window.location.pathname}?${search}` : window.location.pathname,
+    );
+  }, [sortKey, sortDir, community, brand]);
 
   const handleMonthChange = (next: string) => {
     setMonth(next);
     setPage(1);
   };
 
+  // Filtering, like sorting, happens on the SERVER over the whole candidate
+  // set — so the subtotal below is the org's real total, not the sum of one
+  // page. Any filter change goes back to page 1.
+  const handleCommunityChange = (next: string) => {
+    setCommunity(next);
+    setPage(1);
+  };
+
+  const handleBrandChange = (next: string) => {
+    setBrand(next);
+    setPage(1);
+  };
+
+  // Sorting is a SERVER concern (see lib/admin/costs-per-user-sort.ts): the
+  // whole candidate set is ordered before the page slice, so "top spender"
+  // means top overall, not top of whichever 20 rows happen to be loaded.
+  // Changing the sort therefore refetches and returns to page 1.
   const toggleSort = (key: SortKey) => {
     if (sortKey === key) {
       setSortDir((d) => (d === "desc" ? "asc" : "desc"));
     } else {
       setSortKey(key);
-      setSortDir("desc");
+      setSortDir(defaultDirFor(key));
     }
+    setPage(1);
   };
-
-  // Client-side re-sort of the CURRENT page only — the server already sorts
-  // the full result set by estCostCents desc for pagination purposes; this
-  // lets an admin re-order the visible page by another column without an
-  // extra round trip.
-  const sortedRows = useMemo(() => {
-    if (!data) return [];
-    const rows = [...data.rows];
-    const value = (r: CostPerUserRow): number => {
-      switch (sortKey) {
-        case "postsQty":
-          return r.posts.qty;
-        case "estCostCents":
-          return r.estCostCents;
-        case "currentMrrCents":
-          return r.currentMrrCents;
-        case "marginCents":
-          return r.marginCents;
-      }
-    };
-    rows.sort((a, b) => (sortDir === "desc" ? value(b) - value(a) : value(a) - value(b)));
-    return rows;
-  }, [data, sortKey, sortDir]);
 
   const totalPages = data ? Math.max(1, Math.ceil(data.totalUsers / data.limit)) : 1;
   const showPartialCoverageNotice = data ? isBeforeCoverage(data.month, data.coverageStartsAt) : false;
@@ -214,26 +298,94 @@ export default function AdminCostsPerUserSection() {
         <h3 className="font-mono text-micro uppercase text-themed">
           Per-User Usage &amp; Cost
         </h3>
-        <div className="flex items-center gap-2">
-          <label htmlFor="cost-dashboard-month" className="text-xs text-themed-dim">
-            Month
-          </label>
-          <input
-            id="cost-dashboard-month"
-            type="month"
-            value={month}
-            onChange={(e) => handleMonthChange(e.target.value)}
-            className="surface-secondary border border-themed rounded-lg px-2.5 py-1.5 text-sm text-themed"
-          />
+        {/* Each label stays glued to its own control when the row wraps —
+            otherwise at 390px a label orphans onto the previous line and
+            appears to caption the wrong field. */}
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+          <div className="flex items-center gap-2">
+            <label htmlFor="cost-dashboard-community" className="text-xs text-themed-dim">
+              Community
+            </label>
+            <select
+              id="cost-dashboard-community"
+              value={community}
+              onChange={(e) => handleCommunityChange(e.target.value)}
+              className="surface-secondary border border-themed rounded-lg px-2.5 py-1.5 text-sm text-themed max-w-[10rem] focus:outline-none focus:ring-2 focus:ring-blue-600/50"
+            >
+              <option value="">All communities</option>
+              {data?.orgs.communities.map((name) => (
+                <option key={name} value={name}>
+                  {name}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <label htmlFor="cost-dashboard-brand" className="text-xs text-themed-dim">
+              Brand
+            </label>
+            <select
+              id="cost-dashboard-brand"
+              value={brand}
+              onChange={(e) => handleBrandChange(e.target.value)}
+              className="surface-secondary border border-themed rounded-lg px-2.5 py-1.5 text-sm text-themed max-w-[10rem] focus:outline-none focus:ring-2 focus:ring-blue-600/50"
+            >
+              <option value="">All brands</option>
+              {data?.orgs.brands.map((name) => (
+                <option key={name} value={name}>
+                  {name}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <label htmlFor="cost-dashboard-month" className="text-xs text-themed-dim">
+              Month
+            </label>
+            <input
+              id="cost-dashboard-month"
+              type="month"
+              value={month}
+              onChange={(e) => handleMonthChange(e.target.value)}
+              className="surface-secondary border border-themed rounded-lg px-2.5 py-1.5 text-sm text-themed focus:outline-none focus:ring-2 focus:ring-blue-600/50"
+            />
+          </div>
         </div>
       </div>
+
+      {/* The headline answer to "what is this community/brand costing me":
+          summed over every matching user, not just the visible page. */}
+      {data && (
+        <div className="flex flex-wrap items-baseline justify-between gap-x-6 gap-y-1 rounded-lg surface-secondary border border-themed px-3 py-2.5">
+          <span className="text-xs text-themed-dim">
+            {community || brand
+              ? `${[community, brand].filter(Boolean).join(" · ")} — ${data.totalUsers} user${
+                  data.totalUsers === 1 ? "" : "s"
+                }`
+              : `All users — ${data.totalUsers} user${data.totalUsers === 1 ? "" : "s"}`}
+          </span>
+          <span className="flex items-baseline gap-4 text-sm">
+            <span className="text-themed-dim text-xs uppercase tracking-wider">Est. cost</span>
+            <span className="font-semibold tabular-nums text-themed">
+              {formatCents(data.selectionCostCents)}
+            </span>
+            <span className="text-themed-dim text-xs uppercase tracking-wider">MRR</span>
+            <span className="font-semibold tabular-nums text-emerald-500">
+              {formatCents(data.selectionMrrCents)}
+            </span>
+          </span>
+        </div>
+      )}
 
       {data && (
         <p className="text-xs text-themed-dim">
           Showing {formatMonthLabel(data.month)}. Coverage starts {data.coverageStartsAt}. API
           usage numbers before that date are unavailable (no historical source). PFM $50/mo flat
           fee: {formatCents(data.byCategory.pfmCents)} allocated,{" "}
-          {formatCents(data.unallocatedCents)} unallocated this month.
+          {formatCents(data.unallocatedCents)} unallocated this month (platform-wide, not narrowed
+          by the filters above).
         </p>
       )}
 
@@ -259,7 +411,7 @@ export default function AdminCostsPerUserSection() {
           <p className="text-sm text-[var(--color-danger)]">{error}</p>
           <button
             type="button"
-            onClick={() => fetchPage(month, page)}
+            onClick={() => fetchPage(query)}
             className="mt-2 text-xs text-[var(--color-primary)] hover:text-[var(--color-primary)]"
           >
             Retry
@@ -269,7 +421,9 @@ export default function AdminCostsPerUserSection() {
 
       {!error && data && data.rows.length === 0 && (
         <p className="text-sm text-themed-dim py-8 text-center">
-          No creator usage or revenue recorded for {formatMonthLabel(data.month)}.
+          {community || brand
+            ? `No creator activity for ${[community, brand].filter(Boolean).join(" · ")} in ${formatMonthLabel(data.month)}.`
+            : `No creator usage or revenue recorded for ${formatMonthLabel(data.month)}.`}
         </p>
       )}
 
@@ -282,34 +436,36 @@ export default function AdminCostsPerUserSection() {
               </caption>
               <thead>
                 <tr className="border-b border-themed text-left">
-                  <th
-                    scope="col"
-                    className="sticky left-0 z-10 bg-[var(--surface)] px-3 py-2 text-xs font-medium text-themed-dim uppercase tracking-wider whitespace-nowrap"
-                  >
-                    User
-                  </th>
-                  <th scope="col" className="px-3 py-2 text-xs font-medium text-themed-dim uppercase tracking-wider whitespace-nowrap">
-                    Tier
-                  </th>
-                  <SortableHeader label="Posts" sortKey="postsQty" activeKey={sortKey} dir={sortDir} onSort={toggleSort} />
-                  <th scope="col" className="px-3 py-2 text-xs font-medium text-themed-dim uppercase tracking-wider whitespace-nowrap">
-                    Storage
-                  </th>
-                  <th scope="col" className="px-3 py-2 text-xs font-medium text-themed-dim uppercase tracking-wider whitespace-nowrap">
-                    API usage
-                  </th>
-                  <SortableHeader label="Margin" sortKey="marginCents" activeKey={sortKey} dir={sortDir} onSort={toggleSort} />
-                  <SortableHeader label="MRR" sortKey="currentMrrCents" activeKey={sortKey} dir={sortDir} onSort={toggleSort} />
-                  <th
-                    scope="col"
-                    className="sticky right-0 z-10 bg-[var(--surface)] px-3 py-2 text-xs font-medium text-themed-dim uppercase tracking-wider whitespace-nowrap text-right"
-                  >
-                    <SortButton label="Est. cost" active={sortKey === "estCostCents"} dir={sortDir} onClick={() => toggleSort("estCostCents")} />
-                  </th>
+                  <SortableHeader label="User" sortKey="user" activeKey={sortKey} dir={sortDir} onSort={toggleSort} align="left" sticky="left" />
+                  <SortableHeader label="Community" sortKey="community" activeKey={sortKey} dir={sortDir} onSort={toggleSort} align="left" />
+                  <SortableHeader label="Brand" sortKey="brand" activeKey={sortKey} dir={sortDir} onSort={toggleSort} align="left" />
+                  <SortableHeader label="Tier" sortKey="tier" activeKey={sortKey} dir={sortDir} onSort={toggleSort} align="left" />
+                  <SortableHeader label="Posts" sortKey="posts" activeKey={sortKey} dir={sortDir} onSort={toggleSort} />
+                  <SortableHeader label="Storage" sortKey="storage" activeKey={sortKey} dir={sortDir} onSort={toggleSort} />
+                  <SortableHeader
+                    label="API cost"
+                    sortKey="usageCost"
+                    activeKey={sortKey}
+                    dir={sortDir}
+                    onSort={toggleSort}
+                    title="The AI/API slice of the total on the right. Ranked by its costed value — raw metered quantities are in mixed units (tokens, seconds, requests) and cannot be summed."
+                  />
+                  <SortableHeader label="Last active" sortKey="lastActive" activeKey={sortKey} dir={sortDir} onSort={toggleSort} />
+                  <SortableHeader label="Margin" sortKey="margin" activeKey={sortKey} dir={sortDir} onSort={toggleSort} />
+                  <SortableHeader label="MRR" sortKey="mrr" activeKey={sortKey} dir={sortDir} onSort={toggleSort} />
+                  <SortableHeader
+                    label="Est. total cost"
+                    sortKey="cost"
+                    activeKey={sortKey}
+                    dir={sortDir}
+                    onSort={toggleSort}
+                    sticky="right"
+                    title="What this user costs: API + storage + their share of the PFM flat fee. This is the figure the selection subtotal above sums."
+                  />
                 </tr>
               </thead>
               <tbody>
-                {sortedRows.map((row) => (
+                {data.rows.map((row) => (
                   <tr key={row.userId} className="border-b border-themed last:border-0">
                     <th
                       scope="row"
@@ -318,18 +474,38 @@ export default function AdminCostsPerUserSection() {
                       <div className="text-themed font-medium">{row.name ?? "—"}</div>
                       <div className="text-themed-dim text-xs">{row.email}</div>
                     </th>
+                    <td
+                      className="px-3 py-2 text-themed-muted whitespace-nowrap max-w-[12rem] truncate"
+                      title={row.communities.join(", ") || undefined}
+                    >
+                      {orgLabel(row.communities)}
+                    </td>
+                    <td
+                      className="px-3 py-2 text-themed-muted whitespace-nowrap max-w-[12rem] truncate"
+                      title={row.brands.join(", ") || undefined}
+                    >
+                      {orgLabel(row.brands)}
+                    </td>
                     <td className="px-3 py-2 text-themed-muted whitespace-nowrap">{tierLabel(row.currentTier, row.mrrBasis)}</td>
-                    <td className="px-3 py-2 whitespace-nowrap">
+                    <td className="px-3 py-2 whitespace-nowrap text-right">
                       <span className="text-themed tabular-nums">{row.posts.qty}</span>{" "}
                       <CostQualityBadge quality={row.posts.quality} />
                     </td>
-                    <td className="px-3 py-2 whitespace-nowrap">
+                    <td className="px-3 py-2 whitespace-nowrap text-right">
                       <span className="text-themed tabular-nums">{formatBytes(row.storage.bytes)}</span>{" "}
                       <CostQualityBadge quality={row.storage.quality} />
                     </td>
                     <td className="px-3 py-2 max-w-xs">
-                      <span className="text-themed-muted text-xs">{usageSummary(row.usage)}</span>{" "}
-                      <CostQualityBadge quality={usageCellQuality(row.usage)} />
+                      <div className="whitespace-nowrap">
+                        <span className="text-themed tabular-nums">{formatCents(row.usageCostCents)}</span>{" "}
+                        <CostQualityBadge quality={usageCellQuality(row.usage)} />
+                      </div>
+                      <div className="text-themed-dim text-xs truncate" title={usageSummary(row.usage)}>
+                        {usageSummary(row.usage)}
+                      </div>
+                    </td>
+                    <td className="px-3 py-2 text-themed-muted whitespace-nowrap text-right tabular-nums">
+                      {formatDateShort(row.lastActiveAt)}
                     </td>
                     <td
                       className={`px-3 py-2 text-right tabular-nums whitespace-nowrap ${
@@ -390,50 +566,56 @@ export default function AdminCostsPerUserSection() {
   );
 }
 
+/**
+ * A sortable column header.
+ *
+ * The BUTTON fills the whole `<th>` (the cell has no padding of its own), so
+ * the entire header cell is the click target rather than just the few pixels
+ * of the label. It stays a real `<button>`, so Tab/Enter/Space work for free —
+ * and `aria-sort` on the cell is what announces the active column and its
+ * direction to assistive tech (the arrow icon carries the same meaning
+ * visually: solid + brightened when active, faint when not).
+ */
 function SortableHeader({
   label,
   sortKey,
   activeKey,
   dir,
   onSort,
+  align = "right",
+  sticky,
+  title,
 }: {
   label: string;
   sortKey: SortKey;
   activeKey: SortKey;
   dir: SortDir;
   onSort: (key: SortKey) => void;
+  align?: "left" | "right";
+  sticky?: "left" | "right";
+  title?: string;
 }) {
+  const active = activeKey === sortKey;
+  const Icon = active ? (dir === "desc" ? ArrowDown : ArrowUp) : ArrowUpDown;
   return (
     <th
       scope="col"
-      className="px-3 py-2 text-xs font-medium text-themed-dim uppercase tracking-wider whitespace-nowrap text-right"
+      aria-sort={active ? (dir === "desc" ? "descending" : "ascending") : "none"}
+      title={title}
+      className={`p-0 text-xs font-medium uppercase tracking-wider whitespace-nowrap ${
+        sticky ? `sticky ${sticky === "left" ? "left-0" : "right-0"} z-10 bg-[var(--surface)]` : ""
+      }`}
     >
-      <SortButton label={label} active={activeKey === sortKey} dir={dir} onClick={() => onSort(sortKey)} />
+      <button
+        type="button"
+        onClick={() => onSort(sortKey)}
+        className={`flex w-full items-center gap-1 px-3 py-2 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-600/50 ${
+          active ? "text-themed" : "text-themed-dim hover:text-themed"
+        } ${align === "left" ? "justify-start" : "justify-end"}`}
+      >
+        {label}
+        <Icon className={`w-3 h-3 shrink-0 ${active ? "opacity-100" : "opacity-40"}`} />
+      </button>
     </th>
-  );
-}
-
-function SortButton({
-  label,
-  active,
-  dir,
-  onClick,
-}: {
-  label: string;
-  active: boolean;
-  dir: SortDir;
-  onClick: () => void;
-}) {
-  const Icon = active ? (dir === "desc" ? ArrowDown : ArrowUp) : ArrowUpDown;
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      className="inline-flex items-center gap-1 hover:text-themed transition-colors rounded"
-      aria-pressed={active}
-    >
-      {label}
-      <Icon className="w-3 h-3" />
-    </button>
   );
 }

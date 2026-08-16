@@ -55,11 +55,18 @@ export async function GET(req: NextRequest) {
 
   const { brandId, teamRole, error } = await requireBrandSession();
   if (error) {
-    // Session may have expired during the PayPal flow — send them to sign in
-    // and preserve the callback intent via query string.
+    // Session may have expired during the PayPal flow — send them to the
+    // neutral notice page (which links to sign-in) and preserve the callback
+    // intent via query string.
+    //
+    // Was `/auth/signin`, a route that does not exist in this app — a 404. It
+    // is now /auth/notice for two reasons: it resolves, and it keeps a PayPal
+    // OAuth callback (a credential-bearing URL) off any page with a password
+    // field — the Google Safe Browsing "deceptive site" shape.
     const signInUrl = new URL(
-      `${process.env.NEXTAUTH_URL ?? new URL(req.url).origin}/auth/signin`,
+      `${process.env.NEXTAUTH_URL ?? new URL(req.url).origin}/auth/notice`,
     );
+    signInUrl.searchParams.set("reason", "session_expired");
     signInUrl.searchParams.set(
       "callbackUrl",
       `/api/brand/integrations/paypal/oauth/callback${new URL(req.url).search}`,
