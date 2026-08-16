@@ -1,0 +1,312 @@
+/**
+ * ═══ A CUSTOMER MUST BE ABLE TO PAY US LESS ════════════════════════════════
+ *
+ * Two structural dead ends in `POST /api/stripe/checkout`, both of which ended
+ * in a cancelled subscription because the product offered no smaller thing to
+ * buy:
+ *
+ *   1. INTERVAL CHANGE WAS UNREACHABLE. The route refused with 409 "Already
+ *      subscribed" whenever `user.plan === tier` — BEFORE it resolved the
+ *      price id. A PRO-monthly customer who flipped the toggle to Yearly and
+ *      pressed buy was bounced to /dashboard with no explanation, because the
+ *      only thing that changed about their request was the half the guard
+ *      never looked at.
+ *
+ *   2. DOWNGRADE REFUSALS NAMED NO ROUTE. PRO→LITE / MAX→PRO / MAX→LITE were
+ *      refused with prose pointing at "billing" — a page that did not exist,
+ *      in a body carrying no `nextHref`, so `planRefusalAction` returned null
+ *      and even a correct refusal notice rendered with no button.
+ *
+ * The rule these tests pin, and the reason for it:
+ *   · MONEY UP  (higher tier, or monthly→yearly) — in-place `subscriptions.
+ *     update` with `create_prorations`. They pay the difference now, Stripe
+ *     prorates, and they land back on /dashboard entitled immediately.
+ *   · MONEY DOWN (lower tier, or yearly→monthly) — NOT checkout's job. An
+ *     in-place item swap on a downgrade either bills the wrong price or strips
+ *     entitlement the customer has already paid for, depending on the proration
+ *     mode; both are worse than the cancel we are trying to prevent. It is
+ *     refused with `nextHref: "/billing"` so the refusal carries a real button,
+ *     and /billing hands it to the Stripe portal, which shows the price and the
+ *     effective date and takes the confirmation.
+ *   · NOWHERE (same tier, same price) — still 409, and ONLY here.
+ *
+ * Every Stripe call is a fake. Nothing in this file may reach the network.
+ */
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import { NextRequest } from "next/server";
+
+const mockRequireSession = vi.fn();
+vi.mock("@/lib/session", () => ({
+  requireSession: () => mockRequireSession(),
+}));
+
+vi.mock("@/lib/admin/impersonation", () => ({
+  guardAdminImpersonation: async () => null,
+}));
+
+const mockUserFindUnique = vi.fn();
+const mockUserUpdate = vi.fn();
+vi.mock("@/lib/prisma", () => ({
+  prisma: {
+    user: {
+      findUnique: (...args: unknown[]) => mockUserFindUnique(...args),
+      update: (...args: unknown[]) => mockUserUpdate(...args),
+    },
+  },
+}));
+
+const mockCheckoutCreate = vi.fn();
+const mockSubscriptionRetrieve = vi.fn();
+const mockSubscriptionUpdate = vi.fn();
+const { PLANS } = vi.hoisted(() => ({
+  PLANS: {
+    LITE: { monthlyPriceId: "price_lite_month", yearlyPriceId: "price_lite_year" },
+    PRO: { monthlyPriceId: "price_pro_month", yearlyPriceId: "price_pro_year" },
+    MAX: { monthlyPriceId: "price_max_month", yearlyPriceId: "price_max_year" },
+  },
+}));
+vi.mock("@/lib/stripe", () => ({
+  PLANS,
+  planForPriceId: (priceId: string) =>
+    priceId.startsWith("price_max")
+      ? "MAX"
+      : priceId.startsWith("price_lite")
+        ? "LITE"
+        : "PRO",
+  stripe: {
+    checkout: {
+      sessions: { create: (...args: unknown[]) => mockCheckoutCreate(...args) },
+    },
+    subscriptions: {
+      retrieve: (...args: unknown[]) => mockSubscriptionRetrieve(...args),
+      update: (...args: unknown[]) => mockSubscriptionUpdate(...args),
+    },
+  },
+}));
+
+vi.mock("@/lib/stripe-billed-amount", () => ({
+  subscriptionBilledAmount: (sub: {
+    items: { data: { price: { id: string; unit_amount?: number } }[] };
+  }) => ({
+    amountCents: sub.items.data[0]?.price.unit_amount ?? 1000,
+    interval: sub.items.data[0]?.price.id.endsWith("_year") ? "year" : "month",
+  }),
+}));
+
+const mockGetOrCreateCustomer = vi.fn();
+vi.mock("@/lib/stripe-customer", () => ({
+  getOrCreateStripeCustomer: (...args: unknown[]) =>
+    mockGetOrCreateCustomer(...args),
+}));
+
+vi.mock("@/lib/plan", () => ({
+  isRealStripeSubscriptionId: (id: string | null | undefined) =>
+    typeof id === "string" && id.startsWith("sub_"),
+}));
+
+vi.mock("@/lib/alerts/record", () => ({ recordAlert: vi.fn() }));
+
+vi.mock("@/lib/credits/activation", () => ({
+  grantCreditsOnPlanActivation: vi.fn(async () => ({})),
+}));
+
+vi.mock("@/lib/referral/checkout-discount", () => ({
+  applyReferralDiscountToCheckoutSessionParams: async (
+    _userId: string,
+    params: unknown,
+  ) => params,
+}));
+
+import { POST } from "../checkout/route";
+
+function req(body: unknown): NextRequest {
+  return new NextRequest("http://localhost/api/stripe/checkout", {
+    method: "POST",
+    body: JSON.stringify(body),
+  });
+}
+
+/** A real paying subscriber sitting on `priceId`. */
+function subscriber(plan: string, priceId: string) {
+  mockUserFindUnique.mockResolvedValue({
+    id: "u1",
+    email: "payer@example.com",
+    plan,
+    stripeCustomerId: "cus_1",
+    stripeSubscriptionId: "sub_1",
+    stripePriceId: priceId,
+    stripePriceInterval: priceId.endsWith("_year") ? "year" : "month",
+  });
+  mockSubscriptionRetrieve.mockResolvedValue({
+    id: "sub_1",
+    status: "active",
+    items: { data: [{ id: "si_1", price: { id: priceId } }] },
+  });
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  process.env.NEXTAUTH_URL = "http://localhost:3000";
+  mockRequireSession.mockResolvedValue({ userId: "u1", error: null });
+  mockUserUpdate.mockResolvedValue({});
+  mockGetOrCreateCustomer.mockResolvedValue("cus_1");
+  mockCheckoutCreate.mockResolvedValue({ url: "https://stripe.test/checkout" });
+});
+
+describe("same-tier interval change (P2 — was structurally unreachable)", () => {
+  it("PRO monthly → PRO yearly swaps the price in place instead of 409ing", async () => {
+    subscriber("PRO", "price_pro_month");
+    mockSubscriptionUpdate.mockResolvedValue({
+      id: "sub_1",
+      cancel_at: null,
+      items: { data: [{ id: "si_1", price: { id: "price_pro_year" } }] },
+    });
+
+    const res = await POST(req({ tier: "PRO", interval: "yearly" }));
+    const body = await res.json();
+
+    // THE REGRESSION: this was 409 "Already subscribed", decided before the
+    // route ever looked at which price the customer asked for.
+    expect(res.status).toBe(200);
+    expect(mockSubscriptionUpdate).toHaveBeenCalledWith(
+      "sub_1",
+      expect.objectContaining({
+        items: [{ id: "si_1", price: "price_pro_year" }],
+        proration_behavior: "create_prorations",
+      }),
+      expect.anything(),
+    );
+    // Never a SECOND subscription for a customer who already has a live one.
+    expect(mockCheckoutCreate).not.toHaveBeenCalled();
+    expect(body.url).toBe("http://localhost:3000/dashboard?upgraded=true");
+  });
+
+  it("records the new interval, so /billing cannot show the price they left", async () => {
+    subscriber("PRO", "price_pro_month");
+    mockSubscriptionUpdate.mockResolvedValue({
+      id: "sub_1",
+      cancel_at: null,
+      items: { data: [{ id: "si_1", price: { id: "price_pro_year" } }] },
+    });
+
+    await POST(req({ tier: "PRO", interval: "yearly" }));
+
+    expect(mockUserUpdate).toHaveBeenCalledWith({
+      where: { id: "u1" },
+      data: expect.objectContaining({
+        plan: "PRO",
+        stripePriceId: "price_pro_year",
+        stripePriceInterval: "year",
+      }),
+    });
+  });
+
+  it("PRO yearly → PRO monthly is money DOWN, so it is routed to /billing", async () => {
+    subscriber("PRO", "price_pro_year");
+
+    const res = await POST(req({ tier: "PRO", interval: "monthly" }));
+    const body = await res.json();
+
+    expect(res.status).toBe(409);
+    expect(body.nextHref).toBe("/billing");
+    // An in-place swap here would drop them onto the monthly price while they
+    // have already paid for the rest of the year.
+    expect(mockSubscriptionUpdate).not.toHaveBeenCalled();
+  });
+
+  it("still 409s the genuine no-op: same tier, same price, live subscription", async () => {
+    subscriber("PRO", "price_pro_month");
+
+    const res = await POST(req({ tier: "PRO", interval: "monthly" }));
+
+    expect(res.status).toBe(409);
+    expect(mockSubscriptionUpdate).not.toHaveBeenCalled();
+    expect(mockCheckoutCreate).not.toHaveBeenCalled();
+  });
+
+  it("a trial-funded MAX user with NO real subscription can still buy MAX", async () => {
+    // `user.plan` is "MAX" for every trial signup, so the old `plan === tier`
+    // guard 409'd the exact purchase the trial exists to produce.
+    mockUserFindUnique.mockResolvedValue({
+      id: "u1",
+      email: "trial@example.com",
+      plan: "MAX",
+      stripeCustomerId: "cus_1",
+      stripeSubscriptionId: null,
+      stripePriceId: null,
+      stripePriceInterval: null,
+    });
+
+    const res = await POST(req({ tier: "MAX", interval: "monthly" }));
+    const body = await res.json();
+
+    expect(res.status).toBe(200);
+    expect(body.url).toBe("https://stripe.test/checkout");
+  });
+});
+
+describe("downgrade refusals carry a route (P2)", () => {
+  for (const [from, fromPrice, to] of [
+    ["PRO", "price_pro_month", "LITE"],
+    ["MAX", "price_max_month", "PRO"],
+    ["MAX", "price_max_year", "LITE"],
+  ] as const) {
+    it(`${from} → ${to} refuses with a reachable nextHref, not bare prose`, async () => {
+      subscriber(from, fromPrice);
+
+      const res = await POST(req({ tier: to, interval: "monthly" }));
+      const body = await res.json();
+
+      expect(res.status).toBe(409);
+      // THE REGRESSION: the body said "Manage your plan in billing" and carried
+      // no field any client could turn into a button.
+      expect(body.nextHref).toBe("/billing");
+      expect(mockSubscriptionUpdate).not.toHaveBeenCalled();
+      expect(mockCheckoutCreate).not.toHaveBeenCalled();
+    });
+  }
+
+  it("a trial/admin user with NO real subscription may still buy a lower tier", async () => {
+    mockUserFindUnique.mockResolvedValue({
+      id: "u1",
+      email: "trial@example.com",
+      plan: "MAX",
+      stripeCustomerId: "cus_1",
+      stripeSubscriptionId: null,
+      stripePriceId: null,
+      stripePriceInterval: null,
+    });
+
+    const res = await POST(req({ tier: "LITE", interval: "monthly" }));
+
+    expect(res.status).toBe(200);
+    expect(mockCheckoutCreate).toHaveBeenCalled();
+  });
+
+  it("ADMIN is still refused outright", async () => {
+    mockUserFindUnique.mockResolvedValue({
+      id: "u1",
+      email: "admin@example.com",
+      plan: "ADMIN",
+      stripeCustomerId: "cus_1",
+      stripeSubscriptionId: null,
+      stripePriceId: null,
+      stripePriceInterval: null,
+    });
+
+    const res = await POST(req({ tier: "PRO", interval: "monthly" }));
+    expect(res.status).toBe(409);
+  });
+});
+
+describe("the refusal body is consumable by planRefusalAction", () => {
+  it("a downgrade refusal yields the 'Manage billing' action", async () => {
+    const { planRefusalAction } = await import("@/lib/plan/refusal-action");
+    subscriber("MAX", "price_max_month");
+
+    const res = await POST(req({ tier: "PRO", interval: "monthly" }));
+    const action = planRefusalAction(await res.json());
+
+    expect(action).toEqual({ href: "/billing", label: "Manage billing" });
+  });
+});

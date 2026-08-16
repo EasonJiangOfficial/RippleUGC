@@ -71,27 +71,59 @@ export async function POST(req: NextRequest) {
   // managed creator PAYS through exactly this flow — PRO/MAX is what entitles
   // them now — so blocking them here would stop them subscribing at all.
 
-  // Already at or above the requested paid tier. PRO can still upgrade to MAX.
+  // ⚠️ THE PRICE IS RESOLVED BEFORE ANY "already subscribed" TEST, and that
+  // ordering is the whole fix for the interval dead end. This block used to sit
+  // BELOW the guards, so `user.plan === tier` refused with 409 "Already
+  // subscribed" before the route ever looked at WHICH price was asked for — a
+  // PRO-monthly customer who flipped the toggle to Yearly and pressed buy was
+  // bounced to /dashboard with no explanation, because the only thing that
+  // changed about their request was the half the guard never read. Same-tier
+  // interval changes were not merely broken, they were unreachable.
+  const priceId =
+    parsed.data.interval === "yearly"
+      ? PLANS[parsed.data.tier].yearlyPriceId
+      : PLANS[parsed.data.tier].monthlyPriceId;
+
+  const hasLiveSubscription = isRealStripeSubscriptionId(
+    user.stripeSubscriptionId,
+  );
+
+  // ADMIN is operator-granted and never billed — it has nothing to buy.
+  if (user.plan === "ADMIN") {
+    return NextResponse.json({ error: "Already subscribed" }, { status: 409 });
+  }
+
+  // The ONLY genuine no-op: a real paying subscriber asking for the exact price
+  // they are already on. Narrowed from `user.plan === tier`, which also caught
+  // (a) every same-tier interval change and (b) every TRIAL signup — registration
+  // stores plan="MAX", so a trial user pressing "Get Max" was told they were
+  // already subscribed to a subscription they had never bought.
   if (
-    user.plan === "ADMIN" ||
-    user.plan === parsed.data.tier
+    hasLiveSubscription &&
+    user.plan === parsed.data.tier &&
+    user.stripePriceId === priceId
   ) {
     return NextResponse.json({ error: "Already subscribed" }, { status: 409 });
   }
 
-  // Stepping DOWN a tier is a downgrade. Checkout only handles new subs /
-  // upgrades; a downgrade via checkout would re-bill the wrong price. Block it
-  // ONLY for a real paying subscriber (route them to billing). A trial or admin
-  // user who is effectively-MAX but has NO real Stripe subscription must still
-  // be able to buy a lower tier — keying off `user.plan` alone would wrongly
-  // block them.
+  // ═══ MONEY DOWN IS NOT CHECKOUT'S JOB ══════════════════════════════════════
+  // Two shapes count as down: a lower TIER (MAX→PRO, PRO→LITE, MAX→LITE) and a
+  // shorter COMMITMENT at the same tier (yearly→monthly). Both are refused here
+  // rather than run through the in-place `subscriptions.update` below, because
+  // neither proration mode is honest on a step down: `create_prorations` credits
+  // money against a cheaper price the customer never agreed to, and `none` strips
+  // entitlement they have already paid for through the end of the period. The
+  // Stripe portal shows the price AND the effective date and takes the
+  // confirmation, which is what a downgrade actually needs.
   //
-  // This was `user.plan === "MAX" && tier === "PRO"`, which was exhaustive when
-  // PRO and MAX were the only sellable tiers. With LITE it no longer is:
-  // MAX→LITE and PRO→LITE are downgrades too, and the old condition would have
-  // let a paying MAX subscriber check out a second, cheaper subscription
-  // alongside their existing one. Expressed as a rank comparison so adding a
-  // fourth tier cannot reopen the same hole.
+  // Blocked ONLY for a real paying subscriber. A trial or admin user who is
+  // effectively-MAX but has NO Stripe subscription must still be able to buy a
+  // lower tier — keying off `user.plan` alone would wrongly block them.
+  //
+  // Rank comparison, not an enumeration of pairs: this was once
+  // `user.plan === "MAX" && tier === "PRO"`, which was exhaustive with two
+  // sellable tiers and silently stopped being so when LITE arrived. A fourth
+  // tier cannot reopen the same hole.
   const SELF_SERVE_TIER_RANK: Record<"LITE" | "PRO" | "MAX", number> = {
     LITE: 1,
     PRO: 2,
@@ -101,23 +133,31 @@ export async function POST(req: NextRequest) {
     user.plan === "LITE" || user.plan === "PRO" || user.plan === "MAX"
       ? SELF_SERVE_TIER_RANK[user.plan]
       : 0;
-  if (
-    currentRank > SELF_SERVE_TIER_RANK[parsed.data.tier] &&
-    isRealStripeSubscriptionId(user.stripeSubscriptionId)
-  ) {
+  const targetRank = SELF_SERVE_TIER_RANK[parsed.data.tier];
+  const steppingDownTier = currentRank > targetRank;
+  // `stripePriceInterval` is Stripe's own recurring interval ("month" | "year"),
+  // written by `subscriptionBilledAmount`. It has existed on the User row all
+  // along and was read only by admin code.
+  const shorteningCommitment =
+    currentRank === targetRank &&
+    user.stripePriceInterval === "year" &&
+    parsed.data.interval === "monthly";
+
+  if (hasLiveSubscription && (steppingDownTier || shorteningCommitment)) {
     return NextResponse.json(
       {
         error:
-          "Downgrades aren't available via checkout. Manage your plan in billing.",
+          "Changing to a smaller plan happens in billing, so you can see the new price and when it starts.",
+        // ⚠️ THE FIELD THAT MAKES THE REFUSAL REACHABLE. Without it
+        // `planRefusalAction` returns null and the refusal renders as prose
+        // pointing at a "billing" the creator has no way to open. See
+        // lib/plan/refusal-action.ts — `nextHref` outranks the generic upgrade
+        // guess precisely so a route can say "not a sale, go here instead".
+        nextHref: "/billing",
       },
       { status: 409 },
     );
   }
-
-  const priceId =
-    parsed.data.interval === "yearly"
-      ? PLANS[parsed.data.tier].yearlyPriceId
-      : PLANS[parsed.data.tier].monthlyPriceId;
 
   // Price IDs come from env. A missing/empty id means this runtime isn't
   // configured for billing — never hand an empty price to Stripe (it 400s

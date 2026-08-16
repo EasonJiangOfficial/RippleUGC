@@ -36,10 +36,12 @@
  * toggle, AFTER creation) — the "free, unlimited" and ineligible-plan copy below
  * is deliberately the same wording as that panel's.
  */
+import Link from "next/link";
 import { Rocket, Zap } from "lucide-react";
 import type { Plan as PrismaPlan } from "@prisma/client";
 
 import { useCreditBalance } from "@/components/credits/use-credit-balance";
+import { PLAN_UPGRADE_ACTION } from "@/lib/plan/refusal-action";
 import {
   BOOSTED_BENEFIT_HEADLINE,
   BOOSTED_BENEFIT_POINTS,
@@ -206,7 +208,28 @@ export function FulfilmentChoice({
             >
               Your plan doesn&apos;t include boosted campaigns. Upgrade to Pro
               or Max to have your accounts warmed up and your posts sent for
-              you.
+              you.{" "}
+              {/* ⚠️ THE WAY OUT, AS A REAL LINK. This branch shipped the words
+                  "Upgrade to Pro or Max" with nothing to press — the file did
+                  not import `next/link` at all. It was the only correctly
+                  GREYED-OUT boosted control in the tree and it still never
+                  became actionable, which is the worst version of the bug: the
+                  creator is told exactly what would fix it and given no way to
+                  do it. Same shape as the batch composer's locked auto-edit
+                  block (components/posts/composer/BatchMaterialScreen.tsx) —
+                  reason on the page, link beside it — and the href/label come
+                  from `planRefusalAction`, so this screen can never disagree
+                  with the server's own refusals about where "upgrade" goes.
+                  `stopPropagation` because this sits inside the <label>: without
+                  it the label swallows the click into the radio. */}
+              <Link
+                href={PLAN_UPGRADE_ACTION.href}
+                data-testid="boosted-ineligible-upgrade"
+                onClick={(e) => e.stopPropagation()}
+                className="font-medium text-[var(--link)] underline hover:text-[var(--color-primary-hover)]"
+              >
+                {PLAN_UPGRADE_ACTION.label}
+              </Link>
             </p>
           )}
         </label>

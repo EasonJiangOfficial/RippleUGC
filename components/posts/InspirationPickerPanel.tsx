@@ -67,6 +67,7 @@ import React, {
   useState,
 } from "react";
 import Link from "next/link";
+import { PLAN_UPGRADE_ACTION } from "@/lib/plan/refusal-action";
 import {
   Search,
   X as XIcon,
@@ -1120,12 +1121,22 @@ export function InspirationPickerPanel({
             <AlertTriangle className="w-4 h-4 mt-0.5 shrink-0" />
             <div className="flex-1">
               <div>{loadError}</div>
+              {/* ⚠️ WAS `/billing`, WHICH DID NOT EXIST — a live "Upgrade to
+                  Pro" link shipping a 404 to the exact creator who had just
+                  been refused. `/billing` exists now, but it is the MANAGE
+                  surface: it tells you where you stand and hands a step DOWN to
+                  the Stripe portal. This refusal is an entitlement one, and
+                  what resolves an entitlement refusal is the plan chooser —
+                  which is precisely the decision `planRefusalAction` already
+                  makes for every server-sent refusal. Reading the shared action
+                  rather than hard-coding a second href is what keeps this
+                  surface, the three boosted upsells and the server agreeing. */}
               {loadError.toLowerCase().includes("pro") && (
                 <Link
-                  href="/billing"
+                  href={PLAN_UPGRADE_ACTION.href}
                   className="inline-flex items-center gap-1 mt-2 text-xs font-medium underline"
                 >
-                  Upgrade to Pro
+                  {PLAN_UPGRADE_ACTION.label}
                   <ChevronRight className="w-3 h-3" />
                 </Link>
               )}

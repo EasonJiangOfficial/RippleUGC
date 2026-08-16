@@ -145,8 +145,39 @@ describe("POST — turning boosting on", () => {
     const res = await POST(req, params);
 
     expect(res.status).toBe(403);
+    const body = await res.json();
     // No credit numbers at all — a LITE creator must not be sent to a checkout.
-    expect(await res.json()).not.toHaveProperty("shortfallCredits");
+    expect(body).not.toHaveProperty("shortfallCredits");
+    // THE DEAD END THIS CLOSES: the body used to carry `{ error, reason }`
+    // only, so planRefusalAction returned null and even a correct notice
+    // rendered with no button.
+    expect(body.upgradeRequired).toBe(true);
+  });
+
+  it("INSUFFICIENT_CREDITS does NOT set upgradeRequired — credits, not a plan, unblock it", async () => {
+    boostCampaignMock.mockResolvedValue({
+      ok: false,
+      reason: "INSUFFICIENT_CREDITS",
+      message: "insufficient credits",
+      requiredCredits: 50,
+      balanceCredits: 10,
+      shortfallCredits: 40,
+    });
+
+    const body = await (await POST(req, params)).json();
+    expect(body.upgradeRequired).toBeUndefined();
+  });
+
+  it("TRIAL_BOOST_CAP is an entitlement refusal and carries upgradeRequired", async () => {
+    boostCampaignMock.mockResolvedValue({
+      ok: false,
+      reason: "TRIAL_BOOST_CAP",
+      message: "trial cap",
+    });
+
+    const res = await POST(req, params);
+    expect(res.status).toBe(403);
+    expect(await res.json()).toMatchObject({ upgradeRequired: true });
   });
 
   it("BILLING_UNAVAILABLE is 503 — the migration is not deployed, the request is fine", async () => {

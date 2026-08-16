@@ -391,7 +391,14 @@ describe("POST /api/stripe/checkout", () => {
     const body = await res.json();
 
     expect(res.status).toBe(409);
-    expect(body.error).toMatch(/downgrades aren't available/i);
+    // The refusal still stands, but it now NAMES ITS EXIT. It used to read
+    // "Downgrades aren't available via checkout. Manage your plan in billing."
+    // — prose pointing at a page that did not exist, in a body carrying no
+    // field any client could turn into a button (`planRefusalAction` returned
+    // null for it). Asserting `nextHref` alongside the copy is what stops the
+    // route silently losing that exit again.
+    expect(body.error).toMatch(/smaller plan happens in billing/i);
+    expect(body.nextHref).toBe("/billing");
     // No Stripe mutation should have happened.
     expect(mockSubscriptionRetrieve).not.toHaveBeenCalled();
     expect(mockSubscriptionUpdate).not.toHaveBeenCalled();

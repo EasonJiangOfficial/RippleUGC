@@ -51,11 +51,13 @@
  */
 
 import { useCallback, useEffect, useState } from "react";
+import Link from "next/link";
 import { Zap } from "lucide-react";
 
 import { Button } from "@/components/ui/Button";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { BoostedMark } from "@/components/posts/BoostedMark";
+import { PLAN_UPGRADE_ACTION } from "@/lib/plan/refusal-action";
 import {
   BOOSTED_BENEFIT_HEADLINE,
   BOOSTED_BENEFIT_POINTS,
@@ -243,7 +245,22 @@ export function BoostCampaignPanel({
           className="border-t border-[var(--hairline)] pt-4 text-body-sm text-themed-muted"
         >
           {BOOSTED_BENEFIT_HEADLINE} Your plan does not include it. Pro
-          includes one boosted campaign and Max includes three.
+          includes one boosted campaign and Max includes three.{" "}
+          {/* ⚠️ THE LINK THAT WAS NEVER HERE. This panel named the two plans
+              that would fix the refusal and shipped nothing to press — the
+              file did not import `next/link` at all. Reference pattern:
+              components/plan/PlanRefusalNotice.tsx (reason on the page, real
+              <Link> beside it). Href and label come from the SHARED
+              `PLAN_UPGRADE_ACTION`, so this panel, the wizard's
+              FulfilmentChoice and the boosted picker cannot drift to three
+              different destinations. */}
+          <Link
+            href={PLAN_UPGRADE_ACTION.href}
+            data-testid="boost-ineligible-upgrade"
+            className="whitespace-nowrap font-medium text-[var(--link)] underline hover:text-[var(--color-primary-hover)]"
+          >
+            {PLAN_UPGRADE_ACTION.label}
+          </Link>
         </p>
       )}
 
@@ -258,7 +275,18 @@ export function BoostCampaignPanel({
       {preview.eligible && preview.blockedReason === "TRIAL_BOOST_CAP" && (
         <p data-testid="boost-trial-cap" className="text-body-sm text-themed-muted">
           Your trial includes 1 boosted campaign. Upgrade to Pro or Max to boost
-          more.
+          more.{" "}
+          {/* Same refusal class as PLAN_NOT_ELIGIBLE above — a plan change is
+              what resolves it (the server agrees: TRIAL_BOOST_CAP is one of the
+              two reasons `REFUSAL_IS_UPGRADEABLE` marks true), so it earns the
+              same exit rather than being the one upsell left inert. */}
+          <Link
+            href={PLAN_UPGRADE_ACTION.href}
+            data-testid="boost-trial-cap-upgrade"
+            className="whitespace-nowrap font-medium text-[var(--link)] underline hover:text-[var(--color-primary-hover)]"
+          >
+            {PLAN_UPGRADE_ACTION.label}
+          </Link>
         </p>
       )}
 
