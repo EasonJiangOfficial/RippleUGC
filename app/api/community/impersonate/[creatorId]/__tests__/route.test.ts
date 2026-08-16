@@ -132,7 +132,7 @@ describe("POST /api/community/impersonate/[creatorId] · start delegation", () =
     );
   });
 
-  it("returns 200 + cookie + redirect when the target is a member", async () => {
+  it("returns 200 + cookie + student-community redirect when the target is a member", async () => {
     mockStartImpersonation.mockResolvedValue({
       session: {
         sessionId: "sess-1",
@@ -149,8 +149,9 @@ describe("POST /api/community/impersonate/[creatorId] · start delegation", () =
     const body = await res.json();
     expect(body).toEqual({
       ok: true,
-      redirect: "/dashboard",
+      redirect: "/community-view/community-1",
     });
+    expect(body.redirect).not.toBe("/dashboard");
 
     // The signed impersonation cookie is set on the response.
     const setCookie = res.cookies.get("rc_impersonate");

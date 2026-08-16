@@ -224,7 +224,15 @@ export default function CommunityDashboardPage() {
           throw new Error(body.error ?? `HTTP ${res.status}`);
         }
         const body: { redirect?: string } = await res.json();
-        router.push(body.redirect ?? "/dashboard");
+        // Follow the start-route redirect. Never fall back to /dashboard —
+        // that is the individual-creator Analytics surface this flow must
+        // not open (student community UI is /community-view/{id}).
+        const dest =
+          typeof body.redirect === "string" ? body.redirect : null;
+        if (!dest || dest === "/dashboard") {
+          throw new Error("Could not open student view");
+        }
+        router.push(dest);
       } catch (err: unknown) {
         toast.error(
           err instanceof Error

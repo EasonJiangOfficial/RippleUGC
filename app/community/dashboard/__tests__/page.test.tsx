@@ -370,14 +370,15 @@ describe("CommunityDashboardPage — leaderboard affordances (brand parity)", ()
     ).toHaveLength(0);
   });
 
-  it("the explicit View-as action STARTS a read-only session (POST + redirect)", async () => {
+  it("the explicit View-as action STARTS a read-only session and lands on student community UI", async () => {
     const fetchMock = vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
       if (String(url).includes("/api/community/impersonate/")) {
         expect(init?.method).toBe("POST");
         return {
           ok: true,
-          json: async () => ({ redirect: "/dashboard" }),
-          text: async () => JSON.stringify({ redirect: "/dashboard" }),
+          json: async () => ({ redirect: "/community-view/community-1" }),
+          text: async () =>
+            JSON.stringify({ redirect: "/community-view/community-1" }),
         };
       }
       return {
@@ -405,6 +406,9 @@ describe("CommunityDashboardPage — leaderboard affordances (brand parity)", ()
         expect.objectContaining({ method: "POST" }),
       ),
     );
-    await waitFor(() => expect(push).toHaveBeenCalledWith("/dashboard"));
+    await waitFor(() =>
+      expect(push).toHaveBeenCalledWith("/community-view/community-1"),
+    );
+    expect(push).not.toHaveBeenCalledWith("/dashboard");
   });
 });

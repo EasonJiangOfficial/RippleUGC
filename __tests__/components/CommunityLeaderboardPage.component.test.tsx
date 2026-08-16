@@ -79,7 +79,10 @@ function stubFetch(entries = Array.from({ length: 7 }, (_, i) => lbEntry(i + 1))
   const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
     if (typeof url === "string" && url.includes("/api/community/impersonate/")) {
       expect(init?.method).toBe("POST");
-      return { ok: true, json: async () => ({ redirect: "/dashboard" }) };
+      return {
+        ok: true,
+        json: async () => ({ redirect: "/community-view/community-1" }),
+      };
     }
     return { ok: true, json: async () => entries };
   });
@@ -167,7 +170,10 @@ describe("CommunityLeaderboardPage · Top members list", () => {
         expect.objectContaining({ method: "POST" }),
       ),
     );
-    await waitFor(() => expect(push).toHaveBeenCalledWith("/dashboard"));
+    await waitFor(() =>
+      expect(push).toHaveBeenCalledWith("/community-view/community-1"),
+    );
+    expect(push).not.toHaveBeenCalledWith("/dashboard");
   });
 });
 
