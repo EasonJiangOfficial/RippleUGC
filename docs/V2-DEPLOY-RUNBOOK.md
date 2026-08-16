@@ -347,17 +347,30 @@ reads `false` before launch unless intentionally turned on; there's no admin UI 
 (direct SQL / `prisma studio` only, same pattern as the Wise switches in
 `docs/DEPLOYMENT.md` §10.3).
 
-### ⚠️ Unverified: the fourth Railway service
+### RESOLVED (2026-08-15): there is no fourth service
 
-`docs/DEPLOYMENT.md` names four non-Portfolio-builder-equivalent services:
-Scheduler-Poster, Inspiration-Scraper, and "prepost-warmup." I could reach and verify
-Scheduler-Poster, Inspiration-Scraper, and Portfolio-builder by exact name via the Railway
-CLI; **`prepost-warmup` (that literal string) returned "Service not found."** Either the
-name differs from what the docs say, or the service was renamed/removed. Confirm the exact
-name in the Railway dashboard before assuming any of the tables above are complete for it —
-none of the billing/handoff vars checked above were found needed by worker code paths
-this service would run that the other three don't already cover, but that's inferred from
-code, not independently checked against that specific service's variable list.
+`docs/DEPLOYMENT.md` names a `prepost-warmup` service. **It does not exist.** A full service
+enumeration of the Railway project `stellar-courtesy` returns exactly four entries, and one
+of them is the datastore:
+
+| Service | Kind |
+|---|---|
+| Scheduler-Poster | worker |
+| Inspiration-Scraper | worker |
+| Portfolio-builder | worker |
+| Redis | datastore |
+
+So the worker fleet is **three services, not four**, and the three tables above are complete.
+The earlier "Service not found" was not a naming mismatch — the service is genuinely absent.
+`prepost-warmup` is almost certainly a leftover reference to the OLD bot-driven warmup
+feature, which V2 deleted; "warmup" in V2 means the partner phone farm, which is hand-run and
+has no Railway service of its own. **Fix `docs/DEPLOYMENT.md` rather than going looking for
+this service on launch night.**
+
+⚠️ This enumeration is the whole answer only because it was not truncated. An earlier session
+reached the opposite conclusion — that a worker role was missing entirely — purely because a
+service listing had been piped through `head`. When the question is "is anything missing",
+never truncate the list.
 
 ## 5. Order of operations (the 3am checklist)
 
@@ -514,8 +527,11 @@ NODE_OPTIONS="--no-experimental-webstorage --max-old-space-size=5120" npx vitest
 - ~~`HANDOFF_SHEET_TAB`'s real value~~ — **resolved 2026-08-15.** `HANDOFF_SHEET_REFRESH_TOKEN`
   is now minted and working; a live `spreadsheets.get` confirmed the sheet has one tab,
   titled "Untitled" (gid `523328449`), with a 17/17 exact header match. See §4.
-- **The fourth Railway service's exact name and variable list** (§4) — `prepost-warmup`
-  wasn't reachable under that name via the CLI.
+- ~~**The fourth Railway service's exact name and variable list**~~ — **resolved 2026-08-15.**
+  There is no fourth service. A full (untruncated) enumeration of the Railway project returns
+  Scheduler-Poster, Inspiration-Scraper, Portfolio-builder and Redis — three workers plus the
+  datastore. `prepost-warmup` is a stale reference in `docs/DEPLOYMENT.md` to the deleted
+  bot-warmup feature. See §4.
 - **Whether the new $149/$349 Stripe prices are correctly attached to the live product/
   webhook configuration end-to-end** (checkout flow, webhook mapping) — I verified the
   Price *objects* exist with the right amounts and are ACTIVE; I did not run a live checkout.
