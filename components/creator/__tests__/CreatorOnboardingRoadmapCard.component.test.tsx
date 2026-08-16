@@ -128,6 +128,34 @@ describe("CreatorOnboardingRoadmapCard", () => {
     expect(screen.getByText("You're all set: full dashboard unlocked.")).toBeInTheDocument();
   });
 
+
+  const completed = {
+    ...roadmap,
+    steps: roadmap.steps.map((s) => ({ ...s, completed: true })),
+    focusMode: false,
+    done: 3,
+    pct: 100,
+    nextStep: null,
+  };
+
+  it("a finished roadmap on the permanent page (non-compact) still lists its steps", () => {
+    mockHook.mockReturnValue({ roadmap: completed, loading: false, reload: vi.fn() });
+    render(<CreatorOnboardingRoadmapCard alwaysShow />);
+
+    expect(screen.getByText("You're all set: full dashboard unlocked.")).toBeInTheDocument();
+    expect(screen.getByText("Set up your campaign")).toBeInTheDocument();
+    expect(screen.getByText("Connect your accounts")).toBeInTheDocument();
+    expect(screen.getByText("Publish your first video")).toBeInTheDocument();
+  });
+
+  it("...while the finished INLINE card stays a one-liner", () => {
+    mockHook.mockReturnValue({ roadmap: completed, loading: false, reload: vi.fn() });
+    render(<CreatorOnboardingRoadmapCard compact alwaysShow />);
+
+    expect(screen.getByText("You're all set: full dashboard unlocked.")).toBeInTheDocument();
+    expect(screen.queryByText("Set up your campaign")).toBeNull();
+  });
+
   /**
    * INVERTED 2026-08-08. This case used to REQUIRE "Connect posting source" to
    * be present (the 2026-07-22 rename of "Connect Google Drive", PR #924). The

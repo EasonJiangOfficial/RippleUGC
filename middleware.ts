@@ -201,6 +201,8 @@ export async function middleware(req: NextRequest) {
     "/engagement",
     "/finances",
     "/posts",
+    // Creator onboarding roadmap permanent home (not /brand/roadmap).
+    "/roadmap",
     "/settings",
     "/tools",
     "/video-feedback",

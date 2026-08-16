@@ -740,12 +740,18 @@ export default function AdminPage() {
     { id: "editors", label: "Editors", icon: Film },
     // Ripple's own editor-training course. The learner half is /editor/course.
     { id: "editor-course", label: "Editor Course", icon: GraduationCap },
-    // Ripple's own editor onboarding roadmap. The learner half is /editor/roadmap.
-    { id: "editor-roadmap", label: "Editor Roadmap", icon: MapIcon },
-    // The creator half of the same request. Sits beside the editor roadmap
-    // because the owner asked for both together; it is a different mechanism
-    // (see AdminCreatorRoadmapTab), not a second copy of the one above.
-    { id: "creator-roadmap", label: "Creator Roadmap", icon: RouteIcon },
+    {
+      id: "editor-roadmap",
+      label: "Editor Roadmap",
+      icon: MapIcon,
+      hint: "Ripple editors",
+    },
+    {
+      id: "creator-roadmap",
+      label: "Creator Roadmap",
+      icon: RouteIcon,
+      hint: "Creator onboarding",
+    },
     { id: "editor-resources", label: "Editor Resources", icon: FolderOpen },
     {
       id: "system-health",

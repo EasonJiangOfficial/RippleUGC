@@ -21,6 +21,13 @@ import type { CreatorRoadmapOverrides } from "@/lib/creator/onboarding-roadmap-o
  */
 export const DISCORD_SETTINGS_PATH = "/settings";
 
+/**
+ * The creator roadmap's own page (app/roadmap/page.tsx) — the permanent home
+ * the checklist did not have. Sidebar, CREATOR_UNGATEABLE_PATHS, and
+ * middleware all share this literal.
+ */
+export const CREATOR_ROADMAP_PATH = "/roadmap";
+
 export type CreatorOnboardingStepId =
   // Owner directive 2026-08-08: "when they create a new account, force them to
   // join the discord". FIRST because that is when they said it happens. It is
@@ -707,6 +714,9 @@ export function defaultCreatorNavRules(): CreatorNavRules {
  *     plan. A creator locked out of billing cannot buy their way out of the
  *     lock either. Not derivable from anything today, so pinned by a guard
  *     test that both pages still exist on disk.
+ *   · `CREATOR_ROADMAP_PATH` ("/roadmap") is the roadmap itself. Gating it
+ *     behind a roadmap step tells a creator to finish a checklist they are
+ *     not allowed to open.
  *
  * Not listed because they are not routes and so cannot be gated at all: Log
  * Out (`fullLogout`), Manage Subscription (a POST to the Stripe portal), and
@@ -716,6 +726,7 @@ export const CREATOR_UNGATEABLE_PATHS: readonly string[] = [
   ACCOUNTS_SURFACE_PATHNAME,
   DISCORD_SETTINGS_PATH,
   PARTNER_CALL_SURFACE_PATH,
+  CREATOR_ROADMAP_PATH,
   "/pricing",
   "/pricing/decide",
 ];
