@@ -34,11 +34,9 @@ import { CreatorAlertEmailCard } from "@/components/settings/CreatorAlertEmailCa
 import { PayoutCycleCard } from "@/components/settings/PayoutCycleCard";
 import { VisibilitySettingsCard } from "@/components/settings/VisibilitySettingsCard";
 import { FeaturesSettingsCard } from "@/components/settings/FeaturesSettingsCard";
-import { MemberDashboardVisibilityCard } from "@/components/settings/MemberDashboardVisibilityCard";
-import { MemberBlocksSettingsCard } from "@/components/settings/MemberBlocksSettingsCard";
+import { AudienceVisibilityCard } from "@/components/settings/AudienceVisibilityCard";
 import { MemberStatusSettings } from "@/components/settings/MemberStatusSettings";
 import { TrackerPhaseSettings } from "@/components/settings/TrackerPhaseSettings";
-import { SidebarItemsSettingsCard } from "@/components/settings/SidebarItemsSettingsCard";
 import { BRAND_HIDEABLE_NAV_ITEMS } from "@/lib/org/hideable-nav-items";
 import { OwnerOnlyBadge, OWNER_ONLY_TITLE } from "@/components/settings/OwnerOnlyBadge";
 import { cn } from "@/lib/utils";
@@ -824,24 +822,14 @@ export function BrandSettingsSections({ isOwner = true }: { isOwner?: boolean })
       {/* ── Features ───────────────────────────────────────────────── */}
       <FeaturesSettingsCard endpoint="/api/brand/settings" disabled={disabled} />
 
-      {/* ── Sidebar Items (visibility only) ──────────────────────────── */}
-      <SidebarItemsSettingsCard
+      {/* ── What people see (Creators | Members) ─────────────────────── */}
+      {/* Member blocks stay `inert` on brand: no /brand-view member surface. */}
+      <AudienceVisibilityCard
         endpoint="/api/brand/settings"
         items={BRAND_HIDEABLE_NAV_ITEMS}
         disabled={disabled}
+        memberBlocksInert
       />
-
-      {/* ── Member dashboard (Roadmap / To-dos + Weekly goals visibility) ── */}
-      <MemberDashboardVisibilityCard endpoint="/api/brand/settings" disabled={disabled} />
-
-      {/* ── Member blocks (which blocks members see) ─────────────────── */}
-      {/* `inert`: a creator reaches a BRAND only through a CAMPAIGN, which has
-          its own leaderboard — there is no /brand-view/[id] member surface for
-          these blocks to act on. The card is mounted anyway (the owner asked
-          for "brand and community settings", the column is on the shared org
-          row, and it starts working the day such a surface ships) and says so
-          in the UI rather than silently controlling nothing. */}
-      <MemberBlocksSettingsCard endpoint="/api/brand/settings" inert disabled={disabled} />
 
       {/* ── Member statuses (custom card statuses) ─────────────────── */}
       {/* Manager-OK: /api/org/member-statuses uses requireOrgSession (owner OR

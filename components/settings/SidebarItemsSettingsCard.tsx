@@ -51,10 +51,13 @@ export function SidebarItemsSettingsCard({
   endpoint,
   items,
   disabled = false,
+  embedded = false,
 }: {
   endpoint: string;
   items: HideableNavItem[];
   disabled?: boolean;
+  /** Skip the outer Card when this sits inside AudienceVisibilityCard. */
+  embedded?: boolean;
 }) {
   const toast = useToast();
   const [hidden, setHidden] = useState<Set<string>>(new Set());
@@ -104,19 +107,22 @@ export function SidebarItemsSettingsCard({
     }
   };
 
-  return (
-    <Card className="p-5">
-      <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
-        <PanelLeft className="h-5 w-5 text-[var(--color-primary)]" />
-        <h2 className="text-base font-semibold text-themed">Sidebar Items</h2>
-        {disabled && <OwnerOnlyBadge className="ml-auto" />}
-      </div>
-
+  const body = (
       <div className="space-y-5">
+        {!embedded && (
         <p className="-mt-2 text-xs text-themed-dim">
-          Choose which nav items appear in your sidebar and your members&apos;.
-          Dashboard, Creators, and Settings always stay visible.
+          Choose which nav items appear in your creator sidebar. Dashboard and
+          Creators always stay visible. This list does not change what members
+          see.
         </p>
+        )}
+        {embedded && (
+        <p className="text-xs text-themed-dim">
+          Choose which items appear in the creator sidebar. Dashboard and
+          Creators always stay visible. This list does not change what members
+          see.
+        </p>
+        )}
 
         {items.map((item) => (
           <Toggle
@@ -151,6 +157,18 @@ export function SidebarItemsSettingsCard({
           </Button>
         </div>
       </div>
+  );
+
+  if (embedded) return body;
+
+  return (
+    <Card className="p-5">
+      <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
+        <PanelLeft className="h-5 w-5 text-blue-500 dark:text-blue-400" />
+        <h2 className="text-base font-semibold text-themed">Sidebar Items</h2>
+        {disabled && <OwnerOnlyBadge className="ml-auto" />}
+      </div>
+      {body}
     </Card>
   );
 }

@@ -12,6 +12,7 @@
  */
 import { describe, it, expect } from "vitest";
 import { NextRequest } from "next/server";
+import { ACCOUNTS_SURFACE_PATH } from "@/lib/accounts-surface";
 import {
   detectInAppWebview,
   providerBlocksWebview,
@@ -118,5 +119,19 @@ describe("webviewOpenInBrowserInterstitial", () => {
     const res = webviewOpenInBrowserInterstitial(req(), "instagram");
     const body = await res.text();
     expect(body).not.toContain("<script");
+  });
+
+  it("copy-link is the logged-in accounts surface, never the OAuth-start URL", async () => {
+    // Pasting /api/oauth/... into Safari with no session is a raw JSON 401.
+    const res = webviewOpenInBrowserInterstitial(req(), "instagram");
+    const body = await res.text();
+    const code = /<code>([\s\S]*?)<\/code>/.exec(body)?.[1] ?? "";
+    expect(code).not.toContain("/api/oauth/");
+    expect(code).toContain(ACCOUNTS_SURFACE_PATH);
+    expect(code).not.toContain("/accounts");
+    // Continue anyway still re-hits THIS start route — that escape hatch is
+    // for webviews that CAN finish OAuth. Do not confuse it with the paste URL.
+    expect(body).toContain("/api/oauth/instagram");
+    expect(body).toContain(`${WEBVIEW_ACK_PARAM}=1`);
   });
 });

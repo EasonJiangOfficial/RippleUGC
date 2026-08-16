@@ -370,7 +370,7 @@ describe("CommunityDashboardPage — leaderboard affordances (brand parity)", ()
     ).toHaveLength(0);
   });
 
-  it("the explicit View-as action STARTS a read-only session (POST + redirect)", async () => {
+  it("the explicit View-as action STARTS a read-only session and lands on student community UI", async () => {
     const fetchMock = vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
       if (String(url).includes("/api/community/impersonate/")) {
         expect(init?.method).toBe("POST");

@@ -26,11 +26,9 @@ import { Spinner } from "@/components/ui/Spinner";
 import { CreatorAlertEmailCard } from "@/components/settings/CreatorAlertEmailCard";
 import { VisibilitySettingsCard } from "@/components/settings/VisibilitySettingsCard";
 import { FeaturesSettingsCard } from "@/components/settings/FeaturesSettingsCard";
-import { MemberDashboardVisibilityCard } from "@/components/settings/MemberDashboardVisibilityCard";
-import { MemberBlocksSettingsCard } from "@/components/settings/MemberBlocksSettingsCard";
+import { AudienceVisibilityCard } from "@/components/settings/AudienceVisibilityCard";
 import { MemberStatusSettings } from "@/components/settings/MemberStatusSettings";
 import { TrackerPhaseSettings } from "@/components/settings/TrackerPhaseSettings";
-import { SidebarItemsSettingsCard } from "@/components/settings/SidebarItemsSettingsCard";
 import { COMMUNITY_HIDEABLE_NAV_ITEMS } from "@/lib/org/hideable-nav-items";
 import { useToast } from "@/lib/toast-context";
 import { safeJson } from "@/lib/safe-json";
@@ -84,7 +82,7 @@ interface CommunitySettings {
  *                 upload/delete reuses POST/DELETE /api/brand/logo, which is
  *                 requireBrandOwner (OWNER-only) regardless of org kind — so only
  *                 that sub-section disables. FeaturesSettingsCard /
- *                 SidebarItemsSettingsCard / MemberDashboardVisibilityCard get
+ *                 AudienceVisibilityCard get
  *                 `disabled` too: those fields ARE in the community route's
  *                 explicit owner-only allowlist (see app/api/community/settings/route.ts).
  *                 Defaults to true (owner) so a caller that forgets the prop
@@ -635,23 +633,14 @@ export function CommunitySettingsSections({ isOwner = true }: { isOwner?: boolea
         disabled={disabled}
       />
 
-      {/* ── Sidebar Items (visibility only) ──────────────────────────── */}
-      {/* Owner-only: hiddenNavItems IS in the community route's allowlist. */}
-      <SidebarItemsSettingsCard
+      {/* ── What people see (Creators | Members) ─────────────────────── */}
+      {/* One card, inner tabs. Owner-only: hiddenNavItems, member-dashboard
+          flags, and hiddenMemberBlocks are all in the community allowlist. */}
+      <AudienceVisibilityCard
         endpoint="/api/community/settings"
         items={COMMUNITY_HIDEABLE_NAV_ITEMS}
         disabled={disabled}
       />
-
-      {/* ── Member dashboard (Roadmap / To-dos + Weekly goals visibility) ── */}
-      {/* Owner-only: all three fields are in the community route's allowlist. */}
-      <MemberDashboardVisibilityCard endpoint="/api/community/settings" disabled={disabled} />
-
-      {/* ── Member blocks (which blocks members see on the community page) ── */}
-      {/* Owner-only: hiddenMemberBlocks is in the community route's owner-only
-          field allowlist. Sits directly under Member dashboard because the
-          "Show community analytics to members" toggle there is its master. */}
-      <MemberBlocksSettingsCard endpoint="/api/community/settings" disabled={disabled} />
 
       {/* ── Member statuses (custom card statuses) ─────────────────── */}
       {/* Manager-OK: /api/org/member-statuses uses requireOrgSession (owner OR

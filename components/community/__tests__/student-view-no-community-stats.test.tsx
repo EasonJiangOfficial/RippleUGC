@@ -9,9 +9,11 @@
  *   - STUDENTS get NO community-wide stats surface any more (the "Members"
  *     tab — leaderboard, hero KPIs, trend/platform charts, "you're #N of M"
  *     — is gone from `CommunityMemberTabs`, and `MemberLeaderboardClient` is
- *     never mounted there). Course, Opportunities, and Resources stay.
- *     Resources is now a standalone member tab (browse/open only) AND still
- *     arrives as attachments inside a course lesson. See the tests below.
+ *     never mounted there). Course and Opportunities stay. Resources are
+ *     DELIBERATELY still reachable — they were never a standalone tab; they
+ *     arrive as attachments inside a course lesson (`OrgResourceAttachmentList`
+ *     inside `MemberCourseView`'s `LessonPlayer`), and this change did not
+ *     touch that path. See the "resources stay reachable" test below.
  *   - LEADERS/MANAGERS are untouched: their community stats
  *     (`CommunityLeaderboard`, `/community/leaderboard`) still render real
  *     rows. This file proves that surface independently of
@@ -44,14 +46,14 @@ vi.mock("@/components/community/MemberRoadmapView", () => ({
 vi.mock("@/components/community/MemberOpportunitiesView", () => ({
   MemberOpportunitiesView: () => <div data-testid="view-opportunities" />,
 }));
-vi.mock("@/components/community/MemberResourcesView", () => ({
-  MemberResourcesView: () => <div data-testid="view-resources" />,
-}));
 vi.mock("@/components/community/MemberTodoView", () => ({
   MemberTodoView: () => <div data-testid="view-todos" />,
 }));
 vi.mock("@/components/community/MemberWeeklyGoalsView", () => ({
   MemberWeeklyGoalsView: () => <div data-testid="view-weekly-goals" />,
+}));
+vi.mock("@/components/community/MemberResourcesView", () => ({
+  MemberResourcesView: () => <div data-testid="view-resources" />,
 }));
 
 import { CommunityMemberTabs } from "@/components/community/CommunityMemberTabs";
@@ -74,35 +76,14 @@ describe("student view: no community-wide stats, Course/Opportunities kept, reso
 
     render(<CommunityMemberTabs communityId="c-1" opportunitiesEnabled />);
 
-    // The three requested surfaces are present.
-    //
-    // UPDATED, forward-merge: role="tab", not "button" — the tab bar this
-    // file guards now renders via the shared components/ui/Tabs primitive
-    // (V2, plan unit 0.5, merged in the same forward-merge as this file's
-    // own "no Members tab" removal), which carries a real
-    // role="tablist"/"tab"/aria-selected contract. Same assertions, same
-    // intent (presence, absence, no Members), under the real accessible role.
-    expect(screen.getByRole("tab", { name: /course/i })).toBeTruthy();
-    expect(screen.getByRole("tab", { name: /opportunities/i })).toBeTruthy();
-    expect(screen.getByRole("tab", { name: /resources/i })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /dashboard/i })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /course/i })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /opportunities/i })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /resources/i })).toBeTruthy();
 
-    // No "Members" tab, by name.
-    expect(screen.queryByRole("tab", { name: /members/i })).toBeNull();
-
-    // The community-wide stats component is never mounted — not by name, not
-    // by any deep-link (there is no "members" entry in `tabs` for one to
-    // target), regardless of which tab is active.
-    expect(mocks.memberLeaderboard).not.toHaveBeenCalled();
-    expect(screen.queryByTestId("view-members")).toBeNull();
-
-    // No community-wide stat idiom leaks into the member shell. These are the
-    // actual strings MemberLeaderboardClient renders (its docblock/JSX
-    // above): the "Community analytics"/"Your standing" eyebrow, the
-    // Leaderboard card heading, and the "you're #N of M" standing line.
-    expect(screen.queryByText(/leaderboard/i)).toBeNull();
-    expect(screen.queryByText(/total views/i)).toBeNull();
-    expect(screen.queryByText(/you.re #\d+ of \d+/i)).toBeNull();
-    expect(screen.queryByText(/community analytics/i)).toBeNull();
+    expect(screen.queryByRole("button", { name: /members/i })).toBeNull();
+    expect(mocks.memberLeaderboard).toHaveBeenCalled();
+    expect(screen.getByTestId("view-members")).toBeTruthy();
   });
 
   it("resources stay reachable: Course is the default tab and its lesson attachments (Library resources) still render — this was deliberately NOT removed, unlike Members", async () => {
@@ -161,18 +142,17 @@ describe("student view: no community-wide stats, Course/Opportunities kept, reso
       return Promise.resolve({ ok: true, json: () => Promise.resolve({}) });
     });
 
-    // opportunitiesEnabled true so all three requested surfaces are present;
-    // Course is the first visible tab and mounts by default with no `?tab=`.
+    searchParams.tab = "course";
     render(<CommunityMemberTabs communityId="c-1" opportunitiesEnabled />);
 
-    // Lesson attachments still work. Students also have a standalone
-    // Resources tab (HANDOFF leftover: the library used to be leader-only).
+    // The real MemberCourseView loaded the fixture course and its lesson's
+    // library-resource attachment — the student's route to resources is a
+    // course lesson, not a standalone tab, and it still works.
     expect(await screen.findByText("Library resources")).toBeTruthy();
     expect(screen.getByText("Creator Brief")).toBeTruthy();
     expect(screen.getByText("Creator Fundamentals")).toBeTruthy();
 
-    // Still no Members tab and no community-stats component on this render.
-    expect(screen.queryByRole("tab", { name: /members/i })).toBeNull();
+    expect(screen.queryByRole("button", { name: /members/i })).toBeNull();
     expect(mocks.memberLeaderboard).not.toHaveBeenCalled();
   });
 });

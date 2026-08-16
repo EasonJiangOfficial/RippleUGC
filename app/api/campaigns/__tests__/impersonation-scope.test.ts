@@ -47,6 +47,10 @@ vi.mock("@/lib/resolve-image", () => ({
   resolveDisplayImage: (v: string | null | undefined) => resolveDisplayImageMock(v),
 }));
 
+const orgTypeMock = vi.hoisted(() =>
+  vi.fn().mockResolvedValue({ orgType: "BRAND" }),
+);
+
 vi.mock("@/lib/prisma", () => ({
   prisma: {
     campaign: {
@@ -56,6 +60,7 @@ vi.mock("@/lib/prisma", () => ({
       findMany: (a: { where?: { id?: { in?: string[] } } }) =>
         a?.where?.id?.in ? masterRowsMock(a) : mainCampaignsMock(a),
     },
+    user: { findUnique: (...a: unknown[]) => orgTypeMock(...a) },
   },
 }));
 
@@ -88,6 +93,7 @@ function campaign(overrides: Record<string, unknown>) {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  orgTypeMock.mockResolvedValue({ orgType: "BRAND" });
   resolveDisplayImageMock.mockResolvedValue(null);
   masterRowsMock.mockResolvedValue([]);
   // Default: leader L is viewing-as member M, bound to org A (owner login here,
@@ -237,5 +243,47 @@ describe("GET /api/campaigns — impersonation tenant scope", () => {
     expect(body[1].paymentPerVideo).toBe(999);
     // The session-scope guard never runs off-impersonation → no master lookup.
     expect(masterRowsMock).not.toHaveBeenCalled();
+  });
+
+  it("community View-as admits the creator's personal campaign and still hides other-org", async () => {
+    const COMMUNITY = "community-1";
+    resolveActingUserIdMock.mockResolvedValue({
+      actingUserId: MEMBER,
+      sessionUserId: LEADER,
+      scopeOrgId: COMMUNITY,
+      impersonating: true,
+      error: null,
+    });
+    orgTypeMock.mockResolvedValue({ orgType: "COMMUNITY" });
+    mainCampaignsMock.mockResolvedValue([
+      campaign({
+        id: "campCommunity",
+        userId: MEMBER,
+        brandId: COMMUNITY,
+        name: "Community Program",
+      }),
+      campaign({
+        id: "campPersonal",
+        userId: MEMBER,
+        brandId: null,
+        name: "M Solo",
+      }),
+      campaign({
+        id: "campB",
+        userId: MEMBER,
+        brandId: ORG_B,
+        name: "Brand B Program",
+        paymentPerVideo: "999",
+      }),
+    ]);
+
+    const res = await GET(getReq());
+    const body = await res.json();
+    expect(body.map((c: { id: string }) => c.id)).toEqual([
+      "campCommunity",
+      "campPersonal",
+    ]);
+    expect(JSON.stringify(body)).not.toContain("Brand B Program");
+    expect(JSON.stringify(body)).not.toContain("999");
   });
 });

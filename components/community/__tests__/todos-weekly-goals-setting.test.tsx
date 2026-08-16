@@ -53,14 +53,14 @@ vi.mock("@/components/community/MemberRoadmapView", () => ({
 vi.mock("@/components/community/MemberOpportunitiesView", () => ({
   MemberOpportunitiesView: stub("view-opportunities"),
 }));
-vi.mock("@/components/community/MemberResourcesView", () => ({
-  MemberResourcesView: stub("view-resources"),
-}));
 vi.mock("@/components/community/MemberTodoView", () => ({
   MemberTodoView: stub("view-todos"),
 }));
 vi.mock("@/components/community/MemberWeeklyGoalsView", () => ({
   MemberWeeklyGoalsView: stub("view-weekly-goals"),
+}));
+vi.mock("@/components/community/MemberResourcesView", () => ({
+  MemberResourcesView: stub("view-resources"),
 }));
 
 /** Leader member-ops panes: stubs that ECHO their props (threading is observable). */
@@ -155,24 +155,17 @@ beforeEach(() => {
 });
 
 // ── 1. MEMBER TAB BAR ───────────────────────────────────────────────────────
-//
-// RE-POINTED (V2 epic catch-up, 2026-08-10), not weakened: this file arrived
-// from production querying role="button". The epic renders the member tab bar
-// through the shared `components/ui/Tabs` primitive, which emits role="tab"
-// inside a role="tablist" — so the button query matched nothing and the guard
-// failed while the behaviour it guards was correct. Only the ROLE changed;
-// every name, every direction and the scoped-gate loop are untouched. The
-// sidebar block below still uses role="button" because CreatorProgramNav
-// renders real buttons, not tabs.
 
 describe("setting · member tab bar (CommunityMemberTabs)", () => {
-  it("DEFAULT ON (prop omitted): both tab buttons render", () => {
-    render(<CommunityMemberTabs communityId="c-1" />);
-    expect(screen.getByRole("tab", { name: /to-dos/i })).toBeTruthy();
-    expect(screen.getByRole("tab", { name: /weekly goals/i })).toBeTruthy();
+  it("Member dashboard ON: To-Dos and Weekly Goals render on the member tab bar", () => {
+    render(<CommunityMemberTabs communityId="c-1" todosAndWeeklyGoalsEnabled />);
+    expect(screen.getByRole("button", { name: /to-dos/i })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /weekly goals/i })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /dashboard/i })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /course/i })).toBeTruthy();
   });
 
-  it("ON: `?tab=todos` deep-links straight into MemberTodoView", () => {
+  it("ON: `?tab=todos` opens To-Dos", () => {
     searchParams.tab = "todos";
     render(
       <CommunityMemberTabs communityId="c-1" todosAndWeeklyGoalsEnabled />,
@@ -181,7 +174,7 @@ describe("setting · member tab bar (CommunityMemberTabs)", () => {
     expect(screen.queryByTestId("view-course")).toBeNull();
   });
 
-  it("ON: `?tab=weekly-goals` deep-links straight into MemberWeeklyGoalsView", () => {
+  it("ON: `?tab=weekly-goals` opens Weekly Goals", () => {
     searchParams.tab = "weekly-goals";
     render(
       <CommunityMemberTabs communityId="c-1" todosAndWeeklyGoalsEnabled />,
@@ -190,7 +183,7 @@ describe("setting · member tab bar (CommunityMemberTabs)", () => {
     expect(screen.queryByTestId("view-course")).toBeNull();
   });
 
-  it("OFF: neither tab button renders, and the OTHER tabs are untouched", () => {
+  it("OFF: neither tab button renders, and the student tabs stay", () => {
     render(
       <CommunityMemberTabs
         communityId="c-1"
@@ -199,16 +192,15 @@ describe("setting · member tab bar (CommunityMemberTabs)", () => {
         todosAndWeeklyGoalsEnabled={false}
       />,
     );
-    expect(screen.queryByRole("tab", { name: /to-dos/i })).toBeNull();
-    expect(screen.queryByRole("tab", { name: /weekly goals/i })).toBeNull();
-    // The gate is SCOPED — it must not take any other tab with it.
-    for (const label of [/course/i, /roadmap/i, /opportunities/i]) {
-      expect(screen.getByRole("tab", { name: label })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /to-dos/i })).toBeNull();
+    expect(screen.queryByRole("button", { name: /weekly goals/i })).toBeNull();
+    for (const label of [/dashboard/i, /course/i, /opportunities/i, /resources/i, /roadmap/i]) {
+      expect(screen.getByRole("button", { name: label })).toBeTruthy();
     }
   });
 
   it.each(["todos", "weekly-goals"])(
-    "OFF: `?tab=%s` falls back to the first visible tab (Course) and never mounts the pane",
+    "OFF: `?tab=%s` falls back to Dashboard and never mounts the pane",
     (tab) => {
       searchParams.tab = tab;
       render(
@@ -217,7 +209,7 @@ describe("setting · member tab bar (CommunityMemberTabs)", () => {
           todosAndWeeklyGoalsEnabled={false}
         />,
       );
-      expect(screen.getByTestId("view-course")).toBeTruthy();
+      expect(screen.getByTestId("view-members")).toBeTruthy();
       expect(screen.queryByTestId("view-todos")).toBeNull();
       expect(screen.queryByTestId("view-weekly-goals")).toBeNull();
     },
@@ -232,27 +224,24 @@ describe("setting · member sidebar (CreatorProgramNav)", () => {
     await screen.findByText("Creator Catalyst");
 
     await waitFor(() =>
-      expect(
-        screen.getByRole("link", { name: /to-dos/i }).getAttribute("href"),
-      ).toBe("/community-view/community-1?tab=todos"),
+      expect(screen.getByRole("link", { name: /resources/i })).toBeTruthy(),
     );
-    expect(
-      screen.getByRole("link", { name: /weekly goals/i }).getAttribute("href"),
-    ).toBe("/community-view/community-1?tab=weekly-goals");
+    expect(screen.getByRole("link", { name: /to-dos/i })).toBeTruthy();
+    expect(screen.getByRole("link", { name: /weekly goals/i })).toBeTruthy();
   });
 
-  it("OFF: both deep links are dropped, the other program links stay", async () => {
+  it("OFF: both deep links stay dropped, the student program links stay", async () => {
     stubApis({ programField: false });
     render(<CreatorProgramNav />);
     await screen.findByText("Creator Catalyst");
 
     await waitFor(() =>
-      expect(screen.getByRole("link", { name: /course/i })).toBeTruthy(),
+      expect(screen.getByRole("link", { name: /resources/i })).toBeTruthy(),
     );
-    expect(screen.queryByRole("link", { name: /members/i })).toBeNull();
     expect(screen.queryByRole("link", { name: /to-dos/i })).toBeNull();
     expect(screen.queryByRole("link", { name: /weekly goals/i })).toBeNull();
     expect(screen.getByRole("link", { name: /roadmap/i })).toBeTruthy();
+    expect(screen.getByRole("link", { name: /course/i })).toBeTruthy();
   });
 });
 

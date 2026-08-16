@@ -486,4 +486,12 @@ describe("leader-driven completion attribution — notifications must not lie ab
     const managerRow = outboxRowTo("owner@x.com");
     expect(managerRow!.htmlBody).toMatch(/just completed a roadmap step/i);
   });
+
+  it("skipFieldGate: a leader can complete a required-field step without answers", async () => {
+    stepWithFields([urlField]);
+    const r = await recordRoadmapCompletion("step1", "member1", NOW, [], { skipFieldGate: true });
+    expect(r).toEqual({ newlyCompleted: true, is100: false });
+    expect(txMock.roadmapStepProgress.upsert).toHaveBeenCalledOnce();
+    expect(txMock.roadmapStepFieldResponse.upsert).not.toHaveBeenCalled();
+  });
 });

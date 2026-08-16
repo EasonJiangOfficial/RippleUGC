@@ -53,9 +53,12 @@ describe("CreatorProgramNav · relation rendering", () => {
     stubPrograms([program({ relation: "MEMBER" })]);
     render(<CreatorProgramNav />);
     expect(await screen.findByText("Creator Catalyst")).toBeTruthy();
-    expect(screen.queryByText("Members")).toBeNull();
     const course = screen.getByText("Course").closest("a");
     expect(course?.getAttribute("href")).toBe("/community-view/community-1?tab=course");
+    expect(screen.getByText("Resources").closest("a")?.getAttribute("href")).toBe(
+      "/community-view/community-1?tab=resources",
+    );
+    expect(screen.queryByText("Members")).toBeNull();
     expect(screen.queryByText("Student view")).toBeNull();
     expect(screen.queryByText("Owner")).toBeNull();
   });
@@ -122,7 +125,9 @@ describe("CreatorProgramNav · relation rendering", () => {
     await screen.findByText("Creator Catalyst");
     expect(screen.queryByText("Roadmap")).toBeNull();
     expect(screen.queryByText("Opportunities")).toBeNull();
+    expect(screen.queryByText("Members")).toBeNull();
     expect(screen.getByText("Course")).toBeTruthy();
+    expect(screen.getByText("Resources")).toBeTruthy();
   });
 
   it("Student view POSTs the start route for THAT community and follows the returned redirect", async () => {

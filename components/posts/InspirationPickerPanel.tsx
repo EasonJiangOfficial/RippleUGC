@@ -126,6 +126,9 @@ import {
   type CampaignInspirationSourceWire,
   type CampaignInspirationPlatform,
 } from "@/lib/inspiration/campaign-videos";
+import { filterAndSortCampaignCards } from "@/lib/inspiration/campaign-video-grid";
+import { type InspirationVideoSort } from "@/lib/inspiration/video-sort";
+import { InspirationGridControls } from "@/components/inspiration/InspirationGridControls";
 
 // ─── Props ──────────────────────────────────────────────────────────────────
 
@@ -341,6 +344,7 @@ export function InspirationPickerPanel({
   const [campaignSources, setCampaignSources] = useState<
     readonly CampaignInspirationSourceWire[]
   >([]);
+  const [campaignNicheId, setCampaignNicheId] = useState<string | null>(null);
   const [campaignLoading, setCampaignLoading] = useState(false);
   const [campaignError, setCampaignError] = useState<string | null>(null);
   const [campaignVisible, setCampaignVisible] = useState(CAMPAIGN_PAGE_SIZE);
@@ -387,9 +391,13 @@ export function InspirationPickerPanel({
         }
         const body = (await res.json()) as {
           sources?: readonly CampaignInspirationSourceWire[];
+          campaignNicheId?: string | null;
         };
         if (mySeq !== campaignFetchSeq.current) return; // stale
         setCampaignSources(body.sources ?? []);
+        setCampaignNicheId(
+          typeof body.campaignNicheId === "string" ? body.campaignNicheId : null,
+        );
       } catch (err) {
         if (mySeq !== campaignFetchSeq.current) return;
         setCampaignError(
@@ -992,6 +1000,8 @@ export function InspirationPickerPanel({
           campaignId ? (
             <CampaignTabContent
               cards={campaignCards}
+              sources={campaignSources}
+              campaignNicheId={campaignNicheId}
               loading={campaignLoading}
               error={campaignError}
               visible={campaignVisible}
@@ -1000,6 +1010,7 @@ export function InspirationPickerPanel({
               onShowMore={() =>
                 setCampaignVisible((v) => v + CAMPAIGN_PAGE_SIZE)
               }
+              onResetVisible={() => setCampaignVisible(CAMPAIGN_PAGE_SIZE)}
               onRetry={() => void fetchCampaign(true)}
               onPreview={(c) => setPreviewCampaignCard(c)}
               username={newUsername}
@@ -1592,12 +1603,15 @@ function PickerPreview({ card, attaching, onBack, onAttach }: PickerPreviewProps
 
 interface CampaignTabContentProps {
   readonly cards: readonly CampaignVideoCard[];
+  readonly sources: readonly CampaignInspirationSourceWire[];
+  readonly campaignNicheId: string | null;
   readonly loading: boolean;
   readonly error: string | null;
   readonly visible: number;
   readonly scraping: boolean;
   readonly submittingKey: string | null;
   readonly onShowMore: () => void;
+  readonly onResetVisible: () => void;
   readonly onRetry: () => void;
   readonly onPreview: (card: CampaignVideoCard) => void;
   readonly username: string;
@@ -1611,12 +1625,15 @@ interface CampaignTabContentProps {
 
 function CampaignTabContent({
   cards,
+  sources,
+  campaignNicheId,
   loading,
   error,
   visible,
   scraping,
   submittingKey,
   onShowMore,
+  onResetVisible,
   onRetry,
   onPreview,
   username,
@@ -1627,7 +1644,20 @@ function CampaignTabContent({
   addError,
   onAddSource,
 }: CampaignTabContentProps) {
-  const shown = cards.slice(0, visible);
+  const [filterCreator, setFilterCreator] = useState("all");
+  const [sortBy, setSortBy] = useState<InspirationVideoSort>("recent");
+  const filteredCards = useMemo(
+    () =>
+      filterAndSortCampaignCards(
+        sources,
+        cards,
+        filterCreator,
+        sortBy,
+        campaignNicheId,
+      ),
+    [sources, cards, filterCreator, sortBy, campaignNicheId],
+  );
+  const shown = filteredCards.slice(0, visible);
   return (
     <div className="space-y-4">
       {/* Add an inspiration source */}
@@ -1687,6 +1717,27 @@ function CampaignTabContent({
         )}
       </form>
 
+      {cards.length > 0 && (
+        <InspirationGridControls
+          filterCreator={filterCreator}
+          onFilterCreator={(value) => {
+            setFilterCreator(value);
+            onResetVisible();
+          }}
+          sortBy={sortBy}
+          onSortBy={(value) => {
+            setSortBy(value);
+            onResetVisible();
+          }}
+          sources={sources.map((s) => ({
+            id: s.id,
+            username: s.username,
+            videoCount: s.videos.length,
+          }))}
+          campaignNicheId={campaignNicheId}
+        />
+      )}
+
       {/* Scrape-in-progress hint */}
       {scraping && (
         <div className="flex items-center gap-2 text-xs text-themed-dim">
@@ -1732,7 +1783,7 @@ function CampaignTabContent({
       )}
 
       {/* Show more (local paging — endpoint returns all at once) */}
-      {cards.length > visible && (
+      {filteredCards.length > visible && (
         <div className="flex justify-center">
           <Button type="button" variant="secondary" onClick={onShowMore}>
             Show more
@@ -1752,6 +1803,12 @@ function CampaignTabContent({
         <div className="text-center text-sm text-themed-dim py-6">
           No inspiration videos yet. Add a creator above to browse their recent
           posts.
+        </div>
+      )}
+
+      {!loading && !error && cards.length > 0 && filteredCards.length === 0 && (
+        <div className="text-center text-sm text-themed-dim py-6">
+          No videos match this filter. Try another creator or sort.
         </div>
       )}
     </div>

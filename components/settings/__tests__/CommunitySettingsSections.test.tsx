@@ -42,32 +42,18 @@ vi.mock("@/components/settings/FeaturesSettingsCard", () => ({
     <div data-testid="card-features" data-disabled={String(!!disabled)} />
   ),
 }));
-vi.mock("@/components/settings/SidebarItemsSettingsCard", () => ({
-  SidebarItemsSettingsCard: ({ disabled }: { disabled?: boolean }) => (
-    <div data-testid="card-sidebar-items" data-disabled={String(!!disabled)} />
-  ),
-}));
-vi.mock("@/components/settings/MemberDashboardVisibilityCard", () => ({
-  MemberDashboardVisibilityCard: ({ disabled }: { disabled?: boolean }) => (
-    <div data-testid="card-member-dashboard" data-disabled={String(!!disabled)} />
-  ),
-}));
-// Member blocks (owner, 2026-08-08 — "allow managers to turn off or on what
-// blocks students see"). Stubbed like its sibling cards so this suite keeps
-// testing the COMPOSER (which cards mount, with which disabled flag), not the
-// card's own internals — those are pinned by MemberBlocksSettingsCard.test.tsx.
-vi.mock("@/components/settings/MemberBlocksSettingsCard", () => ({
-  MemberBlocksSettingsCard: ({
+vi.mock("@/components/settings/AudienceVisibilityCard", () => ({
+  AudienceVisibilityCard: ({
     disabled,
-    inert,
+    memberBlocksInert,
   }: {
     disabled?: boolean;
-    inert?: boolean;
+    memberBlocksInert?: boolean;
   }) => (
     <div
-      data-testid="card-member-blocks"
+      data-testid="card-audience-visibility"
       data-disabled={String(!!disabled)}
-      data-inert={String(!!inert)}
+      data-inert={String(!!memberBlocksInert)}
     />
   ),
 }));
@@ -131,18 +117,10 @@ describe("CommunitySettingsSections · owner (isOwner=true, default)", () => {
     expect(screen.getByTestId("card-features").dataset.disabled).toBe(
       "false",
     );
-    expect(screen.getByTestId("card-sidebar-items").dataset.disabled).toBe(
+    expect(screen.getByTestId("card-audience-visibility").dataset.disabled).toBe(
       "false",
     );
-    expect(screen.getByTestId("card-member-dashboard").dataset.disabled).toBe(
-      "false",
-    );
-    // Member blocks (owner, 2026-08-08) is owner-gated exactly like its
-    // siblings: hiddenMemberBlocks is OWNER-only server-side on both routes.
-    expect(screen.getByTestId("card-member-blocks").dataset.disabled).toBe(
-      "false",
-    );
-    expect(screen.getByTestId("card-member-blocks").dataset.inert).toBe(
+    expect(screen.getByTestId("card-audience-visibility").dataset.inert).toBe(
       "false",
     );
   });
@@ -175,18 +153,10 @@ describe("CommunitySettingsSections · manager (isOwner=false)", () => {
     expect(screen.getByText(/owner only/i)).toBeTruthy();
   });
 
-  it("passes disabled=true to Features/SidebarItems/MemberDashboard, but disabled=false to Visibility (leader-wide on community)", async () => {
+  it("passes disabled=true to Features and the visibility card, but disabled=false to Visibility (leader-wide on community)", async () => {
     await renderCard(false);
     expect(screen.getByTestId("card-features").dataset.disabled).toBe("true");
-    expect(screen.getByTestId("card-sidebar-items").dataset.disabled).toBe(
-      "true",
-    );
-    expect(screen.getByTestId("card-member-dashboard").dataset.disabled).toBe(
-      "true",
-    );
-    // A MANAGER cannot change which blocks members see — hiddenMemberBlocks is
-    // owner-only on both settings routes.
-    expect(screen.getByTestId("card-member-blocks").dataset.disabled).toBe(
+    expect(screen.getByTestId("card-audience-visibility").dataset.disabled).toBe(
       "true",
     );
     expect(screen.getByTestId("card-visibility").dataset.disabled).toBe(

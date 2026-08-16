@@ -300,9 +300,7 @@ const communityNavigation = [
   { name: "Team", href: "/community/team", icon: UserCog, key: "team" },
   { name: "Editors", href: "/community/team/editors", icon: Film, key: "editors" },
   { name: "VAs", href: "/community/team/va", icon: Flame, key: "vas" },
-  // Unified settings (feature #71): the ONE canonical /settings page composes the
-  // community facet group for a leader. The legacy /community/settings redirects here.
-  { name: "Settings", href: "/settings", icon: Settings, key: "settings" },
+  // Settings lives in the profile menu only — not a second navbar row.
 ];
 
 /** The org-settings feature flags that gate nav items (see
@@ -337,24 +335,34 @@ const DEFAULT_ORG_FEATURE_FLAGS: OrgFeatureFlags = {
  *  (incl. Creators) is unaffected — Creator List is never flag-gated.
  *
  *  The hiddenNavItems check is an ALLOWLIST keyed on HIDEABLE_NAV_KEYS, not a
- *  blocklist on dashboard/creators/settings — so a key outside that set (a
+ *  blocklist on dashboard/creators — so a key outside that set (a
  *  never-hideable key, OR a stale/unknown key left over from a retired item)
  *  can NEVER remove anything, regardless of what hiddenNavItems contains.
- *  This is the hard guard: dashboard/creators/settings are structurally
- *  unhideable, not just absent from the settings UI. */
+ *  This is the hard guard: dashboard/creators are structurally
+ *  unhideable, not just absent from the settings UI.
+ *
+ *  Features masters (roadmap/alerts/opportunities) still drop the row when
+ *  the feature is off. Sidebar Items can ALSO hide those same rows. Both
+ *  gates apply; an early return used to skip hiddenNavItems for those keys. */
 function filterOrgNavByFeatureFlags(
   items: typeof brandNavigation,
   flags: OrgFeatureFlags,
 ): typeof brandNavigation {
   return items.filter((item) => {
-    if (item.href === "/brand/roadmap" || item.href === "/community/roadmap") {
-      return flags.roadmapEnabled;
+    if (
+      (item.href === "/brand/roadmap" || item.href === "/community/roadmap") &&
+      !flags.roadmapEnabled
+    ) {
+      return false;
     }
-    if (item.href === "/brand/alerts" || item.href === "/community/alerts") {
-      return flags.alertsEnabled;
+    if (
+      (item.href === "/brand/alerts" || item.href === "/community/alerts") &&
+      !flags.alertsEnabled
+    ) {
+      return false;
     }
-    if (item.href === "/community/opportunities") {
-      return flags.opportunitiesEnabled;
+    if (item.href === "/community/opportunities" && !flags.opportunitiesEnabled) {
+      return false;
     }
     if (HIDEABLE_NAV_KEYS.has(item.key) && flags.hiddenNavItems.includes(item.key)) {
       return false;

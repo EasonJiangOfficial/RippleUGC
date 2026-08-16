@@ -302,7 +302,7 @@ export function pfmAccountChoiceInterstitial(
     process.env.NEXTAUTH_URL?.replace(/\/+$/, "") || continueUrl.origin;
   const recoveryUrl = opts.campaignId
     ? `${origin}/campaigns/${encodeURIComponent(opts.campaignId)}`
-    : `${origin}/accounts`;
+    : `${origin}${ACCOUNTS_SURFACE_PATH}`;
 
   const instagramPersonalSwitchNote = `
         <p><strong>If Instagram tells you to switch:</strong> a Personal account already logged in in this browser cannot continue, even if it is the UGC account you want. Either convert that logged-in account to <strong>Creator</strong>, then use the <strong>3 dots</strong> menu to switch accounts and continue; or log into your UGC Instagram account in this browser first, then switch it to Creator or Business when Instagram prompts you.</p>

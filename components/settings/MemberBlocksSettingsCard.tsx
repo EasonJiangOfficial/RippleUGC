@@ -90,10 +90,12 @@ export function MemberBlocksSettingsCard({
   endpoint,
   inert = false,
   disabled = false,
+  embedded = false,
 }: {
   endpoint: string;
   inert?: boolean;
   disabled?: boolean;
+  embedded?: boolean;
 }) {
   const toast = useToast();
   const [hidden, setHidden] = useState<Set<MemberBlockKey>>(new Set());
@@ -145,29 +147,22 @@ export function MemberBlocksSettingsCard({
     }
   };
 
-  return (
-    <Card className="p-5">
-      <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
-        <LayoutGrid className="h-5 w-5 text-[var(--color-primary)]" />
-        <h2 className="text-base font-semibold text-themed">Member blocks</h2>
-        {disabled && <OwnerOnlyBadge className="ml-auto" />}
-      </div>
-
+  const body = (
       <div className="space-y-5">
         <p className="-mt-2 text-xs text-themed-dim">
           Choose which blocks your members see on the community page. Everything
           you switch off is withheld on the server, so the data never reaches
-          their browser; it is not just hidden from view. A member always keeps
+          their browser — it is not just hidden from view. A member always keeps
           their own standing line.
         </p>
 
         {inert && (
           <p
             data-testid="member-blocks-inert-note"
-            className="border border-[var(--hairline)] bg-[var(--surface-secondary)] px-3 py-2 text-xs text-themed-muted"
+            className="rounded-lg border border-themed bg-[var(--surface-secondary)] px-3 py-2 text-xs text-themed-muted"
           >
             Your creators reach you through a campaign, which has its own
-            leaderboard. There is no member view into a brand yet. These
+            leaderboard — there is no member view into a brand yet. These
             settings save, but they take effect only on a community.
           </p>
         )}
@@ -175,7 +170,7 @@ export function MemberBlocksSettingsCard({
         {analyticsMasterOff && (
           <p
             data-testid="member-blocks-master-off-note"
-            className="border border-[var(--hairline)] bg-[var(--surface-secondary)] px-3 py-2 text-xs text-themed-muted"
+            className="rounded-lg border border-themed bg-[var(--surface-secondary)] px-3 py-2 text-xs text-themed-muted"
           >
             Community analytics are switched off for members under Member
             dashboard, so the analytics blocks below stay hidden whatever you set
@@ -217,6 +212,18 @@ export function MemberBlocksSettingsCard({
           </Button>
         </div>
       </div>
+  );
+
+  if (embedded) return body;
+
+  return (
+    <Card className="p-5">
+      <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
+        <LayoutGrid className="h-5 w-5 text-blue-500 dark:text-blue-400" />
+        <h2 className="text-base font-semibold text-themed">Member blocks</h2>
+        {disabled && <OwnerOnlyBadge className="ml-auto" />}
+      </div>
+      {body}
     </Card>
   );
 }
