@@ -53,6 +53,7 @@ vi.mock("@/lib/prisma", () => {
     },
     campaign: {
       findFirst: (args: unknown) => campaignFindFirstMock(args),
+      findUnique: (args: unknown) => campaignFindFirstMock(args),
     },
     video: {
       create: (args: unknown) => videoCreateMock(args),
@@ -160,6 +161,7 @@ beforeEach(() => {
     { id: ACCOUNT_ID, userId: USER_ID, platform: "INSTAGRAM", username: "ig_user" },
   ]);
   uploadBufferMock.mockResolvedValue(undefined);
+  deleteStorageObjectMock.mockResolvedValue(undefined);
   videoCreateMock.mockResolvedValue({ id: "vid-1" });
   scheduledPostCreateMock.mockResolvedValue({ id: "post-1" });
   scheduledPostUpdateMock.mockResolvedValue({ id: "post-1" });
