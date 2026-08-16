@@ -192,13 +192,8 @@ export function MemberDashboardVisibilityCard({
           disabled={disabled}
           tone="blue"
           testId="show-member-community-analytics-toggle"
-<<<<<<< HEAD
-          label="Show community analytics to members"
-          description="Members see community-wide totals, trend charts, and the ranked peer leaderboard on the community page. Turning this off hides all of that. A member's OWN rank ('You're #N of M') always still shows. Enforced server-side, not just hidden."
-=======
           label="Show community analytics to team members"
           description="Team members see community-wide totals, trend charts, and the ranked peer leaderboard on the community page. Turning this off hides all of that — a team member's OWN rank ('You're #N of M') always still shows. Enforced server-side, not just hidden."
->>>>>>> origin/main
         />
 
         {embedded && (

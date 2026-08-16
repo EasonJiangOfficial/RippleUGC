@@ -73,12 +73,8 @@ import {
   TooltipProvider,
   TooltipTrigger,
 } from "@/components/shadcn/tooltip";
-<<<<<<< HEAD
-import { HIDEABLE_NAV_KEYS } from "@/lib/org/hideable-nav-items";
-import { PLAN_BILLING_HREF } from "@/lib/plan/refusal-action";
-=======
 import { HIDEABLE_NAV_KEYS, STAFF_NAV_KEYS, sessionSeesStaffNav } from "@/lib/org/hideable-nav-items";
->>>>>>> origin/main
+import { PLAN_BILLING_HREF } from "@/lib/plan/refusal-action";
 import { CreatorProgramNav } from "@/components/layout/CreatorProgramNav";
 import { SidebarCredits } from "@/components/credits/SidebarCredits";
 import { Avatar } from "@/components/ui/Avatar";
