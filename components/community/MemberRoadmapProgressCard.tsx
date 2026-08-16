@@ -53,13 +53,27 @@ export function MemberRoadmapProgressCard({
   /** When true (tab pane): skip GlassCard/header and show an empty state
    *  instead of self-hiding, so the parent tab layout stays stable. */
   embedded = false,
+  /** Read-only "View as": render the list WITHOUT the check-off control. */
+  readOnly = false,
 }: {
   memberId: string;
   apiPrefix: MemberOpsApiPrefix;
   embedded?: boolean;
+  readOnly?: boolean;
 }) {
   const [progress, setProgress] = useState<Progress | null>(null);
   const [loaded, setLoaded] = useState(false);
+  const [busy, setBusy] = useState(false);
+
+  async function reload() {
+    const res = await fetch(`${apiPrefix}/${memberId}/roadmap`);
+    if (res.ok) {
+      const d = (await res.json()) as { progress: Progress | null };
+      setProgress(d.progress);
+    } else {
+      setProgress(null);
+    }
+  }
 
   useEffect(() => {
     let active = true;
@@ -76,6 +90,18 @@ export function MemberRoadmapProgressCard({
       active = false;
     };
   }, [memberId, apiPrefix]);
+
+  async function toggle(step: Step) {
+    if (readOnly || busy) return;
+    setBusy(true);
+    await fetch(`${apiPrefix}/${memberId}/roadmap/steps/${step.id}/check`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ completed: !step.completedAt }),
+    });
+    await reload();
+    setBusy(false);
+  }
 
   // Standalone: hide until loaded / empty. Embedded: quiet empty/loading state.
   if (!loaded) {
@@ -150,9 +176,21 @@ export function MemberRoadmapProgressCard({
             key={s.id}
             className="flex items-start gap-3 rounded-lg surface-secondary px-3 py-2.5"
           >
-            <span className="mt-0.5 shrink-0">
-              <StatusIcon status={s.status} completed={!!s.completedAt} />
-            </span>
+            {readOnly ? (
+              <span className="mt-0.5 shrink-0">
+                <StatusIcon status={s.status} completed={!!s.completedAt} />
+              </span>
+            ) : (
+              <button
+                type="button"
+                onClick={() => void toggle(s)}
+                disabled={busy}
+                className="mt-0.5 shrink-0 disabled:opacity-40"
+                aria-label={s.completedAt ? "Mark incomplete" : "Mark complete"}
+              >
+                <StatusIcon status={s.status} completed={!!s.completedAt} />
+              </button>
+            )}
             <div className="min-w-0 flex-1">
               <p
                 className={`text-sm ${s.completedAt ? "text-themed-dim line-through" : "text-themed"}`}

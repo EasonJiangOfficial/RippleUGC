@@ -159,10 +159,7 @@ describe.each(ORGS)("CreatorMemberOpsCard [$orgLabel]", ({ apiPrefix, orgLabel }
   });
 
   // Read-only "View as": the impersonation middleware 403s every non-GET, so
-  // the mutating panes must be told. The roadmap pane is deliberately excluded
-  // — it has no write path at all. All three mutating panes are reachable again
-  // now that the tabs default ON (their own read-only behaviour stays pinned in
-  // member-ops-readonly.test.tsx).
+  // the mutating panes must be told — including roadmap (leader check-off).
   it("threads readOnly into the reachable MUTATING pane(s)", async () => {
     const user = userEvent.setup();
     render(
@@ -175,6 +172,7 @@ describe.each(ORGS)("CreatorMemberOpsCard [$orgLabel]", ({ apiPrefix, orgLabel }
     );
 
     const mutatingPanes: [RegExp, string][] = [
+      [/roadmap/i, "pane-roadmap"],
       [/to-dos/i, "pane-todos"],
       [/weekly goals/i, "pane-weekly-goals"],
       [/^notes$/i, "pane-notes"],
@@ -196,6 +194,7 @@ describe.each(ORGS)("CreatorMemberOpsCard [$orgLabel]", ({ apiPrefix, orgLabel }
     );
 
     const mutatingPanes: [RegExp, string][] = [
+      [/roadmap/i, "pane-roadmap"],
       [/to-dos/i, "pane-todos"],
       [/weekly goals/i, "pane-weekly-goals"],
       [/^notes$/i, "pane-notes"],

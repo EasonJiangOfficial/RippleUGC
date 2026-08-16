@@ -336,6 +336,9 @@ const todoPatchSchema = z
     dueDate: z
       .preprocess((v) => (v === null || v === "" ? undefined : v), z.coerce.date())
       .optional(),
+    // Leader check-off (same product as weekly goals): the coach can mark
+    // the member's to-do done/undone. Toggle — completedAt is nullable.
+    completed: z.boolean().optional(),
   })
   .refine((d) => Object.keys(d).length > 0, { message: "No fields to update" });
 
@@ -397,6 +400,9 @@ export async function handleUpdateMemberTodo(
         : {}),
       ...(parsed.data.startDate !== undefined ? { startDate: parsed.data.startDate } : {}),
       ...(parsed.data.dueDate !== undefined ? { dueDate: parsed.data.dueDate } : {}),
+      ...(parsed.data.completed !== undefined
+        ? { completedAt: parsed.data.completed ? new Date() : null }
+        : {}),
       ...(dueDateChanged ? { dueReminderSentAt: null, overdueSentAt: null } : {}),
     },
   });

@@ -84,6 +84,12 @@ export async function recordRoadmapCompletion(
   memberId: string,
   now: Date = new Date(),
   fieldResponses: FieldResponseInput[] = [],
+  /**
+   * Leader check-off: a coach can mark the step done without filling the
+   * member's input fields. Member + lesson auto-complete paths leave this
+   * unset so required fields still refuse.
+   */
+  opts?: { skipFieldGate?: boolean },
 ): Promise<CompletionResult> {
   return prisma.$transaction(async (tx) => {
     const step = await tx.roadmapStep.findUnique({
@@ -116,8 +122,11 @@ export async function recordRoadmapCompletion(
     // Defends BOTH the manual check route AND the lesson auto-complete path
     // (LESSON steps can never carry fields — enforced at the CRUD boundary —
     // so `step.fields` is always empty there and this is a no-op).
+    // Leader check-off skips this: the coach is allowed to mark the step
+    // done without the member's answers (product: do not require the creator
+    // to do it themselves).
     let validatedResponses: { fieldId: string; value: string }[] = [];
-    if (step.fields.length > 0) {
+    if (step.fields.length > 0 && !opts?.skipFieldGate) {
       const gate = gateFieldResponses(
         step.fields.map((f) => ({
           id: f.id,

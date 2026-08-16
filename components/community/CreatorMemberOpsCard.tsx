@@ -21,8 +21,7 @@
  * under `${apiPrefix}/[id]/…`.
  *
  * `readOnly` (read-only "View as") is threaded into every pane that can
- * MUTATE — to-dos, weekly goals, notes. The roadmap pane takes no such prop
- * because it has no write path at all (it only renders the member's progress).
+ * MUTATE — roadmap, to-dos, weekly goals, notes.
  */
 import { useEffect, useState } from "react";
 import {
@@ -160,6 +159,7 @@ export function CreatorMemberOpsCard({
           <MemberRoadmapProgressCard
             memberId={memberId}
             apiPrefix={apiPrefix}
+            readOnly={readOnly}
             embedded
           />
         )}
