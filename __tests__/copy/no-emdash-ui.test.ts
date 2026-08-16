@@ -30,7 +30,7 @@
  * a real break in thought. Do NOT add the string to ALLOWED: that list is
  * frozen and may only shrink.
  */
-import { readFileSync, readdirSync } from "node:fs";
+import { readFileSync, readdirSync, existsSync } from "node:fs";
 import { join, relative, sep } from "node:path";
 import { describe, it, expect } from "vitest";
 import ts from "typescript";
@@ -38,12 +38,32 @@ import ts from "typescript";
 const ROOT = process.cwd();
 const EM_DASH = "—";
 
-/** Props whose string value is rendered to, or read out to, a user. */
+/** JSX attribute names whose string value is rendered to, or read out to, a user. */
 const COPY_PROPS = new Set([
   "title", "label", "placeholder", "alt", "aria-label", "aria-description",
   "description", "sub", "hint", "note", "body", "caption", "emptyText",
   "actionLabel", "subtitle", "summary", "helperText", "tooltip",
 ]);
+
+/**
+ * Plain object-literal property keys (NOT JSX attributes) recognized as
+ * user-facing copy. Added 2026-08-15 for the LIB-MODULE GAP below.
+ *
+ * Deliberately a SEPARATE, much narrower set than `COPY_PROPS`, and NOT just
+ * `COPY_PROPS` reused for object literals: a JSX attribute name is a strong
+ * signal (it is a prop on a rendered element), but a plain object's key is a
+ * much weaker one — nearly every common English word (`title`, `label`,
+ * `note`, `body`, `description`) is ALSO a completely unrelated field name
+ * somewhere in this codebase's business logic (a Zod schema field, a
+ * pricing-plan label, a Google-Sheets cell note, an error payload). Reusing
+ * COPY_PROPS wholesale here was tried first and immediately flagged over a
+ * dozen unrelated pre-existing strings across `app/api/**` route Zod schemas
+ * and internal `lib/` utilities — exactly the "noisy guard" trap the E-3
+ * follow-up asked to avoid. `explainer` is the one name that is, in
+ * practice, used ONLY for rendered copy (checked with `git grep`
+ * `explainer:` across the whole repo at the time this was written).
+ */
+const PLAIN_OBJECT_COPY_PROPS = new Set(["explainer"]);
 
 /**
  * ─── THE FROZEN ALLOWLIST ──────────────────────────────────────────────────
@@ -111,12 +131,42 @@ function copyViolations(rel: string): string[] {
     node.forEachChild(recordLiterals);
   };
 
+  /**
+   * The DIRECT string/template value of an expression only — deliberately
+   * NOT recursive into a call chain the way `recordLiterals` is. Used for
+   * `PLAIN_OBJECT_COPY_PROPS`, where the key's initializer can legitimately
+   * be an arbitrary expression whose name coincides with a copy-shaped key
+   * for reasons that have nothing to do with rendering (e.g. a Zod
+   * `.refine(fn, { message: "…" })` call sitting under an outer `title:`
+   * field name) — `recordLiterals` walking all the way into that call's
+   * arguments is exactly how the first version of this widening produced a
+   * dozen false positives. A plain-object key is only trusted at its OWN
+   * literal value.
+   */
+  const recordDirectLiteral = (node: ts.Node) => {
+    if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) {
+      record(node);
+    } else if (ts.isTemplateExpression(node)) {
+      record(node.head);
+      for (const span of node.templateSpans) record(span.literal);
+    }
+  };
+
   const visit = (node: ts.Node) => {
     if (ts.isJsxText(node)) record(node);
 
     if (ts.isJsxAttribute(node) && node.initializer) {
       const name = node.name.getText(sf);
       if (COPY_PROPS.has(name)) recordLiterals(node.initializer);
+    }
+
+    // A PLAIN object-literal property whose key is copy-shaped — e.g.
+    // `{ explainer: "..." }` in lib/discord/support-link.ts, which has no
+    // JSX at all. Narrower key set AND a non-recursive value check — see
+    // `PLAIN_OBJECT_COPY_PROPS` and `recordDirectLiteral` above for why.
+    if (ts.isPropertyAssignment(node)) {
+      const keyText = node.name.getText(sf).replace(/^["']|["']$/g, "");
+      if (PLAIN_OBJECT_COPY_PROPS.has(keyText)) recordDirectLiteral(node.initializer);
     }
 
     if (ts.isCallExpression(node)) {
@@ -132,7 +182,74 @@ function copyViolations(rel: string): string[] {
   return found;
 }
 
+/**
+ * ─── THE LIB-MODULE GAP THIS CLOSES (2026-08-15) ──────────────────────────
+ * This guard only ever walked `app/` and `components/`, and only ever read
+ * JSX. `lib/discord/support-link.ts` is a plain `.ts` module — no JSX
+ * anywhere — whose `resolveSupportDestination()` returns plain objects that
+ * `app/support/page.tsx` renders directly. Two em dashes sat in its
+ * `explainer` fields, unseen, because nothing here ever looked past a
+ * component file's own text.
+ *
+ * The fix is narrow and deliberate, not a blanket "scan every `.ts` file"
+ * (that would light up log lines, error `message`/`code` payloads and
+ * internal identifiers across the whole `lib/` tree — a guard that noisy
+ * gets disabled the first time it cries wolf). A first version reused the
+ * full `COPY_PROPS` set for plain object literals and immediately flagged a
+ * dozen unrelated pre-existing strings — a Zod `.refine()` error `message`
+ * sitting under an outer `title:` schema field, a Google-Sheets cell `note`,
+ * a pricing-plan `label` — none of them rendered copy, all of them a common
+ * English word coincidentally used as a business-logic key. So the actual
+ * shape shipped is much narrower:
+ *
+ *   - a `.ts`/`.tsx` module under `lib/` is included ONLY when a file
+ *     already in FILES (i.e. under `app/` or `components/`) imports it via
+ *     a `@/lib/...` specifier — ONE hop, so it is provably "imported by
+ *     rendering code" rather than an arbitrary lib file.
+ *   - even then, only a `PropertyAssignment` whose key is in the SEPARATE,
+ *     much narrower `PLAIN_OBJECT_COPY_PROPS` set (currently just
+ *     `"explainer"` — checked with `git grep` across the whole repo to be a
+ *     name used only for rendered copy) is read, and only its OWN direct
+ *     literal value (`recordDirectLiteral`, not the JSX path's recursive
+ *     `recordLiterals`) — so a copy-shaped key sitting above an unrelated
+ *     call chain is not walked into.
+ *
+ * STILL OUT OF SCOPE, ON PURPOSE:
+ *   - anything reached only THROUGH another lib module (no transitive
+ *     import-graph walk — one hop only, so an engineering-only module
+ *     re-exported by an unrelated lib file is not dragged in).
+ *   - every OTHER `COPY_PROPS` name (`title`, `label`, `note`, `body`,
+ *     `description`, …) on a plain object literal anywhere outside JSX —
+ *     deliberately not extended to plain objects, for exactly the noise
+ *     reason above. `lib/support/faqs.ts`'s `answer: [...]` arrays are
+ *     user-facing copy too (and DO contain em dashes today), and
+ *     `app/retry-result/page.tsx`'s `body: "…"` toast-payload object is
+ *     another example — neither is caught here. Both are real, separate
+ *     gaps, deliberately left for their own fix rather than bundled into
+ *     this one, which is scoped to the ONE gap that was actually reported.
+ *   - `worker/**`, `scripts/**`, and any lib module not reached from `app/`
+ *     or `components/` at all.
+ */
+function importedLibModules(files: readonly string[]): string[] {
+  const found = new Set<string>();
+  for (const rel of files) {
+    const src = readFileSync(join(ROOT, rel), "utf8");
+    for (const m of src.matchAll(/from\s+["']@\/lib\/([^"']+)["']/g)) {
+      for (const ext of [".ts", ".tsx"]) {
+        const candidate = `lib/${m[1]}${ext}`;
+        if (existsSync(join(ROOT, candidate))) {
+          found.add(candidate);
+          break;
+        }
+      }
+    }
+  }
+  return [...found];
+}
+
 const FILES = [...collect(join(ROOT, "app")), ...collect(join(ROOT, "components"))];
+const LIB_FILES = importedLibModules(FILES);
+const ALL_FILES = [...FILES, ...LIB_FILES];
 
 describe("user-facing copy contains no em dashes", () => {
   it("found source files to check (guards the walk)", () => {
@@ -182,9 +299,15 @@ describe("user-facing copy contains no em dashes", () => {
     ]);
   });
 
-  it("no NEW em dash in JSX copy, user-visible props or toast messages", () => {
+  it("resolves the lib modules the em-dash-in-a-.ts-file gap needs (guards the import walk)", () => {
+    // A resolution walk that silently matched nothing would make the whole
+    // LIB-MODULE widening vacuous — this is its own regression test.
+    expect(LIB_FILES).toContain("lib/discord/support-link.ts");
+  });
+
+  it("no NEW em dash in JSX copy, user-visible props, toast messages, or an imported lib module's copy-shaped fields", () => {
     const violations: string[] = [];
-    for (const rel of FILES) {
+    for (const rel of ALL_FILES) {
       for (const literal of copyViolations(rel)) {
         const key = `${rel}:${literal}`;
         if (!ALLOWED.has(key)) violations.push(key);
@@ -203,7 +326,7 @@ describe("user-facing copy contains no em dashes", () => {
 
   it("every ALLOWED entry still exists — the allowlist cannot go stale", () => {
     const live = new Set<string>();
-    for (const rel of FILES) {
+    for (const rel of ALL_FILES) {
       for (const literal of copyViolations(rel)) live.add(`${rel}:${literal}`);
     }
     expect([...ALLOWED].filter((k) => !live.has(k))).toEqual([]);
