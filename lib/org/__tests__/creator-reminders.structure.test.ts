@@ -255,6 +255,7 @@ describe("reminders never reach the creator they are about", () => {
   });
 
   it("*** ONLY the three org-scoped routes and the Discord command dispatcher touch the model ***", () => {
+    // worker/creator-reminder-emails.ts is the TEAM-EMAIL sweep (due date).
     // lib/discord/commands/handle.ts is the SECOND write surface (the `/remind`
     // slash command). It is admitted here rather than exempted: it is held to
     // the same rules by the dedicated assertions below, and it is NOT
@@ -269,6 +270,7 @@ describe("reminders never reach the creator they are about", () => {
       "app/api/org/members/[creatorId]/reminders/route.ts",
       "app/api/org/reminders/due/route.ts",
       "lib/discord/commands/handle.ts",
+      "worker/creator-reminder-emails.ts",
     ]);
   });
 
@@ -451,7 +453,7 @@ describe("reminders never reach the creator they are about", () => {
     expect(bulkDeleters).toEqual([]);
   });
 
-  it("the feature never enqueues a notification, email or Discord ping", () => {
+  it("the feature never notifies or emails the CREATOR, and only the sweep sends team mail", () => {
     const featureFiles = [
       ...touching,
       "lib/org/creator-reminders.ts",
@@ -467,12 +469,21 @@ describe("reminders never reach the creator they are about", () => {
         "enqueueNotificationEmail",
         "notification-service",
         "sendDiscord",
-        "email-outbox",
       ]) {
         expect(src.includes(forbidden), `${f} must not use ${forbidden}`).toBe(
           false,
         );
       }
+      if (f === "worker/creator-reminder-emails.ts") {
+        expect(src.includes("enqueueEmail"), `${f} must enqueue team mail`).toBe(
+          true,
+        );
+        expect(src).not.toMatch(/to:\s*row\.membership\.creator\.email/);
+        continue;
+      }
+      expect(src.includes("email-outbox"), `${f} must not use email-outbox`).toBe(
+        false,
+      );
     }
   });
 
