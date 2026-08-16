@@ -246,13 +246,18 @@ export async function GET() {
        * The V1 → V2 migration markers, read by
        * components/plan/V1MigrationNotice.tsx.
        *
-       * These two DO ship to the client, unlike the trial timestamps stripped
+       * These three DO ship to the client, unlike the trial timestamps stripped
        * below, and the difference is what they are FOR. The trial dates are
        * entitlement INPUTS: shipping them invites a client to re-derive a gate
        * the server owns, which is the drift this route already fixed once. These
-       * are COHORT MARKERS: they gate a piece of copy, nothing else. No
+       * are COHORT MARKERS: they pick a copy deck, nothing else. No
        * entitlement, no money and no access follows from them, so there is no
        * server answer for a client to contradict.
+       *
+       * `creatorTrialGrantedAt` is the discriminator (trial vs paying legacy),
+       * not an entitlement input. Without it on the wire the banner cannot
+       * tell the two groups apart and would show every migrated user the
+       * payer deck.
        */
       ...V1_MIGRATION_NOTICE_SELECT,
       _count: {
