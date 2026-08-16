@@ -69,7 +69,7 @@ let fetchMock: ReturnType<typeof vi.fn>;
 
 beforeEach(() => {
   fetchMock = vi.fn(async (url: string) => {
-    if (url === "/api/campaigns") {
+    if (url === "/api/campaigns?excludeCommunities=1") {
       return { ok: true, json: async () => CAMPAIGNS } as Response;
     }
     if (/^\/api\/campaigns\/[^/]+\/inspiration$/.test(url)) {
