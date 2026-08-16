@@ -128,19 +128,22 @@ export function FeaturesSettingsCard({
   };
 
   return (
-    <Card className="p-5">
-      <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
+    <Card className="p-4">
+      <div className="mb-3 flex items-center gap-2.5 border-b border-themed pb-3">
         <Sparkles className="h-5 w-5 text-blue-500 dark:text-blue-400" />
         <h2 className="text-base font-semibold text-themed">Features</h2>
         {disabled && <OwnerOnlyBadge className="ml-auto" />}
       </div>
 
-      <div className="space-y-5">
+      <div className="space-y-3">
+        <div className="grid grid-cols-1 gap-2 md:grid-cols-2 xl:grid-cols-3">
         <Toggle
           checked={roadmapEnabled}
           onChange={setRoadmapEnabled}
           disabled={disabled}
           tone="blue"
+          size="sm"
+          className="min-h-11 rounded-lg border border-themed px-2.5 py-2 !mx-0"
           testId="roadmap-enabled-toggle"
           label="Roadmap"
           description="Turning this off removes Roadmap from the nav bar and takes it out of effect for your creators — no new step completions notify your team, and the roadmap pages become unavailable. Re-enabling instantly restores everything; nothing is deleted."
@@ -150,6 +153,8 @@ export function FeaturesSettingsCard({
           onChange={setAlertsEnabled}
           disabled={disabled}
           tone="blue"
+          size="sm"
+          className="min-h-11 rounded-lg border border-themed px-2.5 py-2 !mx-0"
           testId="alerts-enabled-toggle"
           label="Alerts"
           description="Turning this off removes Alerts from the nav bar and takes it out of effect — the nightly trend evaluation stops generating alerts for your org, digest emails and Discord pings stop, and the Alerts page shows as disabled. Existing alerts are preserved; re-enabling restores the feed."
@@ -165,6 +170,8 @@ export function FeaturesSettingsCard({
           onChange={setTodosAndWeeklyGoalsEnabled}
           disabled={disabled}
           tone="blue"
+          size="sm"
+          className="min-h-11 rounded-lg border border-themed px-2.5 py-2 !mx-0"
           testId="todos-weekly-goals-enabled-toggle"
           label="To-dos & Weekly goals"
           description="On by default. Turning this off removes the To-dos and Weekly goals tabs for EVERYONE — your own creator-detail pages as well as your members' community view and sidebar — and takes them out of effect: assigned to-dos and goals stop reaching members, the daily reminder emails stop, and every to-do/weekly-goal route for this org stops answering. Members keep their OWN personal to-dos and goals, which are not yours to remove. Nothing is deleted; re-enabling instantly restores everything."
@@ -178,13 +185,16 @@ export function FeaturesSettingsCard({
             onChange={setOpportunitiesEnabled}
             disabled={disabled}
             tone="blue"
+            size="sm"
+            className="min-h-11 rounded-lg border border-themed px-2.5 py-2 !mx-0"
             testId="opportunities-enabled-toggle"
             label="Opportunities"
             description="Turning this off removes Opportunities from your nav bar and takes it out of effect — your creators can no longer browse or apply to opportunities, member referrals stop, and the board pages become unavailable. Existing posts and applications are preserved; re-enabling instantly restores everything."
           />
         )}
+        </div>
 
-        <div className="pt-1">
+        <div className="flex justify-end border-t border-themed pt-3">
           <Button
             variant="primary"
             size="sm"

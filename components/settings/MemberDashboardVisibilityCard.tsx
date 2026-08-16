@@ -150,7 +150,7 @@ export function MemberDashboardVisibilityCard({
   };
 
   const body = (
-      <div className="space-y-5">
+      <div className="space-y-3">
         {embedded && (
           <p className="text-xs text-themed-dim">
             Choose what team members see on their community page and sidebar.
@@ -168,11 +168,14 @@ export function MemberDashboardVisibilityCard({
             settings save, but they take effect only on a community.
           </p>
         )}
+        <div className="grid grid-cols-1 gap-2 md:grid-cols-2 xl:grid-cols-3">
         <Toggle
           checked={showRoadmap}
           onChange={setShowRoadmap}
           disabled={disabled}
           tone="blue"
+          size="sm"
+          className="min-h-11 rounded-lg border border-themed px-2.5 py-2 !mx-0"
           testId="show-member-dashboard-roadmap-toggle"
           label="Show onboarding roadmap"
           description="The Roadmap tab on each team member's community page and sidebar. Turning this off hides that tab for team members. The roadmap itself, notifications, and progress tracking stay available to you."
@@ -182,6 +185,8 @@ export function MemberDashboardVisibilityCard({
           onChange={setShowTodos}
           disabled={disabled}
           tone="blue"
+          size="sm"
+          className="min-h-11 rounded-lg border border-themed px-2.5 py-2 !mx-0"
           testId="show-member-dashboard-todos-toggle"
           label="Show to-dos & weekly goals on team member dashboards"
           description="The To-dos and Weekly goals tabs on each team member's community page and sidebar. Turning this off hides both tabs for team members. Nothing is deleted."
@@ -191,29 +196,31 @@ export function MemberDashboardVisibilityCard({
           onChange={setShowAnalytics}
           disabled={disabled}
           tone="blue"
+          size="sm"
+          className="min-h-11 rounded-lg border border-themed px-2.5 py-2 !mx-0"
           testId="show-member-community-analytics-toggle"
           label="Show community analytics to team members"
           description="Team members see community-wide totals, trend charts, and the ranked peer leaderboard on the community page. Turning this off hides all of that — a team member's OWN rank ('You're #N of M') always still shows. Enforced server-side, not just hidden."
         />
 
-        {embedded && (
-          <>
-            {STAFF_HIDEABLE_NAV_ITEMS.map((item) => (
-              <Toggle
-                key={item.key}
-                checked={!hiddenNav.has(item.key)}
-                onChange={(next) => setStaffNavVisible(item.key, next)}
-                disabled={disabled}
-                tone="blue"
-                testId={`sidebar-item-${item.key}-toggle`}
-                label={item.label}
-                description={`Who on the team can see ${item.label} in the org sidebar. Creators in the org never see this item.`}
-              />
-            ))}
-          </>
-        )}
+        {embedded &&
+          STAFF_HIDEABLE_NAV_ITEMS.map((item) => (
+            <Toggle
+              key={item.key}
+              checked={!hiddenNav.has(item.key)}
+              onChange={(next) => setStaffNavVisible(item.key, next)}
+              disabled={disabled}
+              tone="blue"
+              size="sm"
+              className="min-h-11 rounded-lg border border-themed px-2.5 py-2 !mx-0"
+              testId={`sidebar-item-${item.key}-toggle`}
+              label={item.label}
+              description={`Who on the team can see ${item.label} in the org sidebar. Creators in the org never see this item.`}
+            />
+          ))}
+        </div>
 
-        <div className="flex justify-center pt-1">
+        <div className="flex justify-end border-t border-themed pt-3">
           <Button
             variant="primary"
             size="sm"
@@ -233,8 +240,8 @@ export function MemberDashboardVisibilityCard({
   if (embedded) return body;
 
   return (
-    <Card className="p-5">
-      <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
+    <Card className="p-4">
+      <div className="mb-3 flex items-center gap-2.5 border-b border-themed pb-3">
         <LayoutDashboard className="h-5 w-5 text-blue-500 dark:text-blue-400" />
         <h2 className="text-base font-semibold text-themed">Member dashboard</h2>
         {disabled && <OwnerOnlyBadge className="ml-auto" />}

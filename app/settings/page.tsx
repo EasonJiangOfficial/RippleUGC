@@ -123,7 +123,10 @@ export default function SettingsPage() {
     facet && facets.some((f) => f.id === facet) ? facet : (facets[0]?.id ?? null);
 
   return (
-    <div className="mx-auto w-full space-y-8 animate-in fade-in slide-in-from-bottom-4 duration-500">
+    <div
+      data-testid="settings-page"
+      className="mx-auto w-full max-w-6xl space-y-5 animate-in fade-in slide-in-from-bottom-4 duration-500"
+    >
       <div>
         <h1 className="text-2xl font-bold text-themed">Settings</h1>
         <p className="mt-2 text-themed-muted">
