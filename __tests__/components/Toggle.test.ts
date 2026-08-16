@@ -104,10 +104,10 @@ describe("Toggle geometry", () => {
  * The Tailwind class names are what gets shipped, so they're the contract.
  */
 const TONE_BG = {
-  emerald: "bg-emerald-500",
-  blue: "bg-blue-600",
-  danger: "bg-red-500",
-  amber: "bg-amber-500",
+  emerald: "bg-[var(--success-fill)]",
+  blue: "bg-[var(--accent-fill)]",
+  danger: "bg-[var(--danger-fill)]",
+  amber: "bg-[var(--warning-fill)]",
 } as const;
 
 describe("Toggle tone mapping", () => {
@@ -120,18 +120,18 @@ describe("Toggle tone mapping", () => {
     ]);
   });
 
-  it("each tone maps to a single Tailwind background utility", () => {
+  it("each tone maps to a stable fill token, not a raw Tailwind palette class", () => {
     for (const value of Object.values(TONE_BG)) {
-      expect(value).toMatch(/^bg-[a-z]+-[0-9]+$/);
+      expect(value).toMatch(/^bg-\[var\(--(?:success|accent|danger|warning)-fill\)\]$/);
     }
   });
 
-  it("blue is the pricing-page color (bg-blue-600) — must stay stable for billing UI consistency", () => {
-    expect(TONE_BG.blue).toBe("bg-blue-600");
+  it("blue is Klein fill — the one accent, both themes", () => {
+    expect(TONE_BG.blue).toBe("bg-[var(--accent-fill)]");
   });
 
-  it("emerald is the admin/settings color (bg-emerald-500)", () => {
-    expect(TONE_BG.emerald).toBe("bg-emerald-500");
+  it("emerald is the stable success fill (not the Night-flipping --color-success)", () => {
+    expect(TONE_BG.emerald).toBe("bg-[var(--success-fill)]");
   });
 });
 

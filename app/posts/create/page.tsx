@@ -355,7 +355,7 @@ function AutoPosterPageInner() {
                   <div className="w-20 h-1 rounded-full bg-black/10 dark:bg-white/10 overflow-hidden">
                     <div
                       className={`h-full rounded-full transition-all duration-300 ${
-                        counter.barColor === "red" ? "bg-red-500" : "bg-amber-500"
+                        counter.barColor === "red" ? "bg-[var(--danger-fill)]" : "bg-[var(--warning-fill)]"
                       }`}
                       style={{ width: `${counter.barWidthPct ?? 0}%` }}
                     />
@@ -364,7 +364,7 @@ function AutoPosterPageInner() {
                 <span
                   className={`text-xs tabular-nums whitespace-nowrap ${
                     counter.atOrOverLimit
-                      ? "font-semibold text-red-500"
+                      ? "font-semibold text-[var(--color-danger)]"
                       : "text-themed-dim"
                   }`}
                 >
@@ -415,7 +415,7 @@ function AutoPosterPageInner() {
                 onClick={() => setActiveTab(key)}
                 className={`flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium transition-all ${
                   isActive
-                    ? "bg-blue-600 text-white shadow-sm"
+                    ? "bg-[var(--accent-fill)] text-[var(--accent-fill-label)] shadow-sm"
                     : "text-themed-muted hover:text-themed hover:bg-black/5 dark:hover:bg-white/5"
                 }`}
                 aria-selected={isActive}
@@ -435,7 +435,7 @@ function AutoPosterPageInner() {
       {showReconnectPrompt && (
         <div
           role="alert"
-          className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-3"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[color-mix(in_srgb,var(--color-warning)_40%,transparent)] bg-[color-mix(in_srgb,var(--color-warning)_10%,transparent)] px-4 py-3"
         >
           <p className="text-sm text-themed">
             No connected account — your scheduled posts can&apos;t publish until
@@ -457,7 +457,7 @@ function AutoPosterPageInner() {
       {setupUnknown && (
         <div
           role="alert"
-          className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-3"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[color-mix(in_srgb,var(--color-warning)_40%,transparent)] bg-[color-mix(in_srgb,var(--color-warning)_10%,transparent)] px-4 py-3"
         >
           <p className="text-sm text-themed">
             We couldn&apos;t load your campaigns and accounts. Your scheduled

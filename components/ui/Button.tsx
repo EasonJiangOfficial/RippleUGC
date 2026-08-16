@@ -27,7 +27,7 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
     // label that wraps to two lines overflows the button (the squished
     // "Join / Brand/Community" look at narrow widths). Keep labels on one line;
     // callers that need wrapping can override via className.
-    const baseStyles = "inline-flex items-center justify-center whitespace-nowrap font-medium transition-all focus:outline-none focus:ring-2 focus:ring-blue-500/20 disabled:pointer-events-none";
+    const baseStyles = "inline-flex items-center justify-center whitespace-nowrap font-medium transition-all focus:outline-none focus:ring-2 focus:ring-[color-mix(in_srgb,var(--link)_20%,transparent)] disabled:pointer-events-none";
 
     const variants = {
       // Text color comes from glass-button-primary's theme-aware
@@ -37,7 +37,8 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
       primary: "glass-button-primary font-semibold disabled:opacity-50",
       secondary: "glass-button text-themed hover:text-themed disabled:opacity-50",
       ghost: "text-themed-muted hover:text-themed bg-themed-hover rounded-xl disabled:opacity-50",
-      danger: "bg-red-500/15 hover:bg-red-500/25 text-red-500 dark:text-red-200 border border-red-500/30 rounded-xl disabled:opacity-50",
+      danger:
+        "bg-[color-mix(in_srgb,var(--color-danger)_15%,transparent)] hover:bg-[color-mix(in_srgb,var(--color-danger)_25%,transparent)] text-[var(--color-danger)] border border-[color-mix(in_srgb,var(--color-danger)_30%,transparent)] rounded-xl disabled:opacity-50",
     };
 
     const sizes = {

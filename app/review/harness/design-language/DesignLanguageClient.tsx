@@ -6,7 +6,7 @@ import { RippleLoader } from "@/components/shadcn/ripple-loader";
 /**
  * RIPPLE V2.1 — SIGNAL · GRID · KLEIN
  *
- * A precision-instrument language: cool neutral grounds, hairline structure,
+ * A precision-instrument language: neutral #FAFAFA ground, hairline structure,
  * mono for everything counted, and one pigment — Klein #002FA7 — spent as the
  * plotted signal (action, selection, focus, the trace). The ripple survives as
  * a diagram of physics, not water: one impulse, a decaying wave train, drawn
@@ -25,8 +25,8 @@ type Theme = "light" | "dark";
 
 const CSS = `
 .dl-root {
-  /* DAY (light) — cool neutral ground, ink type, Klein trace */
-  --dl-bg: #F4F5F7;
+  /* DAY (light) — neutral #FAFAFA ground, ink type, Klein trace */
+  --dl-bg: #FAFAFA;
   --dl-raised: #FFFFFF;
   --dl-text: #1B2A4A;            /* ink — the secondary voice */
   --dl-muted: #4E5A72;
@@ -370,16 +370,16 @@ function Swatch({ s }: { s: SwatchDef }) {
 }
 
 const LIGHT_SWATCHES: SwatchDef[] = [
-  { hex: "#F4F5F7", name: "ground", role: "page ground (cool)", fg: "#1B2A4A" },
+  { hex: "#FAFAFA", name: "ground", role: "page ground (neutral)", fg: "#1B2A4A" },
   { hex: "#FFFFFF", name: "surface", role: "cards · tables", fg: "#1B2A4A" },
-  { hex: "#1B2A4A", name: "ink", role: "text — the secondary voice", fg: "#E6E8EE", ratio: "13.04:1" },
-  { hex: "#4E5A72", name: "ink-muted", role: "secondary text", fg: "#FFFFFF", ratio: "6.35:1" },
-  { hex: "#5E6883", name: "ink-faint", role: "captions", fg: "#FFFFFF", ratio: "5.09:1" },
-  { hex: "#002FA7", name: "klein", role: "the one accent", fg: "#FFFFFF", ratio: "9.80:1 · lbl 10.69:1" },
+  { hex: "#1B2A4A", name: "ink", role: "text — the secondary voice", fg: "#E6E8EE", ratio: "13.62:1" },
+  { hex: "#4E5A72", name: "ink-muted", role: "secondary text", fg: "#FFFFFF", ratio: "6.64:1" },
+  { hex: "#5E6883", name: "ink-faint", role: "captions", fg: "#FFFFFF", ratio: "5.32:1" },
+  { hex: "#002FA7", name: "klein", role: "the one accent", fg: "#FFFFFF", ratio: "10.24:1 · lbl 10.69:1" },
   { hex: "#0C1428", name: "display", role: "scope panels · empty states", fg: "#E6E8EE", ratio: "14.95:1" },
-  { hex: "#077453", name: "ok", role: "posted · paid", fg: "#FFFFFF", ratio: "5.30:1" },
-  { hex: "#8A5A00", name: "warn", role: "review · expiring", fg: "#FFFFFF", ratio: "5.43:1" },
-  { hex: "#BE123C", name: "danger", role: "failed · destructive", fg: "#FFFFFF", ratio: "5.76:1 · lbl 6.29:1" },
+  { hex: "#077453", name: "ok", role: "posted · paid", fg: "#FFFFFF", ratio: "5.54:1" },
+  { hex: "#8A5A00", name: "warn", role: "review · expiring", fg: "#FFFFFF", ratio: "5.68:1" },
+  { hex: "#BE123C", name: "danger", role: "failed · destructive", fg: "#FFFFFF", ratio: "6.02:1 · lbl 6.29:1" },
 ];
 
 const DARK_SWATCHES: SwatchDef[] = [
@@ -513,7 +513,7 @@ export function DesignLanguageClient({ initialTheme }: { initialTheme: Theme }) 
               <span className="dl-micro" style={{ color: "#FFFFFF" }}>IKB<br />#002FA7</span>
             </div>
             <p className="dl-body dl-muted-t" style={{ maxWidth: 460, margin: 0 }}>
-              One pigment, hairline structure, cool ground. The system is an
+              One pigment, hairline structure, neutral ground. The system is an
               instrument, not a poster: a Swiss timetable, a signal readout,
               and a 147-row planner all speak the same language. Texture is a
               graticule — structure, never noise — and it never sits under
@@ -558,12 +558,35 @@ export function DesignLanguageClient({ initialTheme }: { initialTheme: Theme }) 
           <p className="dl-sm dl-muted-t" style={{ maxWidth: 720, marginTop: 24 }}>
             Why true IKB over #2B2BE8: the brighter blue is a gradient color —
             every 2026 SaaS lives next door to it. #002FA7 is a fixed reference
-            point, a pigment with a patent; on a cool neutral ground it reads
-            as a plotted signal, not a wash. It also buys headroom: 10.69:1
-            behind white button labels, 9.80:1 as link text. In the dark it
-            keeps its fill on buttons and lifts to #7C96FF only where it must
-            be read.
+            point, a pigment with a patent; on the neutral #FAFAFA ground it
+            reads as a plotted signal, not a wash. It also buys headroom:
+            10.69:1 behind white button labels, 10.24:1 as link text. In the
+            dark it keeps its fill on buttons and lifts to #7C96FF only where
+            it must be read.
           </p>
+          <div className="dl-micro dl-faint-t" style={{ marginTop: 32, marginBottom: 12 }}>
+            Charts — eight hues, not eight shades of one navy
+          </div>
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(8, minmax(0, 1fr))", gap: 8 }}>
+            {(
+              [
+                ["#002FA7", "Klein"],
+                ["#0F7C86", "teal"],
+                ["#D6455C", "coral"],
+                ["#B4690E", "amber"],
+                ["#3B3FD8", "indigo"],
+                ["#7C3AED", "violet"],
+                ["#0B62C4", "sky"],
+                ["#B32E7A", "magenta"],
+              ] as const
+            ).map(([hex, name]) => (
+              <div key={hex}>
+                <div style={{ height: 48, background: hex, border: "1px solid var(--dl-hairline)" }} />
+                <div className="dl-micro" style={{ marginTop: 6 }}>{name}</div>
+                <div className="dl-micro dl-faint-t">{hex}</div>
+              </div>
+            ))}
+          </div>
         </section>
 
         {/* ============ 02 TYPE ============ */}

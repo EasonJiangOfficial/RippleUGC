@@ -571,15 +571,15 @@ export function CommunitySettingsSections({ isOwner = true }: { isOwner?: boolea
                 className={`flex items-center gap-4 ${colors.background ? "" : "p-0"}`}
               >
                 <div
-                  className="h-10 w-10 rounded-lg shadow-md border border-white/20"
+                  className="h-10 w-10 rounded-lg shadow-md border border-[var(--border-strong)]"
                   style={{ backgroundColor: colors.primary }}
                 />
                 <div
-                  className="h-10 w-10 rounded-lg shadow-md border border-white/20"
+                  className="h-10 w-10 rounded-lg shadow-md border border-[var(--border-strong)]"
                   style={{ backgroundColor: colors.secondary }}
                 />
                 <div
-                  className="h-10 flex-1 rounded-lg shadow-md border border-white/20"
+                  className="h-10 flex-1 rounded-lg shadow-md border border-[var(--border-strong)]"
                   style={{
                     background: `linear-gradient(135deg, ${colors.primary}, ${colors.secondary})`,
                   }}

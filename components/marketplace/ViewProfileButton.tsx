@@ -21,7 +21,7 @@ export function ViewProfileButton({
       target="_blank"
       rel="noopener noreferrer"
       className={cn(
-        "inline-flex items-center gap-1 rounded-lg border border-white/10 px-3 py-1.5 text-xs font-medium text-themed/80 transition hover:border-white/20 hover:text-themed",
+        "inline-flex items-center gap-1 rounded-lg border border-[var(--border-strong)] px-3 py-1.5 text-xs font-medium text-themed transition hover:border-[var(--focus)] hover:text-themed",
         className,
       )}
     >

@@ -63,7 +63,7 @@ export default function AdminDebugTab({
             className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-all ${
               debugFilter === f
                 ? "bg-blue-600/20 text-blue-400"
-                : "text-themed-muted hover:text-themed hover:bg-white/5"
+                : "text-themed-muted hover:text-themed hover:bg-black/5 dark:hover:bg-white/5"
             }`}
           >
             {f === "" ? "All" : f === "IN_PROGRESS" ? "In Progress" : f.charAt(0) + f.slice(1).toLowerCase()}
@@ -176,7 +176,7 @@ export default function AdminDebugTab({
                             return (
                               <div key={i} className="px-3 py-2 border-b border-themed last:border-0 text-xs">
                                 <div className="flex items-center gap-2 mb-1">
-                                  <span className={`px-1.5 py-0.5 rounded text-[10px] font-bold uppercase ${typeColors[log.type] ?? "text-themed-muted bg-white/5"}`}>
+                                  <span className={`px-1.5 py-0.5 rounded text-[10px] font-bold uppercase ${typeColors[log.type] ?? "text-themed-muted bg-black/5 dark:bg-white/5"}`}>
                                     {log.type}
                                   </span>
                                   {log.status && <span className="text-amber-400 font-mono">{log.status}</span>}
@@ -222,7 +222,7 @@ export default function AdminDebugTab({
                           className={`px-2.5 py-1 rounded-lg text-xs font-medium transition-all disabled:opacity-30 ${
                             dr.status === s
                               ? statusColors[s]
-                              : "text-themed-muted hover:bg-white/5 border border-themed"
+                              : "text-themed-muted hover:bg-black/5 dark:hover:bg-white/5 border border-themed"
                           }`}
                         >
                           {isUpdating ? "..." : s === "IN_PROGRESS" ? "In Progress" : s.charAt(0) + s.slice(1).toLowerCase()}
@@ -241,7 +241,7 @@ export default function AdminDebugTab({
               <button
                 disabled={debugData.page <= 1}
                 onClick={() => { const p = debugData.page - 1; setDebugPage(p); onLoadDebugRequests(undefined, p); }}
-                className="px-3 py-1.5 rounded-lg text-sm text-themed-muted hover:text-themed hover:bg-white/5 disabled:opacity-30"
+                className="px-3 py-1.5 rounded-lg text-sm text-themed-muted hover:text-themed hover:bg-black/5 dark:hover:bg-white/5 disabled:opacity-30"
               >
                 Previous
               </button>
@@ -251,7 +251,7 @@ export default function AdminDebugTab({
               <button
                 disabled={debugData.page >= Math.ceil(debugData.total / debugData.limit)}
                 onClick={() => { const p = debugData.page + 1; setDebugPage(p); onLoadDebugRequests(undefined, p); }}
-                className="px-3 py-1.5 rounded-lg text-sm text-themed-muted hover:text-themed hover:bg-white/5 disabled:opacity-30"
+                className="px-3 py-1.5 rounded-lg text-sm text-themed-muted hover:text-themed hover:bg-black/5 dark:hover:bg-white/5 disabled:opacity-30"
               >
                 Next
               </button>

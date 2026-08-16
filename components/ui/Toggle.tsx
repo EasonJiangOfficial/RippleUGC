@@ -86,11 +86,17 @@ export interface ToggleProps {
   testId?: string;
 }
 
+/**
+ * Solid ON-track fills use the *fill* tokens, not the flipping status tokens.
+ * `--color-success` is #3FCFA4 in Night — a white knob on that fails contrast.
+ * `--success-fill` / `--accent-fill` stay the Day pigment in both themes so
+ * the knob (`--accent-fill-label`) stays ≥5.78:1.
+ */
 const TONE_BG: Record<ToggleTone, string> = {
-  emerald: "bg-emerald-500",
-  blue: "bg-blue-600",
-  danger: "bg-red-500",
-  amber: "bg-amber-500",
+  emerald: "bg-[var(--success-fill)]",
+  blue: "bg-[var(--accent-fill)]",
+  danger: "bg-[var(--danger-fill)]",
+  amber: "bg-[var(--warning-fill)]",
 };
 
 export function Toggle({
@@ -131,7 +137,7 @@ export function Toggle({
       className={cn(
         "relative inline-flex items-center shrink-0 cursor-pointer rounded-full transition-colors duration-200",
         SIZE_TRACK[size],
-        "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60 focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--background)]",
+        "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color-mix(in_srgb,var(--focus)_60%,transparent)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--background)]",
         checked
           ? TONE_BG[tone]
           : "bg-black/15 dark:bg-white/15 ring-1 ring-[var(--glass-border)]",
@@ -142,7 +148,7 @@ export function Toggle({
       <span
         aria-hidden
         className={cn(
-          "pointer-events-none inline-block rounded-full bg-white shadow-sm ring-0 transition-transform duration-200",
+          "pointer-events-none inline-block rounded-full bg-[var(--accent-fill-label)] shadow-sm ring-0 transition-transform duration-200",
           SIZE_THUMB[size],
           checked ? SIZE_ON[size] : SIZE_OFF[size],
         )}

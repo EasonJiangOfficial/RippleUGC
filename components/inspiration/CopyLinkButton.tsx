@@ -64,11 +64,11 @@ export function CopyLinkButton({
       title={`Copy ${platformName} link`}
       className={
         className ??
-        "inline-flex h-7 w-7 items-center justify-center rounded-full bg-black/60 text-white backdrop-blur-sm transition-colors hover:bg-black/80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60"
+        "inline-flex h-7 w-7 items-center justify-center rounded-full bg-[var(--loud)] text-[var(--loud-text)] transition-colors hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus)]"
       }
     >
       {copied ? (
-        <Check className="h-3.5 w-3.5 text-emerald-300" />
+        <Check className="h-3.5 w-3.5 text-[var(--loud-text)]" />
       ) : (
         <LinkIcon className="h-3.5 w-3.5" />
       )}
