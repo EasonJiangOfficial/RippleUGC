@@ -30,6 +30,7 @@ describe("classifyRoute — public + shell-less rules", () => {
       ["/register", "register page"],
       ["/register/brand", "nested register route"],
       ["/forgot-password", "forgot password"],
+      ["/verify-email", "standalone email-verify recovery (must stay public)"],
       ["/preview/abc123", "preview campaign"],
       ["/privacy", "privacy policy"],
       ["/terms", "terms of service"],

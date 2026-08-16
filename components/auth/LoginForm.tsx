@@ -1,7 +1,8 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { signIn } from "next-auth/react";
+import { useSearchParams } from "next/navigation";
 import Link from "next/link";
 import {
   AuthCard,
@@ -10,6 +11,7 @@ import {
   AuthHeading,
   CodeInput,
   GoogleAuthButton,
+  AUTH_LINK_CLASS,
 } from "@/components/auth/AuthShell";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
@@ -75,6 +77,56 @@ export function LoginForm({
   const [emailHint, setEmailHint] = useState("");
   const [codeDelayed, setCodeDelayed] = useState(false);
 
+  // ── Unverified-email recovery ────────────────────────────────────────────
+  // "Please verify your email before signing in" used to be a dead end: no
+  // resend, no link, and re-registering will not rewrite the password — so a
+  // user whose code email was lost or expired had NO route back into their own
+  // account. /api/auth/resend-verification existed but the register tab was
+  // its only caller.
+  const [unverified, setUnverified] = useState(false);
+  const [resendCooldown, setResendCooldown] = useState(0);
+  const [resendNotice, setResendNotice] = useState("");
+  const [isResending, setIsResending] = useState(false);
+
+  useEffect(() => {
+    if (resendCooldown <= 0) return;
+    const timer = setTimeout(() => setResendCooldown((s) => s - 1), 1000);
+    return () => clearTimeout(timer);
+  }, [resendCooldown]);
+
+  // /verify-email sends the freshly verified user here; confirm it so the trip
+  // does not end on a bare "Welcome back".
+  const searchParams = useSearchParams();
+  const justVerified = searchParams?.get("verified") === "1";
+
+  const handleResendVerification = async () => {
+    if (resendCooldown > 0 || isResending || !email) return;
+    setIsResending(true);
+    try {
+      const res = await fetch("/api/auth/resend-verification", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email }),
+      });
+      if (res.ok) {
+        setResendNotice("If that email needs verification, a new code was sent.");
+        setResendCooldown(60);
+      } else if (res.status === 429) {
+        const data = await res.json().catch(() => ({}) as { error?: string });
+        const secs = /(\d+) seconds/.exec(data.error ?? "")?.[1];
+        setResendNotice(
+          "Too many requests. Please wait a moment before trying again.",
+        );
+        setResendCooldown(secs ? Number(secs) : 60);
+      } else {
+        setResendNotice("Couldn't send a code right now. Please try again.");
+      }
+    } catch {
+      setResendNotice("Couldn't send a code right now. Please try again.");
+    }
+    setIsResending(false);
+  };
+
   const handleGoogleSignIn = async () => {
     setIsGoogleLoading(true);
     try {
@@ -114,6 +166,8 @@ export function LoginForm({
     e.preventDefault();
     setIsLoading(true);
     setError("");
+    setUnverified(false);
+    setResendNotice("");
 
     try {
       // Pre-login: verify password + device. Recognized device → proceed;
@@ -121,6 +175,7 @@ export function LoginForm({
       const start = await startTwoFactor(email, password);
       if (start.kind === "error") {
         setError(start.message);
+        setUnverified(start.unverified === true);
         setIsLoading(false);
         return;
       }
@@ -226,7 +281,51 @@ export function LoginForm({
         <AuthDivider />
 
         <form onSubmit={handleSubmit} className="space-y-4">
+          {justVerified && !error && (
+            <p
+              data-testid="login-just-verified"
+              role="status"
+              className="border border-[var(--color-success)] bg-[color-mix(in_srgb,var(--color-success)_8%,transparent)] p-3 text-body-sm text-[var(--color-success)]"
+            >
+              Email verified. Sign in to finish setting up your account.
+            </p>
+          )}
+
           {error && <AuthError>{error}</AuthError>}
+
+          {/* The way OUT of the refusal above. Both routes are offered because
+              they fail differently: the code may simply be sitting in a spam
+              folder (enter it), or it may be gone/expired (resend). */}
+          {unverified && (
+            <div
+              data-testid="login-unverified-recovery"
+              className="space-y-1.5 text-body-sm text-themed-dim"
+            >
+              {resendNotice && (
+                <p className="text-themed-muted">{resendNotice}</p>
+              )}
+              <p>
+                <Link
+                  href={`/verify-email?email=${encodeURIComponent(email)}`}
+                  className={AUTH_LINK_CLASS}
+                >
+                  Enter your code
+                </Link>
+                {" · "}
+                <button
+                  type="button"
+                  onClick={handleResendVerification}
+                  disabled={resendCooldown > 0 || isResending || !email}
+                  data-testid="login-resend-verification"
+                  className={`${AUTH_LINK_CLASS} disabled:cursor-not-allowed disabled:no-underline disabled:opacity-50`}
+                >
+                  {resendCooldown > 0
+                    ? `Resend code (${resendCooldown}s)`
+                    : "Resend code"}
+                </button>
+              </p>
+            </div>
+          )}
 
           <Input
             label="Email address"

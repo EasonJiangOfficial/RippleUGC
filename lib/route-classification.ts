@@ -79,7 +79,13 @@ export function classifyRoute(pathname: string): RouteClassification {
     // and redirects unauthenticated visitors to /login (making it unreachable).
     pathname === "/community/login" ||
     pathname.startsWith("/register") ||
-    pathname === "/forgot-password";
+    pathname === "/forgot-password" ||
+    // Standalone email-verify recovery. Verification used to live only as
+    // useState on /register, so closing that tab left the account unreachable
+    // (login refused, no resend, re-register would not rewrite the password).
+    // This URL is the way back in — it MUST stay public + shell-less or
+    // AppLayout bounces the logged-out owner to /login and the page is dead.
+    pathname === "/verify-email";
   const isPreviewPage = pathname.startsWith("/preview");
   const isLegalPage = pathname === "/privacy" || pathname === "/terms";
   // BOTH invite landing surfaces are public + shell-less:

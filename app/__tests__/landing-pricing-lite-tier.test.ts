@@ -71,6 +71,16 @@ describe("landing pricing section renders all three SOLD tiers", () => {
     expect(SOLD_TIERS).toHaveLength(3);
   });
 
+  it("Choose Lite / Pro / Max carries the tier — a bare /register used to drop it", () => {
+    // The defect: all three cards linked to `/register`, so "Choose Lite"
+    // created a MAX trial with no memory of the click. The href is built from
+    // the mapped card key so a fourth tier cannot silently go bare.
+    // The trial card ("Claim your 5 free videos") stays a bare /register —
+    // that click is not a tier choice.
+    expect(pricingCode).toContain("href={`/register?plan=${card.key}`}");
+    expect(pricingCode).toContain("Choose {card.name}");
+  });
+
   it("renders THREE cards from one mapped list, and the grid says so", () => {
     // A two-column grid holding three cards is the likely half-done edit, and
     // it is what shipped for six days.

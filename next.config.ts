@@ -90,6 +90,10 @@ const nextConfig: NextConfig = {
         headers: [{ key: "X-Robots-Tag", value: "noindex" }],
       },
       {
+        source: "/verify-email",
+        headers: [{ key: "X-Robots-Tag", value: "noindex" }],
+      },
+      {
         source: "/settings",
         headers: [{ key: "X-Robots-Tag", value: "noindex" }],
       },

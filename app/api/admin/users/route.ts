@@ -4,6 +4,13 @@
  *  - POST   /api/admin/users { userId, action: "restore-trial" } — undo a
  *    false-positive anti-trial-recycle drop (restore the MAX trial + re-point
  *    the user's social fingerprints to them).
+ *  - POST   /api/admin/users { userId, action: "verify-email" } — mark an
+ *    account's email verified by hand. THE SUPPORT ESCAPE HATCH: login refuses
+ *    an unverified account, and /support needs a session the user cannot get,
+ *    so before this existed every verification mail that landed in spam was a
+ *    dead customer with no human able to help. There were ZERO writers of
+ *    `emailVerified` for an existing user anywhere under app/api/admin or
+ *    app/admin.
  */
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
@@ -19,9 +26,9 @@ import {
   UserNotFoundError,
 } from "@/lib/user-delete";
 
-const restoreTrialSchema = z.object({
+const postSchema = z.object({
   userId: z.string().min(1),
-  action: z.literal("restore-trial"),
+  action: z.enum(["restore-trial", "verify-email"]),
 });
 
 async function postHandler(req: NextRequest) {
@@ -29,7 +36,7 @@ async function postHandler(req: NextRequest) {
   if (error) return error;
 
   const body = await req.json().catch(() => null);
-  const parsed = restoreTrialSchema.safeParse(body);
+  const parsed = postSchema.safeParse(body);
   if (!parsed.success) {
     return NextResponse.json(
       { error: "userId and a valid action are required." },
@@ -39,10 +46,30 @@ async function postHandler(req: NextRequest) {
 
   const exists = await prisma.user.findUnique({
     where: { id: parsed.data.userId },
-    select: { id: true },
+    select: { id: true, emailVerified: true },
   });
   if (!exists) {
     return NextResponse.json({ error: "User not found." }, { status: 404 });
+  }
+
+  if (parsed.data.action === "verify-email") {
+    if (exists.emailVerified) {
+      // Idempotent, and it says so — an operator who clicks twice must not be
+      // told they did something.
+      return NextResponse.json({ ok: true, alreadyVerified: true });
+    }
+    // Clear the pending code with it: leaving a live code on a
+    // now-verified account is a credential lying around for no reason, and
+    // verify-email's own success path clears it the same way.
+    await prisma.user.update({
+      where: { id: parsed.data.userId },
+      data: {
+        emailVerified: true,
+        verificationCode: null,
+        verificationExpiry: null,
+      },
+    });
+    return NextResponse.json({ ok: true, alreadyVerified: false });
   }
 
   const { fingerprintsRepointed, trialRestored } =
