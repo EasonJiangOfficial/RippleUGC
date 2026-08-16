@@ -40,6 +40,7 @@ import {
   HANDOFF_ROW_RETRACTED,
   HANDOFF_ROW_SUPERSEDED,
   utcToEtCells,
+  padHandoffAppendForLiveHeader,
 } from "@/lib/sheets/handoff-writer";
 import { HANDOFF_SHEET_ENV_VARS } from "@/lib/sheets/handoff-config";
 
@@ -562,6 +563,60 @@ describe("a TIME change on a handed-off post rewrites the ET cells", () => {
     const appended = recorded.append[0] as string[];
     expect(appended[COL("post_date")]).toBe("2026-11-02");
     expect(appended[COL("post_time_et")]).toBe("10:00");
+  });
+});
+
+describe("a 17-col live sheet (leftover creator_email) keeps letters honest", () => {
+  const liveHeader = [
+    "submitted_at",
+    "creator_name",
+    "creator_email",
+    ...HANDOFF_SHEET_HEADER_ROW.slice(2),
+  ];
+
+  function live17Row(
+    over: Parameters<typeof sheetRow>[0] = {},
+  ): string[] {
+    const padded = padHandoffAppendForLiveHeader(sheetRow(over), liveHeader).map(
+      String,
+    );
+    padded[2] = "creator@example.com";
+    return padded;
+  }
+
+  it("rewrites hashtags at O and caption at G — never email (C) or post_id (N)", async () => {
+    stubGoogle([liveHeader, live17Row()]);
+
+    const result = await syncHandoffSheetRowContent("post-1", NOW);
+
+    expect(result).toEqual({ ok: true, updated: 1, conflicted: 0 });
+    const byCol = Object.fromEntries(
+      writtenCells().map((c) => [c.column, c.value]),
+    );
+    expect(byCol.C).toBeUndefined();
+    expect(byCol.N).toBeUndefined();
+    expect(byCol.O).toBe("#new");
+    expect(byCol.G).toBe("the NEW caption");
+    expect(byCol.D).toBe("Instagram");
+    expect(byCol.E).toBe("@ig_handle");
+    expect(String(byCol.F)).toContain("/api/posts/handoff-video/");
+    expect(byCol.P).toBeUndefined();
+  });
+
+  it("flags an already-posted row at P, not by overwriting hashtags at O", async () => {
+    stubGoogle([
+      liveHeader,
+      live17Row({ postLink: "https://tiktok.com/@x/video/123" }),
+    ]);
+
+    const result = await syncHandoffSheetRowContent("post-1", NOW);
+
+    expect(result).toEqual({ ok: true, updated: 0, conflicted: 1 });
+    const cells = writtenCells();
+    expect(cells).toHaveLength(1);
+    expect(cells[0]?.column).toBe("P");
+    expect(String(cells[0]?.value)).toContain(HANDOFF_ROW_CHANGED);
+    expect(cells.some((c) => c.column === "O")).toBe(false);
   });
 });
 

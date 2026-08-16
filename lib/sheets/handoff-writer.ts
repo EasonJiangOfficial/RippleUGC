@@ -180,6 +180,48 @@ export function padHandoffAppendForLiveHeader(
 }
 
 /**
+ * 0-based index of a canonical column on the LIVE header. A leftover
+ * `creator_email` (or any other dropped heading) sits in the sheet and
+ * shifts every later letter, so writes must look the name up here — never
+ * reuse {@link HANDOFF_SHEET_HEADER_ROW} indices as A1 letters.
+ *
+ * Falls back to the canonical index when the live header is empty or the
+ * name is not present (short header / first append).
+ */
+export function liveHandoffColumnIndex(
+  name: HandoffColumnName,
+  liveHeader: readonly string[] = lastLiveHandoffHeader,
+): number {
+  const live = liveHeader.findIndex((heading) => heading.trim() === name);
+  return live >= 0 ? live : HANDOFF_SHEET_HEADER_ROW.indexOf(name);
+}
+
+/** A1 letter for {@link liveHandoffColumnIndex}. */
+export function liveHandoffColumnLetter(
+  name: HandoffColumnName,
+  liveHeader: readonly string[] = lastLiveHandoffHeader,
+): string {
+  return columnLetter(liveHandoffColumnIndex(name, liveHeader));
+}
+
+/**
+ * Canonical-row value that belongs at a LIVE column index. Empty live
+ * header → the index already is canonical (the fallback above).
+ */
+function valueAtLiveColumn(
+  liveIndex: number,
+  canonicalValues: readonly (string | number)[],
+  liveHeader: readonly string[],
+): string | number {
+  if (liveHeader.length === 0) return canonicalValues[liveIndex] ?? "";
+  const name = (liveHeader[liveIndex] ?? "").trim();
+  const canonical = (HANDOFF_SHEET_HEADER_ROW as readonly string[]).indexOf(
+    name,
+  );
+  return canonical >= 0 ? (canonicalValues[canonical] ?? "") : "";
+}
+
+/**
  * Columns Ripple must NEVER write a value into — at append time or ever after.
  * Pinned so a test can assert the append payload sends "" for every one of
  * these, always.
@@ -955,11 +997,12 @@ function dbUnavailable(
  * Mark every LIVE row this post has, so staff stop seeing an instruction that is
  * no longer true.
  *
- * Writes `ripple_status` (P) and nothing else — never `notes`, `status`,
- * `post_link` or `sound_url`. Rows a staff member has already answered
- * (`post_link` non-blank), and rows already retracted, are left untouched:
- * their answer is the only record that the post went out, and overwriting it
- * would be a lie.
+ * Writes `ripple_status` by the LIVE header letter (O on the 16-col
+ * sheet, P when leftover `creator_email` is still present) and nothing
+ * else — never `notes`, `status`, `post_link` or `sound_url`. Rows a staff
+ * member has already answered (`post_link` non-blank), and rows already
+ * retracted, are left untouched: their answer is the only record that the
+ * post went out, and overwriting it would be a lie.
  *
  * `exceptKey` is the row the caller is keeping — the slot it is about to append,
  * or absent when the post is leaving the schedule altogether.
@@ -973,7 +1016,7 @@ async function retractLiveRows(args: {
   exceptKey?: string;
 }): Promise<SheetsResult<number>> {
   const { config, accessToken, postId, rows, note, exceptKey } = args;
-  const column = columnLetter(RIPPLE_STATUS_COLUMN);
+  const column = liveHandoffColumnLetter("ripple_status", lastLiveHandoffHeader);
   let marked = 0;
 
   for (const row of rows) {
@@ -1214,8 +1257,11 @@ export async function syncHandoffSheetRowContent(
   // sweep and the write-back use.
   const key = handoffSheetRowKey(post.id, post.scheduledAt);
   const values = buildAppendValues(post, now);
+  const liveHeader = lastLiveHandoffHeader;
   const runs = contiguousRuns(
-    HANDOFF_CONTENT_COLUMNS.map((name) => HANDOFF_SHEET_HEADER_ROW.indexOf(name)),
+    HANDOFF_CONTENT_COLUMNS.map((name) =>
+      liveHandoffColumnIndex(name, liveHeader),
+    ),
   );
 
   let updated = 0;
@@ -1228,7 +1274,7 @@ export async function syncHandoffSheetRowContent(
       const flagged = await updateHandoffSheetRange(
         config.value,
         token.value,
-        `${config.value.tab}!${columnLetter(RIPPLE_STATUS_COLUMN)}${row.rowNumber}`,
+        `${config.value.tab}!${liveHandoffColumnLetter("ripple_status", liveHeader)}${row.rowNumber}`,
         [
           [
             `${HANDOFF_ROW_CHANGED} ${now.toISOString()} — this row was already ` +
@@ -1249,7 +1295,7 @@ export async function syncHandoffSheetRowContent(
         token.value,
         `${config.value.tab}!${columnLetter(run[0])}${row.rowNumber}:` +
           `${columnLetter(run[run.length - 1])}${row.rowNumber}`,
-        [run.map((i) => values[i])],
+        [run.map((i) => valueAtLiveColumn(i, values, liveHeader))],
       );
       if (!written.ok) return written;
     }

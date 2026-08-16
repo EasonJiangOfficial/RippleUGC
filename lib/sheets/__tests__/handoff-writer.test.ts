@@ -25,6 +25,7 @@ import {
   handoffSheetIdentityRange,
   handoffSheetWritebackRange,
   padHandoffAppendForLiveHeader,
+  liveHandoffColumnLetter,
   utcToEtCells,
   etCellsToUtc,
   uniqueSortedHandoffTargets,
@@ -350,6 +351,26 @@ describe("writeScheduledPostToHandoffSheet — the happy path", () => {
     expect(padded).toHaveLength(17);
     expect(padded[2]).toBe("");
     expect(padded[3]).toBe("TikTok");
+  });
+
+  it("addresses writes by the live letter, not the 16-col canonical letter", () => {
+    const live = [
+      "submitted_at",
+      "creator_name",
+      "creator_email",
+      ...HANDOFF_SHEET_HEADER_ROW.slice(2),
+    ];
+    expect(liveHandoffColumnLetter("ripple_status", live)).toBe("P");
+    expect(liveHandoffColumnLetter("hashtags", live)).toBe("O");
+    expect(liveHandoffColumnLetter("handed_off", live)).toBe("Q");
+    expect(liveHandoffColumnLetter("platform", live)).toBe("D");
+    // Canonical 16-col sheet — leftover column gone, letters unshift.
+    expect(liveHandoffColumnLetter("ripple_status", [...HANDOFF_SHEET_HEADER_ROW])).toBe(
+      "O",
+    );
+    expect(liveHandoffColumnLetter("hashtags", [...HANDOFF_SHEET_HEADER_ROW])).toBe(
+      "N",
+    );
   });
 
   it("NEVER writes a non-empty value into any staff/editor-owned column", async () => {
