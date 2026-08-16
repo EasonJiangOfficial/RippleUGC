@@ -44,6 +44,7 @@ import {
   Facebook,
   ChevronDown,
   FolderOpen,
+  Hash,
   Info,
   HardDrive,
   Pause,
@@ -52,6 +53,7 @@ import {
   Unlink,
 } from "lucide-react";
 import { DriveUploaderInstructions } from "@/components/posts/DriveUploaderInstructions";
+import { SetDefaultHashtagsPrompt } from "@/components/posts/SetDefaultHashtagsPrompt";
 import { DriveReadyFolderField } from "@/components/posts/DriveReadyFolderField";
 import {
   TikTokPostSettings,
@@ -490,6 +492,19 @@ export function DriveAutoPostSettings({
 
   // ─── Drive campaign derived data ──────────────────────────────────────────
   const driveCampaign = campaigns.find((c) => c.id === driveCampaignId);
+  /**
+   * Does the BRAND own this campaign's defaultHashtags? Mirrors the server's
+   * `isBrandSponsoredReplica` gate (app/api/campaigns/[id]/route.ts), which
+   * deletes `defaultHashtags` from the PATCH for exactly these rows — so an
+   * editor rendered here would report success and change nothing.
+   *
+   * FAIL CLOSED, same as the server: brand-linked with an orgType we could not
+   * read is treated as brand-owned (read-only) rather than editable. A
+   * COMMUNITY-org replica is creator-owned and stays editable.
+   */
+  const driveCampaignHashtagsAreBrandOwned = Boolean(
+    driveCampaign?.brandId && driveCampaign?.brand?.orgType !== "COMMUNITY",
+  );
   /**
    * ⛳ IS THIS FOLDER'S CAMPAIGN BOOSTED? Fail-safe ABSENT: an unreadable or
    * not-yet-loaded campaign yields `false`, and `PremiumRailControl` then
@@ -1199,6 +1214,72 @@ export function DriveAutoPostSettings({
                 </div>
               )}
             </div>
+
+            {/* ─── Default hashtags — DELIBERATELY THE SECOND THING ON THIS
+                SCREEN, directly under the campaign it belongs to.
+
+                A paying creator (2026-08-15): *"when i want to add captions or
+                hashtags, i have to rescroll allll the way down just to redo
+                that process."* He was right, and it was worse than he said —
+                there was no hashtag field in this form AT ALL. The only editor
+                was the collapsed prompt inside the planner's per-post composer
+                (PlannerSlideout), which a Drive auto-poster never opens, so the
+                one value every one of his videos inherits was unreachable from
+                where he stands.
+
+                Placed ABOVE the folder/schedule/accounts/platform cards on
+                purpose: connecting a folder happens once, changing hashtags
+                happens constantly, and the repeat action must not sit behind
+                ~600 lines of one-time setup. Same component and same
+                PATCH /api/campaigns/[id] as the planner door, so a value set
+                here shows there and vice versa.
+
+                NOT inside the `lockedNoAccess` wrapper below: defaultHashtags
+                is a plain campaign setting, editable on any plan from the
+                planner today, so gating it here would invent a new paywall. ─── */}
+            {driveCampaignId && driveCampaign && (
+              <div className="mb-5" data-testid="drive-default-hashtags">
+                <label className="flex items-center gap-2 text-sm font-medium text-themed-muted mb-2">
+                  <Hash className="w-4 h-4" />
+                  Default hashtags
+                </label>
+                {driveCampaignHashtagsAreBrandOwned ? (
+                  // Brand-sponsored replica: the brand owns defaultHashtags and
+                  // the campaign PATCH strips it, so an editor here would look
+                  // like it saved and silently do nothing. Show the inherited
+                  // value instead of lying about who controls it.
+                  <div className="rounded-xl border border-themed bg-black/5 dark:bg-white/5 p-3 space-y-1">
+                    <p className="text-sm text-themed">
+                      {driveCampaign.defaultHashtags?.trim() || "None set"}
+                    </p>
+                    <p className="text-xs text-themed-dim">
+                      Set by the brand for this campaign. Every video this folder
+                      schedules uses these.
+                    </p>
+                  </div>
+                ) : (
+                  <SetDefaultHashtagsPrompt
+                    // Remount on campaign switch so the input re-seeds even if
+                    // the editor is mid-edit for a different campaign.
+                    key={driveCampaignId}
+                    campaignId={driveCampaignId}
+                    campaignName={driveCampaign.name}
+                    alwaysOpen
+                    initialValue={driveCampaign.defaultHashtags ?? ""}
+                    description="Every video this folder schedules gets these hashtags, unless that post already has its own."
+                    onSaved={(saved) =>
+                      setCampaigns((prev) =>
+                        prev.map((c) =>
+                          c.id === driveCampaignId
+                            ? { ...c, defaultHashtags: saved || null }
+                            : c,
+                        ),
+                      )
+                    }
+                  />
+                )}
+              </div>
+            )}
 
             {/* Drive folder section (only when campaign selected). The lock
                 applies HERE, not around the campaign picker above — picking
