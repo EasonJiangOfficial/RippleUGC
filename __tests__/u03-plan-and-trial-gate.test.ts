@@ -194,24 +194,30 @@ describe("canCreatePost — the trial budget counts the IN-FLIGHT commitment", (
 // DEFECT 2 — the server-side decision wall for a LAPSED trial
 // ═══════════════════════════════════════════════════════════════════════════
 describe("canCreatePost — a lapsed, undecided trial is refused by the SERVER", () => {
+  // ⚠️ INVERTED, NOT DELETED (2026-08-15). Was gated purely by a past
+  // `trialEndsAt` making `isTrialFunded` false, which is what let the old
+  // guard fall through to `PLAN_LIMITS.free.postsPerDay = 3` for the
+  // lapsed-trial cohort. Owner ruling: the trial ends on 5 posted videos, not
+  // a date, so `isTrialFunded`/`needsTrialDecision` no longer read `now` at
+  // all. The fact this test protects — the server refuses with the trial
+  // reason instead of quietly handing out 3 free posts a day — still holds;
+  // the fixture now finishes the trial the way it actually ends: all 5
+  // videos published, which `canCreatePost` genuinely observes via
+  // `countTrialPostBudgetUsed`.
   it("refuses with the trial reason instead of handing out 3 FREE posts a day", async () => {
-    // `isTrialFunded` is FALSE here (trialEndsAt is past), which is precisely
-    // why the old guard skipped the population that owes a decision. Execution
-    // fell through to PLAN_LIMITS.free.postsPerDay = 3, forever, on a tier V2
-    // says no longer exists.
     prismaMock.user.findUnique.mockResolvedValue({
       plan: "MAX",
       trialEndsAt: YESTERDAY,
       stripeSubscriptionId: null,
       trialDecisionMade: false,
     });
-    mockPostCounts({ published: 0, inFlight: 0, today: 0 });
+    mockPostCounts({ published: TRIAL_FREE_POSTS, inFlight: 0, today: 0 });
 
     const result = await canCreatePost("u1");
 
     expect(result.allowed).toBe(false);
     expect(result.allowed === false && result.reason).toMatch(
-      /free trial has ended\. Choose a plan/i,
+      /posted all 5 videos in your free trial\. Choose a plan/i,
     );
     // NOT the daily-quota refusal — that one would come back the next morning.
     expect(result.allowed === false && result.reason).not.toMatch(

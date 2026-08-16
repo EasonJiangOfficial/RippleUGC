@@ -25,6 +25,7 @@ const mockPrisma = vi.hoisted(() => ({
 vi.mock("@/lib/prisma", () => ({ prisma: mockPrisma }));
 
 import { GET } from "@/app/api/user/profile/route";
+import { TRIAL_FREE_POSTS } from "@/lib/trial-gate";
 
 const HOUR = 60 * 60 * 1000;
 
@@ -82,11 +83,18 @@ describe("the entitlement the client is allowed to render", () => {
     expect(body.proFeaturesAvailable).toBe(false);
   });
 
+  // ⚠️ INVERTED, NOT DELETED (2026-08-15). Was gated purely by a past
+  // `trialEndsAt` (`effectivePlan`'s old date trigger); the owner ruling
+  // deleted the clock, so a lapsed date alone no longer collapses anyone to
+  // FREE. The fact this test protects — a FINISHED trial reads as FREE here,
+  // never the stored MAX column — still holds; the fixture now finishes the
+  // trial the way it actually ends: all 5 videos posted.
   it("a LAPSED, undecided trial collapses to FREE despite the MAX column", async () => {
     const body = await get({
       trialEndsAt: new Date(Date.now() - 48 * HOUR),
       trialDecisionMade: false,
       stripeSubscriptionId: null,
+      trialPostsPublished: TRIAL_FREE_POSTS,
     });
     expect(body.plan).toBe("MAX");
     expect(body.effectivePlan).toBe("FREE");

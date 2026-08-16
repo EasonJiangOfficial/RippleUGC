@@ -87,8 +87,11 @@ const paidMax: DriveWatchPlanOwner = {
   trialDecisionMade: true,
 };
 const lapsedTrial: DriveWatchPlanOwner = {
-  // The defect shape: plan stays MAX, but the trial expired undecided with no
-  // real sub → effective plan is FREE.
+  // ⚠️ 2026-08-15: the plan stays MAX here on purpose now. `DriveWatchPlanOwner`
+  // carries no post count, so a past `trialEndsAt` alone no longer demotes the
+  // effective plan to FREE (the trial ends on 5 posted videos, not a date) —
+  // it resolves MAX and is paused as "trial-not-entitled" instead. See the
+  // updated assertion below.
   plan: "MAX",
   trialEndsAt: past(),
   stripeSubscriptionId: null,
@@ -108,7 +111,16 @@ const ultra: DriveWatchPlanOwner = {
 };
 
 describe("drive-watch poller — survives plan lapse (#78 seam)", () => {
-  it("skips a LAPSED owner's folder while importing a VALID owner's in the SAME tick", () => {
+  // ⚠️ INVERTED, NOT DELETED (2026-08-15). Was "skips a LAPSED owner's folder
+  // while importing a VALID owner's in the SAME tick", which asserted the
+  // lapsed owner's effective plan resolves to FREE (reason "plan-lapsed").
+  // Owner ruling: the trial ends on 5 posted videos, not a date. Neither
+  // `DriveWatchPlanOwner` nor `EffectivePlanUser` carries a post count, so a
+  // past `trialEndsAt` alone can no longer end the trial — the plan stays MAX
+  // and the folder is paused as "trial-not-entitled" instead. The SAME-tick
+  // mixed-owner behaviour this test exists to prove (one owner imports, the
+  // other is skipped, in one pass) is unchanged.
+  it("skips a LAPSED owner's folder as trial-not-entitled while importing a VALID owner's in the SAME tick", () => {
     const folders: FolderRow[] = [
       {
         id: "f-valid",
@@ -141,8 +153,8 @@ describe("drive-watch poller — survives plan lapse (#78 seam)", () => {
     expect(logged).toContain('drive-watch folder "Lapsed Trial"');
     expect(logged).toContain("row f-lapsed");
     expect(logged).toContain("user u-lapsed");
-    expect(logged).toContain("effective plan FREE");
-    expect(logged).toContain("[reason: plan-lapsed]");
+    expect(logged).toContain("effective plan MAX");
+    expect(logged).toContain("[reason: trial-not-entitled]");
   });
 
   // ── INVERTED 2026-08-14 ──────────────────────────────────────────────────

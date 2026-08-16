@@ -36,7 +36,6 @@
 import { priceCredits } from "@/lib/credits/rates";
 import { CREDIT_METERED_PLANS } from "@/lib/credits/plans";
 import { TRIAL_FREE_POSTS } from "@/lib/trial-gate";
-import { TRIAL_DURATION_MS } from "@/lib/stripe";
 import { PLAN_RAILS_SUMMARY } from "@/lib/plan-features";
 import { ACCOUNTS_SURFACE_PATH } from "@/lib/accounts-surface";
 
@@ -70,13 +69,10 @@ function plural(n: number, word: string): string {
   return `${n} ${word}${n === 1 ? "" : "s"}`;
 }
 
-const MS_PER_DAY = 24 * 60 * 60 * 1000;
-
 export function buildSupportFaqs(): readonly SupportFaqSection[] {
   const editCredits = priceCredits("EDIT");
   const premiumPostCredits = priceCredits("PREMIUM_POST");
   const boostedCredits = priceCredits("BOOSTED_CAMPAIGN");
-  const trialDays = Math.round(TRIAL_DURATION_MS / MS_PER_DAY);
   // "Pro and Max" — read from the list the credit system itself checks, so a
   // tier that starts (or stops) holding credits moves this sentence with it.
   const meteredPlans = CREDIT_METERED_PLANS.map(
@@ -161,9 +157,17 @@ export function buildSupportFaqs(): readonly SupportFaqSection[] {
           id: "trial-length",
           question: "How long does the free trial last?",
           answer: [
-            `Your trial ends at whichever comes first: ${plural(TRIAL_FREE_POSTS, "published video")}, or ${plural(trialDays, "day")}. It is both bounds, not one.`,
-            "Only videos that actually published count against the five. A post that failed does not use one up.",
-            "When either bound is reached you pick a plan before you carry on posting. Nothing is charged automatically.",
+            // ⚠️ NO DAY BOUND (owner ruling, 2026-08-15). This line used to read
+            // "Your trial ends at whichever comes first: 5 published videos, or
+            // 7 days. It is both bounds, not one." The day bound is gone from
+            // `needsTrialDecision` (lib/trial-gate.ts), so the sentence would be
+            // a support page telling creators a false thing about their own
+            // account. The QUESTION's wording is kept, because "how long" is
+            // what a creator actually types; the answer now says there is no
+            // length rather than quoting a number that ends nothing.
+            `There is no time limit. Your trial ends once you have posted ${plural(TRIAL_FREE_POSTS, "video")}, however long that takes.`,
+            "Only videos that actually published count against the five. A post that failed does not use one up, and one video sent to several platforms is still one of the five.",
+            "When the five are used you pick a plan before you carry on posting. Nothing is charged automatically.",
           ],
           link: { href: "/pricing", label: "See the plans" },
         },

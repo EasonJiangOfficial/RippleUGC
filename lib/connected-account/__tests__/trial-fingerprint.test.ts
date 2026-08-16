@@ -94,7 +94,11 @@ vi.mock("@/lib/alerts/record", () => ({
 import { recordFingerprintAndEnforce } from "../trial-fingerprint";
 import { ALERT_CODES, ALERT_SOURCES } from "@/lib/alerts/registry";
 
-import { ENTITLED_PLAN_FIELDS, lapsedManagedCreator } from "@/lib/va/__tests__/fixtures/managed-fulfilment";
+import {
+  ENTITLED_PLAN_FIELDS,
+  FREE_PLAN_FIELDS,
+  lapsedManagedCreator,
+} from "@/lib/va/__tests__/fixtures/managed-fulfilment";
 beforeEach(() => {
   vi.clearAllMocks();
   prismaMock.socialAccountFingerprint.create.mockResolvedValue({});
@@ -232,19 +236,49 @@ describe("recordFingerprintAndEnforce", () => {
     );
   });
 
-  it("a LAPSED-TRIAL rostered creator no longer earns the managed exemption", async () => {
-    // The exemption is a FULFILMENT privilege, so it requires a live entitlement
-    // as well as a roster row. The two agree on the case that matters: a creator
-    // still inside their trial resolves to MAX and keeps the exemption (asserted
-    // above), while one who already lapsed to FREE has no live trial left for
-    // the guard to protect. The VaAssignment row is not touched either way —
-    // this module has no vaAssignment capability at all.
+  // ⚠️ INVERTED, NOT DELETED (2026-08-15). Was "a LAPSED-TRIAL rostered
+  // creator no longer earns the managed exemption", which asserted a past
+  // `trialEndsAt` (row still MAX) lost the exemption. Owner ruling: the
+  // trial ends on 5 posted videos, not a date — and the entitlement half
+  // (`hasManagedFulfilmentEntitlement`) never sees the post count (see
+  // lib/va/__tests__/managed-fulfilment-entitlement.test.ts's REGRESSION
+  // test), so once the trial clock reads inactive it falls straight through
+  // to the raw `plan` column, still "MAX" here. A merely PAST trial date
+  // therefore STILL earns the exemption. See the sibling test right below
+  // for the shape that actually loses it.
+  it("a rostered creator with a PAST trial date STILL earns the managed exemption (a date ends nothing)", async () => {
     prismaMock.socialAccountFingerprint.findUnique.mockResolvedValue({
       firstUserId: "u-old",
     });
     prismaMock.user.findUnique
       .mockResolvedValueOnce({ stripeSubscriptionId: null }) // original owner
-      .mockResolvedValueOnce(lapsedManagedCreator()); // connecting — rostered, lapsed
+      .mockResolvedValueOnce(lapsedManagedCreator()); // connecting — rostered, past trial date
+
+    const res = await recordFingerprintAndEnforce(args);
+
+    // Still exempted → the recycle path is suppressed.
+    expect(res.recycled).toBe(false);
+    expect(mockRecordAlert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        code: ALERT_CODES.ULTRA_TRIAL_RECYCLE_BLOCKED,
+      }),
+    );
+    // ROW PRESERVATION: no roster teardown is even reachable from here.
+    expect("vaAssignment" in prismaMock).toBe(false);
+  });
+
+  it("a GENUINELY FINISHED trial (decided, stored FREE) rostered creator no longer earns the managed exemption", async () => {
+    // The shape that actually loses the exemption now: not a past date, but a
+    // real decision — `plan: "FREE", trialDecisionMade: true`.
+    prismaMock.socialAccountFingerprint.findUnique.mockResolvedValue({
+      firstUserId: "u-old",
+    });
+    prismaMock.user.findUnique
+      .mockResolvedValueOnce({ stripeSubscriptionId: null }) // original owner
+      .mockResolvedValueOnce({
+        managedByVa: { id: "va-assignment-1" },
+        ...FREE_PLAN_FIELDS,
+      }); // connecting — rostered, decided/FREE
 
     const res = await recordFingerprintAndEnforce(args);
 

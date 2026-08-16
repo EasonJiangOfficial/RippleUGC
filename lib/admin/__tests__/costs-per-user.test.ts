@@ -583,7 +583,17 @@ describe("getCostsPerUser", () => {
     expect(result.rows[0].currentTier).toBe("MAX"); // active trial -> MAX
   });
 
-  it("trial classification: a LAPSED, undecided trial with plan=MAX resolves to FREE (never keeps free MAX access)", async () => {
+  // ⚠️ INVERTED, NOT DELETED (2026-08-15). Was "trial classification: a
+  // LAPSED, undecided trial with plan=MAX resolves to FREE (never keeps free
+  // MAX access)", which asserted that a past `trialEndsAt` alone drops the
+  // admin tool's tier column to FREE. Owner ruling: the trial ends on 5
+  // posted videos, not a date. `getCostsPerUser` calls `effectivePlan` with an
+  // inline 4-field object it builds itself (no post count reaches it here), so
+  // a past date now resolves NOTHING — the tier column stays MAX. The original
+  // protection ("never keeps free MAX access") survives via `mrrBasis`, not
+  // `currentTier`: the row is explicitly labeled "granted" ($0 MRR, not real
+  // revenue) rather than silently booked as a paying MAX subscriber.
+  it("trial classification: a LAPSED, undecided trial with plan=MAX keeps MAX as its tier, but books $0 MRR labeled 'granted' (never phantom revenue)", async () => {
     // A lapsed trial with zero revenue/usage/storage also has zero posts
     // would be dropped entirely ("zero-usage users included only when they
     // have revenue") — give it a post this month so the row survives and the
@@ -605,11 +615,22 @@ describe("getCostsPerUser", () => {
       },
     ]);
     const result = await getCostsPerUser({ month: CURRENT_MONTH, page: 1, limit: 20 });
-    expect(result.rows[0].currentTier).toBe("FREE");
+    expect(result.rows[0].currentTier).toBe("MAX");
     expect(result.rows[0].currentMrrCents).toBe(0);
+    expect(result.rows[0].mrrBasis).toBe("granted");
   });
 
-  it("a lapsed trial with NO revenue/posts/storage/usage is dropped entirely (not padded as a $0 row)", async () => {
+  // ⚠️ INVERTED, NOT DELETED (2026-08-15). Was "a lapsed trial with NO
+  // revenue/posts/storage/usage is dropped entirely (not padded as a $0
+  // row)", which asserted a past `trialEndsAt` alone demotes this MAX row to
+  // FREE, making it a zero-activity FREE user the "nothing to show" filter
+  // drops. Owner ruling: the trial ends on 5 posted videos, not a date — with
+  // no post count reaching `effectivePlan` here, the tier stays MAX, which
+  // trips `paidTierShown` and `showAsTierRow` (mrrBasis "granted"), so the row
+  // is now KEPT instead of dropped — the admin tool must show a $0
+  // "granted"-MAX user, not silently hide them, exactly as it already does for
+  // an operator comp.
+  it("a MAX row with a past trialEndsAt and no revenue/posts/storage/usage is KEPT as a $0 'granted' row, not dropped", async () => {
     const past = new Date(Date.now() - 24 * 60 * 60 * 1000);
     mocks.prisma.user.findMany.mockResolvedValueOnce([
       {
@@ -626,7 +647,10 @@ describe("getCostsPerUser", () => {
       },
     ]);
     const result = await getCostsPerUser({ month: CURRENT_MONTH, page: 1, limit: 20 });
-    expect(result.rows).toEqual([]);
+    expect(result.rows).toHaveLength(1);
+    expect(result.rows[0].currentTier).toBe("MAX");
+    expect(result.rows[0].currentMrrCents).toBe(0);
+    expect(result.rows[0].mrrBasis).toBe("granted");
   });
 
   it("pagination: totals (totalUsers, byCategory, totalsCents, unallocatedCents) are computed over the FULL result set, not just the returned page", async () => {

@@ -351,6 +351,7 @@ import { DELETE } from "@/app/api/posts/[id]/route";
 
 import {
   ENTITLED_PLAN_FIELDS,
+  FREE_PLAN_FIELDS,
   lapsedManagedCreator,
 } from "@/lib/va/__tests__/fixtures/managed-fulfilment";
 // ─── Fixtures ──────────────────────────────────────────────────────────────────
@@ -556,17 +557,25 @@ describe("handleApprovalDecision — routing keys on ROSTER MEMBERSHIP, not bran
     expect(queueAdd.mock.calls[0][1]).toEqual({ scheduledPostId: "post-B" });
   });
 
-  it("LAPSED-TRIAL rostered creator takes the LEGACY path — and KEEPS their VaAssignment", async () => {
-    // The entitlement half of the gate. Membership is intact and the row still
-    // reads plan "MAX" (135 of the 140 real MAX rows are trial-created), so the
-    // membership-only chokepoint routed this into staff dispatch forever.
-    // effectivePlan resolves it to FREE, so the approval must fall back to the
-    // legacy path — exactly what the old `plan === "ULTRA"` fork did on lapse.
+  // ⚠️ INVERTED, NOT DELETED (2026-08-15). Was "LAPSED-TRIAL rostered creator
+  // takes the LEGACY path — and KEEPS their VaAssignment", which asserted a
+  // past `trialEndsAt` (row still MAX) fell the creator off the managed
+  // chain. Owner ruling: the trial ends on 5 posted videos, not a date.
+  // `hasManagedFulfilmentEntitlement` (the entitlement half of
+  // `isVaManagedFulfilmentActive`, which this chokepoint calls) hands
+  // `effectivePlan` a hand-built 4-field literal that never carries
+  // `trialPostsPublished`, so once the trial clock reads inactive it falls
+  // straight through to the raw `plan` column — still "MAX" here. So a
+  // merely PAST trial date no longer suspends fulfilment: the creator stays
+  // on the managed chain and dispatches exactly like any other rostered
+  // creator. See the sibling test right below for the shape that actually
+  // ends it (a decided, stored-FREE row).
+  it("a rostered creator with a PAST trial date (row still reads MAX) STILL DISPATCHES", async () => {
     seedRoster();
-    const original = new Date(NOW.getTime() + 60 * MS_MIN);
+    const seededAt = new Date(NOW.getTime() + 400 * MS_MIN); // 14:40Z — not a grid slot
     seedHeldPost("post-lapsed", {
       user: lapsedManagedCreator(),
-      scheduledAt: original,
+      scheduledAt: seededAt,
     });
 
     const res = await handleApprovalDecision(
@@ -580,7 +589,46 @@ describe("handleApprovalDecision — routing keys on ROSTER MEMBERSHIP, not bran
 
     const row = store.posts.get("post-lapsed");
     expect(row.status).toBe("SCHEDULED");
-    // Same discriminators as the unrostered case: dispatch was NOT taken.
+    // Dispatch WAS taken: VA decision stamped, scheduledAt snapped to the grid.
+    expect(row.vaDecidedAt).toBeInstanceOf(Date);
+    expect(row.vaDecidedAt.getTime()).toBe(NOW.getTime());
+    expect(row.scheduledAt.getTime()).not.toBe(seededAt.getTime());
+    expect(store.warmupTasks).toHaveLength(0);
+    expect(queueAdd).toHaveBeenCalledTimes(1);
+
+    // ★ Membership was never at risk either way — the assignment is intact.
+    expect(store.vaAssignments).toContainEqual(
+      expect.objectContaining({ creatorUserId: CREATOR, vaUserId: VA }),
+    );
+  });
+
+  it("a GENUINELY FINISHED trial (decided, stored FREE) rostered creator takes the LEGACY path", async () => {
+    // The shape that actually ends managed fulfilment now: not a past date,
+    // but a real decision — `POST /api/pricing/decision/free` writes
+    // `plan: "FREE", trialDecisionMade: true`. `effectivePlan` then falls
+    // through to the raw (non-PRO-tier) plan, `hasManagedFulfilmentEntitlement`
+    // denies, and the chokepoint falls back to the legacy path — same
+    // discriminators the old LAPSED-TRIAL test pinned, just triggered by a
+    // finished decision instead of a clock.
+    seedRoster();
+    const original = new Date(NOW.getTime() + 60 * MS_MIN);
+    seedHeldPost("post-finished-trial", {
+      user: { managedByVa: { id: "va-assignment-1" }, ...FREE_PLAN_FIELDS },
+      scheduledAt: original,
+    });
+
+    const res = await handleApprovalDecision(
+      "post-finished-trial",
+      null,
+      "APPROVED",
+      "brand-user",
+      "Acme",
+    );
+    expect(res.success).toBe(true);
+
+    const row = store.posts.get("post-finished-trial");
+    expect(row.status).toBe("SCHEDULED");
+    // Dispatch was NOT taken: legacy discriminators.
     expect(store.warmupTasks).toHaveLength(0);
     expect(row.vaDecidedAt).toBeNull();
     expect(row.scheduledAt.getTime()).toBe(original.getTime());

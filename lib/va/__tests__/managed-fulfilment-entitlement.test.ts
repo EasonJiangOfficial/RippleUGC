@@ -70,13 +70,24 @@ describe("isVaManagedFulfilmentActive — BOTH halves are required", () => {
     ).toBe(true);
   });
 
-  it("THE REGRESSION — rostered but LAPSED TRIAL (row still reads MAX) → DENIED", () => {
+  // ⚠️ INVERTED, NOT DELETED (2026-08-15). Was "THE REGRESSION — rostered but
+  // LAPSED TRIAL (row still reads MAX) → DENIED", which asserted a past
+  // `trialEndsAt` alone revoked managed fulfilment. Owner ruling: the trial
+  // ends on 5 posted videos, not a date. `hasManagedFulfilmentEntitlement`
+  // hands `effectivePlan` a hand-built 4-field literal that never carries
+  // `trialPostsPublished`, so the post-count check is structurally
+  // unreachable from this gate — once the trial clock reads inactive,
+  // `effectivePlan` falls straight through to the raw `plan` column. A merely
+  // PAST trial date with the row still reading MAX therefore stays entitled;
+  // see "the entitlement half is independently fail-closed" below for the
+  // shape (a decided FREE row) that actually ends it.
+  it("a rostered creator with a PAST trial date KEEPS the managed exemption — a date ends nothing", () => {
     const lapsed = lapsedManagedCreator();
-    // The shape is exactly the production hazard: membership is intact and the
-    // plan column says MAX, so the OLD membership-only gate said "fulfil".
+    // The shape used to be the production hazard under the OLD time-based
+    // gate: membership intact, plan column still MAX, trial date in the past.
     expect(lapsed.plan).toBe("MAX");
     expect(isVaManagedCreator(lapsed)).toBe(true);
-    expect(isVaManagedFulfilmentActive(lapsed)).toBe(false);
+    expect(isVaManagedFulfilmentActive(lapsed)).toBe(true);
   });
 
   it("rostered + explicitly downgraded to FREE → DENIED", () => {
@@ -196,7 +207,16 @@ describe("FAIL-CLOSED on missing or ambiguous plan data", () => {
     expect(hasManagedFulfilmentEntitlement(null)).toBe(false);
     expect(hasManagedFulfilmentEntitlement({})).toBe(false);
     expect(hasManagedFulfilmentEntitlement(ENTITLED_PLAN_FIELDS)).toBe(true);
-    expect(hasManagedFulfilmentEntitlement(LAPSED_TRIAL_PLAN_FIELDS)).toBe(false);
+    // ⚠️ INVERTED, NOT DELETED (2026-08-15). This line used to assert
+    // `LAPSED_TRIAL_PLAN_FIELDS` (past `trialEndsAt`, row still MAX) denied
+    // entitlement. Owner ruling: the trial ends on posts, not a date, and this
+    // function never sees the post count (see the REGRESSION test above), so a
+    // merely past trial date now resolves entitled — same as the row's raw
+    // MAX column. The sibling assertion right below keeps this test proving
+    // fail-closed: a GENUINELY finished trial (decided, stored FREE) still
+    // denies entitlement.
+    expect(hasManagedFulfilmentEntitlement(LAPSED_TRIAL_PLAN_FIELDS)).toBe(true);
+    expect(hasManagedFulfilmentEntitlement(FREE_PLAN_FIELDS)).toBe(false);
   });
 });
 
@@ -205,8 +225,15 @@ describe("SITE — isVaGridManaged (create/reschedule grid snap)", () => {
     expect(isVaGridManaged(entitledManagedCreator(), null)).toBe(true);
   });
 
-  it("rostered + LAPSED trial → NOT grid-managed (falls back to client time)", () => {
-    expect(isVaGridManaged(lapsedManagedCreator(), null)).toBe(false);
+  // ⚠️ INVERTED, NOT DELETED (2026-08-15). Was "rostered + LAPSED trial → NOT
+  // grid-managed (falls back to client time)", which asserted a past
+  // `trialEndsAt` fell the row out of grid management. Owner ruling: the
+  // trial ends on 5 posted videos, not a date — and `isVaGridManaged` is a
+  // thin wrapper over `isVaManagedFulfilmentActive`, which stays entitled for
+  // a merely-past trial date (see the REGRESSION test above). So the row
+  // stays grid-managed.
+  it("rostered + a PAST trial date → STILL grid-managed (a date ends nothing)", () => {
+    expect(isVaGridManaged(lapsedManagedCreator(), null)).toBe(true);
   });
 
   it("rostered + FREE → NOT grid-managed", () => {
@@ -223,8 +250,15 @@ describe("SITE — isVaManagedDriveOwner (worker Drive-watch READY hold)", () =>
     expect(isVaManagedDriveOwner(entitledManagedCreator())).toBe(true);
   });
 
-  it("rostered + LAPSED trial → no longer held (self-serve auto-publish)", () => {
-    expect(isVaManagedDriveOwner(lapsedManagedCreator())).toBe(false);
+  // ⚠️ INVERTED, NOT DELETED (2026-08-15). Was "rostered + LAPSED trial → no
+  // longer held (self-serve auto-publish)", which asserted a past
+  // `trialEndsAt` released footage to auto-publish. Owner ruling: the trial
+  // ends on 5 posted videos, not a date — and `isVaManagedDriveOwner` is a
+  // thin wrapper over `isVaManagedFulfilmentActive`, which stays entitled for
+  // a merely-past trial date (see the REGRESSION test above). So footage
+  // stays held for staff.
+  it("rostered + a PAST trial date → footage is STILL held (a date ends nothing)", () => {
+    expect(isVaManagedDriveOwner(lapsedManagedCreator())).toBe(true);
   });
 
   it("rostered + active trial → still held", () => {
@@ -298,12 +332,18 @@ describe("a fulfilment denial NEVER deletes the VaAssignment row", () => {
     expect(found).toEqual(AUTHORIZED_DELETERS);
   });
 
+  // ⚠️ INVERTED, NOT DELETED (2026-08-15). The evaluated result flips from
+  // `false` to `true` (see the REGRESSION test above: a merely-past trial
+  // date no longer denies fulfilment), but the assertion this test actually
+  // exists for — purity, i.e. that evaluating the gate cannot mutate the row
+  // — is unchanged and still holds regardless of which way the predicate
+  // answers.
   it("the fulfilment gate is a pure predicate — it cannot write anything", () => {
-    // isVaManagedFulfilmentActive is synchronous and side-effect free, so a
-    // denial is structurally incapable of mutating the roster.
+    // isVaManagedFulfilmentActive is synchronous and side-effect free, so
+    // evaluating it is structurally incapable of mutating the roster.
     const before = lapsedManagedCreator();
     const snapshot = JSON.stringify(before);
-    expect(isVaManagedFulfilmentActive(before)).toBe(false);
+    expect(isVaManagedFulfilmentActive(before)).toBe(true);
     expect(JSON.stringify(before)).toBe(snapshot);
     expect(before.managedByVa).toEqual({ id: "va-assignment-1" });
   });

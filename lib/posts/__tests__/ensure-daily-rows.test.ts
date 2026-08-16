@@ -41,6 +41,7 @@ import { INITIAL_TOP_SORT_ORDER } from "@/lib/planner/sort-order";
 
 import {
   ENTITLED_PLAN_FIELDS,
+  FREE_PLAN_FIELDS,
   lapsedManagedCreator,
 } from "@/lib/va/__tests__/fixtures/managed-fulfilment";
 // ─── Pure helper: parseLocalDate ─────────────────────────────────────────────
@@ -308,17 +309,46 @@ describe("ensureDailyRows", () => {
     expect(mocks.prisma.campaign.findMany).not.toHaveBeenCalled();
   });
 
-  it("LAPSED-TRIAL rostered creator is NO LONGER skipped — they get ordinary rows", async () => {
-    // The suppression above exists because the script-drop cron fills a managed
-    // creator's planner instead. That cron now applies the SAME entitlement ×
-    // membership gate, so it stops serving a lapsed creator — and if this site
-    // kept suppressing them on membership alone they would get NO rows at all,
-    // from either writer. The two must flip together.
+  // ⚠️ INVERTED, NOT DELETED (2026-08-15). Was "LAPSED-TRIAL rostered creator
+  // is NO LONGER skipped — they get ordinary rows", which asserted a past
+  // `trialEndsAt` (row still MAX) fell the creator off the managed gate, so
+  // this site had to stop suppressing them (or they'd get no rows from either
+  // writer). Owner ruling: the trial ends on 5 posted videos, not a date —
+  // and `isVaManagedFulfilmentActive`'s entitlement half never sees the post
+  // count (see lib/va/__tests__/managed-fulfilment-entitlement.test.ts's
+  // REGRESSION test), so once the trial clock reads inactive it falls
+  // straight through to the raw `plan` column, still "MAX" here. A merely
+  // PAST trial date therefore STILL passes the gate, and this site keeps
+  // suppressing the creator exactly like any other rostered+entitled row —
+  // the script-drop cron still owns their rows. See the sibling test below
+  // for the shape that actually un-suppresses them.
+  it("a rostered creator with a PAST trial date is STILL skipped (a date ends nothing)", async () => {
     mocks.prisma.user.findUnique.mockResolvedValue(lapsedManagedCreator());
     mocks.prisma.campaign.findMany.mockResolvedValue([]);
 
-    await ensureDailyRows({
+    const res = await ensureDailyRows({
       userId: "u-lapsed",
+      today: "2026-06-18",
+      tzOffsetMinutes: 0,
+    });
+
+    expect(res.created).toBe(0);
+    expect(mocks.prisma.campaign.findMany).not.toHaveBeenCalled();
+  });
+
+  it("a GENUINELY FINISHED trial (decided, stored FREE) rostered creator is NO LONGER skipped — ordinary rows", async () => {
+    // The shape that actually un-suppresses a rostered creator now: not a
+    // past date, but a real decision — `plan: "FREE", trialDecisionMade:
+    // true`. The script-drop cron applies the same gate and stops serving
+    // them too, so this site must take over or they'd get NO rows at all.
+    mocks.prisma.user.findUnique.mockResolvedValue({
+      managedByVa: { id: "va-assignment-1" },
+      ...FREE_PLAN_FIELDS,
+    });
+    mocks.prisma.campaign.findMany.mockResolvedValue([]);
+
+    await ensureDailyRows({
+      userId: "u-finished-trial",
       today: "2026-06-18",
       tzOffsetMinutes: 0,
     });
@@ -512,14 +542,27 @@ describe("ensureDailyRows", () => {
     expect(PLANNER_RUNWAY_ROWS_MAX).toBeGreaterThan(MAX_UNFILLED_AUTO_ROWS);
   });
 
-  it("a LAPSED MAX trial gets the BASE runway, not Max's", async () => {
+  // ⚠️ INVERTED TRIGGER, NOT DELETED (2026-08-15). Was "a LAPSED MAX trial
+  // gets the BASE runway, not Max's", triggered by a past `trialEndsAt`
+  // alone. Owner ruling: the trial ends on 5 posted videos, not a date — so
+  // this fixture now spends the post budget (`trialPostsPublished: 5`)
+  // instead of just aging the clock. `owner` flows straight into
+  // `effectivePlan` here (unlike the reconstructed literal
+  // `hasManagedFulfilmentEntitlement` builds), so the count IS read: it trips
+  // `needsTrialDecision`, `effectivePlan` resolves FREE, and the base runway
+  // applies — same MEANING as before ("a finished trial gets the base
+  // runway"), same result, new trigger. See the sibling test below for proof
+  // that a past date ALONE (budget unspent) no longer does this.
+  it("a trial that has SPENT its post budget gets the BASE runway, not Max's", async () => {
     // Most stored MAX rows are trial-created. Reading the raw column instead of
-    // `effectivePlan` would hand the larger runway to every lapsed free-rider.
+    // `effectivePlan` would hand the larger runway to every finished-trial
+    // free-rider.
     mocks.prisma.user.findUnique.mockResolvedValue({
       plan: "MAX",
       trialEndsAt: new Date(Date.now() - 86_400_000),
       stripeSubscriptionId: null,
       trialDecisionMade: false,
+      trialPostsPublished: 5,
     });
     mocks.prisma.campaign.findMany.mockResolvedValue([
       {
@@ -539,6 +582,37 @@ describe("ensureDailyRows", () => {
     });
 
     expect(res.created).toBe(0);
+  });
+
+  it("a PAST trial date alone (budget unspent) gets MAX's FULL runway — a date ends nothing", async () => {
+    // Same fixture as above, minus the spent budget: `trialPostsPublished` is
+    // absent (reads as 0 < 5), so `needsTrialDecision` never fires and
+    // `effectivePlan` falls through to the raw "MAX" column — the same
+    // outcome as any other MAX row with no trial at all.
+    mocks.prisma.user.findUnique.mockResolvedValue({
+      plan: "MAX",
+      trialEndsAt: new Date(Date.now() - 86_400_000),
+      stripeSubscriptionId: null,
+      trialDecisionMade: false,
+    });
+    mocks.prisma.campaign.findMany.mockResolvedValue([
+      {
+        id: "camp-1",
+        dailyVideos: 3,
+        createdAt: new Date("2026-06-01T00:00:00Z"),
+      },
+    ]);
+    mocks.prisma.scheduledPost.count
+      .mockResolvedValueOnce(0) // deficit = 3
+      .mockResolvedValueOnce(MAX_UNFILLED_AUTO_ROWS); // PRO's wall, not MAX's
+
+    const res = await ensureDailyRows({
+      userId: "u1",
+      today: "2026-06-18",
+      tzOffsetMinutes: 0,
+    });
+
+    expect(res.created).toBe(3);
   });
 
   it("respects the MAX_UNFILLED bound: at the cap → creates 0", async () => {

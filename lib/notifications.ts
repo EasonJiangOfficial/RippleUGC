@@ -3,7 +3,7 @@
  *
  * Post-mortem #12 (codex revision): the user-facing senders below
  * (`sendFailureEmail`, `sendPostSuccessEmail`, `sendTokenExpiryEmail`,
- * `sendTrialExpiryEmail`) write to the EmailOutbox table — they do
+ * `sendTrialBudgetSpentEmail`) write to the EmailOutbox table — they do
  * NOT call Resend / SES directly. A separate worker (`worker/email-outbox.ts`)
  * drains the outbox via the codex-revised provider chain. Each sender
  * computes a deterministic `messageKey` so a retry from the caller
@@ -33,6 +33,10 @@ import {
 } from "@/lib/email/brand";
 import { signRetryToken } from "@/lib/posts/retry-token";
 import { appUrl } from "@/lib/email/app-url";
+// PURE and dependency-free (zero imports) — the same single exception
+// effective-plan.ts / cycle-driver.ts / plans.ts already take, so it carries
+// nothing across the Railway worker boundary __tests__/boundary.test.ts pins.
+import { TRIAL_FREE_POSTS } from "@/lib/trial-gate";
 
 // ─── Suppression helper ─────────────────────────────────────────────────────
 
@@ -177,26 +181,30 @@ export async function sendTokenExpiryEmail(
   });
 }
 
-// ─── Trial expiry (outbox) ──────────────────────────────────────────────────
+// ─── Trial budget spent (outbox) ────────────────────────────────────────────
+//
+// ═══ THIS REPLACED `sendTrialExpiryEmail` (owner ruling, 2026-08-15) ════════
+// Verbatim: *"for trial contradctions fix them it should be 5 free psots"*.
+// The trial has no clock, so BOTH old variants were false statements sent to a
+// real inbox:
+//   · "Your RippleUGC free trial expires in N days" — nothing expires. There is
+//     no N to render.
+//   · "Your 7-day free trial has ended" — sent purely on `trialEndsAt <= now`,
+//     it told creators whose trial was very much alive that it was over.
+// There is exactly ONE moment left that is worth an email and true when it is
+// sent: the 5th video has gone out and the account owes a decision. That is
+// what this sends, and it is the whole of what it sends. The "ending soon"
+// variant is DELETED rather than softened — with no clock there is nothing to
+// warn about in advance.
 
-function renderTrialExpiryHtml(daysLeft: number): {
-  subject: string;
-  html: string;
-} {
+function renderTrialBudgetSpentHtml(): { subject: string; html: string } {
   const url = `${appUrl()}/pricing`;
 
-  const isExpired = daysLeft <= 0;
-  const subject = isExpired
-    ? "Your RippleUGC free trial has ended"
-    : `Your RippleUGC free trial expires in ${daysLeft} day${daysLeft === 1 ? "" : "s"}`;
-
-  const headline = isExpired
-    ? "Your free trial has ended"
-    : `Your free trial expires in ${daysLeft} day${daysLeft === 1 ? "" : "s"}`;
-
-  const body = isExpired
-    ? "Your 7-day free trial has ended. Choose a plan to keep scheduling and publishing posts."
-    : "Your free trial is ending soon. Choose a plan to keep full access to scheduling, campaigns, and publishing.";
+  const subject = `You've used all ${TRIAL_FREE_POSTS} free videos in your RippleUGC trial`;
+  const headline = `Your ${TRIAL_FREE_POSTS} free videos are used`;
+  const body =
+    `Your free trial included ${TRIAL_FREE_POSTS} posted videos, and all ${TRIAL_FREE_POSTS} ` +
+    `have gone out. Choose a plan to keep scheduling and publishing posts.`;
 
   return {
     subject,
@@ -205,26 +213,28 @@ function renderTrialExpiryHtml(daysLeft: number): {
        ${emailHeading(headline)}
        <p style="color:${EMAIL_BRAND.body};margin:0 0 20px;line-height:1.55;font-size:15px;">${body}</p>
        ${emailButton(url, "Choose a plan")}
-       ${emailFootnote("You're receiving this because your RippleUGC trial is ending soon.")}`,
+       ${emailFootnote(`You're receiving this because you've posted all ${TRIAL_FREE_POSTS} free videos in your RippleUGC trial.`)}`,
       480,
     ),
   };
 }
 
 /**
- * Enqueue the trial-expiry email. Resolves on outbox enqueue, NOT on
- * actual delivery — the email-outbox worker drains every 60 s.
+ * Enqueue the "your free videos are used" email. Resolves on outbox enqueue,
+ * NOT on actual delivery — the email-outbox worker drains every 60 s.
  *
- * Idempotency: `trial-expiry:<lowercased-email>:<YYYY-MM-DD>` so a
- * second cron tick within the same day collapses.
+ * ⚠️ IDEMPOTENCY IS `trial-budget-spent:<lowercased-email>` WITH NO DAY BUCKET,
+ * AND THE MISSING BUCKET IS THE POINT. The old key ended in `:<YYYY-MM-DD>`,
+ * which was safe only because the cron's ±24h date window could match a given
+ * user on at most one or two days. The condition is now MONOTONE — once five
+ * posts have settled the account is permanently over budget — so a daily bucket
+ * would re-send this every single morning until the creator decided. `messageKey`
+ * is `@unique` on EmailOutbox, so an unbucketed key sends exactly once, ever.
  */
-export async function sendTrialExpiryEmail(
-  to: string,
-  daysLeft: number,
-): Promise<void> {
+export async function sendTrialBudgetSpentEmail(to: string): Promise<void> {
   if (await isSuppressed(to)) return;
-  const { subject, html } = renderTrialExpiryHtml(daysLeft);
-  const messageKey = `trial-expiry:${normaliseEmail(to)}:${dayBucket()}`;
+  const { subject, html } = renderTrialBudgetSpentHtml();
+  const messageKey = `trial-budget-spent:${normaliseEmail(to)}`;
   await enqueueEmail({ messageKey, to, subject, html });
 }
 
@@ -613,7 +623,7 @@ export async function sendPaymentFailedEmail(
   invoiceId?: string,
 ): Promise<void> {
   // Producer-side suppression for parity with every other sender
-  // (sendTokenExpiryEmail, sendTrialExpiryEmail, sendPostSuccessEmail,
+  // (sendTokenExpiryEmail, sendTrialBudgetSpentEmail, sendPostSuccessEmail,
   // sendFailureEmail, sendWarmupReminderEmail). Skip enqueueing for a
   // bounced/complained recipient rather than relying solely on the outbox
   // drain's suppression check.

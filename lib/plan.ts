@@ -357,27 +357,35 @@ export async function canCreatePost(userId: string): Promise<LimitCheckResult> {
   // and the two can never drift into a state where the app says "choose a plan"
   // and the API says "sure, post another one".
   //
-  // ⚠️ EVALUATED UNCONDITIONALLY — `isTrialFunded` MUST NOT WRAP IT. It is false
-  // the moment `trialEndsAt` passes, i.e. for exactly the population that owes a
+  // ⚠️ EVALUATED UNCONDITIONALLY — `needsTrialDecision` MUST NOT BE WRAPPED in
+  // a second predicate. When `isTrialFunded` was DATE-based it went false the
+  // moment `trialEndsAt` passed, i.e. for exactly the population that owes a
   // decision, so wrapping the refusal in it skipped the lapsed-trial cohort
   // entirely: they fell through to `PLAN_LIMITS.free.postsPerDay` and scripted 3
   // posts a day forever, on a tier V2 says no longer exists, while the client
   // `TrialGate` was redirecting them to /pricing/decide. That is precisely the
   // client/server drift the note above forbids.
   //
-  // `isTrialFunded` still gates the COUNT — the two indexed reads are only
-  // meaningful mid-trial, and the TIME trigger needs no count at all.
+  // `isTrialFunded` still gates the COUNT, and since 2026-08-15 it is BUDGET-
+  // based like the gate itself, so it no longer goes false on a date. `user`
+  // here comes from `EFFECTIVE_PLAN_SELECT` and carries no count, so this reads
+  // "has a trial and has not committed to a plan" — precisely the population
+  // whose posts are worth counting. A trial-funded account that has spent its
+  // five is caught by `needsTrialDecision` on the very count this line takes.
   // ══════════════════════════════════════════════════════════════════════════
   const trialBudgetUsed = isTrialFunded(user)
     ? await countTrialPostBudgetUsed(userId)
     : 0;
   if (needsTrialDecision({ ...user, trialPostsPublished: trialBudgetUsed })) {
+    // ⚠️ ONE REASON, NOT A TERNARY. The other branch read "Your free trial has
+    // ended" and existed for the TIME trigger. With the clock gone the only way
+    // into this `if` is the count (`>= TRIAL_FREE_POSTS`), so that branch was
+    // unreachable — and it was the one sentence here naming an ending the code
+    // no longer performs. A dead string in a refusal path is a lie waiting for
+    // the next person to re-enable a branch for it.
     return {
       allowed: false,
-      reason:
-        trialBudgetUsed >= TRIAL_FREE_POSTS
-          ? `You have posted all ${TRIAL_FREE_POSTS} videos in your free trial. Choose a plan to keep posting.`
-          : "Your free trial has ended. Choose a plan to keep posting.",
+      reason: `You have posted all ${TRIAL_FREE_POSTS} videos in your free trial. Choose a plan to keep posting.`,
     };
   }
 
@@ -1040,13 +1048,37 @@ export async function getPlanStatus(userId: string) {
   });
   if (!user) return null;
 
-  const now = Date.now();
-  const trialEndsAt = user.trialEndsAt ? user.trialEndsAt.getTime() : null;
-  const isTrialing = trialEndsAt !== null && trialEndsAt > now;
-  const trialExpired = trialEndsAt !== null && trialEndsAt <= now;
-  const daysLeft = isTrialing
-    ? Math.max(0, Math.ceil((trialEndsAt! - now) / (1000 * 60 * 60 * 24)))
-    : 0;
+  // ═══════════════════════════════════════════════════════════════════════════
+  // ⚠️ THE TRIAL'S STATE IS A COUNT, NOT A CLOCK (owner ruling, 2026-08-15).
+  //
+  // Verbatim: *"for trial contradctions fix them it should be 5 free psots"*.
+  // These three lines used to read:
+  //   isTrialing   = trialEndsAt > now
+  //   trialExpired = trialEndsAt <= now
+  //   daysLeft     = ceil((trialEndsAt - now) / ONE_DAY)
+  // and they are the SERVER SOURCE of the sidebar's "N days left in free trial"
+  // countdown — the single most-seen surface in the product, on every page, for
+  // every trialing creator. With the clock gone from `needsTrialDecision` that
+  // countdown was telling people their trial had ended while the app kept
+  // letting them post, and telling people it had days to run when it was one
+  // video from over.
+  //
+  // `daysLeft` is DELETED from the payload rather than zeroed: there is no N,
+  // and a field that always reads 0 is an invitation to render "0 days left".
+  // Clients render `postsRemaining` (already on this object) instead.
+  //
+  // `trialEndsAt` is still SELECTED and still returned — it is the marker that
+  // this account HAS a trial (a team-provisioned seat never gets one) and the
+  // decide page shows it as a start date. It is never compared to `now`.
+  // ═══════════════════════════════════════════════════════════════════════════
+  // The trial's USAGE budget — posts that ACTUALLY went out (lib/trial-posts.ts).
+  // Read unconditionally so `trial.postsUsed` / `postsRemaining` below are
+  // truthful on every status object, not just for accounts mid-trial. Hoisted
+  // above the trial-state block because that block is now derived FROM it.
+  const trialPostsPublished = await countTrialPostsPublished(userId);
+  const hasTrial = user.trialEndsAt !== null;
+  const trialBudgetSpent = hasTrial && trialPostsPublished >= TRIAL_FREE_POSTS;
+  const isTrialing = hasTrial && !trialBudgetSpent;
 
   const plan = effectivePlan({
     plan: user.plan,
@@ -1070,10 +1102,6 @@ export async function getPlanStatus(userId: string) {
   const trialUser = isTrialing && !user.stripeSubscriptionId;
   const limits = PLAN_LIMITS[plan];
   const postsToday = await countPostsCreatedToday(userId);
-  // The trial's USAGE budget — posts that ACTUALLY went out (lib/trial-posts.ts).
-  // Read unconditionally so `trial.postsUsed` / `postsRemaining` below are
-  // truthful on every status object, not just for accounts mid-trial.
-  const trialPostsPublished = await countTrialPostsPublished(userId);
   // Self-heal joined programs the old downgrade bug wrongly archived, BEFORE we
   // compute needsReconcile — otherwise they'd stay archived with no reactivate
   // path. Best-effort; dynamic import avoids the plan<->campaign-archive cycle.
@@ -1119,15 +1147,17 @@ export async function getPlanStatus(userId: string) {
         stripeSubscriptionId: user.stripeSubscriptionId,
         trialEndsAt: user.trialEndsAt,
         trialDecisionMade: user.trialDecisionMade,
-        // The USAGE half of the trial (5 free videos). This status object is what
+        // The trial's ONLY trigger (5 free videos). This status object is what
         // the client TrialGate reads, so passing the count here is what makes
-        // "posted your 5" force the decide page as well as "ran out of days".
+        // "posted your 5" force the decide page.
         //
         // A live COUNT of posts that actually went out, never the tombstoned
         // `User.trialPostsUsed` column — see lib/trial-posts.ts for why.
         trialPostsPublished,
       },
-      new Date(now),
+      // `now` is deliberately NOT passed: `needsTrialDecision` no longer reads
+      // it (owner ruling, 2026-08-15), and the local it used to come from is
+      // gone with the countdown. See lib/trial-gate.ts.
     ) ||
     // V2: the free plan was retired (lib/trial-gate.ts needsFreePlanUpgrade
     // docblock). OR'd in here — NOT folded into needsTrialDecision above — so
@@ -1228,8 +1258,14 @@ export async function getPlanStatus(userId: string) {
     limits,
     trial: {
       isTrialing,
-      trialExpired: !isPro && trialExpired,
-      daysLeft,
+      // ⚠️ GUARDED ON THE SUBSCRIPTION, NOT ON `!isPro`. The old guard existed to
+      // stop a paying account being told its trial expired, and `!isPro` did that
+      // only because a spent trial ALSO resolved to FREE via the date. It no
+      // longer does: `effectivePlan` above is given no post count (its user shape
+      // cannot carry one), so a creator who has posted all 5 mid-window still
+      // resolves to MAX here and `!isPro` would suppress the very banner they
+      // need. Somebody with a subscription is the actual cohort to exclude.
+      trialExpired: trialBudgetSpent && !user.stripeSubscriptionId,
       trialEndsAt: user.trialEndsAt,
       // ═══ THE TRIAL POST BUDGET — all three numbers name the SAME thing ═════
       // `postsLimit` used to be `limits.postsPerDay`, a DAILY cap paired with a
@@ -1331,7 +1367,6 @@ export function impersonationViewPlanStatus() {
     trial: {
       isTrialing: false,
       trialExpired: false,
-      daysLeft: 0,
       trialEndsAt: null,
       // Same three fields, same meaning as the real getPlanStatus above — an
       // impersonation view is not on a trial, so nothing is used and the whole

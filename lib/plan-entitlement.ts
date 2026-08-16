@@ -43,7 +43,34 @@ export type Plan = PlanTier;
  */
 export type DbPlan = PrismaPlan;
 
-/** Check whether a user's trial is still active. */
+/**
+ * Does this row still get the trial's MAX UPGRADE?
+ *
+ * ⚠️ THE LAST `trialEndsAt > now` IN THE TRIAL PATH, AND IT IS DELIBERATELY
+ * STILL HERE (2026-08-15). The owner's ruling — *"for trial contradctions fix
+ * them it should be 5 free psots"* — removed the clock from what ENDS the trial
+ * (`needsTrialDecision`, `isTrialFunded`, lib/trial-gate.ts). This line does not
+ * end anything, and removing it would open a hole the ruling did not ask for:
+ *
+ *   · WHAT IT DOES NOW. `effectivePlan` reaches it only when
+ *     `needsTrialDecision` is FALSE. For the trial cohort that is a no-op on the
+ *     outcome — registration stores `plan: "MAX"`, so a trialing row resolves to
+ *     MAX through this line while the date holds and through the STORED column
+ *     after it. Same answer either way. The five videos, not the date, are what
+ *     flip it to FREE, via `needsTrialDecision` two lines up.
+ *   · WHY IT CANNOT SIMPLY BECOME `Boolean(trialEndsAt)`. A creator who takes
+ *     the decide page's FREE option gets `trialDecisionMade: true`, `plan:
+ *     "FREE"`, and KEEPS their `trialEndsAt` (POST /api/pricing/decision/free
+ *     does not clear it). `needsTrialDecision` returns false for them — the
+ *     decision is made — so an unconditional upgrade here would resolve them to
+ *     MAX permanently, free, with nothing left to catch it. Today the date
+ *     bounds that leak.
+ *
+ * Resolving that properly is a product question the ruling did not cover (does a
+ * creator who declined keep MAX at all, and until when?), so it is FLAGGED, not
+ * improvised. `lib/credits/effective-plan.ts#resolveEffectivePlan` carries the
+ * identical line and must move with this one if it ever moves.
+ */
 function isTrialActive(trialEndsAt: Date | null): boolean {
   if (!trialEndsAt) return false;
   return trialEndsAt.getTime() > Date.now();
@@ -90,11 +117,19 @@ export function effectivePlan(user: EffectivePlanUser): Plan {
   // where the trial rules below apply to it exactly as they do to any MAX row.)
   if (plan === "ADMIN") return plan;
   // Registration sets plan="MAX" and it is NEVER auto-downgraded, so without
-  // this an expired trial would fall through to `user.plan` (= "MAX") and keep
+  // this a FINISHED trial would fall through to `user.plan` (= "MAX") and keep
   // free MAX access everywhere (every gate keys off effectivePlan). A user who
-  // owes a trial decision (trial expired, not decided, no real paid sub) is
-  // defaulted to FREE; paying restores MAX (Stripe `activatePro` writes the
-  // plan + sets trialDecisionMade). Active trials still resolve to MAX below.
+  // owes a trial decision is defaulted to FREE; paying restores MAX (Stripe
+  // `activatePro` writes the plan + sets trialDecisionMade).
+  //
+  // ⚠️ "OWES A DECISION" IS NOW A POST COUNT, NOT A DATE (owner ruling,
+  // 2026-08-15). This comment used to say "trial expired, not decided, no real
+  // paid sub", which was true when `needsTrialDecision` had a TIME trigger. It
+  // does not: it fires only on `trialPostsPublished >= TRIAL_FREE_POSTS`, and
+  // `EffectivePlanUser` carries no count, so from THIS call site it is false
+  // until a caller that can count (getPlanStatus, canCreatePost) says otherwise.
+  // A row whose `trialEndsAt` merely passed is NOT downgraded here any more, and
+  // that is correct: an idle signup still has all five videos.
   if (needsTrialDecision(user)) return "FREE";
   return isTrialActive(user.trialEndsAt) ? "MAX" : plan;
 }

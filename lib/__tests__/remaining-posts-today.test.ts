@@ -101,13 +101,20 @@ describe("remainingPostsToday", () => {
     expect((await canCreatePost("ghost")).allowed).toBe(false);
   });
 
-  it("resolves the EFFECTIVE plan — a lapsed trial gets FREE's cap, not MAX's", async () => {
+  // ⚠️ FIXTURE UPDATED, ASSERTION KEPT (2026-08-15). This case used to reach
+  // FREE off a past `trialEndsAt` alone. Owner ruling: the trial ends on 5
+  // posted videos, not a date — `remainingPostsToday` casts the mocked
+  // Prisma row `as EffectivePlanUser` without stripping extra fields, so this
+  // call site CAN carry a real count. `trialPostsPublished: 5` represents the
+  // finished trial in place of the date that no longer means anything.
+  it("resolves the EFFECTIVE plan — a FINISHED trial (5 posts spent) gets FREE's cap, not MAX's", async () => {
     // 135 of production's MAX rows are trial-created; reading the raw column
-    // would hand a lapsed trial a 100/day batch allowance.
+    // would hand a finished trial a 100/day batch allowance.
     prismaMock.user.findUnique.mockResolvedValue({
       plan: "MAX",
       trialEndsAt: new Date("2026-08-01T00:00:00.000Z"),
       stripeSubscriptionId: null,
+      trialPostsPublished: 5,
     });
     prismaMock.scheduledPost.count.mockResolvedValue(0);
     await expect(remainingPostsToday("u1")).resolves.toMatchObject({ limit: 3 });

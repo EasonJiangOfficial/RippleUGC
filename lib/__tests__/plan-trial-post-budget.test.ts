@@ -150,11 +150,17 @@ describe("getPlanStatus().needsDecision — the usage trigger reaches the client
     expect(status?.trial.postsRemaining).toBe(0);
   });
 
-  it("is TRUE on an idle expired trial that posted nothing (the date trigger survives)", async () => {
+  // ⚠️ INVERTED, NOT DELETED (2026-08-15). Was "is TRUE on an idle expired
+  // trial that posted nothing (the date trigger survives)", asserting a past
+  // `trialEndsAt` alone forced the decision page even at 0 posts. Owner
+  // ruling: the trial ends on 5 posted videos, not a date — there is no more
+  // date trigger to survive. An idle account whose date has passed and has
+  // posted NOTHING is NOT gated; nothing has been spent yet.
+  it("is NOT gated on an idle expired trial that posted nothing — a date ends nothing", async () => {
     mockTrialingUser({ trialEndsAt: YESTERDAY });
     mockPublishedPosts(0);
 
-    expect((await getPlanStatus("u1"))?.needsDecision).toBe(true);
+    expect((await getPlanStatus("u1"))?.needsDecision).toBe(false);
   });
 
   it("is false for a paying subscriber who posted every trial video", async () => {

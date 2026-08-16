@@ -281,11 +281,24 @@ export default function AdminManageTab({
                 >
                   {togglingAdminRoleId === u.id ? "..." : u.adminRole === "ADMIN" ? "★ ADMIN" : "user"}
                 </button>
+                {/* ⚠️ NO DAY COUNTDOWN (owner ruling, 2026-08-15). This badge
+                    read "<N>d trial" and the prompt offered "0 to expire" — both
+                    describe a clock the trial no longer has. The trial ends
+                    after 5 posted videos (lib/trial-gate.ts). The `trialDays`
+                    ACTION is unchanged and still works: any positive number
+                    stamps the has-a-trial marker and sets plan MAX, and 0 still
+                    ends access, but it does so by setting plan FREE (which
+                    `needsFreePlanUpgrade` walls), NOT by moving a date. The copy
+                    now says that instead of implying the date does it. */}
                 <button
                   onClick={() => {
                     const input = prompt(
-                      `Set trial days for ${u.name || u.email}\nCurrent: ${u.trialUser ? u.trialDaysLeft + " days left" : u.trialEndsAt ? "expired" : "no trial"}\n\nEnter number of days (0 to expire):`,
-                      String(u.trialDaysLeft ?? 7)
+                      `Trial for ${u.name || u.email}\n` +
+                        `Current: ${u.trialUser ? "on trial" : u.trialEndsAt ? "trial ended / decided" : "no trial"}\n\n` +
+                        `The trial has NO time limit: it ends after 5 posted videos.\n` +
+                        `Any number above 0 grants a trial (sets plan MAX).\n` +
+                        `Enter 0 to end it now (sets plan FREE):`,
+                      "7"
                     );
                     if (input === null) return;
                     const days = parseInt(input, 10);
@@ -295,9 +308,9 @@ export default function AdminManageTab({
                   className={`px-1.5 py-0.5 rounded-full text-[10px] font-medium cursor-pointer hover:opacity-80 transition-opacity ${
                     u.trialUser ? "bg-[color-mix(in_srgb,var(--color-success)_15%,transparent)] text-[var(--color-success)]" : "bg-[var(--surface-secondary)] text-themed-dim"
                   }`}
-                  title="Click to set trial days"
+                  title="Grant or end this user's trial. The trial itself ends after 5 posted videos, never on a date."
                 >
-                  {u.trialUser ? <><span className="font-mono tabular-nums">{u.trialDaysLeft}</span>d trial</> : "Set trial"}
+                  {u.trialUser ? "trial" : "Set trial"}
                 </button>
                 <button
                   onClick={() => onToggleOnboarding(u.id, u.onboardingCompleted)}

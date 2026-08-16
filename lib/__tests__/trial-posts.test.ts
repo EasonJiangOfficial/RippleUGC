@@ -323,11 +323,14 @@ describe("null creatorTrialGrantedAt — counts the lifetime, and that is the co
 });
 
 /**
- * ═══ THE OTHER BOUND — 5 POSTS **OR** TIME, WHICHEVER COMES FIRST ══════════
- * Narrowing the post count must not have quietly turned the trial into a
- * post-only budget. A migrated user gets a real 5 posts AND a real clock.
+ * ═══ USAGE IS THE ONLY BOUND — A DATE ENDS NOTHING (owner ruling, 2026-08-15) ═
+ * This describe used to be titled "the TIME bound survives the window
+ * change" and pinned a SECOND trigger — 5 posts OR time, whichever came
+ * first. The owner ruling deleted the clock: `needsTrialDecision` no longer
+ * reads `now` at all, so a date past `trialEndsAt` changes nothing on its
+ * own. Retitled to name the count instead of the clock.
  */
-describe("the TIME bound survives the window change", () => {
+describe("a date bounds nothing — only USAGE ends the trial", () => {
   const expiredTrial = (trialPostsPublished: number) => ({
     plan: "MAX",
     stripeSubscriptionId: null,
@@ -336,13 +339,22 @@ describe("the TIME bound survives the window change", () => {
     trialPostsPublished,
   });
 
-  it("an expired trial gates with ZERO posts consumed — time alone ends it", () => {
-    expect(needsTrialDecision(expiredTrial(0))).toBe(true);
+  // ⚠️ INVERTED, NOT DELETED (2026-08-15). Was "an expired trial gates with
+  // ZERO posts consumed — time alone ends it", asserting a past `trialEndsAt`
+  // alone forced the decision. Owner ruling: the trial ends on 5 posted
+  // videos, not a date, so an expired date with nothing spent is NOT gated.
+  it("an expired trial with ZERO posts consumed is NOT gated — a date ends nothing", () => {
+    expect(needsTrialDecision(expiredTrial(0))).toBe(false);
   });
 
-  it("an idle migrated user who posts nothing for 8 days is still asked to decide", () => {
-    expect(needsTrialDecision(expiredTrial(0))).toBe(true);
-    expect(needsTrialDecision(expiredTrial(TRIAL_FREE_POSTS - 1))).toBe(true);
+  // ⚠️ INVERTED, NOT DELETED (2026-08-15). Was "an idle migrated user who
+  // posts nothing for 8 days is still asked to decide", asserting the same
+  // date trigger fired at both 0 and TRIAL_FREE_POSTS-1 posts. Owner ruling:
+  // there is no clock, so idling for any number of days changes nothing —
+  // only the 5th posted video ends the trial.
+  it("an idle migrated user who posts nothing for 8 days is NOT asked to decide — only the 5th video would end it", () => {
+    expect(needsTrialDecision(expiredTrial(0))).toBe(false);
+    expect(needsTrialDecision(expiredTrial(TRIAL_FREE_POSTS - 1))).toBe(false);
   });
 
   it("a live trial with the posts spent gates on USAGE alone — neither bound depends on the other", () => {

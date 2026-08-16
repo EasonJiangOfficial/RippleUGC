@@ -69,19 +69,6 @@ describe("decideCreatorTrialGrant — GRANTS a fresh 7-day MAX trial", () => {
     expect(d.trialEndsAt.getTime()).toBe(NOW.getTime() + TRIAL_DURATION_MS);
   });
 
-  it("THE GAP CASE — stored plan MAX but trial expired + undecided (effective FREE) → grants", () => {
-    // Registration sets plan=MAX; a lapsed, undecided trial resolves to FREE via
-    // needsTrialDecision. Keying off STORED plan would wrongly no-op this — the
-    // whole point of the directive. Prove we grant.
-    const d = decideCreatorTrialGrant(
-      user({ plan: "MAX", trialEndsAt: PAST, trialDecisionMade: false }),
-      NOW,
-    );
-    expect(d.grant).toBe(true);
-    if (!d.grant) throw new Error("expected grant");
-    expect(d.trialEndsAt.getTime()).toBe(NOW.getTime() + TRIAL_DURATION_MS);
-  });
-
   it("FREE user who never had any trial (trialEndsAt null, undecided) → grants", () => {
     const d = decideCreatorTrialGrant(
       user({ plan: "FREE", trialEndsAt: null, trialDecisionMade: false }),
@@ -117,6 +104,27 @@ describe("decideCreatorTrialGrant — NO-OP when already MAX-or-better / active 
   it("genuine MAX user (decided, no active trial) → no-op", () => {
     const d = decideCreatorTrialGrant(
       user({ plan: "MAX", trialEndsAt: PAST, trialDecisionMade: true }),
+      NOW,
+    );
+    expect(d.grant).toBe(false);
+    if (d.grant) throw new Error("expected no grant");
+    expect(d.reason).toBe("effective-plan-MAX");
+  });
+
+  // ⚠️ INVERTED, NOT DELETED (2026-08-15). Was "THE GAP CASE — stored plan MAX
+  // but trial expired + undecided (effective FREE) → grants", in the GRANTS
+  // describe above — a lapsed `trialEndsAt` used to resolve `effectivePlan` to
+  // FREE via the old date-based `needsTrialDecision`, opening a real gap the
+  // directive closed. Owner ruling: `needsTrialDecision` now fires only on a
+  // SPENT post budget, and `EffectivePlanUser` (this predicate's whole input,
+  // same shape `effectivePlan` takes) carries no post count — so a lapsed date
+  // alone can no longer flip anyone to FREE here. The stored-MAX, undecided,
+  // past-trialEndsAt user resolves to MAX and is correctly a no-op: this gap
+  // is now closed BY CONSTRUCTION, not opened, so the test moved out of the
+  // GRANTS describe and into this one.
+  it("a stored-MAX, undecided user with a lapsed trialEndsAt still resolves MAX — the gap is closed, not opened", () => {
+    const d = decideCreatorTrialGrant(
+      user({ plan: "MAX", trialEndsAt: PAST, trialDecisionMade: false }),
       NOW,
     );
     expect(d.grant).toBe(false);

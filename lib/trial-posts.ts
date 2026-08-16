@@ -176,10 +176,12 @@ async function trialWindowStart(
  * / `needsTrialDecision` gate on `trialEndsAt` first — so a long-lived paying
  * account's thousands of posts are counted by nobody.
  *
- * ⚠️ THE TIME BOUND IS UNTOUCHED. The trial ends on 5 posts **OR** expiry,
- * whichever comes first, and the two are independent: this narrows only the
- * USAGE trigger's input (`lib/trial-gate.ts:188`), never the TIME trigger
- * (`:191`), so a migrated user gets a real 5 posts AND a real 7-day clock.
+ * ⚠️ THERE IS NO TIME BOUND ANY MORE (owner ruling, 2026-08-15). This note used
+ * to read "THE TIME BOUND IS UNTOUCHED — the trial ends on 5 posts OR expiry,
+ * whichever comes first". It ends on the POSTS and nothing else, so this count
+ * is no longer one of two triggers: it is THE trigger, for both
+ * `needsTrialDecision` and `isTrialFunded`. `trialWindowStart` below still
+ * narrows WHICH posts count, which is unrelated to when the trial ends.
  *
  * ponytail: the window is read with a second single-row lookup rather than
  * plumbed through every caller — same client, so a caller's transaction still

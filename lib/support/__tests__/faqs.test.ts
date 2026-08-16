@@ -30,14 +30,24 @@ describe("support FAQs — every number is read, never typed", () => {
     expect(text).toMatch(/Normal auto-posting costs nothing/);
   });
 
-  it("states BOTH trial bounds, and that whichever lands first ends it", () => {
-    const days = Math.round(TRIAL_DURATION_MS / (24 * 60 * 60 * 1000));
+  // ⚠️ INVERTED, NOT DELETED (2026-08-15). Was "states BOTH trial bounds, and
+  // that whichever lands first ends it" — it asserted the answer contained the
+  // day count derived from `TRIAL_DURATION_MS` plus the phrase "whichever comes
+  // first". Correct while the trial had two bounds. Owner ruling: *"for trial
+  // contradctions fix them it should be 5 free psots"*. There is ONE bound now,
+  // so a support page quoting a second one tells a creator a false thing about
+  // their own account. Same concern, asserted the other way round.
+  it("states the ONE trial bound and explicitly denies a day bound", () => {
     const text = answerText("trial-length");
-    expect(text).toContain(`${TRIAL_FREE_POSTS} published videos`);
-    expect(text).toContain(`${days} days`);
-    expect(text).toContain("whichever comes first");
-    // The half-truths already live elsewhere in the tree ("not a countdown" on
-    // the landing page, "7 days" alone on pricing). Neither may reappear here.
+    expect(text).toContain(`${TRIAL_FREE_POSTS} videos`);
+    expect(text).toMatch(/no time limit/i);
+    expect(text).not.toMatch(/whichever comes first/i);
+    // No day number may reappear — including the real `TRIAL_DURATION_MS` one,
+    // which still exists and still stamps `trialEndsAt` as a has-a-trial marker.
+    const days = Math.round(TRIAL_DURATION_MS / (24 * 60 * 60 * 1000));
+    expect(text).not.toContain(`${days} days`);
+    expect(text).not.toMatch(/\d+[\s-]days?\b/i);
+    // The other half-truth that must not reappear here either.
     expect(text).not.toMatch(/not a countdown/i);
   });
 

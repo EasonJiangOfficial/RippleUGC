@@ -111,10 +111,18 @@ describe("lib/credits/effective-plan mirrors lib/plan.ts exactly", () => {
 });
 
 describe("the specific cases that make this rule load-bearing for billing", () => {
-  it("a LAPSED trial resolves to FREE even though the column still says MAX", () => {
-    // Registration sets plan="MAX" and never auto-downgrades. 135 of 139
-    // production MAX users are trial-created, so metering the raw column would
-    // charge credits to the largest group of unpaid accounts in the system.
+  // ⚠️ INVERTED, NOT DELETED (2026-08-15). Was "a LAPSED trial resolves to FREE
+  // even though the column still says MAX", which asserted that a past
+  // `trialEndsAt` alone downgrades a stored-MAX row. Owner ruling: the trial
+  // ends on 5 posted videos, not a date, so a past date now resolves NOTHING
+  // here — `CreditEffectivePlanUser` carries no post count, `needsTrialDecision`
+  // reads the absent count as 0 (< 5) and stays false, and the row falls
+  // through to the stored plan unchanged. The 135-of-139 population this used
+  // to protect is now protected by `canCreatePost`'s `countTrialPostBudgetUsed`
+  // read (lib/plan.ts), which DOES have a real count.
+  it("a LAPSED trial keeps MAX — resolveEffectivePlan has no post count, so a date resolves nothing", () => {
+    // Registration sets plan="MAX" and never auto-downgrades. With no count on
+    // this shape, a past trialEndsAt alone can no longer end the trial.
     expect(
       resolveEffectivePlan(
         {
@@ -125,7 +133,7 @@ describe("the specific cases that make this rule load-bearing for billing", () =
         },
         NOW,
       ),
-    ).toBe("FREE");
+    ).toBe("MAX");
   });
 
   it("an ACTIVE trial resolves to MAX regardless of the stored column", () => {
@@ -165,16 +173,22 @@ describe("the specific cases that make this rule load-bearing for billing", () =
     ).toBe("ADMIN");
   });
 
-  it("a residual ULTRA row is NOT trial-exempt — it folds to MAX and then obeys the trial rule", () => {
-    // ⚠️ This is the behaviour change spec Q17 introduced, and the reason the
-    // migration stamps `stripeSubscriptionId = 'admin-override'` BEFORE flipping
-    // the plan. ULTRA used to short-circuit ahead of the trial branch; now it
-    // narrows to MAX first, so a lapsed undecided trial with no subscription
-    // resolves to FREE. With the sentinel the same row keeps MAX.
+  // ⚠️ INVERTED, NOT DELETED (2026-08-15). Was "a residual ULTRA row is NOT
+  // trial-exempt — it folds to MAX and then obeys the trial rule", which
+  // asserted that a lapsed, undecided, unsubscribed ULTRA row resolves to
+  // FREE on the date alone. Owner ruling: the trial ends on 5 posted videos,
+  // not a date. `resolveEffectivePlan` narrows ULTRA to MAX exactly as before
+  // (spec Q17's behaviour change stands — ULTRA no longer short-circuits ahead
+  // of the trial branch), but `CreditEffectivePlanUser` carries no post count,
+  // so the trial branch it now "obeys" can never fire from a date alone: both
+  // the bare-null-subscription row and the admin-override-sentinel row keep
+  // MAX. Coverage for a spent budget actually ending an ULTRA-turned-MAX trial
+  // lives where a real count exists — `lib/plan.ts#canCreatePost`.
+  it("a residual ULTRA row folds to MAX regardless of trial date — no post count means the trial rule never fires from a date", () => {
     const lapsed = { trialEndsAt: PAST, trialDecisionMade: false } as const;
     expect(
       resolveEffectivePlan({ plan: "ULTRA", ...lapsed, stripeSubscriptionId: null }, NOW),
-    ).toBe("FREE");
+    ).toBe("MAX");
     expect(
       resolveEffectivePlan(
         { plan: "ULTRA", ...lapsed, stripeSubscriptionId: "admin-override" },

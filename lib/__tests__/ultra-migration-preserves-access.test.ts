@@ -66,8 +66,20 @@ describe("MIGRATION STEP 1 — why the operator-grant sentinel is stamped first"
     trialDecisionMade: false,
   };
 
+  // ⚠️ FIXTURE UPDATED, ASSERTIONS KEPT (2026-08-15). This case used to reach
+  // FREE off `grantedCreator`'s LAPSED `trialEndsAt` alone. Owner ruling: the
+  // trial ends on 5 posted videos, not a date — `needsTrialDecision`/
+  // `effectivePlan` are called directly here with a plain object literal (not
+  // through an interface-typed variable), so this call site CAN carry a real
+  // count, and does: `trialPostsPublished: 5` represents the finished trial
+  // that step 1's sentinel exists to protect, in place of the date that no
+  // longer means anything.
   it("WITHOUT the sentinel a re-homed operator grant collapses to FREE (the bug step 1 prevents)", () => {
-    const user = { ...grantedCreator, stripeSubscriptionId: null };
+    const user = {
+      ...grantedCreator,
+      stripeSubscriptionId: null,
+      trialPostsPublished: 5,
+    };
     expect(needsTrialDecision(user)).toBe(true);
     expect(effectivePlan(user)).toBe("FREE");
   });

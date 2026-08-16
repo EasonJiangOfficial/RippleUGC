@@ -2575,16 +2575,18 @@ export default function LandingPage() {
             connects all their accounts and then posts five videos and warms
             them up automatically across the platforms for them."*
 
-            The offer is concierge onboarding toward FIVE VIDEOS. The owner's
-            correction was about the SALES PITCH (it isn't a countdown-first
-            offer), not about whether a clock exists — one always has, server-
-            side (`lib/auth.ts` sets `trialEndsAt` to now + `TRIAL_DAYS`, and
-            `lib/plan-entitlement.ts` drops the creator off MAX when it
-            lapses). `lib/trial-gate.ts`'s `needsTrialDecision` ends the trial
-            on WHICHEVER of the two bounds — posts or days — is hit first, so
-            a card that claimed "not a countdown" was simply false for any
-            creator who sits on 4 posts past day 7. Fixed 2026-08-15: both
-            bounds are now stated, sourced from `app/trial-copy.ts` so this
+            The offer is concierge onboarding toward FIVE VIDEOS, and as of the
+            owner's 2026-08-15 ruling (*"for trial contradctions fix them it
+            should be 5 free psots"*) that is also the whole of the ENFORCED
+            rule: `lib/trial-gate.ts`'s `needsTrialDecision` and `isTrialFunded`
+            both end on the post count and nothing else. There is no clock.
+            `lib/auth.ts` still stamps `trialEndsAt`, but only as the marker
+            that this account HAS a trial — nothing compares it to `now`.
+
+            This card used to claim "not a countdown" while a 7-day bound was
+            live, which was simply false for any creator sitting on 4 posts past
+            day 7. The fix was to delete the clock, not reword the promise. The
+            one bound is stated here, sourced from `app/trial-copy.ts`, so this
             card and lib/trial-gate.ts cannot drift again.
 
             `lib/trial-posts.ts` counts posts that ACTUALLY PUBLISHED and
@@ -2610,7 +2612,7 @@ export default function LandingPage() {
             {/* ⚠️ `{" "}` IS LOAD-BEARING. JSX trims a JSXText child's leading
                 whitespace per SOURCE LINE — this text starts a new line after
                 the sentence's closing `}`, so a literal space here is
-                silently eaten and the DOM reads "...comes first.Posted..."
+                silently eaten and the DOM reads "...no time limit.Posted..."
                 with no space. Caught by screenshot review, 2026-08-15. */}
             {TRIAL_LIMIT_SENTENCE}{" "}
             Posted and warmed up across your platforms, done for you by our partner Benson: you don&apos;t connect anything yourself.

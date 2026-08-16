@@ -32,7 +32,6 @@ export interface AdminStats {
       onboardingCompleted: boolean;
       postCount: number;
       trialUser: boolean;
-      trialDaysLeft: number | null;
       trialEndsAt: string | null;
       /** Names of COMMUNITY orgs this account belongs to / leads. */
       communities: string[];
@@ -54,7 +53,6 @@ export interface AdminStats {
       onboardingCompleted: boolean;
       postCount: number;
       trialUser: boolean;
-      trialDaysLeft: number | null;
       trialEndsAt: string | null;
       communities: string[];
       brands: string[];

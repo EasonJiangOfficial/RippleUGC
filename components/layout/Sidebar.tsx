@@ -133,7 +133,8 @@ const PlanNote = ({
   </div>
 );
 
-/** Time-remaining meter (trial countdown + Pro expiry). Drains toward empty. */
+/** Remaining-budget meter (trial VIDEOS left + Pro expiry days). Drains toward
+ *  empty. The trial half counts posted videos, not days — there is no clock. */
 const PlanMeter = ({ progress }: { progress: number }) => (
   <div className="h-1 overflow-hidden bg-[var(--surface-hover)]">
     <div
@@ -372,10 +373,15 @@ interface PlanData {
   trial?: {
     isTrialing: boolean;
     trialExpired: boolean;
-    daysLeft: number;
     trialEndsAt?: string | null;
+    /**
+     * ⚠️ `daysLeft` IS GONE (owner ruling, 2026-08-15). The trial is 5 posted
+     * videos with NO time limit, so the server stopped sending a day count —
+     * see lib/plan.ts#getPlanStatus. The meter below reads these instead.
+     */
     postsUsed: number;
     postsLimit: number;
+    postsRemaining: number;
   };
 }
 
@@ -895,7 +901,14 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
   const userPlan = planData.plan;
   const isTrialUser = planData.trialUser ?? false;
   const trialExpired = planData.trial?.trialExpired ?? false;
-  const trialDaysLeft = planData.trial?.daysLeft ?? 0;
+  // ⚠️ VIDEOS, NOT DAYS (owner ruling, 2026-08-15). This was
+  // `planData.trial?.daysLeft ?? 0`, rendered below as "N days left in free
+  // trial" with a draining meter — on every page, for every trialing creator,
+  // and false in both directions once the clock stopped ending the trial.
+  const trialPostsLimit = planData.trial?.postsLimit ?? 0;
+  const trialPostsLeft =
+    planData.trial?.postsRemaining ??
+    Math.max(0, trialPostsLimit - (planData.trial?.postsUsed ?? 0));
 
   // Pro expiry countdown — bar fills up as expiry approaches (more filled = less time left)
   const planExpiresAt = planData.planExpiresAt ? new Date(planData.planExpiresAt) : null;
@@ -907,9 +920,15 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
   // Bar shows time remaining: full = lots of time, drains toward empty as expiry nears
   const expiryProgress = isExpiring ? Math.max(0, Math.min(1, daysLeft / totalDays)) : 0;
 
-  // Trial progress bar: full = lots of time, drains as trial nears end
-  // Use isTrialUser (which implies isTrialing) to avoid stale-state issues
-  const trialProgress = isTrialUser ? Math.max(0, Math.min(1, trialDaysLeft / 7)) : 0;
+  // Trial meter: full = all 5 videos unspent, drains as they are posted.
+  // Was `trialDaysLeft / 7` — a hardcoded 7 that no constant backed. The
+  // denominator now comes from the server's own `postsLimit`, so the bar cannot
+  // disagree with the number printed above it.
+  // Use isTrialUser (which implies isTrialing) to avoid stale-state issues.
+  const trialProgress =
+    isTrialUser && trialPostsLimit > 0
+      ? Math.max(0, Math.min(1, trialPostsLeft / trialPostsLimit))
+      : 0;
 
   return (
     <TooltipProvider delayDuration={0}>
@@ -1222,11 +1241,17 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
         </PlanNote>
       )}
 
-      {/* Trial countdown — active trial (PRO plan but no Stripe subscription) */}
+      {/* Trial budget — active trial (stored MAX but no Stripe subscription).
+          ⚠️ Was a "N days left in free trial" countdown with a time-draining
+          meter. The trial has no clock (owner, 2026-08-15); it is 5 posted
+          videos, so this counts VIDEOS. Both the number and the meter's
+          denominator come from the server's `trial.postsLimit`, never a
+          hardcoded 5, so this block cannot drift from lib/trial-gate.ts. */}
       {!isBrand && !coachOnlyNav && planLoaded && isTrialUser && (
         <PlanNote>
           <p className={cn(PLAN_LABEL, "mb-2")}>
-            {trialDaysLeft} day{trialDaysLeft !== 1 ? "s" : ""} left in free trial
+            {trialPostsLeft} of your {trialPostsLimit} free video
+            {trialPostsLimit !== 1 ? "s" : ""} left
           </p>
           <PlanMeter progress={trialProgress} />
           <Link href="/pricing" className={PLAN_LINK}>
@@ -1236,12 +1261,23 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
         </PlanNote>
       )}
 
-      {/* Trial expired — not subscribed */}
-      {!isBrand && !coachOnlyNav && planLoaded && userPlan === "FREE" && trialExpired && (
+      {/* Trial budget spent — not subscribed. ⚠️ Was headed "Trial expired",
+          which named a date that no longer ends anything.
+          ⚠️ THE `userPlan === "FREE"` CONDITION IS GONE, AND DROPPING IT IS THE
+          POINT. It was correct only because a finished trial USED to resolve to
+          FREE — via `needsTrialDecision`'s date trigger, inside `effectivePlan`.
+          It no longer does: `effectivePlan` is handed an `EffectivePlanUser`,
+          which carries no post count, so a creator who has spent all five still
+          resolves to their stored MAX. Keeping the condition made this block
+          DEAD — a creator with 0 videos left saw the countdown block disappear
+          (isTrialUser is false) and nothing take its place.
+          `trialExpired` alone is the right test: lib/plan.ts computes it as
+          "budget spent AND no subscription", which is exactly this cohort. */}
+      {!isBrand && !coachOnlyNav && planLoaded && trialExpired && (
         <PlanNote tone="danger">
           <p className="mb-2 flex items-center gap-1.5 font-mono text-micro uppercase text-[var(--color-danger)]">
             <AlertTriangle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-            Trial expired
+            Free videos used
           </p>
           <p className="mb-2 text-body-sm text-themed-muted">
             Choose a plan to continue using RippleUGC.

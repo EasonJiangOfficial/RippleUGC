@@ -107,10 +107,22 @@ describe("⚠️ IT DOES NOT LEAK — everyone else is still metered", () => {
     ).toBe(true);
   });
 
-  it("treats the exact expiry instant as EXPIRED, not trialing", () => {
+  // ⚠️ INVERTED, NOT DELETED (2026-08-15). Was "treats the exact expiry instant
+  // as EXPIRED, not trialing", which asserted `trialEndsAt === now` alone ends
+  // the trial and turns metering back on. Owner ruling: the trial ends on 5
+  // posted videos, not a date, so `trialEndsAt` sitting exactly on `now` no
+  // longer means anything — `isTrialFunded` never reads `now`. The scenario's
+  // MEANING survives with the trigger swapped: a trial whose 5-post BUDGET is
+  // spent is metered again, on either side of any date.
+  it("meters a trial whose 5-post budget is fully spent, regardless of trialEndsAt", () => {
     expect(
       isCreditMeteredUser(
-        { plan: "MAX", stripeSubscriptionId: null, trialEndsAt: NOW },
+        {
+          plan: "MAX",
+          stripeSubscriptionId: null,
+          trialEndsAt: NOW,
+          trialPostsPublished: 5,
+        },
         NOW,
       ),
     ).toBe(true);
