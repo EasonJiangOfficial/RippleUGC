@@ -16,6 +16,7 @@ import {
   isRealStripeSubscriptionId,
   EFFECTIVE_PLAN_SELECT,
   type Plan,
+  type DbPlan,
 } from "@/lib/plan";
 import { monthlyRevenueForSubscription } from "@/lib/pricing-revenue";
 import {
@@ -245,7 +246,7 @@ async function candidatePayingUsers(): Promise<
     id: string;
     name: string | null;
     email: string;
-    plan: Plan;
+    plan: DbPlan;
     trialEndsAt: Date | null;
     stripeSubscriptionId: string | null;
     stripePriceId: string | null;
@@ -285,7 +286,7 @@ async function fetchUserIdentities(userIds: readonly string[]): Promise<
       id: string;
       name: string | null;
       email: string;
-      plan: Plan;
+      plan: DbPlan;
       trialEndsAt: Date | null;
       stripeSubscriptionId: string | null;
       stripePriceId: string | null;
@@ -432,7 +433,7 @@ export async function getCostsPerUser(opts: GetCostsPerUserOptions): Promise<Cos
     id: string;
     name: string | null;
     email: string;
-    plan: Plan;
+    plan: DbPlan;
     trialEndsAt: Date | null;
     stripeSubscriptionId: string | null;
     stripePriceId: string | null;
@@ -500,7 +501,7 @@ export async function getCostsPerUser(opts: GetCostsPerUserOptions): Promise<Cos
         )
       : 0;
     // Label the tier when it is shown but NOT backed by real money.
-    const paidTierShown = tier === "PRO" || tier === "MAX" || tier === "ULTRA" || tier === "ADMIN";
+    const paidTierShown = tier === "PRO" || tier === "MAX" || tier === "ADMIN";
     let mrrBasis: MrrBasis;
     if (isRevenueSubscriber) mrrBasis = "subscription";
     // Any active trial is a "trial", INCLUDING a Stripe-native trial (its
