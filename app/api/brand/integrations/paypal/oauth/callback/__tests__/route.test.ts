@@ -142,7 +142,7 @@ describe("GET /api/brand/integrations/paypal/oauth/callback", () => {
     expect(mocks.prisma.paymentIntegration.upsert).not.toHaveBeenCalled();
   });
 
-  it("unauthenticated → redirects to /auth/signin with callbackUrl preserving query", async () => {
+  it("unauthenticated → redirects to /auth/notice with callbackUrl preserving query", async () => {
     mocks.requireBrandSession.mockResolvedValue({
       userId: null,
       brandId: null,
@@ -163,7 +163,10 @@ describe("GET /api/brand/integrations/paypal/oauth/callback", () => {
     const location = res.headers.get("location");
     expect(location).toBeTruthy();
     const locUrl = new URL(location!);
-    expect(locUrl.pathname).toBe("/auth/signin");
+    // Was "/auth/signin" — a route that does not exist in this app (a 404).
+    // /auth/notice resolves AND keeps a credential-bearing OAuth callback off
+    // any page with a password field (Google Safe Browsing "deceptive site").
+    expect(locUrl.pathname).toBe("/auth/notice");
     const callbackUrl = locUrl.searchParams.get("callbackUrl");
     expect(callbackUrl).toContain(
       "/api/brand/integrations/paypal/oauth/callback",
