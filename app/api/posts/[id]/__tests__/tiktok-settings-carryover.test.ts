@@ -138,6 +138,10 @@ beforeEach(() => {
             campaignId: null,
           })),
         },
+        campaign: {
+          findUnique: async () => null,
+          findFirst: async () => null,
+        },
         postTarget: {
           deleteMany: vi.fn(),
           createMany: createManyMock,

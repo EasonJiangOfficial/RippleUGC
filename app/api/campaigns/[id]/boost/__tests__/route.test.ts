@@ -30,6 +30,10 @@ vi.mock("@/lib/editor/creator-session", () => ({
   requireCreatorWithPlan: () => requireCreatorWithPlanMock(),
 }));
 
+vi.mock("@/lib/admin/impersonation", () => ({
+  guardAdminImpersonation: async () => null,
+}));
+
 vi.mock("@/lib/plan/boosted-campaign-billing", () => ({
   boostCampaign: (...a: unknown[]) => boostCampaignMock(...a),
   unboostCampaign: (...a: unknown[]) => unboostCampaignMock(...a),

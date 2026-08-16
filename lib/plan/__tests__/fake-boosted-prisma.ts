@@ -83,6 +83,10 @@ export function createBoostedFakePrisma() {
       }
       return null;
     },
+    async findUnique({ where }: { where: { id: string }; select?: unknown }) {
+      const row = campaigns.get(where.id);
+      return row ? { ...row } : null;
+    },
     async findMany({
       where,
       orderBy,
@@ -206,6 +210,7 @@ export function createBoostedFakePrisma() {
         campaignId?: string;
         premiumRail?: boolean;
         status?: { in: readonly string[] };
+        scheduledAt?: { gte?: Date; lte?: Date };
       };
       select?: unknown;
     }) {
@@ -214,6 +219,11 @@ export function createBoostedFakePrisma() {
           if (where?.campaignId != null && row.campaignId !== where.campaignId) return false;
           if (where?.premiumRail != null && row.premiumRail !== where.premiumRail) return false;
           if (where?.status?.in && !where.status.in.includes(row.status)) return false;
+          if (where?.scheduledAt) {
+            if (!row.scheduledAt) return false;
+            if (where.scheduledAt.gte && row.scheduledAt < where.scheduledAt.gte) return false;
+            if (where.scheduledAt.lte && row.scheduledAt > where.scheduledAt.lte) return false;
+          }
           return true;
         })
         .map((row) => ({ premiumRail: row.premiumRail, scheduledAt: row.scheduledAt }));

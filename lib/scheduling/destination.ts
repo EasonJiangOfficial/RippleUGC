@@ -356,8 +356,9 @@ export async function resolvePublishDestination(
 
   // ⛳ THE RAIL IS THE CAMPAIGN (owner, 2026-08-15). Invert of the old
   // `!intent.premiumRail` skip: no campaign ⇒ not boosted, no read. A
-  // threaded `campaignBoosted` still wins so the charge and the destination
-  // share one snapshot. Lazy-load only when there is a campaign to ask.
+  // threaded `campaignBoosted` still wins WHEN there is a campaign, so the
+  // charge and the destination share one snapshot. Lazy-load only when
+  // there is a campaign to ask and the caller did not thread the flag.
   const campaignBoosted = !intent.campaignId
     ? false
     : (intent.campaignBoosted ??

@@ -1508,6 +1508,26 @@ async function patchHandler(
     }
   }
 
+  // ⛳ THE RAIL BELONGS TO THE CAMPAIGN. Per-post rail-exit is refused HERE,
+  // BEFORE any write — same discipline as the freeze above and hooks.ts:310.
+  if (
+    requestedPremiumRail === false &&
+    post.premiumRail &&
+    !isExistingTutorialPost
+  ) {
+    if (await loadCampaignBoosted(post.campaignId)) {
+      return NextResponse.json(
+        {
+          error:
+            "This campaign is boosted, so this post stays on boosted posting. " +
+            "Turn boosting off on the campaign first.",
+          reason: "boosted-campaign-rail-locked",
+        },
+        { status: 409 },
+      );
+    }
+  }
+
   // ═══ ⛳ THE FULFILMENT RAIL — WHEN A PATCH MAY STILL MOVE IT ═══════════════
   //
   // ONCE, BEFORE THE ROW IS PUBLISHABLE. After that it is frozen.
@@ -4304,20 +4324,7 @@ async function patchHandler(
     updated.premiumRail &&
     !isTutorialPost
   ) {
-    // ⛳ THE RAIL BELONGS TO THE CAMPAIGN. A boosted campaign only
-    // boost-posts — per-post rail-exit is refused. Keep the refund helper
-    // and the retarget re-price at :3360; this is the exit door only.
-    if (await loadCampaignBoosted(post.campaignId)) {
-      return NextResponse.json(
-        {
-          error:
-            "This campaign is boosted, so this post stays on boosted posting. " +
-            "Turn boosting off on the campaign first.",
-          reason: "boosted-campaign-rail-locked",
-        },
-        { status: 409 },
-      );
-    }
+    // Campaign-rail lock is gated at parse time, before any write.
     if (updated.status !== "SCHEDULED") {
       return NextResponse.json(
         {

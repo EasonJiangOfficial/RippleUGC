@@ -27,7 +27,7 @@ const mockResolveGate = vi.hoisted(() => vi.fn());
 const mockCreateRow = vi.hoisted(() => vi.fn());
 const mockPrisma = vi.hoisted(() => {
   const stub = {
-    campaign: { findFirst: vi.fn() },
+    campaign: { findFirst: vi.fn(), findUnique: vi.fn() },
     // `count` backs the accounts-gate
     // (lib/posts/require-linked-account-campaign.ts) — satisfied by default
     // so this suite (batch gating and per-item reporting) is unaffected.
@@ -138,6 +138,12 @@ beforeEach(() => {
   mockCheckRateLimit.mockResolvedValue({ allowed: true });
   mockRemaining.mockResolvedValue({ limit: 60, usedToday: 0, remaining: 60 });
   mockPrisma.user.findUnique.mockResolvedValue({ id: "u1", plan: "PRO" });
+  mockPrisma.campaign.findFirst.mockResolvedValue({
+    id: "camp-1",
+    userId: "u1",
+    brandId: null,
+    fulfilment: "NORMAL",
+  });
   mockPrisma.video.findMany.mockImplementation(
     async ({ where }: { where: { id: { in: string[] } } }) =>
       where.id.in.map((id) => ({ id })),
@@ -215,10 +221,10 @@ describe("⛳ a plain batch cannot charge — the intent proves it", () => {
     expect(mockResolveGate).not.toHaveBeenCalled();
   });
 
-  it("stores no premiumRail column when the item did not ask for it", async () => {
-    await POST(req({ items: [item(1)] }));
+  it("stamps premiumRail false from a normal campaign", async () => {
+    await POST(req({ items: [item(1, { campaignId: "camp-1" })] }));
     const data = mockPrisma.scheduledPost.create.mock.calls[0][0].data;
-    expect(data.premiumRail).toBeUndefined();
+    expect(data.premiumRail).toBe(false);
   });
 });
 
@@ -234,8 +240,14 @@ describe("the premium quote is the BATCH's, and a refusal creates nothing", () =
       requiredCredits: PREMIUM_RAIL_CREDIT_COST,
       accountStatus: "ACTIVE",
     });
+    mockPrisma.campaign.findFirst.mockResolvedValue({
+      id: "camp-1",
+      userId: "u1",
+      brandId: null,
+      fulfilment: "BOOSTED",
+    });
     const items = Array.from({ length: 20 }, (_, i) =>
-      item(i + 1, { premiumRail: true }),
+      item(i + 1, { campaignId: "camp-1" }),
     );
 
     const res = await POST(req({ items }));
@@ -261,14 +273,26 @@ describe("the premium quote is the BATCH's, and a refusal creates nothing", () =
       requiredCredits: PREMIUM_RAIL_CREDIT_COST,
       accountStatus: "ACTIVE",
     });
-    const res = await POST(req({ items: [item(1, { premiumRail: true })] }));
+    mockPrisma.campaign.findFirst.mockResolvedValue({
+      id: "camp-1",
+      userId: "u1",
+      brandId: null,
+      fulfilment: "BOOSTED",
+    });
+    const res = await POST(req({ items: [item(1, { campaignId: "camp-1" })] }));
     expect(res.status).toBe(400);
     expect((await res.json()).code).toBe("RAIL_UNAVAILABLE");
     expect(mockCreateRow).not.toHaveBeenCalled();
   });
 
-  it("persists the mark as INTENT when the batch is affordable", async () => {
-    await POST(req({ items: [item(1, { premiumRail: true })] }));
+  it("stamps premiumRail from a boosted campaign when the batch is affordable", async () => {
+    mockPrisma.campaign.findFirst.mockResolvedValue({
+      id: "camp-1",
+      userId: "u1",
+      brandId: null,
+      fulfilment: "BOOSTED",
+    });
+    await POST(req({ items: [item(1, { campaignId: "camp-1" })] }));
     const data = mockPrisma.scheduledPost.create.mock.calls[0][0].data;
     expect(data.premiumRail).toBe(true);
     // Still free at creation: the row has no targets, so the PREMIUM_POST

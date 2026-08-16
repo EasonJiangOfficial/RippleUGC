@@ -400,10 +400,13 @@ describe("1 — the opt-in is PERSISTED on the finalize PATCH", () => {
     expect(currentRow.premiumRail).toBe(true);
   });
 
-  it("writes premiumRail: false when the creator explicitly turns it off", async () => {
+  it("refuses rail-exit on a boosted campaign — gone, not written-false", async () => {
     currentRow = draftRow({ premiumRail: true });
-    await PATCH(makeReq({ ...FINALIZE, premiumRail: false }), { params });
-    expect(writtenData().premiumRail).toBe(false);
+    const res = await PATCH(makeReq({ ...FINALIZE, premiumRail: false }), { params });
+    expect(res.status).toBe(409);
+    expect(await res.json()).toMatchObject({ reason: "boosted-campaign-rail-locked" });
+    expect(writtenData()).not.toHaveProperty("premiumRail");
+    expect(currentRow.premiumRail).toBe(true);
   });
 
   it("⛔ an ABSENT flag NEVER writes the column — a caption autosave must not clear an opt-in", async () => {
@@ -895,11 +898,13 @@ describe("⛔ THE RAIL CANNOT BE TURNED ON BY A REQUEST THAT DOES NOT PAY", () =
     expect(currentRow.premiumRail).toBe(false);
   });
 
-  it("turning it OFF is still unconditional — un-opting-in owes nobody anything", async () => {
+  it("turning it OFF on a boosted campaign is refused before any write", async () => {
     currentRow = draftRow({ premiumRail: true });
     const res = await PATCH(makeReq({ premiumRail: false }), { params });
-    expect(res.status).toBe(200);
-    expect(writtenData().premiumRail).toBe(false);
+    expect(res.status).toBe(409);
+    expect(await res.json()).toMatchObject({ reason: "boosted-campaign-rail-locked" });
+    expect(writtenData()).not.toHaveProperty("premiumRail");
+    expect(currentRow.premiumRail).toBe(true);
   });
 });
 

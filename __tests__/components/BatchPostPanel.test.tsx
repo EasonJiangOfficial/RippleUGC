@@ -223,10 +223,11 @@ describe("⛳ an unaffordable batch is refused up front, with NOTHING created", 
 
     await waitFor(() => expect(createCalls()).toHaveLength(5));
     expect(uploadVideoFile).toHaveBeenCalledTimes(5);
-    // And every one of them carries the paid rail — the quote was for all five.
+    // The campaign stamps the rail at create. The client must not send
+    // a leftover per-post toggle — that was the crossover Ruling 1 forbids.
     for (const call of createCalls()) {
-      expect(JSON.parse(String((call[1] as RequestInit).body)).premiumRail).toBe(
-        true,
+      expect(JSON.parse(String((call[1] as RequestInit).body))).not.toHaveProperty(
+        "premiumRail",
       );
     }
   });

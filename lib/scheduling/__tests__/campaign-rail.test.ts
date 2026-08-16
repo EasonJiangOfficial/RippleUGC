@@ -125,7 +125,7 @@ describe("create-time stamp reuses the worker shape", () => {
     expect(src).not.toMatch(/premiumRail,\n\s+status: initialStatus/);
   });
 
-  it("the worker new-row path still honours the folder column", () => {
+  it("the worker new-row path stamps from campaign fulfilment only", () => {
     const src = readFileSync(
       fileURLToPath(new URL("../../../worker/index.ts", import.meta.url)),
       "utf8",
@@ -133,17 +133,16 @@ describe("create-time stamp reuses the worker shape", () => {
     const anchor = src.indexOf("INITIAL_TOP_SORT_ORDER + fileIndex");
     expect(anchor).toBeGreaterThan(-1);
     const block = src.slice(Math.max(0, anchor - 2500), anchor);
-    expect(block).toMatch(
-      /fulfilment === CAMPAIGN_FULFILMENT\.BOOSTED\s*&&\s*\(\s*folder\.premiumRail \?\? true\s*\)/,
-    );
+    expect(block).toMatch(/fulfilment === CAMPAIGN_FULFILMENT\.BOOSTED/);
+    expect(block).not.toMatch(/folder\.premiumRail/);
   });
 
-  it("worker shape: BOOSTED && (folder ?? true)", () => {
-    const stamp = (fulfilment: string, folder: boolean | null = null) =>
-      fulfilment === CAMPAIGN_FULFILMENT.BOOSTED && (folder ?? true);
+  it("worker shape: BOOSTED only — leftover folder false is ignored", () => {
+    const stamp = (fulfilment: string, _folder: boolean | null = null) =>
+      fulfilment === CAMPAIGN_FULFILMENT.BOOSTED;
     expect(stamp("BOOSTED")).toBe(true);
     expect(stamp("BOOSTED", true)).toBe(true);
-    expect(stamp("BOOSTED", false)).toBe(false);
+    expect(stamp("BOOSTED", false)).toBe(true);
     expect(stamp("NORMAL")).toBe(false);
     expect(stamp("NORMAL", true)).toBe(false);
   });
@@ -169,22 +168,43 @@ describe("inverted campaign fast path", () => {
     ).toBe("PUBLISH_QUEUE");
     expect(reads).toBe(0);
   });
+
+  it("no campaignId is not boosted even if a stale thread says true", async () => {
+    let reads = 0;
+    const probing = {
+      user: { findUnique: async () => null },
+      campaign: {
+        findUnique: async () => {
+          reads += 1;
+          return { fulfilment: "BOOSTED" };
+        },
+      },
+    } as never;
+    expect(
+      await resolvePublishDestination(
+        intent({ campaignId: null, campaignBoosted: true, premiumRail: true }),
+        probing,
+      ),
+    ).toBe("PUBLISH_QUEUE");
+    expect(reads).toBe(0);
+  });
 });
 
 describe("per-post rail-exit is refused on a boosted campaign", () => {
-  it("PATCH /api/posts/[id] checks campaign fulfilment before the :4380 refund", () => {
+  it("PATCH /api/posts/[id] refuses rail-exit on a boosted campaign BEFORE any write", () => {
     const src = readFileSync(
       fileURLToPath(new URL("../../../app/api/posts/[id]/route.ts", import.meta.url)),
       "utf8",
     );
+    const parseAt = src.indexOf("premiumRail: requestedPremiumRail");
+    const lockAt = src.indexOf("boosted-campaign-rail-locked");
     const exitAt = src.indexOf("let leftPremiumRail = false");
     const refundAt = src.indexOf("onPremiumRail: false", exitAt);
-    const lockAt = src.indexOf("boosted-campaign-rail-locked", exitAt);
     const retargetAt = src.indexOf("onPremiumRail: row.premiumRail");
-    expect(exitAt).toBeGreaterThan(-1);
+    expect(parseAt).toBeGreaterThan(-1);
+    expect(lockAt).toBeGreaterThan(parseAt);
+    expect(lockAt).toBeLessThan(exitAt);
     expect(refundAt).toBeGreaterThan(exitAt);
-    expect(lockAt).toBeGreaterThan(exitAt);
-    expect(lockAt).toBeLessThan(refundAt);
     expect(src).toMatch(/reconcilePremiumPostCharge/);
     expect(retargetAt).toBeGreaterThan(-1);
     expect(retargetAt).toBeLessThan(exitAt);

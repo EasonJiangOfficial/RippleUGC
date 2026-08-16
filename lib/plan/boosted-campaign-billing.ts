@@ -139,8 +139,15 @@ import {
   type BoostedCampaignQuote,
 } from "@/lib/plan/boosted-campaigns";
 import { isExternalHandoffPlan } from "@/lib/plan/publish-routing";
+import {
+  CAMPAIGN_CONNECT_MODE_SELECT,
+  isAdminControlledConnect,
+} from "@/lib/connected-account/admin-connect-policy";
 import { hasApiRail } from "@/lib/connected-account/rails";
-import { boostedChangeFrozenFrom } from "@/lib/scheduling/destination";
+import {
+  BOOSTED_CHANGE_FREEZE_MS,
+  boostedChangeFrozenFrom,
+} from "@/lib/scheduling/destination";
 
 /**
  * The notification type string for a suspended boost. A plain string like every
@@ -470,6 +477,11 @@ export async function boostCampaign(input: {
         balanceCredits = debit.metered ? debit.balanceCredits : null;
       }
 
+      // NORMAL → BOOSTED: detach OAuth while the campaign is still NORMAL so
+      // the bind guard allows the write. Same transaction as the charge — a
+      // detach failure rolls the debit back instead of 500-after-charge.
+      await detachOauthAccountsFromCampaign(campaign.id, tx);
+
       await tx.campaign.update({
         where: { id: campaign.id },
         // `boostedAt` is written in the SAME statement as `fulfilment`, so a
@@ -609,16 +621,48 @@ const LIVE_BOOSTED_POST_STATUSES = [
   "PUBLISHING",
 ] as const;
 
-/** A stamped boosted post inside the 3-hour freeze, or null. */
+/**
+ * How long after `scheduledAt` a stale un-handed-off row can still block
+ * un-boost. Without this, any past-dated SCHEDULED boosted post locks the
+ * campaign forever.
+ */
+export const UNBOOST_FROZEN_POST_GRACE_MS = 24 * 60 * 60 * 1000;
+
+type AccountDetachClient = Pick<PrismaTx, "campaign" | "connectedAccount">;
+
+/**
+ * Ask the bind-guard predicate without importing `campaign-bind-guard`
+ * (that file pulls `next/server`; this module runs in the worker).
+ * Fail closed to NORMAL — same as `refuseAdminControlledCampaignWrite`.
+ */
+async function campaignIsAdminControlled(
+  campaignId: string,
+  client: Pick<PrismaTx, "campaign">,
+): Promise<boolean> {
+  try {
+    const row = await client.campaign.findFirst({
+      where: { id: campaignId },
+      select: CAMPAIGN_CONNECT_MODE_SELECT,
+    });
+    return isAdminControlledConnect(row);
+  } catch {
+    return false;
+  }
+}
+
+/** A stamped boosted post inside the freeze window, or null. */
 export async function findFrozenBoostedPost(
   campaignId: string,
   now: Date = new Date(),
 ): Promise<{ frozenFrom: Date } | null> {
+  const lower = new Date(now.getTime() - UNBOOST_FROZEN_POST_GRACE_MS);
+  const upper = new Date(now.getTime() + BOOSTED_CHANGE_FREEZE_MS);
   const posts = await prisma.scheduledPost.findMany({
     where: {
       campaignId,
       premiumRail: true,
       status: { in: [...LIVE_BOOSTED_POST_STATUSES] },
+      scheduledAt: { gte: lower, lte: upper },
     },
     select: { premiumRail: true, scheduledAt: true },
   });
@@ -629,17 +673,39 @@ export async function findFrozenBoostedPost(
   return null;
 }
 
+/** NORMAL → BOOSTED: detach OAuth (has-token) accounts. They stay on the user. */
+export async function detachOauthAccountsFromCampaign(
+  campaignId: string,
+  client: AccountDetachClient = prisma,
+): Promise<number> {
+  if (await campaignIsAdminControlled(campaignId, client)) return 0;
+  const accounts = await client.connectedAccount.findMany({
+    where: { campaignId },
+    select: { id: true, accessToken: true },
+  });
+  const ids = accounts.filter((a) => hasApiRail(a)).map((a) => a.id);
+  if (ids.length === 0) return 0;
+  const res = await client.connectedAccount.updateMany({
+    where: { id: { in: ids } },
+    data: { campaignId: null },
+  });
+  return res.count;
+}
+
 /** BOOSTED → NORMAL: detach token-less partner rows only. */
 export async function detachPartnerAccountsFromCampaign(
   campaignId: string,
+  client: AccountDetachClient = prisma,
 ): Promise<number> {
-  const accounts = await prisma.connectedAccount.findMany({
+  // Blocks a creator un-boost from stripping partner handles an admin attached.
+  if (await campaignIsAdminControlled(campaignId, client)) return 0;
+  const accounts = await client.connectedAccount.findMany({
     where: { campaignId },
     select: { id: true, accessToken: true },
   });
   const ids = accounts.filter((a) => !hasApiRail(a)).map((a) => a.id);
   if (ids.length === 0) return 0;
-  const res = await prisma.connectedAccount.updateMany({
+  const res = await client.connectedAccount.updateMany({
     where: { id: { in: ids } },
     data: { campaignId: null },
   });
@@ -751,12 +817,15 @@ export async function unboostCampaign(input: {
       };
     }
 
+    // Ask the bind guard WHILE the campaign is still BOOSTED. After the
+    // flip it would read NORMAL and a creator un-boost would strip partner
+    // handles an admin attached.
+    await detachPartnerAccountsFromCampaign(campaign.id);
+
     await prisma.campaign.update({
       where: { id: campaign.id },
       data: { fulfilment: CAMPAIGN_FULFILMENT.NORMAL, boostedAt: null },
     });
-
-    await detachPartnerAccountsFromCampaign(campaign.id);
 
     return { ok: true, campaignId: campaign.id, alreadyNormal: false, paidThroughCycleKey };
   } catch (err) {

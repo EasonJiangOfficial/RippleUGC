@@ -5292,35 +5292,12 @@ async function processDriveWatchFolder(
                     // either side wholesale would have dropped the other —
                     // silently unbilling the post, or re-stranding Drive
                     // imports at the bottom of the planner.
-                    // ⛳ THE FOLDER'S RAIL DEFAULT (owner, 2026-08-14): *"For
-                    // Google Drive I should be able to choose whether post
-                    // should be posted normally or boosted depending on the
-                    // campaign status"*, with BOOSTED the default on a boosted
-                    // campaign.
-                    //
-                    // Derived from the CAMPAIGN, not hardcoded: on a NORMAL
-                    // campaign the premium rail is unavailable and
-                    // `resolvePublishRouting` refuses it anyway, so stamping an
-                    // unconditional `true` would only produce rows that lie
-                    // about which rail they wanted.
-                    //
-                    // This is the NEW-ROW path only. A slot FILL inherits the
-                    // creator's own per-post choice from the row it claims —
-                    // an explicit choice beats a folder default.
-                    //
-                    // ⛳ THE FOLDER'S OWN CHOICE OVERRIDES THE DEFAULT, and
-                    // `?? true` is where the column's three states pay off:
-                    //   NULL  — never chose  -> follow the campaign (boosted)
-                    //   false — chose NORMAL -> stays on the API rail even on
-                    //           a boosted campaign. This is the whole feature.
-                    //   true  — chose BOOSTED (same as the default today, but
-                    //           it survives a later change to that default).
-                    // The campaign conjunct stays FIRST and unconditional: a
-                    // NORMAL campaign can never reach the boosted rail, whatever
-                    // the folder says.
+                    // ⛳ THE RAIL IS THE CAMPAIGN (owner, 2026-08-15). A
+                    // leftover folder `premiumRail: false` must not put a
+                    // boosted Drive import on the normal rail. Slot FILL still
+                    // inherits the row it claims.
                     premiumRail:
-                      folder.campaign.fulfilment === CAMPAIGN_FULFILMENT.BOOSTED &&
-                      (folder.premiumRail ?? true),
+                      folder.campaign.fulfilment === CAMPAIGN_FULFILMENT.BOOSTED,
                     sortOrder: INITIAL_TOP_SORT_ORDER + fileIndex,
                   },
                 }),

@@ -727,6 +727,18 @@ export function createFakePrisma() {
     },
   };
 
+  const campaign = {
+    async findUnique() {
+      return null;
+    },
+    async findFirst() {
+      return null;
+    },
+    async findMany() {
+      return [];
+    },
+  };
+
   interface FakeClient {
     creditAccount: typeof creditAccount;
     creditLedgerEntry: typeof creditLedgerEntry;
@@ -734,6 +746,7 @@ export function createFakePrisma() {
     creditKillSwitch: typeof creditKillSwitch;
     user: typeof user;
     postTarget: typeof postTarget;
+    campaign: typeof campaign;
     $transaction<T>(fn: (tx: FakeClient) => Promise<T>, options?: unknown): Promise<T>;
     $executeRaw(...args: unknown[]): Promise<number>;
   }
@@ -745,6 +758,7 @@ export function createFakePrisma() {
     creditKillSwitch,
     user,
     postTarget,
+    campaign,
     async $transaction<T>(fn: (tx: FakeClient) => Promise<T>): Promise<T> {
       // LOCK SCOPE: a nested $transaction REUSES the enclosing scope, mirroring
       // pg_advisory_xact_lock's real semantics (locks stack within one

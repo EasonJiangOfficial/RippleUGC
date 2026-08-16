@@ -211,6 +211,10 @@ beforeEach(() => {
           findUnique: txLockedFindUniqueMock,
           update: txUpdateMock,
         },
+        campaign: {
+          findUnique: async () => null,
+          findFirst: async () => null,
+        },
         postTarget: {
           findMany: txLiveFindManyMock,
           deleteMany: deleteManyMock,

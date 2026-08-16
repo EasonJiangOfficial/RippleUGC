@@ -113,7 +113,7 @@ function intent(over: Partial<ScheduleIntent> = {}): ScheduleIntent {
   return {
     origin: "CREATOR_API",
     userId: USER,
-    campaignId: null,
+    campaignId: "camp-1",
     hasVideo: true,
     hasTargets: true,
     willPublish: true,
@@ -431,13 +431,13 @@ describe("⛳ THE API RAIL IS FREE — the 2026-08-08 ladder, pinned as a POSITI
     await grantCycleCredits({ userId: USER, plan: "PRO", cycleKey: "2026-08-01" });
 
     await createScheduledPostRow(
-      intent({ premiumRail: false, tx: fp.tx }),
+      intent({ premiumRail: false, campaignBoosted: false, tx: fp.tx }),
       async () => ({ id: POST }),
     );
     await enqueueScheduledPublish({
       postId: POST,
       scheduledAt: AT,
-      intent: intent({ premiumRail: false }),
+      intent: intent({ premiumRail: false, campaignBoosted: false }),
     });
 
     expect(await balance()).toBe(PRO_CREDITS);
@@ -449,7 +449,7 @@ describe("⛳ THE API RAIL IS FREE — the 2026-08-08 ladder, pinned as a POSITI
     // Every production caller today omits the field entirely. If `undefined`
     // were treated as anything but false, the whole fleet would start paying.
     await grantCycleCredits({ userId: USER, plan: "PRO", cycleKey: "2026-08-01" });
-    const noFlag = intent();
+    const noFlag = intent({ campaignBoosted: false });
     delete (noFlag as { premiumRail?: boolean | null }).premiumRail;
 
     await createScheduledPostRow({ ...noFlag, tx: fp.tx }, async () => ({ id: POST }));

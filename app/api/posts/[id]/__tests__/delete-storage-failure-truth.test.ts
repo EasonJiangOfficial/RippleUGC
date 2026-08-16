@@ -50,6 +50,10 @@ const {
       updateMany: vi.fn(),
       delete: vi.fn(),
     },
+    campaign: {
+      findUnique: async () => null,
+      findFirst: async () => null,
+    },
     postTarget: { findMany: vi.fn() },
     video: { delete: vi.fn() },
     $transaction: vi.fn(),
@@ -171,6 +175,10 @@ beforeEach(() => {
         findUnique: prismaMock.scheduledPost.findUnique,
         update: prismaMock.scheduledPost.update,
         updateMany: prismaMock.scheduledPost.updateMany,
+      },
+      campaign: {
+        findUnique: async () => null,
+        findFirst: async () => null,
       },
       postTarget: { findMany: prismaMock.postTarget.findMany },
     }),

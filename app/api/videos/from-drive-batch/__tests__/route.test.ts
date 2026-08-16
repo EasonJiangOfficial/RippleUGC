@@ -75,6 +75,7 @@ vi.mock("@/lib/prisma", () => {
     },
     campaign: {
       findFirst: (args: unknown) => campaignFindFirstMock(args),
+      findUnique: (args: unknown) => campaignFindFirstMock(args),
     },
     video: {
       create: (args: unknown) => videoCreateMock(args),

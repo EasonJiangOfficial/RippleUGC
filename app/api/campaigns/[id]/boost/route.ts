@@ -44,7 +44,6 @@
 import { NextResponse } from "next/server";
 
 import { guardAdminImpersonation } from "@/lib/admin/impersonation";
-import { hasApiRail } from "@/lib/connected-account/rails";
 import { requireCreatorWithPlan } from "@/lib/editor/creator-session";
 import {
   boostCampaign,
@@ -52,7 +51,6 @@ import {
   unboostCampaign,
   type BoostRefusalReason,
 } from "@/lib/plan/boosted-campaign-billing";
-import { prisma } from "@/lib/prisma";
 
 type Params = { params: Promise<{ id: string }> };
 
@@ -75,23 +73,6 @@ const REFUSAL_STATUS: Record<BoostRefusalReason, number> = {
   // the cap, only upgrade past being trial-funded at all.
   TRIAL_BOOST_CAP: 403,
 };
-
-/** NORMAL → BOOSTED: detach OAuth (has-token) accounts. They stay on the user. */
-export async function detachOauthAccountsFromCampaign(
-  campaignId: string,
-): Promise<number> {
-  const accounts = await prisma.connectedAccount.findMany({
-    where: { campaignId },
-    select: { id: true, accessToken: true },
-  });
-  const ids = accounts.filter((a) => hasApiRail(a)).map((a) => a.id);
-  if (ids.length === 0) return 0;
-  const res = await prisma.connectedAccount.updateMany({
-    where: { id: { in: ids } },
-    data: { campaignId: null },
-  });
-  return res.count;
-}
 
 export async function GET(_req: Request, { params }: Params) {
   const { userId, plan, creditMetered, error } = await requireCreatorWithPlan();
@@ -133,7 +114,6 @@ export async function POST(_req: Request, { params }: Params) {
     );
   }
 
-  await detachOauthAccountsFromCampaign(id);
   return NextResponse.json(result);
 }
 

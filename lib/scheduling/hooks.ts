@@ -789,7 +789,8 @@ async function resolveCampaignBoosted(
 ): Promise<boolean> {
   // ⛳ THE RAIL IS THE CAMPAIGN. Invert of the old `!intent.premiumRail`
   // skip: no campaign ⇒ not boosted, no read. Threaded `campaignBoosted`
-  // still wins so the charge and the destination share one snapshot.
+  // still wins when there is a campaign, so the charge and the destination
+  // share one snapshot.
   if (!intent.campaignId) return false;
   if (intent.campaignBoosted != null) return intent.campaignBoosted;
   return loadCampaignBoosted(intent.campaignId, intent.tx ?? prisma);

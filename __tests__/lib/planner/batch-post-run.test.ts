@@ -125,7 +125,7 @@ describe("N videos become N real single posts", () => {
       expect(body.accountIds).toEqual(["acc-1", "acc-2"]);
       expect(body.campaignId).toBe("camp-1");
       expect(body.hashtags).toBe("#ugc");
-      expect(body.premiumRail).toBe(true);
+      expect(body.premiumRail).toBeUndefined();
       expect(body.tiktokSettings).toEqual({
         "acc-1": { privacyLevel: "PUBLIC_TO_EVERYONE" },
       });
@@ -144,7 +144,11 @@ describe("N videos become N real single posts", () => {
       targets: { ...TARGETS, premiumRail: true },
       deps: d,
     });
-    expect(postBodies(d).map((b) => b.premiumRail)).toEqual([true, true, true]);
+    expect(postBodies(d).map((b) => b.premiumRail)).toEqual([
+      undefined,
+      undefined,
+      undefined,
+    ]);
   });
 
   it("each video keeps its OWN caption, schedule instant and videoId", async () => {
