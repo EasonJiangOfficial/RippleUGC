@@ -35,7 +35,7 @@ const {
 const featureFlags = vi.hoisted(() => ({ INSPIRATION_ASK_DISABLED: false }));
 vi.mock("@/lib/feature-flags", () => featureFlags);
 
-vi.mock("@/lib/plan", () => ({ requireProUser: requireProUserMock }));
+vi.mock("@/lib/plan", () => ({ requireSoftwareFeatureUser: requireProUserMock }));
 vi.mock("@/lib/prisma", () => ({
   prisma: {
     trendAskQuery: {

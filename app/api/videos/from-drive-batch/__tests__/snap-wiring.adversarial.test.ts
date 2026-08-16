@@ -68,7 +68,7 @@ const mintMock = vi.hoisted(() => vi.fn(async () => {}));
 vi.mock("@/lib/ultra/dispatch-effects", () => ({ mintWarmupTasks: mintMock }));
 
 const planMocks = vi.hoisted(() => ({
-  requireProUser: vi.fn(),
+  requireSoftwareFeatureUser: vi.fn(),
   canCreatePost: vi.fn(),
   EFFECTIVE_PLAN_SELECT: {},
   /**
@@ -165,7 +165,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   store.posts.length = 0;
   store.seq = 0;
-  planMocks.requireProUser.mockResolvedValue({ userId: USER_ID, error: null });
+  planMocks.requireSoftwareFeatureUser.mockResolvedValue({ userId: USER_ID, error: null });
   planMocks.canCreatePost.mockResolvedValue({ allowed: true });
   rateLimitMock.mockResolvedValue({ allowed: true });
   db.user.findUnique.mockResolvedValue({

@@ -39,7 +39,6 @@ import {
   type StagedIngredient,
 } from "@/lib/editor/ingredient-upload-client";
 import { MAX_INGREDIENTS_PER_REQUEST } from "@/lib/editor/ingredients";
-import { isEditingSurfaceHiddenForPlan } from "@/lib/editor/editing-surface";
 import type {
   CreatorRequestDto,
   EditRequestGateDto,
@@ -294,22 +293,20 @@ export function PostEditRequestSection({
   // see an editing affordance flash before the gate says no.
   if (!loaded || !gate) return null;
 
-  // ⛳ LITE HAS NO EDITING SECTION AT ALL (owner, 2026-08-08: LITE's flow must
-  // "not include the auto editing part"). ABSENT, not refused — the same rule
-  // the composer applies by dropping its `assets` step, and applied here so the
-  // two surfaces cannot diverge.
+  // ⛳ EVERY TIER GETS THE SECTION. A `if (isEditingSurfaceHiddenForPlan(gate.plan))
+  // return null;` used to sit here and delete the whole section for LITE (owner,
+  // 2026-08-08: LITE's flow must "not include the auto editing part"). REVERSED
+  // by the owner on 2026-08-15: *"make sure lite auto-editing in any of the flows
+  // is greyed out and shows that they need to upgrade and allows them to skip
+  // it"*. `PostEditRequestPanel` already renders the `PLAN_NOT_ELIGIBLE` refusal
+  // card with a "See plans" link for FREE and lapsed trials; LITE now gets the
+  // same one instead of a silently missing section. The predicate answers false
+  // for every plan now anyway (lib/editor/editing-surface.ts), so the guard was
+  // dead as well as wrong.
   //
-  // ⚠️ THIS IS NARROWER THAN `!gate.planEligible`, DELIBERATELY. `planEligible`
-  // is also false for FREE and for a lapsed trial, and those creators MUST keep
-  // the `PLAN_NOT_ELIGIBLE` refusal the panel already renders: their stored plan
-  // is still MAX, they had editing yesterday, and the refusal is the only thing
-  // that says why it stopped. `isEditingSurfaceHiddenForPlan` is LITE-only for
-  // exactly that reason — read lib/editor/editing-surface.ts before widening it.
-  //
-  // Keyed off `gate.plan`, which is the server-resolved EFFECTIVE plan, so a
-  // trialing creator (stored LITE is impossible today, but stored FREE resolving
-  // to MAX is not) is judged on what they actually are.
-  if (isEditingSurfaceHiddenForPlan(gate.plan)) return null;
+  // ⚠️ PRESENTATION ONLY. `POST /api/editing/requests` still 403s LITE — the
+  // panel's Send control is refused, not enabled, and the slideout closes and
+  // saves exactly as it does for a creator who never opens this section.
 
   return (
     <PostEditRequestPanel

@@ -218,8 +218,10 @@ describe("feedback-channel · plan gate (setup is PRO+)", () => {
     const res = await PUT(putReq({ channelId: "chan-9" }), ctx());
     expect(res.status).toBe(403);
     expect(await res.json()).toEqual({
+      // ⬅️ COPY CHANGED 2026-08-15 with the second widening — the message may
+      // not keep naming a tier list the gate no longer enforces.
       error:
-        "Auto-feedback via Discord & Slack is a Pro and Max feature. Upgrade to access it.",
+        "Auto-feedback via Discord & Slack needs a paid plan. Upgrade to access it.",
     });
     expect(mockPrisma.campaignMessaging.update).not.toHaveBeenCalled();
   });
@@ -242,14 +244,24 @@ describe("feedback-channel · plan gate (setup is PRO+)", () => {
     });
   });
 
-  // The widening moved the PRO/MAX boundary and NOTHING else. LITE is the tier
-  // most at risk of being swept along (it is a PAID tier, so "paid ⇒ allowed"
-  // reasoning would admit it) and it is outside PRO_TIER_PLANS by design.
-  it("LITE brand ENABLING a channel → 403, row NOT written", async () => {
+  // ── INVERTED AGAIN 2026-08-15 ─────────────────────────────────────────
+  // Was "LITE brand ENABLING a channel → 403, row NOT written", on the
+  // reasoning that LITE sits outside PRO_TIER_PLANS by design. The owner moved
+  // the line: *"give LITE everything except boosted."* Auto-feedback is a
+  // webhook post — pure software, zero credits on any tier, no human — so it
+  // falls on the software side of that ruling and the gate moved to
+  // `isSoftwareFeatureEligible`. Its send-time twin
+  // (lib/messaging/__tests__/dispatcher-shared-feedback.test.ts) was inverted in
+  // the same commit; a brand that can enable a channel here but gets no
+  // messages there is the exact bug both halves exist to prevent.
+  it("LITE brand ENABLING a channel → 200, row written (was 403 until 2026-08-15)", async () => {
     mockPrisma.user.findUnique.mockResolvedValue({ ...PLAN_USER.LITE });
-    const res = await PUT(putReq({ channelId: "chan-9" }), ctx());
-    expect(res.status).toBe(403);
-    expect(mockPrisma.campaignMessaging.update).not.toHaveBeenCalled();
+    const res = await PUT(putReq({ channelId: "chan-9", channelName: "x" }), ctx());
+    expect(res.status).toBe(200);
+    expect(mockPrisma.campaignMessaging.update).toHaveBeenCalledWith({
+      where: { id: "cm-1" },
+      data: { feedbackChannelId: "chan-9", feedbackChannelName: "x" },
+    });
   });
 
   it("a LAPSED MAX trial (stored MAX, effective FREE) → 403, row NOT written", async () => {

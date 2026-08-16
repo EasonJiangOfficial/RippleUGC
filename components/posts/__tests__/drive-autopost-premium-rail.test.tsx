@@ -185,6 +185,12 @@ function wireFetch(opts: {
       return jsonRes(200, {
         isPro: true, isUltra: false, trial: { isTrialing: false },
         proFeaturesAvailable: true,
+        // 2026-08-15: DriveAutoPostSettings' interactive/read-only split now
+        // reads `softwareFeaturesAvailable` (owner: LITE gets every software
+        // feature, Drive import included). Without it `isPro` resolves false
+        // and the whole panel renders read-only, hiding the campaign picker,
+        // Save Settings, and the rail toggle this suite exercises.
+        softwareFeaturesAvailable: true,
       });
     }
     if (url === "/api/campaigns") return jsonRes(200, campaigns(opts.fulfilment));

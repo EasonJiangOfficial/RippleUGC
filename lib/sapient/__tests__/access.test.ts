@@ -76,10 +76,36 @@ describe("requireSapientAccess", () => {
     expect(r.plan).toBe("PRO");
   });
 
-  // The other half of the widening, and the half that matters more: it moved
-  // the MAX/PRO boundary and NOTHING else. A gate that goes from "MAX only" to
-  // "everyone" is the failure mode; each tier below PRO is pinned by name.
-  it.each(["FREE", "LITE"] as const)(
+  // ── INVERTED AGAIN 2026-08-15 ─────────────────────────────────────────
+  // This was `it.each(["FREE", "LITE"])` — both refused. Asked explicitly
+  // whether "all the features" included the AI ones that cost real money per
+  // use, the owner said: *"Yes — give LITE everything except boosted."* Video
+  // Feedback is NOT credit-metered (it costs a provider call, bounded by the
+  // per-USER monthly scan cap, which did not move), so the "LITE has no
+  // credits" argument that put it in this list was never about this feature.
+  //
+  // LITE therefore moves to its own ADMITTED case below, and FREE keeps the
+  // refusal — FREE is the terminal lapsed state, not a sold tier.
+  it("ALLOWS a paying LITE user (was refused until 2026-08-15)", async () => {
+    mockFindUnique.mockResolvedValue({
+      plan: "LITE",
+      trialEndsAt: null,
+      stripeSubscriptionId: "sub_real",
+      trialDecisionMade: true,
+      adminRole: null,
+    });
+    mockEffectivePlan.mockReturnValue("LITE");
+    const { requireSapientAccess } = await load(true);
+    const r = await requireSapientAccess();
+    expect(r.error).toBeNull();
+    expect(r.userId).toBe("u1");
+    expect(r.plan).toBe("LITE");
+  });
+
+  // The half that matters more: each widening moved ONE boundary and nothing
+  // else. A gate that drifts from "MAX only" to "everyone" is the failure mode,
+  // so the tiers that must still be refused are pinned by name.
+  it.each(["FREE"] as const)(
     "still 403s a %s user with an upgrade flag",
     async (plan) => {
       mockFindUnique.mockResolvedValue({ plan, trialEndsAt: null, adminRole: null });
@@ -89,8 +115,8 @@ describe("requireSapientAccess", () => {
       expect(r.error?.status).toBe(403);
       const body = await r.error!.json();
       expect(body.upgrade).toBe(true);
-      // The copy must not still say "Max-plan feature" now that Pro has it.
-      expect(body.error).toBe("Video Feedback is a Pro and Max feature.");
+      // The copy must not still name a tier list that has since widened twice.
+      expect(body.error).toBe("Video Feedback needs a paid plan.");
     },
   );
 

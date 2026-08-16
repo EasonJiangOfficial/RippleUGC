@@ -71,6 +71,14 @@ interface UserProfile {
   effectivePlan?: string;
   /** May this account use the PRO/MAX feature set? Excludes a trial. */
   proFeaturesAvailable?: boolean;
+  /**
+   * May this account use the SOFTWARE feature set — every SOLD tier including
+   * LITE, still excluding a trial? This, not `proFeaturesAvailable`, is what
+   * separates "paying" from "trialing": since 2026-08-15 a paying LITE
+   * subscriber has `proFeaturesAvailable === false`, so the old test read them
+   * as a trial user and told them they were on a free trial.
+   */
+  softwareFeaturesAvailable?: boolean;
   /** Is there a Stripe customer for `POST /api/stripe/portal` to open? */
   hasBillingAccount?: boolean;
   role: string;
@@ -412,15 +420,25 @@ export function CreatorSettingsSections() {
   // know yet", and the honest render for that is the least-entitled one
   // (FREE, no Pro claim), never the raw `plan` column that started this bug.
   const shownPlan = profile?.effectivePlan ?? "FREE";
-  const proFeaturesAvailable = profile?.proFeaturesAvailable === true;
+  const softwareFeaturesAvailable =
+    profile?.softwareFeaturesAvailable === true;
   const planIsAdmin = shownPlan === "ADMIN";
+  const planIsLite = shownPlan === "LITE";
   /**
    * Trial-funded: the server resolved a paid-tier plan (an ACTIVE trial reads
-   * MAX) yet withheld the Pro feature set. That pairing is what a trial IS —
-   * and it is exactly the state the old badge rendered as "full access".
+   * MAX) yet withheld the feature set. That pairing is what a trial IS — and it
+   * is exactly the state the old badge rendered as "full access".
+   *
+   * ⚠️ 2026-08-15 — TESTED ON `softwareFeaturesAvailable`, NOT
+   * `proFeaturesAvailable`. A paying LITE subscriber now has
+   * `proFeaturesAvailable === false` (that field narrowed to the VA seats), so
+   * the old test classified every LITE payer as trialing and showed them
+   * "Free trial: auto-posting, auto-warmup and auto-editing" — a sentence that
+   * is wrong in both directions for someone who has paid. The software field
+   * is false for exactly one non-FREE cohort: a genuine trial.
    */
   const planIsTrial =
-    !planIsAdmin && shownPlan !== "FREE" && !proFeaturesAvailable;
+    !planIsAdmin && shownPlan !== "FREE" && !softwareFeaturesAvailable;
 
   if (isLoading) {
     return (
@@ -720,7 +738,7 @@ export function CreatorSettingsSections() {
               className={`inline-flex items-center gap-1.5 text-micro font-mono uppercase ${
                 planIsAdmin
                   ? "text-[var(--color-primary)]"
-                  : proFeaturesAvailable
+                  : softwareFeaturesAvailable
                     ? "text-[var(--color-success)]"
                     : planIsTrial
                       ? "text-[var(--color-warning)]"
@@ -736,11 +754,18 @@ export function CreatorSettingsSections() {
             <span className="text-sm text-themed-muted">
               {planIsAdmin
                 ? "Admin: unlimited access to all features."
-                : proFeaturesAvailable
-                  ? "You have full access to all features."
-                  : planIsTrial
-                    ? "Free trial: auto-posting, auto-warmup and auto-editing. Choose a plan to unlock the Pro features."
-                    : "Choose a plan to unlock every feature."}
+                : planIsLite
+                  ? // ⬅️ 2026-08-15. LITE used to fall into the trial branch
+                    // below and be told it was on a free trial. It has every
+                    // software feature and no credits, and saying both is the
+                    // only honest sentence — "full access" would over-promise
+                    // boosted campaigns and editing it cannot buy.
+                    "Lite: every feature except boosted campaigns. Upgrade for credits to run editing and premium posting."
+                  : softwareFeaturesAvailable
+                    ? "You have full access to all features."
+                    : planIsTrial
+                      ? "Free trial: auto-posting, auto-warmup and auto-editing. Choose a plan to unlock the paid features."
+                      : "Choose a plan to unlock every feature."}
             </span>
           </div>
           {/* ⛳ GATED ON A REAL STRIPE CUSTOMER, not on the plan.

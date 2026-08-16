@@ -181,14 +181,31 @@ describe("FREE survives as an internal-only state", () => {
 });
 
 describe("LITE's marketed bullets match what the code actually enforces", () => {
-  it("never advertises a Pro-gated feature", () => {
-    // LITE is NOT in PRO_TIER_PLANS (spec Q8), so requireProUser() refuses it.
-    // Advertising these on the Lite card would promise a 403.
+  it("advertises exactly the software features LITE now has", () => {
+    // ⬅️ INVERTED 2026-08-15. This asserted the card advertised NONE of these,
+    // because LITE sat outside `PRO_TIER_PLANS` and `requireProUser()` refused
+    // it — so a bullet would have promised a 403. The owner moved the line
+    // ("give LITE everything except boosted") and the routes moved with it to
+    // `requireSoftwareFeatureUser`, so the same bullets are now the opposite:
+    // omitting them hides features a LITE customer has paid for.
+    //
+    // The assertion is kept, not deleted, because the failure it catches is
+    // still "the card and the gate disagree" — only the direction flipped.
     const bullets = PLAN_LANDING_INCLUDED.lite.join(" | ").toLowerCase();
-    expect(bullets).not.toContain("drive");
-    expect(bullets).not.toContain("inspiration");
-    expect(bullets).not.toContain("research agent");
-    expect(bullets).not.toContain("view refresh");
+    expect(bullets).toContain("drive");
+    expect(bullets).toContain("inspiration");
+    expect(bullets).toContain("research agent");
+    expect(bullets).toContain("view refresh");
+  });
+
+  it("still advertises NEITHER of the two things LITE genuinely cannot have", () => {
+    // The half that must never loosen. Boosted is a person doing work; credits
+    // are what editing and premium posting spend, and LITE is outside the
+    // credit system entirely. A bullet for either would promise a purchase a
+    // LITE account cannot make.
+    const bullets = PLAN_LANDING_INCLUDED.lite.join(" | ").toLowerCase();
+    expect(bullets).not.toContain("boosted");
+    expect(bullets).not.toContain("credit");
   });
 
   it("quotes LITE's real caps rather than hand-written numbers", () => {
@@ -196,19 +213,54 @@ describe("LITE's marketed bullets match what the code actually enforces", () => 
       `${PLAN_LIMITS.lite.postsPerDay} video uploads per day`,
     );
     // Pinned so a caps change can't leave the card stale.
-    expect(PLAN_LIMITS.lite.refreshesPerDay).toBe(0);
+    // ⬅️ WAS `toBe(0)` (2026-08-15). LITE now has a real, non-zero refresh
+    // allowance. The assertion is INVERTED rather than deleted: a regression to
+    // 0 is a silent removal of a feature the pricing card advertises.
+    expect(PLAN_LIMITS.lite.refreshesPerDay).toBeGreaterThan(0);
+    // …and still strictly below PRO's, or the numeric ladder that justifies the
+    // upgrade collapses.
+    expect(PLAN_LIMITS.lite.refreshesPerDay).toBeLessThan(
+      PLAN_LIMITS.pro.refreshesPerDay,
+    );
   });
 
-  it("every Pro-gated row is false for lite in the comparison table", () => {
-    const proGated = [
+  it("the software-feature rows are TRUE for lite in the comparison table", () => {
+    // ⬅️ INVERTED 2026-08-15. This test asserted `.lite === false` for all
+    // three, because LITE sat outside `PRO_TIER_PLANS`. The owner moved the
+    // line: *"make sure the lite plan has the inspiration library and basically
+    // all the features unlocked except the boosted campaigns and posting"*, and
+    // *"give LITE everything except boosted"*. The gates moved to
+    // `SOFTWARE_FEATURE_PLANS` in the same commit.
+    //
+    // Kept as an assertion (not deleted) because the failure it now catches is
+    // the reverse and just as bad: a well-meaning revert to `false` would
+    // un-sell a tier's headline features with nothing else going red.
+    const softwareRows = [
       "Google Drive batch auto-import",
       "Video inspiration scraper",
       "Research agent",
+      "AI Video Feedback (brain-response scoring)",
+      "Auto-feedback via Discord & Slack",
     ];
-    for (const name of proGated) {
+    for (const name of softwareRows) {
       const row = PLAN_FEATURES.find((f) => f.name === name);
       expect(row, `missing row: ${name}`).toBeDefined();
-      expect(row!.lite).toBe(false);
+      expect(row!.lite, name).toBe(true);
+    }
+  });
+
+  it("the two genuine LITE exclusions stay excluded", () => {
+    // The other half of the ruling, and the half that costs real money if it
+    // ever loosens. Boosted is a PERSON warming accounts up and posting by
+    // hand; credits are what editing (4) and premium posting (0.5/platform)
+    // spend, and LITE is outside the credit system entirely.
+    for (const name of PLAN_FEATURES.map((f) => f.name)) {
+      if (name.startsWith("Boosted campaigns")) {
+        expect(PLAN_FEATURES.find((f) => f.name === name)!.lite).toBe(false);
+      }
+      if (name.startsWith("Credits for")) {
+        expect(PLAN_FEATURES.find((f) => f.name === name)!.lite).toBe(false);
+      }
     }
   });
 });

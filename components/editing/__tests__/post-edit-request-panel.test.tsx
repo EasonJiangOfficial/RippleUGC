@@ -117,15 +117,40 @@ describe("the PRO gate did not move when the feature moved", () => {
     expect(screen.getByTestId("post-edit-request-plan-gate")).toBeTruthy();
     expect(screen.queryByTestId("post-edit-request-open")).toBeNull();
     expect(screen.queryByTestId("post-edit-request-composer")).toBeNull();
+    // 2026-08-15 — NEW: the real (enabled) entry point is still withheld, but
+    // it is no longer hidden outright either. A disabled twin renders beneath
+    // the refusal notice so the creator sees the control the copy describes,
+    // instead of only reading about a feature with nothing on screen for it.
+    const locked = screen.getByTestId("post-edit-request-open-locked");
+    expect(locked).toBeTruthy();
+    expect((locked as HTMLButtonElement).disabled).toBe(true);
   });
 
-  it("⚠️ Q8: an ineligible, non-metered plan sees NO credit figure anywhere", () => {
+  it("⚠️ Q8, INVERTED 2026-08-15: an ineligible plan now sees the PRICE named, on purpose", () => {
+    // ═══ WHY THIS FLIPPED ═════════════════════════════════════════════════
+    // This test used to assert the opposite: LITE is not short of credits, it
+    // is not metered on them at all, so naming a figure would be a lie about a
+    // product it does not have — so the panel said only "Editor requests are
+    // on Pro and Max" and nothing numeric.
+    //
+    // Owner, 2026-08-15: "make sure lite auto-editing in any of the flows is
+    // greyed out and shows that they need to upgrade and allows them to skip
+    // it." The panel's refusal copy (components/editing/PostEditRequestPanel.tsx)
+    // changed to state the PRICE of an edit and that the plan carries no
+    // credits to pay it with — "Having an editor cut this costs 4 credits,
+    // and your plan doesn't include credits. Planning and posting this video
+    // yourself carries on as normal." That is a credit figure, deliberately:
+    // a creator told only "Pro and Max" learns a tier name; one told "4
+    // credits, and your plan has none" learns what they would be buying. The
+    // old "no credit anywhere" contract would now catch the FIX as a bug.
     const { container } = renderPanel({ gate: LITE });
 
-    // Not "no balance" — no PRICE, no BALANCE, no upsell. LITE is not short of
-    // credits; it is not metered on them, and quoting one would be a lie about
-    // a product they do not have.
-    expect(container.textContent).not.toMatch(/credit/i);
+    expect(container.textContent).toMatch(/4 credits/);
+    expect(container.textContent).toMatch(/your plan doesn't include credits/i);
+    // What is still true, and still worth pinning: no upsell inviting a
+    // top-up, because LITE cannot buy a partial credit balance — the only way
+    // out is a plan change, which the "See plans" link (asserted elsewhere)
+    // already offers.
     expect(container.textContent).not.toMatch(/top-up/i);
   });
 

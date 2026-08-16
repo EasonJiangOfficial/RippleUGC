@@ -2,7 +2,7 @@
  * Worker-seam test: the drive-watch poller SURVIVES an owner's plan lapse (#78).
  *
  * The bug: `processDriveWatchFolder` gated the owner's plan only at watch
- * CREATION (requireProUser in the route). The poller re-checked NOTHING, so a
+ * CREATION (requireSoftwareFeatureUser in the route). The poller re-checked NOTHING, so a
  * folder provisioned during a trial kept auto-importing FOREVER once the trial
  * lapsed. The fix adds a FAIL-CLOSED owner-EFFECTIVE-plan re-check at the very
  * top of processDriveWatchFolder, backed by the pure `evaluateDriveWatchPlan`

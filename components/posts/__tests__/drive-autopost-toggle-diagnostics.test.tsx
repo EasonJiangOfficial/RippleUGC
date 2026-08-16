@@ -178,11 +178,19 @@ function wireFetch(config: ReturnType<typeof watchConfig> | null) {
       // A genuinely paying Pro/Max account (never trialing) — real
       // isProTierFeatureEligible would admit it. See DriveAutoPostSettings'
       // 2026-08-14 move off `isPro || trial.isTrialing` to proFeaturesAvailable.
+      //
+      // 2026-08-15: and then a SECOND move, off `proFeaturesAvailable` onto
+      // `softwareFeaturesAvailable` — Drive auto-post became a feature LITE
+      // also gets (owner: "give LITE everything except boosted"), so the
+      // component's `isPro` local now reads the software-feature field.
+      // Without it here, the panel renders read-only and every Resume/Pause
+      // button this suite clicks would not exist to click.
       return jsonRes(200, {
         isPro: true,
         isUltra: false,
         trial: { isTrialing: false },
         proFeaturesAvailable: true,
+        softwareFeaturesAvailable: true,
       });
     }
     if (url === "/api/campaigns") return jsonRes(200, CAMPAIGNS);

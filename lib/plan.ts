@@ -33,8 +33,11 @@ import {
   isMaxTierPlan,
   isProTierFeatureEligible,
   isProTierPlan,
+  isSoftwareFeatureEligible,
+  isSoftwareFeaturePlan,
   MAX_TIER_PLANS,
   PRO_TIER_PLANS,
+  SOFTWARE_FEATURE_PLANS,
 } from "@/lib/plan-entitlement";
 import { prisma } from "@/lib/prisma";
 import { requireSession } from "@/lib/session";
@@ -195,8 +198,11 @@ export {
   isMaxTierPlan,
   isProTierFeatureEligible,
   isProTierPlan,
+  isSoftwareFeatureEligible,
+  isSoftwareFeaturePlan,
   MAX_TIER_PLANS,
   PRO_TIER_PLANS,
+  SOFTWARE_FEATURE_PLANS,
 };
 export type { EffectivePlanUser };
 
@@ -945,6 +951,27 @@ export async function requireProUser(): Promise<{
 }
 
 /**
+ * The route guard for a SOFTWARE feature — every sold tier, LITE included.
+ *
+ * ⚠️ THIS, NOT `requireProUser`, IS THE DEFAULT FOR A NEW FEATURE GATE
+ * (owner, 2026-08-15: *"give LITE everything except boosted"*). Reach for
+ * `requireProUser` only when the thing behind the gate is a HUMAN doing work
+ * (the VA seats) — and for anything credit-metered reach for neither, because
+ * `debitCredits` already refuses an account with no balance and LITE is outside
+ * the credit system altogether (lib/credits/plans.ts).
+ *
+ * Inherits `requirePlanAccess`'s trial-funded denial unchanged, so a free trial
+ * gains nothing from LITE's widened access — see
+ * `isSoftwareFeatureEligible` (lib/plan-entitlement.ts).
+ */
+export async function requireSoftwareFeatureUser(): Promise<{
+  userId: string | null;
+  error: NextResponse | null;
+}> {
+  return requirePlanAccess(SOFTWARE_FEATURE_PLANS, "paid-plan");
+}
+
+/**
  * ⚠️ TOMBSTONE — NO FEATURE GATE MAY CALL THIS (2026-08).
  *
  * As of the PRO/MAX feature-parity pass this has ZERO non-test callers, and
@@ -1156,12 +1183,27 @@ export async function getPlanStatus(userId: string) {
   // apart in the first place (a trial-funded user saw an active control that
   // the server's `isProTierFeatureEligible` (lib/plan-entitlement.ts) then
   // refused). Same predicate the server route guards use, computed once here.
-  const proFeaturesAvailable = isProTierFeatureEligible({
+  const entitlementUser = {
     plan: user.plan,
     trialEndsAt: user.trialEndsAt,
     stripeSubscriptionId: user.stripeSubscriptionId,
     trialDecisionMade: user.trialDecisionMade,
-  });
+  };
+  const proFeaturesAvailable = isProTierFeatureEligible(entitlementUser);
+
+  // ⚠️ NEW 2026-08-15 — AND IT IS THE FIELD ALMOST EVERY CLIENT GATE NOW WANTS.
+  // `proFeaturesAvailable` above narrowed to what is genuinely PRO+: the VA
+  // seats. The SOFTWARE feature set — inspiration library + scraper, research
+  // agent, AI Video Feedback, Drive batch import, Discord/Slack auto-feedback,
+  // daily view refreshes — is available on every SOLD tier including LITE
+  // (owner, 2026-08-15: "give LITE everything except boosted"), so a client
+  // surface gating one of THOSE must read this field or it will grey a control
+  // out for a paying LITE creator whom the server would happily serve.
+  //
+  // It keeps the trial exclusion byte-for-byte: `isSoftwareFeatureEligible`
+  // refuses a trial-funded account exactly as `isProTierFeatureEligible` does,
+  // so the two fields differ on exactly one cohort — a paying LITE subscriber.
+  const softwareFeaturesAvailable = isSoftwareFeatureEligible(entitlementUser);
 
   const creditMetered = isCreditMeteredUser({ ...user, plan });
 
@@ -1178,6 +1220,7 @@ export async function getPlanStatus(userId: string) {
     isPro,
     isMax,
     proFeaturesAvailable,
+    softwareFeaturesAvailable,
     isVaManaged,
     isAdmin,
     // THE gate the UI must read to decide credit-balance vs. legacy daily-quota
@@ -1292,6 +1335,12 @@ export function impersonationViewPlanStatus() {
     // PRO/MAX feature exactly like the real MAX branch of
     // isProTierFeatureEligible would for a genuinely paying account.
     proFeaturesAvailable: true,
+    // Same reasoning, and `true` for the same reason: a MAX-level render that
+    // is not trial-funded passes `isSoftwareFeatureEligible` too. Present so a
+    // client gate that reads the SOFTWARE field (most of them, since
+    // 2026-08-15) does not silently see `undefined` and grey itself out inside
+    // a view-as session.
+    softwareFeaturesAvailable: true,
     // MAX is credit-metered (lib/credits/plans.ts) — kept consistent with the
     // real getPlanStatus field rather than hand-picking `true`, so a future
     // change to which plans meter credits can't silently diverge here.

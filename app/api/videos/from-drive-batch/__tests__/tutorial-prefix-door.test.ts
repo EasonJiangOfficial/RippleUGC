@@ -15,11 +15,11 @@ import { describe, it, expect, beforeEach, vi } from "vitest";
 import { NextRequest } from "next/server";
 
 const planMocks = vi.hoisted(() => ({
-  requireProUser: vi.fn(async () => ({ userId: "creator-1", error: null })),
+  requireSoftwareFeatureUser: vi.fn(async () => ({ userId: "creator-1", error: null })),
 }));
 vi.mock("@/lib/plan", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/plan")>()),
-  requireProUser: planMocks.requireProUser,
+  requireSoftwareFeatureUser: planMocks.requireSoftwareFeatureUser,
 }));
 
 const rateLimitMock = vi.hoisted(() => vi.fn());
@@ -47,7 +47,7 @@ function req(description: string) {
 }
 
 beforeEach(() => {
-  planMocks.requireProUser.mockResolvedValue({ userId: "creator-1", error: null });
+  planMocks.requireSoftwareFeatureUser.mockResolvedValue({ userId: "creator-1", error: null });
   rateLimitMock.mockResolvedValue({ allowed: true });
 });
 

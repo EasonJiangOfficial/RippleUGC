@@ -107,6 +107,10 @@ const fetchMock = vi.fn((url: RequestInfo | URL) => {
           trialUser: false,
           trial: { isTrialing: false, trialExpired: false, daysLeft: 0 },
           proFeaturesAvailable: false,
+          // 2026-08-15: see the note on the PRO override below — the
+          // sidebar's `proOnly` filter now reads this field, not
+          // `proFeaturesAvailable`. FREE gets neither.
+          softwareFeaturesAvailable: false,
         }),
     });
   }
@@ -218,6 +222,11 @@ describe("Sidebar · Referrals lives in the account dropdown, not the nav", () =
               // A genuinely paying PRO fixture (never trialing) — real
               // isProTierFeatureEligible would admit it.
               proFeaturesAvailable: true,
+              // 2026-08-15: Inspiration's `proOnly` nav filter now reads
+              // `hasSoftwareFeatureAccess` (`softwareFeaturesAvailable`), not
+              // `proFeaturesAvailable` — without this the Inspiration link
+              // this test waits for would never render.
+              softwareFeaturesAvailable: true,
             }),
         });
       }

@@ -28,7 +28,7 @@
  * session-self-scoped: its handler derives the acting user from the SESSION
  * (`requireSession().userId`, the session-first `resolveActingUserId` — which only
  * widens to a signed, org-matched, DB-validated "View as" cookie, never a
- * body/query id — `requireProUser`, or `requireSapientAccess`, both session-plan
+ * body/query id — `requireSoftwareFeatureUser`, or `requireSapientAccess`, both session-plan
  * gates) and keys every read/write on that user id (ownership `where: { …, userId }`
  * or a membership check), NEVER on brand/org/other-user context. The three
  * brand-authority routes above, `requireBrandSession`/`requireOrgSession`/
@@ -145,7 +145,7 @@ export const CREATOR_SELF_SCOPED_API_ROUTES = [
   "/api/finances",
   "/api/finances/post-payment",
 
-  // ── /api/videos — the creator's uploads; requireSession/requireProUser;
+  // ── /api/videos — the creator's uploads; requireSession/requireSoftwareFeatureUser;
   //    /serve enforces `path.startsWith(`${userId}/`)` ───────────────────────
   "/api/videos",
   "/api/videos/[id]/stream",
@@ -188,7 +188,7 @@ export const CREATOR_SELF_SCOPED_API_ROUTES = [
   // ── /api/targets — [id] PATCH ownership-checked via scheduledPost.userId ─────
   "/api/targets/[id]",
 
-  // ── /api/drive — folders; requireProUser (session plan gate), userId-scoped ──
+  // ── /api/drive — folders; requireSoftwareFeatureUser (session plan gate), userId-scoped ──
   "/api/drive/folders",
 
   // ── /api/sapient — requireSapientAccess wraps requireSession, creator's own ──

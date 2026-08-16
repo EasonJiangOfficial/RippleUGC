@@ -545,21 +545,81 @@ describe("⛳ the auto-edit toggle is on SCREEN ①, where the flow forks", () =
     expect(screen.getByRole("button", { name: /Plan 3 videos/i })).toBeEnabled();
   });
 
-  it("⛳ hides the toggle entirely while the gate is unknown — fail closed", () => {
+  /**
+   * ⚠️ THE TWO TESTS BELOW ARE INVERTED, NOT DELETED. They used to assert
+   * `queryByTestId("batch-auto-edit-block")` was NULL — the toggle was OMITTED
+   * whenever `evaluateBatchEditAssign` answered `offered: false`, so a creator
+   * whose plan has no editing saw no control, no reason and no upgrade path.
+   * That is the surface that most violated the owner's 2026-08-15 ruling:
+   * *"make sure lite auto-editing in any of the flows is greyed out and shows
+   * that they need to upgrade and allows them to skip it"*. Disabled now, with
+   * the reason from `BatchEditUnavailable.detail`.
+   */
+  it("⛳ DISABLES the toggle while the gate is unknown — fail closed, not hidden", async () => {
+    const user = userEvent.setup();
     renderPanel({ editGate: null, autoEditGate: OPEN_DISCORD });
-    expect(screen.queryByTestId("batch-auto-edit-block")).toBeNull();
+    const box = screen.getByTestId("batch-auto-edit-toggle") as HTMLInputElement;
+    expect(box).toBeDisabled();
+    expect(box.checked).toBe(false);
+    // A fetch in flight is not an entitlement, so it earns NO upgrade link —
+    // selling a plan to someone whose plan may be fine is the wrong exit.
+    expect(screen.queryByTestId("batch-auto-edit-upgrade")).toBeNull();
+    expect(screen.getByTestId("batch-auto-edit-locked")).toHaveTextContent(
+      /Checking whether your plan includes editing/i,
+    );
     // …and the plain batch still works. An unknown editor gate must not take
     // the free flow down with it.
     expect(screen.getByTestId("batch-file-input")).toBeInTheDocument();
+    await stageAndContinue(user, 3);
+    expect(screen.getByRole("button", { name: /Plan 3 videos/i })).toBeEnabled();
   });
 
-  it("hides it on a plan that is not eligible (Q8 — no credit words for LITE)", () => {
+  it("⛳ LITE: disabled, told WHY in credit words, and given a plan to choose", () => {
     renderPanel({
-      editGate: editGate({ planEligible: false }),
+      editGate: editGate({ planEligible: false, creditMetered: false, balanceCredits: 0 }),
       autoEditGate: OPEN_DISCORD,
     });
-    expect(screen.queryByTestId("batch-auto-edit-block")).toBeNull();
-    expect(screen.getByTestId("batch-file-input")).toBeInTheDocument();
+    const box = screen.getByTestId("batch-auto-edit-toggle") as HTMLInputElement;
+    expect(box).toBeDisabled();
+    expect(box.checked).toBe(false);
+    // The reason is TEXT ON THE PAGE, never a tooltip — a hover explanation does
+    // not exist on a phone.
+    const locked = screen.getByTestId("batch-auto-edit-locked");
+    expect(locked).toHaveTextContent(
+      new RegExp(`costs ${EDIT_CREDITS} credits each, and your plan doesn't include credits`, "i"),
+    );
+    expect(locked.querySelector("[title]")).toBeNull();
+    const link = screen.getByTestId("batch-auto-edit-upgrade");
+    expect(link).toHaveAttribute("href", "/pricing");
+    expect(link).toHaveTextContent("Choose a plan");
+  });
+
+  it("⛳ THE SKIP PATH: a LITE creator can plan the whole batch without an editor", async () => {
+    // The dead end this rules out: a disabled control that also blocks the next
+    // screen. `BatchPlanPanel` forces `autoEdit` false when the offer is closed,
+    // so `onNext` routes straight to the plan screen exactly as it always did.
+    const user = userEvent.setup();
+    renderPanel({
+      editGate: editGate({ planEligible: false, creditMetered: false, balanceCredits: 0 }),
+      autoEditGate: OPEN_DISCORD,
+    });
+    await stageAndContinue(user, 3);
+    // No organiser was inserted, and the run button is live.
+    expect(screen.queryByTestId("batch-organise")).toBeNull();
+    expect(screen.getByRole("button", { name: /Plan 3 videos/i })).toBeEnabled();
+    // …and not one credit word about a product they are not buying.
+    expect(screen.queryByTestId("batch-edit-cost")).toBeNull();
+    expect(screen.queryByTestId("batch-edit-blocked")).toBeNull();
+  });
+
+  it("REGRESSION GUARD: an eligible plan still gets a LIVE toggle", async () => {
+    const user = userEvent.setup();
+    renderPanel({ editGate: editGate(), autoEditGate: OPEN_DISCORD });
+    const box = screen.getByTestId("batch-auto-edit-toggle") as HTMLInputElement;
+    expect(box).toBeEnabled();
+    expect(screen.queryByTestId("batch-auto-edit-locked")).toBeNull();
+    await user.click(box);
+    expect((screen.getByTestId("batch-auto-edit-toggle") as HTMLInputElement).checked).toBe(true);
   });
 });
 
@@ -833,8 +893,15 @@ describe("⛳ a closed Discord gate shows the SHARED notice, not a new sentence"
     expect(notice).toHaveAttribute("data-reason", "not_in_guild");
     // The server's own sentence, verbatim.
     expect(notice).toHaveTextContent(/Ripple Discord/);
-    // No toggle — a control that cannot be honoured is worse than none.
-    expect(screen.queryByTestId("batch-auto-edit-toggle")).toBeNull();
+    // ⚠️ INVERTED 2026-08-15. This used to read "No toggle — a control that
+    // cannot be honoured is worse than none". The owner overruled that: the
+    // toggle is DISABLED, not gone. The Discord notice above is the reason, so
+    // the block prints NO second sentence of its own — one dead control, one
+    // explanation.
+    const box = screen.getByTestId("batch-auto-edit-toggle") as HTMLInputElement;
+    expect(box).toBeDisabled();
+    expect(box.checked).toBe(false);
+    expect(screen.queryByTestId("batch-auto-edit-locked")).toBeNull();
     // …and the plain batch is NOT blocked by it.
     await stageAndContinue(user, 3);
     expect(screen.getByRole("button", { name: /Plan 3 videos/i })).toBeEnabled();

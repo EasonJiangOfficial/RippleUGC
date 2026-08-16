@@ -61,25 +61,26 @@ in 2026-08 but still read ❌ here.
 |---|---|---|---|---|---|
 | Campaigns | 1 | unlimited | unlimited | unlimited | unlimited |
 | API posts / day¹ (credit-free) | 3 | 40 | 60 | 100 | unlimited |
-| View refreshes / day | **0** | **0** | 3 | 5 | unlimited |
+| View refreshes / day | **0** | **1**⁸ | 3 | 5 | unlimited |
 | Credits / month (premium rail + editing) | ❌ | **❌**⁴ | 90 | 190 | ❌ |
 | Boosted campaigns included | 0 | 0 | 1 | 3 | 0 |
 | Planner runway (open slots / campaign)⁷ | 30 | 30 | 30 | **120** | 120 |
-| Inspiration page | ❌ | ❌ | ✅ | ✅ | ✅ |
-| Research agent (Inspiration "AI Ask") | ❌ | ❌ | ✅³ | ✅ | ✅ |
-| Inspiration scraper / search / trending | ❌ | ❌ | ✅ | ✅ | ✅ |
-| Google Drive batch import | ❌ | ❌ | ✅ | ✅ | ✅ |
-| Discord/Slack auto-feedback | ❌ | ❌ | ✅³ | ✅ | ✅ |
-| AI Video Feedback (Sapient) | ❌ | ❌ | ✅³ | ✅ | ✅ |
+| Inspiration page | ❌ | ✅⁸ | ✅ | ✅ | ✅ |
+| Research agent (Inspiration "AI Ask") | ❌ | ✅⁸ | ✅³ | ✅ | ✅ |
+| Inspiration scraper / search / trending | ❌ | ✅⁸ | ✅ | ✅ | ✅ |
+| Google Drive batch import | ❌ | ✅⁸ | ✅ | ✅ | ✅ |
+| Discord/Slack auto-feedback | ❌ | ✅⁸ | ✅³ | ✅ | ✅ |
+| AI Video Feedback (Sapient) | ❌ | ✅⁸ | ✅³ | ✅ | ✅ |
 | Creator portfolio website | ✅ | ✅ | ✅ | ✅ | ✅ |
-| Editing marketplace (`EditRequest`) | ❌ | ❌ | ✅ | ✅ | ❌ |
+| Editing marketplace (`EditRequest`) | ❌ | ❌⁹ | ✅ | ✅ | ❌ |
 | Premium (phone-farm) rail reachable? | ❌ | ❌ | ✅ opt-in | ✅ opt-in | ❌ |
 
 ✅ **LITE's caps are NO LONGER PROVISIONAL.** Owner, 2026-08-08, verbatim: *"for
 lite keep it at 40 posts a day on api posting for pro do 60 and for max do
 100"*. `LITE_LIMITS_ARE_PROVISIONAL` is `false`. The one field on that row still
-without an owner number is `refreshesPerDay` (0) — a provider-cost decision, and
-flagged individually in the per-field notes in `lib/plan-features.ts`.
+without an owner number is `refreshesPerDay` — raised from 0 to **1** on
+2026-08-15 (see footnote ⁸), still an agent-chosen provider-cost decision and
+still flagged individually in the per-field notes in `lib/plan-features.ts`.
 
 ⚠️ **THE AUTO-WARMUP ROW IS GONE, NOT MOVED.** `PLAN_LIMITS[plan].warmupsPerDay`
 was deleted from `PlanLimit` on 2026-08-08 along with the in-app warmup product
@@ -114,6 +115,55 @@ that way.
 zero balance. `isCreditMeteredPlan("LITE")` is false and
 `monthlyCreditAllotment("LITE")` returns `null`, never `0`.
 
+⁸ ⬅️ **THE 2026-08-15 LITE UNLOCK, AND THE RULE BEHIND IT.** Owner, verbatim:
+*"make sure the lite plan has the inspiration library and basically all the
+features unlocked except the boosted campaigns and posting"*; asked whether that
+covered the AI features that cost real money per use, *"Yes — give LITE
+everything except boosted"*; asked whether LITE may request an edit given
+editing costs 4 credits and LITE can never hold credits, *"No — credit-metered
+things stay PRO+."*
+
+**The line is SOFTWARE vs CREDIT-METERED SERVICE.** Software features are on
+every sold tier. Credit-metered ones (editing, premium posting) are unreachable
+for LITE not because a gate refuses them but because LITE has no credit balance
+at all. Human fulfilment (boosted campaigns, the VA seats) stays PRO+ on the
+owner's own basis for excluding boosted — it is a person doing work.
+
+Mechanically this did **not** widen `PRO_TIER_PLANS`. A new tier set and a new
+pair of predicates were added beside it — `SOFTWARE_FEATURE_PLANS`,
+`isSoftwareFeaturePlan`, `isSoftwareFeatureEligible` (`lib/plan-entitlement.ts`)
+— plus the route guard `requireSoftwareFeatureUser()` (`lib/plan.ts`). Widening
+the shared PRO helper would have silently unlocked the VA seats along with
+everything else. `lib/__tests__/lite-matrix-matches-gates.test.ts` scans the
+route sources and fails the build if this table's claims and the shipped guards
+disagree in either direction.
+
+**The trial is unaffected.** `isSoftwareFeatureEligible` refuses a trial-funded
+account exactly as `isProTierFeatureEligible` does, so the free trial gains
+nothing here — it remains the five videos with auto-posting, auto-warmup and
+auto-editing (owner, 2026-08-14).
+
+**LITE's view-refresh cap (1/day) is enforced from `PLAN_LIMITS.LITE.refreshesPerDay`,
+not from SiteSettings.** PRO/MAX read `maxProRefreshes`/`maxMaxRefreshes` so an
+operator can tune them live; there is no `maxLiteRefreshes` column and adding one
+is a schema change. The constant is therefore both the marketed and the enforced
+number. 1/3/5 keeps the ladder intact — refresh is the one unlocked feature with
+a real per-use provider cost (metered RapidAPI budget, guards fail open), so the
+entry tier gets the smallest non-zero step rather than parity.
+
+⁹ **Editing stays ❌ for LITE — but it is now SHOWN, not hidden (2026-08-15).**
+Owner: *"make sure lite auto-editing in any of the flows is greyed out and shows
+that they need to upgrade and allows them to skip it"*. This REVERSES the
+2026-08-08 instruction that produced `EDITING_SURFACE_HIDDEN_PLANS = ["LITE"]`
+(`lib/editor/editing-surface.ts`), which is now an empty list. In every flow that
+offers auto-editing — the composer's `assets` step, the planner-row slideout, the
+batch/bulk plan flow and the `/auto-edit` page — LITE now sees the control
+present and DISABLED, with the reason in plain words (an edit costs
+`EDIT_REQUEST_CREDIT_COST` credits and the plan includes none), an upgrade link,
+and a working way to skip and finish the flow. `isEditRequestEligiblePlan`
+(PRO/MAX/ADMIN) is untouched and `POST /api/editing/requests` still 403s LITE —
+only the PRESENTATION changed.
+
 ⁵ *(footnote retired — it recorded ULTRA's metering status.)*
 
 ⁶ *(footnote retired — superseded by the TWO RAILS block at the top. Spec Q4's
@@ -139,17 +189,17 @@ the same posts/day cap as every other platform.
 ## Gating method by feature
 | Feature | Route(s) | Gate |
 |---|---|---|
-| Inspiration page + scraper/search/trending/niches | `/api/inspiration/*` (except ask) | `requireProUser()` → PRO\|MAX\|ADMIN\|trial |
-| **Research agent (AI Ask)** | `/api/inspiration/ask` (+ `[id]`) | ⬅️ **`requireProUser()` since 2026-08 → PRO\|MAX\|ADMIN\|trial.** It was `requireMaxUser()`; see footnote ³ |
+| Inspiration page + scraper/search/trending/niches | `/api/inspiration/*` (except ask) | ⬅️ **`requireSoftwareFeatureUser()` since 2026-08-15 → LITE\|PRO\|MAX\|ADMIN, trial EXCLUDED.** See footnote ⁸ |
+| **Research agent (AI Ask)** | `/api/inspiration/ask` (+ `[id]`) | ⬅️ **`requireSoftwareFeatureUser()` since 2026-08-15 → LITE\|PRO\|MAX\|ADMIN, trial EXCLUDED.** It was `requireMaxUser()`, then `requireProUser()`; see footnotes ³ and ⁸ |
 | Campaign create | `canCreateCampaign()` | ⬅️ per-plan campaign cap — **`Infinity` on every SOLD tier since 2026-08-08**, so only FREE (cap 1, the lapsed-trial state) is still gated. Counts only **non-archived**, non-joined campaigns |
 | Post create | `canCreatePost()` | ⬅️ per-plan **API** posts/day cap (free 3, lite 40, pro 60, max 100), counted per video. Not credit-metered on any tier |
 | Premium (phone-farm) post | `resolvePublishRouting()` (`lib/plan/publish-routing.ts`) + `lib/scheduling/hooks.ts` | PRO/MAX only AND opt-in per post; debits 2 credits (`PREMIUM_POST`) |
 | Planner runway | `ensureDailyRows()` | `plannerRunwayRows(effectivePlan(owner))` — MAX/ADMIN 120, every other tier 30 |
-| View refreshes | `app/api/dashboard`, `app/api/campaigns/[id]/refresh-views`, `lib/refresh-cap.ts` | per-plan refresh cap (free/lite **0**, pro 3, max 5). **The bypass is `User.adminRole === "ADMIN"`, NOT `plan === "ADMIN"`** — the old plan-shaped check silently never fired (`lib/refresh-cap.ts:48-58`). Both refresh entry points hardcode a `MAX / PRO / else-0` ladder, so **every tier outside that ladder — including LITE — lands on 0.** ⚠️ This spends metered RapidAPI provider budget, so MAX's +2/day is a REAL cost, not a free differentiator |
-| **Google Drive batch import** | `/api/videos/from-drive-batch`, `/api/videos/from-drive-folder`, `/api/drive/folders`, `/api/oauth/google-drive`, `POST /api/campaigns/[id]/drive-watch` | **`requireProUser()`** (hardened — these were session-only before; the UI greyed the Drive section but the API was a Free-user bypass) |
+| View refreshes | `app/api/dashboard`, `app/api/campaigns/[id]/refresh-views`, `lib/refresh-cap.ts` | per-plan refresh cap (free **0**, ⬅️ **lite 1 since 2026-08-15**, pro 3, max 5). **The bypass is `User.adminRole === "ADMIN"`, NOT `plan === "ADMIN"`** — the old plan-shaped check silently never fired (`lib/refresh-cap.ts:48-58`). Both entry points now run a `MAX / PRO / LITE / else-0` ladder; PRO and MAX read SiteSettings, **LITE reads `PLAN_LIMITS.LITE.refreshesPerDay` directly** (no `maxLiteRefreshes` column exists), so any tier outside the ladder still lands on 0. ⚠️ This spends metered RapidAPI provider budget, so every step up is a REAL cost, not a free differentiator — which is why LITE got 1 and not 3 (footnote ⁸) |
+| **Google Drive batch import** | `/api/videos/from-drive-batch`, `/api/videos/from-drive-folder`, `/api/drive/folders`, `/api/oauth/google-drive`, `POST /api/campaigns/[id]/drive-watch` | ⬅️ **`requireSoftwareFeatureUser()` since 2026-08-15** (was `requireProUser()`). The worker's per-tick owner re-check (`lib/drive/plan-gate.ts`) moved to `isSoftwareFeaturePlan` in the SAME commit — move one without the other and the poller pauses a folder the route just created |
 | Single Drive URL (per-post source) | `/api/videos/from-drive` | session-only — equivalent to uploading one video; NOT the Pro batch feature |
-| Reference video (Inspiration picker) | `/api/posts/[id]/reference-video` (+ `/from-url`) | `requireProUser()` |
-| Inspiration page (server) | `app/inspiration/page.tsx` | client-greyed preview for Free; every `/api/inspiration/*` is `requireProUser()`/`requireMaxUser()` (API is the real gate) |
+| Reference video (Inspiration picker) | `/api/posts/[id]/reference-video` (+ `/from-url`) | `requireSoftwareFeatureUser()` (2026-08-15; was `requireProUser()`) |
+| Inspiration page (server) | `app/inspiration/page.tsx` | client-greyed preview for FREE and trial-funded only; every `/api/inspiration/*` is `requireSoftwareFeatureUser()` (API is the real gate). The client reads `softwareFeaturesAvailable` off `GET /api/user/plan`, never a re-derived tier check |
 
 ## Downgrade reconcile (soft archive) — forced choose-what-to-keep
 When a creator's EFFECTIVE plan drops below their ACTIVE campaign count (a
@@ -200,7 +250,9 @@ campaigns than the new cap allows. Resolution (see `lib/campaign-archive.ts`):
   silently demoting a paying subscriber.
 
 ## How to Gate
-- **PRO+MAX (paid):** API `requireProUser()`, page `redirectIfNotPro()`.
+- **PRO+MAX (paid):** API `requireProUser()`, page `redirectIfNotPro()`. ⚠️ Since
+  2026-08-15 this set gates only what LITE genuinely cannot have — the VA seats.
+  Software features use `requireSoftwareFeatureUser()`; see footnote ⁸.
   Tier set: `PRO_TIER_PLANS` = **PRO, MAX, ADMIN** (ULTRA was removed with the
   tier — the doc previously still listed it). **LITE and FREE are NOT in it** —
   LITE is denied every Pro feature.

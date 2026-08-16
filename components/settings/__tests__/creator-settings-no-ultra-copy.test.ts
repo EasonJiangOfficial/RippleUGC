@@ -66,10 +66,18 @@ describe("CreatorSettingsSections has no user-facing Ultra tier copy", () => {
    *   · the billing button is NOT narrowed away from a MAX subscriber.
    * Only the PREDICATE moved — from a raw column to the server's answer.
    */
-  it("the 'full access' branch keys on proFeaturesAvailable, not a raw plan", () => {
+  it("the 'full access' branch keys on softwareFeaturesAvailable, not a raw plan", () => {
+    // ═══ RE-POINTED 2026-08-15, NOT WEAKENED ═══════════════════════════════
+    // This assertion pinned `proFeaturesAvailable` as the predicate driving
+    // "full access" until the owner ruled LITE gets every SOFTWARE feature
+    // ("give LITE everything except boosted") and `proFeaturesAvailable`
+    // narrowed to gate only the VA-seat entitlement. The component moved onto
+    // the new `softwareFeaturesAvailable` field for this branch — a raw-plan
+    // comparison is still the defect the surrounding tests guard against, so
+    // this regex just follows the predicate to where it actually lives now.
     expect(source).toContain("You have full access to all features.");
     expect(source).toMatch(
-      /proFeaturesAvailable\s*\n?\s*\?\s*"You have full access to all features\."/,
+      /softwareFeaturesAvailable\s*\n?\s*\?\s*"You have full access to all features\."/,
     );
     // The fallback still exists, so the match above is a real branch choice
     // rather than the only string in the file. Its wording changed with the
@@ -79,6 +87,13 @@ describe("CreatorSettingsSections has no user-facing Ultra tier copy", () => {
     // …and a trial gets its OWN sentence rather than either of the two above:
     // it is neither full access nor a plain unentitled account.
     expect(source).toContain("Free trial:");
+    // 2026-08-15 — NEW: LITE gets its OWN sentence too, distinct from both
+    // "full access" (it does not have boosted/editing) and the trial copy
+    // above (it is not trialing, it is paying). A LITE payer landing on
+    // either neighboring branch would be a silent regression of the ruling.
+    expect(source).toContain(
+      "Lite: every feature except boosted campaigns. Upgrade for credits to run editing and premium posting.",
+    );
   });
 
   it("no raw-plan comparison decides entitlement anywhere in this component", () => {

@@ -49,8 +49,8 @@ vi.mock("@/lib/rate-limit", () => ({
 
 vi.mock("@/lib/plan", () => ({
   canCreatePost: (...args: unknown[]) => canCreatePostMock(...args),
-  // Drive batch import is now Pro-gated server-side (requireProUser).
-  requireProUser: (...args: unknown[]) => requireProUserMock(...args),
+  // Drive batch import is now Pro-gated server-side (requireSoftwareFeatureUser).
+  requireSoftwareFeatureUser: (...args: unknown[]) => requireProUserMock(...args),
   // Used by the (transitively imported) Ultra VA warmup-reminder helper to
   // short-circuit on the creator's plan — PRO/FREE means no-op.
   EFFECTIVE_PLAN_SELECT: {
@@ -195,7 +195,7 @@ beforeEach(() => {
   enqueuePostReminderMock.mockResolvedValue(undefined);
   // Non-ULTRA creator: the awaited Ultra VA-reminder helper must no-op.
   // ADMIN, not PRO: this suite is about download integrity, storage cleanup and
-  // enqueue ordering, and ADMIN is a real `requireProUser`-passing tier that is
+  // enqueue ordering, and ADMIN is a real `requireSoftwareFeatureUser`-passing tier that is
   // NOT credit-metered (lib/credits/plans.ts) — so the schedule-time credit
   // debit returns before any balance read and cannot make these assertions
   // depend on a seeded balance. The charge itself is covered by
@@ -283,7 +283,7 @@ describe("POST /api/videos/from-drive-batch — download-integrity gate", () => 
 
 describe("POST /api/videos/from-drive-batch — Pro gate (paywall enforcement)", () => {
   it("rejects a Free user at the API even when the UI is bypassed", async () => {
-    // requireProUser returns a 403 for an over-tier (Free) caller. The route's
+    // requireSoftwareFeatureUser returns a 403 for an over-tier (Free) caller. The route's
     // FIRST guard must short-circuit before any download/upload/post happens —
     // this is the server-side enforcement of the marketed Pro-only feature.
     requireProUserMock.mockResolvedValue({

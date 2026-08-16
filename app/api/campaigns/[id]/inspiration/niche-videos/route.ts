@@ -31,7 +31,7 @@
  * manually-set creator niche (`hasManuallySetNiche`) is never touched.
  */
 import { NextRequest, NextResponse } from "next/server";
-import { requireProUser } from "@/lib/plan";
+import { requireSoftwareFeatureUser } from "@/lib/plan";
 import { resolveActingUserId } from "@/lib/community";
 import { sessionControlsCampaign } from "@/lib/community/session-scope";
 import { prisma } from "@/lib/prisma";
@@ -56,7 +56,7 @@ export async function GET(req: NextRequest, { params }: Params) {
   // behind Pro. Without this the niche tab would be a Pro bypass for the same
   // content. (The sibling campaign-inspiration GET is deliberately ungated: it
   // returns only the campaign's OWN scraped sources.)
-  const { error: planError } = await requireProUser();
+  const { error: planError } = await requireSoftwareFeatureUser();
   if (planError) return planError;
 
   const {

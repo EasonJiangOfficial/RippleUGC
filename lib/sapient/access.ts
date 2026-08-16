@@ -1,7 +1,7 @@
 /**
- * Gating + budget for Video Feedback. PRO-tier and above (PRO/MAX/ADMIN), with
- * a per-user monthly scan cap so COGS stays bounded (10 × $0.50 = $5/mo per
- * heavy user). The feature flag is the global kill-switch.
+ * Gating + budget for Video Feedback. EVERY SOLD TIER (LITE/PRO/MAX/ADMIN),
+ * with a per-user monthly scan cap so COGS stays bounded (10 × $0.50 = $5/mo
+ * per heavy user). The feature flag is the global kill-switch.
  *
  * ⚠️ 2026-08 — WIDENED FROM MAX-ONLY TO PRO-OR-ABOVE. Owner: "make sure the pro
  * and max plans have access to the same things now … all the features", on the
@@ -10,8 +10,20 @@
  * did NOT move with the gate: {@link SAPIENT_MONTHLY_SCAN_CAP} is per USER, not
  * per tier, so widening admission does not raise anyone's ceiling.
  *
- * FREE and LITE are still refused. LITE in particular must never reach this
- * surface — it is outside the credit system entirely (spec Q8).
+ * ⚠️ 2026-08-15 — WIDENED AGAIN, TO LITE. Owner, asked explicitly whether "all
+ * the features" included the AI ones that cost real money per use: *"Yes — give
+ * LITE everything except boosted."* This header used to say the opposite ("LITE
+ * must never reach this surface — it is outside the credit system"), and that
+ * reasoning is exactly what the ruling settles: Video Feedback is NOT
+ * credit-metered. It costs a provider call and is bounded by the per-user cap
+ * below, never by a credit balance, so "LITE holds no credits" was never an
+ * argument about this feature. What LITE still cannot reach is what genuinely
+ * SPENDS credits — editing and premium posting — and the ledger gates those,
+ * not this module.
+ *
+ * FREE is still refused, and so is a TRIAL-FUNDED account (see
+ * `isSoftwareFeatureEligible`, lib/plan-entitlement.ts). That is the half of
+ * this gate that must never loosen.
  */
 import { NextResponse } from "next/server";
 import { requireSession } from "@/lib/session";
@@ -23,7 +35,7 @@ import {
 } from "@/lib/plan";
 import { SAPIENT_FEEDBACK_ENABLED } from "@/lib/feature-flags";
 import type { Plan } from "@/lib/plan-features";
-import { isProTierFeatureEligible } from "@/lib/plan";
+import { isSoftwareFeatureEligible } from "@/lib/plan";
 
 /** Monthly scan cap by effective plan (ADMIN unlimited). */
 export const SAPIENT_MONTHLY_SCAN_CAP = 10;
@@ -70,19 +82,19 @@ export async function requireSapientAccess(): Promise<SapientAccess> {
   const plan = effectivePlan(user as EffectivePlanUser);
   const isAdmin = user.adminRole === "ADMIN";
 
-  // PRO and above (PRO | MAX | ADMIN) — see the plan-parity note in the module
-  // header. FREE and LITE are still denied, which is the half of this gate that
+  // Every SOLD tier (LITE | PRO | MAX | ADMIN) — see the 2026-08-15 note in the
+  // module header. FREE is still denied, which is the half of this gate that
   // must never loosen. (ULTRA was listed here as "above MAX" until spec Q17
   // deleted it; such a row now resolves to MAX and is admitted by the MAX entry
-  // of PRO_TIER_PLANS, which is the correct reason.)
+  // of the tier set, which is the correct reason.)
   //
-  // ⚠️ `isProTierFeatureEligible`, NOT `isProTierPlan(plan)` (2026-08-14). AI
-  // Video Feedback is not one of the trial's three capabilities (auto-posting,
-  // auto-warmup, auto-editing), so a trial-funded account resolving to MAX
-  // must still be refused here even though `plan` reads MAX. See
-  // lib/plan-entitlement.ts's docblock on isProTierFeatureEligible.
-  if (!isAdmin && !isProTierFeatureEligible(user as EffectivePlanUser)) {
-    return deny(403, "Video Feedback is a Pro and Max feature.", {
+  // ⚠️ A USER-LEVEL PREDICATE, NOT `isSoftwareFeaturePlan(plan)` (2026-08-14).
+  // AI Video Feedback is not one of the trial's three capabilities
+  // (auto-posting, auto-warmup, auto-editing), so a trial-funded account
+  // resolving to MAX must still be refused here even though `plan` reads MAX.
+  // See lib/plan-entitlement.ts's docblock on isSoftwareFeatureEligible.
+  if (!isAdmin && !isSoftwareFeatureEligible(user as EffectivePlanUser)) {
+    return deny(403, "Video Feedback needs a paid plan.", {
       upgrade: true,
     });
   }

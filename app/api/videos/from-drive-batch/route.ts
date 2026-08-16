@@ -15,7 +15,7 @@ import { createScheduledPostRow } from "@/lib/scheduling/create";
 import { isScheduleCreditsRefusedError } from "@/lib/scheduling/hooks";
 import { CREDIT_TX_OPTIONS } from "@/lib/credits/tx";
 import { enqueueScheduledPublish } from "@/lib/scheduling/enqueue";
-import { canCreatePost, requireProUser, effectivePlan, EFFECTIVE_PLAN_SELECT, type EffectivePlanUser } from "@/lib/plan";
+import { canCreatePost, requireSoftwareFeatureUser, effectivePlan, EFFECTIVE_PLAN_SELECT, type EffectivePlanUser } from "@/lib/plan";
 import { requireLinkedAccountCampaign } from "@/lib/posts/require-linked-account-campaign";
 import {
   MANAGED_CREATOR_SELECT,
@@ -161,8 +161,8 @@ export async function POST(req: NextRequest) {
   // Google Drive BATCH import is a Pro feature (Free ❌ per docs/maps/plan-gating.md).
   // The UI greys out the Drive section for Free users, but that's cosmetic —
   // this server gate is the real enforcement so a Free user can't POST here
-  // directly and bypass the paywall. requireProUser allows PRO|MAX|ADMIN|trial.
-  const { userId, error } = await requireProUser();
+  // directly and bypass the paywall. requireSoftwareFeatureUser allows PRO|MAX|ADMIN|trial.
+  const { userId, error } = await requireSoftwareFeatureUser();
   if (error) return error;
 
   // Anti-abuse only — NOT a content cap. The real per-video ceiling is the

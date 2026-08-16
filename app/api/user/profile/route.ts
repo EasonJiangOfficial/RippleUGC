@@ -11,7 +11,10 @@ import {
   effectivePlan,
   type EffectivePlanUser,
 } from "@/lib/plan";
-import { isProTierFeatureEligible } from "@/lib/plan-entitlement";
+import {
+  isProTierFeatureEligible,
+  isSoftwareFeatureEligible,
+} from "@/lib/plan-entitlement";
 import { V1_MIGRATION_NOTICE_SELECT } from "@/lib/plan/v1-migration-notice";
 import { z } from "zod";
 
@@ -299,6 +302,16 @@ export async function GET() {
      * predicate, one import, so the two endpoints cannot drift.
      */
     proFeaturesAvailable: isProTierFeatureEligible(user as EffectivePlanUser),
+    /**
+     * May this account use the SOFTWARE feature set (inspiration library +
+     * scraper, research agent, AI Video Feedback, Drive batch import,
+     * Discord/Slack auto-feedback, daily view refreshes)? Every SOLD tier
+     * including LITE — owner, 2026-08-15 — and still NOT a trial-funded
+     * account. Mirrors the field of the same name on `GET /api/user/plan`.
+     */
+    softwareFeaturesAvailable: isSoftwareFeatureEligible(
+      user as EffectivePlanUser,
+    ),
     /**
      * Is there a Stripe customer to open a portal for? `POST
      * /api/stripe/portal` 404s ("No billing account found") without one, so a

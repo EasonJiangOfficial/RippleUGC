@@ -552,7 +552,7 @@ export function InspirationSection({ campaignId, compact = false, onUseTranscrip
                   UI (codex FINAL F5). Signal: the inspiration GET's readOnly
                   flag (fail-closed tri-state above). Also hidden when
                   `canAddSource` is false — adding is server-gated on Pro
-                  (POST requireProUser); an account without it would 403. */}
+                  (POST requireSoftwareFeatureUser); an account without it would 403. */}
               {!readOnly && !canAddSource && (
                 <p className="text-xs text-themed/50">
                   Adding a tracked competitor needs Pro.{" "}

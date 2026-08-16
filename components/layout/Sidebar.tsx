@@ -232,7 +232,7 @@ const creatorCoreNavigation: CreatorNavItem[] = [
   // (app/editing/page.tsx). `/auto-edit` is the real page.
   //
   // ⚠️ DELIBERATELY NOT `proOnly`, AND THAT IS NOT AN OVERSIGHT. `proOnly` is
-  // filtered by `hasProFeatureAccess` (`proFeaturesAvailable`), which EXCLUDES
+  // filtered by `hasSoftwareFeatureAccess` (`softwareFeaturesAvailable`), which EXCLUDES
   // a trial-funded account — but auto-editing is one of the trial's three
   // promised capabilities and a trialing creator gets `TRIAL_FREE_EDITS` real
   // edits. Gating this item that way would hide the page from precisely the
@@ -365,10 +365,21 @@ interface PlanData {
   trialUser?: boolean;
   /**
    * Server's isProTierFeatureEligible answer (lib/plan.ts getPlanStatus) —
-   * excludes a trial-funded account, unlike `plan`/`trial.isTrialing`. See
-   * the `hasProFeatureAccess` note below.
+   * excludes a trial-funded account, unlike `plan`/`trial.isTrialing`.
+   *
+   * ⚠️ NOT what the nav filter reads any more. Since 2026-08-15 the nav's only
+   * plan-gated item (Inspiration) is a SOFTWARE feature available on every sold
+   * tier, so it reads `softwareFeaturesAvailable` below. This field is kept on
+   * the type because it is still the honest name for the PRO-only answer (the
+   * VA seats) and a future PRO-only nav item would want it.
    */
   proFeaturesAvailable?: boolean;
+  /**
+   * Server's isSoftwareFeatureEligible answer (lib/plan.ts getPlanStatus) —
+   * every SOLD tier including LITE, and still NOT a trial-funded account. See
+   * the `hasSoftwareFeatureAccess` note below.
+   */
+  softwareFeaturesAvailable?: boolean;
   trial?: {
     isTrialing: boolean;
     trialExpired: boolean;
@@ -550,20 +561,24 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
     planData.plan === "MAX" ||
     planData.plan === "ADMIN" ||
     Boolean(planData.trial?.isTrialing);
-  // Pro-only nav links (currently just Inspiration). Free/Lite creators get
-  // them filtered out — the pages also enforce server-side so a direct URL
-  // hit redirects to /billing.
+  // Plan-gated nav links (currently just Inspiration). FREE creators get them
+  // filtered out — the pages also enforce server-side so a direct URL hit
+  // redirects to /billing.
   //
   // ⚠️ 2026-08-14 — SEPARATE FROM `hasProAccess` ABOVE, ON PURPOSE. This reads
-  // `proFeaturesAvailable` (the server's isProTierFeatureEligible answer,
-  // lib/plan-entitlement.ts), which EXCLUDES a trial-funded account — the
-  // Inspiration/research-agent feature was never one of the trial's three
-  // promised capabilities (auto-posting/auto-warmup/auto-editing). Using
-  // `hasProAccess` here (as this used to) shows the nav link to a trial user
-  // and then 403s the moment they try to use the page. MUST still mirror
-  // every genuinely Pro-or-better tier: PRO/MAX/ADMIN all pass, exactly as
-  // before, and only "trial-funded, not yet paying" is newly excluded.
-  const hasProFeatureAccess = Boolean(planData.proFeaturesAvailable);
+  // a SERVER-COMPUTED entitlement answer, which EXCLUDES a trial-funded
+  // account — the Inspiration/research-agent feature was never one of the
+  // trial's three promised capabilities (auto-posting/auto-warmup/
+  // auto-editing). Using `hasProAccess` here (as this used to) shows the nav
+  // link to a trial user and then 403s the moment they try to use the page.
+  //
+  // ⚠️ 2026-08-15 — `softwareFeaturesAvailable`, NOT `proFeaturesAvailable`.
+  // LITE now HAS the inspiration library (owner: "make sure the lite plan has
+  // the inspiration library"), so filtering the nav item on the PRO answer
+  // would hide, from a paying LITE creator, the single feature the owner named
+  // by name. PRO/MAX/ADMIN pass exactly as before; LITE is newly included;
+  // FREE and trial-funded are still excluded.
+  const hasSoftwareFeatureAccess = Boolean(planData.softwareFeaturesAvailable);
   // Coach-ONLY nav (provisioned coaching accounts with no creator life): the
   // org workspace nav everywhere — the org IS their home. The flavor pick is
   // the SAME deterministic home rule as the /login landing
@@ -638,7 +653,7 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
   // explain, never remove) — only the `proOnly` plan gate still filters
   // items out entirely (unchanged, out of scope for the onboarding-lock work).
   const creatorCoreItems: CreatorNavItem[] = creatorCoreNavigation
-    .filter((item) => !item.proOnly || hasProFeatureAccess)
+    .filter((item) => !item.proOnly || hasSoftwareFeatureAccess)
     .map((item) => applyOnboardingLock(item, creatorRoadmap?.steps, creatorRoadmap?.navRules));
 
   // Referrals (account-dropdown item, see referralsNavItem above): same

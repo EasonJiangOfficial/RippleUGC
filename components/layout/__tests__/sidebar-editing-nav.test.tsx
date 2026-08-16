@@ -111,6 +111,13 @@ function stubPlan(plan: string) {
             // PRO/MAX/ADMIN tier membership — see the note on the equivalent
             // helper in sidebar-onboarding-lock.test.tsx.
             proFeaturesAvailable: plan === "PRO" || plan === "MAX" || plan === "ADMIN",
+            // 2026-08-15: the sidebar's `proOnly` nav filter (Inspiration) now
+            // reads `hasSoftwareFeatureAccess` (`softwareFeaturesAvailable`),
+            // not `proFeaturesAvailable` — owner ruling "give LITE everything
+            // except boosted". A paying LITE subscriber gets this too, so it is
+            // NOT the same predicate as `proFeaturesAvailable` above.
+            softwareFeaturesAvailable:
+              plan === "LITE" || plan === "PRO" || plan === "MAX" || plan === "ADMIN",
           }),
       });
     }

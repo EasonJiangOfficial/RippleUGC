@@ -143,10 +143,12 @@ describe("landing pricing section renders all three SOLD tiers", () => {
   });
 
   it("shows Lite's absences, because Lite genuinely has some", () => {
-    // `PLAN_LIMITS.lite.refreshesPerDay` is 0 and both refresh entry points
-    // enforce it. Listing the tier without listing what it lacks is the
-    // dishonest option, and this guard used to assert the opposite for the
-    // simple reason that the card did not exist.
+    // ⬅️ 2026-08-15: the ABSENCES CHANGED, the guard did not. LITE's refresh
+    // cap is no longer 0 and the software features are no longer Pro-gated, so
+    // `PLAN_LANDING_NOT_INCLUDED_LITE` now lists the two real exclusions —
+    // boosted campaigns and credits. What this test pins is that the card keeps
+    // RENDERING the list at all: listing the tier without listing what it lacks
+    // is the dishonest option, whatever the list currently holds.
     expect(source).toContain("PLAN_LANDING_NOT_INCLUDED_LITE");
     expect(pricingSection).toContain("PLAN_LANDING_NOT_INCLUDED_LITE");
   });
@@ -251,15 +253,24 @@ describe("the numbers those cards will print", () => {
     expect(pricingSection).toContain("not a video limit");
   });
 
-  it("the Lite bullet list is non-empty and free of Pro-gated promises", () => {
+  it("the Lite bullet list is non-empty, and its absences are the two real ones", () => {
     expect(PLAN_LANDING_INCLUDED.lite.length).toBeGreaterThan(2);
-    expect([...PLAN_LANDING_NOT_INCLUDED_LITE]).toEqual(
-      expect.arrayContaining([
-        "Google Drive batch import",
-        "Video inspiration scraper",
-        "Research agent",
-      ]),
-    );
+    // ⬅️ INVERTED 2026-08-15. The "not included" list used to hold Drive batch
+    // import, the inspiration scraper and the research agent. LITE HAS all
+    // three now (owner: "give LITE everything except boosted"), so listing them
+    // as absences would argue a paying customer out of features they own —
+    // the worst lie a pricing page can tell.
+    //
+    // What replaced them is the honest reason to upgrade, and it is exactly
+    // two things. Pinned by CONTENT, not by length, so a future addition to the
+    // list does not silently smuggle a software feature back into "absent".
+    const absences = [...PLAN_LANDING_NOT_INCLUDED_LITE].join(" | ").toLowerCase();
+    expect(absences).toContain("boosted");
+    expect(absences).toContain("credit");
+    for (const nowIncluded of ["drive", "inspiration", "research agent"]) {
+      expect(absences, `LITE has ${nowIncluded} — it must not be listed as absent`)
+        .not.toContain(nowIncluded);
+    }
   });
 });
 
