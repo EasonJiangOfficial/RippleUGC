@@ -128,8 +128,8 @@ function toRow(org: OrgRow, relation: CreatorProgramRelation): CreatorProgramRow
     id: org.id,
     name: org.brandName ?? org.name ?? "Untitled program",
     orgType: org.orgType,
-    roadmapEnabled: org.roadmapEnabled,
-    opportunitiesEnabled: org.opportunitiesEnabled,
+    roadmapEnabled: org.roadmapEnabled !== false,
+    opportunitiesEnabled: org.opportunitiesEnabled !== false,
     courseEnabled: !isMemberBlockHidden(org, "course"),
     // Fail OPEN on a null/absent column (a pre-migration or cached row): the
     // owner's directive is that these tabs default ON.

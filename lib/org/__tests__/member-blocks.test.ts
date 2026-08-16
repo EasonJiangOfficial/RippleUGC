@@ -28,7 +28,9 @@ import {
   MEMBER_BLOCKS,
   MEMBER_BLOCK_KEYS,
   ANALYTICS_MASTER_BLOCK_KEYS,
+  TREND_CARD_BLOCKS,
   resolveHiddenMemberBlocks,
+  resolveHiddenDashboardCards,
   normalizeHiddenMemberBlocks,
   isMemberBlockHidden,
   type MemberBlockKey,
@@ -89,8 +91,9 @@ describe("member-blocks — NO money block may ever exist", () => {
     "$",
   ];
 
-  it("no key, label, or description names money", () => {
+  it("no MEMBER-facing key, label, or description names money", () => {
     for (const block of MEMBER_BLOCKS) {
+      if (block.surfaces && !block.surfaces.includes("member")) continue;
       const haystack =
         `${block.key} ${block.label} ${block.description}`.toLowerCase();
       for (const term of MONEY_TERMS) {
@@ -156,8 +159,39 @@ describe("resolveHiddenMemberBlocks — the ONE precedence rule", () => {
         hiddenMemberBlocks: [block.key],
         showMemberCommunityAnalytics: true,
       });
-      expect([...hidden]).toEqual([block.key]);
+      expect(hidden.has(block.key)).toBe(true);
+      if (!block.parent) {
+        for (const other of MEMBER_BLOCKS) {
+          if (other.key === block.key) continue;
+          if (other.parent === block.key) {
+            expect(hidden.has(other.key)).toBe(true);
+            continue;
+          }
+          expect(hidden.has(other.key)).toBe(false);
+        }
+      }
     }
+  });
+
+  it("group off hides every Trend charts child; unset flags hide nothing", () => {
+    expect(resolveHiddenMemberBlocks({}).size).toBe(0);
+    expect(
+      resolveHiddenDashboardCards({ hiddenMemberBlocks: null }).size,
+    ).toBe(0);
+    const groupOff = resolveHiddenMemberBlocks({
+      hiddenMemberBlocks: ["trends"],
+      showMemberCommunityAnalytics: true,
+    });
+    expect(groupOff.has("trends")).toBe(true);
+    for (const child of TREND_CARD_BLOCKS) {
+      expect(groupOff.has(child.key)).toBe(true);
+    }
+    const oneChild = resolveHiddenDashboardCards({
+      hiddenMemberBlocks: ["cadence"],
+    });
+    expect(oneChild.has("cadence")).toBe(true);
+    expect(oneChild.has("joins")).toBe(false);
+    expect(oneChild.has("trends")).toBe(false);
   });
 
   it("unknown / stale / non-string keys are INERT (allowlist)", () => {
@@ -188,6 +222,10 @@ describe("resolveHiddenMemberBlocks — the ONE precedence rule", () => {
       expect(isMemberBlockHidden(org, block.key)).toBe(true);
       for (const other of MEMBER_BLOCKS) {
         if (other.key === block.key) continue;
+        if (other.parent === block.key) {
+          expect(isMemberBlockHidden(org, other.key)).toBe(true);
+          continue;
+        }
         expect(isMemberBlockHidden(org, other.key)).toBe(false);
       }
     }
@@ -225,6 +263,10 @@ describe("member-blocks — every offered key is ACTED ON by a server filter", (
     "app/api/creator/programs/route.ts",
     "app/api/community/member/course/route.ts",
     "app/api/community/courses/lessons/[id]/play/route.ts",
+    "app/community/dashboard/charts/TrendsSection.tsx",
+    "app/community-view/[communityId]/charts/MemberTrendsSection.tsx",
+    "app/api/community/dashboard/route.ts",
+    "app/api/brand/dashboard/route.ts",
   ];
 
   const haystack = FILTER_SOURCES.map(readStripped).join("\n");

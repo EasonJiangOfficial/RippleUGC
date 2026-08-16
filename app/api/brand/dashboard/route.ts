@@ -28,6 +28,7 @@ import { z } from "zod";
 import { requireBrandSession } from "@/lib/brand-auth";
 import { prisma } from "@/lib/prisma";
 import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
+import { resolveHiddenDashboardCards } from "@/lib/org/member-blocks";
 import type { DashboardWindow } from "@/lib/community/dashboard-types";
 import {
   buildOrgDashboard,
@@ -57,7 +58,12 @@ export async function GET(req: NextRequest) {
   // here so the brand analytics surface stays brand-only.
   const org = await prisma.user.findUnique({
     where: { id: brand.brandId },
-    select: { orgType: true, brandName: true, name: true },
+    select: {
+      orgType: true,
+      brandName: true,
+      name: true,
+      hiddenMemberBlocks: true,
+    },
   });
 
   if (org?.orgType === COMMUNITY_ORG_TYPE) {
@@ -77,5 +83,23 @@ export async function GET(req: NextRequest) {
     scope: "brand",
   });
 
-  return NextResponse.json(response);
+  const hidden = resolveHiddenDashboardCards(org ?? {});
+  const named = [
+    "cadence",
+    "moneyTrend",
+    "engagement",
+    "joins",
+    "trends",
+    "hero",
+    "content",
+    "leaderboard",
+    "ownStats",
+    "course",
+  ] as const;
+  return NextResponse.json({
+    ...response,
+    hiddenBlocks: [...hidden].filter((key) =>
+      (named as readonly string[]).includes(key),
+    ),
+  });
 }

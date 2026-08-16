@@ -619,6 +619,7 @@ export function MemberLeaderboardClient({
         <MemberDashboardCharts
           trends={dashboard.trends}
           content={dashboard.content}
+          hiddenCards={data.hiddenBlocks}
           // Drive the toggle from the LOADED window (not the requested `window`
           // state) so a failed 30d/90d refetch can't highlight the new range
           // while the charts/subtitles still show the old series — they stay in

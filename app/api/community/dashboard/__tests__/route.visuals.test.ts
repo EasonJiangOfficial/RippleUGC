@@ -33,7 +33,7 @@ vi.mock("@/lib/community/auth", () => ({
 
 const mockPrisma = vi.hoisted(() => ({
   brandMembership: { findMany: vi.fn() },
-  user: { findMany: vi.fn() },
+  user: { findMany: vi.fn(), findUnique: vi.fn() },
   scheduledPost: { findMany: vi.fn() },
   campaign: { findMany: vi.fn() },
   payment: { groupBy: vi.fn() },

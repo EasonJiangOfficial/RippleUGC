@@ -27,6 +27,7 @@ vi.mock("next-auth/react", () => ({
 
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push }),
+  usePathname: () => "/brand/dashboard",
 }));
 
 vi.mock("@/lib/admin/use-admin-impersonation", () => ({

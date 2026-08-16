@@ -302,6 +302,7 @@ export async function GET(
       leaderboard: [],
       viewerStats: null,
       dashboard: null,
+      communityAnalyticsHidden: community.showMemberCommunityAnalytics === false,
       hiddenBlocks: hiddenBlockKeys,
     };
     return NextResponse.json(empty);
@@ -339,6 +340,8 @@ export async function GET(
   const showHero = shows("hero");
   const showTrends = shows("trends");
   const showContent = shows("content");
+  const showCadence = shows("cadence");
+  const showJoins = shows("joins");
 
   // Money-free, peer-free dashboard bundle scoped to THIS community's members.
   // The ranked rows already carry every member's identity (name + image), so the
@@ -363,6 +366,10 @@ export async function GET(
           content: showContent,
         })
       : null;
+  if (dashboard?.trends) {
+    if (!showCadence) dashboard.trends.cadence = [];
+    if (!showJoins) dashboard.trends.newMembers = [];
+  }
 
   // Community-WIDE totals (not per-peer): summed from the ranked rows here, on
   // the server, precisely so the per-member numbers they are summed from don't

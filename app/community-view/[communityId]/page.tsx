@@ -116,9 +116,9 @@ export default async function CommunityMemberViewPage({ params }: PageProps) {
   //    level so `--color-primary` covers every tab, including Roadmap's
   //    journey trail (the per-tab mount inside MemberLeaderboardClient only
   //    themed Members). opportunitiesEnabled gates the member Opportunities
-  //    tab — fail CLOSED (`?? false`), a missing flag never leaves the tab
-  //    silently reachable. roadmapEnabled gates the Roadmap tab — fail OPEN
-  //    (`?? true`), matching the Sidebar's nav-flag convention.
+  //    tab — fail OPEN (`?? true`), same as Roadmap: a missing flag must
+  //    never invent a hide the manager did not save. roadmapEnabled gates
+  //    the Roadmap tab — fail OPEN (`?? true`), matching the Sidebar.
   const communityFields = await prisma.user.findUnique({
     where: { id: communityId },
     select: {
@@ -140,7 +140,7 @@ export default async function CommunityMemberViewPage({ params }: PageProps) {
     },
   });
   const theme = parseBrandThemeColors(communityFields?.brandColors ?? null);
-  const opportunitiesEnabled = communityFields?.opportunitiesEnabled ?? false;
+  const opportunitiesEnabled = communityFields?.opportunitiesEnabled ?? true;
   const roadmapEnabled = communityFields?.roadmapEnabled ?? true;
   // The Course tab is a "master"-kind block: dropping the tab here is only the
   // visible half — every member-facing course route also 404s

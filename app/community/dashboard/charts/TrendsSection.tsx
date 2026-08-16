@@ -94,6 +94,19 @@ interface TrendsSectionProps {
    * variant has its own component and never renders it.
    */
   showEngagementRate?: boolean;
+  /**
+   * Stable block keys to omit from the pair-rows (cadence / moneyTrend /
+   * engagement / joins). Omitted cards are not mounted, so the leftover
+   * sibling in that row goes full width. An empty row is not rendered.
+   */
+  hiddenCards?: ReadonlySet<string> | readonly string[];
+}
+
+/** Pair row: two visible cards → 2-col on lg; one card → full width. */
+export function trendPairRowClass(visibleCount: number): string {
+  return visibleCount > 1
+    ? "grid grid-cols-1 gap-4 lg:grid-cols-2"
+    : "grid grid-cols-1 gap-4";
 }
 
 function windowLabel(window: TrendsData["window"]): string {
@@ -111,7 +124,11 @@ export function TrendsSection({
   hideEarnings = false,
   variant = "community",
   showEngagementRate = false,
+  hiddenCards,
 }: TrendsSectionProps) {
+  const hidden = hiddenCards instanceof Set
+    ? hiddenCards
+    : new Set(hiddenCards ?? []);
   const { window, viewsByPlatform, newMembers } = trends;
   // Optional series (older payload fixtures may omit it) — coalesce so the
   // brand card renders an empty state, never crashes.
@@ -156,6 +173,12 @@ export function TrendsSection({
   const membersEmpty =
     allZero(membersData.map((p) => p.joined)) &&
     allZero(membersData.map((p) => p.cumulative));
+  const showCadence = !hidden.has("cadence");
+  const showMoney = !hideEarnings && !hidden.has("moneyTrend");
+  const showEngagementCard = showEngagementRate && !hidden.has("engagement");
+  const showJoins = !hidden.has("joins");
+  const topRowCount = Number(showCadence) + Number(showMoney);
+  const bottomRowCount = Number(showEngagementCard) + Number(showJoins);
 
   return (
     <section className="space-y-5">
@@ -290,32 +313,39 @@ export function TrendsSection({
           bare space, and `ChartCard`'s body now flexes to fill the height
           it's given (see chart-kit.tsx), so each chart itself grows to use
           the space rather than floating in a fixed-size box at the top. */}
+      {topRowCount > 0 && (
       <div
-        className={`grid grid-cols-1 gap-4 ${(() => {
-          const cards =
-            2 + (hideEarnings ? 0 : 1) + (showEngagementRate ? 1 : 0);
-          if (cards >= 4) return "lg:grid-cols-2";
-          return cards === 3 ? "lg:grid-cols-3" : "lg:grid-cols-2";
-        })()}`}
+        data-testid="trend-pair-row"
+        className={trendPairRowClass(topRowCount)}
       >
         {/* (2) Posting cadence — the shared CadenceCard (calendar ↔ bars),
             pointed at the lens-correct month-calendar endpoint. */}
+        {showCadence && (
         <CadenceCard
           cadence={trends.cadence}
           span={span}
           calendarEndpoint={calendarEndpoint}
           delay={0.1}
         />
+        )}
 
         {/* (3) Earnings over time (community-leader only — a brand hides it,
             see hideEarnings). */}
-        {!hideEarnings && (
+        {showMoney && (
           <EarningsCard earnings={trends.earnings} span={span} delay={0.15} />
         )}
+      </div>
+      )}
+
+      {bottomRowCount > 0 && (
+      <div
+        data-testid="trend-pair-row"
+        className={trendPairRowClass(bottomRowCount)}
+      >
 
         {/* (3b) Engagement rate over time — both leader dashboards render it
             (brand first; community gained it in the brand-parity pass). */}
-        {showEngagementRate && (
+        {showEngagementCard && (
           <ChartCard
             title="Engagement rate"
             subtitle={`(Likes + comments) ÷ views, per day · ${span}`}
@@ -398,6 +428,7 @@ export function TrendsSection({
         )}
 
         {/* (4) New members over time. */}
+        {showJoins && (
         <ChartCard
           title="New members"
           subtitle={`Joins per day + cumulative · ${span}`}
@@ -463,7 +494,9 @@ export function TrendsSection({
             </ResponsiveContainer>
           )}
         </ChartCard>
+        )}
       </div>
+      )}
     </section>
   );
 }
