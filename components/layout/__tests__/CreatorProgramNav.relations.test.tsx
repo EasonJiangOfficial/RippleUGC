@@ -74,7 +74,7 @@ describe("CreatorProgramNav · relation rendering", () => {
     stubPrograms([program({ relation: "OWNER" })]);
     render(<CreatorProgramNav />);
     await screen.findByText("Creator Catalyst");
-    for (const label of ["Members", "Course", "Roadmap", "Opportunities", "To-Dos", "Weekly Goals"]) {
+    for (const label of ["Members", "Course", "Roadmap", "Opportunities", "Resources", "To-Dos", "Weekly Goals"]) {
       expect(screen.queryByText(label)).toBeNull();
     }
   });

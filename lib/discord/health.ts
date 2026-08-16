@@ -44,7 +44,8 @@
  * place that judgement is made.
  *
  * ═══ RATE LIMITS ═══════════════════════════════════════════════════════════
- * This runs on a click, not on a schedule, and it is deliberately frugal: ONE
+ * This is frugal enough to run on a schedule (worker/discord-health.ts) as
+ * well as on an admin click: ONE
  * call for every role question (the guild roles list answers "does it exist",
  * "what is it called" and "is the bot above it" together), ONE for the bot's
  * own member record (which also infers the SERVER MEMBERS intent), and one per

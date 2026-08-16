@@ -53,6 +53,9 @@ vi.mock("@/components/community/MemberRoadmapView", () => ({
 vi.mock("@/components/community/MemberOpportunitiesView", () => ({
   MemberOpportunitiesView: stub("view-opportunities"),
 }));
+vi.mock("@/components/community/MemberResourcesView", () => ({
+  MemberResourcesView: stub("view-resources"),
+}));
 vi.mock("@/components/community/MemberTodoView", () => ({
   MemberTodoView: stub("view-todos"),
 }));

@@ -73,6 +73,10 @@ export const ALERT_SOURCES = {
   // new creators got no channels and the E-2 overwrite-repair rotation
   // stopped running too. See DISCORD_MEMBER_PROVISION_SWEEP_FAILED below.
   DISCORD_MEMBER_PROVISION: "worker/discord-member-provision",
+  // Discord guild health sweep (worker/discord-health.ts). Until this
+  // source existed, runDiscordHealthChecks had exactly one caller: an
+  // admin click. A dead invite or missing category stayed silent.
+  CRON_DISCORD_HEALTH: "cron/discord-health",
   CRON_HEALTH_ALERT_DIGEST: "cron/health-alert-digest",
   CRON_CAPACITY_CHECK: "cron/capacity-check",
   CRON_CREATOR_TREND_ALERTS: "cron/creator-trend-alerts",
@@ -1055,6 +1059,9 @@ export const ALERT_CODES = {
   // worker/discord-member-provision.ts#isBenignStop. ERROR: unlike a single
   // rate-limited tick, this means the sweep is not doing its job at all.
   DISCORD_MEMBER_PROVISION_SWEEP_FAILED: "DISCORD_MEMBER_PROVISION_SWEEP_FAILED",
+  // A scheduled Discord health tick found one or more DEFINITIVE fails
+  // (or the sweep threw). Unknown/unconfigured is not this code.
+  DISCORD_HEALTH_CHECK_FAILED: "DISCORD_HEALTH_CHECK_FAILED",
 } as const;
 
 export type AlertCode = (typeof ALERT_CODES)[keyof typeof ALERT_CODES];

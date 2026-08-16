@@ -116,7 +116,11 @@ beforeEach(() => {
     if (href.includes("/api/user/profile") && (!init?.method || init.method === "GET")) {
       return Promise.resolve({
         ok: true,
-        json: () => Promise.resolve({ joinDiscordDismissed: false }),
+        json: () =>
+          Promise.resolve({
+            joinDiscordDismissed: false,
+            discordCommunityInviteUrl: DISCORD_URL,
+          }),
       });
     }
     return Promise.resolve({ ok: true, json: () => Promise.resolve({}) });
@@ -135,6 +139,29 @@ describe("Sidebar · Join Discord card", () => {
     expect(link.getAttribute("target")).toBe("_blank");
     expect(link.getAttribute("rel")).toBe("noopener noreferrer");
     expect(link.textContent).toMatch(/join discord/i);
+  });
+
+  it("follows DISCORD_COMMUNITY_INVITE_URL when the profile GET carries a rotation", async () => {
+    fetchMock.mockImplementation((url: RequestInfo | URL, init?: RequestInit) => {
+      const href = String(url);
+      if (href.includes("/api/user/profile") && (!init?.method || init.method === "GET")) {
+        return Promise.resolve({
+          ok: true,
+          json: () =>
+            Promise.resolve({
+              joinDiscordDismissed: false,
+              discordCommunityInviteUrl: "https://discord.gg/rotated-by-operator",
+            }),
+        });
+      }
+      return Promise.resolve({ ok: true, json: () => Promise.resolve({}) });
+    });
+    stubSession({ id: "creator-1", role: "CREATOR", name: "Cami Creator", email: "cami@example.com" });
+    render(<SidebarContent />);
+
+    const link = await screen.findByRole("link", { name: /join our discord community/i });
+    expect(link.getAttribute("href")).toBe("https://discord.gg/rotated-by-operator");
+    expect(link.getAttribute("href")).not.toBe(DISCORD_URL);
   });
 
   it("renders ABOVE the account/profile menu button in DOM order", async () => {

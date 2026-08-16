@@ -179,6 +179,9 @@ describe("the community invite link has one value", () => {
       /import\s*\{[^}]*DEFAULT_DISCORD_COMMUNITY_INVITE_URL[^}]*\}\s*from\s*["']@\/lib\/discord\/community-config["']/,
     );
     expect(card).toMatch(/DISCORD_INVITE_URL\s*=\s*DEFAULT_DISCORD_COMMUNITY_INVITE_URL/);
+    // Live value comes from the profile GET (the accessor), not a second literal.
+    expect(card).toMatch(/discordCommunityInviteUrl/);
+    expect(card).toMatch(/inviteFromProfile/);
     // And the constant it imports is still the real one.
     expect(DEFAULT_DISCORD_COMMUNITY_INVITE_URL).toMatch(/^https:\/\/discord\.gg\//);
   });
