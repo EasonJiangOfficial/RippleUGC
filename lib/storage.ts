@@ -601,18 +601,26 @@ export async function uploadBuffer(
  *      Works for unaudited TikTok posts (forced SELF_ONLY) and for Instagram,
  *      but will fail TikTok audit reviews.
  *
- * BUCKET ACCESS, AS OF 2026-07-25 and RE-VERIFIED 2026-07-26 — stated plainly
- * because earlier versions of this comment claimed the opposite: the bucket
- * policy still carries an UNCONDITIONAL public-read grant to `Principal: "*"`,
- * and an anonymous HEAD on the bare-bucket host answers 200 (60/60 sampled
- * objects on 07-25; re-probed 07-26 with no credentials — 3/3 across the
- * `inspiration/` and `thumbs/` prefixes, still 200). Branch 2 therefore resolves in
- * production TODAY; it is NOT yet dev-only, and the bucket is NOT yet locked to
- * "no public access". Removing that grant so only the CloudFront OAC path can
- * read is PLANNED, and is gated on the persisted bare-bucket URLs being
- * migrated first — `scripts/rewrite-bare-s3-urls-to-cdn.ts` does that migration
- * and `scripts/lock-down-s3-public-read.ts` refuses to remove the grant while
- * any remain. Until it lands, treat "the bucket is private" as false.
+ * BUCKET ACCESS, AS OF 2026-08-14 — this paragraph used to claim the
+ * opposite of what is now true, so read the correction, not just the
+ * conclusion: the bucket policy carries ONLY an `AllowCloudFrontServicePrincipal`
+ * statement (verified directly against AWS: `get-bucket-policy-status` returns
+ * `"IsPublic": false`), and an anonymous GET on a real object key now 403s.
+ * The unconditional `Principal: "*"` grant this paragraph used to describe is
+ * GONE — branch 2 (the bare-bucket URL) therefore does NOT resolve
+ * anonymously in production any more; only the CDN (branch 1) does.
+ *
+ * ⚠️ NOT THE SAME AS "LOCKED DOWN", THOUGH — one thing above is still true and
+ * still matters: all four S3 PublicAccessBlock settings are still `false`, so
+ * nothing at the account level stops a public policy from being re-added
+ * later. Removing the grant closed the immediate hole; it did not remove the
+ * ABILITY to reopen it. Treat "the bucket can never become public again" as
+ * false, even though "the bucket is public today" is also false.
+ *
+ * The full history and the live verification live on `getPublicUrl` itself in
+ * `lib/storage-url.ts` — this paragraph is kept in sync with that one; if they
+ * ever disagree, `lib/storage-url.ts` is the one with the actual
+ * implementation and the more recent verification.
  *
  * Both branches accept paths with or without a leading slash.
  *

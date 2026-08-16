@@ -17,6 +17,7 @@ import {
   type SoldTier,
 } from "@/lib/pricing-display";
 import { PlanEarningsBadge } from "@/components/pricing/PlanEarningsBadge";
+import { TRIAL_LIMIT_SENTENCE } from "@/app/trial-copy";
 
 type Interval = "monthly" | "yearly";
 /** Upper-case tier ids, as `/api/stripe/checkout` expects them. */
@@ -111,12 +112,15 @@ export default function PricingPage() {
           <div className="flex flex-wrap items-center justify-center gap-2 mb-4">
             <span className="inline-flex items-center gap-2 border border-[var(--hairline)] bg-[var(--surface-secondary)] px-3 py-1.5 font-mono text-micro uppercase text-[var(--color-success)]">
               <Sparkles className="w-3 h-3" aria-hidden="true" />
-              7-day free trial: full Max access, no card required
+              Free trial: full Max access, no card required
             </span>
           </div>
           <h1 className="text-heading-1 text-themed">Pick your plan</h1>
           <p className="mt-2 text-body text-themed-muted">
-            Start free on Max for 7 days. Cancel anytime.
+            {/* Same shared sentence the landing page's trial card renders,
+                sourced from app/trial-copy.ts so this can't say something
+                different from lib/trial-gate.ts's actual enforcement. */}
+            {TRIAL_LIMIT_SENTENCE} Cancel anytime.
           </p>
           {/* THE TWO RAILS. Without this line a buyer reads the credit numbers
               in the table below as their posting budget and prices the whole
