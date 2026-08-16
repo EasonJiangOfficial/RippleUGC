@@ -562,4 +562,35 @@ describe("GET /api/dashboard — impersonation tenant scope (F1)", () => {
     expect(serialized).not.toContain("foreign-b-handle");
     expect(serialized).not.toContain("acc-B");
   });
+
+  it("community View-as returns the creator's personal campaign (not zeros)", async () => {
+    mocks.prisma.user.findUnique.mockImplementation(
+      (args: { select?: Record<string, unknown> }) => {
+        if (args?.select && "orgType" in args.select) {
+          return Promise.resolve({ orgType: "COMMUNITY" });
+        }
+        return Promise.resolve({
+          plan: "FREE",
+          adminRole: null,
+          dashboardRefreshCount: 0,
+          dashboardRefreshDate: null,
+        });
+      },
+    );
+
+    const res = await GET(req());
+    expect(res.status).toBe(200);
+    const body = await res.json();
+
+    expect(body.campaigns.map((c: { id: string }) => c.id)).toEqual([
+      "campA",
+      "campPersonal",
+    ]);
+    expect(JSON.stringify(body.campaigns)).not.toContain("Brand B Program");
+
+    const countArgs = mocks.prisma.scheduledPost.count.mock.calls[0][0];
+    const inIds = countArgs.where.campaignId?.in ?? countArgs.where.OR?.[0]?.campaignId?.in;
+    expect(inIds).toEqual(expect.arrayContaining(["campA", "campPersonal"]));
+    expect(inIds).not.toContain("campB");
+  });
 });

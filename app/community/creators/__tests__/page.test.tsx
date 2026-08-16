@@ -655,3 +655,42 @@ describe("CommunityCreatorsPage · the invite card is hidden in a view-as sessio
     readOnly.value = false;
   });
 });
+
+describe("CommunityCreatorsPage · View as lands on Analytics", () => {
+  beforeEach(() => {
+    vi.unstubAllGlobals();
+    readOnly.value = false;
+    routerPush.mockClear();
+    stableToast.error.mockClear();
+  });
+
+  it("POSTs impersonate and navigates to /dashboard", async () => {
+    const fetchMock = vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
+      const u = String(url);
+      if (u.includes("/api/community/impersonate/") && init?.method === "POST") {
+        return {
+          ok: true,
+          json: async () => ({ redirect: "/dashboard" }),
+        };
+      }
+      if (u.includes("/api/community/creators")) {
+        return { ok: true, json: async () => ({ creators: [creatorRow()] }) };
+      }
+      return { ok: true, json: async () => ({}) };
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(<CommunityCreatorsPage />);
+    fireEvent.click(await screen.findByRole("button", { name: /view as/i }));
+
+    await waitFor(() =>
+      expect(fetchMock).toHaveBeenCalledWith(
+        "/api/community/impersonate/c1",
+        expect.objectContaining({ method: "POST" }),
+      ),
+    );
+    await waitFor(() =>
+      expect(routerPush).toHaveBeenCalledWith("/dashboard"),
+    );
+  });
+});

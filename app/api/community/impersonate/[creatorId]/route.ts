@@ -13,8 +13,9 @@
  * team managers, not just the owner login (where userId === communityId).
  *
  * On success: an ImpersonationSession audit row is created and a signed,
- * httpOnly cookie is set on the response. The hard read-only boundary
- * (blocking every non-GET while the cookie is present) lives in middleware.ts.
+ * httpOnly cookie is set on the response. The client lands on `/dashboard`
+ * — that creator's Analytics. The hard read-only boundary (blocking every
+ * non-GET while the cookie is present) lives in middleware.ts.
  *
  * See docs/plans/community-feature.md.
  */
@@ -55,6 +56,8 @@ async function postHandler(_req: NextRequest, { params }: Params) {
   const result = await startImpersonation(leader.communityId, creatorId);
   if (result.error) return result.error;
 
+  // Land on THAT creator's Analytics. Reads go through resolveActingUserId
+  // so posted/scheduled/views/campaigns/accounts are the impersonated user's.
   const res = NextResponse.json({
     ok: true,
     redirect: "/dashboard",
