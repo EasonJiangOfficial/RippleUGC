@@ -309,9 +309,10 @@ export function CommunitySettingsSections({ isOwner = true }: { isOwner?: boolea
   // ── Render ────────────────────────────────────────────────────────────
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4">
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
       {/* ── Community Profile ──────────────────────────────────────── */}
-      <Card className="p-5">
+      <Card className="p-4">
         <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
           <Building2 className="h-5 w-5 text-blue-500 dark:text-blue-400" />
           <h2 className="text-base font-semibold text-themed">
@@ -443,7 +444,7 @@ export function CommunitySettingsSections({ isOwner = true }: { isOwner?: boolea
       </Card>
 
       {/* ── Brand Colors ───────────────────────────────────────────── */}
-      <Card className="p-5">
+      <Card className="p-4">
         <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
           <Palette className="h-5 w-5 text-blue-500 dark:text-blue-400" />
           <h2 className="text-base font-semibold text-themed">Brand Colors</h2>
@@ -609,6 +610,8 @@ export function CommunitySettingsSections({ isOwner = true }: { isOwner?: boolea
         </div>
       </Card>
 
+      </div>
+
       {/* Discord (daily digest + alert routing) moved to the Alerts page,
           where alert routing now lives. */}
 
@@ -621,6 +624,7 @@ export function CommunitySettingsSections({ isOwner = true }: { isOwner?: boolea
       {/* Manager-OK on COMMUNITY: showDashboardAlerts/showNotificationBell are
           NOT in the community route's owner-only field allowlist (leader-wide),
           unlike the BRAND mount — no `disabled` passed. */}
+      <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
       <VisibilitySettingsCard endpoint="/api/community/settings" />
 
       {/* ── Features ───────────────────────────────────────────────── */}
@@ -645,7 +649,9 @@ export function CommunitySettingsSections({ isOwner = true }: { isOwner?: boolea
       {/* ── Member dashboard (Roadmap / To-dos + Weekly goals visibility) ── */}
       {/* Owner-only: all three fields are in the community route's allowlist. */}
       <MemberDashboardVisibilityCard endpoint="/api/community/settings" disabled={disabled} />
+      </div>
 
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
       {/* ── Member statuses (custom card statuses) ─────────────────── */}
       {/* Manager-OK: /api/org/member-statuses uses requireOrgSession (owner OR
           manager) with no owner-only field gate. */}
@@ -653,6 +659,7 @@ export function CommunitySettingsSections({ isOwner = true }: { isOwner?: boolea
 
       {/* ── Tracker phases (creator progress-tracker phases) ───────── */}
       <TrackerPhaseSettings orgKind="community" />
+      </div>
     </div>
   );
 }

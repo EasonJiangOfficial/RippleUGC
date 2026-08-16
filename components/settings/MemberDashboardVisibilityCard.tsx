@@ -113,43 +113,51 @@ export function MemberDashboardVisibilityCard({
   };
 
   return (
-    <Card className="p-5">
-      <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
+    <Card className="p-4">
+      <div className="mb-3 flex items-center gap-2.5 border-b border-themed pb-3">
         <LayoutDashboard className="h-5 w-5 text-blue-500 dark:text-blue-400" />
         <h2 className="text-base font-semibold text-themed">Member dashboard</h2>
         {disabled && <OwnerOnlyBadge className="ml-auto" />}
       </div>
 
-      <div className="space-y-5">
-        <Toggle
-          checked={showRoadmap}
-          onChange={setShowRoadmap}
-          disabled={disabled}
-          tone="blue"
-          testId="show-member-dashboard-roadmap-toggle"
-          label="Show onboarding roadmap"
-          description="The Roadmap tab on each member's dashboard, showing their next-up steps in your community/brand roadmap. Turning this off only hides it from the dashboard — the roadmap itself, notifications, and progress tracking are unaffected."
-        />
-        <Toggle
-          checked={showTodos}
-          onChange={setShowTodos}
-          disabled={disabled}
-          tone="blue"
-          testId="show-member-dashboard-todos-toggle"
-          label="Show to-dos & weekly goals on member dashboards"
-          description="The To-dos and Weekly goals tabs on each member's dashboard (both what you assign and what they set for themselves). Turning this off only hides the tabs — nothing is deleted and members can still manage them from the community page."
-        />
-        <Toggle
-          checked={showAnalytics}
-          onChange={setShowAnalytics}
-          disabled={disabled}
-          tone="blue"
-          testId="show-member-community-analytics-toggle"
-          label="Show community analytics to members"
-          description="Members see community-wide totals, trend charts, and the ranked peer leaderboard on the community page. Turning this off hides all of that — a member's OWN rank ('You're #N of M') always still shows. Enforced server-side, not just hidden."
-        />
+      <div className="space-y-3">
+        <div className="grid grid-cols-1 gap-2 md:grid-cols-2 xl:grid-cols-3">
+          <Toggle
+            checked={showRoadmap}
+            onChange={setShowRoadmap}
+            disabled={disabled}
+            tone="blue"
+            size="sm"
+            className="min-h-11 rounded-lg border border-themed px-2.5 py-2 !mx-0"
+            testId="show-member-dashboard-roadmap-toggle"
+            label="Show onboarding roadmap"
+            description="The Roadmap tab on each member's dashboard, showing their next-up steps in your community/brand roadmap. Turning this off only hides it from the dashboard — the roadmap itself, notifications, and progress tracking are unaffected."
+          />
+          <Toggle
+            checked={showTodos}
+            onChange={setShowTodos}
+            disabled={disabled}
+            tone="blue"
+            size="sm"
+            className="min-h-11 rounded-lg border border-themed px-2.5 py-2 !mx-0"
+            testId="show-member-dashboard-todos-toggle"
+            label="Show to-dos & weekly goals on member dashboards"
+            description="The To-dos and Weekly goals tabs on each member's dashboard (both what you assign and what they set for themselves). Turning this off only hides the tabs — nothing is deleted and members can still manage them from the community page."
+          />
+          <Toggle
+            checked={showAnalytics}
+            onChange={setShowAnalytics}
+            disabled={disabled}
+            tone="blue"
+            size="sm"
+            className="min-h-11 rounded-lg border border-themed px-2.5 py-2 !mx-0"
+            testId="show-member-community-analytics-toggle"
+            label="Show community analytics to members"
+            description="Members see community-wide totals, trend charts, and the ranked peer leaderboard on the community page. Turning this off hides all of that — a member's OWN rank ('You're #N of M') always still shows. Enforced server-side, not just hidden."
+          />
+        </div>
 
-        <div className="pt-1">
+        <div className="flex justify-end border-t border-themed pt-3">
           <Button
             variant="primary"
             size="sm"

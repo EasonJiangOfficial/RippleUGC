@@ -25,7 +25,10 @@ import { useToast } from "@/lib/toast-context";
 import { safeJson } from "@/lib/safe-json";
 import { OwnerOnlyBadge, OWNER_ONLY_TITLE } from "@/components/settings/OwnerOnlyBadge";
 import { PanelLeft, Save } from "lucide-react";
-import type { HideableNavItem } from "@/lib/org/hideable-nav-items";
+import {
+  creatorSidebarItems,
+  type HideableNavItem,
+} from "@/lib/org/hideable-nav-items";
 
 interface SidebarItemsShape {
   hiddenNavItems?: unknown;
@@ -104,40 +107,50 @@ export function SidebarItemsSettingsCard({
     }
   };
 
+  const creatorItems = creatorSidebarItems(items);
+
   return (
-    <Card className="p-5">
-      <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
+    <Card className="p-4">
+      <div className="mb-3 flex items-center gap-2.5 border-b border-themed pb-3">
         <PanelLeft className="h-5 w-5 text-blue-500 dark:text-blue-400" />
         <h2 className="text-base font-semibold text-themed">Sidebar Items</h2>
         {disabled && <OwnerOnlyBadge className="ml-auto" />}
       </div>
 
-      <div className="space-y-5">
-        <p className="-mt-2 text-xs text-themed-dim">
-          Choose which nav items appear in your sidebar and your members&apos;.
-          Dashboard, Creators, and Settings always stay visible.
+      <div className="space-y-3">
+        <p className="text-xs text-themed-dim">
+          Choose which nav items appear in the creator sidebar. Dashboard,
+          Creators, and Settings always stay visible. Team, Editors, and VAs
+          are not creator-sidebar options.
         </p>
 
-        {items.map((item) => (
-          <Toggle
-            key={item.key}
-            checked={!hidden.has(item.key)}
-            onChange={(next) =>
-              setHidden((prev) => {
-                const nextSet = new Set(prev);
-                if (next) nextSet.delete(item.key);
-                else nextSet.add(item.key);
-                return nextSet;
-              })
-            }
-            disabled={disabled}
-            tone="blue"
-            testId={`sidebar-item-${item.key}-toggle`}
-            label={item.label}
-          />
-        ))}
+        <div
+          data-testid="creator-sidebar-list"
+          className="grid grid-cols-1 gap-2 md:grid-cols-2 xl:grid-cols-3"
+        >
+          {creatorItems.map((item) => (
+            <Toggle
+              key={item.key}
+              checked={!hidden.has(item.key)}
+              onChange={(next) =>
+                setHidden((prev) => {
+                  const nextSet = new Set(prev);
+                  if (next) nextSet.delete(item.key);
+                  else nextSet.add(item.key);
+                  return nextSet;
+                })
+              }
+              disabled={disabled}
+              tone="blue"
+              size="sm"
+              className="min-h-11 rounded-lg border border-themed px-2.5 py-2 !mx-0"
+              testId={`sidebar-item-${item.key}-toggle`}
+              label={item.label}
+            />
+          ))}
+        </div>
 
-        <div className="pt-1">
+        <div className="flex justify-end border-t border-themed pt-3">
           <Button
             variant="primary"
             size="sm"

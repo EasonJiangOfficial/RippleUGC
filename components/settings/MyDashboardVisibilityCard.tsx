@@ -111,11 +111,13 @@ export function MyDashboardVisibilityCard({
         <h2 className="text-lg font-semibold text-themed">My dashboard</h2>
       </div>
 
-      <div className="space-y-5">
+      <div className="grid grid-cols-1 gap-2 md:grid-cols-2">
         <Toggle
           checked={!hidden.hideDashboardRoadmap}
           onChange={(show) => handleToggle("hideDashboardRoadmap", show)}
           tone="blue"
+          size="sm"
+          className="min-h-11 rounded-lg border border-themed px-2.5 py-2 !mx-0"
           disabled={savingFields.has("hideDashboardRoadmap")}
           testId="show-my-dashboard-roadmap-toggle"
           label="Show the roadmap on my dashboard"
@@ -125,6 +127,8 @@ export function MyDashboardVisibilityCard({
           checked={!hidden.hideDashboardTodos}
           onChange={(show) => handleToggle("hideDashboardTodos", show)}
           tone="blue"
+          size="sm"
+          className="min-h-11 rounded-lg border border-themed px-2.5 py-2 !mx-0"
           disabled={savingFields.has("hideDashboardTodos")}
           testId="show-my-dashboard-todos-toggle"
           label="Show to-dos & weekly goals on my dashboard"

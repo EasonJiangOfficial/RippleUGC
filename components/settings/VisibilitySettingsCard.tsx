@@ -92,34 +92,40 @@ export function VisibilitySettingsCard({
   };
 
   return (
-    <Card className="p-5">
-      <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
+    <Card className="p-4">
+      <div className="mb-3 flex items-center gap-2.5 border-b border-themed pb-3">
         <Eye className="h-5 w-5 text-blue-500 dark:text-blue-400" />
         <h2 className="text-base font-semibold text-themed">Visibility</h2>
         {disabled && <OwnerOnlyBadge className="ml-auto" />}
       </div>
 
-      <div className="space-y-5">
-        <Toggle
-          checked={showDashboardAlerts}
-          onChange={setShowDashboardAlerts}
-          disabled={disabled}
-          tone="blue"
-          testId="show-dashboard-alerts-toggle"
-          label="Show alerts on dashboard"
-          description="The team-alerts strip at the top of your dashboard. Turning this off only hides the strip — alerts still record and the full Alerts page is unaffected."
-        />
-        <Toggle
-          checked={showNotificationBell}
-          onChange={setShowNotificationBell}
-          disabled={disabled}
-          tone="blue"
-          testId="show-notification-bell-toggle"
-          label="Show notification bell"
-          description="The bell icon in the top-right of every page. It's your only way to open the notifications inbox, so turning it off removes inbox access for your team's sessions. Changes can take up to 5 minutes to reach sessions already signed in."
-        />
+      <div className="space-y-3">
+        <div className="grid grid-cols-1 gap-2 md:grid-cols-2">
+          <Toggle
+            checked={showDashboardAlerts}
+            onChange={setShowDashboardAlerts}
+            disabled={disabled}
+            tone="blue"
+            size="sm"
+            className="min-h-11 rounded-lg border border-themed px-2.5 py-2 !mx-0"
+            testId="show-dashboard-alerts-toggle"
+            label="Show alerts on dashboard"
+            description="The team-alerts strip at the top of your dashboard. Turning this off only hides the strip — alerts still record and the full Alerts page is unaffected."
+          />
+          <Toggle
+            checked={showNotificationBell}
+            onChange={setShowNotificationBell}
+            disabled={disabled}
+            tone="blue"
+            size="sm"
+            className="min-h-11 rounded-lg border border-themed px-2.5 py-2 !mx-0"
+            testId="show-notification-bell-toggle"
+            label="Show notification bell"
+            description="The bell icon in the top-right of every page. It's your only way to open the notifications inbox, so turning it off removes inbox access for your team's sessions. Changes can take up to 5 minutes to reach sessions already signed in."
+          />
+        </div>
 
-        <div className="pt-1">
+        <div className="flex justify-end border-t border-themed pt-3">
           <Button
             variant="primary"
             size="sm"

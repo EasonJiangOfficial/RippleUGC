@@ -314,6 +314,19 @@ describe("/settings facet groups — isOwner prop (authorization-UX fix, 2026-07
     expect(isOwnerOf("group-community")).toBe("false");
   });
 
+  it("uses the wide V2 page shell and Creator / Community tabs when both facets show", () => {
+    sessionState = authed({
+      role: "CREATOR",
+      isCreatorEnabled: true,
+      teamMemberships: [ownsCommunity],
+    });
+    render(<SettingsPage />);
+    expect(screen.getByTestId("settings-page").className).toContain("max-w-6xl");
+    expect(screen.getByRole("tablist", { name: "Settings sections" })).toBeTruthy();
+    expect(screen.getByTestId("settings-facet-creator")).toBeTruthy();
+    expect(screen.getByTestId("settings-facet-community")).toBeTruthy();
+  });
+
   it("dual seats — OWNER of brand, MANAGER of community — each group gets ITS OWN independent flag", () => {
     sessionState = authed({
       role: "CREATOR",

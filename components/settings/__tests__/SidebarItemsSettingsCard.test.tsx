@@ -24,7 +24,10 @@ import { SidebarItemsSettingsCard } from "@/components/settings/SidebarItemsSett
 import {
   BRAND_HIDEABLE_NAV_ITEMS,
   COMMUNITY_HIDEABLE_NAV_ITEMS,
+  creatorSidebarItems,
 } from "@/lib/org/hideable-nav-items";
+
+const BRAND_CREATOR_ITEMS = creatorSidebarItems(BRAND_HIDEABLE_NAV_ITEMS);
 
 const fetchMock = vi.fn();
 const patchBodies: Record<string, unknown>[] = [];
@@ -55,7 +58,7 @@ beforeEach(() => {
 });
 
 describe("SidebarItemsSettingsCard · hydration", () => {
-  it("renders one Toggle per BRAND hideable item, all checked (shown) by default", async () => {
+  it("renders one Toggle per BRAND creator-sidebar item, all checked (shown) by default", async () => {
     stubFetch({ hiddenNavItems: [] });
     render(
       <SidebarItemsSettingsCard
@@ -64,10 +67,25 @@ describe("SidebarItemsSettingsCard · hydration", () => {
       />,
     );
     await waitFor(() => expect(fetchMock).toHaveBeenCalled());
-    for (const item of BRAND_HIDEABLE_NAV_ITEMS) {
+    for (const item of BRAND_CREATOR_ITEMS) {
       const toggle = await screen.findByTestId(`sidebar-item-${item.key}-toggle`);
       expect(toggle.getAttribute("aria-checked")).toBe("true");
     }
+  });
+
+  it("does not render Team, Editors, or VAs on the creator-sidebar list", async () => {
+    stubFetch({ hiddenNavItems: [] });
+    render(
+      <SidebarItemsSettingsCard
+        endpoint="/api/community/settings"
+        items={COMMUNITY_HIDEABLE_NAV_ITEMS}
+      />,
+    );
+    await waitFor(() => expect(fetchMock).toHaveBeenCalled());
+    expect(screen.getByTestId("creator-sidebar-list")).toBeTruthy();
+    expect(screen.queryByTestId("sidebar-item-team-toggle")).toBeNull();
+    expect(screen.queryByTestId("sidebar-item-editors-toggle")).toBeNull();
+    expect(screen.queryByTestId("sidebar-item-vas-toggle")).toBeNull();
   });
 
   it("a hidden key from the fetched hiddenNavItems renders its toggle UNCHECKED", async () => {
@@ -84,14 +102,10 @@ describe("SidebarItemsSettingsCard · hydration", () => {
         "aria-checked",
       ),
     ).toBe("false");
+    expect(screen.queryByTestId("sidebar-item-vas-toggle")).toBeNull();
+    // Untouched creator-sidebar items stay checked (shown).
     expect(
-      (await screen.findByTestId("sidebar-item-vas-toggle")).getAttribute(
-        "aria-checked",
-      ),
-    ).toBe("false");
-    // Untouched items stay checked (shown).
-    expect(
-      (await screen.findByTestId("sidebar-item-team-toggle")).getAttribute(
+      (await screen.findByTestId("sidebar-item-resources-toggle")).getAttribute(
         "aria-checked",
       ),
     ).toBe("true");
@@ -178,7 +192,7 @@ describe("SidebarItemsSettingsCard · disabled (owner-only, authorization-UX fix
       />,
     );
     await waitFor(() => expect(fetchMock).toHaveBeenCalled());
-    for (const item of BRAND_HIDEABLE_NAV_ITEMS) {
+    for (const item of BRAND_CREATOR_ITEMS) {
       expect(
         await screen.findByTestId(`sidebar-item-${item.key}-toggle`),
       ).toBeDisabled();

@@ -64,3 +64,21 @@ export const HIDEABLE_NAV_KEYS: ReadonlySet<string> = new Set([
   ...BRAND_HIDEABLE_NAV_ITEMS.map((item) => item.key),
   ...COMMUNITY_HIDEABLE_NAV_ITEMS.map((item) => item.key),
 ]);
+
+/**
+ * Team / Editors / VAs are staff chrome. The Creators / creator-sidebar
+ * settings list must not offer them — not even as toggled-off rows.
+ * The allowlist above is unchanged so a stored hidden key still filters
+ * org nav; this is display-only.
+ */
+export const CREATOR_SIDEBAR_OMIT_KEYS: ReadonlySet<string> = new Set([
+  "team",
+  "editors",
+  "vas",
+]);
+
+export function creatorSidebarItems(
+  items: readonly HideableNavItem[],
+): HideableNavItem[] {
+  return items.filter((item) => !CREATOR_SIDEBAR_OMIT_KEYS.has(item.key));
+}
