@@ -64,6 +64,19 @@ import { priceCredits } from "@/lib/credits/rates";
 const ANCHOR_15 = new Date("2025-03-15T09:30:00.000Z");
 /** Mid-period for an anchor-15 user: the 2026-07-15 cycle. */
 const MID_CYCLE = new Date("2026-07-20T03:00:00.000Z");
+/**
+ * ⚠️ THE ANCHOR-15 USER'S PERIOD START — the day 2026-07-15 OPENS.
+ *
+ * Added with the V2-cutover fix. A driver run for an account that has NEVER
+ * been granted anything now pays for the period ABOUT TO OPEN rather than the
+ * one already running (cycle-driver.ts), so a suite that wants an account
+ * holding the CONTAINING period's allotment must take its first tick HERE, on
+ * the anchor day, not at `MID_CYCLE`. Every rollover test below that counts
+ * allotments across boundaries opens with this date for exactly that reason —
+ * their claims ("the balance carries", "top-ups survive") are unchanged; only
+ * the day the FIRST tick lands moved.
+ */
+const FIRST_ANCHOR = new Date("2026-07-15T03:00:00.000Z");
 /** The NEXT anchor day — the roll-over moment. */
 const NEXT_ANCHOR = new Date("2026-08-15T03:00:00.000Z");
 /** The anchor day AFTER that — a SECOND consecutive boundary. */
@@ -110,6 +123,13 @@ describe("THE DRIVER GRANTS — the failure this unit exists to fix", () => {
     expect(s.granted).toBe(1);
     expect(s.grantedCredits).toBe(PRO_CREDITS);
     expect(await balanceOf("u_pro")).toBe(PRO_CREDITS);
+    // ⚠️ ADDED 2026-08-15. The amount assertions above were satisfied just as
+    // happily by the V2-cutover DOUBLE GRANT — a first-ever grant taken
+    // mid-period used to open 2026-07-15, the period this user was already
+    // half-way through, and 2026-08-15 then granted again five days later. The
+    // KEY is the only thing that distinguishes the two, so it is pinned here as
+    // well as in its own block above.
+    expect((await eventsFor("u_pro")).map((e) => e.cycleKey)).toEqual(["2026-08-15"]);
   });
 
   it("MAX gets its allotment and LITE gets nothing at all — not even an account (Q8)", async () => {
@@ -263,6 +283,133 @@ describe("THE DRIVER GRANTS — the failure this unit exists to fix", () => {
   });
 });
 
+describe("⚠️ V2 CUTOVER — A FIRST-EVER GRANT MUST NOT BUY THE PERIOD THEY ALREADY PAID FOR", () => {
+  // ═══ THE $5.4k–$11.4k DEFECT, STATED AS A TEST ════════════════════════════
+  // Until this block existed, `rollUserCycle` granted the period the user is
+  // STANDING IN. At V2 cutover no subscriber has a CreditAccount, so the first
+  // nightly tick opened a period that began BEFORE credits existed — and then
+  // their createdAt anniversary opened the next one days later. TWO allotments
+  // inside ONE Stripe billing month, for every existing subscriber, once, and
+  // PERMANENTLY because credits roll over and nothing sweeps them.
+  //
+  // `activation.ts#activationCycleKey` already solved exactly this for the
+  // checkout path ("the period you are standing in opened before you paid").
+  // The cron now uses the same rule; these tests are what stops it drifting.
+
+  it("THE DOUBLE GRANT: cutover + the next anniversary is ONE allotment, not two", async () => {
+    // ⚠️ RED BEFORE THE FIX: balance 2 * PRO_CREDITS, keys
+    // ["2026-07-15", "2026-08-15"]. That second allotment is the money.
+    fp.seedUser({
+      id: "u_sub",
+      plan: "PRO",
+      createdAt: ANCHOR_15,
+      stripeSubscriptionId: "sub_live_cutover",
+    });
+
+    // V2 ships. The 03:00 cron fires unattended, mid-period.
+    const cutover = await runCreditCycle({ now: new Date("2026-07-21T03:00:00.000Z") });
+    expect(cutover.granted).toBe(1);
+    expect(await balanceOf("u_sub")).toBe(PRO_CREDITS);
+
+    // 25 days later their createdAt anniversary comes round. Stripe has billed
+    // them ONCE across that window, so there is exactly ONE allotment owed.
+    const anniversary = await runCreditCycle({ now: NEXT_ANCHOR });
+
+    expect(anniversary.granted).toBe(0);
+    expect(anniversary.grantDuplicates).toBe(1);
+    expect(await balanceOf("u_sub")).toBe(PRO_CREDITS);
+    expect(await balanceOf("u_sub")).not.toBe(2 * PRO_CREDITS);
+  });
+
+  it("the first-ever grant is keyed to the period about to OPEN, not the one already running", async () => {
+    // The KEY is the mechanism, so it is pinned directly: a fix that produced
+    // the right balance by suppressing the grant would pass the test above and
+    // starve the subscriber. This one says which period they were paid for.
+    fp.seedUser({ id: "u_sub", plan: "PRO", createdAt: ANCHOR_15 });
+
+    await runCreditCycle({ now: new Date("2026-07-21T03:00:00.000Z") });
+
+    expect((await eventsFor("u_sub")).map((e) => e.cycleKey)).toEqual(["2026-08-15"]);
+  });
+
+  it("CREDITS STILL LAND ON THE FIRST TICK — the fix defers the PERIOD, never the money", async () => {
+    // ⚠️ THE OTHER DIRECTION, AND THE ONE THAT COSTS SUBSCRIBERS INSTEAD OF THE
+    // BUSINESS. "Skip a first-ever grant mid-period" also removes the double
+    // grant — by giving every existing subscriber a ZERO balance for up to 30
+    // days after cutover, which gates scheduling entirely. Not acceptable.
+    fp.seedUser({ id: "u_sub", plan: "MAX", createdAt: ANCHOR_15 });
+
+    const s = await runCreditCycle({ now: new Date("2026-07-21T03:00:00.000Z") });
+
+    expect(s.granted).toBe(1);
+    expect(s.grantedCredits).toBe(MAX_CREDITS);
+    expect(await balanceOf("u_sub")).toBe(MAX_CREDITS);
+  });
+
+  it("a user whose period opens TODAY is granted THAT period, undeferred", async () => {
+    // The boundary of the rule. On the anchor day there is no unpaid stub to
+    // skip past, so deferring would push their allotment a whole month out.
+    fp.seedUser({ id: "u_sub", plan: "PRO", createdAt: ANCHOR_15 });
+
+    await runCreditCycle({ now: FIRST_ANCHOR });
+
+    expect((await eventsFor("u_sub")).map((e) => e.cycleKey)).toEqual(["2026-07-15"]);
+    expect(await balanceOf("u_sub")).toBe(PRO_CREDITS);
+  });
+
+  it("the deferral is ONE-TIME: from the second period on, every boundary grants again", async () => {
+    // A rule that kept deferring would silently halve everyone's credits
+    // forever. Three boundaries after cutover must be three allotments.
+    fp.seedUser({ id: "u_sub", plan: "PRO", createdAt: ANCHOR_15 });
+
+    await runCreditCycle({ now: new Date("2026-07-21T03:00:00.000Z") }); // grants 2026-08-15
+    await runCreditCycle({ now: NEXT_ANCHOR }); // duplicate
+    await runCreditCycle({ now: THIRD_ANCHOR }); // grants 2026-09-15
+    await runCreditCycle({ now: new Date("2026-10-15T03:00:00.000Z") }); // grants 2026-10-15
+
+    expect((await eventsFor("u_sub")).map((e) => e.cycleKey).sort()).toEqual([
+      "2026-08-15",
+      "2026-09-15",
+      "2026-10-15",
+    ]);
+    expect(await balanceOf("u_sub")).toBe(3 * PRO_CREDITS);
+  });
+
+  it("A NIGHTLY RE-RUN INSIDE THE DEFERRED WINDOW GRANTS NOTHING", async () => {
+    // The cron runs ~25 more times between cutover and the anniversary. The
+    // deferred key is written to `currentCycleKey`, so every one of those ticks
+    // hits the STRICTLY-GREATER guard and writes nothing. If the rule were
+    // stateless-but-re-granting, this is where it would compound nightly.
+    fp.seedUser({ id: "u_sub", plan: "PRO", createdAt: ANCHOR_15 });
+    await runCreditCycle({ now: new Date("2026-07-21T03:00:00.000Z") });
+
+    for (let d = 22; d <= 31; d += 1) {
+      const s = await runCreditCycle({ now: new Date(`2026-07-${d}T03:00:00.000Z`) });
+      expect(s.granted).toBe(0);
+      expect(s.grantDuplicates).toBe(1);
+    }
+
+    expect(await balanceOf("u_sub")).toBe(PRO_CREDITS);
+    expect(await eventsFor("u_sub")).toHaveLength(1);
+  });
+
+  it("an account that exists but was NEVER granted (top-up only) is deferred too", async () => {
+    // `getOrCreateCreditAccount` materialises an account for a purchased
+    // top-up, so "has an account" is NOT the same question as "has ever been
+    // granted a cycle". Keying the rule on the account row would let this user
+    // through and re-arm the double grant for anyone who bought credits first.
+    fp.seedUser({ id: "u_topup", plan: "PRO", createdAt: ANCHOR_15 });
+    await purchaseTopUp("u_topup", 20, "stripe-topup-pre-cutover");
+    expect(await balanceOf("u_topup")).toBe(20);
+
+    await runCreditCycle({ now: new Date("2026-07-21T03:00:00.000Z") });
+    await runCreditCycle({ now: NEXT_ANCHOR });
+
+    expect((await eventsFor("u_topup")).map((e) => e.cycleKey)).toEqual(["2026-08-15"]);
+    expect(await balanceOf("u_topup")).toBe(20 + PRO_CREDITS);
+  });
+});
+
 describe("A BOUNDARY RUN GRANTS AND EXPIRES NOTHING — credits ROLL OVER", () => {
   // ⚠️ 2026-07-31, REVERSING OWNER SPEC Q2. Q2 read "Monthly allotment +
   // top-ups, unused expire" and the driver used to sweep the closing cycle to
@@ -279,7 +426,12 @@ describe("A BOUNDARY RUN GRANTS AND EXPIRES NOTHING — credits ROLL OVER", () =
     // CreditCycleEvent (which a zero-balance sweep would still record).
     fp.seedUser({ id: "u_pro", plan: "PRO", createdAt: ANCHOR_15 });
 
-    await runCreditCycle({ now: MID_CYCLE });
+    // ⬅️ 2026-08-15: `FIRST_ANCHOR`, not `MID_CYCLE`. A first-ever grant taken
+    // mid-period now opens the period ABOUT TO OPEN (the V2-cutover rule), so a
+    // mid-period first tick would collapse the first two boundaries into one
+    // and this sentinel would count two GRANTs where it means to count three.
+    // The claim under test — a boundary writes NO expiry — is unchanged.
+    await runCreditCycle({ now: FIRST_ANCHOR });
     await runCreditCycle({ now: NEXT_ANCHOR });
     await runCreditCycle({ now: THIRD_ANCHOR });
 
@@ -292,7 +444,7 @@ describe("A BOUNDARY RUN GRANTS AND EXPIRES NOTHING — credits ROLL OVER", () =
   it("the balance CARRIES ACROSS TWO CONSECUTIVE BOUNDARIES", async () => {
     fp.seedUser({ id: "u_pro", plan: "PRO", createdAt: ANCHOR_15 });
 
-    await runCreditCycle({ now: MID_CYCLE }); // opens 2026-07-15
+    await runCreditCycle({ now: FIRST_ANCHOR }); // opens 2026-07-15
     expect(await balanceOf("u_pro")).toBe(PRO_CREDITS);
 
     await runCreditCycle({ now: NEXT_ANCHOR }); // opens 2026-08-15
@@ -306,7 +458,8 @@ describe("A BOUNDARY RUN GRANTS AND EXPIRES NOTHING — credits ROLL OVER", () =
     // ⚠️ THE MUTATION SENTINEL FOR THE OWNER'S REVERSAL. This test asserted the
     // exact opposite (a swept balance + `expired: 1`) until 2026-07-31.
     fp.seedUser({ id: "u_pro", plan: "PRO", createdAt: ANCHOR_15 });
-    await runCreditCycle({ now: MID_CYCLE });
+    // ⬅️ `FIRST_ANCHOR` — see the note on the reversal sentinel above.
+    await runCreditCycle({ now: FIRST_ANCHOR });
 
     // Spend a fixed number of PREMIUM posts, leaving the rest unused at the end
     // of the period. Both the allotment and the per-post price moved on
@@ -337,7 +490,8 @@ describe("A BOUNDARY RUN GRANTS AND EXPIRES NOTHING — credits ROLL OVER", () =
     // Purchased credits are not distinguished from granted ones at a boundary,
     // because the boundary does not touch the balance at all.
     fp.seedUser({ id: "u_max", plan: "MAX", createdAt: ANCHOR_15 });
-    await runCreditCycle({ now: MID_CYCLE });
+    // ⬅️ `FIRST_ANCHOR` — see the note on the reversal sentinel above.
+    await runCreditCycle({ now: FIRST_ANCHOR });
     await purchaseTopUp("u_max", 250, "stripe-topup-1");
     expect(await balanceOf("u_max")).toBe(MAX_CREDITS + 250);
 
@@ -349,7 +503,8 @@ describe("A BOUNDARY RUN GRANTS AND EXPIRES NOTHING — credits ROLL OVER", () =
 
   it("a run records ONLY grant events, and each names its OPENING cycle", async () => {
     fp.seedUser({ id: "u_pro", plan: "PRO", createdAt: ANCHOR_15 });
-    await runCreditCycle({ now: MID_CYCLE });
+    // ⬅️ `FIRST_ANCHOR` — see the note on the reversal sentinel above.
+    await runCreditCycle({ now: FIRST_ANCHOR });
     await runCreditCycle({ now: NEXT_ANCHOR });
 
     const events = await eventsFor("u_pro");
@@ -406,7 +561,8 @@ describe("A BOUNDARY RUN GRANTS AND EXPIRES NOTHING — credits ROLL OVER", () =
   it("NO OVERDRAFT: a rolled-over balance still cannot be spent below zero", async () => {
     // Rollover changes what the balance IS, never the floor under it.
     fp.seedUser({ id: "u_pro", plan: "PRO", createdAt: ANCHOR_15 });
-    await runCreditCycle({ now: MID_CYCLE });
+    // ⬅️ `FIRST_ANCHOR` — see the note on the reversal sentinel above.
+    await runCreditCycle({ now: FIRST_ANCHOR });
     await runCreditCycle({ now: NEXT_ANCHOR }); // two allotments banked
 
     // ⬅️ DERIVED, not a literal 50. Two PRO allotments was 200 credits and 4
@@ -521,19 +677,48 @@ describe("THE KEY COMES FROM THE BILLING PERIOD, NOT THE CLOCK", () => {
     expect(billingCycleKey(user, new Date("2026-08-01T03:00:00Z"))).toBe("2026-07-15");
   });
 
-  it("the grant event carries the billing-period key", async () => {
+  it("⚠️ INVERTED 2026-08-15 — a FIRST-EVER grant carries the period ABOUT TO OPEN", async () => {
+    // ═══ THIS ASSERTION USED TO SAY "2026-07-15", AND THAT WAS THE MONEY BUG ══
+    // The run below is a first-ever grant taken 17 days INTO the 2026-07-15
+    // period. Keying it to 2026-07-15 pays this user for a period that opened
+    // before credits existed for them — and then 2026-08-15 opens two weeks
+    // later and pays them again. One Stripe charge, two allotments, permanent
+    // (credits roll over; `expireCycleCredits` has no scheduled caller). At V2
+    // cutover that is EVERY existing subscriber at once.
+    //
+    // The key is now the period about to open, which is the same rule
+    // `activation.ts#activationCycleKey` already applies to the checkout path.
+    // ⚠️ This does NOT weaken the property this test was written for. The key is
+    // still derived from the BILLING PERIOD and never from the wall clock — a
+    // `${y}-${m}` mutation yields "2026-08", which is neither string.
     fp.seedUser({ id: "u_pro", plan: "PRO", createdAt: ANCHOR_15 });
     await runCreditCycle({ now: new Date("2026-08-01T03:00:00Z") });
 
     const grant = (await eventsFor("u_pro")).find((e) => e.kind === "GRANT")!;
-    expect(grant.cycleKey).toBe("2026-07-15");
+    expect(grant.cycleKey).toBe("2026-08-15");
+    expect(grant.cycleKey).not.toBe("2026-07-15");
+    // ...and it is exactly ONE grant, not the containing period plus the next.
+    expect((await eventsFor("u_pro")).filter((e) => e.kind === "GRANT")).toHaveLength(1);
   });
 
   it("two users with DIFFERENT anchors roll over on different days", async () => {
     fp.seedUser({ id: "u_15th", plan: "PRO", createdAt: ANCHOR_15 });
     fp.seedUser({ id: "u_1st", plan: "PRO", createdAt: new Date("2025-03-01T00:00:00Z") });
 
-    await runCreditCycle({ now: new Date("2026-07-20T03:00:00Z") });
+    // ⬅️ 2026-08-15: TWO opening ticks, one per anchor, instead of a single
+    // mid-period tick. A first-ever grant taken mid-period is now keyed to the
+    // period ABOUT TO OPEN (the V2-cutover rule, cycle-driver.ts), so a single
+    // 07-20 tick would open 2026-08-01 and 2026-08-15 respectively and the
+    // 08-01 assertion below would be measuring the deferral, not the anchors.
+    // Landing each user's first grant ON their own anchor day puts both in the
+    // ordinary steady state, which is what "different anchors roll over on
+    // different days" is actually about.
+    // 07-01 IS u_1st's anchor, so they open 2026-07-01 directly; u_15th is
+    // mid-period there and is deferred to their own 2026-07-15. The 07-15 tick
+    // is then a duplicate for both — it exists so the assertions below read
+    // against a settled state rather than a half-opened one.
+    await runCreditCycle({ now: new Date("2026-07-01T03:00:00Z") });
+    await runCreditCycle({ now: FIRST_ANCHOR });
     expect(await balanceOf("u_15th")).toBe(PRO_CREDITS);
     expect(await balanceOf("u_1st")).toBe(PRO_CREDITS);
 
@@ -581,7 +766,8 @@ describe("REDELIVERY IS SAFE — the driver run twice over the same state", () =
     // (there is no sweep left to wash it away), and any re-added sweep would
     // destroy credits the user is entitled to keep.
     fp.seedUser({ id: "u_pro", plan: "PRO", createdAt: ANCHOR_15 });
-    await runCreditCycle({ now: MID_CYCLE });
+    // ⬅️ `FIRST_ANCHOR` — see the note on the reversal sentinel above.
+    await runCreditCycle({ now: FIRST_ANCHOR });
     await runCreditCycle({ now: NEXT_ANCHOR });
     expect(await balanceOf("u_pro")).toBe(2 * PRO_CREDITS);
 
@@ -743,7 +929,12 @@ describe("PARTIAL FAILURE — one poisoned user must not cost everyone their mon
     // CreditCycleEvent lets the grant be re-attempted. Under rollover a second
     // allotment would be PERMANENT free money, so "exactly once" is the claim.
     fp.seedUser({ id: "u_pro", plan: "PRO", createdAt: ANCHOR_15 });
-    await runCreditCycle({ now: MID_CYCLE });
+    // ⬅️ `FIRST_ANCHOR`, so the 2026-07-15 period is genuinely open before the
+    // NEXT_ANCHOR tick below. Off a mid-period first tick the account would
+    // already hold 2026-08-15, the NEXT_ANCHOR run would be a plain duplicate,
+    // and the injected `creditCycleEvent.create` failure would never fire —
+    // the test would pass while proving nothing.
+    await runCreditCycle({ now: FIRST_ANCHOR });
     expect(await balanceOf("u_pro")).toBe(PRO_CREDITS);
 
     vi.spyOn(console, "error").mockImplementation(() => {});

@@ -98,7 +98,7 @@
  */
 import type { Plan } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
-import { billingCycleKey } from "./billing-cycle";
+import { billingCycleKey, formatCycleKey, nextBillingCycleKey } from "./billing-cycle";
 // ⚠️ `expireCycleCreditsInTx` is NOT imported, and must not be. Credits roll
 // over (2026-07-31, reverses spec Q2); expiry is an operator capability with no
 // scheduled caller. See the header.
@@ -359,13 +359,57 @@ async function rollUserCycle(user: CycleDriverUser, now: Date) {
       } as const;
     }
 
+    // ══════════════════════════════════════════════════════════════════════════
+    // ⚠️ A FIRST-EVER GRANT PAYS FOR THE PERIOD ABOUT TO OPEN, NOT THE ONE THIS
+    //    USER IS ALREADY STANDING IN. THIS IS THE V2-CUTOVER RULE.
+    //
+    // Until 2026-08-15 this granted `cycleKey` unconditionally, and at cutover
+    // that was worth $5.4k–$11.4k of free credits, once, permanently:
+    //
+    //   - on cutover night NO subscriber has a `CreditAccount`, so nothing above
+    //     can defer anything — `currentCycleKey` is null and the strictly-greater
+    //     guard cannot fire;
+    //   - the tick therefore opened the period they were ALREADY MID-WAY THROUGH
+    //     — a period that began before credits existed in the product at all;
+    //   - days later their `createdAt` anniversary opened the NEXT period and
+    //     granted again. TWO allotments inside ONE Stripe billing month, and
+    //     credits ROLL OVER with no cap and no scheduled `expireCycleCredits`,
+    //     so the extra month never washes out.
+    //
+    // `activation.ts#activationCycleKey` already states the rule for the
+    // checkout path — "the period you are standing in opened before you paid" —
+    // and this is the same rule for the cron. Making them agree is the whole
+    // fix: the cutover grant and the next billing turnover become ONE event.
+    //
+    // ⚠️ IT DEFERS THE PERIOD, NEVER THE MONEY. The grant still lands on the
+    // FIRST tick, in full. Skipping instead would remove the double grant by
+    // handing every existing subscriber a zero balance for up to 30 days — and
+    // credits gate scheduling, so that is an outage, not a saving.
+    //
+    // ⚠️ THE TEST IS `currentCycleKey`, NOT "does an account exist". An account
+    // is materialised by a purchased TOP-UP too (`getOrCreateCreditAccount`),
+    // and that user has still never been granted a cycle. `currentCycleKey` is
+    // written ONLY by a cycle grant, in the same CAS write as the ledger entry
+    // (cycle.ts#setCurrentCycleKey), so null here means "no completed grant,
+    // ever" — including for the half-written-grant case, which sets it.
+    //
+    // ⚠️ IT IS ONE-TIME AND SELF-LIMITING. The deferred key is written to
+    // `currentCycleKey`, so the ~29 remaining ticks before that period opens hit
+    // the strictly-greater guard above and write nothing, and from the second
+    // period on every boundary grants normally.
+    // ══════════════════════════════════════════════════════════════════════════
+    const neverGranted = !account?.currentCycleKey;
+    const periodOpenedToday = cycleKey === formatCycleKey(now);
+    const grantKey =
+      neverGranted && !periodOpenedToday ? nextBillingCycleKey(user, now) : cycleKey;
+
     // OPEN the new period. Idempotent per (account, cycleKey, GRANT) — and that
     // guard is now the ONLY thing standing between a redelivered tick and a
     // permanent double allotment, because nothing sweeps it back.
     const grant = await grantCycleCreditsInTx(tx, {
       userId: user.id,
       plan,
-      cycleKey,
+      cycleKey: grantKey,
       // The allotment comes from the owner's table (Q7: PRO 100, MAX 500) and
       // this driver never restates it.
     });
