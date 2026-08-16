@@ -209,7 +209,7 @@ describe("⛳ direct upload works with NO Drive involvement", () => {
     renderPanel();
     const upload = screen.getByRole("tab", { name: /Upload files/i });
     expect(upload).toHaveAttribute("aria-selected", "true");
-    expect(screen.getByRole("tab", { name: /Google Drive folder/i })).toHaveAttribute(
+    expect(screen.getByRole("tab", { name: /Scan folder once/i })).toHaveAttribute(
       "aria-selected",
       "false",
     );
@@ -233,10 +233,11 @@ describe("⛳ direct upload works with NO Drive involvement", () => {
     // creator, and this is the door for them.
     const user = userEvent.setup();
     renderPanel();
-    await user.click(screen.getByRole("tab", { name: /Google Drive folder/i }));
-    expect(
-      screen.getByLabelText(/Google Drive folder link/i),
-    ).toBeInTheDocument();
+    await user.click(screen.getByRole("tab", { name: /Scan folder once/i }));
+    expect(screen.getByLabelText(/Shared folder link/i)).toBeInTheDocument();
+    expect(screen.getByTestId("batch-drive-scan-note")).toHaveTextContent(
+      /does not watch the folder/i,
+    );
   });
 
   it("blocks Continue with nothing staged", async () => {

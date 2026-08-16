@@ -172,11 +172,21 @@ function AutoPosterPageInner() {
   // "accounts" section. The collapsed "Posting source" row inside is still
   // there (AccountsModal.tsx), just one click further than it briefly was.
   const [accountsOpen, setAccountsOpen] = useState(false);
+  const [accountsSection, setAccountsSection] = useState<
+    "accounts" | "posting-source"
+  >("accounts");
   const accountsParam = searchParams.get(ACCOUNTS_SURFACE_PARAM);
   useEffect(() => {
     if (accountsParam) setAccountsOpen(true);
   }, [accountsParam]);
-  const openAccounts = useCallback(() => setAccountsOpen(true), []);
+  const openAccounts = useCallback(() => {
+    setAccountsSection("accounts");
+    setAccountsOpen(true);
+  }, []);
+  const openDriveAutoPost = useCallback(() => {
+    setAccountsSection("posting-source");
+    setAccountsOpen(true);
+  }, []);
 
   // ─── `?post=<id>` — open the row slideout straight from a link ────────────
   // Owner, 2026-08-08: "editing shouldnt be it's own page. this should be built
@@ -667,6 +677,7 @@ function AutoPosterPageInner() {
                 setActiveTab("planner");
               }}
               onConnectAccounts={openAccounts}
+              onOpenDriveAutoPost={openDriveAutoPost}
               editingAvailable={editingAvailable}
             />
           )}
@@ -802,6 +813,7 @@ function AutoPosterPageInner() {
         roadmapNavRules={roadmap?.navRules}
         nextStep={roadmap?.nextStep ?? null}
         onAccountsChanged={refreshSetupState}
+        initialSection={accountsSection}
       />
     </div>
   );

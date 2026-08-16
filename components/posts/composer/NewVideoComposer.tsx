@@ -213,6 +213,8 @@ export interface NewVideoComposerProps {
   readonly onCreated: () => void;
   /** Opens the accounts modal — the only fix for "no accounts connected". */
   readonly onConnectAccounts: () => void;
+  /** Opens Accounts on the Drive watcher from the batch one-time scan tab. */
+  readonly onOpenDriveAutoPost?: () => void;
   /**
    * Does this creator's TIER have editing at all? `false` OMITS the `assets`
    * step from the Plan flow entirely (owner, 2026-08-08: LITE's flow must "not
@@ -259,6 +261,7 @@ export function NewVideoComposer({
   campaigns,
   onCreated,
   onConnectAccounts,
+  onOpenDriveAutoPost,
   editingAvailable,
 }: NewVideoComposerProps) {
   const toast = useToast();
@@ -1260,6 +1263,7 @@ export function NewVideoComposer({
         campaigns={campaigns}
         onBack={() => setBatchOpen(false)}
         onPlanned={onCreated}
+        onOpenDriveAutoPost={onOpenDriveAutoPost}
       />
     );
   }
@@ -1283,6 +1287,7 @@ export function NewVideoComposer({
         onBack={() => setBatchPostOpen(false)}
         onScheduled={onCreated}
         onConnectAccounts={onConnectAccounts}
+        onOpenDriveAutoPost={onOpenDriveAutoPost}
       />
     );
   }
