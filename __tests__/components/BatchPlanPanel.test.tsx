@@ -1090,8 +1090,8 @@ describe("staging survives the input reset (regression: live FileList)", () => {
 // ═══════════════════════════════════════════════════════════════════════════
 
 const TWO_DEALS = [
-  { id: "c1", name: "Glow", fulfilment: "BOOSTED" },
-  { id: "c2", name: "Lumen", fulfilment: "BOOSTED" },
+  { id: "c1", name: "Glow", fulfilment: "BOOSTED" as const },
+  { id: "c2", name: "Lumen", fulfilment: "BOOSTED" as const },
 ];
 
 /** The body of the one `POST /api/posts/batch-plan` this batch sent. */
