@@ -46,19 +46,39 @@
 import "dotenv/config";
 import { prisma } from "@/lib/prisma";
 import { enqueueV1MigrationEmail } from "@/lib/email/v1-migration";
-import { V1_MIGRATION_EMAIL_SWEEP_WHERE } from "@/lib/plan/v1-migration-notice";
+import {
+  V1_MIGRATION_EMAIL_SWEEP_WHERE,
+  v1MigrationCohort,
+  v1MigrationCopyFor,
+  type V1MigrationCohort,
+  type V1MigrationNoticeUser,
+} from "@/lib/plan/v1-migration-notice";
 
 export interface SweepResult {
-  /** Rows matching the cohort. */
+  /** Rows matching the migrated set. */
   candidates: number;
   /** Rows with a usable email address. */
   mailable: number;
+  /** Mailable rows `v1MigrationCohort` classifies as trial. */
+  trial: number;
+  /** Mailable rows `v1MigrationCohort` classifies as payer. */
+  payer: number;
   /** Skipped for having no email on the row. */
   missingEmail: number;
   /** Newly queued this run. Always 0 on a dry run. */
   enqueued: number;
   /** Already queued by an earlier run. Always 0 on a dry run. */
   deduped: number;
+}
+
+/** Which notice a mailable migrated row is owed. Uses the shared discriminator. */
+export function v1MigrationSweepNotice(
+  user: V1MigrationNoticeUser,
+): { cohort: V1MigrationCohort; subject: string } | null {
+  const cohort = v1MigrationCohort(user);
+  const copy = v1MigrationCopyFor(user);
+  if (!cohort || !copy) return null;
+  return { cohort, subject: copy.subject };
 }
 
 export async function sweepV1MigrationEmails(
@@ -79,6 +99,8 @@ export async function sweepV1MigrationEmails(
   const result: SweepResult = {
     candidates: users.length,
     mailable: 0,
+    trial: 0,
+    payer: 0,
     missingEmail: 0,
     enqueued: 0,
     deduped: 0,
@@ -91,10 +113,14 @@ export async function sweepV1MigrationEmails(
       continue;
     }
     result.mailable += 1;
+    const notice = v1MigrationSweepNotice(user);
+    if (notice?.cohort === "trial") result.trial += 1;
+    else if (notice?.cohort === "payer") result.payer += 1;
 
     if (!apply) {
       console.log(
-        `  WOULD MAIL  ${user.email}  (migrated ${user.migratedFromV1At?.toISOString()})`,
+        `  WOULD MAIL  ${user.email}  cohort=${notice?.cohort ?? "unknown"}  ` +
+          `notice=${notice?.subject ?? "none"}  (migrated ${user.migratedFromV1At?.toISOString()})`,
       );
       continue;
     }
@@ -114,10 +140,10 @@ export async function sweepV1MigrationEmails(
     }
     if (queued.deduped) {
       result.deduped += 1;
-      console.log(`  ALREADY QUEUED  ${user.email}`);
+      console.log(`  ALREADY QUEUED  ${user.email}  cohort=${notice?.cohort ?? "unknown"}`);
     } else {
       result.enqueued += 1;
-      console.log(`  QUEUED  ${user.email}`);
+      console.log(`  QUEUED  ${user.email}  cohort=${notice?.cohort ?? "unknown"}`);
     }
   }
 
@@ -138,6 +164,8 @@ async function main(): Promise<void> {
   console.log("");
   console.log(`  candidates    ${result.candidates}`);
   console.log(`  mailable      ${result.mailable}`);
+  console.log(`  trial notice  ${result.trial}`);
+  console.log(`  payer notice  ${result.payer}`);
   console.log(`  missing email ${result.missingEmail}`);
   console.log(`  enqueued      ${result.enqueued}`);
   console.log(`  already sent  ${result.deduped}`);

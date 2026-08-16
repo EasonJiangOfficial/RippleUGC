@@ -1,5 +1,6 @@
 /**
- * ONE-SHOT — give every pre-V2 user THE CREATOR TRIAL. Re-runnable, idempotent.
+ * ONE-SHOT — mark every pre-V2 user as migrated, and flag the trial cohort.
+ * Re-runnable, idempotent.
  *
  * ═══ THE RULING THIS REPLACES ═══════════════════════════════════════════════
  * Earlier V2 plans (`prisma/manual/20260814120000_v2_all_users_to_lite.sql`)
@@ -8,100 +9,71 @@
  * script does NOT touch `User.plan` at all — see the SQL file's own new
  * SUPERSEDED header for the full history.
  *
- * ═══ NO CREDITS, ANYWHERE, ON PURPOSE ═══════════════════════════════════════
- * An earlier version of this task tried to size a Hyper Credits grant from
- * `lib/credits/rates.ts` (EDIT=4, PREMIUM_POST=0.5/platform). That was the
- * wrong mechanism and was stopped before being built: `lib/credits/plans.ts`
- * says a LITE-or-below account must never hold a `CreditAccount`, "under any
- * circumstance", and the owner separately killed `grantTrialCredits`
- * (`lib/credits/trial-grant.ts`, deleted 2026-08-13) for the exact same reason
- * — see `lib/trial-gate.ts`'s header. This script grants NOTHING measured in
- * credits. It writes two Date/marker columns; the trial's post/edit budgets
- * (`TRIAL_FREE_POSTS` / `TRIAL_FREE_EDITS`, both 5, `lib/trial-gate.ts`) are
- * DERIVED counts, never a balance.
+ * ═══ NO CLOCK. THE TRIAL IS FIVE VIDEOS. ════════════════════════════════════
+ * Owner ruling 2026-08-15: the free trial is five posted videos. `trialEndsAt`
+ * is only the marker that an account HAS a trial, never an expiry. A stored-MAX
+ * row whose date passed still has its five videos. `decideCreatorTrialGrant`
+ * therefore almost never grants on this sweep: those rows resolve MAX, not FREE.
+ * Re-granting them would be a second trial they were not promised.
  *
- * ═══ THE MECHANISM — REUSED, NOT RE-DERIVED ═════════════════════════════════
- * `lib/plan/creator-trial-grant.ts#decideCreatorTrialGrant` already encodes the
- * whole decision (pure, no DB, no I/O): grant a fresh
- * `now + TRIAL_DURATION_MS` window iff `creatorTrialGrantedAt` has never been
- * set AND the user's CURRENT effective plan is FREE. It refuses everyone else:
- * an active trial, a paying PRO, LITE (a paid tier since V2), ADMIN, and any
- * row already granted once. See its own docblock for the full case table. This
- * script is only a sweep that calls it over a scoped candidate set and writes
- * ONLY the two fields the helper's docblock permits:
+ * What this script still must do, because nobody else writes these columns:
  *
- *     trialEndsAt = now + TRIAL_DURATION_MS
- *     creatorTrialGrantedAt = now
+ *   (1) THE GRANT — only for rows `decideCreatorTrialGrant` approved (rare:
+ *       effective FREE). trialEndsAt + creatorTrialGrantedAt, CAS on the grant.
+ *   (2) THE TRIAL FLAG — every NON-PAYING candidate who was not just granted.
+ *       creatorTrialGrantedAt = now, CAS on itself. Does NOT rewrite trialEndsAt.
+ *       This is what makes `v1MigrationCohort` return "trial" so the loss-and-
+ *       trial deck (`v1MigrationCopyFor`) is the one they see.
+ *   (3) THE COHORT MARKER — EVERY candidate, granted / flagged / paying.
+ *       migratedFromV1At = now, CAS on itself.
  *
- * NEVER `plan`, NEVER `trialDecisionMade` — the helper's docblock spells out
- * why: writing `plan = "MAX"` would strand a user who later declines
- * (`trialDecisionMade = true`) on MAX forever, because `effectivePlan`
- * short-circuits the downgrade once a decision is recorded. Leaving `plan`
- * alone is what lets `effectivePlan` resolve MAX for the window and cleanly
- * fall back afterwards.
+ * ═══ WHY THE MARKER IS DECOUPLED FROM THE GRANT ═════════════════════════════
+ * "Was handed a trial" and "was moved from V1 to V2" are different sets. The
+ * ~60 paying legacy PRO/MAX subscribers are skipped by the helper on purpose
+ * (never disturb paid state) and they are still owed the explanation. Riding
+ * the grant's CAS silently excluded them.
+ *
+ * Each write CAS-es on its OWN null guard. Sharing one guard would let the
+ * grant's eligibility decide whether the marker is written. A later run that
+ * became grant-eligible would then re-stamp `migratedFromV1At` and destroy the
+ * record of when the account actually moved. First write wins, forever.
+ *
+ * ORDER: grant-or-flag FIRST, mark SECOND. A crash between them must fail
+ * recoverable: flagged-but-unmarked is silent (no banner, no mail) and a re-run
+ * repairs it. Marked-but-unflagged would mail a trial user the payer deck
+ * ("your paid subscription"), which no re-run can take back.
+ *
+ * Two live readers depend on the marker:
+ *   - `isMigratedFromV1` / `v1MigrationCohort` / `v1MigrationCopyFor`
+ *     (lib/plan/v1-migration-notice.ts) → the in-app banner.
+ *   - `scripts/send-v1-migration-emails.ts`, whose WHERE is
+ *     `V1_MIGRATION_EMAIL_SWEEP_WHERE` (migrated set only). The grant timestamp
+ *     is a copy-deck input, never a filter: both cohorts get mailed.
+ *
+ * NEVER `plan`, NEVER `trialDecisionMade` — writing `plan = "MAX"` would strand
+ * a user who later declines on MAX forever.
  *
  * ═══ "PRE-V2 USER", DEFINED ═════════════════════════════════════════════════
  * `User.plan IN ('PRO', 'MAX')` — the SAME population the (now superseded)
- * LITE SQL targeted, per the owner's 2026-08-11 ruling recorded in that file:
- * "everyone needs to be moved... no matter what plan they're on, unless it's a
- * free plan... except admin plans." Concretely:
+ * LITE SQL targeted. FREE / ADMIN / LITE are never fetched.
  *
- *   MOVED    plan = 'MAX' — what registration writes for every 7-day trial
- *            signup (`app/api/auth/register/route.ts`), so this is the bulk of
- *            the table: mostly lapsed/expired trials, some still active.
- *   MOVED    plan = 'PRO' — a legacy grant, same treatment.
- *   SKIPPED  plan = 'FREE' — the free plan is RETIRED, not migrated (owner:
- *            "there will no longer be a free plan... show the decision
- *            screen"). A FREE row already resolves through `/pricing/decide`;
- *            handing it a trial here would be an unrequested second chance.
- *   SKIPPED  plan = 'ADMIN' — staff/operator tier, never trial-gated.
- *   SKIPPED  plan = 'LITE'  — did not exist pre-V2, so no legacy row can be on
- *            it; included for completeness of the reasoning, not the query.
+ * ⚠️ This predicate has NO `createdAt` cutoff. Run this at cutover, not on a
+ * recurring schedule.
  *
- * ⚠️ FLAGGED FOR THE OWNER: this predicate has NO `createdAt` cutoff, exactly
- * like the SQL it replaces did not. `decideCreatorTrialGrant` is what actually
- * protects every case that matters (paying subscribers, active trials,
- * already-granted rows) — see the "WHO IS NEVER TOUCHED" section below. The one
- * case it does NOT distinguish is a genuinely NEW (post-cutover) PRO/MAX
- * signup whose own 7-day trial has ALREADY lapsed with no decision made: that
- * account is walled behind `/pricing/decide` exactly like a legacy lapsed
- * trial, and if this script is re-run after such an account exists, it will
- * grant that account a trial too — that is the helper's own documented "gap
- * case" behaviour, not something this script adds, and matches every other
- * caller of `decideCreatorTrialGrant`. Run this at cutover, not on a recurring
- * schedule, unless that is genuinely wanted.
- *
- * ═══ WHO IS NEVER TOUCHED (verified against the helper, not re-derived) ════
- *   - A paying PRO subscriber → `decideCreatorTrialGrant` returns
- *     `effective-plan-PRO`. `effectivePlan` resolves PRO for anyone with a
- *     real `stripeSubscriptionId` OR whose stored plan is PRO with no lapsed
- *     trial — either way, never downgraded, never re-gated.
- *   - A paying/trialing MAX account (real sub, admin-override, or an ACTIVE
- *     trial) → `effective-plan-MAX`, no-op.
- *   - ADMIN → `effective-plan-ADMIN`, no-op.
- *   - LITE (a paid tier since V2) → `effective-plan-LITE`, no-op (the switch
- *     in `decideCreatorTrialGrant` is exhaustive over `Plan`, LITE included).
- *   - Anyone with `creatorTrialGrantedAt` already set → `already-granted`,
- *     no-op — this IS the idempotency marker; see below.
- * Nothing here is downgraded and nothing paid-for is disturbed.
- *
- * ═══ IDEMPOTENCY — ONE MARKER, NOT A SECOND ONE ═════════════════════════════
- * `creatorTrialGrantedAt` is the one-shot marker `decideCreatorTrialGrant`
- * already reads. This script does not invent a second one. The WRITE is also a
- * compare-and-set (`updateMany({ where: { id, creatorTrialGrantedAt: null } })`)
- * so two concurrent runs (or a retry racing the first run's own write) can
- * never double-grant: the loser's `updateMany` matches zero rows and is
- * counted as a benign race-skip, not an error.
+ * ═══ WHO IS NEVER GRANTED A NEW TRIAL ═══════════════════════════════════════
+ *   - A paying PRO/MAX subscriber (truthy `stripeSubscriptionId`) → payer
+ *     cohort. Marked, not flagged, not granted.
+ *   - A stored-MAX row with a past `trialEndsAt` and no decision → already
+ *     has the five-video trial. Flagged (so they get the trial deck), not
+ *     re-granted.
+ *   - ADMIN / LITE / already-granted → no-op on the grant.
+ * Nothing paid-for is disturbed.
  *
  * ═══ USAGE ═══════════════════════════════════════════════════════════════
- *   # plan only (default, safe, writes nothing):
  *   npx dotenv -e .env.local -- npx tsx scripts/migrate-pre-v2-users-to-trial.ts
- *
- *   # after the plan has been read and approved:
  *   npx dotenv -e .env.local -- npx tsx scripts/migrate-pre-v2-users-to-trial.ts --apply
  *
- * ⛔ NEVER RUN AGAINST PRODUCTION FROM AN AGENT SESSION. This file is written,
- * tested, and left un-executed — see the task brief.
+ * ⛔ NEVER RUN AGAINST PRODUCTION FROM AN AGENT SESSION.
  */
 import "dotenv/config";
 import { prisma } from "@/lib/prisma";
@@ -121,6 +93,15 @@ export interface MigrationCandidate extends CreatorTrialGrantUser {
   email: string | null;
 }
 
+/**
+ * Paying legacy subscriber: any truthy `stripeSubscriptionId` (real `sub_…`,
+ * admin-override, dual-account-max). Same truthiness test `needsTrialDecision`
+ * uses. These rows get the payer deck, so they must NOT receive the trial flag.
+ */
+export function isLegacyPayer(user: Pick<MigrationCandidate, "stripeSubscriptionId">): boolean {
+  return Boolean(user.stripeSubscriptionId);
+}
+
 /** The minimal Prisma surface this script touches — swappable for a test fake. */
 export interface MigrationPrisma {
   user: {
@@ -128,10 +109,26 @@ export interface MigrationPrisma {
       where: { plan: { in: readonly string[] } };
       select: Record<string, boolean>;
     }): Promise<MigrationCandidate[]>;
-    updateMany(args: {
-      where: { id: string; creatorTrialGrantedAt: null };
-      data: { trialEndsAt: Date; creatorTrialGrantedAt: Date };
-    }): Promise<{ count: number }>;
+    /**
+     * THREE shapes. The union is the point: each write compare-and-sets on
+     * its OWN null guard, because the grant, the trial flag, and the cohort
+     * marker have different eligibility sets.
+     */
+    updateMany(
+      args:
+        | {
+            where: { id: string; creatorTrialGrantedAt: null };
+            data: { trialEndsAt: Date; creatorTrialGrantedAt: Date };
+          }
+        | {
+            where: { id: string; creatorTrialGrantedAt: null };
+            data: { creatorTrialGrantedAt: Date };
+          }
+        | {
+            where: { id: string; migratedFromV1At: null };
+            data: { migratedFromV1At: Date };
+          },
+    ): Promise<{ count: number }>;
   };
 }
 
@@ -161,7 +158,8 @@ export function auditLine(tag: string, row: MigrationRow): string {
   if (decision.grant) {
     return `${tag} GRANT  ${who} plan=${candidate.plan} trialEndsAt=${decision.trialEndsAt.toISOString()}`;
   }
-  return `${tag} skip   ${who} plan=${candidate.plan} reason=${decision.reason}`;
+  const cohort = isLegacyPayer(candidate) ? "payer" : "trial";
+  return `${tag} skip   ${who} plan=${candidate.plan} reason=${decision.reason} cohort=${cohort}`;
 }
 
 export interface MigrationSummary {
@@ -170,6 +168,17 @@ export interface MigrationSummary {
   skipped: number;
   written: number;
   racedAndSkipped: number;
+  /**
+   * Non-paying rows newly stamped `creatorTrialGrantedAt` WITHOUT a new
+   * trialEndsAt. On a clean first run this is the trial cohort minus any
+   * rare grants. On a re-run it is 0.
+   */
+  flagged: number;
+  /**
+   * Rows newly stamped `migratedFromV1At` this run — the WHOLE candidate set.
+   * On a clean first run this equals `candidates`; on a re-run it is 0.
+   */
+  marked: number;
 }
 
 /**
@@ -191,32 +200,58 @@ export async function runTrialMigration(
 
   let written = 0;
   let racedAndSkipped = 0;
+  let flagged = 0;
+  let marked = 0;
   for (const row of rows) {
     console.log(auditLine(tag, row));
-    if (!apply || !row.decision.grant) continue;
-    // COMPARE-AND-SET on the one-shot marker: a row a concurrent run already
-    // granted no longer matches `creatorTrialGrantedAt: null` and is skipped,
-    // never double-written.
-    const res = await db.user.updateMany({
-      where: { id: row.candidate.id, creatorTrialGrantedAt: null },
-      data: { trialEndsAt: row.decision.trialEndsAt, creatorTrialGrantedAt: now },
+    if (!apply) continue;
+
+    // ─── (1) THE GRANT — only for rows the helper approved ──────────────────
+    if (row.decision.grant) {
+      const res = await db.user.updateMany({
+        where: { id: row.candidate.id, creatorTrialGrantedAt: null },
+        data: { trialEndsAt: row.decision.trialEndsAt, creatorTrialGrantedAt: now },
+      });
+      if (res.count === 1) written++;
+      else racedAndSkipped++;
+    } else if (!isLegacyPayer(row.candidate)) {
+      // ─── (2) THE TRIAL FLAG — non-payers keep their existing trialEndsAt ──
+      // CAS on the grant column. A concurrent grant (or a prior run) makes
+      // this a no-op. Does not touch trialEndsAt: the clock is gone.
+      const flag = await db.user.updateMany({
+        where: { id: row.candidate.id, creatorTrialGrantedAt: null },
+        data: { creatorTrialGrantedAt: now },
+      });
+      if (flag.count === 1) flagged++;
+    }
+
+    // ─── (3) THE COHORT MARKER — for EVERY candidate ────────────────────────
+    // SECOND on purpose: see the module header. Flag-then-crash is silent
+    // and repairable; mark-then-crash would mail the wrong deck.
+    const mark = await db.user.updateMany({
+      where: { id: row.candidate.id, migratedFromV1At: null },
+      data: { migratedFromV1At: now },
     });
-    if (res.count === 1) written++;
-    else racedAndSkipped++;
+    if (mark.count === 1) marked++;
   }
 
   const granted = rows.filter((r) => r.decision.grant).length;
+  const wouldFlag = rows.filter((r) => !r.decision.grant && !isLegacyPayer(r.candidate)).length;
   const summary: MigrationSummary = {
     candidates: rows.length,
     granted,
     skipped: rows.length - granted,
     written,
     racedAndSkipped,
+    flagged,
+    marked,
   };
   console.log(
     `${tag} candidates=${summary.candidates} would-grant=${summary.granted} ` +
       `skip=${summary.skipped}` +
-      (apply ? ` written=${summary.written} raced=${summary.racedAndSkipped}` : ""),
+      (apply
+        ? ` written=${summary.written} flagged=${summary.flagged} raced=${summary.racedAndSkipped} marked=${summary.marked}`
+        : ` would-flag=${wouldFlag} would-mark=${summary.candidates}`),
   );
   return summary;
 }
