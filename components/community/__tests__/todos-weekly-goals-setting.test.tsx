@@ -59,6 +59,9 @@ vi.mock("@/components/community/MemberTodoView", () => ({
 vi.mock("@/components/community/MemberWeeklyGoalsView", () => ({
   MemberWeeklyGoalsView: stub("view-weekly-goals"),
 }));
+vi.mock("@/components/community/MemberResourcesView", () => ({
+  MemberResourcesView: stub("view-resources"),
+}));
 
 /** Leader member-ops panes: stubs that ECHO their props (threading is observable). */
 function paneStub(testid: string) {
@@ -154,31 +157,33 @@ beforeEach(() => {
 // ── 1. MEMBER TAB BAR ───────────────────────────────────────────────────────
 
 describe("setting · member tab bar (CommunityMemberTabs)", () => {
-  it("DEFAULT ON (prop omitted): both tab buttons render", () => {
-    render(<CommunityMemberTabs communityId="c-1" />);
-    expect(screen.getByRole("button", { name: /to-dos/i })).toBeTruthy();
-    expect(screen.getByRole("button", { name: /weekly goals/i })).toBeTruthy();
+  it("student allowlist: To-Dos and Weekly Goals never render on the member tab bar", () => {
+    render(<CommunityMemberTabs communityId="c-1" todosAndWeeklyGoalsEnabled />);
+    expect(screen.queryByRole("button", { name: /to-dos/i })).toBeNull();
+    expect(screen.queryByRole("button", { name: /weekly goals/i })).toBeNull();
+    expect(screen.getByRole("button", { name: /course/i })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /resources/i })).toBeTruthy();
   });
 
-  it("ON: `?tab=todos` deep-links straight into MemberTodoView", () => {
+  it("ON: `?tab=todos` is not a student tab — falls back to Course", () => {
     searchParams.tab = "todos";
     render(
       <CommunityMemberTabs communityId="c-1" todosAndWeeklyGoalsEnabled />,
     );
-    expect(screen.getByTestId("view-todos")).toBeTruthy();
-    expect(screen.queryByTestId("view-course")).toBeNull();
+    expect(screen.getByTestId("view-course")).toBeTruthy();
+    expect(screen.queryByTestId("view-todos")).toBeNull();
   });
 
-  it("ON: `?tab=weekly-goals` deep-links straight into MemberWeeklyGoalsView", () => {
+  it("ON: `?tab=weekly-goals` is not a student tab — falls back to Course", () => {
     searchParams.tab = "weekly-goals";
     render(
       <CommunityMemberTabs communityId="c-1" todosAndWeeklyGoalsEnabled />,
     );
-    expect(screen.getByTestId("view-weekly-goals")).toBeTruthy();
-    expect(screen.queryByTestId("view-course")).toBeNull();
+    expect(screen.getByTestId("view-course")).toBeTruthy();
+    expect(screen.queryByTestId("view-weekly-goals")).toBeNull();
   });
 
-  it("OFF: neither tab button renders, and the OTHER tabs are untouched", () => {
+  it("OFF: neither tab button renders, and the student tabs stay", () => {
     render(
       <CommunityMemberTabs
         communityId="c-1"
@@ -189,10 +194,10 @@ describe("setting · member tab bar (CommunityMemberTabs)", () => {
     );
     expect(screen.queryByRole("button", { name: /to-dos/i })).toBeNull();
     expect(screen.queryByRole("button", { name: /weekly goals/i })).toBeNull();
-    // The gate is SCOPED — it must not take any other tab with it.
-    for (const label of [/course/i, /roadmap/i, /opportunities/i]) {
+    for (const label of [/course/i, /opportunities/i, /resources/i]) {
       expect(screen.getByRole("button", { name: label })).toBeTruthy();
     }
+    expect(screen.queryByRole("button", { name: /roadmap/i })).toBeNull();
   });
 
   it.each(["todos", "weekly-goals"])(
@@ -220,26 +225,24 @@ describe("setting · member sidebar (CreatorProgramNav)", () => {
     await screen.findByText("Creator Catalyst");
 
     await waitFor(() =>
-      expect(
-        screen.getByRole("link", { name: /to-dos/i }).getAttribute("href"),
-      ).toBe("/community-view/community-1?tab=todos"),
+      expect(screen.getByRole("link", { name: /resources/i })).toBeTruthy(),
     );
-    expect(
-      screen.getByRole("link", { name: /weekly goals/i }).getAttribute("href"),
-    ).toBe("/community-view/community-1?tab=weekly-goals");
+    expect(screen.queryByRole("link", { name: /to-dos/i })).toBeNull();
+    expect(screen.queryByRole("link", { name: /weekly goals/i })).toBeNull();
   });
 
-  it("OFF: both deep links are dropped, the other program links stay", async () => {
+  it("OFF: both deep links stay dropped, the student program links stay", async () => {
     stubApis({ programField: false });
     render(<CreatorProgramNav />);
     await screen.findByText("Creator Catalyst");
 
     await waitFor(() =>
-      expect(screen.getByRole("link", { name: /members/i })).toBeTruthy(),
+      expect(screen.getByRole("link", { name: /resources/i })).toBeTruthy(),
     );
     expect(screen.queryByRole("link", { name: /to-dos/i })).toBeNull();
     expect(screen.queryByRole("link", { name: /weekly goals/i })).toBeNull();
-    expect(screen.getByRole("link", { name: /roadmap/i })).toBeTruthy();
+    expect(screen.queryByRole("link", { name: /roadmap/i })).toBeNull();
+    expect(screen.getByRole("link", { name: /course/i })).toBeTruthy();
   });
 });
 
