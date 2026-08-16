@@ -56,7 +56,8 @@ export interface StudentNavFlags {
  *  - Dashboard — always. All-blocks-off still leaves this tab.
  *  - Course — fail OPEN. Hidden only when the Course member block is off.
  *  - Roadmap — Member dashboard + Features master, both fail OPEN.
- *  - Opportunities — fail CLOSED (must be explicitly on).
+ *  - Opportunities — fail OPEN. Hidden only when the Features master is
+ *    explicitly false. Missing / null / undefined = shown.
  *  - To-Dos / Weekly Goals — Member dashboard + Features master, fail OPEN.
  *  - Resources — always shown. GET-only on the member surface.
  */
@@ -64,7 +65,7 @@ export function visibleStudentNavTabs(
   flags: StudentNavFlags = {},
 ): StudentNavTabId[] {
   const courseOn = flags.courseEnabled !== false;
-  const opportunitiesOn = flags.opportunitiesEnabled === true;
+  const opportunitiesOn = flags.opportunitiesEnabled !== false;
   const roadmapOn =
     flags.roadmapEnabled !== false &&
     flags.showMemberDashboardRoadmap !== false;

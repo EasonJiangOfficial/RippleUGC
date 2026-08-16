@@ -22,6 +22,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { requireCommunityLeader } from "@/lib/community/auth";
+import { prisma } from "@/lib/prisma";
+import { resolveHiddenDashboardCards } from "@/lib/org/member-blocks";
 import type { DashboardWindow } from "@/lib/community/dashboard-types";
 import {
   buildOrgDashboard,
@@ -56,5 +58,27 @@ export async function GET(req: NextRequest) {
     window,
   );
 
-  return NextResponse.json(response);
+  const org = await prisma.user.findUnique({
+    where: { id: leader.communityId },
+    select: { hiddenMemberBlocks: true },
+  });
+  const hidden = resolveHiddenDashboardCards(org ?? {});
+  const named = [
+    "cadence",
+    "moneyTrend",
+    "engagement",
+    "joins",
+    "trends",
+    "hero",
+    "content",
+    "leaderboard",
+    "ownStats",
+    "course",
+  ] as const;
+  return NextResponse.json({
+    ...response,
+    hiddenBlocks: [...hidden].filter((key) =>
+      (named as readonly string[]).includes(key),
+    ),
+  });
 }

@@ -68,7 +68,7 @@ interface CommunityMemberTabsProps {
   /** Org-level Opportunities flag (SSR-validated by the parent page). When
    *  false, the Opportunities tab is dropped entirely, and a disabled
    *  `?tab=opportunities` deep-link is treated as unrecognized (resets to the
-   *  first visible tab). Defaults false (fail closed). */
+   *  first visible tab). Defaults true (fail open): missing/undefined = shown. */
   opportunitiesEnabled?: boolean;
   /** Org-level Roadmap MASTER toggle (Settings → Features,
    *  User.roadmapEnabled). When false, the Roadmap tab is dropped entirely —
@@ -104,7 +104,7 @@ interface CommunityMemberTabsProps {
 
 export function CommunityMemberTabs({
   communityId,
-  opportunitiesEnabled = false,
+  opportunitiesEnabled = true,
   roadmapEnabled = true,
   courseEnabled = true,
   todosAndWeeklyGoalsEnabled = true,

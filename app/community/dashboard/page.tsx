@@ -88,6 +88,7 @@ interface DashboardData {
   /** All-time views ranking (money-free), FULL roster. Rows carry `accounts`
    *  in the PAYLOAD; no leaderboard view renders the @handles. */
   leaderboard: CommunityLeaderboardEntry[];
+  hiddenBlocks?: string[];
 }
 
 const DashboardCharts = dynamic(() => import("./charts/DashboardCharts"), {
@@ -405,6 +406,7 @@ export default function CommunityDashboardPage() {
         window={window}
         onWindowChange={setWindow}
         isRefreshing={isLoading}
+        hiddenCards={data.hiddenBlocks}
       />
 
       {/* Creator-share donuts — who drives videos / per-platform views /

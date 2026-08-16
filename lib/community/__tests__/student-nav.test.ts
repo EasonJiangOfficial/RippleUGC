@@ -51,6 +51,7 @@ describe("student nav allowlist", () => {
       "dashboard",
       "course",
       "roadmap",
+      "opportunities",
       "todos",
       "weekly-goals",
       "resources",

@@ -37,7 +37,7 @@ import { FeaturesSettingsCard } from "@/components/settings/FeaturesSettingsCard
 import { AudienceVisibilityCard } from "@/components/settings/AudienceVisibilityCard";
 import { MemberStatusSettings } from "@/components/settings/MemberStatusSettings";
 import { TrackerPhaseSettings } from "@/components/settings/TrackerPhaseSettings";
-import { BRAND_HIDEABLE_NAV_ITEMS } from "@/lib/org/hideable-nav-items";
+import { BRAND_CREATOR_HIDEABLE_NAV_ITEMS } from "@/lib/org/hideable-nav-items";
 import { OwnerOnlyBadge, OWNER_ONLY_TITLE } from "@/components/settings/OwnerOnlyBadge";
 import { cn } from "@/lib/utils";
 import {
@@ -826,12 +826,12 @@ export function BrandSettingsSections({ isOwner = true }: { isOwner?: boolean })
       {/* Member blocks stay `inert` on brand: no /brand-view member surface. */}
       <AudienceVisibilityCard
         endpoint="/api/brand/settings"
-        items={BRAND_HIDEABLE_NAV_ITEMS}
+        items={BRAND_CREATOR_HIDEABLE_NAV_ITEMS}
         disabled={disabled}
         memberBlocksInert
       />
 
-      {/* ── Member statuses (custom card statuses) ─────────────────── */}
+      {/* ── Creator status (custom card statuses) ─────────────────── */}
       {/* Manager-OK: /api/org/member-statuses uses requireOrgSession (owner OR
           manager) with no owner-only field gate. */}
       <MemberStatusSettings orgKind="brand" />

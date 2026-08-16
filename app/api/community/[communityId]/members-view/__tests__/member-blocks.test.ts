@@ -245,8 +245,8 @@ describe("members-view blocks — hiding is SERVER-SIDE (payload, not CSS)", () 
     const body = await payloadWith({ hiddenMemberBlocks: ["trends"] });
     const dashboard = body.dashboard as Payload;
     expect("trends" in dashboard).toBe(false);
-    expect(JSON.stringify(body).includes("viewsByPlatform")).toBe(false);
-    expect(JSON.stringify(body).includes("cadence")).toBe(false);
+    expect(JSON.stringify(dashboard).includes("viewsByPlatform")).toBe(false);
+    expect(JSON.stringify(dashboard).includes("cadence")).toBe(false);
     expect("hero" in dashboard).toBe(true);
   });
 
@@ -300,7 +300,14 @@ describe("members-view blocks — hiding is SERVER-SIDE (payload, not CSS)", () 
     const body = await payloadWith({
       hiddenMemberBlocks: ["trends", "hero", "nope"],
     });
-    expect(body.hiddenBlocks).toEqual(["hero", "trends"]);
+    expect(body.hiddenBlocks).toEqual([
+      "cadence",
+      "engagement",
+      "hero",
+      "joins",
+      "moneyTrend",
+      "trends",
+    ]);
   });
 });
 
@@ -316,7 +323,10 @@ describe("members-view blocks — no block in the shared list is a dead toggle",
     it(`hiding "${block.key}" CHANGES the serialized payload`, async () => {
       const shown = JSON.stringify(await payloadWith());
       const hiddenBody = await payloadWith({ hiddenMemberBlocks: [block.key] });
-      expect(hiddenBody.hiddenBlocks).toEqual([block.key]);
+      expect(hiddenBody.hiddenBlocks).toContain(block.key);
+      if (block.parent) {
+        expect(hiddenBody.hiddenBlocks).toEqual([block.key]);
+      }
       expect(
         JSON.stringify(hiddenBody) === shown,
         `block "${block.key}" is offered in the settings UI but withholds nothing`,

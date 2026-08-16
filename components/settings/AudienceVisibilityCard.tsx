@@ -1,20 +1,20 @@
 "use client";
 
 /**
- * One visibility section with Creators | Members tabs.
+ * One visibility section with Creators | Team members tabs.
  *
  * Page-level Settings tabs (Creator / Community / Brand) stay on
  * app/settings/page.tsx. This is a SECOND tab bar inside the org facet:
- * creator Sidebar Items vs member dashboard + member blocks.
+ * creator sidebar vs team-member dashboard + staff chrome + member blocks.
  */
 import { useState } from "react";
 import { Card } from "@/components/shadcn/card";
 import { OwnerOnlyBadge } from "@/components/settings/OwnerOnlyBadge";
 import { SidebarItemsSettingsCard } from "@/components/settings/SidebarItemsSettingsCard";
 import { MemberDashboardVisibilityCard } from "@/components/settings/MemberDashboardVisibilityCard";
-import { MemberBlocksSettingsCard } from "@/components/settings/MemberBlocksSettingsCard";
 import { Eye } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { withoutStaffNavItems } from "@/lib/org/hideable-nav-items";
 import type { HideableNavItem } from "@/lib/org/hideable-nav-items";
 
 type AudienceTab = "creators" | "members";
@@ -42,13 +42,13 @@ export function AudienceVisibilityCard({
 
       <div
         role="tablist"
-        aria-label="Creator or member visibility"
+        aria-label="Creator or team member visibility"
         className="mb-5 flex flex-wrap gap-1 border-b border-themed"
       >
         {(
           [
             { id: "creators", label: "Creators" },
-            { id: "members", label: "Members" },
+            { id: "members", label: "Team members" },
           ] as const
         ).map((item) => {
           const selected = tab === item.id;
@@ -76,25 +76,19 @@ export function AudienceVisibilityCard({
       {tab === "creators" && (
         <SidebarItemsSettingsCard
           endpoint={endpoint}
-          items={items}
+          items={withoutStaffNavItems(items)}
           disabled={disabled}
           embedded
+          matchCreatorSidebar={!memberBlocksInert}
         />
       )}
       {tab === "members" && (
-        <div className="space-y-8">
-          <MemberDashboardVisibilityCard
-            endpoint={endpoint}
-            disabled={disabled}
-            embedded
-          />
-          <MemberBlocksSettingsCard
-            endpoint={endpoint}
-            disabled={disabled}
-            inert={memberBlocksInert}
-            embedded
-          />
-        </div>
+        <MemberDashboardVisibilityCard
+          endpoint={endpoint}
+          disabled={disabled}
+          embedded
+          inert={memberBlocksInert}
+        />
       )}
     </Card>
   );

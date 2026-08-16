@@ -72,7 +72,7 @@ export async function fanOutOpportunityOpen(
       brandName: true,
     },
   });
-  if (!org || !org.alertsEnabled || !org.opportunitiesEnabled) {
+  if (!org || !org.alertsEnabled || org.opportunitiesEnabled === false) {
     return { delivered: 0, recipients: 0, truncated: false, dispatched: false };
   }
 

@@ -40,6 +40,7 @@ import {
   sessionHasCommunityAccess,
   type WorkspaceSessionUser,
 } from "@/lib/team/workspace";
+import { sessionSeesStaffNav } from "@/lib/org/hideable-nav-items";
 
 export default function CommunityLayout({
   children,
@@ -72,7 +73,20 @@ export default function CommunityLayout({
     if (status !== "authenticated") return;
 
     // Session-carried access needs no act-as check.
-    if (hasCommunityAccess) return;
+    if (hasCommunityAccess) {
+      const onStaffRoute = pathname.startsWith("/community/team");
+      if (
+        onStaffRoute &&
+        !sessionSeesStaffNav({
+          role: user?.role,
+          isCoachingAccount: (session?.user as { isCoachingAccount?: boolean })
+            ?.isCoachingAccount,
+        })
+      ) {
+        router.push("/dashboard");
+      }
+      return;
+    }
 
     // Redirect ONLY on a CONFIRMED not-impersonating result. "loading" and
     // terminal "error" leave the act-as state UNKNOWN — bouncing there is the
@@ -88,6 +102,7 @@ export default function CommunityLayout({
     hasCommunityAccess,
     adminActAs,
     user,
+    pathname,
   ]);
 
   if (isPublicRoute) {

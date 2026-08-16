@@ -31,7 +31,7 @@
  */
 import { useEffect } from "react";
 import { useSession } from "next-auth/react";
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { BrandThemeInjector } from "@/components/brand/BrandThemeInjector";
 import {
   AccessCheckFailedCard,
@@ -43,6 +43,7 @@ import {
   sessionHasBrandAccess,
   type WorkspaceSessionUser,
 } from "@/lib/team/workspace";
+import { sessionSeesStaffNav } from "@/lib/org/hideable-nav-items";
 
 export default function BrandLayout({
   children,
@@ -51,6 +52,7 @@ export default function BrandLayout({
 }) {
   const { data: session, status } = useSession();
   const router = useRouter();
+  const pathname = usePathname();
 
   const { status: adminActAs, retry: retryAdminActAs } =
     useAdminImpersonationStatus();
@@ -67,7 +69,20 @@ export default function BrandLayout({
     if (status !== "authenticated") return;
 
     // Session-carried access needs no act-as check.
-    if (hasBrandAccess) return;
+    if (hasBrandAccess) {
+      const onStaffRoute = pathname.startsWith("/brand/team");
+      if (
+        onStaffRoute &&
+        !sessionSeesStaffNav({
+          role: user?.role,
+          isCoachingAccount: (session?.user as { isCoachingAccount?: boolean })
+            ?.isCoachingAccount,
+        })
+      ) {
+        router.push("/dashboard");
+      }
+      return;
+    }
 
     // Redirect ONLY on a CONFIRMED not-impersonating result. While the act-as
     // check is still "loading" or has terminally "error"-ed, we do NOT know
@@ -80,7 +95,7 @@ export default function BrandLayout({
     router.push(
       sessionBelongsInCommunity(user) ? "/community/dashboard" : "/dashboard",
     );
-  }, [status, session, router, hasBrandAccess, adminActAs, user]);
+  }, [status, session, router, hasBrandAccess, adminActAs, user, pathname]);
 
   // Access confirmed — render the workspace.
   if (

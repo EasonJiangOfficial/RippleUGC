@@ -52,6 +52,7 @@ interface MemberDashboardChartsProps {
   onWindowChange: (w: DashboardWindow) => void;
   /** A refetch is in flight (dims the toggle so rapid double-clicks no-op). */
   isRefreshing?: boolean;
+  hiddenCards?: ReadonlySet<string> | readonly string[];
 }
 
 export default function MemberDashboardCharts({
@@ -60,6 +61,7 @@ export default function MemberDashboardCharts({
   window,
   onWindowChange,
   isRefreshing,
+  hiddenCards,
 }: MemberDashboardChartsProps) {
   return (
     <div className="space-y-10">
@@ -71,6 +73,7 @@ export default function MemberDashboardCharts({
       {trends && (
         <MemberTrendsSection
           trends={trends}
+          hiddenCards={hiddenCards}
           windowControl={
             <WindowToggle
               value={window}

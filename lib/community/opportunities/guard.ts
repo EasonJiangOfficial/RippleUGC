@@ -129,7 +129,7 @@ export async function requireCommunityMemberForOpportunities(
   }
 
   // 4. Feature flag (only members reach this branch).
-  if (!org.opportunitiesEnabled) {
+  if (org.opportunitiesEnabled === false) {
     return memberError(
       NextResponse.json({ error: "opportunities_disabled" }, { status: 404 }),
     );
