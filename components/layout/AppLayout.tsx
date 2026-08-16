@@ -25,6 +25,7 @@ import { ImpersonationBanner } from "@/components/ImpersonationBanner";
 import { AdminImpersonationBanner } from "@/components/AdminImpersonationBanner";
 import { PreviewRoleBanner } from "@/components/PreviewRoleBanner";
 import { StudentViewBanner } from "@/components/StudentViewBanner";
+import { V1MigrationNotice } from "@/components/plan/V1MigrationNotice";
 import { classifyRoute, isShellLessRoute } from "@/lib/route-classification";
 import { safeInternalPath } from "@/lib/safe-redirect";
 import { useSidebarCollapse } from "@/components/layout/useSidebarCollapse";
@@ -352,6 +353,25 @@ export const AppLayout = ({ children }: { children: React.ReactNode }) => {
           </div>
           <main className="flex-1 overflow-y-auto relative z-10">
             <div className="mx-auto max-w-[1600px] px-4 sm:px-6 lg:px-10 xl:px-14 2xl:px-20 py-6 lg:py-8 2xl:py-10">
+              {/* The V1 → V2 explanation, INSIDE the content column and ABOVE
+                  the page, so a migrated user meets it on whichever
+                  authenticated page they land on first rather than on a
+                  settings page they may never open. It renders for exactly one
+                  cohort (migrated, not yet dismissed) and returns null for
+                  everyone else.
+
+                  ⚠️ NOT ON /community-view/[communityId]. That route renders the
+                  full shell but is the ONE authenticated surface where this
+                  layout deliberately issues NO `/api/user/profile` call at all
+                  (see the onboarding gate above, and its guard
+                  `AppLayout.onboarding-gate.test.tsx` — "does NOT redirect an
+                  authenticated community-view visitor to onboarding"). That
+                  test asserts the FETCH, not just the redirect, because the
+                  fetch is the mechanism. Mounting a component that fetches the
+                  profile here would re-arm exactly what it pins. Nothing is
+                  lost: a migrated creator sees this on /dashboard and every
+                  other page, and the email reaches them regardless. */}
+              {!isCommunityMemberView && <V1MigrationNotice />}
               <TrialGate>
                 <ReconcileGate>{children}</ReconcileGate>
               </TrialGate>
