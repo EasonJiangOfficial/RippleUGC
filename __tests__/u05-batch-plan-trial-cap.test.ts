@@ -201,8 +201,30 @@ describe("POST /api/posts/batch-plan — the trial's 5-post budget", () => {
     expect(body.upgradeRequired).toBe(true);
   });
 
-  it("ANTI-VACUITY — the same 50-item batch plans in full while the trial has posts left", async () => {
+  it("at 4/5 used, a 50-item batch plans at most the 1 slot left and refuses extras", async () => {
+    // THE HOLE. `canCreatePost` is a yes/no for ONE more post, so a used-up
+    // trial of 4/5 used to admit the whole batch. Remaining is a QUANTITY —
+    // one slot, not fifty.
     store.trialPostsPublished = 4;
+
+    const res = await route.POST(planReq({ items: fiftyVideoedItems() }));
+
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    const planned = body.outcomes.filter(
+      (o: { status: string }) => o.status === "planned",
+    );
+    const extras = body.outcomes.filter(
+      (o: { status: string; code?: string }) =>
+        o.status === "failed" && o.code === "REFUSED",
+    );
+    expect(planned).toHaveLength(1);
+    expect(extras).toHaveLength(49);
+    expect(store.rows).toHaveLength(1);
+  });
+
+  it("at 5 remaining, a 50-item batch plans at most 5 and refuses extras", async () => {
+    store.trialPostsPublished = 0;
 
     const res = await route.POST(planReq({ items: fiftyVideoedItems() }));
 
@@ -210,8 +232,53 @@ describe("POST /api/posts/batch-plan — the trial's 5-post budget", () => {
     const body = await res.json();
     expect(
       body.outcomes.filter((o: { status: string }) => o.status === "planned"),
-    ).toHaveLength(50);
-    expect(store.rows).toHaveLength(50);
+    ).toHaveLength(5);
+    expect(
+      body.outcomes.filter(
+        (o: { code?: string }) => o.code === "REFUSED",
+      ),
+    ).toHaveLength(45);
+    expect(store.rows).toHaveLength(5);
+  });
+
+  it("already-planned replays do not consume remaining trial slots", async () => {
+    // 1 slot left. Two items already committed on this run. Those come back
+    // as planned without minting rows; the one remaining slot goes to the
+    // first NEW videoed item; the rest are extras.
+    store.trialPostsPublished = 4;
+    await batchOps.current.create({
+      data: {
+        userId: "creator-1",
+        flow: "batch-plan",
+        batchRunId: "-",
+        ref: "r0",
+        postId: "already-0",
+      },
+    });
+    await batchOps.current.create({
+      data: {
+        userId: "creator-1",
+        flow: "batch-plan",
+        batchRunId: "-",
+        ref: "r1",
+        postId: "already-1",
+      },
+    });
+
+    const res = await route.POST(planReq({ items: fiftyVideoedItems() }));
+
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    const planned = body.outcomes.filter(
+      (o: { status: string }) => o.status === "planned",
+    );
+    expect(planned).toHaveLength(3);
+    expect(planned[0]).toMatchObject({ ref: "r0", postId: "already-0" });
+    expect(planned[1]).toMatchObject({ ref: "r1", postId: "already-1" });
+    expect(store.rows).toHaveLength(1);
+    expect(
+      body.outcomes.filter((o: { code?: string }) => o.code === "REFUSED"),
+    ).toHaveLength(47);
   });
 
   it("counts a QUEUED post against the budget too — 3 published + 2 scheduled is spent", async () => {
