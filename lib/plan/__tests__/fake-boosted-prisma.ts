@@ -267,6 +267,10 @@ export function createBoostedFakePrisma() {
     campaign,
     scheduledPost,
     connectedAccount,
+    async $queryRaw(..._args: unknown[]) {
+      // Campaign FOR UPDATE (unboost) and any other lock-only raw read.
+      return [];
+    },
     async $transaction<T>(fn: (tx: unknown) => Promise<T>, options?: unknown): Promise<T> {
       // Re-enter the credit fake's transaction so LOCK SCOPE stays real, then
       // hand the caller THIS client (the one that has `campaign`).

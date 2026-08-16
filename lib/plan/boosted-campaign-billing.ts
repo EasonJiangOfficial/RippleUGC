@@ -142,6 +142,7 @@ import { isExternalHandoffPlan } from "@/lib/plan/publish-routing";
 import {
   CAMPAIGN_CONNECT_MODE_SELECT,
   isAdminControlledConnect,
+  type ConnectModeCampaign,
 } from "@/lib/connected-account/admin-connect-policy";
 import { hasApiRail } from "@/lib/connected-account/rails";
 import {
@@ -210,6 +211,17 @@ async function acquireBoostedCampaignLock(tx: PrismaTx, userId: string): Promise
   await tx.$executeRaw(
     Prisma.sql`SELECT pg_advisory_xact_lock(hashtextextended(${`boosted-campaign-lock:${userId}`}, 0))`,
   );
+}
+
+/**
+ * Campaign-row write lock for the un-boost flip. Two DELETE /unboost
+ * requests can both read BOOSTED, the first flips to NORMAL, and the
+ * second's detach guard then sees NORMAL and strips token-less admin
+ * partner handles. Held until the enclosing transaction commits.
+ */
+async function lockCampaignRowForUpdate(tx: PrismaTx, campaignId: string): Promise<void> {
+  if (typeof (tx as { $queryRaw?: unknown }).$queryRaw !== "function") return;
+  await tx.$queryRaw`SELECT "id" FROM "Campaign" WHERE "id" = ${campaignId} FOR UPDATE`;
 }
 
 /** The campaign columns every path here reads. One constant so they cannot drift. */
@@ -654,10 +666,11 @@ async function campaignIsAdminControlled(
 export async function findFrozenBoostedPost(
   campaignId: string,
   now: Date = new Date(),
+  client: Pick<PrismaTx, "scheduledPost"> = prisma,
 ): Promise<{ frozenFrom: Date } | null> {
   const lower = new Date(now.getTime() - UNBOOST_FROZEN_POST_GRACE_MS);
   const upper = new Date(now.getTime() + BOOSTED_CHANGE_FREEZE_MS);
-  const posts = await prisma.scheduledPost.findMany({
+  const posts = await client.scheduledPost.findMany({
     where: {
       campaignId,
       premiumRail: true,
@@ -696,9 +709,15 @@ export async function detachOauthAccountsFromCampaign(
 export async function detachPartnerAccountsFromCampaign(
   campaignId: string,
   client: AccountDetachClient = prisma,
+  lockedCampaign?: ConnectModeCampaign | null,
 ): Promise<number> {
   // Blocks a creator un-boost from stripping partner handles an admin attached.
-  if (await campaignIsAdminControlled(campaignId, client)) return 0;
+  // Prefer the locked snapshot: a concurrent un-boost can flip to NORMAL
+  // between this helper's own re-read and the caller's flip.
+  const admin = lockedCampaign
+    ? isAdminControlledConnect(lockedCampaign)
+    : await campaignIsAdminControlled(campaignId, client);
+  if (admin) return 0;
   const accounts = await client.connectedAccount.findMany({
     where: { campaignId },
     select: { id: true, accessToken: true },
@@ -790,44 +809,50 @@ export async function unboostCampaign(input: {
     });
     if (!user) return { ok: false, reason: "NOT_FOUND", message: "Campaign not found" };
 
-    const campaign = (await prisma.campaign.findFirst({
-      where: { id: input.campaignId, userId: input.userId },
-      select: BOOST_CAMPAIGN_SELECT,
-    })) as BoostCampaignRow | null;
-    if (!campaign) return { ok: false, reason: "NOT_FOUND", message: "Campaign not found" };
-
     const paidThroughCycleKey = billingCycleKey(user, now);
 
-    if (campaign.fulfilment !== CAMPAIGN_FULFILMENT.BOOSTED) {
-      return { ok: true, campaignId: campaign.id, alreadyNormal: true, paidThroughCycleKey };
-    }
+    // Lock the campaign row, re-read fulfilment, detach, and flip in ONE
+    // transaction. A second concurrent un-boost waits, then sees NORMAL and
+    // no-ops — it must not pass the detach guard after the first flip.
+    return await prisma.$transaction(async (tx) => {
+      await acquireBoostedCampaignLock(tx, input.userId);
+      await lockCampaignRowForUpdate(tx, input.campaignId);
 
-    const frozen = await findFrozenBoostedPost(campaign.id, now);
-    if (frozen) {
-      return {
-        ok: false,
-        reason: "FROZEN_POSTS",
-        message:
-          "A partner is already holding a boosted post on this campaign. " +
-          "You can turn boosting off after that post goes live, or more than " +
-          "3 hours before it.",
-        frozenFrom: frozen.frozenFrom,
-        campaignId: campaign.id,
-        paidThroughCycleKey,
-      };
-    }
+      const campaign = (await tx.campaign.findFirst({
+        where: { id: input.campaignId, userId: input.userId },
+        select: BOOST_CAMPAIGN_SELECT,
+      })) as BoostCampaignRow | null;
+      if (!campaign) return { ok: false, reason: "NOT_FOUND" as const, message: "Campaign not found" };
 
-    // Ask the bind guard WHILE the campaign is still BOOSTED. After the
-    // flip it would read NORMAL and a creator un-boost would strip partner
-    // handles an admin attached.
-    await detachPartnerAccountsFromCampaign(campaign.id);
+      if (campaign.fulfilment !== CAMPAIGN_FULFILMENT.BOOSTED) {
+        return { ok: true, campaignId: campaign.id, alreadyNormal: true, paidThroughCycleKey };
+      }
 
-    await prisma.campaign.update({
-      where: { id: campaign.id },
-      data: { fulfilment: CAMPAIGN_FULFILMENT.NORMAL, boostedAt: null },
-    });
+      const frozen = await findFrozenBoostedPost(campaign.id, now, tx);
+      if (frozen) {
+        return {
+          ok: false,
+          reason: "FROZEN_POSTS" as const,
+          message:
+            "A partner is already holding a boosted post on this campaign. " +
+            "You can turn boosting off after that post goes live, or more than " +
+            "3 hours before it.",
+          frozenFrom: frozen.frozenFrom,
+          campaignId: campaign.id,
+          paidThroughCycleKey,
+        };
+      }
 
-    return { ok: true, campaignId: campaign.id, alreadyNormal: false, paidThroughCycleKey };
+      // Locked BOOSTED snapshot — do not re-read after a concurrent flip.
+      await detachPartnerAccountsFromCampaign(campaign.id, tx, campaign);
+
+      await tx.campaign.update({
+        where: { id: campaign.id },
+        data: { fulfilment: CAMPAIGN_FULFILMENT.NORMAL, boostedAt: null },
+      });
+
+      return { ok: true, campaignId: campaign.id, alreadyNormal: false, paidThroughCycleKey };
+    }, CREDIT_TX_OPTIONS);
   } catch (err) {
     if (isBoostedBillingUnavailable(err)) {
       return {

@@ -1279,6 +1279,49 @@ describe("unboostCampaign — freeze + token-less detach (owner 2026-08-15)", ()
     expect(fp.connectedAccounts.find((a) => a.id === "partner-tt")?.campaignId).toBe("c1");
   });
 
+  it("two concurrent un-boosts cannot strip partner handles", async () => {
+    // Sol 5b736686: both requests read BOOSTED; the first flips to NORMAL;
+    // the second's detach guard then sees NORMAL and strips token-less
+    // admin handles. Reproduce that interleaving: after the first BOOSTED
+    // read, run the second un-boost to completion before this one continues.
+    await fundCreator("u1", "PRO", MID_CYCLE);
+    fp.seedCampaign({
+      id: "c1",
+      userId: "u1",
+      fulfilment: "BOOSTED",
+      boostedAt: new Date("2026-06-01"),
+    });
+    fp.connectedAccounts.push(
+      { id: "oauth-ig", campaignId: "c1", accessToken: "enc-token" },
+      { id: "partner-tt", campaignId: "c1", accessToken: "" },
+    );
+
+    let raced = false;
+    const original = fp.client.campaign.findFirst;
+    const hooked = (async (args: Parameters<typeof original>[0]) => {
+      const result = await original(args);
+      const where = args.where as { id?: string } | undefined;
+      const row = result as { fulfilment?: string } | null;
+      if (!raced && where?.id === "c1" && row?.fulfilment === "BOOSTED") {
+        raced = true;
+        fp.client.campaign.findFirst = original;
+        await unboostCampaign({ userId: "u1", campaignId: "c1", now: MID_CYCLE });
+        fp.client.campaign.findFirst = hooked as typeof original;
+      }
+      return result;
+    }) as typeof original;
+    fp.client.campaign.findFirst = hooked;
+
+    const first = await unboostCampaign({ userId: "u1", campaignId: "c1", now: MID_CYCLE });
+    fp.client.campaign.findFirst = original;
+
+    expect(raced).toBe(true);
+    expect(first.ok).toBe(true);
+    expect(fulfilmentOf("c1")).toBe("NORMAL");
+    expect(fp.connectedAccounts.find((a) => a.id === "partner-tt")?.campaignId).toBe("c1");
+    expect(fp.connectedAccounts.find((a) => a.id === "oauth-ig")?.campaignId).toBe("c1");
+  });
+
   it("a stale past-dated post outside the grace window does not lock un-boost", async () => {
     await fundCreator("u1", "PRO", MID_CYCLE);
     fp.seedCampaign({

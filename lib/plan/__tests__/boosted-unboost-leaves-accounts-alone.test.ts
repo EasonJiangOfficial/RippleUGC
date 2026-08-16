@@ -79,6 +79,8 @@ describe("leaving BOOSTED — creator un-boost detaches partners; sweep does not
     expect(body).toMatch(/detachPartnerAccountsFromCampaign/);
     expect(body).toMatch(/findFrozenBoostedPost/);
     expect(body).toMatch(/FROZEN_POSTS/);
+    expect(body).toMatch(/\$transaction/);
+    expect(body).toMatch(/lockCampaignRowForUpdate|FOR UPDATE/);
     const helper = sliceFn("detachPartnerAccountsFromCampaign");
     expect(helper).toMatch(/connectedAccount/);
     expect(helper).toMatch(/hasApiRail/);
