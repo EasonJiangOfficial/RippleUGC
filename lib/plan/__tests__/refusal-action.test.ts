@@ -9,7 +9,7 @@
  * mapping so a surface can never quietly stop having an exit.
  */
 import { describe, it, expect } from "vitest";
-import { planRefusalAction } from "@/lib/plan/refusal-action";
+import { planRefusalAction, PLAN_BILLING_HREF } from "@/lib/plan/refusal-action";
 import { LINKED_ACCOUNT_CAMPAIGN_REFUSAL } from "@/lib/posts/require-linked-account-campaign";
 
 describe("planRefusalAction · upgradeRequired", () => {
@@ -108,5 +108,21 @@ describe("planRefusalAction · refusals that name no route", () => {
     expect(planRefusalAction(undefined)).toBeNull();
     expect(planRefusalAction("nope")).toBeNull();
     expect(planRefusalAction([])).toBeNull();
+  });
+});
+
+describe("planRefusalAction · dead /billing exits", () => {
+  it("rewrites a leftover nextHref=/billing to Settings, not a 404", () => {
+    expect(planRefusalAction({ nextHref: "/billing" })).toEqual({
+      href: PLAN_BILLING_HREF,
+      label: "Manage billing",
+    });
+    expect(PLAN_BILLING_HREF).toBe("/settings");
+  });
+
+  it("rewrites /billing?from=gate the same way", () => {
+    expect(planRefusalAction({ nextHref: "/billing?from=gate" })?.href).toBe(
+      PLAN_BILLING_HREF,
+    );
   });
 });

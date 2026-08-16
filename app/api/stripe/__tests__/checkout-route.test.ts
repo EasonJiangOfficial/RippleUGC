@@ -505,4 +505,82 @@ describe("POST /api/stripe/checkout", () => {
       }),
     );
   });
+
+  it("lets a live PRO subscriber switch monthly to yearly on the same tier", async () => {
+    mockUserFindUnique.mockResolvedValue({
+      id: "u1",
+      email: "pro@example.com",
+      name: "Pro User",
+      plan: "PRO",
+      stripeCustomerId: "cus_1",
+      stripeSubscriptionId: "sub_1",
+    });
+    mockSubscriptionRetrieve.mockResolvedValue({
+      id: "sub_1",
+      status: "active",
+      items: { data: [{ id: "si_1", price: { id: "price_pro_month" } }] },
+    });
+    mockSubscriptionUpdate.mockResolvedValue({
+      id: "sub_1",
+      cancel_at: null,
+      items: { data: [{ id: "si_1", price: { id: "price_pro_year" } }] },
+    });
+
+    const res = await POST(req({ tier: "PRO", interval: "yearly" }));
+    const body = await res.json();
+
+    expect(res.status).toBe(200);
+    expect(mockSubscriptionUpdate).toHaveBeenCalledWith(
+      "sub_1",
+      expect.objectContaining({
+        items: [{ id: "si_1", price: "price_pro_year" }],
+      }),
+      expect.objectContaining({
+        idempotencyKey: expect.stringMatching(
+          /^stripe-checkout-upgrade:sub_1:si_1:price_pro_year:\d+$/,
+        ),
+      }),
+    );
+    expect(mockCheckoutCreate).not.toHaveBeenCalled();
+    expect(body.url).toBe("http://localhost:3000/dashboard?upgraded=true");
+  });
+
+  it("lets a trial MAX with no real Stripe sub check out MAX (no portal path)", async () => {
+    mockUserFindUnique.mockResolvedValue({
+      id: "u1",
+      email: "trial@example.com",
+      name: null,
+      plan: "MAX",
+      stripeCustomerId: null,
+      stripeSubscriptionId: null,
+    });
+    mockCheckoutCreate.mockResolvedValue({ url: "https://checkout.stripe.test/trial-max" });
+
+    const res = await POST(req({ tier: "MAX", interval: "monthly" }));
+    const body = await res.json();
+
+    expect(res.status).toBe(200);
+    expect(body.error).not.toBe("Already subscribed");
+    expect(mockCheckoutCreate).toHaveBeenCalled();
+    expect(body.url).toBe("https://checkout.stripe.test/trial-max");
+  });
+
+  it("still 409s ADMIN as already subscribed", async () => {
+    mockUserFindUnique.mockResolvedValue({
+      id: "u1",
+      email: "admin@example.com",
+      name: "Admin",
+      plan: "ADMIN",
+      stripeCustomerId: null,
+      stripeSubscriptionId: null,
+    });
+
+    const res = await POST(req({ tier: "PRO", interval: "monthly" }));
+    const body = await res.json();
+
+    expect(res.status).toBe(409);
+    expect(body.error).toBe("Already subscribed");
+    expect(mockCheckoutCreate).not.toHaveBeenCalled();
+    expect(mockSubscriptionUpdate).not.toHaveBeenCalled();
+  });
 });

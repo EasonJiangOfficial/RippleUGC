@@ -61,3 +61,19 @@ describe("HELP_SYSTEM_PROMPT", () => {
     expect(HELP_SYSTEM_PROMPT).toContain("Feedback tab");
   });
 });
+
+  it("quotes current V2 prices and daily caps, not retired V1 Pro $29 / Max $49", () => {
+    expect(HELP_SYSTEM_PROMPT).toContain("Lite Plan");
+    expect(HELP_SYSTEM_PROMPT).toContain("$49/mo");
+    expect(HELP_SYSTEM_PROMPT).toContain("$149/mo");
+    expect(HELP_SYSTEM_PROMPT).toContain("$349/mo");
+    expect(HELP_SYSTEM_PROMPT).toContain("Lite 40");
+    expect(HELP_SYSTEM_PROMPT).toContain("Pro 60");
+    expect(HELP_SYSTEM_PROMPT).toContain("Max 100");
+    // Retired V1 list prices must not be stated as current.
+    expect(HELP_SYSTEM_PROMPT).not.toContain("$29/mo");
+    expect(HELP_SYSTEM_PROMPT).not.toContain("$19/mo");
+    expect(HELP_SYSTEM_PROMPT).not.toContain("$39/mo");
+    expect(HELP_SYSTEM_PROMPT).not.toContain("10 posts/day");
+    expect(HELP_SYSTEM_PROMPT).not.toContain("30 posts/day");
+  });
