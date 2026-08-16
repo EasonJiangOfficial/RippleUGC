@@ -26,11 +26,11 @@
  */
 
 /**
- * Where "manage billing" actually lives. `/billing` is not a route — Settings
- * already has the Plan & Billing card (Stripe portal). Dead `/billing` links
- * and plan-gate redirects must land here, not invent a second billing system.
+ * Where "manage billing" actually lives. `/billing` is a real page on this
+ * epic (monthly↔yearly + portal). Settings still has a Plan card; refusals
+ * exit to the dedicated page.
  */
-export const PLAN_BILLING_HREF = "/settings";
+export const PLAN_BILLING_HREF = "/billing";
 
 /** The recognised destinations, and the sentence-case label each one gets. */
 const LABELS: Readonly<Record<string, string>> = {
@@ -82,9 +82,7 @@ export function planRefusalAction(body: unknown): PlanRefusalAction | null {
 
   const nextHref = str(raw.nextHref);
   if (nextHref && nextHref.startsWith("/") && !nextHref.startsWith("//")) {
-    const pathname = nextHref.split("?")[0] ?? nextHref;
-    // `/billing` 404s. Rewrite leftover wire values to the real Settings card.
-    const href = pathname === "/billing" ? PLAN_BILLING_HREF : nextHref;
+    const href = nextHref;
     return {
       href,
       // Unknown-but-valid paths still get a button — the route knows something

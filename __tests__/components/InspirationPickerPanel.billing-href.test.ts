@@ -13,6 +13,6 @@ describe("InspirationPickerPanel upgrade link", () => {
     expect(source).toContain("PLAN_BILLING_HREF");
     expect(source).toContain('href={PLAN_BILLING_HREF}');
     expect(source).not.toContain('href="/billing"');
-    expect(PLAN_BILLING_HREF).toBe("/settings");
+    expect(PLAN_BILLING_HREF).toBe("/billing");
   });
 });

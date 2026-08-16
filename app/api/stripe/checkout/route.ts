@@ -71,6 +71,17 @@ export async function POST(req: NextRequest) {
   // managed creator PAYS through exactly this flow — PRO/MAX is what entitles
   // them now — so blocking them here would stop them subscribing at all.
 
+  // Price first — same-tier monthly↔yearly used to 409 as "Already subscribed"
+  // because the old guard keyed only on `user.plan === tier`.
+  const priceId =
+    parsed.data.interval === "yearly"
+      ? PLANS[parsed.data.tier].yearlyPriceId
+      : PLANS[parsed.data.tier].monthlyPriceId;
+
+  const hasLiveSubscription = isRealStripeSubscriptionId(
+    user.stripeSubscriptionId,
+  );
+
   // ADMIN is operator-granted and never self-serve. Same-tier monthly ↔ yearly
   // must NOT 409 here — a live subscriber switches interval in place below, and
   // a trial with no real Stripe sub (no portal) must still reach Checkout.
@@ -78,19 +89,14 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "Already subscribed" }, { status: 409 });
   }
 
-  // Stepping DOWN a tier is a downgrade. Checkout only handles new subs /
-  // upgrades; a downgrade via checkout would re-bill the wrong price. Block it
-  // ONLY for a real paying subscriber (route them to billing). A trial or admin
-  // user who is effectively-MAX but has NO real Stripe subscription must still
-  // be able to buy a lower tier — keying off `user.plan` alone would wrongly
-  // block them.
-  //
-  // This was `user.plan === "MAX" && tier === "PRO"`, which was exhaustive when
-  // PRO and MAX were the only sellable tiers. With LITE it no longer is:
-  // MAX→LITE and PRO→LITE are downgrades too, and the old condition would have
-  // let a paying MAX subscriber check out a second, cheaper subscription
-  // alongside their existing one. Expressed as a rank comparison so adding a
-  // fourth tier cannot reopen the same hole.
+  if (
+    hasLiveSubscription &&
+    user.plan === parsed.data.tier &&
+    user.stripePriceId === priceId
+  ) {
+    return NextResponse.json({ error: "Already subscribed" }, { status: 409 });
+  }
+
   const SELF_SERVE_TIER_RANK: Record<"LITE" | "PRO" | "MAX", number> = {
     LITE: 1,
     PRO: 2,
@@ -100,23 +106,23 @@ export async function POST(req: NextRequest) {
     user.plan === "LITE" || user.plan === "PRO" || user.plan === "MAX"
       ? SELF_SERVE_TIER_RANK[user.plan]
       : 0;
-  if (
-    currentRank > SELF_SERVE_TIER_RANK[parsed.data.tier] &&
-    isRealStripeSubscriptionId(user.stripeSubscriptionId)
-  ) {
+  const targetRank = SELF_SERVE_TIER_RANK[parsed.data.tier];
+  const steppingDownTier = currentRank > targetRank;
+  const shorteningCommitment =
+    currentRank === targetRank &&
+    user.stripePriceInterval === "year" &&
+    parsed.data.interval === "monthly";
+
+  if (hasLiveSubscription && (steppingDownTier || shorteningCommitment)) {
     return NextResponse.json(
       {
         error:
-          "Downgrades aren't available via checkout. Manage your plan in billing.",
+          "Changing to a smaller plan happens in billing, so you can see the new price and when it starts.",
+        nextHref: "/billing",
       },
       { status: 409 },
     );
   }
-
-  const priceId =
-    parsed.data.interval === "yearly"
-      ? PLANS[parsed.data.tier].yearlyPriceId
-      : PLANS[parsed.data.tier].monthlyPriceId;
 
   // Price IDs come from env. A missing/empty id means this runtime isn't
   // configured for billing — never hand an empty price to Stripe (it 400s

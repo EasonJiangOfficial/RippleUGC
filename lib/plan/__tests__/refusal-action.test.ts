@@ -72,6 +72,13 @@ describe("planRefusalAction · nextHref wins", () => {
       "Choose a plan",
     );
   });
+
+  it("labels /billing as Manage billing — the exit a downgrade refusal now carries", () => {
+    expect(planRefusalAction({ nextHref: "/billing" })).toEqual({
+      href: "/billing",
+      label: "Manage billing",
+    });
+  });
 });
 
 describe("planRefusalAction · a wire value is untrusted", () => {
@@ -111,18 +118,18 @@ describe("planRefusalAction · refusals that name no route", () => {
   });
 });
 
-describe("planRefusalAction · dead /billing exits", () => {
-  it("rewrites a leftover nextHref=/billing to Settings, not a 404", () => {
+describe("planRefusalAction · /billing is a real page", () => {
+  it("keeps nextHref=/billing on the billing page", () => {
     expect(planRefusalAction({ nextHref: "/billing" })).toEqual({
       href: PLAN_BILLING_HREF,
       label: "Manage billing",
     });
-    expect(PLAN_BILLING_HREF).toBe("/settings");
+    expect(PLAN_BILLING_HREF).toBe("/billing");
   });
 
-  it("rewrites /billing?from=gate the same way", () => {
+  it("keeps /billing?from=gate on the billing page", () => {
     expect(planRefusalAction({ nextHref: "/billing?from=gate" })?.href).toBe(
-      PLAN_BILLING_HREF,
+      "/billing?from=gate",
     );
   });
 });

@@ -391,7 +391,8 @@ describe("POST /api/stripe/checkout", () => {
     const body = await res.json();
 
     expect(res.status).toBe(409);
-    expect(body.error).toMatch(/downgrades aren't available/i);
+    expect(body.error).toMatch(/changing to a smaller plan happens in billing/i);
+    expect(body.nextHref).toBe("/billing");
     // No Stripe mutation should have happened.
     expect(mockSubscriptionRetrieve).not.toHaveBeenCalled();
     expect(mockSubscriptionUpdate).not.toHaveBeenCalled();
