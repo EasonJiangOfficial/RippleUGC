@@ -1041,8 +1041,10 @@ export const ALERT_CODES = {
   EDITOR_RELEASE_RATE_HIGH: "EDITOR_RELEASE_RATE_HIGH",
   // An editor flagged a creator's revision request as unreasonable. Owner,
   // 2026-08-15: revisions stay unlimited and free and the editor's protection is
-  // an escalation for him to arbitrate — this alert IS that queue. Entity-scoped
-  // per EDIT REQUEST (not per editor): each disputed job is its own decision.
+  // an escalation for him to arbitrate. The alert notifies; the admin Editors
+  // tab Escalations segment is the decision queue. Entity-scoped per EDIT
+  // REQUEST (not per editor): each disputed job is its own decision. ERROR so
+  // the health digest mails it (WARN never leaves the inbox).
   EDITOR_REVISION_ESCALATED: "EDITOR_REVISION_ESCALATED",
   // E-3 (Discord silent failures, 2026-08-15): the private-channel
   // provisioning sweep either threw or stopped early for a REAL reason (the
