@@ -1339,7 +1339,7 @@ export function NewVideoComposer({
   if (batchOpen) {
     return (
       <BatchPlanPanel
-        campaigns={campaigns.map((c) => ({ id: c.id, name: c.name }))}
+        campaigns={campaigns}
         onBack={() => setBatchOpen(false)}
         onPlanned={onCreated}
       />

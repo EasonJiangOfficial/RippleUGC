@@ -437,72 +437,70 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
     }
 
     if (premiumCount > 0) {
-      // ⛳ THE BOOSTED-CAMPAIGN GATE, AT THE BATCH DOOR (2026-08-15).
+      // ⛳ THE SHARED PREDICATE, IN ITS REAL ORDER (2026-08-15).
       //
-      // `POST /api/posts` has refused this since 2026-08-12 (route.ts ~441,
-      // `PREMIUM_REQUIRES_BOOSTED_CAMPAIGN`) — owner, verbatim: "premium posts
-      // are boosted posts from boosted campaigns enabled, if it's a normal
-      // campaign it shouldnt allow the premium boosted posting only the api
-      // posting". THIS door had no such check, so a batch was the way around it:
-      // the rows stored `premiumRail: true`, the creator was quoted a price, and
-      // `resolvePublishRouting` then downgraded every one of them to the free
-      // API rail — a `console.warn` in lib/scheduling/destination.ts is the only
-      // trace, and the customer believes they bought warmup they never got.
+      // `evaluatePremiumRailOffer` answers plan → rail → campaign → money.
+      // This door used to 400 CAMPAIGN_NOT_BOOSTED FIRST, so a creator whose
+      // plan cannot offer the rail at all (or whose rail is down) was told
+      // "boost this campaign" — a lie, and a 400 that hid the real reason.
+      // `evaluateBatchPremium` already forwards that order; we just have to
+      // let it run instead of short-circuiting the campaign check.
       //
-      // ⛔ EXPLICIT REFUSAL, NOT THE SILENT DOWNGRADE. Fail CLOSED here: this is
-      // a fresh, creator-facing request, and the whole point is that nobody pays
-      // for — or believes they have bought — something we cannot deliver.
+      // `POST /api/posts` has refused a premium post on a normal campaign
+      // since 2026-08-12 (`PREMIUM_REQUIRES_BOOSTED_CAMPAIGN`). THIS door
+      // still must refuse that case — after plan/rail, and as a 400 with
+      // the same copy, not a 402. No campaign at all ⇒ nothing backs a
+      // boost either.
       //
-      // ⛔ AND THE WHOLE BATCH, EVEN FOR ONE ROW. Each row's deal is its own
-      // (`resolveRowDeal`), so a batch can straddle campaigns. Planning the
-      // boosted rows and dropping the rest is the half-sold batch this route
-      // refuses everywhere else; un-marking is one click and no re-upload.
-      // No campaign at all ⇒ nothing backs a boost either, exactly as
-      // `POST /api/posts` reads it.
+      // ⛔ THE WHOLE BATCH, EVEN FOR ONE ROW. Each row's deal is its own
+      // (`resolveRowDeal`). Planning the boosted rows and dropping the rest
+      // is the half-sold batch this route refuses everywhere else.
       const everyPremiumRowIsBoosted = items.every(
         (i) =>
           i.premiumRail !== true ||
           campaignBoostedById.get(resolveRowDeal(i.campaignId, campaignId) ?? "") ===
             true,
       );
-      if (!everyPremiumRowIsBoosted) {
-        return NextResponse.json(
-          {
-            error:
-              "Premium posting is part of a boosted campaign. Boost this campaign, or " +
-              "un-mark these rows to plan them on the normal API rail.",
-            code: "PREMIUM_REQUIRES_BOOSTED_CAMPAIGN",
-          },
-          { status: 400 },
-        );
-      }
 
       const gate = await resolvePremiumRailGate(userId!, plan!, creditMetered);
-      // ⛳ BOTH ARGUMENTS ARE REQUIRED, AND BOTH USED TO BE ABSENT — see
-      // `evaluateBatchPremium`'s docblock for the two bugs their defaults were.
+      // ⛳ BOTH EXTRA ARGUMENTS ARE REQUIRED — see `evaluateBatchPremium`.
       //
-      // `platformCount: null` is the honest answer HERE and not a shrug: a batch
-      // row lands TARGETLESS by construction (that is what makes `BATCH_PLAN` a
-      // free origin), so the platforms these rows will fan out to do not exist
-      // yet. The quote is a FLOOR and the cost note says so; the real
+      // `platformCount: null` is the honest answer HERE: a batch row lands
+      // TARGETLESS by construction, so the quote is a FLOOR. The real
       // per-platform debit falls later, at `recordScheduledPostPublishable`.
       //
-      // `campaignBoosted: true` is PROVEN one line above, not assumed — the
-      // refusal returned already if any premium row's campaign was not boosted.
-      const offer = evaluateBatchPremium(gate, premiumCount, null, true);
+      // `campaignBoosted` is the shared predicate's third input, not a
+      // pre-proven `true`. The campaign 400 below reads the blocked reason
+      // the predicate already computed.
+      const offer = evaluateBatchPremium(
+        gate,
+        premiumCount,
+        null,
+        everyPremiumRowIsBoosted,
+      );
 
       if (!offer.offered) {
-        // PLAN_INELIGIBLE / RAIL_UNAVAILABLE. `resolvePublishRouting` would
-        // silently downgrade these rows to the free API rail, so writing
-        // `premiumRail: true` and saying nothing is how a creator pays
-        // attention to a mark that buys them nothing. Refuse instead — nothing
-        // is created, and un-marking is one click.
+        // PLAN_INELIGIBLE / RAIL_UNAVAILABLE. These outrank the campaign
+        // check — `resolvePublishRouting` would silently downgrade, so
+        // writing `premiumRail: true` and saying nothing sells the wrong
+        // product. Refuse instead; un-marking is one click.
         return NextResponse.json(
           {
             error:
               "Posting from a real device isn't available on your plan right now. " +
               "Un-mark these and plan them on the normal rail.",
             code: offer.reason,
+          },
+          { status: 400 },
+        );
+      }
+      if (offer.blocked?.reason === "CAMPAIGN_NOT_BOOSTED") {
+        return NextResponse.json(
+          {
+            error:
+              "Premium posting is part of a boosted campaign. Boost this campaign, or " +
+              "un-mark these rows to plan them on the normal API rail.",
+            code: "PREMIUM_REQUIRES_BOOSTED_CAMPAIGN",
           },
           { status: 400 },
         );

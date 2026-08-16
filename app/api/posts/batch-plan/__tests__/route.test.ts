@@ -17,6 +17,10 @@ import { PREMIUM_RAIL_CREDIT_COST } from "@/lib/plan/premium-rail";
 /** What ONE edit request costs. The gate carries it; 4 at rate version 1. */
 const EDIT_CREDITS = 4;
 const REF = "https://www.tiktok.com/@ref/video/1";
+/** Same id `boosted-gate.test.ts` uses. Money tests must ride a BOOSTED
+ *  campaign — CAMPAIGN_NOT_BOOSTED outranks a shortfall, so a missing /
+ *  normal deal would 400 and hide the 402 this file owns. */
+const BOOSTED = "camp-boosted";
 
 // ─── Mocks ──────────────────────────────────────────────────────────────────
 
@@ -142,6 +146,17 @@ beforeEach(() => {
     async ({ where }: { where: { id: { in: string[] } } }) =>
       where.id.in.map((id) => ({ id })),
   );
+  // Same fulfilment-from-id rule as boosted-gate.test.ts. Tests that need a
+  // 404 or a stolen deal override this; tests that send no campaignId never
+  // hit it (campaignIdsInPlay is empty).
+  mockPrisma.campaign.findFirst.mockImplementation(
+    async ({ where }: { where: { id: string } }) => ({
+      id: where.id,
+      userId: "u1",
+      brandId: null,
+      fulfilment: where.id === BOOSTED ? "BOOSTED" : "NORMAL",
+    }),
+  );
   // Pass the intent through, run the thunk, hand back an id.
   mockCreateRow.mockImplementation(async (_intent: unknown, create: () => Promise<unknown>) => {
     await create();
@@ -238,7 +253,9 @@ describe("the premium quote is the BATCH's, and a refusal creates nothing", () =
       item(i + 1, { premiumRail: true }),
     );
 
-    const res = await POST(req({ items }));
+    // BOOSTED on purpose: without it the shared predicate 400s
+    // PREMIUM_REQUIRES_BOOSTED_CAMPAIGN before the shortfall can speak.
+    const res = await POST(req({ campaignId: BOOSTED, items }));
     const body = await res.json();
 
     expect(res.status).toBe(402);
@@ -261,6 +278,8 @@ describe("the premium quote is the BATCH's, and a refusal creates nothing", () =
       requiredCredits: PREMIUM_RAIL_CREDIT_COST,
       accountStatus: "ACTIVE",
     });
+    // No campaign on purpose: rail outranks campaign. A boosted-first gate
+    // would 400 PREMIUM_REQUIRES_BOOSTED_CAMPAIGN and hide this reason.
     const res = await POST(req({ items: [item(1, { premiumRail: true })] }));
     expect(res.status).toBe(400);
     expect((await res.json()).code).toBe("RAIL_UNAVAILABLE");
@@ -268,7 +287,7 @@ describe("the premium quote is the BATCH's, and a refusal creates nothing", () =
   });
 
   it("persists the mark as INTENT when the batch is affordable", async () => {
-    await POST(req({ items: [item(1, { premiumRail: true })] }));
+    await POST(req({ campaignId: BOOSTED, items: [item(1, { premiumRail: true })] }));
     const data = mockPrisma.scheduledPost.create.mock.calls[0][0].data;
     expect(data.premiumRail).toBe(true);
     // Still free at creation: the row has no targets, so the PREMIUM_POST

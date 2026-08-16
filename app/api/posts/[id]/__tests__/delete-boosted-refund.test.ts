@@ -44,8 +44,18 @@ const {
       updateMany: vi.fn(),
       delete: vi.fn(),
     },
-    postTarget: { findMany: vi.fn() },
-    video: { delete: vi.fn() },
+    postTarget: {
+      findMany: vi.fn(),
+      updateMany: vi.fn(),
+      count: vi.fn(),
+      deleteMany: vi.fn(),
+      createMany: vi.fn(),
+    },
+    campaign: { findFirst: vi.fn(), findUnique: vi.fn() },
+    connectedAccount: { findMany: vi.fn() },
+    postLog: { create: vi.fn() },
+    engagementSession: { findMany: vi.fn(), updateMany: vi.fn() },
+    video: { findFirst: vi.fn(), delete: vi.fn() },
     user: { findUnique: vi.fn() },
     $transaction: vi.fn(),
   },
@@ -113,7 +123,7 @@ vi.mock("@/lib/scheduling/hooks", () => ({
   refundUnplaceableScheduledPost: vi.fn(),
 }));
 
-import { DELETE } from "@/app/api/posts/[id]/route";
+import { DELETE, PATCH } from "@/app/api/posts/[id]/route";
 
 const USER_ID = "user-1";
 const POST_ID = "post-1";
@@ -151,6 +161,15 @@ const del = () =>
   DELETE(new NextRequest(`http://localhost/api/posts/${POST_ID}`, { method: "DELETE" }), {
     params,
   });
+const cancel = () =>
+  PATCH(
+    new NextRequest(`http://localhost/api/posts/${POST_ID}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ status: "CANCELLED" }),
+    }),
+    { params },
+  );
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -169,9 +188,36 @@ beforeEach(() => {
       return { ...currentRow };
     },
   );
-  prismaMock.scheduledPost.updateMany.mockResolvedValue({ count: 1 });
+  prismaMock.scheduledPost.updateMany.mockImplementation(
+    async (a: { where?: Record<string, unknown>; data: Record<string, unknown> }) => {
+      const where = a.where ?? {};
+      const match =
+        (!("id" in where) || where.id === currentRow.id) &&
+        (!("status" in where) || where.status === currentRow.status) &&
+        (!("publishJobId" in where) || where.publishJobId === currentRow.publishJobId);
+      if (!match) return { count: 0 };
+      currentRow = { ...currentRow, ...a.data } as Row;
+      return { count: 1 };
+    },
+  );
   prismaMock.scheduledPost.delete.mockResolvedValue({});
   prismaMock.postTarget.findMany.mockResolvedValue([]);
+  prismaMock.postTarget.updateMany.mockResolvedValue({ count: 0 });
+  prismaMock.postTarget.count.mockResolvedValue(0);
+  prismaMock.postTarget.deleteMany.mockResolvedValue({ count: 0 });
+  prismaMock.postTarget.createMany.mockResolvedValue({ count: 0 });
+  prismaMock.campaign.findFirst.mockResolvedValue({
+    id: "camp-1",
+    userId: USER_ID,
+    brandId: null,
+    fulfilment: "BOOSTED",
+  });
+  prismaMock.campaign.findUnique.mockResolvedValue({ fulfilment: "BOOSTED" });
+  prismaMock.connectedAccount.findMany.mockResolvedValue([]);
+  prismaMock.postLog.create.mockResolvedValue({});
+  prismaMock.engagementSession.findMany.mockResolvedValue([]);
+  prismaMock.engagementSession.updateMany.mockResolvedValue({ count: 0 });
+  prismaMock.video.findFirst.mockResolvedValue({ id: "vid-1", userId: USER_ID });
   prismaMock.video.delete.mockResolvedValue({});
   prismaMock.user.findUnique.mockResolvedValue({ id: USER_ID, plan: "MAX" });
   prismaMock.$transaction.mockImplementation(async (fn: (tx: unknown) => Promise<unknown>) =>
@@ -246,5 +292,53 @@ describe("⛔ M1 — deleting a boosted post gives the credits back", () => {
     expect(res.status).toBe(200);
     expect(reconcileMock).not.toHaveBeenCalled();
     expect(prismaMock.scheduledPost.delete).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("⛔ B4 — cancelling a boosted post gives the credits back", () => {
+  it("refunds through the SAME helper the delete path uses, reconciled to ZERO", async () => {
+    const res = await cancel();
+
+    expect(res.status).toBe(200);
+    expect(reconcileMock).toHaveBeenCalledTimes(1);
+    expect(reconcileMock.mock.calls[0][0]).toMatchObject({
+      userId: USER_ID,
+      postId: POST_ID,
+      targetCount: 0,
+      onPremiumRail: false,
+    });
+    expect(currentRow.status).toBe("CANCELLED");
+    expect(prismaMock.scheduledPost.delete).not.toHaveBeenCalled();
+  });
+
+  it("a refund failure is 502; the post stays CANCELLED and retryable", async () => {
+    reconcileMock.mockRejectedValue(new Error("ledger unavailable"));
+
+    const res = await cancel();
+
+    expect(res.status).toBe(502);
+    const body = await res.json();
+    expect(body.cancelled).toBe(true);
+    expect(body.status).toBe("CANCELLED");
+    expect(currentRow.status).toBe("CANCELLED");
+  });
+
+  it("INSIDE the 3-hour boosted freeze the cancel is refused and NOTHING is refunded", async () => {
+    currentRow = boostedRow({ scheduledAt: new Date(Date.now() + 60 * 60 * 1000) });
+
+    const res = await cancel();
+
+    expect(res.status).toBe(409);
+    expect(reconcileMock).not.toHaveBeenCalled();
+    expect(currentRow.status).toBe("SCHEDULED");
+  });
+
+  it("GUARDS THE GUARD — an ordinary (non-boosted) cancel still costs no ledger round-trip", async () => {
+    currentRow = boostedRow({ premiumRail: false, publishHandoff: null });
+
+    const res = await cancel();
+
+    expect(res.status).toBe(200);
+    expect(reconcileMock).not.toHaveBeenCalled();
   });
 });

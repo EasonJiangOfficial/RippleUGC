@@ -4813,6 +4813,61 @@ async function patchHandler(
       updated.publishHandoff,
       "the creator cancelled this post.",
     );
+
+    // ⛳ SAME MONEY AS DELETE (2026-08-15). Cancel retracts the Sheet row —
+    // the partner does no warmup and no post — and used to leave the
+    // PREMIUM_POST debit in place. The creator paid 0.5 credits per platform
+    // for a video nobody will publish.
+    //
+    // ⛔ NOT A SECOND REFUND PATH. Same call delete uses (~5295) and the
+    // PATCH rail-exit uses (~4380): `targetCount: 0, onPremiumRail: false`
+    // reconciles this post's cost to ZERO. Scoped to (SCHEDULED_POST, postId),
+    // so it can never claw back the campaign's monthly BOOSTED_CAMPAIGN fee.
+    //
+    // ⛔ FAILS CLOSED. The post is already CANCELLED (unpublishable). If the
+    // ledger write fails, answer 502 so the client retries — a retried cancel
+    // on a CANCELLED row is a no-op on status and a fixpoint on the ledger.
+    //
+    // ⚠️ THE FREEZE OWNS THE OTHER HALF. Cancel inside the 3-hour window is
+    // refused at `boostedFrozenFrom` above and never reaches here.
+    //
+    // Gated on `post.premiumRail` (the row we read, not `updated`) so an
+    // ordinary cancel pays no User read and no transaction.
+    if (post.premiumRail) {
+      const cancelPlan = await requestEffectivePlan();
+      try {
+        await prisma.$transaction((tx) =>
+          reconcilePremiumPostCharge({
+            tx,
+            userId: post.userId,
+            plan: cancelPlan,
+            postId: id,
+            targetCount: 0,
+            onPremiumRail: false,
+            origin: "CREATOR_API",
+          }),
+        );
+      } catch (err) {
+        console.error(
+          `[posts] FAILED to refund the boosted credits for ${id} on cancel; the post is ` +
+            `CANCELLED and the refund is retryable:`,
+          err,
+        );
+        publishPostEvent(id, { status: "CANCELLED" });
+        return NextResponse.json(
+          {
+            error:
+              "This post has been cancelled and will not publish, but we could not " +
+              "return its boosted credits yet. Retry the cancel in a few minutes — " +
+              "you will not be charged for a post that never goes out.",
+            reason: "boosted-refund-failed",
+            cancelled: true,
+            status: "CANCELLED",
+          },
+          { status: 502 },
+        );
+      }
+    }
   }
 
   // Notify SSE subscribers of the update. Include creativePhase so the
