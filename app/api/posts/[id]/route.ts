@@ -1578,7 +1578,10 @@ async function patchHandler(
     post.publishJobId !== null ||
     post.publishHandoff !== null ||
     post.status !== "SCHEDULED";
-  const nextPremiumRail =
+  // Request-derived only. A BOOSTED schedule write overwrites this later —
+  // a missing or leftover-false field must not leave the freeze stamp off
+  // while routing still uses the campaign. Caption autosaves stay omitted.
+  let nextPremiumRail: boolean | undefined =
     requestedPremiumRail !== undefined && !railLocked
       ? requestedPremiumRail
       : undefined;
@@ -1588,7 +1591,7 @@ async function patchHandler(
    * nothing for the request that OPTS IN, since the column is still false when
    * the charge runs (the parent write is ~700 lines below).
    */
-  const effectivePremiumRail = nextPremiumRail ?? post.premiumRail;
+  let effectivePremiumRail = nextPremiumRail ?? post.premiumRail;
 
   let footageWorkflowPatch: Record<string, unknown> | null = null;
   if (footageAction) {
@@ -2318,6 +2321,27 @@ async function patchHandler(
   // writes no target set of its own it now passes NOTHING and lets the seam read
   // the count under the row lock (see the transaction on the charge below).
   const promotionTargetCount = ownedAccountsForRetarget?.length;
+
+  // ⛳ THE RAIL IS THE CAMPAIGN (owner, 2026-08-15). POST and the worker
+  // already stamp `premiumRail` from fulfilment. A finalize (or any other
+  // write that can schedule) must do the same: if the final campaign is
+  // BOOSTED, the freeze stamp becomes true. A missing or leftover-false
+  // request field must not win — routing already follows the campaign, and
+  // `boostedChangeFrozenFrom` reads only this column. Un-boost stays the
+  // 409 above (already-true stamp + `premiumRail: false`). Caption edits
+  // never reach here (`promotesToPublishable` is false).
+  if (promotesToPublishable && !railLocked) {
+    const campaignIdForStamp =
+      nextCampaignId !== undefined ? nextCampaignId : post.campaignId;
+    const campaignBoostedForStamp =
+      finalCampaignFulfilment != null
+        ? finalCampaignFulfilment === CAMPAIGN_FULFILMENT.BOOSTED
+        : await loadCampaignBoosted(campaignIdForStamp);
+    if (campaignBoostedForStamp) {
+      nextPremiumRail = true;
+      effectivePremiumRail = true;
+    }
+  }
 
   // ⛳ ONE RESOLUTION FOR THE PROMOTION: THE RAIL *AND* ITS PRICE.
   //

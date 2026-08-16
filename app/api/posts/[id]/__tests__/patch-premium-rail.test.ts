@@ -431,10 +431,38 @@ describe("2 — the promotion charge sees THIS REQUEST'S rail, not the stale col
     expect(chargeCalls.intents[0].premiumRail).toBe(true);
   });
 
-  it("a finalize with no flag charges on the API rail — false, never undefined-by-omission", async () => {
+  it("a BOOSTED finalize with no flag stamps and charges premium — the campaign wins, omission does not", async () => {
+    // The leak: routing already followed the BOOSTED campaign, but a missing
+    // request field left `premiumRail` false, so the 3-hour freeze never armed.
+    expect(currentRow.premiumRail).toBe(false);
+    await PATCH(makeReq(FINALIZE), { params });
+    expect(chargeCalls.intents).toHaveLength(1);
+    expect(chargeCalls.intents[0].premiumRail).toBe(true);
+    expect(writtenData().premiumRail).toBe(true);
+    expect(currentRow.premiumRail).toBe(true);
+  });
+
+  it("a BOOSTED finalize with leftover premiumRail: false still stamps true — the request field cannot win", async () => {
+    expect(currentRow.premiumRail).toBe(false);
+    const res = await PATCH(makeReq({ ...FINALIZE, premiumRail: false }), { params });
+    expect(res.status).toBe(200);
+    expect(chargeCalls.intents[0].premiumRail).toBe(true);
+    expect(writtenData().premiumRail).toBe(true);
+    expect(currentRow.premiumRail).toBe(true);
+  });
+
+  it("a NORMAL finalize with no flag charges on the API rail — false, never undefined-by-omission", async () => {
+    prismaMock.campaign.findUnique.mockResolvedValue({ fulfilment: "NORMAL" });
+    prismaMock.campaign.findFirst.mockResolvedValue({
+      id: "camp-boosted",
+      userId: USER_ID,
+      brandId: null,
+      fulfilment: "NORMAL",
+    });
     await PATCH(makeReq(FINALIZE), { params });
     expect(chargeCalls.intents).toHaveLength(1);
     expect(chargeCalls.intents[0].premiumRail).toBe(false);
+    expect(writtenData()).not.toHaveProperty("premiumRail");
   });
 
   it("a row that opted in EARLIER still charges premium when finalized later", async () => {
