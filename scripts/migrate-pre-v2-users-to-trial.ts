@@ -27,41 +27,55 @@
  * set AND the user's CURRENT effective plan is FREE. It refuses everyone else:
  * an active trial, a paying PRO, LITE (a paid tier since V2), ADMIN, and any
  * row already granted once. See its own docblock for the full case table. This
- * script is only a sweep that calls it over a scoped candidate set and writes
- * ONLY the two ENTITLEMENT fields the helper's docblock permits, plus the one
- * cohort marker that is this script's own job to stamp:
+ * script is only a sweep that calls it over a scoped candidate set. It makes
+ * TWO INDEPENDENT WRITES per candidate, and their independence is the design:
  *
- *     trialEndsAt           = now + TRIAL_DURATION_MS   (the helper's grant)
- *     creatorTrialGrantedAt = now                       (the one-shot marker)
- *     migratedFromV1At      = now                       (the V1 cohort marker)
+ *   (1) THE GRANT — only for rows `decideCreatorTrialGrant` approved.
+ *       trialEndsAt           = now + TRIAL_DURATION_MS
+ *       creatorTrialGrantedAt = now
+ *       CAS on `creatorTrialGrantedAt: null`.
  *
- * ═══ WHY `migratedFromV1At` IS WRITTEN *HERE* AND NOWHERE ELSE ══════════════
- * It is NOT an entitlement field, so it is outside what the helper's docblock
- * governs — it grants nothing and gates nothing. It records the FACT that this
- * row was moved by this sweep, which is the one moment in the system that fact
- * is known. `prisma/migrations/20260817090000_user_v1_migration_marker/
- * migration.sql:16` already documents this file as its writer.
+ *   (2) THE COHORT MARKER — for EVERY candidate, granted or not.
+ *       migratedFromV1At      = now
+ *       CAS on `migratedFromV1At: null`.
  *
- * It is stamped in the SAME `updateMany`, under the SAME compare-and-set, on
- * purpose: a separate second write could half-apply and leave a row granted but
- * unmarked (silently migrated, owed a banner and an email it never gets) or
- * marked but ungranted (mailed about a trial it does not have). One statement,
- * one guard, both facts or neither.
+ * ═══ WHY THE MARKER IS DECOUPLED FROM THE GRANT ═════════════════════════════
+ * These two facts have DIFFERENT eligibility sets. "Was handed a trial" is a
+ * decision only `decideCreatorTrialGrant` may make. "Was moved from V1 to V2"
+ * is true of every pre-V2 row in the candidate set — including the ~60 paying
+ * legacy PRO/MAX subscribers the helper deliberately skips to avoid disturbing
+ * paid state. They are our most valuable cohort and they are owed the
+ * explanation too; riding the grant's CAS silently excluded them.
  *
- * Two live readers depend on it and BOTH are dead without it:
+ * So each write CAS-es on its OWN null guard. Sharing one guard would let the
+ * grant's eligibility decide whether the marker is written, which is precisely
+ * the double-fire hazard here: a row can be SKIPPED on one run (an active trial
+ * → effective MAX) and become GRANT-ELIGIBLE on a later one (that trial lapsed).
+ * Under a shared guard the later grant would re-stamp `migratedFromV1At` with
+ * the later clock, destroying the record of when the account actually moved.
+ * Guarding the marker on itself makes that unrepresentable — first write wins,
+ * forever. The `MigrationPrisma.updateMany` union type enforces the pairing.
+ *
+ * ORDER: grant FIRST, mark SECOND. Neither write is transactional with the
+ * other, so a crash between them must fail in the recoverable direction. Grant-
+ * then-crash leaves a row granted but unmarked: silent, no banner, no mail, and
+ * the next run repairs it (the marker CAS still matches null). Mark-then-crash
+ * would leave a row marked but ungranted — mailed about a trial it never got,
+ * which no re-run can take back. Marked-but-silent is recoverable; mailed-the-
+ * wrong-thing is not.
+ *
+ * Two live readers depend on the marker and BOTH are dead without it:
  *   - `isMigratedFromV1` (lib/plan/v1-migration-notice.ts) → the in-app banner
  *     `components/plan/V1MigrationNotice.tsx`.
- *   - `scripts/send-v1-migration-emails.ts:60`, whose entire cohort query is
- *     `WHERE migratedFromV1At IS NOT NULL`.
+ *   - `scripts/send-v1-migration-emails.ts`, whose cohort query is built on it.
  *
- * ⚠️ CONSEQUENCE, FLAGGED FOR THE OWNER: the marker rides the GRANT, so a
- * candidate the helper SKIPS is never marked. A paying legacy PRO/MAX
- * subscriber (`effective-plan-PRO` / `-MAX`) is therefore migrated in the
- * business sense but stays `migratedFromV1At = NULL`, and gets NEITHER the
- * banner NOR the email. That is the brief's instruction (stamp it in the same
- * UPDATE) and it keeps the two markers consistent, but if paying legacy
- * customers are also owed the V2 explanation, that needs a separate decision —
- * it is not something this sweep can express without decoupling the two writes.
+ * ⚠️ THE MARKER IS NOT A LICENCE TO MAIL. Marking a payer is a DATA fact; it
+ * does not mean the current copy deck fits them. That deck describes LOSSES
+ * ("refreshes are gone", "the editing tools are no longer part of your plan")
+ * and a 5-video trial — none of which is true for someone who is still paying
+ * and never received a trial. Until payer copy exists, the mail sweep narrows
+ * itself to the granted cohort; see that script's header. Marked-but-silent is
+ * the deliberate state for payers.
  *
  * NEVER `plan`, NEVER `trialDecisionMade` — the helper's docblock spells out
  * why: writing `plan = "MAX"` would strand a user who later declines
@@ -158,10 +172,24 @@ export interface MigrationPrisma {
       where: { plan: { in: readonly string[] } };
       select: Record<string, boolean>;
     }): Promise<MigrationCandidate[]>;
-    updateMany(args: {
-      where: { id: string; creatorTrialGrantedAt: null };
-      data: { trialEndsAt: Date; creatorTrialGrantedAt: Date; migratedFromV1At: Date };
-    }): Promise<{ count: number }>;
+    /**
+     * TWO shapes, and the union is the point: each write compare-and-sets on
+     * its OWN `null` guard column, because the grant and the cohort marker have
+     * DIFFERENT eligibility sets. A single combined `data` would let the grant's
+     * guard decide whether the marker is written, which is exactly the
+     * double-fire this union makes unrepresentable.
+     */
+    updateMany(
+      args:
+        | {
+            where: { id: string; creatorTrialGrantedAt: null };
+            data: { trialEndsAt: Date; creatorTrialGrantedAt: Date };
+          }
+        | {
+            where: { id: string; migratedFromV1At: null };
+            data: { migratedFromV1At: Date };
+          },
+    ): Promise<{ count: number }>;
   };
 }
 
@@ -200,6 +228,13 @@ export interface MigrationSummary {
   skipped: number;
   written: number;
   racedAndSkipped: number;
+  /**
+   * Rows newly stamped `migratedFromV1At` this run — the WHOLE candidate set,
+   * not just the granted ones. On a clean first run this equals `candidates`;
+   * on a re-run it is 0. It is NOT `written`: paying legacy subscribers are
+   * marked without being granted.
+   */
+  marked: number;
 }
 
 /**
@@ -221,25 +256,34 @@ export async function runTrialMigration(
 
   let written = 0;
   let racedAndSkipped = 0;
+  let marked = 0;
   for (const row of rows) {
     console.log(auditLine(tag, row));
-    if (!apply || !row.decision.grant) continue;
+    if (!apply) continue;
+
+    // ─── (1) THE GRANT — only for rows the helper approved ──────────────────
     // COMPARE-AND-SET on the one-shot marker: a row a concurrent run already
     // granted no longer matches `creatorTrialGrantedAt: null` and is skipped,
     // never double-written.
-    const res = await db.user.updateMany({
-      where: { id: row.candidate.id, creatorTrialGrantedAt: null },
-      data: {
-        trialEndsAt: row.decision.trialEndsAt,
-        creatorTrialGrantedAt: now,
-        // THE COHORT MARKER — stamped in this SAME update, under the SAME CAS,
-        // so "was granted the migration trial" and "is a migrated V1 user" can
-        // never disagree. See the module header.
-        migratedFromV1At: now,
-      },
+    if (row.decision.grant) {
+      const res = await db.user.updateMany({
+        where: { id: row.candidate.id, creatorTrialGrantedAt: null },
+        data: { trialEndsAt: row.decision.trialEndsAt, creatorTrialGrantedAt: now },
+      });
+      if (res.count === 1) written++;
+      else racedAndSkipped++;
+    }
+
+    // ─── (2) THE COHORT MARKER — for EVERY candidate, granted or not ────────
+    // Its own CAS, on ITSELF. This runs SECOND on purpose: see the module
+    // header's ordering note. A grant-then-crash leaves a row granted but
+    // unmarked (silent, and a re-run repairs it); the reverse order would
+    // leave it marked but ungranted — mailed about a trial it never received.
+    const mark = await db.user.updateMany({
+      where: { id: row.candidate.id, migratedFromV1At: null },
+      data: { migratedFromV1At: now },
     });
-    if (res.count === 1) written++;
-    else racedAndSkipped++;
+    if (mark.count === 1) marked++;
   }
 
   const granted = rows.filter((r) => r.decision.grant).length;
@@ -249,11 +293,14 @@ export async function runTrialMigration(
     skipped: rows.length - granted,
     written,
     racedAndSkipped,
+    marked,
   };
   console.log(
     `${tag} candidates=${summary.candidates} would-grant=${summary.granted} ` +
       `skip=${summary.skipped}` +
-      (apply ? ` written=${summary.written} raced=${summary.racedAndSkipped}` : ""),
+      (apply
+        ? ` written=${summary.written} raced=${summary.racedAndSkipped} marked=${summary.marked}`
+        : ` would-mark=${summary.candidates}`),
   );
   return summary;
 }

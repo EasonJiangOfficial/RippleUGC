@@ -17,11 +17,31 @@
  *   # after the recipient list has been read and approved:
  *   npx dotenv -e .env.local -- npx tsx scripts/send-v1-migration-emails.ts --send
  *
- * ═══ THE COHORT ═══════════════════════════════════════════════════════════
- * `migratedFromV1At IS NOT NULL` and nothing else — the same predicate the
- * in-app notice uses (`isMigratedFromV1`), so the two surfaces cannot disagree
- * about who was migrated. Rows with no email are skipped and counted, never
- * guessed at.
+ * ═══ THE COHORT, AND THE COPY GATE NARROWING IT ════════════════════════════
+ * The migrated cohort is `migratedFromV1At IS NOT NULL` — the same predicate
+ * the in-app notice uses (`isMigratedFromV1`), so the two surfaces cannot
+ * disagree about who was migrated. Rows with no email are skipped and counted,
+ * never guessed at.
+ *
+ * ⚠️ BUT THIS QUERY ADDS `creatorTrialGrantedAt IS NOT NULL`, AND THAT IS A
+ * DELIBERATE, TEMPORARY GATE ON THE COPY — not a claim about who was migrated.
+ *
+ * Since the cohort marker was decoupled from the trial grant
+ * (`scripts/migrate-pre-v2-users-to-trial.ts`), the migrated set includes the
+ * ~60 paying legacy PRO/MAX subscribers who were marked but deliberately NOT
+ * granted a trial. The current deck (`lib/plan/v1-migration-notice.ts`)
+ * describes LOSSES and a 5-video trial: "refreshes are gone", "the editing
+ * tools you had are no longer part of your plan". None of that is true for
+ * someone who is still paying us and never received a trial. Mailing them that
+ * deck is worse than mailing them nothing, and mail cannot be recalled.
+ *
+ * So payers are MARKED (the data is right, and support can see it) but SILENT
+ * until payer copy exists. Marked-but-silent is recoverable — a later run mails
+ * them the moment the clause is removed. Mailed-the-wrong-thing is not.
+ *
+ * ⛔ REMOVING THIS CLAUSE IS SHIPPING THE PAYER MAIL. Do it in the same change
+ * that lands branched payer copy, never on its own, and re-read the dry run
+ * before `--send`: the recipient count will jump by the payer cohort.
  *
  * `v1NoticeDismissedAt` is NOT part of the query. Dismissing the banner means "I
  * read it on screen", not "do not email me"; a user who dismissed it at 09:00
@@ -57,7 +77,12 @@ export async function sweepV1MigrationEmails(
   apply: boolean,
 ): Promise<SweepResult> {
   const users = await prisma.user.findMany({
-    where: { migratedFromV1At: { not: null } },
+    // ⚠️ THE SECOND CLAUSE IS A COPY GATE, NOT A COHORT DEFINITION — see the
+    // module header. The migrated cohort is `migratedFromV1At IS NOT NULL`;
+    // `creatorTrialGrantedAt IS NOT NULL` narrows it to the rows the CURRENT
+    // copy deck is actually true for. Remove it in the same change that ships
+    // payer copy — never before, and never on its own.
+    where: { migratedFromV1At: { not: null }, creatorTrialGrantedAt: { not: null } },
     select: {
       id: true,
       email: true,

@@ -443,31 +443,51 @@ never truncate the list.
     Read the whole plan before continuing. Expect one `GRANT` line per legacy `PRO`/`MAX`
     row whose trial has lapsed with no decision, and a `skip reason=effective-plan-…` line
     per paying subscriber / ADMIN / already-granted row. **Sanity-check the counts against
-    the cohort you expect (~154 legacy rows, ~94 of them grants).** If `would-grant` is 0,
-    or is the whole table, STOP — the population is wrong and step 13 is not reversible.
-    *Rollback: none needed, nothing was written.*
+    the cohort you expect (~154 legacy rows, ~94 of them grants).** The summary also prints
+    `would-mark=`, which equals `candidates` — every pre-V2 row gets the cohort marker,
+    grant or no grant. If `would-grant` is 0, or is the whole table, STOP — the population
+    is wrong and step 13 is not reversible. *Rollback: none needed, nothing was written.*
 13. ⛔ **Apply the legacy-user trial migration.**
     ```bash
     npx dotenv -e .env.local -- npx tsx scripts/migrate-pre-v2-users-to-trial.ts --apply
     ```
-    Writes exactly three columns on each granted row — `trialEndsAt`,
-    `creatorTrialGrantedAt`, `migratedFromV1At` — in one compare-and-set `UPDATE`. It never
-    touches `plan` or `trialDecisionMade`. **This is what stops ~94 legacy users being
-    force-redirected to `/pricing/decide` on their first login**, and it is what stamps the
-    cohort marker every later step selects on.
+    Makes **two independent compare-and-set writes** per candidate, covering *different*
+    populations:
+    - **the grant** (`trialEndsAt`, `creatorTrialGrantedAt`) — only rows the helper
+      approved, guarded on `creatorTrialGrantedAt: null`. **This is what stops ~94 legacy
+      users being force-redirected to `/pricing/decide` on their first login.**
+    - **the cohort marker** (`migratedFromV1At`) — **every** pre-V2 candidate, including
+      the ~60 paying legacy PRO/MAX subscribers who are deliberately *not* granted a trial.
+      Guarded on `migratedFromV1At: null`, so a re-run can never overwrite the original
+      migration date.
+
+    It never touches `plan` or `trialDecisionMade`. Confirm `written=` matches
+    `would-grant=`, and `marked=` matches `candidates=`, from step 12. A large `raced=`
+    means something else is writing the same rows — stop and investigate.
     ⛔ **No rollback.** `creatorTrialGrantedAt` is a ONE-SHOT marker: re-running is a safe
     no-op, but that also means a granted row can never be re-granted. If you roll the deploy
     back after this step, the grant is burned for everyone it touched and re-running will
-    not restore it. Confirm `written=` matches the `would-grant=` from step 12; a large
-    `raced=` means something else is writing the same rows — stop and investigate.
-14. **Verify on one real migrated account before anyone is mailed.** Sign in as a migrated
-    user (pick an id from step 13's `GRANT` lines) and confirm all three:
+    not restore it.
+    ℹ️ If the run dies partway, re-run it. The grant is written *before* the marker
+    precisely so a crash leaves rows granted-but-unmarked — silent and repairable — rather
+    than marked-but-ungranted, which would mail someone about a trial they never received.
+    ⚠️ Eligibility is evaluated against the **wall clock**, not a fixed timestamp
+    (`effectivePlan` takes no injected `now`). If a long gap opens between step 12 and step
+    13, a trial that lapses in between turns a `skip` into a `GRANT`. Keep the two close
+    together, and treat step 12's output as fresh for minutes, not hours.
+14. **Verify on real accounts before anyone is mailed.** Sign in as a migrated user (pick an
+    id from step 13's `GRANT` lines) and confirm all three:
     - the V1 → V2 notice banner renders (`components/plan/V1MigrationNotice.tsx` — it is
       gated on `migratedFromV1At != null`, so this is the live proof step 13 stamped it),
     - the account is **not** force-redirected to `/pricing/decide`,
     - the account resolves to MAX for the trial window.
-    If the banner does not render, **do not proceed to step 17** — the email tells people to
-    read a notice that is not there. *Rollback: none, read-only.*
+
+    ⛔ **Then check one PAYING legacy account** (a `skip reason=effective-plan-PRO` /
+    `-MAX` id from step 13). It is now marked, so it will render the banner — and the
+    banner's copy describes LOSSES and a 5-video trial that a paying customer did not
+    receive. **If it shows that deck, stop and do not proceed to step 15 or 17.** The payer
+    notice must be gated or branched before launch; see the notice-copy spec. Marked but
+    silent is the intended state for payers until then. *Rollback: none, read-only.*
 15. **Edit `V2_LIST_PRICING_LIVE_AT` in `lib/pricing-legacy.ts`** to the launch timestamp,
     commit, push, confirm deploy. *No rollback other than another code change — it's a
     normal deploy, not a migration.*
@@ -475,10 +495,18 @@ never truncate the list.
     ```bash
     npx dotenv -e .env.local -- npx tsx scripts/send-v1-migration-emails.ts
     ```
-    Its cohort is `WHERE migratedFromV1At IS NOT NULL` and nothing else, so `candidates`
-    here **must equal step 13's `written`**. If it is 0, step 13 did not stamp the marker —
-    stop, do not pass `--send`, and re-read step 13's output. Check `missing email` too:
-    those rows get the banner but no mail.
+    Its query is `migratedFromV1At IS NOT NULL AND creatorTrialGrantedAt IS NOT NULL`. The
+    second clause is a **deliberate copy gate**: it narrows the migrated cohort to the rows
+    the current deck is actually true for. So `candidates` here **must equal step 13's
+    `written`** (the granted cohort), NOT step 13's `marked` (everyone). If it is 0, step 13
+    did not stamp the marker — stop, do not pass `--send`, and re-read step 13's output.
+    Check `missing email` too: those rows get the banner but no mail.
+
+    ⚠️ **The ~60 paying legacy subscribers are deliberately NOT in this list.** They are
+    marked in the database but stay silent until payer copy ships, because the current deck
+    tells them they lost refreshes and editing tools they did not lose. Removing that clause
+    is what ships their mail — do it only in the change that lands branched payer copy, and
+    re-read this dry run afterwards, because the recipient count will jump.
 17. ⛔ **Send the V1 migration emails.**
     ```bash
     npx dotenv -e .env.local -- npx tsx scripts/send-v1-migration-emails.ts --send

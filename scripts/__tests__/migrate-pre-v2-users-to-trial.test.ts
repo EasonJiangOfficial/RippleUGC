@@ -10,7 +10,7 @@
  * the SWEEP: scope (which plans get queried), the write (only the two
  * permitted fields), and idempotency (the marker, and the CAS under a race).
  */
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import {
   PRE_V2_TRIAL_MIGRATION_PLANS,
   planTrialMigration,
@@ -48,7 +48,7 @@ type StoredRow = MigrationCandidate & { migratedFromV1At?: Date | null };
 function createFakeMigrationPrisma(seed: MigrationCandidate[]) {
   const store = new Map<string, StoredRow>(seed.map((u) => [u.id, { ...u }]));
   const updateManyCalls: Array<{
-    where: { id: string; creatorTrialGrantedAt: null };
+    where: Record<string, unknown> & { id: string };
     data: Record<string, unknown>;
   }> = [];
 
@@ -61,10 +61,14 @@ function createFakeMigrationPrisma(seed: MigrationCandidate[]) {
       async updateMany({ where, data }) {
         updateManyCalls.push({ where, data });
         const row = store.get(where.id);
-        // COMPARE-AND-SET: only writes if the marker still matches `null`.
-        if (!row || row.creatorTrialGrantedAt !== where.creatorTrialGrantedAt) {
-          return { count: 0 };
-        }
+        if (!row) return { count: 0 };
+        // COMPARE-AND-SET on whichever `<column>: null` guard this write
+        // carries — the grant guards on `creatorTrialGrantedAt`, the cohort
+        // marker guards on itself. Both are `null` in the `where` by type, so
+        // the test is simply "is that column still unset on the row?".
+        const guard =
+          "creatorTrialGrantedAt" in where ? "creatorTrialGrantedAt" : "migratedFromV1At";
+        if ((row[guard] ?? null) !== null) return { count: 0 };
         Object.assign(row, data);
         return { count: 1 };
       },
@@ -110,8 +114,10 @@ describe("runTrialMigration — dry-run writes nothing", () => {
   });
 });
 
-describe("runTrialMigration — an already-paid PRO/MAX user is untouched", () => {
-  it("a paying PRO subscriber (real Stripe sub) is never granted or written", async () => {
+describe("runTrialMigration — an already-paid PRO/MAX user keeps every paid field", () => {
+  // These rows ARE pre-V2 users, so since the marker was decoupled from the
+  // grant they do get stamped. What must never move is their PAID state.
+  it("a paying PRO subscriber (real Stripe sub) is never granted", async () => {
     const seed = [
       candidate({
         id: "u2",
@@ -125,11 +131,11 @@ describe("runTrialMigration — an already-paid PRO/MAX user is untouched", () =
 
     expect(summary.granted).toBe(0);
     expect(summary.written).toBe(0);
-    expect(fake.updateManyCalls).toHaveLength(0);
-    expect(fake.store.get("u2")).toEqual(seed[0]);
+    // Byte-identical apart from the one additive cohort marker.
+    expect(fake.store.get("u2")).toEqual({ ...seed[0], migratedFromV1At: NOW });
   });
 
-  it("a paying/actively-trialing MAX account is never granted or written", async () => {
+  it("a paying/actively-trialing MAX account is never granted", async () => {
     const future = new Date(NOW.getTime() + TEN_DAYS);
     const seed = [
       candidate({ id: "u3", plan: "MAX", stripeSubscriptionId: "sub_realMax456", trialEndsAt: future }),
@@ -138,8 +144,7 @@ describe("runTrialMigration — an already-paid PRO/MAX user is untouched", () =
     const summary = await runTrialMigration(fake.client, { apply: true, now: NOW });
 
     expect(summary.granted).toBe(0);
-    expect(fake.updateManyCalls).toHaveLength(0);
-    expect(fake.store.get("u3")).toEqual(seed[0]);
+    expect(fake.store.get("u3")).toEqual({ ...seed[0], migratedFromV1At: NOW });
   });
 });
 
@@ -153,14 +158,12 @@ describe("runTrialMigration — writes ONLY the two permitted fields", () => {
     const summary = await runTrialMigration(fake.client, { apply: true, now: NOW });
 
     expect(summary.written).toBe(1);
-    expect(fake.updateManyCalls).toHaveLength(1);
-    // THE TRAP the helper's docblock warns about — assert the write's `data`
-    // is EXACTLY these keys, nothing else. `migratedFromV1At` is the third and
-    // it is deliberate (a cohort marker, not an entitlement); `plan` and
-    // `trialDecisionMade` must never appear here.
+    // THE TRAP the helper's docblock warns about — assert the GRANT write's
+    // `data` is EXACTLY these two keys, nothing else. `plan` and
+    // `trialDecisionMade` must never appear here. The cohort marker is a
+    // SEPARATE write with its own guard, asserted below.
     expect(Object.keys(fake.updateManyCalls[0].data).sort()).toEqual([
       "creatorTrialGrantedAt",
-      "migratedFromV1At",
       "trialEndsAt",
     ]);
 
@@ -182,21 +185,23 @@ describe("runTrialMigration — stamps the V1 cohort marker", () => {
   // selected zero rows and mailed nobody. This sweep is the writer that
   // prisma/migrations/20260817090000_user_v1_migration_marker/migration.sql:16
   // already says it is.
-  it("stamps migratedFromV1At = now on the row it grants, in the same UPDATE", async () => {
+  it("stamps migratedFromV1At = now on the row it grants", async () => {
     const seed = [
       candidate({ id: "u1", plan: "MAX", trialEndsAt: PAST, trialDecisionMade: false }),
     ];
     const fake = createFakeMigrationPrisma(seed);
 
-    await runTrialMigration(fake.client, { apply: true, now: NOW });
+    const summary = await runTrialMigration(fake.client, { apply: true, now: NOW });
 
-    // ONE update — the marker is not a second round-trip that can half-apply.
-    expect(fake.updateManyCalls).toHaveLength(1);
-    expect(fake.updateManyCalls[0].data.migratedFromV1At).toEqual(NOW);
+    expect(summary.marked).toBe(1);
     expect(fake.store.get("u1")!.migratedFromV1At).toEqual(NOW);
   });
 
-  it("does NOT stamp a row it skips (a paying PRO subscriber stays un-migrated)", async () => {
+  // THE DECOUPLING. A paying legacy PRO/MAX subscriber is skipped by
+  // `decideCreatorTrialGrant` (we never disturb paid state) but is still a
+  // pre-V2 user and is still owed the explanation. Marking rides the CANDIDATE
+  // SET, not the grant.
+  it("stamps a SKIPPED paying PRO subscriber, without granting them anything", async () => {
     const seed = [
       candidate({
         id: "u2",
@@ -207,10 +212,88 @@ describe("runTrialMigration — stamps the V1 cohort marker", () => {
     ];
     const fake = createFakeMigrationPrisma(seed);
 
+    const summary = await runTrialMigration(fake.client, { apply: true, now: NOW });
+
+    expect(summary.granted).toBe(0);
+    expect(summary.written).toBe(0);
+    expect(summary.marked).toBe(1);
+
+    const row = fake.store.get("u2")!;
+    expect(row.migratedFromV1At).toEqual(NOW);
+    expect(row.creatorTrialGrantedAt ?? null).toBeNull();
+    expect(row.trialEndsAt ?? null).toBeNull();
+    expect(row.plan).toBe("PRO");
+
+    // The ONLY write was the marker — its own guard, its own single key.
+    expect(fake.updateManyCalls).toHaveLength(1);
+    expect(fake.updateManyCalls[0].where).toEqual({ id: "u2", migratedFromV1At: null });
+    expect(Object.keys(fake.updateManyCalls[0].data)).toEqual(["migratedFromV1At"]);
+  });
+
+  it("marks EVERY candidate — granted and skipped alike — in one sweep", async () => {
+    const seed = [
+      candidate({ id: "granted", plan: "MAX", trialEndsAt: PAST, trialDecisionMade: false }),
+      candidate({ id: "payer", plan: "PRO", stripeSubscriptionId: "sub_x", trialDecisionMade: true }),
+    ];
+    const fake = createFakeMigrationPrisma(seed);
+
+    const summary = await runTrialMigration(fake.client, { apply: true, now: NOW });
+
+    expect(summary.written).toBe(1);
+    expect(summary.marked).toBe(2);
+    expect(fake.store.get("granted")!.migratedFromV1At).toEqual(NOW);
+    expect(fake.store.get("payer")!.migratedFromV1At).toEqual(NOW);
+  });
+
+  // THE DOUBLE-FIRE CASE the decoupling creates. The two writes now have
+  // DIFFERENT eligibility sets, so a row can be marked on one run and become
+  // grant-eligible on a later one (an active trial lapses between sweeps). The
+  // marker records when the account MOVED, not when a trial was granted.
+  it("never overwrites an existing marker when a later run grants the same row", async () => {
+    // ⚠️ FAKE TIMERS ARE REQUIRED HERE, and that is itself a finding.
+    // `decideCreatorTrialGrant(user, now)` uses its `now` argument ONLY to
+    // compute `trialEndsAt`. The ELIGIBILITY half runs through `effectivePlan`,
+    // which takes no `now` and reads the real wall clock via
+    // `needsTrialDecision` / `isTrialActive`. So the injected clock alone cannot
+    // move a row from "active trial" to "lapsed"; the system clock has to.
+    const future = new Date(NOW.getTime() + TEN_DAYS);
+    const later = new Date(future.getTime() + TEN_DAYS);
+    vi.useFakeTimers();
+    try {
+      // Run 1: an ACTIVE trial → effective MAX → skipped, but marked.
+      vi.setSystemTime(NOW);
+      const fake = createFakeMigrationPrisma([
+        candidate({ id: "u1", plan: "MAX", trialEndsAt: future, trialDecisionMade: false }),
+      ]);
+      const first = await runTrialMigration(fake.client, { apply: true, now: NOW });
+      expect(first.written).toBe(0);
+      expect(first.marked).toBe(1);
+      expect(fake.store.get("u1")!.migratedFromV1At).toEqual(NOW);
+
+      // Run 2, after that trial lapsed → now grant-eligible.
+      vi.setSystemTime(later);
+      const second = await runTrialMigration(fake.client, { apply: true, now: later });
+      expect(second.written).toBe(1); // the grant DOES fire now
+      expect(second.marked).toBe(0); // ...and the marker does NOT move
+      expect(fake.store.get("u1")!.migratedFromV1At).toEqual(NOW);
+      expect(fake.store.get("u1")!.creatorTrialGrantedAt).toEqual(later);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("grants BEFORE it marks, so a crash between the two leaves silent-not-mailed", async () => {
+    const fake = createFakeMigrationPrisma([
+      candidate({ id: "u1", plan: "MAX", trialEndsAt: PAST, trialDecisionMade: false }),
+    ]);
+
     await runTrialMigration(fake.client, { apply: true, now: NOW });
 
-    expect(fake.updateManyCalls).toHaveLength(0);
-    expect(fake.store.get("u2")!.migratedFromV1At ?? null).toBeNull();
+    // Two separate CAS writes, grant FIRST. The reverse order would leave a
+    // marked-but-ungranted row on a crash: mailed about a trial it never got.
+    expect(fake.updateManyCalls).toHaveLength(2);
+    expect(fake.updateManyCalls[0].where).toEqual({ id: "u1", creatorTrialGrantedAt: null });
+    expect(fake.updateManyCalls[1].where).toEqual({ id: "u1", migratedFromV1At: null });
   });
 
   it("a dry run stamps nobody", async () => {
@@ -298,11 +381,23 @@ describe("the CAS write refuses a raced marker", () => {
 
     const res = await fake.client.user.updateMany({
       where: { id: "u1", creatorTrialGrantedAt: null },
-      data: { trialEndsAt: NOW, creatorTrialGrantedAt: NOW, migratedFromV1At: NOW },
+      data: { trialEndsAt: NOW, creatorTrialGrantedAt: NOW },
     });
     expect(res.count).toBe(0);
-    // The raced row is left un-marked as well as un-granted — the CAS covers
-    // both facts because they are one statement.
-    expect(fake.store.get("u1")!.migratedFromV1At ?? null).toBeNull();
+  });
+
+  it("the marker's OWN CAS returns count 0 when migratedFromV1At is already set", async () => {
+    const fake = createFakeMigrationPrisma([
+      candidate({ id: "u1", plan: "MAX", trialEndsAt: PAST }),
+    ]);
+    const original = new Date("2026-08-14T00:00:00.000Z");
+    fake.store.get("u1")!.migratedFromV1At = original;
+
+    const res = await fake.client.user.updateMany({
+      where: { id: "u1", migratedFromV1At: null },
+      data: { migratedFromV1At: NOW },
+    });
+    expect(res.count).toBe(0);
+    expect(fake.store.get("u1")!.migratedFromV1At).toEqual(original);
   });
 });
