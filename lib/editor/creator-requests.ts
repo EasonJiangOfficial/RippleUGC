@@ -32,6 +32,10 @@ import { INITIAL_TOP_SORT_ORDER } from "@/lib/planner/sort-order";
 // Next-only module here would be a latent bundle break even though nothing
 // calls this specific function from there today.
 import { hasLinkedAccountCampaign } from "@/lib/posts/require-linked-account-campaign";
+// `canCreatePost` is Prisma + trial predicates. `@/lib/plan` also exports
+// Next-bound helpers; this file only calls the Prisma gate. Worker already
+// imports `@/lib/plan` (`canUploadVideo` in worker/index.ts).
+import { canCreatePost } from "@/lib/plan";
 
 /**
  * What one edit request costs, in credits.
@@ -538,7 +542,8 @@ export type AddToPlannerResult =
         | "NO_DELIVERED_ASSET"
         | "CAMPAIGN_REQUIRED"
         | "CAMPAIGN_NOT_FOUND"
-        | "NO_LINKED_ACCOUNT_CAMPAIGN";
+        | "NO_LINKED_ACCOUNT_CAMPAIGN"
+        | "TRIAL_POST_CAP";
       message: string;
     };
 
@@ -802,6 +807,27 @@ export async function addDeliveredEditToPlanner(args: {
         reason: "NO_LINKED_ACCOUNT_CAMPAIGN",
         message:
           "You need a campaign with a connected account before you can plan or post. Set one up at /campaigns.",
+      };
+    }
+
+    // ⛳ THE TRIAL POST CAP. `assertSchedulingAllowed` is inert by design
+    // (lib/scheduling/hooks.ts must not import `@/lib/plan` — worker
+    // boundary), so this origin never consulted `canCreatePost`. TrialGate
+    // walls pages; this mint does not. Same shared gate POST /api/posts and
+    // batch-plan already call.
+    //
+    // Placed HERE, after both idempotent-return branches: a replay or an
+    // attach to a composer-raised row is completing work that was already
+    // gated at ITS creation, never a fresh admission. Only the branch
+    // below, which is about to mint a genuinely NEW ScheduledPost, is in
+    // scope.
+    const planCheck = await canCreatePost(args.creatorUserId);
+    if (!planCheck.allowed) {
+      return {
+        ok: false,
+        status: 403,
+        reason: "TRIAL_POST_CAP",
+        message: planCheck.reason,
       };
     }
 
