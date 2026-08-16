@@ -609,7 +609,7 @@ function SortableHeader({
       <button
         type="button"
         onClick={() => onSort(sortKey)}
-        className={`flex w-full items-center gap-1 px-3 py-2 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--focus)] ${`}
+        className={`flex w-full items-center gap-1 px-3 py-2 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--focus)] ${
           active ? "text-themed" : "text-themed-dim hover:text-themed"
         } ${align === "left" ? "justify-start" : "justify-end"}`}
       >
