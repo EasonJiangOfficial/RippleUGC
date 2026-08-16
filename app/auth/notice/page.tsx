@@ -108,7 +108,7 @@ export default async function AuthNoticePage({
 
         <Link
           href={signInHref}
-          className="mt-5 flex h-11 w-full items-center justify-center rounded-xl bg-blue-600 text-sm font-medium text-white transition-colors hover:bg-blue-500"
+          className="glass-button-primary mt-5 flex h-11 w-full items-center justify-center rounded-xl text-sm font-medium"
         >
           Go to sign in
         </Link>

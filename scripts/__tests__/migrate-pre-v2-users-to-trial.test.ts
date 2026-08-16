@@ -18,8 +18,6 @@ import {
   type MigrationCandidate,
   type MigrationPrisma,
 } from "../migrate-pre-v2-users-to-trial";
-import { TRIAL_DURATION_MS } from "@/lib/stripe";
-
 const NOW = new Date("2026-08-14T12:00:00.000Z");
 const TEN_DAYS = 10 * 24 * 60 * 60 * 1000;
 const PAST = new Date(NOW.getTime() - TEN_DAYS);
@@ -73,16 +71,20 @@ describe("PRE_V2_TRIAL_MIGRATION_PLANS — the 'pre-V2 user' scope", () => {
 });
 
 describe("planTrialMigration — pure decision layer", () => {
-  it("grants the exact TRIAL_DURATION_MS window to a lapsed-trial-no-decision user", () => {
+  // Owner ruling 2026-08-15: trial is 5 posted videos, no clock.
+  // A stored-MAX row with a past trialEndsAt and no decision used to look
+  // like FREE (date-based needsTrialDecision) and get a grant. That gap is
+  // closed: effectivePlan stays MAX, so the sweep correctly skips.
+  it("skips a stored-MAX lapsed-date undecided user as effective-plan-MAX", () => {
     const rows = planTrialMigration(
       [candidate({ id: "u1", plan: "MAX", trialEndsAt: PAST, trialDecisionMade: false })],
       NOW,
     );
     expect(rows).toHaveLength(1);
     const { decision } = rows[0];
-    expect(decision.grant).toBe(true);
-    if (!decision.grant) throw new Error("expected grant");
-    expect(decision.trialEndsAt.getTime()).toBe(NOW.getTime() + TRIAL_DURATION_MS);
+    expect(decision.grant).toBe(false);
+    if (decision.grant) throw new Error("expected no grant");
+    expect(decision.reason).toBe("effective-plan-MAX");
   });
 });
 
@@ -95,8 +97,8 @@ describe("runTrialMigration — dry-run writes nothing", () => {
 
     const summary = await runTrialMigration(fake.client, { apply: false, now: NOW });
 
-    expect(summary.granted).toBe(1); // the PLAN says grant...
-    expect(summary.written).toBe(0); // ...but nothing was written.
+    expect(summary.granted).toBe(0); // no clock: stored MAX stays MAX
+    expect(summary.written).toBe(0);
     expect(fake.updateManyCalls).toHaveLength(0);
     expect(fake.store.get("u1")).toEqual(seed[0]); // unchanged
   });
@@ -135,8 +137,8 @@ describe("runTrialMigration — an already-paid PRO/MAX user is untouched", () =
   });
 });
 
-describe("runTrialMigration — writes ONLY the two permitted fields", () => {
-  it("never touches plan or trialDecisionMade, on the row that DOES get granted", async () => {
+describe("runTrialMigration — a stored-MAX lapsed-date row is not written", () => {
+  it("apply=true still writes nothing: the gap case is closed, not granted", async () => {
     const seed = [
       candidate({ id: "u1", plan: "MAX", trialEndsAt: PAST, trialDecisionMade: false }),
     ];
@@ -144,35 +146,23 @@ describe("runTrialMigration — writes ONLY the two permitted fields", () => {
 
     const summary = await runTrialMigration(fake.client, { apply: true, now: NOW });
 
-    expect(summary.written).toBe(1);
-    expect(fake.updateManyCalls).toHaveLength(1);
-    // THE TRAP the helper's docblock warns about — assert the write's `data`
-    // is EXACTLY these two keys, nothing else.
-    expect(Object.keys(fake.updateManyCalls[0].data).sort()).toEqual([
-      "creatorTrialGrantedAt",
-      "trialEndsAt",
-    ]);
-
-    const row = fake.store.get("u1")!;
-    // plan and trialDecisionMade are byte-identical to what was seeded.
-    expect(row.plan).toBe("MAX");
-    expect(row.trialDecisionMade).toBe(false);
-    // The two permitted fields DID change.
-    expect(row.creatorTrialGrantedAt).toEqual(NOW);
-    expect(row.trialEndsAt?.getTime()).toBe(NOW.getTime() + TRIAL_DURATION_MS);
+    expect(summary.granted).toBe(0);
+    expect(summary.written).toBe(0);
+    expect(fake.updateManyCalls).toHaveLength(0);
+    expect(fake.store.get("u1")).toEqual(seed[0]);
   });
 });
 
 describe("runTrialMigration — idempotent: a second run grants nothing extra", () => {
-  it("first run grants once; second run (same marker) writes zero", async () => {
+  it("first run skips the closed gap; second run still writes zero", async () => {
     const seed = [
       candidate({ id: "u1", plan: "MAX", trialEndsAt: PAST, trialDecisionMade: false }),
     ];
     const fake = createFakeMigrationPrisma(seed);
 
     const first = await runTrialMigration(fake.client, { apply: true, now: NOW });
-    expect(first.granted).toBe(1);
-    expect(first.written).toBe(1);
+    expect(first.granted).toBe(0);
+    expect(first.written).toBe(0);
 
     const trialEndsAtAfterFirst = fake.store.get("u1")!.trialEndsAt;
 
@@ -180,9 +170,8 @@ describe("runTrialMigration — idempotent: a second run grants nothing extra", 
       apply: true,
       now: new Date(NOW.getTime() + TEN_DAYS), // even run days later
     });
-    expect(second.granted).toBe(0); // decideCreatorTrialGrant: already-granted
+    expect(second.granted).toBe(0);
     expect(second.written).toBe(0);
-    // trialEndsAt was NOT shifted by the second run.
     expect(fake.store.get("u1")!.trialEndsAt).toEqual(trialEndsAtAfterFirst);
   });
 });
@@ -200,7 +189,7 @@ describe("runTrialMigration — scope: FREE, ADMIN and LITE rows are never fetch
     const summary = await runTrialMigration(fake.client, { apply: true, now: NOW });
 
     expect(summary.candidates).toBe(1); // only u1 was even queried
-    expect(summary.written).toBe(1);
+    expect(summary.written).toBe(0); // MAX lapsed-date is a skip, not a grant
     for (const id of ["free1", "admin1", "lite1"]) {
       expect(fake.store.get(id)).toEqual(seed.find((u) => u.id === id));
       expect(fake.updateManyCalls.some((c) => c.where.id === id)).toBe(false);

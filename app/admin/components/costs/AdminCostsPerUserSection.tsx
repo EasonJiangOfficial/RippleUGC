@@ -310,7 +310,7 @@ export default function AdminCostsPerUserSection() {
               id="cost-dashboard-community"
               value={community}
               onChange={(e) => handleCommunityChange(e.target.value)}
-              className="surface-secondary border border-themed rounded-lg px-2.5 py-1.5 text-sm text-themed max-w-[10rem] focus:outline-none focus:ring-2 focus:ring-blue-600/50"
+              className="surface-secondary border border-themed rounded-lg px-2.5 py-1.5 text-sm text-themed max-w-[10rem] focus:outline-none focus:ring-2 focus:ring-[var(--focus)]"
             >
               <option value="">All communities</option>
               {data?.orgs.communities.map((name) => (
@@ -329,7 +329,7 @@ export default function AdminCostsPerUserSection() {
               id="cost-dashboard-brand"
               value={brand}
               onChange={(e) => handleBrandChange(e.target.value)}
-              className="surface-secondary border border-themed rounded-lg px-2.5 py-1.5 text-sm text-themed max-w-[10rem] focus:outline-none focus:ring-2 focus:ring-blue-600/50"
+              className="surface-secondary border border-themed rounded-lg px-2.5 py-1.5 text-sm text-themed max-w-[10rem] focus:outline-none focus:ring-2 focus:ring-[var(--focus)]"
             >
               <option value="">All brands</option>
               {data?.orgs.brands.map((name) => (
@@ -349,7 +349,7 @@ export default function AdminCostsPerUserSection() {
               type="month"
               value={month}
               onChange={(e) => handleMonthChange(e.target.value)}
-              className="surface-secondary border border-themed rounded-lg px-2.5 py-1.5 text-sm text-themed focus:outline-none focus:ring-2 focus:ring-blue-600/50"
+              className="surface-secondary border border-themed rounded-lg px-2.5 py-1.5 text-sm text-themed focus:outline-none focus:ring-2 focus:ring-[var(--focus)]"
             />
           </div>
         </div>
@@ -361,10 +361,10 @@ export default function AdminCostsPerUserSection() {
         <div className="flex flex-wrap items-baseline justify-between gap-x-6 gap-y-1 rounded-lg surface-secondary border border-themed px-3 py-2.5">
           <span className="text-xs text-themed-dim">
             {community || brand
-              ? `${[community, brand].filter(Boolean).join(" · ")} — ${data.totalUsers} user${
+              ? `${[community, brand].filter(Boolean).join(" · ")}: ${data.totalUsers} user${
                   data.totalUsers === 1 ? "" : "s"
                 }`
-              : `All users — ${data.totalUsers} user${data.totalUsers === 1 ? "" : "s"}`}
+              : `All users: ${data.totalUsers} user${data.totalUsers === 1 ? "" : "s"}`}
           </span>
           <span className="flex items-baseline gap-4 text-sm">
             <span className="text-themed-dim text-xs uppercase tracking-wider">Est. cost</span>
@@ -372,7 +372,7 @@ export default function AdminCostsPerUserSection() {
               {formatCents(data.selectionCostCents)}
             </span>
             <span className="text-themed-dim text-xs uppercase tracking-wider">MRR</span>
-            <span className="font-semibold tabular-nums text-emerald-500">
+            <span className="font-semibold tabular-nums text-[var(--color-success)]">
               {formatCents(data.selectionMrrCents)}
             </span>
           </span>
@@ -448,7 +448,7 @@ export default function AdminCostsPerUserSection() {
                     activeKey={sortKey}
                     dir={sortDir}
                     onSort={toggleSort}
-                    title="The AI/API slice of the total on the right. Ranked by its costed value — raw metered quantities are in mixed units (tokens, seconds, requests) and cannot be summed."
+                    title="The AI/API slice of the total on the right. Ranked by its costed value: raw metered quantities are in mixed units (tokens, seconds, requests) and cannot be summed."
                   />
                   <SortableHeader label="Last active" sortKey="lastActive" activeKey={sortKey} dir={sortDir} onSort={toggleSort} />
                   <SortableHeader label="Margin" sortKey="margin" activeKey={sortKey} dir={sortDir} onSort={toggleSort} />
@@ -609,7 +609,7 @@ function SortableHeader({
       <button
         type="button"
         onClick={() => onSort(sortKey)}
-        className={`flex w-full items-center gap-1 px-3 py-2 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-600/50 ${
+        className={`flex w-full items-center gap-1 px-3 py-2 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--focus)] ${`}
           active ? "text-themed" : "text-themed-dim hover:text-themed"
         } ${align === "left" ? "justify-start" : "justify-end"}`}
       >
