@@ -6,10 +6,10 @@
  * the predicate that defines the cohort, the route that records a dismissal, and
  * the email template.
  *
- * ⚠️ THE COPY-HONESTY TEST AT THE BOTTOM IS LOAD-BEARING. It exists to FAIL if
- * someone later sands this into a cheerful announcement. The whole point of the
- * notice is that it names what was taken away, not only what is on offer, so the
- * losses are asserted on the RENDERED OUTPUT rather than on the source constant.
+ * ⚠️ THE COPY-HONESTY TESTS AT THE BOTTOM ARE LOAD-BEARING. They exist to FAIL
+ * if someone later sands the trial deck into a cheerful announcement, OR mails
+ * a paying legacy subscriber the loss-and-trial deck. Each deck is asserted on
+ * RENDERED OUTPUT rather than on the source constant.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { NextRequest } from "next/server";
@@ -17,65 +17,107 @@ import { NextRequest } from "next/server";
 import {
   isMigratedFromV1,
   shouldShowV1MigrationNotice,
+  v1MigrationCohort,
+  v1MigrationCopyFor,
+  v1MigrationCopyStrings,
   V1_MIGRATION_COPY,
+  V1_MIGRATION_EMAIL_SWEEP_WHERE,
+  V1_MIGRATION_NOTICE_SELECT,
+  V1_MIGRATION_PAYER_COPY,
+  type V1MigrationNoticeUser,
 } from "@/lib/plan/v1-migration-notice";
 
 const MIGRATED = new Date("2026-08-14T10:00:00Z");
+const GRANTED = new Date("2026-08-14T10:05:00Z");
+
+function trialUser(
+  over: Partial<V1MigrationNoticeUser> = {},
+): V1MigrationNoticeUser {
+  return {
+    migratedFromV1At: MIGRATED,
+    v1NoticeDismissedAt: null,
+    creatorTrialGrantedAt: GRANTED,
+    ...over,
+  };
+}
+
+function payerUser(
+  over: Partial<V1MigrationNoticeUser> = {},
+): V1MigrationNoticeUser {
+  return {
+    migratedFromV1At: MIGRATED,
+    v1NoticeDismissedAt: null,
+    creatorTrialGrantedAt: null,
+    ...over,
+  };
+}
 
 // ─── (1) THE MARKER IDENTIFIES EXACTLY THE MIGRATED COHORT ─────────────────
 
 describe("V1 migration cohort predicate", () => {
   it("counts a user with migratedFromV1At set as migrated", () => {
-    expect(
-      isMigratedFromV1({ migratedFromV1At: MIGRATED, v1NoticeDismissedAt: null }),
-    ).toBe(true);
+    expect(isMigratedFromV1(trialUser())).toBe(true);
+    expect(isMigratedFromV1(payerUser())).toBe(true);
   });
 
   it("counts a user with migratedFromV1At null as NOT migrated", () => {
     expect(
-      isMigratedFromV1({ migratedFromV1At: null, v1NoticeDismissedAt: null }),
+      isMigratedFromV1(trialUser({ migratedFromV1At: null })),
     ).toBe(false);
   });
 
   it("stays true for a migrated user who already dismissed the notice", () => {
-    // Dismissing the banner does not un-migrate anybody. The two facts are
-    // independent, which is why they are two columns.
     expect(
-      isMigratedFromV1({
-        migratedFromV1At: MIGRATED,
-        v1NoticeDismissedAt: new Date(),
-      }),
+      isMigratedFromV1(trialUser({ v1NoticeDismissedAt: new Date() })),
     ).toBe(true);
   });
 
   it("accepts ISO strings as well as Dates, so client and server agree", () => {
     expect(
-      isMigratedFromV1({
-        migratedFromV1At: MIGRATED.toISOString(),
-        v1NoticeDismissedAt: null,
-      }),
+      isMigratedFromV1(
+        trialUser({ migratedFromV1At: MIGRATED.toISOString() }),
+      ),
     ).toBe(true);
   });
 
   it("shows the notice only for a migrated, non-dismissed user", () => {
+    expect(shouldShowV1MigrationNotice(trialUser())).toBe(true);
+    expect(shouldShowV1MigrationNotice(payerUser())).toBe(true);
     expect(
-      shouldShowV1MigrationNotice({
-        migratedFromV1At: MIGRATED,
-        v1NoticeDismissedAt: null,
-      }),
-    ).toBe(true);
-    expect(
-      shouldShowV1MigrationNotice({
-        migratedFromV1At: null,
-        v1NoticeDismissedAt: null,
-      }),
+      shouldShowV1MigrationNotice(trialUser({ migratedFromV1At: null })),
     ).toBe(false);
     expect(
-      shouldShowV1MigrationNotice({
-        migratedFromV1At: MIGRATED,
-        v1NoticeDismissedAt: new Date("2026-08-15T00:00:00Z"),
-      }),
+      shouldShowV1MigrationNotice(
+        trialUser({ v1NoticeDismissedAt: new Date("2026-08-15T00:00:00Z") }),
+      ),
     ).toBe(false);
+  });
+
+  it("splits migrated users by creatorTrialGrantedAt, never by plan", () => {
+    expect(v1MigrationCohort(trialUser())).toBe("trial");
+    expect(v1MigrationCohort(payerUser())).toBe("payer");
+    expect(v1MigrationCohort(trialUser({ migratedFromV1At: null }))).toBeNull();
+    const grantedButLooksPaid = trialUser();
+    expect(v1MigrationCohort(grantedButLooksPaid)).toBe("trial");
+    expect(v1MigrationCopyFor(grantedButLooksPaid)).toBe(V1_MIGRATION_COPY);
+    expect(v1MigrationCopyFor(payerUser())).toBe(V1_MIGRATION_PAYER_COPY);
+  });
+
+  it("selects the grant timestamp so the banner can tell the cohorts apart", () => {
+    expect(V1_MIGRATION_NOTICE_SELECT).toEqual({
+      migratedFromV1At: true,
+      v1NoticeDismissedAt: true,
+      creatorTrialGrantedAt: true,
+    });
+  });
+
+  it("mails every migrated user: the sweep WHERE does not filter on the grant", () => {
+    expect(V1_MIGRATION_EMAIL_SWEEP_WHERE).toEqual({
+      migratedFromV1At: { not: null },
+    });
+    expect(V1_MIGRATION_EMAIL_SWEEP_WHERE).not.toHaveProperty(
+      "creatorTrialGrantedAt",
+    );
   });
 });
 
@@ -167,32 +209,32 @@ describe("V1 migration email", () => {
     mockEnqueueEmail.mockResolvedValue({ outboxId: "ob-1", deduped: false });
   });
 
-  it("renders for a migrated user", () => {
-    const built = buildV1MigrationEmail({
-      migratedFromV1At: MIGRATED,
-      v1NoticeDismissedAt: null,
-    });
+  it("renders the trial deck for a granted migrated user", () => {
+    const built = buildV1MigrationEmail(trialUser());
     expect(built).not.toBeNull();
     expect(built!.subject).toBe(V1_MIGRATION_COPY.subject);
     expect(built!.html).toContain(V1_MIGRATION_COPY.heading);
   });
 
+  it("renders the payer deck for a migrated user who was never granted a trial", () => {
+    const built = buildV1MigrationEmail(payerUser());
+    expect(built).not.toBeNull();
+    expect(built!.subject).toBe(V1_MIGRATION_PAYER_COPY.subject);
+    expect(built!.html).toContain(V1_MIGRATION_PAYER_COPY.intro);
+  });
+
   it("renders NOTHING for a non-legacy user", () => {
     expect(
-      buildV1MigrationEmail({
-        migratedFromV1At: null,
-        v1NoticeDismissedAt: null,
-      }),
+      buildV1MigrationEmail(trialUser({ migratedFromV1At: null })),
     ).toBeNull();
   });
 
   it("still renders for a migrated user who dismissed the in-app notice", () => {
-    // Dismissing the banner means "I read it on screen", not "do not email me".
     expect(
-      buildV1MigrationEmail({
-        migratedFromV1At: MIGRATED,
-        v1NoticeDismissedAt: new Date(),
-      }),
+      buildV1MigrationEmail(trialUser({ v1NoticeDismissedAt: new Date() })),
+    ).not.toBeNull();
+    expect(
+      buildV1MigrationEmail(payerUser({ v1NoticeDismissedAt: new Date() })),
     ).not.toBeNull();
   });
 
@@ -200,8 +242,7 @@ describe("V1 migration email", () => {
     const queued = await enqueueV1MigrationEmail({
       id: "u-native",
       email: "native@example.com",
-      migratedFromV1At: null,
-      v1NoticeDismissedAt: null,
+      ...trialUser({ migratedFromV1At: null }),
     });
     expect(queued).toBeNull();
     expect(mockEnqueueEmail).not.toHaveBeenCalled();
@@ -211,35 +252,34 @@ describe("V1 migration email", () => {
     const queued = await enqueueV1MigrationEmail({
       id: "u-legacy",
       email: "legacy@example.com",
-      migratedFromV1At: MIGRATED,
-      v1NoticeDismissedAt: null,
+      ...payerUser(),
     });
     expect(queued).toEqual({ outboxId: "ob-1", deduped: false });
     expect(mockEnqueueEmail).toHaveBeenCalledTimes(1);
     const arg = mockEnqueueEmail.mock.calls[0][0];
-    // No date in the key, so a re-run dedupes instead of mailing twice.
     expect(arg.messageKey).toBe("v1-migration:u-legacy");
     expect(arg.to).toBe("legacy@example.com");
+    expect(arg.subject).toBe(V1_MIGRATION_PAYER_COPY.subject);
   });
 });
 
 // ─── (7) COPY HONESTY — THE LOSSES ARE NAMED, NOT ONLY THE GAINS ───────────
 
-describe("V1 migration email copy honesty", () => {
-  const html = buildV1MigrationEmail({
-    migratedFromV1At: MIGRATED,
-    v1NoticeDismissedAt: null,
-  })!.html;
+describe("V1 migration email copy honesty · trial cohort", () => {
+  const html = buildV1MigrationEmail(trialUser())!.html;
 
-  it("names the losses in the rendered email", () => {
+  it("names the remaining true loss in the rendered email", () => {
     expect(html).toContain("What you lost");
-    expect(html).toContain(
-      "The editing tools you had are no longer part of your plan.",
-    );
-    expect(html).toContain("Refreshes are gone.");
     expect(html).toContain(
       "Credits are now Pro and Max only. On your current plan you cannot hold or spend credits.",
     );
+  });
+
+  it("does not claim editing or refreshes are gone", () => {
+    expect(html).not.toContain(
+      "The editing tools you had are no longer part of your plan.",
+    );
+    expect(html).not.toContain("Refreshes are gone.");
   });
 
   it("still names the gains, so it is honest rather than merely bleak", () => {
@@ -265,22 +305,45 @@ describe("V1 migration email copy honesty", () => {
     expect(html).toContain("Max: $349 per month, or $3,108 per year.");
     expect(html).toContain("Credits come with Pro and Max only.");
   });
+});
 
-  it("uses no em dashes or en dashes anywhere in the copy deck", () => {
+describe("V1 migration email copy honesty · payer cohort", () => {
+  const html = buildV1MigrationEmail(payerUser())!.html;
+
+  it("is a reassurance, not a loss notice", () => {
+    expect(html).toContain("Your subscription and your price are unchanged.");
+    expect(html).toContain("Nothing about your plan moved.");
+    expect(html).toContain("Your paid subscription, at the price you already pay.");
+    expect(html).toContain("What changed around you");
+  });
+
+  it("does not render the trial or loss deck", () => {
+    expect(html).not.toContain("What you lost");
+    expect(html).not.toContain("What you have now");
+    expect(html).not.toContain("A trial of 5 videos");
+    expect(html).not.toContain("Every Lite feature, at no extra charge for now.");
+    expect(html).not.toContain("some things are gone");
+    expect(html).not.toContain("Refreshes are gone.");
+    expect(html).not.toContain(
+      "The editing tools you had are no longer part of your plan.",
+    );
+  });
+
+  it("still quotes the plan lineup if they ever want to move", () => {
+    expect(html).toContain("Lite: $49 per month, or $528 per year.");
+    expect(html).toContain("Pro: $149 per month, or $1,428 per year.");
+    expect(html).toContain("Max: $349 per month, or $3,108 per year.");
+    expect(html).toContain(
+      "These are the plans if you ever want to move. Your current plan and price stay as they are.",
+    );
+  });
+});
+
+describe("V1 migration copy decks use no dashes", () => {
+  it("uses no em dashes or en dashes in either deck", () => {
     const everyString = [
-      V1_MIGRATION_COPY.subject,
-      V1_MIGRATION_COPY.heading,
-      V1_MIGRATION_COPY.intro,
-      V1_MIGRATION_COPY.lossesHeading,
-      ...V1_MIGRATION_COPY.losses,
-      V1_MIGRATION_COPY.keepsHeading,
-      ...V1_MIGRATION_COPY.keeps,
-      V1_MIGRATION_COPY.trialHeading,
-      ...V1_MIGRATION_COPY.trial,
-      V1_MIGRATION_COPY.plansHeading,
-      V1_MIGRATION_COPY.plansFootnote,
-      V1_MIGRATION_COPY.seePlansLabel,
-      V1_MIGRATION_COPY.dismissLabel,
+      ...v1MigrationCopyStrings(V1_MIGRATION_COPY),
+      ...v1MigrationCopyStrings(V1_MIGRATION_PAYER_COPY),
     ].join(" ");
     expect(everyString).not.toMatch(/[–—]/);
   });

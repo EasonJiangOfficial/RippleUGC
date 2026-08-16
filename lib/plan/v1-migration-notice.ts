@@ -1,19 +1,26 @@
 /**
- * ═══ THE V1 → V2 MIGRATION NOTICE: ONE COHORT, ONE COPY DECK ═══════════════
+ * ═══ THE V1 → V2 MIGRATION NOTICE: TWO COHORTS, TWO COPY DECKS ═════════════
  *
- * The V2 change shipped uncommunicated. Legacy users lost editing UI, refreshes
- * and credit access with no banner, no email and no announcement, and there was
- * no cohort marker to target one with. This module is the whole answer: the
- * PREDICATE that names the cohort, and the COPY that is shown to it.
+ * The V2 change shipped uncommunicated. `migratedFromV1At != null` now names
+ * TWO groups, because the cohort marker was decoupled from the trial grant:
+ *
+ *   · TRIAL  — migrated AND `creatorTrialGrantedAt != null`. They received the
+ *     5-video trial. The loss-and-trial deck is for them.
+ *   · PAYER  — migrated AND `creatorTrialGrantedAt == null`. ~60 paying legacy
+ *     PRO/MAX subscribers who were marked but never granted a trial. They kept
+ *     their tier, their price, their refreshes and their editing. A loss deck
+ *     is a lie. They get a reassurance notice.
+ *
+ * ⛔ Do NOT use `plan` as the discriminator. A granted row is also `plan='MAX'`.
+ * The grant timestamp is the only fact that tells the two groups apart.
  *
  * ⚠️ THE COPY LIVES HERE, ONCE, ON PURPOSE. The in-app notice
  * (components/plan/V1MigrationNotice.tsx) and the email (lib/email/v1-migration.ts)
- * both render FROM THIS DECK. Two hand-maintained copies of an apology drift,
- * and they drift in one direction: the gentler surface gets softened first and
- * nobody notices the two no longer say the same thing.
- * `__tests__/v1-migration-comms.test.ts` asserts the LOSSES appear in the
- * rendered output of both, so sanding this into a cheerful announcement fails
- * the suite rather than shipping.
+ * both render FROM THE DECK `v1MigrationCopyFor(user)` returns. Two
+ * hand-maintained copies of an apology drift.
+ * `__tests__/v1-migration-comms.test.ts` asserts each deck on RENDERED output
+ * of both surfaces, so sanding a trial apology onto a payer (or the reverse)
+ * fails the suite rather than shipping.
  *
  * Copy rule (owner mandate, repo-wide): NO em dashes or en dashes anywhere in
  * user-visible strings. Use a period, a comma, or a colon.
@@ -30,17 +37,27 @@ export interface V1MigrationNoticeUser {
   migratedFromV1At: Date | string | null;
   /** WHEN the user dismissed this notice. Null = still owed it. */
   v1NoticeDismissedAt: Date | string | null;
+  /**
+   * WHEN this account was granted the creator trial. Null = never granted.
+   * Together with `migratedFromV1At` this is the ONLY discriminator: migrated
+   * and granted = trial cohort; migrated and not granted = payer cohort.
+   */
+  creatorTrialGrantedAt: Date | string | null;
 }
 
-/** Prisma `select` for the two marker columns. Reused by every reader. */
+/** Prisma `select` for the three marker columns. Reused by every reader. */
 export const V1_MIGRATION_NOTICE_SELECT = {
   migratedFromV1At: true,
   v1NoticeDismissedAt: true,
+  creatorTrialGrantedAt: true,
 } as const;
 
 /**
- * IS THIS A MIGRATED LEGACY USER? The entire cohort definition, and the only
- * one: `migratedFromV1At IS NOT NULL`.
+ * IS THIS A MIGRATED LEGACY USER? The entire migrated-set definition, and the
+ * only one: `migratedFromV1At IS NOT NULL`.
+ *
+ * This is NOT the copy-deck discriminator. Both cohorts are migrated. Use
+ * `v1MigrationCohort` to pick a deck.
  *
  * Deliberately NOT a `createdAt` cutoff. A cutoff is a guess that cannot tell a
  * native V2 signup made on cutover day from a legacy row, and it silently
@@ -52,11 +69,36 @@ export function isMigratedFromV1(user: V1MigrationNoticeUser): boolean {
 }
 
 /**
+ * The email sweep WHERE. Migrated set only. `creatorTrialGrantedAt` is a
+ * copy-deck input, never a filter. Re-adding a grant clause would drop the
+ * payer cohort this module exists to tell.
+ */
+export const V1_MIGRATION_EMAIL_SWEEP_WHERE = {
+  migratedFromV1At: { not: null },
+} as const;
+
+/** Which copy deck a migrated user is owed. Null if they were never migrated. */
+export type V1MigrationCohort = "trial" | "payer";
+
+/**
+ * Migrated + granted = trial. Migrated + not granted = payer.
+ * Never inspects `plan`.
+ */
+export function v1MigrationCohort(
+  user: V1MigrationNoticeUser,
+): V1MigrationCohort | null {
+  if (!isMigratedFromV1(user)) return null;
+  return user.creatorTrialGrantedAt != null ? "trial" : "payer";
+}
+
+/**
  * SHOULD THIS USER SEE THE NOTICE? Migrated AND not yet dismissed.
  *
  * The dismissal half is a SERVER column rather than localStorage precisely so
  * this answer survives a new device, a new browser and a new session. A user who
  * has read the notice once must never be shown it again.
+ *
+ * Both cohorts see a notice. The DECK is what changes, not the gate.
  */
 export function shouldShowV1MigrationNotice(
   user: V1MigrationNoticeUser,
@@ -74,14 +116,47 @@ export interface V1MigrationPlanPrice {
   readonly yearly: string;
 }
 
+/** Shared lineup. Both decks quote these exact strings. */
+export const V1_MIGRATION_PLANS = [
+  { name: "Lite", monthly: "$49 per month", yearly: "$528 per year" },
+  { name: "Pro", monthly: "$149 per month", yearly: "$1,428 per year" },
+  { name: "Max", monthly: "$349 per month", yearly: "$3,108 per year" },
+] as const satisfies readonly V1MigrationPlanPrice[];
+
 /**
- * ═══ THE COPY DECK ═════════════════════════════════════════════════════════
+ * One deck shape, two fillings. Optional sections are omitted (not emptied) so
+ * a renderer that skips missing headings cannot accidentally print a blank
+ * "What you lost" over a payer.
+ */
+export interface V1MigrationCopyDeck {
+  readonly subject: string;
+  readonly heading: string;
+  readonly intro: string;
+  readonly lossesHeading?: string;
+  readonly losses?: readonly string[];
+  readonly changedHeading?: string;
+  readonly changed?: readonly string[];
+  readonly keepsHeading: string;
+  readonly keeps: readonly string[];
+  readonly trialHeading?: string;
+  readonly trial?: readonly string[];
+  readonly plansHeading: string;
+  readonly plans: readonly V1MigrationPlanPrice[];
+  readonly plansFootnote: string;
+  readonly seePlansLabel: string;
+  readonly dismissLabel: string;
+}
+
+/**
+ * ═══ THE TRIAL-COHORT COPY DECK ════════════════════════════════════════════
  * Honest by construction: the losses are a required, ordered section, not a
  * footnote under the gains. Read the section order once and the intent is
  * obvious. What you lost, then what you keep, then what you have now, then what
  * it costs. Never the reverse.
+ *
+ * This deck is ONLY true for the trial cohort. A payer must never see it.
  */
-export const V1_MIGRATION_COPY = {
+export const V1_MIGRATION_COPY: V1MigrationCopyDeck = {
   subject: "Your Ripple account moved to V2, and some things are gone",
 
   heading: "Your account moved to Ripple V2",
@@ -91,23 +166,21 @@ export const V1_MIGRATION_COPY = {
 
   /**
    * ⚠️ THE LOSSES. Verified against this branch, not assumed:
-   *   · EDITING — `lib/editor/trial-subsidy.ts` caps a trial-funded account at
-   *     `TRIAL_FREE_EDITS` (5) editor jobs, and the credit-funded editing path
-   *     is Pro/Max only. The self-serve editing UI a legacy Pro/Max account had
-   *     is not part of the plan they land on.
-   *   · REFRESHES — a real, marketed product noun on this branch:
-   *     `PLAN_LIMITS.*.refreshesPerDay` (lib/plan-features.ts), marketed as
-   *     "view refreshes per day" (lib/pricing-display.ts). LITE is 0, Pro 3,
-   *     Max 5. On Lite features they are genuinely gone.
    *   · CREDITS — `isCreditMeteredUser` (lib/credits/plans.ts) returns FALSE for
    *     a trial-funded account, and `CREDIT_METERED_PLANS` is Pro and Max only.
    *     A LITE-or-below account must never hold a `CreditAccount` "under any
    *     circumstance". So this line is exactly true, in both states.
+   *
+   *   Editing and refreshes are deliberately NOT in this list. They used to be,
+   *   and both lines became false:
+   *   · EDITING — `EDITING_SURFACE_HIDDEN_PLANS` is now `[]`
+   *     (lib/editor/editing-surface.ts). The self-serve editing UI is on the
+   *     plan they land on.
+   *   · REFRESHES — `PLAN_LIMITS.lite.refreshesPerDay` is 1, not 0
+   *     (lib/plan-features.ts, raised 2026-08-15). "Refreshes are gone" is a lie.
    */
   lossesHeading: "What you lost",
   losses: [
-    "The editing tools you had are no longer part of your plan.",
-    "Refreshes are gone.",
     "Credits are now Pro and Max only. On your current plan you cannot hold or spend credits.",
   ],
 
@@ -143,16 +216,79 @@ export const V1_MIGRATION_COPY = {
   ],
 
   plansHeading: "Plans",
-  plans: [
-    { name: "Lite", monthly: "$49 per month", yearly: "$528 per year" },
-    { name: "Pro", monthly: "$149 per month", yearly: "$1,428 per year" },
-    { name: "Max", monthly: "$349 per month", yearly: "$3,108 per year" },
-  ] as readonly V1MigrationPlanPrice[],
+  plans: V1_MIGRATION_PLANS,
   plansFootnote: "Credits come with Pro and Max only.",
 
   seePlansLabel: "See plans",
   dismissLabel: "Dismiss",
-} as const;
+};
+
+/**
+ * ═══ THE PAYER-COHORT COPY DECK ════════════════════════════════════════════
+ * A reassurance, not a loss notice. These people are still paying. Their
+ * subscription, price, editing, refreshes and credits did not move.
+ *
+ * `trialHeading` / `trial` are absent: they received no trial.
+ * `lossesHeading` / `losses` are absent: they lost nothing.
+ * `keeps` names the paid plan they already have, never Lite.
+ * `plans` stays: the new lineup, if they ever want to move.
+ */
+export const V1_MIGRATION_PAYER_COPY: V1MigrationCopyDeck = {
+  subject: "Your Ripple account moved to V2. Your plan did not.",
+
+  heading: "Your account moved to Ripple V2",
+
+  intro:
+    "We rebuilt Ripple. Your account moved automatically. Your subscription and your price are unchanged. Nothing about your plan moved.",
+
+  changedHeading: "What changed around you",
+  changed: [
+    "The product around you is now V2. New tools, a new plan lineup, and a new credit system for people who want them.",
+  ],
+
+  keepsHeading: "What you keep",
+  keeps: ["Your paid subscription, at the price you already pay."],
+
+  plansHeading: "Plans",
+  plans: V1_MIGRATION_PLANS,
+  plansFootnote:
+    "These are the plans if you ever want to move. Your current plan and price stay as they are.",
+
+  seePlansLabel: "See plans",
+  dismissLabel: "Dismiss",
+};
+
+/** The deck this user is owed, or null if they were never migrated. */
+export function v1MigrationCopyFor(
+  user: V1MigrationNoticeUser,
+): V1MigrationCopyDeck | null {
+  const cohort = v1MigrationCohort(user);
+  if (cohort === "trial") return V1_MIGRATION_COPY;
+  if (cohort === "payer") return V1_MIGRATION_PAYER_COPY;
+  return null;
+}
+
+/** Every user-visible string in a deck, for the no-dash guard. */
+export function v1MigrationCopyStrings(copy: V1MigrationCopyDeck): string[] {
+  return [
+    copy.subject,
+    copy.heading,
+    copy.intro,
+    copy.lossesHeading,
+    ...(copy.losses ?? []),
+    copy.changedHeading,
+    ...(copy.changed ?? []),
+    copy.keepsHeading,
+    ...copy.keeps,
+    copy.trialHeading,
+    ...(copy.trial ?? []),
+    copy.plansHeading,
+    copy.plansFootnote,
+    copy.seePlansLabel,
+    copy.dismissLabel,
+    ...copy.plans.flatMap((plan) => [plan.name, plan.monthly, plan.yearly]),
+  ].filter((value): value is string => value != null);
+}
 
 /** "Lite: $49 per month, or $528 per year." One renderer, both surfaces. */
 export function formatV1MigrationPlanLine(plan: V1MigrationPlanPrice): string {
