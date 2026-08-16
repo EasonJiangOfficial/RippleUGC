@@ -128,10 +128,58 @@ export interface CreatorOnboardingStep {
    */
   optional?: boolean;
   /**
-   * Optional instructional media an admin attached (video, file, or link).
-   * Absent on an untouched deployment. http(s) only.
+   * Optional instructional media an admin attached as a raw http(s) URL.
+   * Absent on an untouched deployment. Used when no platform-org lesson is set.
    */
   mediaUrl?: string;
+  /**
+   * OPTIONAL MATERIAL an admin attached to this step — a video, files, links
+   * and/or written notes, resolved from a platform-org `Lesson`.
+   *
+   * Resolved SERVER-side only (`resolveCreatorStepMedia`). Absent means no
+   * admin attached anything, the lesson is gone / not the platform org's, or
+   * resolution failed. Every one of those renders the step as it does today.
+   *
+   * ⚠️ IT IS NOT A COMPLETION SIGNAL. `completed` stays a predicate over live
+   * product state; watching the video ticks nothing.
+   */
+  media?: CreatorStepMedia;
+}
+
+/**
+ * A step's attached material, path-free and client-safe.
+ *
+ * Every URL here is a SHORT-LIVED SIGNED one, minted per request. Nothing in
+ * this object is a storage path, and none of it is safe to cache.
+ */
+export interface CreatorStepMedia {
+  /** The source lesson, so a surface can key/dedupe without exposing storage. */
+  readonly lessonId: string;
+  readonly title: string;
+  /**
+   * Signed playback URL — the web rendition when the transcode worker has
+   * produced one, the original otherwise. `null` means no video OR a signing
+   * failure; both render "no video here", never a broken player.
+   */
+  readonly videoUrl: string | null;
+  readonly durationSec: number | null;
+  /** Signed download for the lesson's PDF. Null ⇒ none, or signing failed. */
+  readonly pdfUrl: string | null;
+  /** The written body, when the lesson has one. */
+  readonly textContent: string | null;
+  /** The lesson's own `resources` JSON — plain outbound links. */
+  readonly links: ReadonlyArray<{ readonly label: string; readonly url: string }>;
+  /**
+   * Org-library attachments (files AND links), already signed. Mirrors
+   * `OrgResourceAttachment` so `OrgResourceAttachmentList` can render these.
+   */
+  readonly resources: ReadonlyArray<{
+    readonly id: string;
+    readonly kind: "IMAGE" | "PDF" | "VIDEO" | "LINK";
+    readonly title: string;
+    readonly url: string | null;
+    readonly downloadUrl: string | null;
+  }>;
 }
 
 export interface CreatorOnboardingRoadmap {
@@ -185,6 +233,33 @@ export interface CreatorOnboardingRoadmap {
    * rather than in three of the four.
    */
   navRules: CreatorNavRules;
+}
+
+/**
+ * Hang resolved material on a finished roadmap. Pure, and AFTER the build on
+ * purpose: done/total/pct/trail/nextStep and the nav-rule cycle check must be
+ * computed from steps whose meaning is settled. Material is presentation; it
+ * can never move a percentage or unlock a route.
+ *
+ * `nextStep` is re-pointed at the merged step in the new `steps` array so the
+ * checklist row and the "Continue:" CTA share one object.
+ */
+export function attachMediaToRoadmap(
+  roadmap: CreatorOnboardingRoadmap,
+  mediaByStep: ReadonlyMap<string, CreatorStepMedia>,
+): CreatorOnboardingRoadmap {
+  if (mediaByStep.size === 0) return roadmap;
+  const steps = roadmap.steps.map((step) => {
+    const media = mediaByStep.get(step.id);
+    return media ? { ...step, media } : step;
+  });
+  return {
+    ...roadmap,
+    steps,
+    nextStep: roadmap.nextStep
+      ? (steps.find((s) => s.id === roadmap.nextStep!.id) ?? roadmap.nextStep)
+      : roadmap.nextStep,
+  };
 }
 
 /**

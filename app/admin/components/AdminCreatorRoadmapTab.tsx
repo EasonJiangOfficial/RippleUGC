@@ -63,6 +63,7 @@ import {
   type CreatorRoadmapOverrides,
   type CreatorRoadmapStepOverride,
 } from "@/lib/creator/onboarding-roadmap-overrides";
+import { adminPlatformScopeHeader } from "@/lib/community/admin-platform-scope";
 
 // ─── V2.1 recipe constants, spelled the same way the roadmap builder spells
 //     them (app/community/roadmap/page.tsx) so the two tabs read as siblings
@@ -77,6 +78,45 @@ const BTN_SECONDARY =
   "inline-flex h-9 items-center gap-1.5 border border-[var(--border-strong)] px-3 text-body-sm text-themed transition-colors duration-state ease-state hover:bg-[var(--surface-hover)] active:translate-y-px disabled:opacity-50";
 const ICON_BTN =
   "inline-flex min-h-[44px] min-w-[44px] items-center justify-center text-themed-muted transition-colors duration-state ease-state hover:text-themed disabled:opacity-30 disabled:hover:text-themed-muted";
+
+interface LessonOpt {
+  id: string;
+  title: string;
+  courseTitle: string;
+  moduleTitle: string;
+  /** "Video · PDF · 2 links" — what a creator would actually get. */
+  summary: string;
+  /** No video, PDF, text or attachments: nothing to show a creator. */
+  isEmpty: boolean;
+}
+
+interface RawLesson {
+  id: string;
+  title: string;
+  hasVideo?: boolean;
+  hasPdf?: boolean;
+  hasText?: boolean;
+  isEmpty?: boolean;
+  resources?: unknown;
+  orgResources?: { kind?: string }[];
+}
+
+function lessonSummary(l: RawLesson): string {
+  const parts: string[] = [];
+  if (l.hasVideo) parts.push("Video");
+  if (l.hasPdf) parts.push("PDF");
+  if (l.hasText) parts.push("Notes");
+
+  const ownLinks = Array.isArray(l.resources) ? l.resources.length : 0;
+  const attached = l.orgResources ?? [];
+  const attachedLinks = attached.filter((r) => r.kind === "LINK").length;
+  const files = attached.length - attachedLinks;
+  const links = ownLinks + attachedLinks;
+
+  if (files > 0) parts.push(`${files} file${files === 1 ? "" : "s"}`);
+  if (links > 0) parts.push(`${links} link${links === 1 ? "" : "s"}`);
+  return parts.length > 0 ? parts.join(" · ") : "Empty";
+}
 
 /** The 7px square dot + mono micro-caps label. V2.1 status, never a filled pill. */
 function StatusDot({ tone, children }: { tone: string; children: React.ReactNode }) {
@@ -166,6 +206,8 @@ export default function AdminCreatorRoadmapTab() {
   const [saved, setSaved] = useState<CreatorRoadmapOverrides>({});
   const [draft, setDraft] = useState<CreatorRoadmapOverrides>({});
   const [expanded, setExpanded] = useState<CreatorOnboardingStepId | null>(null);
+  const [lessons, setLessons] = useState<LessonOpt[]>([]);
+  const [lessonsState, setLessonsState] = useState<"loading" | "ok" | "failed">("loading");
 
   useEffect(() => {
     let alive = true;
@@ -200,6 +242,52 @@ export default function AdminCreatorRoadmapTab() {
       alive = false;
     };
   }, [reloadNonce]);
+
+  useEffect(() => {
+    let alive = true;
+    (async () => {
+      try {
+        const res = await fetch("/api/community/courses", {
+          headers: adminPlatformScopeHeader(),
+        });
+        if (!res.ok) throw new Error(`the library request failed (${res.status})`);
+        const body = await res.json();
+        if (!alive) return;
+        const courses = (body?.courses ?? []) as {
+          title?: string;
+          modules?: { title?: string; lessons?: RawLesson[] }[];
+        }[];
+        const flat: LessonOpt[] = [];
+        for (const c of courses) {
+          for (const m of c.modules ?? []) {
+            for (const l of m.lessons ?? []) {
+              flat.push({
+                id: l.id,
+                title: l.title,
+                courseTitle: c.title ?? "Course",
+                moduleTitle: m.title ?? "Module",
+                summary: lessonSummary(l),
+                isEmpty: l.isEmpty === true,
+              });
+            }
+          }
+        }
+        setLessons(flat.filter((l) => !l.isEmpty));
+        setLessonsState("ok");
+      } catch {
+        if (!alive) return;
+        setLessonsState("failed");
+      }
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [reloadNonce]);
+
+  const lessonById = useMemo(
+    () => new Map(lessons.map((l) => [l.id, l])),
+    [lessons],
+  );
 
   /**
    * The steps as a creator would see them ordered, with the draft's copy
@@ -513,6 +601,18 @@ export default function AdminCreatorRoadmapTab() {
                     <span className="text-body-sm text-themed hover:underline">{shown}</span>
                     <span className={`ml-2 ${MICRO}`}>{step.id}</span>
                     {edited && <span className={`ml-2 ${MICRO}`}>· Edited</span>}
+                    {override.lessonId && (
+                      <span
+                        className={`ml-2 ${MICRO}`}
+                        style={
+                          lessonById.has(override.lessonId)
+                            ? undefined
+                            : { color: "var(--color-danger)" }
+                        }
+                      >
+                        · {lessonById.get(override.lessonId)?.summary ?? "Material missing"}
+                      </span>
+                    )}
                   </button>
 
                   <div className="flex shrink-0 items-center gap-3">
@@ -586,6 +686,18 @@ export default function AdminCreatorRoadmapTab() {
                       onReset={() =>
                         setDraft((d) => withStepField(d, step.id, "mediaUrl", undefined))
                       }
+                    />
+
+                    <MaterialRow
+                      id={step.id}
+                      lessons={lessons}
+                      lessonById={lessonById}
+                      state={lessonsState}
+                      value={override.lessonId}
+                      onChange={(lessonId) => {
+                        setSavedNote(false);
+                        setDraft((d) => withStepField(d, step.id, "lessonId", lessonId));
+                      }}
                     />
 
                     {toggleable ? (
@@ -729,6 +841,90 @@ export default function AdminCreatorRoadmapTab() {
           </span>
         )}
       </div>
+    </div>
+  );
+}
+
+function MaterialRow({
+  id,
+  lessons,
+  lessonById,
+  state,
+  value,
+  onChange,
+}: {
+  id: CreatorOnboardingStepId;
+  lessons: LessonOpt[];
+  lessonById: Map<string, LessonOpt>;
+  state: "loading" | "ok" | "failed";
+  value: string | undefined;
+  onChange: (lessonId: string | undefined) => void;
+}) {
+  const attached = value ? lessonById.get(value) : undefined;
+  const dangling = !!value && !attached;
+
+  return (
+    <div>
+      <div className="mb-1 flex items-center justify-between gap-2">
+        <span className={MICRO}>Material{value ? " · Attached" : ""}</span>
+        <button
+          type="button"
+          className={`${ICON_BTN} -my-2`}
+          aria-label="Remove the material from this step"
+          title="Remove the material from this step"
+          disabled={!value}
+          onClick={() => onChange(undefined)}
+        >
+          <RotateCcw className="h-3.5 w-3.5" />
+        </button>
+      </div>
+
+      {state === "failed" ? (
+        <p className={HELP}>
+          Ripple&apos;s lesson library could not be loaded, so material cannot be changed
+          right now. Anything already attached is untouched and creators still see it.
+        </p>
+      ) : state === "loading" ? (
+        <p className={HELP}>Loading Ripple&apos;s lesson library…</p>
+      ) : (
+        <>
+          <select
+            data-testid={`creator-roadmap-${id}-lessonId`}
+            aria-label="Material for this step"
+            className={INPUT}
+            value={value ?? ""}
+            onChange={(e) => onChange(e.target.value === "" ? undefined : e.target.value)}
+          >
+            <option value="">No material</option>
+            {dangling && <option value={value}>Missing lesson ({value})</option>}
+            {lessons.map((l) => (
+              <option key={l.id} value={l.id}>
+                {l.courseTitle} · {l.moduleTitle} · {l.title} - {l.summary}
+              </option>
+            ))}
+          </select>
+          {dangling ? (
+            <p className="mt-1 text-body-sm text-[var(--color-danger)]">
+              This lesson is no longer in Ripple&apos;s library, so creators see nothing for
+              it. Pick another one, or remove it.
+            </p>
+          ) : attached ? (
+            <p className={`mt-1 ${HELP}`}>Creators see: {attached.summary}.</p>
+          ) : lessons.length === 0 ? (
+            <p className={`mt-1 ${HELP}`}>
+              Ripple&apos;s library has no lesson with anything in it yet. Add one in the
+              Editor Course tab - a lesson can hold a video, a PDF, notes, links and
+              library files at once, and all of it lands on the step.
+            </p>
+          ) : (
+            <p className={`mt-1 ${HELP}`}>
+              Optional. Attach a lesson and creators get its video, files and links right
+              on this step. It never changes when the step counts as done - that stays a
+              live check on their account.
+            </p>
+          )}
+        </>
+      )}
     </div>
   );
 }

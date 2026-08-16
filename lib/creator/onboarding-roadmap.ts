@@ -4,10 +4,15 @@
 import { prisma } from "@/lib/prisma";
 import { getPlanStatus, type Plan } from "@/lib/plan";
 import {
+  attachMediaToRoadmap,
   buildCreatorOnboardingRoadmap,
   requiresDriveForPlan,
   type CreatorOnboardingRoadmap,
+  type CreatorStepMedia,
 } from "@/lib/creator/onboarding-roadmap-shared";
+import type { CreatorRoadmapOverrides } from "@/lib/creator/onboarding-roadmap-overrides";
+import { resolveLessonVideoPlayback } from "@/lib/community/lesson-transcode";
+import { orgResourceLinksInclude, projectAttachedOrgResources } from "@/lib/org/resources";
 import {
   assertCreatorDiscordJoin,
   discordJoinBlocks,
@@ -17,6 +22,8 @@ import { getPartnerCallBookingUrl, getSiteSettings } from "@/lib/site-settings";
 import { parseCreatorRoadmapOverrides } from "@/lib/creator/onboarding-roadmap-overrides";
 import { resolvePartnerCallState } from "@/lib/creator/partner-call";
 import { BOOSTED_CAMPAIGN_WHERE } from "@/lib/plan/boosted-campaigns";
+import { platformCourseOrgId } from "@/lib/editor/course-access";
+import { createSignedDownloadUrl } from "@/lib/storage";
 
 export * from "@/lib/creator/onboarding-roadmap-shared";
 
@@ -270,11 +277,119 @@ async function loadCreatorRoadmapOverrides() {
   return parseCreatorRoadmapOverrides(settings?.creatorRoadmapOverrides);
 }
 
+/**
+ * A lesson's `resources` JSON is `[{label, url}]` — but it is a `Json` column,
+ * so it can be anything. Keep labelled outbound http(s) links; drop the rest.
+ */
+function lessonLinks(raw: unknown): { label: string; url: string }[] {
+  if (!Array.isArray(raw)) return [];
+  const out: { label: string; url: string }[] = [];
+  for (const entry of raw) {
+    if (typeof entry !== "object" || entry === null) continue;
+    const { label, url } = entry as { label?: unknown; url?: unknown };
+    if (typeof label !== "string" || typeof url !== "string") continue;
+    const trimmedLabel = label.trim();
+    const trimmedUrl = url.trim();
+    if (trimmedLabel.length === 0 || trimmedUrl.length === 0) continue;
+    let parsed: URL;
+    try {
+      parsed = new URL(trimmedUrl);
+    } catch {
+      continue;
+    }
+    if (parsed.protocol !== "https:" && parsed.protocol !== "http:") continue;
+    out.push({ label: trimmedLabel, url: trimmedUrl });
+  }
+  return out;
+}
+
+/**
+ * Resolve the material an admin attached to creator roadmap steps, keyed by
+ * step id. Free when unused. Scoped to the platform org. Fails to no material,
+ * never to an error — this backs `redirectIfCreatorNavLocked`.
+ */
+export async function resolveCreatorStepMedia(
+  overrides: CreatorRoadmapOverrides,
+): Promise<Map<string, CreatorStepMedia>> {
+  const byStep = new Map<string, CreatorStepMedia>();
+
+  const wanted = Object.entries(overrides.steps ?? {})
+    .map(([stepId, o]) => [stepId, o.lessonId] as const)
+    .filter((pair): pair is readonly [string, string] => typeof pair[1] === "string");
+  if (wanted.length === 0) return byStep;
+
+  try {
+    const platformOrgId = await platformCourseOrgId();
+    if (!platformOrgId) return byStep;
+
+    const lessons = await prisma.lesson.findMany({
+      where: {
+        id: { in: [...new Set(wanted.map(([, lessonId]) => lessonId))] },
+        // THE TENANT BOUNDARY — a community (member) lesson id must not land
+        // on every creator's roadmap.
+        module: { course: { brandId: platformOrgId } },
+      },
+      select: {
+        id: true,
+        title: true,
+        videoPath: true,
+        videoRenditionPath: true,
+        pdfPath: true,
+        textContent: true,
+        durationSec: true,
+        resources: true,
+        orgResources: orgResourceLinksInclude,
+      },
+    });
+
+    const mediaByLesson = new Map<string, CreatorStepMedia>();
+    await Promise.all(
+      lessons.map(async (l) => {
+        const playback = resolveLessonVideoPlayback(l);
+        const [videoUrl, pdfUrl, resources] = await Promise.all([
+          playback.path
+            ? createSignedDownloadUrl(playback.path).catch(() => null)
+            : Promise.resolve(null),
+          l.pdfPath ? createSignedDownloadUrl(l.pdfPath).catch(() => null) : Promise.resolve(null),
+          projectAttachedOrgResources(l.orgResources, { sign: true }).catch(() => []),
+        ]);
+        mediaByLesson.set(l.id, {
+          lessonId: l.id,
+          title: l.title,
+          videoUrl,
+          durationSec: l.durationSec,
+          pdfUrl,
+          textContent: l.textContent,
+          links: lessonLinks(l.resources),
+          resources: resources.map((r) => ({
+            id: r.id,
+            kind: r.kind,
+            title: r.title,
+            url: r.url,
+            downloadUrl: r.downloadUrl,
+          })),
+        });
+      }),
+    );
+
+    for (const [stepId, lessonId] of wanted) {
+      const media = mediaByLesson.get(lessonId);
+      if (media) byStep.set(stepId, media);
+    }
+  } catch {
+    return new Map();
+  }
+
+  return byStep;
+}
+
 export async function getCreatorOnboardingRoadmap(userId: string): Promise<CreatorOnboardingRoadmap> {
   const [loaded, overrides] = await Promise.all([
     loadCreatorOnboardingSignals(userId),
     loadCreatorRoadmapOverrides(),
   ]);
   const { effectivePlan, isTrialing: _t, ...signals } = loaded;
-  return buildCreatorOnboardingRoadmap(signals, effectivePlan, overrides);
+  const roadmap = buildCreatorOnboardingRoadmap(signals, effectivePlan, overrides);
+  const mediaByStep = await resolveCreatorStepMedia(overrides);
+  return attachMediaToRoadmap(roadmap, mediaByStep);
 }

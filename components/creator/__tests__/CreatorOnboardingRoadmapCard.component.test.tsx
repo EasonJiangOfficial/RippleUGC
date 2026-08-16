@@ -156,6 +156,85 @@ describe("CreatorOnboardingRoadmapCard", () => {
     expect(screen.queryByText("Set up your campaign")).toBeNull();
   });
 
+  const withMedia = {
+    ...roadmap,
+    steps: roadmap.steps.map((s) =>
+      s.id === "accounts"
+        ? {
+            ...s,
+            media: {
+              lessonId: "lesson-1",
+              title: "How to connect Instagram",
+              videoUrl: "https://signed.example/web.mp4",
+              durationSec: 154,
+              pdfUrl: "https://signed.example/checklist.pdf",
+              textContent: "Follow along.",
+              links: [{ label: "Meta docs", url: "https://developers.facebook.com" }],
+              resources: [
+                {
+                  id: "res-1",
+                  kind: "PDF" as const,
+                  title: "Brand kit",
+                  url: null,
+                  downloadUrl: "https://signed.example/kit.pdf",
+                },
+              ],
+            },
+          }
+        : s,
+    ),
+  };
+
+  it("renders a step's video, PDF, notes, links and library files", () => {
+    mockHook.mockReturnValue({ roadmap: withMedia, loading: false, reload: vi.fn() });
+    const { container } = render(<CreatorOnboardingRoadmapCard />);
+
+    expect(screen.getByTestId("step-media-lesson-1")).toBeInTheDocument();
+    expect(container.querySelector("video")).toHaveAttribute(
+      "src",
+      "https://signed.example/web.mp4",
+    );
+    expect(screen.getByText("Open the PDF")).toBeInTheDocument();
+    expect(screen.getByText("Follow along.")).toBeInTheDocument();
+    expect(screen.getByText("Meta docs")).toBeInTheDocument();
+    expect(screen.getByText("Brand kit")).toBeInTheDocument();
+  });
+
+  it("keeps material off the dense inline card", () => {
+    mockHook.mockReturnValue({ roadmap: withMedia, loading: false, reload: vi.fn() });
+    render(<CreatorOnboardingRoadmapCard compact />);
+    expect(screen.queryByTestId("step-media-lesson-1")).toBeNull();
+  });
+
+  it("a step whose material failed to resolve renders exactly as it does today", () => {
+    const empty = {
+      ...roadmap,
+      steps: roadmap.steps.map((s) =>
+        s.id === "accounts"
+          ? {
+              ...s,
+              media: {
+                lessonId: "lesson-2",
+                title: "Gone",
+                videoUrl: null,
+                durationSec: null,
+                pdfUrl: null,
+                textContent: null,
+                links: [],
+                resources: [],
+              },
+            }
+          : s,
+      ),
+    };
+    mockHook.mockReturnValue({ roadmap: empty, loading: false, reload: vi.fn() });
+    const { container } = render(<CreatorOnboardingRoadmapCard />);
+
+    expect(screen.queryByTestId("step-media-lesson-2")).toBeNull();
+    expect(container.querySelector("video")).toBeNull();
+    expect(screen.getByText("Connect your accounts")).toBeInTheDocument();
+  });
+
   /**
    * INVERTED 2026-08-08. This case used to REQUIRE "Connect posting source" to
    * be present (the 2026-07-22 rename of "Connect Google Drive", PR #924). The

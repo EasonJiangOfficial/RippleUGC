@@ -71,6 +71,11 @@ export const CREATOR_ROADMAP_TITLE_MAX = 80;
 export const CREATOR_ROADMAP_DESCRIPTION_MAX = 300;
 /** Href cap, matching the admin settings route's other URL fields. */
 export const CREATOR_ROADMAP_HREF_MAX = 512;
+/**
+ * Lesson-id cap. A cuid is 25 chars; 128 is generous room for a future id
+ * format while still refusing a blob someone pasted into the column by hand.
+ */
+export const CREATOR_ROADMAP_LESSON_ID_MAX = 128;
 
 /**
  * The per-step overrides an admin may store. EVERY field is optional and
@@ -97,6 +102,21 @@ export interface CreatorRoadmapStepOverride {
    * named in `NAV_RULES` — hiding a gating step would unlock its routes.
    */
   hidden?: true;
+  /**
+   * MATERIAL FOR THIS STEP — a `Lesson` from Ripple's own platform-org library.
+   *
+   * Owner 2026-08-15: *"I should be able to attach videos and stuff to the
+   * different parts of the flow"*, then: *"for roadmap items it should be able
+   * to hold videos, files, links, ect"*.
+   *
+   * A `Lesson` already holds a video, a PDF, notes, outbound links, and
+   * library attachments. Persist the id only — existence and ownership are
+   * checked at resolution time (`resolveCreatorStepMedia` scopes to the
+   * platform org). A missing or foreign id renders as no material.
+   *
+   * Not a completion signal. Watching the video ticks nothing.
+   */
+  lessonId?: string;
 }
 
 export interface CreatorRoadmapOverrides {
@@ -227,6 +247,10 @@ export function parseCreatorRoadmapOverrides(raw: unknown): CreatorRoadmapOverri
       if (optional) step.optional = optional;
       const hidden = onlyTrue(v.hidden);
       if (hidden) step.hidden = hidden;
+      // Shape only — a non-empty, sanely-short string. EXISTENCE and OWNERSHIP
+      // are checked where the database is, in `resolveCreatorStepMedia`.
+      const lessonId = text(v.lessonId, CREATOR_ROADMAP_LESSON_ID_MAX);
+      if (lessonId) step.lessonId = lessonId;
       // An entry with no surviving field is not an override — drop it, so a
       // saved-then-fully-reset step leaves no residue in the stored blob.
       if (Object.keys(step).length > 0) steps[id] = step;

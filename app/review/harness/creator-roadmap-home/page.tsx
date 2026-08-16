@@ -26,6 +26,42 @@ const done: CreatorOnboardingRoadmap = {
   navRules: defaultCreatorNavRules(),
 };
 
-export default function CreatorRoadmapHomeHarnessPage() {
-  return <CreatorRoadmapPageBody roadmap={done} />;
+const SAMPLE_MEDIA = {
+  lessonId: "lesson-connect-accounts",
+  title: "How to connect Instagram and TikTok",
+  videoUrl: "/next.svg",
+  durationSec: 154,
+  pdfUrl: "/next.svg",
+  textContent:
+    "Connect Instagram first. TikTok's approval can take a day, and you can keep planning while you wait.",
+  links: [
+    { label: "Instagram: professional account setup", url: "https://help.instagram.com" },
+  ],
+  resources: [
+    {
+      id: "res-checklist",
+      kind: "PDF" as const,
+      title: "Account connection checklist",
+      url: null,
+      downloadUrl: "/next.svg",
+    },
+  ],
+};
+
+const withMaterial: CreatorOnboardingRoadmap = {
+  ...done,
+  steps: done.steps.map((s) =>
+    s.id === "accounts" ? { ...s, media: SAMPLE_MEDIA } : s,
+  ),
+};
+
+export default async function CreatorRoadmapHomeHarnessPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ state?: string }>;
+}) {
+  const state = (await searchParams).state === "material" ? "material" : "complete";
+  return (
+    <CreatorRoadmapPageBody roadmap={state === "material" ? withMaterial : done} />
+  );
 }

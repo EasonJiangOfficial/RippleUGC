@@ -4,6 +4,7 @@ import Link from "next/link";
 import { Map, ArrowRight, CheckCircle2, Circle } from "lucide-react";
 import { RoadmapJourneyTrack } from "@/components/community/RoadmapJourneyTrack";
 import { DiscordJoinValuePanel } from "@/components/discord/DiscordJoinValuePanel";
+import { CreatorStepMediaBlock } from "./CreatorStepMediaBlock";
 import { useCreatorOnboardingRoadmap } from "./useCreatorOnboardingRoadmap";
 import { withSpotlight } from "@/lib/spotlight";
 import type {
@@ -180,7 +181,8 @@ export function CreatorOnboardingRoadmapCard({
                 {!step.completed && !compact && (
                   <p className="text-xs text-themed-muted">{step.description}</p>
                 )}
-                {!compact && step.mediaUrl && (
+                {!compact && step.media && <CreatorStepMediaBlock media={step.media} />}
+                {!compact && !step.media && step.mediaUrl && (
                   <RoadmapStepMedia url={step.mediaUrl} title={step.title} />
                 )}
               </div>

@@ -201,3 +201,87 @@ describe("a save carries the baseline it read, so a stale write is detectable", 
     expect(screen.getByTestId("creator-roadmap-row-campaign")).toBeTruthy();
   });
 });
+
+describe("the Material picker attaches a lesson without taking the editor down", () => {
+  const COURSES = {
+    courses: [
+      {
+        title: "Creator setup",
+        modules: [
+          {
+            title: "Accounts",
+            lessons: [
+              {
+                id: "clx-lesson-1",
+                title: "How to connect Instagram",
+                hasVideo: true,
+                hasPdf: true,
+                hasText: false,
+                isEmpty: false,
+                resources: [{ label: "Meta docs", url: "https://developers.facebook.com" }],
+                orgResources: [],
+              },
+            ],
+          },
+        ],
+      },
+    ],
+  };
+
+  function mockReads(overrides: unknown = {}) {
+    fetchMock.mockImplementation((url: RequestInfo | URL) => {
+      const href = String(url);
+      if (href.includes("/api/community/courses")) {
+        return Promise.resolve(okGet(COURSES));
+      }
+      return Promise.resolve(okGet({ creatorRoadmapOverrides: overrides }));
+    });
+  }
+
+  it("a courses outage leaves the copy editor working", async () => {
+    fetchMock.mockImplementation((url: RequestInfo | URL) => {
+      const href = String(url);
+      if (href.includes("/api/community/courses")) {
+        return Promise.resolve({ ok: false, status: 500, json: async () => ({}) });
+      }
+      return Promise.resolve(okGet({ creatorRoadmapOverrides: {} }));
+    });
+    render(<AdminCreatorRoadmapTab />);
+    await screen.findByTestId("creator-roadmap-row-campaign");
+    fireEvent.click(screen.getByText("Set up your campaign"));
+    expect(
+      await screen.findByText(/lesson library could not be loaded/i),
+    ).toBeTruthy();
+    expect(screen.getByRole("button", { name: /save roadmap/i })).toBeTruthy();
+  });
+
+  it("picking a lesson puts lessonId in the save blob", async () => {
+    mockReads();
+    render(<AdminCreatorRoadmapTab />);
+    await screen.findByTestId("creator-roadmap-row-campaign");
+    fireEvent.click(screen.getByText("Connect your accounts"));
+    const select = await screen.findByTestId("creator-roadmap-accounts-lessonId");
+    fireEvent.change(select, { target: { value: "clx-lesson-1" } });
+
+    fetchMock.mockImplementationOnce(() =>
+      Promise.resolve(okGet({ creatorRoadmapOverrides: {} })),
+    );
+    fireEvent.click(screen.getByRole("button", { name: /save roadmap/i }));
+
+    await waitFor(() => expect(patchBodies()).toHaveLength(1));
+    const body = patchBodies()[0];
+    expect(
+      (body.creatorRoadmapOverrides as { steps: { accounts: { lessonId: string } } }).steps
+        .accounts.lessonId,
+    ).toBe("clx-lesson-1");
+  });
+
+  it("spells out what the attached lesson carries on the collapsed row", async () => {
+    mockReads({ steps: { accounts: { lessonId: "clx-lesson-1" } } });
+    render(<AdminCreatorRoadmapTab />);
+    const row = await screen.findByTestId("creator-roadmap-row-accounts");
+    expect(row.textContent).toMatch(/Video/);
+    expect(row.textContent).toMatch(/PDF/);
+    expect(row.textContent).toMatch(/link/i);
+  });
+});

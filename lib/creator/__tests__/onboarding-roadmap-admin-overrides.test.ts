@@ -27,6 +27,7 @@ import {
   parseCreatorRoadmapOverrides,
   CREATOR_ROADMAP_TITLE_MAX,
   CREATOR_ROADMAP_DESCRIPTION_MAX,
+  CREATOR_ROADMAP_LESSON_ID_MAX,
 } from "@/lib/creator/onboarding-roadmap-overrides";
 
 /** A creator with every gate configured and nothing done — every step present. */
@@ -405,5 +406,33 @@ describe("the parser is the trust boundary for a Json column", () => {
       steps: { campaign: { title: "Renamed", navRules: ["/finances"], completed: true } },
     });
     expect(parsed).toEqual({ steps: { campaign: { title: "Renamed" } } });
+  });
+
+  it("keeps a step whose ONLY override is attached material", () => {
+    const parsed = parseCreatorRoadmapOverrides({
+      steps: { publish: { lessonId: "clx123abc" } },
+    });
+    expect(parsed.steps).toEqual({ publish: { lessonId: "clx123abc" } });
+  });
+
+  it("refuses a non-string or empty lesson id, and caps an absurd one", () => {
+    const parsed = parseCreatorRoadmapOverrides({
+      steps: {
+        campaign: { title: "Kept", lessonId: 42 },
+        accounts: { title: "Kept", lessonId: "   " },
+        publish: { title: "Kept", lessonId: "x".repeat(500) },
+      },
+    });
+    expect(parsed.steps!.campaign.lessonId).toBeUndefined();
+    expect(parsed.steps!.accounts.lessonId).toBeUndefined();
+    expect(parsed.steps!.publish.lessonId!.length).toBe(CREATOR_ROADMAP_LESSON_ID_MAX);
+  });
+
+  it("attaching material to a NAV-GATED step is allowed — it unlocks nothing", () => {
+    const gated = [...CREATOR_ROADMAP_NAV_GATED_STEP_IDS][0];
+    const parsed = parseCreatorRoadmapOverrides({
+      steps: { [gated]: { lessonId: "clx123abc" } },
+    });
+    expect(parsed.steps![gated].lessonId).toBe("clx123abc");
   });
 });
