@@ -21,51 +21,54 @@ const NAMES = [
 const VALID_KEY = "a".repeat(64);
 const GUILD = "1521288715736055808";
 
+/** NODE_ENV is typed read-only on ProcessEnv; tests still have to flip it. */
+const env = process.env as Record<string, string | undefined>;
+
 let saved: Record<string, string | undefined>;
 
 beforeEach(() => {
   saved = {};
   for (const name of NAMES) {
-    saved[name] = process.env[name];
-    delete process.env[name];
+    saved[name] = env[name];
+    delete env[name];
   }
 });
 
 afterEach(() => {
   for (const [name, value] of Object.entries(saved)) {
-    if (value === undefined) delete process.env[name];
-    else process.env[name] = value;
+    if (value === undefined) delete env[name];
+    else env[name] = value;
   }
 });
 
 describe("isProdLikeDiscordRuntime", () => {
   it("is prod-like on Vercel production", () => {
-    process.env.VERCEL_ENV = "production";
-    process.env.NODE_ENV = "development";
+    env.VERCEL_ENV = "production";
+    env.NODE_ENV = "development";
     expect(isProdLikeDiscordRuntime()).toBe(true);
   });
 
   it("is prod-like on Vercel preview", () => {
-    process.env.VERCEL_ENV = "preview";
-    process.env.NODE_ENV = "production";
+    env.VERCEL_ENV = "preview";
+    env.NODE_ENV = "production";
     expect(isProdLikeDiscordRuntime()).toBe(true);
   });
 
   it("is local on Vercel development even when NODE_ENV is production", () => {
-    process.env.VERCEL_ENV = "development";
-    process.env.NODE_ENV = "production";
+    env.VERCEL_ENV = "development";
+    env.NODE_ENV = "production";
     expect(isProdLikeDiscordRuntime()).toBe(false);
   });
 
   it("is prod-like on a Railway worker (NODE_ENV=production, no VERCEL_ENV)", () => {
-    process.env.NODE_ENV = "production";
+    env.NODE_ENV = "production";
     expect(isProdLikeDiscordRuntime()).toBe(true);
   });
 
   it("is local in test / unset NODE_ENV", () => {
-    process.env.NODE_ENV = "test";
+    env.NODE_ENV = "test";
     expect(isProdLikeDiscordRuntime()).toBe(false);
-    delete process.env.NODE_ENV;
+    delete env.NODE_ENV;
     expect(isProdLikeDiscordRuntime()).toBe(false);
   });
 });
