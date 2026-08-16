@@ -317,3 +317,144 @@ describe("PayNowModal — missing integration has no dead-end CTA", () => {
     ).not.toBeNull();
   });
 });
+
+describe("PayNowModal — Remind creator is a real send", () => {
+  const PENDING: PayNowPaymentRecord = {
+    ...BASE,
+    status: "PENDING",
+    creator: { id: "cr-1", name: "Alice Creator", email: "alice@x.test" },
+    campaign: { id: "camp-1", name: "UGC Program" },
+    deletedCreatorName: null,
+    deletedCreatorEmail: null,
+  };
+
+  function stubNoPayoutInfo(remind?: { status: number; body: unknown }) {
+    const jsonRes = (status: number, body: unknown): Response =>
+      ({
+        ok: status >= 200 && status < 300,
+        status,
+        json: async () => body,
+      }) as unknown as Response;
+    const fetchMock = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url.includes("/payout-info")) {
+        return Promise.resolve(jsonRes(404, { error: "not found" }));
+      }
+      if (url.includes("/remind")) {
+        return Promise.resolve(
+          jsonRes(remind?.status ?? 200, remind?.body ?? { ok: true, deduped: false }),
+        );
+      }
+      return Promise.resolve(jsonRes(200, {}));
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    return fetchMock;
+  }
+
+  it("POSTs /remind and toasts Reminder sent", async () => {
+    const fetchMock = stubNoPayoutInfo();
+    render(
+      <ToastProvider>
+        <ToastWrapper />
+        <PayNowModal payment={PENDING} onClose={vi.fn()} onPaid={vi.fn()} />
+      </ToastProvider>,
+    );
+    const btn = await screen.findByRole("button", { name: /Remind creator/i });
+    fireEvent.click(btn);
+    expect(await screen.findByText("Reminder sent")).toBeInTheDocument();
+    const remindCall = fetchMock.mock.calls.find(([input]) =>
+      String(input).includes("/api/brand/payments/pay-1/remind"),
+    );
+    expect(remindCall).toBeTruthy();
+    expect(remindCall![1]).toEqual(
+      expect.objectContaining({
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ kind: "PAYMENT" }),
+      }),
+    );
+  });
+
+  it("double-click while in flight sends ONE request", async () => {
+    let resolveRemind: ((value: Response) => void) | undefined;
+    const jsonRes = (status: number, body: unknown): Response =>
+      ({
+        ok: status >= 200 && status < 300,
+        status,
+        json: async () => body,
+      }) as unknown as Response;
+    const fetchMock = vi.fn((input: RequestInfo | URL) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url.includes("/payout-info")) {
+        return Promise.resolve(jsonRes(404, { error: "not found" }));
+      }
+      if (url.includes("/remind")) {
+        return new Promise<Response>((resolve) => {
+          resolveRemind = resolve;
+        });
+      }
+      return Promise.resolve(jsonRes(200, {}));
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    render(
+      <ToastProvider>
+        <ToastWrapper />
+        <PayNowModal payment={PENDING} onClose={vi.fn()} onPaid={vi.fn()} />
+      </ToastProvider>,
+    );
+    const btn = await screen.findByRole("button", { name: /Remind creator/i });
+    fireEvent.click(btn);
+    fireEvent.click(btn);
+    expect(fetchMock.mock.calls.filter(([input]) => String(input).includes("/remind"))).toHaveLength(1);
+    resolveRemind!(jsonRes(200, { ok: true, deduped: false }));
+    expect(await screen.findByText("Reminder sent")).toBeInTheDocument();
+  });
+
+  it("already paid — no fetch, error toast", async () => {
+    const fetchMock = stubNoPayoutInfo();
+    render(
+      <ToastProvider>
+        <ToastWrapper />
+        <PayNowModal
+          payment={{ ...PENDING, status: "SENT" }}
+          onClose={vi.fn()}
+          onPaid={vi.fn()}
+        />
+      </ToastProvider>,
+    );
+    const btn = await screen.findByRole("button", { name: /Remind creator/i });
+    fireEvent.click(btn);
+    expect(await screen.findByText("This payment is already paid.")).toBeInTheDocument();
+    expect(
+      fetchMock.mock.calls.some(([input]) => String(input).includes("/remind")),
+    ).toBe(false);
+  });
+
+  it("no creator — no fetch, error toast", async () => {
+    const fetchMock = stubNoPayoutInfo();
+    render(
+      <ToastProvider>
+        <ToastWrapper />
+        <PayNowModal
+          payment={{
+            ...PENDING,
+            creatorId: "",
+            creator: null,
+            deletedCreatorName: "Gone",
+            deletedCreatorEmail: null,
+          }}
+          onClose={vi.fn()}
+          onPaid={vi.fn()}
+        />
+      </ToastProvider>,
+    );
+    const btn = await screen.findByRole("button", { name: /Remind creator/i });
+    fireEvent.click(btn);
+    expect(
+      await screen.findByText("This payment has no creator to remind."),
+    ).toBeInTheDocument();
+    expect(
+      fetchMock.mock.calls.some(([input]) => String(input).includes("/remind")),
+    ).toBe(false);
+  });
+});

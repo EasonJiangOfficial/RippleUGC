@@ -587,3 +587,33 @@ describe("GET /api/editing/requests — the gate arrives with the FIRST fetch", 
     expect(fake.credits.accounts.size).toBe(0);
   });
 });
+
+describe("POST /api/editing/requests — clientKey does not double-charge", () => {
+  const OWN = `edit-requests/${CREATOR}/cuid1/clip.mp4`;
+
+  it("the same clientKey twice returns the same request and one 4-credit debit", async () => {
+    await seedCreator("MAX", 100);
+    s3Holds("video/mp4", 4096);
+    const body = {
+      autoEdit: true,
+      referenceVideoId: "ref_1",
+      title: "A cut",
+      storagePaths: [OWN],
+      clientKey: "11111111-2222-3333-4444-555555555555",
+    };
+    const first = await SUBMIT(jsonReq(body));
+    const second = await SUBMIT(jsonReq(body));
+    expect(first.status).toBe(200);
+    expect(second.status).toBe(200);
+    const a = await first.json();
+    const b = await second.json();
+    expect(a.editRequestId).toBe(b.editRequestId);
+    expect(b.duplicate).toBe(true);
+    expect(fake.editRequests.size).toBe(1);
+    const debits = [...fake.credits.ledgerEntries.values()].filter(
+      (e) => e.type === "DEBIT",
+    );
+    expect(debits).toHaveLength(1);
+    expect(Math.abs(debits[0]!.amountCredits)).toBe(4);
+  });
+});

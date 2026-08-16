@@ -443,6 +443,7 @@ export function createFakeMarketplacePrisma() {
           'fake: new row violates check constraint "EditRequest_autoEdit_stage_coherent"',
         );
       }
+      if (editRequests.has(row.id)) throw p2002("EditRequest_id_key");
       editRequests.set(row.id, row);
       for (const a of nested?.create ?? []) {
         const id = nextId("era");

@@ -1,7 +1,7 @@
 "use client";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import Link from "next/link";
 import {
@@ -147,6 +147,7 @@ export const PayNowModal = ({ payment, onClose, onPaid, kind = "PAYMENT" }: PayN
   const toast = useToast();
   const [state, setState] = useState<ModalState>({ kind: "loading" });
   const [remindLoading, setRemindLoading] = useState(false);
+  const remindInFlightRef = useRef(false);
 
   const loadData = useCallback(async (target: PayNowPaymentRecord) => {
     setState({ kind: "loading" });
@@ -232,13 +233,37 @@ export const PayNowModal = ({ payment, onClose, onPaid, kind = "PAYMENT" }: PayN
     onClose();
   };
 
-  const handleRemindCreator = () => {
+  const handleRemindCreator = async () => {
+    if (!payment || remindInFlightRef.current) return;
+    if (!payment.creatorId || !payment.creator) {
+      toast.error("This payment has no creator to remind.");
+      return;
+    }
+    if (payment.status === "SENT" || payment.status === "CONFIRMED") {
+      toast.error("This payment is already paid.");
+      return;
+    }
+    remindInFlightRef.current = true;
     setRemindLoading(true);
-    // TODO: wire to real notification endpoint — stub for now
-    window.setTimeout(() => {
-      toast.success("Reminder sent");
+    try {
+      const res = await fetch(`/api/brand/payments/${payment.id}/remind`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ kind }),
+      });
+      const body = (await res.json().catch(() => null)) as
+        | { error?: string; deduped?: boolean }
+        | null;
+      if (!res.ok) {
+        throw new Error(body?.error ?? "Couldn't send reminder");
+      }
+      toast.success(body?.deduped ? "Reminder already sent" : "Reminder sent");
+    } catch (err: unknown) {
+      toast.error(err instanceof Error ? err.message : "Couldn't send reminder");
+    } finally {
+      remindInFlightRef.current = false;
       setRemindLoading(false);
-    }, 400);
+    }
   };
 
   const handleSend = async () => {
