@@ -143,6 +143,7 @@ describe.each(PREFIXES)("member-ops panes are read-only under View as [%s]", (ap
       expect(screen.queryByRole("button", { name: /add to-do/i })).not.toBeInTheDocument();
       expect(screen.queryByRole("button", { name: "Edit to-do" })).not.toBeInTheDocument();
       expect(screen.queryByRole("button", { name: "Delete to-do" })).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Mark complete" })).not.toBeInTheDocument();
       expect(
         screen.queryByPlaceholderText(/To-do title/i),
       ).not.toBeInTheDocument();
@@ -155,6 +156,7 @@ describe.each(PREFIXES)("member-ops panes are read-only under View as [%s]", (ap
       expect(screen.getByRole("button", { name: /add to-do/i })).toBeInTheDocument();
       expect(screen.getByRole("button", { name: "Edit to-do" })).toBeInTheDocument();
       expect(screen.getByRole("button", { name: "Delete to-do" })).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Mark complete" })).toBeInTheDocument();
       expect(screen.getByPlaceholderText(/To-do title/i)).toBeInTheDocument();
     });
   });
@@ -177,6 +179,7 @@ describe.each(PREFIXES)("member-ops panes are read-only under View as [%s]", (ap
       ).not.toBeInTheDocument();
       expect(screen.queryByRole("button", { name: "Edit goal" })).not.toBeInTheDocument();
       expect(screen.queryByRole("button", { name: "Delete goal" })).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Mark complete" })).not.toBeInTheDocument();
       expect(screen.queryByPlaceholderText(/Goal title/i)).not.toBeInTheDocument();
     });
 
@@ -194,6 +197,7 @@ describe.each(PREFIXES)("member-ops panes are read-only under View as [%s]", (ap
       expect(screen.getByRole("button", { name: /add weekly goal/i })).toBeInTheDocument();
       expect(screen.getByRole("button", { name: "Edit goal" })).toBeInTheDocument();
       expect(screen.getByRole("button", { name: "Delete goal" })).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Mark complete" })).toBeInTheDocument();
       expect(screen.getByPlaceholderText(/Goal title/i)).toBeInTheDocument();
     });
   });

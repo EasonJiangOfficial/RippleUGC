@@ -321,6 +321,30 @@ describe.each(ORGS)("member-ops handlers [$orgKind]", ({ orgKind, orgId, noun })
       });
     });
 
+    it("PATCH { completed: true } marks the to-do done (leader check-off)", async () => {
+      mockTodoFindFirst.mockResolvedValue({
+        startDate: null,
+        dueDate: new Date("2026-03-05T00:00:00.000Z"),
+      });
+      const res = await handleUpdateMemberTodo(jsonReq({ completed: true }), todoScope);
+      expect(res.status).toBe(200);
+      expect(mockTodoUpdate.mock.calls[0][0].data).toMatchObject({
+        completedAt: expect.any(Date),
+      });
+    });
+
+    it("PATCH { completed: false } clears completion (toggle off)", async () => {
+      mockTodoFindFirst.mockResolvedValue({
+        startDate: null,
+        dueDate: new Date("2026-03-05T00:00:00.000Z"),
+      });
+      const res = await handleUpdateMemberTodo(jsonReq({ completed: false }), todoScope);
+      expect(res.status).toBe(200);
+      expect(mockTodoUpdate.mock.calls[0][0].data).toMatchObject({
+        completedAt: null,
+      });
+    });
+
     it("PATCH 404s (and writes nothing) when the row is not this org's", async () => {
       mockTodoFindFirst.mockResolvedValue(null);
       const res = await handleUpdateMemberTodo(jsonReq({ title: "x" }), todoScope);

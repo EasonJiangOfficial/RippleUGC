@@ -110,6 +110,18 @@ export function CreatorTodoEditor({
     await reload();
   }
 
+  async function toggle(t: Todo) {
+    if (busy) return;
+    setBusy(true);
+    await fetch(`${apiPrefix}/${memberId}/todos/${t.id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ completed: !t.completedAt }),
+    });
+    setBusy(false);
+    await reload();
+  }
+
   async function saveEdit(id: string, patch: { title: string; description: string; startDate: string; dueDate: string }) {
     if (!patch.title.trim() || !patch.dueDate || busy) return;
     setBusy(true);
@@ -167,9 +179,21 @@ export function CreatorTodoEditor({
                 key={t.id}
                 className="flex items-start gap-3 rounded-lg surface-secondary px-3 py-2.5"
               >
-                <span className="mt-0.5 shrink-0">
-                  <StatusIcon status={t.status} completed={!!t.completedAt} />
-                </span>
+                {readOnly ? (
+                  <span className="mt-0.5 shrink-0">
+                    <StatusIcon status={t.status} completed={!!t.completedAt} />
+                  </span>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => void toggle(t)}
+                    disabled={busy}
+                    className="mt-0.5 shrink-0 disabled:opacity-40"
+                    aria-label={t.completedAt ? "Mark incomplete" : "Mark complete"}
+                  >
+                    <StatusIcon status={t.status} completed={!!t.completedAt} />
+                  </button>
+                )}
                 <div className="min-w-0 flex-1">
                   <p className={`text-sm ${t.completedAt ? "text-themed-dim line-through" : "text-themed"}`}>
                     {t.title}
