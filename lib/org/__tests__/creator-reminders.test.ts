@@ -30,7 +30,9 @@ import {
   addCalendarDays,
   dueLabel,
   isReminderDue,
+  isReminderEmailDue,
   localCalendarDate,
+  utcCalendarDate,
   parseCalendarDate,
   parseReminderBody,
   reminderAuthorLabel,
@@ -425,5 +427,29 @@ describe("reminderOrgScope — the WHOLE tenant boundary now", () => {
     // A `brandId` column on CreatorReminder could go stale; the join cannot.
     const scope = reminderOrgScope("org-1") as Record<string, unknown>;
     expect(scope.brandId).toBeUndefined();
+  });
+});
+
+describe("isReminderEmailDue — team mail fires on the date only", () => {
+  it("sends when due today and still live", () => {
+    expect(isReminderEmailDue({ dueOn: "2026-08-16", doneAt: null }, "2026-08-16")).toBe(true);
+  });
+
+  it("skips overdue — dashboard still shows it, mail does not blast backlog", () => {
+    expect(isReminderDue({ dueOn: "2026-08-14", doneAt: null }, "2026-08-16")).toBe(true);
+    expect(isReminderEmailDue({ dueOn: "2026-08-14", doneAt: null }, "2026-08-16")).toBe(false);
+  });
+
+  it("skips tomorrow and completed rows", () => {
+    expect(isReminderEmailDue({ dueOn: "2026-08-17", doneAt: null }, "2026-08-16")).toBe(false);
+    expect(isReminderEmailDue({ dueOn: "2026-08-16", doneAt: "2026-08-16T12:00:00.000Z" }, "2026-08-16")).toBe(false);
+  });
+});
+
+describe("utcCalendarDate", () => {
+  it("uses UTC getters so a Railway replica zone cannot shift the sweep day", () => {
+    expect(utcCalendarDate(new Date("2026-08-16T14:00:00.000Z"))).toBe("2026-08-16");
+    // 17:00 PDT = 00:00 UTC next day — local would still be the 16th in LA.
+    expect(utcCalendarDate(new Date("2026-08-17T00:00:00.000Z"))).toBe("2026-08-17");
   });
 });
