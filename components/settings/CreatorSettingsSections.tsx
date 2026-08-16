@@ -636,7 +636,7 @@ export function CreatorSettingsSections() {
 
       {/* ── Email Notifications ─────────────────────────────── */}
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-      <EmailNotificationsCard>
+      <EmailNotificationsCard
         prefs={{
           emailOnPostSuccess: profile?.emailOnPostSuccess ?? true,
           emailOnPostFailure: profile?.emailOnPostFailure ?? true,
