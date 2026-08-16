@@ -308,9 +308,14 @@ describe("pfmAccountChoiceInterstitial — recovery actions", () => {
     expect(html).toContain("private window");
   });
 
-  it("falls back to /accounts when there is no campaign", async () => {
+  it("falls back to the accounts surface, not the deleted /accounts route", async () => {
     const html = await igBody({ campaignId: null });
-    expect(html).toContain("https://app.example.com/accounts");
+    expect(html).toContain(`https://app.example.com${ACCOUNTS_SURFACE_PATH}`);
+    expect(html).not.toMatch(/https:\/\/app\.example\.com\/accounts(?:["'<]|$)/);
+    const code = /<code>([\s\S]*?)<\/code>/.exec(html)?.[1] ?? "";
+    expect(code).not.toContain("/api/oauth/");
+    expect(code).not.toContain("/accounts");
+    expect(code).toContain(ACCOUNTS_SURFACE_PATH);
   });
 
   it("NEVER offers the OAuth-start URL to paste (it 401s with raw JSON in a fresh window)", async () => {
