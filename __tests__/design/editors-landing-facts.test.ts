@@ -115,16 +115,21 @@ describe("/editors landing — advertised withdrawal rail matches what editors c
     // block, which legitimately discusses lib/editor/payout.ts's admin-only
     // WISE rail as an implementation note rather than a promise to editors.
     const paragraph = pageSource.match(
-      /want cash, you request a withdrawal:[^`]*?on file before your first one\./,
+      /want cash, you request a withdrawal\.[^`]*?on file before your first one\./,
     );
     expect(paragraph).not.toBeNull();
+    expect(paragraph![0]).toMatch(/emails the owner/);
+    expect(paragraph![0]).toMatch(/no SLA/);
+    expect(paragraph![0]).toMatch(/Minimum is 10 credits/);
     expect(paragraph![0]).toMatch(/PayPal/);
     expect(paragraph![0]).not.toMatch(/Wise/);
+    expect(paragraph![0]).not.toMatch(/payouts go out by PayPal/);
   });
 
-  it("the pitch page's <head> metadata description names PayPal only, never Wise", () => {
+  it("the pitch page's <head> metadata does not promise live PayPal withdrawal", () => {
     const metaSource = readFileSync(join(ROOT, "app/editors/page.tsx"), "utf8");
-    expect(metaSource).toMatch(/withdraw by PayPal/);
+    expect(metaSource).toMatch(/paid by hand/);
+    expect(metaSource).not.toMatch(/withdraw by PayPal/);
     expect(metaSource).not.toMatch(/Wise/);
   });
 });

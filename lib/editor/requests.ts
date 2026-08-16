@@ -485,7 +485,13 @@ export interface CreateEditRequestInput {
 }
 
 export type CreateEditRequestResult =
-  | { ok: true; editRequestId: string; creditsCharged: number }
+  | {
+      ok: true;
+      editRequestId: string;
+      creditsCharged: number;
+      /** Same live request, no second debit. */
+      replayed?: true;
+    }
   | {
       ok: false;
       status: 400 | 402 | 403;
@@ -605,6 +611,32 @@ export async function createEditRequest(
         reason: "INVALID_ASSET_PATH",
         message:
           "One of the uploaded files could not be verified. Re-upload your ingredients and try again.",
+      };
+    }
+  }
+
+
+  // ── (2c) SAME PLANNER ROW, SAME LIVE REQUEST — replay, do not re-charge.
+  // Composer/slideout always send scheduledPostId. A double-click used to mint
+  // a fresh createId() and debit 4 credits again. A cancelled request is not
+  // live, so a later submit after cancel still creates a new one.
+  const scheduledPostId = input.scheduledPostId?.trim() || null;
+  if (scheduledPostId) {
+    const prior = await prisma.editRequest.findFirst({
+      where: {
+        creatorUserId: input.creatorUserId,
+        scheduledPostId,
+        status: { not: EDIT_REQUEST_STATUS.CANCELLED },
+      },
+      select: { id: true, creditsCharged: true },
+      orderBy: { createdAt: "desc" },
+    });
+    if (prior) {
+      return {
+        ok: true,
+        editRequestId: prior.id,
+        creditsCharged: prior.creditsCharged,
+        replayed: true,
       };
     }
   }
@@ -798,7 +830,7 @@ export async function createEditRequest(
   // The fan-out is bounded (recipient cap + concurrency cap + wall-clock
   // deadline) and never throws; see lib/editor/notifications.ts. The `.catch`
   // is belt-and-braces against a future refactor reintroducing a throwing path.
-  if (outcome.ok) {
+  if (outcome.ok && !outcome.replayed) {
     await notifyEditorsRequestAvailable(
       editRequestId,
       input.brandId ?? null,

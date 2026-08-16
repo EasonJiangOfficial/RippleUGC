@@ -92,6 +92,11 @@ export interface PostCardProps {
   ultraScriptDroppedAt?: string | null;
   referenceVideoId?: string | null;
   script?: string | null;
+  /**
+   * Staff sheet handoff. SHEET_PENDING / SHEET_WRITTEN means a human is
+   * posting it — status stays SCHEDULED, so the card must say so.
+   */
+  publishHandoff?: string | null;
 }
 
 export function PostCard({
@@ -108,6 +113,7 @@ export function PostCard({
   ultraScriptDroppedAt = null,
   referenceVideoId = null,
   script = null,
+  publishHandoff = null,
 }: PostCardProps) {
   const router = useRouter();
   const igTarget = targets.find((t) => t.connectedAccount.platform.toLowerCase() === "instagram");
@@ -189,6 +195,12 @@ export function PostCard({
               <AlertTriangle className="w-3 h-3" aria-hidden="true" />
               {TARGETLESS_INCOMPLETE_LABEL}
             </span>
+          ) : publishHandoff === "SHEET_PENDING" ||
+            publishHandoff === "SHEET_WRITTEN" ? (
+            <Badge variant="warning">
+              <span className="inline-block w-1.5 h-1.5 rounded-full bg-amber-400 animate-pulse mr-1.5" />
+              In progress
+            </Badge>
           ) : (
             <Badge
               variant={

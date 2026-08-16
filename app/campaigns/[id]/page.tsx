@@ -161,6 +161,7 @@ interface Post {
   ultraScriptDroppedAt?: string | null;
   referenceVideoId?: string | null;
   script?: string | null;
+  publishHandoff?: string | null;
 }
 
 interface ConnectedAccount {
@@ -2843,6 +2844,7 @@ export default function CampaignDetailPage() {
                         ultraScriptDroppedAt={post.ultraScriptDroppedAt}
                         referenceVideoId={post.referenceVideoId}
                         script={post.script}
+                        publishHandoff={post.publishHandoff}
                       />
                     </motion.div>
                   ))

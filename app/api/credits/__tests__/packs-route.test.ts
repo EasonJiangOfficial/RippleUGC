@@ -142,7 +142,7 @@ describe("the wire carries no server config", () => {
 });
 
 describe("OWNER SPEC Q8 — a non-metered plan is told, not sold", () => {
-  it.each(["LITE", "FREE"] as const)("%s gets purchasable:false and NO packs", async (plan) => {
+  it.each(["LITE", "FREE", "ADMIN"] as const)("%s gets purchasable:false and NO packs", async (plan) => {
     for (const p of CREDIT_PACKS) process.env[p.priceEnvVar] = `price_${p.id}`;
     session.plan = plan;
 

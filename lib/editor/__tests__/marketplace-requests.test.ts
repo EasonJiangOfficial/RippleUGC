@@ -934,3 +934,38 @@ describe("Q15 — editors are ONLY added in admin", () => {
     expect(seats[0].brandId).toBe(ORG_A);
   });
 });
+
+
+describe("edit submit is idempotent on the same planner row", () => {
+  it("a second submit for the same scheduledPostId replays and charges once", async () => {
+    await seedFundedCreator();
+    const first = await submitRequest({ scheduledPostId: "sp_same" });
+    expect(first.ok).toBe(true);
+    if (!first.ok) throw new Error("unreachable");
+
+    const second = await submitRequest({ scheduledPostId: "sp_same" });
+    expect(second.ok).toBe(true);
+    if (!second.ok) throw new Error("unreachable");
+    expect(second.editRequestId).toBe(first.editRequestId);
+    expect(second.replayed).toBe(true);
+    expect(fake.editRequests.size).toBe(1);
+
+    expect(fake.ledgerFor(EDIT_REQUEST_REF_TYPE, first.editRequestId)).toHaveLength(1);
+  });
+
+  it("a cancelled request does not block a later submit for the same post", async () => {
+    await seedFundedCreator();
+    const first = await submitRequest({ scheduledPostId: "sp_cancel" });
+    expect(first.ok).toBe(true);
+    if (!first.ok) throw new Error("unreachable");
+    const row = fake.editRequests.get(first.editRequestId);
+    expect(row).toBeTruthy();
+    row!.status = EDIT_REQUEST_STATUS.CANCELLED;
+
+    const second = await submitRequest({ scheduledPostId: "sp_cancel" });
+    expect(second.ok).toBe(true);
+    if (!second.ok) throw new Error("unreachable");
+    expect(second.editRequestId).not.toBe(first.editRequestId);
+    expect(fake.editRequests.size).toBe(2);
+  });
+});

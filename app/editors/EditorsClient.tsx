@@ -479,7 +479,8 @@ export function EditorsClient() {
               </div>
               <p className="mt-6 max-w-[58ch] text-body-sm text-themed-muted">
                 Credits accrue to your editor balance as you deliver. When you
-                want cash, you request a withdrawal: payouts go out by PayPal,
+                want cash, you request a withdrawal. That emails the owner.
+                He pays by PayPal by hand, with no SLA. Minimum is 10 credits,
                 and a tax form (W-9 in the US, W-8BEN elsewhere) must be
                 on file before your first one.
               </p>

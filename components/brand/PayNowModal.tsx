@@ -232,13 +232,35 @@ export const PayNowModal = ({ payment, onClose, onPaid, kind = "PAYMENT" }: PayN
     onClose();
   };
 
-  const handleRemindCreator = () => {
+  const handleRemindCreator = async () => {
+    if (!payment) return;
+    if (!payment.creatorId || !payment.creator) {
+      toast.error("No creator to remind.");
+      return;
+    }
+    if (payment.status === "SENT" || payment.status === "CONFIRMED") {
+      toast.error("This payment is already paid.");
+      return;
+    }
+    if (remindLoading) return;
     setRemindLoading(true);
-    // TODO: wire to real notification endpoint — stub for now
-    window.setTimeout(() => {
-      toast.success("Reminder sent");
+    try {
+      const res = await fetch(`/api/brand/payments/${payment.id}/remind`, {
+        method: "POST",
+      });
+      const body = (await res.json().catch(() => null)) as
+        | { error?: string; deduped?: boolean }
+        | null;
+      if (!res.ok) {
+        toast.error(body?.error ?? "Could not send the reminder.");
+        return;
+      }
+      toast.success(body?.deduped ? "Reminder already sent" : "Reminder sent");
+    } catch {
+      toast.error("Could not send the reminder.");
+    } finally {
       setRemindLoading(false);
-    }, 400);
+    }
   };
 
   const handleSend = async () => {

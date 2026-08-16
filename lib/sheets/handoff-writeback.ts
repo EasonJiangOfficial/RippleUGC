@@ -693,6 +693,22 @@ async function settleOneStaffPublishedPost(
   for (const { target, url } of claimed) {
     if (!MINTABLE_PLATFORMS.has(target.platform)) {
       excludedPlatforms.add(target.platform);
+      // IG: keep the staff permalink on the target (shortcode) so the
+      // creator can open the live post. Do NOT mint PlatformPost — the
+      // Graph numeric id is a different string and would double-count.
+      if (target.platform === "INSTAGRAM" && url?.url) {
+        await prisma.postLog
+          .create({
+            data: {
+              scheduledPostId: post.id,
+              level: "INFO",
+              message:
+                `Instagram staff permalink recorded (${url.url}). Views and ` +
+                `earnings wait for the IG feed sync numeric id.`,
+            },
+          })
+          .catch(() => {});
+      }
       continue;
     }
     if (!url?.platformPostId) {
