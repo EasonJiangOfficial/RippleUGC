@@ -34,6 +34,15 @@ describe("CreatorSettingsSections has no user-facing Ultra tier copy", () => {
     expect(fullAccessBranch).not.toBeNull();
   });
 
+  it("Connected Accounts rows truncate the handle and keep Disconnect on the row", () => {
+    expect(source).toContain('data-testid="connected-account-row"');
+    expect(source).toContain("truncate text-sm font-medium text-themed");
+    expect(source).toContain("h-7 shrink-0 px-2 text-xs");
+    expect(source).not.toMatch(
+      /Connected Accounts[\s\S]{0,400}xl:grid-cols-3/,
+    );
+  });
+
   it("the plan Badge and 'Manage billing' button still recognize ULTRA (functional gate, not marketing copy — left intact)", () => {
     // These are boolean plan-comparison checks, never rendered "Ultra" text
     // to the user, so they were deliberately left alone by the purge.

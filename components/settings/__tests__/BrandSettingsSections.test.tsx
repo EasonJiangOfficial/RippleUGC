@@ -146,6 +146,16 @@ describe("BrandSettingsSections · owner (isOwner=true, default)", () => {
       .toBeDisabled();
   });
 
+  it("stacks Visibility and Features full-width, never in a 3-col crush", async () => {
+    await renderCard(true);
+    const stack = screen.getByTestId("settings-copy-card-stack");
+    expect(stack.className).toContain("grid-cols-1");
+    expect(stack.className).not.toContain("grid-cols-2");
+    expect(stack.className).not.toContain("grid-cols-3");
+    expect(stack.contains(screen.getByTestId("card-visibility"))).toBe(true);
+    expect(stack.contains(screen.getByTestId("card-features"))).toBe(true);
+  });
+
   it("passes disabled=false down to every owner-gated sub-card", async () => {
     await renderCard(true);
     expect(screen.getByTestId("card-visibility").dataset.disabled).toBe(

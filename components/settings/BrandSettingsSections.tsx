@@ -808,7 +808,10 @@ export function BrandSettingsSections({ isOwner = true }: { isOwner?: boolean })
       <RequiredPlatformsCard />
       </div>
 
-      <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
+      <div
+        data-testid="settings-copy-card-stack"
+        className="grid grid-cols-1 gap-4"
+      >
       {/* Messaging Integrations (Discord / Slack) moved to the Alerts page,
           where alert routing now lives. */}
 

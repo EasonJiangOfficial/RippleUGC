@@ -112,6 +112,16 @@ describe("CommunitySettingsSections · owner (isOwner=true, default)", () => {
     expect(screen.queryByText(/owner only/i)).toBeNull();
   });
 
+  it("stacks Visibility and Features full-width, never in a 3-col crush", async () => {
+    await renderCard(true);
+    const stack = screen.getByTestId("settings-copy-card-stack");
+    expect(stack.className).toContain("grid-cols-1");
+    expect(stack.className).not.toContain("grid-cols-2");
+    expect(stack.className).not.toContain("grid-cols-3");
+    expect(stack.contains(screen.getByTestId("card-visibility"))).toBe(true);
+    expect(stack.contains(screen.getByTestId("card-features"))).toBe(true);
+  });
+
   it("passes disabled=false to every owner-gated sub-card, but NOT to Visibility", async () => {
     await renderCard(true);
     expect(screen.getByTestId("card-features").dataset.disabled).toBe(

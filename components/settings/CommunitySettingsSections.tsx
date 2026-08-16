@@ -610,7 +610,10 @@ export function CommunitySettingsSections({ isOwner = true }: { isOwner?: boolea
       </Card>
       </div>
 
-      <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
+      <div
+        data-testid="settings-copy-card-stack"
+        className="grid grid-cols-1 gap-4"
+      >
       {/* Discord (daily digest + alert routing) moved to the Alerts page,
           where alert routing now lives. */}
 

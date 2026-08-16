@@ -168,14 +168,17 @@ export function MemberDashboardVisibilityCard({
             settings save, but they take effect only on a community.
           </p>
         )}
-        <div className="grid grid-cols-1 gap-2 md:grid-cols-2 xl:grid-cols-3">
+        <div
+          data-testid="settings-toggle-grid"
+          className="grid grid-cols-1 gap-2"
+        >
         <Toggle
           checked={showRoadmap}
           onChange={setShowRoadmap}
           disabled={disabled}
           tone="blue"
           size="sm"
-          className="min-h-11 rounded-lg border border-themed px-2.5 py-2 !mx-0"
+          className="min-h-11 min-w-0 rounded-lg border border-themed px-2.5 py-1.5 !mx-0"
           testId="show-member-dashboard-roadmap-toggle"
           label="Show onboarding roadmap"
           description="The Roadmap tab on each team member's community page and sidebar. Turning this off hides that tab for team members. The roadmap itself, notifications, and progress tracking stay available to you."
@@ -186,7 +189,7 @@ export function MemberDashboardVisibilityCard({
           disabled={disabled}
           tone="blue"
           size="sm"
-          className="min-h-11 rounded-lg border border-themed px-2.5 py-2 !mx-0"
+          className="min-h-11 min-w-0 rounded-lg border border-themed px-2.5 py-1.5 !mx-0"
           testId="show-member-dashboard-todos-toggle"
           label="Show to-dos & weekly goals on team member dashboards"
           description="The To-dos and Weekly goals tabs on each team member's community page and sidebar. Turning this off hides both tabs for team members. Nothing is deleted."
@@ -197,7 +200,7 @@ export function MemberDashboardVisibilityCard({
           disabled={disabled}
           tone="blue"
           size="sm"
-          className="min-h-11 rounded-lg border border-themed px-2.5 py-2 !mx-0"
+          className="min-h-11 min-w-0 rounded-lg border border-themed px-2.5 py-1.5 !mx-0"
           testId="show-member-community-analytics-toggle"
           label="Show community analytics to team members"
           description="Team members see community-wide totals, trend charts, and the ranked peer leaderboard on the community page. Turning this off hides all of that — a team member's OWN rank ('You're #N of M') always still shows. Enforced server-side, not just hidden."
@@ -212,7 +215,7 @@ export function MemberDashboardVisibilityCard({
               disabled={disabled}
               tone="blue"
               size="sm"
-              className="min-h-11 rounded-lg border border-themed px-2.5 py-2 !mx-0"
+              className="min-h-11 min-w-0 rounded-lg border border-themed px-2.5 py-1.5 !mx-0"
               testId={`sidebar-item-${item.key}-toggle`}
               label={item.label}
               description={`Who on the team can see ${item.label} in the org sidebar. Creators in the org never see this item.`}

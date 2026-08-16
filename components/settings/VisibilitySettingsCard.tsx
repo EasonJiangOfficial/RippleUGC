@@ -100,14 +100,17 @@ export function VisibilitySettingsCard({
       </div>
 
       <div className="space-y-3">
-        <div className="grid grid-cols-1 gap-2 md:grid-cols-2">
+        <div
+          data-testid="settings-toggle-grid"
+          className="grid grid-cols-1 gap-2"
+        >
         <Toggle
           checked={showDashboardAlerts}
           onChange={setShowDashboardAlerts}
           disabled={disabled}
           tone="blue"
           size="sm"
-          className="min-h-11 rounded-lg border border-themed px-2.5 py-2 !mx-0"
+          className="min-h-11 min-w-0 rounded-lg border border-themed px-2.5 py-1.5 !mx-0"
           testId="show-dashboard-alerts-toggle"
           label="Show alerts on dashboard"
           description="The team-alerts strip at the top of your dashboard. Turning this off only hides the strip — alerts still record and the full Alerts page is unaffected."
@@ -118,7 +121,7 @@ export function VisibilitySettingsCard({
           disabled={disabled}
           tone="blue"
           size="sm"
-          className="min-h-11 rounded-lg border border-themed px-2.5 py-2 !mx-0"
+          className="min-h-11 min-w-0 rounded-lg border border-themed px-2.5 py-1.5 !mx-0"
           testId="show-notification-bell-toggle"
           label="Show notification bell"
           description="The bell icon in the top-right of every page. It's your only way to open the notifications inbox, so turning it off removes inbox access for your team's sessions. Changes can take up to 5 minutes to reach sessions already signed in."
