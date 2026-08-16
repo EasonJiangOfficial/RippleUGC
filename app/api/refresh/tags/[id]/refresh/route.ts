@@ -3,7 +3,7 @@
  */
 import { NextRequest, NextResponse } from "next/server";
 import { requireAdmin } from "@/lib/admin-auth";
-import { requireProUser } from "@/lib/plan";
+import { requireSoftwareFeatureUser } from "@/lib/plan";
 import { prisma } from "@/lib/prisma";
 import { enqueueTagRefresh } from "@/lib/refresh/enqueue-tag-refresh";
 import { routeHandler } from "@/lib/api/json-boundary";
@@ -15,7 +15,7 @@ async function postHandler(_req: NextRequest, { params }: Params) {
   const { error: adminError } = await requireAdmin();
   if (adminError) return adminError;
 
-  const { userId, error } = await requireProUser();
+  const { userId, error } = await requireSoftwareFeatureUser();
   if (error) return error;
 
   const { id: tagId } = await params;

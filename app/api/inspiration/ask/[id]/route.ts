@@ -25,7 +25,7 @@ import { NextRequest, NextResponse } from "next/server";
 // PRO-OR-ABOVE, not Max-only (2026-08) — mirrors app/api/inspiration/ask/route.ts.
 // See that file's import note; the two gates must always agree, or a PRO user
 // could create an Ask row it can never poll.
-import { requireProUser } from "@/lib/plan";
+import { requireSoftwareFeatureUser } from "@/lib/plan";
 import { prisma } from "@/lib/prisma";
 import { sanitizeAskCitations } from "@/lib/inspiration/ask-citations";
 import { routeHandler } from "@/lib/api/json-boundary";
@@ -33,7 +33,7 @@ import { routeHandler } from "@/lib/api/json-boundary";
 type Params = { params: Promise<{ id: string }> };
 
 export async function GET(_req: NextRequest, { params }: Params) {
-  const { userId, error } = await requireProUser();
+  const { userId, error } = await requireSoftwareFeatureUser();
   if (error) return error;
 
   const { id } = await params;
@@ -69,7 +69,7 @@ export async function GET(_req: NextRequest, { params }: Params) {
 }
 
 async function deleteHandler(_req: NextRequest, { params }: Params) {
-  const { userId, error } = await requireProUser();
+  const { userId, error } = await requireSoftwareFeatureUser();
   if (error) return error;
 
   const { id } = await params;

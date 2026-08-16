@@ -385,13 +385,20 @@ describe("the step refuses honestly instead of offering a doomed uploader", () =
     expect(screen.getByText("You need 3 more credits")).toBeTruthy();
   });
 
-  it("hides the toggle whenever the step is refusing", () => {
-    // KEPT ON ITS ORIGINAL MERIT through the 2026-08-08 inversion: the toggle
-    // is no longer gated on `assets.length`, but collecting an opt-in to a
-    // 4-credit editor job on a request that can never be sent is consent
-    // gathered for nothing. The refusal panel above already says why.
+  it("⛳ DISABLES the toggle whenever the step is refusing — it is never hidden", () => {
+    // ⚠️ INVERTED 2026-08-15. This used to assert `toggle()` was NULL, on the
+    // merit that "collecting an opt-in to a 4-credit editor job on a request
+    // that can never be sent is consent gathered for nothing". The owner
+    // overruled it: *"make sure lite auto-editing in any of the flows is greyed
+    // out and shows that they need to upgrade and allows them to skip it"*. The
+    // consent argument survives — a DISABLED box cannot be ticked, so nothing is
+    // collected — while the control stays on screen to be explained.
     renderStep({ assets: [A_CLIP], hasReferenceVideo: false });
-    expect(toggle()).toBeNull();
+    const box = toggle() as HTMLInputElement;
+    expect(box).toBeDisabled();
+    expect(box.checked).toBe(false);
+    // …and the reason is stated at the control itself, not left to a tooltip.
+    expect(screen.getByTestId("assets-auto-edit-locked")).toBeTruthy();
   });
 
   it("still refuses with an EMPTY tray — the refusal is not about material", () => {

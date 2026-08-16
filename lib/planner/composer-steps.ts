@@ -105,39 +105,44 @@
  * happened yet, so they are genuinely specific to the path where the video does
  * not exist. The owner's instruction names Plan mode explicitly.
  *
- * ── …and why it is also PLAN-**TIER**-only (owner, 2026-08-08) ─────────────
- * *"youre going to have to change the plan flow in auto posting to not include
- * the auto editing part for lite plan user"*.
+ * ── …and it is NO LONGER tier-gated (owner, 2026-08-15) ────────────────────
+ * *"make sure lite auto-editing in any of the flows is greyed out and shows that
+ * they need to upgrade and allows them to skip it"*.
  *
- * LITE has no editing at all: it is outside the credit system entirely
- * (lib/credits/plans.ts) and is deliberately absent from
- * `EDIT_REQUEST_ELIGIBLE_PLANS` (lib/editor/requests.ts). Before this the step
- * was still in the flow and `ComposerAssetsStep` rendered a `PLAN_NOT_ELIGIBLE`
- * refusal panel on it — a screen whose only possible action is Continue. That
- * is a dead step: it lengthens the progress indicator, it makes the flow one
- * click longer for the tier least likely to tolerate it, and it advertises a
- * feature by refusing it.
+ * ⚠️ SUPERSEDES the 2026-08-08 instruction — *"youre going to have to change the
+ * plan flow in auto posting to not include the auto editing part for lite plan
+ * user"* — which is kept here because it is why this machine grew a second
+ * dimension at all:
  *
- * ⚠️ OMISSION IS **NOT** THE SAME DECISION AS THE REFUSAL, AND BOTH ARE KEPT.
- * This is the question the next reader will have, so it is answered here:
+ *   > "LITE → the step is ABSENT. LITE is a tier that structurally does not have
+ *   > editing. There is nothing to un-block… Showing it would be showing a
+ *   > permanent no. A reasonable alternative was an UPSELL step for LITE instead
+ *   > of nothing. It was rejected because the owner's instruction is omission,
+ *   > verbatim."
  *
- *   LITE            → the step is ABSENT. LITE is a tier that structurally does
- *                     not have editing. There is nothing to un-block: no upgrade
- *                     path is being offered here, and no state change makes it
- *                     appear. Showing it would be showing a permanent no.
- *   FREE / expired  → the step is PRESENT and shows `PLAN_NOT_ELIGIBLE`. These
- *     trial          are ELIGIBLE-SHAPED but not eligible: a lapsed trial's
- *                     stored plan is still MAX, the creator HAD editing
- *                     yesterday, and the refusal panel is the only thing that
- *                     tells them why it stopped and what fixes it. Omitting it
- *                     would make the feature vanish without explanation.
+ * The upsell alternative is now the ruling. So EVERY tier walks the `assets`
+ * step, and what differs is what the step RENDERS:
+ *
+ *   LITE            → the step is PRESENT, the toggle is DISABLED and unchecked,
+ *                     and `ComposerAssetsStep` shows the `PLAN_NOT_ELIGIBLE`
+ *                     refusal — the reason (editing costs credits, this plan has
+ *                     none) plus a "Choose a plan" action.
+ *   FREE / expired  → unchanged: PRESENT, `PLAN_NOT_ELIGIBLE`. A lapsed trial's
+ *     trial          stored plan is still MAX and the refusal is the only thing
+ *                     that says why editing stopped.
  *   PRO / MAX       → the step is PRESENT and fully live.
  *
- * A reasonable alternative was an UPSELL step for LITE instead of nothing. It
- * was rejected because the owner's instruction is omission, verbatim, and
- * because a mandatory upsell screen in the middle of a flow the creator is
- * already paying for is precisely the friction the "one decision per screen"
- * rule exists to remove. The upgrade path lives on the pricing surfaces.
+ * ⛳ AND IT IS SKIPPABLE FOR ALL OF THEM. `canAdvance`'s `assets` case is the
+ * pairing `autoEdit === assetCount > 0`; a refused creator has `autoEdit` false
+ * (the disabled box cannot be ticked) and no files, so `false === false` and
+ * Continue works. That is what stops the reinstated step being a dead end —
+ * this repo has shipped several of those. See the `assets` case below.
+ *
+ * ⚠️ THE MACHINE ITSELF DID NOT CHANGE. `editingAvailable === false` still drops
+ * the step; nothing PASSES false any more, because `getPlanStatus().editingAvailable`
+ * is `!isEditingSurfaceHiddenForPlan(plan)` and that list is now empty
+ * (lib/editor/editing-surface.ts). The dimension is kept rather than ripped out
+ * so a future editing-free tier is one string in that array, not a new gate.
  */
 
 export type ComposerPath = "post" | "plan";
@@ -187,10 +192,17 @@ export interface ComposerFlowOptions {
   /** How many campaigns the creator can choose between. */
   readonly campaignCount: number;
   /**
-   * Can this creator send material to an editor AT ALL — i.e. is their tier one
-   * that has editing? PRO / MAX / ADMIN yes, LITE no
-   * (`isEditRequestEligiblePlan`, lib/editor/requests.ts). Owner, 2026-08-08:
-   * LITE's flow must "not include the auto editing part".
+   * Is the editing surface present in this creator's flow AT ALL?
+   *
+   * ⚠️ SINCE 2026-08-15 THE ANSWER IS "YES" FOR EVERY TIER, INCLUDING LITE. The
+   * caller reads `getPlanStatus().editingAvailable`, which is
+   * `!isEditingSurfaceHiddenForPlan(plan)` over an EMPTY list. LITE now walks the
+   * step and sees a disabled toggle with the reason and an upgrade action, per
+   * the owner's ruling. The flag is kept because a future sold tier could still
+   * need the step gone — one string in `EDITING_SURFACE_HIDDEN_PLANS`.
+   *
+   * It is NOT `isEditRequestEligiblePlan`: LITE is still ineligible to SEND, and
+   * that is enforced by the server and shown as a refusal on the step.
    *
    * ⚠️ THIS IS THE **TIER** QUESTION, NOT THE READINESS QUESTION. It must not be
    * derived from the edit-request gate's `planEligible` alone at a moment when

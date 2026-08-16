@@ -41,6 +41,7 @@
  * a big batch is not re-transferred when a row fails.
  */
 import { useRef } from "react";
+import Link from "next/link";
 import {
   Film,
   Image as ImageIcon,
@@ -64,7 +65,14 @@ import {
   type IngredientKind,
 } from "@/lib/editor/ingredients";
 import { EDITOR_DELIVERY_PROMISE } from "@/lib/editor/windows";
-import { MAX_BATCH_ITEMS, type BatchSource } from "@/lib/planner/batch-plan";
+import {
+  MAX_BATCH_ITEMS,
+  type BatchEditUnavailable,
+  type BatchSource,
+} from "@/lib/planner/batch-plan";
+// The ONE place a plan refusal turns into a reachable route — so this screen
+// cannot disagree with the composer or the planner about where "upgrade" goes.
+import { planRefusalAction } from "@/lib/plan/refusal-action";
 import type { StagedMaterial } from "@/lib/planner/material-groups";
 
 /** Three kinds, three glyphs. Local because the map needs `lucide`, and
@@ -86,11 +94,23 @@ export interface BatchMaterialScreenProps {
   readonly autoEdit: boolean;
   readonly onAutoEdit: (next: boolean) => void;
   /**
-   * `false` hides the toggle and pins the flow to OFF — an ineligible plan or
-   * an unknown gate. The creator can still batch-plan; they just cannot buy an
-   * editor, and offering a control we would have to refuse is worse than none.
+   * `false` DISABLES the toggle and pins the flow to OFF — an ineligible plan,
+   * an unknown gate, or a closed Discord gate. The creator can still batch-plan;
+   * they just cannot buy an editor.
+   *
+   * ⚠️ IT USED TO HIDE THE TOGGLE, and the old reasoning is kept because it is
+   * exactly what the owner overruled: *"offering a control we would have to
+   * refuse is worse than none"*. Owner, 2026-08-15: greyed out, with the reason
+   * and an upgrade path, and still skippable. A hidden control teaches nobody
+   * that the feature exists.
    */
   readonly editOffered: boolean;
+  /**
+   * WHY it is disabled, when the reason is the offer itself. `null` when the
+   * toggle is live, and also when the block is the Discord gate — that one has
+   * its own shared notice above (`autoEditGate`) and must not be said twice.
+   */
+  readonly editUnavailable: BatchEditUnavailable | null;
   /** Non-null ONLY when the Discord gate is closed — renders the SHARED notice. */
   readonly autoEditGate: AutoEditGatePayload | null;
 
@@ -120,6 +140,7 @@ export function BatchMaterialScreen({
   autoEdit,
   onAutoEdit,
   editOffered,
+  editUnavailable,
   autoEditGate,
   material,
   onPickMaterial,
@@ -140,6 +161,11 @@ export function BatchMaterialScreen({
 }: BatchMaterialScreenProps) {
   const inputRef = useRef<HTMLInputElement>(null);
   const full = material.length >= MAX_BATCH_ITEMS;
+  // `GATE_UNKNOWN` is a fetch in flight, not an entitlement — it earns no
+  // upgrade link, and `planRefusalAction` returns null for it on its own.
+  const upgrade = editUnavailable
+    ? planRefusalAction({ upgradeRequired: editUnavailable.upgradeRequired })
+    : null;
 
   return (
     <div className="space-y-5">
@@ -151,18 +177,36 @@ export function BatchMaterialScreen({
         <AutoEditGateNoticeBody gate={autoEditGate} className="rounded-xl" />
       )}
 
-      {editOffered && (
-        <div
-          data-testid="batch-auto-edit-block"
-          className="rounded-xl border border-themed p-4"
+      {/* ⚠️ RENDERED ALWAYS SINCE 2026-08-15. It used to be `{editOffered && …}`,
+          so a creator whose plan has no editing saw NO toggle, NO reason and NO
+          way to upgrade — the surface that broke the owner's ruling worst:
+          *"make sure lite auto-editing in any of the flows is greyed out and
+          shows that they need to upgrade and allows them to skip it"*.
+          DISABLED and unchecked instead, with the reason printed under it (from
+          `BatchEditUnavailable.detail` — one blocked-reason system, not copy
+          invented here) and a plan link. The batch itself is untouched: with the
+          toggle off every file is still its own planner row, so Continue works
+          exactly as before. */}
+      <div
+        data-testid="batch-auto-edit-block"
+        className="rounded-xl border border-themed p-4"
+      >
+        <label
+          className={`flex items-start gap-3 ${
+            editOffered ? "cursor-pointer" : "cursor-not-allowed"
+          }`}
         >
-          <label className="flex cursor-pointer items-start gap-3">
             <input
               type="checkbox"
-              checked={autoEdit}
+              disabled={!editOffered}
+              // Unchecked whenever it is refused: a ticked-but-dead box reads as
+              // "this is on" for a job that can never be sent. The panel's own
+              // effect already forces `autoEdit` false in this state; this is
+              // the render-side half of the same rule.
+              checked={editOffered && autoEdit}
               onChange={(e) => onAutoEdit(e.target.checked)}
               data-testid="batch-auto-edit-toggle"
-              className="mt-0.5 h-4 w-4 shrink-0 cursor-pointer accent-[var(--color-primary)]"
+              className="mt-0.5 h-4 w-4 shrink-0 cursor-pointer accent-[var(--color-primary)] disabled:cursor-not-allowed disabled:opacity-50"
             />
             <span className="min-w-0">
               {/* `items-start` + the nudge, NOT `items-center`: at 390px this
@@ -192,9 +236,32 @@ export function BatchMaterialScreen({
                 </span>
               )}
             </span>
-          </label>
-        </div>
-      )}
+        </label>
+
+        {/* WHY IT IS GREYED OUT, AT THE CONTROL THAT IS GREYED OUT — on the
+            page, never in a tooltip (a hover explanation does not exist on a
+            phone). OUTSIDE the `<label>` so the plan link is a real link and
+            not a click the label swallows. */}
+        {!editOffered && editUnavailable && (
+          <div
+            data-testid="batch-auto-edit-locked"
+            className="mt-3 border-t border-themed pt-3"
+          >
+            <p className="text-control text-themed-muted">
+              {editUnavailable.detail}
+            </p>
+            {upgrade && (
+              <Link
+                href={upgrade.href}
+                data-testid="batch-auto-edit-upgrade"
+                className="mt-1.5 inline-block text-control font-medium text-[var(--link)] hover:text-[var(--color-primary-hover)]"
+              >
+                {upgrade.label}
+              </Link>
+            )}
+          </div>
+        )}
+      </div>
 
       {/* ── ② WHAT THE TOGGLE CHANGED ──────────────────────────────────── */}
       {autoEdit ? (

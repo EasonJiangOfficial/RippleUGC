@@ -652,12 +652,31 @@ export type BatchEditBlockedReason =
   | "TOO_MANY_EDITS"
   | "NO_REFERENCE_VIDEO";
 
+/**
+ * The editors cannot be offered to this creator at all — and WHY, in words the
+ * screen can print.
+ *
+ * ⚠️ THE `detail` LIVES HERE, NOT IN THE COMPONENT. Owner, 2026-08-15: *"make
+ * sure lite auto-editing in any of the flows is greyed out and shows that they
+ * need to upgrade and allows them to skip it"*. Before that ruling
+ * `BatchMaterialScreen` simply OMITTED the whole toggle on this shape, so there
+ * was no sentence to write anywhere. There is one now, and it belongs in the
+ * blocked-reason system this module already owns — beside the `blocked.detail`
+ * strings below — rather than being typed into the component, where it would
+ * drift from them.
+ */
+export interface BatchEditUnavailable {
+  readonly offered: false;
+  /** `GATE_UNKNOWN` while the gate fetch is in flight — fail closed. */
+  readonly reason: "GATE_UNKNOWN" | "PLAN_NOT_ELIGIBLE";
+  /** Plain words, printed next to the DISABLED toggle. Never a tooltip. */
+  readonly detail: string;
+  /** Does a plan change fix it? Drives the upgrade link, and nothing else. */
+  readonly upgradeRequired: boolean;
+}
+
 export type BatchEditOffer =
-  | {
-      readonly offered: false;
-      /** `GATE_UNKNOWN` while the gate fetch is in flight — fail closed. */
-      readonly reason: "GATE_UNKNOWN" | "PLAN_NOT_ELIGIBLE";
-    }
+  | BatchEditUnavailable
   | {
       readonly offered: true;
       readonly blocked: {
@@ -700,8 +719,11 @@ export type BatchEditOffer =
  * exists.
  *
  * ═══ ORDER IS THE CONTRACT, AND IT MIRRORS `evaluateEditRequestReadiness` ══
- *   1. PLAN — an ineligible plan hides the control entirely (no credit words
- *      ever reach a LITE creator, Q8).
+ *   1. PLAN — an ineligible plan cannot be offered at all. ⚠️ SINCE 2026-08-15
+ *      that no longer HIDES the control: `BatchMaterialScreen` renders it
+ *      disabled and unchecked with `BatchEditUnavailable.detail` and an upgrade
+ *      link (owner's ruling — see that type). The batch stays fully plannable
+ *      with the toggle off, which is what keeps the screen skippable.
  *   2. FROZEN — outranks the balance: a frozen account cannot spend a credit it
  *      holds, so "top up" would be the wrong instruction.
  *   3. THE TRIAL'S SUBSIDISED EDITS — before credits, because a trialing
@@ -722,8 +744,25 @@ export function evaluateBatchEditAssign(
   editCount: number,
   hasReferenceVideo: boolean,
 ): BatchEditOffer {
-  if (!gate) return { offered: false, reason: "GATE_UNKNOWN" };
-  if (!gate.planEligible) return { offered: false, reason: "PLAN_NOT_ELIGIBLE" };
+  if (!gate)
+    return {
+      offered: false,
+      reason: "GATE_UNKNOWN",
+      detail: "Checking whether your plan includes editing…",
+      upgradeRequired: false,
+    };
+  if (!gate.planEligible)
+    return {
+      offered: false,
+      reason: "PLAN_NOT_ELIGIBLE",
+      // ⚠️ THIS NAMES CREDITS TO A CREATOR WHO HAS NONE, ON PURPOSE — it is the
+      // one place Q8's "no credit words for LITE" is overridden, by the owner's
+      // 2026-08-15 ruling that the reason must be stated in plain words. It is a
+      // statement about the PRICE OF THE FEATURE, not about a balance: it quotes
+      // no balance, offers no top-up, and points at a plan change instead.
+      detail: `Having editors cut your videos costs ${gate.requiredCredits} credits each, and your plan doesn't include credits. You can still plan and post these videos yourself.`,
+      upgradeRequired: true,
+    };
 
   const count = Math.max(0, Math.trunc(editCount));
   const perEditCredits = gate.requiredCredits;

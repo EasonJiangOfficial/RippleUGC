@@ -139,12 +139,79 @@ export function isMaxTierPlan(plan: Plan): boolean {
  * (e.g. the drive-watch worker poller, which re-checks the folder OWNER'S plan
  * every tick) tests membership against the same list the creation-time route
  * guard uses, and the two can never drift out of sync.
+ *
+ * ⚠️ 2026-08-15 — THIS SET SHRANK IN SCOPE. It no longer gates the SOFTWARE
+ * feature set (inspiration/research agent, Drive batch import, AI Video
+ * Feedback, Discord/Slack auto-feedback, daily view refreshes); those moved to
+ * {@link SOFTWARE_FEATURE_PLANS}, which admits LITE. What is still keyed on
+ * PRO+ is the set of things a LITE account genuinely cannot have:
+ *   · the VA / managed-creator seats (a real human doing real work — the same
+ *     basis on which the owner excluded boosted campaigns), and
+ *   · anything credit-metered, which is enforced elsewhere entirely
+ *     (lib/credits/plans.ts — LITE is outside the credit system).
+ * Do NOT widen this set to "fix" a LITE denial: reach for
+ * {@link SOFTWARE_FEATURE_PLANS} instead, or the denial is correct.
  */
 export const PRO_TIER_PLANS: readonly Plan[] = ["PRO", "MAX", "ADMIN"];
 
 /** True when an already-resolved effective plan may use a Pro-tier feature. */
 export function isProTierPlan(plan: Plan): boolean {
   return PRO_TIER_PLANS.includes(plan);
+}
+
+/**
+ * ═══ THE LINE IS SOFTWARE vs. CREDIT-METERED SERVICE (owner, 2026-08-15) ═══
+ *
+ * Verbatim: *"make sure the lite plan has the inspiration library and basically
+ * all the features unlocked except the boosted campaigns and posting"*; asked
+ * whether that includes the AI features that cost real money per use, *"Yes —
+ * give LITE everything except boosted"*; asked whether LITE may request an edit
+ * when editing costs 4 credits and LITE can never hold credits, *"No — credit-
+ * metered things stay PRO+."*
+ *
+ * So the rule this set encodes is:
+ *
+ *   SOFTWARE FEATURE      available on every SOLD tier — LITE included.
+ *                         The inspiration library + scraper, the research
+ *                         agent, AI Video Feedback, Google Drive batch
+ *                         auto-import, Discord/Slack auto-feedback and daily
+ *                         view refreshes. Ripple's marginal cost per use is a
+ *                         provider call, not a person and not a credit.
+ *
+ *   CREDIT-METERED        NOT here, and not because it is "locked": editing
+ *                         (4 credits) and premium/phone-farm posting (0.5
+ *                         credits per platform) REQUIRE a credit balance, and
+ *                         LITE is outside the credit system entirely
+ *                         (lib/credits/plans.ts). There is nothing to gate —
+ *                         the account has no balance to spend and must never
+ *                         have a credit check run against it.
+ *
+ *   HUMAN FULFILMENT      NOT here either. Boosted campaigns (the partner's
+ *                         phone farm) and the VA / managed-creator seats are a
+ *                         person doing work; the owner excluded boosted on
+ *                         exactly that basis, so the VA seats keep
+ *                         {@link PRO_TIER_PLANS}.
+ *
+ * FREE is deliberately absent — it is the terminal lapsed state (spec Q17), not
+ * a purchasable tier. ADMIN is present for the same reason it is in every other
+ * set here: the operator tier is unlimited.
+ */
+export const SOFTWARE_FEATURE_PLANS: readonly Plan[] = [
+  "LITE",
+  "PRO",
+  "MAX",
+  "ADMIN",
+];
+
+/**
+ * True when an already-resolved effective plan may use a SOFTWARE feature.
+ *
+ * ⚠️ Plan-name only. On any path that has the user's trial columns, prefer
+ * {@link isSoftwareFeatureEligible} — an active trial resolves to `"MAX"` and
+ * would pass this check. See that function.
+ */
+export function isSoftwareFeaturePlan(plan: Plan): boolean {
+  return SOFTWARE_FEATURE_PLANS.includes(plan);
 }
 
 /**
@@ -194,4 +261,27 @@ export function isProTierPlan(plan: Plan): boolean {
 export function isProTierFeatureEligible(user: EffectivePlanUser): boolean {
   if (isTrialFunded(user)) return false;
   return isProTierPlan(effectivePlan(user));
+}
+
+/**
+ * Is this account genuinely entitled to the SOFTWARE feature set
+ * ({@link SOFTWARE_FEATURE_PLANS})?
+ *
+ * ⚠️ THE TRIAL EXCLUSION IS UNCHANGED AND MUST STAY. `effectivePlan` resolves
+ * an active, undecided trial to `"MAX"`, so a plan-name check waves every
+ * free-trial account through. The trial's entitlement is THREE CAPABILITIES —
+ * auto-posting, auto-warmup, auto-editing over five videos (owner, 2026-08-14)
+ * — and the software feature set is not among them. Widening LITE's access does
+ * NOT widen the trial's: a trial-funded account is refused here exactly as it is
+ * by {@link isProTierFeatureEligible}, and for the same reason. A real paying
+ * LITE/PRO/MAX/ADMIN account is unaffected — `isTrialFunded` is false the moment
+ * a real `stripeSubscriptionId` exists.
+ *
+ * The two predicates therefore differ on exactly one cohort: a paying LITE
+ * subscriber, who passes this and fails `isProTierFeatureEligible`. Everything
+ * else answers identically.
+ */
+export function isSoftwareFeatureEligible(user: EffectivePlanUser): boolean {
+  if (isTrialFunded(user)) return false;
+  return isSoftwareFeaturePlan(effectivePlan(user));
 }

@@ -156,31 +156,55 @@ describe("the read", () => {
 });
 
 // ═══════════════════════════════════════════════════════════════════════════
-describe("⛳ LITE HAS NO EDITING SECTION AT ALL (owner, 2026-08-08)", () => {
+describe("⛳ LITE IS REFUSED HERE, NOT ABSENT (owner, 2026-08-15)", () => {
   /**
-   * *"youre going to have to change the plan flow in auto posting to not include
-   * the auto editing part for lite plan user"* — said of the composer, and the
-   * owner asked for the same on this surface. The composer drops its `assets`
-   * step; this drops the whole section. Same rule, one predicate
-   * (`isEditingSurfaceHiddenForPlan`, lib/editor/editing-surface.ts), so the two
-   * cannot diverge.
+   * ⚠️ INVERTED, NOT DELETED. This block used to be titled "LITE HAS NO EDITING
+   * SECTION AT ALL (owner, 2026-08-08)" and asserted `container.textContent`
+   * was `""` — the section returned `null` for LITE behind
+   * `isEditingSurfaceHiddenForPlan`.
+   *
+   * Owner, 2026-08-15: *"make sure lite auto-editing in any of the flows is
+   * greyed out and shows that they need to upgrade and allows them to skip
+   * it"*. So LITE now gets the SAME `PLAN_NOT_ELIGIBLE` card FREE and a lapsed
+   * trial always got — one refusal, every ineligible tier — and the guard is
+   * gone (the predicate answers false for every plan now anyway).
    */
 
-  it("renders NOTHING for a LITE creator — omitted, not refused", async () => {
+  it("renders the REFUSAL for a LITE creator — with a way to upgrade", async () => {
     readBody = {
       gate: { ...GATE, plan: "LITE", planEligible: false, creditMetered: false },
       request: null,
     };
     const { container } = renderSection();
     await waitFor(() => expect(fetchMock).toHaveBeenCalled());
-    expect(container.textContent).toBe("");
+    // NOT blank any more — that blankness was the bug the owner reported.
+    await waitFor(() => expect(container.textContent).not.toBe(""));
+    const card = screen.getByTestId("post-edit-request-plan-gate");
+    expect(card).toHaveTextContent(/Editor requests are on Pro and Max/i);
+    // A reachable upgrade action, on the page and not behind a hover.
+    expect(card.querySelector('a[href="/pricing"]')).not.toBeNull();
+    expect(card.querySelector("[title]")).toBeNull();
   });
 
-  it("⚠️ FREE and a LAPSED TRIAL still SEE the refusal — this is the distinction", async () => {
-    // The whole reason the omission predicate is LITE-only. A lapsed trial's
-    // stored plan is still MAX and they HAD editing yesterday; deleting the
-    // surface would make a feature they were using vanish with no explanation,
-    // which is a support ticket. The refusal is what tells them what happened.
+  it("⛳ THE SKIP PATH: nothing here blocks the row — there is no submit to satisfy", async () => {
+    // The dead end this rules out. The section is an ADD-ON to a planner row: it
+    // owns no Continue and no required field, so a refused creator closes the
+    // slideout and carries on. Proven by the absence of any control that could
+    // block, rather than by the presence of a button.
+    readBody = {
+      gate: { ...GATE, plan: "LITE", planEligible: false, creditMetered: false },
+      request: null,
+    };
+    renderSection();
+    await screen.findByTestId("post-edit-request-plan-gate");
+    expect(screen.queryByTestId("post-edit-request-submit")).toBeNull();
+    expect(screen.queryByTestId("post-edit-request-composer")).toBeNull();
+  });
+
+  it("⚠️ FREE and a LAPSED TRIAL see the SAME refusal — one card, every tier", async () => {
+    // A lapsed trial's stored plan is still MAX and they HAD editing yesterday;
+    // deleting the surface would make a feature they were using vanish with no
+    // explanation, which is a support ticket. LITE now gets the same treatment.
     readBody = {
       gate: { ...GATE, plan: "FREE", planEligible: false, creditMetered: false },
       request: null,
@@ -204,17 +228,17 @@ describe("⛳ LITE HAS NO EDITING SECTION AT ALL (owner, 2026-08-08)", () => {
     }
   });
 
-  it("keys off the SERVER-RESOLVED effective plan on the gate, not a client guess", async () => {
-    // `gate.plan` is `effectivePlan(user)` computed server-side
-    // (lib/editor/creator-requests.ts). Keying off anything the client derives
-    // would let a stale bundle hide a paying creator's editing UI — or show it
-    // to a tier that has none.
+  it("⛳ ELIGIBILITY comes from `planEligible`, never from the plan STRING", async () => {
+    // ⚠️ INVERTED. This used to assert `""` — the section read `gate.plan` and
+    // deleted itself for the literal string "LITE" even when the gate said the
+    // creator was eligible. That second, client-side notion of eligibility is
+    // exactly what the removed guard was, and it is gone: `planEligible` is
+    // `isEditRequestEligiblePlan(effectivePlan(user))` computed server-side
+    // (lib/editor/creator-requests.ts), and it is the only authority the client
+    // has. A stale bundle can no longer hide a creator's editing UI.
     readBody = { gate: { ...GATE, plan: "LITE" }, request: null };
-    const { container } = renderSection();
-    await waitFor(() => expect(fetchMock).toHaveBeenCalled());
-    // Note `planEligible` is left TRUE here on purpose: even a gate that
-    // disagrees with itself must not resurrect LITE's editing UI.
-    expect(container.textContent).toBe("");
+    renderSection();
+    expect(await screen.findByTestId("post-edit-request-open")).toBeTruthy();
   });
 });
 

@@ -20,7 +20,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { ReferenceVideoType } from "@prisma/client";
-import { requireProUser } from "@/lib/plan";
+import { requireSoftwareFeatureUser } from "@/lib/plan";
 import {
   linkReferenceVideo,
   unlinkReferenceVideo,
@@ -52,7 +52,7 @@ export async function PATCH(req: NextRequest, { params }: Params) {
   // returns a snapshot, which is the same inspiration content gated on
   // GET /api/inspiration/videos. A 401-only check would let a Free
   // user link & receive the snapshot they cannot otherwise discover.
-  const { userId, error } = await requireProUser();
+  const { userId, error } = await requireSoftwareFeatureUser();
   if (error) return error;
 
   const { id } = await params;

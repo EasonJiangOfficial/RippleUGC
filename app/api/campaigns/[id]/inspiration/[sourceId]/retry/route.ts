@@ -21,7 +21,7 @@
  *    unbounded scrapes, without consuming the add cap.
  */
 import { NextRequest, NextResponse } from "next/server";
-import { requireProUser } from "@/lib/plan";
+import { requireSoftwareFeatureUser } from "@/lib/plan";
 import { prisma } from "@/lib/prisma";
 import { checkRateLimit } from "@/lib/rate-limit";
 import { getCampaignInspirationSourceByLinkId } from "@/lib/refresh/inspiration-read";
@@ -30,7 +30,7 @@ import { routeHandler } from "@/lib/api/json-boundary";
 type Params = { params: Promise<{ id: string; sourceId: string }> };
 
 async function postHandler(_req: NextRequest, { params }: Params) {
-  const { userId, error } = await requireProUser();
+  const { userId, error } = await requireSoftwareFeatureUser();
   if (error) return error;
 
   const rl = await checkRateLimit(`retry-inspiration-source:${userId}`, {

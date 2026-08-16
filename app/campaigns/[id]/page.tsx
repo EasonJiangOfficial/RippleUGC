@@ -625,18 +625,21 @@ export default function CampaignDetailPage() {
   const [editingRevenue, setEditingRevenue] = useState(false);
   const [savingRevenue, setSavingRevenue] = useState(false);
 
-  // Plan status — used to gate Pro-only features (Video Inspiration below).
-  // ⚠️ 2026-08-14 — `proFeaturesAvailable`, NOT `isPro || trial.isTrialing`.
-  // The old OR treated any active trial as Pro; the server gate
-  // (isProTierFeatureEligible, lib/plan-entitlement.ts) excludes a
-  // trial-funded account, since Video Inspiration is not one of the trial's
-  // three capabilities.
+  // Plan status — gates Video Inspiration below.
+  // ⚠️ A SERVER-COMPUTED field, never `isPro || trial.isTrialing`; that OR
+  // treated any active trial as Pro.
+  // ⚠️ 2026-08-15 — `softwareFeaturesAvailable`, NOT `proFeaturesAvailable`:
+  // the inspiration library is now on every SOLD tier including LITE, and
+  // POST /api/campaigns/[id]/inspiration moved to
+  // `requireSoftwareFeatureUser` in the same commit. The server gate
+  // (isSoftwareFeatureEligible) still excludes a trial-funded account, since
+  // Video Inspiration is not one of the trial's three capabilities.
   const [isPro, setIsPro] = useState(false);
 
   useEffect(() => {
     fetch("/api/user/plan")
       .then((r) => r.ok ? r.json() : null)
-      .then((data) => { setIsPro(Boolean(data?.proFeaturesAvailable)); })
+      .then((data) => { setIsPro(Boolean(data?.softwareFeaturesAvailable)); })
       .catch(() => {});
   }, []);
 

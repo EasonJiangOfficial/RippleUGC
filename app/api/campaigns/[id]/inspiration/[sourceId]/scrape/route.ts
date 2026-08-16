@@ -2,7 +2,7 @@
  * POST /api/campaigns/[id]/inspiration/[sourceId]/scrape — trigger scrape for one source
  */
 import { NextRequest, NextResponse } from "next/server";
-import { requireProUser } from "@/lib/plan";
+import { requireSoftwareFeatureUser } from "@/lib/plan";
 import { prisma } from "@/lib/prisma";
 import { refreshPublicCreator } from "@/lib/scrape/refresh-public-creator";
 import { isSameUtcDay } from "@/lib/date-utc";
@@ -12,7 +12,7 @@ import { routeHandler } from "@/lib/api/json-boundary";
 type Params = { params: Promise<{ id: string; sourceId: string }> };
 
 async function postHandler(_req: NextRequest, { params }: Params) {
-  const { userId, error } = await requireProUser();
+  const { userId, error } = await requireSoftwareFeatureUser();
   if (error) return error;
 
   const { id, sourceId } = await params;

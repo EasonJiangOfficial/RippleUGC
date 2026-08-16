@@ -48,7 +48,7 @@ import { z } from "zod";
 // gates the Ask console on `isPro` — the two moved in the same commit and must
 // never diverge, or a PRO user gets a live button that 403s. FREE and LITE are
 // still refused by PRO_TIER_PLANS.
-import { requireProUser } from "@/lib/plan";
+import { requireSoftwareFeatureUser } from "@/lib/plan";
 import { prisma } from "@/lib/prisma";
 import { checkRateLimit } from "@/lib/rate-limit";
 import { inspirationAskQueue } from "@/lib/queue";
@@ -150,7 +150,7 @@ const PAGE_SIZE = 50;
  * page. Only returns the caller's own rows (Pro-gated).
  */
 export async function GET(req: NextRequest) {
-  const { userId, error } = await requireProUser();
+  const { userId, error } = await requireSoftwareFeatureUser();
   if (error) return error;
 
   const { searchParams } = new URL(req.url);
@@ -198,7 +198,7 @@ export async function GET(req: NextRequest) {
 }
 
 export async function POST(req: NextRequest) {
-  const { userId, error } = await requireProUser();
+  const { userId, error } = await requireSoftwareFeatureUser();
   if (error) return error;
 
   // Owner kill switch (2026-07-11): fail fast BEFORE creating any

@@ -30,6 +30,7 @@ import {
   type ComposerFlowOptions,
   type ComposerState,
 } from "@/lib/planner/composer-steps";
+import { isEditingSurfaceHiddenForPlan } from "@/lib/editor/editing-surface";
 
 const EMPTY: ComposerState = {
   campaignId: "",
@@ -53,8 +54,21 @@ const MANY: ComposerFlowOptions = { campaignCount: 3 };
 const ONE: ComposerFlowOptions = { campaignCount: 1 };
 /** None at all — nothing to pick, so no step (and no dead end). */
 const NONE: ComposerFlowOptions = { campaignCount: 0 };
-/** A LITE creator: several campaigns, but no editing anywhere in their tier. */
-const LITE: ComposerFlowOptions = { campaignCount: 3, editingAvailable: false };
+/**
+ * A creator whose tier has NO editing surface at all.
+ *
+ * ⚠️ THIS WAS CALLED `LITE` UNTIL 2026-08-15 AND IS RENAMED, NOT DELETED. LITE
+ * no longer sets `editingAvailable: false` — the owner reversed that (*"make sure
+ * lite auto-editing in any of the flows is greyed out … and allows them to skip
+ * it"*), so `EDITING_SURFACE_HIDDEN_PLANS` is empty and every real tier now gets
+ * `true`. NOTHING in the product passes `false` today. The dimension survives for
+ * a future editing-free tier, so the machine keeps being pinned here — under a
+ * name that does not claim a tier that no longer behaves this way.
+ */
+const NO_EDITING: ComposerFlowOptions = {
+  campaignCount: 3,
+  editingAvailable: false,
+};
 
 describe("the two paths", () => {
   it("Post is campaign → video → caption → platforms → schedule", () => {
@@ -535,26 +549,25 @@ describe("showsAutoEditScheduleNotice", () => {
 });
 
 // ═══════════════════════════════════════════════════════════════════════════
-describe("⛳ LITE'S EDITING STEP IS OMITTED, NOT REFUSED (owner, 2026-08-08)", () => {
+describe("⛳ `editingAvailable: false` OMITS the assets step (no tier sets it today)", () => {
   /**
-   * *"youre going to have to change the plan flow in auto posting to not include
-   * the auto editing part for lite plan user"*
-   *
-   * Before this, LITE walked onto the `assets` step and `ComposerAssetsStep`
-   * rendered a `PLAN_NOT_ELIGIBLE` refusal — a screen whose only possible action
-   * is Continue. Read lib/editor/editing-surface.ts for why LITE is OMITTED
-   * while FREE and a lapsed trial keep that refusal.
+   * ⚠️ THIS DESCRIBE USED TO READ "LITE'S EDITING STEP IS OMITTED, NOT REFUSED
+   * (owner, 2026-08-08)" and it is INVERTED rather than deleted — see the
+   * `LITE KEEPS THE STEP` block below, which pins the behaviour LITE actually
+   * gets now (owner, 2026-08-15). What survives here is the MACHINE: the flag
+   * still drops the step, because the flag is the escape hatch for a future
+   * editing-free tier. Nothing in the product passes it.
    */
 
   it("drops `assets` from the Plan flow when editing is unavailable", () => {
     expect(stepsForPath("plan", MANY)).toContain("assets");
-    expect(stepsForPath("plan", LITE)).not.toContain("assets");
+    expect(stepsForPath("plan", NO_EDITING)).not.toContain("assets");
   });
 
   it("keeps EVERY other step, and their ORDER, exactly as they were", () => {
     // The failure this rules out: "omit the editing step" quietly becoming
     // "give LITE a different flow".
-    expect(stepsForPath("plan", LITE)).toEqual(
+    expect(stepsForPath("plan", NO_EDITING)).toEqual(
       stepsForPath("plan", MANY).filter((s) => s !== "assets"),
     );
   });
@@ -563,29 +576,29 @@ describe("⛳ LITE'S EDITING STEP IS OMITTED, NOT REFUSED (owner, 2026-08-08)", 
     // `stepIndex` drives the progress indicator and `nextStep(last) === null`
     // drives whether Continue says "Continue" or submits. A phantom step makes
     // the first wrong; a miscounted flow makes the second wrong.
-    expect(stepsForPath("plan", LITE).length).toBe(
+    expect(stepsForPath("plan", NO_EDITING).length).toBe(
       stepsForPath("plan", MANY).length - 1,
     );
-    for (const [i, step] of stepsForPath("plan", LITE).entries()) {
-      expect(stepIndex("plan", step, LITE)).toBe(i);
+    for (const [i, step] of stepsForPath("plan", NO_EDITING).entries()) {
+      expect(stepIndex("plan", step, NO_EDITING)).toBe(i);
     }
   });
 
   it("`nextStep` skips straight over it — reference goes to caption", () => {
     expect(nextStep("plan", "reference", MANY)).toBe("assets");
-    expect(nextStep("plan", "reference", LITE)).toBe("caption");
-    expect(previousStep("plan", "caption", LITE)).toBe("reference");
+    expect(nextStep("plan", "reference", NO_EDITING)).toBe("caption");
+    expect(previousStep("plan", "caption", NO_EDITING)).toBe("reference");
   });
 
   it("the LAST step is still `schedule`, so Continue still submits in the right place", () => {
-    expect(stepsForPath("plan", LITE).at(-1)).toBe("schedule");
-    expect(nextStep("plan", "schedule", LITE)).toBeNull();
+    expect(stepsForPath("plan", NO_EDITING).at(-1)).toBe("schedule");
+    expect(nextStep("plan", "schedule", NO_EDITING)).toBeNull();
   });
 
   it("`assets` is not in the flow, so `stepIndex` reports -1 for it", () => {
     // This is what the composer's "current step fell out of the flow" guard
     // keys on when a plan changes mid-composer.
-    expect(stepIndex("plan", "assets", LITE)).toBe(-1);
+    expect(stepIndex("plan", "assets", NO_EDITING)).toBe(-1);
   });
 
   it("⚠️ `undefined` MEANS 'NOT KNOWN YET' AND KEEPS THE STEP — never omits it", () => {
@@ -604,8 +617,8 @@ describe("⛳ LITE'S EDITING STEP IS OMITTED, NOT REFUSED (owner, 2026-08-08)", 
   });
 
   it("composes with the campaign rule instead of overriding it", () => {
-    // Two independent reasons a step can be absent. A LITE creator with one
-    // campaign loses BOTH, and the remaining flow must still be walkable.
+    // Two independent reasons a step can be absent. A creator with one campaign
+    // and no editing tier loses BOTH, and the flow must still be walkable.
     const liteOneCampaign: ComposerFlowOptions = {
       campaignCount: 1,
       editingAvailable: false,
@@ -619,12 +632,12 @@ describe("⛳ LITE'S EDITING STEP IS OMITTED, NOT REFUSED (owner, 2026-08-08)", 
   });
 
   it("changes NOTHING on the Post path, which never had the step", () => {
-    expect(stepsForPath("post", LITE)).toEqual(stepsForPath("post", MANY));
+    expect(stepsForPath("post", NO_EDITING)).toEqual(stepsForPath("post", MANY));
   });
 
-  it("every step LITE walks can still be advanced from a default state", () => {
+  it("every step this flow walks can still be advanced from a default state", () => {
     // The dead-step failure, asserted from the other side: with `assets` gone,
-    // nothing in LITE's flow blocks on the editor toggle/tray pairing.
+    // nothing in the flow blocks on the editor toggle/tray pairing.
     const ready: ComposerState = {
       campaignId: "c1",
       videoId: "v1",
@@ -638,8 +651,92 @@ describe("⛳ LITE'S EDITING STEP IS OMITTED, NOT REFUSED (owner, 2026-08-08)", 
       // production — it is the second thing that step now checks).
       settingsGaps: [],
     };
-    for (const step of stepsForPath("plan", LITE)) {
+    for (const step of stepsForPath("plan", NO_EDITING)) {
       expect(canAdvance(step, ready), `${step} must not block`).toBe(true);
     }
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════════════════
+describe("⛳ LITE KEEPS THE ASSETS STEP AND CAN WALK PAST IT (owner, 2026-08-15)", () => {
+  /**
+   * *"make sure lite auto-editing in any of the flows is greyed out and shows
+   * that they need to upgrade and allows them to skip it"* — the REVERSAL of the
+   * 2026-08-08 omission that the block above used to assert for LITE.
+   *
+   * The composer reads `getPlanStatus().editingAvailable`, which is
+   * `!isEditingSurfaceHiddenForPlan(plan)` over an EMPTY list
+   * (lib/editor/editing-surface.ts). So LITE's real options are these.
+   */
+  const LITE_TODAY: ComposerFlowOptions = {
+    campaignCount: 3,
+    // Sourced from the predicate rather than hardcoded `true`: if
+    // `EDITING_SURFACE_HIDDEN_PLANS` ever regrows "LITE", THIS test fails
+    // instead of quietly testing a plan shape LITE no longer has.
+    editingAvailable: !isEditingSurfaceHiddenForPlan("LITE"),
+  };
+
+  it("the step is PRESENT — no tier is short a screen any more", () => {
+    expect(LITE_TODAY.editingAvailable).toBe(true);
+    expect(stepsForPath("plan", LITE_TODAY)).toContain("assets");
+    expect(stepsForPath("plan", LITE_TODAY)).toEqual(stepsForPath("plan", MANY));
+  });
+
+  it("⛳ THE SKIP PATH: Continue works on `assets` with editing refused", () => {
+    // THE DEAD-END THIS RULES OUT, and this repo has shipped several: a control
+    // that is disabled AND blocks the next step. A refused creator cannot tick
+    // the box (it renders `disabled`) and cannot upload (the uploader stays
+    // locked on `refusal !== null`), so the pair is OFF + empty — which is the
+    // agreement `canAdvance` wants.
+    expect(
+      canAdvance("assets", {
+        campaignId: "c1",
+        videoId: null,
+        caption: "",
+        accountIds: [],
+        scheduledAt: "",
+        autoEdit: false,
+        assetCount: 0,
+        settingsGaps: [],
+      }),
+    ).toBe(true);
+  });
+
+  it("and NOTHING else in LITE's Plan flow blocks either", () => {
+    const ready: ComposerState = {
+      campaignId: "c1",
+      videoId: "v1",
+      caption: "hi",
+      accountIds: ["a1"],
+      scheduledAt: "2026-09-01T10:00",
+      autoEdit: false,
+      assetCount: 0,
+      settingsGaps: [],
+    };
+    for (const step of stepsForPath("plan", LITE_TODAY)) {
+      expect(canAdvance(step, ready), `${step} must not block`).toBe(true);
+    }
+  });
+
+  it("the step machine is UNCHANGED — only who reaches it moved", () => {
+    // The pairing still blocks when it genuinely disagrees. Reinstating the step
+    // must not have softened the rule for the tiers that CAN edit.
+    const base = {
+      campaignId: "c1",
+      videoId: null,
+      caption: "",
+      accountIds: [],
+      scheduledAt: "",
+      settingsGaps: [],
+    };
+    expect(canAdvance("assets", { ...base, autoEdit: true, assetCount: 0 })).toBe(
+      false,
+    );
+    expect(canAdvance("assets", { ...base, autoEdit: false, assetCount: 2 })).toBe(
+      false,
+    );
+    expect(canAdvance("assets", { ...base, autoEdit: true, assetCount: 2 })).toBe(
+      true,
+    );
   });
 });

@@ -67,18 +67,27 @@ export function InspirationCreatorsPage() {
   // Shared niche selection — drives all three discovery sections at once.
   const [selectedNiche, setSelectedNiche] = useState<string | null>(null);
 
-  // Fetch plan status to decide gating. `proFeaturesAvailable` is the server's
-  // own isProTierFeatureEligible answer — a trial-funded account is EXCLUDED
-  // (the research agent is not one of the trial's three capabilities), while a
-  // genuinely paying PRO/MAX/ADMIN account is included. `isMax` is deliberately
-  // NOT read: nothing on this page is Max-only.
+  // Fetch plan status to decide gating.
+  //
+  // ⚠️ 2026-08-15 — `softwareFeaturesAvailable`, NOT `proFeaturesAvailable`.
+  // The owner named this page first: *"make sure the lite plan has the
+  // inspiration library"*. Every /api/inspiration/* route moved to
+  // `requireSoftwareFeatureUser` in the same commit, so reading the PRO field
+  // here would show a paying LITE creator a greyed upgrade wall in front of a
+  // library the server serves them.
+  //
+  // The trial exclusion is UNCHANGED: `isSoftwareFeatureEligible` is the
+  // server's own answer and still EXCLUDES a trial-funded account (the research
+  // agent is not one of the trial's three capabilities), while a genuinely
+  // paying LITE/PRO/MAX/ADMIN account is included. `isMax` is deliberately NOT
+  // read: nothing on this page is Max-only.
   useEffect(() => {
     let cancelled = false;
     fetch("/api/user/plan")
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
         if (cancelled) return;
-        const hasAccess = Boolean(data?.proFeaturesAvailable);
+        const hasAccess = Boolean(data?.softwareFeaturesAvailable);
         setPlan({ isPro: hasAccess, loaded: true });
       })
       .catch(() => {

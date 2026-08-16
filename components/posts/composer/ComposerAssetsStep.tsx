@@ -252,11 +252,16 @@ export function assetsStepRefusal(input: {
   // second, silent copy of this switch that a copy edit could break.
   switch (readiness.blockers[0]) {
     case "PLAN_NOT_ELIGIBLE":
+      // ⚠️ THE DETAIL NAMES THE REAL REASON — CREDITS — AND THE NUMBER IS READ
+      // FROM THE GATE, never typed in. `EDIT` is 4 credits today
+      // (lib/credits/rates.ts) and a hardcoded "4" here would go stale silently
+      // the first time that table moves. The "you can still plan this post"
+      // half is the SKIP reassurance and must survive any copy edit: the
+      // 2026-08-15 ruling is that this flow stays finishable without editing.
       return {
         reason: "PLAN_NOT_ELIGIBLE",
         title: "Editing requests are on Pro and Max",
-        detail:
-          "You can still plan this post. Upgrade if you want an editor to cut it for you.",
+        detail: `Having an editor cut this costs ${input.gate.requiredCredits} credits, and your plan doesn't include credits. You can still plan this post — leave editing off and carry on.`,
       };
     case "TRIAL_EDIT_LIMIT":
       // ⚠️ NOT A CREDIT SENTENCE. The thing that unblocks a trialing creator
@@ -406,65 +411,105 @@ export function ComposerAssetsStep({
           It is NOT gated on `assets.length` (the 2026-08-08 inversion) and it
           is NOT gated on the toggle's own value.
 
-          It IS hidden while the step is REFUSING, and that guard is kept on its
-          original merit: opting into a paid editor job on a request that can
-          never be sent (wrong plan, no credits, no reference video) is consent
-          collected for nothing. The refusal panel above already says why.
+          ⚠️ IT USED TO BE HIDDEN WHILE THE STEP WAS REFUSING. OVERRIDDEN BY THE
+          OWNER, 2026-08-15: *"make sure lite auto-editing in any of the flows is
+          greyed out and shows that they need to upgrade and allows them to skip
+          it"*. The superseded argument is kept because it was not silly:
+
+            > "opting into a paid editor job on a request that can never be sent
+            > (wrong plan, no credits, no reference video) is consent collected
+            > for nothing."
+
+          True, and the disabled control collects no consent either — it cannot
+          be ticked. What hiding it also did was delete the only place a LITE
+          creator would ever learn the feature exists and how to get it. So:
+          RENDERED ALWAYS; DISABLED and UNCHECKED while refusing, with the
+          refusal panel above carrying the reason and the upgrade action, and a
+          one-line "you can still finish without it" under the control itself.
+
+          `canUpload` still requires `refusal === null`: the UPLOADER stays
+          locked. Only the toggle became visible-but-disabled.
 
           THE PRICE AND THE PROMISE ARE ON THE CONTROL ITSELF, because this is
           the moment the creator decides whether credits are spent at all — and
           a cost disclosed after the decision is not a disclosure. */}
-      {refusal === null && (
-        <div className="rounded-xl border border-themed px-4 py-3">
-          <label className="flex cursor-pointer items-start gap-3">
-            <input
-              type="checkbox"
-              checked={autoEdit}
-              onChange={(e) => onToggleAutoEdit(e.target.checked)}
-              className="mt-0.5 h-4 w-4 shrink-0 cursor-pointer accent-[var(--color-primary)]"
-            />
-            <span className="min-w-0">
-              <span className="flex items-center gap-1.5 text-sm font-medium text-themed">
-                <Scissors className="h-3.5 w-3.5" aria-hidden />
-                Have an editor edit this for me
-              </span>
-              <span className="mt-1 block text-control text-themed-muted">
-                Turn this on to hand your raw clips, photos and sound to
-                Ripple&apos;s editors. They cut it and the finished video comes
-                back onto this post.
-              </span>
-              {/* Owner: "mention that the editor will get the video to you
+      <div
+        data-testid="composer-auto-edit-block"
+        className="rounded-xl border border-themed px-4 py-3"
+      >
+        <label
+          className={`flex items-start gap-3 ${
+            refusal === null ? "cursor-pointer" : "cursor-not-allowed"
+          }`}
+        >
+          <input
+            type="checkbox"
+            data-testid="composer-auto-edit-toggle"
+            disabled={refusal !== null}
+            // Unchecked whenever it is refusing: a ticked-but-dead box reads
+            // as "this is on" for a job that can never be sent.
+            checked={refusal === null && autoEdit}
+            onChange={(e) => onToggleAutoEdit(e.target.checked)}
+            className="mt-0.5 h-4 w-4 shrink-0 cursor-pointer accent-[var(--color-primary)] disabled:cursor-not-allowed disabled:opacity-50"
+          />
+          <span className="min-w-0">
+            <span className="flex items-center gap-1.5 text-sm font-medium text-themed">
+              <Scissors className="h-3.5 w-3.5" aria-hidden />
+              Have an editor edit this for me
+            </span>
+            <span className="mt-1 block text-control text-themed-muted">
+              Turn this on to hand your raw clips, photos and sound to
+              Ripple&apos;s editors. They cut it and the finished video comes
+              back onto this post.
+            </span>
+            {/* Owner: "mention that the editor will get the video to you
                   within 24 hours after an editor has taken your job request".
                   DERIVED from the delivery window that is actually enforced —
                   see lib/editor/windows.ts. */}
-              <span className="mt-1 block text-control text-themed-dim">
-                {EDITOR_DELIVERY_PROMISE}
-              </span>
-              {/* ⚠️ Q8 — THE CREDIT SENTENCES ARE METERED-PLANS-ONLY, INCLUDING
+            <span className="mt-1 block text-control text-themed-dim">
+              {EDITOR_DELIVERY_PROMISE}
+            </span>
+            {/* ⚠️ Q8 — THE CREDIT SENTENCES ARE METERED-PLANS-ONLY, INCLUDING
                   THE REFUND ONE. "Your credits come back" is a statement ABOUT
                   CREDITS, and a plan outside the credit system must never be
                   shown one: they are not at a zero balance, they are not
                   metered at all. The delivery promise above is true for
                   everyone and is stated for everyone. */}
-              {gate?.creditMetered && (
-                <span className="mt-1 block text-control text-themed-dim">
-                  Costs {gate.requiredCredits} credit
-                  {gate.requiredCredits === 1 ? "" : "s"} when the post is
-                  scheduled. Nothing is charged while this is off, and planning
-                  the post itself is free. {EDITOR_CLAIM_WINDOW_NOTE}
-                </span>
-              )}
-              {/* A toggle whose OFF state is unexplained reads as broken. */}
-              {!autoEdit && (
+            {gate?.creditMetered && (
+              <span className="mt-1 block text-control text-themed-dim">
+                Costs {gate.requiredCredits} credit
+                {gate.requiredCredits === 1 ? "" : "s"} when the post is
+                scheduled. Nothing is charged while this is off, and planning
+                the post itself is free. {EDITOR_CLAIM_WINDOW_NOTE}
+              </span>
+            )}
+            {/* WHY IT IS GREYED OUT, AT THE CONTROL THAT IS GREYED OUT, and
+                  in the same breath the way past it. The refusal panel above
+                  carries the full reason and the upgrade button; this line
+                  exists so the disabled box is never unexplained and so the
+                  creator knows the step is skippable. Never a tooltip — a
+                  hover-only explanation does not exist on a phone. */}
+            {refusal !== null ? (
+              <span
+                data-testid="assets-auto-edit-locked"
+                className="mt-1 block text-control text-themed-muted"
+              >
+                {refusal.reason === "NO_REFERENCE_VIDEO"
+                  ? "Pick a reference video first, then you can turn this on. You can also carry on without an editor."
+                  : "Not included in your plan yet, so this stays off. You can still finish this post without an editor — just press Continue."}
+              </span>
+            ) : (
+              /* A toggle whose OFF state is unexplained reads as broken. */
+              !autoEdit && (
                 <span className="mt-1 block text-control text-themed-dim">
                   Leave it off and no editor is involved: you post the video
                   yourself, and there is nothing to upload here.
                 </span>
-              )}
-            </span>
-          </label>
-        </div>
-      )}
+              )
+            )}
+          </span>
+        </label>
+      </div>
 
       {/* ── ② THE BRIEF (owner, 2026-08-08: "allow a place for notes/directions
           along with material upload") ──────────────────────────────────────
