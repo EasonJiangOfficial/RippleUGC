@@ -144,22 +144,19 @@ const SETTLEABLE_POST_STATUSES = new Set<string>([
 ]);
 
 /**
- * Platforms where the id embedded in a public permalink is BYTE-IDENTICAL to
- * the `platformPostId` the feed sync writes — the only ones it is safe to mint
- * a `PlatformPost` from.
+ * Platforms the writeback may mint a `PlatformPost` for.
  *
- * ⛔ INSTAGRAM IS ABSENT AND MUST STAY ABSENT. An instagram.com URL carries the
- * SHORTCODE (`/reel/DAbC-1xyz/`); `lib/sync/instagram-sync.ts` writes the Graph
- * API's NUMERIC media id (`18354684430209500`). They are different strings for
- * the same post, and `PlatformPost` is unique on
- * `(connectedAccountId, platformPostId)` — so minting from a shortcode would
- * create a row the IG sync can never match, and the sync would then mint a
- * SECOND row for the same video. Two rows, both counted: the post's views and
- * its EARNINGS would be double-counted, permanently, with no way to tell which
- * row is real. Not minting costs the publish-time link; minting wrong costs
- * money. See this module's `settleStaffPublishedPost` for what IG does get.
+ * Instagram is included so a staff-published IG post is tracked. Staff paste
+ * a permalink SHORTCODE; `trackPublishedPost` also stores `permalinkUrl`,
+ * the join partner analytics and later IG sync already keep. Excluding IG
+ * left staff-published Reels with zero views and zero earnings.
  */
-const MINTABLE_PLATFORMS = new Set<string>(["TIKTOK", "YOUTUBE", "FACEBOOK"]);
+const MINTABLE_PLATFORMS = new Set<string>([
+  "TIKTOK",
+  "YOUTUBE",
+  "FACEBOOK",
+  "INSTAGRAM",
+]);
 
 // ─── "post_link" — the published signal AND the URL source ─────────────────
 //
@@ -248,7 +245,8 @@ export function parseStaffPostUrls(raw: string): ParsedStaffPostUrl[] {
       out.push({
         url: trimmed,
         platform: "INSTAGRAM",
-        // A SHORTCODE, not the Graph numeric media id — see MINTABLE_PLATFORMS.
+        // Shortcode from the public URL. Minted as platformPostId together
+        // with permalinkUrl so staff-published IG is tracked.
         platformPostId: shortcode ?? null,
         username: null,
       });
@@ -346,10 +344,9 @@ export interface WritebackRejection {
 }
 
 /**
- * A SETTLED target on a MINTABLE platform (TikTok/YouTube/Facebook) that
- * still ended up with no `PlatformPost` — no matching `post_link`, or the
- * mint threw. Never populated for Instagram: that gap is deliberate (see
- * `MINTABLE_PLATFORMS`), not a leak, so it is not alert-worthy.
+ * A SETTLED target on a MINTABLE platform (TikTok/YouTube/Facebook/Instagram)
+ * that still ended up with no `PlatformPost` — no matching `post_link`, or
+ * the mint threw.
  */
 export interface WritebackUntrackedPublish {
   readonly postId: string;
@@ -658,8 +655,9 @@ async function settleOneStaffPublishedPost(
         //     `providerPostId: { not: null }`, so a NULL keeps every row this
         //     sweep settles OUT of the one operator tool that would otherwise
         //     mint a PlatformPost straight from `PostTarget.platformPostId` —
-        //     which for Instagram is a SHORTCODE, i.e. exactly the double-count
-        //     MINTABLE_PLATFORMS exists to prevent.
+        //     which for Instagram is a SHORTCODE. Writeback mints IG itself
+        //     (see MINTABLE_PLATFORMS); the backfill script must not mint a
+        //     second row from this same shortcode.
         ...(url?.platformPostId ? { platformPostId: url.platformPostId } : {}),
       },
     });
@@ -682,11 +680,10 @@ async function settleOneStaffPublishedPost(
     };
   }
 
-  // ── 2. Tracking. Only where the id provably matches the feed sync's key. ──
-  // Every claimed target lands in exactly one bucket: minted, deliberately
-  // excluded (Instagram — not a leak, see MINTABLE_PLATFORMS), or untracked
-  // ON A PLATFORM THAT SHOULD HAVE BEEN TRACKED — the real gap audit 2.5
-  // flags: the post is PUBLISHED and indistinguishable from a tracked one.
+  // ── 2. Tracking. Mint on every MINTABLE platform, including Instagram. ──
+  // Every claimed target lands in exactly one bucket: minted, not mintable
+  // (unknown platform), or untracked ON A PLATFORM THAT SHOULD HAVE BEEN
+  // TRACKED — the real gap audit 2.5 flags.
   let minted = 0;
   const excludedPlatforms = new Set<string>();
   const untracked: { platform: string; reason: string }[] = [];
@@ -896,8 +893,8 @@ const UNTRACKED_CHECK_LIMIT = 500;
  * This function re-derives the TRUE, CUMULATIVE state on EVERY call,
  * independent of anything any particular tick scanned or settled: every
  * `PostTarget` that is PUBLISHED, on a MINTABLE platform (TikTok/YouTube/
- * Facebook — Instagram's exclusion is structural here, via the SAME
- * `MINTABLE_PLATFORMS` set the mint loop uses, not a copy that could drift),
+ * Facebook/Instagram — via the SAME `MINTABLE_PLATFORMS` set the mint
+ * loop uses, not a copy that could drift),
  * belongs to a staff-handoff post (`ScheduledPost.publishHandoff =
  * SHEET_PUBLISHED`), and STILL has no `PlatformPost`. Self-correcting in
  * BOTH directions with no extra bookkeeping: stays open for as long as any
