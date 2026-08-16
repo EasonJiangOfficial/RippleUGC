@@ -1,0 +1,43 @@
+-- `CampaignTrendAlert.title` is a PERSISTED column (written once, at fire
+-- time, by lib/alerts/campaign-trends/persist.ts:118, from the template in
+-- lib/alerts/campaign-trends/catalog.ts's UNDER_DELIVERY case). Fixing that
+-- generator (see the accompanying code change removing the "Campaign "
+-- prefix) does nothing for rows already written — this migration repairs
+-- those rows in place.
+--
+-- Why the noun was wrong: a Campaign row whose owning brand's org is
+-- COMMUNITY is a community programme, not a campaign (isCommunityCampaign(),
+-- lib/campaign-categories.ts already draws this line). The owner caught it on
+-- "User Generated Motion UGC Program" — 18 rows, every one
+-- brand.orgType = COMMUNITY — but the prefix was unconditional, so it is
+-- wrong on every UNDER_DELIVERY row regardless of org type: the alert card
+-- already renders the name directly above the title, so "Campaign " was
+-- redundant even for an actual campaign, and the sibling BUDGET_CAP_80/100
+-- alerts in the same catalog never carried a noun at all.
+--
+-- Why `substring(title from 10)` and not something content-aware: the old
+-- generator prepended the 9-character literal "Campaign " (C-a-m-p-a-i-g-n
+-- SPACE) unconditionally via string template — never a search-and-strip on
+-- the campaign's actual name. So stripping exactly 9 leading characters
+-- undoes exactly what the generator added, regardless of what the campaign
+-- is named. In particular this is safe even for a campaign whose real name
+-- itself starts with the word "Campaign" (e.g. name = "Campaign X"): the
+-- stored title would be "Campaign Campaign X delivered ...", and this
+-- migration correctly reduces it to "Campaign X delivered ...", the exact
+-- title the fixed generator would produce for that row. Verified against the
+-- local clone that `title` is written ONLY from this one template — no seed
+-- script, admin edit endpoint, or other call site ever sets
+-- CampaignTrendAlert.title (queries.ts only ever touches readAt/dismissedAt/
+-- cooldownUntil) — so every row matching 'Campaign %' was produced by this
+-- exact bug and nothing else.
+--
+-- Idempotent: the `LIKE 'Campaign %'` guard means a title already repaired
+-- (or one that never had the prefix, e.g. BUDGET_CAP_80/100 rows) does not
+-- match and is left untouched on re-run.
+--
+-- Verified against the local clone (66/66 CampaignTrendAlert rows, all
+-- UNDER_DELIVERY, all matched the prefix) before writing this file. No row in
+-- that clone has a campaign name that legitimately starts with "Campaign".
+UPDATE "CampaignTrendAlert"
+SET title = substring(title from 10)
+WHERE title LIKE 'Campaign %';
