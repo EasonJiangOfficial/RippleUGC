@@ -50,7 +50,7 @@ export function CreatorStepMediaBlock({ media }: { media: CreatorStepMedia }) {
           controls
           preload="metadata"
           playsInline
-          className="aspect-video w-full bg-black"
+          className="aspect-video w-full bg-[var(--surface)]"
         />
       )}
 
