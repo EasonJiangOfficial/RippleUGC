@@ -264,6 +264,19 @@ describe("the trial gains nothing from LITE's widened access", () => {
   const TRIAL_FUNDED = {
     // Registration writes MAX for every signup, so an active trial resolves to
     // MAX — this is the exact shape that made the VA incident possible.
+    //
+    // ⚠️ THIS FIXTURE IS SHAPED BY `isTrialFunded` (lib/trial-gate.ts), WHICH
+    // IS NOT OWNED BY THIS UNIT. It currently keys on "no real subscription AND
+    // `trialEndsAt` in the future". If the trial is re-defined as N free posts
+    // with NO time limit, `isTrialFunded` stops keying on a date and THIS
+    // FIXTURE STOPS DESCRIBING A TRIAL — the assertions below would then pass
+    // vacuously, which is the worst outcome available: a green test that no
+    // longer proves the trial is excluded. Re-shape it to whatever the new
+    // predicate reads; do NOT relax the assertions.
+    //
+    // Nothing in the LITE unlock reads a trial date directly. Both
+    // `isSoftwareFeatureEligible` and `requireSoftwareFeatureUser` delegate to
+    // `isTrialFunded`, so they inherit any redefinition automatically.
     plan: "MAX" as const,
     trialEndsAt: new Date(Date.now() + 3 * 24 * 60 * 60 * 1000),
     stripeSubscriptionId: null,
