@@ -98,15 +98,15 @@ const POST_ROW = {
   targets: [{ connectedAccount: { platform: "TIKTOK", username: "tt" } }],
 };
 
-/** Full-sheet header. Identity now reads A:Q so a leftover creator_email column cannot shift post_id. */
+/** Full-sheet header. Identity now reads A:R so leftover/duplicate creator_email cannot shift post_id. */
 const IDENTITY_HEADER = [...HANDOFF_SHEET_HEADER_ROW];
 
-/** One full row for the A:Q identity read. */
+/** One full row for the A:R identity read. */
 function identityRow(postId: string, scheduledAt: Date | string): string[] {
   return fullRow(postId, scheduledAt);
 }
 
-/** A full A:Q row, in {@link HANDOFF_SHEET_HEADER_ROW} order. */
+/** A full A:R row, in {@link HANDOFF_SHEET_HEADER_ROW} order. */
 function fullRow(postId: string, scheduledAt: Date | string): string[] {
   const at = scheduledAt instanceof Date ? scheduledAt : new Date(scheduledAt);
   const { postDate, postTimeEt } = utcToEtCells(at);
