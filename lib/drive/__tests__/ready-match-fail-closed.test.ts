@@ -53,6 +53,7 @@ const ROW = {
   creativePhase: "EDITING",
   editorState: "IN_PROGRESS",
   hashtags: null as string | null,
+  description: "script caption — day 3 hook" as string | null,
   // Break/net-time accumulators — non-null with default 0 in the schema, so a
   // locked re-read always sees numbers. The attach finishes this IN_PROGRESS
   // round, so it accounts them onto the CAS write.
@@ -205,15 +206,16 @@ describe("match-first attaches the RIGHT row with the exact VA-queue state", () 
       editDoneAt: NOW,
       filledFromDriveAt: NOW,
       hashtags: "#brand #ad", // row hashtags null → campaign default
+      // Filename mode keeps the script caption (RUGC filename is not a caption).
+      description: "script caption — day 3 hook",
       // The attach IS the finishing act for this IN_PROGRESS row, so it merges
       // the round's break accounting. No editStartedAt and no breaks → 0 net.
       editNetMs: 0,
       editBreakCount: 0,
     });
-    // Rail B9 + caption rule: toEqual above already proves NO scheduledAt,
-    // NO publishJobId, NO description key sneaks into the attach write.
+    // Rail B9: toEqual above already proves NO scheduledAt / publishJobId.
     expect(Object.keys(cas.data)).not.toContain("scheduledAt");
-    expect(Object.keys(cas.data)).not.toContain("description");
+    expect(Object.keys(cas.data)).not.toContain("publishJobId");
 
     expect(mocks.tx.postTarget.createMany).toHaveBeenCalledWith({
       data: [
@@ -240,6 +242,17 @@ describe("match-first attaches the RIGHT row with the exact VA-queue state", () 
     expect(
       mocks.tx.scheduledPost.updateMany.mock.calls[0][0].data.hashtags,
     ).toBe("#rowtag");
+  });
+
+  it("custom caption mode writes the saved folder caption", async () => {
+    await importUltraReadyFile({
+      ...INPUT,
+      captionMode: "custom",
+      customCaption: "Same caption for all",
+    });
+    expect(
+      mocks.tx.scheduledPost.updateMany.mock.calls[0][0].data.description,
+    ).toBe("Same caption for all");
   });
 
   it("REQUEST_REVISION re-export: a videoless PENDING_APPROVAL row re-attaches", async () => {

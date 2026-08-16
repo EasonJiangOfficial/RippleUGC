@@ -95,13 +95,17 @@ import {
 } from "@/lib/editor/raw-footage-signal";
 import {
   claimMatchingOpenSlot,
-  resolveFillCaption,
   resolveFillHashtags,
   resolveFillSchedule,
   rollbackSlotClaimArgs,
   type SlotCandidate,
   type SlotFillStore,
 } from "@/lib/drive/slot-fill";
+import {
+  resolveDriveAutoCaption,
+  resolveDriveIngestCaption,
+  stripDriveFilenameExtension,
+} from "@/lib/drive/auto-caption";
 import { isDriveFileDedupeViolation } from "@/lib/drive/ready-import";
 import { importUltraReadyFile, type UltraReadyImportResult } from "@/lib/drive/ready-attach";
 import { recoverFromReadyImportThrow } from "@/lib/ultra/ready-import-recovery";
@@ -5022,8 +5026,14 @@ async function processDriveWatchFolder(
         continue;
       }
 
-      // Build caption from filename (without extension)
-      const filenameWithoutExt = file.name.replace(/\.[^/.]+$/, "");
+      // Caption: filename (default) or the folder's one shared caption.
+      // Empty custom never becomes a blank post (falls back to the file name).
+      const filenameWithoutExt = stripDriveFilenameExtension(file.name);
+      const autoCaption = resolveDriveAutoCaption({
+        mode: folder.captionMode,
+        customCaption: folder.customCaption,
+        fileName: file.name,
+      }).caption;
 
       // Auto Feedback: an auto-imported drive-watch post into a brand-managed
       // campaign whose brand force-enabled approval is HELD at PENDING_APPROVAL
@@ -5087,6 +5097,8 @@ async function processDriveWatchFolder(
             creatorUserId: folder.userId,
             campaignId: folder.campaignId,
             campaignDefaultHashtags: folder.campaign.defaultHashtags,
+            captionMode: folder.captionMode,
+            customCaption: folder.customCaption,
             targetSeeds: ultraSeeds,
             now,
           });
@@ -5144,10 +5156,10 @@ async function processDriveWatchFolder(
         videoId: video.id,
         storagePath,
         fileName: file.name,
-        filenameCaption: filenameWithoutExt,
         // No `needsApproval` / `status`: a fill derives both from the row it
         // claims, because that row may carry the creator's own hold. The
         // folder-level pair above still governs the NEW-ROW path below.
+        // Caption comes from fileName + folder.captionMode inside the fill.
         targetSeeds,
         now,
         lastScheduledAt,
@@ -5288,7 +5300,7 @@ async function processDriveWatchFolder(
                     userId: folder.userId,
                     campaignId: folder.campaignId,
                     videoId: video.id,
-                    description: filenameWithoutExt,
+                    description: autoCaption,
                     hashtags: folder.campaign.defaultHashtags,
                     scheduledAt: scheduleTime,
                     status,
@@ -5612,7 +5624,6 @@ async function fillPlannedSlot(args: {
   storagePath: string;
   /** Raw Drive file name (with extension) — the matching key. */
   fileName: string;
-  filenameCaption: string;
   /**
    * ⛳ NO `needsApproval` / `status` HERE, DELIBERATELY. Both used to be passed
    * in from the folder-level answer the new-row path uses, and that is the bug
@@ -5620,6 +5631,7 @@ async function fillPlannedSlot(args: {
    * carry its own `creatorRequireApproval`. Derived per row below, from the
    * claimed candidate, so the two answers cannot drift.
    */
+  /** Caption is resolved from fileName + folder.captionMode, not a precomputed string. */
   targetSeeds: DriveTargetSeed[];
   now: Date;
   lastScheduledAt: Date;
@@ -5742,8 +5754,14 @@ async function fillPlannedSlot(args: {
       const rowWrite = await tx.scheduledPost.updateMany({
         where: { id: claimed.id, videoId: args.videoId, status: "SCHEDULED" },
         data: {
-          // Row caption wins; Drive filename only fills an empty caption.
-          description: resolveFillCaption(claimed.description, args.filenameCaption),
+          // Same helper as new-row ingest. Custom mode overwrites the
+          // planned caption; filename mode keeps a non-blank planned caption.
+          description: resolveDriveIngestCaption({
+            mode: folder.captionMode,
+            customCaption: folder.customCaption,
+            fileName: args.fileName,
+            existingCaption: claimed.description,
+          }),
           // Row hashtags win; campaign defaults are the fallback (new-row parity).
           hashtags: resolveFillHashtags(
             claimed.hashtags,

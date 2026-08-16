@@ -23,6 +23,13 @@ import {
   type DriveFolderCheck,
 } from "@/lib/drive/watch-folder-validation";
 import { resolvePostToAccountIds } from "@/lib/drive/post-to-account-ids";
+import {
+  DRIVE_CAPTION_MAX_LENGTH,
+  DRIVE_CAPTION_MODE_CUSTOM,
+  DRIVE_CAPTION_MODE_FILENAME,
+  driveCustomCaptionSaveError,
+  normalizeDriveCaptionMode,
+} from "@/lib/drive/auto-caption";
 import { z } from "zod";
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
@@ -87,6 +94,8 @@ function sanitizeWatchFolder(wf: {
   tiktokIsBrandOrganic: boolean;
   tiktokIsBrandedContent: boolean;
   igTrialReelType: string | null;
+  captionMode?: string | null;
+  customCaption?: string | null;
   createdAt: Date;
   updatedAt: Date;
 }) {
@@ -122,6 +131,8 @@ function sanitizeWatchFolder(wf: {
     tiktokIsBrandOrganic: wf.tiktokIsBrandOrganic,
     tiktokIsBrandedContent: wf.tiktokIsBrandedContent,
     igTrialReelType: wf.igTrialReelType,
+    captionMode: normalizeDriveCaptionMode(wf.captionMode),
+    customCaption: wf.customCaption ?? null,
     createdAt: wf.createdAt,
     updatedAt: wf.updatedAt,
   };
@@ -239,6 +250,13 @@ const instagramDefaultsSchema = z.object({
   igTrialReelType: z.enum(["manual", "performance"]).nullable().optional(),
 });
 
+const captionSettingsSchema = z.object({
+  captionMode: z
+    .enum([DRIVE_CAPTION_MODE_FILENAME, DRIVE_CAPTION_MODE_CUSTOM])
+    .optional(),
+  customCaption: z.string().max(DRIVE_CAPTION_MAX_LENGTH).nullable().optional(),
+});
+
 // DRIVE_FOLDER_ID (Drive `q=` charset pin) and FOLDER_NAME (blank-name guard)
 // are imported from lib/drive/watch-folder-validation.ts — see the top-of-file
 // import. Shared with the editor/admin route so both enforce the same pins.
@@ -266,7 +284,8 @@ const createSchema = z.object({
 })
   .merge(youtubeDefaultsSchema)
   .merge(tiktokDefaultsSchema)
-  .merge(instagramDefaultsSchema);
+  .merge(instagramDefaultsSchema)
+  .merge(captionSettingsSchema);
 
 export async function POST(
   req: NextRequest,
@@ -305,6 +324,17 @@ export async function POST(
     );
   }
 
+  const captionSaveError = driveCustomCaptionSaveError(
+    parsed.data.captionMode,
+    parsed.data.customCaption,
+  );
+  if (captionSaveError) {
+    return NextResponse.json(
+      { error: captionSaveError, code: "invalid_input" },
+      { status: 400 },
+    );
+  }
+
   const {
     folderId, folderName, scheduleInterval, scheduleStartTime, customTimes,
     timezone,
@@ -314,6 +344,7 @@ export async function POST(
     tiktokPrivacyLevel, tiktokAllowComment, tiktokAllowDuet, tiktokAllowStitch,
     tiktokIsBrandOrganic, tiktokIsBrandedContent,
     igTrialReelType,
+    captionMode, customCaption,
   } = parsed.data;
 
   // #SEC-1 (cross-tenant publish): every id in postToAccountIds MUST belong to
@@ -358,6 +389,10 @@ export async function POST(
     ...(tiktokIsBrandOrganic !== undefined ? { tiktokIsBrandOrganic } : {}),
     ...(tiktokIsBrandedContent !== undefined ? { tiktokIsBrandedContent } : {}),
     ...(igTrialReelType !== undefined ? { igTrialReelType } : {}),
+    ...(captionMode !== undefined ? { captionMode } : {}),
+    ...(customCaption !== undefined
+      ? { customCaption: customCaption === null ? null : customCaption.trim() }
+      : {}),
   };
 
   // ULTRA two-folder fields (only include if provided — additive).
@@ -538,6 +573,10 @@ const patchSchema = z.object({
   tiktokIsBrandedContent: z.boolean().optional(),
   // Instagram Trial Reel default (null clears it → normal reels)
   igTrialReelType: z.enum(["manual", "performance"]).nullable().optional(),
+  captionMode: z
+    .enum([DRIVE_CAPTION_MODE_FILENAME, DRIVE_CAPTION_MODE_CUSTOM])
+    .optional(),
+  customCaption: z.string().max(DRIVE_CAPTION_MAX_LENGTH).nullable().optional(),
 });
 
 // ─── PATCH refusal vocabulary + logging ───────────────────────────────────────
@@ -696,6 +735,29 @@ export async function PATCH(
     });
   }
 
+  if (
+    parsed.data.captionMode !== undefined ||
+    parsed.data.customCaption !== undefined
+  ) {
+    const captionSaveError = driveCustomCaptionSaveError(
+      parsed.data.captionMode ?? existing.captionMode,
+      parsed.data.customCaption !== undefined
+        ? parsed.data.customCaption
+        : existing.customCaption,
+    );
+    if (captionSaveError) {
+      return refusePatch({
+        campaignId: id,
+        userId,
+        status: 400,
+        code: PATCH_REFUSAL_CODES.invalidInput,
+        reason: "empty_custom_caption",
+        body: { error: captionSaveError },
+        fields: submittedFields,
+      });
+    }
+  }
+
   // BOUNDARY (2026-07-11 alert-storm incident): the OAuth callback creates a
   // stub row (folderId: "", isActive: false) before a folder is picked (see
   // app/api/oauth/google-drive/callback/route.ts). This PATCH endpoint
@@ -800,6 +862,9 @@ export async function PATCH(
 
   if (customTimes !== undefined) {
     data.customTimes = customTimes ? JSON.stringify(customTimes) : null;
+  }
+  if (typeof data.customCaption === "string") {
+    data.customCaption = data.customCaption.trim();
   }
 
   // R2 (raw-guard): reject a config whose EFFECTIVE (post-merge) READY folder

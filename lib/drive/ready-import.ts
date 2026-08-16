@@ -180,6 +180,7 @@ export interface ScriptRowCandidate {
   readonly creativePhase: string;
   readonly editorState: string;
   readonly hashtags: string | null;
+  readonly description?: string | null;
 }
 
 export type ReadyHoldReason =
@@ -298,6 +299,8 @@ export interface AttachCasInput {
   readonly now: Date;
   /** Pre-resolved via resolveFillHashtags(row.hashtags, campaign defaults). */
   readonly hashtags: string | null;
+  /** Pre-resolved via resolveDriveIngestCaption — never blank. */
+  readonly description: string;
   /**
    * FINISH accounting to merge (pre-state was mid-edit) → stamps editDoneAt=now
    * plus the accumulated net/break totals. `null` when the row is ALREADY
@@ -339,6 +342,7 @@ export interface AttachCasArgs {
     readonly editDoneAt?: Date;
     readonly filledFromDriveAt: Date;
     readonly hashtags: string | null;
+    readonly description: string;
     /** Accumulated net-ms — merged ONLY on the accounting path. */
     readonly editNetMs?: number;
     /** Accumulated break count — merged ONLY on the accounting path. */
@@ -349,9 +353,9 @@ export interface AttachCasArgs {
 /**
  * updateMany args for the atomic attach claim: exactly the state the VA
  * approval queue (lib/va/approval-queue.ts) and Inc-3 dispatch expect. ONE
- * guarded updateMany — never read-then-write. The row's own caption is
- * deliberately NOT touched (an Ultra caption is the reference caption stamped
- * at script-drop; a filename is never a caption). count !== 1 → the row
+ * guarded updateMany — never read-then-write. Caption comes from the same
+ * Drive ingest helper as the normal path (custom overwrites; filename mode
+ * keeps a non-blank script caption). count !== 1 → the row
  * genuinely changed underneath us (videoId set / status flipped / phase left
  * the whitelist) → the whole attach aborts and the file HOLDS. `isLate` is
  * intentionally untouched (a late row filling late is designed behavior).
@@ -376,6 +380,7 @@ export function attachCasArgs(input: AttachCasInput): AttachCasArgs {
       editorState: "DONE",
       filledFromDriveAt: input.now,
       hashtags: input.hashtags,
+      description: input.description,
       ...(input.accounting
         ? {
             editDoneAt: input.now,
