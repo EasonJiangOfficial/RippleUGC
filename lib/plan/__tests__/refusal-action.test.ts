@@ -72,6 +72,13 @@ describe("planRefusalAction · nextHref wins", () => {
       "Choose a plan",
     );
   });
+
+  it("labels /billing as Manage billing — the exit a downgrade refusal now carries", () => {
+    expect(planRefusalAction({ nextHref: "/billing" })).toEqual({
+      href: "/billing",
+      label: "Manage billing",
+    });
+  });
 });
 
 describe("planRefusalAction · a wire value is untrusted", () => {
