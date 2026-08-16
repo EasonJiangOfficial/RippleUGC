@@ -154,10 +154,14 @@ describe("landing pricing section renders all three SOLD tiers", () => {
 
 describe("THE FREE TRIAL IS ITS OWN CARD, AND IT IS NOT SEVEN DAYS", () => {
   it("renders a distinct trial card, not a line of copy above the grid", () => {
-    expect(pricingSection).toContain("Your first 5 videos, free");
-    expect(pricingSection).toContain("Claim your 5 free videos");
+    // 2026-08-15: the "5" is no longer hand-typed here — it's interpolated
+    // from TRIAL_FREE_POSTS (app/trial-copy.ts, itself read from
+    // lib/trial-gate.ts) so this page can't drift from the real enforced
+    // limit again. See app/__tests__/trial-copy.test.ts for the drift guard.
+    expect(pricingSection).toContain("Your first {TRIAL_FREE_POSTS} videos, free");
+    expect(pricingSection).toContain("Claim your {TRIAL_FREE_POSTS} free videos");
     // It sits BEFORE the plan grid — the end of the flow, ahead of the price.
-    expect(pricingSection.indexOf("Your first 5 videos, free")).toBeLessThan(
+    expect(pricingSection.indexOf("Your first {TRIAL_FREE_POSTS} videos, free")).toBeLessThan(
       pricingSection.indexOf("md:grid-cols-3"),
     );
   });
@@ -167,8 +171,9 @@ describe("THE FREE TRIAL IS ITS OWN CARD, AND IT IS NOT SEVEN DAYS", () => {
     expect(pricingSection).toContain(
       "He connects all your accounts on the call.",
     );
+    // Interpolated, not hand-typed — see the note above.
     expect(pricingSection).toContain(
-      "He posts 5 videos and auto-warms them up.",
+      "He posts ${TRIAL_FREE_POSTS} videos and auto-warms them up.",
     );
   });
 
@@ -196,7 +201,7 @@ describe("the flow comes first and the price comes after it", () => {
   it("orders the section: flow, then cost, then trial card, then plans", () => {
     const flow = pricingSection.indexOf("<EarningsFlow />");
     const cost = pricingSection.indexOf("And what it costs");
-    const trial = pricingSection.indexOf("Your first 5 videos, free");
+    const trial = pricingSection.indexOf("Your first {TRIAL_FREE_POSTS} videos, free");
     const cards = pricingSection.indexOf("md:grid-cols-3");
     expect(flow).toBeGreaterThan(-1);
     expect(flow).toBeLessThan(cost);

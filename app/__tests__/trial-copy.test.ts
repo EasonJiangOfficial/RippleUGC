@@ -82,7 +82,11 @@ describe("no page hardcodes a trial number that could disagree with the constant
   });
 
   it("app/page.tsx no longer claims the trial is not a countdown", () => {
-    expect(pages[0][1]).not.toMatch(/not a countdown/i);
+    // Stripped: the docblock explaining THIS fix legitimately quotes the old
+    // claim to say why it's gone (same convention as
+    // app/__tests__/landing-pricing-lite-tier.test.ts's "makes NO seven-day
+    // claim" case) — only the rendered copy must not say it.
+    expect(stripComments(pages[0][1])).not.toMatch(/not a countdown/i);
   });
 
   it("both surfaces render the shared TRIAL_LIMIT_SENTENCE (which states the first-to-hit rule)", () => {

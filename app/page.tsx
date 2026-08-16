@@ -2607,7 +2607,13 @@ export default function LandingPage() {
             <h3 className="text-heading-2 text-themed">Your first {TRIAL_FREE_POSTS} videos, free</h3>
           </div>
           <p className="mt-3 text-sm md:text-base text-themed-muted">
-            {TRIAL_LIMIT_SENTENCE} Posted and warmed up across your platforms, done for you by our partner Benson: you don&apos;t connect anything yourself.
+            {/* ⚠️ `{" "}` IS LOAD-BEARING. JSX trims a JSXText child's leading
+                whitespace per SOURCE LINE — this text starts a new line after
+                the sentence's closing `}`, so a literal space here is
+                silently eaten and the DOM reads "...comes first.Posted..."
+                with no space. Caught by screenshot review, 2026-08-15. */}
+            {TRIAL_LIMIT_SENTENCE}{" "}
+            Posted and warmed up across your platforms, done for you by our partner Benson: you don&apos;t connect anything yourself.
           </p>
           <ol className="mt-6 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
             {[
@@ -2629,7 +2635,7 @@ export default function LandingPage() {
               href="/register"
               className="inline-block bg-[var(--accent-fill)] px-8 py-3.5 text-sm font-semibold text-white transition-colors duration-state ease-state hover:bg-[var(--color-primary-hover)]"
             >
-              Claim your 5 free videos
+              Claim your {TRIAL_FREE_POSTS} free videos
             </Link>
             <p className="text-xs text-themed-dim">
               Free until the fifth video goes out. Cancel anytime.
