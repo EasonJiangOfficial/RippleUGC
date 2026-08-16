@@ -65,6 +65,7 @@ import { resolvePublishRouting } from "@/lib/plan/publish-routing";
 import { missingHandoffSheetEnvVars } from "@/lib/sheets/handoff-config";
 import { recordAlert } from "@/lib/alerts/record";
 import { ALERT_CODES, ALERT_SOURCES } from "@/lib/alerts/registry";
+import { createNotification } from "@/lib/notification-service";
 import { loadCampaignBoosted, type PublishDestination } from "./destination";
 import type { Plan } from "@prisma/client";
 import type { ScheduleIntent, ScheduleOrigin } from "./types";
@@ -1036,6 +1037,16 @@ export async function refundUnplaceableScheduledPost(
         `[scheduling] refunded ${result.refundedCredits} credit(s) for post ${postId} ` +
           `(${intent.origin}) — it was charged but reached neither the publish queue nor the Sheet`,
       );
+      createNotification({
+        userId: intent.userId,
+        type: "CREDITS_REFUNDED",
+        title: "Credits returned: post never reached a publish rail",
+        body:
+          `${result.refundedCredits} credit${result.refundedCredits === 1 ? "" : "s"} went back to ` +
+          `your balance. This post was charged and then could not be placed, so the charge was reversed.`,
+        linkUrl: `/posts/${postId}`,
+        dedupeKey: `unplaceable-refund:${postId}:${idempotencyKey}`,
+      }).catch(() => undefined);
     }
   } catch (refundErr) {
     // Loud, because the ledger and the world have now disagreed and only a
@@ -1067,6 +1078,16 @@ export async function refundUnplaceableScheduledPost(
       entityId: postId,
       context: { userId: intent.userId, origin: intent.origin, destination },
     });
+    createNotification({
+      userId: intent.userId,
+      type: "CREDITS_REFUND_FAILED",
+      title: "We couldn't return your credits",
+      body:
+        "This post was charged and never placed, and the automatic refund failed. " +
+        "We're looking at it. Reply if you do not see the credits back in a day.",
+      linkUrl: `/posts/${postId}`,
+      dedupeKey: `unplaceable-refund-failed:${postId}`,
+    }).catch(() => undefined);
   }
 }
 

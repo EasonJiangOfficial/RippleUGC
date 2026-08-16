@@ -91,6 +91,8 @@ vi.mock("@/lib/alerts/record", () => ({
   recordAlert: vi.fn(async () => {}),
   resolveAlert: vi.fn(async () => {}),
 }));
+const notify = vi.hoisted(() => ({ createNotification: vi.fn(async () => ({ ok: true })) }));
+vi.mock("@/lib/notification-service", () => notify);
 vi.mock("@/lib/alerts/unchanged-set-suppression", () => ({
   shouldSuppressUnchangedSetAlert: async () => ({ suppress: false, setFingerprint: "fp" }),
 }));
@@ -267,6 +269,12 @@ describe("a post that reaches NEITHER rail is not billed", () => {
     expect(row.publishHandoff).toBeNull();
     expect(await balance()).toBe(PRO_CREDITS);
     expect(entriesOfType("REFUND").length).toBe(1);
+    expect(notify.createNotification).toHaveBeenCalledWith(
+      expect.objectContaining({
+        userId: USER,
+        type: "CREDITS_REFUNDED",
+      }),
+    );
   });
 
   it("SHEET RAIL: a post DELETED out from under the handoff is refunded too", async () => {

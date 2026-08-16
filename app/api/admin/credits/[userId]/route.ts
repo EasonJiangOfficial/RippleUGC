@@ -46,6 +46,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { requireAdmin } from "@/lib/admin-auth";
+import { createNotification } from "@/lib/notification-service";
 import { prisma } from "@/lib/prisma";
 import { routeHandler, parseJsonBody } from "@/lib/api/json-boundary";
 import {
@@ -188,6 +189,24 @@ async function postHandler(req: NextRequest, { params }: Params) {
                 : 409,
         },
       );
+    }
+
+    if (!result.duplicate) {
+      const amt = result.entry.amountCredits.toNumber();
+      const abs = Math.abs(amt);
+      createNotification({
+        userId,
+        type: amt < 0 ? "CREDITS_REFUNDED" : "CREDITS_ADJUSTED",
+        title:
+          amt < 0
+            ? "Credits removed from your balance"
+            : "Credits added to your balance",
+        body:
+          `${abs} credit${abs === 1 ? "" : "s"} ${amt < 0 ? "were removed" : "were added"}. ` +
+          parsed.data.reason,
+        linkUrl: "/credits",
+        dedupeKey: `credit-adjustment:${result.entry.id}`,
+      }).catch(() => undefined);
     }
 
     return NextResponse.json(

@@ -24,6 +24,8 @@ const recordAlertMock = vi.hoisted(() =>
   ),
 );
 vi.mock("@/lib/alerts/record", () => ({ recordAlert: recordAlertMock }));
+const notify = vi.hoisted(() => ({ createNotification: vi.fn(async () => ({ ok: true })) }));
+vi.mock("@/lib/notification-service", () => notify);
 
 const refundCreditsMock = vi.hoisted(() => vi.fn());
 /**
@@ -121,6 +123,12 @@ describe("⛳ a refund that throws is recorded, not just printed", () => {
     // An operator needs to find the post from the alert alone.
     expect(call.entityId).toBe("post_1");
     expect(String(call.message)).toMatch(/post_1/);
+    expect(notify.createNotification).toHaveBeenCalledWith(
+      expect.objectContaining({
+        userId: "u1",
+        type: "CREDITS_REFUND_FAILED",
+      }),
+    );
   });
 
   it("never alerts on the happy path — a successful refund is not an incident", async () => {
@@ -134,5 +142,8 @@ describe("⛳ a refund that throws is recorded, not just printed", () => {
 
     await refundUnplaceableScheduledPost(intent, "post_1", "EXTERNAL_SHEET");
     expect(recordAlertMock).not.toHaveBeenCalled();
+    expect(notify.createNotification).toHaveBeenCalledWith(
+      expect.objectContaining({ type: "CREDITS_REFUNDED" }),
+    );
   });
 });

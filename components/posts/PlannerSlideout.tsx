@@ -24,6 +24,7 @@ import {
 } from "@/components/shadcn/select";
 import { Toggle } from "@/components/ui/Toggle";
 import { useToast } from "@/lib/toast-context";
+import { accountsUpdatedToast } from "@/components/posts/credits-adjustment-toast";
 import { uploadVideoFile, isUploadCancelled } from "@/lib/upload/video-upload";
 import { safeJson } from "@/lib/safe-json";
 import {
@@ -1566,7 +1567,8 @@ export function PlannerSlideout({
         const err = await res.json().catch(() => ({}));
         throw new Error(err.error ?? "Failed to update accounts");
       }
-      toast.success("Accounts updated!");
+      const body = await res.json().catch(() => ({} as { creditsAdjustment?: { charged?: number; refunded?: number } }));
+      toast.success(accountsUpdatedToast(body.creditsAdjustment));
       setIsEditingAccounts(false);
       const updated = await refetchExistingPost(existingPost.id);
       if (updated) setExistingPost(updated);

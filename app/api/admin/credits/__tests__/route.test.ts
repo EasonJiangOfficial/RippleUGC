@@ -24,6 +24,9 @@ const auth = vi.hoisted(() => ({
   userId: "admin_1" as string | null,
   forbidden: false,
 }));
+const notify = vi.hoisted(() => ({ createNotification: vi.fn(async () => ({ ok: true })) }));
+vi.mock("@/lib/notification-service", () => notify);
+
 vi.mock("@/lib/admin-auth", () => ({
   requireAdmin: vi.fn(async () => {
     if (auth.forbidden) {
@@ -140,6 +143,12 @@ describe("POST — an audited adjustment", () => {
     expect(body.entry.createdById).toBe("admin_1");
     expect(body.balanceCredits).toBe(102);
     expect(body.duplicate).toBe(false);
+    expect(notify.createNotification).toHaveBeenCalledWith(
+      expect.objectContaining({
+        userId: "u1",
+        type: "CREDITS_ADJUSTED",
+      }),
+    );
 
     const accountId = (await getOrCreateCreditAccount("u1")).id;
     // DERIVED, not the column the response happened to echo.

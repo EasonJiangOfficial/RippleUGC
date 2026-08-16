@@ -24,6 +24,8 @@
  */
 import { NextRequest, NextResponse } from "next/server";
 import { planForPriceId, stripe } from "@/lib/stripe";
+import { isCreditMeteredPlan } from "@/lib/credits/plans";
+import { notifyHeldCreditsOnUnmeteredPlan } from "@/lib/stripe/held-credits-notify";
 import { subscriptionBilledAmount } from "@/lib/stripe-billed-amount";
 import { prisma } from "@/lib/prisma";
 import { restoreCampaignsOnUpgrade } from "@/lib/campaign-archive";
@@ -283,6 +285,10 @@ async function activatePro(customerId: string, subscription: Stripe.Subscription
   // been applied, and the nightly cron re-grants the same (user, cycle)
   // idempotently anyway — so a grant failure costs a day, while failing the
   // activation costs the subscription. Alerted, never silent.
+  if (!isCreditMeteredPlan(plan)) {
+    notifyHeldCreditsOnUnmeteredPlan(user.id, plan).catch(() => undefined);
+  }
+
   try {
     await grantCreditsOnPlanActivation(user.id);
   } catch (creditErr) {
@@ -404,6 +410,8 @@ async function deactivatePro(customerId: string, subscriptionId: string) {
     console.warn(
       `[stripe/webhook] deactivatePro skipped — sub ${subscriptionId} is not the current subscription for customer ${customerId}, or the user is already on FREE/ADMIN`,
     );
+  } else {
+    notifyHeldCreditsOnUnmeteredPlan(users[0].id, "FREE").catch(() => undefined);
   }
 }
 
