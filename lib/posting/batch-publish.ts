@@ -179,6 +179,9 @@ export async function publishBatchForPost(
       : finalCaption;
     const batchResult = await publishBatchPostForMe({
       targets: claimedTargets.map((t) => t.batchTarget),
+      // Rail evidence. The rows are already in hand from the claim loop above,
+      // so proving the rail costs no extra query on the publish hot path.
+      accounts: claimedTargets.map((t) => t.account),
       caption: batchCaption,
       platformCaption: finalCaption,
       videoUrl,
