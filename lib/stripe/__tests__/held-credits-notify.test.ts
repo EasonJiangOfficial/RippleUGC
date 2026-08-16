@@ -6,7 +6,7 @@ const db = vi.hoisted(() => ({
 vi.mock("@/lib/prisma", () => ({ prisma: db }));
 
 const notify = vi.hoisted(() => ({
-  createNotification: vi.fn(async () => ({ ok: true })),
+  createNotification: vi.fn(async (_input: { body: string }) => ({ ok: true })),
 }));
 vi.mock("@/lib/notification-service", () => notify);
 
@@ -22,13 +22,13 @@ describe("notifyHeldCreditsOnUnmeteredPlan", () => {
       balanceCredits: { toNumber: () => 12 },
     });
 
-    await notifyHeldCreditsOnUnmeteredPlan("u1", "LITE");
+    await notifyHeldCreditsOnUnmeteredPlan("u1", "LITE", "sub_1");
 
     expect(notify.createNotification).toHaveBeenCalledWith(
       expect.objectContaining({
         userId: "u1",
         type: "CREDITS_HELD",
-        dedupeKey: "credits-held-unmetered:u1:LITE",
+        dedupeKey: "credits-held-unmetered:u1:LITE:sub_1",
       }),
     );
     expect(notify.createNotification.mock.calls[0][0].body).toContain("12 credits");
@@ -39,7 +39,7 @@ describe("notifyHeldCreditsOnUnmeteredPlan", () => {
       balanceCredits: { toNumber: () => 0 },
     });
 
-    await notifyHeldCreditsOnUnmeteredPlan("u1", "FREE");
+    await notifyHeldCreditsOnUnmeteredPlan("u1", "FREE", "sub_1");
     expect(notify.createNotification).not.toHaveBeenCalled();
   });
 });

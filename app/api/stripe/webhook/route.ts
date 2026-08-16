@@ -286,7 +286,9 @@ async function activatePro(customerId: string, subscription: Stripe.Subscription
   // idempotently anyway — so a grant failure costs a day, while failing the
   // activation costs the subscription. Alerted, never silent.
   if (!isCreditMeteredPlan(plan)) {
-    notifyHeldCreditsOnUnmeteredPlan(user.id, plan).catch(() => undefined);
+    notifyHeldCreditsOnUnmeteredPlan(user.id, plan, subscription.id).catch(
+      () => undefined,
+    );
   }
 
   try {
@@ -411,7 +413,9 @@ async function deactivatePro(customerId: string, subscriptionId: string) {
       `[stripe/webhook] deactivatePro skipped — sub ${subscriptionId} is not the current subscription for customer ${customerId}, or the user is already on FREE/ADMIN`,
     );
   } else {
-    notifyHeldCreditsOnUnmeteredPlan(users[0].id, "FREE").catch(() => undefined);
+    notifyHeldCreditsOnUnmeteredPlan(users[0].id, "FREE", subscriptionId).catch(
+      () => undefined,
+    );
   }
 }
 

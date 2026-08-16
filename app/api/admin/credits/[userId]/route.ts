@@ -202,8 +202,9 @@ async function postHandler(req: NextRequest, { params }: Params) {
             ? "Credits removed from your balance"
             : "Credits added to your balance",
         body:
-          `${abs} credit${abs === 1 ? "" : "s"} ${amt < 0 ? "were removed" : "were added"}. ` +
-          parsed.data.reason,
+          amt < 0
+            ? `${abs} credit${abs === 1 ? "" : "s"} were removed from your balance.`
+            : `${abs} credit${abs === 1 ? "" : "s"} were added to your balance.`,
         linkUrl: "/credits",
         dedupeKey: `credit-adjustment:${result.entry.id}`,
       }).catch(() => undefined);

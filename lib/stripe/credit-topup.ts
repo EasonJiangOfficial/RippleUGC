@@ -124,7 +124,7 @@ function notifyBuyerTopupUncredited(
     title: "We couldn't add your credits",
     body:
       `You paid for ${amount}, but we could not add them to this account. ` +
-      `We're refunding the charge. Reply if you do not see the refund in a few days.`,
+      `A human is looking at this. Reply if you need help.`,
     linkUrl: "/credits",
     dedupeKey: `credit-topup-uncredited:${sessionId}`,
   }).catch(() => undefined);

@@ -29,9 +29,9 @@ const mockRecordAlert = vi.fn(async (..._a: unknown[]) => {});
 vi.mock("@/lib/alerts/record", () => ({
   recordAlert: (...args: unknown[]) => mockRecordAlert(...args),
 }));
-const mockCreateNotification = vi.fn(async () => ({ ok: true }));
+const mockCreateNotification = vi.fn(async (_input: unknown) => ({ ok: true }));
 vi.mock("@/lib/notification-service", () => ({
-  createNotification: (...args: unknown[]) => mockCreateNotification(...args),
+  createNotification: (input: unknown) => mockCreateNotification(input),
 }));
 
 import { createFakePrisma } from "@/lib/credits/__tests__/fake-prisma";

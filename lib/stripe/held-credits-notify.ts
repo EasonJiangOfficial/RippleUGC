@@ -12,6 +12,8 @@ import { createNotification } from "@/lib/notification-service";
 export async function notifyHeldCreditsOnUnmeteredPlan(
   userId: string,
   plan: string,
+  /** Subscription id (or another one-cycle key). Same sub must not re-notify. */
+  cycleKey: string,
 ): Promise<void> {
   const account = await prisma.creditAccount.findUnique({
     where: { userId },
@@ -28,6 +30,6 @@ export async function notifyHeldCreditsOnUnmeteredPlan(
       `${balance} credit${balance === 1 ? "" : "s"} stay on this account but ` +
       `cannot be spent on ${plan}. Upgrade to Pro or Max to use them again.`,
     linkUrl: "/credits",
-    dedupeKey: `credits-held-unmetered:${userId}:${plan}`,
+    dedupeKey: `credits-held-unmetered:${userId}:${plan}:${cycleKey}`,
   });
 }
