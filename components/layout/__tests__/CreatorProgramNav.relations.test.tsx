@@ -53,8 +53,9 @@ describe("CreatorProgramNav · relation rendering", () => {
     stubPrograms([program({ relation: "MEMBER" })]);
     render(<CreatorProgramNav />);
     expect(await screen.findByText("Creator Catalyst")).toBeTruthy();
-    const members = screen.getByText("Members").closest("a");
-    expect(members?.getAttribute("href")).toBe("/community-view/community-1?tab=members");
+    expect(screen.queryByText("Members")).toBeNull();
+    const course = screen.getByText("Course").closest("a");
+    expect(course?.getAttribute("href")).toBe("/community-view/community-1?tab=course");
     expect(screen.queryByText("Student view")).toBeNull();
     expect(screen.queryByText("Owner")).toBeNull();
   });

@@ -87,7 +87,6 @@ interface ProgramTab {
 
 // Mirrors CommunityMemberTabs' Tab union (components/community/CommunityMemberTabs.tsx).
 const PROGRAM_TABS: ProgramTab[] = [
-  { tab: "members", label: "Members" },
   { tab: "course", label: "Course" },
   { tab: "roadmap", label: "Roadmap" },
   { tab: "opportunities", label: "Opportunities" },
@@ -102,7 +101,7 @@ function visibleTabsFor(program: CreatorProgram): ProgramTab[] {
     // the member tab bar reads (lib/org/todos-weekly-goals.ts). Without this
     // the sidebar would keep deep-linking `?tab=todos` / `?tab=weekly-goals` at
     // a tab bar that no longer has those tabs (the link would just land on
-    // Members) — the entry has to disappear here too. Fail OPEN on an
+    // the first visible tab). The entry has to disappear here too. Fail OPEN on an
     // older/cached payload that omits the field.
     if (
       isTodosAndWeeklyGoalsTabHidden(
