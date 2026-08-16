@@ -26,14 +26,17 @@
  *    be reported as a failure of the thing it was going to check: "we could
  *    not tell" and "it is broken" send an operator to two different places.
  *
- * ═══ 4. ONLY DISCORD MAY SET `fail` ════════════════════════════════════════
+ * ═══ 4. ONLY DISCORD MAY SET `fail` — PLUS PROD-LIKE MISSING ENV ═══════════
  * A row is `fail` ONLY when Discord gave a DEFINITIVE, REPRODUCIBLE answer —
  * 401, 403, a 404 that genuinely means "not a member" / "no such thing" — or
  * when a configured value is provably wrong without asking anybody (not a
- * snowflake, a role position that is not above). Anything where we did not get
- * a clear answer — a network error, DNS, a timeout, a 5xx, a 429, an aborted
- * request — is `unknown`, and its fix says RE-RUN and NEVER names an
- * environment variable.
+ * snowflake, a role position that is not above, a malformed webhook public
+ * key). In a prod-like runtime, a REQUIRED env var that is simply absent is
+ * also `fail`: we did not need Discord to tell us the process cannot run the
+ * feature. Local/test may omit Discord, so the same absence stays `unknown`.
+ * Anything where we did not get a clear answer — a network error, DNS, a
+ * timeout, a 5xx, a 429, an aborted request — is `unknown`, and its fix says
+ * RE-RUN and NEVER names an environment variable.
  *
  * This is not pedantry. On 2026-08-14 an operator was told their bot token was
  * dead when Discord had simply not answered; they pushed back ("I swear it
@@ -75,6 +78,10 @@ import {
   isSnowflake,
   parseSnowflakeList,
 } from "./community-config";
+import {
+  getDiscordWebhookPublicKey,
+  isProdLikeDiscordRuntime,
+} from "./env";
 import { httpRequest, MessagingApiError } from "@/lib/messaging/http";
 
 export type DiscordCheckState = "pass" | "fail" | "unknown";
@@ -122,6 +129,7 @@ export const DISCORD_ENV_VAR_NAMES = [
   "DISCORD_CLIENT_ID",
   "DISCORD_CLIENT_SECRET",
   "DISCORD_PUBLIC_KEY",
+  "DISCORD_STAFF_ROLE_IDS",
   "DISCORD_COMMUNITY_GUILD_ID",
   "DISCORD_COMMUNITY_MEMBER_CATEGORY_ID",
   "DISCORD_CREATOR_EDITOR_CHAT_CATEGORY_ID",
@@ -365,6 +373,41 @@ export async function runDiscordHealthChecks(): Promise<DiscordHealthReport> {
 
   const botToken = env("DISCORD_BOT_TOKEN");
   const guildId = env("DISCORD_COMMUNITY_GUILD_ID");
+  const prodLike = isProdLikeDiscordRuntime();
+  const webhookKey = getDiscordWebhookPublicKey();
+
+  // ── 0. Can this process verify inbound Discord interactions? ────────────
+  //
+  // No Discord call. A missing key is expected on a laptop; the same absence
+  // in production is a live webhook that cannot verify anything. A malformed
+  // key is fail in every runtime — we already know it cannot verify.
+  if (!webhookKey.ok && webhookKey.reason === "malformed") {
+    checks.push({
+      id: "webhook-public-key",
+      label: "Interactions public key usable",
+      state: "fail",
+      detail:
+        "DISCORD_PUBLIC_KEY is set but is not a 64-character hex Ed25519 key, so every inbound Discord POST fails closed.",
+      fix: "Paste the Public Key from the Discord Developer Portal (General Information). It is 64 hex characters, nothing else.",
+    });
+  } else if (!webhookKey.ok) {
+    checks.push({
+      id: "webhook-public-key",
+      label: "Interactions public key usable",
+      state: prodLike ? "fail" : "unknown",
+      detail: prodLike
+        ? "DISCORD_PUBLIC_KEY is not set in this production-like environment. The interactions webhook cannot verify Discord and fails closed on every POST."
+        : "DISCORD_PUBLIC_KEY is not set in this environment. Local and test may omit it; the webhook still fails closed if anything is posted.",
+      fix: "Set DISCORD_PUBLIC_KEY to the Public Key from the Discord Developer Portal (General Information), then re-run.",
+    });
+  } else {
+    checks.push({
+      id: "webhook-public-key",
+      label: "Interactions public key usable",
+      state: "pass",
+      detail: "DISCORD_PUBLIC_KEY is a 64-character hex Ed25519 key. Presence only — the value is never shown.",
+    });
+  }
 
   // ── 1. Is the token valid, and WHICH bot is it? ─────────────────────────
   let botUserId: string | null = null;
@@ -372,8 +415,10 @@ export async function runDiscordHealthChecks(): Promise<DiscordHealthReport> {
     checks.push({
       id: "bot-token",
       label: "Bot token valid",
-      state: "unknown",
-      detail: "DISCORD_BOT_TOKEN is not set in this environment, so nothing could be asked.",
+      state: prodLike ? "fail" : "unknown",
+      detail: prodLike
+        ? "DISCORD_BOT_TOKEN is not set in this production-like environment, so no Discord call can be made."
+        : "DISCORD_BOT_TOKEN is not set in this environment, so nothing could be asked.",
       fix: "Set DISCORD_BOT_TOKEN to the bot token from the Discord Developer Portal, then re-run.",
     });
   } else {
@@ -413,8 +458,10 @@ export async function runDiscordHealthChecks(): Promise<DiscordHealthReport> {
     checks.push({
       id: "guild-membership",
       label: "Bot is a member of the configured server",
-      state: "unknown",
-      detail: "DISCORD_COMMUNITY_GUILD_ID is not set, so there is no server to ask about.",
+      state: prodLike ? "fail" : "unknown",
+      detail: prodLike
+        ? "DISCORD_COMMUNITY_GUILD_ID is not set in this production-like environment, so membership, provisioning and the join gates cannot run."
+        : "DISCORD_COMMUNITY_GUILD_ID is not set, so there is no server to ask about.",
       fix: "Set DISCORD_COMMUNITY_GUILD_ID to the server id (Discord: right-click the server, Copy Server ID, with Developer Mode on).",
     });
   } else if (!isSnowflake(guildId)) {

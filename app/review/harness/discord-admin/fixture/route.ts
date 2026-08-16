@@ -141,6 +141,7 @@ const HEALTH = {
     { name: "DISCORD_CLIENT_ID", set: true },
     { name: "DISCORD_CLIENT_SECRET", set: true },
     { name: "DISCORD_PUBLIC_KEY", set: true },
+    { name: "DISCORD_STAFF_ROLE_IDS", set: true },
     { name: "DISCORD_COMMUNITY_GUILD_ID", set: true },
     { name: "DISCORD_COMMUNITY_MEMBER_CATEGORY_ID", set: true },
     { name: "DISCORD_CREATOR_EDITOR_CHAT_CATEGORY_ID", set: false },

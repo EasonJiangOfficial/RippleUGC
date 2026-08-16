@@ -51,10 +51,12 @@
  * "you are in this server".
  *
  * Runtime: Node (WebCrypto Ed25519 + raw body). Reads DISCORD_PUBLIC_KEY at
- * call time; a missing key fails gracefully as a 401 (never a crash).
+ * call time via getDiscordWebhookPublicKey; a missing or malformed key fails
+ * closed as a 401 (never a crash, never an unverified interaction).
  */
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
+import { getDiscordWebhookPublicKey } from "@/lib/discord/env";
 import {
   verifyInteraction,
   buildRejectReasonModal,
@@ -180,15 +182,15 @@ function decider(interaction: DiscordInteraction): { id: string; name: string } 
 export async function POST(req: NextRequest): Promise<NextResponse> {
   const signature = req.headers.get("x-signature-ed25519");
   const timestamp = req.headers.get("x-signature-timestamp");
-  const publicKey = process.env.DISCORD_PUBLIC_KEY;
+  const publicKey = getDiscordWebhookPublicKey();
 
   // Raw body BEFORE any JSON parse — the signature is over the exact bytes.
   const rawBody = await req.text();
 
-  // Missing creds / headers ⇒ unauthorized (never crash). DISCORD_PUBLIC_KEY
-  // unset means the integration isn't live yet; reject so Discord doesn't think
-  // the endpoint is verified.
-  if (!signature || !timestamp || !publicKey) {
+  // Missing creds / headers / an unusable public key ⇒ unauthorized (never)
+  // crash, never process). A malformed DISCORD_PUBLIC_KEY is the same as
+  // missing: we cannot verify, so we fail closed.
+  if (!signature || !timestamp || !publicKey.ok) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
@@ -198,7 +200,7 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
     return NextResponse.json({ error: "Stale interaction" }, { status: 401 });
   }
 
-  const valid = await verifyInteraction(rawBody, signature, timestamp, publicKey);
+  const valid = await verifyInteraction(rawBody, signature, timestamp, publicKey.key);
   if (!valid) {
     return NextResponse.json({ error: "Invalid signature" }, { status: 401 });
   }

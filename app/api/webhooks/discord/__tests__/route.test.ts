@@ -105,10 +105,18 @@ describe("POST /api/webhooks/discord", () => {
     expect(handleApprovalDecision).not.toHaveBeenCalled();
   });
 
-  it("401s when DISCORD_PUBLIC_KEY is unset (graceful, no crash)", async () => {
+  it("401s when DISCORD_PUBLIC_KEY is unset (fail closed, no crash)", async () => {
     delete process.env.DISCORD_PUBLIC_KEY;
     const res = await POST(signedRequest(JSON.stringify({ type: 1 })));
     expect(res.status).toBe(401);
+    expect(handleApprovalDecision).not.toHaveBeenCalled();
+  });
+
+  it("401s when DISCORD_PUBLIC_KEY is malformed (bad webhook, fail closed)", async () => {
+    process.env.DISCORD_PUBLIC_KEY = "not-a-64-char-hex-key";
+    const res = await POST(signedRequest(JSON.stringify({ type: 1 })));
+    expect(res.status).toBe(401);
+    expect(handleApprovalDecision).not.toHaveBeenCalled();
   });
 
   it("401s when the signature headers are missing", async () => {
