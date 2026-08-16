@@ -147,6 +147,7 @@ describe("sortCostRows — each key orders by its own axis", () => {
       row({ userId: "pro", currentTier: "PRO" }),
       row({ userId: "admin", currentTier: "ADMIN" }),
       row({ userId: "max", currentTier: "MAX" }),
+      row({ userId: "ultra", currentTier: "ULTRA" }),
     ];
     // ULTRA is a Postgres enum tombstone, not a live tier — unknown ranks
     // sort NULLS LAST in both directions.

@@ -61,7 +61,7 @@ export function CreatorEditorRoster() {
   if (!orgs || orgs.length === 0) return null;
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-4" data-testid="creator-editor-roster">
       {orgs.map((org) => (
         <section key={org.orgId} className="surface-card p-6">
           <div className="mb-4 flex flex-wrap items-center justify-between gap-2 border-b border-[var(--hairline)] pb-4">
