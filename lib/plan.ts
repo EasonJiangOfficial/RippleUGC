@@ -392,7 +392,7 @@ export async function canCreatePost(userId: string): Promise<LimitCheckResult> {
     // the next person to re-enable a branch for it.
     return {
       allowed: false,
-      reason: `You have posted all ${TRIAL_FREE_POSTS} videos in your free trial. Choose a plan to keep posting.`,
+      reason: trialPostBudgetSpentReason(),
     };
   }
 
@@ -408,6 +408,60 @@ export async function canCreatePost(userId: string): Promise<LimitCheckResult> {
   }
 
   return { allowed: true };
+}
+
+/** How much of the trial's 5-post budget is left. */
+export interface TrialPostAllowance {
+  /** `TRIAL_FREE_POSTS` while trial-funded. `Infinity` when there is no trial cap. */
+  readonly limit: number;
+  /** Settled + in-flight — the same meter `canCreatePost` reads. */
+  readonly used: number;
+  /** `limit - used`, floored at 0. `Infinity` when uncapped. */
+  readonly remaining: number;
+}
+
+/** The sentence `canCreatePost` returns once the five are spent. */
+export function trialPostBudgetSpentReason(): string {
+  return `You have posted all ${TRIAL_FREE_POSTS} videos in your free trial. Choose a plan to keep posting.`;
+}
+
+/** Per-item sentence when a batch overshoots the remaining trial slots. */
+export function trialPostBudgetExtraReason(remaining: number): string {
+  if (remaining <= 0) return trialPostBudgetSpentReason();
+  return (
+    `Your free trial has ${remaining} video${remaining === 1 ? "" : "s"} left. ` +
+    `This one wasn't planned. Choose a plan to keep posting.`
+  );
+}
+
+/**
+ * HOW MANY MORE TRIAL POSTS FIT — the QUANTITY behind `canCreatePost`.
+ *
+ * `canCreatePost` answers a yes/no, which is all a single-post create needs.
+ * A BATCH needs the number: at 4/5 used, one more post is allowed, so a
+ * yes/no gate admits a 50-item `POST /api/posts/batch-plan` and overshoots
+ * the five. Same meter (`countTrialPostBudgetUsed` + `isTrialFunded`), same
+ * fail-closed missing user, same "not on a trial => Infinity" shape as
+ * remainingPostsToday uses for the day cap.
+ */
+export async function remainingTrialPosts(
+  userId: string,
+): Promise<TrialPostAllowance> {
+  const user = await prisma.user.findUnique({
+    where: { id: userId },
+    select: EFFECTIVE_PLAN_SELECT,
+  });
+  if (!user) return { limit: 0, used: 0, remaining: 0 };
+  if (!isTrialFunded(user)) {
+    return { limit: Infinity, used: 0, remaining: Infinity };
+  }
+
+  const used = await countTrialPostBudgetUsed(userId);
+  return {
+    limit: TRIAL_FREE_POSTS,
+    used,
+    remaining: Math.max(0, TRIAL_FREE_POSTS - used),
+  };
 }
 
 /** How much of today's posting allowance is left. */

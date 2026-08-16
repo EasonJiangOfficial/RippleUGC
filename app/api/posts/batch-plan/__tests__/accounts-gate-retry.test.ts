@@ -52,6 +52,7 @@ vi.mock("@/lib/plan", () => ({
   EFFECTIVE_PLAN_SELECT: {},
   effectivePlan: () => "PRO",
   remainingPostsToday: async () => ({ limit: 100, usedToday: 0, remaining: 100 }),
+  remainingTrialPosts: async () => ({ limit: Infinity, used: 0, remaining: Infinity }),
   canCreatePost: async () => ({ allowed: true }),
 }));
 vi.mock("@/lib/discord/auto-edit-gate", () => ({

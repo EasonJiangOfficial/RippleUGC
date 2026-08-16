@@ -27,7 +27,8 @@ vi.mock("@/lib/stripe", () => ({
 }));
 vi.mock("@/lib/session", () => ({ requireSession: vi.fn() }));
 
-import { canCreatePost, remainingPostsToday } from "@/lib/plan";
+import { canCreatePost, remainingPostsToday, remainingTrialPosts } from "@/lib/plan";
+import { TRIAL_FREE_POSTS } from "@/lib/trial-gate";
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -118,5 +119,110 @@ describe("remainingPostsToday", () => {
     });
     prismaMock.scheduledPost.count.mockResolvedValue(0);
     await expect(remainingPostsToday("u1")).resolves.toMatchObject({ limit: 3 });
+  });
+});
+
+const IN_SIX_DAYS = new Date(Date.now() + 6 * 24 * 60 * 60 * 1000);
+
+function mockTrialingUser(overrides: Record<string, unknown> = {}) {
+  prismaMock.user.findUnique.mockResolvedValue({
+    plan: "MAX",
+    trialEndsAt: IN_SIX_DAYS,
+    stripeSubscriptionId: null,
+    trialDecisionMade: false,
+    ...overrides,
+  });
+}
+
+/**
+ * `countTrialPostBudgetUsed` issues TWO `scheduledPost.count` calls — settled
+ * published + in-flight. Told apart by whether the status set includes
+ * PUBLISHED.
+ */
+function mockTrialBudget(published: number, inFlight = 0) {
+  prismaMock.scheduledPost.count.mockImplementation(
+    async (args: { where?: { status?: { in?: string[] } } }) => {
+      const statuses = args?.where?.status?.in;
+      if (!statuses) return 0;
+      return statuses.includes("PUBLISHED") ? published : inFlight;
+    },
+  );
+}
+
+describe("remainingTrialPosts", () => {
+  it("reports 1 remaining at 4/5 used — the batch-overshoot boundary", async () => {
+    mockTrialingUser();
+    mockTrialBudget(4);
+
+    await expect(remainingTrialPosts("u1")).resolves.toEqual({
+      limit: TRIAL_FREE_POSTS,
+      used: 4,
+      remaining: 1,
+    });
+  });
+
+  it("reports 5 remaining on a fresh trial", async () => {
+    mockTrialingUser();
+    mockTrialBudget(0);
+
+    await expect(remainingTrialPosts("u1")).resolves.toEqual({
+      limit: TRIAL_FREE_POSTS,
+      used: 0,
+      remaining: 5,
+    });
+  });
+
+  it("reports 0 remaining once the five are spent", async () => {
+    mockTrialingUser();
+    mockTrialBudget(5);
+
+    await expect(remainingTrialPosts("u1")).resolves.toEqual({
+      limit: TRIAL_FREE_POSTS,
+      used: 5,
+      remaining: 0,
+    });
+  });
+
+  it("counts in-flight rows against the budget too", async () => {
+    mockTrialingUser();
+    mockTrialBudget(3, 2);
+
+    await expect(remainingTrialPosts("u1")).resolves.toMatchObject({
+      used: 5,
+      remaining: 0,
+    });
+  });
+
+  it("is Infinity for a paying subscriber — no trial cap", async () => {
+    mockTrialingUser({ stripeSubscriptionId: "sub_live" });
+
+    await expect(remainingTrialPosts("u1")).resolves.toEqual({
+      limit: Infinity,
+      used: 0,
+      remaining: Infinity,
+    });
+    expect(prismaMock.scheduledPost.count).not.toHaveBeenCalled();
+  });
+
+  it("agrees with canCreatePost at the trial boundary", async () => {
+    mockTrialingUser();
+
+    mockTrialBudget(4);
+    expect((await remainingTrialPosts("u1")).remaining).toBe(1);
+    expect((await canCreatePost("u1")).allowed).toBe(true);
+
+    mockTrialBudget(5);
+    expect((await remainingTrialPosts("u1")).remaining).toBe(0);
+    expect((await canCreatePost("u1")).allowed).toBe(false);
+  });
+
+  it("fails CLOSED for a missing user, exactly as canCreatePost does", async () => {
+    prismaMock.user.findUnique.mockResolvedValue(null);
+    await expect(remainingTrialPosts("ghost")).resolves.toEqual({
+      limit: 0,
+      used: 0,
+      remaining: 0,
+    });
+    expect((await canCreatePost("ghost")).allowed).toBe(false);
   });
 });

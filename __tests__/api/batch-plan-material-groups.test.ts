@@ -72,6 +72,7 @@ vi.mock("@/lib/plan", () => ({
   EFFECTIVE_PLAN_SELECT: {},
   effectivePlan: () => "PRO",
   remainingPostsToday: async () => ({ limit: 100, usedToday: 0, remaining: 100 }),
+  remainingTrialPosts: async () => ({ limit: Infinity, used: 0, remaining: Infinity }),
   // A PRO creator, not a trialing one — the trial's 5-post budget is not this
   // file's subject. It is pinned over the REAL `canCreatePost` in
   // `__tests__/u05-batch-plan-trial-cap.test.ts`.
