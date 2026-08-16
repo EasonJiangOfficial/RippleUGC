@@ -2675,7 +2675,7 @@ if (roles.has("housekeeping")) cron.schedule("*/10 * * * *", () => {
 });
 
 
-// ─── Discord guild health — every 6 hours ───────────────────────────────────
+// ─── Discord guild health: every 6 hours ───────────────────────────────────
 // runDiscordHealthChecks used to have exactly one caller (an admin click).
 // A dead invite or missing category stayed silent until someone opened the
 // panel. This tick is the same pattern as discord-member-provision: one
@@ -2687,7 +2687,7 @@ if (roles.has("housekeeping")) cron.schedule("15 */6 * * *", () => {
       console.log(
         `[cron] discord health: ${summary.failed} failed, ${summary.unknown} unknown, ` +
           `${summary.passed} passed` +
-          (summary.stoppedReason ? ` — stopped: ${summary.stoppedReason}` : ""),
+          (summary.stoppedReason ? `. stopped: ${summary.stoppedReason}` : ""),
       );
     }
   });

@@ -38,7 +38,8 @@ function emptySummary(reason: string): DiscordHealthSweepSummary {
 /**
  * One health tick. Never throws. Alert only on a DEFINITIVE `fail`.
  * `unknown` is "we could not tell" and must not page an operator.
- * A clean tick (zero fails) closes any previously open incident.
+ * Resolve only when every check passed. Unknown does nothing: a prior
+ * fail alert stays open.
  */
 export async function runDiscordHealthSweep(): Promise<DiscordHealthSweepSummary> {
   try {
@@ -66,7 +67,7 @@ export async function runDiscordHealthSweep(): Promise<DiscordHealthSweepSummary
           rateLimited: report.rateLimited,
         },
       });
-    } else {
+    } else if (unknown.length === 0 && passed.length > 0) {
       await resolveAlert({
         source: ALERT_SOURCES.CRON_DISCORD_HEALTH,
         code: ALERT_CODE,

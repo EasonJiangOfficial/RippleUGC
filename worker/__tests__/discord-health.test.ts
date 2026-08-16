@@ -78,7 +78,19 @@ describe("runDiscordHealthSweep", () => {
     const summary = await runDiscordHealthSweep();
     expect(summary.unknown).toBe(1);
     expect(recordAlert).not.toHaveBeenCalled();
-    expect(resolveAlert).toHaveBeenCalled();
+    expect(resolveAlert).not.toHaveBeenCalled();
+  });
+
+  it("leaves a prior fail alert open when this run is unknown-only", async () => {
+    runDiscordHealthChecks.mockResolvedValue(
+      report([{ id: "community-invite", label: "Community invite", state: "unknown" }]),
+    );
+    const summary = await runDiscordHealthSweep();
+    expect(summary.failed).toBe(0);
+    expect(summary.unknown).toBe(1);
+    expect(summary.passed).toBe(0);
+    expect(recordAlert).not.toHaveBeenCalled();
+    expect(resolveAlert).not.toHaveBeenCalled();
   });
 
   it("alerts when the runner throws", async () => {
