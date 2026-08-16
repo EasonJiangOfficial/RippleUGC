@@ -238,151 +238,20 @@ async function walkToSchedule(user: ReturnType<typeof userEvent.setup>) {
   return view;
 }
 
-describe("the control lives on the SCHEDULE step", () => {
-  it("is not on any earlier screen, and IS on the last one", async () => {
-    // The point of decision, one control above "Schedule it" — not four screens
-    // earlier where the cost would be forgotten.
+describe("the per-post rail toggle is gone", () => {
+  it("never renders on the schedule step", async () => {
     setupFetch(gate());
     const user = userEvent.setup();
-    const view = renderComposer();
-    await user.click(screen.getByRole("button", { name: /^Post/ }));
-    await user.click(screen.getByRole("button", { name: /Just one/i }));
+    await walkToSchedule(user);
     expect(screen.queryByTestId(TOGGLE)).toBeNull();
-
-    await user.upload(fileInput(view), new File(["x"], "clip.mp4", { type: "video/mp4" }));
-    await advanceTo(user, "Where should it post?");
-    expect(screen.queryByTestId(TOGGLE)).toBeNull();
-
-    // Already selected on arrival — no click needed.
-    await advanceTo(user, "When should it go out?");
-    expect(await screen.findByTestId(TOGGLE)).toBeTruthy();
   });
 
-  // ⛳ POLARITY FLIPPED 2026-08-15 (owner: "for boosted campaigns boosted
-  // posting should be selected on default and should allow the user to switch
-  // to normal posting if they wanted"). This file's fixture campaign is
-  // BOOSTED — premium posting requires one — so ON is the correct opening
-  // state here. The unconditional "stays free unless asked" guarantee is
-  // unchanged for a NORMAL campaign, where the control is blocked outright,
-  // and for anyone who cannot afford it (see the affordability case below).
-  it("starts ON on a BOOSTED campaign, and quotes the rate table's price", async () => {
+  it("a BOOSTED campaign stamps premiumRail: true on finalize", async () => {
     setupFetch(gate());
     const user = userEvent.setup();
     await walkToSchedule(user);
-    const toggle = await screen.findByTestId(TOGGLE);
-    // Applied once the gate lands, so wait rather than assert on first paint.
-    await waitFor(() => expect(toggle.getAttribute("aria-checked")).toBe("true"));
-    expect(screen.getByTestId(`${TOGGLE}-cost`).textContent).toContain(
-      String(PREMIUM_RAIL_CREDIT_COST),
-    );
-  });
-});
-
-describe("⛳ WHAT ACTUALLY REACHES THE SERVER", () => {
-  it("switching to normal sends NO premiumRail key — byte-identical to a free post", async () => {
-    // "Every existing client omits the field and therefore keeps posting free,
-    // which is exactly right" (app/api/posts/route.ts). Switching the rail off
-    // must produce EXACTLY that request — not `premiumRail: false`, which is a
-    // different thing on the wire.
-    setupFetch(gate());
-    const user = userEvent.setup();
-    await walkToSchedule(user);
-    const toggle = await screen.findByTestId(TOGGLE);
-    await waitFor(() => expect(toggle.getAttribute("aria-checked")).toBe("true"));
-    await user.click(toggle);
     await user.click(screen.getByRole("button", { name: /Schedule it/ }));
-
-    expect(patchBodies.length).toBeGreaterThan(0);
-    const finalize = patchBodies[patchBodies.length - 1];
-    expect(finalize).not.toHaveProperty("premiumRail");
-  });
-
-  it("⛔ a creator who cannot AFFORD it is NOT defaulted on", async () => {
-    // The hole a naive "boosted ⇒ on" default opens: `PremiumRailControl` only
-    // locks a blocked toggle while it is OFF, so a defaulted-ON creator who is
-    // short would be unlockable and would eat a 402 at submit.
-    setupFetch(gate({ balanceCredits: 0 }));
-    const user = userEvent.setup();
-    await walkToSchedule(user);
-    const toggle = await screen.findByTestId(TOGGLE);
-    expect(toggle.getAttribute("aria-checked")).toBe("false");
-    await user.click(screen.getByRole("button", { name: /Schedule it/ }));
-    const finalize = patchBodies[patchBodies.length - 1];
-    expect(finalize).not.toHaveProperty("premiumRail");
-  });
-
-  it("the boosted default sends premiumRail: true", async () => {
-    setupFetch(gate());
-    const user = userEvent.setup();
-    await walkToSchedule(user);
-    const toggle = await screen.findByTestId(TOGGLE);
-    await waitFor(() => expect(toggle.getAttribute("aria-checked")).toBe("true"));
-    await user.click(screen.getByRole("button", { name: /Schedule it/ }));
-
     const finalize = patchBodies[patchBodies.length - 1];
     expect(finalize.premiumRail).toBe(true);
-  });
-
-  it("a HIDDEN control cannot send the flag — the unconfigured-partner case", async () => {
-    // True in every environment today. The creator is never shown the choice,
-    // so the request must not carry it either.
-    setupFetch(gate({ railAvailable: false }));
-    const user = userEvent.setup();
-    await walkToSchedule(user);
-    expect(screen.queryByTestId(TOGGLE)).toBeNull();
-    await user.click(screen.getByRole("button", { name: /Schedule it/ }));
-
-    const finalize = patchBodies[patchBodies.length - 1];
-    expect(finalize).not.toHaveProperty("premiumRail");
-  });
-
-  it("an INELIGIBLE tier never sees it either", async () => {
-    setupFetch(gate({ plan: "LITE", planEligible: false, creditMetered: false }));
-    const user = userEvent.setup();
-    await walkToSchedule(user);
-    expect(screen.queryByTestId(TOGGLE)).toBeNull();
-  });
-
-  it("a creator BELOW the price cannot opt in — the pre-check, in the real flow", async () => {
-    // The failure this lane was opened to prevent: opt in, walk the flow, eat a
-    // 402 at submit.
-    setupFetch(gate({ balanceCredits: PREMIUM_RAIL_CREDIT_COST - 1 }));
-    const user = userEvent.setup();
-    await walkToSchedule(user);
-    const toggle = (await screen.findByTestId(TOGGLE)) as HTMLButtonElement;
-    expect(toggle.disabled).toBe(true);
-    toggle.click();
-    expect(toggle.getAttribute("aria-checked")).toBe("false");
-
-    await user.click(screen.getByRole("button", { name: /Schedule it/ }));
-    const finalize = patchBodies[patchBodies.length - 1];
-    expect(finalize).not.toHaveProperty("premiumRail");
-  });
-
-  it("⛳ a NON-boosted campaign shows the toggle BLOCKED and cannot opt in (owner, 2026-08-12)", async () => {
-    setupFetch(gate());
-    const user = userEvent.setup();
-    render(
-      <NewVideoComposer
-        campaigns={[{ ...CAMPAIGN, fulfilment: "NORMAL" }]}
-        onCreated={vi.fn()}
-        onConnectAccounts={vi.fn()}
-      />,
-    );
-    await user.click(screen.getByRole("button", { name: /^Post/ }));
-    await user.click(screen.getByRole("button", { name: /Just one/i }));
-    const fileEl = document.querySelector('input[type="file"]') as HTMLInputElement;
-    await user.upload(fileEl, new File(["x"], "clip.mp4", { type: "video/mp4" }));
-    await advanceTo(user, "Where should it post?");
-    await advanceTo(user, "When should it go out?");
-
-    const toggle = (await screen.findByTestId(TOGGLE)) as HTMLButtonElement;
-    expect(toggle.disabled).toBe(true);
-    toggle.click();
-    expect(toggle.getAttribute("aria-checked")).toBe("false");
-
-    await user.click(screen.getByRole("button", { name: /Schedule it/ }));
-    const finalize = patchBodies[patchBodies.length - 1];
-    expect(finalize).not.toHaveProperty("premiumRail");
   });
 });

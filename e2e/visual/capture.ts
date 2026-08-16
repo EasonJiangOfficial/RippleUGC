@@ -2177,10 +2177,6 @@ const SURFACES: Surface[] = [
         .first()
         .waitFor();
       await page.waitForTimeout(800);
-      await page
-        .getByTestId("drive-premium-rail-toggle-block")
-        .scrollIntoViewIfNeeded()
-        .catch(() => {});
     },
   })),
 

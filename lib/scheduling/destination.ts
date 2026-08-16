@@ -5,15 +5,12 @@
  * home. This is that home; `lib/plan/publish-routing.ts` is the predicate it
  * consumes.
  *
- * ⚠️ AS OF 2026-08-08 THE RAIL IS A PER-POST CHOICE, NOT A TIER. It used to be
- * "PRO/MAX always hand off to the Sheet, LITE always uses Post-for-Me" (spec
- * Q4). The owner's pricing ladder replaced that: *"I keep the normal api posting
- * for all plans … then have OPTION to do the higher quality posting with warmup
- * and thats on the credit system"*. So the API rail (Post-for-Me) is the DEFAULT
- * for every plan including PRO and MAX, and the Sheet handoff is the premium
- * partner rail a post OPTS IN to (`ScheduleIntent.premiumRail`) at a cost of 2
- * credits. `isExternalHandoffPlan` is now an ELIGIBILITY question — read the
- * header of lib/plan/publish-routing.ts before changing either module.
+ * ⚠️ THE RAIL BELONGS TO THE CAMPAIGN (owner, 2026-08-15). A boosted campaign
+ * only boost-posts; a normal campaign only normal-posts. There is no per-post
+ * crossover. `ScheduleIntent.premiumRail` is a stamp of the campaign's
+ * fulfilment, not a creator toggle. `isExternalHandoffPlan` is an ELIGIBILITY
+ * question — read the header of lib/plan/publish-routing.ts before changing
+ * either module.
  *
  * Nothing here may import `next/*`, `next-auth` or `@/lib/plan` — see the
  * boundary note in `./types.ts`, enforced by `./__tests__/import-boundary.test.ts`,
@@ -56,9 +53,9 @@ import type { ScheduleIntent } from "./types";
  *   Railway worker picks up and pushes to Post-for-Me / a direct provider. The
  *   DEFAULT for every plan, and the only destination LITE / FREE / ADMIN can
  *   reach. Costs no credits; bounded by `PLAN_LIMITS[plan].postsPerDay`.
- * - `EXTERNAL_SHEET` — THE PREMIUM RAIL. Mark the row handed off, append a row
+ * - `EXTERNAL_SHEET` — THE BOOSTED RAIL. Mark the row handed off, append a row
  *   to the staff-operated Google Sheet, and enqueue NOTHING; the partner warms
- *   the account up and posts by hand. PRO/MAX only, OPT-IN per post, 0.5 credits per platform.
+ *   the account up and posts by hand. Campaign-stamped, 0.5 credits per platform.
  */
 export type PublishDestination = "PUBLISH_QUEUE" | "EXTERNAL_SHEET";
 

@@ -4,16 +4,14 @@
  * Visual harness for the REAL `components/posts/composer/BatchPlanPanel.tsx`
  * — imported, not copied, so this can never drift from the shipped component.
  *
- * The panel drives itself off THREE transports: `GET /api/posts/batch-plan`
- * (the day-cap allowance), `GET /api/posts/premium-rail` (via
- * `usePremiumRailGate`), and the run itself (`uploadVideoFile` +
- * `POST /api/posts/batch-plan`). Only the last two need stubbing — the
- * allowance is a PROP on purpose, precisely so a screenshot can pin the cap
- * warning without a session.
+ * The panel drives itself off TWO transports: `GET /api/posts/batch-plan`
+ * (the day-cap allowance) and the run itself (`uploadVideoFile` +
+ * `POST /api/posts/batch-plan`). The allowance is a PROP on purpose, so a
+ * screenshot can pin the cap warning without a session.
  *
  * The stub is installed DURING RENDER (not in an effect), for the same reason
  * `InlineVideoPlayerStates` does it: React runs a parent's render body before
- * any child's effect, and the premium gate fires on mount of the plan screen.
+ * any child's effect.
  *
  * ⚠️ NOTHING HERE UPLOADS. The `results` world replaces the panel's uploader
  * through its `runDeps` seam (the real one talks XHR to a presigned S3 URL,
@@ -316,21 +314,6 @@ function installStubFetch(world: World) {
   const real = window.fetch;
   window.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(typeof input === "string" ? input : (input as Request).url ?? input);
-    if (url.includes("/api/posts/premium-rail")) {
-      return {
-        ok: true,
-        status: 200,
-        json: async () => ({
-          plan: "PRO",
-          planEligible: true,
-          railAvailable: world.railAvailable,
-          creditMetered: true,
-          balanceCredits: world.balanceCredits,
-          requiredCredits: PREMIUM_RAIL_CREDIT_COST,
-          accountStatus: "ACTIVE",
-        }),
-      } as unknown as Response;
-    }
     if (url.includes("/api/posts/batch-plan") && init?.method === "POST") {
       // A MIXED answer: the batch's normal case, and the only screen where the
       // per-item report and the scoped retry can be judged at all.
@@ -537,12 +520,10 @@ function seed(world: World) {
 
     whenPresent("[data-batch-continue]", (btn) => {
       btn.click();
-      if (world.premium) {
-        whenPresent('[data-testid="batch-premium-toggle"]', (t) => t.click());
-      }
       // The per-row editor mark used to be ticked here. It no longer exists —
       // the decision moved to the toggle on screen ①, which the `autoEdit`
-      // branch above drives.
+      // branch above drives. The per-batch rail toggle is gone too: the
+      // campaign owns the rail.
     });
     if (!world.run) return;
     whenPresent("[data-batch-run]", (btn) => btn.click());

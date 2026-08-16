@@ -20,7 +20,6 @@ import { useState } from "react";
 
 import { BatchPostPanel } from "@/components/posts/composer/BatchPostPanel";
 import type { BatchRunDeps } from "@/lib/planner/batch-plan-run";
-import { PREMIUM_RAIL_CREDIT_COST } from "@/lib/plan/premium-rail";
 
 export type BatchPostHarnessWorld =
   /** ② Schedule — 3 staged: the approval toggle and a deal picker per video. */
@@ -62,21 +61,6 @@ function installStubFetch() {
     const url = String(
       typeof input === "string" ? input : ((input as Request).url ?? input),
     );
-    if (url.includes("/api/posts/premium-rail")) {
-      return {
-        ok: true,
-        status: 200,
-        json: async () => ({
-          plan: "PRO",
-          planEligible: true,
-          railAvailable: true,
-          creditMetered: true,
-          balanceCredits: 1000,
-          requiredCredits: PREMIUM_RAIL_CREDIT_COST,
-          accountStatus: "ACTIVE",
-        }),
-      } as unknown as Response;
-    }
     const mint = /\/api\/posts\/([^/]+)\/review-link$/.exec(url);
     if (mint && init?.method === "POST") {
       return {

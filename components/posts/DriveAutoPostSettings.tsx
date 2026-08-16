@@ -27,9 +27,6 @@
  */
 
 import { useState, useEffect, useCallback, useRef } from "react";
-import { PremiumRailControl } from "@/components/posts/composer/PremiumRailControl";
-import { usePremiumRailGate } from "@/components/posts/composer/use-premium-rail-gate";
-import { evaluatePremiumRailOffer } from "@/lib/plan/premium-rail";
 import { Button } from "@/components/ui/Button";
 import { Spinner } from "@/components/ui/Spinner";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
@@ -136,7 +133,7 @@ interface DriveWatchConfig {
   customTimes: string | null;
   timezone: string | null;
   autoApprove: boolean;
-  /** null = never chose (follow the campaign); false = normal; true = boosted. */
+  /** Unused folder flag. The campaign owns the rail; the worker stamps from fulfilment. */
   premiumRail: boolean | null;
   postToAccountIds: string[];
   driveConnected: boolean;
@@ -452,14 +449,6 @@ export function DriveAutoPostSettings({
   const [customTimes, setCustomTimes] = useState<string[]>(["09:00", "12:00", "18:00"]);
   const [driveSelectedAccounts, setDriveSelectedAccounts] = useState<Set<string>>(new Set());
   const [autoApprove, setAutoApprove] = useState(true);
-  /**
-   * ⛳ THE FOLDER'S RAIL CHOICE. `null` is a REAL third state, not "loading":
-   * it means the creator never chose, so the campaign decides (a boosted
-   * campaign defaults to the boosted rail). Kept as `boolean | null` rather
-   * than collapsed to a boolean so a save never writes "chose normal" for
-   * somebody who simply never touched the control.
-   */
-  const [drivePremiumRail, setDrivePremiumRail] = useState<boolean | null>(null);
   // Folder-level TikTok defaults — one config applied to every auto-scheduled
   // TikTok post from this folder. `disclosureEnabled` is a UI-only mirror of
   // "is either brand flag set" (the DB stores only the two brand booleans).
@@ -505,24 +494,6 @@ export function DriveAutoPostSettings({
   const driveCampaignHashtagsAreBrandOwned = Boolean(
     driveCampaign?.brandId && driveCampaign?.brand?.orgType !== "COMMUNITY",
   );
-  /**
-   * ⛳ IS THIS FOLDER'S CAMPAIGN BOOSTED? Fail-safe ABSENT: an unreadable or
-   * not-yet-loaded campaign yields `false`, and `PremiumRailControl` then
-   * renders its CAMPAIGN_NOT_BOOSTED state — offering a rail we cannot prove
-   * the campaign has would be the worse direction.
-   */
-  const driveCampaignBoosted = driveCampaign?.fulfilment === "BOOSTED";
-  /**
-   * What the control SHOWS. `null` (never chose) displays the effective
-   * default, which on a boosted campaign is ON — so the toggle always tells
-   * the truth about what the next Drive import will do.
-   */
-  const drivePremiumRailChecked = drivePremiumRail ?? driveCampaignBoosted;
-  // Only probe once a campaign is actually selected — the panel mounts with
-  // none, and the gate is a network call.
-  const { gate: drivePremiumRailGate } = usePremiumRailGate(
-    Boolean(driveCampaignId),
-  );
   // YouTube is excluded from Drive Watch: every YouTube upload requires
   // YouTube needs per-post settings (privacy + an explicit COPPA
   // made-for-kids choice; category for direct accounts). These are now
@@ -553,17 +524,6 @@ export function DriveAutoPostSettings({
         )
       : Array.from(driveSelectedAccounts);
 
-  /**
-   * ⛳ IS THE CONTROL ACTUALLY ON SCREEN? The SAME predicate the control calls
-   * internally, not a second rule — reused so the scope note below can never
-   * appear beneath a control that rendered nothing (an ineligible plan, an
-   * unconfigured Sheet), which would advertise a rail we are not offering.
-   */
-  const drivePremiumRailOffered = evaluatePremiumRailOffer(
-    drivePremiumRailGate,
-    driveAccountIdsToSave.length || 1,
-    driveCampaignBoosted,
-  ).offered;
   // Fallback mirrors the Campaign.dailyVideos column default (1), so an
   // unloaded/absent campaign displays the real default rather than a stale 3.
   const dailyTarget = driveCampaign?.dailyVideos ?? 1;
@@ -599,7 +559,6 @@ export function DriveAutoPostSettings({
           setReadyFolderInput(data.readyFolderId ?? "");
           setShowFolderPicker(!data.folderId);
           setAutoApprove(data.autoApprove);
-          setDrivePremiumRail(data.premiumRail ?? null);
           setDriveSelectedAccounts(new Set(data.postToAccountIds));
           setDriveTiktok(tiktokSettingsFromWatch(data));
           setDriveYoutube(youtubeSettingsFromWatch(data));
@@ -645,7 +604,6 @@ export function DriveAutoPostSettings({
           setSelectedFolderName("");
           setReadyFolderInput("");
           setAutoApprove(true);
-          setDrivePremiumRail(null);
           setScheduleMode("interval");
           setScheduleInterval(3);
           setDriveTiktok(DEFAULT_TIKTOK_SETTINGS);
@@ -928,9 +886,6 @@ export function DriveAutoPostSettings({
         folderName: selectedFolderName,
         postToAccountIds: driveAccountIdsToSave,
         autoApprove,
-        // A boosted campaign has no folder rail choice. Omit the field so a
-        // leftover stored `false` is not re-asserted from this save.
-        ...(driveCampaignBoosted ? {} : { premiumRail: drivePremiumRail }),
         isActive: true,
         // Capture the creator's browser timezone so the worker interprets
         // the custom/start times in their local time (not the worker's UTC).
@@ -1612,34 +1567,6 @@ export function DriveAutoPostSettings({
                         </div>
                       )}
                     </div>
-
-                    {/* ⛳ KILLED ON A BOOSTED CAMPAIGN (owner, 2026-08-15).
-                        A boosted campaign only boost-posts. The folder toggle
-                        that let it post on the normal rail is gone, not
-                        disabled-and-still-posted. On a NORMAL campaign the
-                        greyed control stays so the creator can learn boosting
-                        exists. */}
-                    {!driveCampaignBoosted && (
-                      <>
-                        <PremiumRailControl
-                          gate={drivePremiumRailGate}
-                          checked={drivePremiumRailChecked}
-                          onChange={setDrivePremiumRail}
-                          disabled={driveSaving}
-                          testId="drive-premium-rail-toggle"
-                          platformCount={driveAccountIdsToSave.length || 1}
-                          campaignBoosted={driveCampaignBoosted}
-                        />
-                        {drivePremiumRailOffered && (
-                          <p className="-mt-1 text-xs text-themed-dim">
-                            This is the default for every video this folder
-                            auto-posts, and each one is charged when it is
-                            scheduled. A planned post that already chose its own
-                            setting keeps it.
-                          </p>
-                        )}
-                      </>
-                    )}
 
                     {/* TikTok settings — folder-level defaults applied to every
                         TikTok video this folder auto-posts. Only shown when a

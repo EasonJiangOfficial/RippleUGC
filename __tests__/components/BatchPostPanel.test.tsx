@@ -171,94 +171,32 @@ const createCalls = () =>
 
 // ═══════════════════════════════════════════════════════════════════════════
 
-describe("⛳ an unaffordable batch is refused up front, with NOTHING created", () => {
-  it("quotes the WHOLE batch, not one post, and disables the button", async () => {
-    // 5 videos × 0.5 credits (rate table v3, 2026-08-12 — one platform assumed
-    // per row) = 2.5, against a balance of 2. A ONE-post affordability check
-    // passes this — that is the bug `evaluateBatchPremium` exists to make
-    // impossible, and this is its wiring.
+describe("⛳ the per-batch rail toggle is gone", () => {
+  it("never renders a mark, a quote, or a client-side block", async () => {
     gateRef.current = gate({ balanceCredits: 2 });
     const user = userEvent.setup();
     const view = renderPanel();
     await stageAndArm(user, view, 5);
-
-    await user.click(screen.getByTestId("batch-post-premium-toggle"));
-
-    const blocked = await screen.findByTestId("batch-post-premium-blocked");
-    expect(blocked.textContent).toMatch(
-      new RegExp(`${5 * PREMIUM_RAIL_CREDIT_COST} credits`),
-    );
-    expect(runButton()).toBeDisabled();
-  });
-
-  it("⛳ pressing it starts NO upload and sends NO post", async () => {
-    // ⚠️ THE POSITIVE CONTROL BELOW IS WHAT MAKES THIS ASSERTION MEAN
-    // ANYTHING. "Zero requests" is also what a broken harness produces, so the
-    // next test runs the IDENTICAL steps against a balance that can afford the
-    // batch and asserts the requests DO go out. Only the pair proves it was the
-    // refusal that stopped this one.
-    gateRef.current = gate({ balanceCredits: 2 });
-    const user = userEvent.setup();
-    const view = renderPanel();
-    await stageAndArm(user, view, 5);
-    await user.click(screen.getByTestId("batch-post-premium-toggle"));
-    await screen.findByTestId("batch-post-premium-blocked");
-
-    await user.click(runButton());
-
-    expect(uploadVideoFile).not.toHaveBeenCalled();
-    expect(createCalls()).toHaveLength(0);
-    // Still on the schedule screen — the results screen would imply a run.
-    expect(screen.queryByTestId("batch-summary")).toBeNull();
-  });
-
-  it("⛳ POSITIVE CONTROL — the same steps with a sufficient balance DO post", async () => {
-    gateRef.current = gate({ balanceCredits: 1000 });
-    const user = userEvent.setup();
-    const view = renderPanel();
-    await stageAndArm(user, view, 5);
-    await user.click(screen.getByTestId("batch-post-premium-toggle"));
-
-    await user.click(runButton());
-
-    await waitFor(() => expect(createCalls()).toHaveLength(5));
-    expect(uploadVideoFile).toHaveBeenCalledTimes(5);
-    // The campaign stamps the rail at create. The client must not send
-    // a leftover per-post toggle — that was the crossover Ruling 1 forbids.
-    for (const call of createCalls()) {
-      expect(JSON.parse(String((call[1] as RequestInit).body))).not.toHaveProperty(
-        "premiumRail",
-      );
-    }
-  });
-
-  it("an affordable batch of the same size is NOT blocked, and quotes the total", async () => {
-    // The inverse, so the test above cannot pass by blocking everything.
-    gateRef.current = gate({ balanceCredits: 1000 });
-    const user = userEvent.setup();
-    const view = renderPanel();
-    await stageAndArm(user, view, 5);
-    await user.click(screen.getByTestId("batch-post-premium-toggle"));
-
+    expect(screen.queryByTestId("batch-post-premium-toggle")).toBeNull();
     expect(screen.queryByTestId("batch-post-premium-blocked")).toBeNull();
-    const note = await screen.findByTestId("batch-post-premium-cost");
-    expect(note.textContent).toMatch(
-      new RegExp(`${5 * PREMIUM_RAIL_CREDIT_COST} credits`),
-    );
-    // ⛳ AND IT SAYS THE MONEY MOVES NOW. The batch-PLAN note ends "charged when
-    // each one goes out", which is true of a targetless row and false here.
-    expect(note.textContent).toMatch(/as each one is scheduled/i);
-    expect(note.textContent).not.toMatch(/when each one goes out/i);
-    expect(runButton()).toBeEnabled();
-  });
-
-  it("a plain (unmarked) batch never renders a credit figure", async () => {
-    gateRef.current = gate();
-    const user = userEvent.setup();
-    const view = renderPanel();
-    await stageAndArm(user, view, 3);
     expect(screen.queryByTestId("batch-post-premium-cost")).toBeNull();
     expect(runButton()).toBeEnabled();
+  });
+
+  it("a NORMAL campaign can still schedule without a leftover toggle", async () => {
+    gateRef.current = gate({ balanceCredits: 1000 });
+    const user = userEvent.setup();
+    const view = renderPanel();
+    await stageAndArm(user, view, 5);
+    await user.click(runButton());
+    await waitFor(() => expect(createCalls()).toHaveLength(5));
+    expect(uploadVideoFile).toHaveBeenCalledTimes(5);
+    // The runner never puts a leftover per-post flag on the wire. The
+    // campaign owns the rail; POST /api/posts stamps from fulfilment.
+    for (const call of createCalls()) {
+      const body = JSON.parse(String((call[1] as RequestInit).body));
+      expect(body).not.toHaveProperty("premiumRail");
+    }
   });
 });
 

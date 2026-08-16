@@ -129,19 +129,9 @@ const createSchema = z.object({
    * `resolvePublishRouting` (lib/plan/publish-routing.ts) is the one place that
    * decides, and both the destination and the charge read it.
    *
-   * ⚠️ THE UI THAT SETS IT NOW EXISTS (2026-08):
-   * `components/posts/composer/PremiumRailControl.tsx`, mounted by
-   * `NewVideoComposer` and `PlannerSlideout`. This route serves the
-   * PlannerSlideout's fresh-create path; the blank-draft and guided-composer
-   * paths finalize through `PATCH /api/posts/[id]`, which accepts the same
-   * field and charges through the same promotion seam. The column is still what
-   * the four re-enqueue paths read later, which is why it is persisted here.
-   *
-   * ⚠️ THE CONTROL RENDERS NOTHING in the two states `resolvePublishRouting`
-   * silently downgrades (ineligible tier, unconfigured handoff Sheet), so a
-   * `true` reaching this schema from OUR OWN UI has already passed a gate. It
-   * is still not trusted: the downgrade below is what makes a hand-crafted
-   * request harmless.
+   * ⚠️ THE COLUMN IS STAMPED FROM THE CAMPAIGN. This route and the blank-draft
+   * PATCH persist it so re-enqueue paths can re-read the stamp. A client
+   * `true` on a normal campaign is refused below.
    */
   premiumRail: z.boolean().default(false),
   /**

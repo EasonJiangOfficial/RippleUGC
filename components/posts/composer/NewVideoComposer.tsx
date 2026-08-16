@@ -137,17 +137,9 @@ import { useToast } from "@/lib/toast-context";
 import { uploadVideoFile, isUploadCancelled } from "@/lib/upload/video-upload";
 import { safeJson } from "@/lib/safe-json";
 import { MAX_INGREDIENTS_PER_REQUEST } from "@/lib/editor/ingredients";
-// ⛳ THE PREMIUM RAIL — the per-post choice between the free API rail and the
-// partner's real-device rail. The control is shared with PlannerSlideout (one
-// component, two homes, exactly like ComposerAssetsStep); the hide/disable rule
-// and the price both live in lib/plan/premium-rail.ts.
-import { PremiumRailControl } from "@/components/posts/composer/PremiumRailControl";
 import { BoostedMark } from "@/components/posts/BoostedMark";
 import { PlanRefusalNotice } from "@/components/plan/PlanRefusalNotice";
 import { planRefusalAction, type PlanRefusalAction } from "@/lib/plan/refusal-action";
-import { usePremiumRailGate } from "@/components/posts/composer/use-premium-rail-gate";
-import { PREMIUM_RAIL_OPT_IN_DEFAULT } from "@/lib/plan/publish-routing";
-import { evaluatePremiumRailOffer } from "@/lib/plan/premium-rail";
 // The ONE way out of a credit wall. NOT a hand-rolled `/credits` link: this
 // preflights `GET /api/credits/packs` and refuses to navigate when nothing is
 // sellable, so a blocked creator is never walked to a page that can only say no.
@@ -208,10 +200,9 @@ export interface ComposerCampaign {
    */
   readonly brandId?: string | null;
   /**
-   * ⛳ IS THIS A BOOSTED CAMPAIGN? (owner, 2026-08-12). Gates
-   * `PremiumRailControl` — premium posting only exists inside a boosted
-   * campaign. Absent/stale payload ⇒ treated as NOT boosted, the fail-safe
-   * direction (never offer what the server would refuse).
+   * ⛳ IS THIS A BOOSTED CAMPAIGN? The rail belongs to the campaign, not the
+   * post. Absent/stale payload ⇒ treated as NOT boosted, the fail-safe
+   * direction (never stamp a partner rail the server would refuse).
    */
   readonly fulfilment?: "NORMAL" | "BOOSTED" | null;
 }
@@ -359,24 +350,6 @@ export function NewVideoComposer({
   const [editGate, setEditGate] = useState<EditRequestGateDto | null>(null);
   const gateFetchedRef = useRef(false);
 
-  // ─── The premium (partner real-device) rail — owner, 2026-08-08 ───────────
-  //
-  // *"I keep the normal api posting for all plans … then have OPTION to do the
-  // higher quality posting with warmup and thats on the credit system"*.
-  //
-  // ⚠️ INITIALISES TO `PREMIUM_RAIL_OPT_IN_DEFAULT` (false), IMPORTED RATHER
-  // THAN TYPED. The default is the product — every post that does not opt in
-  // takes the free API rail — and reading it from the module that documents it
-  // means a change to that decision cannot leave this composer behind.
-  // `resetAll` puts it back for the same reason `autoEdit` is reset: the second
-  // post of a session must never inherit the first one's paid opt-in.
-  const [premiumRail, setPremiumRail] = useState(PREMIUM_RAIL_OPT_IN_DEFAULT);
-  // Fetched LAZILY, the first time the SCHEDULE step is reached — the step the
-  // control lives on. Most of a composer session happens before that, and a
-  // gate probe on mount would run for every creator including the ones the
-  // control is never rendered for.
-  const { gate: premiumRailGate } = usePremiumRailGate(step === "schedule");
-
   const [uploading, setUploading] = useState(false);
   const [uploadPct, setUploadPct] = useState(0);
   /**
@@ -424,53 +397,9 @@ export function NewVideoComposer({
     [campaigns, campaignId],
   );
 
-  // ⛳ ON A BOOSTED CAMPAIGN, BOOSTED POSTING IS THE DEFAULT (owner,
-  // 2026-08-14: "for boosted campaigns boosted posting should be selected on
-  // default and should allow the user to switch to normal posting if they
-  // wanted"). Keyed on the picked campaign, so returning to the campaign step
-  // and choosing a different deal re-applies the default, while a deliberate
-  // switch to normal sticks within one campaign.
-  //
-  // ⚠️ `PREMIUM_RAIL_OPT_IN_DEFAULT` STAYS FALSE AND UNTOUCHED — it is also
-  // the SERVER's default for a request with no `premiumRail` key, and
-  // `BatchPostPanel`'s, neither of which renders a price. Only THIS form's
-  // opt-in changes, and only where the control shows the cost. See
-  // PlannerSlideout's copy of this effect for the full argument.
+  // The rail belongs to the campaign. No per-post switch.
   const composerCampaignBoosted = campaign?.fulfilment === "BOOSTED";
-  //
-  // ⚠️⚠️ GATED ON AFFORDABILITY, NOT ONLY ON "IS IT BOOSTED". `PremiumRailControl`
-  // only locks a blocked toggle while it is OFF (`lockOn = blocked && !checked`)
-  // — deliberately, so a creator whose balance falls after opting in can still
-  // switch back off. Defaulting ON walks through that hole and would leave a
-  // creator who is short on credits pre-opted-in, unlockable, and facing a 402
-  // at submit. So: ON only when the offer is genuinely live. See
-  // PlannerSlideout's `boostedRailDefault` for the same rule and argument.
-  const [railDefaultEpoch, setRailDefaultEpoch] = useState(0);
-  const composerRailDefault =
-    composerCampaignBoosted &&
-    (() => {
-      const offer = evaluatePremiumRailOffer(
-        premiumRailGate,
-        Math.max(1, accountIds.length),
-        composerCampaignBoosted,
-      );
-      return offer.offered && offer.blocked === null;
-    })();
-  // ⚠️ ONCE PER CAMPAIGN, AND ONLY AFTER THE GATE LANDS. Running before the
-  // gate fetch resolves evaluates the offer against `null` ("not offered") and
-  // makes the default a race; re-running on every gate/platform change would
-  // flip the rail back ON after the creator switched it off. Same ref, same
-  // argument as PlannerSlideout's `railDefaultAppliedFor`.
-  const railDefaultAppliedFor = useRef<string | null>(null);
-  useEffect(() => {
-    if (!premiumRailGate) return;
-    // `resetAll` bumps the epoch, so the second post of a session re-decides
-    // instead of inheriting the first one's paid opt-in.
-    const key = `${railDefaultEpoch}:${campaign?.id ?? ""}`;
-    if (railDefaultAppliedFor.current === key) return;
-    railDefaultAppliedFor.current = key;
-    setPremiumRail(composerRailDefault ? true : PREMIUM_RAIL_OPT_IN_DEFAULT);
-  }, [premiumRailGate, railDefaultEpoch, campaign?.id, composerRailDefault]);
+  const premiumRail = composerCampaignBoosted;
 
   /** Live accounts for the chosen campaign (expired tokens can't publish). */
   const availableAccounts = useMemo(
@@ -848,12 +777,6 @@ export function NewVideoComposer({
     // meaningless on the next.
     setAutoEdit(false);
     setEditorNotes("");
-    // Back to the API rail. The premium rail is a per-POST choice that costs
-    // real credits, so inheriting it would spend a creator's balance on a post
-    // they never opted in for — the same per-request-consent argument as the
-    // editor toggle directly above.
-    setPremiumRail(PREMIUM_RAIL_OPT_IN_DEFAULT);
-    setRailDefaultEpoch((e) => e + 1);
     setTiktokByAccount({});
     setYoutubeByAccount({});
     setInstagramByAccount({});
@@ -1179,13 +1102,8 @@ export function NewVideoComposer({
       };
       if (campaignId) body.campaignId = campaignId;
       if (videoId) body.videoId = videoId;
-      // ⛳ THE RAIL. Sent ONLY when the creator opted in, so the overwhelming
-      // majority of requests carry no field at all and the row keeps the
-      // column's `false` default — "every existing client omits the field and
-      // therefore keeps posting free, which is exactly right"
-      // (app/api/posts/route.ts). The server re-decides eligibility,
-      // availability and the charge from `resolvePublishRouting`; this flag is
-      // a request, never a grant.
+      // Stamp from the campaign. The server also stamps; this keeps the
+      // finalize PATCH charge looking at THIS request's rail.
       if (premiumRail) body.premiumRail = true;
       if (tiktokSelected.length > 0) {
         body.tiktokSettings = Object.fromEntries(
@@ -1736,45 +1654,6 @@ export function NewVideoComposer({
                   {AUTO_EDIT_SCHEDULE_NOTICE}
                 </p>
               )}
-              {/* ⛳ THE FULFILMENT RAIL — the ONE paid choice in this flow.
-
-                  IT LIVES ON THE SCHEDULE STEP, not on `platforms` and not on
-                  its own, for two reasons. First, this is the point of
-                  DECISION: the creator is about to press "Schedule it", so the
-                  cost is shown where it is about to be incurred rather than
-                  four screens earlier where it would be forgotten. Second,
-                  `lib/planner/composer-steps.ts` is explicit that a single
-                  toggle does not earn its own screen ("a screen most creators
-                  answer by pressing Continue") — and unlike the editor toggle
-                  this one is not a precondition for anything, so it cannot
-                  block `canAdvance` and is deliberately absent from it.
-
-                  It RENDERS NOTHING for a tier the partner does not serve, or
-                  on a deployment whose handoff Sheet is unconfigured — the two
-                  states `resolvePublishRouting` silently downgrades. It is
-                  DISABLED, with an explanation, when the selected campaign is
-                  not BOOSTED (2026-08-12) — fixable from right here, unlike
-                  the other two. See lib/plan/premium-rail.ts. */}
-              <PremiumRailControl
-                gate={premiumRailGate}
-                checked={premiumRail}
-                onChange={setPremiumRail}
-                disabled={submitting}
-                testId="composer-premium-rail-toggle"
-                // ⛳ THE LIVE PRICE (2026-08-12): PREMIUM_POST costs 1 credit
-                // PER PLATFORM now, so the shown total must track how many
-                // accounts are selected — deselecting a platform here lowers
-                // the price the control displays.
-                platformCount={selectedAccounts.length}
-                // ⛳ THE CAMPAIGN GATE (2026-08-12): no offer without a boosted
-                // campaign backing it. `campaign` is null when none is
-                // chosen, which correctly reads as NOT boosted.
-                campaignBoosted={campaign?.fulfilment === "BOOSTED"}
-                // ⛳ WHERE THE GREYED-OUT OPTION LEADS (owner, 2026-08-14).
-                // Same campaign the gate above reads, so the upgrade link can
-                // never point at a different one than the block is about.
-                campaignId={campaign?.id}
-              />
               <p className="text-xs text-themed-dim">
                 Times are in your timezone. You can move it later by dragging
                 the row in the Planner.

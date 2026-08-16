@@ -254,193 +254,31 @@ function attachAndSubmit() {
   fireEvent.click(screen.getByRole("button", { name: /schedule post/i }));
 }
 
-describe("where the control lives", () => {
-  it("renders on the NEW-post compose form", async () => {
+describe("the per-post rail toggle is gone", () => {
+  it("never renders on the compose form", async () => {
     stubServer(null, gate());
     render(<PlannerSlideout {...slideoutProps()} />);
-    expect(await screen.findByTestId(TOGGLE)).toBeTruthy();
-  });
-
-  it("renders on a BLANK-DRAFT compose form — the primary compose path", async () => {
-    stubServer(blankDraft(), gate());
-    render(<PlannerSlideout {...slideoutProps({ existingPostId: "post-1" })} />);
-    expect(await screen.findByTestId(TOGGLE)).toBeTruthy();
-  });
-
-  it("does NOT render on a FILLED post — its rail is frozen server-side", async () => {
-    // `PATCH /api/posts/[id]` ignores the flag once the row has a publishJobId
-    // or a handoff marker, so a control there would be a switch that does
-    // nothing. Absence is the honest answer.
-    stubServer(filledPost(), gate());
-    render(<PlannerSlideout {...slideoutProps({ existingPostId: "post-1" })} />);
-    await screen.findByTestId("existing-creator-require-approval-toggle");
+    await screen.findByRole("button", { name: /schedule post/i });
     expect(screen.queryByTestId(TOGGLE)).toBeNull();
   });
 
-  it("does NOT render on a HELD draft — the server freezes the rail there", async () => {
-    // A PENDING_APPROVAL row carries publishJobId = NULL and publishHandoff =
-    // NULL, so `PATCH /api/posts/[id]`'s status lock is what ignores the flag;
-    // the brand /approve routes from the column and does not re-charge. A
-    // control the server ignores is a switch that does nothing.
-    stubServer(blankDraft({ status: "PENDING_APPROVAL", creatorRequireApproval: true }), gate());
-    render(<PlannerSlideout {...slideoutProps({ existingPostId: "post-1" })} />);
-    await screen.findByTestId("creator-require-approval-toggle");
-    expect(screen.queryByTestId(TOGGLE)).toBeNull();
-  });
-
-  // ⛳ POLARITY FLIPPED 2026-08-15 (owner: "for boosted campaigns boosted
-  // posting should be selected on default and should allow the user to switch
-  // to normal posting if they wanted"). `OWN_CAMPAIGN` is BOOSTED, so ON is
-  // now the correct opening state HERE. The absolute "stays free unless asked"
-  // guarantee has not gone anywhere — it moved to the NORMAL case below, which
-  // is where it still holds unconditionally.
-  it("is ON on open — the campaign is BOOSTED", async () => {
+  it("a BOOSTED campaign stamps premiumRail: true on POST", async () => {
     stubServer(null, gate());
     render(<PlannerSlideout {...slideoutProps()} />);
-    // The default is applied once the GATE lands (deciding before it would
-    // evaluate affordability against `null`), so this waits rather than
-    // asserting on first paint.
-    await waitFor(() =>
-      expect(screen.getByTestId(TOGGLE)).toHaveAttribute("aria-checked", "true"),
-    );
-  });
-
-  it("⛔ is OFF on open on a NORMAL campaign — the paid rail stays opt-in", async () => {
-    stubServer(null, gate());
-    render(
-      <PlannerSlideout
-        {...slideoutProps({
-          campaigns: [{ ...OWN_CAMPAIGN, fulfilment: "NORMAL" as const }],
-        })}
-      />,
-    );
-    expect(await screen.findByTestId(TOGGLE)).toHaveAttribute(
-      "aria-checked",
-      "false",
-    );
-  });
-
-  it("⛔ is OFF on open when the creator cannot AFFORD it, boosted or not", async () => {
-    // The hole a naive "boosted ⇒ on" default opens: `PremiumRailControl` only
-    // locks a blocked toggle while it is OFF, so a defaulted-ON creator who is
-    // short on credits could not be locked and would eat a 402 at submit.
-    stubServer(null, gate({ balanceCredits: 0 }));
-    render(<PlannerSlideout {...slideoutProps()} />);
-    expect(await screen.findByTestId(TOGGLE)).toHaveAttribute(
-      "aria-checked",
-      "false",
-    );
-  });
-
-  it("re-opening on a DIFFERENT slot does not inherit the last post's choice", async () => {
-    // The planner reuses one instance across day cells. An inherited CHOICE —
-    // in either direction — would decide a new post's rail from an unrelated
-    // one. Post 1 is switched to normal; post 2 must come back to this
-    // campaign's default rather than staying where post 1 was left.
-    stubServer(null, gate());
-    const view = render(<PlannerSlideout {...slideoutProps()} />);
-    await waitFor(() =>
-      expect(screen.getByTestId(TOGGLE)).toHaveAttribute("aria-checked", "true"),
-    );
-    fireEvent.click(screen.getByTestId(TOGGLE));
-    await waitFor(() =>
-      expect(screen.getByTestId(TOGGLE)).toHaveAttribute("aria-checked", "false"),
-    );
-
-    view.rerender(<PlannerSlideout {...slideoutProps({ prefillDate: "2030-07-14" })} />);
-    await waitFor(() =>
-      expect(screen.getByTestId(TOGGLE)).toHaveAttribute("aria-checked", "true"),
-    );
-  });
-});
-
-describe("⛳ WHAT REACHES THE SERVER — both verbs", () => {
-  it("new post (POST): switched to normal ⇒ NO premiumRail key", async () => {
-    stubServer(null, gate());
-    render(<PlannerSlideout {...slideoutProps()} />);
-    // Boosted campaign ⇒ starts ON; switching it off must produce the exact
-    // same free-rail request an un-migrated client sends: no key at all.
-    // Wait for the default to LAND before clicking — clicking first would turn
-    // it on from the pre-gate false and the default would then confirm it,
-    // which tests the opposite of what this asserts.
-    await waitFor(() =>
-      expect(screen.getByTestId(TOGGLE)).toHaveAttribute("aria-checked", "true"),
-    );
-    fireEvent.click(screen.getByTestId(TOGGLE));
+    await screen.findByRole("button", { name: /schedule post/i });
     attachAndSubmit();
-
-    await waitFor(() => expect(finalizeCall()).toBeDefined());
-    expect(finalizeCall()!.method).toBe("POST");
-    expect(finalizeCall()!.body).not.toHaveProperty("premiumRail");
+    await waitFor(() => expect(finalizeCall()).toBeTruthy());
+    expect(finalizeCall()?.body?.premiumRail).toBe(true);
   });
 
-  it("new post (POST): the boosted default ⇒ premiumRail: true", async () => {
-    stubServer(null, gate());
-    render(<PlannerSlideout {...slideoutProps()} />);
-    await screen.findByTestId(TOGGLE);
-    attachAndSubmit();
-
-    await waitFor(() => expect(finalizeCall()).toBeDefined());
-    expect(finalizeCall()!.body).toHaveProperty("premiumRail", true);
-  });
-
-  it("blank draft (PATCH): the boosted default ⇒ premiumRail: true", async () => {
-    // The verb most posts take. Wiring only the POST above would leave this
-    // green-looking and inert.
+  it("a BOOSTED blank draft stamps premiumRail: true on PATCH", async () => {
     stubServer(blankDraft(), gate());
     render(<PlannerSlideout {...slideoutProps({ existingPostId: "post-1" })} />);
-    // Wait for the default to have SETTLED, not merely for the control to
-    // exist: loading the draft re-decides this slot's rail, so submitting on
-    // the first paint would race that decision.
-    await waitFor(() =>
-      expect(screen.getByTestId(TOGGLE)).toHaveAttribute("aria-checked", "true"),
-    );
+    await screen.findByRole("button", { name: /schedule post/i });
+    // The fixture already has a video, so there is no file input to attach.
     fireEvent.click(screen.getByRole("button", { name: /schedule post/i }));
-
-    await waitFor(() => expect(finalizeCall()).toBeDefined());
-    expect(finalizeCall()!.method).toBe("PATCH");
-    expect(finalizeCall()!.url).toContain("/api/posts/post-1");
-    expect(finalizeCall()!.body).toHaveProperty("premiumRail", true);
-  });
-
-  it("blank draft (PATCH): switched to normal ⇒ NO premiumRail key, so the column is untouched", async () => {
-    stubServer(blankDraft(), gate());
-    render(<PlannerSlideout {...slideoutProps({ existingPostId: "post-1" })} />);
-    await waitFor(() =>
-      expect(screen.getByTestId(TOGGLE)).toHaveAttribute("aria-checked", "true"),
-    );
-    fireEvent.click(screen.getByTestId(TOGGLE));
-    fireEvent.click(screen.getByRole("button", { name: /schedule post/i }));
-
-    await waitFor(() => expect(finalizeCall()).toBeDefined());
-    expect(finalizeCall()!.body).not.toHaveProperty("premiumRail");
-  });
-});
-
-describe("a hidden control cannot send the flag", () => {
-  it("unconfigured partner: no control, and no key in the body", async () => {
-    // The state of every environment today.
-    stubServer(null, gate({ railAvailable: false }));
-    render(<PlannerSlideout {...slideoutProps()} />);
-    await screen.findByTestId("post-now-switch");
-    expect(screen.queryByTestId(TOGGLE)).toBeNull();
-
-    attachAndSubmit();
-    await waitFor(() => expect(finalizeCall()).toBeDefined());
-    expect(finalizeCall()!.body).not.toHaveProperty("premiumRail");
-  });
-
-  it("ineligible tier: no control", async () => {
-    stubServer(null, gate({ plan: "LITE", planEligible: false, creditMetered: false }));
-    render(<PlannerSlideout {...slideoutProps()} />);
-    await screen.findByTestId("post-now-switch");
-    expect(screen.queryByTestId(TOGGLE)).toBeNull();
-  });
-
-  it("GUARDS THE GUARD — the same flow DOES render it on a good gate", async () => {
-    stubServer(null, gate());
-    render(<PlannerSlideout {...slideoutProps()} />);
-    await screen.findByTestId("post-now-switch");
-    expect(await screen.findByTestId(TOGGLE)).toBeTruthy();
+    await waitFor(() => expect(finalizeCall()).toBeTruthy());
+    expect(finalizeCall()?.method).toBe("PATCH");
+    expect(finalizeCall()?.body?.premiumRail).toBe(true);
   });
 });

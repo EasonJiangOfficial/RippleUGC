@@ -10,21 +10,13 @@
  * boosted or normal"*.
  *
  * The panel drives itself off four GETs (`/api/user/plan`, `/api/campaigns`,
- * `/api/campaigns/:id/drive-watch`, `/api/posts/premium-rail`), so this wrapper
+ * `/api/campaigns/:id/drive-watch`), so this wrapper
  * installs a deterministic stub `fetch` DURING RENDER — React runs a parent's
  * render body before any child's effect, which is exactly when the panel fires
  * its first probe.
  *
- * THREE WORLDS, because the control's whole design is that it behaves
- * differently in each and a single screenshot proves nothing about the others:
- *
- *   boosted    — the folder rail toggle is GONE. A boosted campaign only
- *                boost-posts (owner, 2026-08-15).
- *   normal     — offered but GREYED with a reason. The owner's hide-vs-disable
- *                line: boosting a campaign is fixable from here.
- *   ineligible — renders NOTHING. A LITE plan cannot reach the partner at all,
- *                and a switch that appears to buy something it cannot deliver
- *                is worse than no switch.
+ * THREE WORLDS remain so the capture matrix does not shrink. The folder rail
+ * toggle is gone on every world — the campaign owns the rail.
  *
  * ⚠️ The capture drives the REAL campaign `<select>` (see `capture.ts`), rather
  * than being handed a pre-selected panel — the control only mounts once a
@@ -102,19 +94,6 @@ function campaigns(world: DriveRailWorld) {
   ];
 }
 
-/** `GET /api/posts/premium-rail` — the affordability/eligibility gate. */
-function gate(world: DriveRailWorld) {
-  return {
-    plan: world === "ineligible" ? "LITE" : "PRO",
-    planEligible: world !== "ineligible",
-    railAvailable: true,
-    creditMetered: world !== "ineligible",
-    balanceCredits: 120,
-    requiredCredits: 0.5,
-    accountStatus: "ACTIVE",
-  };
-}
-
 function installStubFetch(world: DriveRailWorld) {
   const json = (body: unknown) =>
     ({ ok: true, status: 200, json: async () => body }) as unknown as Response;
@@ -133,7 +112,6 @@ function installStubFetch(world: DriveRailWorld) {
     }
     if (url.startsWith("/api/campaigns/")) return json(WATCH_FOLDER);
     if (url.startsWith("/api/campaigns")) return json(campaigns(world));
-    if (url.startsWith("/api/posts/premium-rail")) return json(gate(world));
     if (url.startsWith("/api/drive/folders")) return json({ folders: [] });
     return json(null);
   }) as typeof fetch;
@@ -150,11 +128,8 @@ export function DriveRailChoice({ world }: { world: DriveRailWorld }) {
           Harness: Drive auto-post rail choice
         </h1>
         <p className="mt-1 max-w-3xl text-body-sm text-themed-muted">
-          World: <code>{world}</code>. Pick the campaign in the select, then
-          scroll to <strong>Post to</strong> — the rail control sits directly
-          beneath it. On a boosted campaign it reads ON (nothing stored means
-          &ldquo;follow the campaign&rdquo;); on a normal one it is greyed with
-          the reason; on an ineligible plan it is absent entirely.
+          World: <code>{world}</code>. The folder rail toggle is gone. The
+          campaign owns the rail.
         </p>
       </div>
       <DriveAutoPostSettings />

@@ -248,44 +248,13 @@ export function resolvePublishRouting(args: {
  * than typing `false`, so the default cannot be changed in one place and left
  * behind in another.
  *
- * ═══ THE GAP THIS DOCBLOCK USED TO DESCRIBE IS CLOSED (2026-08) ════════════
- * It read "NOTHING IN THE TREE CAN SET IT TO `true` YET" and listed three
- * missing pieces. All three now exist, and they are named here because each one
- * is load-bearing for a claim made elsewhere in this file:
+ * THE COLUMN IS A STAMP OF THE CAMPAIGN (owner, 2026-08-15). Writers set
+ * `premiumRail` from `Campaign.fulfilment`, not from a per-post toggle. A
+ * leftover client `true` on a normal campaign is refused; a leftover `false`
+ * on a boosted campaign cannot un-boost the post.
  *
- *   1. THE CONTROL — `components/posts/composer/PremiumRailControl.tsx`, mounted
- *      on `NewVideoComposer`'s schedule step and in `PlannerSlideout`'s compose
- *      form. One component, two surfaces.
- *   2. THE PERSISTED COLUMN — `ScheduledPost.premiumRail`, written by
- *      `POST /api/posts` at creation and by `PATCH /api/posts/[id]` at
- *      finalize. The PATCH honours it ONLY while the row has no `publishJobId`
- *      and no `publishHandoff`, so the rail cannot move after the charge has
- *      fallen (in either direction — read that route's `railLocked` note).
- *   3. THE AFFORDABILITY PRE-CHECK — `evaluatePremiumRailOffer`
- *      (lib/plan/premium-rail.ts), which greys the control out below the price
- *      instead of letting a creator meet `ScheduleCreditsRefusedError` at
- *      submit.
- *
- * ⚠️ AND THE ONE THING THAT LIST DID NOT MENTION, WHICH THE UI MUST HONOUR:
- * {@link resolvePublishRouting} SILENTLY DOWNGRADES an opt-in from an
- * ineligible tier, or on a deployment whose handoff Sheet is unconfigured. That
- * is right for a stray flag and wrong for a rendered control — a creator would
- * flip a switch, be charged nothing, and believe they bought something. So the
- * control RENDERS NOTHING in exactly those two states.
- *
- * ⚠️ 2026-08-12 ADDED A THIRD DOWNGRADE CONDITION — `campaignBoosted` — AND IT
- * IS DELIBERATELY NOT A THIRD HIDE STATE. The two above are things a creator
- * cannot fix from inside this composer (upgrade a plan, provision a Sheet); a
- * non-boosted campaign IS fixable from right here (boost the campaign) — the
- * same HIDE-vs-DISABLE line `lib/plan/premium-rail.ts`'s header draws. So it is
- * wired as a `PremiumRailBlockedReason` ("CAMPAIGN_NOT_BOOSTED"), rendered
- * greyed with an explanation, not folded into `PremiumRailGate`'s two hidden
- * reasons — see `evaluatePremiumRailOffer`'s `campaignBoosted` parameter.
- *
- * ⚠️ EVERY OTHER CLIENT STILL OMITS THE FIELD AND MUST KEEP DOING SO. The Drive
- * batch import, the Drive watch worker, the ULTRA script drop, the planner's
- * daily rows and every script post through the same routes are all unchanged
- * and all still free.
+ * {@link resolvePublishRouting} still silently downgrades an ineligible tier
+ * or an unconfigured handoff Sheet. That is right for a stray stamp.
  */
 export const PREMIUM_RAIL_OPT_IN_DEFAULT = false;
 

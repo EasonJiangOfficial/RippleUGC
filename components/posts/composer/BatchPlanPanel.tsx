@@ -108,8 +108,6 @@ import {
   type MaterialVideo,
   type StagedMaterial,
 } from "@/lib/planner/material-groups";
-import { PREMIUM_RAIL_DESCRIPTION } from "@/lib/plan/premium-rail";
-import { usePremiumRailGate } from "@/components/posts/composer/use-premium-rail-gate";
 import {
   AutoEditGateNoticeBody,
 } from "@/components/discord/AutoEditGateNotice";
@@ -124,11 +122,8 @@ import {
   MAX_BATCH_ITEMS,
   MIN_BATCH_INTERVAL_HOURS,
   batchEditCostNote,
-  batchPremiumCostNote,
-  batchPremiumLabel,
   batchSummaryLine,
   evaluateBatchEditAssign,
-  evaluateBatchPremium,
   isValidReferenceUrl,
   newBatchRunId,
   spreadSchedule,
@@ -149,6 +144,7 @@ import {
 export interface BatchPlanCampaign {
   readonly id: string;
   readonly name: string;
+  readonly fulfilment?: "NORMAL" | "BOOSTED" | null;
 }
 
 export interface BatchPlanPanelProps {
@@ -178,13 +174,12 @@ export interface BatchPlanPanelProps {
    * Transport overrides for the RUN, for the visual harness. Production passes
    * nothing and gets the real uploader.
    *
-   * ⚠️ A SEAM, AND IT HAS PRECEDENT — `usePremiumRailGate(enabled, provided)`
-   * carries the same escape hatch for the same reason. The alternative is a
-   * harness that COPIES this panel, which is what `e2e/visual/README.md` calls
-   * the drift risk; the results screen is the one that shows a partial failure,
-   * so it is precisely the screen a copy must not be trusted for. The real
-   * uploader talks XHR to a presigned S3 URL, which no in-page `fetch` stub can
-   * reach.
+   * ⚠️ A SEAM, AND IT HAS PRECEDENT — `allowance` / `editGate` above carry the
+   * same escape hatch for the same reason. The alternative is a harness that
+   * COPIES this panel, which is what `e2e/visual/README.md` calls the drift
+   * risk; the results screen is the one that shows a partial failure, so it is
+   * precisely the screen a copy must not be trusted for. The real uploader
+   * talks XHR to a presigned S3 URL, which no in-page `fetch` stub can reach.
    */
   readonly runDeps?: Partial<BatchRunDeps>;
 }
@@ -254,7 +249,6 @@ export function BatchPlanPanel({
   const [intervalHours, setIntervalHours] = useState(
     String(DEFAULT_BATCH_INTERVAL_HOURS),
   );
-  const [premium, setPremium] = useState(false);
 
   /**
    * ⛳ PER-VIDEO UGC DEAL (owner, 2026-08-10: *"campaign should be adjustable
@@ -331,9 +325,6 @@ export function BatchPlanPanel({
     };
   }, [providedAllowance]);
 
-  // The premium gate is fetched only once the creator reaches the plan screen —
-  // the same laziness `NewVideoComposer` applies (most sessions never need it).
-  const { gate } = usePremiumRailGate(screen === "plan");
   /**
    * How many planner rows this batch will mint. The ORGANISER'S videos when
    * auto-editing is on, the staged files when it is off — the one number every
@@ -341,14 +332,8 @@ export function BatchPlanPanel({
    * disagree about the size of the batch.
    */
   const rowCount = autoEdit ? videos.length : items.length;
-  const premiumCount = premium ? rowCount : 0;
-  const premiumOffer = useMemo(
-    () => evaluateBatchPremium(gate, premiumCount),
-    [gate, premiumCount],
-  );
-  const costNote = batchPremiumCostNote(premiumOffer);
-  const premiumBlocked =
-    premiumOffer.offered && premiumOffer.blocked !== null ? premiumOffer.blocked : null;
+  const premium =
+    campaigns.find((c) => c.id === campaignId)?.fulfilment === "BOOSTED";
 
   // ── The editing gate — plan, balance, and the trial's remaining edits ────
   // Fetched from the EXISTING creator endpoint rather than a new one. It also
@@ -765,10 +750,6 @@ export function BatchPlanPanel({
     // the frame where the gate refetches under a press. It is NOT the
     // authority: `POST /api/posts/batch-plan` re-proves the quote server-side
     // and 402s, which is the check a hand-built request cannot skip.
-    if (premiumBlocked) {
-      toast.error(premiumBlocked.detail);
-      return;
-    }
     // Same defence, same reason, for the mark that actually spends. The route
     // re-proves the whole-batch quote and 402s, which is the check a hand-built
     // request cannot skip.
@@ -782,7 +763,7 @@ export function BatchPlanPanel({
     batchRunIdRef.current = newBatchRunId();
 
     void execute(buildRunItems());
-  }, [buildRunItems, editBlocked, execute, premiumBlocked, toast]);
+  }, [buildRunItems, editBlocked, execute, toast]);
 
   const summary = useMemo(() => summarizeBatch(outcomes), [outcomes]);
 
@@ -914,11 +895,6 @@ export function BatchPlanPanel({
             descByRef={descByRef}
             times={times}
             onDescription={setDescription}
-            premium={premium}
-            onPremium={setPremium}
-            premiumOffered={premiumOffer.offered}
-            premiumBlockedDetail={premiumBlocked?.detail ?? null}
-            costNote={costNote}
             capLine={capLine}
             autoEdit={autoEdit}
             referenceUrl={referenceUrl}
@@ -967,11 +943,6 @@ function PlanScreen({
   descByRef,
   times,
   onDescription,
-  premium,
-  onPremium,
-  premiumOffered,
-  premiumBlockedDetail,
-  costNote,
   capLine,
   autoEdit,
   referenceUrl,
@@ -1001,11 +972,6 @@ function PlanScreen({
   readonly descByRef: Readonly<Record<string, string>>;
   readonly times: readonly string[];
   readonly onDescription: (ref: string, v: string) => void;
-  readonly premium: boolean;
-  readonly onPremium: (v: boolean) => void;
-  readonly premiumOffered: boolean;
-  readonly premiumBlockedDetail: string | null;
-  readonly costNote: string | null;
   readonly capLine: string | null;
   /**
    * ⛳ THE TOGGLE'S VALUE, DECIDED TWO SCREENS AGO. It is not settable here —
@@ -1086,53 +1052,6 @@ function PlanScreen({
           <Clock className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden />
           {capLine}
         </p>
-      )}
-
-      {/* ⛳ THE PREMIUM MARK. Hidden entirely when the rail is not offerable —
-          `resolvePublishRouting` would silently downgrade those rows, so a
-          control here would take a decision that buys nothing. Exactly the rule
-          `PremiumRailControl` states for one post; the only thing that differs
-          at N is the NUMBER, which `evaluateBatchPremium` computes against the
-          batch and not against one. */}
-      {premiumOffered && (
-        <div
-          data-testid="batch-premium-block"
-          className="rounded-xl border border-themed p-3"
-        >
-          <label className="flex cursor-pointer items-start gap-3">
-            <input
-              type="checkbox"
-              checked={premium}
-              onChange={(e) => onPremium(e.target.checked)}
-              data-testid="batch-premium-toggle"
-              className="mt-0.5 h-4 w-4 shrink-0 cursor-pointer accent-[var(--color-primary)]"
-            />
-            <span className="min-w-0">
-              <span className="block text-sm font-medium text-themed">
-                {batchPremiumLabel(items.length)}
-              </span>
-              <span className="mt-1 block text-control text-themed-muted">
-                {PREMIUM_RAIL_DESCRIPTION}
-              </span>
-              {costNote && (
-                <span
-                  data-testid="batch-premium-cost"
-                  className="mt-1.5 block text-control font-medium text-themed"
-                >
-                  {costNote}
-                </span>
-              )}
-              {premiumBlockedDetail && (
-                <span
-                  data-testid="batch-premium-blocked"
-                  className="mt-1.5 block text-control text-[var(--color-danger)]"
-                >
-                  {premiumBlockedDetail}
-                </span>
-              )}
-            </span>
-          </label>
-        </div>
       )}
 
       {/* ⛳ THE EDITOR BRIEF. Shown ONLY with the toggle on, and the toggle was
@@ -1276,16 +1195,12 @@ function PlanScreen({
       </ul>
 
       <div className="flex items-center justify-end">
-        {/* Disabled while the premium mark is unaffordable, with the reason
-            rendered inline above rather than fired as a toast on press — the
-            same discipline the composer's Continue uses (`blockedReason`). The
-            invariant is still re-checked in `onStart`: a disabled attribute is
-            a presentation fact, and the balance can move under it. */}
+        {/* Disabled only when there is nothing to plan or the editor brief
+            is incomplete. The server re-proves the batch quote and 402s. */}
         <Button
           onClick={onStart}
           disabled={
             items.length === 0 ||
-            premiumBlockedDetail !== null ||
             editBlockedDetail !== null
           }
           data-batch-run=""

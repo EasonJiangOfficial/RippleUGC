@@ -97,8 +97,8 @@ export const PREMIUM_RAIL_CREDIT_COST = priceCredits("PREMIUM_POST", 1);
 /**
  * Everything the composer needs to decide, resolved server-side ONCE.
  *
- * The wire shape of `GET /api/posts/premium-rail`. Mirrored (not re-declared)
- * by the client hook so there is one contract.
+ * The gate shape `resolvePremiumRailGate` returns for the batch-plan quote.
+ * The per-post GET and client hook that used to mirror it are gone.
  */
 export interface PremiumRailGate {
   /** The creator's EFFECTIVE plan, never the stored column. Diagnostic only. */
@@ -199,8 +199,8 @@ export function premiumRailCredits(n: number): string {
  *   different campaigns and cannot represent "boosted" as one flag) keeps its
  *   pre-2026-08-12 behaviour — the SERVER remains the authority either way
  *   (`resolvePublishRouting`'s own `campaignBoosted` gate). The single-post
- *   caller (`PremiumRailControl`) always knows its one campaign and must pass
- *   the real value.
+ *   caller (a single selected campaign) always knows its one campaign and
+ *   must pass the real value.
  */
 export function evaluatePremiumRailOffer(
   gate: PremiumRailGate | null,
