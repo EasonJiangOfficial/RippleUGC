@@ -1,6 +1,19 @@
 /**
- * V2 CUTOVER — audit (and optionally stamp) the credit cycle every existing
- * paying subscriber is about to be opened on.
+ * V2 CUTOVER — AUDIT the credit cycle every existing paying subscriber is about
+ * to be opened on. Run it as a dry run. DO NOT PASS `--apply`.
+ *
+ * ═══ READ THIS BEFORE YOU RUN ANYTHING ═════════════════════════════════════
+ * ⚠️ THIS SCRIPT IS NOT A SAFETY STEP, AND `--apply` PREVENTS NOTHING.
+ *
+ * The double grant is already fixed, in `lib/credits/cycle-driver.ts`. Running
+ * `--apply` does not stop a second grant — there is no second grant left to
+ * stop. The ONLY thing it does is DELAY every existing subscriber's first
+ * allotment by up to 30 days. Credits gate scheduling, so a stamped subscriber
+ * cannot post at all until their next cycle boundary.
+ *
+ * If you have arrived here because cutover credits look wrong, this script
+ * cannot repair it — read the driver. Owner ruling, 2026-08-15: AUDIT ONLY,
+ * NEVER `--apply`.
  *
  * ═══ WHAT WENT WRONG, AND WHAT ALREADY FIXES IT ════════════════════════════
  * On cutover night NO subscriber has a `CreditAccount`. The 03:00 cron
@@ -18,25 +31,26 @@
  * migration: it is derived per user, per tick, and is idempotent.
  *
  * ═══ SO WHAT IS THIS FOR ═══════════════════════════════════════════════════
- * TWO THINGS, and the default is the harmless one.
+ * ONE thing: the DRY RUN, which is the default and writes nothing.
  *
  *   DRY RUN (default) — an AUDIT. Prints, per subscriber, the cycle key the
  *   fixed driver will grant on its first tick, the allotment, and the blast
  *   radius as a row count and a credit total. Run this BEFORE V2 ships: the
  *   cron is unattended and this is the only way to see what it will do first.
  *
- *   --apply — STAMPS `CreditAccount.currentCycleKey` with that same key WITHOUT
- *   granting anything, which makes the first nightly tick a structural no-op
- *   (the driver's strictly-greater guard fires) and moves each subscriber's
- *   FIRST allotment to the day that period actually opens.
+ *   --apply — stamps `CreditAccount.currentCycleKey` with that same key WITHOUT
+ *   granting anything, so the first nightly tick becomes a no-op (the driver's
+ *   strictly-greater guard fires) and each subscriber's FIRST allotment moves
+ *   to the day that period actually opens.
  *
- * ⚠️⚠️ --apply IS A PRODUCT DECISION, NOT A SAFETY MEASURE. It DELAYS every
- * existing subscriber's first allotment by up to a full billing period, and
- * credits gate scheduling — a stamped subscriber cannot schedule a post until
- * their next cycle boundary. Apply it ONLY if the intended policy is "credits
- * start at your next renewal, because you bought V1 without them". If the
- * policy is "credits work the day V2 ships", DO NOT APPLY IT — the driver fix
- * alone already gives exactly one allotment per billing month.
+ * ⚠️⚠️ `--apply` IS A PRODUCT DECISION, NOT A SAFETY MEASURE, AND THE DECISION
+ * HAS BEEN MADE: DO NOT USE IT. Applying it says "credits start at your next
+ * renewal, because you bought V1 without them" — a pricing choice, taken at the
+ * cost of up to 30 days of subscribers being unable to schedule. The policy is
+ * the opposite: credits work the day V2 ships. The driver fix alone already
+ * gives exactly one allotment per billing month, so `--apply` buys nothing and
+ * costs a month of service. It survives in this file only because deleting it
+ * would delete the explanation of why it is wrong.
  *
  * ═══ SAFETY ════════════════════════════════════════════════════════════════
  *   - DRY RUN BY DEFAULT. `--apply` is required to write; `--dry-run` is
@@ -48,8 +62,8 @@
  *     cannot grant, expire or move a single credit.
  *   - It touches STRIPE not at all.
  *
- *     tsx scripts/backfill-credit-cycle-cutover.ts            # audit
- *     tsx scripts/backfill-credit-cycle-cutover.ts --apply    # stamp
+ *     tsx scripts/backfill-credit-cycle-cutover.ts            # audit — do this
+ *     tsx scripts/backfill-credit-cycle-cutover.ts --apply    # DO NOT DO THIS
  *
  * Needs DATABASE_URL.
  */
@@ -92,6 +106,19 @@ async function main(): Promise<void> {
     },
     orderBy: { createdAt: "asc" },
   });
+
+  if (APPLY) {
+    // The header says this at length; nobody reading a terminal has read the
+    // header. Say it again, here, where the decision is actually being taken.
+    console.warn(
+      `${TAG} ⚠️ --apply DOES NOT PREVENT THE DOUBLE GRANT. That is already ` +
+        `fixed in lib/credits/cycle-driver.ts. Stamping only DELAYS every ` +
+        `subscriber's first allotment by up to 30 days, and credits gate ` +
+        `scheduling, so they cannot post until then. Owner ruling 2026-08-15: ` +
+        `audit only, never --apply. Ctrl-C now unless you are deliberately ` +
+        `changing the pricing policy.`,
+    );
+  }
 
   console.log(
     `${TAG} ${users.length} stored PRO/MAX row(s) examined at ${now.toISOString()}` +
@@ -167,9 +194,12 @@ async function main(): Promise<void> {
 
   if (!APPLY) {
     console.log(
-      `${TAG} Nothing was written. Read this file's header before passing --apply: ` +
-        `stamping DELAYS each subscriber's first allotment to their next cycle ` +
-        `boundary. The driver fix alone already prevents the double grant.`,
+      `${TAG} Nothing was written, and nothing needs to be. This script is an ` +
+        `AUDIT, not a safety step: the double grant is already fixed in ` +
+        `lib/credits/cycle-driver.ts. --apply would NOT prevent a second grant ` +
+        `— it would only DELAY every subscriber's first allotment by up to 30 ` +
+        `days, and credits gate scheduling, so they could not post meanwhile. ` +
+        `Owner ruling 2026-08-15: audit only, never --apply.`,
     );
   }
 }
