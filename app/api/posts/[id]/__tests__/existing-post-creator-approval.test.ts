@@ -286,6 +286,10 @@ beforeEach(() => {
           update: prismaMock.scheduledPost.update,
           updateMany: prismaMock.scheduledPost.updateMany,
         },
+        campaign: {
+          findUnique: prismaMock.campaign.findUnique,
+          findFirst: prismaMock.campaign.findFirst,
+        },
         postTarget: {
           findMany: prismaMock.postTarget.findMany,
           updateMany: prismaMock.postTarget.updateMany,

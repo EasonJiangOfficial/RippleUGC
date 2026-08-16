@@ -400,11 +400,11 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
     }
 
     // ── The premium quote, RE-PROVEN SERVER-SIDE ───────────────────────────
-    // The panel quoted a total from the same predicate; this is the authority.
-    // ⚠️ THE COUNT IS THE BATCH'S, NOT ONE. `evaluatePremiumRailOffer` prices a
-    // single post, so re-using it here would let a creator holding 0.5 credits
-    // mark twenty rows premium — see the bug docblock on `evaluateBatchPremium`.
-    const premiumCount = items.filter((i) => i.premiumRail === true).length;
+    // Count from the CAMPAIGN, not the request toggle — same as POST /api/posts.
+    const premiumCount = items.filter((i) => {
+      const id = resolveRowDeal(i.campaignId, campaignId);
+      return Boolean(id && campaignBoostedById.get(id));
+    }).length;
     const editCount = items.filter((i) => i.autoEdit === true).length;
 
     // ⛳ THE `/auto-edit` DELIVERIES PAGE'S BATCH-FOLDER ID (EditRequest.
@@ -887,8 +887,10 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
                 creatorRequireApproval: true,
                 ...(item.videoId ? { videoId: item.videoId } : {}),
                 ...(rowCampaignId ? { campaignId: rowCampaignId } : {}),
-                // Stored INTENT, not a charge. See the header.
-                ...(item.premiumRail ? { premiumRail: true } : {}),
+                // Stamp from the campaign, same as POST /api/posts.
+                premiumRail: Boolean(
+                  rowCampaignId && campaignBoostedById.get(rowCampaignId),
+                ),
               },
               select: { id: true },
             }),

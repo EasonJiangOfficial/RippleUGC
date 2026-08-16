@@ -37,7 +37,7 @@ const db = vi.hoisted(() => ({
   video: { create: vi.fn(), delete: vi.fn() },
   // `count` backs the accounts-gate (lib/posts/require-linked-account-campaign.ts).
   connectedAccount: { findMany: vi.fn(), count: vi.fn() },
-  campaign: { findFirst: vi.fn() },
+  campaign: { findFirst: vi.fn(), findUnique: vi.fn() },
   user: { findUnique: vi.fn() },
   /**
    * The credit debit joins the insert's transaction (lib/scheduling/hooks.ts),

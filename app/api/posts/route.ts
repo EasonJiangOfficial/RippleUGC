@@ -439,6 +439,9 @@ export async function POST(req: NextRequest) {
   // rather than downgrade, so a customer never believes they bought warmup
   // and did not. No campaign at all ⇒ nothing backs a boost either.
   const postCampaignBoosted = postCampaign?.fulfilment === CAMPAIGN_FULFILMENT.BOOSTED;
+  // Worker shape, no folder: BOOSTED && (undefined ?? true). The request
+  // body's per-post toggle does not decide the column — the campaign does.
+  const stampedPremiumRail = postCampaignBoosted;
   if (premiumRail && !postCampaignBoosted) {
     return NextResponse.json(
       {
@@ -597,13 +600,9 @@ export async function POST(req: NextRequest) {
       description,
       ...(script ? { script } : {}),
       scheduledAt,
-      // ⛳ PERSIST THE RAIL. Written here — at row creation — because the four
-      // paths that later mint a publish job for this row (brand approval,
-      // release-from-hold, reschedule, managed dispatch) re-resolve the
-      // destination from the ROW and have no intent to read the choice from.
-      // Without it, an opted-in post silently returns to the free API rail
-      // after the creator has already paid credits for the partner one.
-      premiumRail,
+      // ⛳ STAMP THE RAIL FROM THE CAMPAIGN (worker shape, no folder).
+      // The 3-hour freeze reads this column, not live fulfilment.
+      premiumRail: stampedPremiumRail,
       status: initialStatus,
       // Explicit sortOrder so new posts never inherit the 0 sentinel
       // from the column default — see lib/planner/sort-order.ts. New
@@ -710,7 +709,7 @@ export async function POST(req: NextRequest) {
         // predicate, `resolvePublishRouting`, read by both. Passing it here is
         // what makes an opted-in post cost `accounts.length` credits and an
         // API-rail post cost nothing.
-        premiumRail,
+        premiumRail: stampedPremiumRail,
         // ⛳ THE CAMPAIGN GATE, RESOLVED ONCE, ABOVE. Threaded so the charge
         // (recordScheduledPostsCreated) and the destination
         // (resolvePublishDestination, via enqueueScheduledPublish below) read
@@ -953,7 +952,7 @@ export async function POST(req: NextRequest) {
           // charged, but must still resolve to a positive integer.
           targetCount: accounts.length,
           willPublish: true,
-          premiumRail,
+          premiumRail: stampedPremiumRail,
           // ⛳ THE SAME CAMPAIGN DECISION THE CREATION CHARGE WAS POSTED
           // AGAINST — see the comment on the `createScheduledPostRow` intent
           // above.

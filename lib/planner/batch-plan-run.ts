@@ -440,7 +440,6 @@ export async function runBatchPlan(args: BatchRunArgs): Promise<BatchRunResult> 
             // batch's deal, and a brand deal there flips `postNeedsApproval`
             // onto its brand branch — away from the creator's own hold.
             ...(i.campaignId !== undefined ? { campaignId: i.campaignId } : {}),
-            ...(i.premiumRail ? { premiumRail: true } : {}),
             ...(i.autoEdit ? { autoEdit: true } : {}),
             // The organiser's grouping. Absent on every auto-edit-OFF batch, so
             // that payload is byte-for-byte what it was before this field.

@@ -244,28 +244,18 @@ afterEach(() => {
 });
 
 describe("Drive auto-post — the folder's rail control", () => {
-  it("offers it on a BOOSTED campaign, reading ON because null follows the campaign", async () => {
+  it("is GONE on a BOOSTED campaign — not disabled-and-still-posted", async () => {
     await openPanel({ fulfilment: "BOOSTED" });
-    await waitFor(() => expect(block()).not.toBeNull());
-    expect(toggle()).toBeChecked();
-    // The price on the shared control reads as a one-off; this says otherwise.
-    expect(scopeNote()).not.toBeNull();
+    await screen.findByRole("button", { name: /Save Settings/ });
+    expect(block()).toBeNull();
+    expect(toggle()).toBeNull();
+    expect(scopeNote()).toBeNull();
   });
 
-  it("sends premiumRail: null when the creator never touched it", async () => {
+  it("does not send a leftover normal-rail flag when saving a boosted campaign", async () => {
     await openPanel({ fulfilment: "BOOSTED" });
-    await waitFor(() => expect(block()).not.toBeNull());
     const body = await save();
-    expect(Object.hasOwn(body, "premiumRail")).toBe(true);
-    expect(body.premiumRail).toBeNull();
-  });
-
-  it("sends premiumRail: false when the creator turns it OFF — the actual feature", async () => {
-    await openPanel({ fulfilment: "BOOSTED" });
-    await waitFor(() => expect(block()).not.toBeNull());
-    fireEvent.click(toggle()!);
-    await waitFor(() => expect(toggle()).not.toBeChecked());
-    expect((await save()).premiumRail).toBe(false);
+    expect(body.premiumRail).not.toBe(false);
   });
 
   it("greys it out on a NORMAL campaign rather than hiding it", async () => {

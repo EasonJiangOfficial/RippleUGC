@@ -151,6 +151,10 @@ export const SHEET_HANDOFF_CLAIM_DATA = Object.freeze({
   publishHandoff: "SHEET_PENDING",
   publishHandoffAt: null,
   publishJobId: null,
+  // Stamp: the 3-hour freeze reads `ScheduledPost.premiumRail`, not live
+  // `Campaign.fulfilment`. Deriving the freeze from the campaign would
+  // retroactively unfreeze a post a partner is already holding.
+  premiumRail: true,
 }) satisfies Prisma.ScheduledPostUncheckedUpdateInput;
 
 /**
@@ -350,28 +354,16 @@ export async function resolvePublishDestination(
   // fall back to auto-publishing.
   const missing = missingHandoffSheetEnvVars();
 
-  // ⛳ THE CAMPAIGN GATE (owner, 2026-08-12). Threaded when the caller already
-  // resolved it (the same object the create-time charge read), else re-derived
-  // fresh from `campaignId` — see `loadCampaignBoosted`'s docblock for why a
-  // fresh read and not a cached one.
-  //
-  // ⚠️ SKIPPED ENTIRELY WHEN THERE IS NOTHING TO GATE. `resolvePublishRouting`
-  // returns AUTO_PUBLISH on its very first line for any intent that did not
-  // opt in, so the answer is never consulted for one — and every post that
-  // never opts in (the overwhelming majority) must not pay a `campaign`
-  // lookup, or crash callers whose Prisma double does not model one, for a
-  // question whose answer cannot change the outcome. Mirrors
-  // `resolveCampaignBoosted`'s fast path in ./hooks.ts.
-  const campaignBoosted = !intent.premiumRail
+  // ⛳ THE RAIL IS THE CAMPAIGN (owner, 2026-08-15). Invert of the old
+  // `!intent.premiumRail` skip: no campaign ⇒ not boosted, no read. A
+  // threaded `campaignBoosted` still wins WHEN there is a campaign, so the
+  // charge and the destination share one snapshot. Lazy-load only when
+  // there is a campaign to ask and the caller did not thread the flag.
+  const campaignBoosted = !intent.campaignId
     ? false
     : (intent.campaignBoosted ??
       (await loadCampaignBoosted(intent.campaignId, client)));
 
-  // ⛳ THE RAIL. Plan ELIGIBILITY, the per-post opt-in, the CAMPAIGN, AND
-  // deliverability, resolved by the one shared predicate
-  // `lib/scheduling/hooks.ts` charges against — so a post can never reach the
-  // partner without paying, or pay without reaching them. Absent opt-in ⇒ the
-  // API rail, every plan's default.
   const routing = resolvePublishRouting({
     plan,
     premiumRail: intent.premiumRail,
@@ -379,51 +371,20 @@ export async function resolvePublishDestination(
     campaignBoosted,
   });
   if (routing !== "EXTERNAL_HANDOFF") {
-    // Deliberately NOT silent when CONFIGURATION is the ONLY reason we
-    // downgraded: that is the one case where a post the creator asked to send
-    // through the partner auto-publishes instead. It names the missing variables
-    // and the post.
-    //
-    // ⚠️ ALL THREE CONDITIONS, and each one silences a different flood:
-    //   · `missing.length > 0`  — a configured service that downgrades did so
-    //                             because of the plan or the opt-in, which are
-    //                             normal answers, not incidents.
-    //   · `intent.premiumRail`  — the vast majority of posts never opt in (the
-    //                             composer control defaults OFF and hides
-    //                             itself while the Sheet is unconfigured), so
-    //                             without this the unconfigured Sheet would log
-    //                             one line per PRO/MAX post forever, about a
-    //                             rail nobody asked for, burying the real
-    //                             signal. The warning that survives — an
-    //                             ELIGIBLE creator who DID opt in on an
-    //                             unconfigured service — is a genuine incident:
-    //                             it means the UI offered something this
-    //                             deployment cannot deliver.
-    //   · plan eligibility      — a LITE post auto-publishing is the SPEC, not a
-    //                             degraded fallback. It would have been
-    //                             downgraded with a perfectly configured Sheet.
-    if (missing.length > 0 && intent.premiumRail && isExternalHandoffPlan(plan)) {
+    if (missing.length > 0 && campaignBoosted && isExternalHandoffPlan(plan)) {
       console.warn(
-        `[scheduling] post ${intent.userId}/${intent.origin ?? "?"} asked for the PREMIUM ` +
-          `(partner) rail, but the handoff Sheet is NOT configured on this service ` +
+        `[scheduling] post ${intent.userId}/${intent.origin ?? "?"} is on a BOOSTED ` +
+          `campaign, but the handoff Sheet is NOT configured on this service ` +
           `(${missing.join(", ")} missing or blank). Falling back to the publish queue — ` +
           `this post WILL auto-publish on the API rail, and it was NOT charged the ` +
-          `2 PREMIUM_POST credits. Provision the Sheet to activate the partner rail.`,
+          `PREMIUM_POST credits. Provision the Sheet to activate the partner rail.`,
       );
     }
-    // ⛳ SAME DISCIPLINE, FOR THE CAMPAIGN GATE. `missing.length === 0` so this
-    // never doubles up with the Sheet warning above — the Sheet reason is
-    // reported first when both are true. An ELIGIBLE, OPTED-IN creator whose
-    // campaign is not boosted at resolution time is either a normal race (the
-    // campaign was un-boosted between the request's own 400 check and this
-    // later re-resolution — approval, reschedule, release-from-hold) or a bug
-    // in a caller that skipped the route-level refusal; either way it is worth
-    // a line, not a flood — every other downgrade reason is silent by design.
     if (
       missing.length === 0 &&
-      intent.premiumRail &&
+      campaignBoosted === false &&
       isExternalHandoffPlan(plan) &&
-      !campaignBoosted
+      intent.premiumRail
     ) {
       console.warn(
         `[scheduling] post ${intent.userId}/${intent.origin ?? "?"} asked for the PREMIUM ` +

@@ -1197,3 +1197,148 @@ describe("the sweep is BOUNDED and ISOLATES failures", () => {
     expect(s).toMatchObject({ included: 1, charged: 0 });
   });
 });
+
+describe("boostCampaign — OAuth detach inside the charge transaction", () => {
+  it("detaches token-bearing accounts before the campaign becomes BOOSTED", async () => {
+    await fundCreator("u1", "PRO", MID_CYCLE);
+    fp.seedCampaign({ id: "c1", userId: "u1", fulfilment: "NORMAL" });
+    fp.connectedAccounts.push(
+      { id: "oauth-ig", campaignId: "c1", accessToken: "enc-token" },
+      { id: "partner-tt", campaignId: "c1", accessToken: "" },
+    );
+
+    const res = await boostCampaign({
+      userId: "u1",
+      plan: "PRO",
+      campaignId: "c1",
+      now: MID_CYCLE,
+    });
+    expect(res.ok).toBe(true);
+    expect(fp.connectedAccounts.find((a) => a.id === "oauth-ig")?.campaignId).toBeNull();
+    expect(fp.connectedAccounts.find((a) => a.id === "partner-tt")?.campaignId).toBe("c1");
+  });
+});
+
+describe("unboostCampaign — freeze + token-less detach (owner 2026-08-15)", () => {
+  it("refuses while a stamped boosted post is inside the 3-hour freeze", async () => {
+    await fundCreator("u1", "PRO", MID_CYCLE);
+    fp.seedCampaign({
+      id: "c1",
+      userId: "u1",
+      fulfilment: "BOOSTED",
+      boostedAt: new Date("2026-06-01"),
+    });
+    fp.scheduledPosts.push({
+      campaignId: "c1",
+      premiumRail: true,
+      scheduledAt: new Date(MID_CYCLE.getTime() + 60 * 60 * 1000),
+      status: "SCHEDULED",
+    });
+
+    const res = await unboostCampaign({ userId: "u1", campaignId: "c1", now: MID_CYCLE });
+    expect(res).toMatchObject({ ok: false, reason: "FROZEN_POSTS" });
+    expect(fulfilmentOf("c1")).toBe("BOOSTED");
+  });
+
+  it("allows un-boost when the stamped post is still outside the freeze", async () => {
+    await fundCreator("u1", "PRO", MID_CYCLE);
+    fp.seedCampaign({
+      id: "c1",
+      userId: "u1",
+      fulfilment: "BOOSTED",
+      boostedAt: new Date("2026-06-01"),
+    });
+    fp.scheduledPosts.push({
+      campaignId: "c1",
+      premiumRail: true,
+      scheduledAt: new Date(MID_CYCLE.getTime() + 4 * 60 * 60 * 1000),
+      status: "SCHEDULED",
+    });
+
+    const res = await unboostCampaign({ userId: "u1", campaignId: "c1", now: MID_CYCLE });
+    expect(res).toMatchObject({ ok: true, alreadyNormal: false });
+    expect(fulfilmentOf("c1")).toBe("NORMAL");
+  });
+
+  it("does not strip admin-attached partner handles on un-boost", async () => {
+    await fundCreator("u1", "PRO", MID_CYCLE);
+    fp.seedCampaign({
+      id: "c1",
+      userId: "u1",
+      fulfilment: "BOOSTED",
+      boostedAt: new Date("2026-06-01"),
+    });
+    fp.connectedAccounts.push(
+      { id: "oauth-ig", campaignId: "c1", accessToken: "enc-token" },
+      { id: "partner-tt", campaignId: "c1", accessToken: "" },
+    );
+
+    const res = await unboostCampaign({ userId: "u1", campaignId: "c1", now: MID_CYCLE });
+    expect(res.ok).toBe(true);
+    expect(fp.connectedAccounts.find((a) => a.id === "oauth-ig")?.campaignId).toBe("c1");
+    expect(fp.connectedAccounts.find((a) => a.id === "partner-tt")?.campaignId).toBe("c1");
+  });
+
+  it("two concurrent un-boosts cannot strip partner handles", async () => {
+    // Sol 5b736686: both requests read BOOSTED; the first flips to NORMAL;
+    // the second's detach guard then sees NORMAL and strips token-less
+    // admin handles. Reproduce that interleaving: after the first BOOSTED
+    // read, run the second un-boost to completion before this one continues.
+    await fundCreator("u1", "PRO", MID_CYCLE);
+    fp.seedCampaign({
+      id: "c1",
+      userId: "u1",
+      fulfilment: "BOOSTED",
+      boostedAt: new Date("2026-06-01"),
+    });
+    fp.connectedAccounts.push(
+      { id: "oauth-ig", campaignId: "c1", accessToken: "enc-token" },
+      { id: "partner-tt", campaignId: "c1", accessToken: "" },
+    );
+
+    let raced = false;
+    const original = fp.client.campaign.findFirst;
+    const hooked = (async (args: Parameters<typeof original>[0]) => {
+      const result = await original(args);
+      const where = args.where as { id?: string } | undefined;
+      const row = result as { fulfilment?: string } | null;
+      if (!raced && where?.id === "c1" && row?.fulfilment === "BOOSTED") {
+        raced = true;
+        fp.client.campaign.findFirst = original;
+        await unboostCampaign({ userId: "u1", campaignId: "c1", now: MID_CYCLE });
+        fp.client.campaign.findFirst = hooked as typeof original;
+      }
+      return result;
+    }) as typeof original;
+    fp.client.campaign.findFirst = hooked;
+
+    const first = await unboostCampaign({ userId: "u1", campaignId: "c1", now: MID_CYCLE });
+    fp.client.campaign.findFirst = original;
+
+    expect(raced).toBe(true);
+    expect(first.ok).toBe(true);
+    expect(fulfilmentOf("c1")).toBe("NORMAL");
+    expect(fp.connectedAccounts.find((a) => a.id === "partner-tt")?.campaignId).toBe("c1");
+    expect(fp.connectedAccounts.find((a) => a.id === "oauth-ig")?.campaignId).toBe("c1");
+  });
+
+  it("a stale past-dated post outside the grace window does not lock un-boost", async () => {
+    await fundCreator("u1", "PRO", MID_CYCLE);
+    fp.seedCampaign({
+      id: "c1",
+      userId: "u1",
+      fulfilment: "BOOSTED",
+      boostedAt: new Date("2026-06-01"),
+    });
+    fp.scheduledPosts.push({
+      campaignId: "c1",
+      premiumRail: true,
+      scheduledAt: new Date(MID_CYCLE.getTime() - 48 * 60 * 60 * 1000),
+      status: "SCHEDULED",
+    });
+
+    const res = await unboostCampaign({ userId: "u1", campaignId: "c1", now: MID_CYCLE });
+    expect(res).toMatchObject({ ok: true, alreadyNormal: false });
+    expect(fulfilmentOf("c1")).toBe("NORMAL");
+  });
+});
