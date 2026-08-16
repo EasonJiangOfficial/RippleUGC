@@ -537,6 +537,7 @@ describe("⛳ 4 — the queue arm never reports a time no job owns", () => {
   });
 
   it("GUARDS THE GUARD — an unraced ordinary reschedule still mints its job", async () => {
+    prismaMock.campaign.findUnique.mockResolvedValue({ fulfilment: "NORMAL" });
     currentRow = handedOffRow({
       publishHandoff: null,
       publishHandoffAt: null,
@@ -712,6 +713,20 @@ describe("D3 — switching a scheduled post back to normal posting", () => {
         a?.where && "status" in a.where ? 0 : 1,
     );
     sheetRetractMock.mockResolvedValue({ ok: true, retracted: 1 });
+    // Refund path is for a leftover stamp on a NORMAL campaign. A live
+    // BOOSTED campaign refuses per-post rail-exit (see the test below).
+    prismaMock.campaign.findUnique.mockResolvedValue({ fulfilment: "NORMAL" });
+  });
+
+  it("refuses per-post rail-exit on a BOOSTED campaign — no retract, no refund", async () => {
+    prismaMock.campaign.findUnique.mockResolvedValue({ fulfilment: "BOOSTED" });
+    const res = await leaveRail();
+    expect(res.status).toBe(409);
+    const body = await res.json();
+    expect(body.reason).toBe("boosted-campaign-rail-locked");
+    expect(sheetRetractMock).not.toHaveBeenCalled();
+    expect(reconcileMock).not.toHaveBeenCalled();
+    expect(currentRow.premiumRail).toBe(true);
   });
 
   it("retracts the Sheet row, clears the handoff, and refunds THIS POST", async () => {
@@ -938,6 +953,7 @@ describe("D4 — outside the window everything is still available", () => {
   });
 
   it("ALLOWS switching back to normal posting, and refunds", async () => {
+    prismaMock.campaign.findUnique.mockResolvedValue({ fulfilment: "NORMAL" });
     const res = await PATCH(makeReq({ premiumRail: false }), { params });
     expect(res.status).toBe(200);
     expect(currentRow.premiumRail).toBe(false);

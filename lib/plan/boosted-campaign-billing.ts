@@ -139,6 +139,8 @@ import {
   type BoostedCampaignQuote,
 } from "@/lib/plan/boosted-campaigns";
 import { isExternalHandoffPlan } from "@/lib/plan/publish-routing";
+import { hasApiRail } from "@/lib/connected-account/rails";
+import { boostedChangeFrozenFrom } from "@/lib/scheduling/destination";
 
 /**
  * The notification type string for a suspended boost. A plain string like every
@@ -601,11 +603,55 @@ function nonStickyCount(
   return campaigns.filter((c) => !stickyIds.has(c.id)).length;
 }
 
+const LIVE_BOOSTED_POST_STATUSES = [
+  "PENDING_APPROVAL",
+  "SCHEDULED",
+  "PUBLISHING",
+] as const;
+
+/** A stamped boosted post inside the 3-hour freeze, or null. */
+export async function findFrozenBoostedPost(
+  campaignId: string,
+  now: Date = new Date(),
+): Promise<{ frozenFrom: Date } | null> {
+  const posts = await prisma.scheduledPost.findMany({
+    where: {
+      campaignId,
+      premiumRail: true,
+      status: { in: [...LIVE_BOOSTED_POST_STATUSES] },
+    },
+    select: { premiumRail: true, scheduledAt: true },
+  });
+  for (const post of posts) {
+    const frozenFrom = boostedChangeFrozenFrom(post, now);
+    if (frozenFrom) return { frozenFrom };
+  }
+  return null;
+}
+
+/** BOOSTED → NORMAL: detach token-less partner rows only. */
+export async function detachPartnerAccountsFromCampaign(
+  campaignId: string,
+): Promise<number> {
+  const accounts = await prisma.connectedAccount.findMany({
+    where: { campaignId },
+    select: { id: true, accessToken: true },
+  });
+  const ids = accounts.filter((a) => !hasApiRail(a)).map((a) => a.id);
+  if (ids.length === 0) return 0;
+  const res = await prisma.connectedAccount.updateMany({
+    where: { id: { in: ids } },
+    data: { campaignId: null },
+  });
+  return res.count;
+}
+
 export interface UnboostCampaignResult {
   ok: boolean;
-  reason?: "NOT_FOUND" | "BILLING_UNAVAILABLE";
+  reason?: "NOT_FOUND" | "BILLING_UNAVAILABLE" | "FROZEN_POSTS";
   message?: string;
   campaignId?: string;
+  frozenFrom?: Date;
   /** True when it was already NORMAL — nothing changed. */
   alreadyNormal?: boolean;
   /**
@@ -690,10 +736,27 @@ export async function unboostCampaign(input: {
       return { ok: true, campaignId: campaign.id, alreadyNormal: true, paidThroughCycleKey };
     }
 
+    const frozen = await findFrozenBoostedPost(campaign.id, now);
+    if (frozen) {
+      return {
+        ok: false,
+        reason: "FROZEN_POSTS",
+        message:
+          "A partner is already holding a boosted post on this campaign. " +
+          "You can turn boosting off after that post goes live, or more than " +
+          "3 hours before it.",
+        frozenFrom: frozen.frozenFrom,
+        campaignId: campaign.id,
+        paidThroughCycleKey,
+      };
+    }
+
     await prisma.campaign.update({
       where: { id: campaign.id },
       data: { fulfilment: CAMPAIGN_FULFILMENT.NORMAL, boostedAt: null },
     });
+
+    await detachPartnerAccountsFromCampaign(campaign.id);
 
     return { ok: true, campaignId: campaign.id, alreadyNormal: false, paidThroughCycleKey };
   } catch (err) {

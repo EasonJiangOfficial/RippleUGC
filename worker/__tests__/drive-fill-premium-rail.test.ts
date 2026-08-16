@@ -109,13 +109,12 @@ describe("Drive watch dispatch — the row's premium-rail opt-in", () => {
     expect(destination).toBe("EXTERNAL_SHEET");
   });
 
-  it("AUTO-PUBLISHES the same row when the opt-in is dropped — why the worker must thread it", async () => {
-    // The pre-fix worker intent. Same row, same boosted campaign, same plan.
+  it("still hands off when the per-post stamp is dropped — the rail is the campaign", async () => {
     const destination = await resolvePublishDestination(
       driveWatchIntent(),
       client("BOOSTED"),
     );
-    expect(destination).toBe("PUBLISH_QUEUE");
+    expect(destination).toBe("EXTERNAL_SHEET");
   });
 
   it("keeps a NON-boosted campaign on the API rail even with the opt-in", async () => {

@@ -31,10 +31,10 @@ describe("resolvePublishRouting — baseline (all three gates open)", () => {
 });
 
 describe("resolvePublishRouting — the pre-existing two gates, unaffected", () => {
-  it("no opt-in ⇒ AUTO_PUBLISH, regardless of everything else", () => {
-    expect(resolvePublishRouting({ ...base, premiumRail: false })).toBe("AUTO_PUBLISH");
-    expect(resolvePublishRouting({ ...base, premiumRail: undefined })).toBe("AUTO_PUBLISH");
-    expect(resolvePublishRouting({ ...base, premiumRail: null })).toBe("AUTO_PUBLISH");
+  it("the per-post stamp is IGNORED — campaignBoosted is the rail", () => {
+    expect(resolvePublishRouting({ ...base, premiumRail: false })).toBe("EXTERNAL_HANDOFF");
+    expect(resolvePublishRouting({ ...base, premiumRail: undefined })).toBe("EXTERNAL_HANDOFF");
+    expect(resolvePublishRouting({ ...base, premiumRail: null })).toBe("EXTERNAL_HANDOFF");
   });
 
   it("Sheet unavailable ⇒ AUTO_PUBLISH, even boosted and eligible", () => {
@@ -90,9 +90,9 @@ describe("⛳ resolvePublishRouting — THE CAMPAIGN GATE (owner, 2026-08-12)", 
     );
   });
 
-  it("all three gates must hold simultaneously — flipping any one alone downgrades", () => {
+  it("campaign + deliverability + plan must hold — the post stamp does not", () => {
     expect(resolvePublishRouting(base)).toBe("EXTERNAL_HANDOFF");
-    expect(resolvePublishRouting({ ...base, premiumRail: false })).toBe("AUTO_PUBLISH");
+    expect(resolvePublishRouting({ ...base, premiumRail: false })).toBe("EXTERNAL_HANDOFF");
     expect(resolvePublishRouting({ ...base, premiumRailAvailable: false })).toBe(
       "AUTO_PUBLISH",
     );

@@ -185,10 +185,78 @@ export function createBoostedFakePrisma() {
   // Spread-composed rather than proxied: every delegate on the credit fake is a
   // plain object literal closing over its own maps, with no `this`, so copying
   // the references is safe and keeps the SAME underlying stores.
+  const scheduledPosts: Array<{
+    campaignId: string;
+    premiumRail: boolean;
+    scheduledAt: Date | null;
+    status: string;
+  }> = [];
+  const connectedAccounts: Array<{
+    id: string;
+    campaignId: string | null;
+    accessToken: string;
+  }> = [];
+
+  const scheduledPost = {
+    async findMany({
+      where,
+      select: _select,
+    }: {
+      where?: {
+        campaignId?: string;
+        premiumRail?: boolean;
+        status?: { in: readonly string[] };
+      };
+      select?: unknown;
+    }) {
+      return scheduledPosts
+        .filter((row) => {
+          if (where?.campaignId != null && row.campaignId !== where.campaignId) return false;
+          if (where?.premiumRail != null && row.premiumRail !== where.premiumRail) return false;
+          if (where?.status?.in && !where.status.in.includes(row.status)) return false;
+          return true;
+        })
+        .map((row) => ({ premiumRail: row.premiumRail, scheduledAt: row.scheduledAt }));
+    },
+  };
+
+  const connectedAccount = {
+    async findMany({
+      where,
+      select: _select,
+    }: {
+      where?: { campaignId?: string | null };
+      select?: unknown;
+    }) {
+      return connectedAccounts
+        .filter((row) => where?.campaignId === undefined || row.campaignId === where.campaignId)
+        .map((row) => ({ id: row.id, accessToken: row.accessToken }));
+    },
+    async updateMany({
+      where,
+      data,
+    }: {
+      where?: { id?: { in: string[] } };
+      data?: { campaignId?: string | null };
+    }) {
+      const ids = new Set(where?.id?.in ?? []);
+      let count = 0;
+      for (const row of connectedAccounts) {
+        if (ids.has(row.id)) {
+          if (data && "campaignId" in data) row.campaignId = data.campaignId ?? null;
+          count += 1;
+        }
+      }
+      return { count };
+    },
+  };
+
   const client = {
     ...fp.client,
     user,
     campaign,
+    scheduledPost,
+    connectedAccount,
     async $transaction<T>(fn: (tx: unknown) => Promise<T>, options?: unknown): Promise<T> {
       // Re-enter the credit fake's transaction so LOCK SCOPE stays real, then
       // hand the caller THIS client (the one that has `campaign`).
@@ -201,6 +269,8 @@ export function createBoostedFakePrisma() {
     client,
     tx: client as unknown as PrismaTx,
     campaigns,
+    scheduledPosts,
+    connectedAccounts,
     /** Seed one campaign. Defaults describe an ordinary live, un-boosted, own campaign. */
     seedCampaign(row: Partial<FakeCampaignRow> & { id: string; userId: string }) {
       const full: FakeCampaignRow = {
@@ -217,6 +287,8 @@ export function createBoostedFakePrisma() {
     reset() {
       fp.reset();
       campaigns.clear();
+      scheduledPosts.length = 0;
+      connectedAccounts.length = 0;
     },
   };
 }

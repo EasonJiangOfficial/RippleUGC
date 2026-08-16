@@ -208,39 +208,33 @@ export function isExternalHandoffPlan(plan: PrismaPlan): boolean {
  */
 export function resolvePublishRouting(args: {
   plan: PrismaPlan;
+  /**
+   * ⚠️ STAMP ONLY (owner 2026-08-15). The rail belongs to the CAMPAIGN, not
+   * the post. This flag is ignored for the decision — `ScheduledPost.premiumRail`
+   * records what was handed to the partner so the 3-hour freeze can still
+   * read a historical fact. Do not restore a per-post opt-in here.
+   */
   premiumRail?: boolean | null;
   premiumRailAvailable?: boolean;
   /**
-   * ⛳ IS THE POST'S CAMPAIGN A BOOSTED CAMPAIGN, RIGHT NOW? (owner, 2026-08-12,
-   * verbatim: *"premium posts are boosted posts from boosted campaigns
-   * enabled, if it's a normal campaign it shouldnt allow the premium boosted
-   * posting only the api posting"*.)
+   * ⛳ IS THE POST'S CAMPAIGN A BOOSTED CAMPAIGN, RIGHT NOW? (owner, 2026-08-15:
+   * the rail belongs to the campaign. A boosted campaign only boost-posts; a
+   * normal campaign only normal-posts. No crossover.)
    *
-   * A THIRD downgrade condition, same shape as `premiumRailAvailable`: absent,
-   * `false`, or "no campaign at all" all mean NOT BOOSTED, and an opt-in on a
-   * non-boosted campaign silently downgrades here exactly like an opt-in from
-   * an ineligible tier or on an unconfigured Sheet does. This function still
-   * NEVER THROWS — that stays correct for a promotion/approval read that has
-   * no HTTP response to reject with. The EXPLICIT 400 refusal the owner asked
-   * for ("the server must REFUSE it") lives one layer up, at the API routes
-   * that accept a fresh `premiumRail: true` request
-   * (`POST /api/posts`, `PATCH /api/posts/[id]`, `POST /api/posts/batch-plan`)
-   * — this predicate is the low-level, silent-downgrade backstop every LATER
-   * re-resolution (promotion, release-from-hold, reschedule, brand approval)
-   * relies on, the same role `premiumRailAvailable` already plays.
+   * Absent, `false`, or "no campaign at all" all mean NOT BOOSTED → API rail.
+   * This function still NEVER THROWS — a promotion/approval read has no HTTP
+   * response to reject with. An unconfigured Sheet still downgrades to the
+   * API rail (`premiumRailAvailable: false`); do not grow a schedule refusal.
    *
    * ⚠️ NEVER derive this from the PLAN or from `isExternalHandoffPlan`. A
    * boosted campaign is a per-CAMPAIGN fact (`Campaign.fulfilment`,
    * lib/plan/boosted-campaigns.ts), orthogonal to which tiers may reach the
-   * partner rail at all — a PRO/MAX creator with zero boosted campaigns is
-   * plan-eligible and campaign-ineligible at the same time, and both gates
-   * must hold for `EXTERNAL_HANDOFF`.
+   * partner rail at all.
    */
   campaignBoosted?: boolean | null;
 }): PublishRouting {
-  if (!args.premiumRail) return "AUTO_PUBLISH";
-  if (args.premiumRailAvailable === false) return "AUTO_PUBLISH";
   if (!args.campaignBoosted) return "AUTO_PUBLISH";
+  if (args.premiumRailAvailable === false) return "AUTO_PUBLISH";
   return isExternalHandoffPlan(args.plan) ? "EXTERNAL_HANDOFF" : "AUTO_PUBLISH";
 }
 

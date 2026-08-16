@@ -1197,3 +1197,64 @@ describe("the sweep is BOUNDED and ISOLATES failures", () => {
     expect(s).toMatchObject({ included: 1, charged: 0 });
   });
 });
+
+describe("unboostCampaign — freeze + token-less detach (owner 2026-08-15)", () => {
+  it("refuses while a stamped boosted post is inside the 3-hour freeze", async () => {
+    await fundCreator("u1", "PRO", MID_CYCLE);
+    fp.seedCampaign({
+      id: "c1",
+      userId: "u1",
+      fulfilment: "BOOSTED",
+      boostedAt: new Date("2026-06-01"),
+    });
+    fp.scheduledPosts.push({
+      campaignId: "c1",
+      premiumRail: true,
+      scheduledAt: new Date(MID_CYCLE.getTime() + 60 * 60 * 1000),
+      status: "SCHEDULED",
+    });
+
+    const res = await unboostCampaign({ userId: "u1", campaignId: "c1", now: MID_CYCLE });
+    expect(res).toMatchObject({ ok: false, reason: "FROZEN_POSTS" });
+    expect(fulfilmentOf("c1")).toBe("BOOSTED");
+  });
+
+  it("allows un-boost when the stamped post is still outside the freeze", async () => {
+    await fundCreator("u1", "PRO", MID_CYCLE);
+    fp.seedCampaign({
+      id: "c1",
+      userId: "u1",
+      fulfilment: "BOOSTED",
+      boostedAt: new Date("2026-06-01"),
+    });
+    fp.scheduledPosts.push({
+      campaignId: "c1",
+      premiumRail: true,
+      scheduledAt: new Date(MID_CYCLE.getTime() + 4 * 60 * 60 * 1000),
+      status: "SCHEDULED",
+    });
+
+    const res = await unboostCampaign({ userId: "u1", campaignId: "c1", now: MID_CYCLE });
+    expect(res).toMatchObject({ ok: true, alreadyNormal: false });
+    expect(fulfilmentOf("c1")).toBe("NORMAL");
+  });
+
+  it("detaches token-less partner rows and leaves OAuth accounts", async () => {
+    await fundCreator("u1", "PRO", MID_CYCLE);
+    fp.seedCampaign({
+      id: "c1",
+      userId: "u1",
+      fulfilment: "BOOSTED",
+      boostedAt: new Date("2026-06-01"),
+    });
+    fp.connectedAccounts.push(
+      { id: "oauth-ig", campaignId: "c1", accessToken: "enc-token" },
+      { id: "partner-tt", campaignId: "c1", accessToken: "" },
+    );
+
+    const res = await unboostCampaign({ userId: "u1", campaignId: "c1", now: MID_CYCLE });
+    expect(res.ok).toBe(true);
+    expect(fp.connectedAccounts.find((a) => a.id === "oauth-ig")?.campaignId).toBe("c1");
+    expect(fp.connectedAccounts.find((a) => a.id === "partner-tt")?.campaignId).toBeNull();
+  });
+});

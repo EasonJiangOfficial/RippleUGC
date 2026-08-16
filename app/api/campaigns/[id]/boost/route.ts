@@ -33,10 +33,18 @@
  * migrations are written and deliberately unapplied, so until an operator
  * deploys them this feature is off. Nothing is wrong with the request, nothing
  * was charged, and a retry after the deploy succeeds.
+ *
+ * ═══ FULFILMENT TRANSITIONS DETACH THE RIGHT ROWS (owner 2026-08-15) ═══════
+ * The rail belongs to the campaign. NORMAL → BOOSTED detaches OAuth accounts
+ * (they survive at account level). BOOSTED → NORMAL detaches token-less
+ * partner rows only — a token-less row left attached looks linked and
+ * silently produces nothing. Un-boost is refused while a stamped boosted
+ * post is inside the 3-hour freeze.
  */
 import { NextResponse } from "next/server";
 
 import { guardAdminImpersonation } from "@/lib/admin/impersonation";
+import { hasApiRail } from "@/lib/connected-account/rails";
 import { requireCreatorWithPlan } from "@/lib/editor/creator-session";
 import {
   boostCampaign,
@@ -44,6 +52,7 @@ import {
   unboostCampaign,
   type BoostRefusalReason,
 } from "@/lib/plan/boosted-campaign-billing";
+import { prisma } from "@/lib/prisma";
 
 type Params = { params: Promise<{ id: string }> };
 
@@ -66,6 +75,23 @@ const REFUSAL_STATUS: Record<BoostRefusalReason, number> = {
   // the cap, only upgrade past being trial-funded at all.
   TRIAL_BOOST_CAP: 403,
 };
+
+/** NORMAL → BOOSTED: detach OAuth (has-token) accounts. They stay on the user. */
+export async function detachOauthAccountsFromCampaign(
+  campaignId: string,
+): Promise<number> {
+  const accounts = await prisma.connectedAccount.findMany({
+    where: { campaignId },
+    select: { id: true, accessToken: true },
+  });
+  const ids = accounts.filter((a) => hasApiRail(a)).map((a) => a.id);
+  if (ids.length === 0) return 0;
+  const res = await prisma.connectedAccount.updateMany({
+    where: { id: { in: ids } },
+    data: { campaignId: null },
+  });
+  return res.count;
+}
 
 export async function GET(_req: Request, { params }: Params) {
   const { userId, plan, creditMetered, error } = await requireCreatorWithPlan();
@@ -107,6 +133,7 @@ export async function POST(_req: Request, { params }: Params) {
     );
   }
 
+  await detachOauthAccountsFromCampaign(id);
   return NextResponse.json(result);
 }
 
@@ -118,6 +145,16 @@ export async function DELETE(_req: Request, { params }: Params) {
   const result = await unboostCampaign({ userId, campaignId: id });
 
   if (!result.ok) {
+    if (result.reason === "FROZEN_POSTS") {
+      return NextResponse.json(
+        {
+          error: result.message,
+          reason: result.reason,
+          frozenFrom: result.frozenFrom?.toISOString(),
+        },
+        { status: 409 },
+      );
+    }
     return NextResponse.json(
       { error: result.message, reason: result.reason },
       { status: REFUSAL_STATUS[result.reason ?? "NOT_FOUND"] },

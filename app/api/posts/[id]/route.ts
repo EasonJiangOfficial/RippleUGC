@@ -61,6 +61,7 @@ import type { ScheduleIntent } from "@/lib/scheduling/types";
 import {
   BOOSTED_CHANGE_FREEZE_MS,
   boostedChangeFrozenFrom,
+  loadCampaignBoosted,
   resolvePublishDestination,
   SHEET_HANDOFF_CLAIM_DATA,
 } from "@/lib/scheduling/destination";
@@ -4303,6 +4304,20 @@ async function patchHandler(
     updated.premiumRail &&
     !isTutorialPost
   ) {
+    // ⛳ THE RAIL BELONGS TO THE CAMPAIGN. A boosted campaign only
+    // boost-posts — per-post rail-exit is refused. Keep the refund helper
+    // and the retarget re-price at :3360; this is the exit door only.
+    if (await loadCampaignBoosted(post.campaignId)) {
+      return NextResponse.json(
+        {
+          error:
+            "This campaign is boosted, so this post stays on boosted posting. " +
+            "Turn boosting off on the campaign first.",
+          reason: "boosted-campaign-rail-locked",
+        },
+        { status: 409 },
+      );
+    }
     if (updated.status !== "SCHEDULED") {
       return NextResponse.json(
         {

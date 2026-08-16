@@ -59,11 +59,35 @@ const CODE = BILLING
   .map((l) => l.replace(/\/\/.*$/, ""))
   .join("\n");
 
-describe("leaving BOOSTED does not touch the connected account", () => {
-  it("⛔ the un-boost path performs NO ConnectedAccount write", () => {
-    // A detach here would stop a live campaign publishing — on a schedule,
-    // unattended, with no notification. See the docblock.
-    expect(CODE).not.toMatch(/connectedAccount\s*\.\s*(update|updateMany|delete|deleteMany)/);
+function sliceFn(name: string): string {
+  const exported = CODE.indexOf(`export async function ${name}`);
+  const inner = CODE.indexOf(`async function ${name}`);
+  const start = exported >= 0 ? exported : inner;
+  if (start < 0) return "";
+  const next = CODE.indexOf("\nasync function ", start + 10);
+  const nextExport = CODE.indexOf("export async function", start + 10);
+  const cut =
+    next > start && (nextExport < 0 || next < nextExport)
+      ? next
+      : nextExport;
+  return cut < 0 ? CODE.slice(start) : CODE.slice(start, cut);
+}
+
+describe("leaving BOOSTED — creator un-boost detaches partners; sweep does not", () => {
+  it("unboostCampaign detaches token-less ConnectedAccount rows", () => {
+    const body = sliceFn("unboostCampaign");
+    expect(body).toMatch(/detachPartnerAccountsFromCampaign/);
+    expect(body).toMatch(/findFrozenBoostedPost/);
+    expect(body).toMatch(/FROZEN_POSTS/);
+    const helper = sliceFn("detachPartnerAccountsFromCampaign");
+    expect(helper).toMatch(/connectedAccount/);
+    expect(helper).toMatch(/hasApiRail/);
+  });
+
+  it("⛔ suspendBoost still performs NO ConnectedAccount write", () => {
+    // Nightly short-balance must not silently orphan accounts.
+    const body = sliceFn("suspendBoost");
+    expect(body).not.toMatch(/connectedAccount\s*\.\s*(update|updateMany|delete|deleteMany)/);
   });
 
   it("⛔ the un-boost path performs NO attribution write", () => {
