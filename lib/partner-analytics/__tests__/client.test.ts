@@ -85,6 +85,22 @@ describe("parsePartnerAnalyticsResponse — isolated guess", () => {
     });
   });
 
+  it("keeps platform on each result so the same handle can exist on two platforms", () => {
+    expect(
+      parsePartnerAnalyticsResponse({
+        results: [
+          { handle: "foo", platform: "INSTAGRAM", posts: [] },
+          { handle: "foo", platform: "TIKTOK", posts: [] },
+        ],
+      }),
+    ).toEqual({
+      results: [
+        { handle: "foo", platform: "INSTAGRAM", unknown: false, posts: [] },
+        { handle: "foo", platform: "TIKTOK", unknown: false, posts: [] },
+      ],
+    });
+  });
+
   it("returns an empty result list for a malformed body rather than throwing", () => {
     expect(parsePartnerAnalyticsResponse({ nope: true })).toEqual({
       results: [],

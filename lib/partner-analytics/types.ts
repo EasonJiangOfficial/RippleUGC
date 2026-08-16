@@ -4,7 +4,7 @@
  *
  * Callers: client.ts, partner-analytics-refresh.ts, their tests.
  * No data files. Envelope: { accounts: [{ platform, handle }] } →
- * { results: [{ handle, unknown, posts: [{ url, id, views, likes, comments, postedAt }] }] }.
+ * { results: [{ handle, platform, unknown, posts: [{ url, id, views, likes, comments, postedAt }] }] }.
  * User: "Partner API shape may be a guess — isolate it."
  */
 export interface PartnerAnalyticsAccountRequest {

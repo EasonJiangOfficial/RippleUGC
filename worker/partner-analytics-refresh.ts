@@ -15,6 +15,8 @@ import { ALERT_CODES, ALERT_SOURCES } from "@/lib/alerts/registry";
 import { appendViewSnapshot } from "@/lib/analytics/view-snapshots";
 import { fetchPartnerAnalytics } from "@/lib/partner-analytics/client";
 import { getPartnerAnalyticsConfig } from "@/lib/partner-analytics/config";
+import { systemAttributionKey } from "@/lib/usage/attribution";
+import { meterUsage } from "@/lib/usage/meter";
 import {
   PartnerAnalyticsCircuitOpenError,
   PartnerAnalyticsConfigError,
@@ -69,6 +71,10 @@ function emptyResult(
 
 function normalizeHandle(handle: string): string {
   return handle.trim().toLowerCase().replace(/^@/, "");
+}
+
+function partnerResultKey(handle: string, platform: string): string {
+  return `${normalizeHandle(handle)}::${platform.trim().toUpperCase()}`;
 }
 
 function creatorLabel(user: { name: string | null; email: string }): string {
@@ -204,12 +210,32 @@ export async function runPartnerAnalyticsRefresh(opts?: {
     handle: g.handle,
   }));
 
-  let response: PartnerAnalyticsResponse;
+  const occurredAt = new Date();
+  let response: PartnerAnalyticsResponse | null = null;
+  let fetchError: unknown = null;
   try {
     response = opts?.fetchAnalytics
       ? await opts.fetchAnalytics({ config: config.value, accounts })
       : await fetchPartnerAnalytics({ config: config.value, accounts });
   } catch (err) {
+    fetchError = err;
+  }
+
+  // Captured BEFORE the provider call (cost-dashboard meter.ts contract).
+  // One attempted partner scrape for the whole batch — billed whether it
+  // succeeds or returns 429/5xx/config. Awaited, fail-open.
+  await meterUsage({
+    attributionKey: systemAttributionKey("partner-analytics"),
+    userId: null,
+    occurredAt,
+    provider: "partner-analytics",
+    operation: "scrape",
+    unit: "call",
+    quantity: 1,
+  });
+
+  if (fetchError !== null) {
+    const err = fetchError;
     if (err instanceof PartnerAnalyticsRateLimitError) {
       if (!rateLimitSeen) {
         rateLimitSeen = true;
@@ -248,14 +274,18 @@ export async function runPartnerAnalyticsRefresh(opts?: {
     }
     throw err;
   }
+  if (response === null) {
+    return result;
+  }
 
-  const byHandle = new Map<string, (typeof response.results)[number]>();
+  const byHandlePlatform = new Map<string, (typeof response.results)[number]>();
   for (const item of response.results) {
-    byHandle.set(normalizeHandle(item.handle), item);
+    if (!item.platform || item.platform.trim().length === 0) continue;
+    byHandlePlatform.set(partnerResultKey(item.handle, item.platform), item);
   }
 
   for (const group of groups) {
-    const item = byHandle.get(normalizeHandle(group.handle));
+    const item = byHandlePlatform.get(partnerResultKey(group.handle, group.platform));
     if (!item || item.unknown === true) {
       const misses = (handleMissCounts.get(group.accountId) ?? 0) + 1;
       handleMissCounts.set(group.accountId, misses);
@@ -285,12 +315,18 @@ export async function runPartnerAnalyticsRefresh(opts?: {
         });
         if (Object.keys(update).length === 0) continue;
 
+        // Keep-higher at WRITE time: a concurrent higher view count must
+        // win. The stale `stored` snapshot is only used to skip a no-op;
+        // the WHERE clause compares against the live row.
         const written = await prisma.platformPost.updateMany({
           where: {
             id: matched.id,
             viewsFrozen: false,
             excludeFromEarnings: false,
             markedIrrelevantAt: null,
+            ...(update.viewCount !== undefined
+              ? { viewCount: { lte: update.viewCount } }
+              : {}),
           },
           data: update,
         });

@@ -25,6 +25,12 @@ vi.mock("@/lib/prisma", () => ({
       findMany: vi.fn(),
       updateMany: vi.fn(),
     },
+    // Cost-dashboard metering (lib/usage/meter.ts) shares this mocked
+    // @/lib/prisma module — present so the partner-fetch meterUsage call
+    // resolves cleanly instead of exercising fail-open every test.
+    usageMonthly: {
+      upsert: vi.fn().mockResolvedValue({}),
+    },
   },
 }));
 
@@ -44,6 +50,7 @@ import {
 
 const findMany = vi.mocked(prisma.platformPost.findMany);
 const updateMany = vi.mocked(prisma.platformPost.updateMany);
+const usageUpsert = vi.mocked(prisma.usageMonthly.upsert);
 
 interface PostRow {
   id: string;
@@ -132,6 +139,7 @@ describe("happy path", () => {
         results: [
           {
             handle: "foo",
+            platform: "TIKTOK",
             posts: [
               {
                 id: "7412345678901234567",
@@ -152,6 +160,7 @@ describe("happy path", () => {
         viewsFrozen: false,
         excludeFromEarnings: false,
         markedIrrelevantAt: null,
+        viewCount: { lte: 88 },
       },
       data: expect.objectContaining({
         viewCount: 88,
@@ -169,6 +178,7 @@ describe("happy path", () => {
         results: [
           {
             handle: "foo",
+            platform: "TIKTOK",
             posts: [
               {
                 url: "https://www.tiktok.com/@foo/video/7412345678901234567",
@@ -193,7 +203,7 @@ describe("never write 0 / never overwrite a higher stored value", () => {
     findMany.mockResolvedValue([makePost()] as never);
     const res = await runPartnerAnalyticsRefresh({
       fetchAnalytics: okFetch({
-        results: [{ handle: "foo", unknown: true, posts: [] }],
+        results: [{ handle: "foo", platform: "TIKTOK", unknown: true, posts: [] }],
       }),
     });
     expect(res.postsUpdated).toBe(0);
@@ -207,6 +217,7 @@ describe("never write 0 / never overwrite a higher stored value", () => {
         results: [
           {
             handle: "foo",
+            platform: "TIKTOK",
             posts: [{ id: "7412345678901234567", views: 0, likes: 0 }],
           },
         ],
@@ -223,6 +234,7 @@ describe("never write 0 / never overwrite a higher stored value", () => {
         results: [
           {
             handle: "foo",
+            platform: "TIKTOK",
             posts: [{ id: "7412345678901234567", views: 12, likes: 9 }],
           },
         ],
@@ -307,9 +319,10 @@ describe("failure isolation", () => {
         results: [
           {
             handle: "foo",
+            platform: "TIKTOK",
             posts: [{ id: "7412345678901234567", views: 40 }],
           },
-          { handle: "bar", unknown: true, posts: [] },
+          { handle: "bar", platform: "TIKTOK", unknown: true, posts: [] },
         ],
       }),
     });
@@ -326,7 +339,7 @@ describe("handle-unknown alert names the CREATOR", () => {
     findMany.mockResolvedValue([makePost()] as never);
     await runPartnerAnalyticsRefresh({
       fetchAnalytics: okFetch({
-        results: [{ handle: "foo", unknown: true, posts: [] }],
+        results: [{ handle: "foo", platform: "TIKTOK", unknown: true, posts: [] }],
       }),
     });
     expect(recordAlert).not.toHaveBeenCalled();
@@ -335,7 +348,7 @@ describe("handle-unknown alert names the CREATOR", () => {
   it("after consecutive misses, the alert names creator + handle + campaign", async () => {
     findMany.mockResolvedValue([makePost()] as never);
     const fetchAnalytics = okFetch({
-      results: [{ handle: "foo", unknown: true, posts: [] }],
+      results: [{ handle: "foo", platform: "TIKTOK", unknown: true, posts: [] }],
     });
     for (let i = 0; i < PARTNER_HANDLE_MISS_THRESHOLD; i++) {
       await runPartnerAnalyticsRefresh({ fetchAnalytics });
@@ -351,6 +364,158 @@ describe("handle-unknown alert names the CREATOR", () => {
     expect(alert.context.creatorName).toBe("Ada Lovelace");
     expect(alert.context.handle).toBe("foo");
     expect(alert.context.campaignName).toBe("Summer Launch");
+  });
+});
+
+describe("same handle on two platforms does not collide", () => {
+  it("writes each platform's own views when IG and TT share a handle", async () => {
+    findMany.mockResolvedValue([
+      makePost(),
+      makePost({
+        id: "pp-ig",
+        platformPostId: "CabcIG123",
+        permalinkUrl: "https://www.instagram.com/reel/CabcIG123/",
+        viewCount: 3,
+        platform: "INSTAGRAM",
+        connectedAccountId: "acc-ig",
+        connectedAccount: {
+          ...makePost().connectedAccount,
+          id: "acc-ig",
+          platform: "INSTAGRAM",
+          platformUserId: "partner:foo",
+        },
+      }),
+    ] as never);
+    const res = await runPartnerAnalyticsRefresh({
+      fetchAnalytics: okFetch({
+        results: [
+          {
+            handle: "foo",
+            platform: "TIKTOK",
+            posts: [{ id: "7412345678901234567", views: 88 }],
+          },
+          {
+            handle: "foo",
+            platform: "INSTAGRAM",
+            posts: [{ id: "CabcIG123", views: 44 }],
+          },
+        ],
+      }),
+    });
+    expect(res.postsUpdated).toBe(2);
+    expect(updateMany).toHaveBeenCalledTimes(2);
+    expect(updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({ id: "pp-1", viewCount: { lte: 88 } }),
+        data: expect.objectContaining({ viewCount: 88 }),
+      }),
+    );
+    expect(updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({ id: "pp-ig", viewCount: { lte: 44 } }),
+        data: expect.objectContaining({ viewCount: 44 }),
+      }),
+    );
+  });
+});
+
+describe("keep-higher is race-safe at write time", () => {
+  it("refuses to overwrite when a concurrent higher count is already stored", async () => {
+    findMany.mockResolvedValue([makePost({ viewCount: 100 })] as never);
+    updateMany.mockResolvedValue({ count: 0 } as never);
+    const res = await runPartnerAnalyticsRefresh({
+      fetchAnalytics: okFetch({
+        results: [
+          {
+            handle: "foo",
+            platform: "TIKTOK",
+            posts: [{ id: "7412345678901234567", views: 200 }],
+          },
+        ],
+      }),
+    });
+    expect(res.postsMatched).toBe(1);
+    expect(res.postsUpdated).toBe(0);
+    expect(updateMany).toHaveBeenCalledWith({
+      where: {
+        id: "pp-1",
+        viewsFrozen: false,
+        excludeFromEarnings: false,
+        markedIrrelevantAt: null,
+        viewCount: { lte: 200 },
+      },
+      data: expect.objectContaining({ viewCount: 200 }),
+    });
+  });
+});
+
+describe("miss / 5xx still never writes 0", () => {
+  it("a 5xx after rows were selected still never writes viewCount 0", async () => {
+    findMany.mockResolvedValue([makePost({ viewCount: 80 })] as never);
+    const res = await runPartnerAnalyticsRefresh({
+      fetchAnalytics: vi.fn(async () => {
+        throw new PartnerAnalyticsTransientError("503");
+      }),
+    });
+    expect(res.status).toBe("ok");
+    expect(updateMany).not.toHaveBeenCalled();
+    expect(recordAlert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        code: ALERT_CODES.PARTNER_ANALYTICS_TRANSIENT_FAILED,
+      }),
+    );
+  });
+});
+
+describe("cost-dashboard metering (lib/usage/meter.ts, partner scrape)", () => {
+  it("meters ONE attempted partner call on success", async () => {
+    findMany.mockResolvedValue([makePost()] as never);
+    await runPartnerAnalyticsRefresh({
+      fetchAnalytics: okFetch({
+        results: [
+          {
+            handle: "foo",
+            platform: "TIKTOK",
+            posts: [{ id: "7412345678901234567", views: 88 }],
+          },
+        ],
+      }),
+    });
+    expect(usageUpsert).toHaveBeenCalledTimes(1);
+    expect(usageUpsert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          attributionKey_month_provider_operation_model_unit: expect.objectContaining({
+            attributionKey: "system:partner-analytics",
+            provider: "partner-analytics",
+            operation: "scrape",
+            unit: "call",
+          }),
+        }),
+        create: expect.objectContaining({
+          attributionKey: "system:partner-analytics",
+          userId: null,
+          quantity: BigInt(1),
+        }),
+      }),
+    );
+  });
+
+  it("still meters the ATTEMPT when the partner call fails (5xx)", async () => {
+    findMany.mockResolvedValue([makePost()] as never);
+    await runPartnerAnalyticsRefresh({
+      fetchAnalytics: vi.fn(async () => {
+        throw new PartnerAnalyticsTransientError("503");
+      }),
+    });
+    expect(usageUpsert).toHaveBeenCalledTimes(1);
+    expect(updateMany).not.toHaveBeenCalled();
+  });
+
+  it("does not meter when the env token is absent (no fetch)", async () => {
+    vi.stubEnv("PARTNER_ANALYTICS_API_TOKEN", "");
+    await runPartnerAnalyticsRefresh({ fetchAnalytics: vi.fn() });
+    expect(usageUpsert).not.toHaveBeenCalled();
   });
 });
 

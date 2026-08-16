@@ -84,8 +84,13 @@ export function parsePartnerAnalyticsResponse(
     const posts = Array.isArray(rec.posts)
       ? rec.posts.map(parsePost).filter((p): p is PartnerAnalyticsPost => p !== null)
       : [];
+    const platform =
+      typeof rec.platform === "string" && rec.platform.trim().length > 0
+        ? rec.platform.trim()
+        : undefined;
     results.push({
       handle: rec.handle,
+      ...(platform ? { platform } : {}),
       unknown: rec.unknown === true,
       posts,
     });
