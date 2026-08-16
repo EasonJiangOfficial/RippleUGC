@@ -94,7 +94,7 @@ export function BillingView({
               label="Access ends"
               value={
                 <span data-testid="billing-expiry">
-                  {expiry} — it will not renew
+                  {expiry}. It will not renew
                 </span>
               }
             />
@@ -145,7 +145,7 @@ export function BillingView({
           You still hold{" "}
           <span className="font-mono tabular-nums">{strandedCredits}</span>{" "}
           credits from a previous plan. Your current plan does not use credits,
-          so they cannot be spent here — they are not lost, and they become
+          so they cannot be spent here. They are not lost, and they become
           spendable again the moment you move back to Pro or Max.{" "}
           <Link
             href="/support"
