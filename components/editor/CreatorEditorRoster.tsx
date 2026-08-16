@@ -1,14 +1,16 @@
 "use client";
 
 /**
- * Creator-facing editor transparency on the post planner — read-only view of
- * each org editor's queue depth and avg edit time. MONEY-FREE.
+ * Creator-facing editor transparency on /settings. Read-only view of each
+ * org editor's queue depth and avg edit time. MONEY-FREE.
  *
  * Editors are assigned by leaders; creators do NOT pick their editor here.
+ * Renders nothing until the roster loads, and nothing when the creator has
+ * no org editors (solo accounts stay clean).
  */
 import { useCallback, useEffect, useState } from "react";
 import { Clock, Film, Scissors } from "lucide-react";
-import { GlassCard } from "@/components/ui/GlassCard";
+import { Card } from "@/components/shadcn/card";
 import { formatDurationMs } from "@/components/workspace/dashboard/format";
 
 interface EditorRow {
@@ -62,9 +64,9 @@ export function CreatorEditorRoster() {
   if (!orgs || orgs.length === 0) return null;
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-4" data-testid="creator-editor-roster">
       {orgs.map((org) => (
-        <GlassCard key={org.orgId}>
+        <Card key={org.orgId} className="p-5">
           <div className="mb-4 flex flex-wrap items-center justify-between gap-2 border-b border-themed pb-4">
             <div className="flex items-center gap-2.5">
               <Scissors className="h-5 w-5 text-[var(--color-primary)]" />
@@ -125,7 +127,7 @@ export function CreatorEditorRoster() {
               );
             })}
           </ul>
-        </GlassCard>
+        </Card>
       ))}
     </div>
   );
