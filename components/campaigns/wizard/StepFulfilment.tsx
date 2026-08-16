@@ -36,21 +36,35 @@ export interface StepFulfilmentProps {
   readonly value: FulfilmentValue | null;
   readonly onChange: (next: FulfilmentValue) => void;
   readonly onNext: () => void;
+  readonly allowBoosted?: boolean;
 }
 
-export function StepFulfilment({ value, onChange, onNext }: StepFulfilmentProps) {
+export function StepFulfilment({
+  value,
+  onChange,
+  onNext,
+  allowBoosted = true,
+}: StepFulfilmentProps) {
   return (
     <motion.div variants={stepListVariants} initial="hidden" animate="show">
       <StepHeading
         icon={Rocket}
         kicker="Step 1"
         title="Choose your campaign type"
-        sub="Every campaign starts as normal or boosted. This decides how posts go out; you can switch it later from the campaign page."
+        sub={
+          allowBoosted
+            ? "Every campaign starts as normal or boosted. This decides how posts go out; you can switch it later from the campaign page."
+            : "This joined campaign uses the program's posting rail. You can boost a campaign you create yourself."
+        }
       />
 
       <motion.div variants={stepItemVariants}>
         <div className="surface-card p-5">
-          <FulfilmentChoice value={value} onChange={onChange} />
+          <FulfilmentChoice
+            value={value}
+            onChange={onChange}
+            allowBoosted={allowBoosted}
+          />
         </div>
       </motion.div>
 
