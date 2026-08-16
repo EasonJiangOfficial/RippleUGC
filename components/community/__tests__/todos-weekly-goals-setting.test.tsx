@@ -157,30 +157,30 @@ beforeEach(() => {
 // ── 1. MEMBER TAB BAR ───────────────────────────────────────────────────────
 
 describe("setting · member tab bar (CommunityMemberTabs)", () => {
-  it("student allowlist: To-Dos and Weekly Goals never render on the member tab bar", () => {
+  it("Member dashboard ON: To-Dos and Weekly Goals render on the member tab bar", () => {
     render(<CommunityMemberTabs communityId="c-1" todosAndWeeklyGoalsEnabled />);
-    expect(screen.queryByRole("button", { name: /to-dos/i })).toBeNull();
-    expect(screen.queryByRole("button", { name: /weekly goals/i })).toBeNull();
+    expect(screen.getByRole("button", { name: /to-dos/i })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /weekly goals/i })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /dashboard/i })).toBeTruthy();
     expect(screen.getByRole("button", { name: /course/i })).toBeTruthy();
-    expect(screen.getByRole("button", { name: /resources/i })).toBeTruthy();
   });
 
-  it("ON: `?tab=todos` is not a student tab — falls back to Course", () => {
+  it("ON: `?tab=todos` opens To-Dos", () => {
     searchParams.tab = "todos";
     render(
       <CommunityMemberTabs communityId="c-1" todosAndWeeklyGoalsEnabled />,
     );
-    expect(screen.getByTestId("view-course")).toBeTruthy();
-    expect(screen.queryByTestId("view-todos")).toBeNull();
+    expect(screen.getByTestId("view-todos")).toBeTruthy();
+    expect(screen.queryByTestId("view-course")).toBeNull();
   });
 
-  it("ON: `?tab=weekly-goals` is not a student tab — falls back to Course", () => {
+  it("ON: `?tab=weekly-goals` opens Weekly Goals", () => {
     searchParams.tab = "weekly-goals";
     render(
       <CommunityMemberTabs communityId="c-1" todosAndWeeklyGoalsEnabled />,
     );
-    expect(screen.getByTestId("view-course")).toBeTruthy();
-    expect(screen.queryByTestId("view-weekly-goals")).toBeNull();
+    expect(screen.getByTestId("view-weekly-goals")).toBeTruthy();
+    expect(screen.queryByTestId("view-course")).toBeNull();
   });
 
   it("OFF: neither tab button renders, and the student tabs stay", () => {
@@ -194,14 +194,13 @@ describe("setting · member tab bar (CommunityMemberTabs)", () => {
     );
     expect(screen.queryByRole("button", { name: /to-dos/i })).toBeNull();
     expect(screen.queryByRole("button", { name: /weekly goals/i })).toBeNull();
-    for (const label of [/course/i, /opportunities/i, /resources/i]) {
+    for (const label of [/dashboard/i, /course/i, /opportunities/i, /resources/i, /roadmap/i]) {
       expect(screen.getByRole("button", { name: label })).toBeTruthy();
     }
-    expect(screen.queryByRole("button", { name: /roadmap/i })).toBeNull();
   });
 
   it.each(["todos", "weekly-goals"])(
-    "OFF: `?tab=%s` falls back to the first visible tab (Course) and never mounts the pane",
+    "OFF: `?tab=%s` falls back to Dashboard and never mounts the pane",
     (tab) => {
       searchParams.tab = tab;
       render(
@@ -210,7 +209,7 @@ describe("setting · member tab bar (CommunityMemberTabs)", () => {
           todosAndWeeklyGoalsEnabled={false}
         />,
       );
-      expect(screen.getByTestId("view-course")).toBeTruthy();
+      expect(screen.getByTestId("view-members")).toBeTruthy();
       expect(screen.queryByTestId("view-todos")).toBeNull();
       expect(screen.queryByTestId("view-weekly-goals")).toBeNull();
     },
@@ -227,8 +226,8 @@ describe("setting · member sidebar (CreatorProgramNav)", () => {
     await waitFor(() =>
       expect(screen.getByRole("link", { name: /resources/i })).toBeTruthy(),
     );
-    expect(screen.queryByRole("link", { name: /to-dos/i })).toBeNull();
-    expect(screen.queryByRole("link", { name: /weekly goals/i })).toBeNull();
+    expect(screen.getByRole("link", { name: /to-dos/i })).toBeTruthy();
+    expect(screen.getByRole("link", { name: /weekly goals/i })).toBeTruthy();
   });
 
   it("OFF: both deep links stay dropped, the student program links stay", async () => {
@@ -241,7 +240,7 @@ describe("setting · member sidebar (CreatorProgramNav)", () => {
     );
     expect(screen.queryByRole("link", { name: /to-dos/i })).toBeNull();
     expect(screen.queryByRole("link", { name: /weekly goals/i })).toBeNull();
-    expect(screen.queryByRole("link", { name: /roadmap/i })).toBeNull();
+    expect(screen.getByRole("link", { name: /roadmap/i })).toBeTruthy();
     expect(screen.getByRole("link", { name: /course/i })).toBeTruthy();
   });
 });

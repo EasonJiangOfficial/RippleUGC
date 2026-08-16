@@ -70,6 +70,8 @@ export interface CreatorProgramRow {
    * would keep pointing `?tab=todos` at a tab bar that no longer has the tab.
    */
   todosAndWeeklyGoalsEnabled: boolean;
+  showMemberDashboardRoadmap: boolean;
+  showMemberDashboardTodos: boolean;
   relation: CreatorProgramRelation;
 }
 
@@ -86,6 +88,8 @@ const ORG_SELECT = {
   // boolean is.
   hiddenMemberBlocks: true,
   showMemberCommunityAnalytics: true,
+  showMemberDashboardRoadmap: true,
+  showMemberDashboardTodos: true,
   // To-Dos + Weekly Goals MASTER toggle (owner, 2026-08-09).
   todosAndWeeklyGoalsEnabled: true,
 } as const;
@@ -99,6 +103,8 @@ type OrgRow = {
   opportunitiesEnabled: boolean;
   hiddenMemberBlocks?: string[] | null;
   showMemberCommunityAnalytics?: boolean | null;
+  showMemberDashboardRoadmap?: boolean | null;
+  showMemberDashboardTodos?: boolean | null;
   todosAndWeeklyGoalsEnabled?: boolean | null;
 };
 
@@ -128,6 +134,8 @@ function toRow(org: OrgRow, relation: CreatorProgramRelation): CreatorProgramRow
     // Fail OPEN on a null/absent column (a pre-migration or cached row): the
     // owner's directive is that these tabs default ON.
     todosAndWeeklyGoalsEnabled: org.todosAndWeeklyGoalsEnabled !== false,
+    showMemberDashboardRoadmap: org.showMemberDashboardRoadmap !== false,
+    showMemberDashboardTodos: org.showMemberDashboardTodos !== false,
     relation,
   };
 }

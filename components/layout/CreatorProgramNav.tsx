@@ -56,8 +56,10 @@ import { usePathname } from "next/navigation";
 import { ChevronDown, Building2, GraduationCap, LayoutDashboard } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
-import { isTodosAndWeeklyGoalsTabHidden } from "@/lib/org/todos-weekly-goals";
-import { isStudentNavTab } from "@/lib/community/student-nav";
+import {
+  visibleStudentNavTabs,
+  type StudentNavTabId,
+} from "@/lib/community/student-nav";
 
 type ProgramRelation = "MEMBER" | "OWNER" | "STAFF";
 
@@ -78,40 +80,39 @@ interface CreatorProgram {
    *  older/cached payload without it must show the tabs, never flash-hide
    *  them. */
   todosAndWeeklyGoalsEnabled?: boolean;
+  showMemberDashboardRoadmap?: boolean;
+  showMemberDashboardTodos?: boolean;
   relation: ProgramRelation;
 }
 
 interface ProgramTab {
-  tab: string;
+  tab: StudentNavTabId;
   label: string;
 }
 
-// Mirrors the student allowlist (lib/community/student-nav.ts) and
-// CommunityMemberTabs. Members / Roadmap / To-Dos / Weekly Goals are not
-// student links.
+// Mirrors lib/community/student-nav.ts. Dashboard is always a member link.
 const PROGRAM_TABS: ProgramTab[] = [
+  { tab: "dashboard", label: "Dashboard" },
   { tab: "course", label: "Course" },
+  { tab: "roadmap", label: "Roadmap" },
   { tab: "opportunities", label: "Opportunities" },
+  { tab: "todos", label: "To-Dos" },
+  { tab: "weekly-goals", label: "Weekly Goals" },
   { tab: "resources", label: "Resources" },
 ];
 
 function visibleTabsFor(program: CreatorProgram): ProgramTab[] {
-  return PROGRAM_TABS.filter((t) => {
-    if (!isStudentNavTab(t.tab)) return false;
-    // Defense in depth: if a todos/weekly-goals id re-enters PROGRAM_TABS,
-    // the org master toggle still drops it.
-    if (
-      isTodosAndWeeklyGoalsTabHidden(
-        t.tab,
-        program.todosAndWeeklyGoalsEnabled !== false,
-      )
-    ) {
-      return false;
-    }
-    if (t.tab === "opportunities") return program.opportunitiesEnabled;
-    if (t.tab === "course") return program.courseEnabled !== false;
-    return true;
-  });
+  const ids = new Set(
+    visibleStudentNavTabs({
+      courseEnabled: program.courseEnabled,
+      opportunitiesEnabled: program.opportunitiesEnabled,
+      roadmapEnabled: program.roadmapEnabled,
+      todosAndWeeklyGoalsEnabled: program.todosAndWeeklyGoalsEnabled,
+      showMemberDashboardRoadmap: program.showMemberDashboardRoadmap,
+      showMemberDashboardTodos: program.showMemberDashboardTodos,
+    }),
+  );
+  return PROGRAM_TABS.filter((t) => ids.has(t.tab));
 }
 
 /**
