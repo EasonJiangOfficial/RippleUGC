@@ -24,8 +24,17 @@ describe("HELP_SYSTEM_PROMPT", () => {
     expect(HELP_SYSTEM_PROMPT).not.toContain("30 uploads/day");
   });
 
-  it("states the trial is full Max access for 7 days", () => {
-    expect(HELP_SYSTEM_PROMPT).toContain("7 days of full Max access");
+  // ⚠️ INVERTED, NOT DELETED (2026-08-15). Was "states the trial is full Max
+  // access for 7 days", asserting the prompt promised "7 days of full Max
+  // access". Owner ruling: the trial is 5 posted videos with no time limit,
+  // and the prompt copy was rewritten to say exactly that — so this now pins
+  // the NEW claim, and also proves a reintroduced "7 days" fails here rather
+  // than silently drifting back in.
+  it("states the trial is 5 free posted videos with no time limit, not a day-based window", () => {
+    expect(HELP_SYSTEM_PROMPT).toContain("5 free posted videos");
+    expect(HELP_SYSTEM_PROMPT).toContain("NO time limit");
+    expect(HELP_SYSTEM_PROMPT).not.toContain("7 days of full Max access");
+    expect(HELP_SYSTEM_PROMPT).not.toContain("7 days");
   });
 
   it("names the current marquee features", () => {

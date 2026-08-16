@@ -9,13 +9,38 @@
  * FOREIGN TAX ID.
  *
  * ═══ WHY THIS FILE IS STRUCTURAL AND NOT BEHAVIOURAL ═══════════════════════
- * `lib/storage-url.ts` records — and re-verified on 2026-07-25 — that the media
- * bucket carries an UNCONDITIONAL public-read grant to `Principal: "*"`, and
- * that the lockdown is PLANNED, NOT DONE. So `EditorTaxForm.formStoragePath` is
- * not a path, it is a BEARER TOKEN for the document. The realistic regression
- * is not an exploit; it is somebody adding `formStoragePath: true` to a select
- * so the admin table can show a download link, which would be new behaviour
- * that every behavioural test happily passes.
+ * CORRECTED 2026-08-15 — this paragraph used to say the bucket carried an
+ * UNCONDITIONAL public-read grant to `Principal: "*"` and that removing it
+ * was PLANNED, NOT DONE. That grant is now GONE (verified directly against
+ * AWS: the bucket policy holds only `AllowCloudFrontServicePrincipal`,
+ * `get-bucket-policy-status` returns `"IsPublic": false`, and an
+ * unauthenticated GET on a real object key 403s — see `lib/storage-url.ts`,
+ * `getPublicUrl`). So today, an anonymous internet user genuinely CANNOT GET
+ * a tax-form object by guessing or leaking its key: the CDN would still
+ * refuse it exactly like everything else, since CloudFront only ever proxies
+ * what the OAC-scoped bucket policy allows.
+ *
+ * That does NOT make `formStoragePath` any less of a BEARER TOKEN, and this
+ * file's guards get STRONGER for it, not weaker — the actual risk moved, it
+ * didn't shrink:
+ *   1. All four S3 PublicAccessBlock settings are still `false`. Nothing at
+ *      the account level stops a public policy from being re-added — a
+ *      single policy edit, with zero code change, would re-expose every
+ *      object in the bucket including every W-8BEN on file. The KEY is the
+ *      only thing standing between "private" and "public" at that point, so
+ *      it must be treated as sensitive unconditionally, not "sensitive
+ *      because the bucket happens to be locked down right now."
+ *   2. `createSignedDownloadUrl` (the verb this lane actually uses) issues a
+ *      SigV4-authenticated URL good for the caller regardless of the bucket
+ *      policy — so this lane's real job was never "the bucket is private," it
+ *      was "never call `getPublicUrl` on this key, ever," which is exactly
+ *      what the scans below still enforce.
+ * So `EditorTaxForm.formStoragePath` remains a BEARER TOKEN for the document
+ * by design, not by accident of a policy that could be relied on. The
+ * realistic regression is not an exploit; it is somebody adding
+ * `formStoragePath: true` to a select so the admin table can show a download
+ * link, which would be new behaviour that every behavioural test happily
+ * passes.
  *
  * So this file DERIVES from the tree, in both directions:
  *   · which runtime files SELECT the key                → exactly one
@@ -348,5 +373,35 @@ describe("⛔ the certificate is never deleted", () => {
   it("the delete-matcher BITES — other modules do delete storage objects", () => {
     const deleters = filesMatching(/deleteStorageObject\s*\(/);
     expect(deleters.length).toBeGreaterThan(0);
+  });
+});
+
+/**
+ * ⛔ NEW 2026-08-15 — this lane's header reasoning above LEANS on
+ * `lib/storage.ts` / `lib/storage-url.ts` telling the truth about the
+ * bucket's access posture (that is precisely what went stale before this
+ * fix: those two docblocks claimed a public-read grant that had already been
+ * removed). Rather than leave that premise as unchecked prose a second time,
+ * assert it directly against the tree — a future edit that reintroduces the
+ * stale "PLANNED, NOT DONE" public-grant claim, or drops the still-true
+ * PublicAccessBlock caveat, fails HERE instead of silently rotting again.
+ */
+describe("⛔ the storage docblocks this lane relies on still tell the truth", () => {
+  const storageTs = readFileSync(join(ROOT, "lib/storage.ts"), "utf8");
+  const storageUrlTs = readFileSync(join(ROOT, "lib/storage-url.ts"), "utf8");
+
+  it("neither file still claims the public-read grant is live or 'planned'", () => {
+    for (const src of [storageTs, storageUrlTs]) {
+      expect(src).not.toMatch(/grant is (?:still )?live/i);
+      expect(src).not.toMatch(/lockdown is planned,\s*not done/i);
+      expect(src).not.toMatch(/removing that grant[\s\S]{0,40}is planned/i);
+    }
+  });
+
+  it("both still name the real remaining risk: PublicAccessBlock is off", () => {
+    for (const src of [storageTs, storageUrlTs]) {
+      expect(src).toMatch(/PublicAccessBlock/);
+      expect(src).toMatch(/false/i);
+    }
   });
 });

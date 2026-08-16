@@ -122,9 +122,23 @@ describe("premiumPostChargeState — a METERED account is unchanged, and fail-cl
     expect(state.idempotencyKey).toBe(KEY);
   });
 
+  // ⚠️ INVERTED, NOT DELETED (2026-08-15). Was gated by a past `trialEndsAt`
+  // alone — `isTrialFunded`'s old date check. The owner ruling deleted the
+  // clock, and `CREDIT_EFFECTIVE_PLAN_SELECT` (this call path's whole input)
+  // never selects `trialPostsPublished`, so a past date with no subscription
+  // now reads as STILL trial-funded (see `isTrialFunded`'s docblock: absent
+  // count "stays true indefinitely, and that is deliberate — strictly less
+  // money, not more"). The real fact this test protects — a trial that has
+  // genuinely ended is billed again — still holds; the fixture now models the
+  // one signal this path DOES read: a real Stripe subscription, which ends
+  // the exemption on `isTrialFunded`'s own first line.
   it("an EXPIRED trial that CONVERTED is metered again — the exemption ends with the window", async () => {
     db.user.findUnique.mockResolvedValue(
-      user({ trialEndsAt: new Date(Date.now() - 60_000), trialDecisionMade: true }),
+      user({
+        trialEndsAt: new Date(Date.now() - 60_000),
+        trialDecisionMade: true,
+        stripeSubscriptionId: "sub_live",
+      }),
     );
 
     const state = await premiumPostChargeState(USER, POST);

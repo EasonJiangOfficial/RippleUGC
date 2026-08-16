@@ -115,22 +115,27 @@ export const V1_MIGRATION_COPY = {
   keeps: ["Every Lite feature, at no extra charge for now."],
 
   /**
-   * ⚠️⚠️ FLAGGED FOR THE OWNER, NOT SILENTLY EDITED. The second sentence below
-   * ("no clock runs out on you") CONTRADICTS THIS BRANCH. `needsTrialDecision`
-   * (lib/trial-gate.ts) fires on EITHER budget, whichever runs out first:
+   * ═══ RESOLVED 2026-08-15 — OPTION (a). THE COPY BELOW IS UNCHANGED. ════════
+   *
+   * This block used to carry a ⚠️⚠️ FLAG FOR THE OWNER: the second sentence
+   * ("no clock runs out on you") contradicted the branch, because
+   * `needsTrialDecision` then fired on EITHER budget, whichever ran out first:
    *   · USAGE: `trialPostsPublished >= TRIAL_FREE_POSTS` (5 videos), OR
    *   · TIME:  `trialEndsAt` in the past (the 7-day window the migration script
    *            stamps as `now + TRIAL_DURATION_MS`).
-   * That module says so in as many words: "The trial is therefore TWO budgets,
-   * 5 posts and 7 days, and whichever runs out first ends it." A clock DOES run
-   * out. The copy is left VERBATIM as briefed rather than improvised, and
-   * nothing here has been sent or deployed. Resolve it one of two ways before
-   * this reaches a single user:
-   *   (a) COPY IS RIGHT, CODE MUST CHANGE: drop the TIME trigger from
-   *       `needsTrialDecision` for migrated users, then this sentence is true.
-   *   (b) CODE IS RIGHT, COPY MUST CHANGE: replace the second sentence with
-   *       "It is counted in videos, and the trial window is 7 days."
-   * Do NOT ship (a) and (b) disagreeing. See `__tests__/v1-migration-comms.test.ts`.
+   * Two resolutions were offered. The owner took the first, verbatim: *"for
+   * trial contradctions fix them it should be 5 free psots"*.
+   *
+   *   (a) COPY IS RIGHT, CODE MUST CHANGE.  ← CHOSEN, and done. The TIME
+   *       trigger is gone from `needsTrialDecision` AND from `isTrialFunded`
+   *       (lib/trial-gate.ts), for every user rather than only migrated ones,
+   *       so this sentence is now simply true.
+   *   (b) CODE IS RIGHT, COPY MUST CHANGE.  ← rejected.
+   *
+   * The copy is therefore left VERBATIM as briefed — nothing was softened to
+   * make it fit. The migration script may go on stamping `trialEndsAt`: it is
+   * the marker that the account HAS a trial, never an expiry, and nothing
+   * compares it to `now`. See `__tests__/v1-migration-comms.test.ts`.
    */
   trialHeading: "What you have now",
   trial: [

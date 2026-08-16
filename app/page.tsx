@@ -21,6 +21,7 @@ import { useTheme } from "@/lib/theme-context";
 // stays in the tree and is still imported/rendered by app/pricing/page.tsx;
 // do not delete it.)
 import { InteractiveDemo } from "@/components/landing/InteractiveDemo";
+import { TRIAL_FREE_POSTS, TRIAL_LIMIT_SENTENCE } from "@/app/trial-copy";
 import { motion, AnimatePresence, useMotionValue, useSpring } from "framer-motion";
 import {
   CalendarDays,
@@ -2574,48 +2575,54 @@ export default function LandingPage() {
             connects all their accounts and then posts five videos and warms
             them up automatically across the platforms for them."*
 
-            So the offer is bounded by FIVE VIDEOS, not by a clock, and the
-            onboarding is concierge. That now matches what the code does
-            EXACTLY, which it did not before: the owner took the trial off the
-            credit system entirely on 2026-08-13 (*"honestly just dont even do
-            credits for the trial, just do 5 posts actually posted"*), so there
-            is no grant to describe. `lib/trial-posts.ts` counts posts that
-            ACTUALLY PUBLISHED and `TRIAL_FREE_POSTS` (5) ends the trial;
-            platform fan-out is free, so one video to four platforms is one of
-            the five. lib/creator/partner-call.ts still forces the booking gate
-            before a PRO/MAX creator can publish.
+            The offer is concierge onboarding toward FIVE VIDEOS, and as of the
+            owner's 2026-08-15 ruling (*"for trial contradctions fix them it
+            should be 5 free psots"*) that is also the whole of the ENFORCED
+            rule: `lib/trial-gate.ts`'s `needsTrialDecision` and `isTrialFunded`
+            both end on the post count and nothing else. There is no clock.
+            `lib/auth.ts` still stamps `trialEndsAt`, but only as the marker
+            that this account HAS a trial — nothing compares it to `now`.
+
+            This card used to claim "not a countdown" while a 7-day bound was
+            live, which was simply false for any creator sitting on 4 posts past
+            day 7. The fix was to delete the clock, not reword the promise. The
+            one bound is stated here, sourced from `app/trial-copy.ts`, so this
+            card and lib/trial-gate.ts cannot drift again.
+
+            `lib/trial-posts.ts` counts posts that ACTUALLY PUBLISHED and
+            `TRIAL_FREE_POSTS` ends the trial; platform fan-out is free, so
+            one video to four platforms is one of the five.
+            lib/creator/partner-call.ts still forces the booking gate before a
+            PRO/MAX creator can publish.
 
             ⚠️ NOTHING ON THIS PAGE MAY PROMISE CREDITS DURING THE TRIAL. A
             trialing account has no balance, no meter and no credit check
             anywhere (`isCreditMeteredUser`, lib/credits/plans.ts) — copy that
             offers "30 credits to start" would be describing a system the
-            account is not in.
-
-            ⚠️ A 7-DAY CLOCK STILL EXISTS SERVER-SIDE (`lib/auth.ts` sets
-            `trialEndsAt` to now + 7 days and lib/plan-entitlement.ts drops the
-            creator off MAX when it lapses). That is ENFORCEMENT and is
-            deliberately NOT touched here — this commit changes acquisition
-            copy only. The two now disagree, and that is a real follow-up: see
-            the report accompanying this change. Do not "fix" it by re-adding a
-            seven-day claim to this card; fix it by deciding which bound is the
-            product. */}
+            account is not in. */}
         <div className="mx-auto mb-6 max-w-4xl border-2 border-[var(--color-primary)] bg-[var(--surface)] p-6 md:p-8">
           <div className="flex flex-wrap items-center gap-3">
             <span className="inline-flex items-center gap-1.5 bg-[var(--accent-fill)] px-3 py-1.5 font-mono text-micro uppercase text-white">
               <Sparkles className="w-3 h-3" />
               Start here
             </span>
-            <h3 className="text-heading-2 text-themed">Your first 5 videos, free</h3>
+            <h3 className="text-heading-2 text-themed">Your first {TRIAL_FREE_POSTS} videos, free</h3>
           </div>
           <p className="mt-3 text-sm md:text-base text-themed-muted">
-            Not a countdown. Five videos posted and warmed up across your platforms, done for you by our partner Benson: you don&apos;t connect anything yourself.
+            {/* ⚠️ `{" "}` IS LOAD-BEARING. JSX trims a JSXText child's leading
+                whitespace per SOURCE LINE — this text starts a new line after
+                the sentence's closing `}`, so a literal space here is
+                silently eaten and the DOM reads "...no time limit.Posted..."
+                with no space. Caught by screenshot review, 2026-08-15. */}
+            {TRIAL_LIMIT_SENTENCE}{" "}
+            Posted and warmed up across your platforms, done for you by our partner Benson: you don&apos;t connect anything yourself.
           </p>
           <ol className="mt-6 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
             {[
               "Sign up, no card.",
               "Book a call with Benson, our partner.",
               "He connects all your accounts on the call.",
-              "He posts 5 videos and auto-warms them up.",
+              `He posts ${TRIAL_FREE_POSTS} videos and auto-warms them up.`,
             ].map((stepText, i) => (
               <li key={stepText} className="border-t border-[var(--hairline)] pt-3">
                 <span className="nums font-mono text-micro uppercase text-themed-dim">
@@ -2630,7 +2637,7 @@ export default function LandingPage() {
               href="/register"
               className="inline-block bg-[var(--accent-fill)] px-8 py-3.5 text-sm font-semibold text-white transition-colors duration-state ease-state hover:bg-[var(--color-primary-hover)]"
             >
-              Claim your 5 free videos
+              Claim your {TRIAL_FREE_POSTS} free videos
             </Link>
             <p className="text-xs text-themed-dim">
               Free until the fifth video goes out. Cancel anytime.
@@ -2785,7 +2792,7 @@ export default function LandingPage() {
             </MagneticButton>
           </motion.div>
           <motion.p variants={fadeIn} className="mt-4 text-sm text-themed-muted">
-            5 videos posted &amp; warmed up free &middot; No credit card required &middot; Cancel anytime
+            {TRIAL_FREE_POSTS} videos posted &amp; warmed up free &middot; No credit card required &middot; Cancel anytime
           </motion.p>
         </motion.div>
       </section>

@@ -52,17 +52,22 @@ function mapUserRow(
   u: UserRowInput,
   affiliations?: Map<string, UserAffiliations>,
 ) {
+  // ⚠️ NO DATE COMPARISON (owner ruling, 2026-08-15). This used to require
+  // `u.trialEndsAt.getTime() > Date.now()` and to report a `trialDaysLeft`
+  // countdown. The trial has no clock — it ends after 5 posted videos
+  // (`TRIAL_FREE_POSTS`, lib/trial-gate.ts) — so a day count is meaningless and
+  // "past trialEndsAt" no longer means the trial is over. `trialEndsAt` is only
+  // the marker that this account HAS a trial.
+  //
+  // ponytail: the admin LIST deliberately does NOT run a per-user
+  // `countTrialPostsPublished` to show videos-remaining — that is a query per
+  // row on a paged staff table. The badge answers "does this account have an
+  // unconverted trial", which is what the operator acts on. Add the count here
+  // if staff ever need the exact remaining figure.
   const isTrialUser =
     (u.plan === "PRO" || u.plan === "MAX") &&
     !u.stripeSubscriptionId &&
-    u.trialEndsAt &&
-    u.trialEndsAt.getTime() > Date.now();
-  const trialDaysLeft = u.trialEndsAt
-    ? Math.max(
-        0,
-        Math.ceil((u.trialEndsAt.getTime() - Date.now()) / (1000 * 60 * 60 * 24)),
-      )
-    : 0;
+    u.trialEndsAt !== null;
   const aff = affiliations?.get(u.id);
   return {
     id: u.id,
@@ -74,7 +79,6 @@ function mapUserRow(
     onboardingCompleted: u.onboardingCompleted,
     postCount: u._count.scheduledPosts,
     trialUser: !!isTrialUser,
-    trialDaysLeft: isTrialUser ? trialDaysLeft : null,
     trialEndsAt: u.trialEndsAt?.toISOString() ?? null,
     communities: aff?.communities ?? [],
     brands: aff?.brands ?? [],

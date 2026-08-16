@@ -58,7 +58,10 @@ describe("impersonationViewPlanStatus — full read-only view grant", () => {
     expect(status.trialUser).toBe(false);
     expect(status.trial.isTrialing).toBe(false);
     expect(status.trial.trialExpired).toBe(false);
-    expect(status.trial.daysLeft).toBe(0);
+    // ⚠️ Was `expect(status.trial.daysLeft).toBe(0)`. The field is gone: the
+    // trial has no clock (owner ruling, 2026-08-15), and a field that always
+    // read 0 is an invitation to render "0 days left".
+    expect(status.trial).not.toHaveProperty("daysLeft");
     expect(status.trial.trialEndsAt).toBeNull();
     // trialDecisionMade=true + needsDecision=false → no trial-decision prompt.
     expect(status.trialDecisionMade).toBe(true);

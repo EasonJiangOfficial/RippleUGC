@@ -9,11 +9,12 @@
  *
  * Hunted here (under-tested in the existing suite, which only covers warmup
  * "bounced" and the now-broken pre-outbox post-publish test):
- *   - isSuppressed across EVERY outbox sender (token-expiry, trial-expiry,
+ *   - isSuppressed across EVERY outbox sender (token-expiry, trial-budget-spent,
  *     post-success, post-failure, payment-failed) — including "complained",
  *     fail-open on DB error, and the lowercasing of the lookup.
  *   - messageKey idempotency-key FORMAT for each sender (day-bucket vs id).
- *   - trial-expiry subject/headline pluralization at the 0 / 1 / 2 boundary.
+ *   - trial-budget-spent: the UNBUCKETED key (send-once-ever), and that no day
+ *     number survives anywhere in the copy.
  *   - payment-failed keyed on invoice id when present, day-bucket otherwise.
  *   - token-expiry "Expired" vs "N day(s)" + danger/warning colour boundary.
  *
@@ -41,9 +42,10 @@ vi.mock("@/lib/prisma", () => ({
 process.env.NEXTAUTH_URL = "https://app.test.com";
 process.env.RESEND_API_KEY = "re_test_123";
 
+import { TRIAL_FREE_POSTS } from "@/lib/trial-gate";
 import {
   sendTokenExpiryEmail,
-  sendTrialExpiryEmail,
+  sendTrialBudgetSpentEmail,
   sendPostSuccessEmail,
   sendFailureEmail,
   sendPaymentFailedEmail,
@@ -80,9 +82,9 @@ describe("suppression enforcement — every outbox sender honours emailDeliveryS
     expect(enqueueEmailMock).not.toHaveBeenCalled();
   });
 
-  it("trial-expiry: complained recipient is suppressed (no enqueue)", async () => {
+  it("trial-budget-spent: complained recipient is suppressed (no enqueue)", async () => {
     userFindUnique.mockResolvedValue({ emailDeliveryStatus: "complained" });
-    await sendTrialExpiryEmail("complainer@example.com", 3);
+    await sendTrialBudgetSpentEmail("complainer@example.com");
     expect(enqueueEmailMock).not.toHaveBeenCalled();
   });
 
@@ -108,19 +110,19 @@ describe("suppression enforcement — every outbox sender honours emailDeliveryS
     // The check is `!== "ok"`, so a future/unknown status (e.g. "spam") must
     // also suppress rather than silently slip through.
     userFindUnique.mockResolvedValue({ emailDeliveryStatus: "spam-reported" });
-    await sendTrialExpiryEmail("weird@example.com", 1);
+    await sendTrialBudgetSpentEmail("weird@example.com");
     expect(enqueueEmailMock).not.toHaveBeenCalled();
   });
 
   it("status 'ok' allows the send through", async () => {
     userFindUnique.mockResolvedValue({ emailDeliveryStatus: "ok" });
-    await sendTrialExpiryEmail("good@example.com", 1);
+    await sendTrialBudgetSpentEmail("good@example.com");
     expect(enqueueEmailMock).toHaveBeenCalledTimes(1);
   });
 
   it("unknown recipient (no User row) is NOT suppressed — falls open and enqueues", async () => {
     userFindUnique.mockResolvedValue(null);
-    await sendTrialExpiryEmail("stranger@example.com", 1);
+    await sendTrialBudgetSpentEmail("stranger@example.com");
     expect(enqueueEmailMock).toHaveBeenCalledTimes(1);
   });
 
@@ -129,12 +131,12 @@ describe("suppression enforcement — every outbox sender honours emailDeliveryS
     // don't silently drop notifications. The outbox drain re-checks before
     // sending, so this is safe.
     userFindUnique.mockRejectedValue(new Error("DB connection reset"));
-    await sendTrialExpiryEmail("user@example.com", 1);
+    await sendTrialBudgetSpentEmail("user@example.com");
     expect(enqueueEmailMock).toHaveBeenCalledTimes(1);
   });
 
   it("suppression lookup lowercases the address before the query (mixed-case bypass guard)", async () => {
-    await sendTrialExpiryEmail("Mixed.Case@Example.COM", 1);
+    await sendTrialBudgetSpentEmail("Mixed.Case@Example.COM");
     expect(userFindUnique).toHaveBeenCalledWith({
       where: { email: "mixed.case@example.com" },
       select: { emailDeliveryStatus: true },
@@ -155,12 +157,17 @@ describe("messageKey idempotency keys collapse producer retries", () => {
     );
   });
 
-  it("trial-expiry key = trial-expiry:<lowercased-email>:<YYYY-MM-DD>", async () => {
-    await sendTrialExpiryEmail("Owner@Example.com", 2);
+  // ⚠️ INVERTED, NOT DELETED (2026-08-15). Was "trial-expiry key =
+  // trial-expiry:<lowercased-email>:<YYYY-MM-DD>". The day bucket was CORRECT
+  // while the cron's ±24h date window bounded how often a user could match.
+  // The condition is now monotone (a settled post is never un-settled), so a
+  // daily bucket would mail the same creator every morning until they decided.
+  // The key must therefore carry NO date at all.
+  it("trial-budget-spent key = trial-budget-spent:<lowercased-email>, NO day bucket", async () => {
+    await sendTrialBudgetSpentEmail("Owner@Example.com");
     const { messageKey } = lastEnqueue();
-    expect(messageKey).toMatch(
-      /^trial-expiry:owner@example\.com:\d{4}-\d{2}-\d{2}$/,
-    );
+    expect(messageKey).toBe("trial-budget-spent:owner@example.com");
+    expect(messageKey).not.toMatch(/\d{4}-\d{2}-\d{2}/);
   });
 
   it("post-success key is the scheduledPostId only (one per post, retry-safe)", async () => {
@@ -186,43 +193,66 @@ describe("messageKey idempotency keys collapse producer retries", () => {
     );
   });
 
-  it("two trial-expiry sends to the same address on the same day share a key (daily dedup)", async () => {
-    await sendTrialExpiryEmail("u@example.com", 3);
-    await sendTrialExpiryEmail("u@example.com", 1); // second cron tick, same day
+  // ⚠️ INVERTED, NOT DELETED. Was "two trial-expiry sends ... on the same
+  // day share a key (daily dedup)" — same-day only. Now it must hold for every
+  // day, forever: `EmailOutbox.messageKey` is `@unique`, so an unbucketed key
+  // is what makes this cron's daily re-scan send exactly one email ever.
+  it("repeat trial-budget-spent sends share a key on ANY day (send-once-ever)", async () => {
+    await sendTrialBudgetSpentEmail("u@example.com");
+    await sendTrialBudgetSpentEmail("u@example.com"); // tomorrow's cron tick
     const first = enqueueEmailMock.mock.calls[0][0] as EnqueueArg;
     const second = enqueueEmailMock.mock.calls[1][0] as EnqueueArg;
     expect(first.messageKey).toBe(second.messageKey);
   });
 });
 
-// ─── trial-expiry pluralization at the day boundary ─────────────────────────
+// ─── trial-budget-spent copy: no clock survives anywhere ─────────────
 
-describe("trial-expiry subject/headline pluralization (0 / 1 / 2 day boundary)", () => {
-  it("daysLeft = 0 → 'has ended' (expired copy, not '0 days')", async () => {
-    await sendTrialExpiryEmail("u@example.com", 0);
+// ⚠️ INVERTED, NOT DELETED. This block was "trial-expiry subject/headline
+// pluralization (0 / 1 / 2 day boundary)" and it pinned, correctly, that
+// daysLeft=0 rendered "has ended" and daysLeft=1 rendered a singular "day".
+// There is no daysLeft any more — the sender takes no number — so the same
+// concern (the copy must never render a wrong time claim) is now asserted as:
+// it renders NO time claim, and the only number in it is TRIAL_FREE_POSTS.
+describe("trial-budget-spent copy states posts, never days", () => {
+  it("subject and body name the post budget, derived from TRIAL_FREE_POSTS", async () => {
+    await sendTrialBudgetSpentEmail("u@example.com");
     const { subject, html } = lastEnqueue();
-    expect(subject).toBe("Your RippleUGC free trial has ended");
-    expect(html).toContain("Your free trial has ended");
-    expect(html).not.toContain("0 day");
+    expect(subject).toContain(String(TRIAL_FREE_POSTS));
+    expect(html).toContain(String(TRIAL_FREE_POSTS));
   });
 
-  it("negative daysLeft is also treated as expired (clock skew / late cron)", async () => {
-    await sendTrialExpiryEmail("u@example.com", -2);
-    expect(lastEnqueue().subject).toBe("Your RippleUGC free trial has ended");
+  it("says nothing about days, weeks, expiry or a trial having ended", async () => {
+    await sendTrialBudgetSpentEmail("u@example.com");
+    const { subject, html } = lastEnqueue();
+    for (const text of [subject, html]) {
+      expect(text).not.toMatch(/\bdays?\b/i);
+      expect(text).not.toMatch(/\bweeks?\b/i);
+      expect(text).not.toMatch(/expir/i);
+      expect(text).not.toMatch(/trial has ended/i);
+    }
   });
 
-  it("daysLeft = 1 → singular 'day' (no trailing s)", async () => {
-    await sendTrialExpiryEmail("u@example.com", 1);
-    const { subject } = lastEnqueue();
-    expect(subject).toBe("Your RippleUGC free trial expires in 1 day");
-    expect(subject).not.toContain("1 days");
+  it("renders no bare day-count literal like '7-day' or 'in 2 days'", async () => {
+    await sendTrialBudgetSpentEmail("u@example.com");
+    const { html } = lastEnqueue();
+    expect(html).not.toMatch(/\d+[\s-]days?\b/i);
   });
 
-  it("daysLeft = 2 → plural 'days'", async () => {
-    await sendTrialExpiryEmail("u@example.com", 2);
-    expect(lastEnqueue().subject).toBe(
-      "Your RippleUGC free trial expires in 2 days",
-    );
+  // The 4th case in this block used to be the daysLeft=2 plural. Replaced, not
+  // dropped: with no number to pluralise, the equivalent "the copy is coherent"
+  // check is that every part of the email agrees, and that it actually points
+  // somewhere the creator can act.
+  it("subject, headline, body and footnote all quote the SAME budget, and the CTA resolves", async () => {
+    await sendTrialBudgetSpentEmail("u@example.com");
+    const { subject, html } = lastEnqueue();
+    const n = String(TRIAL_FREE_POSTS);
+    expect(subject).toContain(n);
+    // headline + body + footnote each name it, so none can go stale alone.
+    expect(html.match(new RegExp(n, "g"))?.length ?? 0).toBeGreaterThanOrEqual(3);
+    // The whole point of the send: a way to choose a plan.
+    expect(html).toContain("/pricing");
+    expect(html).toMatch(/Choose a plan/i);
   });
 });
 

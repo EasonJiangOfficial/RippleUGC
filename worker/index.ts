@@ -142,8 +142,10 @@ import {
   sendFailureEmail,
   sendWarmupReminderEmail,
   sendTokenExpiryEmail,
-  sendTrialExpiryEmail,
+  sendTrialBudgetSpentEmail,
 } from "@/lib/notifications";
+import { TRIAL_FREE_POSTS } from "@/lib/trial-gate";
+import { countTrialPostsPublished } from "@/lib/trial-posts";
 import type {
   PublishJobData,
   MatchJobData,
@@ -2506,70 +2508,86 @@ if (roles.has("housekeeping")) cron.schedule("0 9 * * *", () => {
   });
 });
 
-// ─── Trial-end notification cron — runs daily at 09:30 ──────────────────────
+// ─── Trial-budget notification cron — runs daily at 09:30 ───────────────────
 //
 // IMPORTANT: trial end does NOT auto-downgrade the plan and does NOT charge.
-// When a 7-day trial lapses the user keeps plan: "MAX" in the DB; the app
-// instead force-redirects them to the pricing decision page (/pricing/decide)
-// where they explicitly choose Free or a paid plan. That decision flips
-// `trialDecisionMade` (see app/api/pricing/decision/*). This cron's ONLY job
-// is to send notification emails — it never mutates a plan.
+// A trialing user keeps plan: "MAX" in the DB; the app instead force-redirects
+// them to the pricing decision page (/pricing/decide) where they explicitly
+// choose Free or a paid plan. That decision flips `trialDecisionMade` (see
+// app/api/pricing/decision/*). This cron's ONLY job is to send notification
+// emails — it never mutates a plan.
 //
-// It covers two cases in one pass:
-//   1. Trial ending soon (within 24h)     → "trial expires in N days" email
-//   2. Trial just ended (within last 24h) → one-time "trial ended" email,
-//      prompting the user to make their pricing decision.
-// The narrow 24h windows keep each user from being emailed more than once.
+// ═══ THE CLOCK IS GONE, AND THIS CRON WAS THE WORST PLACE IT SURVIVED ══════
+// Owner ruling, 2026-08-15, verbatim: *"for trial contradctions fix them it
+// should be 5 free psots"*. This used to select on `trialEndsAt` within ±24h of
+// now and send one of two DATE-derived emails: "trial expires in N days" and
+// "your trial has ended". Once a date stopped ending anything, the second one
+// became a false statement mailed to a real inbox — it told creators sitting on
+// 0 of 5 posted videos that their trial was over, while the app happily kept
+// letting them post. The first had no N left to render at all.
+//
+// So the SELECTION now matches the ENFORCEMENT: the same
+// `countTrialPostsPublished` count that `needsTrialDecision` reads. One email,
+// at the one moment there is something true to say — the 5th video has settled
+// and the account owes a decision. The "ending soon" variant is DELETED, not
+// softened: with no clock there is nothing to warn about in advance.
+//
+// ⚠️ THE ONE-TIME-NESS MOVED FROM THE QUERY TO THE MESSAGE KEY, AND IT HAD TO.
+// The old ±24h window was what kept a user from being mailed twice. The new
+// condition is MONOTONE — a settled post is never un-settled, so an over-budget
+// account stays over budget forever — and this cron would otherwise re-send
+// every morning until the creator decided. `sendTrialBudgetSpentEmail` keys on
+// `trial-budget-spent:<email>` with NO day bucket, and `EmailOutbox.messageKey`
+// is `@unique`, so the send collapses to exactly one for all time.
 if (roles.has("housekeeping")) cron.schedule("30 9 * * *", () => {
   // 10 min TTL — one email per affected user; bounded by email throughput.
   void safeWithCronLock("trial-end-alerts", 10 * 60 * 1000, async () => {
-    console.log("[cron] Checking for trials ending / just ended...");
+    console.log("[cron] Checking for trials whose free videos are used up...");
     try {
-      const now = new Date();
-
-      // Trials whose end date sits within ±24h of now. "Soon" (future end)
-      // and "just ended" (past end) are split by comparing trialEndsAt to now.
-      const oneDayFromNow = new Date(now.getTime() + 1 * 24 * 60 * 60 * 1000);
-      const oneDayAgo = new Date(now.getTime() - 1 * 24 * 60 * 60 * 1000);
-
-      const users = await prisma.user.findMany({
+      const candidates = await prisma.user.findMany({
         where: {
           // Trial users are plan: "MAX" with no real Stripe subscription.
           // Once they make a decision (trialDecisionMade) or actually
-          // subscribe, they no longer need a trial-end nudge.
+          // subscribe, they no longer need a nudge.
           plan: "MAX",
           stripeSubscriptionId: null,
           trialDecisionMade: false,
-          trialEndsAt: {
-            gte: oneDayAgo,
-            lte: oneDayFromNow,
-          },
+          // ⚠️ `not: null` ONLY — never a date comparison. `trialEndsAt` is the
+          // marker that this account HAS a trial (a team-provisioned seat never
+          // gets one, lib/team/provision.ts); it is not an expiry. See
+          // lib/trial-gate.ts.
+          trialEndsAt: { not: null },
         },
-        select: { email: true, trialEndsAt: true },
+        select: { id: true, email: true },
       });
 
-      if (users.length === 0) {
-        console.log("[cron] No trials ending or recently ended");
+      if (candidates.length === 0) {
+        console.log("[cron] No undecided trials to check");
         return;
       }
 
-      for (const user of users) {
-        if (!user.email || !user.trialEndsAt) continue;
+      let sent = 0;
+      for (const user of candidates) {
+        if (!user.email) continue;
 
-        // daysLeft <= 0 → sendTrialExpiryEmail renders the "trial has ended"
-        // variant; > 0 → the "expires in N days" variant.
-        const daysLeft = Math.max(
-          0,
-          Math.ceil((user.trialEndsAt.getTime() - now.getTime()) / (1000 * 60 * 60 * 24))
-        );
+        // The SAME count the gate enforces on — not a second copy of the rule,
+        // so the email can never disagree with what the app does.
+        // ponytail: one count query per undecided trial, run once a day. The
+        // cohort is in the low hundreds; batch it with a groupBy if it grows.
+        const posted = await countTrialPostsPublished(user.id);
+        if (posted < TRIAL_FREE_POSTS) continue;
 
-        await sendTrialExpiryEmail(user.email, daysLeft).catch((e) =>
-          console.error(`[cron] Failed to send trial-end email to ${user.email}:`, e)
+        await sendTrialBudgetSpentEmail(user.email).catch((e) =>
+          console.error(`[cron] Failed to send trial-budget email to ${user.email}:`, e)
         );
-        console.log(`[cron] Sent trial-end email to ${user.email} (${daysLeft} day(s) left)`);
+        sent++;
+        console.log(
+          `[cron] Sent trial-budget email to ${user.email} (${posted}/${TRIAL_FREE_POSTS} posted)`
+        );
       }
+      console.log(`[cron] Trial-budget pass: ${sent} sent of ${candidates.length} checked`);
     } catch (err) {
-      console.error("[cron] Trial-end alert error:", err);
+      console.error("[cron] Trial-budget alert error:", err);
       await recordAlert({
         severity: "ERROR",
         source: ALERT_SOURCES.CRON_TRIAL_END_ALERTS,

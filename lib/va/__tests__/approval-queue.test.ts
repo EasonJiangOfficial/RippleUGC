@@ -148,6 +148,7 @@ import { getVaApprovalQueue } from "../approval-queue";
 
 import {
   ENTITLED_MANAGED_CREATOR,
+  FREE_PLAN_FIELDS,
   lapsedManagedCreator,
 } from "@/lib/va/__tests__/fixtures/managed-fulfilment";
 beforeEach(() => {
@@ -184,11 +185,17 @@ describe("getVaApprovalQueue — roster predicate (brand coupling retired)", () 
     expect(byId.get("p-community")?.isBrandSponsored).toBe(false);
   });
 
-  it("drops a LAPSED-TRIAL creator's posts — entitlement expired, roster row intact", async () => {
-    // The `where` can only narrow by roster; effectivePlan is not expressible
-    // as a Prisma filter, so the entitlement half runs in JS after the query.
-    // A creator whose trial lapsed (row still reads plan "MAX") must vanish
-    // from every VA's queue — while their VaAssignment is left alone.
+  // ⚠️ INVERTED, NOT DELETED (2026-08-15). Was "drops a LAPSED-TRIAL creator's
+  // posts — entitlement expired, roster row intact", which asserted a past
+  // `trialEndsAt` (row still MAX) dropped the creator's posts from the queue.
+  // Owner ruling: the trial ends on 5 posted videos, not a date — and the
+  // entitlement half (`hasManagedFulfilmentEntitlement`) never sees the post
+  // count (see lib/va/__tests__/managed-fulfilment-entitlement.test.ts's
+  // REGRESSION test), so once the trial clock reads inactive it falls
+  // straight through to the raw `plan` column, still "MAX" here. A merely
+  // PAST trial date therefore still surfaces. See the sibling test right
+  // below for the shape that actually drops one.
+  it("keeps a rostered creator's posts with a PAST trial date (a date ends nothing)", async () => {
     const lapsedDataset: Row[] = [
       row({ id: "p-entitled", userId: "cA" }),
       row({
@@ -200,6 +207,30 @@ describe("getVaApprovalQueue — roster predicate (brand coupling retired)", () 
     mockPrisma.scheduledPost.findMany.mockImplementation(
       async (args: { where: QueueWhere }): Promise<Row[]> =>
         lapsedDataset.filter((r) => matches(args.where, r)),
+    );
+
+    const ids = (await getVaApprovalQueue(["cA"])).map((r) => r.id);
+    expect(ids.sort()).toEqual(["p-entitled", "p-lapsed"]);
+  });
+
+  it("drops a GENUINELY FINISHED trial (decided, stored FREE) creator's posts — roster row intact", async () => {
+    // The shape that actually drops a creator from the queue now: not a past
+    // date, but a real decision — `plan: "FREE", trialDecisionMade: true`.
+    const finishedDataset: Row[] = [
+      row({ id: "p-entitled", userId: "cA" }),
+      row({
+        id: "p-finished",
+        userId: "cA",
+        user: {
+          id: "cA",
+          name: "Casey",
+          ...{ managedByVa: { id: "va-assignment-1" }, ...FREE_PLAN_FIELDS },
+        },
+      }),
+    ];
+    mockPrisma.scheduledPost.findMany.mockImplementation(
+      async (args: { where: QueueWhere }): Promise<Row[]> =>
+        finishedDataset.filter((r) => matches(args.where, r)),
     );
 
     const ids = (await getVaApprovalQueue(["cA"])).map((r) => r.id);

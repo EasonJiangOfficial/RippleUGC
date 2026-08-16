@@ -212,8 +212,16 @@ describe("resolvePublishDestination — the tier split is ELIGIBILITY, and the r
     }
   });
 
-  it("reads the EFFECTIVE plan, so a LAPSED TRIAL storing MAX is NOT handed off", async () => {
-    // THE TRAP. 135 of production's 139 MAX rows are trial-created. A lapsed
+  // ⚠️ INVERTED FIXTURE, ASSERTION KEPT (2026-08-15). Was triggered by a past
+  // `trialEndsAt` alone. Owner ruling: the trial ends on 5 posted videos, not
+  // a date — `HandoffPlanUser` declares no post-count column, but the object
+  // this suite hands the mocked `findUnique` is untyped at the call site, so
+  // it can still carry `trialPostsPublished` and have `needsTrialDecision`
+  // read it at runtime. Using that (shape a) keeps the ORIGINAL scenario this
+  // test protects — "a finished trial storing MAX is not handed off" — true
+  // under the new trigger, instead of flipping to a claim the code can't back.
+  it("reads the EFFECTIVE plan, so a FINISHED TRIAL (5 posts spent) storing MAX is NOT handed off", async () => {
+    // THE TRAP. 135 of production's 139 MAX rows are trial-created. A finished
     // trial still STORES `MAX` while resolving to FREE, so keying off the raw
     // column would route a non-paying user's posts into the paid staff queue —
     // Ripple staff manually posting for free-riders.
@@ -222,6 +230,7 @@ describe("resolvePublishDestination — the tier split is ELIGIBILITY, and the r
       trialEndsAt: new Date(Date.now() - 24 * 60 * 60 * 1000),
       stripeSubscriptionId: null,
       trialDecisionMade: false,
+      trialPostsPublished: 5,
     });
     await expect(
       resolvePublishDestination(premiumIntent(), client),

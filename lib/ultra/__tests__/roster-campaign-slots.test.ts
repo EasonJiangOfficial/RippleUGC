@@ -84,7 +84,11 @@ vi.mock("@/lib/prisma", () => ({
 
 import { loadVaRosterCampaignSlots } from "@/lib/ultra/schedule-context";
 
-import { ENTITLED_PLAN_FIELDS, lapsedManagedCreator } from "@/lib/va/__tests__/fixtures/managed-fulfilment";
+import {
+  ENTITLED_PLAN_FIELDS,
+  FREE_PLAN_FIELDS,
+  lapsedManagedCreator,
+} from "@/lib/va/__tests__/fixtures/managed-fulfilment";
 function campaign(overrides: Partial<CampaignRow>): CampaignRow {
   return {
     id: "camp",
@@ -134,12 +138,17 @@ describe("loadVaRosterCampaignSlots — membership-scoped roster (brand coupling
     expect(slots.map((s) => s.campaignId)).toEqual(["rostered-own"]);
   });
 
-  it("EXCLUDES a LAPSED-TRIAL rostered creator's campaign (entitlement half of the gate)", async () => {
-    // The Prisma `where` can only narrow by roster — effectivePlan is not
-    // expressible as a filter (it UPGRADES a trialling FREE row to MAX), so the
-    // entitlement half runs in JS. A lapsed creator contributes NO grid slots,
-    // so the VA grid stops allocating their capacity; the campaign row and the
-    // VaAssignment are both left untouched.
+  // ⚠️ INVERTED, NOT DELETED (2026-08-15). Was "EXCLUDES a LAPSED-TRIAL
+  // rostered creator's campaign (entitlement half of the gate)", which
+  // asserted a past `trialEndsAt` (row still MAX) dropped the creator's
+  // capacity from the grid. Owner ruling: the trial ends on 5 posted videos,
+  // not a date — and the entitlement half (`hasManagedFulfilmentEntitlement`)
+  // never sees the post count (see lib/va/__tests__/managed-fulfilment-
+  // entitlement.test.ts's REGRESSION test), so once the trial clock reads
+  // inactive it falls straight through to the raw `plan` column, still "MAX"
+  // here. A merely PAST trial date therefore still contributes a slot. See
+  // the sibling test below for the shape that actually excludes one.
+  it("INCLUDES a rostered creator's campaign with a PAST trial date (a date ends nothing)", async () => {
     store.campaigns = [
       campaign({ id: "entitled", userId: "cE" }),
       campaign({
@@ -149,11 +158,30 @@ describe("loadVaRosterCampaignSlots — membership-scoped roster (brand coupling
       }),
     ];
     const slots = await loadVaRosterCampaignSlots(["cE", "cL"]);
-    expect(slots.map((s) => s.campaignId)).toEqual(["entitled"]);
-    // The campaign itself is untouched — only its grid contribution is suspended.
+    expect(slots.map((s) => s.campaignId).sort()).toEqual(["entitled", "lapsed"]);
     expect((store.campaigns as CampaignRow[]).map((c) => c.id)).toEqual([
       "entitled",
       "lapsed",
+    ]);
+  });
+
+  it("EXCLUDES a GENUINELY FINISHED trial (decided, stored FREE) rostered creator's campaign", async () => {
+    // The shape that actually excludes a slot now: not a past date, but a
+    // real decision — `plan: "FREE", trialDecisionMade: true`. The campaign
+    // row and the VaAssignment are both left untouched, same as before.
+    store.campaigns = [
+      campaign({ id: "entitled", userId: "cE" }),
+      campaign({
+        id: "finished",
+        userId: "cF",
+        user: { managedByVa: { id: "va-assignment-1" }, ...FREE_PLAN_FIELDS },
+      }),
+    ];
+    const slots = await loadVaRosterCampaignSlots(["cE", "cF"]);
+    expect(slots.map((s) => s.campaignId)).toEqual(["entitled"]);
+    expect((store.campaigns as CampaignRow[]).map((c) => c.id)).toEqual([
+      "entitled",
+      "finished",
     ]);
   });
 

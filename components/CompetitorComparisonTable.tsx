@@ -20,6 +20,7 @@
 
 import { Check, X } from "lucide-react";
 import { Table, type TableColumn } from "@/components/ui/Table";
+import { TRIAL_FREE_POSTS } from "@/app/trial-copy";
 
 const competitors = [
   {
@@ -40,9 +41,15 @@ const competitors = [
     // sell, in a table whose whole purpose is an honest comparison against
     // competitors that DO have one (Buffer), is the one row here we cannot get
     // wrong. The trial is real and stays in the detail line.
+    //
+    // ⚠️ `freePlanDetail` was "7-day free trial, no card" — false since the
+    // owner's 2026-08-15 ruling. The trial has NO clock; it is 5 posted videos
+    // (`TRIAL_FREE_POSTS`, lib/trial-gate.ts). The number is interpolated from
+    // `app/trial-copy.ts` for the same reason the prices above carry a warning:
+    // a hand-typed number in a marketing table is exactly what goes stale.
     startingPrice: "$49/mo",
     freePlan: false,
-    freePlanDetail: "7-day free trial, no card",
+    freePlanDetail: `${TRIAL_FREE_POSTS} free posted videos, no card`,
     ugcVideoFirst: true,
     accountWarmup: true,
     creatorPayments: true,

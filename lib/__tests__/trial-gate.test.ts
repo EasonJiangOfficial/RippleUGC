@@ -1,12 +1,20 @@
 /**
  * Tests for the trial-end forced pricing decision gate (lib/trial-gate.ts).
  *
- * The rule: a user who has used up EITHER half of the trial — its 5 free videos
- * or its 7 days — and who has not yet made a pricing decision must be gated to
- * /pricing/decide. The trial is never auto-downgraded — gating keys off the
- * trial budgets + decision flag, not the `plan` value (an expired trial keeps
- * plan: "MAX").
+ * The rule: a user who has spent the trial's 5 free videos and who has not yet
+ * made a pricing decision must be gated to /pricing/decide. The trial is never
+ * auto-downgraded — gating keys off the post budget + decision flag, not the
+ * `plan` value (a spent trial keeps plan: "MAX").
+ *
+ * ═══ THE 7-DAY BOUND IS GONE (owner ruling, 2026-08-15) ════════════════════
+ * Verbatim: *"for trial contradctions fix them it should be 5 free psots"*.
+ * The assertions in this file that used to pin the DATE trigger as correct are
+ * INVERTED, not deleted — each now proves the clock does NOT fire, so a
+ * reintroduced `trialEndsAt <= now` fails here rather than silently passing a
+ * guard that can no longer fail. See also the "THE CLOCK MUST NOT COME BACK"
+ * block at the foot of this file.
  */
+import { readFileSync } from "node:fs";
 import { describe, it, expect } from "vitest";
 import {
   isTrialFunded,
@@ -18,8 +26,11 @@ import {
 } from "@/lib/trial-gate";
 
 const NOW = new Date("2026-05-21T12:00:00Z");
-const PAST = new Date("2026-05-14T12:00:00Z"); // 7 days ago — trial expired
-const FUTURE = new Date("2026-05-28T12:00:00Z"); // 7 days out — trial active
+// ⚠️ PAST/FUTURE no longer mean "expired"/"active" — a date ends nothing. They
+// are kept ONLY so the inverted cases can prove the answer is the same on both
+// sides of `trialEndsAt`.
+const PAST = new Date("2026-05-14T12:00:00Z"); // before `now`
+const FUTURE = new Date("2026-05-28T12:00:00Z"); // after `now`
 
 function user(overrides: Partial<TrialGateUser> = {}): TrialGateUser {
   return {
@@ -32,23 +43,35 @@ function user(overrides: Partial<TrialGateUser> = {}): TrialGateUser {
   };
 }
 
-/** An ACTIVE trial (days left), so only the POST COUNT can fire the gate. */
+/** A trial whose `trialEndsAt` is in the future. Only the COUNT ever gates. */
 function trialing(overrides: Partial<TrialGateUser> = {}): TrialGateUser {
   return user({ trialEndsAt: FUTURE, ...overrides });
 }
 
-describe("needsTrialDecision — gate fires", () => {
-  it("gates an expired-trial user who has not decided (plan still MAX)", () => {
-    expect(needsTrialDecision(user(), NOW)).toBe(true);
+// ⚠️ INVERTED, NOT DELETED (2026-08-15). Every case below used to assert that a
+// PAST `trialEndsAt` GATES. It no longer does, and these are the assertions that
+// go red if anyone puts the clock back.
+describe("needsTrialDecision — a PAST trialEndsAt does NOT gate", () => {
+  it("does not gate a past-trialEndsAt user who has posted nothing", () => {
+    expect(needsTrialDecision(user(), NOW)).toBe(false);
   });
 
-  it("gates an expired-trial user even if their plan reads FREE", () => {
-    // Defensive: keying off plan would miss this; the rule keys off dates.
-    expect(needsTrialDecision(user({ plan: "FREE" }), NOW)).toBe(true);
+  it("does not gate one whose plan reads FREE either", () => {
+    // A FREE stored plan is walled off by `needsFreePlanUpgrade`, which is a
+    // separate predicate — not by a trial clock that no longer exists.
+    expect(needsTrialDecision(user({ plan: "FREE" }), NOW)).toBe(false);
   });
 
-  it("gates exactly at the moment the trial ends", () => {
-    expect(needsTrialDecision(user({ trialEndsAt: NOW }), NOW)).toBe(true);
+  it("does not gate at the exact instant trialEndsAt equals now", () => {
+    expect(needsTrialDecision(user({ trialEndsAt: NOW }), NOW)).toBe(false);
+  });
+
+  it("STILL gates a past-trialEndsAt user once the 5 videos are spent", () => {
+    // The date is irrelevant in BOTH directions: it neither fires the gate nor
+    // suppresses it. Only the count decides.
+    expect(
+      needsTrialDecision(user({ trialPostsPublished: TRIAL_FREE_POSTS }), NOW),
+    ).toBe(true);
   });
 });
 
@@ -124,16 +147,16 @@ describe("needsTrialDecision — the POST-COUNT trigger (5 free videos)", () => 
     expect(needsTrialDecision(trialing({ trialPostsPublished: 6 }), NOW)).toBe(true);
   });
 
-  it("gates a trial with SIX DAYS LEFT once the 5 videos are used", () => {
-    // The whole point of the usage trigger: time remaining is irrelevant.
+  it("gates a trial whose trialEndsAt is still ahead once the 5 videos are used", () => {
+    // The whole point of the usage trigger: the date is irrelevant.
     const u = trialing({ trialPostsPublished: TRIAL_FREE_POSTS });
     expect(u.trialEndsAt!.getTime()).toBeGreaterThan(NOW.getTime());
     expect(needsTrialDecision(u, NOW)).toBe(true);
   });
 
   it("treats an ABSENT trialPostsPublished as 0 (caller did not select the column)", () => {
-    // The field is optional so the many callers that do not select it keep
-    // today's date-only behaviour instead of failing to compile.
+    // The field is optional so the many callers that build this from a Prisma
+    // `select` (and cannot run a COUNT) still compile. Absent reads as 0.
     const { trialPostsPublished: _omitted, ...noCount } = trialing();
     expect(needsTrialDecision(noCount as TrialGateUser, NOW)).toBe(false);
   });
@@ -178,19 +201,25 @@ describe("needsTrialDecision — the POST-COUNT trigger (5 free videos)", () => 
   });
 });
 
-describe("needsTrialDecision — the two triggers are INDEPENDENT", () => {
-  it("the DATE still gates an idle account that posted nothing", () => {
-    // The regression this pins: replacing the date trigger with the count would
-    // let a signup that never posts sit on MAX forever.
-    expect(needsTrialDecision(user({ trialPostsPublished: 0 }), NOW)).toBe(true);
+// ⚠️ INVERTED, NOT DELETED. This block used to be "the two triggers are
+// INDEPENDENT" and pinned the date as a second trigger. There is only ONE
+// trigger now, and these cases prove the date is not the other one.
+describe("needsTrialDecision — the COUNT is the only trigger", () => {
+  it("an idle account whose date has passed is NOT gated — a date ends nothing", () => {
+    // Was: "the DATE still gates an idle account that posted nothing". Owner
+    // ruling 2026-08-15 reversed exactly this. A signup that never posts keeps
+    // its five videos indefinitely, on purpose.
+    expect(needsTrialDecision(user({ trialPostsPublished: 0 }), NOW)).toBe(false);
   });
 
-  it("whichever budget runs out FIRST wins — both spent still gates", () => {
+  it("the count gates regardless of which side of trialEndsAt `now` is on", () => {
     expect(needsTrialDecision(user({ trialPostsPublished: 5 }), NOW)).toBe(true);
+    expect(needsTrialDecision(trialing({ trialPostsPublished: 5 }), NOW)).toBe(true);
   });
 
-  it("neither spent → no gate", () => {
+  it("budget unspent → no gate, on either side of the date", () => {
     expect(needsTrialDecision(trialing({ trialPostsPublished: 0 }), NOW)).toBe(false);
+    expect(needsTrialDecision(user({ trialPostsPublished: 0 }), NOW)).toBe(false);
   });
 });
 
@@ -223,26 +252,89 @@ describe("needsTrialDecision — decision precedence", () => {
 describe("isTrialFunded — TRUE only while Ripple is paying", () => {
   const funded = { stripeSubscriptionId: null, trialEndsAt: FUTURE };
 
-  it("an active trial with no subscription is trial-funded", () => {
+  it("an unspent trial with no subscription is trial-funded", () => {
     expect(isTrialFunded(funded, NOW)).toBe(true);
   });
 
-  it("an EXPIRED trial is not — there is nothing left to fund", () => {
+  // ⚠️ INVERTED, NOT DELETED (2026-08-15). Was "an EXPIRED trial is not — there
+  // is nothing left to fund". Ripple funds five VIDEOS, not seven days, so a
+  // past date leaves the subsidy exactly where it was.
+  it("a PAST trialEndsAt is STILL funded — the date ends nothing", () => {
     expect(
       isTrialFunded({ stripeSubscriptionId: null, trialEndsAt: PAST }, NOW),
+    ).toBe(true);
+  });
+
+  // ⚠️ INVERTED, NOT DELETED. Was "the boundary instant is NOT funded".
+  it("the boundary instant is still funded", () => {
+    expect(
+      isTrialFunded({ stripeSubscriptionId: null, trialEndsAt: NOW }, NOW),
+    ).toBe(true);
+  });
+
+  it("a SPENT post budget ends it — the same condition that ends the trial", () => {
+    expect(
+      isTrialFunded(
+        {
+          stripeSubscriptionId: null,
+          trialEndsAt: FUTURE,
+          trialPostsPublished: TRIAL_FREE_POSTS,
+        },
+        NOW,
+      ),
+    ).toBe(false);
+    // …and `>=`, not `===`, so a racing double-post cannot re-open the subsidy.
+    expect(
+      isTrialFunded(
+        {
+          stripeSubscriptionId: null,
+          trialEndsAt: FUTURE,
+          trialPostsPublished: TRIAL_FREE_POSTS + 1,
+        },
+        NOW,
+      ),
     ).toBe(false);
   });
 
-  it("the boundary instant is NOT funded (same `<=` sense as the gate)", () => {
+  it("one post short of the budget is still funded", () => {
     expect(
-      isTrialFunded({ stripeSubscriptionId: null, trialEndsAt: NOW }, NOW),
-    ).toBe(false);
+      isTrialFunded(
+        {
+          stripeSubscriptionId: null,
+          trialEndsAt: FUTURE,
+          trialPostsPublished: TRIAL_FREE_POSTS - 1,
+        },
+        NOW,
+      ),
+    ).toBe(true);
+  });
+
+  it("an ABSENT or NULL count reads as 0 — the dozen select-only callers", () => {
+    // Documented and BOUNDED: `assertTrialEditBudget` caps such an account at
+    // TRIAL_FREE_EDITS lifetime, so the dollar ceiling is unchanged. See the
+    // docblock on isTrialFunded.
+    expect(isTrialFunded({ stripeSubscriptionId: null, trialEndsAt: PAST }, NOW)).toBe(
+      true,
+    );
+    expect(
+      isTrialFunded(
+        { stripeSubscriptionId: null, trialEndsAt: PAST, trialPostsPublished: null },
+        NOW,
+      ),
+    ).toBe(true);
   });
 
   it("no trial date at all is not — an operator-provisioned seat is not a trial", () => {
     // lib/team/provision.ts writes exactly this shape: stored MAX, no trial.
     expect(
       isTrialFunded({ stripeSubscriptionId: null, trialEndsAt: null }, NOW),
+    ).toBe(false);
+    // …and the count cannot resurrect it.
+    expect(
+      isTrialFunded(
+        { stripeSubscriptionId: null, trialEndsAt: null, trialPostsPublished: 0 },
+        NOW,
+      ),
     ).toBe(false);
   });
 });
@@ -384,5 +476,161 @@ describe("TRIAL_FREE_EDITS — the SUBSIDISED quantity", () => {
     // apart. This asserts BOTH names resolve, which is what a collapse breaks.
     expect(TRIAL_FREE_EDITS).toBe(5);
     expect(TRIAL_FREE_POSTS).toBe(5);
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════════════════
+// ⛔ THE CLOCK MUST NOT COME BACK
+// ═══════════════════════════════════════════════════════════════════════════
+//
+// Owner ruling, 2026-08-15, verbatim: *"for trial contradctions fix them it
+// should be 5 free psots"*. The trial is measured in VIDEOS. `trialEndsAt`
+// survives ONLY as the marker that an account HAS a trial — a team-provisioned
+// seat never gets one — and nothing may compare it to `now` to end anything.
+//
+// The inverted cases above catch the obvious reintroduction (a `trialEndsAt <=
+// now` inside one of these two predicates). These two catch the ones they
+// cannot: a clock added to a THIRD predicate in this module, or one hidden
+// behind a condition the fixed-date cases above happen not to hit.
+describe("⛔ no time-based trial termination may be reintroduced", () => {
+  // Every shape the two predicates accept, minus the date, which is swept.
+  const shapes: ReadonlyArray<{ trialPostsPublished?: number | null }> = [
+    { trialPostsPublished: 0 },
+    { trialPostsPublished: 1 },
+    { trialPostsPublished: TRIAL_FREE_POSTS - 1 },
+    { trialPostsPublished: TRIAL_FREE_POSTS },
+    { trialPostsPublished: TRIAL_FREE_POSTS + 1 },
+    { trialPostsPublished: null },
+    {}, // the select-only callers: absent reads as 0
+  ];
+
+  // A century either side of `trialEndsAt`, plus the boundary instant itself.
+  const ANCHOR = new Date("2026-05-21T12:00:00Z");
+  const YEAR = 365 * 24 * 60 * 60 * 1000;
+  const clocks = [
+    new Date(ANCHOR.getTime() - 100 * YEAR),
+    new Date(ANCHOR.getTime() - 1),
+    ANCHOR,
+    new Date(ANCHOR.getTime() + 1),
+    new Date(ANCHOR.getTime() + 100 * YEAR),
+  ];
+
+  it("needsTrialDecision gives the SAME answer for every possible `now`", () => {
+    for (const shape of shapes) {
+      const u = user({ trialEndsAt: ANCHOR, ...shape }) as TrialGateUser;
+      const answers = clocks.map((now) => needsTrialDecision(u, now));
+      // If a date trigger comes back, some `now` in this sweep flips the answer.
+      expect(new Set(answers).size, `now-sensitive for ${JSON.stringify(shape)}`).toBe(
+        1,
+      );
+      // …and the one answer is the COUNT's answer, not an accident.
+      expect(answers[0]).toBe((shape.trialPostsPublished ?? 0) >= TRIAL_FREE_POSTS);
+    }
+  });
+
+  it("isTrialFunded gives the SAME answer for every possible `now`", () => {
+    for (const shape of shapes) {
+      const u = { stripeSubscriptionId: null, trialEndsAt: ANCHOR, ...shape };
+      const answers = clocks.map((now) => isTrialFunded(u, now));
+      expect(new Set(answers).size, `now-sensitive for ${JSON.stringify(shape)}`).toBe(
+        1,
+      );
+      expect(answers[0]).toBe((shape.trialPostsPublished ?? 0) < TRIAL_FREE_POSTS);
+    }
+  });
+
+  it("the default `now` argument cannot smuggle a clock in either", () => {
+    // Both predicates default `now` to `new Date()`. A caller that omits it must
+    // get the same answer as one that passes a date from either century.
+    const spent = user({ trialEndsAt: ANCHOR, trialPostsPublished: TRIAL_FREE_POSTS });
+    const unspent = user({ trialEndsAt: ANCHOR, trialPostsPublished: 0 });
+    expect(needsTrialDecision(spent)).toBe(true);
+    expect(needsTrialDecision(unspent)).toBe(false);
+    expect(isTrialFunded({ stripeSubscriptionId: null, trialEndsAt: ANCHOR })).toBe(true);
+    expect(
+      isTrialFunded({
+        stripeSubscriptionId: null,
+        trialEndsAt: ANCHOR,
+        trialPostsPublished: TRIAL_FREE_POSTS,
+      }),
+    ).toBe(false);
+  });
+
+  it("the trial-end email cron selects on the COUNT, never on a date", () => {
+    // ⚠️ THE ONE SURFACE THAT REACHES A REAL INBOX. The daily cron in
+    // worker/index.ts used to select `trialEndsAt` within ±24h of now and mail
+    // "your trial has ended" off that — so once a date stopped ending anything
+    // it was telling creators with five unused videos that their trial was over.
+    // Nothing else in this repo can send a wrong trial claim to a person, so the
+    // reintroduction guard covers it explicitly rather than by proximity.
+    const src = readFileSync(new URL("../../worker/index.ts", import.meta.url), "utf8");
+    const start = src.indexOf('safeWithCronLock("trial-end-alerts"');
+    expect(start, "the trial-end cron block moved or was renamed").toBeGreaterThan(-1);
+    const block = src
+      .slice(start, start + 3000)
+      .replace(/\/\*[\s\S]*?\*\//g, "")
+      .replace(/^\s*\/\/.*$/gm, "");
+    // It must read the same count the gate enforces on…
+    expect(block).toMatch(/countTrialPostsPublished/);
+    expect(block).toMatch(/TRIAL_FREE_POSTS/);
+    // …and must never bound the query, or the copy, by a date.
+    expect(block).not.toMatch(/trialEndsAt:\s*\{\s*(gte|lte|lt|gt)\b/);
+    expect(block).not.toMatch(/daysLeft/);
+    expect(block).not.toMatch(/sendTrialExpiryEmail/);
+    expect(block).not.toMatch(/24\s*\*\s*60\s*\*\s*60\s*\*\s*1000/);
+  });
+
+  it("lib/trial-gate.ts contains no date comparison against `now` in live code", () => {
+    // The behavioural sweep above cannot see a clock added to a predicate these
+    // tests do not call. This can. Comments discuss `trialEndsAt <= now` at
+    // length by design (that is the whole docblock), so only live source counts
+    // — same stripper convention as app/__tests__/trial-copy.test.ts.
+    const src = readFileSync(new URL("../trial-gate.ts", import.meta.url), "utf8")
+      .replace(/\/\*[\s\S]*?\*\//g, "")
+      .replace(/^\s*\/\/.*$/gm, "");
+    expect(src).not.toMatch(/trialEndsAt[\s\S]{0,40}?getTime\s*\(/);
+    expect(src).not.toMatch(/getTime\s*\([\s\S]{0,40}?trialEndsAt/);
+    expect(src).not.toMatch(/Date\.now\s*\(/);
+    // `now` may still be a PARAMETER (the signatures are pinned for callers),
+    // but it must never be read.
+    expect(src).not.toMatch(/\bnow\.\w/);
+    expect(src).not.toMatch(/[<>]=?\s*now\b/);
+  });
+});
+
+describe("isTrialFunded — ADMIN is operator-granted, never trial-funded", () => {
+  // ⚠️ REGRESSION GUARD, added 2026-08-15. While this predicate was date-based,
+  // an ADMIN row carrying a stale `trialEndsAt` fell out at `trialEndsAt > now`.
+  // With the clock gone it would have read as trial-funded FOREVER, and every
+  // `isTrialFunded`-guarded gate (isProTierFeatureEligible, requirePlanAccess,
+  // evaluateDriveWatchPlan) DENIES when it is true — so an operator would have
+  // been locked out of the Pro-tier feature set on their own admin account.
+  it("an ADMIN with a stale trial date and no subscription is NOT trial-funded", () => {
+    expect(
+      isTrialFunded({ stripeSubscriptionId: null, trialEndsAt: PAST, plan: "ADMIN" }, NOW),
+    ).toBe(false);
+    expect(
+      isTrialFunded({ stripeSubscriptionId: null, trialEndsAt: FUTURE, plan: "ADMIN" }, NOW),
+    ).toBe(false);
+  });
+
+  it("mirrors needsTrialDecision's ADMIN exemption exactly", () => {
+    const shape = { trialEndsAt: FUTURE, stripeSubscriptionId: null, plan: "ADMIN" };
+    expect(isTrialFunded(shape, NOW)).toBe(false);
+    expect(
+      needsTrialDecision(
+        { ...shape, trialDecisionMade: false, trialPostsPublished: 500 },
+        NOW,
+      ),
+    ).toBe(false);
+  });
+
+  it("a non-ADMIN plan, or an absent one, is unaffected", () => {
+    expect(
+      isTrialFunded({ stripeSubscriptionId: null, trialEndsAt: PAST, plan: "MAX" }, NOW),
+    ).toBe(true);
+    expect(isTrialFunded({ stripeSubscriptionId: null, trialEndsAt: PAST }, NOW)).toBe(
+      true,
+    );
   });
 });

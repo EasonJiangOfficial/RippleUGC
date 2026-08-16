@@ -305,7 +305,7 @@ export async function remainingTrialEdits(
 ): Promise<number | null> {
   const user = await client.user.findUnique({
     where: { id: creatorUserId },
-    select: { stripeSubscriptionId: true, trialEndsAt: true },
+    select: { stripeSubscriptionId: true, trialEndsAt: true, plan: true },
   });
   const verdict = await assertTrialEditBudget(client, creatorUserId, user, now);
   return verdict.subsidised ? verdict.remaining : null;

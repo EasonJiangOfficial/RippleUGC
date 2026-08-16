@@ -63,17 +63,22 @@ function PreviewSidebar() {
         })}
       </nav>
 
-      {/* Trial banner */}
+      {/* Trial banner — a STATIC design mock, not driven by planData. Kept in
+          sync with the real one (components/layout/Sidebar.tsx) by hand, because
+          a mock that shows a retired UI is what a reviewer copies from.
+          ⚠️ Was a hardcoded "5 days left in free trial" + a 71% bar. The trial
+          has no clock (owner, 2026-08-15); it is 5 posted videos, so the mock
+          counts videos and the bar shows 3 of 5 left. */}
       <div className="mx-4 mb-3 border border-[color-mix(in_srgb,var(--color-success)_20%,transparent)] bg-[color-mix(in_srgb,var(--color-success)_10%,transparent)] p-3">
         <div className="flex items-center justify-between mb-2">
           <span className="text-xs font-medium text-[var(--color-success)]">
-            5 days left in free trial
+            3 of your 5 free videos left
           </span>
         </div>
         <div className="h-1.5 bg-[color-mix(in_srgb,var(--color-success)_10%,transparent)] overflow-hidden">
           <div
             className="h-full bg-[var(--color-success)]"
-            style={{ width: "71%" }}
+            style={{ width: "60%" }}
           />
         </div>
         <span className="mt-2 flex items-center gap-1 text-xs font-medium text-[var(--color-primary)]">

@@ -101,6 +101,7 @@ vi.mock("@/lib/plan", () => ({
 }));
 
 import { POST } from "../free/route";
+import { TRIAL_FREE_POSTS } from "@/lib/trial-gate";
 
 const EXPIRED = new Date(Date.now() - 24 * 60 * 60 * 1000);
 
@@ -124,12 +125,19 @@ describe("POST /api/pricing/decision/free", () => {
     expect(mockUserUpdate).not.toHaveBeenCalled();
   });
 
+  // ⚠️ INVERTED, NOT DELETED (2026-08-15). Was gated purely by a past
+  // `trialEndsAt` (`needsTrialDecision`'s old date trigger); the owner ruling
+  // deleted the clock, so a lapsed date alone no longer owes a decision. The
+  // fact this test protects — a FINISHED trial gets downgraded here — still
+  // holds; the fixture now finishes the trial the way it actually ends: all
+  // 5 videos posted.
   it("downgrades an expired-trial user to FREE and marks the decision", async () => {
     mockUserFindUnique.mockResolvedValue({
       plan: "PRO",
       stripeSubscriptionId: null,
       trialEndsAt: EXPIRED,
       trialDecisionMade: false,
+      trialPostsPublished: TRIAL_FREE_POSTS,
     });
 
     const res = await POST(new NextRequest("http://localhost/api/pricing/decision/free", { method: "POST" }));
@@ -161,8 +169,14 @@ describe("POST /api/pricing/decision/free", () => {
     expect(mockCancelStripeSubscription).not.toHaveBeenCalled();
   });
 
+  // ⚠️ INVERTED, NOT DELETED (2026-08-15). Was gated purely by a past
+  // `trialEndsAt`; the owner ruling deleted the clock, so a lapsed date alone
+  // no longer owes a decision. The fact this test protects — an ordinary MAX
+  // creator whose trial FINISHED still self-downgrades to FREE — still holds;
+  // the fixture now finishes the trial the way it actually ends: all 5
+  // videos posted.
   it("downgrades an expired-trial MAX user to FREE and marks the decision", async () => {
-    // Non-regression: an ordinary MAX creator (trial lapsed, no real sub) must
+    // Non-regression: an ordinary MAX creator (trial finished, no real sub) must
     // still self-downgrade to FREE exactly as before — the managed-creator
     // exemption must not accidentally block an ordinary MAX creator. This is the
     // spec-Q17 anchor: a plan-keyed refusal would trap all 140 MAX rows here.
@@ -171,6 +185,7 @@ describe("POST /api/pricing/decision/free", () => {
       stripeSubscriptionId: null,
       trialEndsAt: EXPIRED,
       trialDecisionMade: false,
+      trialPostsPublished: TRIAL_FREE_POSTS,
     });
 
     const res = await POST(new NextRequest("http://localhost/api/pricing/decision/free", { method: "POST" }));
@@ -376,6 +391,12 @@ describe("POST /api/pricing/decision/free", () => {
       expect(mockCancelStripeSubscription).not.toHaveBeenCalled();
     });
 
+    // ⚠️ INVERTED, NOT DELETED (2026-08-15). Was gated purely by a past
+    // `trialEndsAt`; the owner ruling deleted the clock, so a lapsed date
+    // alone no longer owes a decision. The fact this test protects — an
+    // unrostered creator whose trial FINISHED still self-downgrades and the
+    // folder backfill still doesn't run for them — still holds; the fixture
+    // now finishes the trial the way it actually ends: all 5 videos posted.
     it("an UNROSTERED (PRO) downgrade still succeeds and does NOT touch the folder", async () => {
       // Non-regression: an unrostered creator self-downgrades to FREE (200) and,
       // because they were never managed, the drive-folder backfill does not run.
@@ -384,6 +405,7 @@ describe("POST /api/pricing/decision/free", () => {
         stripeSubscriptionId: null,
         trialEndsAt: EXPIRED,
         trialDecisionMade: false,
+        trialPostsPublished: TRIAL_FREE_POSTS,
       });
       folderStore.rows = [
         {

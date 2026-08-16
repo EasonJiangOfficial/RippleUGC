@@ -124,6 +124,7 @@ import {
 import {
   activeTrialPlanFields,
   ENTITLED_PLAN_FIELDS,
+  FREE_PLAN_FIELDS,
   lapsedManagedCreator,
 } from "@/lib/va/__tests__/fixtures/managed-fulfilment";
 // ─── Fixtures ────────────────────────────────────────────────────────────────
@@ -438,14 +439,34 @@ describe("dispatchUltraPost — guards", () => {
     expect(h.scheduledPostUpdateMany).not.toHaveBeenCalled();
   });
 
-  it("LAPSED-TRIAL rostered creator falls back (not-ultra) — entitlement expired", async () => {
-    // Membership is intact and the row still reads plan "MAX" (135 of the 140
-    // real MAX rows are trial-created), so a membership-only guard would have
-    // dispatched this into the staff chain forever. effectivePlan resolves it
-    // to FREE, so dispatch must decline and leave the post on the legacy path.
+  // ⚠️ INVERTED, NOT DELETED (2026-08-15). Was "LAPSED-TRIAL rostered creator
+  // falls back (not-ultra) — entitlement expired", which asserted a past
+  // `trialEndsAt` (row still MAX) revoked entitlement. Owner ruling: the
+  // trial ends on 5 posted videos, not a date — and the gate's entitlement
+  // half never sees the post count (see lib/va/__tests__/managed-fulfilment-
+  // entitlement.test.ts's REGRESSION test), so once the trial clock reads
+  // inactive it falls straight through to the raw `plan` column, still "MAX"
+  // here. A merely PAST trial date therefore still dispatches. See the
+  // sibling test right below for the shape that actually ends it.
+  it("a rostered creator with a PAST trial date (row still reads MAX) STILL dispatches", async () => {
     h.scheduledPostFindUnique.mockResolvedValue({
       ...guardRow(),
       user: lapsedManagedCreator(),
+    });
+
+    const res = await dispatchUltraPost({ postId: POST_ID, now: NOW });
+    expect(res.ok).toBe(true);
+    expect(h.loadUltraScheduleContext).toHaveBeenCalledTimes(1);
+  });
+
+  it("a GENUINELY FINISHED trial (decided, stored FREE) rostered creator falls back (not-ultra)", async () => {
+    // The shape that actually ends managed dispatch now: not a past date, but
+    // a real decision — `POST /api/pricing/decision/free` writes
+    // `plan: "FREE", trialDecisionMade: true`. `effectivePlan` falls through
+    // to the raw non-PRO-tier plan, entitlement denies, and dispatch declines.
+    h.scheduledPostFindUnique.mockResolvedValue({
+      ...guardRow(),
+      user: { managedByVa: { id: "va-assignment-1" }, ...FREE_PLAN_FIELDS },
     });
 
     const res = await dispatchUltraPost({ postId: POST_ID, now: NOW });
