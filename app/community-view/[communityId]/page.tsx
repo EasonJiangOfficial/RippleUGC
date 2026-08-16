@@ -28,9 +28,14 @@ import { parseBrandThemeColors } from "@/lib/brand-theme";
 import { BrandThemeStyle } from "@/components/brand/BrandThemeStyle";
 import { CommunityMemberTabs } from "@/components/community/CommunityMemberTabs";
 import { isMemberBlockHidden } from "@/lib/org/member-blocks";
+import {
+  isStudentNavTab,
+  visibleStudentNavTabs,
+} from "@/lib/community/student-nav";
 
 interface PageProps {
   params: Promise<{ communityId: string }>;
+  searchParams?: Promise<{ tab?: string }>;
 }
 
 /**
@@ -57,7 +62,10 @@ interface PageProps {
  * `notFound()` (not a 403) is used throughout so a non-member learns nothing
  * about the community — including whether Opportunities or Roadmap is enabled.
  */
-export default async function CommunityMemberViewPage({ params }: PageProps) {
+export default async function CommunityMemberViewPage({
+  params,
+  searchParams,
+}: PageProps) {
   const { communityId } = await params;
 
   // 1. Authenticate — identity comes from the SESSION, never the client. A
@@ -163,6 +171,21 @@ export default async function CommunityMemberViewPage({ params }: PageProps) {
     communityFields?.showMemberDashboardRoadmap ?? true;
   const showMemberDashboardTodos =
     communityFields?.showMemberDashboardTodos ?? true;
+
+  const requestedTab = searchParams
+    ? (await searchParams).tab
+    : undefined;
+  if (requestedTab && isStudentNavTab(requestedTab)) {
+    const visible = visibleStudentNavTabs({
+      courseEnabled,
+      opportunitiesEnabled,
+      roadmapEnabled,
+      todosAndWeeklyGoalsEnabled,
+      showMemberDashboardRoadmap,
+      showMemberDashboardTodos,
+    });
+    if (!visible.includes(requestedTab)) notFound();
+  }
 
   return (
     <div className="container mx-auto px-4 py-8">

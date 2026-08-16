@@ -15,7 +15,10 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ error: "communityId is required" }, { status: 400 });
   }
 
-  const { memberId, joinedAt, error } = await requireCommunityMember(communityId);
+  const { memberId, joinedAt, error } = await requireCommunityMember(
+    communityId,
+    { memberDashboard: "roadmap" },
+  );
   if (error) return error;
 
   const roadmap = await getMemberRoadmapView(communityId, memberId, joinedAt);

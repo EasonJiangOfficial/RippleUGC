@@ -124,12 +124,19 @@ export async function getCreatorTodoSummariesForMember(
     select: {
       brandId: true,
       brand: {
-        select: { name: true, brandName: true, todosAndWeeklyGoalsEnabled: true },
+        select: {
+          name: true,
+          brandName: true,
+          todosAndWeeklyGoalsEnabled: true,
+          showMemberDashboardTodos: true,
+        },
       },
     },
   });
   const enabledMemberships = memberships.filter(
-    (m) => m.brand.todosAndWeeklyGoalsEnabled !== false,
+    (m) =>
+      m.brand.todosAndWeeklyGoalsEnabled !== false &&
+      m.brand.showMemberDashboardTodos !== false,
   );
   if (enabledMemberships.length === 0) return [];
   const brandIds = enabledMemberships.map((m) => m.brandId);
@@ -202,7 +209,10 @@ export async function setCreatorTodoCompletion(
     where: {
       id: todoId,
       creatorId: memberId,
-      brand: { todosAndWeeklyGoalsEnabled: { not: false } },
+      brand: {
+        todosAndWeeklyGoalsEnabled: { not: false },
+        showMemberDashboardTodos: { not: false },
+      },
     },
     data: { completedAt: completed ? now : null },
   });
