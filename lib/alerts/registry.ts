@@ -131,6 +131,10 @@ export const ALERT_SOURCES = {
   // close the other's open incident on the very next tick, so a genuinely
   // stuck row would flap resolved/reopened forever instead of staying visible.
   CRON_SHEET_HANDOFF_WRITEBACK: "cron/sheet-handoff-writeback",
+  // Partner scrape refresh for boosted / partner-managed handles
+  // (worker/partner-analytics-refresh.ts). CONFIG vs handle-unknown are
+  // different remediations — do not collapse them.
+  CRON_PARTNER_ANALYTICS: "cron/partner-analytics",
   // Escrow epic (U7) — daily reconciliation job (worker/escrow-reconcile.ts):
   // internal ledger-vs-cache invariant sweep, Ripple-treasury-vs-ledger drift
   // check, and stale-OPEN-reservation hygiene. Read-only — alerts only, never
@@ -1055,6 +1059,14 @@ export const ALERT_CODES = {
   // worker/discord-member-provision.ts#isBenignStop. ERROR: unlike a single
   // rate-limited tick, this means the sweep is not doing its job at all.
   DISCORD_MEMBER_PROVISION_SWEEP_FAILED: "DISCORD_MEMBER_PROVISION_SWEEP_FAILED",
+  // Partner analytics scrape (worker/partner-analytics-refresh.ts).
+  // CONFIG: 401/403 on OUR token — operator-fixable, never a creator grant.
+  PARTNER_ANALYTICS_CONFIG_FAILED: "PARTNER_ANALYTICS_CONFIG_FAILED",
+  // 5xx / timeout — write nothing, leave stale, never write 0.
+  PARTNER_ANALYTICS_TRANSIENT_FAILED: "PARTNER_ANALYTICS_TRANSIENT_FAILED",
+  // Handle unknown after consecutive misses. Message MUST name the creator
+  // (not just the handle) — this is the async backstop for a wrong-handle bind.
+  PARTNER_ANALYTICS_HANDLE_UNKNOWN: "PARTNER_ANALYTICS_HANDLE_UNKNOWN",
 } as const;
 
 export type AlertCode = (typeof ALERT_CODES)[keyof typeof ALERT_CODES];

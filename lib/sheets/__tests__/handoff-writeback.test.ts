@@ -335,6 +335,8 @@ describe("syncStaffPublishedHandoffs — the happy path closes the loop", () => 
         platform: "TIKTOK",
         platformPostId: "7412345678901234567",
         postedAt: new Date(NOW),
+        permalinkUrl:
+          "https://www.tiktok.com/@tt_handle/video/7412345678901234567",
       }),
     );
   });

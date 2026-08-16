@@ -712,6 +712,7 @@ async function settleOneStaffPublishedPost(
         // we have nothing better than "unknown" and a wrong caption is worse.
         caption: null,
         mediaUrl: null,
+        permalinkUrl: url.url,
         postedAt: publishedAt,
       });
       minted += 1;
