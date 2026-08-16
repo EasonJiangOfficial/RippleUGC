@@ -16,9 +16,23 @@ suite if `prisma/migrations/` changes without this document being re-verified.
 §1 to §4 are the reasoning. §0 is the first-deploy checklist. §5 is the
 migration-timing checklist.
 
-Re-checked 2026-08-16 against `origin/main` (`9d54f244`) and epic
-`feat/ripple-v2-hyper-credits` (`2b322858`). Production `_prisma_migrations`
-was last queried live on 2026-08-15/16. Re-run that query on deploy day.
+SHA snapshot 2026-08-16 (docs only; this file does not deploy):
+
+| What | SHA | First deploy? |
+|---|---|---|
+| `origin/main` #1313 | `289996ea` | Already on main. Do not redo. |
+| `origin/main` #1314 (tip) | `9d54f244` | Forward-merge this. Last-reported epic lacks it. |
+| Epic last reported | `863cfa6a` | Base. Signup, cohort, units 2/3/5, #1313. |
+| Wave-2 ready | `5650859f` | Lead is merging. Unit 4, partner-call, sheet, discord, roster, admin-queue. |
+| Unit 6 ready | `edcefebe` | Lead is merging. |
+| Interaction tests ready | `68fca857` | Ready. Not in last-reported epic. |
+| Members tab ready | `bf6c851c` | Ready. Not in last-reported epic. |
+| Jobs mobile ready | `617e07e8` | Ready. Not in last-reported epic. |
+| Cutover ready | `40aa5170` | **No.** Not in the first deploy. Do not run on live users. |
+
+Lead is now merging #1314 + wave-2 + Unit 6 onto the last-reported epic.
+Production `_prisma_migrations` was last queried live on 2026-08-15/16.
+Re-run that query on deploy day. This docs branch is not the launch branch.
 
 ---
 
@@ -45,11 +59,13 @@ switch as its own change.
 | [#1313](https://github.com/EasonJiangOfficial/RippleUGC/pull/1313) | `289996ea` | Admin costs: full community roster (quiet students included) and the in-app calendar month picker. |
 | [#1314](https://github.com/EasonJiangOfficial/RippleUGC/pull/1314) | `9d54f244` | Drive Auto Poster caption mode: file name (default) or one custom caption for the watch folder. Adds `captionMode` + `customCaption` on `DriveWatchFolder`. |
 
-#1313 is **already in the epic** (`git merge-base --is-ancestor 289996ea feat/ripple-v2-hyper-credits` is true).
+#1313 is **already in the last-reported epic** (`863cfa6a`).
+`git merge-base --is-ancestor 289996ea 863cfa6a` is true.
 
-#1314 is **not in the epic** as of `2b322858`. It is the only
-`origin/main` commit the epic is missing. It also adds a migration the
-epic does not have:
+#1314 is **not in the last-reported epic** (`863cfa6a`). It is the only
+`origin/main` commit that SHA is missing. Lead is now merging it with
+wave-2 and Unit 6. It also adds a migration the last-reported epic
+does not have:
 
 ```
 prisma/migrations/20260816010000_drive_watch_caption_settings
@@ -68,7 +84,7 @@ The deploy PR is cut from `feat/ripple-v2-hyper-credits` after a
 forward-merge of `origin/main`. These must be in that PR (or already
 on `main`):
 
-1. **Forward-merge `origin/main`.** Brings in #1314 and
+1. **Forward-merge `origin/main`.** Brings in #1314 (`9d54f244`) and
    `20260816010000_drive_watch_caption_settings`. After that merge,
    `prisma/migrations/` directory count becomes **107**. The pending
    set in §1 stays **33** (the new folder is already applied, not
@@ -92,12 +108,16 @@ on `main`):
 4. **Pre-flight the guild-unique migration**
    (`20260816110000_campaign_messaging_guild_unique`) against live
    production. Query is in §1. Zero duplicate `guildId` rows, or stop.
-5. **Do not add `v2/legacy-cutover-wiring`.** It is not in the epic
-   today (`faf6cdcd`). It writes `migratedFromV1At`. That arms the
-   V1 banner. Cutover is a later, separately approved step.
+5. **Do not add cutover.** Cutover is ready at `40aa5170`
+   (`v2/legacy-cutover`) but it is **not** in the first deploy. It
+   writes `migratedFromV1At`. That arms the V1 banner. Do not run
+   cutover scripts on live users. Cutover is a later, separately
+   approved step.
 
-Already in the epic, so they ride along unless you strip them:
+Already in the last-reported epic (`863cfa6a`), so they ride along
+unless you strip them:
 
+- Signup, cohort, units 2/3/5, and #1313 (`289996ea`)
 - `v2/trial-copy-and-stale-docs` (`931bbc26`)
 - `v2/v1-migration-cohort-copy` (`694226e1`)
 - `v2/drive-poster-ux` (`36518a37`)
@@ -105,9 +125,23 @@ Already in the epic, so they ride along unless you strip them:
   HANDOFF-V2 still listed four signup blockers. Do not call signup
   done from this runbook.
 
-Not in the epic, and not required for first deploy:
+Ready, not in the last-reported epic. Lead is merging #1314 +
+wave-2 + Unit 6 into the launch branch:
 
-- `v2/legacy-cutover-wiring` (blocked; see above)
+- #1314 (`9d54f244`) and `20260816010000_drive_watch_caption_settings`
+- Wave-2 `5650859f` (Unit 4, partner-call, sheet, discord, roster,
+  admin-queue)
+- Unit 6 `edcefebe`
+- Interaction tests `68fca857`
+- Members tab `bf6c851c`
+- Jobs mobile `617e07e8`
+
+Ready and **blocked from first deploy**:
+
+- Cutover `40aa5170`. Do not merge. Do not run on live users.
+
+Not needed. Production already has the substitute:
+
 - `v2/drive-filename-caption` (`f242dc94`). Production already has
   #1314 instead.
 
@@ -229,7 +263,7 @@ scripts/backfill-credit-cycle-cutover.ts          # audit only is still a prod r
 scripts/backfill-credit-cycle-cutover.ts --apply  # writes. Never on first deploy.
 ```
 
-Do not merge `v2/legacy-cutover-wiring`.
+Do not merge cutover `40aa5170` (`v2/legacy-cutover`).
 Do not write `migratedFromV1At`.
 Do not send the V1 migration email.
 Do not flip `V2_LIST_PRICING_LIVE_AT` in `lib/pricing-legacy.ts`
@@ -262,8 +296,13 @@ Never `gh pr merge --auto`.
 Pre-flight:
 
 - [ ] Read this whole file. Do not skip §2 (the local `mv` plan is wrong).
-- [ ] `git fetch origin main` and epic. Confirm #1313 is in both.
-- [ ] Confirm #1314 is the only `origin/main` commit the epic lacks.
+- [ ] `git fetch origin main` and epic. Confirm #1313 (`289996ea`)
+      is on `origin/main` and in the last-reported epic (`863cfa6a`).
+- [ ] Confirm last-reported epic (`863cfa6a`) still lacks #1314
+      (`9d54f244`) until the lead merge lands. After that merge,
+      `git log --oneline HEAD..origin/main` must be 0.
+- [ ] Confirm wave-2 `5650859f` and Unit 6 `edcefebe` are in the
+      launch branch before the PR.
 - [ ] Forward-merge `origin/main` into the launch branch.
 - [ ] Bump runbook §1 directory count 106 to 107 and the drift-test
       constant in the same commit. Pending list stays 33 names.
@@ -275,7 +314,8 @@ Pre-flight:
 - [ ] Warmup tables still 0/0/0/0 (query in §6).
 - [ ] `npx prisma generate` if schema changed, then local gate:
       `tsc --noEmit` exit 0, full `vitest run` exit 0.
-- [ ] `v2/legacy-cutover-wiring` is **not** in the PR.
+- [ ] Cutover `40aa5170` / `v2/legacy-cutover` is **not** in the PR.
+      Do not run cutover on live users.
 - [ ] Cutover scripts will **not** run.
 - [ ] `V2_LIST_PRICING_LIVE_AT` stays `null` unless separately approved.
 - [ ] Stripe legacy price ids are set **before** any new price ids
@@ -531,11 +571,10 @@ instead of to your launch deploy.
 
 ## 3. Forward-merge requirement
 
-**Verified as of 2026-08-15/16: this branch (HEAD `f3eabc65`) already contains all of
-`origin/main`** — `git log HEAD..origin/main` returns 0 commits, `git merge-base HEAD
-origin/main` equals `origin/main`'s tip. The branch is currently forward-merged. This can
-change the moment anyone merges another PR to `main`, so **re-check immediately before
-deploying**, not just once:
+**This docs branch is not the launch branch.** Last-reported epic
+`863cfa6a` does **not** contain all of `origin/main`. It is missing
+#1314 (`9d54f244`). Lead is now merging that plus wave-2 and Unit 6.
+Re-check immediately before deploying, not just once:
 
 ```bash
 git fetch origin main
