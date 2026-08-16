@@ -82,7 +82,24 @@ const SelectContent = React.forwardRef<
         // trigger-width)]` on the Viewport below only sets a FLOOR, not a
         // ceiling. Found via the campaign-picker mobile capture: an
         // unclamped long name overflowed the viewport by ~60px.
-        "relative z-50 max-h-[--radix-select-content-available-height] max-w-[--radix-popper-available-width] min-w-[8rem] overflow-y-auto overflow-x-hidden rounded-md border bg-popover text-popover-foreground shadow-md data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95 data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 origin-[--radix-select-content-transform-origin]",
+        //
+        // `z-[200]`, NOT `z-50`: incident from the planner campaign-picker
+        // dropdown (#1297/#1298). At `z-50`, this content — which portals to
+        // `document.body`, outside any parent's stacking context — painted
+        // BEHIND the panel it opened from: trigger rendered, click showed
+        // nothing. The panel it lost to is `components/ui/SlideoutPanel.tsx`
+        // (`PlannerSlideout.tsx` renders through it, not an inline overlay),
+        // whose layered z-index tops out at `SLIDEOUT_LAYER_ELEVATED.panel`
+        // = `z-[111]` (see that file) — `components/ui/Modal.tsx` goes one
+        // layer higher still, to `z-[120]`, when a Modal opens on top of an
+        // elevated slideout. `z-50` didn't even tie the base layer (`z-[101]`)
+        // — it lost outright, which is worse than the "equal → paint order"
+        // framing suggests but the same root cause: this value must beat
+        // every surface a Select can ever open inside, and it didn't. 200
+        // clears the current z-[120] ceiling with headroom for the next
+        // layer someone adds; see `__tests__/select-content-zindex-guard.
+        // test.ts` for the guard that pins the ordering.
+        "relative z-[200] max-h-[--radix-select-content-available-height] max-w-[--radix-popper-available-width] min-w-[8rem] overflow-y-auto overflow-x-hidden rounded-md border bg-popover text-popover-foreground shadow-md data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95 data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 origin-[--radix-select-content-transform-origin]",
         position === "popper" &&
           "data-[side=bottom]:translate-y-1 data-[side=left]:-translate-x-1 data-[side=right]:translate-x-1 data-[side=top]:-translate-y-1",
         className

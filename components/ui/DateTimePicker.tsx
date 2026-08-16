@@ -275,12 +275,24 @@ export function DateTimePicker({
     return () => cancelAnimationFrame(id);
   }, [isOpen]);
 
-  // Escape closes and hands focus back to the trigger. (Previously the picker
-  // had no key handling at all — every caller gains this.)
+  // Escape closes. PINNED (click, or keyboard-opened) also hands focus back
+  // to the trigger and stops the key from reaching anything else — that's
+  // correct because focus is plausibly inside the popover.
+  //
+  // UNPINNED (hover preview, via `openOnHover`): the user never asked for
+  // this popover, so Escape wasn't aimed at it either — close the preview
+  // only, no stopPropagation, no focus move, and let the key keep travelling
+  // to whatever it was actually meant for (a modal, a slideout — several of
+  // which listen on `window` for Escape and would otherwise never see it,
+  // since `document` precedes `window` in the bubble path).
   useEffect(() => {
     if (!isOpen) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
+      if (!pinnedRef.current) {
+        closePicker();
+        return;
+      }
       e.stopPropagation();
       closePicker();
       triggerRef.current?.focus();

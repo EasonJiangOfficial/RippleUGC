@@ -31,6 +31,7 @@
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { resolveFillHashtags } from "@/lib/drive/slot-fill";
+import { resolveDriveIngestCaption } from "@/lib/drive/auto-caption";
 import {
   attachCasArgs,
   codeCandidateQueryArgs,
@@ -71,6 +72,9 @@ export interface UltraReadyImportInput {
   readonly creatorUserId: string;
   readonly campaignId: string;
   readonly campaignDefaultHashtags: string | null;
+  /** Folder caption setting — same helper as the normal Drive ingest path. */
+  readonly captionMode?: string | null;
+  readonly customCaption?: string | null;
   /** Folder-config seeds; must be built with status PENDING_APPROVAL. */
   readonly targetSeeds: ReadonlyArray<ReadyTargetSeed>;
   readonly now: Date;
@@ -120,6 +124,12 @@ export async function importUltraReadyFile(
       verdict.row.hashtags,
       input.campaignDefaultHashtags,
     ),
+    description: resolveDriveIngestCaption({
+      mode: input.captionMode,
+      customCaption: input.customCaption,
+      fileName: input.fileName,
+      existingCaption: verdict.row.description,
+    }),
     targetSeeds: input.targetSeeds,
     now: input.now,
   });
@@ -176,6 +186,7 @@ async function loadCodeCandidates(
       creativePhase: true,
       editorState: true,
       hashtags: true,
+      description: true,
     },
     take: args.take,
   });
@@ -185,6 +196,7 @@ export interface AttachReadyVideoInput {
   readonly row: ScriptRowCandidate;
   readonly videoId: string;
   readonly hashtags: string | null;
+  readonly description: string;
   readonly targetSeeds: ReadonlyArray<ReadyTargetSeed>;
   readonly now: Date;
 }
@@ -242,6 +254,7 @@ export async function attachReadyVideoToScriptRow(
           videoId: input.videoId,
           now: input.now,
           hashtags: input.hashtags,
+          description: input.description,
           accounting,
         }),
       );

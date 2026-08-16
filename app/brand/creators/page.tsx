@@ -341,10 +341,9 @@ export default function BrandCreatorsPage() {
               showEarnings
               viewingAs={viewingAs}
               onViewAs={viewAs}
-              statusOptions={statusOptions}
-              // Status is a mutation — read-only (view-as) sessions get the
-              // static pill only, mirroring canRemove below.
-              onStatusChange={readOnly ? undefined : setCreatorStatus}
+              // Status moved to the TRACKER (owner, 2026-08-14: "remove status,
+              // thats the light system in the tracker") — the card duplicated
+              // a signal the tracker already owns.
               // Hide the destructive Remove action entirely while impersonating
               // (read-only) — not just disabled.
               canRemove={!readOnly}
@@ -358,6 +357,10 @@ export default function BrandCreatorsPage() {
               orgKind="brand"
               creators={creators}
               phaseOptions={phaseOptions}
+              statusOptions={statusOptions}
+              // Status is a mutation — read-only (view-as) sessions get the
+              // static pill only.
+              onStatusChange={readOnly ? undefined : setCreatorStatus}
               readOnly={readOnly}
             />
           )}

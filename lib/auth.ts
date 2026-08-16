@@ -13,11 +13,17 @@ import { normaliseEmail } from "@/lib/email/outbox";
  * Redirect target returned from the `signIn` callback when the Google-linking
  * DB work fails on a (likely transient) error. Returning a string from a
  * NextAuth v4 `signIn` callback redirects the browser there, so the user lands
- * on the login page with a retryable error rather than NextAuth's permanent
+ * on a page explaining the retryable error rather than NextAuth's permanent
  * `AccessDenied` (which a thrown error / `return false` would produce).
+ *
+ * Target is /auth/notice, NOT /login (Google Safe Browsing "deceptive site").
+ * This redirect fires FROM `/api/auth/callback/google?code=…&state=…&scope=…`,
+ * so landing it on a page with email + password fields produced exactly the
+ * credential-harvesting shape the classifier flags. /auth/notice has no form;
+ * it explains the failure and links to sign-in.
  */
 export const GOOGLE_SIGNIN_RETRY_REDIRECT =
-  "/login?error=oauth_temporarily_unavailable";
+  "/auth/notice?reason=oauth_temporarily_unavailable";
 
 /**
  * How long (ms) a token's `role`/`adminRole` snapshot is trusted before the

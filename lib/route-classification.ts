@@ -71,6 +71,17 @@ export interface RouteClassification {
 export function classifyRoute(pathname: string): RouteClassification {
   const isAuthPage =
     pathname.startsWith("/login") ||
+    // /auth/* — the form-less sign-in NOTICE surface (app/auth/notice), where
+    // a failed or expired OAuth round trip lands so it never deposits the user
+    // on a page with a password field (Google Safe Browsing "deceptive site").
+    //
+    // It MUST be classified public or the whole fix inverts: AppLayout's client
+    // guard would push the anonymous visitor straight to /login, recreating the
+    // exact credential-bearing-URL → password-form chain the notice page exists
+    // to break. No middleware guard claims /auth/*, so this classifier is the
+    // only thing standing between the page and a redirect. Verified by
+    // rendering it — the first version of this page showed the LOGIN FORM.
+    pathname.startsWith("/auth/") ||
     // The branded community sign-in page is a public auth entry point, but it
     // does NOT start with "/login" (it's "/community/login"), so it must be
     // listed explicitly — otherwise AppLayout treats it as a protected route

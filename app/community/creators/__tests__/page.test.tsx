@@ -344,10 +344,11 @@ describe("CommunityCreatorsPage · CreatorCard progress-log freshness", () => {
     expect(chip.className).toMatch(/amber/);
   });
 
-  it("shows 'No updates yet' when the member has never posted", async () => {
+  it("renders nothing when the member has never posted", async () => {
     mockFetch([creatorRow({ latestEntry: null })]);
     render(<CommunityCreatorsPage />);
-    expect(await screen.findByText("No updates yet")).toBeInTheDocument();
+    await screen.findByText("Alice");
+    expect(screen.queryByText(/no updates yet/i)).toBeNull();
   });
 });
 

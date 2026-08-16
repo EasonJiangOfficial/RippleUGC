@@ -127,9 +127,21 @@ describe("GET /api/brand/messaging/discord/manual", () => {
     const body = await res.json();
     expect(body.configured).toBe(true);
     expect(body.inviteUrl).toBe(
-      "https://discord.com/oauth2/authorize?client_id=cid&scope=bot&permissions=19456",
+      "https://discord.com/oauth2/authorize?client_id=cid&permissions=19456&scope=bot%20applications.commands",
     );
     expect(body.connection).toBeNull();
+  });
+
+  // GUARD: `bot` alone joins the guild but registers no slash commands — the
+  // 2026-08-10 bug where /remind and /note never appeared in the command
+  // picker for any newly-connected brand. Assert the SCOPE, not just that
+  // some URL string changed, so a future edit that drops the scope again
+  // fails here rather than shipping silently for months like it did before.
+  it("guard: the invite scope always includes applications.commands, not just bot", async () => {
+    const body = await (await GET()).json();
+    const scope = new URL(body.inviteUrl as string).searchParams.get("scope");
+    expect(scope).toContain("bot");
+    expect(scope).toContain("applications.commands");
   });
 
   it("includes the brand's current connection when one exists", async () => {

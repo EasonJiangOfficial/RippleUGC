@@ -26,6 +26,7 @@ import { isDriveFileDedupeViolation } from "@/lib/drive/ready-import";
 import { assertCreatorScopedCampaign } from "@/lib/campaigns/creator-scope";
 import { syncReviewLinkForPostSafe } from "@/lib/review-link/auto-mint";
 import { INITIAL_TOP_SORT_ORDER } from "@/lib/planner/sort-order";
+import { resolveDriveAutoCaption } from "@/lib/drive/auto-caption";
 
 const MAX_SIZE = 500 * 1024 * 1024; // 500 MB
 
@@ -317,6 +318,9 @@ export async function POST(req: NextRequest) {
           requireApproval: true,
           approvalMode: true,
           brand: { select: { orgType: true } },
+          driveWatchFolder: {
+            select: { captionMode: true, customCaption: true },
+          },
         },
       });
       if (!campaign) {
@@ -446,7 +450,13 @@ export async function POST(req: NextRequest) {
       ): Prisma.ScheduledPostUncheckedCreateInput => ({
           userId: userId!,
           videoId,
-          description: file.description ?? "",
+          description:
+            (file.description ?? "").trim() ||
+            resolveDriveAutoCaption({
+              mode: campaign.driveWatchFolder?.captionMode,
+              customCaption: campaign.driveWatchFolder?.customCaption,
+              fileName: file.filename,
+            }).caption,
           scheduledAt,
           status: initialStatus,
           // Explicit sortOrder so a Drive import never inherits the

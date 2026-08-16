@@ -3266,6 +3266,12 @@ model DriveWatchFolder {
   // required per-post settings.
   igTrialReelType        String?
 
+  // Caption for new auto-imported posts. "filename" (default) uses the file
+  // name without the extension. "custom" uses customCaption for every video
+  // from this folder. Existing rows without these columns read as filename.
+  captionMode            String    @default("filename")
+  customCaption          String?   @db.Text
+
   // Google Drive OAuth
   driveAccessToken  String?   @db.Text // encrypted
   driveRefreshToken String?   @db.Text // encrypted
@@ -3335,11 +3341,15 @@ model BrandMembership {
   // wall-clock "HH:MM" STRING (NOT a DateTime) so it never day-shifts across
   // timezones (the UTC bug we hit on dated to-dos); meetingDayOfWeek is 0=Sun..
   // 6=Sat. portfolioUrl is typed manually or auto-filled from the member's live
-  // Ripple portfolio.
+  // Ripple portfolio. personalBrand is free text (the creator's brand/handle as
+  // the leader knows it) — length-bounded and stripped of control/bidi
+  // characters at the ONE write path (lib/org/member-ops-http.ts), never
+  // truncated silently.
   phone            String?
   meetingDayOfWeek Int?
   meetingTime      String?
   portfolioUrl     String?
+  personalBrand    String?
 
   // ─── Daily Discord digest (per-creator, leader-configured) ───────────────────
   // When enabled, the daily-discord-digest worker DMs this creator's private
@@ -6186,6 +6196,12 @@ model WeeklyGoal {
   weekStartDate DateTime
   dueDate       DateTime
   completedAt   DateTime?
+  /// Attribution, same convention as RoadmapStepProgress.completedByUserId
+  /// (feat/leader-roadmap-checkoff): null = the creator completed it
+  /// themselves; non-null names the LEADER who did it on their behalf. No FK
+  /// — this model's own creatorId/brandId are already non-relational-style
+  /// String columns without a `references:` here, so this follows suit.
+  completedByUserId String?
   sortOrder     Int       @default(0)
   dueReminderSentAt DateTime?
   overdueSentAt     DateTime?
