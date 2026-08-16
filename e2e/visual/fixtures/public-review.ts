@@ -48,6 +48,7 @@ const BASE = {
   thumbnailUrl: HARNESS_POSTER,
   submittedFeedback: null,
   expiresAt: "2026-08-02T12:00:00.000Z",
+  approveSpendsCredits: false,
 } as const;
 
 function view(
@@ -79,6 +80,13 @@ export const HARNESS_REVIEW_STATES: Record<
   pending: {
     label: "Awaiting a decision — optional feedback + Approve / Deny",
     response: { state: "OK", review: view("PENDING") },
+  },
+  "pending-boosted": {
+    label: "Awaiting a decision — boosted post, Approve spends credits",
+    response: {
+      state: "OK",
+      review: view("PENDING", { approveSpendsCredits: true }),
+    },
   },
   approved: {
     label: "Approved (decision recorded, not yet live)",

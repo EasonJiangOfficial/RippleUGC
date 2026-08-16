@@ -89,7 +89,7 @@ function materialFile(name: string): File {
 function renderPanel(over: Partial<React.ComponentProps<typeof BatchPlanPanel>> = {}) {
   return render(
     <BatchPlanPanel
-      campaigns={[{ id: "c1", name: "Glow" }]}
+      campaigns={[{ id: "c1", name: "Glow", fulfilment: "BOOSTED" }]}
       onBack={vi.fn()}
       onPlanned={vi.fn()}
       allowance={null}
@@ -1157,8 +1157,8 @@ describe("staging survives the input reset (regression: live FileList)", () => {
 // ═══════════════════════════════════════════════════════════════════════════
 
 const TWO_DEALS = [
-  { id: "c1", name: "Glow" },
-  { id: "c2", name: "Lumen" },
+  { id: "c1", name: "Glow", fulfilment: "BOOSTED" },
+  { id: "c2", name: "Lumen", fulfilment: "BOOSTED" },
 ];
 
 /** The body of the one `POST /api/posts/batch-plan` this batch sent. */

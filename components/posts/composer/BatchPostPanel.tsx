@@ -384,9 +384,33 @@ export function BatchPostPanel({
   // Fetched lazily on the schedule screen, the screen the control lives on.
   const { gate } = usePremiumRailGate(screen === "schedule");
   const premiumCount = premium ? items.length : 0;
+  /**
+   * ⛳ THE PLATFORM COUNT AND THE CAMPAIGN, BOTH REQUIRED (2026-08-15).
+   *
+   * This call used to pass the gate alone and take `evaluateBatchPremium`'s two
+   * defaults. `PREMIUM_POST` is 0.5 credits PER PLATFORM, so 20 items across 3
+   * selected accounts were quoted at 10 credits and charged 30 — a third of the
+   * bill, on the screen the creator commits from. `accountIds` IS that count:
+   * these rows are posted (not planned targetless), so the platforms are chosen
+   * right here and the quote now falls as accounts are de-selected, which is the
+   * whole point of rate table v3.
+   *
+   * `campaignBoosted` was defaulting to `true` — an entitlement defaulted ON.
+   * `every`, not `some`: a batch straddles per-row deals (`dealFor`), and
+   * `POST /api/posts` refuses EACH premium row whose campaign is not boosted, so
+   * quoting a price for a mixed batch would sell rows the server will reject.
+   */
   const premiumOffer = useMemo(
-    () => evaluateBatchPremium(gate, premiumCount),
-    [gate, premiumCount],
+    () =>
+      evaluateBatchPremium(
+        gate,
+        premiumCount,
+        accountIds.length,
+        dealsInPlay.every(
+          (id) => campaigns.find((c) => c.id === id)?.fulfilment === "BOOSTED",
+        ),
+      ),
+    [gate, premiumCount, accountIds, dealsInPlay, campaigns],
   );
   const costNote = batchPostPremiumCostNote(premiumOffer);
   const premiumBlocked =

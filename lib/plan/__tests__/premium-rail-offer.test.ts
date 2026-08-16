@@ -33,8 +33,10 @@ import {
 } from "@/lib/plan/publish-routing";
 import {
   PREMIUM_RAIL_CREDIT_COST,
+  approveSpendsCreditsCopy,
   evaluatePremiumRailOffer,
   mayBeOfferedPremiumRail,
+  premiumApproveCredits,
   premiumRailCostNote,
   premiumRailCredits,
   type PremiumRailGate,
@@ -321,5 +323,31 @@ describe("premiumRailCredits", () => {
     expect(premiumRailCredits(1)).toBe("1 credit");
     expect(premiumRailCredits(0)).toBe("0 credits");
     expect(premiumRailCredits(2)).toBe("2 credits");
+  });
+});
+
+describe("approveSpendsCreditsCopy — the approval-screen charge sentence", () => {
+  it("prices per platform, not at the 1-platform floor", () => {
+    expect(premiumApproveCredits(3)).toBe(PREMIUM_RAIL_CREDIT_COST * 3);
+    expect(premiumApproveCredits(0)).toBe(PREMIUM_RAIL_CREDIT_COST);
+  });
+
+  it("the anonymous page names the spend and that it cannot be undone here", () => {
+    const copy = approveSpendsCreditsCopy({ audience: "anonymous" });
+    expect(copy).toMatch(/spends this creator's credits/i);
+    expect(copy).toMatch(/will not get those credits back/i);
+    expect(copy).not.toMatch(/\d/);
+  });
+
+  it("a reviewer sees the amount when we have one", () => {
+    expect(approveSpendsCreditsCopy({ audience: "reviewer", credits: 1.5 })).toBe(
+      "Approving spends 1.5 credits from this creator. Charged now, not at publish.",
+    );
+  });
+
+  it("the creator sees their own charge", () => {
+    expect(approveSpendsCreditsCopy({ audience: "creator", credits: 0.5 })).toBe(
+      "Approving spends 0.5 credits. Charged when you approve.",
+    );
   });
 });

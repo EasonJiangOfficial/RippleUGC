@@ -32,6 +32,7 @@ import {
 } from "lucide-react";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { LinkDetailsHint } from "./link-details-hint";
+import { approveSpendsCreditsCopy } from "@/lib/plan/premium-rail";
 import type {
   PublicReviewResponse,
   PublicReviewView,
@@ -561,6 +562,15 @@ export default function PublicReviewPage({
                   is in it. The button styling is unchanged — Approve keeps the
                   solid affirmative, Deny the destructive secondary. */}
               <div className="flex flex-col gap-4">
+                {review.approveSpendsCredits && (
+                  <p
+                    role="status"
+                    data-testid="approve-spends-credits"
+                    className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-950 dark:border-amber-900/60 dark:bg-[color-mix(in_srgb,var(--color-warning)_12%,transparent)] dark:text-amber-100"
+                  >
+                    {approveSpendsCreditsCopy({ audience: "anonymous" })}
+                  </p>
+                )}
                 <div>
                   <label
                     htmlFor="review-feedback"

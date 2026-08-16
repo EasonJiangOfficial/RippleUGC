@@ -32,6 +32,10 @@ import {
   approvalPlatforms,
   type ApprovalQueuePost,
 } from "@/lib/approval/queue-types";
+import {
+  approveSpendsCreditsCopy,
+  premiumApproveCredits,
+} from "@/lib/plan/premium-rail";
 
 /** Render the brand glyph for a target platform (TikTok / Instagram / YouTube). */
 export function PlatformGlyph({ platform }: { readonly platform: string }) {
@@ -100,6 +104,8 @@ export interface ApprovalCardShellProps {
     readonly busy: ApprovalBusy;
     readonly run: (fn: () => Promise<void>) => Promise<void>;
   }) => ReactNode;
+  /** Shown above Approve when this decision spends the creator's credits. */
+  readonly spendNote?: string | null;
 }
 
 export function ApprovalCardShell({
@@ -114,6 +120,7 @@ export function ApprovalCardShell({
   onApprove,
   reject,
   extra,
+  spendNote,
 }: ApprovalCardShellProps) {
   const [rejecting, setRejecting] = useState(false);
   const [note, setNote] = useState("");
@@ -194,6 +201,16 @@ export function ApprovalCardShell({
         </p>
 
         {extra?.({ busy, run: (fn) => run("extra", fn) })}
+
+        {spendNote ? (
+          <p
+            role="status"
+            data-testid="approve-spends-credits"
+            className="text-body-sm text-themed-muted"
+          >
+            {spendNote}
+          </p>
+        ) : null}
 
         {!rejecting ? (
           <div className="mt-auto flex items-center gap-2 pt-1">
@@ -289,6 +306,14 @@ export function ApprovalCard({ post, onApprove, onReject }: ApprovalCardProps) {
       scheduledAt={post.scheduledAt}
       platforms={approvalPlatforms(post).map((platform) => ({ platform }))}
       caption={post.description}
+      spendNote={
+        post.premiumRail
+          ? approveSpendsCreditsCopy({
+              audience: "reviewer",
+              credits: premiumApproveCredits(post.targets.length),
+            })
+          : null
+      }
       onApprove={() => onApprove(post.id)}
       reject={{
         label: "Reject",

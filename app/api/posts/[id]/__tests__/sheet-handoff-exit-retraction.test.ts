@@ -554,6 +554,48 @@ describe("⛳ 4 — the queue arm never reports a time no job owns", () => {
 
 // ─── THE HIGH: EVERY EXIT RETRACTS ───────────────────────────────────────────
 
+describe("⛳ CANCEL of a boosted post gives the credits back", () => {
+  it("refunds through the SAME helper delete uses, reconciled to ZERO", async () => {
+    const res = await PATCH(makeReq({ status: "CANCELLED" }), { params });
+
+    expect(res.status).toBe(200);
+    expect(
+      reconcileMock,
+      "cancel retracts the Sheet row, so the partner does no work — and the " +
+        "creator was still charged for it. Nothing in the CANCELLED block refunded.",
+    ).toHaveBeenCalledTimes(1);
+    expect(reconcileMock.mock.calls[0][0]).toMatchObject({
+      userId: USER_ID,
+      postId: POST_ID,
+      targetCount: 0,
+      onPremiumRail: false,
+    });
+    expect(currentRow.status).toBe("CANCELLED");
+  });
+
+  it("a refund failure is 502; the post stays CANCELLED and retryable", async () => {
+    reconcileMock.mockRejectedValue(new Error("ledger unavailable"));
+
+    const res = await PATCH(makeReq({ status: "CANCELLED" }), { params });
+
+    expect(res.status).toBe(502);
+    const body = await res.json();
+    expect(body.cancelled).toBe(true);
+    expect(body.status).toBe("CANCELLED");
+    expect(body.reason).toBe("boosted-refund-failed");
+    expect(currentRow.status).toBe("CANCELLED");
+  });
+
+  it("GUARDS THE GUARD — an ordinary (non-boosted) cancel costs no ledger round-trip", async () => {
+    currentRow = handedOffRow({ premiumRail: false, publishHandoff: null });
+
+    const res = await PATCH(makeReq({ status: "CANCELLED" }), { params });
+
+    expect(res.status).toBe(200);
+    expect(reconcileMock).not.toHaveBeenCalled();
+  });
+});
+
 describe("⛳ CANCEL retracts the staff row", () => {
   it("marks the row 'do not publish' when the creator cancels", async () => {
     const res = await PATCH(makeReq({ status: "CANCELLED" }), { params });
@@ -879,6 +921,7 @@ describe("D4 — inside the 3h window a boosted post is locked", () => {
     expect(currentRow.status).toBe("SCHEDULED");
     // The row a human may be holding is untouched — that is the whole point.
     expect(sheetRetractMock).not.toHaveBeenCalled();
+    expect(reconcileMock).not.toHaveBeenCalled();
   });
 
   it("REFUSES switching back to normal posting, and refunds nothing", async () => {

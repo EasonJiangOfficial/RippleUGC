@@ -95,6 +95,7 @@ import { createScheduledPostRow } from "@/lib/scheduling/create";
 import { INITIAL_TOP_SORT_ORDER } from "@/lib/planner/sort-order";
 import { PLANNER_OPTIMISTIC_DRAFTS } from "@/lib/feature-flags";
 import { isOrgRootBrandCampaign } from "@/lib/campaigns/creator-scope";
+import { CAMPAIGN_FULFILMENT } from "@/lib/plan/boosted-campaigns";
 import {
   hasLinkedAccountCampaign,
   LINKED_ACCOUNT_CAMPAIGN_REFUSAL,
@@ -376,10 +377,15 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
         (id): id is string => typeof id === "string" && id.length > 0,
       ),
     );
+    // ⛳ `fulfilment` RIDES ALONG ON A READ WE ALREADY DO. The boosted gate
+    // below needs it per campaign, and adding a column to this existing
+    // ownership check costs nothing — a second pass would be a second query per
+    // campaign AND a second chance for the two to disagree.
+    const campaignBoostedById = new Map<string, boolean>();
     for (const id of campaignIdsInPlay) {
       const campaign = await prisma.campaign.findFirst({
         where: { id, userId: userId!, archivedAt: null },
-        select: { id: true, userId: true, brandId: true },
+        select: { id: true, userId: true, brandId: true, fulfilment: true },
       });
       if (!campaign || isOrgRootBrandCampaign(campaign)) {
         return NextResponse.json(
@@ -387,6 +393,10 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
           { status: 404 },
         );
       }
+      campaignBoostedById.set(
+        id,
+        campaign.fulfilment === CAMPAIGN_FULFILMENT.BOOSTED,
+      );
     }
 
     // ── The premium quote, RE-PROVEN SERVER-SIDE ───────────────────────────
@@ -427,21 +437,70 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
     }
 
     if (premiumCount > 0) {
+      // ⛳ THE SHARED PREDICATE, IN ITS REAL ORDER (2026-08-15).
+      //
+      // `evaluatePremiumRailOffer` answers plan → rail → campaign → money.
+      // This door used to 400 CAMPAIGN_NOT_BOOSTED FIRST, so a creator whose
+      // plan cannot offer the rail at all (or whose rail is down) was told
+      // "boost this campaign" — a lie, and a 400 that hid the real reason.
+      // `evaluateBatchPremium` already forwards that order; we just have to
+      // let it run instead of short-circuiting the campaign check.
+      //
+      // `POST /api/posts` has refused a premium post on a normal campaign
+      // since 2026-08-12 (`PREMIUM_REQUIRES_BOOSTED_CAMPAIGN`). THIS door
+      // still must refuse that case — after plan/rail, and as a 400 with
+      // the same copy, not a 402. No campaign at all ⇒ nothing backs a
+      // boost either.
+      //
+      // ⛔ THE WHOLE BATCH, EVEN FOR ONE ROW. Each row's deal is its own
+      // (`resolveRowDeal`). Planning the boosted rows and dropping the rest
+      // is the half-sold batch this route refuses everywhere else.
+      const everyPremiumRowIsBoosted = items.every(
+        (i) =>
+          i.premiumRail !== true ||
+          campaignBoostedById.get(resolveRowDeal(i.campaignId, campaignId) ?? "") ===
+            true,
+      );
+
       const gate = await resolvePremiumRailGate(userId!, plan!, creditMetered);
-      const offer = evaluateBatchPremium(gate, premiumCount);
+      // ⛳ BOTH EXTRA ARGUMENTS ARE REQUIRED — see `evaluateBatchPremium`.
+      //
+      // `platformCount: null` is the honest answer HERE: a batch row lands
+      // TARGETLESS by construction, so the quote is a FLOOR. The real
+      // per-platform debit falls later, at `recordScheduledPostPublishable`.
+      //
+      // `campaignBoosted` is the shared predicate's third input, not a
+      // pre-proven `true`. The campaign 400 below reads the blocked reason
+      // the predicate already computed.
+      const offer = evaluateBatchPremium(
+        gate,
+        premiumCount,
+        null,
+        everyPremiumRowIsBoosted,
+      );
 
       if (!offer.offered) {
-        // PLAN_INELIGIBLE / RAIL_UNAVAILABLE. `resolvePublishRouting` would
-        // silently downgrade these rows to the free API rail, so writing
-        // `premiumRail: true` and saying nothing is how a creator pays
-        // attention to a mark that buys them nothing. Refuse instead — nothing
-        // is created, and un-marking is one click.
+        // PLAN_INELIGIBLE / RAIL_UNAVAILABLE. These outrank the campaign
+        // check — `resolvePublishRouting` would silently downgrade, so
+        // writing `premiumRail: true` and saying nothing sells the wrong
+        // product. Refuse instead; un-marking is one click.
         return NextResponse.json(
           {
             error:
               "Posting from a real device isn't available on your plan right now. " +
               "Un-mark these and plan them on the normal rail.",
             code: offer.reason,
+          },
+          { status: 400 },
+        );
+      }
+      if (offer.blocked?.reason === "CAMPAIGN_NOT_BOOSTED") {
+        return NextResponse.json(
+          {
+            error:
+              "Premium posting is part of a boosted campaign. Boost this campaign, or " +
+              "un-mark these rows to plan them on the normal API rail.",
+            code: "PREMIUM_REQUIRES_BOOSTED_CAMPAIGN",
           },
           { status: 400 },
         );

@@ -98,6 +98,7 @@ const CAMPAIGNS = [
   {
     id: "c1",
     name: "Glow",
+    fulfilment: "BOOSTED" as const,
     connectedAccounts: [
       {
         id: "acc-1",

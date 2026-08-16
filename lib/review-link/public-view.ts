@@ -72,7 +72,12 @@ export const PUBLIC_REVIEW_SELECT = {
   reviewLinkExpiresAt: true,
   reviewLinkRevokedAt: true,
   autoFeedbackOverride: true,
-  // Display name ONLY, plus the owner's account-wide link kill switch (read by
+  // DECISION-ONLY (never serialized as itself). Derives `approveSpendsCredits`
+  // so the anonymous Approve button can say it spends the creator's credits.
+  // A rate or balance would be money on a public endpoint; this is a boolean
+  // consequence of the button, same class as `availableActions`.
+  premiumRail: true,
+  // Display name ONLY, plus the owner's account-wide link kill switch (read by)
   // the gate on every request, never serialized). `email` is deliberately
   // absent: the brief allows a display name and nothing further of the
   // creator's PII.
@@ -116,6 +121,11 @@ export interface PublicReviewRow {
   reviewLinkExpiresAt: Date | null;
   reviewLinkRevokedAt: Date | null;
   autoFeedbackOverride: boolean | null;
+  /**
+   * Optional so a partial fixture (the public-route test's `okRow`) still
+   * typechecks. Absent / null ⇒ the post is not on the partner rail.
+   */
+  premiumRail?: boolean | null;
   user: { name: string | null; reviewLinksDisabled: boolean } | null;
   campaign: {
     name: string;
@@ -375,6 +385,10 @@ export function availableActionsFor(
  *                      this surface.
  *  - `expiresAt`       The link's own expiry, so the page can warn before it
  *                      dies. Reveals nothing about the post.
+ *  - `approveSpendsCredits` Whether Approve will debit the creator. A boolean
+ *                      consequence of the button (same class as
+ *                      `availableActions`), never an amount, plan, or balance.
+ *                      Derived from `premiumRail`, which is never serialized.
  */
 export function toPublicReviewView(
   row: PublicReviewRow,
@@ -438,5 +452,6 @@ export function toPublicReviewView(
     // A row that reached the OK path always has an expiry (the resolver treats
     // a null expiry as unusable), so this coalesce is defensive only.
     expiresAt: row.reviewLinkExpiresAt?.toISOString() ?? new Date(0).toISOString(),
+    approveSpendsCredits: row.premiumRail === true,
   };
 }
