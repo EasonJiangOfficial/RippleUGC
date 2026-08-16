@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { createElement, type ReactNode } from "react";
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen } from "@testing-library/react";
 
 vi.mock("framer-motion", () => ({
   motion: new Proxy({} as Record<string, unknown>, {
@@ -54,9 +54,9 @@ beforeEach(() => {
 describe("AdminEditJobQueue", () => {
   it("renders a job with creator, editor, and flag count", async () => {
     render(<AdminEditJobQueue />);
-    expect(await screen.findByText("Coffee routine")).toBeTruthy();
-    expect(screen.getByText("Nova")).toBeTruthy();
-    expect(screen.getByText("Jamie")).toBeTruthy();
+    expect((await screen.findAllByText("Coffee routine")).length).toBeGreaterThan(0);
+    expect(screen.getAllByText("Nova").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("Jamie").length).toBeGreaterThan(0);
     expect(screen.getByTestId("admin-edit-jobs-count").textContent).toBe("1");
   });
 
@@ -70,5 +70,21 @@ describe("AdminEditJobQueue", () => {
     );
     render(<AdminEditJobQueue />);
     expect(await screen.findByTestId("admin-edit-jobs-empty")).toBeTruthy();
+  });
+
+  it("stacks jobs as cards below lg so Claimed stays on a 390-wide screen", async () => {
+    render(<AdminEditJobQueue />);
+    const card = await screen.findByTestId("admin-edit-job-card-er_1");
+    const cards = screen.getByTestId("admin-edit-jobs-cards");
+    const table = screen.getByTestId("admin-edit-jobs-table");
+
+    expect(cards.className).toMatch(/lg:hidden/);
+    expect(table.className).toMatch(/hidden/);
+    expect(table.className).toMatch(/lg:block/);
+    expect(card.textContent).toMatch(/Claimed/);
+    expect(card.textContent).toMatch(/Nova/);
+    expect(card.textContent).toMatch(/Jamie/);
+    expect(card.textContent).toMatch(/Coffee routine/);
+    expect(cards.className).not.toMatch(/min-w-\[860px\]/);
   });
 });
