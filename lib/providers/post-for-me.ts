@@ -57,6 +57,10 @@ import type {
   SyncResult,
 } from "./types";
 import { assertRealPublishAllowed } from "@/lib/publish-kill-switch";
+import {
+  assertApiRailForProviderAccountIds,
+  type RailEvidenceAccount,
+} from "@/lib/connected-account/rails";
 import { pfmRequest } from "./pfm-request";
 import {
   mirrorThumbnails,
@@ -1221,6 +1225,13 @@ export interface BatchPublishResult {
 
 export async function publishBatchPostForMe(params: {
   targets: BatchPublishTarget[];
+  /**
+   * Rail evidence for every target. REQUIRED, never optional: a
+   * `BatchPublishTarget` carries only a `providerAccountId`, and this module
+   * reads `accessToken` nowhere at all, so without the rows the guard below
+   * would have nothing to check and would be satisfied by silence.
+   */
+  accounts: RailEvidenceAccount[];
   caption: string;
   platformCaption?: string;
   videoUrl: string;
@@ -1233,6 +1244,16 @@ export async function publishBatchPostForMe(params: {
   // would leave batch/Drive posting live. Checked before the body is built so
   // a blocked attempt does no work.
   assertRealPublishAllowed("publishBatchPostForMe");
+  // Rail guard, beside the kill switch and for the same reason. This module
+  // publishes off `providerAccountId` plus the PFM API key and never reads
+  // `accessToken`, so a partner-delivered (token-less) row would publish FOR
+  // REAL here — the one silent-publish vector in the codebase. Also before the
+  // body is built, so a refused attempt does no work.
+  assertApiRailForProviderAccountIds(
+    params.targets.map((t) => t.providerAccountId),
+    params.accounts,
+    "publishBatchPostForMe",
+  );
   const body = buildBatchPublishBody(
     params.targets,
     params.caption,

@@ -7,6 +7,7 @@
  */
 import type { ConnectedAccount } from "@prisma/client";
 import { assertRealPublishAllowed } from "@/lib/publish-kill-switch";
+import { assertApiRail } from "@/lib/connected-account/rails";
 import { getProvider } from "./registry";
 import type {
   PostingProvider,
@@ -44,6 +45,13 @@ function castProviderName(account: ConnectedAccount): ProviderName {
 export async function getProviderForAccount(
   account: ConnectedAccount,
 ): Promise<PostingProvider> {
+  // Rail guard, BEFORE the provider name is cast. A provider name says which
+  // API to use; it does not say whether this row may reach an API at all. A
+  // boosted account is a real row with an empty accessToken, delivered by hand
+  // off-platform, and POST_FOR_ME publishes without ever reading the token —
+  // so "no rail" has to be refused here rather than left to a decrypt() that
+  // one provider never performs. See lib/connected-account/rails.ts.
+  assertApiRail(account, `getProviderForAccount:${account.provider}`);
   return getProvider(castProviderName(account));
 }
 
@@ -57,6 +65,12 @@ export async function publishForAccount(
   // publishBatchPostForMe. Keep them in sync — publish-kill-switch.test.ts
   // fails if a third appears.
   assertRealPublishAllowed(`publishForAccount:${account.provider}`);
+  // Rail guard, repeated at the edge rather than inherited from
+  // getProviderForAccount. Same reasoning as the kill switch above: this is one
+  // of exactly TWO edges that create a post on a real platform, and a guard
+  // that only exists one call deeper is a guard a refactor can silently drop.
+  // api-rail-guard.test.ts fails if either edge loses it.
+  assertApiRail(account, `publishForAccount:${account.provider}`);
   const provider = await getProviderForAccount(account);
   return provider.publish(account, options);
 }
