@@ -598,6 +598,8 @@ function fullRow(overrides: Record<string, unknown> = {}) {
     tiktokIsBrandOrganic: false,
     tiktokIsBrandedContent: false,
     igTrialReelType: null,
+    captionMode: "filename",
+    customCaption: null,
     createdAt: new Date(),
     updatedAt: new Date(),
     ...overrides,
@@ -848,5 +850,136 @@ describe("DELETE /api/campaigns/[id]/drive-watch — stays session-only", () => 
     expect(res.status).toBe(200);
     expect(requireSessionMock).toHaveBeenCalled();
     expect(requireProUserMock).not.toHaveBeenCalled();
+  });
+});
+
+
+// ─── Caption setting (filename default / one caption for all) ───────────────
+
+describe("captionMode / customCaption folder setting", () => {
+  beforeEach(() => {
+    prismaMock.campaign.findFirst.mockResolvedValue({
+      id: CAMPAIGN_ID,
+      userId: USER_ID,
+      archivedAt: null,
+    });
+  });
+
+  it("POST without caption fields does not write them (DB default is filename)", async () => {
+    prismaMock.driveWatchFolder.findUnique.mockResolvedValue(null);
+    prismaMock.driveWatchFolder.create.mockResolvedValue(fullRow());
+
+    const res = await POST(makeReq(validCreateBody), { params });
+    expect(res.status).toBe(201);
+    const data = prismaMock.driveWatchFolder.create.mock.calls[0][0].data;
+    expect("captionMode" in data).toBe(false);
+    expect("customCaption" in data).toBe(false);
+    const body = await res.json();
+    expect(body.captionMode).toBe("filename");
+    expect(body.customCaption).toBeNull();
+  });
+
+  it("POST persists custom mode + caption and returns them", async () => {
+    prismaMock.driveWatchFolder.findUnique.mockResolvedValue(null);
+    prismaMock.driveWatchFolder.create.mockResolvedValue(
+      fullRow({ captionMode: "custom", customCaption: "Link in bio" }),
+    );
+
+    const res = await POST(
+      makeReq({
+        ...validCreateBody,
+        captionMode: "custom",
+        customCaption: "  Link in bio  ",
+      }),
+      { params },
+    );
+    expect(res.status).toBe(201);
+    expect(prismaMock.driveWatchFolder.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        captionMode: "custom",
+        customCaption: "Link in bio",
+      }),
+    });
+    const body = await res.json();
+    expect(body.captionMode).toBe("custom");
+    expect(body.customCaption).toBe("Link in bio");
+  });
+
+  it("POST refuses custom mode with an empty caption (no write)", async () => {
+    prismaMock.driveWatchFolder.findUnique.mockResolvedValue(null);
+
+    const res = await POST(
+      makeReq({
+        ...validCreateBody,
+        captionMode: "custom",
+        customCaption: "   ",
+      }),
+      { params },
+    );
+    expect(res.status).toBe(400);
+    const body = await res.json();
+    expect(body.error).toMatch(/type the caption/i);
+    expect(prismaMock.driveWatchFolder.create).not.toHaveBeenCalled();
+  });
+
+  it("PATCH updates custom caption and echoes it back", async () => {
+    prismaMock.driveWatchFolder.findUnique.mockResolvedValue(fullRow());
+    prismaMock.driveWatchFolder.update.mockResolvedValue(
+      fullRow({ captionMode: "custom", customCaption: "One caption" }),
+    );
+
+    const res = await PATCH(
+      makePatchReq({ captionMode: "custom", customCaption: "One caption" }),
+      { params },
+    );
+    expect(res.status).toBe(200);
+    expect(prismaMock.driveWatchFolder.update).toHaveBeenCalledWith({
+      where: { campaignId: CAMPAIGN_ID },
+      data: { captionMode: "custom", customCaption: "One caption" },
+    });
+    const body = await res.json();
+    expect(body.captionMode).toBe("custom");
+    expect(body.customCaption).toBe("One caption");
+  });
+
+  it("PATCH refuses custom mode with an empty caption (no write)", async () => {
+    prismaMock.driveWatchFolder.findUnique.mockResolvedValue(fullRow());
+
+    const res = await PATCH(
+      makePatchReq({ captionMode: "custom", customCaption: "" }),
+      { params },
+    );
+    expect(res.status).toBe(400);
+    const body = await res.json();
+    expect(body.error).toMatch(/type the caption/i);
+    expect(prismaMock.driveWatchFolder.update).not.toHaveBeenCalled();
+  });
+
+  it("PATCH isActive alone does not require a caption (pause still works)", async () => {
+    prismaMock.driveWatchFolder.findUnique.mockResolvedValue(fullRow());
+    prismaMock.driveWatchFolder.update.mockResolvedValue(
+      fullRow({ isActive: false }),
+    );
+
+    const res = await PATCH(makePatchReq({ isActive: false }), { params });
+    expect(res.status).toBe(200);
+    expect(prismaMock.driveWatchFolder.update).toHaveBeenCalledWith({
+      where: { campaignId: CAMPAIGN_ID },
+      data: { isActive: false },
+    });
+  });
+
+  it("sanitize treats a missing captionMode as filename (existing rows)", async () => {
+    prismaMock.driveWatchFolder.findUnique.mockResolvedValue(null);
+    const legacy = fullRow();
+    delete (legacy as { captionMode?: string }).captionMode;
+    delete (legacy as { customCaption?: string | null }).customCaption;
+    prismaMock.driveWatchFolder.create.mockResolvedValue(legacy);
+
+    const res = await POST(makeReq(validCreateBody), { params });
+    expect(res.status).toBe(201);
+    const body = await res.json();
+    expect(body.captionMode).toBe("filename");
+    expect(body.customCaption).toBeNull();
   });
 });

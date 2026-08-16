@@ -814,9 +814,10 @@ export function BatchDriveModal({ open, onClose, campaigns, onBatchComplete }: B
                     <p className="flex items-start gap-1.5 text-xs text-themed-dim leading-relaxed">
                       <Info className="w-3.5 h-3.5 mt-0.5 flex-shrink-0 text-blue-600 dark:text-blue-400" />
                       <span>
-                        Tip: name each Drive file after its caption. You can set
-                        each video&apos;s caption below, and in Drive Auto-Post
-                        the file name becomes the caption automatically.
+                        Tip: name each Drive file after its caption, or set one
+                        shared caption in Drive Auto-Post. Empty captions here
+                        follow that setting. You can still type a caption per
+                        video below.
                       </span>
                     </p>
                     <div className="flex gap-3">
