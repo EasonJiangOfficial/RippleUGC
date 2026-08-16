@@ -23,6 +23,7 @@ import {
   resolveCreatorNavRules,
   CREATOR_GATEABLE_ROUTES,
   CREATOR_UNGATEABLE_PATHS,
+  CREATOR_ROADMAP_PATH,
   type CreatorOnboardingSignals,
 } from "@/lib/creator/onboarding-roadmap-shared";
 import { parseCreatorRoadmapOverrides } from "@/lib/creator/onboarding-roadmap-overrides";
@@ -181,6 +182,17 @@ describe("escape hatches can never be gated", () => {
       steps(),
     );
     expect(violations).toEqual([]);
+  });
+
+
+  it("the roadmap page can never be gated behind the roadmap", () => {
+    expect(CREATOR_UNGATEABLE_PATHS).toContain(CREATOR_ROADMAP_PATH);
+    const { rules, violations } = resolveCreatorNavRules(
+      { [CREATOR_ROADMAP_PATH]: ["plan"] },
+      steps(),
+    );
+    expect(violations.map((v) => v.reason)).toContain("ungateable");
+    expect(rules[CREATOR_ROADMAP_PATH]).toBeUndefined();
   });
 
   it("settings stays reachable, and it is where two steps send people", () => {

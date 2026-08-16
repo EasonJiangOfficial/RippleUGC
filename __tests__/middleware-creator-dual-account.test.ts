@@ -45,6 +45,7 @@ const CREATOR_PAGE_PREFIXES = [
   "/engagement",
   "/finances",
   "/posts",
+  "/roadmap",
   "/settings",
   "/tools",
   "/video-feedback",

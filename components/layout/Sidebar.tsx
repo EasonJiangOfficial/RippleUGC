@@ -65,6 +65,7 @@ import {
   navLockReason,
   type CreatorNavRules,
   type CreatorOnboardingStep,
+  CREATOR_ROADMAP_PATH,
 } from "@/lib/creator/onboarding-roadmap-shared";
 import {
   Tooltip,
@@ -245,6 +246,7 @@ const creatorCoreNavigation: CreatorNavItem[] = [
   { name: "Editing", href: "/auto-edit", icon: Scissors },
   { name: "Analytics", href: "/dashboard", icon: LayoutDashboard },
   { name: "Finances", href: "/finances", icon: DollarSign },
+  { name: "Roadmap", href: CREATOR_ROADMAP_PATH, icon: Map },
 ];
 
 // Referrals lives in the account dropdown (bottom of the sidebar), not the

@@ -6,7 +6,11 @@ import { RoadmapJourneyTrack } from "@/components/community/RoadmapJourneyTrack"
 import { DiscordJoinValuePanel } from "@/components/discord/DiscordJoinValuePanel";
 import { useCreatorOnboardingRoadmap } from "./useCreatorOnboardingRoadmap";
 import { withSpotlight } from "@/lib/spotlight";
-import type { CreatorOnboardingStep, CreatorOnboardingStepId } from "@/lib/creator/onboarding-roadmap-shared";
+import type {
+  CreatorOnboardingRoadmap,
+  CreatorOnboardingStep,
+  CreatorOnboardingStepId,
+} from "@/lib/creator/onboarding-roadmap-shared";
 
 /**
  * Destination overrides for checklist CTAs that should spotlight a specific
@@ -56,8 +60,11 @@ function ctaHref(step: CreatorOnboardingStep): string {
 export function CreatorOnboardingRoadmapCard({
   compact = false,
   alwaysShow = false,
+  initialRoadmap,
 }: {
   compact?: boolean;
+  /** Server-resolved roadmap for /roadmap — skips the empty loading frame. */
+  initialRoadmap?: CreatorOnboardingRoadmap;
   /**
    * Keep rendering the (completed) checklist in compact mode instead of
    * self-hiding. Default false preserves the original solo-creator behavior:
@@ -70,7 +77,7 @@ export function CreatorOnboardingRoadmapCard({
    */
   alwaysShow?: boolean;
 }) {
-  const { roadmap, loading } = useCreatorOnboardingRoadmap();
+  const { roadmap, loading } = useCreatorOnboardingRoadmap(initialRoadmap);
 
   if (loading || !roadmap) return null;
 
@@ -132,9 +139,13 @@ export function CreatorOnboardingRoadmapCard({
 
       <RoadmapJourneyTrack trail={roadmap.trail} />
 
-      {complete ? (
+      {complete && (
         <p className="mt-4 text-sm font-medium text-[var(--color-success)]">You&apos;re all set: full dashboard unlocked.</p>
-      ) : (
+      )}
+
+      {/* Non-compact (the /roadmap page) keeps the finished list so the page
+          is not one green sentence. Compact inline still collapses. */}
+      {(!complete || !compact) && (
         <ul className="mt-4 space-y-2">
           {roadmap.steps.filter((s) => !s.skipped).map((step) => (
             <li

@@ -38,6 +38,8 @@ export interface AdminNavItem {
   id: AdminTab;
   label: string;
   icon: LucideIcon;
+  /** Short disambiguator after the label (Editor vs Creator Roadmap). */
+  hint?: string;
   /** Optional small numeric badge (e.g. open debug requests). */
   badge?: number;
   /** Optional accent for the badge (defaults to danger when count > 0). */
@@ -136,6 +138,11 @@ export function AdminNav({ items, activeTab, onSelect }: AdminNavProps) {
             >
               <Icon className="h-4 w-4 shrink-0" aria-hidden />
               <span className="whitespace-nowrap">{item.label}</span>
+              {item.hint && (
+                <span className="whitespace-nowrap font-mono text-micro uppercase text-themed-dim">
+                  {item.hint}
+                </span>
+              )}
               {typeof item.badge === "number" && item.badge > 0 && (
                 <span
                   className={cn(
