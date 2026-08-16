@@ -71,6 +71,8 @@ export interface CreditEffectivePlanUser {
   trialEndsAt: Date | null;
   stripeSubscriptionId: string | null;
   trialDecisionMade: boolean;
+  /** Optional. Same contract as `EffectivePlanUser.trialPostsPublished`. */
+  trialPostsPublished?: number | null;
 }
 
 /**
@@ -96,15 +98,13 @@ export function resolveEffectivePlan(
   if (plan === "ADMIN") return plan;
   if (needsTrialDecision(user, now)) return "FREE";
   // ⚠️ TRUTHINESS, not `!== null` — this line is a MIRROR of `isTrialActive`
-  // (lib/plan.ts:123-127), whose body is `if (!trialEndsAt) return false`.
-  // `!== null` was a silent divergence: it agrees with the original on every
-  // value the TYPE admits (`Date | null`), and CRASHES on an ABSENT field where
-  // the original returns false. That is not hypothetical — `loadEffectivePlan`
-  // is now reached from the credit seam in `PATCH /api/posts/[id]`, so any
-  // caller handing over a partially-selected user turns a plan read into a
-  // 500. A mirror that only matches the original on well-formed input is not a
-  // mirror; `needsTrialDecision` above already uses this exact idiom.
-  const trialActive = Boolean(user.trialEndsAt) && user.trialEndsAt!.getTime() > now.getTime();
+  // (lib/plan-entitlement.ts). `!== null` crashes on an ABSENT field where
+  // the original returns false. `trialEndsAt` is a MARKER, never compared to
+  // `now`. A decided or subscribed row must not keep the MAX upgrade.
+  const trialActive =
+    Boolean(user.trialEndsAt) &&
+    !user.trialDecisionMade &&
+    !user.stripeSubscriptionId;
   return trialActive ? "MAX" : plan;
 }
 

@@ -309,7 +309,7 @@ function seedTrialUser() {
   userRows.set(CREATOR, {
     id: CREATOR,
     plan: "MAX",
-    trialEndsAt: new Date(Date.now() + 6 * 86_400_000),
+    trialEndsAt: new Date(Date.now() - 6 * 86_400_000),
     stripeSubscriptionId: null,
     trialDecisionMade: false,
     creatorTrialGrantedAt: null,

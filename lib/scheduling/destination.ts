@@ -176,6 +176,8 @@ export interface HandoffPlanUser {
   trialEndsAt: Date | null;
   stripeSubscriptionId: string | null;
   trialDecisionMade: boolean;
+  /** Optional. Same contract as `EffectivePlanUser.trialPostsPublished`. */
+  trialPostsPublished?: number | null;
 }
 
 /**
@@ -200,12 +202,18 @@ export function effectivePlanForHandoff(user: HandoffPlanUser): PlanTier {
   // Registration sets plan="MAX" and it is NEVER auto-downgraded, so an expired
   // undecided trial must resolve to FREE rather than keep free MAX access.
   if (needsTrialDecision(user)) return "FREE";
-  return isTrialActive(user.trialEndsAt) ? "MAX" : plan;
+  return isTrialActive(user) ? "MAX" : plan;
 }
 
-function isTrialActive(trialEndsAt: Date | null): boolean {
-  if (!trialEndsAt) return false;
-  return trialEndsAt.getTime() > Date.now();
+function isTrialActive(user: {
+  trialEndsAt: Date | null;
+  trialDecisionMade: boolean;
+  stripeSubscriptionId: string | null;
+}): boolean {
+  if (!user.trialEndsAt) return false;
+  if (user.trialDecisionMade) return false;
+  if (user.stripeSubscriptionId) return false;
+  return true;
 }
 
 /**

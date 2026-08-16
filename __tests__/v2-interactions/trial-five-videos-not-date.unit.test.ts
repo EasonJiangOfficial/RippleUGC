@@ -38,6 +38,7 @@ vi.mock("@/lib/prisma", () => ({
 }));
 
 import { POST } from "@/app/api/pricing/decision/free/route";
+import { effectivePlan } from "@/lib/plan";
 import {
   isTrialFunded,
   needsTrialDecision,
@@ -78,6 +79,65 @@ describe("the trial is 5 videos, not a date", () => {
     expect(
       isTrialFunded(trialUser({ trialEndsAt: PAST, trialPostsPublished: 4 }), NOW),
     ).toBe(true);
+  });
+
+  it("effectivePlan: declined FREE stays FREE; past date with videos left stays MAX; 5 videos end it", () => {
+    expect(
+      effectivePlan({
+        plan: "FREE",
+        stripeSubscriptionId: null,
+        trialEndsAt: FUTURE,
+        trialDecisionMade: true,
+      }),
+    ).toBe("FREE");
+    expect(
+      effectivePlan({
+        plan: "MAX",
+        stripeSubscriptionId: null,
+        trialEndsAt: PAST,
+        trialDecisionMade: false,
+      }),
+    ).toBe("MAX");
+    expect(
+      effectivePlan({
+        plan: "FREE",
+        stripeSubscriptionId: null,
+        trialEndsAt: PAST,
+        trialDecisionMade: false,
+      }),
+    ).toBe("MAX");
+    expect(
+      effectivePlan({
+        plan: "MAX",
+        stripeSubscriptionId: null,
+        trialEndsAt: FUTURE,
+        trialDecisionMade: false,
+        trialPostsPublished: 5,
+      }),
+    ).toBe("FREE");
+    expect(
+      effectivePlan({
+        plan: "MAX",
+        stripeSubscriptionId: null,
+        trialEndsAt: PAST,
+        trialDecisionMade: false,
+        trialPostsPublished: 4,
+      }),
+    ).toBe("MAX");
+  });
+
+  it("the trial path has no date compare left in plan-entitlement / credits / handoff", () => {
+    const files = [
+      "../../lib/plan-entitlement.ts",
+      "../../lib/credits/effective-plan.ts",
+      "../../lib/scheduling/destination.ts",
+    ];
+    for (const rel of files) {
+      const src = readFileSync(fileURLToPath(new URL(rel, import.meta.url)), "utf8");
+      const code = src.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
+      expect(code, rel).not.toMatch(/trialEndsAt[\s\S]{0,80}getTime\(\)\s*>/);
+      expect(code, rel).not.toMatch(/FLAGGED, not\s+improvised/);
+    }
   });
 
   it("five posted videos gate even when trialEndsAt is still in the future", () => {
