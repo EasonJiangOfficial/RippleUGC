@@ -52,6 +52,9 @@ vi.mock("@/components/community/MemberTodoView", () => ({
 vi.mock("@/components/community/MemberWeeklyGoalsView", () => ({
   MemberWeeklyGoalsView: () => <div data-testid="view-weekly-goals" />,
 }));
+vi.mock("@/components/community/MemberResourcesView", () => ({
+  MemberResourcesView: () => <div data-testid="view-resources" />,
+}));
 
 import { CommunityMemberTabs } from "@/components/community/CommunityMemberTabs";
 import { CommunityLeaderboard } from "@/app/community/CommunityLeaderboard";
@@ -76,6 +79,7 @@ describe("student view: no community-wide stats, Course/Opportunities kept, reso
     // The three requested surfaces are present.
     expect(screen.getByRole("button", { name: /course/i })).toBeTruthy();
     expect(screen.getByRole("button", { name: /opportunities/i })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /resources/i })).toBeTruthy();
 
     // No "Members" tab button, by name.
     expect(screen.queryByRole("button", { name: /members/i })).toBeNull();
