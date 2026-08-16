@@ -6,6 +6,26 @@
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, waitFor, fireEvent } from "@testing-library/react";
+
+vi.mock("@/components/ui/DateTimePicker", () => ({
+  DateTimePicker: ({
+    value,
+    onChange,
+    triggerAriaLabel,
+  }: {
+    value: string;
+    onChange: (value: string) => void;
+    triggerAriaLabel?: string;
+  }) => (
+    <input
+      aria-label={triggerAriaLabel ?? "Month"}
+      data-testid="cost-month-picker"
+      value={value.slice(0, 7)}
+      onChange={(e) => onChange(`${e.target.value}-01T00:00`)}
+    />
+  ),
+}));
+
 import AdminCostsPerUserSection from "@/app/admin/components/costs/AdminCostsPerUserSection";
 
 const fetchMock = vi.fn();
@@ -80,6 +100,14 @@ afterEach(() => {
 });
 
 describe("AdminCostsPerUserSection", () => {
+  it("uses the app month picker, never a native type=month or type=date input", async () => {
+    fetchMock.mockImplementation(async () => jsonResponse(baseResult({ rows: [row()], totalUsers: 1 })));
+    render(<AdminCostsPerUserSection />);
+    await waitFor(() => expect(screen.getByTestId("cost-month-picker")).toBeInTheDocument());
+    expect(document.querySelector('input[type="month"]')).toBeNull();
+    expect(document.querySelector('input[type="date"]')).toBeNull();
+  });
+
   it("renders a row with quality badges for posts/storage/usage", async () => {
     fetchMock.mockImplementation(async () => jsonResponse(baseResult({ rows: [row()], totalUsers: 1 })));
     render(<AdminCostsPerUserSection />);

@@ -2,7 +2,8 @@
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { AlertCircle, ArrowDown, ArrowUp, ArrowUpDown } from "lucide-react";
+import { AlertCircle, ArrowDown, ArrowUp, ArrowUpDown, Calendar } from "lucide-react";
+import { DateTimePicker } from "@/components/ui/DateTimePicker";
 import { CostQualityBadge, type CostDataQuality } from "./cost-quality-badge";
 import {
   formatCents,
@@ -341,15 +342,21 @@ export default function AdminCostsPerUserSection() {
           </div>
 
           <div className="flex items-center gap-2">
-            <label htmlFor="cost-dashboard-month" className="text-xs text-themed-dim">
-              Month
-            </label>
-            <input
-              id="cost-dashboard-month"
-              type="month"
-              value={month}
-              onChange={(e) => handleMonthChange(e.target.value)}
-              className="surface-secondary border border-themed rounded-lg px-2.5 py-1.5 text-sm text-themed focus:outline-none focus:ring-2 focus:ring-[var(--focus)]"
+            <span className="text-xs text-themed-dim">Month</span>
+            <DateTimePicker
+              value={`${month}-01T00:00`}
+              onChange={(next) => handleMonthChange(next.slice(0, 7))}
+              dateOnly
+              allowPast
+              size="sm"
+              triggerAriaLabel="Month"
+              className="surface-secondary border-themed min-w-[10.5rem]"
+              triggerContent={
+                <>
+                  <Calendar className="w-3 h-3 shrink-0 text-themed-dim" />
+                  <span className="flex-1 truncate">{formatMonthLabel(month)}</span>
+                </>
+              }
             />
           </div>
         </div>

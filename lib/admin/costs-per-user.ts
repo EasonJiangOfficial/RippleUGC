@@ -434,6 +434,15 @@ interface UserOrgs {
   brands: string[];
 }
 
+/** Same label `filterCostRows` compares against — never a raw untrimmed name. */
+function orgDisplayName(brand: {
+  brandName: string | null;
+  name: string | null;
+  email: string;
+}): string {
+  return brand.brandName?.trim() || brand.name?.trim() || brand.email;
+}
+
 /**
  * Org affiliations for every candidate, in ONE query (never per-row), split by
  * `OrgType`. A creator can sit on several rosters, so each side is a list; both
@@ -454,7 +463,7 @@ async function fetchOrgsByUser(userIds: readonly string[]): Promise<Map<string, 
     // brandName is the org's own display name; fall back through the account
     // name to the email so an unnamed org is still identifiable (admin-only
     // surface) instead of collapsing every unnamed org into one bucket.
-    const label = row.brand.brandName?.trim() || row.brand.name?.trim() || row.brand.email;
+    const label = orgDisplayName(row.brand);
     const orgs = byUser.get(row.creatorId) ?? { communities: [], brands: [] };
     if (row.brand.orgType === "COMMUNITY") orgs.communities.push(label);
     else orgs.brands.push(label);
@@ -465,6 +474,59 @@ async function fetchOrgsByUser(userIds: readonly string[]): Promise<Map<string, 
     orgs.brands.sort((a, b) => a.localeCompare(b));
   }
   return byUser;
+}
+
+/**
+ * Every BrandMembership creator on the filtered community and/or brand — the
+ * full roster, not the activity subset.
+ *
+ * Candidate discovery is usage/posts/storage/revenue. Filtering that set by
+ * org name silently drops students who did nothing in the selected month
+ * (Credit Catalyst Community showed 35 activity rows; the roster is larger).
+ * When a filter is on, union the roster in so the table paginates the real
+ * membership list. No query when both filters are empty.
+ */
+async function fetchRosterCreatorIds(
+  community: string | null,
+  brand: string | null,
+): Promise<Set<string>> {
+  if (!community && !brand) return new Set();
+
+  const types: Array<"COMMUNITY" | "BRAND"> = [];
+  if (community) types.push("COMMUNITY");
+  if (brand) types.push("BRAND");
+
+  const nameOr: Array<{ brandName: string } | { name: string } | { email: string }> = [];
+  if (community) {
+    nameOr.push({ brandName: community }, { name: community }, { email: community });
+  }
+  if (brand) {
+    nameOr.push({ brandName: brand }, { name: brand }, { email: brand });
+  }
+
+  const rows = await prisma.brandMembership.findMany({
+    where: { brand: { orgType: { in: types }, OR: nameOr } },
+    select: {
+      creatorId: true,
+      brand: { select: { brandName: true, name: true, email: true, orgType: true } },
+    },
+  });
+
+  const communityIds = new Set<string>();
+  const brandIds = new Set<string>();
+  for (const row of rows) {
+    const label = orgDisplayName(row.brand);
+    if (community && row.brand.orgType === "COMMUNITY" && label === community) {
+      communityIds.add(row.creatorId);
+    }
+    if (brand && row.brand.orgType === "BRAND" && label === brand) {
+      brandIds.add(row.creatorId);
+    }
+  }
+  if (community && brand) {
+    return new Set([...communityIds].filter((id) => brandIds.has(id)));
+  }
+  return community ? communityIds : brandIds;
 }
 
 const NO_ORGS: UserOrgs = { communities: [], brands: [] };
@@ -490,13 +552,17 @@ export async function getCostsPerUser(opts: GetCostsPerUserOptions): Promise<Cos
   const monthEnd = nextMonthUtc(monthStart);
   const showStorage = isCurrentMonth(monthStart);
 
-  const [usageUserIds, postsByUser, storageByUser, payingCandidates, pfmTargetsByUser] =
+  const communityFilter = opts.community || null;
+  const brandFilter = opts.brand || null;
+
+  const [usageUserIds, postsByUser, storageByUser, payingCandidates, pfmTargetsByUser, rosterIds] =
     await Promise.all([
       usersWithUsage(monthStart),
       usersWithPosts(monthStart, monthEnd),
       showStorage ? usersWithStorage() : Promise.resolve(new Map<string, bigint>()),
       candidatePayingUsers(),
       countPfmAcceptedTargetsByUser(monthStart, monthEnd),
+      fetchRosterCreatorIds(communityFilter, brandFilter),
     ]);
 
   // Union every candidate source, then resolve identities for the ones NOT
@@ -506,6 +572,10 @@ export async function getCostsPerUser(opts: GetCostsPerUserOptions): Promise<Cos
   for (const id of usageUserIds) if (!payingIds.has(id)) needsIdentity.add(id);
   for (const id of postsByUser.keys()) if (!payingIds.has(id)) needsIdentity.add(id);
   for (const id of storageByUser.keys()) if (!payingIds.has(id)) needsIdentity.add(id);
+  // Filtered view: quiet roster members have no usage/posts/revenue, so they
+  // never enter the union above. Add them here or the community filter only
+  // lists the activity subset (the 35-student bug).
+  for (const id of rosterIds) if (!payingIds.has(id)) needsIdentity.add(id);
   // PFM-target owners are ALSO candidates: a user whose ONLY activity this month
   // is owning a PFM-accepted target (its ScheduledPost may have been created in
   // an EARLIER month, so it never surfaces via usersWithPosts) would otherwise
@@ -654,13 +724,15 @@ export async function getCostsPerUser(opts: GetCostsPerUserOptions): Promise<Cos
     //     users are NOT paying, so keep them and let the "(trial)"/"(granted)"
     //     label carry the meaning.
     const showAsTierRow = mrrBasis === "trial" || mrrBasis === "granted";
+    const onFilteredRoster = rosterIds.has(userId);
     if (
       postsQty === 0 &&
       storageBytes === BigInt(0) &&
       !hasUsage &&
       !hasRevenue &&
       pfmCostCents === 0 &&
-      !showAsTierRow
+      !showAsTierRow &&
+      !onFilteredRoster
     ) {
       continue;
     }
@@ -714,26 +786,39 @@ export async function getCostsPerUser(opts: GetCostsPerUserOptions): Promise<Cos
       lastActiveAt: u.lastActiveDate?.toISOString() ?? null,
     });
 
-    usageCentsTotal += usageCostCents;
-    storageCentsTotal += storageCostCents;
-    pfmCentsTotal += pfmCostCents;
-    const bucket = tierBuckets.get(tier) ?? {
-      count: 0,
-      costSum: 0,
-      marginSum: 0,
-      estimatedRevenue: 0,
-      legacyRevenue: 0,
-    };
-    bucket.count += 1;
-    bucket.costSum += estCostCents;
-    bucket.marginSum += marginCents;
-    if (mrrQuality === "list-price-estimate") bucket.estimatedRevenue += 1;
-    // Counted SEPARATELY from the estimate count — a legacy row is a known
-    // price, so folding it into `estimatedRevenue` would overstate how much of
-    // this tier's average margin is a guess, and dropping it entirely would
-    // hide that the average rests on a cohort default.
-    if (mrrQuality === "legacy-price") bucket.legacyRevenue += 1;
-    tierBuckets.set(tier, bucket);
+    // Quiet roster-only rows exist so a community filter lists every student.
+    // They are $0 and must not change platform-wide rollups / tier averages
+    // (those stay activity-based, same as the unfiltered table).
+    const isQuietRosterOnly =
+      onFilteredRoster &&
+      postsQty === 0 &&
+      storageBytes === BigInt(0) &&
+      !hasUsage &&
+      !hasRevenue &&
+      pfmCostCents === 0 &&
+      !showAsTierRow;
+    if (!isQuietRosterOnly) {
+      usageCentsTotal += usageCostCents;
+      storageCentsTotal += storageCostCents;
+      pfmCentsTotal += pfmCostCents;
+      const bucket = tierBuckets.get(tier) ?? {
+        count: 0,
+        costSum: 0,
+        marginSum: 0,
+        estimatedRevenue: 0,
+        legacyRevenue: 0,
+      };
+      bucket.count += 1;
+      bucket.costSum += estCostCents;
+      bucket.marginSum += marginCents;
+      if (mrrQuality === "list-price-estimate") bucket.estimatedRevenue += 1;
+      // Counted SEPARATELY from the estimate count — a legacy row is a known
+      // price, so folding it into `estimatedRevenue` would overstate how much of
+      // this tier's average margin is a guess, and dropping it entirely would
+      // hide that the average rests on a cohort default.
+      if (mrrQuality === "legacy-price") bucket.legacyRevenue += 1;
+      tierBuckets.set(tier, bucket);
+    }
   }
 
   // The filter menus list every org across the UNFILTERED set, so choosing a
