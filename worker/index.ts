@@ -271,6 +271,7 @@ import { runEditorJobNotify } from "./editor-job-notify";
 import { runRoadmapReminderEmails } from "./roadmap-reminder-emails";
 import { runCreatorTodoReminders } from "./creator-todo-reminders";
 import { runWeeklyGoalReminders } from "./weekly-goal-reminders";
+import { runCreatorReminderEmails } from "./creator-reminder-emails";
 import { runDailyDiscordDigest } from "./daily-discord-digest";
 import { runDiscordMemberProvisioningSweep } from "./discord-member-provision";
 import { runDiscordHealthSweep } from "./discord-health";
@@ -2625,6 +2626,10 @@ if (roles.has("housekeeping")) cron.schedule("0 14 * * *", () => {
     const weeklyGoalSummary = await runWeeklyGoalReminders();
     console.log(
       `[cron] weekly-goal reminders: ${weeklyGoalSummary.memberEmails} member email(s)`,
+    );
+    const creatorReminderSummary = await runCreatorReminderEmails();
+    console.log(
+      `[cron] creator-reminder team emails: ${creatorReminderSummary.teamEmails} email(s) across ${creatorReminderSummary.reminders} reminder(s)`,
     );
   });
 });
