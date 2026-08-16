@@ -153,7 +153,7 @@ describe("⛔ M3 — premium marks on a NORMAL campaign are refused, not downgra
     expect(res.status).toBe(200);
     expect(mockCreateRow).toHaveBeenCalledTimes(2);
     const stamps = mockPrisma.scheduledPost.create.mock.calls.map(
-      (c: [{ data: { premiumRail?: boolean } }]) => c[0].data.premiumRail,
+      (c) => (c[0] as { data: { premiumRail?: boolean } }).data.premiumRail,
     );
     expect(stamps).toEqual([false, false]);
   });
