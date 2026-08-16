@@ -5338,8 +5338,8 @@ async function processDriveWatchFolder(
                     // imports at the bottom of the planner.
                     // ⛳ THE RAIL IS THE CAMPAIGN (owner, 2026-08-15). A
                     // leftover folder `premiumRail: false` must not put a
-                    // boosted Drive import on the normal rail. Slot FILL still
-                    // inherits the row it claims.
+                    // boosted Drive import on the normal rail. Slot FILL
+                    // stamps the same campaign fulfilment onto the claimed row.
                     premiumRail:
                       folder.campaign.fulfilment === CAMPAIGN_FULFILMENT.BOOSTED,
                     sortOrder: INITIAL_TOP_SORT_ORDER + fileIndex,
@@ -5779,6 +5779,12 @@ async function fillPlannedSlot(args: {
             folder.campaign.defaultHashtags,
           ),
           status: rowStatus,
+          // ⛳ THE RAIL IS THE CAMPAIGN. Freeze and delete-refund key off
+          // this column. A leftover planned row with `premiumRail: false`
+          // on a boosted campaign would skip both. Stamp from fulfilment
+          // the same way new Drive rows do. Folder leftover is ignored.
+          premiumRail:
+            folder.campaign.fulfilment === CAMPAIGN_FULFILMENT.BOOSTED,
           ...(moved ? { scheduledAt } : {}),
         },
       });
