@@ -13,6 +13,8 @@
  *   1. a pack with no configured price is NEVER offered;
  *   2. the wire carries no `priceEnvVar` — not its value, and not its NAME.
  */
+import { readFileSync } from "fs";
+import { join } from "path";
 import { describe, it, expect, beforeEach, vi } from "vitest";
 import type { Plan } from "@prisma/client";
 
@@ -142,7 +144,7 @@ describe("the wire carries no server config", () => {
 });
 
 describe("OWNER SPEC Q8 — a non-metered plan is told, not sold", () => {
-  it.each(["LITE", "FREE"] as const)("%s gets purchasable:false and NO packs", async (plan) => {
+  it.each(["LITE", "FREE", "ADMIN"] as const)("%s gets purchasable:false and NO packs", async (plan) => {
     for (const p of CREDIT_PACKS) process.env[p.priceEnvVar] = `price_${p.id}`;
     session.plan = plan;
 
@@ -167,6 +169,13 @@ describe("OWNER SPEC Q8 — a non-metered plan is told, not sold", () => {
     session.plan = "PRO";
     const { body } = await call();
     expect(body.packs.length).toBe(CREDIT_PACKS.length);
+  });
+
+  it("list purchasable and topup 403 share the creditMetered gate", () => {
+    const packsSrc = readFileSync(join(__dirname, "../packs/route.ts"), "utf8");
+    const topupSrc = readFileSync(join(__dirname, "../topup/route.ts"), "utf8");
+    expect(packsSrc).toMatch(/const purchasable = creditMetered/);
+    expect(topupSrc).toMatch(/if \(!creditMetered\)/);
   });
 });
 

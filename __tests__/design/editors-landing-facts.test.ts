@@ -110,16 +110,41 @@ describe("/editors landing — advertised withdrawal rail matches what editors c
     );
   });
 
-  it("the pitch page's withdrawal copy names PayPal only, never Wise", () => {
+  it("withdrawal minimum matches EDITOR_WITHDRAWAL_MINIMUM_CREDITS", () => {
+    const floor = sourceInt(
+      "lib/editor/withdrawal.ts",
+      "EDITOR_WITHDRAWAL_MINIMUM_CREDITS",
+    );
+    expect(pageConst("WITHDRAWAL_MINIMUM_CREDITS")).toBe(String(floor));
+  });
+
+  it("the pitch page's withdrawal copy matches in-app earnings, not auto-pay", () => {
     // Scoped to the visible marketing paragraph, not the file-header comment
     // block, which legitimately discusses lib/editor/payout.ts's admin-only
     // WISE rail as an implementation note rather than a promise to editors.
     const paragraph = pageSource.match(
-      /want cash, you request a withdrawal:[^`]*?on file before your first one\./,
+      /want cash, you request a withdrawal\.[^`]*?on file first\./,
     );
     expect(paragraph).not.toBeNull();
     expect(paragraph![0]).toMatch(/PayPal/);
     expect(paragraph![0]).not.toMatch(/Wise/);
+    // In-app (EditorEarningsView): requesting does not send money; paid by
+    // hand; not instant. Recruiting must not promise auto-pay or an SLA.
+    expect(paragraph![0]).toMatch(/does not send\s+money/);
+    expect(paragraph![0]).toMatch(/by hand/);
+    expect(paragraph![0]).toMatch(/not instant/);
+    expect(paragraph![0]).toMatch(/No auto-pay, no SLA/);
+    expect(paragraph![0]).not.toMatch(/payouts go out/);
+    expect(paragraph![0]).toContain(
+      `{WITHDRAWAL_MINIMUM_CREDITS}{" "}`,
+    );
+  });
+
+  it("the accrual kill flag stays off — recruiting copy must not enable payouts", () => {
+    const earnings = readFileSync(join(ROOT, "lib/editor/earnings.ts"), "utf8");
+    expect(earnings).toMatch(
+      /export const EDITOR_PAYOUTS_ENABLED = false as const/,
+    );
   });
 
   it("the pitch page's <head> metadata description names PayPal only, never Wise", () => {
