@@ -27,7 +27,11 @@
  *                 is worse than no switch.
  *   railLocked  — renders NOTHING. The handoff Sheet is down on this
  *                 deployment. Same hide rule as ineligible, different reason.
- *   creditShort — offered, GREYED, names the shortfall. Fixable by topping up.
+ *                 Stays BOOSTED — hidden is the real Drive state.
+ *   creditShort — NORMAL campaign, short credits. Drive hides the rail on a
+ *                 boosted campaign, so this world cannot be boosted. The
+ *                 control is offered and GREYED (campaign-not-boosted
+ *                 outranks the shortfall copy).
  *
  * ⚠️ The capture drives the REAL campaign `<select>` (see `capture.ts`), rather
  * than being handed a pre-selected panel — the control only mounts once a
@@ -98,7 +102,8 @@ function campaigns(world: DriveRailWorld) {
       color: "#3b82f6",
       dailyVideos: 2,
       defaultHashtags: null,
-      fulfilment: world === "normal" ? "NORMAL" : "BOOSTED",
+      fulfilment:
+        world === "normal" || world === "creditShort" ? "NORMAL" : "BOOSTED",
       brandId: null,
       brand: null,
       driveWatchFolder: { isActive: true },
@@ -148,6 +153,8 @@ function installStubFetch(world: DriveRailWorld) {
         isUltra: false,
         trial: { isTrialing: false },
         proFeaturesAvailable: true,
+        // Drive gates the Post-to / rail block on this field, not isPro.
+        softwareFeaturesAvailable: true,
       });
     }
     if (url.startsWith("/api/campaigns/")) return json(WATCH_FOLDER);
@@ -171,10 +178,9 @@ export function DriveRailChoice({ world }: { world: DriveRailWorld }) {
         <p className="mt-1 max-w-3xl text-body-sm text-themed-muted">
           World: <code>{world}</code>. Pick the campaign in the select, then
           scroll to <strong>Post to</strong> — the rail control sits directly
-          beneath it. On a boosted campaign it reads ON (nothing stored means
-          &ldquo;follow the campaign&rdquo;); on a normal one it is greyed with
-          the reason; on an ineligible plan or a locked rail it is absent;
-          on a credit-short balance it is greyed and names the shortfall.
+          beneath it. On a boosted campaign the control is gone. On a normal
+          or credit-short campaign it is greyed with the reason. On an
+          ineligible plan or a locked rail it is absent.
         </p>
       </div>
       <DriveAutoPostSettings />

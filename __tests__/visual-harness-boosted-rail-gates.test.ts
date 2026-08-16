@@ -117,3 +117,40 @@ describe("harness components do not hardcode the always-true gate", () => {
     expect(src).not.toMatch(/railAvailable:\s*true/);
   });
 });
+
+describe("Drive rail creditShort is a real greyed control, not a swallowed miss", () => {
+  const driveRailSrc = () =>
+    readFileSync(
+      path.join(process.cwd(), "e2e/visual/harness-components/DriveRailChoice.tsx"),
+      "utf8",
+    );
+  const captureSrc = () =>
+    readFileSync(path.join(process.cwd(), "e2e/visual/capture.ts"), "utf8");
+
+  it("creditShort is a NORMAL campaign so Drive mounts the rail", () => {
+    const src = driveRailSrc();
+    // Old bug: only `normal` was NORMAL. creditShort was BOOSTED, and Drive
+    // hides the rail on a boosted campaign (DriveAutoPostSettings ~1622).
+    expect(src).not.toMatch(
+      /fulfilment:\s*world === ["']normal["'] \? ["']NORMAL["'] : ["']BOOSTED["']/,
+    );
+    expect(src).toMatch(
+      /world === "normal" \|\| world === "creditShort" \? "NORMAL" : "BOOSTED"/,
+    );
+  });
+
+  it("the Drive panel stub unlocks software features so Post-to can render", () => {
+    expect(driveRailSrc()).toMatch(/softwareFeaturesAvailable:\s*true/);
+  });
+
+  it("capture fails if the expected Drive rail control is missing", () => {
+    const src = captureSrc();
+    const start = src.indexOf("drive-rail-choice");
+    const end = src.indexOf("Admin per-user costs");
+    expect(start).toBeGreaterThan(-1);
+    expect(end).toBeGreaterThan(start);
+    const driveBlock = src.slice(start, end);
+    expect(driveBlock).not.toMatch(/\.catch\(\(\)\s*=>\s*\{\s*\}\)/);
+    expect(driveBlock).toMatch(/throw new Error/);
+  });
+});

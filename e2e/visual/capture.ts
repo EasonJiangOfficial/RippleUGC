@@ -2185,10 +2185,37 @@ const SURFACES: Surface[] = [
         .first()
         .waitFor();
       await page.waitForTimeout(800);
-      await page
-        .getByTestId("drive-premium-rail-toggle-block")
-        .scrollIntoViewIfNeeded()
-        .catch(() => {});
+      const rail = page.getByTestId("drive-premium-rail-toggle-block");
+      const showsRail = world === "normal" || world === "creditShort";
+      if (!showsRail) {
+        if ((await rail.count()) > 0) {
+          throw new Error(
+            `drive-rail-choice-${world}: rail control must be hidden, but drive-premium-rail-toggle-block is in the DOM`,
+          );
+        }
+        return;
+      }
+      await rail.waitFor({ state: "visible" });
+      await rail.scrollIntoViewIfNeeded();
+      const toggle = page.getByTestId("drive-premium-rail-toggle");
+      if (!(await toggle.isDisabled())) {
+        throw new Error(
+          `drive-rail-choice-${world}: rail control is visible but not greyed`,
+        );
+      }
+      if (world === "creditShort") {
+        const text = await rail.innerText();
+        const honest =
+          /top up|shortfall|you have 0/i.test(text) ||
+          /boost this campaign|premium posting is part of a boosted campaign/i.test(
+            text,
+          );
+        if (!honest) {
+          throw new Error(
+            `drive-rail-choice-creditShort: expected greyed short or campaign-not-boosted copy, got: ${JSON.stringify(text)}`,
+          );
+        }
+      }
     },
   })),
 
