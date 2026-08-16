@@ -139,14 +139,14 @@ export const DROPPED_HANDOFF_COLUMNS = ["creator_email"] as const;
 type HandoffColumnName = (typeof HANDOFF_SHEET_HEADER_ROW)[number];
 
 const DROPPED_HANDOFF_COLUMN_SET: ReadonlySet<string> = new Set(
-  DROPPED_HANDOFF_COLUMNS,
+  DROPPED_HANDOFF_COLUMNS.map((name) => name.toLowerCase()),
 );
 
 /** Last live header a full-sheet read saw. Used to pad appends. */
 let lastLiveHandoffHeader: string[] = [];
 
 function isDroppedHandoffColumn(name: string): boolean {
-  return DROPPED_HANDOFF_COLUMN_SET.has(name.trim());
+  return DROPPED_HANDOFF_COLUMN_SET.has(name.trim().toLowerCase());
 }
 
 /**
@@ -412,10 +412,10 @@ export function handoffSheetIdentityRange(tab: string): string {
  * path's "look before you write" read use.
  */
 export function handoffSheetWritebackRange(tab: string): string {
-  // One extra column past the canonical header so a live sheet that still
-  // has `creator_email` does not truncate `handed_off`.
+  // Two extra columns past the canonical header so a live sheet that still
+  // has `creator_email` — once, or duplicated — does not truncate `handed_off`.
   return `${tab}!${columnLetter(0)}:${columnLetter(
-    HANDOFF_SHEET_HEADER_ROW.length - 1 + DROPPED_HANDOFF_COLUMNS.length,
+    HANDOFF_SHEET_HEADER_ROW.length - 1 + DROPPED_HANDOFF_COLUMNS.length * 2,
   )}`;
 }
 
@@ -581,7 +581,7 @@ export async function fetchHandoffSheetRows(
       handedOffAt: (aligned[HANDED_OFF_COLUMN] ?? "").trim(),
       postLink: (aligned[POST_LINK_COLUMN] ?? "").trim(),
       rippleStatus: (aligned[RIPPLE_STATUS_COLUMN] ?? "").trim(),
-      // The read starts at row 1 of the tab (unbounded `A:Q`), so the sheet's
+      // The read starts at row 1 of the tab (unbounded `A:R`), so the sheet's
       // own row number is the index + 1 — including the header at row 1.
       rowNumber: index + 1,
     });

@@ -254,10 +254,10 @@ describe("the sheet's column contract — the header the owner already typed", (
     ]);
   });
 
-  it("widens the read to A:Q so a live creator_email column cannot hide handed_off", () => {
-    expect(handoffSheetWritebackRange("Scheduled")).toBe("Scheduled!A:Q");
+  it("widens the read to A:R so a duplicate leftover creator_email cannot hide handed_off", () => {
+    expect(handoffSheetWritebackRange("Scheduled")).toBe("Scheduled!A:R");
     expect(handoffSheetIdentityRange("Scheduled")).toBe("Scheduled!H:M");
-    expect(handoffSheetWritebackRange("Fulfilment")).toBe("Fulfilment!A:Q");
+    expect(handoffSheetWritebackRange("Fulfilment")).toBe("Fulfilment!A:R");
   });
 });
 
