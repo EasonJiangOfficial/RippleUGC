@@ -16,14 +16,15 @@ directly. Sections 1–4 are the reasoning; §5 is the checklist.**
 
 ## 1. The exact ordered migration list
 
-`prisma/migrations/` on this branch has **107** migration directories (98 at this doc's
+`prisma/migrations/` on this branch has **108** migration directories (98 at this doc's
 original 2026-08-15/16 verification; `20260816100000_creator_roadmap_overrides`,
 `20260816110000_campaign_messaging_guild_unique`, `20260817090000_editor_application_answers`,
 `20260817120000_edit_request_issue`, `20260818090000_drive_watch_folder_premium_rail`,
 `20260815120000_membership_personal_brand`, `20260818120000_editor_earning_forfeit`,
 `20260817090000_user_v1_migration_marker` and
-`20260819120000_campaign_partner_call_booked_at`
-landed after, from nine separate branches merged
+`20260819120000_campaign_partner_call_booked_at` and
+`20260816010000_drive_watch_caption_settings`
+landed after, from ten separate branches merged
 independently — all additive to the DATA (⚠️ `editor_earning_forfeit` is the one that is
 NOT additive in DDL — see its note below), see each migration's own header — and all unapplied
 like the rest of this list, so they are added below rather than re-triggering a full
@@ -34,7 +35,7 @@ not landing order.
 Querying production's `_prisma_migrations` directly (287 rows, 281 distinct
 `migration_name`s recorded `applied`) and diffing against those directory names:
 
-**34 are pending**, in apply order (this is also filesystem/lexical order, which is what
+**35 are pending**, in apply order (this is also filesystem/lexical order, which is what
 `prisma migrate deploy` uses — Prisma does NOT reorder by dependency):
 
 ```
@@ -63,6 +64,7 @@ Querying production's `_prisma_migrations` directly (287 rows, 281 distinct
 20260815120000_membership_personal_brand
 20260815120000_roadmap_step_progress_completed_by
 20260815130000_discord_trending_drops_spine
+20260816010000_drive_watch_caption_settings
 20260816090000_edit_request_revision
 20260816100000_creator_roadmap_overrides
 20260816110000_campaign_messaging_guild_unique   ← ⚠️ PRE-FLIGHT QUERY REQUIRED — see below
@@ -158,7 +160,11 @@ pending list): one `ADD COLUMN "personalBrand" TEXT` on `BrandMembership` — nu
 DEFAULT, no index, no DROP/TRUNCATE/RENAME — also safe.
 The 32nd, `20260817090000_user_v1_migration_marker`, added after this scan: two
 `ADD COLUMN IF NOT EXISTS` on `"User"` (`migratedFromV1At`, `v1NoticeDismissedAt`), both
-nullable TIMESTAMP(3), NO DEFAULT, no index, no DROP/TRUNCATE/RENAME — also safe.)
+nullable TIMESTAMP(3), NO DEFAULT, no index, no DROP/TRUNCATE/RENAME — also safe.
+The 33rd, `20260816010000_drive_watch_caption_settings`, added after this scan
+(timestamp sorts before `edit_request_revision`): `captionMode` TEXT default
+`"filename"` and nullable `customCaption` TEXT on `DriveWatchFolder`. No index,
+no DROP/TRUNCATE/RENAME — also safe.)
 
 - `20260731130000_publish_handoff_and_editor_payout` does one
   `DROP CONSTRAINT "EditorEarning_status_recorded_only"` — removes a CHECK constraint,

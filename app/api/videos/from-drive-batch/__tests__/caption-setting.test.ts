@@ -13,6 +13,7 @@ const incrementPostUsageMock = vi.fn();
 const uploadBufferMock = vi.fn();
 const deleteStorageObjectMock = vi.fn();
 const connectedAccountFindManyMock = vi.fn();
+const connectedAccountCountMock = vi.fn();
 const campaignFindFirstMock = vi.fn();
 const videoCreateMock = vi.fn();
 const scheduledPostCreateMock = vi.fn();
@@ -31,6 +32,7 @@ vi.mock("@/lib/plan", () => ({
   canCreatePost: (...args: unknown[]) => canCreatePostMock(...args),
   incrementPostUsage: (...args: unknown[]) => incrementPostUsageMock(...args),
   requireProUser: (...args: unknown[]) => requireProUserMock(...args),
+  requireSoftwareFeatureUser: (...args: unknown[]) => requireProUserMock(...args),
   EFFECTIVE_PLAN_SELECT: {
     plan: true,
     trialEndsAt: true,
@@ -43,13 +45,15 @@ vi.mock("@/lib/storage", () => ({
   uploadBuffer: (...args: unknown[]) => uploadBufferMock(...args),
   deleteStorageObject: (...args: unknown[]) => deleteStorageObjectMock(...args),
 }));
-vi.mock("@/lib/prisma", () => ({
-  prisma: {
+vi.mock("@/lib/prisma", () => {
+  const prismaStub: Record<string, unknown> = {
     connectedAccount: {
       findMany: (args: unknown) => connectedAccountFindManyMock(args),
+      count: (args: unknown) => connectedAccountCountMock(args),
     },
     campaign: {
       findFirst: (args: unknown) => campaignFindFirstMock(args),
+      findUnique: (args: unknown) => campaignFindFirstMock(args),
     },
     video: {
       create: (args: unknown) => videoCreateMock(args),
@@ -61,8 +65,11 @@ vi.mock("@/lib/prisma", () => ({
     user: {
       findUnique: (args: unknown) => userFindUniqueMock(args),
     },
-  },
-}));
+    vaAssignment: { findUnique: async () => null },
+    $transaction: async (fn: (tx: unknown) => unknown) => fn(prismaStub),
+  };
+  return { prisma: prismaStub };
+});
 vi.mock("@/lib/queue", () => ({
   postQueue: { add: (...args: unknown[]) => postQueueAddMock(...args) },
   enqueuePostReminder: (...args: unknown[]) => enqueuePostReminderMock(...args),
@@ -152,6 +159,7 @@ beforeEach(() => {
   connectedAccountFindManyMock.mockResolvedValue([
     { id: ACCOUNT_ID, userId: USER_ID, platform: "INSTAGRAM", username: "ig_user" },
   ]);
+  connectedAccountCountMock.mockResolvedValue(1);
   uploadBufferMock.mockResolvedValue(undefined);
   videoCreateMock.mockResolvedValue({ id: "vid-1" });
   scheduledPostCreateMock.mockResolvedValue({ id: "post-1" });
