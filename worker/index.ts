@@ -94,7 +94,6 @@ import {
 } from "@/lib/editor/raw-footage-signal";
 import {
   claimMatchingOpenSlot,
-  resolveFillCaption,
   resolveFillHashtags,
   resolveFillSchedule,
   rollbackSlotClaimArgs,
@@ -103,6 +102,7 @@ import {
 } from "@/lib/drive/slot-fill";
 import {
   resolveDriveAutoCaption,
+  resolveDriveIngestCaption,
   stripDriveFilenameExtension,
 } from "@/lib/drive/auto-caption";
 import { isDriveFileDedupeViolation } from "@/lib/drive/ready-import";
@@ -4588,6 +4588,8 @@ async function processDriveWatchFolder(
             creatorUserId: folder.userId,
             campaignId: folder.campaignId,
             campaignDefaultHashtags: folder.campaign.defaultHashtags,
+            captionMode: folder.captionMode,
+            customCaption: folder.customCaption,
             targetSeeds: ultraSeeds,
             now,
           });
@@ -4645,7 +4647,6 @@ async function processDriveWatchFolder(
         videoId: video.id,
         storagePath,
         fileName: file.name,
-        filenameCaption: autoCaption,
         needsApproval,
         status,
         targetSeeds,
@@ -4997,7 +4998,6 @@ async function fillPlannedSlot(args: {
   storagePath: string;
   /** Raw Drive file name (with extension) — the matching key. */
   fileName: string;
-  filenameCaption: string;
   needsApproval: boolean;
   status: "PENDING_APPROVAL" | "SCHEDULED";
   targetSeeds: DriveTargetSeed[];
@@ -5099,8 +5099,14 @@ async function fillPlannedSlot(args: {
       const rowWrite = await tx.scheduledPost.updateMany({
         where: { id: claimed.id, videoId: args.videoId, status: "SCHEDULED" },
         data: {
-          // Row caption wins; Drive filename only fills an empty caption.
-          description: resolveFillCaption(claimed.description, args.filenameCaption),
+          // Same helper as new-row ingest. Custom mode overwrites the
+          // planned caption; filename mode keeps a non-blank planned caption.
+          description: resolveDriveIngestCaption({
+            mode: folder.captionMode,
+            customCaption: folder.customCaption,
+            fileName: args.fileName,
+            existingCaption: claimed.description,
+          }),
           // Row hashtags win; campaign defaults are the fallback (new-row parity).
           hashtags: resolveFillHashtags(
             claimed.hashtags,

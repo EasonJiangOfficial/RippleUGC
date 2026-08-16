@@ -11,9 +11,12 @@ import {
   DRIVE_CAPTION_MODE_FILENAME,
   driveCustomCaptionSaveError,
   normalizeDriveCaptionMode,
+  DRIVE_CAPTION_EMPTY_FALLBACK,
   resolveDriveAutoCaption,
+  resolveDriveIngestCaption,
   stripDriveFilenameExtension,
 } from "@/lib/drive/auto-caption";
+import { UNNAMED_POST_TITLE } from "@/lib/planner/post-title";
 
 describe("normalizeDriveCaptionMode", () => {
   it("defaults missing or unknown values to filename (existing folders)", () => {
@@ -99,6 +102,55 @@ describe("resolveDriveAutoCaption", () => {
         fileName: "keep-the-name.mp4",
       }).caption,
     ).not.toBe("");
+  });
+
+  it("never posts a blank caption for an extension-only or whitespace name", () => {
+    expect(DRIVE_CAPTION_EMPTY_FALLBACK).toBe(UNNAMED_POST_TITLE);
+    expect(DRIVE_CAPTION_EMPTY_FALLBACK.trim().length).toBeGreaterThan(0);
+    for (const fileName of [".mp4", "   .mp4", "   ", "\t.MOV"]) {
+      const filenameMode = resolveDriveAutoCaption({ fileName });
+      expect(filenameMode.caption, fileName).toBe(DRIVE_CAPTION_EMPTY_FALLBACK);
+      expect(filenameMode.usedFallback).toBe(true);
+      const customEmpty = resolveDriveAutoCaption({
+        mode: DRIVE_CAPTION_MODE_CUSTOM,
+        customCaption: "  ",
+        fileName,
+      });
+      expect(customEmpty.caption, fileName).toBe(DRIVE_CAPTION_EMPTY_FALLBACK);
+      expect(customEmpty.caption).not.toBe("");
+    }
+  });
+});
+
+describe("resolveDriveIngestCaption", () => {
+  it("custom mode overwrites a planned or script caption", () => {
+    expect(
+      resolveDriveIngestCaption({
+        mode: DRIVE_CAPTION_MODE_CUSTOM,
+        customCaption: "Same caption for all",
+        fileName: "Video A.mp4",
+        existingCaption: "Video A",
+      }),
+    ).toBe("Same caption for all");
+  });
+
+  it("filename mode keeps a non-blank planned caption", () => {
+    expect(
+      resolveDriveIngestCaption({
+        mode: DRIVE_CAPTION_MODE_FILENAME,
+        fileName: "planned hook line.mp4",
+        existingCaption: "Planned hook line #fyp #ugc",
+      }),
+    ).toBe("Planned hook line #fyp #ugc");
+  });
+
+  it("filename mode uses the helper when the existing caption is blank", () => {
+    expect(
+      resolveDriveIngestCaption({
+        fileName: ".mp4",
+        existingCaption: "   ",
+      }),
+    ).toBe(DRIVE_CAPTION_EMPTY_FALLBACK);
   });
 });
 

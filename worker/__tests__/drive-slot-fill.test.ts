@@ -20,7 +20,6 @@ import { describe, it, expect } from "vitest";
 import {
   claimMatchingOpenSlot,
   rollbackSlotClaimArgs,
-  resolveFillCaption,
   resolveFillHashtags,
   resolveFillSchedule,
   type SlotCandidate,
@@ -34,8 +33,9 @@ import {
   startOfDayInstant,
 } from "@/lib/drive/schedule-time";
 import {
+  DRIVE_CAPTION_EMPTY_FALLBACK,
   DRIVE_CAPTION_MODE_CUSTOM,
-  resolveDriveAutoCaption,
+  resolveDriveIngestCaption,
 } from "@/lib/drive/auto-caption";
 
 // ─── In-memory DB ────────────────────────────────────────────────────────────
@@ -301,12 +301,6 @@ async function fillPlannedSlot(
 ): Promise<{ postId: string; scheduledAt: Date; moved: boolean } | null> {
   const store = storeFor(ctx.db);
   const status = ctx.needsApproval ? "PENDING_APPROVAL" : "SCHEDULED";
-  const filenameCaption = resolveDriveAutoCaption({
-    mode: ctx.folder.captionMode,
-    customCaption: ctx.folder.customCaption,
-    fileName,
-  }).caption;
-
   const claimed = await claimMatchingOpenSlot(store, {
     campaignId: ctx.folder.campaignId,
     userId: ctx.folder.userId,
@@ -367,7 +361,12 @@ async function fillPlannedSlot(
         `planned row ${claimed.id} changed under the fill (cancelled or re-pointed) — aborting before dispatch`,
       );
     }
-    row.description = resolveFillCaption(claimed.description, filenameCaption);
+    row.description = resolveDriveIngestCaption({
+      mode: ctx.folder.captionMode,
+      customCaption: ctx.folder.customCaption,
+      fileName,
+      existingCaption: claimed.description,
+    });
     row.hashtags = resolveFillHashtags(
       claimed.hashtags,
       ctx.folder.campaign.defaultHashtags,
@@ -427,11 +426,11 @@ async function createNewRow(
     userId: ctx.folder.userId,
     videoId,
     status,
-    description: resolveDriveAutoCaption({
+    description: resolveDriveIngestCaption({
       mode: ctx.folder.captionMode,
       customCaption: ctx.folder.customCaption,
       fileName,
-    }).caption,
+    }),
     hashtags: ctx.folder.campaign.defaultHashtags,
     scheduledAt: scheduleTime,
     createdAt: NOW,
@@ -590,6 +589,34 @@ describe("fill precedence — caption and hashtags", () => {
     });
     await fillPlannedSlot(ctx, "vid-1", "Planned hook line.mp4");
     expect(row.description).toBe("Planned hook line #fyp #ugc");
+  });
+
+  it("custom mode overwrites the planned caption with the saved folder caption", async () => {
+    const ctx = makeContext();
+    ctx.folder.captionMode = DRIVE_CAPTION_MODE_CUSTOM;
+    ctx.folder.customCaption = "Same caption for all";
+    const row = addPlannedRow(ctx.db, { description: "Video A" });
+    const result = await fillPlannedSlot(ctx, "vid-1", "Video A.mp4");
+    expect(result?.postId).toBe(row.id);
+    expect(row.description).toBe("Same caption for all");
+  });
+
+  it("never posts a blank caption when the file is .mp4 and no slot matches", async () => {
+    const ctx = makeContext();
+    const result = await ingestFile(ctx, "vid-1", ".mp4");
+    expect(result.kind).toBe("new-row");
+    const post = ctx.db.posts.find((p) => p.id === result.postId)!;
+    expect(post.description).toBe(DRIVE_CAPTION_EMPTY_FALLBACK);
+    expect(post.description.trim().length).toBeGreaterThan(0);
+  });
+
+  it("never posts a blank caption for a whitespace-only file name on a new row", async () => {
+    const ctx = makeContext();
+    const result = await ingestFile(ctx, "vid-1", "   .mp4");
+    expect(result.kind).toBe("new-row");
+    expect(ctx.db.posts.find((p) => p.id === result.postId)!.description).toBe(
+      DRIVE_CAPTION_EMPTY_FALLBACK,
+    );
   });
 
   it("keeps row hashtags; falls back to campaign defaults when empty", async () => {

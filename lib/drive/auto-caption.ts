@@ -29,6 +29,9 @@ export const DRIVE_CAPTION_CUSTOM_HELP =
 export const DRIVE_CAPTION_CUSTOM_EMPTY_ERROR =
   "Type the caption you want on every video. You cannot save this choice empty.";
 
+/** Same words the planner shows when a row has no name. Never post blank. */
+export const DRIVE_CAPTION_EMPTY_FALLBACK = "New video";
+
 export function normalizeDriveCaptionMode(
   mode: string | null | undefined,
 ): DriveCaptionMode {
@@ -55,18 +58,57 @@ export function driveCustomCaptionSaveError(
   return null;
 }
 
+function safeFilenameCaption(fileName: string): {
+  caption: string;
+  usedFallback: boolean;
+} {
+  const stripped = stripDriveFilenameExtension(fileName);
+  if (stripped.trim().length > 0) {
+    return { caption: stripped, usedFallback: false };
+  }
+  return { caption: DRIVE_CAPTION_EMPTY_FALLBACK, usedFallback: true };
+}
+
 export function resolveDriveAutoCaption(args: {
   mode?: string | null;
   customCaption?: string | null;
   fileName: string;
 }): { caption: string; usedFallback: boolean } {
-  const filenameCaption = stripDriveFilenameExtension(args.fileName);
+  const fromFile = safeFilenameCaption(args.fileName);
   if (normalizeDriveCaptionMode(args.mode) === DRIVE_CAPTION_MODE_CUSTOM) {
     const custom = (args.customCaption ?? "").trim();
     if (custom.length > 0) {
       return { caption: custom, usedFallback: false };
     }
-    return { caption: filenameCaption, usedFallback: true };
+    return { caption: fromFile.caption, usedFallback: true };
   }
-  return { caption: filenameCaption, usedFallback: false };
+  return fromFile;
+}
+
+/**
+ * Caption written on every Drive ingest path (new row, planned-slot fill,
+ * Ultra READY attach). Always calls resolveDriveAutoCaption. Custom mode
+ * overwrites an existing row caption so the saved folder setting applies.
+ * Filename mode keeps a non-blank planned/script caption (prefix-match
+ * hashtags and Ultra script text); empty rows get the helper, never "".
+ */
+export function resolveDriveIngestCaption(args: {
+  mode?: string | null;
+  customCaption?: string | null;
+  fileName: string;
+  existingCaption?: string | null;
+}): string {
+  const resolved = resolveDriveAutoCaption({
+    mode: args.mode,
+    customCaption: args.customCaption,
+    fileName: args.fileName,
+  });
+  if (normalizeDriveCaptionMode(args.mode) === DRIVE_CAPTION_MODE_CUSTOM) {
+    return resolved.caption;
+  }
+  const existing = args.existingCaption ?? "";
+  if (existing.trim().length > 0) {
+    return existing;
+  }
+  return resolved.caption;
 }
