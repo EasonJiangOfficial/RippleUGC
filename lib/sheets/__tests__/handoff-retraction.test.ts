@@ -44,6 +44,7 @@ import {
   HANDOFF_ROW_SUPERSEDED,
   utcToEtCells,
   etCellsToUtc,
+  padHandoffAppendForLiveHeader,
 } from "@/lib/sheets/handoff-writer";
 import { HANDOFF_SHEET_ENV_VARS } from "@/lib/sheets/handoff-config";
 
@@ -324,14 +325,14 @@ describe("D2 — retractHandoffSheetRowsForPost: the kill switch every exit need
     // and overwriting one would either forge a publication or erase one.
     expect(recorded.update).toHaveLength(2);
     for (const write of recorded.update) {
-      expect(write.url).toContain("!P");
+      expect(write.url).toContain("!O");
       expect(String(write.values[0]?.[0])).toContain(HANDOFF_ROW_RETRACTED);
       expect(String(write.values[0]?.[0])).toContain("the creator cancelled this post.");
       expect(String(write.values[0]?.[0])).toContain(NOW.toISOString());
     }
     expect(recorded.update.map((w) => w.url.split("!")[1]?.split("?")[0])).toEqual([
-      "P2",
-      "P3",
+      "O2",
+      "O3",
     ]);
   });
 
@@ -349,7 +350,7 @@ describe("D2 — retractHandoffSheetRowsForPost: the kill switch every exit need
     if (!result.ok) throw new Error("unreachable");
     expect(result.retracted).toBe(1);
     expect(recorded.update).toHaveLength(1);
-    expect(recorded.update[0]?.url).toContain("!P4");
+    expect(recorded.update[0]?.url).toContain("!O4");
   });
 
   it("touches no other post's rows", async () => {
@@ -362,7 +363,7 @@ describe("D2 — retractHandoffSheetRowsForPost: the kill switch every exit need
     await retractHandoffSheetRowsForPost("post-1", "deleted.", NOW);
 
     expect(recorded.update).toHaveLength(1);
-    expect(recorded.update[0]?.url).toContain("!P3");
+    expect(recorded.update[0]?.url).toContain("!O3");
   });
 
   it("⛔ NEVER reports success for a retraction that did not happen — write failure", async () => {
@@ -410,6 +411,39 @@ describe("D2 — retractHandoffSheetRowsForPost: the kill switch every exit need
     if (result.ok) throw new Error("unreachable");
     expect(result.kind).toBe("NOT_CONFIGURED");
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("on a 17-col live sheet, retracts P (ripple_status) and does not write hashtags at O", async () => {
+    const liveHeader = [
+      "submitted_at",
+      "creator_name",
+      "creator_email",
+      ...HANDOFF_SHEET_HEADER_ROW.slice(2),
+    ];
+    const liveRow = padHandoffAppendForLiveHeader(sheetRow(), liveHeader).map(
+      String,
+    );
+    liveRow[2] = "creator@example.com";
+    stubGoogle([liveHeader, liveRow]);
+
+    const result = await retractHandoffSheetRowsForPost(
+      "post-1",
+      "the creator cancelled this post.",
+      NOW,
+    );
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) throw new Error("unreachable");
+    expect(result.retracted).toBe(1);
+    expect(recorded.update).toHaveLength(1);
+    const a1 = decodeURIComponent(
+      recorded.update[0]?.url.split("/values/")[1]?.split("?")[0] ?? "",
+    );
+    expect(a1).toMatch(/!P2$/);
+    expect(a1).not.toContain("!O");
+    expect(String(recorded.update[0]?.values[0]?.[0])).toContain(
+      HANDOFF_ROW_RETRACTED,
+    );
   });
 
   it("a post with no rows at all is an honest zero, not an error", async () => {

@@ -69,7 +69,7 @@ import {
 } from "../handoff-recovery";
 import {
   handoffSheetRowKey,
-  handoffSheetIdentityRange,
+  handoffSheetWritebackRange,
   HANDOFF_SHEET_HEADER_ROW,
   utcToEtCells,
 } from "../handoff-writer";
@@ -98,21 +98,12 @@ const POST_ROW = {
   targets: [{ connectedAccount: { platform: "TIKTOK", username: "tt" } }],
 };
 
-/** The narrow I:N identity header. */
-const IDENTITY_HEADER = [
-  "post_date",
-  "post_time_et",
-  "status",
-  "post_link",
-  "notes",
-  "post_id",
-];
+/** Full-sheet header. Identity now reads A:Q so a leftover creator_email column cannot shift post_id. */
+const IDENTITY_HEADER = [...HANDOFF_SHEET_HEADER_ROW];
 
-/** One row of the narrow I:N identity read for `(postId, scheduledAt)`. */
+/** One full row for the A:Q identity read. */
 function identityRow(postId: string, scheduledAt: Date | string): string[] {
-  const at = scheduledAt instanceof Date ? scheduledAt : new Date(scheduledAt);
-  const { postDate, postTimeEt } = utcToEtCells(at);
-  return [postDate, postTimeEt, "", "", "", postId];
+  return fullRow(postId, scheduledAt);
 }
 
 /** A full A:Q row, in {@link HANDOFF_SHEET_HEADER_ROW} order. */
@@ -354,9 +345,9 @@ describe("recoverPendingSheetHandoffs — IDEMPOTENCY (the reason this is a swee
 
     const read = calls()[1];
     expect(read.method).toBe("GET");
-    expect(read.url).toContain(encodeURIComponent(handoffSheetIdentityRange("Fulfilment")));
+    expect(read.url).toContain(encodeURIComponent(handoffSheetWritebackRange("Fulfilment")));
     expect(read.url).toContain("valueRenderOption=UNFORMATTED_VALUE");
-    expect(handoffSheetIdentityRange("Fulfilment")).toBe("Fulfilment!I:N");
+    expect(handoffSheetWritebackRange("Fulfilment")).toBe("Fulfilment!A:Q");
   });
 
   it("NEVER appends when the sheet could not be READ — an unreadable sheet is not an empty one", async () => {
