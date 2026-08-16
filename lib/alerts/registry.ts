@@ -898,9 +898,10 @@ export const ALERT_CODES = {
   // A campaign just became BOOSTED (first time, or re-boosted after an
   // un-boost) and has no admin-attached account yet — a creator who paid and
   // booked the partner call is invisible until an admin stumbles on the
-  // `/api/admin/campaigns/boosted` list otherwise. WARN, not ERROR: nothing is
-  // broken, staff just need to go attach accounts. Entity-scoped per campaign
-  // so each boost gets its own row rather than collapsing into one.
+  // `/api/admin/campaigns/boosted` list otherwise. ERROR so the health digest
+  // mails admin (WARN never leaves the inbox; digest stays CRITICAL + ERROR
+  // only). Entity-scoped per campaign so each boost gets its own row rather
+  // than collapsing into one.
   CAMPAIGN_BOOSTED_NEEDS_ACCOUNT_ATTACH: "CAMPAIGN_BOOSTED_NEEDS_ACCOUNT_ATTACH",
   // Client-side (browser) errors — ingested via /api/client-errors. The alert
   // `code` is one of these STABLE failure-mode literals; the route path + error
