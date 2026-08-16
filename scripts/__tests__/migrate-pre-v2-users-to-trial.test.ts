@@ -60,9 +60,15 @@ function createFakeMigrationPrisma(seed: MigrationCandidate[]) {
         updateManyCalls.push({ where, data });
         const row = store.get(where.id);
         if (!row) return { count: 0 };
-        const guard =
-          "creatorTrialGrantedAt" in where ? "creatorTrialGrantedAt" : "migratedFromV1At";
-        if ((row[guard] ?? null) !== null) return { count: 0 };
+        if ("creatorTrialGrantedAt" in where && (row.creatorTrialGrantedAt ?? null) !== null) {
+          return { count: 0 };
+        }
+        if ("trialEndsAt" in where && (row.trialEndsAt ?? null) !== null) {
+          return { count: 0 };
+        }
+        if ("migratedFromV1At" in where && (row.migratedFromV1At ?? null) !== null) {
+          return { count: 0 };
+        }
         Object.assign(row, data);
         return { count: 1 };
       },
@@ -267,6 +273,54 @@ describe("runTrialMigration — stamps the trial flag without rewriting the cloc
         stripeSubscriptionId: row.stripeSubscriptionId,
       }),
     ).toBe("trial");
+  });
+
+  it("funds a grant-stamp-only row (trialEndsAt still null) without re-arming the grant", async () => {
+    const grantedAt = new Date("2026-07-01T00:00:00.000Z");
+    const seed = [
+      candidate({
+        id: "u-grant-no-clock",
+        plan: "PRO",
+        trialEndsAt: null,
+        creatorTrialGrantedAt: grantedAt,
+        stripeSubscriptionId: null,
+        trialDecisionMade: false,
+      }),
+    ];
+    const fake = createFakeMigrationPrisma(seed);
+    const summary = await runTrialMigration(fake.client, { apply: true, now: NOW });
+
+    expect(summary.granted).toBe(0);
+    expect(summary.written).toBe(0);
+    expect(summary.flagged).toBe(1);
+    expect(summary.marked).toBe(1);
+    const row = fake.store.get("u-grant-no-clock")!;
+    expect(row.plan).toBe("PRO");
+    expect(row.stripeSubscriptionId).toBeNull();
+    expect(row.trialDecisionMade).toBe(false);
+    expect(row.creatorTrialGrantedAt).toEqual(grantedAt);
+    expect(row.trialEndsAt).toEqual(NOW);
+    expect(row.trialEndsAt?.getTime()).toBe(NOW.getTime());
+    expect(
+      isTrialFunded({
+        stripeSubscriptionId: row.stripeSubscriptionId,
+        trialEndsAt: row.trialEndsAt,
+        plan: row.plan,
+      }),
+    ).toBe(true);
+    expect(
+      v1MigrationCohort({
+        migratedFromV1At: row.migratedFromV1At ?? null,
+        v1NoticeDismissedAt: null,
+        creatorTrialGrantedAt: row.creatorTrialGrantedAt,
+        stripeSubscriptionId: row.stripeSubscriptionId,
+      }),
+    ).toBe("trial");
+    expect(fake.updateManyCalls[0].where).toEqual({
+      id: "u-grant-no-clock",
+      trialEndsAt: null,
+    });
+    expect(Object.keys(fake.updateManyCalls[0].data)).toEqual(["trialEndsAt"]);
   });
 
   it("flags BEFORE it marks, so a crash between the two leaves silent-not-mailed", async () => {

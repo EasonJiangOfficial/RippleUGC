@@ -23,7 +23,8 @@
  *   (2) THE TRIAL FLAG — every NON-PAYING candidate who was not just granted.
  *       creatorTrialGrantedAt = now, CAS on itself. Does NOT rewrite an existing
  *       trialEndsAt. If trialEndsAt is null, stamps it to `now` as a MARKER
- *       (not now+7d). `isTrialFunded` still keys on that column; without it the
+ *       (not now+7d), CAS on trialEndsAt — a pre-existing grant stamp must not
+ *       block funding. `isTrialFunded` still keys on that column; without it the
  *       trial copy would promise 5 videos the gate does not give. `now` is not
  *       a countdown: nothing compares it to the clock to lock anyone out.
  *   (3) THE COHORT MARKER — EVERY candidate, granted / flagged / paying.
@@ -113,9 +114,9 @@ export interface MigrationPrisma {
       select: Record<string, boolean>;
     }): Promise<MigrationCandidate[]>;
     /**
-     * THREE shapes. The union is the point: each write compare-and-sets on
-     * its OWN null guard, because the grant, the trial flag, and the cohort
-     * marker have different eligibility sets.
+     * FOUR shapes. The union is the point: each write compare-and-sets on
+     * its OWN null guard, because the grant, the trial flag, the funded
+     * marker, and the cohort marker have different eligibility sets.
      */
     updateMany(
       args:
@@ -126,6 +127,12 @@ export interface MigrationPrisma {
         | {
             where: { id: string; creatorTrialGrantedAt: null };
             data: { creatorTrialGrantedAt: Date };
+          }
+        | {
+            where: { id: string; trialEndsAt: null };
+            data:
+              | { trialEndsAt: Date }
+              | { trialEndsAt: Date; creatorTrialGrantedAt: Date };
           }
         | {
             where: { id: string; migratedFromV1At: null };
@@ -172,9 +179,9 @@ export interface MigrationSummary {
   written: number;
   racedAndSkipped: number;
   /**
-   * Non-paying rows newly stamped `creatorTrialGrantedAt` WITHOUT a new
-   * trialEndsAt. On a clean first run this is the trial cohort minus any
-   * rare grants. On a re-run it is 0.
+   * Non-paying rows that received a trial-flag write this run (grant stamp
+   * and/or a funded trialEndsAt marker). On a clean first run this is the
+   * trial cohort minus any rare grants. On a re-run it is 0.
    */
   flagged: number;
   /**
@@ -219,15 +226,19 @@ export async function runTrialMigration(
       else racedAndSkipped++;
     } else if (!isLegacyPayer(row.candidate)) {
       // ─── (2) THE TRIAL FLAG — non-payers keep their existing trialEndsAt ──
-      // CAS on the grant column. A concurrent grant (or a prior run) makes
-      // this a no-op. An existing date is left alone. A NULL date is stamped
-      // to `now` so `isTrialFunded` sees a trial marker. Not now+7d: that
-      // would re-arm a window. Paid fields are not in this write.
+      // An existing date is left alone (CAS on the grant column). A NULL
+      // date is stamped to `now` so `isTrialFunded` sees a trial marker,
+      // CAS on trialEndsAt — a leftover grant stamp must not block funding.
+      // Not now+7d: that would re-arm a window. Paid fields are not in
+      // this write. stripeSubscriptionId still wins above (payers skip).
       const flag = await db.user.updateMany(
         row.candidate.trialEndsAt == null
           ? {
-              where: { id: row.candidate.id, creatorTrialGrantedAt: null },
-              data: { creatorTrialGrantedAt: now, trialEndsAt: now },
+              where: { id: row.candidate.id, trialEndsAt: null },
+              data:
+                row.candidate.creatorTrialGrantedAt == null
+                  ? { creatorTrialGrantedAt: now, trialEndsAt: now }
+                  : { trialEndsAt: now },
             }
           : {
               where: { id: row.candidate.id, creatorTrialGrantedAt: null },
