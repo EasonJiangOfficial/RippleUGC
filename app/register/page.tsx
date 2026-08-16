@@ -271,7 +271,7 @@ export default function RegisterPage() {
                 isEditorArrival
                   ? "One account, then apply for editor access on the next step"
                   : requestedTierLabel
-                    ? `${requestedTierLabel} it is — your first 5 videos are free on full Max, then you pick ${requestedTierLabel}`
+                    ? `${requestedTierLabel} it is. Your first 5 videos are free on full Max, then you pick ${requestedTierLabel}`
                     : "Start automating your social drops today"
               }
             />

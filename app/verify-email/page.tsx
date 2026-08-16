@@ -115,7 +115,7 @@ function VerifyEmailInner() {
       <AuthHeading
         eyebrow="Almost there"
         title="Verify your email"
-        description="Enter the 6-digit code we emailed you. Codes expire after 15 minutes — send a fresh one if yours has."
+        description="Enter the 6-digit code we emailed you. Codes expire after 15 minutes. Send a fresh one if yours has."
       />
 
       <AuthCard
