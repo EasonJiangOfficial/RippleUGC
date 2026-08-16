@@ -18,6 +18,7 @@ import {
   type MigrationPrisma,
 } from "../migrate-pre-v2-users-to-trial";
 import { v1MigrationCohort } from "@/lib/plan/v1-migration-notice";
+import { isTrialFunded } from "@/lib/trial-gate";
 
 const NOW = new Date("2026-08-14T12:00:00.000Z");
 const TEN_DAYS = 10 * 24 * 60 * 60 * 1000;
@@ -145,6 +146,41 @@ describe("runTrialMigration — paying legacy users keep every paid field", () =
     ).toBe("payer");
   });
 
+  it("granted then paid → payer deck; grant stamp and paid fields stay", async () => {
+    const grantedAt = new Date("2026-07-01T00:00:00.000Z");
+    const seed = [
+      candidate({
+        id: "later-payer",
+        plan: "PRO",
+        stripeSubscriptionId: "sub_after_trial",
+        creatorTrialGrantedAt: grantedAt,
+        trialEndsAt: PAST,
+        trialDecisionMade: true,
+      }),
+    ];
+    const fake = createFakeMigrationPrisma(seed);
+    const summary = await runTrialMigration(fake.client, { apply: true, now: NOW });
+
+    expect(summary.granted).toBe(0);
+    expect(summary.flagged).toBe(0);
+    expect(summary.marked).toBe(1);
+    const row = fake.store.get("later-payer")!;
+    expect(row.plan).toBe("PRO");
+    expect(row.stripeSubscriptionId).toBe("sub_after_trial");
+    expect(row.trialDecisionMade).toBe(true);
+    expect(row.creatorTrialGrantedAt).toEqual(grantedAt);
+    expect(row.trialEndsAt).toEqual(PAST);
+    expect(row.migratedFromV1At).toEqual(NOW);
+    expect(
+      v1MigrationCohort({
+        migratedFromV1At: row.migratedFromV1At ?? null,
+        v1NoticeDismissedAt: null,
+        creatorTrialGrantedAt: row.creatorTrialGrantedAt,
+        stripeSubscriptionId: row.stripeSubscriptionId,
+      }),
+    ).toBe("payer");
+  });
+
   it("a paying MAX account is marked, never granted or flagged", async () => {
     const future = new Date(NOW.getTime() + TEN_DAYS);
     const seed = [
@@ -192,6 +228,45 @@ describe("runTrialMigration — stamps the trial flag without rewriting the cloc
     expect(Object.keys(fake.updateManyCalls[0].data)).toEqual(["creatorTrialGrantedAt"]);
     expect(fake.updateManyCalls[0].where).toEqual({ id: "u1", creatorTrialGrantedAt: null });
     expect(fake.updateManyCalls[1].where).toEqual({ id: "u1", migratedFromV1At: null });
+  });
+
+  it("stamps a trialEndsAt marker when it is null so isTrialFunded matches the copy", async () => {
+    const seed = [
+      candidate({
+        id: "u-null-clock",
+        plan: "PRO",
+        trialEndsAt: null,
+        trialDecisionMade: false,
+      }),
+    ];
+    const fake = createFakeMigrationPrisma(seed);
+    const summary = await runTrialMigration(fake.client, { apply: true, now: NOW });
+
+    expect(summary.granted).toBe(0);
+    expect(summary.flagged).toBe(1);
+    expect(summary.marked).toBe(1);
+    const row = fake.store.get("u-null-clock")!;
+    expect(row.plan).toBe("PRO");
+    expect(row.stripeSubscriptionId).toBeNull();
+    expect(row.trialDecisionMade).toBe(false);
+    expect(row.creatorTrialGrantedAt).toEqual(NOW);
+    expect(row.trialEndsAt).toEqual(NOW);
+    expect(row.trialEndsAt?.getTime()).toBe(NOW.getTime());
+    expect(
+      isTrialFunded({
+        stripeSubscriptionId: row.stripeSubscriptionId,
+        trialEndsAt: row.trialEndsAt,
+        plan: row.plan,
+      }),
+    ).toBe(true);
+    expect(
+      v1MigrationCohort({
+        migratedFromV1At: row.migratedFromV1At ?? null,
+        v1NoticeDismissedAt: null,
+        creatorTrialGrantedAt: row.creatorTrialGrantedAt,
+        stripeSubscriptionId: row.stripeSubscriptionId,
+      }),
+    ).toBe("trial");
   });
 
   it("flags BEFORE it marks, so a crash between the two leaves silent-not-mailed", async () => {

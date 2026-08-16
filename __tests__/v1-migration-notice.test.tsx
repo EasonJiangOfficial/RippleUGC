@@ -68,6 +68,23 @@ describe("V1MigrationNoticePanel · migrated, not dismissed", () => {
     expect(screen.getByText("Your account moved to Ripple V2")).toBeTruthy();
   });
 
+  it("renders the payer deck for a granted user who later subscribed", () => {
+    render(
+      <V1MigrationNoticePanel
+        user={trialUser({ hasPaidSubscription: true })}
+      />,
+    );
+    expect(screen.getByTestId("v1-migration-notice").getAttribute("data-cohort")).toBe(
+      "payer",
+    );
+    expect(
+      screen.getByText(
+        "We rebuilt Ripple. Your account moved automatically. Your subscription and your price are unchanged. Nothing about your plan moved.",
+      ),
+    ).toBeTruthy();
+    expect(screen.queryByText("A trial of 5 videos")).toBeNull();
+  });
+
   it("renders the payer deck for a migrated user who was never granted a trial", () => {
     render(<V1MigrationNoticePanel user={payerUser()} />);
     expect(screen.getByTestId("v1-migration-notice").getAttribute("data-cohort")).toBe(

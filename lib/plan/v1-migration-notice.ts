@@ -4,15 +4,18 @@
  * The V2 change shipped uncommunicated. `migratedFromV1At != null` now names
  * TWO groups, because the cohort marker was decoupled from the trial grant:
  *
- *   · TRIAL  — migrated AND `creatorTrialGrantedAt != null`. They received the
- *     5-video trial. The loss-and-trial deck is for them.
- *   · PAYER  — migrated AND `creatorTrialGrantedAt == null`. ~60 paying legacy
- *     PRO/MAX subscribers who were marked but never granted a trial. They kept
- *     their tier, their price, their refreshes and their editing. A loss deck
- *     is a lie. They get a reassurance notice.
+ *   · PAYER  — migrated AND a live `stripeSubscriptionId` (or the client-safe
+ *     `hasPaidSubscription` stand-in). They are paying NOW. A grant stamp from
+ *     an earlier trial does not change that. A loss-and-trial deck is a lie.
+ *   · TRIAL  — migrated, not paying, AND `creatorTrialGrantedAt != null`.
+ *     They received the 5-video trial. The loss-and-trial deck is for them.
+ *   · Also PAYER  — migrated, not paying, AND never granted. ~60 paying legacy
+ *     PRO/MAX subscribers who were marked but never granted a trial. Same
+ *     reassurance deck.
  *
  * ⛔ Do NOT use `plan` as the discriminator. A granted row is also `plan='MAX'`.
- * The grant timestamp is the only fact that tells the two groups apart.
+ * A live subscription beats a leftover grant stamp. Only then does the grant
+ * timestamp tell a non-paying trial row from a never-granted payer.
  *
  * ⚠️ THE COPY LIVES HERE, ONCE, ON PURPOSE. The in-app notice
  * (components/plan/V1MigrationNotice.tsx) and the email (lib/email/v1-migration.ts)
@@ -39,10 +42,20 @@ export interface V1MigrationNoticeUser {
   v1NoticeDismissedAt: Date | string | null;
   /**
    * WHEN this account was granted the creator trial. Null = never granted.
-   * Together with `migratedFromV1At` this is the ONLY discriminator: migrated
-   * and granted = trial cohort; migrated and not granted = payer cohort.
+   * Used only after a live subscription has been ruled out: migrated + granted
+   * + not paying = trial cohort; migrated + not granted = payer cohort.
    */
   creatorTrialGrantedAt: Date | string | null;
+  /**
+   * Live Stripe (or sentinel) subscription id. Server/email only — the profile
+   * route never puts the raw id on the wire. Any truthy value = payer.
+   */
+  stripeSubscriptionId?: string | null;
+  /**
+   * Client-safe stand-in for a live subscription. Profile ships this BOOLEAN
+   * instead of the id. `true` = payer, same as a truthy `stripeSubscriptionId`.
+   */
+  hasPaidSubscription?: boolean;
 }
 
 /** Prisma `select` for the three marker columns. Reused by every reader. */
@@ -81,13 +94,25 @@ export const V1_MIGRATION_EMAIL_SWEEP_WHERE = {
 export type V1MigrationCohort = "trial" | "payer";
 
 /**
- * Migrated + granted = trial. Migrated + not granted = payer.
+ * A live subscription (or the client-safe boolean) means they are paying NOW.
+ * Same truthiness test `isLegacyPayer` / `needsTrialDecision` use.
+ */
+export function isV1MigrationPayer(
+  user: Pick<V1MigrationNoticeUser, "stripeSubscriptionId" | "hasPaidSubscription">,
+): boolean {
+  return Boolean(user.stripeSubscriptionId) || user.hasPaidSubscription === true;
+}
+
+/**
+ * Live subscription = payer, even if a leftover grant stamp exists.
+ * Else migrated + granted = trial. Migrated + not granted = payer.
  * Never inspects `plan`.
  */
 export function v1MigrationCohort(
   user: V1MigrationNoticeUser,
 ): V1MigrationCohort | null {
   if (!isMigratedFromV1(user)) return null;
+  if (isV1MigrationPayer(user)) return "payer";
   return user.creatorTrialGrantedAt != null ? "trial" : "payer";
 }
 

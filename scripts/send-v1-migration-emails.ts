@@ -92,6 +92,7 @@ export async function sweepV1MigrationEmails(
       migratedFromV1At: true,
       v1NoticeDismissedAt: true,
       creatorTrialGrantedAt: true,
+      stripeSubscriptionId: true,
     },
     orderBy: { migratedFromV1At: "asc" },
   });
@@ -131,6 +132,7 @@ export async function sweepV1MigrationEmails(
       migratedFromV1At: user.migratedFromV1At,
       v1NoticeDismissedAt: user.v1NoticeDismissedAt,
       creatorTrialGrantedAt: user.creatorTrialGrantedAt,
+      stripeSubscriptionId: user.stripeSubscriptionId,
     });
     if (!queued) {
       // Unreachable given the query, and cheap to keep honest if the query

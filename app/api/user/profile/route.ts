@@ -324,6 +324,12 @@ export async function GET() {
      * button whose only outcome is an error toast. A BOOLEAN, never the id.
      */
     hasBillingAccount: Boolean(stripeCustomerId),
+    /**
+     * Live paid subscription? BOOLEAN, never the id. The V1 notice cohort
+     * needs this so a later-payer (grant stamp + live sub) gets the payer
+     * deck. The raw `stripeSubscriptionId` stays stripped above.
+     */
+    hasPaidSubscription: Boolean(_sub),
     image: user.image
       ? user.image.startsWith("http") ? user.image : `/api/user/avatar?v=${Date.now()}`
       : null,

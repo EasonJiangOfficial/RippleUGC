@@ -21,9 +21,11 @@
  *   (1) THE GRANT — only for rows `decideCreatorTrialGrant` approved (rare:
  *       effective FREE). trialEndsAt + creatorTrialGrantedAt, CAS on the grant.
  *   (2) THE TRIAL FLAG — every NON-PAYING candidate who was not just granted.
- *       creatorTrialGrantedAt = now, CAS on itself. Does NOT rewrite trialEndsAt.
- *       This is what makes `v1MigrationCohort` return "trial" so the loss-and-
- *       trial deck (`v1MigrationCopyFor`) is the one they see.
+ *       creatorTrialGrantedAt = now, CAS on itself. Does NOT rewrite an existing
+ *       trialEndsAt. If trialEndsAt is null, stamps it to `now` as a MARKER
+ *       (not now+7d). `isTrialFunded` still keys on that column; without it the
+ *       trial copy would promise 5 videos the gate does not give. `now` is not
+ *       a countdown: nothing compares it to the clock to lock anyone out.
  *   (3) THE COHORT MARKER — EVERY candidate, granted / flagged / paying.
  *       migratedFromV1At = now, CAS on itself.
  *
@@ -83,6 +85,7 @@ import {
   type CreatorTrialGrantDecision,
   type CreatorTrialGrantUser,
 } from "@/lib/plan/creator-trial-grant";
+import { isV1MigrationPayer } from "@/lib/plan/v1-migration-notice";
 
 /** "pre-V2 user" for this migration — see the module header. */
 export const PRE_V2_TRIAL_MIGRATION_PLANS = ["PRO", "MAX"] as const;
@@ -99,7 +102,7 @@ export interface MigrationCandidate extends CreatorTrialGrantUser {
  * uses. These rows get the payer deck, so they must NOT receive the trial flag.
  */
 export function isLegacyPayer(user: Pick<MigrationCandidate, "stripeSubscriptionId">): boolean {
-  return Boolean(user.stripeSubscriptionId);
+  return isV1MigrationPayer(user);
 }
 
 /** The minimal Prisma surface this script touches — swappable for a test fake. */
@@ -217,11 +220,20 @@ export async function runTrialMigration(
     } else if (!isLegacyPayer(row.candidate)) {
       // ─── (2) THE TRIAL FLAG — non-payers keep their existing trialEndsAt ──
       // CAS on the grant column. A concurrent grant (or a prior run) makes
-      // this a no-op. Does not touch trialEndsAt: the clock is gone.
-      const flag = await db.user.updateMany({
-        where: { id: row.candidate.id, creatorTrialGrantedAt: null },
-        data: { creatorTrialGrantedAt: now },
-      });
+      // this a no-op. An existing date is left alone. A NULL date is stamped
+      // to `now` so `isTrialFunded` sees a trial marker. Not now+7d: that
+      // would re-arm a window. Paid fields are not in this write.
+      const flag = await db.user.updateMany(
+        row.candidate.trialEndsAt == null
+          ? {
+              where: { id: row.candidate.id, creatorTrialGrantedAt: null },
+              data: { creatorTrialGrantedAt: now, trialEndsAt: now },
+            }
+          : {
+              where: { id: row.candidate.id, creatorTrialGrantedAt: null },
+              data: { creatorTrialGrantedAt: now },
+            },
+      );
       if (flag.count === 1) flagged++;
     }
 

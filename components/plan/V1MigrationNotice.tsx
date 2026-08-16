@@ -177,6 +177,7 @@ export function V1MigrationNotice() {
           migratedFromV1At: data.migratedFromV1At ?? null,
           v1NoticeDismissedAt: data.v1NoticeDismissedAt ?? null,
           creatorTrialGrantedAt: data.creatorTrialGrantedAt ?? null,
+          hasPaidSubscription: data.hasPaidSubscription === true,
         });
       })
       .catch(() => {

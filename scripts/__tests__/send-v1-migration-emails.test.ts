@@ -59,6 +59,20 @@ describe("v1MigrationSweepNotice — who gets which notice", () => {
     });
   });
 
+  it("gives the payer deck to a granted row that later subscribed", () => {
+    expect(
+      v1MigrationSweepNotice({
+        migratedFromV1At: MIGRATED,
+        v1NoticeDismissedAt: null,
+        creatorTrialGrantedAt: GRANTED,
+        stripeSubscriptionId: "sub_after_trial",
+      }),
+    ).toEqual({
+      cohort: "payer",
+      subject: V1_MIGRATION_PAYER_COPY.subject,
+    });
+  });
+
   it("gives nothing to a native V2 row", () => {
     expect(
       v1MigrationSweepNotice({
@@ -141,5 +155,26 @@ describe("sweepV1MigrationEmails — both cohorts, the right notice", () => {
     expect(mockEnqueue).toHaveBeenCalledTimes(2);
     expect(mockEnqueue.mock.calls[0][0].creatorTrialGrantedAt).toEqual(GRANTED);
     expect(mockEnqueue.mock.calls[1][0].creatorTrialGrantedAt).toBeNull();
+  });
+
+  it("send passes stripeSubscriptionId so a later-payer gets the payer deck", async () => {
+    mockFindMany.mockResolvedValue([
+      {
+        id: "later",
+        email: "later@example.com",
+        migratedFromV1At: MIGRATED,
+        v1NoticeDismissedAt: null,
+        creatorTrialGrantedAt: GRANTED,
+        stripeSubscriptionId: "sub_after_trial",
+      },
+    ]);
+
+    const result = await sweepV1MigrationEmails(true);
+
+    expect(result.trial).toBe(0);
+    expect(result.payer).toBe(1);
+    expect(mockEnqueue.mock.calls[0][0].stripeSubscriptionId).toBe(
+      "sub_after_trial",
+    );
   });
 });
