@@ -27,15 +27,18 @@ vi.mock("@/lib/admin-auth", () => ({
 // it, and with WHOSE id.
 const driver = vi.hoisted(() => ({
   connect: vi.fn(),
+  attachPartner: vi.fn(),
   detach: vi.fn(),
   resolveMode: vi.fn(),
   list: vi.fn(),
 }));
 vi.mock("@/lib/connected-account/admin-connect", () => ({
   adminConnectAccountToCampaign: (...a: unknown[]) => driver.connect(...a),
+  adminAttachPartnerHandle: (...a: unknown[]) => driver.attachPartner(...a),
   adminDetachAccountFromCampaign: (...a: unknown[]) => driver.detach(...a),
   resolveCampaignConnectMode: (...a: unknown[]) => driver.resolveMode(...a),
   listAdminConnections: (...a: unknown[]) => driver.list(...a),
+  PARTNER_HANDLE_PLATFORMS: ["INSTAGRAM", "TIKTOK", "YOUTUBE", "FACEBOOK"],
 }));
 
 // GET now also loads campaign identity + the owner's connected accounts via a
@@ -85,6 +88,11 @@ beforeEach(() => {
     attributionId: "aac_1",
   });
   driver.detach.mockResolvedValue({ ok: true });
+  driver.attachPartner.mockResolvedValue({
+    ok: true,
+    account: { id: "a2", platform: "INSTAGRAM", username: "jamie", campaignId: "c1" },
+    attributionId: "aac_p",
+  });
   prismaMock.campaignFindUnique.mockResolvedValue({
     id: "c1",
     name: "Summer push",
@@ -159,6 +167,67 @@ describe("refusals map to statuses that mean something", () => {
     expect(res.status).toBe(400);
     expect(driver.connect).not.toHaveBeenCalled();
   });
+
+  it("⛔ an extra key on the existing-account body is a 400 (strict)", async () => {
+    const res = await POST(post({ accountId: "a1", password: "hunter2" }), params("c1"));
+    expect(res.status).toBe(400);
+    expect(driver.connect).not.toHaveBeenCalled();
+  });
+});
+
+describe("POST partner handle", () => {
+  const handleBody = {
+    platform: "INSTAGRAM",
+    handle: "jamie",
+    handleConfirm: "jamie",
+    note: "onboarding call",
+  };
+
+  it("forwards the REAL admin id and typed confirmation to the partner driver", async () => {
+    requireAdminMock.mockResolvedValue({ userId: "real_admin", error: null });
+    const res = await POST(post(handleBody), params("c1"));
+    expect(res.status).toBe(200);
+    expect(driver.attachPartner).toHaveBeenCalledWith({
+      adminUserId: "real_admin",
+      campaignId: "c1",
+      platform: "INSTAGRAM",
+      handle: "jamie",
+      handleConfirm: "jamie",
+      note: "onboarding call",
+    });
+    expect(driver.connect).not.toHaveBeenCalled();
+  });
+
+  it("⛔ a password extra key is a 400 and never reaches either driver", async () => {
+    const res = await POST(
+      post({ ...handleBody, password: "hunter2" }),
+      params("c1"),
+    );
+    expect(res.status).toBe(400);
+    expect(driver.attachPartner).not.toHaveBeenCalled();
+    expect(driver.connect).not.toHaveBeenCalled();
+  });
+
+  it("⛔ accountId + handle together is a 400", async () => {
+    const res = await POST(post({ ...handleBody, accountId: "a1" }), params("c1"));
+    expect(res.status).toBe(400);
+    expect(driver.attachPartner).not.toHaveBeenCalled();
+    expect(driver.connect).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["HANDLE_CONFIRM_MISMATCH", 400],
+    ["INVALID_HANDLE", 400],
+    ["INVALID_PLATFORM", 400],
+    ["NOT_BOOSTED", 409],
+    ["PLATFORM_SLOT_TAKEN", 409],
+    ["HANDLE_ON_ANOTHER_CAMPAIGN", 409],
+  ])("%s → %i", async (reason, status) => {
+    driver.attachPartner.mockResolvedValue({ ok: false, reason, message: "nope" });
+    const res = await POST(post(handleBody), params("c1"));
+    expect(res.status).toBe(status);
+    expect((await res.json()).reason).toBe(reason);
+  });
 });
 
 describe("GET surfaces a STALE admin connection instead of hiding it", () => {
@@ -219,18 +288,21 @@ describe("GET surfaces a STALE admin connection instead of hiding it", () => {
 describe("GET also surfaces campaign identity + the owner's accounts, for the attach picker", () => {
   it("returns campaignName and creatorAccounts from a PLAIN query — independent of the driver mock", async () => {
     prismaMock.accountFindMany.mockResolvedValue([
-      { id: "a1", platform: "INSTAGRAM", username: "x", disconnectedAt: null, campaignId: "c1" },
-      { id: "a2", platform: "TIKTOK", username: "y", disconnectedAt: null, campaignId: null },
+      { id: "a1", platform: "INSTAGRAM", username: "x", provider: "META_DIRECT", disconnectedAt: null, campaignId: "c1" },
+      { id: "a2", platform: "TIKTOK", username: "y", provider: "PARTNER", disconnectedAt: null, campaignId: null },
     ]);
     const body = await (await GET(undefined as never, params("c1"))).json();
     expect(body.campaignName).toBe("Summer push");
     expect(body.creatorAccounts).toEqual([
-      { id: "a1", platform: "INSTAGRAM", username: "x", disconnectedAt: null, campaignId: "c1" },
-      { id: "a2", platform: "TIKTOK", username: "y", disconnectedAt: null, campaignId: null },
+      { id: "a1", platform: "INSTAGRAM", username: "x", provider: "META_DIRECT", disconnectedAt: null, campaignId: "c1" },
+      { id: "a2", platform: "TIKTOK", username: "y", provider: "PARTNER", disconnectedAt: null, campaignId: null },
     ]);
     // Scoped to the CAMPAIGN OWNER, not the acting admin.
     expect(prismaMock.accountFindMany).toHaveBeenCalledWith(
-      expect.objectContaining({ where: { userId: "creator_1", disconnectedAt: null } }),
+      expect.objectContaining({
+        where: { userId: "creator_1", disconnectedAt: null },
+        select: expect.objectContaining({ provider: true }),
+      }),
     );
   });
 

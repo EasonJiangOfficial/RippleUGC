@@ -40,6 +40,17 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { AlertTriangle, Link2, RefreshCw, Unlink } from "lucide-react";
 import { Card } from "@/components/shadcn/card";
+import {
+  PARTNER_HANDLE_PLATFORMS,
+  PARTNER_PROVIDER,
+} from "@/lib/connected-account/admin-connect";
+
+const PARTNER_PLATFORM_LABEL: Record<(typeof PARTNER_HANDLE_PLATFORMS)[number], string> = {
+  INSTAGRAM: "Instagram",
+  TIKTOK: "TikTok",
+  YOUTUBE: "YouTube",
+  FACEBOOK: "Facebook",
+};
 
 interface BoostedCampaignListItem {
   id: string;
@@ -64,6 +75,7 @@ interface CreatorAccountRow {
   id: string;
   platform: string;
   username: string;
+  provider?: string;
   disconnectedAt: string | null;
   campaignId: string | null;
 }
@@ -149,7 +161,11 @@ export default function AdminBoostedAccountsTab() {
   }, [selectedCampaignId, loadDetail]);
 
   // ── Attach ──────────────────────────────────────────────────────────────
+  const [attachMode, setAttachMode] = useState<"existing" | "partner-handle">("existing");
   const [attachAccountId, setAttachAccountId] = useState("");
+  const [partnerPlatform, setPartnerPlatform] = useState("");
+  const [partnerHandle, setPartnerHandle] = useState("");
+  const [partnerHandleConfirm, setPartnerHandleConfirm] = useState("");
   const [attachNote, setAttachNote] = useState("");
   const [attaching, setAttaching] = useState(false);
   // Server-authored message, one distinct string per refusal reason
@@ -160,8 +176,23 @@ export default function AdminBoostedAccountsTab() {
   // "attach failed".
   const [attachMsg, setAttachMsg] = useState<{ text: string; ok: boolean } | null>(null);
 
+  const selectedOwnerLabel = useMemo(
+    () => campaigns.find((c) => c.id === selectedCampaignId)?.ownerLabel ?? null,
+    [campaigns, selectedCampaignId],
+  );
+
+  const handleMatchesConfirm =
+    partnerHandle.trim().replace(/^@+/, "") ===
+    partnerHandleConfirm.trim().replace(/^@+/, "");
+
   const handleAttach = useCallback(async () => {
-    if (!selectedCampaignId || !attachAccountId || attaching) return;
+    if (!selectedCampaignId || attaching) return;
+    const isPartner = attachMode === "partner-handle";
+    if (isPartner) {
+      if (!partnerPlatform || !partnerHandle || !handleMatchesConfirm) return;
+    } else if (!attachAccountId) {
+      return;
+    }
     setAttaching(true);
     setAttachMsg(null);
     try {
@@ -170,10 +201,19 @@ export default function AdminBoostedAccountsTab() {
         {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            accountId: attachAccountId,
-            note: attachNote.trim() === "" ? undefined : attachNote.trim(),
-          }),
+          body: JSON.stringify(
+            isPartner
+              ? {
+                  platform: partnerPlatform,
+                  handle: partnerHandle.trim(),
+                  handleConfirm: partnerHandleConfirm.trim(),
+                  note: attachNote.trim() === "" ? undefined : attachNote.trim(),
+                }
+              : {
+                  accountId: attachAccountId,
+                  note: attachNote.trim() === "" ? undefined : attachNote.trim(),
+                },
+          ),
         },
       );
       const body = (await res.json().catch(() => null)) as
@@ -189,6 +229,9 @@ export default function AdminBoostedAccountsTab() {
         ok: true,
       });
       setAttachAccountId("");
+      setPartnerPlatform("");
+      setPartnerHandle("");
+      setPartnerHandleConfirm("");
       setAttachNote("");
       await loadDetail(selectedCampaignId);
     } catch (err) {
@@ -203,7 +246,18 @@ export default function AdminBoostedAccountsTab() {
     } finally {
       setAttaching(false);
     }
-  }, [selectedCampaignId, attachAccountId, attachNote, attaching, loadDetail]);
+  }, [
+    selectedCampaignId,
+    attachMode,
+    attachAccountId,
+    partnerPlatform,
+    partnerHandle,
+    partnerHandleConfirm,
+    handleMatchesConfirm,
+    attachNote,
+    attaching,
+    loadDetail,
+  ]);
 
   // ── Detach ──────────────────────────────────────────────────────────────
   const [detachingAccountId, setDetachingAccountId] = useState<string | null>(null);
@@ -412,45 +466,131 @@ export default function AdminBoostedAccountsTab() {
                       : "Disabled: this campaign is not boosted, so its accounts are the creator's to connect."}
                   </p>
                 )}
+                <div className="mb-2 min-w-[220px] max-w-sm">
+                  <select
+                    aria-label="How to attach"
+                    value={attachMode}
+                    onChange={(e) =>
+                      setAttachMode(e.target.value === "partner-handle" ? "partner-handle" : "existing")
+                    }
+                    disabled={!canAttach}
+                    className={inputCls("disabled:opacity-40")}
+                  >
+                    <option value="existing">Attach an existing account</option>
+                    <option value="partner-handle">Add a handle the partner manages</option>
+                  </select>
+                </div>
+                {attachMode === "partner-handle" && selectedOwnerLabel && (
+                  <p className="mb-2 text-[11px] text-themed-muted">
+                    Linking for <span className="font-medium text-themed">{selectedOwnerLabel}</span>
+                    . Type the public handle twice — capitals must match. Never
+                    a password — the login handover happens on the call.
+                  </p>
+                )}
                 <div className="flex flex-wrap items-end gap-2">
-                  <div className="min-w-[220px] flex-1">
-                    <select
-                      aria-label="Account to attach"
-                      value={attachAccountId}
-                      onChange={(e) => setAttachAccountId(e.target.value)}
-                      disabled={!canAttach}
-                      className={inputCls("disabled:opacity-40")}
-                    >
-                      <option value="">
-                        {attachableAccounts.length === 0
-                          ? "No other live accounts on this creator"
-                          : "Select an account…"}
-                      </option>
-                      {attachableAccounts.map((a) => (
-                        <option key={a.id} value={a.id}>
-                          {a.platform} · @{a.username}
-                          {a.campaignId ? " (currently on another campaign)" : ""}
+                  {attachMode === "existing" ? (
+                    <div className="min-w-[220px] flex-1">
+                      <select
+                        aria-label="Account to attach"
+                        value={attachAccountId}
+                        onChange={(e) => setAttachAccountId(e.target.value)}
+                        disabled={!canAttach}
+                        className={inputCls("disabled:opacity-40")}
+                      >
+                        <option value="">
+                          {attachableAccounts.length === 0
+                            ? "No other live accounts on this creator"
+                            : "Select an account…"}
                         </option>
-                      ))}
-                    </select>
-                  </div>
+                        {attachableAccounts.map((a) => (
+                          <option key={a.id} value={a.id}>
+                          {a.platform} · @{a.username}
+                          {a.provider === PARTNER_PROVIDER ? " · partner" : ""}
+                          {a.campaignId ? " (currently on another campaign)" : ""}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  ) : (
+                    <>
+                      <div className="min-w-[140px]">
+                        <select
+                          aria-label="Platform"
+                          value={partnerPlatform}
+                          onChange={(e) => setPartnerPlatform(e.target.value)}
+                          disabled={!canAttach}
+                          className={inputCls("disabled:opacity-40")}
+                        >
+                          <option value="">Platform…</option>
+                          {PARTNER_HANDLE_PLATFORMS.map((p) => (
+                            <option key={p} value={p}>
+                              {PARTNER_PLATFORM_LABEL[p]}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <div className="min-w-[140px] flex-1">
+                        <input
+                          aria-label="Handle the partner manages"
+                          value={partnerHandle}
+                          onChange={(e) => setPartnerHandle(e.target.value)}
+                          placeholder="Handle (no @)"
+                          autoComplete="off"
+                          disabled={!canAttach}
+                          className={inputCls("disabled:opacity-40")}
+                        />
+                      </div>
+                      <div className="min-w-[140px] flex-1">
+                        <input
+                          aria-label="Type the handle again to confirm"
+                          value={partnerHandleConfirm}
+                          onChange={(e) => setPartnerHandleConfirm(e.target.value)}
+                          placeholder="Type the handle again"
+                          autoComplete="off"
+                          disabled={!canAttach}
+                          className={inputCls("disabled:opacity-40")}
+                        />
+                      </div>
+                    </>
+                  )}
                   <div className="min-w-[160px] flex-1">
                     <input
                       value={attachNote}
                       onChange={(e) => setAttachNote(e.target.value)}
-                      placeholder="Note (optional): which device, etc."
+                      placeholder="Note (optional): which call — never a password"
                       disabled={!canAttach}
                       className={inputCls("disabled:opacity-40")}
                     />
                   </div>
                   <button
                     onClick={() => void handleAttach()}
-                    disabled={!canAttach || !attachAccountId || attaching}
+                    disabled={
+                      !canAttach ||
+                      attaching ||
+                      (attachMode === "existing"
+                        ? !attachAccountId
+                        : !partnerPlatform ||
+                          !partnerHandle.trim() ||
+                          !handleMatchesConfirm)
+                    }
                     className="px-3.5 py-1.5 rounded-lg glass-button-primary text-sm font-medium disabled:opacity-40"
                   >
-                    {attaching ? "Attaching…" : "Attach"}
+                    {attaching
+                      ? attachMode === "partner-handle"
+                        ? "Adding…"
+                        : "Attaching…"
+                      : attachMode === "partner-handle"
+                        ? "Add handle"
+                        : "Attach"}
                   </button>
                 </div>
+                {attachMode === "partner-handle" &&
+                  partnerHandleConfirm.length > 0 &&
+                  !handleMatchesConfirm && (
+                    <p className="mt-2 text-xs text-[var(--color-danger)]">
+                      The two handle fields must match exactly, including capitals.
+                    </p>
+                  )}
                 {attachMsg && (
                   <p
                     className={`mt-2 text-xs ${attachMsg.ok ? "text-[var(--color-success)]" : "text-[var(--color-danger)]"}`}
