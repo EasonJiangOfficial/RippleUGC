@@ -107,6 +107,7 @@ import {
   type EffectivePlanUser,
 } from "@/lib/plan";
 import { resolvePremiumRailGate } from "@/lib/plan/premium-rail-gate";
+import { CAMPAIGN_FULFILMENT } from "@/lib/plan/boosted-campaigns";
 import { assertAutoEditingAllowed } from "@/lib/discord/auto-edit-gate";
 import { discordJoinBlocks } from "@/lib/discord/creator-join-gate";
 import { resolveCreatorEditRequestGate } from "@/lib/editor/creator-requests";

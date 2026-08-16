@@ -142,7 +142,7 @@ beforeEach(() => {
 });
 
 describe("⛔ M3 — premium marks on a NORMAL campaign are refused, not downgraded", () => {
-  it("a leftover premiumRail true on a NORMAL campaign is ignored, not stored", async () => {
+  it("400 PREMIUM_REQUIRES_BOOSTED_CAMPAIGN, and nothing is created", async () => {
     const res = await POST(
       req({
         campaignId: NORMAL,
@@ -150,12 +150,13 @@ describe("⛔ M3 — premium marks on a NORMAL campaign are refused, not downgra
       }),
     );
 
-    expect(res.status).toBe(200);
-    expect(mockCreateRow).toHaveBeenCalledTimes(2);
-    const stamps = mockPrisma.scheduledPost.create.mock.calls.map(
-      (c) => (c[0] as { data: { premiumRail?: boolean } }).data.premiumRail,
-    );
-    expect(stamps).toEqual([false, false]);
+    expect(
+      res.status,
+      "the batch door has no boosted gate at all, so twenty rows are stored " +
+        "premiumRail:true and silently downgraded to the free API rail later",
+    ).toBe(400);
+    expect((await res.json()).code).toBe("PREMIUM_REQUIRES_BOOSTED_CAMPAIGN");
+    expect(mockCreateRow).not.toHaveBeenCalled();
   });
 
   it("refuses the WHOLE batch when even one row's own deal is a normal campaign", async () => {
@@ -177,16 +178,14 @@ describe("⛔ M3 — premium marks on a NORMAL campaign are refused, not downgra
     expect(mockCreateRow).not.toHaveBeenCalled();
   });
 
-  it("a leftover premiumRail true with NO campaign stamps the API rail", async () => {
+  it("a premium row with NO campaign at all is refused — nothing backs a boost", async () => {
     const res = await POST(
       req({ items: [item(1, { premiumRail: true })] }),
     );
 
-    expect(res.status).toBe(200);
-    expect(mockCreateRow).toHaveBeenCalledTimes(1);
-    expect(mockPrisma.scheduledPost.create.mock.calls[0][0].data.premiumRail).toBe(
-      false,
-    );
+    expect(res.status).toBe(400);
+    expect((await res.json()).code).toBe("PREMIUM_REQUIRES_BOOSTED_CAMPAIGN");
+    expect(mockCreateRow).not.toHaveBeenCalled();
   });
 
   it("GUARDS THE GUARD — a BOOSTED campaign still plans every premium row", async () => {
