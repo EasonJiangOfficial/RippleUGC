@@ -226,10 +226,11 @@ describe("CreatorWorkspaceHub", () => {
     await waitFor(() => {
       expect(screen.getByTestId("roadmap-next-up")).toBeInTheDocument();
     });
-    // The own-roadmap card is passed alwaysShow (not hidden even though
-    // onboarding is done + the tab renders compact) precisely because this
-    // creator has ≥1 visible community roadmap.
-    expect(screen.getByTestId("onboarding-roadmap")).toHaveTextContent("compact always");
+    // alwaysShow flips only after counts.communityRoadmaps lands — next-up
+    // can mount one paint earlier while counts is still null.
+    await waitFor(() => {
+      expect(screen.getByTestId("onboarding-roadmap")).toHaveTextContent("compact always");
+    });
   });
 
   // Multi-community: "both roadmaps" generalizes to ALL communities the
