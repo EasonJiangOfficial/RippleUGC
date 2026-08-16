@@ -2313,6 +2313,11 @@ const SURFACES: Surface[] = [
       await page.waitForTimeout(400);
     },
   },
+  {
+    slug: "campaign-deactivate-top",
+    path: "/review/harness/campaign-deactivate-top",
+    settleMs: 400,
+  },
 ];
 
 /**
