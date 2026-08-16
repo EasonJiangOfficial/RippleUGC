@@ -57,6 +57,14 @@ describe("student-view read-only wall", () => {
     },
   );
 
+  it("blocks PATCH /api/community/settings while the student-view cookie is present", () => {
+    const res = assertNotImpersonatingMutation(
+      req("PATCH", "/api/community/settings", { studentView: true }),
+    );
+    expect(res).not.toBeNull();
+    expect(res!.status).toBe(403);
+  });
+
   it("blocks the lesson-progress write a previewing owner would trigger by watching a lesson", () => {
     const res = assertNotImpersonatingMutation(
       req("POST", "/api/community/courses/lessons/lesson-1/progress", {

@@ -57,12 +57,14 @@ const tabsProps: {
   communityId?: string;
   opportunitiesEnabled?: boolean;
   courseEnabled?: boolean;
+  membersEnabled?: boolean;
 }[] = [];
 vi.mock("@/components/community/CommunityMemberTabs", () => ({
   CommunityMemberTabs: (props: {
     communityId: string;
     opportunitiesEnabled?: boolean;
     courseEnabled?: boolean;
+    membersEnabled?: boolean;
   }) => {
     tabsProps.push(props);
     return (
@@ -70,6 +72,7 @@ vi.mock("@/components/community/CommunityMemberTabs", () => ({
         data-testid="member-tabs"
         data-opportunities={String(props.opportunitiesEnabled)}
         data-course={String(props.courseEnabled)}
+        data-members={String(props.membersEnabled)}
       />
     );
   },
@@ -110,6 +113,7 @@ function seedOrg(
   // query as brandColors/opportunitiesEnabled — so the ordering guard below
   // covers it for free: a non-member never learns which blocks are hidden.
   hiddenMemberBlocks: string[] = [],
+  showMemberCommunityAnalytics = true,
 ) {
   mocks.prisma.user.findUnique.mockImplementation(
     (args: { select?: Record<string, unknown> }) => {
@@ -118,7 +122,7 @@ function seedOrg(
           brandColors: { primary: "#111111", secondary: "#222222" },
           opportunitiesEnabled,
           hiddenMemberBlocks,
-          showMemberCommunityAnalytics: true,
+          showMemberCommunityAnalytics,
         });
       }
       return Promise.resolve(orgRow);
@@ -284,6 +288,24 @@ describe("member page authorization — a verified member is admitted with the v
     seedMembership(true);
     await renderPage();
     expect(tabsProps.at(-1)?.courseEnabled).toBe(true);
+    expect(tabsProps.at(-1)?.membersEnabled).toBe(true);
+  });
+
+  it("analytics master OFF → CommunityMemberTabs receives membersEnabled=false", async () => {
+    seedSession("member-1");
+    seedOrg({ role: "BRAND", orgType: "COMMUNITY" }, true, [], false);
+    seedMembership(true);
+    await renderPage();
+    expect(tabsProps.at(-1)?.membersEnabled).toBe(false);
+    expect(tabsProps.at(-1)?.courseEnabled).toBe(true);
+  });
+
+  it("nothing hidden → membersEnabled=true (settings default / pre-#1309)", async () => {
+    seedSession("member-1");
+    seedOrg({ role: "BRAND", orgType: "COMMUNITY" }, true, []);
+    seedMembership(true);
+    await renderPage();
+    expect(tabsProps.at(-1)?.membersEnabled).toBe(true);
   });
 
   it("the block columns ride the SAME post-auth query (no extra round trip)", async () => {

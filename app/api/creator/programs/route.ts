@@ -42,7 +42,7 @@ import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { resolveActingUserId } from "@/lib/community/acting-user";
 import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
-import { isMemberBlockHidden } from "@/lib/org/member-blocks";
+import { isMemberBlockHidden, isMembersTabEnabled } from "@/lib/org/member-blocks";
 
 /** How the caller is attached to a program org. */
 export type CreatorProgramRelation = "MEMBER" | "OWNER" | "STAFF";
@@ -70,6 +70,12 @@ export interface CreatorProgramRow {
    * would keep pointing `?tab=todos` at a tab bar that no longer has the tab.
    */
   todosAndWeeklyGoalsEnabled: boolean;
+  /**
+   * Members tab (community analytics). False when the org hid every analytics
+   * payload block — CreatorProgramNav drops the `?tab=members` deep link so
+   * it cannot point at a tab bar that no longer has Members.
+   */
+  membersEnabled: boolean;
   relation: CreatorProgramRelation;
 }
 
@@ -128,6 +134,7 @@ function toRow(org: OrgRow, relation: CreatorProgramRelation): CreatorProgramRow
     // Fail OPEN on a null/absent column (a pre-migration or cached row): the
     // owner's directive is that these tabs default ON.
     todosAndWeeklyGoalsEnabled: org.todosAndWeeklyGoalsEnabled !== false,
+    membersEnabled: isMembersTabEnabled(org),
     relation,
   };
 }

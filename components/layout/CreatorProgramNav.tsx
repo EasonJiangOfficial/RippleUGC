@@ -77,6 +77,9 @@ interface CreatorProgram {
    *  older/cached payload without it must show the tabs, never flash-hide
    *  them. */
   todosAndWeeklyGoalsEnabled?: boolean;
+  /** Members tab (community analytics). Optional + fail-open so an older
+   *  payload without it keeps the existing `?tab=members` deep link. */
+  membersEnabled?: boolean;
   relation: ProgramRelation;
 }
 
@@ -117,6 +120,10 @@ function visibleTabsFor(program: CreatorProgram): ProgramTab[] {
     // would keep deep-linking `?tab=course` at a tab bar that no longer has the
     // tab — the same dead-link the temporary hide above had to fix.
     if (t.tab === "course") return program.courseEnabled !== false;
+    // Same fail-open as courseEnabled: an older/cached payload without the
+    // field must keep the Members deep link. The live /api/creator/programs
+    // always sends the resolved boolean.
+    if (t.tab === "members") return program.membersEnabled !== false;
     return true;
   });
 }

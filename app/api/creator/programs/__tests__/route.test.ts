@@ -161,6 +161,7 @@ describe("GET /api/creator/programs — memberships (relation: MEMBER)", () => {
         // absent value, so both rows report true — which is also the requested
         // default ("by default it should be on").
         todosAndWeeklyGoalsEnabled: true,
+        membersEnabled: true,
         relation: "MEMBER",
       },
       {
@@ -171,6 +172,7 @@ describe("GET /api/creator/programs — memberships (relation: MEMBER)", () => {
         opportunitiesEnabled: true,
         courseEnabled: true,
         todosAndWeeklyGoalsEnabled: true,
+        membersEnabled: true,
         relation: "MEMBER",
       },
     ]);
@@ -243,6 +245,26 @@ describe("GET /api/creator/programs — memberships (relation: MEMBER)", () => {
     expect(serialized.includes("hiddenMemberBlocks")).toBe(false);
     expect(serialized.includes("leaderboard")).toBe(false);
     expect(body.programs[0].courseEnabled).toBe(false);
+  });
+
+  it("reports membersEnabled=false when the analytics master is off", async () => {
+    seedActing();
+    mocks.prisma.brandMembership.findMany.mockResolvedValue([
+      {
+        brand: {
+          id: "community-1",
+          name: "Leader Name",
+          brandName: "Creator Catalyst",
+          orgType: "COMMUNITY",
+          roadmapEnabled: true,
+          opportunitiesEnabled: false,
+          showMemberCommunityAnalytics: false,
+        },
+      },
+    ]);
+    const { programs } = await (await GET()).json();
+    expect(programs[0].membersEnabled).toBe(false);
+    expect(programs[0].courseEnabled).toBe(true);
   });
 
   it("a PAYLOAD-only block never gates the Course deep link", async () => {

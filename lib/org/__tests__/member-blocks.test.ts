@@ -31,6 +31,7 @@ import {
   resolveHiddenMemberBlocks,
   normalizeHiddenMemberBlocks,
   isMemberBlockHidden,
+  isMembersTabEnabled,
   type MemberBlockKey,
 } from "@/lib/org/member-blocks";
 
@@ -180,6 +181,28 @@ describe("resolveHiddenMemberBlocks — the ONE precedence rule", () => {
       }).size,
     ).toBe(0);
     expect(resolveHiddenMemberBlocks({ hiddenMemberBlocks: null }).size).toBe(0);
+  });
+
+  it("isMembersTabEnabled is true when any analytics block is still shown", () => {
+    expect(isMembersTabEnabled({})).toBe(true);
+    expect(isMembersTabEnabled({ hiddenMemberBlocks: ["course"] })).toBe(true);
+    expect(isMembersTabEnabled({ hiddenMemberBlocks: ["leaderboard"] })).toBe(
+      true,
+    );
+  });
+
+  it("isMembersTabEnabled is false when the analytics master is off", () => {
+    expect(
+      isMembersTabEnabled({ showMemberCommunityAnalytics: false }),
+    ).toBe(false);
+  });
+
+  it("isMembersTabEnabled is false when every analytics key is hidden", () => {
+    expect(
+      isMembersTabEnabled({
+        hiddenMemberBlocks: [...ANALYTICS_MASTER_BLOCK_KEYS],
+      }),
+    ).toBe(false);
   });
 
   it("isMemberBlockHidden agrees with the resolver for every key", () => {

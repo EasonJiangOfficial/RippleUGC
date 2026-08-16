@@ -445,6 +445,13 @@ describe("PATCH /api/community/settings — member-dashboard visibility toggles 
     expect(res.status).toBe(403);
     expect(mocks.prisma.user.update).not.toHaveBeenCalled();
   });
+
+  it("a student (non-leader) cannot PATCH hiddenMemberBlocks — 403, row untouched", async () => {
+    seedUnauthorized();
+    const res = await PATCH(patchReq({ hiddenMemberBlocks: ["course"] }));
+    expect(res.status).toBe(403);
+    expect(mocks.prisma.user.update).not.toHaveBeenCalled();
+  });
 });
 
 describe("community settings — opportunitiesEnabled master toggle (COMMUNITY-only, codex #17)", () => {

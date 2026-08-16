@@ -27,7 +27,7 @@ import { COMMUNITY_ORG_TYPE } from "@/lib/community/gating";
 import { parseBrandThemeColors } from "@/lib/brand-theme";
 import { BrandThemeStyle } from "@/components/brand/BrandThemeStyle";
 import { CommunityMemberTabs } from "@/components/community/CommunityMemberTabs";
-import { isMemberBlockHidden } from "@/lib/org/member-blocks";
+import { isMemberBlockHidden, isMembersTabEnabled } from "@/lib/org/member-blocks";
 
 interface PageProps {
   params: Promise<{ communityId: string }>;
@@ -150,6 +150,11 @@ export default async function CommunityMemberViewPage({ params }: PageProps) {
     communityFields ?? {},
     "course",
   );
+  // Members tab: any analytics payload block still visible. Fail CLOSED on a
+  // missing row (`?? {}` → nothing shown for analytics) would invent a hide;
+  // `isMembersTabEnabled({})` is true (nothing hidden → tab on), matching
+  // the settings default and the pre-#1309 Members tab.
+  const membersEnabled = isMembersTabEnabled(communityFields ?? {});
   // To-Dos + Weekly Goals MASTER toggle. Fail OPEN (`?? true`), matching
   // roadmapEnabled: the owner's directive is that these default ON, so a read
   // that returns nothing must never invent a hide. Dropping the two tabs here
@@ -170,6 +175,7 @@ export default async function CommunityMemberViewPage({ params }: PageProps) {
           roadmapEnabled={roadmapEnabled}
           courseEnabled={courseEnabled}
           todosAndWeeklyGoalsEnabled={todosAndWeeklyGoalsEnabled}
+          membersEnabled={membersEnabled}
         />
       </Suspense>
     </div>

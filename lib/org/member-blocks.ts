@@ -265,3 +265,27 @@ export function isMemberBlockHidden(
 ): boolean {
   return resolveHiddenMemberBlocks(org).has(key);
 }
+
+/**
+ * True when the student Members tab should exist for this org.
+ *
+ * That tab is the host for the five analytics payload blocks (hero / trends /
+ * content / leaderboard / ownStats). It is dropped only when EVERY one of
+ * those blocks is hidden — the legacy `showMemberCommunityAnalytics=false`
+ * master, or all five keys in `hiddenMemberBlocks`. Course is a separate tab
+ * and is not part of this decision.
+ *
+ * #1309 hardcoded the tab away, which made Settings → Member blocks /
+ * "Show community analytics to members" a control that controlled nothing
+ * on the student surface. This is the ONE predicate the SSR page and
+ * `/api/creator/programs` share so those toggles can show AND hide again.
+ */
+export function isMembersTabEnabled(
+  org: MemberBlockVisibilitySource,
+): boolean {
+  const hidden = resolveHiddenMemberBlocks(org);
+  for (const key of ANALYTICS_MASTER_BLOCK_KEYS) {
+    if (!hidden.has(key)) return true;
+  }
+  return false;
+}

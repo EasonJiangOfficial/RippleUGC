@@ -49,6 +49,7 @@ function stubPrograms(
      * requested default).
      */
     todosAndWeeklyGoalsEnabled?: boolean;
+    membersEnabled?: boolean;
   }>,
 ) {
   const rows = programs.map((p) => ({ relation: "MEMBER", ...p }));
@@ -232,6 +233,24 @@ describe("CreatorProgramNav · community programs", () => {
 
     await screen.findByText("Creator Catalyst");
     expect(screen.queryByRole("link", { name: /opportunities/i })).toBeNull();
+  });
+
+  it("omits the Members tab when the org hid community analytics (membersEnabled=false)", async () => {
+    stubPrograms([
+      {
+        id: "community-1",
+        name: "Creator Catalyst",
+        orgType: "COMMUNITY",
+        roadmapEnabled: true,
+        opportunitiesEnabled: true,
+        membersEnabled: false,
+      },
+    ]);
+    render(<CreatorProgramNav />);
+
+    await screen.findByText("Creator Catalyst");
+    expect(screen.queryByRole("link", { name: /members/i })).toBeNull();
+    expect(screen.getByRole("link", { name: /course/i })).toBeTruthy();
   });
 
   it("omits the Course tab when the org hid the Course member BLOCK", async () => {

@@ -1,17 +1,18 @@
 "use client";
 
 /**
- * Tabs for the member-facing community view: Course (video lessons, with the
- * library resources attached to each lesson), Roadmap (the checklist),
- * Opportunities, To-Dos and Weekly Goals. Course/Roadmap render their own empty
- * states when the community hasn't published them.
+ * Tabs for the member-facing community view: Members (community analytics,
+ * gated), Course (video lessons, with the library resources attached to each
+ * lesson), Roadmap (the checklist), Opportunities, To-Dos and Weekly Goals.
+ * Course/Roadmap render their own empty states when the community hasn't
+ * published them.
  *
- * NO COMMUNITY STATS (owner, 2026-08-14: "student view can we remove where they
- * can see all community stats"). The "Members" tab — the community-wide
- * leaderboard, the hero KPI row, the trend/platform charts and the viewer's own
- * standing — is GONE from the member shell. This is the one tab that never had
- * a visibility gate, which is exactly why an owner could not turn it off from
- * Settings. Leaders and managers are untouched: their community stats live on
+ * Members is the host for community-wide stats (leaderboard, hero KPIs, trend/
+ * platform charts, own standing). #1309 hardcoded it away, which made
+ * Settings → Member blocks / "Show community analytics to members" a dead
+ * control on the student surface. The tab is back, gated by `membersEnabled`
+ * (resolved SSR from those same settings through `isMembersTabEnabled`).
+ * Leaders and managers are untouched: their community stats live on
  * /community/dashboard and /community/leaderboard, neither of which renders
  * through this component.
  *
@@ -21,7 +22,8 @@
  */
 import { useEffect, useState } from "react";
 import { useSearchParams } from "next/navigation";
-import { GraduationCap, Map as MapIcon, ListChecks, Target, Handshake } from "lucide-react";
+import { Users, GraduationCap, Map as MapIcon, ListChecks, Target, Handshake } from "lucide-react";
+import { MemberLeaderboardClient } from "@/app/community-view/[communityId]/MemberLeaderboardClient";
 import { MemberCourseView } from "./MemberCourseView";
 import { MemberRoadmapView } from "./MemberRoadmapView";
 import { MemberOpportunitiesView } from "./MemberOpportunitiesView";
@@ -34,10 +36,17 @@ import { isTodosAndWeeklyGoalsTabHidden } from "@/lib/org/todos-weekly-goals";
 // and To-Dos when enabled. The Roadmap tab is only present when the org-level
 // Roadmap MASTER toggle (User.roadmapEnabled) is on. To-Dos + Weekly Goals are
 // present unless the org switched off their own MASTER toggle
-// (User.todosAndWeeklyGoalsEnabled, see visibleTabs below); every other tab is
-// always present.
-type Tab = "course" | "roadmap" | "opportunities" | "todos" | "weekly-goals";
+// (User.todosAndWeeklyGoalsEnabled, see visibleTabs below). Members is present
+// only when the org's analytics blocks are not all hidden.
+type Tab =
+  | "members"
+  | "course"
+  | "roadmap"
+  | "opportunities"
+  | "todos"
+  | "weekly-goals";
 const ALL_TABS: { id: Tab; label: string; Icon: typeof GraduationCap }[] = [
+  { id: "members", label: "Members", Icon: Users },
   { id: "course", label: "Course", Icon: GraduationCap },
   { id: "roadmap", label: "Roadmap", Icon: MapIcon },
   { id: "opportunities", label: "Opportunities", Icon: Handshake },
@@ -55,6 +64,9 @@ const ALL_TABS: { id: Tab; label: string; Icon: typeof GraduationCap }[] = [
  * the FIRST visible tab with no special case:
  *  - Opportunities → the org's opportunitiesEnabled master toggle.
  *  - Roadmap → the org's roadmapEnabled master toggle.
+ *  - Members → `isMembersTabEnabled` (any analytics payload block still
+ *    visible). Off when the legacy analytics master is off or every analytics
+ *    key is in `hiddenMemberBlocks`.
  *  - Course → the org's per-block member-visibility list (owner, 2026-08-08:
  *    "allow managers to turn off or on what blocks students see"), resolved SSR
  *    from `User.hiddenMemberBlocks` through the ONE shared list in
@@ -78,6 +90,7 @@ function visibleTabs(
   roadmapEnabled: boolean,
   courseEnabled: boolean,
   todosAndWeeklyGoalsEnabled: boolean,
+  membersEnabled: boolean,
 ) {
   return ALL_TABS.filter((t) => {
     if (isTodosAndWeeklyGoalsTabHidden(t.id, todosAndWeeklyGoalsEnabled)) {
@@ -86,6 +99,7 @@ function visibleTabs(
     if (t.id === "opportunities") return opportunitiesEnabled;
     if (t.id === "roadmap") return roadmapEnabled;
     if (t.id === "course") return courseEnabled;
+    if (t.id === "members") return membersEnabled;
     return true;
   });
 }
@@ -123,6 +137,14 @@ interface CommunityMemberTabsProps {
    *  callers/tests that don't pass it keep the enabled behaviour the owner
    *  asked to be the default. */
   todosAndWeeklyGoalsEnabled?: boolean;
+  /**
+   * Members tab (community analytics). Resolved SSR by the parent page from
+   * `isMembersTabEnabled` (legacy analytics master + per-block list). Defaults
+   * FALSE so existing callers/tests that don't pass it keep the #1309 hide
+   * (Course stays the first visible tab). The live page always passes the
+   * computed value.
+   */
+  membersEnabled?: boolean;
 }
 
 export function CommunityMemberTabs({
@@ -131,18 +153,20 @@ export function CommunityMemberTabs({
   roadmapEnabled = true,
   courseEnabled = true,
   todosAndWeeklyGoalsEnabled = true,
+  membersEnabled = false,
 }: CommunityMemberTabsProps) {
   // Every gate lives in `visibleTabs` (opportunities flag · roadmap master
-  // toggle · course block · the To-Dos/Weekly-Goals master toggle) and each one
-  // DROPS the entry rather than disabling it. That also makes the deep-link
-  // fallback below "just work": an unavailable tab id no longer matches any
-  // entry in `tabs`, so it falls back to the first visible tab like any other
-  // unrecognized tab id — no separate disabled-tab special case needed.
+  // toggle · course block · the To-Dos/Weekly-Goals master toggle · Members
+  // analytics gate) and each one DROPS the entry rather than disabling it.
+  // That also makes the deep-link fallback below "just work": an unavailable
+  // tab id no longer matches any entry in `tabs`, so it falls back to the
+  // first visible tab like any other unrecognized tab id.
   const tabs = visibleTabs(
     opportunitiesEnabled,
     roadmapEnabled,
     courseEnabled,
     todosAndWeeklyGoalsEnabled,
+    membersEnabled,
   );
 
   // Deep-linkable: `?tab=roadmap` opens that tab (e.g. the dashboard "View full
@@ -170,6 +194,7 @@ export function CommunityMemberTabs({
         roadmapEnabled,
         courseEnabled,
         todosAndWeeklyGoalsEnabled,
+        membersEnabled,
       ).some((t) => t.id === requested);
     if (visible) {
       setTab(requested as Tab);
@@ -181,6 +206,7 @@ export function CommunityMemberTabs({
     roadmapEnabled,
     courseEnabled,
     todosAndWeeklyGoalsEnabled,
+    membersEnabled,
   ]);
 
   return (
@@ -208,6 +234,9 @@ export function CommunityMemberTabs({
         <p className="text-sm text-themed-muted">
           Nothing has been shared with members yet.
         </p>
+      )}
+      {tab === "members" && membersEnabled && (
+        <MemberLeaderboardClient communityId={communityId} />
       )}
       {/* `tab` can never BE "course" while the block is off (it is not in
           `tabs`, and a deep-link to it resets to the first visible tab) — the `courseEnabled`
