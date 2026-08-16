@@ -10,7 +10,6 @@
  * shape of test is legitimate here.
  *
  * Fixed 2026-08-15:
- *   - PremiumRailControl.tsx said "1 credit PER PLATFORM" (real: 0.5).
  *   - credit-topup.ts said "PRO's monthly allotment is 100" (real: 90).
  *   - pricing-legacy.ts / stripe.ts said Pro list price "$129" (real: $149).
  */
@@ -25,17 +24,6 @@ import { MONTHLY_LIST_PRICE } from "@/lib/pricing-display";
 function read(relPath: string): string {
   return fs.readFileSync(path.resolve(__dirname, "..", "..", relPath), "utf8");
 }
-
-describe("PremiumRailControl.tsx platformCount comment matches PREMIUM_POST's real rate", () => {
-  it("cites the SAME number RATE_TABLE_V3.PREMIUM_POST actually charges", () => {
-    const rate = creditRateTable().rates.PREMIUM_POST;
-    expect(rate).toBe(0.5); // pin the real (current, v3) rate itself, not just the comment
-    const src = read("components/posts/composer/PremiumRailControl.tsx");
-    expect(src).toMatch(/PREMIUM_POST` now costs 0\.5 credit PER PLATFORM/);
-    // The stale claim must be GONE, not merely superseded elsewhere in the file.
-    expect(src).not.toMatch(/costs 1 credit PER PLATFORM/);
-  });
-});
 
 describe("credit-topup.ts's sizing-rationale comment matches PRO's real monthly allotment", () => {
   it("cites 90 (MONTHLY_CREDIT_ALLOTMENT.PRO), not the stale 100", () => {

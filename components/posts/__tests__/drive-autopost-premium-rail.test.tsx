@@ -255,15 +255,14 @@ describe("Drive auto-post — the folder's rail control", () => {
   it("does not send a leftover normal-rail flag when saving a boosted campaign", async () => {
     await openPanel({ fulfilment: "BOOSTED" });
     const body = await save();
-    expect(body.premiumRail).not.toBe(false);
+    expect(body).not.toHaveProperty("premiumRail");
   });
 
-  it("greys it out on a NORMAL campaign rather than hiding it", async () => {
+  it("is GONE on a NORMAL campaign too — no folder crossover", async () => {
     await openPanel({ fulfilment: "NORMAL" });
-    await waitFor(() => expect(block()).not.toBeNull());
-    // Visible (so the creator learns boosting exists) but not switchable ON.
-    expect(toggle()).toBeDisabled();
-    expect(toggle()).not.toBeChecked();
+    await screen.findByRole("button", { name: /Save Settings/ });
+    expect(block()).toBeNull();
+    expect(toggle()).toBeNull();
   });
 
   it("renders NOTHING on a plan that cannot reach the partner at all", async () => {

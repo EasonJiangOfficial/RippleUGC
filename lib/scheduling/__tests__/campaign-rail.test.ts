@@ -198,15 +198,28 @@ describe("per-post rail-exit is refused on a boosted campaign", () => {
     );
     const parseAt = src.indexOf("premiumRail: requestedPremiumRail");
     const lockAt = src.indexOf("boosted-campaign-rail-locked");
-    const exitAt = src.indexOf("let leftPremiumRail = false");
-    const refundAt = src.indexOf("onPremiumRail: false", exitAt);
     const retargetAt = src.indexOf("onPremiumRail: row.premiumRail");
     expect(parseAt).toBeGreaterThan(-1);
     expect(lockAt).toBeGreaterThan(parseAt);
-    expect(lockAt).toBeLessThan(exitAt);
-    expect(refundAt).toBeGreaterThan(exitAt);
+    expect(src).not.toMatch(/let leftPremiumRail = false/);
+    expect(src).not.toMatch(/leftPremiumRail: true/);
     expect(src).toMatch(/reconcilePremiumPostCharge/);
     expect(retargetAt).toBeGreaterThan(-1);
-    expect(retargetAt).toBeLessThan(exitAt);
+  });
+});
+
+describe("Unit 6 dead crossover files stay gone", () => {
+  it("does not ship the per-post rail control, hook, or gate route", () => {
+    const exists = (rel: string) => {
+      try {
+        readFileSync(fileURLToPath(new URL(`../../../${rel}`, import.meta.url)));
+        return true;
+      } catch {
+        return false;
+      }
+    };
+    expect(exists("components/posts/composer/PremiumRailControl.tsx")).toBe(false);
+    expect(exists("components/posts/composer/use-premium-rail-gate.ts")).toBe(false);
+    expect(exists("app/api/posts/premium-rail/route.ts")).toBe(false);
   });
 });

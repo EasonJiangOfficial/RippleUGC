@@ -28,17 +28,16 @@
  *   `runBatchPost`          — N calls to the REAL single-post route. There is no
  *                             `POST /api/posts/batch-post`, deliberately: see
  *                             lib/planner/batch-post-run.ts.
- *   `evaluateBatchPremium`  — the whole-batch quote. THE bug it exists to
- *                             prevent is a creator with 0.5 credits marking
- *                             twenty rows, passing a ONE-post affordability
- *                             check, and being refused nineteen times after the
- *                             first has already taken their money.
+ *   `evaluateBatchPremium`  — still used by the batch-plan SERVER quote.
+ *                             The client mark that used to call it is gone;
+ *                             a boosted campaign stamps the rail, a normal
+ *                             one does not, and the route 402s if the
+ *                             creator cannot afford the batch.
  *
  * ═══ THREE SCREENS ════════════════════════════════════════════════════════
  *   ① SOURCE   — where are the videos?
- *   ② SCHEDULE — campaign, accounts + advanced settings, when they go out, the
- *                premium mark with ONE total quoted before the button, and a
- *                caption per video.
+ *   ② SCHEDULE — campaign, accounts + advanced settings, when they go out,
+ *                and a caption per video.
  *   ③ RESULTS  — per-item outcome, and a retry for exactly the retryable ones.
  *
  * ⚠️ THE CAP WARNING READS `GET /api/posts/batch-plan`. That endpoint is a
@@ -63,9 +62,6 @@ import {
 } from "@/components/posts/composer/BatchSourceScreen";
 import { BatchResultsScreen } from "@/components/posts/composer/BatchResultsScreen";
 import { PlatformsStep } from "@/components/posts/composer/ComposerPlatformsStep";
-import { PREMIUM_RAIL_DESCRIPTION } from "@/lib/plan/premium-rail";
-import { PREMIUM_RAIL_OPT_IN_DEFAULT } from "@/lib/plan/publish-routing";
-import { usePremiumRailGate } from "@/components/posts/composer/use-premium-rail-gate";
 import { useToast } from "@/lib/toast-context";
 import { uploadVideoFile, isUploadCancelled } from "@/lib/upload/video-upload";
 import { resolveYouTubeTitle } from "@/lib/planner/youtube-title";
@@ -89,8 +85,6 @@ import {
   MAX_BATCH_INTERVAL_HOURS,
   MAX_BATCH_ITEMS,
   MIN_BATCH_INTERVAL_HOURS,
-  batchPremiumLabel,
-  evaluateBatchPremium,
   newBatchRunId,
   retryableRefs,
   spreadSchedule,
@@ -99,7 +93,6 @@ import {
   type BatchSource,
 } from "@/lib/planner/batch-plan";
 import {
-  batchPostPremiumCostNote,
   batchPostSummaryLine,
 } from "@/lib/planner/batch-post";
 import type { BatchRunDeps, BatchRunProgress } from "@/lib/planner/batch-plan-run";
@@ -211,7 +204,6 @@ export function BatchPostPanel({
     Readonly<Record<string, string | null>>
   >({});
   const [hashtags, setHashtags] = useState("");
-  const [premium, setPremium] = useState(PREMIUM_RAIL_OPT_IN_DEFAULT);
   /**
    * "Require approval before publishing" — the creator's own pre-publish hold,
    * for every video in the batch.
@@ -380,43 +372,8 @@ export function BatchPostPanel({
     [youtubeByAccount, items],
   );
 
-  // ── The premium quote, for the WHOLE batch ──────────────────────────────
-  // Fetched lazily on the schedule screen, the screen the control lives on.
-  const { gate } = usePremiumRailGate(screen === "schedule");
-  const premiumCount = premium ? items.length : 0;
-  /**
-   * ⛳ THE PLATFORM COUNT AND THE CAMPAIGN, BOTH REQUIRED (2026-08-15).
-   *
-   * This call used to pass the gate alone and take `evaluateBatchPremium`'s two
-   * defaults. `PREMIUM_POST` is 0.5 credits PER PLATFORM, so 20 items across 3
-   * selected accounts were quoted at 10 credits and charged 30 — a third of the
-   * bill, on the screen the creator commits from. `accountIds` IS that count:
-   * these rows are posted (not planned targetless), so the platforms are chosen
-   * right here and the quote now falls as accounts are de-selected, which is the
-   * whole point of rate table v3.
-   *
-   * `campaignBoosted` was defaulting to `true` — an entitlement defaulted ON.
-   * `every`, not `some`: a batch straddles per-row deals (`dealFor`), and
-   * `POST /api/posts` refuses EACH premium row whose campaign is not boosted, so
-   * quoting a price for a mixed batch would sell rows the server will reject.
-   */
-  const premiumOffer = useMemo(
-    () =>
-      evaluateBatchPremium(
-        gate,
-        premiumCount,
-        accountIds.length,
-        dealsInPlay.every(
-          (id) => campaigns.find((c) => c.id === id)?.fulfilment === "BOOSTED",
-        ),
-      ),
-    [gate, premiumCount, accountIds, dealsInPlay, campaigns],
-  );
-  const costNote = batchPostPremiumCostNote(premiumOffer);
-  const premiumBlocked =
-    premiumOffer.offered && premiumOffer.blocked !== null
-      ? premiumOffer.blocked
-      : null;
+  const premium =
+    campaigns.find((c) => c.id === campaignId)?.fulfilment === "BOOSTED";
 
   // ── The compliance gate, mirrored client-side ───────────────────────────
   // `POST /api/posts` 400s a TikTok target with incomplete settings and a
@@ -771,10 +728,6 @@ export function BatchPostPanel({
       toast.error(settingsGap);
       return;
     }
-    if (premiumBlocked) {
-      toast.error(premiumBlocked.detail);
-      return;
-    }
     const when = new Date(startAt);
     if (Number.isNaN(when.getTime()) || when <= new Date()) {
       toast.error("Pick a start time in the future.");
@@ -812,7 +765,6 @@ export function BatchPostPanel({
     execute,
     hashtagsFor,
     items,
-    premiumBlocked,
     settingsGap,
     startAt,
     times,
@@ -1064,54 +1016,6 @@ export function BatchPostPanel({
               </p>
             )}
 
-            {/* ⛳ THE PREMIUM MARK. Hidden entirely when the rail is not
-                offerable — `resolvePublishRouting` would silently downgrade
-                these posts, so a control here would take a decision that buys
-                nothing. The only thing that differs from one post is the
-                NUMBER, which `evaluateBatchPremium` computes against the batch:
-                a creator holding 0.5 credits marking twenty is refused HERE, once,
-                instead of nineteen times after the first has taken their money. */}
-            {premiumOffer.offered && (
-              <div
-                data-testid="batch-post-premium-block"
-                className="rounded-xl border border-themed p-3"
-              >
-                <label className="flex cursor-pointer items-start gap-3">
-                  <input
-                    type="checkbox"
-                    checked={premium}
-                    onChange={(e) => setPremium(e.target.checked)}
-                    data-testid="batch-post-premium-toggle"
-                    className="mt-0.5 h-4 w-4 shrink-0 cursor-pointer accent-[var(--color-primary)]"
-                  />
-                  <span className="min-w-0">
-                    <span className="block text-sm font-medium text-themed">
-                      {batchPremiumLabel(items.length)}
-                    </span>
-                    <span className="mt-1 block text-control text-themed-muted">
-                      {PREMIUM_RAIL_DESCRIPTION}
-                    </span>
-                    {costNote && (
-                      <span
-                        data-testid="batch-post-premium-cost"
-                        className="mt-1.5 block text-control font-medium text-themed"
-                      >
-                        {costNote}
-                      </span>
-                    )}
-                    {premiumBlocked && (
-                      <span
-                        data-testid="batch-post-premium-blocked"
-                        className="mt-1.5 block text-control text-[var(--color-danger)]"
-                      >
-                        {premiumBlocked.detail}
-                      </span>
-                    )}
-                  </span>
-                </label>
-              </div>
-            )}
-
             {/* NO height cap. A `max-h-72` here clipped the third row mid
                 filename and hid every row after it: macOS overlay scrollbars
                 draw nothing at rest, so `overflow-y-auto` read as a broken
@@ -1199,7 +1103,6 @@ export function BatchPostPanel({
                   items.length === 0 ||
                   accountIds.length === 0 ||
                   settingsGap !== null ||
-                  premiumBlocked !== null ||
                   running
                 }
                 data-batch-post-run=""

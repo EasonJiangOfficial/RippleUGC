@@ -126,7 +126,7 @@ interface Campaign {
   /**
    * ⛳ IS THIS A BOOSTED CAMPAIGN? (owner, 2026-08-12). `/api/campaigns`
    * spreads the raw Prisma row, which already carries `fulfilment` — this
-   * just names it on the wire type. Gates `PremiumRailControl` downstream.
+   * just names it on the wire type. Stamps the campaign rail downstream.
    */
   fulfilment?: "NORMAL" | "BOOSTED" | null;
 }
@@ -647,7 +647,7 @@ function AutoPosterPageInner() {
                 // decision, so the batch panel must not offer a creator toggle
                 // the server will ignore (lib/approval/gate.ts).
                 brandId: c.brandId ?? null,
-                // ⛳ Gates the schedule step's PremiumRailControl — premium
+                // ⛳ Campaign rail stamp — premium
                 // posting only exists inside a boosted campaign (2026-08-12).
                 fulfilment: c.fulfilment ?? null,
                 // `?? []` — the same guard the slide-out branch below has
@@ -761,7 +761,7 @@ function AutoPosterPageInner() {
               // Required platforms — forces on the matching destination
               // checkboxes in the slideout.
               requiredPlatforms: c.requiredPlatforms ?? [],
-              // ⛳ Gates PremiumRailControl — premium posting only exists
+              // ⛳ Campaign rail — premium posting only exists
               // inside a boosted campaign (2026-08-12).
               fulfilment: c.fulfilment ?? null,
             }))}

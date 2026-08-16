@@ -108,16 +108,8 @@ import {
   readPlannerDraftSync,
 } from "@/lib/hooks/usePlannerDraft";
 import { usePlannerServerDraft } from "@/lib/hooks/usePlannerServerDraft";
-// ⛳ THE PREMIUM RAIL — the per-post choice between the free API rail and the
-// partner's real-device rail. The SAME control the guided composer mounts (one
-// component, two homes — the precedent ComposerAssetsStep set), so the
-// silent-downgrade rule in lib/plan/premium-rail.ts is stated once.
-import { PremiumRailControl } from "@/components/posts/composer/PremiumRailControl";
-import { usePremiumRailGate } from "@/components/posts/composer/use-premium-rail-gate";
-import { PREMIUM_RAIL_OPT_IN_DEFAULT } from "@/lib/plan/publish-routing";
 import {
   approveSpendsCreditsCopy,
-  evaluatePremiumRailOffer,
   premiumApproveCredits,
 } from "@/lib/plan/premium-rail";
 
@@ -155,10 +147,8 @@ interface CampaignOption {
    *  stale/cached payloads → treated as no requirement. */
   requiredPlatforms?: string[];
   /**
-   * ⛳ IS THIS A BOOSTED CAMPAIGN? (owner, 2026-08-12). Gates
-   * `PremiumRailControl` — premium posting only exists inside a boosted
-   * campaign. Absent/stale payload ⇒ treated as NOT boosted, the fail-safe
-   * direction (never offer what the server would refuse).
+   * ⛳ IS THIS A BOOSTED CAMPAIGN? The rail belongs to the campaign, not the
+   * post. Absent/stale payload ⇒ treated as NOT boosted.
    */
   fulfilment?: "NORMAL" | "BOOSTED" | null;
 }
@@ -643,9 +633,8 @@ export function PlannerSlideout({
    * ⛳ IS THIS SLIDE-OUT LOOKING AT A BOOSTED CAMPAIGN? (owner, 2026-08-14:
    * "the planner slideout and other surfaces that share the normal post thing
    * are differentiated"). Until now the ONLY thing this component did with
-   * `fulfilment` was hand it to `PremiumRailControl` far below the fold, so a
-   * boosted post's slide-out was pixel-identical to a normal one — the exact
-   * complaint. Rendered as the shared `BoostedMark` in both branches
+   * `fulfilment` was unused except as a stamp. Rendered as the shared
+   * `BoostedMark` in both branches
    * (compose form + existing post), never as a second badge.
    *
    * FAIL-SAFE ABSENT: a caller that passes no `campaigns` array (or a payload
@@ -726,72 +715,9 @@ export function PlannerSlideout({
     enabled: isBlankDraftMode,
   });
 
-  // ─── The premium (partner real-device) rail — owner, 2026-08-08 ───────────
-  //
-  // *"I keep the normal api posting for all plans … then have OPTION to do the
-  // higher quality posting with warmup and thats on the credit system"*.
-  //
-  // ⚠️ LOCAL-ONLY, AND DELIBERATELY *NOT* AUTOSAVED, WHICH IS THE OPPOSITE OF
-  // THE APPROVAL TOGGLE NEXT TO IT. `creatorRequireApproval` PATCHes the moment
-  // it is flipped, because losing a hold is a safety failure. This flag is the
-  // other way round: it is what makes the post cost credits, and the charge
-  // falls at the moment the row becomes publishable. Persisting an opt-in on a
-  // draft the creator then abandons would leave a row that bills the next time
-  // anything promotes it. So it is sent ONCE, in the submit body, alongside the
-  // targets that make the post real — which is exactly when the server charges.
-  // A blank-draft row therefore always reads `premiumRail = false` until
-  // Schedule is pressed, and starting this state from the documented default
-  // rather than from the row is correct, not a missed hydration.
-  const [premiumRail, setPremiumRail] = useState(PREMIUM_RAIL_OPT_IN_DEFAULT);
-  /**
-   * ⛳ ON A BOOSTED CAMPAIGN, BOOSTED POSTING IS THE DEFAULT (owner,
-   * 2026-08-14: *"for boosted campaigns boosted posting should be selected on
-   * default and should allow the user to switch to normal posting if they
-   * wanted"*).
-   *
-   * ⚠️ THE MODULE CONSTANT IS NOT TOUCHED, AND MUST NOT BE.
-   * `PREMIUM_RAIL_OPT_IN_DEFAULT` (lib/plan/publish-routing.ts) is ALSO the
-   * SERVER's default for a request that carries no `premiumRail` key, and it
-   * is read by `BatchPostPanel` and the scheduling hooks. Flipping it would
-   * turn on a paid rail for callers that never render this control and never
-   * show a price. What is boosted-by-default is THIS FORM's opt-in, only when
-   * the campaign in front of the creator is boosted.
-   *
-   * ⚠️ KEYED ON THE CAMPAIGN, NOT RUN ONCE. Re-picking a deal in the dropdown
-   * changes which rail is even available, so the default is re-applied per
-   * campaign — and a deliberate switch to normal STICKS for as long as the
-   * creator stays on that campaign, which is the "allow the user to switch"
-   * half of the request. A run-once effect would silently re-arm the charge
-   * the moment they touched anything else.
-   *
-   * ⚠️ THE PRICE IS NEVER HIDDEN BY THIS. `PremiumRailControl` renders
-   * `premiumRailCostNote` whenever the plan is credit-metered, ON or OFF, so
-   * a defaulted-on rail states its own cost before Schedule is pressed.
-   * `PREMIUM_POST` is per-post, per-platform — it is NOT the campaign's 50
-   * credits a month, which was already charged when the campaign was boosted.
-   */
-  // The effect that applies it lives further down, next to `selectedAccounts`
-  // — the platform count is an input to affordability. See `boostedRailDefault`.
-  /**
-   * ⛳ MAY THIS SLIDEOUT OFFER THE RAIL AT ALL?
-   *
-   * The create form is the only surface that does, AND only for a row the
-   * server would still honour the flag on. `PATCH /api/posts/[id]` freezes the
-   * rail once a row has a `publishJobId`, a handoff marker, or a status other
-   * than `SCHEDULED` — a HELD row in particular, because the brand /approve
-   * path routes from the column and does NOT re-charge. Rendering the control
-   * on a row the server will ignore would be a switch that does nothing, which
-   * is the one thing worse than its absence.
-   *
-   * A brand-new post (no row yet) is always offerable: the row is created by
-   * the submit that carries the flag.
-   */
-  const railOfferable =
-    (!existingPostId || isBlankDraftMode) &&
-    (!existingPost || existingPost.status === "SCHEDULED");
-  // Fetched lazily on that condition so opening a filled row to fix a caption
-  // never probes the gate.
-  const { gate: premiumRailGate } = usePremiumRailGate(open && railOfferable);
+  // The rail belongs to the campaign. Sent on submit so the finalize PATCH
+  // charge sees THIS request's stamp, matching POST /api/posts.
+  const premiumRail = campaignBoosted;
 
   // ─── Reference video (paste-a-link) ────────────────────────────────────────
   // Attaching a reference from a pasted URL is only available on a saved
@@ -1031,69 +957,6 @@ export function PlannerSlideout({
   const [selectedAccounts, setSelectedAccounts] = useState<Set<string>>(
     new Set()
   );
-  /**
-   * ⛳ THE BOOSTED-CAMPAIGN DEFAULT, GATED ON AFFORDABILITY.
-   *
-   * ⚠️⚠️ THE `!offer.blocked` HALF IS NOT DECORATION — IT IS THE WHOLE REASON
-   * THIS IS A FUNCTION AND NOT `campaignBoosted`. `PremiumRailControl` only
-   * locks a blocked toggle when it is currently OFF (`lockOn = blocked && !checked`),
-   * DELIBERATELY, so a creator whose balance falls after they opted in can
-   * still switch back off instead of being stranded facing a 402. Defaulting
-   * to ON walks straight through that hole: a creator who is short on credits
-   * would arrive pre-opted-in, unable to be locked, and eat
-   * `ScheduleCreditsRefusedError` at submit — a charge they never chose, which
-   * is the exact failure the affordability pre-check exists to prevent.
-   *
-   * So the default is ON only when the offer is genuinely live: right tier,
-   * rail configured, campaign boosted, account not frozen, balance sufficient
-   * for the platforms currently selected. Anything else falls back to the
-   * documented module default (OFF). A creator can still opt in by hand from
-   * there — this only decides where the switch STARTS.
-   */
-  const [railDefaultEpoch, setRailDefaultEpoch] = useState(0);
-  const boostedRailDefault =
-    campaignBoosted &&
-    (() => {
-      const offer = evaluatePremiumRailOffer(
-        premiumRailGate,
-        Math.max(1, selectedAccounts.size),
-        campaignBoosted,
-      );
-      return offer.offered && offer.blocked === null;
-    })();
-
-  /**
-   * ⚠️ APPLIED ONCE PER CAMPAIGN, AND ONLY AFTER THE GATE IS KNOWN.
-   *
-   * Two failure modes this ref closes, both of which a plain dependency array
-   * gets wrong:
-   *   · DECIDING BLIND. `premiumRailGate` arrives from a fetch. Running before
-   *     it lands evaluates the offer against `null`, which is "not offered",
-   *     so the default silently resolved to OFF and whether it ever corrected
-   *     itself depended on which unrelated effect re-ran next. A money default
-   *     must not be decided by a race.
-   *   · RE-ARMING. Re-running whenever the gate or the platform count moved
-   *     would flip the rail back ON after the creator deliberately switched it
-   *     off — turning "you may switch to normal" into "you may switch to
-   *     normal until you touch anything else".
-   */
-  const railDefaultAppliedFor = useRef<string | null>(null);
-  useEffect(() => {
-    if (!premiumRailGate) return;
-    // The epoch is bumped by the open/slot reset below, so "a second post in a
-    // reused slideout" counts as a new decision even on the same campaign.
-    const key = `${railDefaultEpoch}:${selectedCampaignId || initialCampaignId || ""}`;
-    if (railDefaultAppliedFor.current === key) return;
-    railDefaultAppliedFor.current = key;
-    setPremiumRail(boostedRailDefault ? true : PREMIUM_RAIL_OPT_IN_DEFAULT);
-  }, [
-    premiumRailGate,
-    railDefaultEpoch,
-    selectedCampaignId,
-    initialCampaignId,
-    boostedRailDefault,
-  ]);
-
   const [isDragging, setIsDragging] = useState(false);
   const [isUploading, setIsUploading] = useState(false);
   // Detaching the already-attached (early-attach) video via the "Remove
@@ -1163,22 +1026,6 @@ export function PlannerSlideout({
     // `effectiveRequireApproval` ignores this state once a row is loaded — but a
     // brand-new post must always start from the documented default.
     setRequireApproval(true);
-    // Back to THIS CAMPAIGN'S default rail. Same reason the approval default is
-    // re-asserted above — a slideout instance reused for a second compose
-    // session must not inherit the previous one's choice — but the stakes are
-    // higher here: this one costs credits, so an inherited opt-in would spend a
-    // creator's balance on a post they never opted in for.
-    //
-    // ⚠️ USES THE SAME EXPRESSION AS THE CAMPAIGN EFFECT ABOVE, DELIBERATELY.
-    // This reset runs on open; that effect runs on campaign change. When they
-    // disagreed, this one ran second and silently un-did the owner's
-    // boosted-by-default (2026-08-14) — a boosted campaign's slide-out opened
-    // on the API rail. Two writers, one value: change both or neither.
-    // Drop to the free rail immediately, then let the effect above re-decide
-    // this slot's default once the gate is known. Bumping the epoch is what
-    // makes that a NEW decision rather than a no-op on the same campaign.
-    setPremiumRail(PREMIUM_RAIL_OPT_IN_DEFAULT);
-    setRailDefaultEpoch((e) => e + 1);
     setShowRestoredBanner(false);
     setRestoredAt(null);
     setNeedsReattachVideo(false);
@@ -2513,17 +2360,8 @@ export function PlannerSlideout({
             ...(brandApprovalManaged
               ? {}
               : { creatorRequireApproval: effectiveRequireApproval }),
-            // ⛳ THE FULFILMENT RAIL. Sent on BOTH verbs — `POST /api/posts`
-            // and the blank-draft `PATCH /api/posts/{id}` — because the PATCH
-            // path is the primary compose path whenever PLANNER_OPTIMISTIC_
-            // DRAFTS is on (it is, by default), exactly as the note on
-            // `creatorRequireApproval` above explains. Wiring only the POST
-            // would leave the toggle inert for most posts.
-            //
-            // Sent ONLY when the creator opted in, so the ordinary request
-            // carries no field and the row keeps its `false` default. The
-            // server re-decides eligibility, availability and the charge from
-            // `resolvePublishRouting`; this is a request, never a grant.
+            // Stamp from the campaign. The server also stamps; this keeps the
+            // finalize PATCH charge looking at THIS request's rail.
             ...(premiumRail ? { premiumRail: true } : {}),
             // Only send tiktokSettings if any TikTok account is selected.
             // Each entry is keyed by connectedAccountId; the backend validates
@@ -4722,46 +4560,6 @@ export function PlannerSlideout({
           />
         )}
 
-        {/* ⛳ THE FULFILMENT RAIL — the SAME control the guided composer mounts
-            on its schedule step, and it sits here for the same reason: this is
-            the point of DECISION, one control above the Schedule button, so the
-            cost is shown where it is about to be incurred.
-
-            ONLY on the create form (this function), never in
-            `renderExistingPost`. A filled row already has a `publishJobId` or a
-            handoff marker, and `PATCH /api/posts/[id]` refuses to move the rail
-            once either exists — the charge fell at promotion and there is no
-            un-charge. Rendering a control there would be a switch that does
-            nothing, which is worse than its absence.
-
-            It RENDERS NOTHING for a tier the partner does not serve, or on a
-            deployment whose handoff Sheet is unconfigured — the two states
-            `resolvePublishRouting` silently downgrades. It is DISABLED, with
-            an explanation, when the active campaign is not BOOSTED
-            (2026-08-12) — fixable from right here, unlike the other two. See
-            lib/plan/premium-rail.ts for the hide-vs-disable argument. */}
-        {railOfferable && (
-          <PremiumRailControl
-            gate={premiumRailGate}
-            checked={premiumRail}
-            onChange={setPremiumRail}
-            disabled={isSubmitting || isUploading}
-            testId="planner-premium-rail-toggle"
-            // ⛳ THE LIVE PRICE (2026-08-12): PREMIUM_POST costs 1 credit PER
-            // PLATFORM now, so the shown total must track the selected
-            // account count — deselecting a platform here lowers the price.
-            platformCount={selectedAccounts.size}
-            // ⛳ THE CAMPAIGN GATE (2026-08-12): no offer without a boosted
-            // campaign. `activeCampaign` tracks whichever campaign this row is
-            // CURRENTLY filed under (the creator can change it in the picker
-            // above), so re-picking a campaign live-updates this gate.
-            campaignBoosted={activeCampaign?.fulfilment === "BOOSTED"}
-            // ⛳ WHERE THE GREYED-OUT OPTION LEADS (owner, 2026-08-14).
-            // `activeCampaign` again, not the prop: re-picking a deal in the
-            // dropdown above must move the upgrade link with the gate.
-            campaignId={activeCampaign?.id ?? campaignId}
-          />
-        )}
 
         {/* (hidden: auto-warmup feature disabled in UI — "Run warmup before
             posting" toggle removed. Original JSX preserved below for recovery;

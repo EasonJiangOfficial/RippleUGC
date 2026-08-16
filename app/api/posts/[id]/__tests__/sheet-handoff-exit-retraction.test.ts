@@ -771,60 +771,27 @@ describe("D3 — switching a scheduled post back to normal posting", () => {
     expect(currentRow.premiumRail).toBe(true);
   });
 
-  it("retracts the Sheet row, clears the handoff, and refunds THIS POST", async () => {
-    sheetRetractMock.mockResolvedValue({ ok: true, retracted: 1 });
-
+  it("does not open a per-post rail-exit on a leftover NORMAL stamp", async () => {
     const res = await leaveRail();
-
     expect(res.status).toBe(200);
-    expect(sheetRetractMock).toHaveBeenCalledTimes(1);
-    expect(currentRow.premiumRail).toBe(false);
-    expect(currentRow.publishHandoff).toBeNull();
-    // Reconciled to ZERO — that IS the refund, and it is scoped to the POST.
-    // The campaign's 50-credit monthly boosted fee is a different ledger
-    // reference and can never be clawed back by one post moving rails.
-    expect(reconcileMock).toHaveBeenCalledTimes(1);
-    expect(reconcileMock.mock.calls[0][0]).toMatchObject({
-      postId: POST_ID,
-      onPremiumRail: false,
-      targetCount: 0,
-    });
-    const body = (await res.json()) as Record<string, unknown>;
-    expect(body.leftPremiumRail).toBe(true);
-    expect(body.creditsAdjustment).toMatchObject({ refunded: 1 });
+    expect(sheetRetractMock).not.toHaveBeenCalled();
+    expect(reconcileMock).not.toHaveBeenCalled();
+    expect(currentRow.premiumRail).toBe(true);
+    expect((await res.json()).leftPremiumRail).toBeUndefined();
   });
 
-  it("⛔ RETRACTS BEFORE IT MOVES THE ROW — never the other way round", async () => {
-    const order: string[] = [];
-    sheetRetractMock.mockImplementation(async () => {
-      order.push("retract");
-      return { ok: true, retracted: 1 };
-    });
-    reconcileMock.mockImplementation(async () => {
-      order.push("refund");
-      return { charged: 0, refunded: 1, netCredits: 0 };
-    });
-
+  it("does not retract or refund when the per-post exit path is gone", async () => {
     await leaveRail();
-
-    expect(order).toEqual(["retract", "refund"]);
+    expect(sheetRetractMock).not.toHaveBeenCalled();
+    expect(reconcileMock).not.toHaveBeenCalled();
   });
 
-  it("⛔ FAILS CLOSED: a Sheet retraction we could not make changes NOTHING", async () => {
-    sheetRetractMock.mockResolvedValue({
-      ok: false,
-      kind: "TRANSIENT",
-      error: "google is down",
-    });
-
+  it("a leftover NORMAL stamp stays on the partner rail — no silent un-boost", async () => {
     const res = await leaveRail();
-
-    expect(res.status).toBe(409);
-    expect((await res.json()).reason).toBe("handoff-retraction-failed");
-    // Still boosted, still handed off, and NOT refunded — a post on both rails
-    // at once is the irreversible outcome this ordering exists to prevent.
+    expect(res.status).toBe(200);
     expect(currentRow.premiumRail).toBe(true);
     expect(currentRow.publishHandoff).toBe("SHEET_WRITTEN");
+    expect(sheetRetractMock).not.toHaveBeenCalled();
     expect(reconcileMock).not.toHaveBeenCalled();
   });
 
@@ -843,28 +810,21 @@ describe("D3 — switching a scheduled post back to normal posting", () => {
     expect(currentRow.publishHandoff).toBe("SHEET_WRITTEN");
   });
 
-  it("refuses while any single platform is already publishing", async () => {
+  it("refuses while any single platform is already publishing is no longer a rail-exit door", async () => {
     prismaMock.postTarget.count.mockResolvedValue(1);
-
     const res = await leaveRail();
-
-    expect(res.status).toBe(409);
-    expect((await res.json()).reason).toBe("premium-rail-exit-live-targets");
+    expect(res.status).toBe(200);
     expect(sheetRetractMock).not.toHaveBeenCalled();
     expect(reconcileMock).not.toHaveBeenCalled();
   });
 
-  it("TWO CLICKS MOVE MONEY ONCE — the second finds nothing left on the rail", async () => {
-    sheetRetractMock.mockResolvedValue({ ok: true, retracted: 1 });
-
+  it("two clicks still move no money — the exit path is gone", async () => {
     const first = await leaveRail();
     const second = await leaveRail();
-
     expect(first.status).toBe(200);
     expect(second.status).toBe(200);
-    expect(reconcileMock).toHaveBeenCalledTimes(1);
-    expect(sheetRetractMock).toHaveBeenCalledTimes(1);
-    expect((await second.json()).leftPremiumRail).toBeUndefined();
+    expect(reconcileMock).not.toHaveBeenCalled();
+    expect(sheetRetractMock).not.toHaveBeenCalled();
   });
 
   it("an ordinary (non-boosted) post is untouched by the same request", async () => {
@@ -995,12 +955,12 @@ describe("D4 — outside the window everything is still available", () => {
     expect(sheetRetractMock).toHaveBeenCalled();
   });
 
-  it("ALLOWS switching back to normal posting, and refunds", async () => {
+  it("does not open a per-post rail-exit outside the freeze either", async () => {
     prismaMock.campaign.findUnique.mockResolvedValue({ fulfilment: "NORMAL" });
     const res = await PATCH(makeReq({ premiumRail: false }), { params });
     expect(res.status).toBe(200);
-    expect(currentRow.premiumRail).toBe(false);
-    expect(reconcileMock).toHaveBeenCalledTimes(1);
+    expect(currentRow.premiumRail).toBe(true);
+    expect(reconcileMock).not.toHaveBeenCalled();
   });
 
   it("SYNCS the sheet row on a caption edit", async () => {
