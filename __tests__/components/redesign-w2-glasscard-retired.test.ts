@@ -60,7 +60,6 @@ const MIGRATED_FILES = [
   "components/posts/PerformanceGraph.tsx",
   "components/posts/PostPlannerTable.tsx",
   "components/posts/PlannerViewerBoard.tsx",
-  "components/posts/PostPlanner.tsx",
   "components/posts/PostCalendar.tsx",
   "components/posts/PostCommentThread.tsx",
   // Auto Poster redesign — the page's card-bearing bodies moved into these,

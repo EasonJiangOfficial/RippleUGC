@@ -38,9 +38,6 @@ const LABELS: Readonly<Record<string, string>> = {
   "/pricing/decide": "Choose a plan",
   "/campaigns": "Set up a campaign",
   [PLAN_BILLING_HREF]: "Manage billing",
-  // Leftover wire values from before `/billing` 404'd. Rewritten to
-  // PLAN_BILLING_HREF in planRefusalAction so a stale nextHref still exits.
-  "/billing": "Manage billing",
 };
 
 /** Where an `upgradeRequired` / `TRIAL_*` refusal sends a creator. */
