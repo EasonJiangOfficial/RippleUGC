@@ -592,7 +592,6 @@ export const IMPERSONATION_ROUTE_CLASSES: Readonly<
   "app/api/va/warmup/route.ts": "exempt: VA role surface (middleware-confined; not view-as lane)", // GET does not call resolveActingUserId -> serves the session user's own data; cannot widen to the impersonated creator
   "app/api/videos/[id]/stream/route.ts": "exempt: session-user self-scope (not the view-as acting-user lane)", // GET does not call resolveActingUserId -> serves the session user's own data; cannot widen to the impersonated creator
   "app/api/videos/[id]/thumb/route.ts": "exempt: session-user self-scope (not the view-as acting-user lane)", // GET does not call resolveActingUserId -> serves the session user's own data; cannot widen to the impersonated creator
-  "app/api/videos/from-drive-batch/route.ts": "mutation-only (middleware-blocked)", // no GET handler; middleware 403s all non-GET /api/* under a view-as cookie
   "app/api/videos/from-drive-folder/route.ts": "mutation-only (middleware-blocked)", // no GET handler; middleware 403s all non-GET /api/* under a view-as cookie
   "app/api/videos/from-drive/route.ts": "mutation-only (middleware-blocked)", // no GET handler; middleware 403s all non-GET /api/* under a view-as cookie
   "app/api/videos/multipart/abort/route.ts": "mutation-only (middleware-blocked)", // no GET handler; middleware 403s all non-GET /api/* under a view-as cookie

@@ -21,9 +21,9 @@
  * existing delete/rollback path (rollbackDriveSlotFill, the duplicate-upload
  * cleanup) keeps working: they delete by the stored path.
  *
- * The two Drive API ROUTES don't need this: they key by a fresh cuid2
- * (`${userId}/${videoId}.${ext}` in app/api/videos/from-drive and
- * from-drive-batch), which is already structurally unique.
+ * The Drive API route doesn't need this: it keys by a fresh cuid2
+ * (`${userId}/${videoId}.${ext}` in app/api/videos/from-drive), which is
+ * already structurally unique.
  */
 import { randomUUID } from "node:crypto";
 import { ensureVideoStoragePath } from "@/lib/storage";

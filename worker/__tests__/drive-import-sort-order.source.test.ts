@@ -19,9 +19,8 @@
  * app/api/admin/ultra/*\/__tests__/lock-order.source.test.ts). A mirror would
  * prove nothing here: the defect IS a missing key in the shipped literal.
  *
- * The API-side twin of this writer (app/api/videos/from-drive-batch) is
- * covered behaviourally by
- * app/api/videos/from-drive-batch/__tests__/sort-order-sentinel.test.ts.
+ * The app-side Drive batch importer that used to be the twin of this
+ * writer was deleted with BatchDriveModal.
  */
 import { describe, it, expect } from "vitest";
 import { readFileSync } from "node:fs";

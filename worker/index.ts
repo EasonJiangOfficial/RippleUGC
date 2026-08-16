@@ -607,8 +607,8 @@ const worker = !publishActive ? null : new Worker<PublishJobData>(
     // Stale job check:
     // Every code path that enqueues a publish-post job MUST set
     // `post.publishJobId = job.id` in the same flow (see: app/api/posts/route.ts,
-    // app/api/posts/[id]/route.ts PATCH, app/api/videos/from-drive-batch/route.ts,
-    // and the drive-watch block further down in this file). If we're
+    // app/api/posts/[id]/route.ts PATCH, and the drive-watch block further
+    // down in this file). If we're
     // processing a job but the post has
     // a null publishJobId, something is wrong (legacy row pre-migration,
     // partial write, or a direct queue insert) — refuse to publish. The
