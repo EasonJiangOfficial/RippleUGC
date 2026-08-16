@@ -95,6 +95,7 @@ import { createScheduledPostRow } from "@/lib/scheduling/create";
 import { INITIAL_TOP_SORT_ORDER } from "@/lib/planner/sort-order";
 import { PLANNER_OPTIMISTIC_DRAFTS } from "@/lib/feature-flags";
 import { isOrgRootBrandCampaign } from "@/lib/campaigns/creator-scope";
+import { CAMPAIGN_FULFILMENT } from "@/lib/plan/boosted-campaigns";
 import {
   hasLinkedAccountCampaign,
   LINKED_ACCOUNT_CAMPAIGN_REFUSAL,

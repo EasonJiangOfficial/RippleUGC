@@ -2582,12 +2582,7 @@ export function PlannerSlideout({
                 Approve &amp; schedule
               </Button>
               <span className="text-xs text-themed-dim">
-                {existingPost.premiumRail
-                  ? approveSpendsCreditsCopy({
-                      audience: "creator",
-                      credits: premiumApproveCredits(existingPost.targets.length),
-                    })
-                  : "Publishes at the scheduled time once approved."}
+                Publishes at the scheduled time once approved.
               </span>
             </div>
           </div>
