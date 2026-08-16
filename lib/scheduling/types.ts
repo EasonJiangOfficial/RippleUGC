@@ -201,7 +201,7 @@ export interface ScheduleIntent {
    *
    * ⚠️ TWO PRODUCTION CALLERS SET IT (2026-08), AND ONLY TWO: `POST /api/posts`
    * and the promotion charge in `PATCH /api/posts/[id]`. Both are fed by the
-   * shared composer control (`components/posts/composer/PremiumRailControl.tsx`)
+   * shared composer control (`the campaign fulfilment stamp`)
    * and both pass the row's post-write value, so the destination and the charge
    * see the same rail. Every OTHER origin — the Drive batch import, the Drive
    * watch worker, the ULTRA script drop, the planner's daily rows, an

@@ -153,13 +153,9 @@ export const PREMIUM_POST_CREDITS = priceCredits(
  * create-time charge — which runs inside the caller's transaction with both
  * values threaded from the same request (`POST /api/posts`).
  *
- * Returns false — meaning FREE — for every post that does not OPT IN, which is
- * still the overwhelming majority and is the owner's stated default (see
- * `PREMIUM_RAIL_OPT_IN_DEFAULT`). The composer control that can set it now
- * exists (`components/posts/composer/PremiumRailControl.tsx`), so this is a
- * live charge path rather than a dormant one — and the third bullet above is
- * what still makes it return false in every environment whose handoff Sheet is
- * unconfigured, which is all of them today.
+ * Returns false — meaning FREE — for every post that is not on a boosted
+ * campaign. The third bullet above still makes it return false in every
+ * environment whose handoff Sheet is unconfigured.
  */
 export function isPremiumRailIntent(
   intent: ScheduleIntent,

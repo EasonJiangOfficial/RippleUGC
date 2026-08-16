@@ -247,95 +247,28 @@ describe("⛳ direct upload works with NO Drive involvement", () => {
 
 // ═══════════════════════════════════════════════════════════════════════════
 describe("⛳ a plain batch shows no price anywhere", () => {
-  it("renders NO credit sentence with the premium mark off", async () => {
+  it("renders NO credit sentence and NO leftover rail toggle", async () => {
     gateRef.current = gate();
     const user = userEvent.setup();
     renderPanel();
     await stageAndContinue(user, 20);
 
-    expect(screen.getByTestId("batch-premium-block")).toBeInTheDocument();
+    expect(screen.queryByTestId("batch-premium-toggle")).toBeNull();
+    expect(screen.queryByTestId("batch-premium-block")).toBeNull();
     expect(screen.queryByTestId("batch-premium-cost")).toBeNull();
     expect(screen.queryByText(/credits/i)).toBeNull();
   });
 });
 
 // ═══════════════════════════════════════════════════════════════════════════
-describe("⛳ the premium total is quoted BEFORE the commit, as one number", () => {
-  it("shows N x per-post as a single total the moment the mark is on", async () => {
-    gateRef.current = gate({ balanceCredits: 1000 });
+describe("⛳ the per-batch rail toggle is gone", () => {
+  it("never offers a mark the creator can flip", async () => {
     const user = userEvent.setup();
     renderPanel();
-    await stageAndContinue(user, 20);
-
-    await user.click(screen.getByTestId("batch-premium-toggle"));
-
-    const cost = await screen.findByTestId("batch-premium-cost");
-    expect(cost).toHaveTextContent(String(PREMIUM_RAIL_CREDIT_COST * 20));
-    // And it is on screen while the button is still unpressed.
-    expect(
-      screen.getByRole("button", { name: /Plan 20 videos/i }),
-    ).toBeInTheDocument();
-  });
-
-  it("⛳ blocks the run when the balance covers ONE post but not the batch", async () => {
-    // The single-post affordability gate would have let this through.
-    gateRef.current = gate({ balanceCredits: PREMIUM_RAIL_CREDIT_COST });
-    const user = userEvent.setup();
-    renderPanel();
-    await stageAndContinue(user, 20);
-    await user.click(screen.getByTestId("batch-premium-toggle"));
-
-    // The refusal names the TOTAL, so "top up" is an actionable amount…
-    expect(await screen.findByTestId("batch-premium-blocked")).toHaveTextContent(
-      String(PREMIUM_RAIL_CREDIT_COST * 20),
-    );
-    // …and it is not stacked on a second sentence about the same number.
-    expect(screen.queryByTestId("batch-premium-cost")).toBeNull();
-
-    // The button is disabled, with the reason on screen rather than fired as a
-    // toast on press.
-    const go = screen.getByRole("button", { name: /Plan 20 videos/i });
-    expect(go).toBeDisabled();
-    await user.click(go);
-    expect(uploadVideoFile).not.toHaveBeenCalled();
-  });
-
-  it("⛳ the block is DERIVED from the offer, not a static prop", async () => {
-    // Un-marking premium makes the batch free again, so the button must come
-    // back. A hard-coded `disabled` would strand a creator who did exactly what
-    // the refusal told them to do ("…or unmark some").
-    gateRef.current = gate({ balanceCredits: PREMIUM_RAIL_CREDIT_COST });
-    const user = userEvent.setup();
-    renderPanel();
-    await stageAndContinue(user, 20);
-
-    const go = screen.getByRole("button", { name: /Plan 20 videos/i });
-    expect(go).toBeEnabled();
-
-    await user.click(screen.getByTestId("batch-premium-toggle"));
-    expect(go).toBeDisabled();
-
-    await user.click(screen.getByTestId("batch-premium-toggle"));
-    expect(go).toBeEnabled();
+    await stageAndContinue(user, 2);
+    expect(screen.queryByTestId("batch-premium-toggle")).toBeNull();
     expect(screen.queryByTestId("batch-premium-blocked")).toBeNull();
-  });
-
-  it("hides the mark entirely when the rail is not offerable", async () => {
-    // `resolvePublishRouting` would silently downgrade — a control here would
-    // be a switch that appears to buy something and does not.
-    gateRef.current = gate({ railAvailable: false });
-    const user = userEvent.setup();
-    renderPanel();
-    await stageAndContinue(user, 2);
-    expect(screen.queryByTestId("batch-premium-block")).toBeNull();
-  });
-
-  it("hides the mark while the gate is still unknown", async () => {
-    gateRef.current = null;
-    const user = userEvent.setup();
-    renderPanel();
-    await stageAndContinue(user, 2);
-    expect(screen.queryByTestId("batch-premium-block")).toBeNull();
+    expect(screen.getByRole("button", { name: /Plan 2 videos/i })).toBeEnabled();
   });
 });
 

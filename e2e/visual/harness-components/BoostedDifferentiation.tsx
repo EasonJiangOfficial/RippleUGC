@@ -20,8 +20,6 @@ import { PostCard } from "@/components/posts/PostCard";
 import { CampaignCard } from "@/components/campaigns/CampaignCard";
 import { BoostCampaignPanel } from "@/components/campaigns/BoostCampaignPanel";
 import { FulfilmentChoice } from "@/components/campaigns/wizard/FulfilmentChoice";
-import { PremiumRailControl } from "@/components/posts/composer/PremiumRailControl";
-import type { PremiumRailGate } from "@/lib/plan/premium-rail";
 
 import {
   BOOSTED_CAMPAIGN_ID,
@@ -71,16 +69,6 @@ function installStubFetch() {
     return json({});
   }) as typeof fetch;
 }
-
-const GATE: PremiumRailGate = {
-  plan: "PRO",
-  planEligible: true,
-  railAvailable: true,
-  creditMetered: true,
-  balanceCredits: 120,
-  requiredCredits: 1,
-  accountStatus: "ACTIVE",
-};
 
 function Section({
   title,
@@ -161,32 +149,6 @@ export function BoostedDifferentiation() {
             description="Cable management in 30 seconds"
             campaign={{ name: normal.name, color: normal.color }}
             campaignId={normal.id}
-          />
-        </div>
-      </Section>
-
-      <Section
-        title="4 — Per-post rail picker (composer + slideout schedule step)"
-        note="The real PremiumRailControl. Left: campaign IS boosted, so the choice is live. Right: campaign is NOT boosted — the option stays VISIBLE, greyed, says why, and the reason is a link to the campaign page where boosting is turned on. Both carry the 'What is the difference?' note."
-      >
-        <div className="grid gap-4 lg:grid-cols-2">
-          <PremiumRailControl
-            gate={GATE}
-            checked={false}
-            onChange={() => {}}
-            testId="harness-rail-boosted"
-            platformCount={2}
-            campaignBoosted
-            campaignId={BOOSTED_CAMPAIGN_ID}
-          />
-          <PremiumRailControl
-            gate={GATE}
-            checked={false}
-            onChange={() => {}}
-            testId="harness-rail-normal"
-            platformCount={2}
-            campaignBoosted={false}
-            campaignId={NORMAL_CAMPAIGN_ID}
           />
         </div>
       </Section>
