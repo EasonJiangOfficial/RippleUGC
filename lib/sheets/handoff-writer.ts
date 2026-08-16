@@ -12,7 +12,7 @@
  * the code to fit THAT sheet rather than add a new tab. Four columns were
  * appended after his 13 (his own names, confirmed against the LIVE header):
  * `post_id`, `hashtags`, `ripple_status`, `handed_off`. See
- * {@link HANDOFF_SHEET_HEADER_ROW} for the full 17-column layout and the
+ * {@link HANDOFF_SHEET_HEADER_ROW} for the full 16-column layout and the
  * per-column ownership comments beside it — READ THOSE before touching a
  * column index.
  *
@@ -64,51 +64,55 @@ import {
  *   A  submitted_at    — his own human-workflow column. Ripple NEVER writes it
  *                         (see the docblock on `RIPPLE_NEVER_WRITE_COLUMNS`).
  *   B  creator_name    — Ripple writes, from `ScheduledPost.user.name`.
- *   C  creator_email   — Ripple writes, from `ScheduledPost.user.email`.
- *   D  platform        — Ripple writes, Title Case (e.g. "TikTok").
- *   E  account_handle  — Ripple writes, "@handle".
- *   F  video_url       — Ripple writes. NEVER a raw signed S3 URL — see
+ *   C  platform        — Ripple writes, Title Case (e.g. "TikTok").
+ *   D  account_handle  — Ripple writes, "@handle".
+ *   E  video_url       — Ripple writes. NEVER a raw signed S3 URL — see
  *                         `handoff-video-link.ts`'s docblock for why, and what
  *                         is written instead.
- *   G  caption         — Ripple writes, from `ScheduledPost.description`.
- *   H  sound_url       — STAFF/EDITOR column. Ripple NEVER writes it (owner,
+ *   F  caption         — Ripple writes, from `ScheduledPost.description`.
+ *   G  sound_url       — STAFF/EDITOR column. Ripple NEVER writes it (owner,
  *                         2026-08-14: "the editors will do this, it'll be
  *                         empty most of the time").
- *   I  post_date       — Ripple writes, ET calendar date (`YYYY-MM-DD`).
- *   J  post_time_et    — Ripple writes, ET wall clock (`HH:MM`, 24h). I and J
+ *   H  post_date       — Ripple writes, ET calendar date (`YYYY-MM-DD`).
+ *   I  post_time_et    — Ripple writes, ET wall clock (`HH:MM`, 24h). H and I
  *                         together are the DST-correct round-trip of
  *                         `ScheduledPost.scheduledAt` (UTC) — see
  *                         `utcToEtCells` / `etCellsToUtc`.
- *   K  status          — STAFF column, staff's own workflow label. Ripple
+ *   J  status          — STAFF column, staff's own workflow label. Ripple
  *                         NEVER writes it and never reads it for logic (no
  *                         known fixed vocabulary to trust).
- *   L  post_link       — STAFF column. Ripple NEVER writes it. THE PUBLISHED
+ *   K  post_link       — STAFF column. Ripple NEVER writes it. THE PUBLISHED
  *                         SIGNAL: non-blank means a human posted this row (see
  *                         handoff-writeback.ts), and it is also the source
  *                         `parseStaffPostUrls` extracts a platform post id
  *                         from.
- *   M  notes           — STAFF column. Ripple NEVER writes it — see
+ *   L  notes           — STAFF column. Ripple NEVER writes it — see
  *                         `RIPPLE_NEVER_WRITE_COLUMNS`.
- *   N  post_id         — Ripple writes, APPENDED after his 13. THE IDENTITY
- *                         KEY, alongside I/J — see `handoffSheetRowKey`.
- *   O  hashtags        — Ripple writes, APPENDED, from `ScheduledPost.hashtags`.
- *   P  ripple_status   — Ripple writes, APPENDED. Blank = this row is LIVE.
+ *   M  post_id         — Ripple writes, APPENDED after his 12. THE IDENTITY
+ *                         KEY, alongside H/I — see `handoffSheetRowKey`.
+ *   N  hashtags        — Ripple writes, APPENDED, from `ScheduledPost.hashtags`.
+ *   O  ripple_status   — Ripple writes, APPENDED. Blank = this row is LIVE.
  *                         The ONLY cell Ripple ever writes into a row that
  *                         already exists (retraction/supersede) — see
  *                         `retractLiveRows`.
- *   Q  handed_off      — Ripple writes, APPENDED, UTC ISO instant this row was
+ *   P  handed_off      — Ripple writes, APPENDED, UTC ISO instant this row was
  *                         appended. Used to break ties between duplicate rows
  *                         (our own retried append landing twice) — see
  *                         `beatsHeldStaffRow`.
  *
+ * `creator_email` used to sit at C. It is gone from this array on purpose:
+ * the partner does not need creator PII to post. A live sheet that still
+ * has that heading is accepted: we skip the cell on read and write "" into
+ * it on append, so the other columns do not shift. The owner can then
+ * delete the column from the sheet without a code change.
+ *
  * ⛔ `post_id`/`hashtags`/`ripple_status`/`handed_off` are APPENDED AFTER his
- * 13, never inserted — the owner's own layout is never disturbed, and it keeps
+ * 12, never inserted — the owner's own layout is never disturbed, and it keeps
  * every existing column's letter stable for staff who already work from it.
  */
 export const HANDOFF_SHEET_HEADER_ROW = [
   "submitted_at",
   "creator_name",
-  "creator_email",
   "platform",
   "account_handle",
   "video_url",
@@ -125,7 +129,55 @@ export const HANDOFF_SHEET_HEADER_ROW = [
   "handed_off",
 ] as const;
 
+/**
+ * Columns that used to be on the staff sheet and must never come back.
+ * A live header may still carry the heading; {@link alignHandoffSheetRow}
+ * strips it so the rest of this module can keep using canonical indices.
+ */
+export const DROPPED_HANDOFF_COLUMNS = ["creator_email"] as const;
+
 type HandoffColumnName = (typeof HANDOFF_SHEET_HEADER_ROW)[number];
+
+const DROPPED_HANDOFF_COLUMN_SET: ReadonlySet<string> = new Set(
+  DROPPED_HANDOFF_COLUMNS,
+);
+
+/** Last live header a full-sheet read saw. Used to pad appends. */
+let lastLiveHandoffHeader: string[] = [];
+
+function isDroppedHandoffColumn(name: string): boolean {
+  return DROPPED_HANDOFF_COLUMN_SET.has(name.trim());
+}
+
+/**
+ * Drop retired columns from a live row so canonical indices still land
+ * on the right cells. No-op when the live header already matches
+ * {@link HANDOFF_SHEET_HEADER_ROW}.
+ */
+export function alignHandoffSheetRow(
+  row: readonly string[],
+  header: readonly string[],
+): string[] {
+  return row.filter((_, i) => !isDroppedHandoffColumn(header[i] ?? ""));
+}
+
+/**
+ * If the live sheet still has a dropped heading, insert an empty cell
+ * at that index so an append does not shift platform into the email
+ * column (or any later column).
+ */
+export function padHandoffAppendForLiveHeader(
+  values: readonly (string | number)[],
+  liveHeader: readonly string[],
+): (string | number)[] {
+  const out = [...values];
+  liveHeader.forEach((name, index) => {
+    if (isDroppedHandoffColumn(name)) {
+      out.splice(index, 0, "");
+    }
+  });
+  return out;
+}
 
 /**
  * Columns Ripple must NEVER write a value into — at append time or ever after.
@@ -224,7 +276,7 @@ export function etCellsToUtc(postDate: string, postTimeEt: string): Date | null 
 }
 
 /**
- * A1 letter for a 0-based column index. The header is 17 columns wide —
+ * A1 letter for a 0-based column index. The header is 16 columns wide —
  * single-letter (A–Q) territory — so anything past Z is a programming error
  * rather than a case to support.
  */
@@ -255,13 +307,15 @@ export function findHandoffSheetHeaderMismatch(
   headerRow: readonly string[],
   startColumn = 0,
 ): string | null {
+  const aligned =
+    startColumn === 0 ? alignHandoffSheetRow(headerRow, headerRow) : headerRow;
   const limit = Math.min(
-    headerRow.length,
+    aligned.length,
     HANDOFF_SHEET_HEADER_ROW.length - startColumn,
   );
   for (let i = 0; i < limit; i++) {
     const expected = HANDOFF_SHEET_HEADER_ROW[startColumn + i];
-    const actual = (headerRow[i] ?? "").trim();
+    const actual = (aligned[i] ?? "").trim();
     if (actual !== expected) {
       return (
         `column ${columnLetter(startColumn + i)} of the handoff sheet reads ` +
@@ -311,20 +365,15 @@ export function handoffSheetIdentityRange(tab: string): string {
   return `${tab}!${columnLetter(start)}:${columnLetter(end)}`;
 }
 
-/** The 0-based column {@link handoffSheetIdentityRange} starts at. */
-const IDENTITY_RANGE_START = Math.min(
-  POST_DATE_COLUMN,
-  POST_TIME_COLUMN,
-  POST_ID_COLUMN,
-);
-
 /**
  * A1 range covering EVERY column — what the write-back sweep and the delivery
  * path's "look before you write" read use.
  */
 export function handoffSheetWritebackRange(tab: string): string {
+  // One extra column past the canonical header so a live sheet that still
+  // has `creator_email` does not truncate `handed_off`.
   return `${tab}!${columnLetter(0)}:${columnLetter(
-    HANDOFF_SHEET_HEADER_ROW.length - 1,
+    HANDOFF_SHEET_HEADER_ROW.length - 1 + DROPPED_HANDOFF_COLUMNS.length,
   )}`;
 }
 
@@ -370,38 +419,26 @@ export async function fetchHandoffSheetRowKeys(
   const read = await getHandoffSheetValues(
     config,
     accessToken,
-    handoffSheetIdentityRange(config.tab),
+    handoffSheetWritebackRange(config.tab),
   );
   if (!read.ok) return read;
 
-  const header = read.value[0];
-  if (header) {
-    const mismatch = findHandoffSheetHeaderMismatch(header, IDENTITY_RANGE_START);
+  const header = read.value[0] ?? [];
+  lastLiveHandoffHeader = [...header];
+  if (header.length > 0) {
+    const mismatch = findHandoffSheetHeaderMismatch(header, 0);
     if (mismatch) return { ok: false, kind: "SCHEMA_MISMATCH", error: mismatch };
   }
 
   const keys = new Set<string>();
   for (const row of read.value) {
-    const identity = readRowIdentity(shiftRow(row, IDENTITY_RANGE_START));
+    const aligned = alignHandoffSheetRow(row, header.length > 0 ? header : row);
+    const identity = readRowIdentity(aligned);
     if (identity) {
       keys.add(handoffSheetRowKey(identity.postId, identity.scheduledAt));
     }
   }
   return { ok: true, value: keys };
-}
-
-/**
- * `getHandoffSheetValues` returns rows relative to the RANGE requested, not
- * the sheet's absolute columns. The identity range starts at
- * {@link IDENTITY_RANGE_START}, not A, so every absolute column constant
- * (`POST_ID_COLUMN` etc.) must be re-based before indexing a row read from it.
- * Padded with `""` so a short row (Sheets' trailing-empty omission) never
- * throws on an out-of-bounds negative-length pad.
- */
-function shiftRow(row: readonly string[], offset: number): string[] {
-  const out = new Array<string>(offset + row.length).fill("");
-  for (let i = 0; i < row.length; i++) out[offset + i] = row[i] ?? "";
-  return out;
 }
 
 /**
@@ -483,23 +520,25 @@ export async function fetchHandoffSheetRows(
   );
   if (!read.ok) return read;
 
-  const header = read.value[0];
-  if (header) {
+  const header = read.value[0] ?? [];
+  lastLiveHandoffHeader = [...header];
+  if (header.length > 0) {
     const mismatch = findHandoffSheetHeaderMismatch(header, 0);
     if (mismatch) return { ok: false, kind: "SCHEMA_MISMATCH", error: mismatch };
   }
 
   const rows: HandoffSheetStaffRow[] = [];
   read.value.forEach((row, index) => {
-    const identity = readRowIdentity(row);
+    const aligned = alignHandoffSheetRow(row, header.length > 0 ? header : row);
+    const identity = readRowIdentity(aligned);
     if (!identity) return;
     rows.push({
       key: handoffSheetRowKey(identity.postId, identity.scheduledAt),
       postId: identity.postId,
       scheduledAt: identity.scheduledAt,
-      handedOffAt: (row[HANDED_OFF_COLUMN] ?? "").trim(),
-      postLink: (row[POST_LINK_COLUMN] ?? "").trim(),
-      rippleStatus: (row[RIPPLE_STATUS_COLUMN] ?? "").trim(),
+      handedOffAt: (aligned[HANDED_OFF_COLUMN] ?? "").trim(),
+      postLink: (aligned[POST_LINK_COLUMN] ?? "").trim(),
+      rippleStatus: (aligned[RIPPLE_STATUS_COLUMN] ?? "").trim(),
       // The read starts at row 1 of the tab (unbounded `A:Q`), so the sheet's
       // own row number is the index + 1 — including the header at row 1.
       rowNumber: index + 1,
@@ -676,7 +715,6 @@ function buildAppendValues(
 
   const values: Partial<Record<RippleWrittenColumn, string>> = {
     creator_name: post.user?.name ?? "",
-    creator_email: post.user?.email ?? "",
     platform: targets.map((t) => platformLabel(t.platform)).join(", "),
     account_handle: targets.map((t) => `@${t.username}`).join(", "),
     video_url: post.video
@@ -837,7 +875,10 @@ export async function appendScheduledPostRow(args: {
   const appended = await appendHandoffSheetRow(
     config,
     accessToken,
-    buildAppendValues(post, now),
+    padHandoffAppendForLiveHeader(
+      buildAppendValues(post, now),
+      lastLiveHandoffHeader,
+    ),
   );
   if (!appended.ok) return appended;
 
@@ -857,7 +898,7 @@ interface PostForHandoff {
   description: string;
   hashtags: string | null;
   scheduledAt: Date;
-  user: { email: string; name: string | null } | null;
+  user: { name: string | null } | null;
   video: { id: string; filename: string; storagePath: string } | null;
   targets: { connectedAccount: HandoffTarget }[];
 }
@@ -871,7 +912,7 @@ function readPostForHandoff(postId: string): Promise<PostForHandoff | null> {
       description: true,
       hashtags: true,
       scheduledAt: true,
-      user: { select: { email: true, name: true } },
+      user: { select: { name: true } },
       video: { select: { id: true, filename: true, storagePath: true } },
       targets: {
         select: {

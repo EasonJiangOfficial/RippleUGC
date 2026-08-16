@@ -229,12 +229,12 @@ afterEach(() => {
 // ─────────────────────────────────────────────────────────────────────────────
 
 describe("the sheet's column contract — the header the owner already typed", () => {
-  it("matches the live 17-column header exactly, appended columns last", () => {
-    expect(HEADER_ROW).toHaveLength(17);
-    expect(HEADER_ROW.slice(0, 13)).toEqual([
+  it("matches the live 16-column header exactly, appended columns last", () => {
+    expect(HEADER_ROW).toHaveLength(16);
+    expect((HEADER_ROW as readonly string[]).includes("creator_email")).toBe(false);
+    expect(HEADER_ROW.slice(0, 12)).toEqual([
       "submitted_at",
       "creator_name",
-      "creator_email",
       "platform",
       "account_handle",
       "video_url",
@@ -246,7 +246,7 @@ describe("the sheet's column contract — the header the owner already typed", (
       "post_link",
       "notes",
     ]);
-    expect(HEADER_ROW.slice(13)).toEqual([
+    expect(HEADER_ROW.slice(12)).toEqual([
       "post_id",
       "hashtags",
       "ripple_status",
@@ -254,9 +254,9 @@ describe("the sheet's column contract — the header the owner already typed", (
     ]);
   });
 
-  it("widens the read to A:Q while leaving the identity read at I:N", () => {
+  it("widens the read to A:Q so a live creator_email column cannot hide handed_off", () => {
     expect(handoffSheetWritebackRange("Scheduled")).toBe("Scheduled!A:Q");
-    expect(handoffSheetIdentityRange("Scheduled")).toBe("Scheduled!I:N");
+    expect(handoffSheetIdentityRange("Scheduled")).toBe("Scheduled!H:M");
     expect(handoffSheetWritebackRange("Fulfilment")).toBe("Fulfilment!A:Q");
   });
 });
@@ -495,7 +495,6 @@ describe("syncStaffPublishedHandoffs — a blank post_link is not an answer", ()
       [
         "", // submitted_at
         "Ozzy",
-        "creator@example.com",
         "TikTok",
         "@tt_handle",
         "https://example.com/x",

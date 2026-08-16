@@ -19,10 +19,12 @@ vi.mock("@/lib/prisma", () => ({ prisma: db }));
 import {
   writeScheduledPostToHandoffSheet,
   HANDOFF_SHEET_HEADER_ROW,
+  DROPPED_HANDOFF_COLUMNS,
   RIPPLE_NEVER_WRITE_COLUMNS,
   findHandoffSheetHeaderMismatch,
   handoffSheetIdentityRange,
   handoffSheetWritebackRange,
+  padHandoffAppendForLiveHeader,
   utcToEtCells,
   etCellsToUtc,
   uniqueSortedHandoffTargets,
@@ -153,11 +155,10 @@ describe("handoff sheet config", () => {
 });
 
 describe("the owner's live header — pinned character for character", () => {
-  it("matches the header confirmed against the live sheet, 17 columns, A–Q", () => {
+  it("matches the header confirmed against the live sheet, 16 columns, A–P", () => {
     expect([...HANDOFF_SHEET_HEADER_ROW]).toEqual([
       "submitted_at",
       "creator_name",
-      "creator_email",
       "platform",
       "account_handle",
       "video_url",
@@ -175,11 +176,17 @@ describe("the owner's live header — pinned character for character", () => {
     ]);
   });
 
-  it("appends the four Ripple columns AFTER his 13, never before", () => {
-    expect(HANDOFF_SHEET_HEADER_ROW.slice(0, 13)).toEqual([
+  it("does not carry creator_email — that column is gone", () => {
+    expect(HANDOFF_SHEET_HEADER_ROW.includes("creator_email" as never)).toBe(
+      false,
+    );
+    expect(HANDOFF_SHEET_HEADER_ROW).toHaveLength(16);
+  });
+
+  it("appends the four Ripple columns AFTER his 12, never before", () => {
+    expect(HANDOFF_SHEET_HEADER_ROW.slice(0, 12)).toEqual([
       "submitted_at",
       "creator_name",
-      "creator_email",
       "platform",
       "account_handle",
       "video_url",
@@ -191,7 +198,7 @@ describe("the owner's live header — pinned character for character", () => {
       "post_link",
       "notes",
     ]);
-    expect(HANDOFF_SHEET_HEADER_ROW.slice(13)).toEqual([
+    expect(HANDOFF_SHEET_HEADER_ROW.slice(12)).toEqual([
       "post_id",
       "hashtags",
       "ripple_status",
@@ -199,9 +206,9 @@ describe("the owner's live header — pinned character for character", () => {
     ]);
   });
 
-  it("widens the write-back read to A:Q while keeping the identity read narrow (I:N)", () => {
+  it("widens the write-back read to A:Q so a live creator_email column cannot hide handed_off", () => {
     expect(handoffSheetWritebackRange("Scheduled")).toBe("Scheduled!A:Q");
-    expect(handoffSheetIdentityRange("Scheduled")).toBe("Scheduled!I:N");
+    expect(handoffSheetIdentityRange("Scheduled")).toBe("Scheduled!H:M");
     expect(handoffSheetWritebackRange("Fulfilment")).toBe("Fulfilment!A:Q");
   });
 });
@@ -211,26 +218,37 @@ describe("findHandoffSheetHeaderMismatch — fails loudly rather than writing in
     expect(findHandoffSheetHeaderMismatch([...HANDOFF_SHEET_HEADER_ROW])).toBeNull();
     // A short row (owner hasn't typed the appended header text yet) is fine —
     // only a cell that IS present and reads something else is a failure.
-    expect(findHandoffSheetHeaderMismatch(HANDOFF_SHEET_HEADER_ROW.slice(0, 13))).toBeNull();
+    expect(findHandoffSheetHeaderMismatch(HANDOFF_SHEET_HEADER_ROW.slice(0, 12))).toBeNull();
     // A slice starting mid-sheet, checked at its real offset.
     expect(
-      findHandoffSheetHeaderMismatch(["post_date", "post_time_et"], 8),
+      findHandoffSheetHeaderMismatch(["post_date", "post_time_et"], 7),
     ).toBeNull();
+  });
+
+  it("accepts a live header that still has the dropped creator_email column", () => {
+    const live = [
+      "submitted_at",
+      "creator_name",
+      "creator_email",
+      ...HANDOFF_SHEET_HEADER_ROW.slice(2),
+    ];
+    expect(live).toHaveLength(17);
+    expect(findHandoffSheetHeaderMismatch(live)).toBeNull();
   });
 
   it("refuses a renamed column, naming the letter and both values", () => {
     const drifted: string[] = [...HANDOFF_SHEET_HEADER_ROW];
-    drifted[13] = "Post ID"; // owner renames post_id back to something else
+    drifted[12] = "Post ID"; // owner renames post_id back to something else
     const mismatch = findHandoffSheetHeaderMismatch(drifted);
-    expect(mismatch).toContain("column N");
+    expect(mismatch).toContain("column M");
     expect(mismatch).toContain('"Post ID"');
     expect(mismatch).toContain('"post_id"');
   });
 
   it("refuses a REORDERED column just as loudly as a renamed one", () => {
     const reordered = [...HANDOFF_SHEET_HEADER_ROW];
-    [reordered[10], reordered[11]] = [reordered[11], reordered[10]]; // status <-> post_link
-    expect(findHandoffSheetHeaderMismatch(reordered)).toContain("column K");
+    [reordered[9], reordered[10]] = [reordered[10], reordered[9]]; // status <-> post_link
+    expect(findHandoffSheetHeaderMismatch(reordered)).toContain("column J");
   });
 });
 
@@ -270,7 +288,7 @@ describe("writeScheduledPostToHandoffSheet — the happy path", () => {
     const [, appendInit] = appendCall();
     const body = JSON.parse(String(appendInit.body)) as { values: unknown[][] };
     expect(body.values).toHaveLength(1);
-    // ALWAYS the full 17-column width — nothing after `handed_off` is trailing
+    // ALWAYS the full 16-column width — nothing after `handed_off` is trailing
     // anymore, so nothing is omitted.
     expect(body.values[0]).toHaveLength(HANDOFF_SHEET_HEADER_ROW.length);
 
@@ -279,7 +297,6 @@ describe("writeScheduledPostToHandoffSheet — the happy path", () => {
     const at = (name: string) => row[headerNames.indexOf(name)];
     expect(at("submitted_at")).toBe(""); // staff's own column — never Ripple's
     expect(at("creator_name")).toBe("Ozzy");
-    expect(at("creator_email")).toBe("creator@example.com");
     expect(at("platform")).toBe("Instagram, TikTok");
     expect(at("account_handle")).toBe("@ig_handle, @tt_handle");
     expect(at("video_url")).toContain("/api/posts/handoff-video/");
@@ -300,6 +317,39 @@ describe("writeScheduledPostToHandoffSheet — the happy path", () => {
       where: { id: "post-1", publishHandoff: "SHEET_PENDING" },
       data: { publishHandoff: "SHEET_WRITTEN", publishHandoffAt: NOW },
     });
+  });
+
+  it("never selects creator email and never writes it", async () => {
+    stubHappyGoogle();
+    await writeScheduledPostToHandoffSheet("post-1", NOW);
+
+    const select = db.scheduledPost.findUnique.mock.calls[0]?.[0]?.select as {
+      user: { select: Record<string, boolean> };
+    };
+    expect(select.user.select).toEqual({ name: true });
+    expect(select.user.select).not.toHaveProperty("email");
+
+    const [, appendInit] = appendCall();
+    const body = JSON.parse(String(appendInit.body)) as { values: unknown[][] };
+    const row = body.values[0] as string[];
+    expect(row).not.toContain("creator@example.com");
+    expect(DROPPED_HANDOFF_COLUMNS).toEqual(["creator_email"]);
+  });
+
+  it("pads an empty cell when the live sheet still has creator_email", () => {
+    const live = [
+      "submitted_at",
+      "creator_name",
+      "creator_email",
+      ...HANDOFF_SHEET_HEADER_ROW.slice(2),
+    ];
+    const canonical = HANDOFF_SHEET_HEADER_ROW.map((name) =>
+      name === "creator_name" ? "Ozzy" : name === "platform" ? "TikTok" : "",
+    );
+    const padded = padHandoffAppendForLiveHeader(canonical, live);
+    expect(padded).toHaveLength(17);
+    expect(padded[2]).toBe("");
+    expect(padded[3]).toBe("TikTok");
   });
 
   it("NEVER writes a non-empty value into any staff/editor-owned column", async () => {
