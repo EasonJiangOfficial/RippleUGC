@@ -420,7 +420,8 @@ const FALLBACK_LAPSE = {
  * it."* There are up to TWO answers and they can disagree, so this picks the
  * one that binds — the EARLIER — and names it.
  *
- *   SLA        `deliveryDeadlineAt` = claim time + 72h. Miss it and the Q14
+ *   SLA        `deliveryDeadlineAt` = claim time + EDIT_REQUEST_DELIVERY_WINDOW_MS
+ *              (24h since 2026-08-15). Miss it and the Q14
  *              sweep takes the job back (lib/editor/request-sweep.ts). Only
  *              exists once the job is CLAIMED.
  *   SCHEDULED  `scheduledAt` = when the creator wants the post live. Exists

@@ -17,36 +17,62 @@
  * fact. `lib/editor/requests.ts` RE-EXPORTS both constants, so every existing
  * importer is untouched (same pattern as its `lib/editor/capacity.ts` re-export).
  *
- * ═══ ⚠️ THE OWNER SAYS 24 HOURS. THE CODE ENFORCES 72. ═════════════════════
- * Owner, 2026-08-08, verbatim: *"also mention that the editor will get the
- * video to you within 24 hours after an editor has taken your job request"*.
+ * ═══ ✅ RESOLVED 2026-08-15: THE DELIVERY DEADLINE IS 24 HOURS ═════════════
+ * This module used to carry a standing ⚠️ that the owner had said 24 hours and
+ * the code enforced 72. THAT DIVERGENCE WAS ITSELF THE DEFECT, and it lasted a
+ * week: the creator-facing promise, the editor application form's help text and
+ * the composer all read 72h from this constant while the owner had asked for 24
+ * on 2026-08-08 — so every creator was being told a number the owner had already
+ * rejected, and the sweep was refunding against it.
  *
- * `EDIT_REQUEST_DELIVERY_WINDOW_MS` — the deadline actually written onto
- * `EditRequest.deliveryDeadlineAt` at claim time, and the one the Q14 sweep
- * refunds against — is **72 hours**, and it was never owner-confirmed (see its
- * declaration). So the promise the owner asked for and the promise the system
- * keeps are NOT the same number today.
+ * Owner, 2026-08-15, closing it: *"editors should only take 24 hours to get a
+ * vid back to you, somewhere in the code I think it says more but reduce to 24
+ * hours"*.
  *
- * This module resolves that the only honest way: every creator-facing sentence
- * is DERIVED from the constant, so the copy cannot promise something the sweep
- * will not honour. Changing the promise to 24 hours is therefore a ONE-LINE
- * edit here — and it is a real product decision (it triples the pressure on
- * every editor and changes when jobs are auto-refunded), so it is the owner's
- * to make, not this lane's.
+ * It is now one number in one place. There was never a SECOND hard-coded
+ * deadline to collapse — an earlier lane had already pulled both windows out of
+ * `lib/editor/requests.ts` into this leaf and made every surface DERIVE from
+ * them. The divergence was between the constant and the owner, not between two
+ * constants, and the fix is the one-line edit that docblock predicted.
  */
 
 /**
  * ═══ THE Q14 TIMERS ════════════════════════════════════════════════════════
- * ⚠️⚠️ BOTH VALUES ARE PROPOSED DEFAULTS AND ARE **NOT OWNER-CONFIRMED**.
- * Q14 says "auto-refund on timeout, both cases" and specifies NO windows; 24h /
- * 72h are this unit's proposal and are flagged in the unit report as needing an
- * owner decision. They are module constants (not env vars, not literals sprayed
- * across call sites) precisely so confirming them is a one-line change.
+ * The CLAIM window is still this unit's proposed default (Q14 says "auto-refund
+ * on timeout, both cases" and specifies no windows). The DELIVERY window is
+ * OWNER-SET — see above — and must not be re-tuned without him.
  */
 /** How long a submitted request stays in the pool before it is refunded. */
 export const EDIT_REQUEST_CLAIM_WINDOW_MS = 24 * 60 * 60 * 1000;
-/** How long an editor has to deliver, measured FROM THE CLAIM. */
-export const EDIT_REQUEST_DELIVERY_WINDOW_MS = 72 * 60 * 60 * 1000;
+/**
+ * ⚠️ OWNER-SET, 2026-08-15. How long an editor has to deliver, FROM THE CLAIM.
+ *
+ * THE SINGLE SOURCE FOR THE DEADLINE. It is what `claimEditRequest` and
+ * `requestEditRevision` write onto `EditRequest.deliveryDeadlineAt`, what the
+ * sweep measures lateness against, and what every creator- and editor-facing
+ * sentence about turnaround is derived from. Nothing restates the number.
+ */
+export const EDIT_REQUEST_DELIVERY_WINDOW_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * ═══ HOW LONG A LATE JOB WAITS FOR THE CREATOR TO CHOOSE ═══════════════════
+ * Owner, 2026-08-15: past the deadline the CREATOR chooses — refund and cancel,
+ * or re-pool for another editor. That choice cannot be open-ended: a creator who
+ * never opens the page would leave the job CLAIMED forever, paying nobody
+ * (the editor's accrual is live but the work is not coming) and blocking the
+ * request behind a decision nobody is going to make.
+ *
+ * So the choice has a deadline of its own, and when it expires the platform
+ * takes the SAFE default: cancel and refund the creator, forfeiting the late
+ * editor (`LATE_AUTO_REFUND`). Refund is the safe half because it is the only
+ * outcome that cannot leave the creator paying for nothing — a silent re-pool
+ * would keep their credits spent on a job they may no longer want.
+ *
+ * ⚠️ DELIBERATELY THE SAME NUMBER AS THE DELIVERY WINDOW, not a fifth tunable.
+ * "You get as long to decide as the editor got to deliver" is a rule a human can
+ * hold in their head, and one constant cannot drift from another.
+ */
+export const EDIT_REQUEST_LATE_DECISION_GRACE_MS = EDIT_REQUEST_DELIVERY_WINDOW_MS;
 
 const MS_PER_HOUR = 60 * 60 * 1000;
 
@@ -62,7 +88,7 @@ export const EDIT_REQUEST_DELIVERY_WINDOW_HOURS = windowHours(
   EDIT_REQUEST_DELIVERY_WINDOW_MS,
 );
 
-/** `1 hour` / `72 hours` — a hard-coded plural reads as a bug in a promise. */
+/** `1 hour` / `24 hours` — a hard-coded plural reads as a bug in a promise. */
 export function hoursPhrase(hours: number): string {
   return `${hours} hour${hours === 1 ? "" : "s"}`;
 }

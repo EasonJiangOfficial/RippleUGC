@@ -57,6 +57,7 @@ import {
   EDIT_REQUEST_ISSUE_KIND,
   issueReasonLabel,
 } from "@/lib/editor/issue-reasons";
+import { LIVE_EARNING_WHERE } from "@/lib/editor/earnings";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -67,10 +68,12 @@ const DAY_MS = 24 * 60 * 60 * 1000;
  * number stops meaning anything the moment it is large. A trailing window is the
  * only shape where "is this a problem NOW" has an answer.
  *
- * 30 rather than 7: with a 6-job cap and a 72h delivery window an editor sees
- * roughly a dozen jobs a month, so a 7-day window would routinely hold two or
- * three decisions — too few for a rate to mean anything. 30 days is the shortest
- * window that usually contains a double-digit denominator.
+ * 30 rather than 7: even at the 24h delivery window (owner, 2026-08-15) and a
+ * 6-job cap, a 7-day window can hold a single quiet week — one holiday, one run
+ * of bad source footage — and a rate off that sample means nothing. 30 days is
+ * the shortest window that reliably contains a double-digit denominator.
+ * (It held at 72h too, when the same cap produced roughly a dozen jobs a month;
+ * the faster window only makes the denominator healthier.)
  *
  * ⚠️ THE SAME NUMBER IS PRINTED ON SCREEN. The dashboard tile and the admin
  * column both label themselves from this constant, so the window a human reads
@@ -85,10 +88,9 @@ export const EDITOR_RELEASE_WINDOW_LABEL = `${EDITOR_RELEASE_WINDOW_DAYS}d`;
  * ═══ THE THRESHOLD — TWO BOUNDS, BOTH REQUIRED ═════════════════════════════
  * An editor is flagged only when BOTH hold. Either one alone is wrong:
  *
- *   MIN_RELEASES (3) — the absolute floor, and the thing that stops the alert
- *     the owner explicitly did not want: a brand-new editor who releases their
- *     FIRST job has a 100% release rate off a sample of one. One release is
- *     information; two is a coincidence; three inside a month is a pattern.
+ *   MIN_RELEASES — the absolute floor, and the thing that stops the alert the
+ *     owner explicitly did not want: a brand-new editor who releases their FIRST
+ *     job has a 100% release rate off a sample of one.
  *
  *   MIN_RATE (0.4) — the proportion, and the thing that stops a HIGH-VOLUME
  *     editor being punished for absolute numbers. Three releases out of sixty
@@ -96,10 +98,40 @@ export const EDITOR_RELEASE_WINDOW_LABEL = `${EDITOR_RELEASE_WINDOW_DAYS}d`;
  *     the owner needs to talk to. Without this bound the busiest editors would
  *     be flagged first, which is exactly backwards.
  *
+ * ═══ ⚠️ RE-EXAMINED 2026-08-15 UNDER THE PAY-ON-CLAIM MODEL ════════════════
+ * Two things changed underneath these numbers at once, and they pull in
+ * OPPOSITE directions — which is why the floor moved and the rate did not.
+ *
+ * 1. RELEASES STOPPED BEING RARE. Under the old model a voluntary release was
+ *    REFUSED outright on any job carrying an accrual, and was an editor's only
+ *    exit besides ghosting. Now it is allowed on every claimed job. Volume of
+ *    releases goes UP for entirely legitimate reasons.
+ * 2. THE DENOMINATOR GREW WITH IT. The delivery window went 72h → 24h, so an
+ *    editor holding the same 6-job cap turns work roughly three times as fast.
+ *    The old docblock's "roughly a dozen jobs a month" is now nearer 30–60.
+ *
+ * So `3` stopped meaning what it meant. Three releases against a dozen decisions
+ * was a real signal; three against forty is 7.5% and is noise — one bad week, a
+ * run of unusable source footage, a holiday. Left at 3 the alert would fire on
+ * good editors constantly, and an alert that cries wolf is one the owner stops
+ * reading, which is worse than no alert. **Raised to 5.**
+ *
+ * ⚠️ THE RATE STAYS AT 0.4, DELIBERATELY, AND THE DETERRENT IS WHY. Releasing
+ * now FORFEITS the editor's pay for that job (owner: "the first editor loses the
+ * payment"), so every release is self-punishing. That argues for a HIGHER bar
+ * on the count — nobody gives away $3.50 casually — but NOT for a looser rate:
+ * an editor who is still handing back 40% of their work despite losing the money
+ * every time is not being careless, they are doing it on purpose. That is
+ * precisely the queue-gaming shape this alert exists to catch (claim broadly to
+ * lock jobs out of the pool, keep the easy ones, dump the rest), and the money
+ * deterrent does not touch it because the gamer's win is the claim, not the pay.
+ * Lowering the rate would flag editors the forfeit already punishes; raising it
+ * would let a deliberate gamer sit under the bar. 40% is still the line.
+ *
  * Named constants, not literals buried in a query, because these are product
  * decisions someone will want to re-tune without reading SQL.
  */
-export const EDITOR_RELEASE_ALERT_MIN_RELEASES = 3;
+export const EDITOR_RELEASE_ALERT_MIN_RELEASES = 5;
 export const EDITOR_RELEASE_ALERT_MIN_RATE = 0.4;
 
 /**
@@ -122,15 +154,31 @@ export interface EditorReleaseStats {
   /** Jobs handed back to the pool inside the window. */
   readonly releases: number;
   /**
-   * Jobs FINISHED inside the window — counted from `EditorEarning.recordedAt`,
-   * NOT from `EditRequest.deliveredAt`.
+   * Jobs the editor still HOLDS OR FINISHED inside the window — counted from
+   * NON-FORFEITED `EditorEarning.recordedAt`, NOT from `EditRequest.deliveredAt`.
    *
    * ⚠️ THAT CHOICE IS LOAD-BEARING. `requestEditRevision` NULLS `deliveredAt`
    * when a creator sends a cut back for changes, so a job currently in a
    * revision round would silently vanish from a `deliveredAt` count and shrink
    * the denominator — inflating the rate of precisely the editors who are doing
-   * the extra rounds. `EditorEarning` is minted once per request and never
-   * unwound, so it is the durable record that this editor finished something.
+   * the extra rounds.
+   *
+   * ⚠️ THE `FORFEITED` EXCLUSION IS NOT OPTIONAL, AND OMITTING IT INVERTS THE
+   * STAT. Since 2026-08-15 an accrual is minted at CLAIM and FORFEITED when the
+   * editor releases the job — so a single release now produces BOTH an
+   * `EDITOR_RELEASE` issue row (the numerator) AND an `EditorEarning` row. Count
+   * the forfeited one here and every release adds 1 to the top and 1 to the
+   * bottom, halving the very rate it is supposed to raise: an editor who
+   * released 100% of their jobs would score 50%. Excluding forfeits is what
+   * keeps `decided` meaning "reached an outcome" with the numerator inside it.
+   *
+   * ⚠️ IT NOW INCLUDES IN-FLIGHT CLAIMS, which is a real widening: a live
+   * accrual means "claimed and not lost", not "delivered". It is bounded by
+   * `EDITOR_MAX_ACTIVE_CLAIMS` (6) per editor and, against a 24h window's
+   * throughput of 30–60 decisions a month, is small enough to be noise. The
+   * alternative — joining through to `EditRequest.status = DELIVERED` — buys
+   * that precision for a join on every dashboard render, and the threshold
+   * re-tune above already absorbs it.
    */
   readonly completions: number;
   /** releases + completions — the jobs that REACHED an outcome in the window. */
@@ -165,7 +213,9 @@ export async function getEditorReleaseStats(
       },
     }),
     prisma.editorEarning.count({
-      where: { editorUserId, recordedAt: { gte: since } },
+      // ⚠️ `LIVE_EARNING_WHERE` excludes FORFEITED — see `completions`. Without
+      // it a release counts in the numerator AND the denominator.
+      where: { editorUserId, recordedAt: { gte: since }, ...LIVE_EARNING_WHERE },
     }),
   ]);
 
@@ -221,7 +271,13 @@ export async function getEditorReleaseStatsBatch(
     }),
     prisma.editorEarning.groupBy({
       by: ["editorUserId"],
-      where: { editorUserId: { in: editorUserIds }, recordedAt: { gte: since } },
+      // The SAME exclusion as the single-editor read above — the admin table and
+      // the alert must not compute different denominators.
+      where: {
+        editorUserId: { in: editorUserIds },
+        recordedAt: { gte: since },
+        ...LIVE_EARNING_WHERE,
+      },
       _count: { _all: true },
     }),
   ]);

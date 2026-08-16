@@ -533,7 +533,7 @@ export async function notifyEditorRevisionRequested(
  * gap the owner's *"implement notifications for each step"* names.
  *
  * Between paying 4 credits and receiving a cut, a creator could wait the full
- * 24h claim window plus the full 72h delivery window with NO signal at all —
+ * 24h claim window plus the full delivery window with NO signal at all —
  * during which a working marketplace and a broken one look identical. The one
  * fact that resolves it is "somebody took it, and here is when it is due", so
  * that is what this says, in both transports.
@@ -643,7 +643,13 @@ export async function notifyCreatorRequestReturnedToPool(
   try {
     const row = await prisma.editRequest.findUnique({
       where: { id: editRequestId },
-      select: { title: true, caption: true, scheduledPostId: true },
+      // ⚠️ `reclaimCount` IS PART OF THE DEDUPE KEY NOW — see below.
+      select: {
+        title: true,
+        caption: true,
+        scheduledPostId: true,
+        reclaimCount: true,
+      },
     });
     if (!row) return false;
     const label = row.title || row.caption || "your edit request";
@@ -656,11 +662,20 @@ export async function notifyCreatorRequestReturnedToPool(
         200,
       ),
       linkUrl: creatorEditRequestLink(row.scheduledPostId),
-      // Per (request, reclaim attempt) would need reclaimCount in the key, but
-      // Q14 caps this at ONE reclaim (EDIT_REQUEST_MAX_RECLAIMS = 1) before a
-      // request is cancelled outright — so a request-scoped key can never
-      // collide across two distinct return-to-pool events for the same row.
-      dedupeKey: `edit-request-returned-to-pool:${editRequestId}`,
+      // ⚠️ PER (REQUEST, RECLAIM ATTEMPT) — AND IT HAD TO BECOME SO ON 2026-08-15.
+      //
+      // This key used to be request-scoped, and the justification was that "Q14
+      // caps this at ONE reclaim (EDIT_REQUEST_MAX_RECLAIMS = 1) before a
+      // request is cancelled outright, so a request-scoped key can never
+      // collide across two distinct return-to-pool events for the same row."
+      //
+      // THAT CAP IS GONE. Re-pooling a late job is now the CREATOR's choice
+      // (`repoolLateEditRequest`) and is deliberately uncapped — they may hand
+      // one job to a third editor. With the old key the SECOND "your job is
+      // back in the pool" would have been deduped into silence, and the creator
+      // would be told nothing about a decision they had just made. The old
+      // comment named this exact fix as the alternative; it is now the design.
+      dedupeKey: `edit-request-returned-to-pool:${editRequestId}:${row.reclaimCount}`,
       skipEmail: true,
     });
     await sendCreatorRequestReturnedEmail({
@@ -668,6 +683,7 @@ export async function notifyCreatorRequestReturnedToPool(
       creatorUserId,
       title: label,
       linkPath: creatorEditRequestLink(row.scheduledPostId),
+      reclaimCount: row.reclaimCount,
     }).catch(() => undefined);
     return res.ok;
   } catch {

@@ -16,12 +16,14 @@ directly. Sections 1–4 are the reasoning; §5 is the checklist.**
 
 ## 1. The exact ordered migration list
 
-`prisma/migrations/` on this branch has **104** migration directories (98 at this doc's
+`prisma/migrations/` on this branch has **105** migration directories (98 at this doc's
 original 2026-08-15/16 verification; `20260816100000_creator_roadmap_overrides`,
 `20260816110000_campaign_messaging_guild_unique`, `20260817090000_editor_application_answers`,
-`20260817120000_edit_request_issue`, `20260818090000_drive_watch_folder_premium_rail` and
-`20260815120000_membership_personal_brand` landed after, from six separate branches merged
-independently — all additive-only, see each migration's own header — and all unapplied
+`20260817120000_edit_request_issue`, `20260818090000_drive_watch_folder_premium_rail`,
+`20260815120000_membership_personal_brand` and `20260818120000_editor_earning_forfeit`
+landed after, from seven separate branches merged
+independently — all additive to the DATA (⚠️ `editor_earning_forfeit` is the one that is
+NOT additive in DDL — see its note below), see each migration's own header — and all unapplied
 like the rest of this list, so they are added below rather than re-triggering a full
 re-verification). `membership_personal_brand`'s timestamp lexically precedes several
 already-listed entries, so despite landing LAST it sorts into the MIDDLE of the pending
@@ -30,7 +32,7 @@ not landing order.
 Querying production's `_prisma_migrations` directly (287 rows, 281 distinct
 `migration_name`s recorded `applied`) and diffing against those directory names:
 
-**31 are pending**, in apply order (this is also filesystem/lexical order, which is what
+**32 are pending**, in apply order (this is also filesystem/lexical order, which is what
 `prisma migrate deploy` uses — Prisma does NOT reorder by dependency):
 
 ```
@@ -65,7 +67,25 @@ Querying production's `_prisma_migrations` directly (287 rows, 281 distinct
 20260817090000_editor_application_answers
 20260817120000_edit_request_issue
 20260818090000_drive_watch_folder_premium_rail
+20260818120000_editor_earning_forfeit   ← ⚠️ NOT PURELY ADDITIVE IN DDL — see below
 ```
+
+⚠️ **`20260818120000_editor_earning_forfeit` is the only migration in this batch that DROPS
+an existing constraint.** It replaces the plain `UNIQUE` on `EditorEarning."editRequestId"`
+with a PARTIAL unique (`WHERE "forfeitedAt" IS NULL`), because editor pay now mints at CLAIM
+and one request can legitimately accrue one row per editor over its life — at most one of
+them LIVE. It is additive to the DATA (three nullable columns, no backfill, no row touched,
+no column dropped), and every existing row has `forfeitedAt IS NULL`, so each one is its
+request's live accrual and the new index admits all of them unchanged.
+
+**It cannot fail on apply for a data reason**: the new index is created BEFORE the old one is
+dropped, and it is strictly weaker than the constraint the data already satisfies. No
+pre-flight query is required. The CHECK on `status` is widened by exactly one value
+(`FORFEITED`) and two new CHECKs are added that no existing row can violate (both are
+vacuous while `forfeitedAt IS NULL`).
+
+⚠️ **It must not be re-ordered before `20260817120000_edit_request_issue`** — not for a
+schema reason, but because the runbook's list is apply order and this one is the newest.
 
 ⚠️ **`20260816110000_campaign_messaging_guild_unique` is the one migration in this batch
 that can FAIL ON APPLY against real data.** It creates a UNIQUE index on

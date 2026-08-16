@@ -17,10 +17,18 @@
  * or removes) a migration directory under `prisma/migrations/` and never
  * touches the runbook. This test fails the moment `prisma/migrations/`
  * disagrees with the frozen snapshot the runbook was written against — both
- * the total directory count AND the exact set of 31 names §1 documents as
- * pending. A failure here means: re-run the runbook's §6 pre-flight query
- * against production, update docs/V2-DEPLOY-RUNBOOK.md §1's list and the two
- * constants below together, and only then update this test.
+ * the total directory count AND the exact set of names §1 documents as pending.
+ * A failure here means: re-run the runbook's §6 pre-flight query against
+ * production, update docs/V2-DEPLOY-RUNBOOK.md §1's list and the two constants
+ * below together, and only then update this test.
+ *
+ * ⚠️ THE COUNT IS NOT WRITTEN OUT IN PROSE ANY MORE, AND THAT IS DELIBERATE.
+ * This docblock used to say "the exact set of 25 names" while `EXPECTED_PENDING`
+ * held 29 and the runbook said 29 — a THIRD copy of the number that nothing
+ * checked, gone stale without failing anything. The list below is the only
+ * statement of what is pending, and `EXPECTED_PENDING.length` is asserted
+ * against the runbook's own figure so the doc and the test cannot drift either.
+ * Do not reintroduce a spelled-out count here.
  */
 import { describe, it, expect } from "vitest";
 import { readFileSync, readdirSync, statSync } from "node:fs";
@@ -52,11 +60,20 @@ const RUNBOOK_PATH = fileURLToPath(
  *    20260817120000_edit_request_issue                  — additive only: one
  *      CREATE TABLE ("EditRequestIssue"), its three indexes, a kind CHECK, one
  *      FK and RLS. No backfill, no existing row touched.
+ *    20260818120000_editor_earning_forfeit              — ⚠️ additive to the
+ *      DATA but NOT to the DDL: it is the only entry here that DROPS an
+ *      existing constraint, replacing the plain UNIQUE on
+ *      "EditorEarning"."editRequestId" with a PARTIAL unique
+ *      (WHERE "forfeitedAt" IS NULL), plus three nullable columns and a widened
+ *      status CHECK. It CANNOT fail on apply for a data reason — the new index
+ *      is created before the old one is dropped and is strictly weaker than the
+ *      constraint the data already satisfies — so unlike
+ *      20260816110000 it carries no pre-flight query.
  *    20260818090000_drive_watch_folder_premium_rail     — additive only: one
  *      nullable, defaultless BOOLEAN on `DriveWatchFolder`. No index and no
  *      constraint, so unlike the guild-unique entry it cannot reject existing
  *      rows. */
-const EXPECTED_TOTAL_MIGRATION_DIRS = 104;
+const EXPECTED_TOTAL_MIGRATION_DIRS = 105;
 
 /** Must match §1's fenced pending-migration list exactly, in order. */
 const EXPECTED_PENDING = [
@@ -91,6 +108,7 @@ const EXPECTED_PENDING = [
   "20260817090000_editor_application_answers",
   "20260817120000_edit_request_issue",
   "20260818090000_drive_watch_folder_premium_rail",
+  "20260818120000_editor_earning_forfeit",
 ];
 
 function migrationDirs(): string[] {
@@ -137,6 +155,32 @@ describe("docs/V2-DEPLOY-RUNBOOK.md migration list", () => {
       "The runbook's §1 pending list is no longer in the same relative order as " +
         "prisma/migrations/ on disk — something was reordered or renamed. Re-verify.",
     ).toEqual(sorted);
+  });
+
+  it("the runbook's PROSE figures match this list — bumping a constant cannot leave the doc lying", () => {
+    // ⚠️ THE FAILURE THIS CLOSES. Both numbers in §1 are written out in English
+    // ("has **N** migration directories", "**M** are pending") and NOTHING
+    // checked them: the two constants above could be updated, this suite would
+    // go green, and the runbook someone reads at 3am would still state the old
+    // figures. That is strictly worse than no runbook, because it reads as
+    // verified. (The same class of rot had already reached this file's own
+    // docblock, which said "25 names" against a list of 29.)
+    const runbook = readFileSync(RUNBOOK_PATH, "utf8");
+    expect(
+      runbook,
+      `docs/V2-DEPLOY-RUNBOOK.md §1 does not state ${EXPECTED_TOTAL_MIGRATION_DIRS} ` +
+        `migration directories. Update the prose, not just the constant.`,
+    ).toContain(`**${EXPECTED_TOTAL_MIGRATION_DIRS}** migration directories`);
+    expect(
+      runbook,
+      `docs/V2-DEPLOY-RUNBOOK.md §1 does not state ${EXPECTED_PENDING.length} pending ` +
+        `migrations. Update the prose, not just the constant.`,
+    ).toContain(`**${EXPECTED_PENDING.length} are pending**`);
+
+    // And every name in the list is actually printed in the fenced block.
+    for (const name of EXPECTED_PENDING) {
+      expect(runbook, `${name} is missing from the runbook's §1 list`).toContain(name);
+    }
   });
 
   it("docs/V2-DEPLOY-RUNBOOK.md still names the destructive migration explicitly", () => {

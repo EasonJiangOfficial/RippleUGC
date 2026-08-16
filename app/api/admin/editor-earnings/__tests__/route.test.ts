@@ -226,17 +226,30 @@ describe("GET /api/admin/editor-earnings — the free trial's auto-edit subsidy"
     expect(json.trialSubsidy.maxPerTrialCents).toBe(1750);
   });
 
-  it("⛔ the subsidy aggregate is NOT filtered to RECORDED — a PAID edit is still money spent", async () => {
-    // The list above is "unpaid, awaiting a send". The subsidy is "money Ripple
-    // owes or has already parted with". Folding them onto one filter would make
-    // the total silently FALL as earnings got paid, the day payouts are ever
-    // switched on. Asserted on the `where` actually sent to Prisma.
+  it("⛔ the subsidy aggregate KEEPS paid edits and DROPS forfeited ones", async () => {
+    // The list above is "unpaid, awaiting a send". The subsidy is "what the free
+    // trial actually COST Ripple". The two filters must not be folded together —
+    // but for two OPPOSITE reasons, which is why this asserts the exact
+    // predicate rather than merely "there is no status filter":
+    //
+    //   · PAID must be INCLUDED. It is money that has actually left, so
+    //     excluding it would make the total silently FALL as earnings got paid,
+    //     the day payouts are ever switched on. (The original point of this
+    //     test, and it still holds.)
+    //   · FORFEITED must be EXCLUDED (2026-08-15). It is money that never left
+    //     and never will — the withdrawal balance will not pay it and the payout
+    //     rail refuses it — so counting it would OVER-report the subsidy with
+    //     jobs that cost nothing.
+    //
+    // `{ not: "FORFEITED" }` is the one predicate that satisfies both. Asserted
+    // on the `where` actually sent to Prisma.
     asAdmin();
     await GET(new NextRequest("http://localhost/api/admin/editor-earnings"));
 
     for (const call of prismaMock.editorEarning.aggregate.mock.calls) {
       const where = (call[0] as { where: Record<string, unknown> }).where;
-      expect(where).not.toHaveProperty("status");
+      // ⚠️ NOT an equality filter — `status: "RECORDED"` would silently drop PAID.
+      expect(where.status).toEqual({ not: "FORFEITED" });
       // ...and it IS joined to the stamp, or it would be counting everything.
       expect(where.request).toEqual({ trialSubsidised: true });
     }

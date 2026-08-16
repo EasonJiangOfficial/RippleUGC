@@ -71,12 +71,23 @@ export const EDITOR_SOFTWARE_OPTIONS = [
 ] as const;
 
 /**
- * ⚠️ THE LAST BAND IS LONGER THAN RIPPLE'S OWN DELIVERY DEADLINE, ON PURPOSE.
- * `EDIT_REQUEST_DELIVERY_WINDOW_HOURS` is 72h from the claim. Dropping the
- * "more than 3 days" option would not make slow editors fast — it would make
- * them PICK "2–3 days", and the owner would find out after the first missed
- * deadline instead of before approving. The form labels which band is the
- * deadline; saying so is what makes the answer worth reading.
+ * ⚠️ THREE OF THESE FOUR BANDS ARE NOW SLOWER THAN THE DEADLINE, ON PURPOSE.
+ *
+ * `EDIT_REQUEST_DELIVERY_WINDOW_HOURS` is 24h from the claim (owner,
+ * 2026-08-15 — it was 72h until then, which is why this note used to say only
+ * the LAST band overshot). `UNDER_24H` is now the only answer that clears the
+ * bar; the other three are admissions.
+ *
+ * ⚠️ THE SLOW BANDS STAY, AND THE NARROWED DEADLINE MAKES THEM MORE USEFUL, NOT
+ * LESS. Deleting them would not make slow editors fast — it would make them
+ * pick the fastest option left, and the owner would find out after the first
+ * missed deadline instead of before approving. With exactly one qualifying
+ * band the form is now a much sharper filter: anything but `UNDER_24H` is a
+ * self-reported miss, declared before a creator has paid for one.
+ *
+ * The form labels which band is the deadline, DERIVED from the constant rather
+ * than restated (components/editor/EditorApplicationForm.tsx), so this list and
+ * the enforcement cannot drift apart the way the old 72h prose did.
  */
 export const EDITOR_TURNAROUND_OPTIONS = [
   { value: "UNDER_24H", label: "Under 24 hours" },

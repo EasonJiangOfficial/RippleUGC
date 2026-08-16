@@ -3,7 +3,8 @@
  * to the pool, with a REQUIRED reason.
  *
  * ⚠️ BEFORE THIS ROUTE THERE WAS NO EDITOR-SIDE EXIT AT ALL. An editor who
- * claimed a job they could not do had one option: ghost it and wait 72h for the
+ * claimed a job they could not do had one option: ghost it and wait out the
+ * delivery window for the
  * abandoned-claim sweep. So the stat the owner asked for ("editors that are
  * cancelling a lot of jobs") measured an action nobody could take. This is the
  * action; `releaseEditRequestByEditor` (lib/editor/requests.ts) is the whole

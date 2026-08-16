@@ -18,7 +18,16 @@ describe("getEditorEarningsTotalSince", () => {
 
     expect(total).toBe(3150);
     expect(aggregate).toHaveBeenCalledWith({
-      where: { editorUserId: "editor-1", recordedAt: { gte: since } },
+      where: {
+        editorUserId: "editor-1",
+        recordedAt: { gte: since },
+        // ⚠️ FORFEITED EXCLUDED (2026-08-15). A forfeited accrual is money the
+        // editor no longer has — `getEditorWithdrawalSummary` refuses to pay it
+        // — so a total that counted it would promise an amount the payout page
+        // then declines. `not` rather than `equals: "RECORDED"`, because a PAID
+        // job is still the editor's money and must stay in their lifetime total.
+        status: { not: "FORFEITED" },
+      },
       _sum: { amountCents: true },
     });
   });

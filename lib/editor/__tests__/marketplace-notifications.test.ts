@@ -117,10 +117,12 @@ import {
 } from "@/lib/editor/notifications";
 import {
   EDIT_REQUEST_DELIVERY_WINDOW_MS,
+  EDIT_REQUEST_LATE_DECISION_GRACE_MS,
   EDIT_REQUEST_REF_TYPE,
   EDIT_REQUEST_STATUS,
   claimEditRequest,
   createEditRequest,
+  repoolLateEditRequest,
 } from "@/lib/editor/requests";
 import { sweepEditRequestTimeouts } from "@/lib/editor/request-sweep";
 
@@ -490,16 +492,26 @@ describe("owner decision 2026-08-03 — the creator is told when their job goes 
     ).resolves.toBe(false);
   });
 
-  it("notifies the CREATOR (not just editors) when an abandoned claim returns to the pool", async () => {
+  it("notifies the CREATOR (not just editors) when a job goes back to the pool", async () => {
+    // ⚠️ THE TRIGGER MOVED, THE GUARANTEE DID NOT. Owner decision 2026-08-03:
+    // the creator must be told when their job returns to the pool. The SWEEP
+    // used to do the re-pooling; since 2026-08-15 the CREATOR does
+    // (`repoolLateEditRequest`), so this drives their choice instead. The same
+    // notification, the same dedupe key, the same copy.
     await seedFundedCreator(ORG_A);
     fake.seedEditor("ed_1", { brandId: ORG_A });
     const created = await submitRequest(ORG_A);
     await claimEditRequest(created.editRequestId, "ed_1", ORG_A);
     notify.calls = [];
 
+    // Past the delivery deadline, which is what unlocks the choice.
     const afterDelivery = new Date(Date.now() + EDIT_REQUEST_DELIVERY_WINDOW_MS + 1000);
-    const summary = await sweepEditRequestTimeouts(afterDelivery);
-    expect(summary.returnedToPool).toBe(1);
+    const res = await repoolLateEditRequest(
+      created.editRequestId,
+      CREATOR,
+      afterDelivery,
+    );
+    expect(res.ok).toBe(true);
 
     const toCreator = notify.calls.filter(
       (c) => c.type === "EDIT_REQUEST_RETURNED_TO_POOL",
@@ -508,8 +520,10 @@ describe("owner decision 2026-08-03 — the creator is told when their job goes 
     expect(toCreator[0].userId).toBe(CREATOR);
     expect(toCreator[0].body).toContain("didn't deliver in time");
     expect(toCreator[0].body).not.toMatch(/\d credits? went back/); // nothing was refunded here
+    // Per (request, RECLAIM ATTEMPT) — the `:1` is the first re-pool. See the
+    // "told TWICE" test below for why the attempt number had to join the key.
     expect(toCreator[0].dedupeKey).toBe(
-      `edit-request-returned-to-pool:${created.editRequestId}`,
+      `edit-request-returned-to-pool:${created.editRequestId}:1`,
     );
 
     // The pre-existing editor-facing re-offer still fires alongside it — this
@@ -519,20 +533,70 @@ describe("owner decision 2026-08-03 — the creator is told when their job goes 
     ).toBe(true);
   });
 
-  it("a cancelled-outright abandonment (out of chances) does NOT send the return-to-pool message", async () => {
+  it("⚠️ a creator who re-pools TWICE is told TWICE — the dedupe key is per attempt", async () => {
+    // ═══ A DEFECT THIS CHANGE INTRODUCED, FOUND BY ENUMERATING CONSUMERS ═══
+    // `EDIT_REQUEST_MAX_RECLAIMS = 1` used to guarantee AT MOST ONE
+    // return-to-pool event per request, and BOTH dedupe keys were
+    // request-scoped *because of that guarantee* — each said so in a comment:
+    //
+    //     edit-request-returned-to-pool:<id>     (in-app)
+    //     creator-request-returned:<id>          (outbox)
+    //
+    // Creator-driven re-pooling is uncapped, so those keys would have swallowed
+    // every re-pool after the first: the creator presses a button, makes a
+    // decision about their own money, and hears nothing at all. Both keys now
+    // carry `reclaimCount`.
     await seedFundedCreator(ORG_A);
     fake.seedEditor("ed_1", { brandId: ORG_A });
     fake.seedEditor("ed_2", { brandId: ORG_A });
     const created = await submitRequest(ORG_A);
-
-    await claimEditRequest(created.editRequestId, "ed_1", ORG_A);
-    const t1 = new Date(Date.now() + EDIT_REQUEST_DELIVERY_WINDOW_MS + 1000);
-    await sweepEditRequestTimeouts(t1); // first strike → back to pool
     notify.calls = [];
 
+    // First late job → first re-pool.
+    await claimEditRequest(created.editRequestId, "ed_1", ORG_A);
+    const t1 = new Date(Date.now() + EDIT_REQUEST_DELIVERY_WINDOW_MS + 1000);
+    expect((await repoolLateEditRequest(created.editRequestId, CREATOR, t1)).ok).toBe(true);
+
+    // A second editor takes it and is ALSO late → second re-pool.
     await claimEditRequest(created.editRequestId, "ed_2", ORG_A);
     const t2 = new Date(t1.getTime() + EDIT_REQUEST_DELIVERY_WINDOW_MS + 1000);
-    const summary = await sweepEditRequestTimeouts(t2); // second strike → cancelled
+    expect((await repoolLateEditRequest(created.editRequestId, CREATOR, t2)).ok).toBe(true);
+
+    const returned = notify.calls.filter(
+      (c) => c.type === "EDIT_REQUEST_RETURNED_TO_POOL",
+    );
+    // TWO messages for TWO decisions — under the old request-scoped key the
+    // second was deduped into silence.
+    expect(returned).toHaveLength(2);
+    expect(new Set(returned.map((c) => c.dedupeKey)).size).toBe(2);
+    // ...and the keys are per (request, attempt), not random.
+    expect(returned[0].dedupeKey).toBe(
+      `edit-request-returned-to-pool:${created.editRequestId}:1`,
+    );
+    expect(returned[1].dedupeKey).toBe(
+      `edit-request-returned-to-pool:${created.editRequestId}:2`,
+    );
+  });
+
+  it("a cancelled-outright late job does NOT send the return-to-pool message", async () => {
+    // The two outcomes are different stories and must not collapse into one:
+    // "another editor is picking this up" and "this is over, here are your
+    // credits" cannot both be true. Driven through the grace-expiry path, which
+    // is the only one that still cancels a late job automatically.
+    await seedFundedCreator(ORG_A);
+    fake.seedEditor("ed_1", { brandId: ORG_A });
+    const created = await submitRequest(ORG_A);
+
+    await claimEditRequest(created.editRequestId, "ed_1", ORG_A);
+    notify.calls = [];
+
+    const afterGrace = new Date(
+      Date.now() +
+        EDIT_REQUEST_DELIVERY_WINDOW_MS +
+        EDIT_REQUEST_LATE_DECISION_GRACE_MS +
+        1000,
+    );
+    const summary = await sweepEditRequestTimeouts(afterGrace);
 
     expect(summary.cancelledAbandoned).toBe(1);
     expect(

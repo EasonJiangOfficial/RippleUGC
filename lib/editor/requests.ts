@@ -52,13 +52,23 @@ import {
   resolveEditorScope,
   type EditorScope,
 } from "@/lib/editor/scope";
-import { recordEditorEarningInTx } from "@/lib/editor/earnings";
+import {
+  EDITOR_FORFEIT_REASON,
+  forfeitEditorEarningInTx,
+  recordEditorEarningInTx,
+} from "@/lib/editor/earnings";
+// PURE leaf (a type import only) — see `isLateClaim`. The creator's page and
+// this module must decide "is it overdue" with the SAME function.
+import { isEditRequestLate } from "@/lib/editor/creator-request-state-meta";
 import {
   notifyCreatorRequestCancelled,
   notifyCreatorRequestClaimed,
   notifyCreatorRequestDelivered,
   notifyCreatorRequestReturnedToPool,
   notifyEditorClaimConfirmed,
+  // Imported as well as re-exported below: the creator's late-choice paths both
+  // have to tell the editor who lost the job (and the pay attached to it).
+  notifyEditorClaimReturned,
   notifyEditorsRequestAvailable,
 } from "@/lib/editor/notifications";
 import {
@@ -91,6 +101,7 @@ import {
 import {
   EDIT_REQUEST_CLAIM_WINDOW_MS,
   EDIT_REQUEST_DELIVERY_WINDOW_MS,
+  EDIT_REQUEST_LATE_DECISION_GRACE_MS,
 } from "@/lib/editor/windows";
 
 /** The request lifecycle. CHECK-constrained in the DB to exactly these four. */
@@ -194,6 +205,7 @@ export const poolEligibleCreatorPreFilter: Prisma.UserWhereInput = {
 export {
   EDIT_REQUEST_CLAIM_WINDOW_MS,
   EDIT_REQUEST_DELIVERY_WINDOW_MS,
+  EDIT_REQUEST_LATE_DECISION_GRACE_MS,
 } from "@/lib/editor/windows";
 
 /**
@@ -215,13 +227,34 @@ export {
 } from "@/lib/editor/editing-surface";
 
 /**
- * How many times an abandoned request is returned to the pool before it is
- * cancelled outright.
+ * ⚠️⚠️ RETIRED 2026-08-15 — IT NO LONGER GATES ANYTHING. READ THIS BEFORE
+ * REUSING IT.
  *
- * Q14: an abandoned job "returns to the pool first, and if it still goes stale,
- * cancel + refund". `1` implements exactly that — one second chance. Without a
- * cap a request could be re-offered forever and the creator's credits would sit
- * spent indefinitely, which is the failure Q14 exists to prevent.
+ * It used to be the AUTOMATIC sweep's bound: an abandoned job was re-offered
+ * once (`reclaimCount < EDIT_REQUEST_MAX_RECLAIMS`) and cancelled + refunded on
+ * the second miss. The owner has since taken that decision away from the sweep
+ * — past the deadline the CREATOR chooses (`repoolLateEditRequest` /
+ * `refundLateEditRequest`) — so nothing compares `reclaimCount` to this number
+ * any more, and a creator may re-pool one job as many times as they like.
+ *
+ * ⚠️ THAT IS NOT UNBOUNDED WORK. Each re-pool arms a FRESH claim window, so
+ * timer 1 cancels and refunds the job if nobody takes it; the creator has
+ * already been charged exactly once; and their own patience is the only other
+ * limit. A cap here would instead force a creator who has had two unlucky
+ * editors to accept a refund they never asked for.
+ *
+ * ⚠️ IT IS KEPT, NOT DELETED, BECAUSE ITS DISAPPEARANCE HAD A CONSUMER NOBODY
+ * WOULD THINK TO LOOK FOR. Two dedupe keys — the in-app
+ * `edit-request-returned-to-pool:<id>` and the outbox
+ * `creator-request-returned:<id>` — were REQUEST-scoped precisely because this
+ * cap guaranteed at most one return-to-pool event per request, and both said so
+ * in a comment. With the cap gone, a second re-pool would have been silently
+ * deduped into nothing and the creator told nothing about a decision they had
+ * just made. Both keys now carry `reclaimCount`. Anyone reintroducing a cap —
+ * or reading this constant as though it still applied — needs to know that.
+ *
+ * `EditRequest.reclaimCount` itself is very much alive: `repoolLateEditRequest`
+ * increments it, and it is the honest count of how many editors have had a go.
  */
 export const EDIT_REQUEST_MAX_RECLAIMS = 1;
 
@@ -1006,6 +1039,24 @@ export async function claimEditRequest(
           };
     }
 
+    // ── 4. THE PAY. Owner, 2026-08-15: "paid on request not on delivery". ──
+    //
+    // ⚠️ THIS IS THE MINT, AND IT MOVED HERE FROM `deliverEditRequest`. A CLAIM
+    // now owes the editor money, whether or not a cut is ever handed in and
+    // whether or not the creator approves it. See
+    // `recordEditorEarningInTx`'s docblock for why "on request" is not
+    // physically reachable and the claim is the earliest instant that is.
+    //
+    // INSIDE the claim transaction, AFTER the CAS won: only the editor who
+    // actually matched 1 row reaches this line, so a lost race mints nothing.
+    // "Claimed" and "earned" therefore commit together — a crash between them
+    // cannot leave a claimed job that owes nothing.
+    //
+    // Idempotent by the partial unique (`WHERE forfeitedAt IS NULL`), so a
+    // retried claim is a no-op and a job whose PREVIOUS editor forfeited mints
+    // a fresh accrual for the new one rather than silently paying them nothing.
+    await recordEditorEarningInTx(tx, { editorUserId, editRequestId });
+
     const row = await tx.editRequest.findUnique({
       where: { id: editRequestId },
       select: { creatorUserId: true },
@@ -1039,7 +1090,7 @@ export async function claimEditRequest(
     }).catch(() => undefined);
     // Owner, 2026-08-08: "implement notifications for each step". The CREATOR
     // heard nothing between paying for a request and its delivery — up to 24h
-    // of claim window plus 72h of editing with no signal at all. Best-effort
+    // of claim window plus the delivery window with no signal at all. Best-effort
     // and outside the transaction, exactly like every other notification here.
     await notifyCreatorRequestClaimed(editRequestId).catch(() => undefined);
   }
@@ -1059,9 +1110,9 @@ export type DeliverEditRequestResult =
  * (id, status=CLAIMED, editorUserId=MINE, in-scope): a request claimed by
  * someone else matches 0 rows.
  *
- * The editor's earning is RECORDED in the SAME transaction (money OFF — see
- * lib/editor/earnings.ts), so "delivered" and "earned" commit together and a
- * retry cannot pay twice (`EditorEarning.editRequestId` is `@unique`).
+ * ⚠️ DELIVERY NO LONGER PAYS. The accrual is minted at CLAIM (owner,
+ * 2026-08-15) and this function's `recordEditorEarningInTx` call is now a
+ * backstop that normally does nothing — see the call site.
  */
 export async function deliverEditRequest(
   editRequestId: string,
@@ -1143,7 +1194,19 @@ export async function deliverEditRequest(
         };
       }
 
-      // RECORD the editor's pay. Money is OFF; this only accrues a row.
+      // ⚠️ NOT THE PAY POINT ANY MORE — A BACKSTOP, AND DELIBERATELY KEPT.
+      //
+      // The editor was paid at CLAIM (owner, 2026-08-15), so in the normal case
+      // this call finds the live accrual, hits the partial unique and returns
+      // `created: false`. It is retained rather than deleted because it is the
+      // one thing that repairs the only shape that could otherwise deliver a job
+      // for free: a request whose accrual was forfeited (a late re-pool, say)
+      // and which the ORIGINAL editor still manages to deliver before the
+      // re-pool lands. Removing it would trade a harmless no-op for an unpaid
+      // delivery, which is the wrong side of that trade.
+      //
+      // `earningRecorded` therefore now means "this delivery was the thing that
+      // created the accrual" — normally FALSE, and false is the healthy answer.
       const earning = await recordEditorEarningInTx(tx, {
         editorUserId,
         editRequestId,
@@ -1174,8 +1237,18 @@ export const RELEASE_REFUSAL = {
   NOT_YOURS: "NOT_YOURS",
   /** It is not CLAIMED — already delivered, cancelled, or back in the pool. */
   NOT_CLAIMED: "NOT_CLAIMED",
-  /** ⚠️ The job has already minted an earning. See the docblock. */
-  ALREADY_EARNED: "ALREADY_EARNED",
+  /**
+   * ⚠️ The accrual on this job has already been PAID OUT, so it cannot be
+   * forfeited and the job cannot be re-pooled. See the docblock.
+   *
+   * ⚠️ THIS IS NOT THE OLD `ALREADY_EARNED`. That one refused EVERY job
+   * carrying an accrual, which under pay-on-delivery meant "delivered once and
+   * sent back for changes". Under pay-on-claim every claimed job carries an
+   * accrual, so that refusal would have blocked ALL releases. This one fires
+   * only when the money has physically left, which
+   * `EDITOR_PAYOUT_ENABLED`/`EDITOR_PAYOUTS_ENABLED` make unreachable today.
+   */
+  ALREADY_PAID_OUT: "ALREADY_PAID_OUT",
   /** No reason given, an unknown code, or "OTHER" with no sentence. */
   BAD_REASON: "BAD_REASON",
 } as const;
@@ -1208,46 +1281,51 @@ export type ReleaseEditRequestResult =
  * notified"*. Before this function there was NO editor-side cancel, decline or
  * release path anywhere in the repo — `lib/editor/request-sweep.ts`'s own header
  * says so of the older pool, and it was equally true here. The only exit for an
- * editor who could not do a job was to GHOST it and wait 72h for the
+ * editor who could not do a job was to GHOST it and wait out the delivery
+ * window for the
  * abandoned-claim sweep. So "an editor who cancels a lot" was not a measurable
  * event, because cancelling was not an action an editor could take. Tracking a
  * stat for an action nobody can perform is theatre; this is the action.
  *
- * ═══ ⚠️ THE MONEY DECISION: RELEASE IS REFUSED ON A JOB THAT ALREADY EARNED ═
- * Owner, 2026-08-15, verbatim: *"payment to editor happens upon job request so
- * if the creator doesnt approve, no revision, nothing just leave it open, editor
- * got paid anyway"* — the editor's pay is NOT contingent on the creator's
- * approval.
+ * ═══ ⚠️ THE MONEY DECISION, REVERSED 2026-08-15: RELEASE IS NOW ALLOWED ════
+ * Owner, 2026-08-15: pay moves to the CLAIM, and *"the first editor loses the
+ * payment"* in every non-delivery case — voluntary release included.
  *
- * VERIFIED, NOT ASSUMED: `recordEditorEarningInTx` has exactly ONE callsite in
- * the entire repo — `deliverEditRequest` above — so an accrual is minted when
- * the editor HANDS THE WORK IN, and never before. A CLAIMED request therefore
- * carries an earning in exactly one situation: it was DELIVERED once and the
- * creator sent it back with `requestEditRevision` (DELIVERED → CLAIMED, same
- * editor). That is a job the editor HAS ALREADY BEEN PAID FOR.
+ * THIS REPLACES A BLANKET REFUSAL, and the refusal has to go rather than merely
+ * being relaxed. Under pay-on-delivery an accrual on a CLAIMED row meant "this
+ * was delivered once and sent back for changes", which was rare; refusing to
+ * re-pool it was correct, because `EditorEarning.editRequestId` was `@unique`
+ * and the next editor would have delivered for nothing. Under pay-on-CLAIM
+ * EVERY claimed job carries an accrual, so the same predicate would refuse
+ * EVERY release — turning the owner's "voluntary release is allowed" into
+ * "voluntary release is impossible".
  *
- * Releasing such a job would produce precisely the broken ledger this unit was
- * warned about. `EditorEarning.editRequestId` is `@unique`, so when the next
- * editor delivers, `recordEditorEarningInTx` returns `created: false` and THE
- * SECOND EDITOR IS PAID NOTHING while the first keeps the accrual for a cut the
- * creator rejected. One job, two editors, one payment, to the wrong one.
+ * So the two things that made the refusal necessary were BOTH fixed, and the
+ * release now succeeds by making the double-pay unrepresentable rather than
+ * unreachable:
+ *   1. THE UNIQUE WAS NARROWED. `EditorEarning_editRequestId_live_key` is now a
+ *      PARTIAL unique (`WHERE forfeitedAt IS NULL`), so a request may carry many
+ *      accruals but AT MOST ONE LIVE ONE. The replacement editor's claim mints a
+ *      real, payable accrual instead of colliding.
+ *   2. THE ACCRUAL IS FORFEITED, NOT DELETED. `forfeitEditorEarningInTx` flips
+ *      it to FORFEITED with a reason, a timestamp and an actor. The row and its
+ *      history survive, the FK stays `onDelete: Restrict`, and nothing here
+ *      erases a debt.
+ * Both happen in the SAME transaction as the transition, so there is no instant
+ * at which the job is back in the pool with the old editor still holding money.
  *
- * So the release is REFUSED, and it is refused rather than reversed for three
- * independent reasons:
- *   1. `EditorEarning.status` is bounded by a DB CHECK to RECORDED | PAID |
- *      FAILED (widened once already, in
- *      20260731130000_publish_handoff_and_editor_payout). There is no VOIDED
- *      value, and minting one means widening a CHECK on a money table inside a
- *      unit whose schema mandate is additive columns.
- *   2. The FK is `onDelete: Restrict` precisely so that "deleting a request that
- *      owes an editor money should FAIL LOUDLY, not silently erase the debt" —
- *      deleting the accrual here would be doing by hand what the schema forbids.
- *   3. The owner's ruling is that the editor KEEPS that money. Reversing it
- *      would contradict the ruling; refusing the release does not.
+ * ⛔ THE ONE CASE STILL REFUSED: a **PAID** accrual. If the cash has already
+ * left, it cannot be forfeited (`forfeitEditorEarningInTx` is a CAS on
+ * `status: RECORDED`, and `EditorEarning_forfeit_never_paid` enforces it in the
+ * database), so re-pooling would strand the next editor at zero — the original
+ * defect, exactly. Hence `ALREADY_PAID_OUT`. It is UNREACHABLE today: no payout
+ * rail can run while `EDITOR_PAYOUT_ENABLED` is off, so no row can be PAID. It
+ * is written now because the alternative is discovering it the week payouts are
+ * switched on.
  *
- * A refusal with an honest reason beats a silent double-pay. The editor is not
- * stranded by it: `escalateEditRequestByEditor` below is the exit for exactly
- * this state, which is the owner's own remedy for an unreasonable revision.
+ * `escalateEditRequestByEditor` below is UNCHANGED and still matters: it is the
+ * right exit for an unreasonable revision request, and unlike a release it costs
+ * the editor nothing. It is simply no longer the ONLY exit.
  *
  * ═══ THE TRANSITION IS THE SWEEP'S, DELIBERATELY ═══════════════════════════
  * The state change is the SAME compare-and-set `sweepAbandonedClaims` uses to
@@ -1327,13 +1405,16 @@ export async function releaseEditRequestByEditor(
     });
 
     // ⚠️ THE MONEY CHECK, inside the SAME transaction as the CAS below, so an
-    // accrual cannot appear between the two. A separate `findUnique` rather than
-    // a relation `select` on the read above: `EditorEarning.editRequestId` is
-    // @unique, this is the one fact that decides the whole refusal, and a
-    // relation select that silently resolved to `undefined` would turn the
-    // refusal off without failing anything.
-    const earning = await tx.editorEarning.findUnique({
-      where: { editRequestId },
+    // accrual cannot change state between the two. A separate `findFirst`
+    // rather than a relation `select` on the read above: this is the one fact
+    // that decides the whole refusal, and a relation select that silently
+    // resolved to `undefined` would turn the refusal off without failing
+    // anything.
+    //
+    // `findFirst`, not `findUnique`: `editRequestId` is no longer a plain
+    // unique — a request may carry several accruals, at most one of them live.
+    const paidOut = await tx.editorEarning.findFirst({
+      where: { editRequestId, status: "PAID" },
       select: { id: true },
     });
 
@@ -1361,18 +1442,18 @@ export async function releaseEditRequestByEditor(
         message: `This request is ${row.status.toLowerCase()} and cannot be handed back.`,
       };
     }
-    if (earning) {
-      // See the docblock. This is a job that has already been delivered once and
-      // sent back for changes — the editor has been paid for it, and re-pooling
-      // it would pay the next editor nothing.
+    if (paidOut) {
+      // See the docblock. The cash has left; it cannot be forfeited, so
+      // re-pooling would strand the next editor at zero. Unreachable while
+      // payouts are off.
       return {
         ok: false,
         status: 409,
-        reason: RELEASE_REFUSAL.ALREADY_EARNED,
+        reason: RELEASE_REFUSAL.ALREADY_PAID_OUT,
         message:
-          "You've already been paid for this job, so it can't go back to the pool — " +
-          "another editor would end up working on it for nothing. Finish the changes, " +
-          "or flag the request if what's being asked is unreasonable.",
+          "This job has already been paid out, so it can't go back to the pool — " +
+          "another editor would end up working on it for nothing. Finish it, or " +
+          "flag the request if what's being asked is unreasonable.",
       };
     }
 
@@ -1403,6 +1484,28 @@ export async function releaseEditRequestByEditor(
         message: "This job has already moved on. Reload and try again.",
       };
     }
+
+    // ── THE FORFEIT. Owner: the editor loses the pay on a voluntary release. ─
+    //
+    // ⚠️ AFTER THE CAS, NOT BEFORE, AND THE ORDER IS LOAD-BEARING. This function
+    // RETURNS refusals rather than throwing, and a `return` inside a Prisma
+    // interactive transaction COMMITS. Forfeiting first would mean a release
+    // that LOST the compare-and-set above still committed the loss of the
+    // editor's money while the job stayed exactly where it was — money taken for
+    // nothing, and invisible. Past this line the CAS matched 1 row, so we own
+    // the transition and every remaining statement commits with it.
+    //
+    // `forfeited: false` is NOT a failure here: an editor may hold a claim from
+    // before this model shipped, and re-pooling a job nobody is owed for is
+    // exactly right.
+    await forfeitEditorEarningInTx(tx, {
+      editRequestId,
+      reason: EDITOR_FORFEIT_REASON.VOLUNTARY_RELEASE,
+      // WHOSE ACTION: the editor's own. The one forfeit reason where the person
+      // who loses the money is the person who caused it.
+      actorUserId: editorUserId,
+      now,
+    });
 
     // The reason, in the SAME transaction as the transition — a released job
     // with no recorded reason is the state this whole feature exists to prevent.
@@ -1445,6 +1548,379 @@ export async function releaseEditRequestByEditor(
   }
 
   return result;
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// THE CREATOR'S LATE CHOICE — PAST THE DEADLINE, THEY DECIDE
+// ═══════════════════════════════════════════════════════════════════════════
+
+export const LATE_DECISION_REFUSAL = {
+  /** No such request, or not this creator's (deliberately the same answer). */
+  NOT_FOUND: "NOT_FOUND",
+  /**
+   * The job is not CLAIMED-and-overdue. Covers "still inside its window",
+   * "already delivered", "already cancelled" and "already back in the pool" —
+   * all of which mean the same thing to the caller: there is no late job here
+   * to decide about.
+   */
+  NOT_LATE: "NOT_LATE",
+  /**
+   * The accrual has already been PAID OUT, so it cannot be forfeited and the job
+   * cannot be re-pooled. RE-POOL ONLY — see `refundLateEditRequest`, which is
+   * deliberately still allowed in this case.
+   */
+  ALREADY_PAID_OUT: "ALREADY_PAID_OUT",
+} as const;
+
+export type LateDecisionRefusal =
+  (typeof LATE_DECISION_REFUSAL)[keyof typeof LATE_DECISION_REFUSAL];
+
+export type RepoolLateResult =
+  | { ok: true; editRequestId: string }
+  | { ok: false; status: 403 | 404 | 409; reason: LateDecisionRefusal; message: string };
+
+export type RefundLateResult =
+  | { ok: true; editRequestId: string; refundedCredits: number }
+  | { ok: false; status: 403 | 404 | 409; reason: LateDecisionRefusal; message: string };
+
+/**
+ * ═══ WHY THESE TWO FUNCTIONS EXIST, AND WHAT THEY REPLACE ══════════════════
+ * Owner, 2026-08-15: past the 24-hour deadline the CREATOR chooses — refund and
+ * cancel, or re-pool for another editor.
+ *
+ * That is a genuine reversal of the previous design. `sweepAbandonedClaims` used
+ * to make this decision AUTOMATICALLY and on its own schedule: re-pool once
+ * (`reclaimCount < EDIT_REQUEST_MAX_RECLAIMS`), then cancel + refund on the
+ * second miss. The creator was never asked. Now they are, and the sweep's
+ * abandoned pass steps back to being their BACKSTOP rather than their proxy —
+ * see lib/editor/request-sweep.ts.
+ *
+ * ═══ ⚠️ LATENESS IS DERIVED, NOT STORED — NO NEW STATE ═════════════════════
+ * "Late" is exactly `status = CLAIMED AND deliveryDeadlineAt <= now`, which the
+ * database can already answer from an existing column. There is deliberately NO
+ * new status, NO `awaitingCreatorDecision` flag and NO extra timestamp:
+ *   · a new status would have to be added to `EditRequest`'s CHECK and taught to
+ *     every reader of `creatorRequestState`, the planner's edit gates and the
+ *     admin surfaces — for a fact all of them can compute;
+ *   · a stored flag would need a sweep to set it, which is a second clock that
+ *     can disagree with the deadline it is derived from.
+ * The creator-facing surface asks the same question the same way.
+ *
+ * ═══ ⚠️ THE DEADLINE PASSING IS **NOT** ITSELF A FORFEITURE ════════════════
+ * Nothing happens to the editor's money when the clock strikes. The forfeit is
+ * caused by the creator's CHOICE (or, eventually, by the grace expiring). So an
+ * editor who is six hours late but still delivers before the creator acts KEEPS
+ * the pay — which is both fair and the only reading that does not punish an
+ * editor for the creator being asleep. It also means these two functions are the
+ * ONLY things that can take money on this path, so there is exactly one place to
+ * audit.
+ */
+
+/**
+ * CHOICE 1 — RE-POOL. Hand the job to a different editor, keep the credits spent.
+ *
+ * The late editor forfeits (`LATE_REPOOL`) and the job goes back to AVAILABLE
+ * with a FRESH claim window, so timer 1 governs it exactly as it governs a new
+ * request and cancels + refunds if nobody takes it.
+ *
+ * `reclaimCount` IS incremented here — unlike a voluntary release, which
+ * deliberately does not. It is the honest count of "how many editors have had a
+ * go at this", and the creator asking for another attempt is the event it was
+ * created to record. It no longer GATES anything (the cap it fed belonged to the
+ * automatic sweep, which no longer re-pools), so it cannot cost the creator a
+ * chance they were not spending on purpose.
+ */
+export async function repoolLateEditRequest(
+  editRequestId: string,
+  creatorUserId: string,
+  now: Date = new Date(),
+): Promise<RepoolLateResult> {
+  const result = await prisma.$transaction<
+    RepoolLateResult & { brandId?: string | null; label?: string; loserUserId?: string | null }
+  >(async (tx) => {
+    // The IDOR guard is the `creatorUserId` term: naming someone else's request
+    // id must not reveal that it exists, let alone move it.
+    const row = await tx.editRequest.findFirst({
+      where: { id: editRequestId, creatorUserId },
+      select: {
+        status: true,
+        editorUserId: true,
+        deliveryDeadlineAt: true,
+        brandId: true,
+        title: true,
+        caption: true,
+        reclaimCount: true,
+      },
+    });
+    if (!row) {
+      return {
+        ok: false,
+        status: 404,
+        reason: LATE_DECISION_REFUSAL.NOT_FOUND,
+        message: "Request not found.",
+      };
+    }
+    if (!isLateClaim(row, now)) {
+      return {
+        ok: false,
+        status: 409,
+        reason: LATE_DECISION_REFUSAL.NOT_LATE,
+        message: lateRefusalMessage(row.status),
+      };
+    }
+
+    // ⛔ PAID money cannot be forfeited, so it cannot be re-pooled either — the
+    // replacement editor would work for nothing. Unreachable while payouts are
+    // off. REFUND stays available to the creator in this state.
+    const paidOut = await tx.editorEarning.findFirst({
+      where: { editRequestId, status: "PAID" },
+      select: { id: true },
+    });
+    if (paidOut) {
+      return {
+        ok: false,
+        status: 409,
+        reason: LATE_DECISION_REFUSAL.ALREADY_PAID_OUT,
+        message:
+          "This job has already been paid out, so it can't be handed to another " +
+          "editor. Cancel it for a refund instead, and we'll look into it.",
+      };
+    }
+
+    // THE TRANSITION FIRST — see the ordering note in `releaseEditRequestByEditor`.
+    // A `return` inside a Prisma transaction COMMITS, so forfeiting before a CAS
+    // that might lose would take the editor's money and move nothing.
+    const repooled = await tx.editRequest.updateMany({
+      where: {
+        id: editRequestId,
+        creatorUserId,
+        status: EDIT_REQUEST_STATUS.CLAIMED,
+        editorUserId: row.editorUserId,
+        reclaimCount: row.reclaimCount,
+        deliveryDeadlineAt: { lte: now },
+      },
+      data: {
+        status: EDIT_REQUEST_STATUS.AVAILABLE,
+        editorUserId: null,
+        claimedAt: null,
+        deliveryDeadlineAt: null,
+        reclaimCount: row.reclaimCount + 1,
+        claimDeadlineAt: new Date(now.getTime() + EDIT_REQUEST_CLAIM_WINDOW_MS),
+      },
+    });
+    if (repooled.count === 0) {
+      // The editor delivered, or the sweep got there, between the read and the
+      // write. Their delivery wins — see "the deadline is not a forfeiture".
+      return {
+        ok: false,
+        status: 409,
+        reason: LATE_DECISION_REFUSAL.NOT_LATE,
+        message: "This job has already moved on. Reload and try again.",
+      };
+    }
+
+    const lost = await forfeitEditorEarningInTx(tx, {
+      editRequestId,
+      reason: EDITOR_FORFEIT_REASON.LATE_REPOOL,
+      // WHOSE ACTION: the creator's. They chose this over a refund.
+      actorUserId: creatorUserId,
+      now,
+    });
+
+    return {
+      ok: true,
+      editRequestId,
+      brandId: row.brandId,
+      label: row.title || row.caption || "Edit request re-opened",
+      loserUserId: lost.editorUserId,
+    };
+  });
+
+  if (result.ok) {
+    // The SAME pair the sweep and the voluntary release send, so a re-opened job
+    // is announced identically however it got back to the pool.
+    await notifyEditorsRequestAvailable(
+      editRequestId,
+      result.brandId ?? null,
+      result.label ?? "Edit request re-opened",
+    ).catch(() => {});
+    await notifyCreatorRequestReturnedToPool(editRequestId, creatorUserId).catch(
+      () => {},
+    );
+    // ⚠️ AND THE EDITOR WHO LOST IT. Losing a claim AND the pay attached to it
+    // with no message at all is the silence the sweep was already criticised
+    // for; it is worse when money is involved. `reclaimStamp` keys the notify
+    // per claim-and-lose cycle so a re-claim + second loss is not deduped away.
+    if (result.loserUserId) {
+      await notifyEditorClaimReturned(
+        editRequestId,
+        result.loserUserId,
+        result.label ?? "an edit request",
+        { cancelled: false, reclaimStamp: now.getTime() },
+      ).catch(() => {});
+    }
+  }
+  return result;
+}
+
+/**
+ * CHOICE 2 — REFUND AND CANCEL. The creator gives up on the job and takes their
+ * credits back; the late editor forfeits (`LATE_REFUND`).
+ *
+ * ⚠️ ALLOWED EVEN WHEN THE ACCRUAL IS **PAID**, unlike the re-pool above, and
+ * the asymmetry is the point. Re-pooling a paid job strands a SECOND editor at
+ * zero, which is a new victim. Refunding one does not: nobody else will ever
+ * work on it, so the paid accrual can simply stay PAID and Ripple absorbs having
+ * paid for a video it also refunded. That is a business loss, honestly recorded,
+ * rather than a broken invariant — and refusing here would trap the creator's
+ * credits in a job that is never going to be delivered.
+ *
+ * ⚠️ `cancelEditRequestByCreator` is NOT this function and cannot be widened
+ * into it. That one is AVAILABLE-only by design ("once an editor is working,
+ * withdrawing would mean cancelling paid-for labour"), takes no forfeit and has
+ * no lateness test. This one is the owner's new, narrower exception: a CLAIMED
+ * job may be cancelled by its creator, but ONLY after the editor has missed the
+ * deadline, and the editor loses the pay when they do.
+ */
+export async function refundLateEditRequest(
+  editRequestId: string,
+  creatorUserId: string,
+  now: Date = new Date(),
+): Promise<RefundLateResult> {
+  const result = await prisma.$transaction<
+    RefundLateResult & { label?: string; loserUserId?: string | null }
+  >(async (tx) => {
+    const row = await tx.editRequest.findFirst({
+      where: { id: editRequestId, creatorUserId },
+      select: {
+        status: true,
+        editorUserId: true,
+        deliveryDeadlineAt: true,
+        title: true,
+        caption: true,
+      },
+    });
+    if (!row) {
+      return {
+        ok: false,
+        status: 404,
+        reason: LATE_DECISION_REFUSAL.NOT_FOUND,
+        message: "Request not found.",
+        refundedCredits: 0,
+      };
+    }
+    if (!isLateClaim(row, now)) {
+      return {
+        ok: false,
+        status: 409,
+        reason: LATE_DECISION_REFUSAL.NOT_LATE,
+        message: lateRefusalMessage(row.status),
+        refundedCredits: 0,
+      };
+    }
+
+    const cancelled = await tx.editRequest.updateMany({
+      where: {
+        id: editRequestId,
+        creatorUserId,
+        status: EDIT_REQUEST_STATUS.CLAIMED,
+        editorUserId: row.editorUserId,
+        deliveryDeadlineAt: { lte: now },
+      },
+      data: {
+        status: EDIT_REQUEST_STATUS.CANCELLED,
+        cancelledAt: now,
+        // The SAME reason the sweep's own late-cancel uses, so the creator's
+        // "Refunded: editor didn't deliver" state renders identically whether
+        // they pressed the button or the grace expired. A separate reason code
+        // would split one story into two for no one's benefit.
+        cancelReason: EDIT_REQUEST_CANCEL_REASON.DELIVERY_TIMEOUT,
+        deliveryDeadlineAt: null,
+        // editorUserId is deliberately RETAINED: it records who missed it.
+      },
+    });
+    if (cancelled.count === 0) {
+      return {
+        ok: false,
+        status: 409,
+        reason: LATE_DECISION_REFUSAL.NOT_LATE,
+        message: "This job has already moved on. Reload and try again.",
+        refundedCredits: 0,
+      };
+    }
+
+    const lost = await forfeitEditorEarningInTx(tx, {
+      editRequestId,
+      reason: EDITOR_FORFEIT_REASON.LATE_REFUND,
+      actorUserId: creatorUserId,
+      now,
+    });
+
+    return {
+      ok: true,
+      editRequestId,
+      refundedCredits: 0,
+      label: row.title || row.caption || "an edit request",
+      loserUserId: lost.editorUserId,
+    };
+  });
+
+  if (!result.ok) return result;
+
+  // ⚠️ THE REFUND IS OUTSIDE THE TRANSACTION, matching the sweep. `refundCredits`
+  // opens its own and is idempotent three ways (a stable key, a per-reference
+  // ledger bound, and the typed NOTHING_TO_REFUND); the CAS above is the fourth
+  // layer, because only the call that actually flipped the row reaches this line.
+  const refundedCredits = await refundEditRequestCredits(editRequestId, creatorUserId);
+
+  await notifyCreatorRequestCancelled(
+    editRequestId,
+    creatorUserId,
+    refundedCredits,
+    EDIT_REQUEST_CANCEL_REASON.DELIVERY_TIMEOUT,
+  ).catch(() => undefined);
+  if (result.loserUserId) {
+    await notifyEditorClaimReturned(
+      editRequestId,
+      result.loserUserId,
+      result.label ?? "an edit request",
+      // `cancelled: true` — this one is not coming back, so "you can claim it
+      // again" would be false.
+      { cancelled: true, reclaimStamp: now.getTime() },
+    ).catch(() => {});
+  }
+
+  return { ok: true, editRequestId, refundedCredits };
+}
+
+/**
+ * THE ONE LATENESS PREDICATE, in the row shape this module's call sites use.
+ *
+ * ⚠️ A WRAPPER, NOT A SECOND IMPLEMENTATION. The rule itself lives in
+ * `lib/editor/creator-request-state-meta.ts` — a PURE leaf — because the
+ * creator's page has to ask exactly the same question and cannot import this
+ * module (it pulls in the Prisma client). Restating the comparison here is how
+ * a page ends up offering a choice the server then refuses, or hiding one it
+ * would have accepted.
+ */
+export function isLateClaim(
+  row: { status: string; deliveryDeadlineAt: Date | null },
+  now: Date = new Date(),
+): boolean {
+  return isEditRequestLate(row.status, row.deliveryDeadlineAt, now);
+}
+
+/** When the grace expires and the platform decides on the creator's behalf. */
+export function lateDecisionExpiresAt(deliveryDeadlineAt: Date): Date {
+  return new Date(
+    deliveryDeadlineAt.getTime() + EDIT_REQUEST_LATE_DECISION_GRACE_MS,
+  );
+}
+
+function lateRefusalMessage(status: string): string {
+  return status === EDIT_REQUEST_STATUS.CLAIMED
+    ? "This editor still has time on the clock. You can choose once the deadline passes."
+    : `This request is ${status.toLowerCase()} — there is nothing to decide.`;
 }
 
 // ═══════════════════════════════════════════════════════════════════════════

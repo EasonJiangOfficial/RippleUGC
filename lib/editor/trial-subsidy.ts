@@ -113,7 +113,11 @@
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { TRIAL_FREE_EDITS, isTrialFunded, type TrialFundedUser } from "@/lib/trial-gate";
-import { EDITOR_PAY_RATE_VERSION, editorPayCents } from "@/lib/editor/earnings";
+import {
+  EDITOR_PAY_RATE_VERSION,
+  LIVE_EARNING_WHERE,
+  editorPayCents,
+} from "@/lib/editor/earnings";
 import { formatCredits } from "@/lib/credits/cash-value";
 
 type PrismaOrTx = typeof prisma | Prisma.TransactionClient;
@@ -394,9 +398,17 @@ export async function summariseTrialSubsidy(
   ): Promise<TrialSubsidyBucket> => {
     const agg = await client.editorEarning.aggregate({
       where: {
-        // The FK join. NOT filtered on `status` — a PAID earning is money that
-        // has actually left, so excluding it would under-report the subsidy the
-        // moment payouts are ever switched on.
+        // The FK join. PAID is deliberately still INCLUDED — a PAID earning is
+        // money that has actually left, so excluding it would under-report the
+        // subsidy the moment payouts are ever switched on.
+        //
+        // ⚠️ FORFEITED IS EXCLUDED, which is the SAME argument run the other
+        // way: a forfeited accrual is money that never left and never will
+        // (lib/editor/withdrawal.ts will not pay it out, lib/editor/payout.ts
+        // refuses it), so counting it would OVER-report what Ripple spent
+        // subsidising the free trial. This figure answers "what did the trial
+        // cost us", and a job whose editor forfeited cost us nothing.
+        ...LIVE_EARNING_WHERE,
         request: { trialSubsidised: true },
         ...(range ? { recordedAt: range } : {}),
       },
