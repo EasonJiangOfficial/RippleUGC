@@ -54,6 +54,8 @@ const editRequests = new Map<string, Row>();
 const campaignRows = new Map<string, Row>();
 const videoRows = new Map<string, Row>();
 const postRows = new Map<string, Row>();
+/** Backs `canCreatePost` (`prisma.user.findUnique` + trial window start). */
+const userRows = new Map<string, Row>();
 /** Backs the accounts-gate (lib/posts/require-linked-account-campaign.ts). */
 const connectedAccountRows = new Map<string, Row>();
 /** Every key ever locked, in order — so a test can assert the lock was taken. */
@@ -122,6 +124,18 @@ function makeClient(releases: Array<() => void> | null) {
           .map((c) => ({ ...c }));
       },
     },
+    user: {
+      async findUnique({ where, select }: { where: Row; select?: Row }) {
+        const row = userRows.get(where.id as string);
+        if (!row) return null;
+        if (!select) return { ...row };
+        const picked: Row = {};
+        for (const k of Object.keys(select)) {
+          if (select[k]) picked[k] = row[k];
+        }
+        return picked;
+      },
+    },
     video: {
       async findUnique({ where }: { where: Row }) {
         for (const v of videoRows.values()) {
@@ -166,6 +180,9 @@ function makeClient(releases: Array<() => void> | null) {
           if (matches(p, where)) return { ...p };
         }
         return null;
+      },
+      async count({ where }: { where: Row }) {
+        return [...postRows.values()].filter((p) => matches(p, where)).length;
       },
       async create({ data }: { data: Row }) {
         const row = { id: nextId("post"), createdAt: new Date(), ...data };
@@ -215,8 +232,11 @@ vi.mock("@/lib/prisma", () => ({
     return prismaFake;
   },
 }));
+// `@/lib/plan` (canCreatePost) reaches for Stripe at module load.
+vi.mock("@/lib/stripe", () => ({ stripe: {}, planForPriceId: vi.fn() }));
 
 import { addDeliveredEditToPlanner } from "@/lib/editor/creator-requests";
+import { TRIAL_FREE_POSTS } from "@/lib/trial-gate";
 
 const CREATOR = "u_creator";
 const CAMPAIGN = "camp_1";
@@ -272,17 +292,56 @@ function seedLinkedAccount(campaignId: string = CAMPAIGN, overrides: Row = {}) {
   });
 }
 
+function seedPayingUser() {
+  // Default: a committed subscriber. `canCreatePost` then skips the trial
+  // budget entirely, so this suite's own rules stay the subject.
+  userRows.set(CREATOR, {
+    id: CREATOR,
+    plan: "MAX",
+    trialEndsAt: null,
+    stripeSubscriptionId: "sub_live",
+    trialDecisionMade: true,
+    creatorTrialGrantedAt: null,
+  });
+}
+
+function seedTrialUser() {
+  userRows.set(CREATOR, {
+    id: CREATOR,
+    plan: "MAX",
+    trialEndsAt: new Date(Date.now() + 6 * 86_400_000),
+    stripeSubscriptionId: null,
+    trialDecisionMade: false,
+    creatorTrialGrantedAt: null,
+  });
+}
+
+function seedPublishedPosts(n: number) {
+  for (let i = 0; i < n; i++) {
+    const id = nextId("posted");
+    postRows.set(id, {
+      id,
+      userId: CREATOR,
+      status: "PUBLISHED",
+      videoId: `vid_old_${i}`,
+      createdAt: new Date(),
+    });
+  }
+}
+
 beforeEach(() => {
   editRequests.clear();
   campaignRows.clear();
   videoRows.clear();
   postRows.clear();
+  userRows.clear();
   connectedAccountRows.clear();
   lockLog.length = 0;
   lockChain.clear();
   ids = 0;
   vi.clearAllMocks();
   seedLinkedAccount();
+  seedPayingUser();
 });
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -629,5 +688,79 @@ describe("Q12.6 — the accounts gate (owner, 2026-08-14)", () => {
     expect(res).toMatchObject({ ok: true, created: false, scheduledPostId: preExistingPostId });
     expect(createRowSpy).not.toHaveBeenCalled();
     expect(postRows.size).toBe(1);
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════════════════
+// THE TRIAL'S 5-POST BUDGET — this origin never called `canCreatePost`.
+// `assertSchedulingAllowed` is inert (worker boundary), and TrialGate only
+// walls pages. A 6th delivered-edit mint after 5 posted videos must 403,
+// creating nothing. `@/lib/plan` is NOT mocked: stubbing `canCreatePost`
+// would assert we called a fake, not that a used-up trial is refused.
+// ═══════════════════════════════════════════════════════════════════════════
+describe("Q12.6 — the trial post cap (canCreatePost)", () => {
+  it("the 6th delivered-edit mint 403s once 5 trial videos have posted", async () => {
+    seedTrialUser();
+    seedPublishedPosts(TRIAL_FREE_POSTS);
+    seedDelivered();
+    seedCampaign();
+
+    const res = await addDeliveredEditToPlanner({
+      creatorUserId: CREATOR,
+      editRequestId: REQUEST,
+      campaignId: CAMPAIGN,
+    });
+
+    expect(res).toMatchObject({
+      ok: false,
+      status: 403,
+      reason: "TRIAL_POST_CAP",
+    });
+    if (res.ok) throw new Error("unreachable");
+    expect(res.message).toMatch(/posted all 5 videos in your free trial/i);
+    // The five already-posted rows stay; no 6th planner row is minted.
+    expect(postRows.size).toBe(TRIAL_FREE_POSTS);
+    expect(createRowSpy).not.toHaveBeenCalled();
+  });
+
+  it("ANTI-VACUITY — the 5th mint still succeeds when 4 trial videos have posted", async () => {
+    seedTrialUser();
+    seedPublishedPosts(TRIAL_FREE_POSTS - 1);
+    seedDelivered();
+    seedCampaign();
+
+    const res = await addDeliveredEditToPlanner({
+      creatorUserId: CREATOR,
+      editRequestId: REQUEST,
+      campaignId: CAMPAIGN,
+    });
+
+    expect(res).toMatchObject({ ok: true, created: true });
+    expect(postRows.size).toBe(TRIAL_FREE_POSTS);
+    expect(createRowSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it("does NOT block a REPLAY after the trial cap is spent", async () => {
+    seedDelivered();
+    seedCampaign();
+    const first = await addDeliveredEditToPlanner({
+      creatorUserId: CREATOR,
+      editRequestId: REQUEST,
+      campaignId: CAMPAIGN,
+    });
+    expect(first).toMatchObject({ ok: true, created: true });
+
+    seedTrialUser();
+    seedPublishedPosts(TRIAL_FREE_POSTS);
+
+    const second = await addDeliveredEditToPlanner({
+      creatorUserId: CREATOR,
+      editRequestId: REQUEST,
+      campaignId: CAMPAIGN,
+    });
+    expect(second).toMatchObject({ ok: true, created: false });
+    if (!first.ok || !second.ok) throw new Error("unreachable");
+    expect(second.scheduledPostId).toBe(first.scheduledPostId);
+    expect(createRowSpy).toHaveBeenCalledTimes(1);
   });
 });
