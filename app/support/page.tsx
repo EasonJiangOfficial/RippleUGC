@@ -150,7 +150,7 @@ export default async function SupportPage() {
             Support
           </span>
         }
-        description="Most answers are below. For anything else, message us in your private Discord channel — that is where we answer."
+        description="Most answers are below. For anything else, message us in your private Discord channel. That is where we answer."
       />
 
       {/* ═══ THE PRIMARY ACTION ═══════════════════════════════════════════

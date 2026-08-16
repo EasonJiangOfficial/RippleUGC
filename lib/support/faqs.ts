@@ -16,10 +16,20 @@
  * `CREDIT_METERED_PLANS` is the list the credit system itself checks.
  *
  * ═══ WORDING IS REUSED, NOT REDRAFTED ══════════════════════════════════════
- * The normal-vs-boosted answer repeats `PLAN_RAILS_SUMMARY` (lib/plan-features.ts)
- * and the wizard's own two-rail sentences verbatim. There were already three
- * surfaces saying this (the campaign wizard, the boost panel, the pricing page);
- * a fourth phrasing is how they drift apart.
+ * The boosted answer IS `BOOSTED_BENEFIT_HEADLINE` + `BOOSTED_BENEFIT_POINTS`
+ * (lib/plan/boosted-campaigns.ts), imported verbatim. That module is the single
+ * place the boost benefit is worded, precisely so the slot picker, the
+ * fulfilment choice, the boost panel and this page cannot drift; a fourth
+ * phrasing is the failure it exists to prevent.
+ *
+ * ⚠️ AND ITS VOCABULARY RULE APPLIES HERE TOO — this is the most
+ * customer-facing surface in the app. "Phone farm", "partner rail" and
+ * "fulfilment" are OUR words, not a customer's, so they do not appear in these
+ * answers. That is also why `PLAN_RAILS_SUMMARY` (lib/plan-features.ts) is NOT
+ * reused: the sentence is correct but it is written in that internal
+ * vocabulary. The FACT it carries — auto-posting free, credits only for
+ * boosting and editing — is stated below in the customer's words, and the
+ * prices beside it are read from the rate table, so it cannot drift silently.
  *
  * ═══ WHAT IS DELIBERATELY NOT HERE ═════════════════════════════════════════
  * - Credit PACK dollar prices. The pack sizes live in `lib/credits/packs.ts`
@@ -37,7 +47,10 @@ import { priceCredits } from "@/lib/credits/rates";
 import { CREDIT_METERED_PLANS } from "@/lib/credits/plans";
 import { TRIAL_FREE_POSTS } from "@/lib/trial-gate";
 import { TRIAL_DURATION_MS } from "@/lib/stripe";
-import { PLAN_RAILS_SUMMARY } from "@/lib/plan-features";
+import {
+  BOOSTED_BENEFIT_HEADLINE,
+  BOOSTED_BENEFIT_POINTS,
+} from "@/lib/plan/boosted-campaigns";
 import { ACCOUNTS_SURFACE_PATH } from "@/lib/accounts-surface";
 
 export interface SupportFaqLink {
@@ -92,8 +105,8 @@ export function buildSupportFaqs(): readonly SupportFaqSection[] {
           id: "what-are-credits",
           question: "What is a credit?",
           answer: [
-            "One credit is one US dollar. Credits are a prepaid balance you spend on two things only: editing, and the phone-farm posting rail.",
-            `Only ${meteredPlans.join(" and ")} hold credits. On Lite there is no credit balance at all — Lite is outside the credit system, so nothing on Lite can spend one.`,
+            "One credit is one US dollar. Credits are a prepaid balance you spend on two things only: editing, and boosted posting.",
+            `Only ${meteredPlans.join(" and ")} hold credits. On Lite there is no credit balance at all: Lite sits outside the credit system, so nothing on Lite can spend one.`,
           ],
           link: { href: "/credits", label: "See your balance and buy more" },
         },
@@ -101,9 +114,9 @@ export function buildSupportFaqs(): readonly SupportFaqSection[] {
           id: "what-costs-credits",
           question: "What costs credits, and what is free?",
           answer: [
-            PLAN_RAILS_SUMMARY,
+            "Normal auto-posting is free on every plan, however many posts you schedule. Credits buy exactly two things: boosting, and editing.",
             `Editing costs ${plural(editCredits, "credit")} (${dollars(editCredits)}) per video. A boosted post costs ${plural(premiumPostCredits, "credit")} (${dollars(premiumPostCredits)}) for every platform you post it to. An extra boosted campaign costs ${plural(boostedCredits, "credit")} (${dollars(boostedCredits)}) a month.`,
-            "Normal auto-posting costs nothing, on every plan, however many posts you schedule.",
+            "If you never boost and never send a video for editing, you never spend a credit.",
           ],
         },
         {
@@ -123,9 +136,13 @@ export function buildSupportFaqs(): readonly SupportFaqSection[] {
           id: "normal-vs-boosted",
           question: "What is the difference between a normal and a boosted campaign?",
           answer: [
-            "Normal: auto-posting. Posts go out through the API, automatically. Free, and unlimited, on every plan.",
-            "Boosted: auto-posting + auto-warmup. Your connected accounts are warmed up and the posts are placed by hand on our partner's phone farm, so the platform treats them the way it treats a real person posting.",
-            `Both post to your own connected accounts. Boosting runs on the partner rail, so it is ${meteredPlans.join(" and ")} only, and it is the part that spends credits.`,
+            "Normal: posts go out through the API, automatically. Free, and unlimited, on every plan.",
+            // Verbatim from lib/plan/boosted-campaigns.ts — same split the
+            // wizard, boost panel and picker already render. Joining them
+            // into one paragraph is how a fourth phrasing starts.
+            `Boosted: ${BOOSTED_BENEFIT_HEADLINE}`,
+            ...BOOSTED_BENEFIT_POINTS,
+            `Both go out on your own connected accounts. Boosting is ${meteredPlans.join(" and ")} only, and it is the part that spends credits.`,
           ],
           link: { href: "/campaigns", label: "Go to your campaigns" },
         },
@@ -140,7 +157,7 @@ export function buildSupportFaqs(): readonly SupportFaqSection[] {
           question: "How does editing work?",
           answer: [
             "You send a video and a brief from the Editing page. It goes into the queue, an editor claims it, and they deliver the cut back to you there.",
-            `The ${plural(editCredits, "credit")} come off your balance when you make the request, not when the edit lands. If the charge cannot go through, the request is never created — you are never billed for a request that does not exist.`,
+            `The ${plural(editCredits, "credit")} come off your balance when you make the request, not when the edit lands. If the charge cannot go through, the request is never created, so you are never billed for a request that does not exist.`,
           ],
           link: { href: "/editing", label: "Request an edit" },
         },
@@ -177,7 +194,7 @@ export function buildSupportFaqs(): readonly SupportFaqSection[] {
           id: "connect-accounts",
           question: "How do I connect Instagram, TikTok, YouTube or Facebook?",
           answer: [
-            "Open the Accounts panel in Auto Poster and connect each platform there. There is no separate accounts page — connect, reconnect and disconnect all live in that panel.",
+            "Open the Accounts panel in Auto Poster and connect each platform there. There is no separate accounts page: connect, reconnect and disconnect all live in that panel.",
           ],
           link: { href: ACCOUNTS_SURFACE_PATH, label: "Open the Accounts panel" },
         },
@@ -185,7 +202,7 @@ export function buildSupportFaqs(): readonly SupportFaqSection[] {
           id: "reconnect",
           question: "An account says it needs reconnecting. What do I do?",
           answer: [
-            "Platform logins expire on their own — an Instagram session lasts about 60 days, a TikTok one about 24 hours. When one lapses, posting to that platform fails until you reconnect it; your other platforms keep working.",
+            "Platform logins expire on their own. An Instagram session lasts about 60 days, a TikTok one about 24 hours. When one lapses, posting to that platform fails until you reconnect it; your other platforms keep working.",
             "Open the Accounts panel, reconnect that platform, approve every permission it asks for, then retry the failed post.",
             "One exception: if Meta is asking you to confirm your identity, reconnecting will not clear it. Complete the identity confirmation in Meta Account Quality first, then retry.",
           ],

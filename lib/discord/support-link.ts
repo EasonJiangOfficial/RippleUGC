@@ -86,7 +86,7 @@ export function resolveSupportDestination(
         external: true,
       },
       explainer:
-        "Connect your Discord account and join the server. We open a private channel for you there — that is where we answer you.",
+        "Connect your Discord account and join the server. We open a private channel for you there, and that is where we answer you.",
     };
   }
 
@@ -113,6 +113,6 @@ export function resolveSupportDestination(
     },
     secondary: null,
     explainer:
-      "Your Discord account is connected. If you are not in the Ripple server yet, this link takes you in — your private channel appears there shortly after you join.",
+      "Your Discord account is connected. If you are not in the Ripple server yet, this link takes you in, and your private channel appears there shortly after you join.",
   };
 }

@@ -11,6 +11,10 @@ import { buildSupportFaqs } from "@/lib/support/faqs";
 import { priceCredits } from "@/lib/credits/rates";
 import { TRIAL_FREE_POSTS } from "@/lib/trial-gate";
 import { TRIAL_DURATION_MS } from "@/lib/stripe";
+import {
+  BOOSTED_BENEFIT_HEADLINE,
+  BOOSTED_BENEFIT_POINTS,
+} from "@/lib/plan/boosted-campaigns";
 
 function answerText(id: string): string {
   const faq = buildSupportFaqs()
@@ -27,7 +31,32 @@ describe("support FAQs — every number is read, never typed", () => {
     expect(text).toContain(`${priceCredits("PREMIUM_POST")} credits ($0.50)`);
     expect(text).toContain(`${priceCredits("BOOSTED_CAMPAIGN")} credits ($50.00)`);
     // Standard posting is free, and the answer says so.
-    expect(text).toMatch(/Normal auto-posting costs nothing/);
+    expect(text).toMatch(/Normal auto-posting is free on every plan/);
+  });
+
+  it("uses the ONE canonical boosted benefit copy, not a fourth phrasing", () => {
+    const faq = buildSupportFaqs()
+      .flatMap((s) => s.items)
+      .find((f) => f.id === "normal-vs-boosted");
+    if (faq === undefined) throw new Error("no FAQ with id \"normal-vs-boosted\"");
+    expect(faq.answer).toContain(`Boosted: ${BOOSTED_BENEFIT_HEADLINE}`);
+    for (const point of BOOSTED_BENEFIT_POINTS) {
+      expect(faq.answer).toContain(point);
+    }
+  });
+
+  it("never uses internal vocabulary on the most customer-facing page we have", () => {
+    // The rule lib/plan/boosted-campaigns.ts states for its own strings: these
+    // are our words, not a customer's. `PLAN_RAILS_SUMMARY` carries two of them,
+    // which is why it is deliberately not reused here.
+    const everything = buildSupportFaqs()
+      .flatMap((s) => [s.title, ...s.items.flatMap((f) => [f.question, ...f.answer])])
+      .join(" ");
+    for (const word of ["phone farm", "phone-farm", "partner rail", "fulfilment", "auto warmup", "autoWarmup"]) {
+      expect(everything.toLowerCase(), `"${word}" is internal vocabulary`).not.toContain(
+        word.toLowerCase(),
+      );
+    }
   });
 
   it("states BOTH trial bounds, and that whichever lands first ends it", () => {
