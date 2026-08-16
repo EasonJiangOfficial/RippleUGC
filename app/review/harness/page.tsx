@@ -170,6 +170,11 @@ export default function HarnessIndex() {
         "Creators roster card + tracker — empty-state noise removed, date joined / days in program",
     },
     {
+      href: "/review/harness/campaign-deactivate-top",
+      label:
+        "Campaign detail header — deactivate next to the campaign name",
+    },
+    {
       href: "/review/harness/campaign-account-status",
       label:
         "Campaign vs accounts page — expired-account label agreement",

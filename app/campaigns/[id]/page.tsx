@@ -35,6 +35,7 @@ import { CampaignFeedbackFeed } from "@/components/campaigns/CampaignFeedbackFee
 import { CampaignAnalyticsSection } from "@/components/campaigns/analytics/CampaignAnalyticsSection";
 import { SponsoredClickStats } from "@/components/campaigns/SponsoredClickStats";
 import { PayStructureForm } from "@/components/campaigns/PayStructureForm";
+import { CampaignDeactivateControl } from "@/components/campaigns/CampaignDeactivateControl";
 
 import { FacebookIcon, TikTokIcon } from "@/components/ui/PlatformIcon";
 import { useToast } from "@/lib/toast-context";
@@ -2124,6 +2125,15 @@ export default function CampaignDetailPage() {
               )}
             </span>
           }
+          actions={
+            <CampaignDeactivateControl
+              archivedAt={campaign.archivedAt ?? null}
+              toggling={togglingActive}
+              disabled={!campaign}
+              onDeactivate={handleDeactivate}
+              onReactivate={handleReactivate}
+            />
+          }
         />
       </div>
 
@@ -2491,45 +2501,6 @@ export default function CampaignDetailPage() {
         <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
           {/* Settings */}
           <div className="space-y-4">
-            {/* Campaign status — deactivate (soft-archive) / reactivate.
-                Status is typographic: a 7px square dot + a micro mono label in
-                the status colour, never a filled pill. */}
-            <div className="border border-[var(--hairline)] p-3">
-              <div className="flex items-center justify-between gap-3">
-                <div className="min-w-0">
-                  <p className="flex items-center gap-2 font-mono text-micro uppercase text-themed">
-                    <span
-                      aria-hidden="true"
-                      className="h-[7px] w-[7px] shrink-0"
-                      style={{
-                        backgroundColor: campaign?.archivedAt
-                          ? "var(--color-warning)"
-                          : "var(--color-success)",
-                      }}
-                    />
-                    {campaign?.archivedAt ? "Deactivated" : "Active"}
-                  </p>
-                  <p className="mt-1 text-body-sm text-themed-muted">
-                    {campaign?.archivedAt
-                      ? "No new daily rows and hidden from active surfaces. Past posts & earnings are kept. Reactivate anytime."
-                      : "Deactivating stops new daily planner rows and hides this campaign from active surfaces. Earnings & past posts stay intact; it's reversible."}
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={campaign?.archivedAt ? handleReactivate : handleDeactivate}
-                  disabled={togglingActive || !campaign}
-                  className={`${GHOST_BTN} shrink-0`}
-                >
-                  {togglingActive
-                    ? "…"
-                    : campaign?.archivedAt
-                      ? "Reactivate"
-                      : "Deactivate"}
-                </button>
-              </div>
-            </div>
-
             <PayStructureForm
               key={editingRevenue ? "edit" : "view"}
               initial={{
