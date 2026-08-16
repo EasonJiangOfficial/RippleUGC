@@ -66,6 +66,7 @@ function makeDb(args: {
           boostedAt: fulfilment === "BOOSTED" ? new Date("2026-07-20") : null,
           archivedAt: null,
           masterCampaignId: null,
+          partnerCallBookedAt: null,
         };
       },
       update: async ({
@@ -112,6 +113,12 @@ function makeDb(args: {
     handles,
     attributions,
     fulfilmentOf: () => fulfilment,
+    scheduledPost: {
+      findMany: async () => [],
+    },
+    async $transaction(fn: (tx: unknown) => unknown) {
+      return fn(client);
+    },
   };
   return client;
 }

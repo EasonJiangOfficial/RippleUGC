@@ -1,16 +1,17 @@
 /**
  * Drive auto-poster vs the boosted rail.
  *
- * Owner, 2026-08-15: the posting rail belongs to the CAMPAIGN. The Drive
- * folder toggle is killed on a boosted campaign. A leftover
- * `DriveWatchFolder.premiumRail = false` from before that ruling must be
- * ignored — it is not a second opt-out.
+ * Owner, 2026-08-15: the posting rail belongs to the CAMPAIGN. A leftover
+ * `DriveWatchFolder.premiumRail = false` must not put a boosted Drive post
+ * on the normal rail.
  *
- * Dispatch authority is `resolvePublishRouting`. This file composes it the
- * way a Drive caller must: campaign fulfilment decides the rail; leftover
- * folder false does not.
+ * These cases call the real Unit 4 functions (`resolvePublishRouting`,
+ * `resolvePublishDestination`) and pin the worker new-row stamp in
+ * `worker/index.ts`. There is no local composer.
  */
-import { describe, expect, it } from "vitest";
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { CAMPAIGN_FULFILMENT } from "@/lib/plan/boosted-campaigns";
 import {
@@ -18,7 +19,12 @@ import {
   PREMIUM_RAIL_CREDIT_COST,
   type PremiumRailGate,
 } from "@/lib/plan/premium-rail";
-import { resolvePublishRouting, type PublishRouting } from "@/lib/plan/publish-routing";
+import { resolvePublishRouting } from "@/lib/plan/publish-routing";
+import {
+  resolvePublishDestination,
+  type PublishDestinationIntent,
+} from "@/lib/scheduling/destination";
+import { HANDOFF_SHEET_ENV_VARS } from "@/lib/sheets/handoff-config";
 
 function gate(over: Partial<PremiumRailGate> = {}): PremiumRailGate {
   return {
@@ -33,64 +39,68 @@ function gate(over: Partial<PremiumRailGate> = {}): PremiumRailGate {
   };
 }
 
-/**
- * Campaign-owns-the-rail stamp a Drive ingest must use.
- * Leftover folder false is accepted as an argument and then ignored when
- * the campaign is BOOSTED — that is the whole point of this helper's tests.
- */
-function driveDispatchRouting(args: {
-  plan: "LITE" | "PRO" | "MAX" | "FREE" | "ADMIN";
-  fulfilment: "NORMAL" | "BOOSTED";
-  leftoverFolderPremiumRail: boolean | null;
-  premiumRailAvailable?: boolean;
-}): PublishRouting {
-  const campaignBoosted = args.fulfilment === CAMPAIGN_FULFILMENT.BOOSTED;
-  void args.leftoverFolderPremiumRail;
-  return resolvePublishRouting({
-    plan: args.plan,
-    premiumRail: campaignBoosted,
-    campaignBoosted,
-    premiumRailAvailable: args.premiumRailAvailable ?? true,
-  });
+const SHEET_ENV: Record<string, string> = {
+  GOOGLE_CLIENT_ID: "client-id",
+  GOOGLE_CLIENT_SECRET: "client-secret",
+  HANDOFF_SHEET_REFRESH_TOKEN: "refresh-token",
+  HANDOFF_SHEET_ID: "sheet-id",
+};
+
+let saved: Record<string, string | undefined> = {};
+
+beforeEach(() => {
+  saved = {};
+  for (const name of HANDOFF_SHEET_ENV_VARS) saved[name] = process.env[name];
+  for (const [k, v] of Object.entries(SHEET_ENV)) process.env[k] = v;
+});
+
+afterEach(() => {
+  for (const [k, v] of Object.entries(saved)) {
+    if (v === undefined) delete process.env[k];
+    else process.env[k] = v;
+  }
+});
+
+function driveWatchIntent(
+  over: Partial<PublishDestinationIntent> = {},
+): PublishDestinationIntent {
+  return {
+    origin: "DRIVE_WATCH_WORKER",
+    userId: "user-1",
+    campaignId: "campaign-boosted",
+    hasVideo: true,
+    willPublish: true,
+    plan: "MAX",
+    ...over,
+  } as PublishDestinationIntent;
 }
+
+const boostedClient = {
+  campaign: { findUnique: async () => ({ fulfilment: CAMPAIGN_FULFILMENT.BOOSTED }) },
+  user: {
+    findUnique: async () => ({
+      plan: "MAX",
+      trialEndsAt: null,
+      stripeSubscriptionId: "sub_1",
+      trialDecisionMade: true,
+    }),
+  },
+} as never;
+
+const normalClient = {
+  campaign: { findUnique: async () => ({ fulfilment: CAMPAIGN_FULFILMENT.NORMAL }) },
+  user: {
+    findUnique: async () => ({
+      plan: "MAX",
+      trialEndsAt: null,
+      stripeSubscriptionId: "sub_1",
+      trialDecisionMade: true,
+    }),
+  },
+} as never;
 
 describe("leftover folder.premiumRail=false is ignored on a BOOSTED campaign", () => {
   it("BOOSTED + leftover false still hands off for MAX", () => {
-    expect(
-      driveDispatchRouting({
-        plan: "MAX",
-        fulfilment: "BOOSTED",
-        leftoverFolderPremiumRail: false,
-      }),
-    ).toBe("EXTERNAL_HANDOFF");
-  });
-
-  it("BOOSTED + leftover null (never chose) still hands off", () => {
-    expect(
-      driveDispatchRouting({
-        plan: "PRO",
-        fulfilment: "BOOSTED",
-        leftoverFolderPremiumRail: null,
-      }),
-    ).toBe("EXTERNAL_HANDOFF");
-  });
-
-  it("BOOSTED + leftover true is the same answer — leftover is not a second switch", () => {
-    const a = driveDispatchRouting({
-      plan: "MAX",
-      fulfilment: "BOOSTED",
-      leftoverFolderPremiumRail: true,
-    });
-    const b = driveDispatchRouting({
-      plan: "MAX",
-      fulfilment: "BOOSTED",
-      leftoverFolderPremiumRail: false,
-    });
-    expect(a).toBe(b);
-    expect(a).toBe("EXTERNAL_HANDOFF");
-  });
-
-  it("blindly passing leftover false into resolvePublishRouting WOULD downgrade — that is the bug a Drive caller must not do", () => {
     expect(
       resolvePublishRouting({
         plan: "MAX",
@@ -98,19 +108,49 @@ describe("leftover folder.premiumRail=false is ignored on a BOOSTED campaign", (
         campaignBoosted: true,
         premiumRailAvailable: true,
       }),
-    ).toBe("AUTO_PUBLISH");
+    ).toBe("EXTERNAL_HANDOFF");
+  });
+
+  it("BOOSTED + leftover null (never chose) still hands off", () => {
+    expect(
+      resolvePublishRouting({
+        plan: "PRO",
+        premiumRail: null,
+        campaignBoosted: true,
+        premiumRailAvailable: true,
+      }),
+    ).toBe("EXTERNAL_HANDOFF");
+  });
+
+  it("BOOSTED + leftover true is the same answer — leftover is not a second switch", () => {
+    const a = resolvePublishRouting({
+      plan: "MAX",
+      premiumRail: true,
+      campaignBoosted: true,
+      premiumRailAvailable: true,
+    });
+    const b = resolvePublishRouting({
+      plan: "MAX",
+      premiumRail: false,
+      campaignBoosted: true,
+      premiumRailAvailable: true,
+    });
+    expect(a).toBe(b);
+    expect(a).toBe("EXTERNAL_HANDOFF");
+  });
+
+  it("the Drive watch destination still hands off when the per-post stamp is dropped", async () => {
+    expect(
+      await resolvePublishDestination(driveWatchIntent({ premiumRail: false }), boostedClient),
+    ).toBe("EXTERNAL_SHEET");
+    expect(await resolvePublishDestination(driveWatchIntent(), boostedClient)).toBe(
+      "EXTERNAL_SHEET",
+    );
   });
 });
 
 describe("leftover folder.premiumRail=true cannot upgrade a NORMAL campaign", () => {
   it("NORMAL + leftover true stays on the API rail", () => {
-    expect(
-      driveDispatchRouting({
-        plan: "MAX",
-        fulfilment: "NORMAL",
-        leftoverFolderPremiumRail: true,
-      }),
-    ).toBe("AUTO_PUBLISH");
     expect(
       resolvePublishRouting({
         plan: "MAX",
@@ -123,32 +163,43 @@ describe("leftover folder.premiumRail=true cannot upgrade a NORMAL campaign", ()
 
   it("NORMAL + leftover false stays on the API rail", () => {
     expect(
-      driveDispatchRouting({
+      resolvePublishRouting({
         plan: "PRO",
-        fulfilment: "NORMAL",
-        leftoverFolderPremiumRail: false,
+        premiumRail: false,
+        campaignBoosted: false,
+        premiumRailAvailable: true,
       }),
     ).toBe("AUTO_PUBLISH");
+  });
+
+  it("the Drive watch destination keeps a NORMAL campaign on the machine rail", async () => {
+    expect(
+      await resolvePublishDestination(
+        driveWatchIntent({ premiumRail: true, campaignId: "campaign-normal" }),
+        normalClient,
+      ),
+    ).toBe("PUBLISH_QUEUE");
   });
 });
 
 describe("Drive + plan / Sheet edges", () => {
   it("LITE on a boosted campaign still cannot take the partner rail", () => {
     expect(
-      driveDispatchRouting({
+      resolvePublishRouting({
         plan: "LITE",
-        fulfilment: "BOOSTED",
-        leftoverFolderPremiumRail: false,
+        premiumRail: false,
+        campaignBoosted: true,
+        premiumRailAvailable: true,
       }),
     ).toBe("AUTO_PUBLISH");
   });
 
   it("Sheet down: a leftover-false boosted folder still downgrades (availability is part of the rail)", () => {
     expect(
-      driveDispatchRouting({
+      resolvePublishRouting({
         plan: "MAX",
-        fulfilment: "BOOSTED",
-        leftoverFolderPremiumRail: false,
+        premiumRail: false,
+        campaignBoosted: true,
         premiumRailAvailable: false,
       }),
     ).toBe("AUTO_PUBLISH");
@@ -159,5 +210,19 @@ describe("Drive + plan / Sheet edges", () => {
     expect(offer.offered).toBe(true);
     if (!offer.offered) throw new Error("narrow");
     expect(offer.blocked).toBeNull();
+  });
+});
+
+describe("the worker new-row stamp ignores leftover folder false", () => {
+  it("processDriveWatchFolder stamps from campaign fulfilment only", () => {
+    const src = readFileSync(
+      fileURLToPath(new URL("../../worker/index.ts", import.meta.url)),
+      "utf8",
+    );
+    const anchor = src.indexOf("INITIAL_TOP_SORT_ORDER + fileIndex");
+    expect(anchor).toBeGreaterThan(-1);
+    const block = src.slice(Math.max(0, anchor - 2500), anchor);
+    expect(block).toMatch(/fulfilment === CAMPAIGN_FULFILMENT\.BOOSTED/);
+    expect(block).not.toMatch(/folder\.premiumRail/);
   });
 });

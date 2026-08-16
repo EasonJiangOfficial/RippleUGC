@@ -4,108 +4,194 @@
  * Owner: a booked partner call is required for EVERY new boosted campaign,
  * and the gate must sit BEFORE the 50-credit charge.
  *
- * `resolvePartnerCallState` and `quoteCampaignBoost` are the two public
- * helpers a caller must compose. An unsatisfied gate plus a payable quote
- * is not a debit — the quote still names the price so the UI can show it.
+ * Calls real `boostCampaign` / `previewCampaignBoost`. An unsatisfied gate
+ * writes no BOOSTED_CAMPAIGN ledger row.
  */
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import {
-  resolvePartnerCallState,
-  type PartnerCallSignals,
-} from "@/lib/creator/partner-call";
-import {
-  BOOSTED_CAMPAIGN_CREDITS_PER_MONTH,
-  quoteCampaignBoost,
-} from "@/lib/plan/boosted-campaigns";
+const holder = vi.hoisted(() => ({ current: null as unknown }));
+vi.mock("@/lib/prisma", () => ({
+  prisma: new Proxy(
+    {},
+    { get: (_t, prop) => (holder.current as Record<string, unknown>)[prop as string] },
+  ),
+}));
 
-function signals(over: Partial<PartnerCallSignals> = {}): PartnerCallSignals {
-  return {
-    hasBoostedCampaign: true,
-    bookingUrlConfigured: true,
-    selfAttestedBooked: false,
-    boostedCampaignsMissingAccountCount: 1,
-    ...over,
-  };
+vi.mock("@/lib/notification-service", () => ({
+  createNotification: vi.fn(async () => ({ ok: true, notificationId: "n1" })),
+}));
+
+vi.mock("@/lib/alerts/record", () => ({
+  recordAlert: vi.fn(async () => undefined),
+}));
+
+const bookingUrl = vi.hoisted(() => ({
+  current: "https://calendar.app.google/qxYquvptmbEYugkJA" as string | null,
+}));
+vi.mock("@/lib/site-settings", () => ({
+  getPartnerCallBookingUrl: async () => bookingUrl.current,
+}));
+
+import { createBoostedFakePrisma } from "@/lib/plan/__tests__/fake-boosted-prisma";
+
+const fp = createBoostedFakePrisma();
+holder.current = fp.client;
+
+import { boostCampaign, previewCampaignBoost } from "@/lib/plan/boosted-campaign-billing";
+import { BOOSTED_CAMPAIGN_CREDITS_PER_MONTH } from "@/lib/plan/boosted-campaigns";
+import { grantCycleCredits } from "@/lib/credits/cycle";
+import { billingCycleKey } from "@/lib/credits/billing-cycle";
+
+const ANCHOR_15 = new Date("2025-03-15T09:30:00.000Z");
+const MID_CYCLE = new Date("2026-07-20T03:20:00.000Z");
+
+const balanceOf = async (userId: string) => {
+  const acct = await fp.client.creditAccount.findUnique({ where: { userId } });
+  return acct ? acct.balanceCredits.toNumber() : null;
+};
+
+const boostLedger = () =>
+  [...fp.ledgerEntries.values()].filter((e) => e.refType === "BOOSTED_CAMPAIGN");
+
+async function fundCreator(id: string) {
+  fp.seedUser({ id, plan: "PRO", createdAt: ANCHOR_15 });
+  const user = fp.users.get(id)!;
+  await grantCycleCredits({
+    userId: id,
+    plan: "PRO",
+    cycleKey: billingCycleKey(user, MID_CYCLE),
+  });
 }
 
-/** The debit is legal only when the call gate is satisfied (or not required). */
-function mayDebitBoost(args: {
-  call: ReturnType<typeof resolvePartnerCallState>;
-  quote: ReturnType<typeof quoteCampaignBoost>;
-}): boolean {
-  if (!args.quote.eligible) return false;
-  if (args.call.required && !args.call.satisfied) return false;
-  return true;
-}
+beforeEach(() => {
+  fp.reset();
+  bookingUrl.current = "https://calendar.app.google/qxYquvptmbEYugkJA";
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
 
 describe("unsatisfied partner call outranks a payable 50-credit quote", () => {
-  it("a new boosted campaign with no attestation and a missing account cannot debit", () => {
-    const call = resolvePartnerCallState(signals());
-    const quote = quoteCampaignBoost("PRO", 1);
-    expect(call.required).toBe(true);
-    expect(call.satisfied).toBe(false);
-    expect(quote.chargeCredits).toBe(BOOSTED_CAMPAIGN_CREDITS_PER_MONTH);
-    expect(mayDebitBoost({ call, quote })).toBe(false);
+  it("a new boosted campaign with no attestation cannot debit", async () => {
+    await fundCreator("u1");
+    fp.seedCampaign({ id: "c1", userId: "u1" });
+    const before = await balanceOf("u1");
+
+    const res = await boostCampaign({
+      userId: "u1",
+      plan: "PRO",
+      campaignId: "c1",
+      now: MID_CYCLE,
+    });
+
+    expect(res).toMatchObject({ ok: false, reason: "PARTNER_CALL_REQUIRED" });
+    expect(fp.campaigns.get("c1")!.fulfilment).toBe("NORMAL");
+    expect(await balanceOf("u1")).toBe(before);
+    expect(boostLedger()).toHaveLength(0);
   });
 
-  it("self-attestation unlocks the debit; the quote is unchanged", () => {
-    const blocked = resolvePartnerCallState(signals());
-    const ready = resolvePartnerCallState(signals({ selfAttestedBooked: true }));
-    const quote = quoteCampaignBoost("MAX", 3);
-    expect(quote.chargeCredits).toBe(BOOSTED_CAMPAIGN_CREDITS_PER_MONTH);
-    expect(mayDebitBoost({ call: blocked, quote })).toBe(false);
-    expect(mayDebitBoost({ call: ready, quote })).toBe(true);
-    expect(ready.satisfiedBy).toBe("self-attested");
+  it("self-attestation unlocks the debit; the quote is unchanged", async () => {
+    await fundCreator("u1");
+    fp.seedCampaign({ id: "blocked", userId: "u1" });
+    const blocked = await boostCampaign({
+      userId: "u1",
+      plan: "PRO",
+      campaignId: "blocked",
+      now: MID_CYCLE,
+    });
+    expect(blocked).toMatchObject({ ok: false, reason: "PARTNER_CALL_REQUIRED" });
+    expect(boostLedger()).toHaveLength(0);
+
+    const booked = new Date("2026-07-19T12:00:00.000Z");
+    fp.seedCampaign({ id: "included", userId: "u1", partnerCallBookedAt: booked });
+    fp.seedCampaign({ id: "paid", userId: "u1", partnerCallBookedAt: booked });
+    const included = await boostCampaign({
+      userId: "u1",
+      plan: "PRO",
+      campaignId: "included",
+      now: MID_CYCLE,
+    });
+    const paid = await boostCampaign({
+      userId: "u1",
+      plan: "PRO",
+      campaignId: "paid",
+      now: MID_CYCLE,
+    });
+    expect(included.ok).toBe(true);
+    expect(paid).toMatchObject({ ok: true, chargedCredits: BOOSTED_CAMPAIGN_CREDITS_PER_MONTH });
+    expect(boostLedger()).toHaveLength(1);
   });
 
-  it("every boosted campaign already having an account also unlocks the debit", () => {
-    const call = resolvePartnerCallState(
-      signals({ boostedCampaignsMissingAccountCount: 0, selfAttestedBooked: false }),
-    );
-    const quote = quoteCampaignBoost("PRO", 1);
-    expect(call.satisfiedBy).toBe("accounts-already-attached");
-    expect(mayDebitBoost({ call, quote })).toBe(true);
-  });
-
-  it("one sibling campaign set up does NOT satisfy a new campaign that still needs the call", () => {
-    const call = resolvePartnerCallState(
-      signals({ boostedCampaignsMissingAccountCount: 1, selfAttestedBooked: false }),
-    );
-    expect(call.required).toBe(true);
-    expect(call.satisfied).toBe(false);
-    expect(mayDebitBoost({ call, quote: quoteCampaignBoost("MAX", 3) })).toBe(false);
+  it("preview names PARTNER_CALL_REQUIRED before the creator confirms", async () => {
+    await fundCreator("u1");
+    fp.seedCampaign({ id: "c1", userId: "u1" });
+    const preview = await previewCampaignBoost({
+      userId: "u1",
+      plan: "PRO",
+      campaignId: "c1",
+      now: MID_CYCLE,
+    });
+    expect(preview.partnerCallRequired).toBe(true);
+    expect(preview.blockedReason).toBe("PARTNER_CALL_REQUIRED");
+    expect(boostLedger()).toHaveLength(0);
   });
 });
 
 describe("the gate is absent when it cannot be completed", () => {
-  it("no booking URL ⇒ not required ⇒ a payable quote may debit (no locked-out user)", () => {
-    const call = resolvePartnerCallState(signals({ bookingUrlConfigured: false }));
-    expect(call.required).toBe(false);
-    expect(call.satisfied).toBe(true);
-    expect(mayDebitBoost({ call, quote: quoteCampaignBoost("PRO", 1) })).toBe(true);
+  it("no booking URL ⇒ not required ⇒ a payable quote may debit", async () => {
+    bookingUrl.current = null;
+    await fundCreator("u1");
+    fp.seedCampaign({ id: "c1", userId: "u1" });
+
+    const res = await boostCampaign({
+      userId: "u1",
+      plan: "PRO",
+      campaignId: "c1",
+      now: MID_CYCLE,
+    });
+
+    expect(res.ok).toBe(true);
+    expect(fp.campaigns.get("c1")!.fulfilment).toBe("BOOSTED");
   });
 
-  it("no boosted campaign yet ⇒ the first-boost quote is still gated by plan, not by the call", () => {
-    const call = resolvePartnerCallState(signals({ hasBoostedCampaign: false }));
-    const quote = quoteCampaignBoost("PRO", 0);
-    expect(call.required).toBe(false);
-    expect(quote.chargeCredits).toBe(0);
-    expect(mayDebitBoost({ call, quote })).toBe(true);
-  });
-
-  it("LITE is ineligible — the call gate must not be the thing that refuses them", () => {
-    const call = resolvePartnerCallState(signals({ hasBoostedCampaign: false }));
-    const quote = quoteCampaignBoost("LITE", 0);
-    expect(quote.eligible).toBe(false);
-    expect(mayDebitBoost({ call, quote })).toBe(false);
+  it("LITE is ineligible — the call gate must not be the thing that refuses them", async () => {
+    await fundCreator("u1");
+    fp.seedCampaign({ id: "c1", userId: "u1" });
+    const res = await boostCampaign({
+      userId: "u1",
+      plan: "LITE",
+      campaignId: "c1",
+      now: MID_CYCLE,
+    });
+    expect(res).toMatchObject({ ok: false, reason: "PLAN_NOT_ELIGIBLE" });
+    expect(boostLedger()).toHaveLength(0);
   });
 });
 
 describe("included vs paid slots — the call sits in front of BOTH", () => {
-  it("an unsatisfied call blocks a FREE included boost as well as a paid extra", () => {
-    const call = resolvePartnerCallState(signals());
-    expect(mayDebitBoost({ call, quote: quoteCampaignBoost("PRO", 0) })).toBe(false);
-    expect(mayDebitBoost({ call, quote: quoteCampaignBoost("PRO", 1) })).toBe(false);
+  it("an unsatisfied call blocks a FREE included boost as well as a paid extra", async () => {
+    await fundCreator("u1");
+    fp.seedCampaign({ id: "free", userId: "u1" });
+    fp.seedCampaign({ id: "paid", userId: "u1" });
+
+    const first = await boostCampaign({
+      userId: "u1",
+      plan: "PRO",
+      campaignId: "free",
+      now: MID_CYCLE,
+    });
+    const second = await boostCampaign({
+      userId: "u1",
+      plan: "PRO",
+      campaignId: "paid",
+      now: MID_CYCLE,
+    });
+
+    expect(first).toMatchObject({ ok: false, reason: "PARTNER_CALL_REQUIRED" });
+    expect(second).toMatchObject({ ok: false, reason: "PARTNER_CALL_REQUIRED" });
+    expect(boostLedger()).toHaveLength(0);
+    expect(fp.campaigns.get("free")!.fulfilment).toBe("NORMAL");
+    expect(fp.campaigns.get("paid")!.fulfilment).toBe("NORMAL");
   });
 });

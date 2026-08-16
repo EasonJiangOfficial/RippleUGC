@@ -34,12 +34,12 @@ function gate(over: Partial<PremiumRailGate> = {}): PremiumRailGate {
   };
 }
 
-describe("the default is OFF on every plan — a post that does not opt in is free", () => {
-  it("the routing default is OFF — a post that does not opt in is free", () => {
+describe("the default stamp is OFF — the campaign still owns the rail", () => {
+  it("the routing default is OFF — a leftover false is only a stamp", () => {
     expect(PREMIUM_RAIL_OPT_IN_DEFAULT).toBe(false);
   });
 
-  it.each(PLAN_TIERS)("%s + default opt-in + boosted still AUTO_PUBLISH", (plan) => {
+  it.each(PLAN_TIERS)("%s + default stamp + boosted follows the campaign", (plan) => {
     expect(
       resolvePublishRouting({
         plan,
@@ -47,7 +47,7 @@ describe("the default is OFF on every plan — a post that does not opt in is fr
         premiumRailAvailable: true,
         campaignBoosted: true,
       }),
-    ).toBe("AUTO_PUBLISH");
+    ).toBe(isExternalHandoffPlan(plan) ? "EXTERNAL_HANDOFF" : "AUTO_PUBLISH");
   });
 });
 
