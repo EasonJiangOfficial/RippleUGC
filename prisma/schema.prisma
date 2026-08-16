@@ -519,6 +519,37 @@ model User {
   /// sees the card until they act on it once).
   joinDiscordDismissed Boolean @default(false)
 
+  /// ─── V1 → V2 MIGRATION MARKER (the cohort, and the notice it is owed) ───
+  /// WHEN this account was moved from pre-V2 Ripple to V2 by
+  /// `scripts/migrate-pre-v2-users-to-trial.ts`. NULL = never migrated (a
+  /// native V2 signup). `IS NOT NULL` is the ENTIRE cohort predicate — see
+  /// `lib/plan/v1-migration-notice.ts`, which is the only place that reads it.
+  ///
+  /// ⚠️ WHY A NULLABLE TIMESTAMP AND NOT A BOOLEAN. `migratedFromV1At IS NOT
+  /// NULL` is exactly the boolean, so a boolean buys nothing and throws away
+  /// WHEN. The "when" is not decoration: support triage ("did this account move
+  /// before or after the credit change?"), a time-bounded banner, and any
+  /// future backfill audit are all impossible against a bare true/false. Same
+  /// column count, strictly more information.
+  ///
+  /// ⚠️ NOTHING ELSE ON THIS MODEL ANSWERS THE QUESTION. `createdAt` is a GUESS
+  /// (a V2 signup on cutover day is indistinguishable from a legacy row), and
+  /// `creatorTrialGrantedAt` marks the trial GRANT, which native V2 signups
+  /// also receive — neither is the cohort. This column is.
+  migratedFromV1At DateTime?
+
+  /// WHEN the migrated user dismissed the V1→V2 explanation notice
+  /// (components/plan/V1MigrationNotice.tsx). NULL = still owed the notice.
+  ///
+  /// ⚠️ SERVER-SIDE ON PURPOSE. localStorage alone would bring the notice back
+  /// on every other device, and a banner that returns every session is worse
+  /// than no banner. Mirrors the `joinDiscordDismissed` precedent directly
+  /// above (own User row, no org scoping, write-once, set through the same
+  /// `PATCH /api/user/profile`) — a timestamp rather than a boolean for the
+  /// same reason as the column above it. Never accepted from the client: the
+  /// route stamps `new Date()` for the SESSION user only.
+  v1NoticeDismissedAt DateTime?
+
   /// ─── Discord identity link (the ONLY thing that makes a membership check
   /// or a slash command possible) ─────────────────────────────────────────
   /// The user's Discord SNOWFLAKE, captured by the per-user link flow

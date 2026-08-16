@@ -1,0 +1,118 @@
+/**
+ * lib/discord/support-link.ts — WHERE DOES "GET HELP" ACTUALLY SEND SOMEONE?
+ *
+ * Owner, 2026-08-15: *"most communication will happen in the discord private
+ * chat of the user for support"*. So `/support` is NOT a ticket form. Its one
+ * job, after the FAQs, is to put the creator in the right Discord room in a
+ * single click — and the right room is different depending on how far along
+ * they are:
+ *
+ *   NOT LINKED              → the per-user OAuth link flow, plus the server
+ *                             invite. Both, because they are two different
+ *                             things: linking tells us WHICH Discord account is
+ *                             theirs (which is what makes the provisioning
+ *                             sweep create their private channel), and joining
+ *                             the guild is what makes the channel reachable.
+ *                             Offering only one leaves the other undone.
+ *   LINKED, CHANNEL KNOWN   → a deep link straight into their own private
+ *                             support channel.
+ *   LINKED, NO CHANNEL YET  → the server invite. The sweep may not have run,
+ *                             or the deployment may not have the guild
+ *                             configured at all. Never a dead link, never a
+ *                             `discord.com/channels/null/null`.
+ *
+ * ⚠️ THE INVITE IS READ, NEVER TYPED. `discordCommunityInviteUrl()` is the one
+ * source of truth (env override → the documented default). A second literal in
+ * this file is exactly the bug community-config.ts spent a docblock on: the
+ * previous invite was dead for weeks and every new creator hit it.
+ *
+ * PURE + PRISMA-FREE: state comes in as a plain object so every branch is
+ * asserted directly (`lib/discord/__tests__/support-link.test.ts`).
+ */
+import { discordCommunityInviteUrl } from "@/lib/discord/community-config";
+import { DISCORD_LINK_START_PATH } from "@/lib/discord/link-status";
+
+/** What `/support` knows about this viewer's Discord, resolved server-side. */
+export interface SupportDiscordState {
+  /** `User.discordUserId` is set — we know which Discord account is theirs. */
+  readonly linked: boolean;
+  /** Guild of their provisioned support channel, from the provision row. */
+  readonly guildId: string | null;
+  /** `DiscordMemberProvision.supportChannelId`, when the sweep has run. */
+  readonly supportChannelId: string | null;
+}
+
+export type SupportActionKind = "channel" | "server" | "link";
+
+export interface SupportAction {
+  readonly kind: SupportActionKind;
+  readonly href: string;
+  readonly label: string;
+  /** Opens Discord itself (new tab) rather than staying inside the app. */
+  readonly external: boolean;
+}
+
+export interface SupportDestination {
+  /** The one obvious next step. Always present. */
+  readonly primary: SupportAction;
+  /** A second step that is genuinely also needed, or null. */
+  readonly secondary: SupportAction | null;
+  /** One sentence of plain-English context for the pair. */
+  readonly explainer: string;
+}
+
+/** `https://discord.com/channels/<guild>/<channel>` — Discord's own deep link. */
+export function discordChannelUrl(guildId: string, channelId: string): string {
+  return `https://discord.com/channels/${guildId}/${channelId}`;
+}
+
+export function resolveSupportDestination(
+  state: SupportDiscordState,
+): SupportDestination {
+  const invite = discordCommunityInviteUrl();
+
+  if (!state.linked) {
+    return {
+      primary: {
+        kind: "link",
+        href: DISCORD_LINK_START_PATH,
+        label: "Connect Discord",
+        external: false,
+      },
+      secondary: {
+        kind: "server",
+        href: invite,
+        label: "Join the Ripple server",
+        external: true,
+      },
+      explainer:
+        "Connect your Discord account and join the server. We open a private channel for you there — that is where we answer you.",
+    };
+  }
+
+  if (state.guildId !== null && state.supportChannelId !== null) {
+    return {
+      primary: {
+        kind: "channel",
+        href: discordChannelUrl(state.guildId, state.supportChannelId),
+        label: "Open your support channel",
+        external: true,
+      },
+      secondary: null,
+      explainer:
+        "This is your own private channel. Only you and the Ripple team can read it.",
+    };
+  }
+
+  return {
+    primary: {
+      kind: "server",
+      href: invite,
+      label: "Open Discord",
+      external: true,
+    },
+    secondary: null,
+    explainer:
+      "Your Discord account is connected. If you are not in the Ripple server yet, this link takes you in — your private channel appears there shortly after you join.",
+  };
+}

@@ -42,6 +42,7 @@ import {
   Shield,
   Gift,
   Lock,
+  LifeBuoy,
 } from "lucide-react";
 import { useSession } from "next-auth/react";
 import { fullLogout } from "@/lib/auth/logout";
@@ -1297,6 +1298,21 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
               >
                 <Settings className="h-4 w-4" />
                 Settings
+              </Link>
+              {/* Support (owner 2026-08-15): "in the menu that pops up if
+                  someone clicks the name in the nav bar should be a support
+                  page with faqs on what to do". Same element, classes and
+                  dismiss handler as Settings above — this menu is not being
+                  restyled, only extended. Ungated on purpose: every role and
+                  plan can need help, and the page's Discord routing already
+                  handles the not-yet-linked case itself. */}
+              <Link
+                href="/support"
+                onClick={() => setMenuOpen(false)}
+                className="flex items-center gap-3 px-3 py-2.5 text-body-sm text-themed-muted transition-colors duration-state ease-state hover:bg-[var(--surface-hover)] hover:text-themed"
+              >
+                <LifeBuoy className="h-4 w-4" />
+                Support
               </Link>
               {showReferralsInMenu && referralsMenuItem && (
                 <Link
