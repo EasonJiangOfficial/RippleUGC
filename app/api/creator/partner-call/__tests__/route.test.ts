@@ -272,7 +272,33 @@ describe("DELETE /api/creator/partner-call — the undo", () => {
     expect(mocks.prisma.user.update).not.toHaveBeenCalled();
   });
 
-  it("clears the marker for the session user's boosted campaigns on the exact token", async () => {
+  it("clears a named campaign the session user owns without requiring BOOSTED", async () => {
+    // Attest-then-boost: the marker is written on a still-NORMAL campaign.
+    // Undo must match that same row or the primary flow locks.
+    const res = await DELETE(deleteReq({ confirm: "NOT_BOOKED", campaignId: "camp-new" }));
+    expect(res.status).toBe(200);
+    expect(mocks.prisma.campaign.updateMany).toHaveBeenCalledWith({
+      where: expect.objectContaining({
+        id: "camp-new",
+        userId: USER_ID,
+        archivedAt: null,
+        masterCampaignId: null,
+      }),
+      data: { partnerCallBookedAt: null },
+    });
+    const where = mocks.prisma.campaign.updateMany.mock.calls[0][0].where;
+    expect(where.fulfilment).toBeUndefined();
+  });
+
+  it("404s a named campaign that is not the session user's", async () => {
+    mocks.prisma.campaign.updateMany.mockResolvedValue({ count: 0 });
+    mocks.prisma.campaign.count.mockResolvedValue(0);
+    const res = await DELETE(deleteReq({ confirm: "NOT_BOOKED", campaignId: "not-yours" }));
+    expect(res.status).toBe(404);
+    expect(mocks.prisma.campaign.updateMany).toHaveBeenCalled();
+  });
+
+  it("bulk undo (no campaignId) still only covers live BOOSTED rows", async () => {
     const res = await DELETE(deleteReq({ confirm: "NOT_BOOKED" }));
     expect(res.status).toBe(200);
     expect(mocks.prisma.campaign.updateMany).toHaveBeenCalledWith({

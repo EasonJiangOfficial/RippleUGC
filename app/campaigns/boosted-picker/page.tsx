@@ -188,7 +188,7 @@ export default function BoostedSlotPickerPage() {
             ) : (
               <>
                 Boosted campaigns are posted by a Ripple partner. You booked the
-                call for these campaigns — the partner attaches the accounts on
+                call for these campaigns. The partner attaches the accounts on
                 that call. Nothing posts on that rail until the accounts are
                 attached.
               </>

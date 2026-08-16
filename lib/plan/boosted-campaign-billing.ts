@@ -916,7 +916,7 @@ export async function previewCampaignBoost(input: {
     // A trial-funded account never holds a real balance (getCreditBalance
     // returns a zero-balance VIEW, spec Q8) — reading it here would show
     // "you need 50 credits" for a cap that no top-up can ever lift.
-    // TRIAL_BOOST_CAP is checked first and short-circuits to the true reason.
+    // The call gate still wins when both apply, matching boostCampaign.
     const balance = creditMetered
       ? await getCreditBalance(input.userId)
       : { balanceCredits: 0, status: null };
@@ -929,15 +929,18 @@ export async function previewCampaignBoost(input: {
     const partnerCallRequired =
       !boosted && bookingUrl !== null && campaign.partnerCallBookedAt === null;
 
+    // Same order as boostCampaign: the call gate sits BEFORE the money
+    // question. A trial that is both over cap and unbooked therefore
+    // refuses as PARTNER_CALL_REQUIRED on quote and charge alike.
     const blockedReason: BoostRefusalReason | null =
       campaign.archivedAt !== null
         ? "ARCHIVED"
         : campaign.masterCampaignId !== null
           ? "JOINED_REPLICA"
-          : !creditMetered && quote.chargeCredits > 0
-            ? "TRIAL_BOOST_CAP"
-            : partnerCallRequired
-              ? "PARTNER_CALL_REQUIRED"
+          : partnerCallRequired
+            ? "PARTNER_CALL_REQUIRED"
+            : !creditMetered && quote.chargeCredits > 0
+              ? "TRIAL_BOOST_CAP"
               : null;
 
     return {

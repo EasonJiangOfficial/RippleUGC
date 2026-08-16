@@ -364,14 +364,37 @@ export async function DELETE(req: NextRequest): Promise<NextResponse> {
   const campaignId = readCampaignId(body);
 
   try {
-    await prisma.campaign.updateMany({
+    // SAME OWNERSHIP SHAPE AS POST. A named campaign may still be NORMAL —
+    // the call sits BEFORE the boost charge, so undo must clear a marker
+    // the creator just attested on a campaign they have not paid for yet.
+    // Bulk (no campaignId) still only covers live BOOSTED rows.
+    const result = await prisma.campaign.updateMany({
       where: {
-        ...(campaignId ? { id: campaignId } : {}),
+        ...(campaignId
+          ? { id: campaignId, archivedAt: null, masterCampaignId: null }
+          : BOOSTED_CAMPAIGN_WHERE),
         userId: userId as string,
-        ...BOOSTED_CAMPAIGN_WHERE,
       },
       data: { partnerCallBookedAt: null },
     });
+
+    if (campaignId && result.count === 0) {
+      const exists = await prisma.campaign.count({
+        where: {
+          id: campaignId,
+          userId: userId as string,
+          archivedAt: null,
+          masterCampaignId: null,
+        },
+      });
+      if (exists === 0) {
+        return NextResponse.json(
+          { error: "Boosted campaign not found" },
+          { status: 404, headers: { "Cache-Control": "no-store" } },
+        );
+      }
+    }
+
     return NextResponse.json(await loadStatus(userId as string), {
       status: 200,
       headers: { "Cache-Control": "no-store" },
