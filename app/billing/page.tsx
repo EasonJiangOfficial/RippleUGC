@@ -155,8 +155,11 @@ export default async function BillingPage() {
     hasSubscription && isSellable(plan) && user.stripePriceInterval === "month"
       ? { tier: plan, label: "Switch to yearly billing" }
       : null;
+  // Fail closed: a missing interval on a live sub must not default to monthly
+  // (that silently shortens a yearly commitment on "Move to Max"). Only an
+  // explicit "month" stays monthly. Unknown / yearly / weekly → yearly.
   const upgradeInterval =
-    hasSubscription && user.stripePriceInterval === "year" ? "yearly" : "monthly";
+    hasSubscription && user.stripePriceInterval !== "month" ? "yearly" : "monthly";
 
   return (
     <BillingView
