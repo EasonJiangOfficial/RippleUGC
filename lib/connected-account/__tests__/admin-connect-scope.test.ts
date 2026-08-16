@@ -73,6 +73,7 @@ vi.mock("@/lib/prisma", () => {
       connectedAccount: {
         findFirst: rec("connectedAccount.findFirst", (...a) => db.accountFindFirst(...a)),
         update: rec("connectedAccount.update", (...a) => db.accountUpdate(...a)),
+        upsert: rec("connectedAccount.upsert", (...a) => db.accountUpdate(...a)),
       },
       adminAccountConnection: {
         create: rec("adminAccountConnection.create", (...a) => db.adminConnCreate(...a)),
@@ -99,6 +100,7 @@ import {
 } from "@/lib/connected-account/admin-connect-policy";
 import {
   resolveCampaignConnectMode,
+  adminAttachPartnerHandle,
   adminConnectAccountToCampaign,
   creatorBindableCampaignId,
 } from "@/lib/connected-account/admin-connect";
@@ -107,6 +109,7 @@ import { BOOSTED_CAMPAIGN_WHERE } from "@/lib/plan/boosted-campaigns";
 /** Every write delegate this feature could possibly reach. */
 const WRITE_CALLS = [
   "connectedAccount.update",
+  "connectedAccount.upsert",
   "adminAccountConnection.create",
   "adminAccountConnection.upsert",
 ];
@@ -306,6 +309,20 @@ describe("§3 the ADMIN driver refuses a NORMAL campaign and WRITES NOTHING", ()
       "connectedAccount.update",
       "adminAccountConnection.upsert",
     ]);
+  });
+
+  it("⛔ partner-handle attach on a NORMAL campaign → NOT_BOOSTED, zero writes", async () => {
+    db.campaignFindUnique.mockResolvedValue(NORMAL_CAMPAIGN);
+    const result = await adminAttachPartnerHandle({
+      adminUserId: "admin_1",
+      campaignId: "camp_normal",
+      platform: "INSTAGRAM",
+      handle: "jamie",
+      handleConfirm: "jamie",
+    });
+    expect(result.ok).toBe(false);
+    expect(result.reason).toBe("NOT_BOOSTED");
+    expect(writesMade()).toEqual([]);
   });
 });
 

@@ -23,8 +23,10 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 const db = vi.hoisted(() => ({
   campaignFindUnique: vi.fn(),
   accountFindFirst: vi.fn(),
+  accountFindUnique: vi.fn(),
   accountUpdate: vi.fn(),
   accountUpdateMany: vi.fn(),
+  accountUpsert: vi.fn(),
   adminUpsert: vi.fn(),
   adminFindMany: vi.fn(),
   adminFindUnique: vi.fn(),
@@ -46,8 +48,10 @@ vi.mock("@/lib/prisma", () => {
       campaign: { findUnique: (...a: unknown[]) => db.campaignFindUnique(...a) },
       connectedAccount: {
         findFirst: (...a: unknown[]) => db.accountFindFirst(...a),
+        findUnique: (...a: unknown[]) => db.accountFindUnique(...a),
         update: write((...a) => db.accountUpdate(...a)),
         updateMany: write((...a) => db.accountUpdateMany(...a)),
+        upsert: write((...a) => db.accountUpsert(...a)),
       },
       adminAccountConnection: {
         upsert: write((...a) => db.adminUpsert(...a)),
@@ -78,9 +82,14 @@ import { Prisma } from "@prisma/client";
 import { prisma as mockedPrisma } from "@/lib/prisma";
 
 import {
+  adminAttachPartnerHandle,
   adminConnectAccountToCampaign,
   adminDetachAccountFromCampaign,
   listAdminConnections,
+  normalizePartnerHandle,
+  partnerPlatformUserId,
+  PARTNER_ACCESS_TOKEN,
+  PARTNER_PROVIDER,
   resolveCampaignConnectMode,
 } from "@/lib/connected-account/admin-connect";
 import { isBoostedBillingUnavailable } from "@/lib/plan/boosted-campaign-billing";
@@ -603,5 +612,193 @@ describe("§6 the duplicated migration-unavailable detector has not drifted", ()
     expect(r.unavailable).toBe(true);
     expect(isBoostedBillingUnavailable(bare)).toBe(false); // the narrower copy
     expect(r.mode).toBe("CREATOR_CONNECTED"); // same safe answer either way
+  });
+});
+
+describe("§7 adminAttachPartnerHandle — mint a handle-only row", () => {
+  function happyPartner() {
+    db.campaignFindUnique.mockResolvedValue(BOOSTED);
+    db.accountFindUnique.mockResolvedValue(null);
+    db.accountFindFirst.mockResolvedValue(null);
+    db.accountUpsert.mockResolvedValue({
+      id: "acct_partner",
+      platform: "INSTAGRAM",
+      username: "jamie",
+      campaignId: "camp_b",
+    });
+    db.adminUpsert.mockResolvedValue({ id: "aac_p" });
+  }
+
+  it("normalizes a leading @ and builds platformUserId as partner:<lower>", () => {
+    expect(normalizePartnerHandle(" @Jamie ")).toBe("Jamie");
+    expect(normalizePartnerHandle("has space")).toBeNull();
+    expect(normalizePartnerHandle("bad/slash")).toBeNull();
+    expect(normalizePartnerHandle("")).toBeNull();
+    expect(partnerPlatformUserId("Jamie")).toBe("partner:jamie");
+  });
+
+  it("upserts accessToken:\"\", provider PARTNER, no password field, and attributes the admin", async () => {
+    happyPartner();
+    const now = new Date("2026-08-15T18:00:00Z");
+    const r = await adminAttachPartnerHandle({
+      adminUserId: "admin_9",
+      campaignId: "camp_b",
+      platform: "INSTAGRAM",
+      handle: "jamie",
+      handleConfirm: "jamie",
+      note: "onboarding call 15 Aug",
+      now,
+    });
+    expect(r.ok).toBe(true);
+    expect(r.attributionId).toBe("aac_p");
+    const upsert = db.accountUpsert.mock.calls[0][0] as {
+      where: { userId_platform_platformUserId: Record<string, unknown> };
+      create: Record<string, unknown>;
+      update: Record<string, unknown>;
+      select: Record<string, unknown>;
+    };
+    expect(upsert.where.userId_platform_platformUserId).toEqual({
+      userId: "creator_1",
+      platform: "INSTAGRAM",
+      platformUserId: "partner:jamie",
+    });
+    expect(upsert.create).toMatchObject({
+      userId: "creator_1",
+      platform: "INSTAGRAM",
+      platformUserId: "partner:jamie",
+      username: "jamie",
+      accessToken: PARTNER_ACCESS_TOKEN,
+      provider: PARTNER_PROVIDER,
+      providerAccountId: null,
+      campaignId: "camp_b",
+    });
+    expect(upsert.create).not.toHaveProperty("password");
+    expect(upsert.create).not.toHaveProperty("refreshToken");
+    expect(upsert.select).toEqual({
+      id: true,
+      platform: true,
+      username: true,
+      campaignId: true,
+    });
+    expect(upsert.select).not.toHaveProperty("accessToken");
+    expect(db.adminUpsert.mock.calls[0][0]).toMatchObject({
+      create: {
+        connectedAccountId: "acct_partner",
+        campaignId: "camp_b",
+        creatorUserId: "creator_1",
+        connectedByAdminId: "admin_9",
+        connectedAt: now,
+        note: "onboarding call 15 Aug",
+      },
+    });
+    expect(db.writesInsideTx).toBe(2);
+  });
+
+  it("⛔ typed confirmation must match exactly — writes nothing", async () => {
+    const r = await adminAttachPartnerHandle({
+      adminUserId: "admin_9",
+      campaignId: "camp_b",
+      platform: "INSTAGRAM",
+      handle: "jamie",
+      handleConfirm: "jamle",
+    });
+    expect(r.ok).toBe(false);
+    expect(r.reason).toBe("HANDLE_CONFIRM_MISMATCH");
+    expect(db.writesTotal).toBe(0);
+    expect(db.campaignFindUnique).not.toHaveBeenCalled();
+  });
+
+  it("⛔ a password-shaped handle is INVALID_HANDLE, writes nothing", async () => {
+    const r = await adminAttachPartnerHandle({
+      adminUserId: "admin_9",
+      campaignId: "camp_b",
+      platform: "INSTAGRAM",
+      handle: "hunter2 secret",
+      handleConfirm: "hunter2 secret",
+    });
+    expect(r.reason).toBe("INVALID_HANDLE");
+    expect(db.writesTotal).toBe(0);
+  });
+
+  it("⛔ NORMAL campaign → NOT_BOOSTED, zero writes", async () => {
+    db.campaignFindUnique.mockResolvedValue({ ...BOOSTED, fulfilment: "NORMAL" });
+    const r = await adminAttachPartnerHandle({
+      adminUserId: "admin_9",
+      campaignId: "camp_b",
+      platform: "INSTAGRAM",
+      handle: "jamie",
+      handleConfirm: "jamie",
+    });
+    expect(r.reason).toBe("NOT_BOOSTED");
+    expect(db.writesTotal).toBe(0);
+  });
+
+  it("⛔ platform slot taken by a different account refuses BEFORE upsert", async () => {
+    db.campaignFindUnique.mockResolvedValue(BOOSTED);
+    db.accountFindUnique.mockResolvedValue(null);
+    db.accountFindFirst.mockResolvedValue({ username: "already_there" });
+    const r = await adminAttachPartnerHandle({
+      adminUserId: "admin_9",
+      campaignId: "camp_b",
+      platform: "INSTAGRAM",
+      handle: "jamie",
+      handleConfirm: "jamie",
+    });
+    expect(r.reason).toBe("PLATFORM_SLOT_TAKEN");
+    expect(r.message).toContain("@already_there");
+    expect(db.accountUpsert).not.toHaveBeenCalled();
+    expect(db.adminUpsert).not.toHaveBeenCalled();
+  });
+
+  it("⛔ handle already bound to another campaign → HANDLE_ON_ANOTHER_CAMPAIGN, no upsert, no detach", async () => {
+    db.campaignFindUnique.mockResolvedValue(BOOSTED);
+    db.accountFindUnique.mockResolvedValue({
+      id: "acct_partner",
+      campaignId: "camp_other",
+      username: "jamie",
+    });
+    const r = await adminAttachPartnerHandle({
+      adminUserId: "admin_9",
+      campaignId: "camp_b",
+      platform: "INSTAGRAM",
+      handle: "jamie",
+      handleConfirm: "jamie",
+    });
+    expect(r.ok).toBe(false);
+    expect(r.reason).toBe("HANDLE_ON_ANOTHER_CAMPAIGN");
+    expect(r.message).toMatch(/another campaign/i);
+    expect(db.accountUpsert).not.toHaveBeenCalled();
+    expect(db.accountUpdate).not.toHaveBeenCalled();
+    expect(db.accountUpdateMany).not.toHaveBeenCalled();
+    expect(db.adminUpsert).not.toHaveBeenCalled();
+    expect(db.writesTotal).toBe(0);
+  });
+
+  it("re-adding the SAME handle on THIS campaign is idempotent (slot probe excludes self)", async () => {
+    db.campaignFindUnique.mockResolvedValue(BOOSTED);
+    db.accountFindUnique.mockResolvedValue({
+      id: "acct_partner",
+      campaignId: "camp_b",
+      username: "jamie",
+    });
+    db.accountFindFirst.mockResolvedValue(null);
+    db.accountUpsert.mockResolvedValue({
+      id: "acct_partner",
+      platform: "INSTAGRAM",
+      username: "jamie",
+      campaignId: "camp_b",
+    });
+    db.adminUpsert.mockResolvedValue({ id: "aac_p" });
+    const r = await adminAttachPartnerHandle({
+      adminUserId: "admin_2",
+      campaignId: "camp_b",
+      platform: "INSTAGRAM",
+      handle: "@Jamie",
+      handleConfirm: "@Jamie",
+    });
+    expect(r.ok).toBe(true);
+    expect(db.accountFindFirst.mock.calls[0][0]).toMatchObject({
+      where: { id: { not: "acct_partner" }, platform: "INSTAGRAM", campaignId: "camp_b" },
+    });
   });
 });

@@ -52,12 +52,26 @@ const DRIVER_CODE = code(DRIVER);
 const ROUTE_CODE = code(ROUTE);
 
 describe("the admin-connect surface never names a ConnectedAccount secret", () => {
-  it.each(CONNECTED_ACCOUNT_FORBIDDEN_RESPONSE_FIELDS)(
-    "the driver never mentions `%s`",
-    (field) => {
-      expect(DRIVER_CODE).not.toMatch(new RegExp(`\\b${field}\\b`));
-    },
-  );
+  it.each(
+    CONNECTED_ACCOUNT_FORBIDDEN_RESPONSE_FIELDS.filter((f) => f !== "accessToken"),
+  )("the driver never mentions `%s`", (field) => {
+    expect(DRIVER_CODE).not.toMatch(new RegExp(`\\b${field}\\b`));
+  });
+
+  it("accessToken may be written ONLY as the empty partner token, never selected", () => {
+    expect(DRIVER_CODE).toMatch(/accessToken:\s*PARTNER_ACCESS_TOKEN/);
+    expect(DRIVER_CODE).toMatch(/PARTNER_ACCESS_TOKEN\s*=\s*""/);
+    const selects = DRIVER_CODE.match(/select:\s*\{[\s\S]*?\}/g) ?? [];
+    for (const block of selects) {
+      expect(block).not.toMatch(/\baccessToken\b/);
+    }
+  });
+
+  it("never mentions a password, login field, or PARTNER role", () => {
+    expect(DRIVER_CODE).not.toMatch(/\bpassword\b/i);
+    expect(DRIVER_CODE).not.toMatch(/\bRole\.PARTNER\b/);
+    expect(DRIVER_CODE).not.toMatch(/role:\s*["']PARTNER["']/);
+  });
 
   it.each(CONNECTED_ACCOUNT_FORBIDDEN_RESPONSE_FIELDS)(
     "the route never mentions `%s`",

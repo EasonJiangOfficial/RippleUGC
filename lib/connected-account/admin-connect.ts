@@ -82,7 +82,7 @@
  * `SocialAccountFingerprint.firstUserId` is one: an audit record must survive
  * the deletion of the thing it audits.)
  */
-import { Prisma } from "@prisma/client";
+import { Prisma, type Platform } from "@prisma/client";
 
 import { prisma } from "@/lib/prisma";
 import { isRetryableTxConflict } from "@/lib/db/tx-conflict";
@@ -93,6 +93,30 @@ import {
   campaignConnectMode,
   type CampaignConnectMode,
 } from "@/lib/connected-account/admin-connect-policy";
+
+/**
+ * Display marker on a handle-only row. A plain String column — not an enum,
+ * not a User role. `castProviderName` already throws on it, which is the
+ * second publish-edge guard. Do NOT add this to `ProviderName`.
+ */
+export const PARTNER_PROVIDER = "PARTNER";
+
+/** The only token a partner-managed row may ever hold. Never a real credential. */
+export const PARTNER_ACCESS_TOKEN = "";
+
+export const PARTNER_PLATFORM_USER_ID_PREFIX = "partner:";
+
+export const PARTNER_HANDLE_PLATFORMS = [
+  "INSTAGRAM",
+  "TIKTOK",
+  "YOUTUBE",
+  "FACEBOOK",
+] as const;
+
+export type PartnerHandlePlatform = (typeof PARTNER_HANDLE_PLATFORMS)[number];
+
+const PARTNER_HANDLE_MAX = 64;
+const PARTNER_HANDLE_RE = /^[A-Za-z0-9._-]+$/;
 
 /**
  * Is this failure "the boosted migrations are not deployed" rather than a real
@@ -285,6 +309,17 @@ export type AdminConnectRefusal =
    */
   | "CONFLICT";
 
+export type AdminAttachPartnerRefusal =
+  | "NOT_BOOSTED"
+  | "CAMPAIGN_NOT_FOUND"
+  | "PLATFORM_SLOT_TAKEN"
+  | "CONFLICT"
+  | "HANDLE_CONFIRM_MISMATCH"
+  | "INVALID_HANDLE"
+  | "INVALID_PLATFORM"
+  /** This handle is already bound to a different campaign. Never silently re-point. */
+  | "HANDLE_ON_ANOTHER_CAMPAIGN";
+
 /**
  * Thrown INSIDE the atomic transaction in {@link adminConnectAccountToCampaign}
  * to abort it and report a REFUSAL. An interactive `$transaction` rolls back
@@ -295,7 +330,7 @@ export type AdminConnectRefusal =
  */
 class AdminConnectRefusalError extends Error {
   constructor(
-    readonly reason: AdminConnectRefusal,
+    readonly reason: AdminConnectRefusal | AdminAttachPartnerRefusal,
     message: string,
   ) {
     super(message);
@@ -304,7 +339,7 @@ class AdminConnectRefusalError extends Error {
 
 export interface AdminConnectResult {
   ok: boolean;
-  reason?: AdminConnectRefusal;
+  reason?: AdminConnectRefusal | AdminAttachPartnerRefusal;
   message?: string;
   account?: {
     id: string;
@@ -494,6 +529,255 @@ export async function adminConnectAccountToCampaign(
         platform: String(written.updated.platform),
         username: written.updated.username,
         campaignId: written.updated.campaignId,
+      },
+      attributionId: written.attribution.id,
+    };
+  } catch (err) {
+    if (err instanceof AdminConnectRefusalError) {
+      return { ok: false, reason: err.reason, message: err.message };
+    }
+    if (isRetryableTxConflict(err)) {
+      return {
+        ok: false,
+        reason: "CONFLICT",
+        message:
+          "This campaign or account changed at the same moment (another admin action, or the " +
+          "campaign's boosted status changed). Reload this campaign and try again.",
+      };
+    }
+    throw err;
+  }
+}
+
+// ─── Partner handle (out-of-band create) ─────────────────────────────────────
+
+export interface AdminAttachPartnerInput {
+  /** ⚠️ THE REAL ADMIN — same rule as {@link AdminConnectInput.adminUserId}. */
+  readonly adminUserId: string;
+  readonly campaignId: string;
+  readonly platform: string;
+  readonly handle: string;
+  /**
+   * Typed confirmation of {@link handle}. The only synchronous defence
+   * against binding the wrong handle to the wrong creator. Compared after
+   * trim + leading-@ strip; must match exactly (case-sensitive).
+   */
+  readonly handleConfirm: string;
+  /** Free-form operator note about the call — never a credential. */
+  readonly note?: string | null;
+  readonly now?: Date;
+}
+
+/**
+ * Strip surrounding space and a leading `@`. Returns null when the result
+ * is empty, too long, has spaces, or uses characters no public handle uses.
+ * This is a HANDLE, not a login — a password would fail this on purpose.
+ */
+export function normalizePartnerHandle(raw: string): string | null {
+  const trimmed = raw.trim().replace(/^@+/, "").trim();
+  if (!trimmed) return null;
+  if (trimmed.length > PARTNER_HANDLE_MAX) return null;
+  if (/\s/.test(trimmed)) return null;
+  if (!PARTNER_HANDLE_RE.test(trimmed)) return null;
+  return trimmed;
+}
+
+export function partnerPlatformUserId(handle: string): string {
+  return `${PARTNER_PLATFORM_USER_ID_PREFIX}${handle.toLowerCase()}`;
+}
+
+function isPartnerHandlePlatform(value: string): value is PartnerHandlePlatform {
+  return (PARTNER_HANDLE_PLATFORMS as readonly string[]).includes(value);
+}
+
+/**
+ * ⛳ CREATE (OR REBIND) A HANDLE-ONLY ACCOUNT THE PARTNER MANAGES.
+ *
+ * The existing attach can only bind a row that already exists. This is the
+ * out-of-band path that mints one: `accessToken: ""`, `provider: "PARTNER"`,
+ * `platformUserId: "partner:" + handle`. Ripple stores the handle and
+ * nothing else — the login handover happens on the partner call.
+ *
+ * Same Serializable transaction shape and the same refusal enum family as
+ * {@link adminConnectAccountToCampaign}:
+ *   1. re-read the campaign; refuse unless ADMIN_CONTROLLED
+ *   2. upsert on `userId_platform_platformUserId`
+ *   3. re-check the platform slot (`PLATFORM_SLOT_TAKEN`)
+ *   4. write the `AdminAccountConnection` row in the same tx
+ *
+ * ⛔ Does NOT call any fingerprint / anti-trial-recycle writer — a synthetic
+ * id would pollute that table. ⛔ Does not write a password, cookie, or
+ * token. ⛔ Does not create a PARTNER user role.
+ */
+export async function adminAttachPartnerHandle(
+  input: AdminAttachPartnerInput,
+): Promise<AdminConnectResult> {
+  const now = input.now ?? new Date();
+
+  if (!isPartnerHandlePlatform(input.platform)) {
+    return {
+      ok: false,
+      reason: "INVALID_PLATFORM",
+      message: "Choose Instagram, TikTok, YouTube, or Facebook.",
+    };
+  }
+
+  const handle = normalizePartnerHandle(input.handle);
+  const confirm = normalizePartnerHandle(input.handleConfirm);
+  if (!handle || !confirm) {
+    return {
+      ok: false,
+      reason: "INVALID_HANDLE",
+      message:
+        "That is not a usable handle. Use the public username only — no @ required, no spaces, no login details.",
+    };
+  }
+  if (handle !== confirm) {
+    return {
+      ok: false,
+      reason: "HANDLE_CONFIRM_MISMATCH",
+      message:
+        "Type the handle again to confirm. Capitals must match.",
+    };
+  }
+
+  const platform = input.platform as Platform;
+  const platformUserId = partnerPlatformUserId(handle);
+
+  try {
+    const written = await prisma.$transaction(
+      async (tx) => {
+        let campaign: {
+          id: string;
+          userId: string;
+          fulfilment: string | null;
+          archivedAt: Date | null;
+          masterCampaignId: string | null;
+        } | null;
+        try {
+          campaign = await tx.campaign.findUnique({
+            where: { id: input.campaignId },
+            select: CAMPAIGN_CONNECT_MODE_SELECT,
+          });
+        } catch (err) {
+          throw new AdminConnectRefusalError(
+            "NOT_BOOSTED",
+            isBoostedColumnMissing(err)
+              ? "Boosted campaigns are not switched on for this environment yet."
+              : NOT_ADMIN_CONTROLLED_MESSAGE,
+          );
+        }
+        if (!campaign) {
+          throw new AdminConnectRefusalError("CAMPAIGN_NOT_FOUND", "Campaign not found");
+        }
+        if (campaignConnectMode(campaign) !== CAMPAIGN_CONNECT_MODE.ADMIN_CONTROLLED) {
+          throw new AdminConnectRefusalError("NOT_BOOSTED", NOT_ADMIN_CONTROLLED_MESSAGE);
+        }
+        const creatorUserId = campaign.userId;
+
+        // Read FIRST. Upserting would silently re-point campaignId and steal
+        // the handle from the other campaign. Never auto-detach.
+        const existing = await tx.connectedAccount.findUnique({
+          where: {
+            userId_platform_platformUserId: {
+              userId: creatorUserId,
+              platform,
+              platformUserId,
+            },
+          },
+          select: { id: true, campaignId: true, username: true },
+        });
+        if (existing?.campaignId && existing.campaignId !== input.campaignId) {
+          throw new AdminConnectRefusalError(
+            "HANDLE_ON_ANOTHER_CAMPAIGN",
+            `That handle (@${existing.username}) is already bound to another campaign. Detach it there first.`,
+          );
+        }
+
+        // Occupancy BEFORE upsert so a taken slot never writes. Exclude the
+        // existing row (same handle, this campaign) so re-add is idempotent.
+        const occupied = await tx.connectedAccount.findFirst({
+          where: {
+            campaignId: input.campaignId,
+            platform,
+            disconnectedAt: null,
+            ...(existing ? { id: { not: existing.id } } : {}),
+          },
+          select: { username: true },
+        });
+        if (occupied) {
+          throw new AdminConnectRefusalError(
+            "PLATFORM_SLOT_TAKEN",
+            `This campaign already has a ${String(platform).toLowerCase()} ` +
+              `account (@${occupied.username}). Detach it first.`,
+          );
+        }
+
+        const upserted = await tx.connectedAccount.upsert({
+          where: {
+            userId_platform_platformUserId: {
+              userId: creatorUserId,
+              platform,
+              platformUserId,
+            },
+          },
+          create: {
+            userId: creatorUserId,
+            platform,
+            platformUserId,
+            username: handle,
+            accessToken: PARTNER_ACCESS_TOKEN,
+            provider: PARTNER_PROVIDER,
+            providerAccountId: null,
+            campaignId: input.campaignId,
+          },
+          update: {
+            username: handle,
+            accessToken: PARTNER_ACCESS_TOKEN,
+            provider: PARTNER_PROVIDER,
+            providerAccountId: null,
+            campaignId: input.campaignId,
+            disconnectedAt: null,
+          },
+          select: { id: true, platform: true, username: true, campaignId: true },
+        });
+
+        const attribution = await tx.adminAccountConnection.upsert({
+          where: {
+            connectedAccountId_campaignId: {
+              connectedAccountId: upserted.id,
+              campaignId: input.campaignId,
+            },
+          },
+          create: {
+            connectedAccountId: upserted.id,
+            campaignId: input.campaignId,
+            creatorUserId,
+            connectedByAdminId: input.adminUserId,
+            connectedAt: now,
+            note: input.note ?? null,
+          },
+          update: {
+            connectedByAdminId: input.adminUserId,
+            connectedAt: now,
+            detachedAt: null,
+            detachedByAdminId: null,
+            ...(input.note === undefined ? {} : { note: input.note ?? null }),
+          },
+          select: { id: true },
+        });
+        return { upserted, attribution };
+      },
+      { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+    );
+
+    return {
+      ok: true,
+      account: {
+        id: written.upserted.id,
+        platform: String(written.upserted.platform),
+        username: written.upserted.username,
+        campaignId: written.upserted.campaignId,
       },
       attributionId: written.attribution.id,
     };

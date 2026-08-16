@@ -40,10 +40,13 @@ import {
   NOT_ADMIN_CONTROLLED_MESSAGE,
 } from "@/lib/connected-account/admin-connect-policy";
 import {
+  adminAttachPartnerHandle,
   adminConnectAccountToCampaign,
   adminDetachAccountFromCampaign,
   listAdminConnections,
   resolveCampaignConnectMode,
+  PARTNER_HANDLE_PLATFORMS,
+  type AdminAttachPartnerRefusal,
   type AdminConnectRefusal,
   type AdminDetachRefusal,
 } from "@/lib/connected-account/admin-connect";
@@ -71,20 +74,48 @@ const REFUSAL_STATUS: Record<AdminConnectRefusal, number> = {
   CONFLICT: 409,
 };
 
+const PARTNER_REFUSAL_STATUS: Record<AdminAttachPartnerRefusal, number> = {
+  NOT_BOOSTED: 409,
+  CAMPAIGN_NOT_FOUND: 404,
+  PLATFORM_SLOT_TAKEN: 409,
+  CONFLICT: 409,
+  HANDLE_CONFIRM_MISMATCH: 400,
+  INVALID_HANDLE: 400,
+  INVALID_PLATFORM: 400,
+  HANDLE_ON_ANOTHER_CAMPAIGN: 409,
+};
+
 /** Same reasoning as {@link REFUSAL_STATUS}: an exhaustive map, not an if-chain. */
 const DETACH_REFUSAL_STATUS: Record<AdminDetachRefusal, number> = {
   NOT_FOUND: 404,
   UNAVAILABLE: 409,
 };
 
-const schema = z.object({
-  accountId: z.string().min(1),
-  note: z.string().max(500).optional(),
-});
+const schema = z
+  .object({
+    accountId: z.string().min(1),
+    note: z.string().max(500).optional(),
+  })
+  .strict();
 
-const detachSchema = z.object({
-  accountId: z.string().min(1),
-});
+/**
+ * `.strict()` so a credential-shaped extra key (`password`, `secret`, …)
+ * is a 400, not silently stripped. Ripple never stores a social login.
+ */
+const partnerHandleSchema = z
+  .object({
+    platform: z.enum(PARTNER_HANDLE_PLATFORMS),
+    handle: z.string().min(1).max(80),
+    handleConfirm: z.string().min(1).max(80),
+    note: z.string().max(500).optional(),
+  })
+  .strict();
+
+const detachSchema = z
+  .object({
+    accountId: z.string().min(1),
+  })
+  .strict();
 
 /**
  * Campaign identity (id, name, owner) + the owner's LIVE connected accounts —
@@ -108,6 +139,7 @@ async function loadCampaignAndCreatorAccounts(campaignId: string): Promise<{
     id: string;
     platform: string;
     username: string;
+    provider: string;
     disconnectedAt: string | null;
     campaignId: string | null;
   }>;
@@ -120,7 +152,14 @@ async function loadCampaignAndCreatorAccounts(campaignId: string): Promise<{
   const accounts = await prisma.connectedAccount
     .findMany({
       where: { userId: campaign.userId, disconnectedAt: null },
-      select: { id: true, platform: true, username: true, disconnectedAt: true, campaignId: true },
+      select: {
+        id: true,
+        platform: true,
+        username: true,
+        provider: true,
+        disconnectedAt: true,
+        campaignId: true,
+      },
       orderBy: { platform: "asc" },
     })
     .catch(() => []);
@@ -131,6 +170,7 @@ async function loadCampaignAndCreatorAccounts(campaignId: string): Promise<{
       id: a.id,
       platform: String(a.platform),
       username: a.username,
+      provider: a.provider,
       disconnectedAt: a.disconnectedAt ? a.disconnectedAt.toISOString() : null,
       campaignId: a.campaignId,
     })),
@@ -185,6 +225,47 @@ async function postHandler(req: Request, { params }: Params) {
   const { id: campaignId } = await params;
 
   const body = await parseJsonBody(req);
+  const record = body && typeof body === "object" ? (body as Record<string, unknown>) : {};
+  const wantsPartner =
+    "handle" in record || "handleConfirm" in record || "platform" in record;
+  const wantsExisting = "accountId" in record;
+
+  if (wantsPartner && wantsExisting) {
+    return NextResponse.json(
+      { error: "Send either an existing accountId or a partner handle, not both." },
+      { status: 400 },
+    );
+  }
+
+  if (wantsPartner) {
+    const parsed = partnerHandleSchema.safeParse(body);
+    if (!parsed.success) {
+      return NextResponse.json(
+        { error: parsed.error.flatten().fieldErrors },
+        { status: 400 },
+      );
+    }
+    const result = await adminAttachPartnerHandle({
+      adminUserId: adminUserId!,
+      campaignId,
+      platform: parsed.data.platform,
+      handle: parsed.data.handle,
+      handleConfirm: parsed.data.handleConfirm,
+      note: parsed.data.note ?? null,
+    });
+    if (!result.ok) {
+      const reason = (result.reason ?? "NOT_BOOSTED") as AdminAttachPartnerRefusal;
+      return NextResponse.json(
+        {
+          error: result.message ?? NOT_ADMIN_CONTROLLED_MESSAGE,
+          reason: result.reason,
+        },
+        { status: PARTNER_REFUSAL_STATUS[reason] ?? 400 },
+      );
+    }
+    return NextResponse.json(result);
+  }
+
   const parsed = schema.safeParse(body);
   if (!parsed.success) {
     return NextResponse.json(
@@ -207,7 +288,7 @@ async function postHandler(req: Request, { params }: Params) {
         error: result.message ?? NOT_ADMIN_CONTROLLED_MESSAGE,
         reason: result.reason,
       },
-      { status: REFUSAL_STATUS[result.reason ?? "NOT_BOOSTED"] },
+      { status: REFUSAL_STATUS[(result.reason ?? "NOT_BOOSTED") as AdminConnectRefusal] },
     );
   }
 

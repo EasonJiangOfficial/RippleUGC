@@ -43,8 +43,8 @@ const DETAIL_ADMIN_CONTROLLED = {
   ],
   hasStaleAdminConnections: false,
   creatorAccounts: [
-    { id: "acct_1", platform: "INSTAGRAM", username: "handle1", disconnectedAt: null, campaignId: "camp_1" },
-    { id: "acct_2", platform: "TIKTOK", username: "handle2", disconnectedAt: null, campaignId: null },
+    { id: "acct_1", platform: "INSTAGRAM", username: "handle1", provider: "META_DIRECT", disconnectedAt: null, campaignId: "camp_1" },
+    { id: "acct_2", platform: "TIKTOK", username: "handle2", provider: "PARTNER", disconnectedAt: null, campaignId: null },
   ],
 };
 
@@ -107,6 +107,16 @@ describe("the campaign picker", () => {
 });
 
 describe("the campaign detail panel, once a campaign is selected", () => {
+  it("marks partner-managed rows in the existing-account picker", async () => {
+    render(<AdminBoostedAccountsTab />);
+    fireEvent.click(await screen.findByRole("button", { name: /Summer push/ }));
+    await waitFor(() => expect(screen.getByText("Admin-controlled")).toBeTruthy());
+    const select = screen.getByLabelText("Account to attach") as HTMLSelectElement;
+    const partnerOption = Array.from(select.options).find((o) => o.value === "acct_2");
+    expect(partnerOption?.textContent).toMatch(/partner/i);
+    expect(partnerOption?.textContent).toContain("@handle2");
+  });
+
   it("shows the un-migrated state legibly when THIS campaign's detail is unavailable", async () => {
     fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
       const url = String(input);
@@ -270,6 +280,86 @@ describe("attach — each refusal reason renders its OWN, DISTINCT message", () 
     await waitFor(() =>
       expect(screen.getByRole("status").textContent).toBe("Attached @handle2 (tiktok)."),
     );
+  });
+});
+
+describe("add a handle the partner manages", () => {
+  async function openPartnerMode() {
+    render(<AdminBoostedAccountsTab />);
+    fireEvent.click(await screen.findByRole("button", { name: /Summer push/ }));
+    await waitFor(() => expect(screen.getByText("Admin-controlled")).toBeTruthy());
+    fireEvent.change(screen.getByLabelText("How to attach"), {
+      target: { value: "partner-handle" },
+    });
+    expect(screen.getByText(/Linking for/)).toBeTruthy();
+    expect(screen.getByText(/Linking for/).textContent).toContain("Jamie");
+  }
+
+  it("shows the creator name and requires a typed confirmation before submit", async () => {
+    await openPartnerMode();
+    fireEvent.change(screen.getByLabelText("Platform"), {
+      target: { value: "INSTAGRAM" },
+    });
+    fireEvent.change(screen.getByLabelText("Handle the partner manages"), {
+      target: { value: "jamie" },
+    });
+    const add = screen.getByRole("button", { name: /^Add handle$/ });
+    expect(add).toBeDisabled();
+    fireEvent.change(screen.getByLabelText("Type the handle again to confirm"), {
+      target: { value: "jamle" },
+    });
+    expect(add).toBeDisabled();
+    expect(screen.getByText(/must match exactly, including capitals/)).toBeTruthy();
+    fireEvent.change(screen.getByLabelText("Type the handle again to confirm"), {
+      target: { value: "jamie" },
+    });
+    expect(add).not.toBeDisabled();
+  });
+
+  it("POSTs platform + handle + handleConfirm, never a password", async () => {
+    fetchMock.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url === "/api/admin/campaigns/boosted") {
+        return jsonResponse({ unavailable: false, campaigns: CAMPAIGNS });
+      }
+      if (url === "/api/admin/campaigns/camp_1/connected-accounts" && init?.method === "POST") {
+        return jsonResponse({
+          ok: true,
+          account: { id: "acct_p", platform: "INSTAGRAM", username: "jamie", campaignId: "camp_1" },
+          attributionId: "aac_p",
+        });
+      }
+      if (url === "/api/admin/campaigns/camp_1/connected-accounts") {
+        return jsonResponse(DETAIL_ADMIN_CONTROLLED);
+      }
+      throw new Error(`unexpected fetch: ${url}`);
+    });
+    await openPartnerMode();
+    fireEvent.change(screen.getByLabelText("Platform"), {
+      target: { value: "INSTAGRAM" },
+    });
+    fireEvent.change(screen.getByLabelText("Handle the partner manages"), {
+      target: { value: "jamie" },
+    });
+    fireEvent.change(screen.getByLabelText("Type the handle again to confirm"), {
+      target: { value: "jamie" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /^Add handle$/ }));
+    await waitFor(() =>
+      expect(screen.getByRole("status").textContent).toBe("Attached @jamie (instagram)."),
+    );
+    const post = fetchMock.mock.calls.find(
+      (c) => (c[1] as RequestInit | undefined)?.method === "POST",
+    );
+    expect(post).toBeTruthy();
+    const sent = JSON.parse(String((post![1] as RequestInit).body));
+    expect(sent).toEqual({
+      platform: "INSTAGRAM",
+      handle: "jamie",
+      handleConfirm: "jamie",
+    });
+    expect(sent).not.toHaveProperty("password");
+    expect(sent).not.toHaveProperty("accountId");
   });
 });
 
