@@ -107,7 +107,13 @@ describe("SidebarItemsSettingsCard · hydration", () => {
     );
     await waitFor(() => expect(fetchMock).toHaveBeenCalled());
     expect(await screen.findByTestId("sidebar-item-leaderboard-toggle")).toBeTruthy();
+    expect(await screen.findByTestId("sidebar-item-opportunities-toggle")).toBeTruthy();
+    expect(await screen.findByTestId("sidebar-item-roadmap-toggle")).toBeTruthy();
+    expect(await screen.findByTestId("sidebar-item-alerts-toggle")).toBeTruthy();
     expect(screen.queryByTestId("sidebar-item-payments-toggle")).toBeNull();
+    expect(screen.getByText(/your creator sidebar/i)).toBeTruthy();
+    expect(screen.queryByText(/and your members/i)).toBeNull();
+    expect(screen.queryByText(/settings always stay visible/i)).toBeNull();
   });
 });
 

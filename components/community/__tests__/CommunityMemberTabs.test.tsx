@@ -70,14 +70,13 @@ describe("CommunityMemberTabs · Opportunities tab gating", () => {
     searchParams.tab = null;
     render(<CommunityMemberTabs communityId="c-1" opportunitiesEnabled={false} />);
     expect(screen.queryByRole("button", { name: /opportunities/i })).toBeNull();
-    // Course is the first (and default) visible tab with Opportunities off.
-    expect(screen.getByTestId("view-course")).toBeTruthy();
+    expect(screen.getByTestId("view-members")).toBeTruthy();
   });
 
-  it("flag OFF + `?tab=opportunities` deep-link: falls back to the first visible tab (Course) — no disabled tab, no MemberOpportunitiesView", () => {
+  it("flag OFF + `?tab=opportunities` deep-link: falls back to the first visible tab (Dashboard) — no disabled tab, no MemberOpportunitiesView", () => {
     searchParams.tab = "opportunities";
     render(<CommunityMemberTabs communityId="c-1" opportunitiesEnabled={false} />);
-    expect(screen.getByTestId("view-course")).toBeTruthy();
+    expect(screen.getByTestId("view-members")).toBeTruthy();
     expect(screen.queryByTestId("view-opportunities")).toBeNull();
     expect(screen.queryByRole("button", { name: /opportunities/i })).toBeNull();
   });
@@ -86,8 +85,7 @@ describe("CommunityMemberTabs · Opportunities tab gating", () => {
     searchParams.tab = null;
     render(<CommunityMemberTabs communityId="c-1" opportunitiesEnabled={true} />);
     expect(screen.getByRole("button", { name: /opportunities/i })).toBeTruthy();
-    // Still defaults to the first visible tab (Course) with no tab param.
-    expect(screen.getByTestId("view-course")).toBeTruthy();
+    expect(screen.getByTestId("view-members")).toBeTruthy();
   });
 
   it("flag ON + `?tab=opportunities` deep-link: opens MemberOpportunitiesView", () => {
@@ -97,33 +95,37 @@ describe("CommunityMemberTabs · Opportunities tab gating", () => {
     expect(screen.queryByTestId("view-course")).toBeNull();
   });
 
-  it("a `?tab=roadmap` deep-link is not a student tab — falls back to Course", () => {
+  it("a `?tab=roadmap` deep-link opens Roadmap when Member dashboard allows it", () => {
     searchParams.tab = "roadmap";
     render(<CommunityMemberTabs communityId="c-1" opportunitiesEnabled={false} />);
-    expect(screen.getByTestId("view-course")).toBeTruthy();
-    expect(screen.queryByTestId("view-roadmap")).toBeNull();
-    expect(screen.queryByRole("button", { name: /roadmap/i })).toBeNull();
+    expect(screen.getByTestId("view-roadmap")).toBeTruthy();
+    expect(screen.queryByTestId("view-course")).toBeNull();
   });
 });
 
-describe("CommunityMemberTabs · Roadmap is not a student tab", () => {
-  it("Roadmap never renders, even when roadmapEnabled is true", () => {
+describe("CommunityMemberTabs · Roadmap follows Member dashboard", () => {
+  it("Roadmap shows when roadmapEnabled and showMemberDashboardRoadmap are on", () => {
     searchParams.tab = null;
     render(<CommunityMemberTabs communityId="c1" roadmapEnabled />);
 
-    expect(screen.queryByRole("button", { name: /roadmap/i })).toBeNull();
+    expect(screen.getByRole("button", { name: /roadmap/i })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /dashboard/i })).toBeTruthy();
     expect(screen.getByRole("button", { name: /course/i })).toBeTruthy();
-    expect(screen.getByRole("button", { name: /resources/i })).toBeTruthy();
-    expect(screen.queryByRole("button", { name: /to-dos/i })).toBeNull();
-    expect(screen.queryByRole("button", { name: /weekly goals/i })).toBeNull();
   });
 
-  it("?tab=roadmap falls back to Course", () => {
+  it("Roadmap hides when the Member dashboard toggle is off", () => {
     searchParams.tab = "roadmap";
-    render(<CommunityMemberTabs communityId="c1" roadmapEnabled />);
+    render(
+      <CommunityMemberTabs
+        communityId="c1"
+        roadmapEnabled
+        showMemberDashboardRoadmap={false}
+      />,
+    );
 
-    expect(screen.getByTestId("view-course")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /roadmap/i })).toBeNull();
     expect(screen.queryByTestId("view-roadmap")).toBeNull();
+    expect(screen.getByTestId("view-members")).toBeTruthy();
   });
 });
 
@@ -144,11 +146,11 @@ describe("CommunityMemberTabs · courseEnabled (member block) gating", () => {
     expect(screen.getByRole("button", { name: /resources/i })).toBeTruthy();
   });
 
-  it("courseEnabled=false + ?tab=course deep-link: falls back to Resources, never mounts MemberCourseView", () => {
+  it("courseEnabled=false + ?tab=course deep-link: falls back to Dashboard, never mounts MemberCourseView", () => {
     searchParams.tab = "course";
     render(<CommunityMemberTabs communityId="c1" courseEnabled={false} />);
 
-    expect(screen.getByTestId("view-resources")).toBeTruthy();
+    expect(screen.getByTestId("view-members")).toBeTruthy();
     expect(screen.queryByTestId("view-course")).toBeNull();
     expect(screen.queryByRole("button", { name: /course/i })).toBeNull();
   });
@@ -175,8 +177,7 @@ describe("CommunityMemberTabs · courseEnabled (member block) gating", () => {
     searchParams.tab = "course";
     rerender(<CommunityMemberTabs communityId="c1" courseEnabled={false} />);
 
-    // First visible tab (Resources) stays mounted throughout — never Course.
-    expect(screen.getByTestId("view-resources")).toBeTruthy();
+    expect(screen.getByTestId("view-members")).toBeTruthy();
     expect(screen.queryByTestId("view-course")).toBeNull();
   });
 });
@@ -194,8 +195,8 @@ describe("CommunityMemberTabs · courseEnabled (member block) gating", () => {
 // present) and the leader/sidebar surfaces are pinned in
 // components/community/__tests__/todos-weekly-goals-setting.test.tsx, which
 // replaced the old reversibility file.
-describe("CommunityMemberTabs · To-Dos / Weekly Goals are not student tabs", () => {
-  it("ON or OFF: neither tab button renders on the student bar", () => {
+describe("CommunityMemberTabs · To-Dos / Weekly Goals follow Member dashboard", () => {
+  it("ON: both tab buttons render on the student bar", () => {
     searchParams.tab = null;
     render(
       <CommunityMemberTabs
@@ -205,14 +206,14 @@ describe("CommunityMemberTabs · To-Dos / Weekly Goals are not student tabs", ()
       />,
     );
 
-    expect(screen.queryByRole("button", { name: /to-dos/i })).toBeNull();
-    expect(screen.queryByRole("button", { name: /weekly goals/i })).toBeNull();
-    for (const label of [/course/i, /opportunities/i, /resources/i]) {
+    expect(screen.getByRole("button", { name: /to-dos/i })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /weekly goals/i })).toBeTruthy();
+    for (const label of [/dashboard/i, /course/i, /opportunities/i, /resources/i]) {
       expect(screen.getByRole("button", { name: label })).toBeTruthy();
     }
   });
 
-  it("OFF: `?tab=todos` deep-link falls back to the first visible tab (Course) — no tab, no MemberTodoView", () => {
+  it("OFF: `?tab=todos` deep-link falls back to Dashboard — no tab, no MemberTodoView", () => {
     searchParams.tab = "todos";
     render(
       <CommunityMemberTabs
@@ -221,12 +222,12 @@ describe("CommunityMemberTabs · To-Dos / Weekly Goals are not student tabs", ()
       />,
     );
 
-    expect(screen.getByTestId("view-course")).toBeTruthy();
+    expect(screen.getByTestId("view-members")).toBeTruthy();
     expect(screen.queryByTestId("view-todos")).toBeNull();
     expect(screen.queryByRole("button", { name: /to-dos/i })).toBeNull();
   });
 
-  it("OFF: `?tab=weekly-goals` deep-link falls back to the first visible tab (Course) — no tab, no MemberWeeklyGoalsView", () => {
+  it("OFF: `?tab=weekly-goals` deep-link falls back to Dashboard — no tab, no MemberWeeklyGoalsView", () => {
     searchParams.tab = "weekly-goals";
     render(
       <CommunityMemberTabs
@@ -235,15 +236,12 @@ describe("CommunityMemberTabs · To-Dos / Weekly Goals are not student tabs", ()
       />,
     );
 
-    expect(screen.getByTestId("view-course")).toBeTruthy();
+    expect(screen.getByTestId("view-members")).toBeTruthy();
     expect(screen.queryByTestId("view-weekly-goals")).toBeNull();
     expect(screen.queryByRole("button", { name: /weekly goals/i })).toBeNull();
   });
 
   it("OFF: a deep-link that arrives AFTER mount is refused too (the effect uses the same visible-tab list)", () => {
-    // Mount on the first visible tab (Course), then re-render as if
-    // `?tab=todos` was pushed (the roadmap-lesson deep-link pattern). The
-    // sync effect must not honor it.
     searchParams.tab = null;
     const { rerender } = render(
       <CommunityMemberTabs
@@ -251,7 +249,7 @@ describe("CommunityMemberTabs · To-Dos / Weekly Goals are not student tabs", ()
         todosAndWeeklyGoalsEnabled={false}
       />,
     );
-    expect(screen.getByTestId("view-course")).toBeTruthy();
+    expect(screen.getByTestId("view-members")).toBeTruthy();
 
     searchParams.tab = "todos";
     rerender(
@@ -261,23 +259,23 @@ describe("CommunityMemberTabs · To-Dos / Weekly Goals are not student tabs", ()
       />,
     );
 
-    expect(screen.getByTestId("view-course")).toBeTruthy();
+    expect(screen.getByTestId("view-members")).toBeTruthy();
     expect(screen.queryByTestId("view-todos")).toBeNull();
   });
 
-  it("ON: a ?tab=todos deep-link that arrives AFTER mount is still refused", () => {
+  it("ON: a ?tab=todos deep-link that arrives AFTER mount opens To-Dos", () => {
     searchParams.tab = null;
     const { rerender } = render(
       <CommunityMemberTabs communityId="c-1" todosAndWeeklyGoalsEnabled />,
     );
-    expect(screen.getByTestId("view-course")).toBeTruthy();
+    expect(screen.getByTestId("view-members")).toBeTruthy();
 
     searchParams.tab = "todos";
     rerender(
       <CommunityMemberTabs communityId="c-1" todosAndWeeklyGoalsEnabled />,
     );
 
-    expect(screen.getByTestId("view-course")).toBeTruthy();
-    expect(screen.queryByTestId("view-todos")).toBeNull();
+    expect(screen.getByTestId("view-todos")).toBeTruthy();
+    expect(screen.queryByTestId("view-members")).toBeNull();
   });
 });

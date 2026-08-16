@@ -131,6 +131,8 @@ export default async function CommunityMemberViewPage({ params }: PageProps) {
       // which blocks this community hides.
       hiddenMemberBlocks: true,
       showMemberCommunityAnalytics: true,
+      showMemberDashboardRoadmap: true,
+      showMemberDashboardTodos: true,
       // To-Dos + Weekly Goals MASTER toggle (owner, 2026-08-09). Same query,
       // same post-membership ordering as the flags above, for the same reason:
       // a non-member never learns which features this community switched off.
@@ -157,6 +159,10 @@ export default async function CommunityMemberViewPage({ params }: PageProps) {
   // this org's assigned rows too, so a deep link cannot reach them.
   const todosAndWeeklyGoalsEnabled =
     communityFields?.todosAndWeeklyGoalsEnabled ?? true;
+  const showMemberDashboardRoadmap =
+    communityFields?.showMemberDashboardRoadmap ?? true;
+  const showMemberDashboardTodos =
+    communityFields?.showMemberDashboardTodos ?? true;
 
   return (
     <div className="container mx-auto px-4 py-8">
@@ -170,6 +176,8 @@ export default async function CommunityMemberViewPage({ params }: PageProps) {
           roadmapEnabled={roadmapEnabled}
           courseEnabled={courseEnabled}
           todosAndWeeklyGoalsEnabled={todosAndWeeklyGoalsEnabled}
+          showMemberDashboardRoadmap={showMemberDashboardRoadmap}
+          showMemberDashboardTodos={showMemberDashboardTodos}
         />
       </Suspense>
     </div>

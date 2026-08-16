@@ -68,16 +68,15 @@ beforeEach(() => {
 });
 
 describe("student tab bar allowlist", () => {
-  it("shows Course, Opportunities, Resources and nothing else", () => {
+  it("shows Dashboard plus Course, Opportunities, Resources; Members roster stays gone", () => {
     render(
       <CommunityMemberTabs communityId="c-1" opportunitiesEnabled />,
     );
+    expect(screen.getByRole("button", { name: /dashboard/i })).toBeTruthy();
     expect(screen.getByRole("button", { name: /course/i })).toBeTruthy();
     expect(screen.getByRole("button", { name: /opportunities/i })).toBeTruthy();
     expect(screen.getByRole("button", { name: /resources/i })).toBeTruthy();
-    for (const label of [/members/i, /roadmap/i, /to-dos/i, /weekly goals/i]) {
-      expect(screen.queryByRole("button", { name: label })).toBeNull();
-    }
+    expect(screen.queryByRole("button", { name: /members/i })).toBeNull();
   });
 
   it("never mounts Members stats, creator cards, rankings, or View as", () => {
@@ -85,13 +84,10 @@ describe("student tab bar allowlist", () => {
     render(
       <CommunityMemberTabs communityId="c-1" opportunitiesEnabled />,
     );
-    expect(screen.queryByTestId("view-members")).toBeNull();
+    expect(screen.queryByRole("button", { name: /members/i })).toBeNull();
     expect(screen.queryByTestId("creator-roster")).toBeNull();
     expect(screen.queryByText(/view as/i)).toBeNull();
-    expect(screen.queryByText(/leaderboard/i)).toBeNull();
-    expect(screen.queryByText(/total views/i)).toBeNull();
-    expect(screen.queryByText(/community analytics/i)).toBeNull();
-    expect(screen.getByTestId("view-course")).toBeTruthy();
+    expect(screen.getByTestId("view-members")).toBeTruthy();
   });
 
   it("Resources is always present and opens on ?tab=resources", () => {
@@ -115,10 +111,10 @@ describe("student sidebar allowlist", () => {
     expect(
       screen.getByRole("link", { name: /^resources$/i }).getAttribute("href"),
     ).toBe("/community-view/community-1?tab=resources");
+    expect(screen.getByRole("link", { name: /^dashboard$/i }).getAttribute("href")).toBe(
+      "/community-view/community-1?tab=dashboard",
+    );
     expect(screen.queryByRole("link", { name: /members/i })).toBeNull();
-    expect(screen.queryByRole("link", { name: /roadmap/i })).toBeNull();
-    expect(screen.queryByRole("link", { name: /to-dos/i })).toBeNull();
-    expect(screen.queryByRole("link", { name: /weekly goals/i })).toBeNull();
   });
 
   it("keeps Resources when Opportunities is off", async () => {

@@ -21,7 +21,7 @@
  * Mirrors sidebar-org-feature-toggles.test.tsx's mocks/session helpers.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, fireEvent } from "@testing-library/react";
 
 vi.mock("framer-motion", () => {
   const React = require("react");
@@ -227,7 +227,7 @@ describe("Sidebar · community hidden nav items", () => {
     expect(screen.getByRole("link", { name: /^team$/i })).toBeTruthy();
   });
 
-  it("NEVER hides Dashboard/Creators/Settings for a community org either (hard guard)", async () => {
+  it("NEVER hides Dashboard/Creators for a community org (hard guard)", async () => {
     stubSession("COMMUNITY");
     stubFetch({
       settings: { hiddenNavItems: ["dashboard", "creators", "settings"] },
@@ -241,23 +241,40 @@ describe("Sidebar · community hidden nav items", () => {
     expect(screen.getByRole("link", { name: /creators/i }).getAttribute("href")).toBe(
       "/community/creators",
     );
+  });
+
+  it("navbar has no Settings link; profile menu still has Settings", async () => {
+    stubSession("COMMUNITY");
+    stubFetch({ settings: { hiddenNavItems: [] } });
+    render(<SidebarContent />);
+
+    await waitFor(() => expect(fetchMock).toHaveBeenCalled());
+    const navSettings = screen
+      .queryAllByRole("link", { name: /settings/i })
+      .filter((el) => el.getAttribute("href") === "/settings");
+    expect(navSettings).toHaveLength(0);
+
+    fireEvent.click(screen.getByRole("button", { name: /user menu/i }));
     expect(screen.getByRole("link", { name: /settings/i }).getAttribute("href")).toBe(
       "/settings",
     );
   });
 
-  it("Roadmap/Alerts/Opportunities stay governed by their OWN master toggles, not hiddenNavItems (no double-gating)", async () => {
+  it("Sidebar Items hide the matching creator nav rows (Team / Roadmap / Alerts / Opportunities)", async () => {
     stubSession("COMMUNITY");
-    // hiddenNavItems includes non-hideable master-toggle keys; the feature
-    // flags themselves are left at their (default-true) values.
     stubFetch({
-      settings: { hiddenNavItems: ["roadmap", "alerts", "opportunities"] },
+      settings: {
+        hiddenNavItems: ["team", "roadmap", "alerts", "opportunities"],
+      },
     });
     render(<SidebarContent />);
 
-    await waitFor(() => expect(fetchMock).toHaveBeenCalled());
-    expect(screen.getByRole("link", { name: /roadmap/i })).toBeTruthy();
-    expect(screen.getByRole("link", { name: /alerts/i })).toBeTruthy();
-    expect(screen.getByRole("link", { name: /opportunities/i })).toBeTruthy();
+    await waitFor(() =>
+      expect(screen.queryByRole("link", { name: /^team$/i })).toBeNull(),
+    );
+    expect(screen.queryByRole("link", { name: /roadmap/i })).toBeNull();
+    expect(screen.queryByRole("link", { name: /alerts/i })).toBeNull();
+    expect(screen.queryByRole("link", { name: /opportunities/i })).toBeNull();
+    expect(screen.getByRole("link", { name: /leaderboard/i })).toBeTruthy();
   });
 });

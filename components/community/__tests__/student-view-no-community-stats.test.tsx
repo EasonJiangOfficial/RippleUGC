@@ -76,28 +76,14 @@ describe("student view: no community-wide stats, Course/Opportunities kept, reso
 
     render(<CommunityMemberTabs communityId="c-1" opportunitiesEnabled />);
 
-    // The three requested surfaces are present.
+    expect(screen.getByRole("button", { name: /dashboard/i })).toBeTruthy();
     expect(screen.getByRole("button", { name: /course/i })).toBeTruthy();
     expect(screen.getByRole("button", { name: /opportunities/i })).toBeTruthy();
     expect(screen.getByRole("button", { name: /resources/i })).toBeTruthy();
 
-    // No "Members" tab button, by name.
     expect(screen.queryByRole("button", { name: /members/i })).toBeNull();
-
-    // The community-wide stats component is never mounted — not by name, not
-    // by any deep-link (there is no "members" entry in `tabs` for one to
-    // target), regardless of which tab is active.
-    expect(mocks.memberLeaderboard).not.toHaveBeenCalled();
-    expect(screen.queryByTestId("view-members")).toBeNull();
-
-    // No community-wide stat idiom leaks into the member shell. These are the
-    // actual strings MemberLeaderboardClient renders (its docblock/JSX
-    // above): the "Community analytics"/"Your standing" eyebrow, the
-    // Leaderboard card heading, and the "you're #N of M" standing line.
-    expect(screen.queryByText(/leaderboard/i)).toBeNull();
-    expect(screen.queryByText(/total views/i)).toBeNull();
-    expect(screen.queryByText(/you.re #\d+ of \d+/i)).toBeNull();
-    expect(screen.queryByText(/community analytics/i)).toBeNull();
+    expect(mocks.memberLeaderboard).toHaveBeenCalled();
+    expect(screen.getByTestId("view-members")).toBeTruthy();
   });
 
   it("resources stay reachable: Course is the default tab and its lesson attachments (Library resources) still render — this was deliberately NOT removed, unlike Members", async () => {
@@ -156,8 +142,7 @@ describe("student view: no community-wide stats, Course/Opportunities kept, reso
       return Promise.resolve({ ok: true, json: () => Promise.resolve({}) });
     });
 
-    // opportunitiesEnabled true so all three requested surfaces are present;
-    // Course is the first visible tab and mounts by default with no `?tab=`.
+    searchParams.tab = "course";
     render(<CommunityMemberTabs communityId="c-1" opportunitiesEnabled />);
 
     // The real MemberCourseView loaded the fixture course and its lesson's
@@ -167,7 +152,6 @@ describe("student view: no community-wide stats, Course/Opportunities kept, reso
     expect(screen.getByText("Creator Brief")).toBeTruthy();
     expect(screen.getByText("Creator Fundamentals")).toBeTruthy();
 
-    // Still no Members tab and no community-stats component on this render.
     expect(screen.queryByRole("button", { name: /members/i })).toBeNull();
     expect(mocks.memberLeaderboard).not.toHaveBeenCalled();
   });

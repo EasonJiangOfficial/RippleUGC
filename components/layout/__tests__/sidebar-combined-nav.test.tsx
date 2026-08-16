@@ -327,6 +327,7 @@ describe("Sidebar · unified-settings nav convergence (feature #71)", () => {
   it("a COMMUNITY leader's Settings link points to /settings, not /community/settings", () => {
     stubSession({ role: "BRAND", orgType: "COMMUNITY", isCreatorEnabled: false });
     const { container } = render(<SidebarContent />);
+    fireEvent.click(screen.getByRole("button", { name: /user menu/i }));
     expect(href(container, "/settings")).toBeTruthy();
     expect(href(container, "/community/settings")).toBeNull();
   });
