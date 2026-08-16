@@ -433,7 +433,8 @@ export type EditorClaimReturnedCause =
   | "CLOCK"
   | "CREATOR_REPOOL"
   | "CREATOR_REFUND"
-  | "VOLUNTARY";
+  | "VOLUNTARY"
+  | "ADMIN";
 
 export async function notifyEditorClaimReturned(
   editRequestId: string,
@@ -508,6 +509,11 @@ function editorClaimReturnedCopy(
       return {
         title: "The creator sent this job back to the pool",
         body: `The creator re-opened ${label} after you missed the deadline.${opts.forfeit} You can claim it again, but so can anyone else. This frees one of your active job slots.`,
+      };
+    case "ADMIN":
+      return {
+        title: "Ripple took this job back",
+        body: `Ripple sent ${label} back to the pool after you flagged a revision.${opts.forfeit} You can claim it again, but so can anyone else. This frees one of your active job slots.`,
       };
     case "CLOCK":
       return {

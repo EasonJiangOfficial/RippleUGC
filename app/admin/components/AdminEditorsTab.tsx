@@ -57,6 +57,8 @@ import {
   ChevronRight,
   ExternalLink,
   Gauge,
+  ClipboardList,
+  Flag,
 } from "lucide-react";
 import { Card } from "@/components/shadcn/card";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
@@ -65,7 +67,9 @@ import { isHttpUrl, type EditorApplicationAnswers } from "@/lib/editor/applicati
 // PURE (no Prisma, no server-only imports) — safe in a client bundle. The ONE
 // place credits meet dollars: owner 2026-08-08, "One credit is $1 USD".
 import { formatCredits } from "@/lib/credits/cash-value";
-import { AdminToggle } from "./AdminPrimitives";
+import { AdminSegmented, AdminToggle } from "./AdminPrimitives";
+import AdminEditJobQueue from "./AdminEditJobQueue";
+import AdminEditEscalationQueue from "./AdminEditEscalationQueue";
 
 interface EditorRow {
   id: string;
@@ -129,7 +133,10 @@ export function editorRowState(row: {
   return "active";
 }
 
+type EditorsView = "editors" | "jobs" | "escalations";
+
 export default function AdminEditorsTab() {
+  const [view, setView] = useState<EditorsView>("editors");
   const [editors, setEditors] = useState<EditorRow[] | null>(null);
   const [banner, setBanner] = useState<string | null>(null);
   const [email, setEmail] = useState("");
@@ -370,6 +377,23 @@ export default function AdminEditorsTab() {
         </div>
       )}
 
+      <AdminSegmented
+        options={[
+          { value: "editors", label: "Editors", icon: Film },
+          { value: "jobs", label: "Jobs", icon: ClipboardList },
+          { value: "escalations", label: "Escalations", icon: Flag },
+        ]}
+        value={view}
+        onChange={setView}
+        ariaLabel="Editor admin sections"
+      />
+
+      {view === "jobs" ? (
+        <AdminEditJobQueue />
+      ) : view === "escalations" ? (
+        <AdminEditEscalationQueue />
+      ) : (
+      <>
       <Card className="p-5 space-y-4">
         <h2 className="text-lg font-semibold text-themed flex items-center gap-2">
           <Film className="w-5 h-5 text-[var(--color-primary)]" />
@@ -716,6 +740,8 @@ export default function AdminEditorsTab() {
       <EditorWithdrawalsSection />
 
       <EditorEarningsSection />
+      </>
+      )}
     </motion.div>
   );
 }
