@@ -376,9 +376,8 @@ describe("CommunityDashboardPage — leaderboard affordances (brand parity)", ()
         expect(init?.method).toBe("POST");
         return {
           ok: true,
-          json: async () => ({ redirect: "/community-view/community-1" }),
-          text: async () =>
-            JSON.stringify({ redirect: "/community-view/community-1" }),
+          json: async () => ({ redirect: "/dashboard" }),
+          text: async () => JSON.stringify({ redirect: "/dashboard" }),
         };
       }
       return {
@@ -406,9 +405,6 @@ describe("CommunityDashboardPage — leaderboard affordances (brand parity)", ()
         expect.objectContaining({ method: "POST" }),
       ),
     );
-    await waitFor(() =>
-      expect(push).toHaveBeenCalledWith("/community-view/community-1"),
-    );
-    expect(push).not.toHaveBeenCalledWith("/dashboard");
+    await waitFor(() => expect(push).toHaveBeenCalledWith("/dashboard"));
   });
 });

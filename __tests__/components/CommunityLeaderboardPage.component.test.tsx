@@ -81,7 +81,7 @@ function stubFetch(entries = Array.from({ length: 7 }, (_, i) => lbEntry(i + 1))
       expect(init?.method).toBe("POST");
       return {
         ok: true,
-        json: async () => ({ redirect: "/community-view/community-1" }),
+        json: async () => ({ redirect: "/dashboard" }),
       };
     }
     return { ok: true, json: async () => entries };
@@ -170,10 +170,7 @@ describe("CommunityLeaderboardPage · Top members list", () => {
         expect.objectContaining({ method: "POST" }),
       ),
     );
-    await waitFor(() =>
-      expect(push).toHaveBeenCalledWith("/community-view/community-1"),
-    );
-    expect(push).not.toHaveBeenCalledWith("/dashboard");
+    await waitFor(() => expect(push).toHaveBeenCalledWith("/dashboard"));
   });
 });
 

@@ -4,21 +4,32 @@
  */
 import { NextRequest, NextResponse } from "next/server";
 import { requireSession } from "@/lib/session";
+import { resolveActingUserId } from "@/lib/community";
+import { connectedAccountScopeWhere } from "@/lib/community/session-scope";
 import { prisma } from "@/lib/prisma";
 import { addHours, differenceInDays, isBefore } from "date-fns";
 
 export async function GET(req: NextRequest) {
-  const { userId, error } = await requireSession();
+  const { userId: sessionUserId, error } = await requireSession();
   if (error) return error;
+
+  const acting = await resolveActingUserId(sessionUserId!);
+  if (acting.error) return acting.error;
+  const userId = acting.actingUserId;
 
   const { searchParams } = new URL(req.url);
   const campaignId = searchParams.get("campaignId");
+
+  const impersonationWhere = acting.impersonating
+    ? await connectedAccountScopeWhere(acting.scopeOrgId!, userId!)
+    : {};
 
   const accounts = await prisma.connectedAccount.findMany({
     where: {
       userId: userId!,
       disconnectedAt: null,
       ...(campaignId ? { campaignId } : {}),
+      ...impersonationWhere,
     },
     select: {
       id: true,

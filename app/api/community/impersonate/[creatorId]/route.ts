@@ -12,12 +12,10 @@
  * the BrandMembership rows), NOT the session user id, so "View as" works for
  * team managers, not just the owner login (where userId === communityId).
  *
- * On success: an ImpersonationSession audit row is created, a signed
- * httpOnly cookie is set, and the client is sent to
- * `/community-view/{communityId}` — that member's student community UI.
- * Never `/dashboard` (individual-creator Analytics chrome). The hard
- * read-only boundary (blocking every non-GET while the cookie is present)
- * lives in middleware.ts.
+ * On success: an ImpersonationSession audit row is created and a signed,
+ * httpOnly cookie is set on the response. The client lands on `/dashboard`
+ * — that creator's Analytics. The hard read-only boundary (blocking every
+ * non-GET while the cookie is present) lives in middleware.ts.
  *
  * See docs/plans/community-feature.md.
  */
@@ -58,13 +56,11 @@ async function postHandler(_req: NextRequest, { params }: Params) {
   const result = await startImpersonation(leader.communityId, creatorId);
   if (result.error) return result.error;
 
-  // Land on THAT member's student community surface — not /dashboard, which
-  // is the individual-creator Analytics chrome (Auto Poster / Inspiration /
-  // Analytics / Finances). community-view reads via resolveActingUserId, so
-  // the impersonated creator's membership, todos, and progress render.
+  // Land on THAT creator's Analytics. Reads go through resolveActingUserId
+  // so posted/scheduled/views/campaigns/accounts are the impersonated user's.
   const res = NextResponse.json({
     ok: true,
-    redirect: `/community-view/${leader.communityId}`,
+    redirect: "/dashboard",
   });
   res.cookies.set(result.cookie);
   return res;

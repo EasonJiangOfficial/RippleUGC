@@ -656,7 +656,7 @@ describe("CommunityCreatorsPage · the invite card is hidden in a view-as sessio
   });
 });
 
-describe("CommunityCreatorsPage · View as lands on student community UI", () => {
+describe("CommunityCreatorsPage · View as lands on Analytics", () => {
   beforeEach(() => {
     vi.unstubAllGlobals();
     readOnly.value = false;
@@ -664,13 +664,13 @@ describe("CommunityCreatorsPage · View as lands on student community UI", () =>
     stableToast.error.mockClear();
   });
 
-  it("POSTs impersonate and navigates to /community-view/{id}, never /dashboard", async () => {
+  it("POSTs impersonate and navigates to /dashboard", async () => {
     const fetchMock = vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
       const u = String(url);
       if (u.includes("/api/community/impersonate/") && init?.method === "POST") {
         return {
           ok: true,
-          json: async () => ({ redirect: "/community-view/community-1" }),
+          json: async () => ({ redirect: "/dashboard" }),
         };
       }
       if (u.includes("/api/community/creators")) {
@@ -690,32 +690,7 @@ describe("CommunityCreatorsPage · View as lands on student community UI", () =>
       ),
     );
     await waitFor(() =>
-      expect(routerPush).toHaveBeenCalledWith("/community-view/community-1"),
+      expect(routerPush).toHaveBeenCalledWith("/dashboard"),
     );
-    expect(routerPush).not.toHaveBeenCalledWith("/dashboard");
-  });
-
-  it("refuses a /dashboard redirect so an individual creator is not dumped on Analytics", async () => {
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
-        const u = String(url);
-        if (u.includes("/api/community/impersonate/") && init?.method === "POST") {
-          return { ok: true, json: async () => ({ redirect: "/dashboard" }) };
-        }
-        if (u.includes("/api/community/creators")) {
-          return { ok: true, json: async () => ({ creators: [creatorRow()] }) };
-        }
-        return { ok: true, json: async () => ({}) };
-      }),
-    );
-
-    render(<CommunityCreatorsPage />);
-    fireEvent.click(await screen.findByRole("button", { name: /view as/i }));
-
-    await waitFor(() =>
-      expect(stableToast.error).toHaveBeenCalledWith("Could not open student view"),
-    );
-    expect(routerPush).not.toHaveBeenCalled();
   });
 });

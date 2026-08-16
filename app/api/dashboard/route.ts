@@ -48,6 +48,7 @@ import { resolveActingUserId } from "@/lib/community";
 import {
   filterSessionControlledCampaigns,
   campaignOwnedByScopeOrgWhere,
+  scopeAdmitsPersonalCampaigns,
 } from "@/lib/community/session-scope";
 import { Prisma } from "@prisma/client";
 import { isOrgRootBrandCampaign } from "@/lib/campaigns/creator-scope";
@@ -206,6 +207,7 @@ export async function GET(_req: NextRequest) {
   // reassigned account can't survive the live JOIN — replaces the prior
   // materialized account-id snapshot (a check/use race). Null off-impersonation.
   let accountCampaignWhere: Prisma.ConnectedAccountWhereInput | null = null;
+  let admitPersonal = false;
   if (impersonating) {
     const allCampaigns = await prisma.campaign.findMany({
       where: { userId: userId! },
@@ -224,14 +226,27 @@ export async function GET(_req: NextRequest) {
           .map((c) => c.masterCampaignId as string),
       ),
     ];
-    accountCampaignWhere = {
-      campaign: campaignOwnedByScopeOrgWhere(scopeOrgId!, ownedMasterIds),
-    };
+    // Community View-as: also admit personal campaigns + campaignless accounts
+    // (roster cards already count those posts). Brand View-as stays fail-closed.
+    admitPersonal = await scopeAdmitsPersonalCampaigns(scopeOrgId!);
+    const campaignWhere = campaignOwnedByScopeOrgWhere(scopeOrgId!, ownedMasterIds, {
+      admitPersonal,
+    });
+    accountCampaignWhere = admitPersonal
+      ? { OR: [{ campaign: campaignWhere }, { campaignId: null }] }
+      : { campaign: campaignWhere };
   }
   // Prisma `where` fragments that narrow to the in-scope campaigns / accounts
   // under impersonation and are no-ops (empty spread) for a normal self-session.
   const scopedScheduledWhere = scopedCampaignIdSet
-    ? { campaignId: { in: [...scopedCampaignIdSet] } }
+    ? admitPersonal
+      ? {
+          OR: [
+            { campaignId: { in: [...scopedCampaignIdSet] } },
+            { campaignId: null },
+          ],
+        }
+      : { campaignId: { in: [...scopedCampaignIdSet] } }
     : {};
   // Account-level relation predicate spread into every connectedAccount filter;
   // `{}` off-impersonation → byte-identical self-session.

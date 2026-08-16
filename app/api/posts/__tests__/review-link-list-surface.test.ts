@@ -196,8 +196,11 @@ describe("GET /api/posts — every row with a video carries its link", () => {
 
     expect(post.reviewLink).toBeNull();
     expect(post.reviewPublicId).toBeUndefined();
-    // And the kill-switch read is skipped entirely: there is nothing to derive.
-    expect(mocks.prisma.user.findUnique).not.toHaveBeenCalled();
+    // Kill-switch (`reviewLinksDisabled`) is skipped — View-as is not the
+    // link's party. orgType may still be read for community personal-admit.
+    for (const [args] of mocks.prisma.user.findUnique.mock.calls) {
+      expect(args.select).not.toHaveProperty("reviewLinksDisabled");
+    }
   });
 
   it("does not read the kill switch when no row has a video", async () => {
