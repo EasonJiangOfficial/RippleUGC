@@ -35,7 +35,11 @@ import { requireAdmin } from "@/lib/admin-auth";
 import { prisma } from "@/lib/prisma";
 import { routeHandler } from "@/lib/api/json-boundary";
 import { isEditorPayoutEnabled } from "@/lib/editor/payout-flag";
-import { sendEditorPayout, type EditorPayoutRail } from "@/lib/editor/payout";
+import {
+  reinstateFailedEditorEarning,
+  sendEditorPayout,
+  type EditorPayoutRail,
+} from "@/lib/editor/payout";
 import {
   summariseTrialSubsidy,
   type TrialSubsidySummary,
@@ -57,7 +61,22 @@ async function getHandler() {
 
   const [rows, trialSubsidy] = await Promise.all([
     prisma.editorEarning.findMany({
-      where: { status: "RECORDED" },
+      // ═══ D-3 — `FAILED` IS LISTED HERE, AND THAT IS THE WHOLE FIX ═════════
+      // A definitively-rejected send (bad PayPal address, unsupported Wise
+      // corridor) marks the row FAILED. This list used to filter `RECORDED`
+      // only, so the row vanished from the ONE surface whose job is to notice
+      // it — while `getEditorWithdrawalSummary` also sums `RECORDED`, so it
+      // vanished from the editor's balance at the same moment. Money owed, and
+      // nobody able to see it; recovery meant raw SQL against production.
+      //
+      // ⚠️ LISTED, NOT SILENTLY RE-SENT. A FAILED row is still refused by
+      // `sendEditorPayout` (`NOT_PAYABLE`) — a human decides, via PATCH below,
+      // which is the deliberate act the payout module's comment asks for. The
+      // `status` field already rides along on the DTO, so the surface can tell
+      // the two apart without a second shape.
+      //
+      // PAID and FORFEITED stay OUT: neither needs an action.
+      where: { status: { in: ["RECORDED", "FAILED"] } },
       orderBy: { createdAt: "asc" },
       take: 200,
       select: {
@@ -146,5 +165,43 @@ async function postHandler(req: Request) {
   return NextResponse.json(result);
 }
 
+/**
+ * D-3 — RECOVER A `FAILED` EARNING. Moves no money; contacts no provider.
+ *
+ * Its own verb rather than a mode on POST: POST here means "send money to this
+ * editor now", and folding a bookkeeping correction into the same handler
+ * (behind an `action` discriminator) would put the two on one code path where a
+ * malformed body could pick the wrong one. They are different intents with
+ * different blast radii, so they get different methods.
+ *
+ * The refusals map like POST's: everything is a 409 conflict about the row's
+ * state, except a row that simply is not there.
+ */
+const reinstateSchema = z.object({
+  earningId: z.string().min(1).max(255),
+});
+
+async function patchHandler(req: Request) {
+  const { error } = await requireAdmin();
+  if (error) return error;
+
+  const parsed = reinstateSchema.safeParse(await req.json().catch(() => null));
+  if (!parsed.success) {
+    return NextResponse.json({ error: "earningId is required" }, { status: 400 });
+  }
+
+  const result = await reinstateFailedEditorEarning(parsed.data.earningId);
+  if (!result.ok) {
+    const status = result.refusal === "EARNING_NOT_FOUND" ? 404 : 409;
+    return NextResponse.json(
+      { error: result.error, refusal: result.refusal },
+      { status },
+    );
+  }
+
+  return NextResponse.json(result);
+}
+
 export const GET = routeHandler("admin/editor-earnings GET", getHandler);
 export const POST = routeHandler("admin/editor-earnings POST", postHandler);
+export const PATCH = routeHandler("admin/editor-earnings PATCH", patchHandler);

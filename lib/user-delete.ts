@@ -167,6 +167,51 @@ export class EscrowFundsInFlightError extends InFlightPayoutError {
   }
 }
 
+/**
+ * D-5 — thrown when the user is an EDITOR who is still owed money: unpaid
+ * `EditorEarning` rows (RECORDED or FAILED) or an OPEN `EditorWithdrawalRequest`.
+ *
+ * ⚠️ BOTH TABLES CASCADE ON THE EDITOR (`prisma/schema.prisma`:
+ * `EditorEarning.editor` and `EditorWithdrawalRequest.editor` are
+ * `onDelete: Cascade`), so before this guard the ordinary self-serve account
+ * delete in Settings destroyed the entire record of what Ripple owed an editor
+ * — no error, no alert, no audit trail. Note the deliberate asymmetry it was
+ * hiding: `EditorEarning.request` is `onDelete: Restrict` specifically so an
+ * accrual survives its EditRequest being tidied up ("deleting a request that
+ * owes an editor money should FAIL LOUDLY, not silently erase the debt"). The
+ * EDITOR side had no equivalent protection.
+ *
+ * REFUSING rather than flipping the FK to Restrict is deliberate: the flip is a
+ * migration, and it would surface as a raw Postgres constraint violation (a
+ * 500) instead of the clean typed 409 this produces — the same reasoning that
+ * put {@link EscrowFundsInFlightError} in front of the escrow cascades.
+ *
+ * SUBCLASSES {@link InFlightPayoutError} for the same reason that one does:
+ * `app/api/user/delete`, `app/api/brand/delete`, `app/api/admin/users` and
+ * `app/api/admin/brands` all already narrow their catch on
+ * `instanceof InFlightPayoutError` → 409, so this new failure mode is handled
+ * correctly by every one of them with ZERO changes to those route files.
+ */
+export class EditorEarningsUnpaidError extends InFlightPayoutError {
+  constructor(
+    userId: string,
+    public readonly detail: {
+      unpaidEarningCount: number;
+      openWithdrawalCount: number;
+    },
+  ) {
+    super(userId);
+    this.name = "EditorEarningsUnpaidError";
+    this.message =
+      `User ${userId} is an editor who is still owed money — ` +
+      `${detail.unpaidEarningCount} unpaid earning(s) and ` +
+      `${detail.openWithdrawalCount} open withdrawal request(s). Deleting the ` +
+      `account would CASCADE both away and destroy the record of the debt. ` +
+      `Pay or forfeit the earnings and settle or cancel the withdrawal request ` +
+      `first, then delete.`;
+  }
+}
+
 export interface DeleteUserResult {
   /** Payments where the user was the BRAND: snapshotted + detached (brandId → null). */
   paymentsDetachedAsBrand: number;
@@ -215,6 +260,50 @@ async function assertNoInFlightPayouts(
     throw new InFlightPayoutError(userId);
   }
   await assertNoEscrowFundsInFlight(client, userId);
+  await assertNoUnpaidEditorEarnings(client, userId);
+}
+
+/**
+ * D-5 — the user (as an EDITOR) must not be owed anything before deletion.
+ *
+ * Run through the SAME {@link assertNoInFlightPayouts} both callers already use
+ * — the route pre-check AND the authoritative in-transaction check — so one
+ * guard covers every delete path with no edit to any route. That is the whole
+ * reason it goes here rather than in the four callers.
+ *
+ * WHICH STATUSES BLOCK, AND WHY EACH:
+ *   RECORDED   owed and payable. Obviously blocks.
+ *   FAILED     ALSO owed. A definitive provider rejection does not cancel the
+ *              debt — Ripple still has to pay it, and `lib/editor/payout.ts`'s
+ *              `reinstateFailedEditorEarning` is how it re-enters the pool.
+ *              Omitting FAILED here would leave the exact rows that are hardest
+ *              to notice as the ones that silently vanish.
+ *   PAID       the money already left; deleting the account does not un-send
+ *              it. Does not block.
+ *   FORFEITED  the editor lost it by design (owner 2026-08-15). Does not block.
+ *
+ * Withdrawal requests: only REQUESTED (open) blocks. SETTLED and CANCELLED are
+ * terminal history and must never wedge an account permanently shut.
+ */
+async function assertNoUnpaidEditorEarnings(
+  client: Prisma.TransactionClient,
+  userId: string,
+): Promise<void> {
+  const [unpaidEarningCount, openWithdrawalCount] = await Promise.all([
+    client.editorEarning.count({
+      where: { editorUserId: userId, status: { in: ["RECORDED", "FAILED"] } },
+    }),
+    client.editorWithdrawalRequest.count({
+      where: { editorUserId: userId, status: "REQUESTED" },
+    }),
+  ]);
+
+  if (unpaidEarningCount > 0 || openWithdrawalCount > 0) {
+    throw new EditorEarningsUnpaidError(userId, {
+      unpaidEarningCount,
+      openWithdrawalCount,
+    });
+  }
 }
 
 /**

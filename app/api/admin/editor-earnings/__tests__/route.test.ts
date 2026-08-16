@@ -30,10 +30,16 @@ vi.mock("@/lib/prisma", () => ({ prisma: prismaMock }));
 const payoutFlagMock = vi.hoisted(() => ({ isEditorPayoutEnabled: vi.fn() }));
 vi.mock("@/lib/editor/payout-flag", () => payoutFlagMock);
 
-const payoutMock = vi.hoisted(() => ({ sendEditorPayout: vi.fn() }));
+const payoutMock = vi.hoisted(() => ({
+  sendEditorPayout: vi.fn(),
+  // D-3: the FAILED → RECORDED recovery. It lives in the payout module because
+  // `payout-write-ownership.test.ts` reserves the EditorEarning table to two
+  // writers — not because it moves money. It does not.
+  reinstateFailedEditorEarning: vi.fn(),
+}));
 vi.mock("@/lib/editor/payout", () => payoutMock);
 
-import { GET, POST } from "../route";
+import { GET, PATCH, POST } from "../route";
 
 const asAdmin = () =>
   adminAuthMock.requireAdmin.mockResolvedValue({ userId: "admin-1", error: null });
@@ -74,7 +80,7 @@ describe("GET /api/admin/editor-earnings — auth", () => {
 });
 
 describe("GET /api/admin/editor-earnings — listing", () => {
-  it("lists only RECORDED rows and echoes the payout flag state", async () => {
+  it("lists rows that still need an action and echoes the payout flag state", async () => {
     asAdmin();
     payoutFlagMock.isEditorPayoutEnabled.mockReturnValue(true);
     prismaMock.editorEarning.findMany.mockResolvedValue([
@@ -104,9 +110,99 @@ describe("GET /api/admin/editor-earnings — listing", () => {
         editor: { name: "Jamie Editor", email: "jamie@example.com" },
       },
     ]);
+    // ⛔ D-3 — THIS ASSERTION IS INVERTED, NOT DELETED. It used to pin
+    // `where: { status: "RECORDED" }` exactly, which is what MADE a FAILED
+    // earning a black hole: a definitively-rejected send dropped off the one
+    // surface whose job is to notice it, while `getEditorWithdrawalSummary`
+    // (which also sums RECORDED) dropped it from the editor's balance at the
+    // same instant. Money owed, invisible to both sides, recoverable only by
+    // raw SQL. FAILED now belongs on the list precisely BECAUSE it needs a
+    // human — it is still refused by `sendEditorPayout` until PATCH reinstates
+    // it. PAID and FORFEITED must stay off: neither needs an action.
     expect(prismaMock.editorEarning.findMany).toHaveBeenCalledWith(
-      expect.objectContaining({ where: { status: "RECORDED" } }),
+      expect.objectContaining({
+        where: { status: { in: ["RECORDED", "FAILED"] } },
+      }),
     );
+  });
+
+  it("⛔ does NOT list PAID or FORFEITED rows — only what still needs a human", async () => {
+    asAdmin();
+    await GET(new NextRequest("http://localhost/api/admin/editor-earnings"));
+
+    const where = (
+      prismaMock.editorEarning.findMany.mock.calls[0][0] as {
+        where: { status: { in: string[] } };
+      }
+    ).where;
+    expect(where.status.in).not.toContain("PAID");
+    expect(where.status.in).not.toContain("FORFEITED");
+  });
+});
+
+describe("PATCH /api/admin/editor-earnings — D-3 recovering a FAILED earning", () => {
+  it("non-admin → 403, never touches the earning", async () => {
+    asNonAdmin();
+    const res = await PATCH(
+      new NextRequest("http://localhost/api/admin/editor-earnings", {
+        method: "PATCH",
+        body: JSON.stringify({ earningId: "ee_1" }),
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
+    expect(res.status).toBe(403);
+    expect(payoutMock.reinstateFailedEditorEarning).not.toHaveBeenCalled();
+  });
+
+  it("reinstates the named earning and returns the amount that came back", async () => {
+    asAdmin();
+    payoutMock.reinstateFailedEditorEarning.mockResolvedValue({
+      ok: true,
+      amountCents: 350,
+    });
+
+    const res = await PATCH(
+      new NextRequest("http://localhost/api/admin/editor-earnings", {
+        method: "PATCH",
+        body: JSON.stringify({ earningId: "ee_1" }),
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
+
+    expect(res.status).toBe(200);
+    expect(payoutMock.reinstateFailedEditorEarning).toHaveBeenCalledWith("ee_1");
+    expect(await res.json()).toEqual({ ok: true, amountCents: 350 });
+  });
+
+  it("a missing row is a 404; a wrong-state row is a 409", async () => {
+    asAdmin();
+    payoutMock.reinstateFailedEditorEarning.mockResolvedValue({
+      ok: false,
+      refusal: "EARNING_NOT_FOUND",
+      error: "nope",
+    });
+    const missing = await PATCH(
+      new NextRequest("http://localhost/api/admin/editor-earnings", {
+        method: "PATCH",
+        body: JSON.stringify({ earningId: "nope" }),
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
+    expect(missing.status).toBe(404);
+
+    payoutMock.reinstateFailedEditorEarning.mockResolvedValue({
+      ok: false,
+      refusal: "NOT_REINSTATABLE",
+      error: "already PAID",
+    });
+    const conflict = await PATCH(
+      new NextRequest("http://localhost/api/admin/editor-earnings", {
+        method: "PATCH",
+        body: JSON.stringify({ earningId: "ee_1" }),
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
+    expect(conflict.status).toBe(409);
   });
 });
 

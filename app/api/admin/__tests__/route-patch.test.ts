@@ -40,6 +40,13 @@ vi.mock("@/lib/plan", () => ({
   ADMIN_OVERRIDE_SUBSCRIPTION_ID: "admin-override",
   cancelStripeSubscription: (...args: unknown[]) =>
     cancelStripeSubscriptionMock(...args),
+  // The route's real-subscription guard now covers the PLAN branch as well as
+  // the trial one (D-7), and reads this shared predicate rather than its own
+  // `.startsWith("sub_")`. Mocked with the REAL implementation so these tests
+  // keep exercising the true semantics — the default user below has a null
+  // subscription, so nothing here is refused.
+  isRealStripeSubscriptionId: (id: unknown) =>
+    typeof id === "string" && id.startsWith("sub_"),
 }));
 
 import { PATCH } from "../route";
