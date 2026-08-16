@@ -33,6 +33,7 @@ const h = vi.hoisted(() => {
     editRevisionCount: number;
     filledFromDriveAt: Date | null;
     hashtags: string | null;
+    description: string | null;
     scheduledAt: Date | null;
     publishJobId: string | null;
     ultraScriptDroppedAt: Date | null;
@@ -218,6 +219,7 @@ const h = vi.hoisted(() => {
             creativePhase: p.creativePhase,
             editorState: p.editorState,
             hashtags: p.hashtags,
+            description: p.description,
           }));
         hooks.afterFindMany?.();
         return Promise.resolve(rows);
@@ -308,6 +310,7 @@ function seedRow(overrides: Partial<(typeof h.state.posts)[number]> = {}) {
     editRevisionCount: 0,
     filledFromDriveAt: null,
     hashtags: null,
+    description: "script caption — day 3 hook",
     scheduledAt: PLANNED_AT,
     publishJobId: null,
     ultraScriptDroppedAt: new Date("2026-07-07T09:00:00Z"),
@@ -609,6 +612,7 @@ describe("attach-conflict — concurrent fill between candidate read and CAS", (
       },
       videoId: "vid-new",
       hashtags: null,
+      description: "New video",
       targetSeeds: SEEDS,
       now: NOW,
     });
@@ -616,6 +620,39 @@ describe("attach-conflict — concurrent fill between candidate read and CAS", (
     expect(h.state.posts[0].status).toBe("PUBLISHED");
     expect(h.state.posts[0].videoId).toBeNull();
     expect(h.state.targets).toHaveLength(0);
+  });
+});
+
+describe("importUltraReadyFile — folder caption setting", () => {
+  it("custom mode writes the saved caption onto the script row", async () => {
+    seedRow();
+    seedTask("CLAIMED");
+    const result = await importUltraReadyFile(
+      baseInput({
+        captionMode: "custom",
+        customCaption: "Same caption for all",
+      }),
+    );
+    expect(result).toEqual({ outcome: "attached", postId: ROW_ID });
+    expect(h.state.posts[0].description).toBe("Same caption for all");
+  });
+
+  it("filename mode keeps the script caption (RUGC filename is not a caption)", async () => {
+    seedRow();
+    seedTask("CLAIMED");
+    const result = await importUltraReadyFile(baseInput());
+    expect(result).toEqual({ outcome: "attached", postId: ROW_ID });
+    expect(h.state.posts[0].description).toBe("script caption — day 3 hook");
+  });
+
+  it("filename mode fills an empty script from the helper (never blank)", async () => {
+    seedRow({ description: "   " });
+    seedTask("CLAIMED");
+    const result = await importUltraReadyFile(baseInput());
+    expect(result).toEqual({ outcome: "attached", postId: ROW_ID });
+    const caption = h.state.posts[0].description;
+    expect(caption).toBe("RUGC-AB12CD final cut v3");
+    expect((caption ?? "").trim().length).toBeGreaterThan(0);
   });
 });
 

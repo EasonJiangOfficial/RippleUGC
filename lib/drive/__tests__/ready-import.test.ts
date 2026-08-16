@@ -132,7 +132,7 @@ describe("arg shapes", () => {
     // phase) still match 0 rows. ONE updateMany — no read-then-write.
     // The where is INVARIANT across both accounting branches (F3).
     expect(
-      attachCasArgs({ postId: "p1", videoId: "v1", now, hashtags: "#x", accounting: null }).where,
+      attachCasArgs({ postId: "p1", videoId: "v1", now, hashtags: "#x", description: "New video", accounting: null }).where,
     ).toEqual(CAS_WHERE);
   });
 
@@ -144,6 +144,7 @@ describe("arg shapes", () => {
       videoId: "v1",
       now,
       hashtags: "#x",
+      description: "New video",
       accounting: { editNetMs: 42 * 60_000, editBreakCount: 3 },
     });
     expect(args.data).toEqual({
@@ -154,6 +155,7 @@ describe("arg shapes", () => {
       editDoneAt: now,
       filledFromDriveAt: now,
       hashtags: "#x",
+      description: "New video",
       editNetMs: 42 * 60_000,
       editBreakCount: 3,
     });
@@ -162,7 +164,7 @@ describe("arg shapes", () => {
   it("F3 attach-only path (pre-state already DONE): OMITS editDoneAt/editNetMs/editBreakCount so the earlier finish is preserved", () => {
     // Submit-before-poll already stamped editDoneAt + the net totals; the attach
     // must NOT overwrite them (the pre-F3 bug clobbered editDoneAt with attach time).
-    const args = attachCasArgs({ postId: "p1", videoId: "v1", now, hashtags: "#x", accounting: null });
+    const args = attachCasArgs({ postId: "p1", videoId: "v1", now, hashtags: "#x", description: "New video", accounting: null });
     expect(args.data).toEqual({
       videoId: "v1",
       status: "PENDING_APPROVAL",
@@ -170,6 +172,7 @@ describe("arg shapes", () => {
       editorState: "DONE",
       filledFromDriveAt: now,
       hashtags: "#x",
+      description: "New video",
     });
     expect(args.data).not.toHaveProperty("editDoneAt");
     expect(args.data).not.toHaveProperty("editNetMs");
