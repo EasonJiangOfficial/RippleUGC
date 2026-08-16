@@ -23,6 +23,13 @@
  * about who was migrated. Rows with no email are skipped and counted, never
  * guessed at.
  *
+ * ⛔ DO NOT ADD `creatorTrialGrantedAt IS NOT NULL` TO THIS QUERY. That clause
+ * was a temporary copy gate on `v2/legacy-cutover-wiring` while only the trial
+ * deck existed. Branched payer copy now lives in `v1MigrationCopyFor`, so the
+ * sweep must mail BOTH cohorts. The grant timestamp is selected and passed
+ * through so each recipient gets the right deck. Re-adding the clause would
+ * silently drop the ~60 paying legacy subscribers this change exists to tell.
+ *
  * `v1NoticeDismissedAt` is NOT part of the query. Dismissing the banner means "I
  * read it on screen", not "do not email me"; a user who dismissed it at 09:00
  * and would have been mailed at 09:05 is still owed the record in their inbox.
@@ -39,6 +46,7 @@
 import "dotenv/config";
 import { prisma } from "@/lib/prisma";
 import { enqueueV1MigrationEmail } from "@/lib/email/v1-migration";
+import { V1_MIGRATION_EMAIL_SWEEP_WHERE } from "@/lib/plan/v1-migration-notice";
 
 export interface SweepResult {
   /** Rows matching the cohort. */
@@ -57,12 +65,13 @@ export async function sweepV1MigrationEmails(
   apply: boolean,
 ): Promise<SweepResult> {
   const users = await prisma.user.findMany({
-    where: { migratedFromV1At: { not: null } },
+    where: V1_MIGRATION_EMAIL_SWEEP_WHERE,
     select: {
       id: true,
       email: true,
       migratedFromV1At: true,
       v1NoticeDismissedAt: true,
+      creatorTrialGrantedAt: true,
     },
     orderBy: { migratedFromV1At: "asc" },
   });
@@ -95,6 +104,7 @@ export async function sweepV1MigrationEmails(
       email: user.email,
       migratedFromV1At: user.migratedFromV1At,
       v1NoticeDismissedAt: user.v1NoticeDismissedAt,
+      creatorTrialGrantedAt: user.creatorTrialGrantedAt,
     });
     if (!queued) {
       // Unreachable given the query, and cheap to keep honest if the query

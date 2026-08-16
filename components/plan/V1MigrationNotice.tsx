@@ -11,10 +11,9 @@
  * `migratedFromV1At != null AND v1NoticeDismissedAt == null`
  * (`shouldShowV1MigrationNotice`, lib/plan/v1-migration-notice.ts).
  *
- * ⚠️ THE COPY IS NOT IN THIS FILE. It is in `V1_MIGRATION_COPY`, shared with the
- * email, so the two surfaces cannot drift apart. That module also carries the
- * flagged conflict between the trial line and `lib/trial-gate.ts` — read it
- * before editing a word of this.
+ * ⚠️ THE COPY IS NOT IN THIS FILE. It is in `v1MigrationCopyFor(user)`, shared
+ * with the email, so the two surfaces cannot drift apart. Trial cohort gets
+ * the loss-and-trial deck. Payer cohort gets the reassurance deck.
  *
  * ⚠️ TWO EXPORTS ON PURPOSE. `V1MigrationNoticePanel` is PURE (a user in, markup
  * or null out) and is what the cohort tests render, so the gate is proven on the
@@ -33,10 +32,11 @@ import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { Button } from "@/components/ui/Button";
 import {
-  V1_MIGRATION_COPY,
   V1_MIGRATION_PLANS_HREF,
   formatV1MigrationPlanLine,
   shouldShowV1MigrationNotice,
+  v1MigrationCohort,
+  v1MigrationCopyFor,
   type V1MigrationNoticeUser,
 } from "@/lib/plan/v1-migration-notice";
 
@@ -80,10 +80,13 @@ export function V1MigrationNoticePanel({
   dismissing = false,
 }: V1MigrationNoticePanelProps) {
   if (!user || !shouldShowV1MigrationNotice(user)) return null;
+  const copy = v1MigrationCopyFor(user);
+  if (!copy) return null;
 
   return (
     <section
       data-testid="v1-migration-notice"
+      data-cohort={v1MigrationCohort(user) ?? undefined}
       role="status"
       aria-labelledby="v1-migration-notice-heading"
       className="relative mb-6 border border-[var(--hairline)] bg-[var(--surface-secondary)] p-5 shadow-[inset_2px_0_0_var(--color-warning)] sm:p-6"
@@ -98,31 +101,28 @@ export function V1MigrationNoticePanel({
         id="v1-migration-notice-heading"
         className="text-base font-medium text-themed"
       >
-        {V1_MIGRATION_COPY.heading}
+        {copy.heading}
       </h2>
       <p className="mt-2 max-w-[68ch] text-body-sm leading-relaxed text-themed-muted">
-        {V1_MIGRATION_COPY.intro}
+        {copy.intro}
       </p>
 
-      {/* Losses FIRST. The order is the honesty. */}
+      {copy.lossesHeading && copy.losses && copy.losses.length > 0 ? (
+        <Section title={copy.lossesHeading} lines={copy.losses} />
+      ) : null}
+      {copy.changedHeading && copy.changed && copy.changed.length > 0 ? (
+        <Section title={copy.changedHeading} lines={copy.changed} />
+      ) : null}
+      <Section title={copy.keepsHeading} lines={copy.keeps} />
+      {copy.trialHeading && copy.trial && copy.trial.length > 0 ? (
+        <Section title={copy.trialHeading} lines={copy.trial} />
+      ) : null}
       <Section
-        title={V1_MIGRATION_COPY.lossesHeading}
-        lines={V1_MIGRATION_COPY.losses}
-      />
-      <Section
-        title={V1_MIGRATION_COPY.keepsHeading}
-        lines={V1_MIGRATION_COPY.keeps}
-      />
-      <Section
-        title={V1_MIGRATION_COPY.trialHeading}
-        lines={V1_MIGRATION_COPY.trial}
-      />
-      <Section
-        title={V1_MIGRATION_COPY.plansHeading}
-        lines={V1_MIGRATION_COPY.plans.map(formatV1MigrationPlanLine)}
+        title={copy.plansHeading}
+        lines={copy.plans.map(formatV1MigrationPlanLine)}
       />
       <p className="mt-1.5 text-body-sm leading-relaxed text-themed-muted">
-        {V1_MIGRATION_COPY.plansFootnote}
+        {copy.plansFootnote}
       </p>
 
       <div className="mt-5 flex flex-wrap items-center gap-3">
@@ -133,7 +133,7 @@ export function V1MigrationNoticePanel({
           data-testid="v1-migration-notice-see-plans"
         >
           <Button type="button" size="sm" variant="primary">
-            {V1_MIGRATION_COPY.seePlansLabel}
+            {copy.seePlansLabel}
           </Button>
         </Link>
         {onDismiss ? (
@@ -144,7 +144,7 @@ export function V1MigrationNoticePanel({
             onClick={onDismiss}
             isLoading={dismissing}
           >
-            {V1_MIGRATION_COPY.dismissLabel}
+            {copy.dismissLabel}
           </Button>
         ) : null}
       </div>
@@ -176,6 +176,7 @@ export function V1MigrationNotice() {
         setUser({
           migratedFromV1At: data.migratedFromV1At ?? null,
           v1NoticeDismissedAt: data.v1NoticeDismissedAt ?? null,
+          creatorTrialGrantedAt: data.creatorTrialGrantedAt ?? null,
         });
       })
       .catch(() => {

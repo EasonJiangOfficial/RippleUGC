@@ -23,9 +23,33 @@ import {
   V1MigrationNotice,
   V1MigrationNoticePanel,
 } from "@/components/plan/V1MigrationNotice";
+import type { V1MigrationNoticeUser } from "@/lib/plan/v1-migration-notice";
 
 const MIGRATED = new Date("2026-08-14T10:00:00Z");
+const GRANTED = new Date("2026-08-14T10:05:00Z");
 const DISMISSED = new Date("2026-08-15T09:00:00Z");
+
+function trialUser(
+  over: Partial<V1MigrationNoticeUser> = {},
+): V1MigrationNoticeUser {
+  return {
+    migratedFromV1At: MIGRATED,
+    v1NoticeDismissedAt: null,
+    creatorTrialGrantedAt: GRANTED,
+    ...over,
+  };
+}
+
+function payerUser(
+  over: Partial<V1MigrationNoticeUser> = {},
+): V1MigrationNoticeUser {
+  return {
+    migratedFromV1At: MIGRATED,
+    v1NoticeDismissedAt: null,
+    creatorTrialGrantedAt: null,
+    ...over,
+  };
+}
 
 afterEach(() => {
   cleanup();
@@ -36,21 +60,28 @@ afterEach(() => {
 
 describe("V1MigrationNoticePanel · migrated, not dismissed", () => {
   it("renders the notice", () => {
-    render(
-      <V1MigrationNoticePanel
-        user={{ migratedFromV1At: MIGRATED, v1NoticeDismissedAt: null }}
-      />,
-    );
+    render(<V1MigrationNoticePanel user={trialUser()} />);
     expect(screen.getByTestId("v1-migration-notice")).toBeTruthy();
+    expect(screen.getByTestId("v1-migration-notice").getAttribute("data-cohort")).toBe(
+      "trial",
+    );
     expect(screen.getByText("Your account moved to Ripple V2")).toBeTruthy();
   });
 
-  it("points See plans at the real pricing route", () => {
-    render(
-      <V1MigrationNoticePanel
-        user={{ migratedFromV1At: MIGRATED, v1NoticeDismissedAt: null }}
-      />,
+  it("renders the payer deck for a migrated user who was never granted a trial", () => {
+    render(<V1MigrationNoticePanel user={payerUser()} />);
+    expect(screen.getByTestId("v1-migration-notice").getAttribute("data-cohort")).toBe(
+      "payer",
     );
+    expect(
+      screen.getByText(
+        "We rebuilt Ripple. Your account moved automatically. Your subscription and your price are unchanged. Nothing about your plan moved.",
+      ),
+    ).toBeTruthy();
+  });
+
+  it("points See plans at the real pricing route", () => {
+    render(<V1MigrationNoticePanel user={trialUser()} />);
     const link = screen
       .getByTestId("v1-migration-notice-see-plans")
       .closest("a");
@@ -64,7 +95,7 @@ describe("V1MigrationNoticePanel · non-legacy user", () => {
   it("renders nothing when migratedFromV1At is null", () => {
     const { container } = render(
       <V1MigrationNoticePanel
-        user={{ migratedFromV1At: null, v1NoticeDismissedAt: null }}
+        user={trialUser({ migratedFromV1At: null })}
       />,
     );
     expect(screen.queryByTestId("v1-migration-notice")).toBeNull();
@@ -83,7 +114,7 @@ describe("V1MigrationNoticePanel · already dismissed", () => {
   it("renders nothing when v1NoticeDismissedAt is set", () => {
     const { container } = render(
       <V1MigrationNoticePanel
-        user={{ migratedFromV1At: MIGRATED, v1NoticeDismissedAt: DISMISSED }}
+        user={trialUser({ v1NoticeDismissedAt: DISMISSED })}
       />,
     );
     expect(screen.queryByTestId("v1-migration-notice")).toBeNull();
@@ -108,6 +139,7 @@ describe("V1MigrationNotice · dismissal", () => {
         json: async () => ({
           migratedFromV1At: MIGRATED.toISOString(),
           v1NoticeDismissedAt: null,
+          creatorTrialGrantedAt: GRANTED.toISOString(),
         }),
       };
     });
@@ -145,6 +177,7 @@ describe("V1MigrationNotice · dismissal", () => {
         json: async () => ({
           migratedFromV1At: MIGRATED.toISOString(),
           v1NoticeDismissedAt: DISMISSED.toISOString(),
+          creatorTrialGrantedAt: GRANTED.toISOString(),
         }),
       })),
     );
@@ -162,6 +195,7 @@ describe("V1MigrationNotice · dismissal", () => {
         json: async () => ({
           migratedFromV1At: null,
           v1NoticeDismissedAt: null,
+          creatorTrialGrantedAt: null,
         }),
       })),
     );
@@ -173,25 +207,22 @@ describe("V1MigrationNotice · dismissal", () => {
 
 // ─── (7) COPY HONESTY, ON SCREEN ───────────────────────────────────────────
 
-describe("V1 migration notice copy honesty", () => {
+describe("V1 migration notice copy honesty · trial cohort", () => {
   function renderNotice() {
-    return render(
-      <V1MigrationNoticePanel
-        user={{ migratedFromV1At: MIGRATED, v1NoticeDismissedAt: null }}
-      />,
-    ).container.textContent!;
+    return render(<V1MigrationNoticePanel user={trialUser()} />)
+      .container.textContent!;
   }
 
-  it("names the losses on screen", () => {
+  it("names the remaining true loss on screen", () => {
     const text = renderNotice();
     expect(text).toContain("What you lost");
     expect(text).toContain(
-      "The editing tools you had are no longer part of your plan.",
-    );
-    expect(text).toContain("Refreshes are gone.");
-    expect(text).toContain(
       "Credits are now Pro and Max only. On your current plan you cannot hold or spend credits.",
     );
+    expect(text).not.toContain(
+      "The editing tools you had are no longer part of your plan.",
+    );
+    expect(text).not.toContain("Refreshes are gone.");
   });
 
   it("still names the gains", () => {
@@ -220,6 +251,37 @@ describe("V1 migration notice copy honesty", () => {
     expect(text).toContain("Pro: $149 per month, or $1,428 per year.");
     expect(text).toContain("Max: $349 per month, or $3,108 per year.");
     expect(text).toContain("Credits come with Pro and Max only.");
+  });
+
+  it("uses no em dashes or en dashes on screen", () => {
+    expect(renderNotice()).not.toMatch(/[–—]/);
+  });
+});
+
+describe("V1 migration notice copy honesty · payer cohort", () => {
+  function renderNotice() {
+    return render(<V1MigrationNoticePanel user={payerUser()} />)
+      .container.textContent!;
+  }
+
+  it("is a reassurance, not a loss notice", () => {
+    const text = renderNotice();
+    expect(text).toContain("Your subscription and your price are unchanged.");
+    expect(text).toContain("Nothing about your plan moved.");
+    expect(text).toContain("Your paid subscription, at the price you already pay.");
+    expect(text).toContain("What changed around you");
+    expect(text).not.toContain("What you lost");
+    expect(text).not.toContain("What you have now");
+    expect(text).not.toContain("A trial of 5 videos");
+    expect(text).not.toContain("Every Lite feature, at no extra charge for now.");
+  });
+
+  it("still quotes the plan lineup", () => {
+    const text = renderNotice();
+    expect(text).toContain("Lite: $49 per month, or $528 per year.");
+    expect(text).toContain(
+      "These are the plans if you ever want to move. Your current plan and price stay as they are.",
+    );
   });
 
   it("uses no em dashes or en dashes on screen", () => {

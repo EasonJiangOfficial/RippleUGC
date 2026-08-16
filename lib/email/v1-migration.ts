@@ -2,11 +2,11 @@
  * The V1 → V2 migration email: the same explanation as the in-app notice, for
  * the users who will not come back to the app until something tells them to.
  *
- * ⚠️ ONE COPY DECK, TWO SURFACES. Every string is read from `V1_MIGRATION_COPY`
- * (lib/plan/v1-migration-notice.ts), which the in-app notice renders from too.
- * Same honesty, same order, same numbers, by construction rather than by
- * discipline. `__tests__/v1-migration-comms.test.ts` asserts the losses appear
- * in the RENDERED HTML of this email, so softening it fails the suite.
+ * ⚠️ TWO COHORTS, TWO DECKS, TWO SURFACES. Every string is read from
+ * `v1MigrationCopyFor(user)` (lib/plan/v1-migration-notice.ts), which the
+ * in-app notice renders from too. Trial users get the loss-and-trial deck.
+ * Paying legacy users get the reassurance deck. Same honesty, same order, same
+ * numbers, by construction rather than by discipline.
  *
  * ⚠️ NO SECOND MAILER. Built with the shared `lib/email/brand.ts` helpers and
  * queued through `enqueueEmail` (lib/email/outbox.ts) like every other template
@@ -27,10 +27,10 @@ import {
 import { escapeHtml } from "./video-card";
 import { enqueueEmail, type EnqueueEmailResult } from "./outbox";
 import {
-  V1_MIGRATION_COPY,
   V1_MIGRATION_PLANS_HREF,
   formatV1MigrationPlanLine,
-  isMigratedFromV1,
+  v1MigrationCopyFor,
+  type V1MigrationCopyDeck,
   type V1MigrationNoticeUser,
 } from "@/lib/plan/v1-migration-notice";
 
@@ -69,35 +69,44 @@ export interface V1MigrationEmail {
  * a one-shot announcement deduped by `messageKey`, not a recurring nag, so the
  * dismissal has nothing to suppress.
  */
-export function buildV1MigrationEmail(
-  user: V1MigrationNoticeUser,
-): V1MigrationEmail | null {
-  if (!isMigratedFromV1(user)) return null;
+function optionalSection(
+  title: string | undefined,
+  lines: readonly string[] | undefined,
+): string {
+  if (!title || !lines || lines.length === 0) return "";
+  return section(title, lines);
+}
 
+function renderV1MigrationEmailBody(copy: V1MigrationCopyDeck): string {
   const plansUrl = `${APP_URL}${V1_MIGRATION_PLANS_HREF}`;
-
-  const html = emailShell(
+  return emailShell(
     [
       emailEyebrow(),
-      emailHeading(escapeHtml(V1_MIGRATION_COPY.heading)),
-      emailParagraph(escapeHtml(V1_MIGRATION_COPY.intro)),
-      // Losses FIRST, exactly as on screen. The order is the honesty.
-      section(V1_MIGRATION_COPY.lossesHeading, V1_MIGRATION_COPY.losses),
-      section(V1_MIGRATION_COPY.keepsHeading, V1_MIGRATION_COPY.keeps),
-      section(V1_MIGRATION_COPY.trialHeading, V1_MIGRATION_COPY.trial),
-      section(
-        V1_MIGRATION_COPY.plansHeading,
-        V1_MIGRATION_COPY.plans.map(formatV1MigrationPlanLine),
-      ),
-      emailParagraph(escapeHtml(V1_MIGRATION_COPY.plansFootnote)),
-      emailButton(plansUrl, escapeHtml(V1_MIGRATION_COPY.seePlansLabel)),
+      emailHeading(escapeHtml(copy.heading)),
+      emailParagraph(escapeHtml(copy.intro)),
+      // Optional sections stay absent (not blank) so a payer never sees
+      // "What you lost" or a trial they were never granted.
+      optionalSection(copy.lossesHeading, copy.losses),
+      optionalSection(copy.changedHeading, copy.changed),
+      section(copy.keepsHeading, copy.keeps),
+      optionalSection(copy.trialHeading, copy.trial),
+      section(copy.plansHeading, copy.plans.map(formatV1MigrationPlanLine)),
+      emailParagraph(escapeHtml(copy.plansFootnote)),
+      emailButton(plansUrl, escapeHtml(copy.seePlansLabel)),
       emailFootnote(
         "You are getting this because your Ripple account was moved to V2.",
       ),
     ].join(""),
   );
+}
 
-  return { subject: V1_MIGRATION_COPY.subject, html };
+export function buildV1MigrationEmail(
+  user: V1MigrationNoticeUser,
+): V1MigrationEmail | null {
+  const copy = v1MigrationCopyFor(user);
+  if (!copy) return null;
+
+  return { subject: copy.subject, html: renderV1MigrationEmailBody(copy) };
 }
 
 /**
