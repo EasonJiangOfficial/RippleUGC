@@ -6,7 +6,7 @@ import { Card } from "@/components/shadcn/card";
 import { Badge } from "@/components/ui/Badge";
 import { AffiliationTag } from "@/components/ui/AffiliationTag";
 import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
-import { Users, Building2, Users2, Trash2, LogIn, RotateCcw, Coins } from "lucide-react";
+import { Users, Building2, Users2, Trash2, LogIn, RotateCcw, Coins, MailCheck } from "lucide-react";
 import { useState } from "react";
 import type { AdminStats } from "./AdminUI";
 import { AdminUserCreditsPanel } from "./AdminUserCreditsPanel";
@@ -71,6 +71,48 @@ export default function AdminManageTab({
   /** Which creator's credit panel is open, if any. One at a time — an
    *  operator adjusting money should be looking at one account. */
   const [creditsUserId, setCreditsUserId] = useState<string | null>(null);
+
+  /**
+   * Mark an account's email verified by hand — THE support escape hatch.
+   * Login refuses an unverified account and /support needs a session they
+   * cannot get, so a verification mail lost to a spam folder used to be an
+   * unrecoverable account with no human able to help.
+   *
+   * Self-contained (own fetch, no prop drilling) like AdminUserCreditsPanel
+   * next to it: the parent page holds a dozen handlers already and this one
+   * needs nothing from it.
+   */
+  const [verifyingId, setVerifyingId] = useState<string | null>(null);
+  const handleVerifyEmail = async (id: string, who: string) => {
+    if (
+      !confirm(
+        `Mark ${who}'s email as VERIFIED?\n\nOnly do this once you have confirmed they own the address (support ticket, reply from the address, etc.). It lets them sign in immediately.`,
+      )
+    )
+      return;
+    setVerifyingId(id);
+    try {
+      const res = await fetch("/api/admin/users", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ userId: id, action: "verify-email" }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        alert(data.error ?? "Failed to verify email");
+        return;
+      }
+      alert(
+        data.alreadyVerified
+          ? "That email was already verified — nothing changed."
+          : "Email marked verified. They can sign in now.",
+      );
+    } catch {
+      alert("Failed to verify email");
+    } finally {
+      setVerifyingId(null);
+    }
+  };
 
   return (
     <motion.div
@@ -341,6 +383,20 @@ export default function AdminManageTab({
                 >
                   {loginAsId === u.id ? <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={12} /> : <LogIn className="w-3 h-3" />}
                   Log in as
+                </button>
+                <button
+                  onClick={() => handleVerifyEmail(u.id, u.name || u.email)}
+                  disabled={verifyingId === u.id}
+                  title="Mark this account's email verified by hand (support escape hatch for a verification email lost to spam). Confirm they own the address first."
+                  data-testid={`admin-verify-email-${u.id}`}
+                  className="flex items-center gap-1 px-2.5 py-1 rounded-lg text-[var(--color-primary)] hover:bg-[color-mix(in_srgb,var(--color-primary)_10%,transparent)] text-xs font-medium transition-colors disabled:opacity-50"
+                >
+                  {verifyingId === u.id ? (
+                    <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={12} />
+                  ) : (
+                    <MailCheck className="w-3 h-3" />
+                  )}
+                  Verify email
                 </button>
                 <button
                   onClick={() => onRestoreTrial(u.id)}

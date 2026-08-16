@@ -1,7 +1,8 @@
 "use client";
 
-import { useState } from "react";
-import { useRouter } from "next/navigation";
+import { Suspense, useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
+import { safeInternalPath } from "@/lib/safe-redirect";
 import { Toggle } from "@/components/ui/Toggle";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { Check, Crown, Sparkles, ChevronLeft, X, Rocket } from "lucide-react";
@@ -14,6 +15,7 @@ import {
   vidsForPrice,
   formatPrice,
   ANNUAL_DISCOUNT_PERCENT_MAX,
+  SOLD_TIERS,
   type SoldTier,
 } from "@/lib/pricing-display";
 import { PlanEarningsBadge } from "@/components/pricing/PlanEarningsBadge";
@@ -31,29 +33,64 @@ function tierValue(f: PlanFeature, tier: SoldTier): string | null {
   return `${f.name}: ${v}`;
 }
 
-export default function PricingPage() {
+function PricingPageInner() {
   const router = useRouter();
+  const searchParams = useSearchParams();
   const [interval, setInterval] = useState<Interval>("yearly");
   const [loading, setLoading] = useState<Tier | null>(null);
+  const [checkoutError, setCheckoutError] = useState("");
+
+  /**
+   * The tier the visitor picked on a landing card, carried through signup
+   * (`/register?plan=lite` → verify → here). Validated against the real
+   * sold-tier list, so a junk param just highlights nothing. Purely visual —
+   * it preselects a card, it grants nothing.
+   */
+  const highlightedTier = (() => {
+    const raw = (searchParams?.get("plan") ?? "").trim().toLowerCase();
+    return (SOLD_TIERS as readonly string[]).includes(raw)
+      ? (raw as SoldTier)
+      : null;
+  })();
 
   const handleUpgrade = async (tier: Tier) => {
     setLoading(tier);
+    setCheckoutError("");
     try {
       const res = await fetch("/api/stripe/checkout", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ tier, interval }),
       });
+
+      // S4 — /pricing is in the sitemap and ungated, so search traffic lands
+      // here logged OUT and the first click used to be a native
+      // alert("Unauthorized") with nowhere to go. Send them to sign in and
+      // bring them straight back to the card they were buying.
+      //
+      // The callback is built and then RUN THROUGH safeInternalPath, which
+      // returns a relative in-app path or the fallback — never an absolute URL.
+      // An absolute callback is what got this domain flagged by Safe Browsing
+      // once already.
+      if (res.status === 401) {
+        const back = safeInternalPath(
+          `/pricing?plan=${tier.toLowerCase()}&interval=${interval}`,
+          "/pricing",
+        );
+        router.push(`/login?callbackUrl=${encodeURIComponent(back)}`);
+        return;
+      }
+
       const data = await res.json();
       if (data.url) {
         window.location.href = data.url;
       } else if (data.error === "Already subscribed") {
         router.push("/dashboard");
       } else {
-        alert(data.error || "Could not start checkout");
+        setCheckoutError(data.error || "Could not start checkout");
       }
     } catch {
-      alert("Could not start checkout");
+      setCheckoutError("Could not start checkout");
     } finally {
       setLoading(null);
     }
@@ -132,6 +169,17 @@ export default function PricingPage() {
           </p>
         </div>
 
+        {/* Checkout failure, in the page — was a native alert(). */}
+        {checkoutError && (
+          <p
+            role="alert"
+            data-testid="pricing-checkout-error"
+            className="mx-auto mb-6 max-w-lg border border-[var(--color-danger)] bg-[color-mix(in_srgb,var(--color-danger)_8%,transparent)] p-3 text-center text-body-sm text-[var(--color-danger)]"
+          >
+            {checkoutError}
+          </p>
+        )}
+
         {/* Billing toggle */}
         <div className="flex items-center justify-center gap-3 mb-8">
           <span
@@ -168,11 +216,17 @@ export default function PricingPage() {
             const BadgeIcon = c.badgeIcon;
             const monthly =
               interval === "yearly" ? price.yearlyMonthly : price.monthly;
+            // The card the visitor actually chose on the landing page wins the
+            // frame — otherwise "Choose Lite" lands on a page where Pro is the
+            // one wearing the selected border, which is the same lie in a
+            // different place.
+            const chosen = highlightedTier === c.key;
             return (
               <div
                 key={c.tier}
+                data-testid={chosen ? "pricing-card-chosen" : undefined}
                 className={`relative flex flex-col bg-[var(--surface)] p-7 ${
-                  c.highlighted
+                  chosen || (c.highlighted && !highlightedTier)
                     ? "border-2 border-[var(--color-primary)]"
                     : "border border-[var(--hairline)]"
                 }`}
@@ -308,5 +362,15 @@ export default function PricingPage() {
         </p>
       </div>
     </div>
+  );
+}
+
+export default function PricingPage() {
+  // useSearchParams() needs a Suspense boundary to keep the route statically
+  // renderable (Next App Router).
+  return (
+    <Suspense fallback={null}>
+      <PricingPageInner />
+    </Suspense>
   );
 }

@@ -55,6 +55,20 @@ describe("startTwoFactor", () => {
     expect(await startTwoFactor("a@b.com", "pw")).toEqual({
       kind: "error",
       message: "Invalid email or password",
+      // A 401 is a bad credential, NOT an unverified email — the login form
+      // must not offer "resend your verification code" for a wrong password.
+      unverified: false,
+    });
+  });
+
+  it("flags the 403 unverified-email refusal, so login can offer a way out", async () => {
+    fetchMock.mockResolvedValue(
+      jsonResponse(403, { error: "Please verify your email before signing in." }),
+    );
+    expect(await startTwoFactor("a@b.com", "pw")).toEqual({
+      kind: "error",
+      message: "Please verify your email before signing in.",
+      unverified: true,
     });
   });
 

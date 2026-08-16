@@ -20,6 +20,10 @@ import { Input } from "@/components/ui/Input";
 import { motion, AnimatePresence } from "framer-motion";
 import { stashPendingInviteToken } from "@/lib/invites/pending-invite-storage";
 import { safeInternalPath } from "@/lib/safe-redirect";
+import { SOLD_TIERS } from "@/lib/pricing-display";
+
+/** Mirrors the server's `min(8)` so the ordinary case never round-trips. */
+const MIN_PASSWORD_LENGTH = 8;
 
 /**
  * Creator sign-up, on the shared V2.1 auth chrome (AuthShell + AuthCard +
@@ -70,6 +74,19 @@ export default function RegisterPage() {
   const searchParams = useSearchParams();
   const isEditorArrival =
     searchParams?.get("callbackUrl") === "/become-editor";
+
+  // S3 — the tier the visitor clicked on a pricing card ("Choose Lite").
+  // Read raw here purely to SHOW it and to post it; the value that actually
+  // drives routing is the one the SERVER validated and echoed back
+  // (`selectedTier` below). A query param is never trusted on its own.
+  const requestedTier = (searchParams?.get("plan") ?? "").trim().toLowerCase();
+  // "lite" → "Lite" — matches the landing card names exactly, so no map.
+  const requestedTierLabel = (SOLD_TIERS as readonly string[]).includes(
+    requestedTier,
+  )
+    ? requestedTier.charAt(0).toUpperCase() + requestedTier.slice(1)
+    : null;
+  const [selectedTier, setSelectedTier] = useState<string | null>(null);
   const [error, setError] = useState("");
   const [emailTaken, setEmailTaken] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
@@ -106,17 +123,29 @@ export default function RegisterPage() {
       return;
     }
 
+    // S1 — a password under 8 chars is the ORDINARY path, not an edge case.
+    // Catch it here so the common mistake never round-trips to the server (the
+    // server still rejects it; this is the fast, quiet half).
+    if (password.length < MIN_PASSWORD_LENGTH) {
+      setError(`Password must be at least ${MIN_PASSWORD_LENGTH} characters`);
+      setIsLoading(false);
+      return;
+    }
+
     try {
       const res = await fetch("/api/auth/register", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name, email, password, role }),
+        // `plan` is the raw query param; the server validates it against the
+        // real sold-tier list and hands back what it accepted.
+        body: JSON.stringify({ name, email, password, role, plan: requestedTier || undefined }),
       });
 
       const data = await res.json();
       if (res.status === 409) { setEmailTaken(true); return; }
       if (!res.ok) throw new Error(data.error || "Registration failed");
 
+      setSelectedTier(typeof data.plan === "string" ? data.plan : null);
       setStep("verify");
     } catch (err: any) {
       setError(err.message || "An unexpected error occurred");
@@ -191,7 +220,16 @@ export default function RegisterPage() {
         password,
       });
 
-      if (result?.error) throw new Error("Sign in failed after verification");
+      if (result?.error) {
+        // The account IS verified now — only the auto sign-in failed. That
+        // happens when the password typed here is not the one on the account
+        // (see the re-register note in the register route: an unverified row's
+        // passwordHash is deliberately never overwritten). Sending them back to
+        // a form that now 409s is the "bricked account" defect; send them to
+        // sign-in, where "Forgot password?" is one click away.
+        router.push("/login?verified=1");
+        return;
+      }
 
       // Honor an internal ?callbackUrl=... (e.g. returning to an /invite/[code]
       // landing page) for creators; brands always head to brand onboarding.
@@ -201,7 +239,13 @@ export default function RegisterPage() {
           : null;
       // Open-redirect guarded by safeInternalPath (same-origin in-app path only).
       const safeCb = safeInternalPath(cb, "");
-      router.push(safeCb || "/dashboard");
+      // S3 — honour the pricing card that was clicked. The trial is full Max
+      // for everyone (nothing was granted), so the tier is a DESTINATION: land
+      // on its checkout surface with the card preselected. An explicit
+      // callbackUrl still wins; a plain /register signup still goes to
+      // /dashboard exactly as before.
+      const tierTarget = selectedTier ? `/pricing?plan=${selectedTier}` : "";
+      router.push(safeCb || tierTarget || "/dashboard");
     } catch (err: any) {
       setError(err.message || "An unexpected error occurred");
     } finally {
@@ -226,7 +270,9 @@ export default function RegisterPage() {
               description={
                 isEditorArrival
                   ? "One account, then apply for editor access on the next step"
-                  : "Start automating your social drops today"
+                  : requestedTierLabel
+                    ? `${requestedTierLabel} it is. Your first 5 videos are free on full Max, then you pick ${requestedTierLabel}`
+                    : "Start automating your social drops today"
               }
             />
 
@@ -265,7 +311,16 @@ export default function RegisterPage() {
                     // the fixed /dashboard target would strand them on the
                     // creator surface with their application never made.
                     await signIn("google", {
-                      callbackUrl: isEditorArrival ? "/become-editor" : "/dashboard",
+                      // Editor arrivals stay on the apply step. A pricing-card
+                      // click carries the validated sold-tier as a DESTINATION
+                      // (the trial is still Max for everyone — nothing is
+                      // granted here). A bare /register still lands on
+                      // /dashboard, matching the email path.
+                      callbackUrl: isEditorArrival
+                        ? "/become-editor"
+                        : requestedTierLabel
+                          ? `/pricing?plan=${requestedTier}`
+                          : "/dashboard",
                     });
                   } catch {
                     setError("Failed to start Google sign-up");
@@ -339,17 +394,30 @@ export default function RegisterPage() {
                   onChange={(e) => setEmail(e.target.value)}
                   required
                 />
-                <Input
-                  label="Password"
-                  className="h-11"
-                  type="password"
-                  revealable
-                  placeholder="••••••••"
-                  autoComplete="new-password"
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  required
-                />
+                <div>
+                  <Input
+                    label="Password"
+                    className="h-11"
+                    type="password"
+                    revealable
+                    placeholder="••••••••"
+                    autoComplete="new-password"
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    required
+                    // Native constraint validation does the work for free —
+                    // the browser blocks submit and explains why, before any
+                    // JS or network hop.
+                    minLength={MIN_PASSWORD_LENGTH}
+                    aria-describedby="password-requirement"
+                  />
+                  <p
+                    id="password-requirement"
+                    className="mt-2 text-body-sm text-themed-dim"
+                  >
+                    At least {MIN_PASSWORD_LENGTH} characters.
+                  </p>
+                </div>
 
                 <Button
                   type="submit"
@@ -427,6 +495,18 @@ export default function RegisterPage() {
                   >
                     Go back
                   </button>
+                </p>
+                {/* S2 — this step used to be pure `useState`, so closing the
+                    tab lost it with no URL to return to. It is now also a real
+                    page; say so, so the tab is not the only copy. */}
+                <p>
+                  Closed this tab?{" "}
+                  <Link
+                    href={`/verify-email?email=${encodeURIComponent(email)}`}
+                    className={AUTH_LINK_CLASS}
+                  >
+                    Finish verifying here
+                  </Link>
                 </p>
               </div>
             </AuthCard>

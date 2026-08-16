@@ -2752,7 +2752,7 @@ export default function LandingPage() {
 
               <div className="mt-auto pt-6">
                 <Link
-                  href="/register"
+                  href={`/register?plan=${card.key}`}
                   className={`block py-3.5 text-center text-sm font-semibold transition-colors duration-state ease-state ${card.featured ? "bg-[var(--accent-fill)] text-white hover:bg-[var(--color-primary-hover)]" : "border border-[var(--border-strong)] text-themed hover:bg-[var(--surface-hover)]"}`}
                 >
                   Choose {card.name}
