@@ -695,7 +695,7 @@ describe("getCostsPerUser — org affiliation", () => {
 
   it("the filter menus list every org in the UNFILTERED set, even while a filter is applied", async () => {
     seedThreeCreatorsWithDistinctCosts();
-    mocks.prisma.brandMembership.findMany.mockResolvedValueOnce([
+    mocks.prisma.brandMembership.findMany.mockResolvedValue([
       membership("u-a", "Zenith Guild", "COMMUNITY"),
       membership("u-b", "Apex Creators", "COMMUNITY"),
       membership("u-b", "Lumen Skincare", "BRAND"),
@@ -713,7 +713,7 @@ describe("getCostsPerUser — community / brand filtering", () => {
     // u-c is LAST in the default cost-desc order. With limit:1, a "slice then
     // filter" implementation would return nothing.
     seedThreeCreatorsWithDistinctCosts();
-    mocks.prisma.brandMembership.findMany.mockResolvedValueOnce([
+    mocks.prisma.brandMembership.findMany.mockResolvedValue([
       membership("u-c", "Apex Creators"),
     ]);
     const result = await getCostsPerUser({
@@ -725,7 +725,7 @@ describe("getCostsPerUser — community / brand filtering", () => {
 
   it("the selection subtotal sums every matching user's cost and MRR, not just the page", async () => {
     seedThreeCreatorsWithDistinctCosts();
-    mocks.prisma.brandMembership.findMany.mockResolvedValueOnce([
+    mocks.prisma.brandMembership.findMany.mockResolvedValue([
       membership("u-a", "Apex Creators"),
       membership("u-b", "Apex Creators"),
     ]);
@@ -740,7 +740,7 @@ describe("getCostsPerUser — community / brand filtering", () => {
 
   it("brand and community filters intersect", async () => {
     seedThreeCreatorsWithDistinctCosts();
-    mocks.prisma.brandMembership.findMany.mockResolvedValueOnce([
+    mocks.prisma.brandMembership.findMany.mockResolvedValue([
       membership("u-a", "Apex Creators", "COMMUNITY"),
       membership("u-a", "Lumen Skincare", "BRAND"),
       membership("u-b", "Apex Creators", "COMMUNITY"),
@@ -766,7 +766,7 @@ describe("getCostsPerUser — community / brand filtering", () => {
     // The PFM $50 flat-fee line describes the whole platform; narrowing the
     // table to one org must not make it look like the fee got cheaper.
     seedThreeCreatorsWithDistinctCosts();
-    mocks.prisma.brandMembership.findMany.mockResolvedValueOnce([
+    mocks.prisma.brandMembership.findMany.mockResolvedValue([
       membership("u-c", "Apex Creators"),
     ]);
     const result = await getCostsPerUser({
@@ -774,5 +774,59 @@ describe("getCostsPerUser — community / brand filtering", () => {
     });
     expect(result.byCategory.pfmCents + result.unallocatedCents).toBe(5000);
     expect(result.selectionCostCents).toBeLessThan(result.totalsCents);
+  });
+
+  it("a community filter includes zero-activity roster members, not just users with cost activity", async () => {
+    // The 35-student bug: activity-only union + in-memory org filter dropped
+    // every member who posted/used/paid nothing in the selected month.
+    seedThreeCreatorsWithDistinctCosts();
+    mocks.prisma.user.findMany.mockResolvedValueOnce([
+      {
+        id: "u-quiet",
+        name: "Quiet Student",
+        email: "quiet@x.com",
+        plan: "FREE",
+        ...CANDIDATE_SELECT_FIELDS,
+        lastActiveDate: null,
+      },
+    ]);
+    mocks.prisma.brandMembership.findMany.mockResolvedValue([
+      membership("u-a", "Apex Creators"),
+      membership("u-quiet", "Apex Creators"),
+    ]);
+    const result = await getCostsPerUser({
+      month: CURRENT_MONTH, page: 1, limit: 20, community: "Apex Creators",
+    });
+    expect(result.rows.map((r) => r.userId).sort()).toEqual(["u-a", "u-quiet"]);
+    expect(result.totalUsers).toBe(2);
+    const quiet = result.rows.find((r) => r.userId === "u-quiet")!;
+    expect(quiet.communities).toEqual(["Apex Creators"]);
+    expect(quiet.estCostCents).toBe(0);
+    expect(quiet.currentMrrCents).toBe(0);
+    expect(quiet.posts.qty).toBe(0);
+  });
+
+  it("paginates the full roster honestly when it is larger than the page", async () => {
+    seedThreeCreatorsWithDistinctCosts();
+    mocks.prisma.user.findMany.mockResolvedValueOnce([
+      {
+        id: "u-quiet",
+        name: "Quiet Student",
+        email: "quiet@x.com",
+        plan: "FREE",
+        ...CANDIDATE_SELECT_FIELDS,
+        lastActiveDate: null,
+      },
+    ]);
+    mocks.prisma.brandMembership.findMany.mockResolvedValue([
+      membership("u-a", "Apex Creators"),
+      membership("u-quiet", "Apex Creators"),
+    ]);
+    const page1 = await getCostsPerUser({
+      month: CURRENT_MONTH, page: 1, limit: 1, community: "Apex Creators",
+    });
+    expect(page1.rows).toHaveLength(1);
+    expect(page1.totalUsers).toBe(2);
+    expect(page1.limit).toBe(1);
   });
 });
