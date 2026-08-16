@@ -126,18 +126,23 @@ describe("every tab surface filters through the shared predicate", () => {
   // The four surfaces the old one-switch covered. Listed by PATH (they are
   // specific files, not a derivable set) but each is asserted to EXIST first,
   // so a rename turns this into a failure rather than a silent pass.
-  const SURFACES = [
+  const STUDENT_SURFACES = [
     "components/community/CommunityMemberTabs.tsx",
     "components/layout/CreatorProgramNav.tsx",
-    "components/community/CreatorMemberOpsCard.tsx",
   ];
+  const LEADER_SURFACES = ["components/community/CreatorMemberOpsCard.tsx"];
 
-  it.each(SURFACES)("%s calls isTodosAndWeeklyGoalsTabHidden", (file) => {
+  it.each(STUDENT_SURFACES)("%s calls visibleStudentNavTabs", (file) => {
     const abs = path.join(ROOT, file);
     expect(existsSync(abs), `${file} must exist`).toBe(true);
     const src = code(abs);
-    // The CALL, not merely the import — an unused leftover import must not
-    // satisfy this guard.
+    expect(src).toMatch(/visibleStudentNavTabs\s*\(/);
+  });
+
+  it.each(LEADER_SURFACES)("%s calls isTodosAndWeeklyGoalsTabHidden", (file) => {
+    const abs = path.join(ROOT, file);
+    expect(existsSync(abs), `${file} must exist`).toBe(true);
+    const src = code(abs);
     expect(src).toMatch(/isTodosAndWeeklyGoalsTabHidden\s*\(/);
   });
 
@@ -145,7 +150,7 @@ describe("every tab surface filters through the shared predicate", () => {
     // A surface that hardcoded `id === "todos" || id === "weekly-goals"` would
     // drift the moment the shared list changes. The literal ids may appear in
     // the tab TABLES themselves, so this only bans the comparison form.
-    for (const file of SURFACES) {
+    for (const file of [...STUDENT_SURFACES, ...LEADER_SURFACES]) {
       const src = code(path.join(ROOT, file));
       expect(src, file).not.toMatch(/===\s*["']weekly-goals["']\s*\|\|/);
     }

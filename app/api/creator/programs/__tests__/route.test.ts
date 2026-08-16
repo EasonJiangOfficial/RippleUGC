@@ -161,6 +161,8 @@ describe("GET /api/creator/programs — memberships (relation: MEMBER)", () => {
         // absent value, so both rows report true — which is also the requested
         // default ("by default it should be on").
         todosAndWeeklyGoalsEnabled: true,
+        showMemberDashboardRoadmap: true,
+        showMemberDashboardTodos: true,
         relation: "MEMBER",
       },
       {
@@ -171,6 +173,8 @@ describe("GET /api/creator/programs — memberships (relation: MEMBER)", () => {
         opportunitiesEnabled: true,
         courseEnabled: true,
         todosAndWeeklyGoalsEnabled: true,
+        showMemberDashboardRoadmap: true,
+        showMemberDashboardTodos: true,
         relation: "MEMBER",
       },
     ]);

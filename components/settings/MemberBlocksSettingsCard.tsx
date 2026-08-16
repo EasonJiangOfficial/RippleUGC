@@ -90,10 +90,12 @@ export function MemberBlocksSettingsCard({
   endpoint,
   inert = false,
   disabled = false,
+  embedded = false,
 }: {
   endpoint: string;
   inert?: boolean;
   disabled?: boolean;
+  embedded?: boolean;
 }) {
   const toast = useToast();
   const [hidden, setHidden] = useState<Set<MemberBlockKey>>(new Set());
@@ -145,14 +147,7 @@ export function MemberBlocksSettingsCard({
     }
   };
 
-  return (
-    <Card className="p-5">
-      <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
-        <LayoutGrid className="h-5 w-5 text-blue-500 dark:text-blue-400" />
-        <h2 className="text-base font-semibold text-themed">Member blocks</h2>
-        {disabled && <OwnerOnlyBadge className="ml-auto" />}
-      </div>
-
+  const body = (
       <div className="space-y-5">
         <p className="-mt-2 text-xs text-themed-dim">
           Choose which blocks your members see on the community page. Everything
@@ -217,6 +212,18 @@ export function MemberBlocksSettingsCard({
           </Button>
         </div>
       </div>
+  );
+
+  if (embedded) return body;
+
+  return (
+    <Card className="p-5">
+      <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
+        <LayoutGrid className="h-5 w-5 text-blue-500 dark:text-blue-400" />
+        <h2 className="text-base font-semibold text-themed">Member blocks</h2>
+        {disabled && <OwnerOnlyBadge className="ml-auto" />}
+      </div>
+      {body}
     </Card>
   );
 }

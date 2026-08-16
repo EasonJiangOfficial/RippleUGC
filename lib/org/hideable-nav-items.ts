@@ -16,11 +16,14 @@
  * effect server-side) — the direct URL still works, only the nav entry is
  * suppressed.
  *
- * "dashboard"/"creators"/"settings" are deliberately NEVER listed here (load-
- * bearing navigation) — see the NEVER-hideable note on
- * `filterOrgNavByFeatureFlags` for the hard guard. "roadmap"/"alerts"/
- * "opportunities" are also absent: those already have their own dedicated
- * MASTER toggle (Settings → Features) and must not be double-gated here.
+ * These lists are CREATOR / leader nav only. Member / student nav reads
+ * Member dashboard + Member blocks, never this list.
+ *
+ * "dashboard"/"creators" are deliberately NEVER listed here (load-bearing
+ * navigation). Settings is not a navbar row on the community nav (profile
+ * menu only), so it has no toggle. Roadmap / Alerts / Opportunities ARE
+ * listed for community: they are real creator nav rows. Features masters
+ * still take the feature out of effect; this list only hides the nav entry.
  */
 
 export interface HideableNavItem {
@@ -42,11 +45,17 @@ export const BRAND_HIDEABLE_NAV_ITEMS: HideableNavItem[] = [
   { key: "vas", label: "VAs" },
 ];
 
-/** Hideable items on the COMMUNITY org sidebar (components/layout/Sidebar.tsx
- *  `communityNavigation`). Order matches the nav's own top-to-bottom order. */
+/**
+ * Hideable items on the COMMUNITY org sidebar. Order matches
+ * `communityNavigation` (skipping always-visible Dashboard + Creators).
+ * Editors / VAs stay because those links are real rows on this nav.
+ */
 export const COMMUNITY_HIDEABLE_NAV_ITEMS: HideableNavItem[] = [
+  { key: "opportunities", label: "Opportunities" },
   { key: "course", label: "Course" },
   { key: "resources", label: "Resources" },
+  { key: "roadmap", label: "Roadmap" },
+  { key: "alerts", label: "Alerts" },
   { key: "leaderboard", label: "Leaderboard" },
   { key: "team", label: "Team" },
   { key: "editors", label: "Editors" },

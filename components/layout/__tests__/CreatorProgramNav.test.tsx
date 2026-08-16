@@ -160,9 +160,10 @@ describe("CreatorProgramNav · community programs", () => {
       screen.getByRole("link", { name: /resources/i }).getAttribute("href"),
     ).toBe("/community-view/community-1?tab=resources");
     expect(screen.queryByRole("link", { name: /members/i })).toBeNull();
-    expect(screen.queryByRole("link", { name: /roadmap/i })).toBeNull();
-    expect(screen.queryByRole("link", { name: /to-dos/i })).toBeNull();
-    expect(screen.queryByRole("link", { name: /weekly goals/i })).toBeNull();
+    expect(screen.getByRole("link", { name: /roadmap/i })).toBeTruthy();
+    expect(screen.getByRole("link", { name: /to-dos/i })).toBeTruthy();
+    expect(screen.getByRole("link", { name: /weekly goals/i })).toBeTruthy();
+    expect(screen.getByRole("link", { name: /dashboard/i })).toBeTruthy();
   });
 
   it("omits BOTH the To-Dos and Weekly Goals tabs when the org's todosAndWeeklyGoalsEnabled master toggle is off", async () => {
@@ -184,7 +185,7 @@ describe("CreatorProgramNav · community programs", () => {
     );
     expect(screen.queryByRole("link", { name: /to-dos/i })).toBeNull();
     expect(screen.queryByRole("link", { name: /weekly goals/i })).toBeNull();
-    expect(screen.queryByRole("link", { name: /roadmap/i })).toBeNull();
+    expect(screen.getByRole("link", { name: /roadmap/i })).toBeTruthy();
     expect(screen.getByRole("link", { name: /course/i })).toBeTruthy();
   });
 
@@ -239,7 +240,7 @@ describe("CreatorProgramNav · community programs", () => {
     // pointing `?tab=course` at a tab bar that no longer has it.
     expect(screen.queryByRole("link", { name: /course/i })).toBeNull();
     expect(screen.getByRole("link", { name: /resources/i })).toBeTruthy();
-    expect(screen.queryByRole("link", { name: /roadmap/i })).toBeNull();
+    expect(screen.getByRole("link", { name: /roadmap/i })).toBeTruthy();
   });
 
   it("courseEnabled ABSENT (older payload) keeps the Course tab — fail open", async () => {

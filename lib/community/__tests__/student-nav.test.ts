@@ -13,35 +13,55 @@ import {
 } from "@/lib/community/student-nav";
 
 describe("student nav allowlist", () => {
-  it("is exactly Course, Opportunities, Resources", () => {
+  it("always includes Dashboard plus the gated member tabs", () => {
     expect([...STUDENT_NAV_TAB_IDS]).toEqual([
+      "dashboard",
       "course",
+      "roadmap",
       "opportunities",
+      "todos",
+      "weekly-goals",
       "resources",
     ]);
   });
 
-  it("hides Members, Roadmap, To-Dos, Weekly Goals", () => {
-    expect([...HIDDEN_STUDENT_NAV_TAB_IDS]).toEqual([
-      "members",
+  it("hides only the retired Members roster tab", () => {
+    expect([...HIDDEN_STUDENT_NAV_TAB_IDS]).toEqual(["members"]);
+    expect(isStudentNavTab("members")).toBe(false);
+    expect(isHiddenStudentNavTab("members")).toBe(true);
+    expect(isStudentNavTab("dashboard")).toBe(true);
+    expect(isStudentNavTab("roadmap")).toBe(true);
+  });
+
+  it("Dashboard stays when every member block / course / opportunities flag is off", () => {
+    expect(
+      visibleStudentNavTabs({
+        courseEnabled: false,
+        opportunitiesEnabled: false,
+        roadmapEnabled: false,
+        todosAndWeeklyGoalsEnabled: false,
+        showMemberDashboardRoadmap: false,
+        showMemberDashboardTodos: false,
+      }),
+    ).toEqual(["dashboard", "resources"]);
+  });
+
+  it("Member dashboard flags hide Roadmap / To-Dos; creator Sidebar Items are not read", () => {
+    expect(visibleStudentNavTabs({})).toEqual([
+      "dashboard",
+      "course",
       "roadmap",
       "todos",
       "weekly-goals",
+      "resources",
     ]);
-    for (const id of HIDDEN_STUDENT_NAV_TAB_IDS) {
-      expect(isStudentNavTab(id)).toBe(false);
-      expect(isHiddenStudentNavTab(id)).toBe(true);
-    }
-  });
-
-  it("Course fail-open, Opportunities fail-closed, Resources always on", () => {
-    expect(visibleStudentNavTabs({})).toEqual(["course", "resources"]);
     expect(
-      visibleStudentNavTabs({ courseEnabled: false, opportunitiesEnabled: true }),
-    ).toEqual(["opportunities", "resources"]);
-    expect(
-      visibleStudentNavTabs({ courseEnabled: true, opportunitiesEnabled: true }),
-    ).toEqual(["course", "opportunities", "resources"]);
+      visibleStudentNavTabs({
+        showMemberDashboardRoadmap: false,
+        showMemberDashboardTodos: false,
+        opportunitiesEnabled: true,
+      }),
+    ).toEqual(["dashboard", "course", "opportunities", "resources"]);
   });
 
   it("is client-safe — the shared module imports nothing", () => {
