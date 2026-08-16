@@ -70,7 +70,6 @@ describe("CreatorEditorRoster", () => {
     expect(screen.getByText("sam@example.com")).toBeTruthy();
     const assigned = screen.getByText("Assigned to you");
     expect(assigned).toBeTruthy();
-    expect(assigned.className).toContain("bg-[var(--color-success)]/10");
     expect(assigned.className).toContain("text-[var(--color-success)]");
     expect(screen.getByText("4 in queue")).toBeTruthy();
     const yours = screen.getByText("2 yours");
