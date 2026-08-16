@@ -400,12 +400,11 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
     }
 
     // ── The premium quote, RE-PROVEN SERVER-SIDE ───────────────────────────
-    // Campaign-stamped rows (Unit 4) AND an explicit premiumRail mark (epic
-    // rail gate). The mark on a NORMAL / missing campaign must still 400
-    // PREMIUM_REQUIRES_BOOSTED_CAMPAIGN rather than silently downgrade.
+    // Count from the CAMPAIGN, not the request toggle — same as POST /api/posts.
+    // A leftover premiumRail:true on a NORMAL / missing campaign is ignored.
     const premiumCount = items.filter((i) => {
       const id = resolveRowDeal(i.campaignId, campaignId);
-      return i.premiumRail === true || Boolean(id && campaignBoostedById.get(id));
+      return Boolean(id && campaignBoostedById.get(id));
     }).length;
     const editCount = items.filter((i) => i.autoEdit === true).length;
 
