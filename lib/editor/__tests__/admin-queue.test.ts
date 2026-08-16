@@ -37,7 +37,12 @@ vi.mock("@/lib/alerts/editor-releases", () => ({
   alertEditorRevisionEscalated: vi.fn(async () => undefined),
 }));
 
-import { claimEditRequest, createEditRequest, escalateEditRequestByEditor } from "@/lib/editor/requests";
+import {
+  claimEditRequest,
+  createEditRequest,
+  escalateEditRequestByEditor,
+  releaseEditRequestByEditor,
+} from "@/lib/editor/requests";
 import { EDITOR_FORFEIT_REASON } from "@/lib/editor/earnings";
 import {
   decideAdminEditEscalation,
@@ -141,6 +146,38 @@ describe("decideAdminEditEscalation", () => {
       (e) => e.editRequestId === editRequestId && e.editorUserId === OTHER,
     );
     expect(live?.status).toBe("RECORDED");
+  });
+
+  it("refuses keep and send-back after reassignment, and does not forfeit the new editor", async () => {
+    const { editRequestId, issueId } = await submitClaimEscalate();
+    const released = await releaseEditRequestByEditor(editRequestId, EDITOR, null, {
+      reasonCode: "TOO_BUSY",
+    });
+    expect(released.ok).toBe(true);
+    const reclaim = await claimEditRequest(editRequestId, OTHER, null);
+    expect(reclaim.ok).toBe(true);
+
+    const keep = await decideAdminEditEscalation({
+      issueId,
+      decision: "keep",
+      adminUserId: ADMIN,
+    });
+    expect(keep).toMatchObject({ ok: false, status: 409 });
+
+    const repool = await decideAdminEditEscalation({
+      issueId,
+      decision: "repool",
+      adminUserId: ADMIN,
+    });
+    expect(repool).toMatchObject({ ok: false, status: 409 });
+
+    expect(fake.editRequests.get(editRequestId)?.status).toBe("CLAIMED");
+    expect(fake.editRequests.get(editRequestId)?.editorUserId).toBe(OTHER);
+    const live = [...fake.editorEarnings.values()].find(
+      (e) => e.editRequestId === editRequestId && e.editorUserId === OTHER,
+    );
+    expect(live?.status).toBe("RECORDED");
+    expect(resolveAlertMock).not.toHaveBeenCalled();
   });
 
   it("refuses an unknown decision and a missing issue", async () => {

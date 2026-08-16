@@ -344,16 +344,34 @@ export type DecideAdminEditEscalationResult =
 async function loadEscalationIssue(issueId: string): Promise<{
   id: string;
   editRequestId: string;
+  actorUserId: string;
 } | null> {
   const rows = await prisma.editRequestIssue.findMany({
     where: {
       id: issueId,
       kind: EDIT_REQUEST_ISSUE_KIND.EDITOR_ESCALATION,
     },
-    select: { id: true, editRequestId: true },
+    select: { id: true, editRequestId: true, actorUserId: true },
     take: 1,
   });
   return rows[0] ?? null;
+}
+
+const STALE_ESCALATION_MESSAGE =
+  "This job has a different editor now, so this flag no longer applies.";
+
+function refuseIfEscalationReassigned(
+  actorUserId: string | null | undefined,
+  editorUserId: string | null | undefined,
+): DecideAdminEditEscalationResult | null {
+  if (actorUserId && editorUserId && actorUserId === editorUserId) {
+    return null;
+  }
+  return {
+    ok: false,
+    status: 409,
+    message: STALE_ESCALATION_MESSAGE,
+  };
 }
 
 async function closeEscalationAlert(
@@ -381,6 +399,15 @@ export async function keepAdminEditEscalation(
   if (!issue) {
     return { ok: false, status: 404, message: "Escalation not found." };
   }
+  const row = await prisma.editRequest.findFirst({
+    where: { id: issue.editRequestId },
+    select: { editorUserId: true },
+  });
+  if (!row) {
+    return { ok: false, status: 404, message: "Request not found." };
+  }
+  const stale = refuseIfEscalationReassigned(issue.actorUserId, row.editorUserId);
+  if (stale) return stale;
   await closeEscalationAlert(issue.editRequestId, adminUserId);
   return {
     ok: true,
@@ -435,6 +462,11 @@ export async function repoolAdminEditEscalation(
           "This job is no longer claimed, so there is nothing to take back.",
       };
     }
+    const stale = refuseIfEscalationReassigned(
+      issue.actorUserId,
+      row.editorUserId,
+    );
+    if (stale) return stale;
 
     const paidOut = await tx.editorEarning.findFirst({
       where: { editRequestId: issue.editRequestId, status: "PAID" },
@@ -453,7 +485,7 @@ export async function repoolAdminEditEscalation(
       where: {
         id: issue.editRequestId,
         status: EDIT_REQUEST_STATUS.CLAIMED,
-        editorUserId: row.editorUserId,
+        editorUserId: issue.actorUserId,
       },
       data: {
         status: EDIT_REQUEST_STATUS.AVAILABLE,

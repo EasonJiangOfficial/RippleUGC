@@ -25,7 +25,7 @@ const STATUS_OPTIONS: { value: StatusFilter; label: string }[] = [
 ];
 
 function personLabel(person: { name: string | null; email: string } | null): string {
-  if (!person) return "—";
+  if (!person) return "";
   return person.name || person.email;
 }
 
@@ -45,7 +45,7 @@ function statusLabel(status: string): string {
 }
 
 function formatWhen(iso: string | null): string {
-  if (!iso) return "—";
+  if (!iso) return "";
   return new Date(iso).toLocaleString();
 }
 
