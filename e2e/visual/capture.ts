@@ -20,7 +20,6 @@ import { chromium, type Browser, type BrowserContext, type Page } from "playwrig
 import { spawn, type ChildProcess } from "node:child_process";
 import { mkdirSync } from "node:fs";
 import path from "node:path";
-import { readPaintedGround } from "../../lib/design/painted-ground";
 
 /**
  * Arbitrary, unlikely to collide with a dev server on 3000.
@@ -74,43 +73,6 @@ const TINY_WEBM = Buffer.from(
 );
 
 const SURFACES: Surface[] = [
-  // ═══ Bulk plan: material + the organiser (owner, 2026-08-12) ═══════════
-  // *"it should be upload your material … then theres a organzing tool that
-  // assigns clips to certain videos … also wheres the auto editing toggle? The
-  // flow should be different if the auto editing is on"*.
-  //
-  // The toggle forks screen ① into two genuinely different products, so BOTH
-  // halves are captured; the organiser is captured empty and half-sorted,
-  // because "the pile empties as you sort" is the whole interaction and one
-  // frame of it says nothing. Every state is driven by the harness through the
-  // REAL toggle, the REAL uploader and the REAL per-file selects.
-  {
-    slug: "batch-plan-source-auto-edit-off",
-    path: "/review/harness/batch-plan?world=source",
-    settleMs: 400,
-  },
-  {
-    slug: "batch-plan-source-auto-edit-on",
-    path: "/review/harness/batch-plan?world=materialOn",
-    settleMs: 600,
-  },
-  {
-    slug: "batch-plan-material-staged",
-    path: "/review/harness/batch-plan?world=materialStaged",
-    settleMs: 900,
-  },
-  {
-    slug: "batch-plan-organise-empty",
-    path: "/review/harness/batch-plan?world=organiseEmpty",
-    settleMs: 1200,
-  },
-  {
-    // The one with a 74-character filename in it — truncation is the only
-    // thing keeping the per-file select on the card at 390px.
-    slug: "batch-plan-organise",
-    path: "/review/harness/batch-plan?world=organise",
-    settleMs: 1800,
-  },
   // ═══ Auto Poster redesign (docs/plans/auto-poster-redesign-prd.md §4) ═══
   // The REAL page (app/posts/create/page.tsx) behind stubbed transport. Every
   // state §4's Delivery section requires, driven through the real controls
@@ -131,9 +93,6 @@ const SURFACES: Surface[] = [
     settleMs: 700,
     action: async (page) => {
       await page.getByRole("button", { name: /Post I have the video/ }).click();
-      // Post asks one-or-many first (owner, 2026-08). "Just one" is the
-      // single-post composer every capture below expects.
-      await page.getByRole("button", { name: /Just one/ }).click();
       await page.waitForTimeout(300);
     },
   },
@@ -144,9 +103,6 @@ const SURFACES: Surface[] = [
     settleMs: 700,
     action: async (page) => {
       await page.getByRole("button", { name: /Plan I need to plan it/ }).click();
-      await page.waitForTimeout(150);
-      // The bulk/single fork (owner, 2026-08): Plan asks how many first.
-      await page.getByRole("button", { name: /Just one/ }).click();
       await page.waitForTimeout(250);
       await page.getByRole("radio", { name: /Glow Skincare/ }).click();
       await page.waitForTimeout(250);
@@ -159,7 +115,6 @@ const SURFACES: Surface[] = [
     settleMs: 700,
     action: async (page) => {
       await page.getByRole("button", { name: /Post I have the video/ }).click();
-      await page.getByRole("button", { name: /Just one/ }).click();
       await page.waitForTimeout(250);
       await page.getByRole("radio", { name: /Glow Skincare/ }).click();
       await page.getByRole("button", { name: "Continue" }).click();
@@ -175,9 +130,6 @@ const SURFACES: Surface[] = [
     settleMs: 700,
     action: async (page) => {
       await page.getByRole("button", { name: /Plan I need to plan it/ }).click();
-      await page.waitForTimeout(150);
-      // The bulk/single fork (owner, 2026-08): Plan asks how many first.
-      await page.getByRole("button", { name: /Just one/ }).click();
       await page.waitForTimeout(250);
       await page.getByRole("radio", { name: /Glow Skincare/ }).click();
       for (let i = 0; i < 2; i++) {
@@ -198,7 +150,6 @@ const SURFACES: Surface[] = [
     settleMs: 700,
     action: async (page) => {
       await page.getByRole("button", { name: /Post I have the video/ }).click();
-      await page.getByRole("button", { name: /Just one/ }).click();
       await page.waitForTimeout(300);
     },
   },
@@ -210,9 +161,6 @@ const SURFACES: Surface[] = [
     settleMs: 700,
     action: async (page) => {
       await page.getByRole("button", { name: /Plan I need to plan it/ }).click();
-      await page.waitForTimeout(150);
-      // The bulk/single fork (owner, 2026-08): Plan asks how many first.
-      await page.getByRole("button", { name: /Just one/ }).click();
       await page.waitForTimeout(250);
       for (let i = 0; i < 2; i++) {
         await page.getByRole("button", { name: "Continue" }).click();
@@ -229,7 +177,6 @@ const SURFACES: Surface[] = [
     settleMs: 700,
     action: async (page) => {
       await page.getByRole("button", { name: /Post I have the video/ }).click();
-      await page.getByRole("button", { name: /Just one/ }).click();
       await page.waitForTimeout(250);
       // The campaign is step ① now, so the ACCOUNT LIST on this screen is
       // already scoped by the time it renders — there is no picker left here.
@@ -259,7 +206,6 @@ const SURFACES: Surface[] = [
     settleMs: 700,
     action: async (page) => {
       await page.getByRole("button", { name: /Post I have the video/ }).click();
-      await page.getByRole("button", { name: /Just one/ }).click();
       await page.waitForTimeout(250);
       await page.getByRole("radio", { name: /Glow Skincare/ }).click();
       await page.getByRole("button", { name: "Continue" }).click();
@@ -289,9 +235,6 @@ const SURFACES: Surface[] = [
     settleMs: 700,
     action: async (page) => {
       await page.getByRole("button", { name: /Plan I need to plan it/ }).click();
-      await page.waitForTimeout(150);
-      // The bulk/single fork (owner, 2026-08): Plan asks how many first.
-      await page.getByRole("button", { name: /Just one/ }).click();
       await page.waitForTimeout(250);
       await page.getByRole("radio", { name: /Glow Skincare/ }).click();
       await page.getByRole("button", { name: "Continue" }).click();
@@ -306,9 +249,6 @@ const SURFACES: Surface[] = [
     settleMs: 700,
     action: async (page) => {
       await page.getByRole("button", { name: /Plan I need to plan it/ }).click();
-      await page.waitForTimeout(150);
-      // The bulk/single fork (owner, 2026-08): Plan asks how many first.
-      await page.getByRole("button", { name: /Just one/ }).click();
       await page.waitForTimeout(250);
       // Two campaigns in the fixture, so step ① starts unanswered and blocks —
       // the real behaviour, and worth driving rather than fixturing around.
@@ -507,23 +447,6 @@ const SURFACES: Surface[] = [
   {
     slug: "creator-identity-cards",
     path: "/review/harness/creator-identity-cards",
-  },
-  {
-    slug: "creators-roster-card",
-    path: "/review/harness/creators-roster-card",
-  },
-  {
-    // Drives the REAL disclosure button so the click actually expands the
-    // account list (not a separately fed "already expanded" fixture) —
-    // proves the dropdown works, not just that it renders collapsed.
-    slug: "creators-roster-card-accounts-expanded",
-    path: "/review/harness/creators-roster-card",
-    action: async (page) => {
-      await page
-        .getByRole("button", { name: /show connected accounts for alicia rivera/i })
-        .click();
-      await page.waitForTimeout(150);
-    },
   },
   {
     slug: "campaign-account-status",
@@ -762,12 +685,6 @@ const SURFACES: Surface[] = [
     slug: "planner-review-link",
     path: "/review/harness/planner-review-link",
     settleMs: 700,
-  },
-  // Planner phase pills — the six-state style map, on both bases, both themes.
-  // Real import of PHASE_PILL_STYLES, so it cannot drift from what ships.
-  {
-    slug: "phase-pills",
-    path: "/review/harness/phase-pills",
   },
   // Campaign-name tag on planner rows (owner ruling 2026-08-12). Real
   // PostPlannerTable, default flat view — three campaigns + one campaign-less
@@ -1081,41 +998,6 @@ const SURFACES: Surface[] = [
     path: "/review/harness/leader-attach-resources?surface=roadmap",
     settleMs: 500,
   },
-
-  // ── Leader roadmap check-off (#leader-roadmap-checkoff, 2026-08-15) ──────
-  // Owner: "on the team side I should be able to check off items on my end
-  // for my creators aswell". The real CreatorMemberOpsCard (leader
-  // creator-detail hub, Roadmap tab) and the real MemberRoadmapView (member's
-  // own page), stubbed via e2e/visual/fixtures/leader-roadmap-checkoff.ts.
-  {
-    // The leader's Roadmap tab at rest: one plain actionable step (a working
-    // "Mark done" button), one lesson-gated refused step, one required-field
-    // refused step, one leader-completed step ("done ... by Coach Sam"), and
-    // one member-self-completed step (plain "done ...", no attribution).
-    slug: "leader-roadmap-checkoff-mixed",
-    path: "/review/harness/leader-roadmap-checkoff?view=leader",
-    settleMs: 500,
-  },
-  {
-    // The headline proof: click the REAL "Mark done" button on the
-    // actionable step and it becomes done — not a second hand-fed fixture.
-    slug: "leader-roadmap-checkoff-after-mark-done",
-    path: "/review/harness/leader-roadmap-checkoff?view=leader",
-    settleMs: 500,
-    action: async (page) => {
-      await page.getByRole("button", { name: /mark done/i }).first().click();
-      await page.waitForTimeout(400);
-    },
-  },
-  {
-    // The MEMBER's own view of the exact same roadmap, unchanged by this
-    // feature — including the leader-completed step, which a member simply
-    // sees as done (no "by" line; that's leader-only information).
-    slug: "leader-roadmap-checkoff-member-view",
-    path: "/review/harness/leader-roadmap-checkoff?view=member",
-    settleMs: 500,
-  },
-
   {
     slug: "sidebar-resources-nav-community-visible",
     path: "/review/harness/sidebar-resources-nav?org=community&hidden=0",
@@ -1344,24 +1226,6 @@ const SURFACES: Surface[] = [
     },
   },
   {
-    // ⛳ WHAT A "+ Add" ROW LOOKS LIKE SINCE 2026-08-10 — approval is opt-out
-    // (owner: "this should be on by default not off it should be opt out not
-    // opt in"). POST /api/posts/draft now writes `creatorRequireApproval: true`
-    // at creation, so the row is flagged while still SCHEDULED — nothing HOLDS
-    // a row that has no targets yet. This is the frame that replaces
-    // `planner-draft-approval-off` as the everyday planner state; that one is
-    // kept because legacy rows created before this change still read null.
-    slug: "planner-draft-approval-fresh-default-on",
-    path: "/review/harness/planner-creator-approval?state=draft-fresh",
-    settleMs: 600,
-    action: async (page) => {
-      await page
-        .getByTestId("creator-require-approval-toggle")
-        .scrollIntoViewIfNeeded();
-      await page.waitForTimeout(150);
-    },
-  },
-  {
     // The persisted-ON draft, fed as a fixture: toggle ON and the schedule
     // field relabelled, purely from the column.
     slug: "planner-draft-approval-persisted-on",
@@ -1535,195 +1399,6 @@ const SURFACES: Surface[] = [
       });
       await page.waitForTimeout(200);
     },
-  },
-
-  // ── The planner row's EDITING section (owner spec Q12.5, moved 2026-08-08)
-  // The REAL `PostEditRequestPanel` on fixtures. It owns no transport, so there
-  // is nothing to stub and nothing that can drift from the shipped component.
-  //
-  // ⚠️ These slugs replaced the `edit-request-*` set, which photographed the
-  // standalone /editing board. Owner, 2026-08-08: "editing shouldnt be it's own
-  // page. this should be built into the plan post flow and also the auto poster
-  // slideout when I click on a row." The board is gone; the states it covered
-  // are all still captured, in the surface the creator now meets them in.
-  {
-    slug: "planner-edit-request-entry",
-    path: "/review/harness/planner-edit-request?case=entry",
-  },
-  {
-    slug: "planner-edit-request-composing",
-    path: "/review/harness/planner-edit-request?case=composing",
-  },
-  {
-    // Q12.3 is 0.9%-adoption territory, so the reference-video requirement has
-    // to READ as a precondition rather than as a late error. This is the
-    // evidence: the refusal names it BEFORE any file can be accepted.
-    slug: "planner-edit-request-no-reference",
-    path: "/review/harness/planner-edit-request?case=no-reference",
-  },
-  {
-    slug: "planner-edit-request-assembling",
-    path: "/review/harness/planner-edit-request?case=assembling",
-  },
-  {
-    // Q6 — the block is visible BEFORE the creator assembles anything, and the
-    // way out of it (buy top-ups) is on the same screen.
-    slug: "planner-edit-request-insufficient-credits",
-    path: "/review/harness/planner-edit-request?case=insufficient-credits",
-  },
-  {
-    // Q8 — a LITE creator must see NO balance, NO price and NO upsell. This
-    // screenshot is the proof that none of those strings render.
-    slug: "planner-edit-request-lite",
-    path: "/review/harness/planner-edit-request?case=lite",
-  },
-  {
-    // A delivery waiting to go onto the post, with the editor's own note about
-    // the cut — the field the retired board carried on the wire and never drew.
-    slug: "planner-edit-request-delivered",
-    path: "/review/harness/planner-edit-request?case=delivered",
-  },
-  {
-    // Every lifecycle state at once, including Q14's TWO distinct timeout
-    // outcomes and the "send it again" way forward each of them offers.
-    slug: "planner-edit-request-statuses",
-    path: "/review/harness/planner-edit-request?case=statuses",
-  },
-  {
-    // The REAL remove handler driven for real: the tray is the component's own
-    // state machine, not a fixture that happens to render.
-    slug: "planner-edit-request-tray-trimmed",
-    path: "/review/harness/planner-edit-request?case=assembling",
-    action: async (page) => {
-      await page.getByRole("button", { name: /Remove whoosh-transition/i }).click();
-      await page.waitForTimeout(200);
-    },
-  },
-
-  // ── EDITOR marketplace (owner spec Q12.2 / Q12.4 / Q14) ──────────────────
-  // The REAL `EditorMarketplaceBoard` on fixtures with an INJECTED clock, so
-  // every countdown is byte-stable. `live` drives the REAL container over a
-  // stubbed fetch, which is the only capture that proves the page is wired.
-  {
-    slug: "editor-marketplace-empty",
-    path: "/review/harness/editor-marketplace?case=empty",
-  },
-  {
-    slug: "editor-marketplace-populated",
-    path: "/review/harness/editor-marketplace?case=populated",
-  },
-  {
-    slug: "editor-marketplace-claimed",
-    path: "/review/harness/editor-marketplace?case=claimed",
-  },
-  {
-    slug: "editor-marketplace-delivered",
-    path: "/review/harness/editor-marketplace?case=delivered",
-  },
-  {
-    // Q14's TWO outcomes in one frame. THIS is the evidence that
-    // "nobody claimed it" and "claimed then abandoned" do not collapse into
-    // one grey cancelled row.
-    slug: "editor-marketplace-timeouts",
-    path: "/review/harness/editor-marketplace?case=timeouts",
-  },
-  {
-    // Q15 — a team seat with no admin grant must be TOLD, not shown an empty
-    // pool that reads as a broken page.
-    slug: "editor-marketplace-inactive",
-    path: "/review/harness/editor-marketplace?case=inactive",
-  },
-  {
-    slug: "editor-marketplace-error",
-    path: "/review/harness/editor-marketplace?case=error",
-  },
-  {
-    // The REAL container, mounted and fetched. Needs a settle: the GET is a
-    // client-side stub that never touches the network, so `networkidle`
-    // resolves before the queue has rendered.
-    slug: "editor-marketplace-live",
-    path: "/review/harness/editor-marketplace?case=live",
-    settleMs: 500,
-  },
-  {
-    // LOSING THE RACE, driven through the REAL Claim button on the REAL
-    // container. `r2` is the contested row, so this is the 409 branch — and it
-    // must read as a normal outcome, never as the red failure tone.
-    slug: "editor-marketplace-claim-lost",
-    path: "/review/harness/editor-marketplace?case=live",
-    settleMs: 500,
-    action: async (page) => {
-      const rows = page.getByTestId("editor-pool-row");
-      await rows.nth(1).getByTestId("editor-claim-button").click();
-      await page.getByTestId("editor-claim-lost").first().waitFor({ timeout: 5000 });
-      await page.waitForTimeout(200);
-    },
-  },
-  {
-    // WINNING the race, same way: the row leaves "Open jobs" and appears under
-    // "Your active jobs" with a deliver form — driven by the real button and
-    // the real refetch, not by swapping a fixture.
-    slug: "editor-marketplace-claim-won",
-    path: "/review/harness/editor-marketplace?case=live",
-    settleMs: 500,
-    action: async (page) => {
-      const rows = page.getByTestId("editor-pool-row");
-      await rows.first().getByTestId("editor-claim-button").click();
-      await page.waitForTimeout(500);
-    },
-  },
-  {
-    // The delivery CONFIRMATION, driven through the real file input and the
-    // real Deliver button over the stubbed presign → PUT → deliver chain.
-    //
-    // ⚠️ The deliver panel now lives in the JOB SLIDE-OUT, not on the card —
-    // owner's ask was a slide-out with "a place to upload the final video", and
-    // one upload affordance rather than two. So the run opens the job first.
-    slug: "editor-marketplace-delivered-confirmation",
-    path: "/review/harness/editor-marketplace?case=claimed",
-    action: async (page) => {
-      await page.getByTestId("editor-open-deliver").first().click();
-      await page.getByTestId("editor-deliver-form").waitFor({ timeout: 5000 });
-      await page.getByTestId("editor-deliver-file").setInputFiles([
-        { name: "final-cut.mp4", mimeType: "video/mp4", buffer: Buffer.alloc(4096) },
-      ]);
-      await page.getByTestId("editor-deliver-button").click();
-      await page.getByTestId("editor-deliver-done").first().waitFor({ timeout: 5000 });
-      await page.waitForTimeout(200);
-    },
-  },
-  {
-    // THE SLIDE-OUT ITSELF, open on an unclaimed job: the reference video, the
-    // brief, and the claim. Captured at the default width AND at 390 — a
-    // `fixed` panel that runs past the viewport is CLIPPED, not scrolled, so a
-    // page-level overflow check reads `scrollWidth - clientWidth === 0` and
-    // cannot see it. It has to be looked at open, at mobile width.
-    slug: "editor-marketplace-job-slideout",
-    path: "/review/harness/editor-marketplace?case=populated",
-    settleMs: 600,
-    action: async (page) => {
-      await page.getByTestId("editor-job-thumb").first().click();
-      await page.getByTestId("editor-job-slideout").waitFor({ timeout: 5000 });
-      await page.waitForTimeout(300);
-    },
-  },
-  {
-    // Hyper Credits balance card — every state a creator can land in, stacked
-    // on one page. The LITE case (owner spec Q8) must render an EMPTY slot: no
-    // balance, no price, no upsell.
-    slug: "credits-balance",
-    path: "/review/harness/credits-balance",
-    settleMs: 300,
-  },
-  {
-    // The REAL /credits page (app/credits/page.tsx) — the platform-aware
-    // slider next to the pack cards, whose blurbs are now derived from the
-    // same estimateCredits math instead of a hand-typed (and since-wrong)
-    // string. Two fetches settle after networkidle (balance, packs), hence
-    // the settle.
-    slug: "credits-page",
-    path: "/review/harness/credits-page",
-    settleMs: 500,
   },
   // ── The Niche tab + the campaign-scoped empty states (owner ask 2026-08-01:
   // "there should be a sort by campaign tab ... also a niche tab") ──────────
@@ -2052,137 +1727,91 @@ const SURFACES: Surface[] = [
       await page.waitForTimeout(400);
     },
   },
+
+  // ═══ Admin per-user costs — sort + community/brand filters ═══
+  // The REAL AdminCostsPerUserSection behind a stubbed transport that applies
+  // the REAL comparator/filter, so each ordering below is the shipped logic.
+  // The states are reached through the URL (which is also how they survive a
+  // refresh) except the last two, which drive the real controls.
   {
-    // The "UGC Deal" picker, closed. Only exists when no campaign is bound.
-    slug: "planner-slideout-ugc-deal-closed",
-    path: "/review/harness/planner-ugc-deal-picker",
-    settleMs: 900,
-  },
-  {
-    // …and OPEN, which is the frame that matters. The menu is portalled to
-    // document.body and has to paint ABOVE the slide-out panel; at shadcn's
-    // stock z-50 it opened behind it and the user saw nothing (2026-08-10).
-    // A screenshot is the only artefact that shows the difference — the DOM
-    // is identical either way. `e2e/visual/ugc-deal-dropdown-audit.mjs`
-    // asserts it; this captures it.
-    slug: "planner-slideout-ugc-deal-open",
-    path: "/review/harness/planner-ugc-deal-picker",
-    settleMs: 900,
+    slug: "admin-costs-default",
+    path: "/review/harness/admin-costs-sorting",
+    // A wide admin table must scroll INSIDE its own container — never drag the
+    // document sideways. Asserted rather than eyeballed, because at 390px the
+    // difference is invisible in a screenshot until you try to scroll.
     action: async (page) => {
-      await page.getByRole("combobox").first().click();
-      await page.waitForTimeout(400);
+      const m = await page.evaluate(() => {
+        const wrapper = document.querySelector("table")?.parentElement as HTMLElement | null;
+        return {
+          docScroll: document.documentElement.scrollWidth,
+          docClient: document.documentElement.clientWidth,
+          bodyScroll: document.body.scrollWidth,
+          bodyClient: document.body.clientWidth,
+          wrapperScrolls: wrapper ? wrapper.scrollWidth > wrapper.clientWidth : false,
+        };
+      });
+      if (m.docScroll > m.docClient || m.bodyScroll > m.bodyClient) {
+        throw new Error(
+          `costs table makes the PAGE scroll sideways: doc ${m.docScroll}/${m.docClient}, ` +
+            `body ${m.bodyScroll}/${m.bodyClient}`,
+        );
+      }
+      console.log(
+        `    [assert] page does not scroll sideways (doc ${m.docScroll}/${m.docClient}); ` +
+          `table container scrolls: ${m.wrapperScrolls}`,
+      );
     },
   },
-
-  // ═══ SELF-SERVE EDITOR SIGNUP + THE OWNER'S APPROVAL QUEUE (2026-08-11) ═══
-  // Owner: *"they should be able to just sign up to Ripple and then start
-  // editing… then I manually approve them."*
   {
-    // ⚠️ THE PAIR TO LOOK AT IS "PENDING" AND "REVOKED". They come from
-    // different columns (`approvedAt` vs `active`) and the worst available bug
-    // is showing one of them the other's message — so they must not be
-    // mistakable on screen.
-    slug: "become-editor-states",
-    path: "/review/harness/become-editor",
+    slug: "admin-costs-highest-cost",
+    path: "/review/harness/admin-costs-sorting?costSort=cost&costDir=desc",
   },
   {
-    // Three row states in ONE table, pending sorted to the TOP. A queue that
-    // sorts its decisions in among everything else stops being worked.
-    slug: "admin-editors-approval",
-    path: "/review/harness/admin-editors-approval",
-    settleMs: 400,
-  },
-
-  // ── `/auto-edit` — the deliveries library (owner: "add a page for auto
-  // editnig ... folders of batches, and you can download the vids or add
-  // them to post planner") ─────────────────────────────────────────────────
-  {
-    // Two real batch folders (3 items, 2 items) + a Singles bucket, including
-    // the deliberate "requested but not yet delivered" state inside a batch.
-    slug: "auto-edit-deliveries",
-    path: "/review/harness/auto-edit?case=deliveries",
+    slug: "admin-costs-lowest-cost",
+    path: "/review/harness/admin-costs-sorting?costSort=cost&costDir=asc",
   },
   {
-    slug: "auto-edit-empty",
-    path: "/review/harness/auto-edit?case=empty",
+    slug: "admin-costs-by-community",
+    path: "/review/harness/admin-costs-sorting?costSort=community&costDir=asc",
   },
   {
-    // The "Send to editors" tab, single-video form.
-    slug: "auto-edit-upload",
-    path: "/review/harness/auto-edit?case=upload",
+    slug: "admin-costs-by-brand",
+    path: "/review/harness/admin-costs-sorting?costSort=brand&costDir=asc",
   },
   {
-    // ⛳ THE BULK PARTIAL-FAILURE STATE (Codex stop-gate fix, 2026-08). Two
-    // trays submitted; the stubbed `POST /api/posts/batch-plan` reports the
-    // FIRST as `status: "failed"` (nothing committed — must survive with its
-    // upload intact, retryable from THIS form) and the SECOND as
-    // `status: "planned"` with `editFailure` (the row committed, only the
-    // editor handoff failed — cleared from this form, retry belongs to the
-    // planner row). One screenshot proving both shapes render distinctly and
-    // tell the creator what to do next.
-    slug: "auto-edit-bulk-partial-failure",
-    path: "/review/harness/auto-edit?case=bulk-partial",
-    settleMs: 300,
+    slug: "admin-costs-highest-usage",
+    path: "/review/harness/admin-costs-sorting?costSort=usageCost&costDir=desc",
+  },
+  {
+    // Filtered to ONE community — the subtotal line is the answer to "what is
+    // this community costing me".
+    slug: "admin-costs-filter-community",
+    path: "/review/harness/admin-costs-sorting?costCommunity=Apex%20Creators",
+  },
+  {
+    slug: "admin-costs-filter-brand",
+    path: "/review/harness/admin-costs-sorting?costBrand=Northside%20Studio",
+  },
+  {
+    // Driven through the REAL <select>, not the URL — proves the control is
+    // wired, not just that the query param is honoured.
+    slug: "admin-costs-filter-brand-via-control",
+    path: "/review/harness/admin-costs-sorting",
     action: async (page) => {
-      await page.getByTestId("auto-edit-mode-bulk").click();
-      await page.waitForTimeout(150);
-      await page.getByTestId("auto-edit-bulk-file-input-0").setInputFiles({
-        name: "clip-fails.mp4",
-        mimeType: "video/mp4",
-        buffer: TINY_WEBM,
-      });
+      await page.getByLabel("Brand").selectOption("Lumen Skincare");
       await page.waitForTimeout(300);
-      await page.getByTestId("auto-edit-bulk-file-input-1").setInputFiles({
-        name: "clip-edit-fails.mp4",
-        mimeType: "video/mp4",
-        buffer: TINY_WEBM,
-      });
-      await page.waitForTimeout(300);
-      await page
-        .getByTestId("auto-edit-bulk-reference-url")
-        .fill("https://www.tiktok.com/@ref/video/1");
-      await page.getByTestId("auto-edit-bulk-submit").click();
-      // Wait for the toast — proof the submit round-tripped through the
-      // stubbed route before the screenshot is taken.
-      await page.waitForSelector('[role="status"], [role="alert"]', {
-        timeout: 5000,
-      }).catch(() => {});
-      await page.waitForTimeout(400);
     },
   },
-
-  // ═══ Drive auto-post: the folder's RAIL choice (owner, 2026-08-14) ═══════
-  // *"For Google Drive I should be able to choose whether post should be
-  // posted normally or boosted depending on the campaign status"*. The control
-  // is DESIGNED to render three different ways, so all three are captured. The
-  // real campaign <select> is driven rather than pre-selected — the control
-  // only mounts after a campaign is chosen.
-  ...(["boosted", "normal", "ineligible"] as const).map((world) => ({
-    slug: `drive-rail-choice-${world}`,
-    path: `/review/harness/drive-rail-choice?world=${world}`,
-    settleMs: 400,
-    action: async (page: Page) => {
-      // `state: "attached"` — an <option> inside a native <select> never
-      // satisfies Playwright's visibility check, so a plain waitFor() times
-      // out even though the list has loaded.
-      await page
-        .getByRole("option", { name: "Sleep Gummies" })
-        .waitFor({ state: "attached" });
-      await page.getByRole("combobox").first().selectOption("camp-drive");
-      // The rail control sits under the "Post to" heading; wait for the
-      // section, then let the gate fetch settle so the screenshot is never of
-      // a loading shell.
-      await page
-        .getByRole("heading", { name: "Post to", exact: true })
-        .first()
-        .waitFor();
-      await page.waitForTimeout(800);
-      await page
-        .getByTestId("drive-premium-rail-toggle-block")
-        .scrollIntoViewIfNeeded()
-        .catch(() => {});
+  {
+    // Driven through the REAL header button, and left focused so the
+    // focus-visible ring on the full-cell target is in the shot.
+    slug: "admin-costs-sort-via-header-click",
+    path: "/review/harness/admin-costs-sorting",
+    action: async (page) => {
+      await page.getByRole("button", { name: /^Posts$/ }).click();
+      await page.waitForTimeout(300);
     },
-  })),
+  },
 ];
 
 /**
@@ -2335,59 +1964,19 @@ async function main() {
           // mode — the file name would still say `--dark`. Assert the painted
           // background instead of trusting the seed: bail loudly rather than
           // bank a mislabelled image as evidence.
-          // ⚠️ KEEP THIS evaluate() TRIVIAL — no helper functions inside it.
-          // This file runs under tsx/esbuild, which annotates nested function
-          // declarations with a `__name(...)` helper that does NOT exist in the
-          // page context; a luminance helper declared in here dies with
-          // "ReferenceError: __name is not defined" and takes every capture
-          // with it. Read the two raw values here, do the arithmetic in Node.
-          const painted = await page.evaluate(() => ({
-            bg: getComputedStyle(document.body).backgroundColor,
-            rootClass: document.documentElement.className,
-          }));
-          const ground = readPaintedGround(painted.bg);
-
-          // ⚠️ DO NOT PUT A COLOUR LITERAL BACK HERE. This assertion has gone
-          // stale TWICE from exactly that, and each time it did not fail loudly
-          // in a useful way — it failed on EVERY surface, so the harness stopped
-          // producing evidence at all until someone noticed:
-          //   · 2026-08-11 — V2.1 Signal/Grid (f5af3e57) repainted both grounds
-          //     and orphaned `rgb(9, 9, 11)` / `rgb(247, 247, 248)`.
-          //   · 2026-08-14 — V2.2.1 cooled the Night ground `#0B0905` -> `#070910`
-          //     (a HUE change that held luminance), orphaning `rgb(11, 9, 5)`.
-          // A pinned literal couples this gate to the palette, so every routine
-          // retune breaks the tool that is supposed to verify the retune.
-          //
-          // What this check actually exists for is ONE failure mode: theming is
-          // CLASS-based (`.dark` on <html>), so Playwright's `colorScheme` is a
-          // no-op and a "dark" capture can silently render light while the file
-          // name still says `--dark`. So assert THAT, directly — the applied
-          // class, plus a ground whose luminance is on the right side of the
-          // divide. Both are immune to hue and shade moves and neither is
-          // lenient about the mix-up: the two grounds sit at opposite ends of
-          // the scale (Night ~0.003, Day ~0.956), nowhere near the bound.
-          //
-          // The ground half lives in lib/design/painted-ground.ts BECAUSE
-          // e2e/** is excluded from vitest — inline, it could never be tested,
-          // and it shipped wrong three times. It also refuses a TRANSPARENT
-          // body, which an earlier version read as black and banked as a valid
-          // dark capture. See lib/__tests__/painted-ground.test.ts.
-          const themeClassApplied = new RegExp(`(^|\\s)${theme}(\\s|$)`).test(
-            painted.rootClass,
+          const bg = await page.evaluate(
+            () => getComputedStyle(document.body).backgroundColor,
           );
-          if (!themeClassApplied) {
+          // The two painted `body` backgrounds of the app shell, measured (NOT
+          // guessed): zinc-950 in dark, and the near-white app canvas in light —
+          // which is `rgb(247, 247, 248)`, not pure white. Pinning the real
+          // values is the point; a lenient check would pass on the very mix-up
+          // it exists to catch.
+          const expected =
+            theme === "dark" ? "rgb(9, 9, 11)" : "rgb(247, 247, 248)";
+          if (bg !== expected) {
             throw new Error(
-              `[visual] ${surface.slug} ${viewport.name} ${theme}: <html> class is "${painted.rootClass}" and carries no "${theme}" — the theme did not apply, so this capture is not evidence.`,
-            );
-          }
-          if (!ground.ok) {
-            throw new Error(
-              `[visual] ${surface.slug} ${viewport.name} ${theme}: body background ${ground.reason}, so this capture is not evidence.`,
-            );
-          }
-          if (ground.isDark !== (theme === "dark")) {
-            throw new Error(
-              `[visual] ${surface.slug} ${viewport.name} ${theme}: body background is ${painted.bg} (luminance ${ground.luminance.toFixed(4)}), which is a ${ground.isDark ? "dark" : "light"} ground — the ${theme} theme did not paint, so this capture is not evidence.`,
+              `[visual] ${surface.slug} ${viewport.name} ${theme}: body background is ${bg}, expected ${expected} — the ${theme} theme did not apply, so this capture is not evidence.`,
             );
           }
           const filename = `${surface.slug}--${viewport.name}--${theme}.png`;

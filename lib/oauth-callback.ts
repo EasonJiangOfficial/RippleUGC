@@ -324,9 +324,13 @@ export function popupCloseOrRedirect(
  *
  * This makes every callback degrade the way Instagram already does, transport-
  * aware:
- *   - redirect transport → a real 302 to `/login?callbackUrl=<startPath>` so
- *     re-auth RESUMES the connect (NextAuth honours callbackUrl), resolved
- *     against the request origin.
+ *   - redirect transport → a real 302 to
+ *     `/auth/notice?reason=session_expired&callbackUrl=<startPath>` so re-auth
+ *     RESUMES the connect (the notice page links to /login carrying that same
+ *     callbackUrl, which NextAuth honours), resolved against the request
+ *     origin. It used to land straight on /login; that put a password form at
+ *     the end of a credential-bearing OAuth URL and got the domain flagged by
+ *     Google Safe Browsing.
  *   - popup transport / absent → the HTML bridge posting
  *     {success:false, errorReason:"session_expired"} to the opener (or, opener-
  *     null, self-navigating to `<base>?error=session_expired`) so the existing
@@ -358,11 +362,18 @@ export function sessionExpiredResponse(
       transport,
       reason: "redirect_to_login",
     });
-    const loginUrl = new URL(
-      `/login?callbackUrl=${encodeURIComponent(startPath)}`,
+    // /auth/notice, NOT /login (Google Safe Browsing "deceptive site"). This
+    // 302 is issued FROM an OAuth callback URL carrying `code`/`state`, so
+    // landing it on a page with email + password fields is precisely the
+    // phishing-kit shape the classifier flags. /auth/notice carries no form —
+    // it explains the expiry and LINKS to /login with the same callbackUrl, so
+    // re-auth still RESUMES the connect (one extra click, capability intact).
+    // startPath is already relative by construction; never an absolute URL.
+    const noticeUrl = new URL(
+      `/auth/notice?reason=session_expired&callbackUrl=${encodeURIComponent(startPath)}`,
       req.url,
     );
-    return clearCookies(NextResponse.redirect(loginUrl, 302));
+    return clearCookies(NextResponse.redirect(noticeUrl, 302));
   }
 
   logOAuthFailure({ branch: "session_absent", platform, transport });

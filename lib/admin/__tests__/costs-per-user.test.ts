@@ -13,6 +13,7 @@ const mocks = vi.hoisted(() => ({
     scheduledPost: { groupBy: vi.fn() },
     video: { groupBy: vi.fn() },
     user: { findMany: vi.fn() },
+    brandMembership: { findMany: vi.fn() },
   },
 }));
 vi.mock("@/lib/prisma", () => ({ prisma: mocks.prisma }));
@@ -35,6 +36,12 @@ function resetAllMocks() {
   mocks.prisma.scheduledPost.groupBy.mockReset().mockResolvedValue([]);
   mocks.prisma.video.groupBy.mockReset().mockResolvedValue([]);
   mocks.prisma.user.findMany.mockReset().mockResolvedValue([]);
+  mocks.prisma.brandMembership.findMany.mockReset().mockResolvedValue([]);
+}
+
+/** A BrandMembership row shaped as the aggregator selects it. */
+function membership(creatorId: string, brandName: string, orgType: "COMMUNITY" | "BRAND" = "COMMUNITY") {
+  return { creatorId, brand: { brandName, name: null, email: `${brandName}@org.test`, orgType } };
 }
 
 beforeEach(() => {
@@ -698,5 +705,189 @@ describe("getCostsPerUser", () => {
     const call = mocks.prisma.user.findMany.mock.calls[0]?.[0];
     expect(call?.where?.role).toBe("CREATOR");
     expect(call?.where?.adminRole).toEqual({ not: "ADMIN" });
+  });
+});
+
+// ─── sorting / filtering / org affiliation ──────────────────────────────────
+
+/**
+ * Three creators with DISTINCT costs, via the PFM flat-fee allocation
+ * (proportional to each owner's accepted-target count): u-a 3/6 of $50,
+ * u-b 2/6, u-c 1/6. Cost desc is therefore always [u-a, u-b, u-c].
+ */
+function seedThreeCreatorsWithDistinctCosts() {
+  mocks.prisma.postTarget.findMany.mockResolvedValueOnce([
+    { scheduledPost: { userId: "u-a" } },
+    { scheduledPost: { userId: "u-a" } },
+    { scheduledPost: { userId: "u-a" } },
+    { scheduledPost: { userId: "u-b" } },
+    { scheduledPost: { userId: "u-b" } },
+    { scheduledPost: { userId: "u-c" } },
+  ]);
+  mocks.prisma.scheduledPost.groupBy.mockResolvedValueOnce([
+    { userId: "u-a", _count: { _all: 1 } },
+    { userId: "u-b", _count: { _all: 1 } },
+    { userId: "u-c", _count: { _all: 1 } },
+  ]);
+  mocks.prisma.user.findMany.mockResolvedValueOnce(
+    ["u-a", "u-b", "u-c"].map((id) => ({
+      id, name: `User ${id}`, email: `${id}@x.com`, plan: "FREE", ...CANDIDATE_SELECT_FIELDS,
+    })),
+  );
+}
+
+describe("getCostsPerUser — server-side sorting", () => {
+  it("SORTS BEFORE THE CAP: page 1 of an ASC sort is the cheapest user overall, not the cheapest of the default page", async () => {
+    // The whole point of server-side sorting. With limit:1, a "slice then
+    // sort" implementation would return u-a (the top of the DEFAULT cost-desc
+    // order); only sorting the FULL set first can return u-c.
+    seedThreeCreatorsWithDistinctCosts();
+    const result = await getCostsPerUser({
+      month: CURRENT_MONTH, page: 1, limit: 1, sortKey: "cost", sortDir: "asc",
+    });
+    expect(result.rows).toHaveLength(1);
+    expect(result.rows[0].userId).toBe("u-c");
+    expect(result.totalUsers).toBe(3); // the cap never shrinks the count
+  });
+
+  it("descending cost still puts the biggest spender on page 1", async () => {
+    seedThreeCreatorsWithDistinctCosts();
+    const result = await getCostsPerUser({
+      month: CURRENT_MONTH, page: 1, limit: 1, sortKey: "cost", sortDir: "desc",
+    });
+    expect(result.rows[0].userId).toBe("u-a");
+  });
+
+  it("defaults to cost DESC when no sort is supplied (unchanged historical behaviour)", async () => {
+    seedThreeCreatorsWithDistinctCosts();
+    const result = await getCostsPerUser({ month: CURRENT_MONTH, page: 1, limit: 20 });
+    expect(result.rows.map((r) => r.userId)).toEqual(["u-a", "u-b", "u-c"]);
+  });
+
+  it("sorts by community across the FULL set, with the unaffiliated creator last (NULLS LAST)", async () => {
+    seedThreeCreatorsWithDistinctCosts();
+    mocks.prisma.brandMembership.findMany.mockResolvedValueOnce([
+      membership("u-a", "Zenith Guild"),
+      membership("u-b", "Apex Creators"),
+      // u-c belongs to nothing.
+    ]);
+    const result = await getCostsPerUser({
+      month: CURRENT_MONTH, page: 1, limit: 20, sortKey: "community", sortDir: "asc",
+    });
+    expect(result.rows.map((r) => r.userId)).toEqual(["u-b", "u-a", "u-c"]);
+  });
+});
+
+describe("getCostsPerUser — org affiliation", () => {
+  it("splits memberships into communities and brands by the org's orgType", async () => {
+    seedThreeCreatorsWithDistinctCosts();
+    mocks.prisma.brandMembership.findMany.mockResolvedValueOnce([
+      membership("u-a", "Creator Collective", "COMMUNITY"),
+      membership("u-a", "Lumen Skincare", "BRAND"),
+    ]);
+    const result = await getCostsPerUser({ month: CURRENT_MONTH, page: 1, limit: 20 });
+    const rowA = result.rows.find((r) => r.userId === "u-a")!;
+    expect(rowA.communities).toEqual(["Creator Collective"]);
+    expect(rowA.brands).toEqual(["Lumen Skincare"]);
+  });
+
+  it("a creator on no roster gets empty lists, never undefined", async () => {
+    seedThreeCreatorsWithDistinctCosts();
+    const result = await getCostsPerUser({ month: CURRENT_MONTH, page: 1, limit: 20 });
+    expect(result.rows[0].communities).toEqual([]);
+    expect(result.rows[0].brands).toEqual([]);
+  });
+
+  it("multiple orgs of one kind come back sorted A→Z, so the primary is deterministic", async () => {
+    seedThreeCreatorsWithDistinctCosts();
+    mocks.prisma.brandMembership.findMany.mockResolvedValueOnce([
+      membership("u-a", "Zenith Guild"),
+      membership("u-a", "Apex Creators"),
+    ]);
+    const result = await getCostsPerUser({ month: CURRENT_MONTH, page: 1, limit: 20 });
+    expect(result.rows[0].communities).toEqual(["Apex Creators", "Zenith Guild"]);
+  });
+
+  it("the filter menus list every org in the UNFILTERED set, even while a filter is applied", async () => {
+    seedThreeCreatorsWithDistinctCosts();
+    mocks.prisma.brandMembership.findMany.mockResolvedValueOnce([
+      membership("u-a", "Zenith Guild", "COMMUNITY"),
+      membership("u-b", "Apex Creators", "COMMUNITY"),
+      membership("u-b", "Lumen Skincare", "BRAND"),
+    ]);
+    const result = await getCostsPerUser({
+      month: CURRENT_MONTH, page: 1, limit: 20, community: "Zenith Guild",
+    });
+    expect(result.orgs.communities).toEqual(["Apex Creators", "Zenith Guild"]);
+    expect(result.orgs.brands).toEqual(["Lumen Skincare"]);
+  });
+});
+
+describe("getCostsPerUser — community / brand filtering", () => {
+  it("FILTERS BEFORE THE CAP: a match outside the default first page is still found", async () => {
+    // u-c is LAST in the default cost-desc order. With limit:1, a "slice then
+    // filter" implementation would return nothing.
+    seedThreeCreatorsWithDistinctCosts();
+    mocks.prisma.brandMembership.findMany.mockResolvedValueOnce([
+      membership("u-c", "Apex Creators"),
+    ]);
+    const result = await getCostsPerUser({
+      month: CURRENT_MONTH, page: 1, limit: 1, community: "Apex Creators",
+    });
+    expect(result.rows.map((r) => r.userId)).toEqual(["u-c"]);
+    expect(result.totalUsers).toBe(1); // the SELECTION size, not the whole table
+  });
+
+  it("the selection subtotal sums every matching user's cost and MRR, not just the page", async () => {
+    seedThreeCreatorsWithDistinctCosts();
+    mocks.prisma.brandMembership.findMany.mockResolvedValueOnce([
+      membership("u-a", "Apex Creators"),
+      membership("u-b", "Apex Creators"),
+    ]);
+    const filtered = await getCostsPerUser({
+      month: CURRENT_MONTH, page: 1, limit: 1, community: "Apex Creators",
+    });
+    expect(filtered.rows).toHaveLength(1); // one row on the page…
+    expect(filtered.totalUsers).toBe(2);
+    // …but the subtotal covers BOTH members: 3/6 + 2/6 of the $50 PFM fee.
+    expect(filtered.selectionCostCents).toBe(2500 + 1667);
+  });
+
+  it("brand and community filters intersect", async () => {
+    seedThreeCreatorsWithDistinctCosts();
+    mocks.prisma.brandMembership.findMany.mockResolvedValueOnce([
+      membership("u-a", "Apex Creators", "COMMUNITY"),
+      membership("u-a", "Lumen Skincare", "BRAND"),
+      membership("u-b", "Apex Creators", "COMMUNITY"),
+    ]);
+    const result = await getCostsPerUser({
+      month: CURRENT_MONTH, page: 1, limit: 20,
+      community: "Apex Creators", brand: "Lumen Skincare",
+    });
+    expect(result.rows.map((r) => r.userId)).toEqual(["u-a"]);
+  });
+
+  it("an unknown org name yields an empty table, never the unfiltered set", async () => {
+    seedThreeCreatorsWithDistinctCosts();
+    const result = await getCostsPerUser({
+      month: CURRENT_MONTH, page: 1, limit: 20, community: "Nope",
+    });
+    expect(result.rows).toEqual([]);
+    expect(result.totalUsers).toBe(0);
+    expect(result.selectionCostCents).toBe(0);
+  });
+
+  it("PLATFORM-WIDE rollups (byCategory, unallocatedCents) do NOT shrink when a filter is applied", async () => {
+    // The PFM $50 flat-fee line describes the whole platform; narrowing the
+    // table to one org must not make it look like the fee got cheaper.
+    seedThreeCreatorsWithDistinctCosts();
+    mocks.prisma.brandMembership.findMany.mockResolvedValueOnce([
+      membership("u-c", "Apex Creators"),
+    ]);
+    const result = await getCostsPerUser({
+      month: CURRENT_MONTH, page: 1, limit: 20, community: "Apex Creators",
+    });
+    expect(result.byCategory.pfmCents + result.unallocatedCents).toBe(5000);
+    expect(result.selectionCostCents).toBeLessThan(result.totalsCents);
   });
 });

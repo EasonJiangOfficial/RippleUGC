@@ -15,13 +15,9 @@ import {
   effectivePlan,
   isRealStripeSubscriptionId,
   EFFECTIVE_PLAN_SELECT,
-  type DbPlan,
   type Plan,
 } from "@/lib/plan";
-import {
-  monthlyRevenueDetail,
-  type RevenueBasis,
-} from "@/lib/pricing-revenue";
+import { monthlyRevenueForSubscription } from "@/lib/pricing-revenue";
 import {
   costUsageRows,
   storageCostCentsExact,
@@ -31,6 +27,15 @@ import {
   type UsageQuantityRow,
 } from "@/lib/usage/cost-model";
 import { USAGE_METERING_COVERAGE_STARTS_AT } from "@/lib/usage/launch";
+import {
+  sortCostRows,
+  filterCostRows,
+  collectOrgNames,
+  DEFAULT_SORT_KEY,
+  DEFAULT_SORT_DIR,
+  type SortKey,
+  type SortDir,
+} from "@/lib/admin/costs-per-user-sort";
 
 export type DataQuality =
   | "metered"
@@ -57,44 +62,6 @@ export type DataQuality =
  */
 export type MrrBasis = "subscription" | "trial" | "granted" | "none";
 
-/**
- * QUALITY of `currentMrrCents` — orthogonal to {@link MrrBasis}, which says
- * whether the money is real at all (subscription vs trial vs comp). This says
- * how well we KNOW the amount:
- *   - "billed-exact":        recorded from what Stripe actually bills.
- *   - "list-price":          the sub is on a CURRENT list price id.
- *   - "legacy-price":        a PRE-V2 subscriber, priced at the owner-set
- *                            legacy plan price (lib/pricing-legacy.ts). KNOWN,
- *                            not guessed — but a cohort default rather than a
- *                            per-row measurement.
- *   - "list-price-estimate": UNKNOWN — no recorded amount, a missing or
- *                            RETIRED price id, and not in the legacy cohort, so
- *                            the tier's CURRENT list price is a GUESS.
- *   - "unavailable":         no revenue booked ($0) — nothing to qualify.
- */
-export type MrrQuality =
-  | "billed-exact"
-  | "list-price"
-  | "legacy-price"
-  | "list-price-estimate"
-  | "unavailable";
-
-/** RevenueBasis (how the figure was derived) -> MrrQuality (how well we know it). */
-function mrrQualityForBasis(basis: RevenueBasis): MrrQuality {
-  switch (basis) {
-    case "recorded-amount":
-      return "billed-exact";
-    case "list-price":
-      return "list-price";
-    case "legacy-price":
-      return "legacy-price";
-    case "list-price-estimate":
-      return "list-price-estimate";
-    case "none":
-      return "unavailable";
-  }
-}
-
 export interface CostPerUserUsageEntry {
   provider: string;
   operation: string;
@@ -109,16 +76,33 @@ export interface CostPerUserRow {
   name: string | null;
   email: string;
   currentTier: Plan;
+  /**
+   * Org names this creator belongs to (BrandMembership → the org User's
+   * brandName), split by `OrgType` and each sorted A→Z so the FIRST entry is a
+   * stable "primary" for the cell and the sort. Empty = unaffiliated.
+   * COMMUNITY (metrics-only leader org) and BRAND (pays creators) are kept
+   * apart because "what is this community costing me" and "what is this brand
+   * costing me" are two different questions the admin asks separately.
+   */
+  communities: string[];
+  brands: string[];
   posts: { qty: number; quality: DataQuality };
   storage: { bytes: string; quality: DataQuality }; // BigInt as decimal string
   usage: CostPerUserUsageEntry[];
+  /**
+   * The AI/API slice of estCostCents on its own. Exposed because "usage" and
+   * "cost" are different questions: raw metered quantities are in mixed units
+   * (tokens, seconds, requests) and cannot be summed into one comparable
+   * number, so the costed value is the only honest way to rank API usage.
+   */
+  usageCostCents: number;
   estCostCents: number;
   currentMrrCents: number;
   /** Why currentMrrCents is what it is — see MrrBasis. Drives the tier label. */
   mrrBasis: MrrBasis;
-  /** How well the AMOUNT is known — see MrrQuality. Drives the MRR badge. */
-  mrrQuality: MrrQuality;
   marginCents: number;
+  /** `User.lastActiveDate` as ISO, or null when the user has never been active. */
+  lastActiveAt: string | null;
 }
 
 export interface CostsByCategoryCents {
@@ -131,30 +115,6 @@ export interface TierAverage {
   count: number;
   avgCostCents: number;
   avgMarginCents: number;
-  /**
-   * How many of this tier's `count` rows had their revenue ESTIMATED from the
-   * tier list price rather than known (mrrQuality "list-price-estimate").
-   *
-   * `avgMarginCents` is computed from per-row margin, which is
-   * `currentMrrCents - estCostCents` — so every estimated row propagates its
-   * revenue uncertainty straight into this average. A tier whose grandfathered
-   * subscribers are all priced at the CURRENT list price shows an average
-   * margin that is wrong by the same amount. Surfacing the count is what stops
-   * the aggregate from laundering per-row estimates into a confident total.
-   */
-  estimatedRevenueCount: number;
-  /**
-   * How many of this tier's `count` rows were priced at the LEGACY plan price
-   * (mrrQuality "legacy-price") rather than from a per-row measurement.
-   *
-   * Distinct from `estimatedRevenueCount` on purpose: a legacy row is a KNOWN
-   * price (the owner's pre-V2 figure), so it is not an estimate — but it is
-   * still a COHORT default, and an admin reading an average margin deserves to
-   * know how much of the tier is carried by it. Today this is expected to be
-   * nearly 100% of PRO/MAX; after the Stripe backfill runs it should fall as
-   * rows gain real recorded amounts.
-   */
-  legacyPricedCount: number;
 }
 
 export interface CostsPerUserResult {
@@ -163,11 +123,25 @@ export interface CostsPerUserResult {
   rows: CostPerUserRow[];
   page: number;
   limit: number;
+  /** Rows matching the current filter (the full table when unfiltered). */
   totalUsers: number;
   unallocatedCents: number;
   byCategory: CostsByCategoryCents;
   totalsCents: number;
   tierAverages: Record<string, TierAverage>;
+  /**
+   * Every org name in the UNFILTERED set, for the filter menus — so picking a
+   * community never empties the brand menu, and so the menus list orgs that
+   * are not on the current page.
+   */
+  orgs: { communities: string[]; brands: string[] };
+  /**
+   * Σ estimated cost and Σ MRR over the CURRENT SELECTION (all matching rows,
+   * not just the returned page). This is the "what is this community/brand
+   * costing me" number: filter to an org, read one line.
+   */
+  selectionCostCents: number;
+  selectionMrrCents: number;
 }
 
 /** "YYYY-MM" — strict, no other separators/lengths accepted. */
@@ -271,14 +245,12 @@ async function candidatePayingUsers(): Promise<
     id: string;
     name: string | null;
     email: string;
-    plan: DbPlan;
+    plan: Plan;
     trialEndsAt: Date | null;
     stripeSubscriptionId: string | null;
     stripePriceId: string | null;
-    stripePriceAmountCents: number | null;
-    stripePriceInterval: string | null;
-    createdAt: Date;
     trialDecisionMade: boolean;
+    lastActiveDate: Date | null;
     role: string;
     adminRole: string;
   }>
@@ -288,7 +260,7 @@ async function candidatePayingUsers(): Promise<
       role: "CREATOR",
       adminRole: { not: "ADMIN" },
       OR: [
-        { plan: { in: ["PRO", "MAX", "ADMIN"] } },
+        { plan: { in: ["PRO", "MAX", "ULTRA", "ADMIN"] } },
         { stripeSubscriptionId: { not: null } },
       ],
     },
@@ -298,14 +270,7 @@ async function candidatePayingUsers(): Promise<
       email: true,
       ...EFFECTIVE_PLAN_SELECT,
       stripePriceId: true,
-      // The REAL billed amount — what actually prices a grandfathered
-      // subscriber. Without it every legacy row falls back to list price.
-      stripePriceAmountCents: true,
-      stripePriceInterval: true,
-      // Best available "subscriber since" evidence — the ONLY thing that will
-      // distinguish a pre-V2 legacy subscriber from a NEW V2 subscriber once
-      // the V2 list prices go live. See lib/pricing-legacy.ts.
-      createdAt: true,
+      lastActiveDate: true,
       role: true,
       adminRole: true,
     },
@@ -320,14 +285,12 @@ async function fetchUserIdentities(userIds: readonly string[]): Promise<
       id: string;
       name: string | null;
       email: string;
-      plan: DbPlan;
+      plan: Plan;
       trialEndsAt: Date | null;
       stripeSubscriptionId: string | null;
       stripePriceId: string | null;
-      stripePriceAmountCents: number | null;
-      stripePriceInterval: string | null;
-      createdAt: Date;
       trialDecisionMade: boolean;
+      lastActiveDate: Date | null;
     }
   >
 > {
@@ -340,23 +303,96 @@ async function fetchUserIdentities(userIds: readonly string[]): Promise<
       email: true,
       ...EFFECTIVE_PLAN_SELECT,
       stripePriceId: true,
-      // The REAL billed amount — what actually prices a grandfathered
-      // subscriber. Without it every legacy row falls back to list price.
-      stripePriceAmountCents: true,
-      stripePriceInterval: true,
-      // Best available "subscriber since" evidence — the ONLY thing that will
-      // distinguish a pre-V2 legacy subscriber from a NEW V2 subscriber once
-      // the V2 list prices go live. See lib/pricing-legacy.ts.
-      createdAt: true,
+      lastActiveDate: true,
     },
   });
   return new Map(rows.map((r) => [r.id, r]));
 }
 
+interface UsageRowLite {
+  userId: string | null;
+  provider: string;
+  operation: string;
+  model: string;
+  unit: string;
+  quantity: bigint;
+  estimatedQty: boolean;
+}
+
+/** Every candidate's raw metered usage rows for the month, in ONE query. */
+async function fetchUsageRows(
+  monthStart: Date,
+  userIds: readonly string[],
+): Promise<UsageRowLite[]> {
+  if (userIds.length === 0) return [];
+  return prisma.usageMonthly.findMany({
+    where: { month: monthStart, userId: { in: [...userIds] } },
+    select: {
+      userId: true,
+      provider: true,
+      operation: true,
+      model: true,
+      unit: true,
+      quantity: true,
+      estimatedQty: true,
+    },
+  });
+}
+
+interface UserOrgs {
+  communities: string[];
+  brands: string[];
+}
+
+/**
+ * Org affiliations for every candidate, in ONE query (never per-row), split by
+ * `OrgType`. A creator can sit on several rosters, so each side is a list; both
+ * are sorted A→Z so the primary used by the community/brand sort is
+ * deterministic rather than insertion-ordered.
+ */
+async function fetchOrgsByUser(userIds: readonly string[]): Promise<Map<string, UserOrgs>> {
+  if (userIds.length === 0) return new Map();
+  const rows = await prisma.brandMembership.findMany({
+    where: { creatorId: { in: [...userIds] } },
+    select: {
+      creatorId: true,
+      brand: { select: { brandName: true, name: true, email: true, orgType: true } },
+    },
+  });
+  const byUser = new Map<string, UserOrgs>();
+  for (const row of rows) {
+    // brandName is the org's own display name; fall back through the account
+    // name to the email so an unnamed org is still identifiable (admin-only
+    // surface) instead of collapsing every unnamed org into one bucket.
+    const label = row.brand.brandName?.trim() || row.brand.name?.trim() || row.brand.email;
+    const orgs = byUser.get(row.creatorId) ?? { communities: [], brands: [] };
+    if (row.brand.orgType === "COMMUNITY") orgs.communities.push(label);
+    else orgs.brands.push(label);
+    byUser.set(row.creatorId, orgs);
+  }
+  for (const orgs of byUser.values()) {
+    orgs.communities.sort((a, b) => a.localeCompare(b));
+    orgs.brands.sort((a, b) => a.localeCompare(b));
+  }
+  return byUser;
+}
+
+const NO_ORGS: UserOrgs = { communities: [], brands: [] };
+
 export interface GetCostsPerUserOptions {
   month: string; // pre-validated "YYYY-MM"
   page: number;
   limit: number;
+  /** Pre-validated against the SORT_KEYS allow-list by the route. */
+  sortKey?: SortKey;
+  sortDir?: SortDir;
+  /**
+   * Narrow to one community and/or one brand. Free-text org NAMES, compared by
+   * equality in memory (never interpolated into a query); an unknown name
+   * simply matches no rows.
+   */
+  community?: string | null;
+  brand?: string | null;
 }
 
 export async function getCostsPerUser(opts: GetCostsPerUserOptions): Promise<CostsPerUserResult> {
@@ -396,38 +432,25 @@ export async function getCostsPerUser(opts: GetCostsPerUserOptions): Promise<Cos
     id: string;
     name: string | null;
     email: string;
-    plan: DbPlan;
+    plan: Plan;
     trialEndsAt: Date | null;
     stripeSubscriptionId: string | null;
     stripePriceId: string | null;
-    stripePriceAmountCents: number | null;
-    stripePriceInterval: string | null;
-    createdAt: Date;
     trialDecisionMade: boolean;
+    lastActiveDate: Date | null;
   }
   const allCandidates = new Map<string, Candidate>();
   for (const u of payingCandidates) allCandidates.set(u.id, u);
   for (const [id, u] of extraIdentities) allCandidates.set(id, u);
 
-  // Fetch raw usage rows (already scoped to user:* attribution + this
-  // month) for every candidate in ONE query.
+  // Raw usage rows (already scoped to user:* attribution + this month) and org
+  // affiliations for every candidate — one bulk query each, never per-row.
   const candidateIds = [...allCandidates.keys()];
-  const usageRows =
-    candidateIds.length === 0
-      ? []
-      : await prisma.usageMonthly.findMany({
-          where: { month: monthStart, userId: { in: candidateIds } },
-          select: {
-            userId: true,
-            provider: true,
-            operation: true,
-            model: true,
-            unit: true,
-            quantity: true,
-            estimatedQty: true,
-          },
-        });
-  const usageByUser = new Map<string, typeof usageRows>();
+  const [usageRows, orgsByUser] = await Promise.all([
+    fetchUsageRows(monthStart, candidateIds),
+    fetchOrgsByUser(candidateIds),
+  ]);
+  const usageByUser = new Map<string, UsageRowLite[]>();
   for (const row of usageRows) {
     if (!row.userId) continue;
     const list = usageByUser.get(row.userId) ?? [];
@@ -445,16 +468,7 @@ export async function getCostsPerUser(opts: GetCostsPerUserOptions): Promise<Cos
   let usageCentsTotal = 0;
   let storageCentsTotal = 0;
   let pfmCentsTotal = 0;
-  const tierBuckets = new Map<
-    string,
-    {
-      count: number;
-      costSum: number;
-      marginSum: number;
-      estimatedRevenue: number;
-      legacyRevenue: number;
-    }
-  >();
+  const tierBuckets = new Map<string, { count: number; costSum: number; marginSum: number }>();
   // currentMrrCents is a CURRENT-STATE figure (matches the design doc + the
   // admin MRR query) — captured once, applied to every row regardless of the
   // requested month.
@@ -480,34 +494,13 @@ export async function getCostsPerUser(opts: GetCostsPerUserOptions): Promise<Cos
     const inActiveTrial = u.trialEndsAt !== null && u.trialEndsAt.getTime() > nowMs;
     const isRevenueSubscriber =
       hasRealSub && (u.plan === "PRO" || u.plan === "MAX") && !inActiveTrial;
-    // The AMOUNT and its PROVENANCE together. A grandfathered subscriber
-    // (spec P4 — retired Stripe price, no recorded amount) is priced at the
-    // owner-set LEGACY plan price, and `revenue.basis` says so, so the table
-    // renders "Legacy" rather than a confident current-list figure. Reporting a
-    // legacy MAX subscriber as $349/mo against a ~$345 cost — the absurd margin
-    // in the owner's screenshot — is the defect this replaces. Anything the
-    // legacy rule does NOT cover still falls back to a LABELLED estimate.
-    const revenue = monthlyRevenueDetail({
-      plan: u.plan,
-      stripePriceId: u.stripePriceId,
-      stripePriceAmountCents: u.stripePriceAmountCents,
-      stripePriceInterval: u.stripePriceInterval,
-      // Account creation is the best "subscriber since" evidence this schema
-      // has (there is no subscription-start column, and the 110 null-price MAX
-      // rows have no subscription object to read one off). It is consulted
-      // ONLY after the exact sources fail, and only to decide pre/post-V2.
-      subscriberSince: u.createdAt,
-    });
     const currentMrrCents = isRevenueSubscriber
-      ? Math.round(revenue.amount * 100)
+      ? Math.round(
+          monthlyRevenueForSubscription({ plan: u.plan, stripePriceId: u.stripePriceId }) * 100,
+        )
       : 0;
-    // No revenue booked ⇒ nothing to qualify, whatever the basis would say.
-    const mrrQuality: MrrQuality = isRevenueSubscriber
-      ? mrrQualityForBasis(revenue.basis)
-      : "unavailable";
     // Label the tier when it is shown but NOT backed by real money.
-    const paidTierShown =
-      tier === "PRO" || tier === "MAX" || tier === "ADMIN";
+    const paidTierShown = tier === "PRO" || tier === "MAX" || tier === "ULTRA" || tier === "ADMIN";
     let mrrBasis: MrrBasis;
     if (isRevenueSubscriber) mrrBasis = "subscription";
     // Any active trial is a "trial", INCLUDING a Stripe-native trial (its
@@ -581,43 +574,62 @@ export async function getCostsPerUser(opts: GetCostsPerUserOptions): Promise<Cos
       name: u.name,
       email: u.email,
       currentTier: tier,
+      communities: (orgsByUser.get(userId) ?? NO_ORGS).communities,
+      brands: (orgsByUser.get(userId) ?? NO_ORGS).brands,
       posts: { qty: postsQty, quality: "derived-retained-data" },
       storage: {
         bytes: storageBytes.toString(),
         quality: showStorage ? "snapshot-estimate" : "unavailable",
       },
       usage: usageEntries,
+      usageCostCents,
       estCostCents,
       currentMrrCents,
       mrrBasis,
-      mrrQuality,
       marginCents,
+      lastActiveAt: u.lastActiveDate?.toISOString() ?? null,
     });
 
     usageCentsTotal += usageCostCents;
     storageCentsTotal += storageCostCents;
     pfmCentsTotal += pfmCostCents;
-    const bucket = tierBuckets.get(tier) ?? {
-      count: 0,
-      costSum: 0,
-      marginSum: 0,
-      estimatedRevenue: 0,
-      legacyRevenue: 0,
-    };
+    const bucket = tierBuckets.get(tier) ?? { count: 0, costSum: 0, marginSum: 0 };
     bucket.count += 1;
     bucket.costSum += estCostCents;
     bucket.marginSum += marginCents;
-    if (mrrQuality === "list-price-estimate") bucket.estimatedRevenue += 1;
-    // Counted SEPARATELY from the estimate count — a legacy row is a known
-    // price, so folding it into `estimatedRevenue` would overstate how much of
-    // this tier's average margin is a guess, and dropping it entirely would
-    // hide that the average rests on a cohort default.
-    if (mrrQuality === "legacy-price") bucket.legacyRevenue += 1;
     tierBuckets.set(tier, bucket);
   }
 
-  // Sort desc by estCostCents (spec: "table sorted estCost desc").
-  rows.sort((a, b) => b.estCostCents - a.estCostCents || a.userId.localeCompare(b.userId));
+  // The filter menus list every org across the UNFILTERED set, so choosing a
+  // community never empties the brand menu (and both list orgs that are not on
+  // the current page).
+  const orgs = collectOrgNames(rows);
+
+  // FILTER, then SORT, then page — in that order, and all three on the FULL
+  // candidate set. Sorting or filtering a truncated page (client-side or
+  // otherwise) would show "the top spender on page 1" and silently mislabel it
+  // as the top spender overall. Key/direction are pre-validated against the
+  // SORT_KEYS allow-list at the route boundary; defaults preserve the
+  // historical estCost-desc ordering. See lib/admin/costs-per-user-sort.ts
+  // (incl. its NULLS-LAST rule).
+  const selectedRows = filterCostRows(rows, {
+    community: opts.community,
+    brand: opts.brand,
+  });
+  const sortedRows = sortCostRows(
+    selectedRows,
+    opts.sortKey ?? DEFAULT_SORT_KEY,
+    opts.sortDir ?? DEFAULT_SORT_DIR,
+  );
+
+  // The "what is this community/brand costing me" line: summed over every
+  // matching row, never just the page.
+  let selectionCostCents = 0;
+  let selectionMrrCents = 0;
+  for (const row of selectedRows) {
+    selectionCostCents += row.estCostCents;
+    selectionMrrCents += row.currentMrrCents;
+  }
 
   // PFM invariant guard. allocatePfmFlatFee spreads the flat $50 across EVERY
   // PFM-accepted-target owner (countPfmAcceptedTargetsByUser is intentionally
@@ -638,9 +650,12 @@ export async function getCostsPerUser(opts: GetCostsPerUserOptions): Promise<Cos
   }
   const unallocatedCents = pfmAllocation.unallocatedCents + pfmFoldedBackCents;
 
-  // Full-set totals BEFORE pagination — the accumulators above already cover
-  // every candidate, independent of row order/pagination below.
-  const totalUsers = rows.length;
+  // Selection size BEFORE pagination. byCategory/totalsCents/tierAverages stay
+  // deliberately PLATFORM-WIDE (the accumulators above cover every candidate):
+  // the PFM $50 flat-fee allocation line must not appear to shrink just because
+  // the admin filtered to one org. Filtered money is reported separately, in
+  // selectionCostCents/selectionMrrCents.
+  const totalUsers = sortedRows.length;
 
   const tierAverages: Record<string, TierAverage> = {};
   for (const [tier, bucket] of tierBuckets) {
@@ -648,12 +663,13 @@ export async function getCostsPerUser(opts: GetCostsPerUserOptions): Promise<Cos
       count: bucket.count,
       avgCostCents: Math.round(bucket.costSum / bucket.count),
       avgMarginCents: Math.round(bucket.marginSum / bucket.count),
-      estimatedRevenueCount: bucket.estimatedRevenue,
-      legacyPricedCount: bucket.legacyRevenue,
     };
   }
 
-  const paged = rows.slice((opts.page - 1) * opts.limit, (opts.page - 1) * opts.limit + opts.limit);
+  const paged = sortedRows.slice(
+    (opts.page - 1) * opts.limit,
+    (opts.page - 1) * opts.limit + opts.limit,
+  );
 
   return {
     month: opts.month,
@@ -670,5 +686,8 @@ export async function getCostsPerUser(opts: GetCostsPerUserOptions): Promise<Cos
     },
     totalsCents: usageCentsTotal + storageCentsTotal + pfmCentsTotal,
     tierAverages,
+    orgs,
+    selectionCostCents,
+    selectionMrrCents,
   };
 }
