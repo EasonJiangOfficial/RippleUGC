@@ -483,8 +483,8 @@ export default function AdminBoostedAccountsTab() {
                 {attachMode === "partner-handle" && selectedOwnerLabel && (
                   <p className="mb-2 text-[11px] text-themed-muted">
                     Linking for <span className="font-medium text-themed">{selectedOwnerLabel}</span>
-                    . Type the public handle twice — capitals must match. Never
-                    a password — the login handover happens on the call.
+                    . Type the public handle twice. Capitals must match. Never
+                    a password: the login handover happens on the call.
                   </p>
                 )}
                 <div className="flex flex-wrap items-end gap-2">
@@ -557,7 +557,7 @@ export default function AdminBoostedAccountsTab() {
                     <input
                       value={attachNote}
                       onChange={(e) => setAttachNote(e.target.value)}
-                      placeholder="Note (optional): which call — never a password"
+                      placeholder="Note (optional): which call, never a password"
                       disabled={!canAttach}
                       className={inputCls("disabled:opacity-40")}
                     />
