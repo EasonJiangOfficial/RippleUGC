@@ -313,6 +313,11 @@ export default function HarnessIndex() {
       label:
         "Admin per-user costs — sortable columns + community/brand filters. Add ?costSort=cost&costDir=asc, or ?costCommunity=Apex Creators / ?costBrand=Northside Studio, to open on that view",
     },
+    {
+      href: "/review/harness/creator-editor-roster",
+      label:
+        "Settings — creator editor roster (real CreatorEditorRoster, stubbed GET)",
+    },
   ];
 
   return (
