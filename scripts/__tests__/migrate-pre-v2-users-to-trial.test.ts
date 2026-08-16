@@ -36,9 +36,17 @@ function candidate(overrides: Partial<MigrationCandidate> & { id: string }): Mig
   };
 }
 
+/**
+ * The stored row is WIDER than the SELECT shape: the sweep writes
+ * `migratedFromV1At`, which it never reads back, so it is not on
+ * `MigrationCandidate`. The fake store has to be able to hold (and assert on)
+ * what was written, not just what was queried.
+ */
+type StoredRow = MigrationCandidate & { migratedFromV1At?: Date | null };
+
 /** In-memory fake mirroring the repo's CAS-`updateMany` idiom. No DB. */
 function createFakeMigrationPrisma(seed: MigrationCandidate[]) {
-  const store = new Map<string, MigrationCandidate>(seed.map((u) => [u.id, { ...u }]));
+  const store = new Map<string, StoredRow>(seed.map((u) => [u.id, { ...u }]));
   const updateManyCalls: Array<{
     where: { id: string; creatorTrialGrantedAt: null };
     data: Record<string, unknown>;
@@ -147,9 +155,12 @@ describe("runTrialMigration — writes ONLY the two permitted fields", () => {
     expect(summary.written).toBe(1);
     expect(fake.updateManyCalls).toHaveLength(1);
     // THE TRAP the helper's docblock warns about — assert the write's `data`
-    // is EXACTLY these two keys, nothing else.
+    // is EXACTLY these keys, nothing else. `migratedFromV1At` is the third and
+    // it is deliberate (a cohort marker, not an entitlement); `plan` and
+    // `trialDecisionMade` must never appear here.
     expect(Object.keys(fake.updateManyCalls[0].data).sort()).toEqual([
       "creatorTrialGrantedAt",
+      "migratedFromV1At",
       "trialEndsAt",
     ]);
 
@@ -160,6 +171,75 @@ describe("runTrialMigration — writes ONLY the two permitted fields", () => {
     // The two permitted fields DID change.
     expect(row.creatorTrialGrantedAt).toEqual(NOW);
     expect(row.trialEndsAt?.getTime()).toBe(NOW.getTime() + TRIAL_DURATION_MS);
+  });
+});
+
+describe("runTrialMigration — stamps the V1 cohort marker", () => {
+  // REGRESSION GUARD. `migratedFromV1At` had NO WRITER anywhere in the repo, so
+  // `isMigratedFromV1` was false for every row forever: the in-app banner
+  // (components/plan/V1MigrationNotice.tsx) rendered for nobody and
+  // scripts/send-v1-migration-emails.ts (`WHERE migratedFromV1At IS NOT NULL`)
+  // selected zero rows and mailed nobody. This sweep is the writer that
+  // prisma/migrations/20260817090000_user_v1_migration_marker/migration.sql:16
+  // already says it is.
+  it("stamps migratedFromV1At = now on the row it grants, in the same UPDATE", async () => {
+    const seed = [
+      candidate({ id: "u1", plan: "MAX", trialEndsAt: PAST, trialDecisionMade: false }),
+    ];
+    const fake = createFakeMigrationPrisma(seed);
+
+    await runTrialMigration(fake.client, { apply: true, now: NOW });
+
+    // ONE update — the marker is not a second round-trip that can half-apply.
+    expect(fake.updateManyCalls).toHaveLength(1);
+    expect(fake.updateManyCalls[0].data.migratedFromV1At).toEqual(NOW);
+    expect(fake.store.get("u1")!.migratedFromV1At).toEqual(NOW);
+  });
+
+  it("does NOT stamp a row it skips (a paying PRO subscriber stays un-migrated)", async () => {
+    const seed = [
+      candidate({
+        id: "u2",
+        plan: "PRO",
+        stripeSubscriptionId: "sub_realPro123",
+        trialDecisionMade: true,
+      }),
+    ];
+    const fake = createFakeMigrationPrisma(seed);
+
+    await runTrialMigration(fake.client, { apply: true, now: NOW });
+
+    expect(fake.updateManyCalls).toHaveLength(0);
+    expect(fake.store.get("u2")!.migratedFromV1At ?? null).toBeNull();
+  });
+
+  it("a dry run stamps nobody", async () => {
+    const seed = [
+      candidate({ id: "u1", plan: "MAX", trialEndsAt: PAST, trialDecisionMade: false }),
+    ];
+    const fake = createFakeMigrationPrisma(seed);
+
+    await runTrialMigration(fake.client, { apply: false, now: NOW });
+
+    expect(fake.store.get("u1")!.migratedFromV1At ?? null).toBeNull();
+  });
+
+  it("the CAS still holds: a second run neither re-grants nor re-stamps the marker", async () => {
+    const seed = [
+      candidate({ id: "u1", plan: "MAX", trialEndsAt: PAST, trialDecisionMade: false }),
+    ];
+    const fake = createFakeMigrationPrisma(seed);
+
+    await runTrialMigration(fake.client, { apply: true, now: NOW });
+    const stampedAt = fake.store.get("u1")!.migratedFromV1At;
+
+    const later = new Date(NOW.getTime() + TEN_DAYS);
+    const second = await runTrialMigration(fake.client, { apply: true, now: later });
+
+    expect(second.written).toBe(0);
+    // The ORIGINAL migration timestamp survives — this column records WHEN the
+    // account moved, so a re-run must never overwrite it with a later clock.
+    expect(fake.store.get("u1")!.migratedFromV1At).toEqual(stampedAt);
   });
 });
 
@@ -218,8 +298,11 @@ describe("the CAS write refuses a raced marker", () => {
 
     const res = await fake.client.user.updateMany({
       where: { id: "u1", creatorTrialGrantedAt: null },
-      data: { trialEndsAt: NOW, creatorTrialGrantedAt: NOW },
+      data: { trialEndsAt: NOW, creatorTrialGrantedAt: NOW, migratedFromV1At: NOW },
     });
     expect(res.count).toBe(0);
+    // The raced row is left un-marked as well as un-granted — the CAS covers
+    // both facts because they are one statement.
+    expect(fake.store.get("u1")!.migratedFromV1At ?? null).toBeNull();
   });
 });

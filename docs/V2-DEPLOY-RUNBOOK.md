@@ -436,9 +436,92 @@ never truncate the list.
 11. **Set the credit-pack Stripe products/prices** (§4 — these don't exist in Stripe yet,
     this is more than an env var change) and their four env vars, and the two handoff-sheet
     vars, on Vercel and Scheduler-Poster.
-12. **Edit `V2_LIST_PRICING_LIVE_AT` in `lib/pricing-legacy.ts`** to the launch timestamp,
+12. **Dry-run the legacy-user trial migration** (read-only — this flag writes NOTHING):
+    ```bash
+    npx dotenv -e .env.local -- npx tsx scripts/migrate-pre-v2-users-to-trial.ts
+    ```
+    Read the whole plan before continuing. Expect one `GRANT` line per legacy `PRO`/`MAX`
+    row whose trial has lapsed with no decision, and a `skip reason=effective-plan-…` line
+    per paying subscriber / ADMIN / already-granted row. **Sanity-check the counts against
+    the cohort you expect (~154 legacy rows, ~94 of them grants).** If `would-grant` is 0,
+    or is the whole table, STOP — the population is wrong and step 13 is not reversible.
+    *Rollback: none needed, nothing was written.*
+13. ⛔ **Apply the legacy-user trial migration.**
+    ```bash
+    npx dotenv -e .env.local -- npx tsx scripts/migrate-pre-v2-users-to-trial.ts --apply
+    ```
+    Writes exactly three columns on each granted row — `trialEndsAt`,
+    `creatorTrialGrantedAt`, `migratedFromV1At` — in one compare-and-set `UPDATE`. It never
+    touches `plan` or `trialDecisionMade`. **This is what stops ~94 legacy users being
+    force-redirected to `/pricing/decide` on their first login**, and it is what stamps the
+    cohort marker every later step selects on.
+    ⛔ **No rollback.** `creatorTrialGrantedAt` is a ONE-SHOT marker: re-running is a safe
+    no-op, but that also means a granted row can never be re-granted. If you roll the deploy
+    back after this step, the grant is burned for everyone it touched and re-running will
+    not restore it. Confirm `written=` matches the `would-grant=` from step 12; a large
+    `raced=` means something else is writing the same rows — stop and investigate.
+14. **Verify on one real migrated account before anyone is mailed.** Sign in as a migrated
+    user (pick an id from step 13's `GRANT` lines) and confirm all three:
+    - the V1 → V2 notice banner renders (`components/plan/V1MigrationNotice.tsx` — it is
+      gated on `migratedFromV1At != null`, so this is the live proof step 13 stamped it),
+    - the account is **not** force-redirected to `/pricing/decide`,
+    - the account resolves to MAX for the trial window.
+    If the banner does not render, **do not proceed to step 17** — the email tells people to
+    read a notice that is not there. *Rollback: none, read-only.*
+15. **Edit `V2_LIST_PRICING_LIVE_AT` in `lib/pricing-legacy.ts`** to the launch timestamp,
     commit, push, confirm deploy. *No rollback other than another code change — it's a
     normal deploy, not a migration.*
+16. **Dry-run the V1 migration email sweep** (read-only — writes NOTHING without `--send`):
+    ```bash
+    npx dotenv -e .env.local -- npx tsx scripts/send-v1-migration-emails.ts
+    ```
+    Its cohort is `WHERE migratedFromV1At IS NOT NULL` and nothing else, so `candidates`
+    here **must equal step 13's `written`**. If it is 0, step 13 did not stamp the marker —
+    stop, do not pass `--send`, and re-read step 13's output. Check `missing email` too:
+    those rows get the banner but no mail.
+17. ⛔ **Send the V1 migration emails.**
+    ```bash
+    npx dotenv -e .env.local -- npx tsx scripts/send-v1-migration-emails.ts --send
+    ```
+    This enqueues into `EmailOutbox` as PENDING; the worker's `drainOutbox`
+    (`lib/email/outbox.ts`) is what actually delivers. Re-running is safe — each message is
+    keyed `v1-migration:{userId}` with no date, so a second run reports `deduped` and mails
+    nobody twice.
+    ⛔ **No rollback once the worker drains the outbox.** Mail that has left cannot be
+    recalled. If you need to abort between enqueue and delivery, stop the worker's outbox
+    drain first — deleting PENDING rows afterwards is a race you will lose.
+
+### Why steps 12–17 sit exactly there, and not earlier
+
+Four ordering constraints, all of them load-bearing:
+
+1. **The grant comes after step 10, not after step 6.** Steps 6–9 are the window where a
+   Vercel/Railway rollback is still the correct response to a problem. `creatorTrialGrantedAt`
+   is one-shot, so granting inside that window risks burning it for 154 people in a rollback
+   that "should" have been free. Step 10 is the first point where the deploy is committed.
+2. **The grant comes before the pricing flip (15).** Step 15 is what makes V2 list pricing
+   live. Every legacy user who meets the new paywall must already be holding their trial when
+   it appears — that ordering is the entire point of the migration.
+3. **The marker is stamped (13) before anything selects on it (14, 16, 17).** The banner and
+   the email sweep both read `migratedFromV1At`, and the sweep's cohort query is *only* that
+   predicate. Run either one first and it silently matches zero rows and reports success.
+4. **The email goes out last.** It must land after the banner is proven to render (14), so
+   the in-app notice it refers to actually exists, and after pricing is live (15), so it does
+   not describe prices `/pricing` is not yet showing.
+
+⚠️ **Day 6–7 after step 13: the whole migrated cohort's trial ends on the same day.** The
+daily 09:30 `trial-end-alerts` cron (`worker/index.ts:2523`) selects `plan:"MAX",
+stripeSubscriptionId:null, trialDecisionMade:false` **within a ±24h `trialEndsAt` window**
+(`worker/index.ts:2543-2546`). A migrated legacy row keeps `plan='MAX'` and has neither a
+Stripe subscription nor a recorded decision, so it matches that selector — correctly, and
+**not** on migration night: its `trialEndsAt` is 7 days out, far outside the window.
+
+The consequence is a *burst*, not a false alarm. Because step 13 stamps one `trialEndsAt`
+for everybody, every migrated user gets "trial ending soon" and then "trial has ended" on
+the same two days, ~6–7 days after launch. Expect a synchronized spike in that cron's email
+volume and in `/pricing/decide` traffic; make sure support is staffed for it and that the
+outbox drain can carry the batch. Nothing needs to be changed before step 13 — this is a
+capacity and comms note, not a blocker.
 
 ## 6. Pre-flight checklist (read-only)
 

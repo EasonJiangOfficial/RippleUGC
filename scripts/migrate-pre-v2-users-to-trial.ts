@@ -28,10 +28,40 @@
  * an active trial, a paying PRO, LITE (a paid tier since V2), ADMIN, and any
  * row already granted once. See its own docblock for the full case table. This
  * script is only a sweep that calls it over a scoped candidate set and writes
- * ONLY the two fields the helper's docblock permits:
+ * ONLY the two ENTITLEMENT fields the helper's docblock permits, plus the one
+ * cohort marker that is this script's own job to stamp:
  *
- *     trialEndsAt = now + TRIAL_DURATION_MS
- *     creatorTrialGrantedAt = now
+ *     trialEndsAt           = now + TRIAL_DURATION_MS   (the helper's grant)
+ *     creatorTrialGrantedAt = now                       (the one-shot marker)
+ *     migratedFromV1At      = now                       (the V1 cohort marker)
+ *
+ * ═══ WHY `migratedFromV1At` IS WRITTEN *HERE* AND NOWHERE ELSE ══════════════
+ * It is NOT an entitlement field, so it is outside what the helper's docblock
+ * governs — it grants nothing and gates nothing. It records the FACT that this
+ * row was moved by this sweep, which is the one moment in the system that fact
+ * is known. `prisma/migrations/20260817090000_user_v1_migration_marker/
+ * migration.sql:16` already documents this file as its writer.
+ *
+ * It is stamped in the SAME `updateMany`, under the SAME compare-and-set, on
+ * purpose: a separate second write could half-apply and leave a row granted but
+ * unmarked (silently migrated, owed a banner and an email it never gets) or
+ * marked but ungranted (mailed about a trial it does not have). One statement,
+ * one guard, both facts or neither.
+ *
+ * Two live readers depend on it and BOTH are dead without it:
+ *   - `isMigratedFromV1` (lib/plan/v1-migration-notice.ts) → the in-app banner
+ *     `components/plan/V1MigrationNotice.tsx`.
+ *   - `scripts/send-v1-migration-emails.ts:60`, whose entire cohort query is
+ *     `WHERE migratedFromV1At IS NOT NULL`.
+ *
+ * ⚠️ CONSEQUENCE, FLAGGED FOR THE OWNER: the marker rides the GRANT, so a
+ * candidate the helper SKIPS is never marked. A paying legacy PRO/MAX
+ * subscriber (`effective-plan-PRO` / `-MAX`) is therefore migrated in the
+ * business sense but stays `migratedFromV1At = NULL`, and gets NEITHER the
+ * banner NOR the email. That is the brief's instruction (stamp it in the same
+ * UPDATE) and it keeps the two markers consistent, but if paying legacy
+ * customers are also owed the V2 explanation, that needs a separate decision —
+ * it is not something this sweep can express without decoupling the two writes.
  *
  * NEVER `plan`, NEVER `trialDecisionMade` — the helper's docblock spells out
  * why: writing `plan = "MAX"` would strand a user who later declines
@@ -130,7 +160,7 @@ export interface MigrationPrisma {
     }): Promise<MigrationCandidate[]>;
     updateMany(args: {
       where: { id: string; creatorTrialGrantedAt: null };
-      data: { trialEndsAt: Date; creatorTrialGrantedAt: Date };
+      data: { trialEndsAt: Date; creatorTrialGrantedAt: Date; migratedFromV1At: Date };
     }): Promise<{ count: number }>;
   };
 }
@@ -199,7 +229,14 @@ export async function runTrialMigration(
     // never double-written.
     const res = await db.user.updateMany({
       where: { id: row.candidate.id, creatorTrialGrantedAt: null },
-      data: { trialEndsAt: row.decision.trialEndsAt, creatorTrialGrantedAt: now },
+      data: {
+        trialEndsAt: row.decision.trialEndsAt,
+        creatorTrialGrantedAt: now,
+        // THE COHORT MARKER — stamped in this SAME update, under the SAME CAS,
+        // so "was granted the migration trial" and "is a migrated V1 user" can
+        // never disagree. See the module header.
+        migratedFromV1At: now,
+      },
     });
     if (res.count === 1) written++;
     else racedAndSkipped++;
