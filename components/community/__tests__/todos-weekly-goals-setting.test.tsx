@@ -247,8 +247,9 @@ describe("setting · member sidebar (CreatorProgramNav)", () => {
     await screen.findByText("Creator Catalyst");
 
     await waitFor(() =>
-      expect(screen.getByRole("link", { name: /members/i })).toBeTruthy(),
+      expect(screen.getByRole("link", { name: /course/i })).toBeTruthy(),
     );
+    expect(screen.queryByRole("link", { name: /members/i })).toBeNull();
     expect(screen.queryByRole("link", { name: /to-dos/i })).toBeNull();
     expect(screen.queryByRole("link", { name: /weekly goals/i })).toBeNull();
     expect(screen.getByRole("link", { name: /roadmap/i })).toBeTruthy();
