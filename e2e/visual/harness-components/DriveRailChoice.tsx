@@ -15,8 +15,14 @@
  * render body before any child's effect, which is exactly when the panel fires
  * its first probe.
  *
- * THREE WORLDS remain so the capture matrix does not shrink. The folder rail
+ * FIVE WORLDS so the capture matrix does not shrink. The folder rail
  * toggle is gone on every world — the campaign owns the rail.
+ *
+ *   boosted / ineligible / railLocked — BOOSTED campaign. railLocked stays
+ *                 boosted so the real Drive hide-on-boosted path is what
+ *                 capture sees.
+ *   normal / creditShort — NORMAL campaign. creditShort is NORMAL so a
+ *                 short-credit world is not accidentally a boosted hide.
  *
  * ⚠️ The capture drives the REAL campaign `<select>` (see `capture.ts`), rather
  * than being handed a pre-selected panel — the control only mounts once a
@@ -24,8 +30,25 @@
  * never reaches on its own.
  */
 import { DriveAutoPostSettings } from "@/components/posts/DriveAutoPostSettings";
+import {
+  HARNESS_PREMIUM_RAIL_GATES,
+  type PremiumRailGateWorld,
+} from "@/e2e/visual/fixtures/boosted-differentiation";
 
-export type DriveRailWorld = "boosted" | "normal" | "ineligible";
+export type DriveRailWorld =
+  | "boosted"
+  | "normal"
+  | "ineligible"
+  | "railLocked"
+  | "creditShort";
+
+export const DRIVE_RAIL_WORLDS: readonly DriveRailWorld[] = [
+  "boosted",
+  "normal",
+  "ineligible",
+  "railLocked",
+  "creditShort",
+];
 
 const CAMPAIGN_ID = "camp-drive";
 
@@ -70,7 +93,8 @@ function campaigns(world: DriveRailWorld) {
       color: "#3b82f6",
       dailyVideos: 2,
       defaultHashtags: null,
-      fulfilment: world === "normal" ? "NORMAL" : "BOOSTED",
+      fulfilment:
+        world === "normal" || world === "creditShort" ? "NORMAL" : "BOOSTED",
       brandId: null,
       brand: null,
       driveWatchFolder: { isActive: true },
@@ -94,6 +118,18 @@ function campaigns(world: DriveRailWorld) {
   ];
 }
 
+function gateWorld(world: DriveRailWorld): PremiumRailGateWorld {
+  if (world === "ineligible") return "ineligible";
+  if (world === "railLocked") return "railLocked";
+  if (world === "creditShort") return "creditShort";
+  return "eligible";
+}
+
+/** `GET /api/posts/premium-rail` — the affordability/eligibility gate. */
+function gate(world: DriveRailWorld) {
+  return HARNESS_PREMIUM_RAIL_GATES[gateWorld(world)];
+}
+
 function installStubFetch(world: DriveRailWorld) {
   const json = (body: unknown) =>
     ({ ok: true, status: 200, json: async () => body }) as unknown as Response;
@@ -108,8 +144,11 @@ function installStubFetch(world: DriveRailWorld) {
         isUltra: false,
         trial: { isTrialing: false },
         proFeaturesAvailable: true,
+        // Drive gates the Post-to / rail block on this field, not isPro.
+        softwareFeaturesAvailable: true,
       });
     }
+    if (url.startsWith("/api/posts/premium-rail")) return json(gate(world));
     if (url.startsWith("/api/campaigns/")) return json(WATCH_FOLDER);
     if (url.startsWith("/api/campaigns")) return json(campaigns(world));
     if (url.startsWith("/api/drive/folders")) return json({ folders: [] });

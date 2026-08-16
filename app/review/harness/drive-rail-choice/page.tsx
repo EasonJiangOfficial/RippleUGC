@@ -2,6 +2,7 @@ import { notFound } from "next/navigation";
 
 import {
   DriveRailChoice,
+  DRIVE_RAIL_WORLDS,
   type DriveRailWorld,
 } from "@/e2e/visual/harness-components/DriveRailChoice";
 
@@ -15,11 +16,11 @@ import {
  * deploy always run with NODE_ENV=production): this route only renders under
  * `next dev`.
  *
- * `?world=boosted|normal|ineligible` — the control is DESIGNED to behave
- * differently in each (offered / greyed-with-reason / absent), so one
- * screenshot proves nothing about the other two.
+ * `?world=boosted|normal|ineligible|railLocked|creditShort` — the control
+ * is DESIGNED to behave differently in each (offered / greyed / absent),
+ * so one screenshot proves nothing about the others.
  */
-const WORLDS: readonly DriveRailWorld[] = ["boosted", "normal", "ineligible"];
+const WORLDS = DRIVE_RAIL_WORLDS;
 
 export default async function DriveRailChoiceHarnessPage({
   searchParams,

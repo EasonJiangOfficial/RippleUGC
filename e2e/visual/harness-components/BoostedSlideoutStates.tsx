@@ -13,6 +13,9 @@
  *   ?state=create-normal      the same form on a normal campaign
  *   ?state=existing-boosted   an already-filled row on a boosted campaign
  *   ?state=existing-normal    the same row on a normal campaign
+ *   ?state=create-boosted-ineligible    LITE: rail control hidden
+ *   ?state=create-boosted-rail-locked   Sheet down: rail control hidden
+ *   ?state=create-boosted-credit-short  zero balance: rail greyed
  *
  * Real component, stubbed transport (fidelity level 3 — e2e/visual/README.md).
  * Nothing here reaches a database, and the route 404s in production.
@@ -22,7 +25,11 @@ import { SessionProvider } from "next-auth/react";
 
 import { ToastProvider } from "@/lib/toast-context";
 import { PlannerSlideout } from "@/components/posts/PlannerSlideout";
-import { HARNESS_CAMPAIGNS } from "@/e2e/visual/fixtures/boosted-differentiation";
+import {
+  HARNESS_CAMPAIGNS,
+  HARNESS_PREMIUM_RAIL_GATES,
+  premiumRailGateWorldFromSlideoutState,
+} from "@/e2e/visual/fixtures/boosted-differentiation";
 
 const POST_ID = "harness-boosted-post";
 
@@ -86,23 +93,19 @@ function existingPost(boosted: boolean) {
   };
 }
 
-function installStubFetch(boosted: boolean) {
+function installStubFetch(boosted: boolean, state: string) {
   const post = existingPost(boosted);
+  const gate =
+    HARNESS_PREMIUM_RAIL_GATES[premiumRailGateWorldFromSlideoutState(state)];
   window.fetch = (async (input: RequestInfo | URL) => {
     const url = String(
       typeof input === "string" ? input : ((input as Request).url ?? input),
     );
-    if (url.includes("/api/user/plan")) return jsonResponse({ isPro: true });
-    if (url.includes("/api/credits")) {
-      return jsonResponse({
-        plan: "PRO",
-        planEligible: true,
-        railAvailable: true,
-        creditMetered: true,
-        balanceCredits: 120,
-        requiredCredits: 1,
-        accountStatus: "ACTIVE",
-      });
+    if (url.includes("/api/user/plan")) {
+      return jsonResponse({ isPro: gate.planEligible });
+    }
+    if (url.includes("/api/posts/premium-rail") || url.includes("/api/credits")) {
+      return jsonResponse(gate);
     }
     if (url.includes(`/api/posts/${POST_ID}`)) return jsonResponse(post);
     if (url.includes("/api/campaigns")) return jsonResponse(HARNESS_CAMPAIGNS);
@@ -111,9 +114,9 @@ function installStubFetch(boosted: boolean) {
 }
 
 export function BoostedSlideoutStates({ state }: { state: string }) {
-  const boosted = state.endsWith("boosted");
+  const boosted = state.includes("boosted");
   useState(() => {
-    if (typeof window !== "undefined") installStubFetch(boosted);
+    if (typeof window !== "undefined") installStubFetch(boosted, state);
     return null;
   });
 

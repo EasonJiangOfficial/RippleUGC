@@ -4,7 +4,8 @@ import { BoostedSlideoutStates } from "@/e2e/visual/harness-components/BoostedSl
 
 /**
  * Visual-verification harness — the planner slideout on a BOOSTED campaign vs
- * a NORMAL one. See the harness component for the four `?state=` values.
+ * a NORMAL one. See the harness component for the `?state=` values,
+ * including ineligible, rail-locked, and credit-short gates.
  *
  * Gated out of production builds: this route only renders under `next dev`.
  */

@@ -323,6 +323,31 @@ export default function HarnessIndex() {
       label:
         "Settings — creator editor roster (real CreatorEditorRoster, stubbed GET)",
     },
+    {
+      href: "/review/harness/boosted-differentiation",
+      label:
+        "Boosted vs normal: planner, cards, rail picker (eligible / ineligible / rail locked / credit short), boost panel",
+    },
+    {
+      href: "/review/harness/boosted-slideout?state=create-boosted",
+      label: "Planner slideout: create on a boosted campaign (eligible gate)",
+    },
+    {
+      href: "/review/harness/boosted-slideout?state=create-boosted-ineligible",
+      label: "Planner slideout: boosted campaign, ineligible plan (rail hidden)",
+    },
+    {
+      href: "/review/harness/boosted-slideout?state=create-boosted-rail-locked",
+      label: "Planner slideout: boosted campaign, rail locked (rail hidden)",
+    },
+    {
+      href: "/review/harness/boosted-slideout?state=create-boosted-credit-short",
+      label: "Planner slideout: boosted campaign, credit short (rail greyed)",
+    },
+    {
+      href: "/review/harness/drive-rail-choice?world=boosted",
+      label: "Drive rail choice: boosted / normal / ineligible / railLocked / creditShort",
+    },
   ];
 
   return (
