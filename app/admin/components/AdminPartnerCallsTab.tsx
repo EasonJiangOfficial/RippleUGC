@@ -1,0 +1,282 @@
+"use client";
+
+/**
+ * AdminPartnerCallsTab — WHO IS WAITING FOR A PARTNER CALL, AND SINCE WHEN.
+ *
+ * Owner, verbatim (2026-08-15): *"Also require a booked meeting for each new
+ * boosted campaigns set up, book a call each time to connect accounts on
+ * boosted campaigns"*.
+ *
+ * ═══ WHY A QUEUE IS PART OF THE FEATURE, NOT AN EXTRA ══════════════════════
+ * The partner-call marker is SELF-ATTESTED and always will be — Google
+ * appointment schedules publish no webhook, so "did they book?" is
+ * unobservable (lib/creator/partner-call.ts's module header makes the full
+ * argument for choosing self-attestation over a staff-set flag). The stated
+ * defence there is that the product never pretends the marker is verified.
+ * That defence was only half-built: nothing anywhere showed staff who was
+ * waiting, so a creator who attested and was never called, or who never
+ * attested at all, was invisible — while the owner paid the partner $25/month
+ * for the campaign either way. This screen is the other half.
+ *
+ * ⚠️ ROWS ARE CAMPAIGNS, NOT CREATORS, because the call is. One creator with
+ * three unset-up boosted campaigns is three rows — three calls, three sets of
+ * accounts to attach.
+ *
+ * ═══ DELIBERATELY READ-ONLY ════════════════════════════════════════════════
+ * There is no "mark done" button, and that is a decision rather than a gap.
+ * A staff-set completion flag would be a SECOND truth sitting next to the
+ * creator's attestation, and the two would disagree within a week. The real
+ * completion event already exists and is already recorded: attaching an
+ * account on the Boosted campaigns tab (`adminConnectAccountToCampaign`).
+ * A campaign drops out of this queue by itself the moment that happens.
+ *
+ * ═══ THE UN-MIGRATED STATE IS THE STATE THIS SHIPS INTO ════════════════════
+ * `Campaign.fulfilment` and `Campaign.partnerCallBookedAt` are both
+ * written-but-unapplied migrations today. The API answers that case with
+ * `available: false` and an empty queue rather than a 500 — this component
+ * renders it as an explicit banner, never as a silent empty state that looks
+ * identical to "nobody is waiting".
+ */
+import { useCallback, useEffect, useState } from "react";
+import { AlertTriangle, CalendarCheck, PhoneCall, RefreshCw } from "lucide-react";
+import { Card } from "@/components/shadcn/card";
+import { RippleLoader } from "@/components/shadcn/ripple-loader";
+
+interface QueueRow {
+  campaignId: string;
+  campaignName: string;
+  creatorId: string;
+  creatorName: string | null;
+  creatorEmail: string | null;
+  boostedAt: string | null;
+  bookedAt: string | null;
+  status: "AWAITING_BOOKING" | "BOOKED";
+}
+
+type StatusFilter = "ALL" | "AWAITING_BOOKING" | "BOOKED";
+
+const FILTERS: ReadonlyArray<{ id: StatusFilter; label: string }> = [
+  { id: "ALL", label: "All waiting" },
+  { id: "AWAITING_BOOKING", label: "No booking yet" },
+  { id: "BOOKED", label: "Call booked" },
+];
+
+/** Whole days between `iso` and now. Null-safe; never negative. */
+function daysWaiting(iso: string | null): number | null {
+  if (!iso) return null;
+  const then = Date.parse(iso);
+  if (Number.isNaN(then)) return null;
+  return Math.max(0, Math.floor((Date.now() - then) / 86_400_000));
+}
+
+function formatDate(iso: string | null): string {
+  if (!iso) return "—";
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime()) ? "—" : d.toLocaleDateString();
+}
+
+export default function AdminPartnerCallsTab() {
+  const [rows, setRows] = useState<QueueRow[]>([]);
+  const [awaitingBooking, setAwaitingBooking] = useState(0);
+  const [booked, setBooked] = useState(0);
+  const [truncated, setTruncated] = useState(false);
+  const [available, setAvailable] = useState(true);
+  const [filter, setFilter] = useState<StatusFilter>("ALL");
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    setLoadError(null);
+    try {
+      const qs = filter === "ALL" ? "" : `?status=${filter}`;
+      const res = await fetch(`/api/admin/partner-calls${qs}`, { cache: "no-store" });
+      if (!res.ok) {
+        // NEVER an empty list on failure — an empty queue and an unreadable
+        // queue look identical on screen and mean opposite things.
+        setLoadError("Could not load the partner call queue.");
+        return;
+      }
+      const data = await res.json();
+      setRows(Array.isArray(data.queue) ? data.queue : []);
+      setAwaitingBooking(data.awaitingBooking ?? 0);
+      setBooked(data.booked ?? 0);
+      setTruncated(Boolean(data.truncated));
+      setAvailable(data.available !== false);
+    } catch {
+      setLoadError("Could not load the partner call queue.");
+    } finally {
+      setLoading(false);
+    }
+  }, [filter]);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  return (
+    <div className="space-y-4">
+      <div className="flex items-center justify-between gap-3">
+        <div>
+          <h2 className="flex items-center gap-2 text-lg font-semibold">
+            <PhoneCall className="h-5 w-5" aria-hidden="true" />
+            Partner calls
+          </h2>
+          <p className="text-muted-foreground mt-1 text-sm">
+            Boosted campaigns that are paid for but have no account attached yet. One row per
+            campaign. Each needs its own call.
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={() => void load()}
+          disabled={loading}
+          className="border-border hover:bg-muted inline-flex items-center gap-2 rounded-md border px-3 py-2 text-sm disabled:opacity-50"
+        >
+          {loading ? (
+            <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={16} />
+          ) : (
+            <RefreshCw className="h-4 w-4" aria-hidden="true" />
+          )}
+          Refresh
+        </button>
+      </div>
+
+      {!available && (
+        <Card className="border-[var(--warning-fill)] p-4">
+          <div className="flex items-start gap-3">
+            <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-[var(--warning-fill)]" aria-hidden="true" />
+            <div className="text-sm">
+              <p className="font-medium">Boosted campaigns are not switched on here yet.</p>
+              <p className="text-muted-foreground mt-1">
+                The <code>Campaign.fulfilment</code> and{" "}
+                <code>Campaign.partnerCallBookedAt</code> migrations have not been applied to this
+                database, so there is nothing to queue. This is not an error and the list below is
+                not evidence that nobody is waiting.
+              </p>
+            </div>
+          </div>
+        </Card>
+      )}
+
+      {loadError && (
+        <Card className="border-destructive/40 bg-destructive/5 p-4">
+          <div className="flex items-start gap-3">
+            <AlertTriangle
+              className="text-destructive mt-0.5 h-5 w-5 shrink-0"
+              aria-hidden="true"
+            />
+            <p className="text-sm">{loadError}</p>
+          </div>
+        </Card>
+      )}
+
+      <div className="grid grid-cols-2 gap-3">
+        <Card className="p-4">
+          <p className="text-muted-foreground text-xs uppercase tracking-wide">No booking yet</p>
+          <p className="mt-1 text-2xl font-semibold">{awaitingBooking}</p>
+          <p className="text-muted-foreground mt-1 text-xs">
+            Paying for the partner rail, nobody has claimed a call.
+          </p>
+        </Card>
+        <Card className="p-4">
+          <p className="text-muted-foreground text-xs uppercase tracking-wide">Call booked</p>
+          <p className="mt-1 text-2xl font-semibold">{booked}</p>
+          <p className="text-muted-foreground mt-1 text-xs">
+            Creator says they booked. Attach their accounts on the call.
+          </p>
+        </Card>
+      </div>
+
+      <div className="flex flex-wrap gap-2">
+        {FILTERS.map((f) => (
+          <button
+            key={f.id}
+            type="button"
+            onClick={() => setFilter(f.id)}
+            className={`rounded-full border px-3 py-1 text-sm ${
+              filter === f.id
+                ? "border-primary bg-primary text-primary-foreground"
+                : "border-border hover:bg-muted"
+            }`}
+          >
+            {f.label}
+          </button>
+        ))}
+      </div>
+
+      {loading ? (
+        <Card className="text-muted-foreground p-8 text-center text-sm">Loading…</Card>
+      ) : rows.length === 0 ? (
+        <Card className="text-muted-foreground p-8 text-center text-sm">
+          {available
+            ? "Nobody is waiting for a partner call."
+            : "Nothing to show until the migrations are applied."}
+        </Card>
+      ) : (
+        <div className="space-y-2">
+          {rows.map((r) => {
+            const waiting = daysWaiting(r.boostedAt);
+            return (
+              <Card key={r.campaignId} className="p-4">
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2">
+                      <p className="truncate font-medium">{r.campaignName}</p>
+                      <span
+                        className={`rounded-full px-2 py-0.5 text-xs ${
+                          r.status === "BOOKED"
+                            ? "bg-[var(--success-fill)] text-[var(--success-fill-label)]"
+                            : "bg-[var(--warning-fill)] text-[var(--warning-fill-label)]"
+                        }`}
+                      >
+                        {r.status === "BOOKED" ? "Call booked" : "No booking yet"}
+                      </span>
+                    </div>
+                    <p className="text-muted-foreground mt-1 truncate text-sm">
+                      {r.creatorName ?? "Unnamed creator"}
+                      {r.creatorEmail ? ` · ${r.creatorEmail}` : ""}
+                    </p>
+                  </div>
+                  <div className="text-muted-foreground shrink-0 text-right text-xs">
+                    <p>
+                      Boosted {formatDate(r.boostedAt)}
+                      {waiting !== null && (
+                        <>
+                          {" · "}
+                          <span className={waiting >= 7 ? "font-semibold text-[var(--warning-fill)]" : ""}>
+                            {waiting}d waiting
+                          </span>
+                        </>
+                      )}
+                    </p>
+                    {r.bookedAt && (
+                      <p className="mt-1 flex items-center justify-end gap-1">
+                        <CalendarCheck className="h-3 w-3" aria-hidden="true" />
+                        Said booked {formatDate(r.bookedAt)}
+                      </p>
+                    )}
+                  </div>
+                </div>
+                {r.status === "BOOKED" && (
+                  // ⚠️ THE CAVEAT TRAVELS WITH THE MARKER, EVERY TIME IT IS
+                  // RENDERED. Staff must never read this column as a confirmed
+                  // booking — see PARTNER_CALL_SELF_ATTESTED_NOTE.
+                  <p className="text-muted-foreground mt-3 text-xs italic">
+                    The creator told us they booked. Nothing here confirms it. The call itself
+                    does.
+                  </p>
+                )}
+              </Card>
+            );
+          })}
+          {truncated && (
+            <p className="text-muted-foreground p-2 text-center text-xs">
+              Showing the 200 longest-waiting campaigns. There are more.
+            </p>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}

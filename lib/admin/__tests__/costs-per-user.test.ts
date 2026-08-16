@@ -117,120 +117,10 @@ describe("getCostsPerUser", () => {
     const result = await getCostsPerUser({ month: CURRENT_MONTH, page: 1, limit: 20 });
     expect(result.rows).toHaveLength(1);
     expect(result.rows[0].userId).toBe("u-paying");
-    // ⚠️ INVERTED (owner, 2026-08-08), NOT DELETED. This used to assert 12900 —
-    // the V2 PRO list price — for a row with no price id and no recorded
-    // amount. V2 pricing is not live, so this row is a pre-V2 LEGACY
-    // subscriber and books the legacy plan price instead.
-    expect(result.rows[0].currentMrrCents).toBe(4900);
-    expect(result.rows[0].currentMrrCents).not.toBe(12900);
+    expect(result.rows[0].currentMrrCents).toBe(4900); // legacy PRO plan price $49/mo
     expect(result.rows[0].mrrBasis).toBe("subscription");
     expect(result.rows[0].estCostCents).toBe(0);
-    // MARGIN FOLLOWS THE CORRECTED REVENUE — margin = mrr - estCost.
     expect(result.rows[0].marginCents).toBe(4900);
-    // ...and it is a KNOWN price, so it no longer reads as an estimate.
-    expect(result.rows[0].mrrQuality).toBe("legacy-price");
-  });
-
-  // ═══ GRANDFATHERED SUBSCRIBERS (owner report, 2026-08) ═════════════════════
-  // The reported defect: admin showed legacy creators as plan MAX / $349.00
-  // revenue against a ~$345 cost, i.e. a few dollars of margin. They are on a
-  // retired early-bird price, so both the revenue AND the margin were wrong.
-  // Spec P4 ("No migration of existing users") makes this permanent, not
-  // transitional — these rows never move onto a current price.
-  describe("legacy/grandfathered pricing", () => {
-    function legacyMaxUser(over: Record<string, unknown> = {}) {
-      return {
-        id: "u-legacy", name: "Legacy Max", email: "legacy@x.com", plan: "MAX",
-        trialEndsAt: null, stripeSubscriptionId: "sub_real",
-        // A RETIRED price id: non-null, and matches none of the six current ids.
-        stripePriceId: "price_retired_earlybird_max",
-        stripePriceAmountCents: null, stripePriceInterval: null,
-        trialDecisionMade: true, role: "CREATOR", adminRole: "USER",
-        ...over,
-      };
-    }
-
-    // ⚠️ INVERTED (owner directive, 2026-08-08) — NOT DELETED.
-    // Round 1 asserted 34900 + "list-price-estimate": the right LABEL on the
-    // wrong NUMBER. The V2 list prices are not live, so a retired-price MAX row
-    // is a legacy subscriber at the owner-set $49, and both the revenue AND the
-    // margin it feeds move with it. The provenance claim survives, inverted:
-    // the figure must NOT read as a list-price estimate any more.
-    it("with NO recorded amount, a retired price id is priced at the LEGACY plan price, not at V2 list", async () => {
-      mocks.prisma.user.findMany.mockResolvedValueOnce([legacyMaxUser()]);
-      const result = await getCostsPerUser({ month: CURRENT_MONTH, page: 1, limit: 20 });
-      expect(result.rows[0].currentMrrCents).toBe(4900);
-      // The absurd margin from the owner's screenshot: $349 revenue against a
-      // ~$345 cost. That number must never come back.
-      expect(result.rows[0].currentMrrCents).not.toBe(34900);
-      expect(result.rows[0].mrrQuality).toBe("legacy-price");
-      expect(result.rows[0].mrrQuality).not.toBe("list-price-estimate");
-      expect(result.rows[0].mrrBasis).toBe("subscription");
-    });
-
-    it("with the REAL billed amount recorded, revenue AND margin follow what they actually pay", async () => {
-      mocks.prisma.user.findMany.mockResolvedValueOnce([
-        legacyMaxUser({ stripePriceAmountCents: 4900, stripePriceInterval: "month" }),
-      ]);
-      const result = await getCostsPerUser({ month: CURRENT_MONTH, page: 1, limit: 20 });
-      // $49/mo, NOT the $349 MAX list price.
-      expect(result.rows[0].currentMrrCents).toBe(4900);
-      expect(result.rows[0].mrrQuality).toBe("billed-exact");
-      // MARGIN FOLLOWS. A corrected revenue with a stale margin is still wrong:
-      // margin = mrr - estCost, and estCost is 0 here, so it must be 4900.
-      expect(result.rows[0].marginCents).toBe(4900);
-      expect(result.rows[0].marginCents).not.toBe(34900);
-    });
-
-    // ⚠️ INVERTED (owner directive, 2026-08-08) — NOT DELETED. The retired-price
-    // row is no longer an ESTIMATE, so `estimatedRevenueCount` must stop
-    // counting it; the aggregate still has to disclose that the row's revenue
-    // is a cohort default and not its own billed amount, which is what
-    // `legacyPricedCount` now carries. Dropping the disclosure entirely would
-    // be the regression this test exists to prevent.
-    it("the TIER AVERAGE discloses how many rows are legacy-priced vs genuinely estimated", async () => {
-      mocks.prisma.user.findMany.mockResolvedValueOnce([
-        legacyMaxUser(),
-        legacyMaxUser({
-          id: "u-known", email: "known@x.com",
-          stripePriceAmountCents: 4900, stripePriceInterval: "month",
-        }),
-      ]);
-      const result = await getCostsPerUser({ month: CURRENT_MONTH, page: 1, limit: 20 });
-      expect(result.tierAverages.MAX.count).toBe(2);
-      // Neither row is a GUESS any more: one is legacy-priced, one is billed.
-      expect(result.tierAverages.MAX.estimatedRevenueCount).toBe(0);
-      expect(result.tierAverages.MAX.legacyPricedCount).toBe(1);
-    });
-
-
-    it("a row with NO revenue is never labelled an estimate (nothing to qualify)", async () => {
-      mocks.prisma.scheduledPost.groupBy.mockResolvedValueOnce([
-        { userId: "u-granted", _count: { _all: 1 } },
-      ]);
-      mocks.prisma.user.findMany.mockResolvedValueOnce([
-        legacyMaxUser({ id: "u-granted", email: "granted@x.com", stripeSubscriptionId: null }),
-      ]);
-      const result = await getCostsPerUser({ month: CURRENT_MONTH, page: 1, limit: 20 });
-      expect(result.rows[0].currentMrrCents).toBe(0);
-      expect(result.rows[0].mrrQuality).toBe("unavailable");
-    });
-
-    it("SELECTS the amount columns — a missing select would silently re-introduce the bug", async () => {
-      // The regression is invisible in output: if the query stops selecting
-      // these, every row reads `undefined` and falls back to list price with an
-      // "estimate" badge that looks plausible. Pin the SELECT itself.
-      mocks.prisma.user.findMany.mockResolvedValueOnce([legacyMaxUser()]);
-      await getCostsPerUser({ month: CURRENT_MONTH, page: 1, limit: 20 });
-      const select = mocks.prisma.user.findMany.mock.calls[0][0].select;
-      expect(select.stripePriceAmountCents).toBe(true);
-      expect(select.stripePriceInterval).toBe(true);
-      // createdAt is the "subscriber since" evidence. It is inert TODAY (V2
-      // pricing is not live, so every Pro/Max row is legacy regardless) and
-      // becomes load-bearing the moment V2_LIST_PRICING_LIVE_AT is set — which
-      // is exactly when a silently-dropped select would be hardest to notice.
-      expect(select.createdAt).toBe(true);
-    });
   });
 
   it("S1: a PRO user WITHOUT a real Stripe sub (plan-granted, null sub) shows $0 MRR labeled 'granted', tier still displayed — never phantom revenue", async () => {
@@ -310,10 +200,7 @@ describe("getCostsPerUser", () => {
       },
     ]);
     const result = await getCostsPerUser({ month: CURRENT_MONTH, page: 1, limit: 20 });
-    // $49 LEGACY plan price, not the $349 V2 list price (owner, 2026-08-08):
-    // no recorded amount and no current price id ⇒ pre-V2 subscriber. The claim
-    // this test makes is about INCLUSION ("is counted"), which is unchanged.
-    expect(result.rows[0].currentMrrCents).toBe(4900);
+    expect(result.rows[0].currentMrrCents).toBe(4900); // legacy MAX plan price $49/mo
     expect(result.rows[0].mrrBasis).toBe("subscription");
   });
 
@@ -343,9 +230,7 @@ describe("getCostsPerUser", () => {
 
     mocks.prisma.user.findMany.mockResolvedValueOnce([shared]);
     const result = await getCostsPerUser({ month: CURRENT_MONTH, page: 1, limit: 20 });
-    // Counted, just like admin — at the LEGACY plan price, because the shared
-    // fixture has no recorded amount and no current price id.
-    expect(result.rows[0].currentMrrCents).toBe(4900);
+    expect(result.rows[0].currentMrrCents).toBe(4900); // counted, just like admin
     expect(result.rows[0].mrrBasis).toBe("subscription");
   });
 

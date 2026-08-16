@@ -247,6 +247,59 @@ describe("⛔ the silences", () => {
     expect((button as HTMLButtonElement).disabled).toBe(true);
   });
 
+  it("PARTNER_CALL_REQUIRED hides the charge button and shows the booking CTA", async () => {
+    mountWith(
+      preview({
+        blockedReason: "PARTNER_CALL_REQUIRED",
+        partnerCallRequired: true,
+        partnerCallBookingUrl: "https://calendar.app.google/qxYquvptmbEYugkJA",
+      }),
+    );
+
+    expect(await screen.findByTestId("boost-partner-call")).toBeTruthy();
+    expect(screen.getByTestId("boost-partner-call-book").getAttribute("href")).toBe(
+      "https://calendar.app.google/qxYquvptmbEYugkJA",
+    );
+    expect(screen.getByTestId("boost-partner-call-attest")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /Boost this campaign/i })).toBeNull();
+    expect(screen.queryByTestId("boost-quote")).toBeNull();
+  });
+
+  it("attesting THIS campaign POSTs the campaign id and does NOT charge", async () => {
+    const booked = preview({ blockedReason: null, partnerCallRequired: false });
+    const gated = preview({
+      blockedReason: "PARTNER_CALL_REQUIRED",
+      partnerCallRequired: true,
+      partnerCallBookingUrl: "https://calendar.app.google/qxYquvptmbEYugkJA",
+    });
+    fetchMock.mockImplementation(async (url: string, init?: { method?: string; body?: string }) => {
+      if (typeof url === "string" && url.includes("/api/creator/partner-call")) {
+        expect(init?.method).toBe("POST");
+        expect(JSON.parse(init?.body ?? "{}")).toEqual({ campaignId: "c1" });
+        return { ok: true, json: async () => ({ required: true, satisfied: true }) };
+      }
+      if (!init?.method || init.method === "GET") {
+        const attested = fetchMock.mock.calls.some(
+          (c) => typeof c[0] === "string" && String(c[0]).includes("/api/creator/partner-call"),
+        );
+        return { ok: true, json: async () => (attested ? booked : gated) };
+      }
+      return { ok: true, json: async () => ({ ok: true }) };
+    });
+    render(<BoostCampaignPanel campaignId="c1" />);
+
+    fireEvent.click(await screen.findByTestId("boost-partner-call-attest"));
+
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: /Boost this campaign/i })).toBeTruthy(),
+    );
+    expect(
+      fetchMock.mock.calls.filter(
+        (c) => c[1]?.method === "POST" && String(c[0]).includes("/boost"),
+      ),
+    ).toHaveLength(0);
+  });
+
   it("a server refusal is surfaced with the top-up number, not swallowed", async () => {
     fetchMock.mockImplementation(async (_url: string, init?: { method?: string }) => {
       if (!init?.method || init.method === "GET") {

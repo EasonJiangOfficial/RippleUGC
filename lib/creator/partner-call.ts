@@ -77,10 +77,18 @@
  * paying creator's progress wait on a human clearing a queue — the exact
  * support incident an onboarding gate must not create. (a) can lie, so the
  * ONLY defence is that it never pretends otherwise: the marker is named
- * `User.partnerCallBookedAt`, documented as self-attested in the schema, and
- * every sentence rendered from it says the creator reported it and that staff
- * confirm on the call. `PARTNER_CALL_SELF_ATTESTED_NOTE` is that sentence, and
- * it lives here so the UI cannot ship the marker without the caveat.
+ * `Campaign.partnerCallBookedAt`, documented as self-attested in the schema,
+ * and every sentence rendered from it says the creator reported it and that
+ * staff confirm on the call. `PARTNER_CALL_SELF_ATTESTED_NOTE` is that
+ * sentence, and it lives here so the UI cannot ship the marker without the
+ * caveat.
+ *
+ * ⚠️ THE MARKER IS PER-CAMPAIGN AS OF 2026-08-15, and staff now have a QUEUE
+ * (the admin "Partner calls" tab) showing who is waiting, for which campaign,
+ * and since when. That is (b)'s visibility WITHOUT (b)'s blocking property:
+ * nobody's progress waits on the queue being cleared, but a booking nobody
+ * honours is no longer invisible either — which is the honest answer to "(a)
+ * can lie".
  *
  * It is deliberately NOT set by merely opening the booking link. An inferred
  * click ("they must have booked, they clicked") is a lie the product tells
@@ -171,8 +179,41 @@ export interface PartnerCallSignals {
   readonly hasBoostedCampaign: boolean;
   /** A booking URL is configured for this deployment. */
   readonly bookingUrlConfigured: boolean;
-  /** The self-attested marker is set. */
-  readonly selfAttestedBooked: boolean;
+  /**
+   * ⚠️⚠️⚠️ RE-KEYED 2026-08-15 FROM THE USER TO THE CAMPAIGN. Was
+   * `selfAttestedBooked: boolean` — "`User.partnerCallBookedAt` is set", i.e.
+   * ONE booking per creator, for life.
+   *
+   * Owner, verbatim: *"Also require a booked meeting for each new boosted
+   * campaigns set up, book a call each time to connect accounts on boosted
+   * campaigns"*.
+   *
+   * The user-level boolean was the LAST aggregate in this file that a campaign
+   * other than the one needing the call could satisfy — a third instance of
+   * the same root cause the two 2026-08-14 passes chased out of `accountCount`
+   * and `boostedCampaignAccountCount` (see `resolvePartnerCallState`'s
+   * docblock), and the worst of the three, because it did not even need a
+   * second campaign to be currently set up: one attestation, once, covered
+   * every boosted campaign the creator would ever create. Campaign B, boosted
+   * a month later with nothing attached and never discussed with the partner,
+   * inherited campaign A's booking silently.
+   *
+   * This counts live BOOSTED campaigns still AWAITING a call: no live
+   * connected account AND no per-campaign attestation
+   * (`Campaign.partnerCallBookedAt`). Satisfied only at exactly 0.
+   *
+   * ⚠️ FAILS CLOSED TO A NON-ZERO SENTINEL, exactly like
+   * `boostedCampaignsMissingAccountCount` below and for the identical reason:
+   * `0` is the value that GRANTS the escape hatch, so it is the one value a
+   * database error must never silently produce. Every caller uses
+   * `.catch(() => 1)`.
+   *
+   * ⚠️ NECESSARILY ≤ `boostedCampaignsMissingAccountCount`: it is that same
+   * query plus `partnerCallBookedAt: null`. A campaign that already has a live
+   * account can never be counted here without being counted there too, which
+   * is why the account escape hatch is checked FIRST in the resolver.
+   */
+  readonly boostedCampaignsAwaitingCallCount: number;
   /**
    * ⚠️⚠️ RE-DESIGNED 2026-08-14 (second pass, same day — an independent review
    * caught what the FIRST correction missed). Was `boostedCampaignAccountCount`
@@ -238,14 +279,34 @@ export interface PartnerCallState {
  * `hasBoostedCampaign` decides the gate EXISTS; this count decides whether it
  * is DONE — and it can only read "done" when NOTHING is missing.
  *
- * ⚠️ STILL AN AGGREGATE, NOT A TRUE PER-CAMPAIGN LOCK — and it cannot be one
- * at this layer, for the same structural reason the module header gives for
- * `hasBoostedCampaign`: the roadmap step and NAV_RULES gate a SURFACE, not
- * one specific campaign ID. What changed is which DIRECTION the aggregate
- * fails in: it now takes the WORST case across all of a creator's boosted
- * campaigns (any one missing ⇒ not satisfied) instead of the BEST case (any
- * one present ⇒ satisfied) — the aggregate can no longer be gamed by a
- * campaign that has nothing to do with the one actually needing the call.
+ *   BUG 3 (2026-08-15, THE ONE THIS PASS CLOSES): the BOOKING itself was still
+ *   an "ANY campaign of mine" fact. `selfAttestedBooked` read
+ *   `User.partnerCallBookedAt` — ONE attestation per creator, for life — so
+ *   the two fixes above only ever bit a creator who had NEVER attested. Book
+ *   once, and every boosted campaign forever after was satisfied by that
+ *   single booking, including campaigns created months later that the partner
+ *   had never heard of. Owner, verbatim: *"Also require a booked meeting for
+ *   each new boosted campaigns set up, book a call each time to connect
+ *   accounts on boosted campaigns"*. The marker moved to
+ *   `Campaign.partnerCallBookedAt` and this signal became
+ *   `boostedCampaignsAwaitingCallCount`. `User.partnerCallBookedAt` is a
+ *   tombstone; NOTHING in this file reads it any more.
+ *
+ * All three bugs are one bug, found three times: a signal answering "ANY
+ * campaign of mine" when the question is "THIS campaign". Every input to this
+ * resolver is now a per-campaign count taken at its WORST case.
+ *
+ * ⚠️ STILL AN AGGREGATE AT THIS LAYER, and it still cannot be anything else
+ * here, for the same structural reason the module header gives for
+ * `hasBoostedCampaign`: the roadmap step and NAV_RULES gate a SURFACE, not one
+ * specific campaign ID. What changed across the three passes is what the
+ * aggregate is taken OVER and in which DIRECTION it fails. It is now the WORST
+ * case across all of a creator's boosted campaigns (any one unbooked and
+ * unattached ⇒ not satisfied) instead of the BEST case (any one done ⇒
+ * satisfied), and each campaign's contribution is now derived from that
+ * campaign's OWN booking rather than from a creator-wide flag — so the
+ * aggregate can no longer be cleared by a campaign, or a booking, that has
+ * nothing to do with the one actually needing the call.
  * This signal only ever produces a NUDGE (the roadmap card, and whether the
  * accounts modal opens); it grants NO power over the connect action, which
  * enforces per-campaign correctly and unconditionally regardless of anything
@@ -288,7 +349,7 @@ export function resolvePartnerCallState(signals: PartnerCallSignals): PartnerCal
   if (signals.boostedCampaignsMissingAccountCount === 0) {
     return { required: true, satisfied: true, satisfiedBy: "accounts-already-attached" };
   }
-  if (signals.selfAttestedBooked) {
+  if (signals.boostedCampaignsAwaitingCallCount === 0) {
     return { required: true, satisfied: true, satisfiedBy: "self-attested" };
   }
   return { required: true, satisfied: false, satisfiedBy: null };

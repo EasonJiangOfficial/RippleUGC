@@ -122,6 +122,48 @@ describe("the copy shown for a given state matches the amount that state charges
   });
 });
 
+describe("a 200 whose results all failed is NOT a successful boost", () => {
+  it("PARTNER_CALL_REQUIRED results stay on the picker and do not say campaigns were boosted", async () => {
+    const fetchMock = vi.fn(async (_url: string, init?: { method?: string }) => {
+      if (init?.method === "POST") {
+        return {
+          ok: true,
+          json: async () => ({
+            ok: true,
+            entitledCount: 3,
+            results: [
+              { campaignId: "c1", ok: false, reason: "PARTNER_CALL_REQUIRED" },
+              { campaignId: "c2", ok: false, reason: "PARTNER_CALL_REQUIRED" },
+            ],
+          }),
+        };
+      }
+      return {
+        ok: true,
+        json: async () => ({
+          available: true,
+          eligible: true,
+          entitledCount: 3,
+          campaigns: [normal("c1"), normal("c2"), normal("c3")],
+        }),
+      };
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const user = userEvent.setup();
+    render(<BoostedSlotPickerPage />);
+
+    await waitFor(() => expect(screen.getByText(/3 free boosted campaigns/i)).toBeInTheDocument());
+    await user.click(screen.getByRole("button", { name: "c1" }));
+    await user.click(screen.getByRole("button", { name: "c2" }));
+    await user.click(screen.getByRole("button", { name: /boost 2 and continue/i }));
+
+    await waitFor(() =>
+      expect(screen.getByText(/book a partner call for each selected campaign/i)).toBeInTheDocument(),
+    );
+    expect(screen.queryByText(/campaigns boosted/i)).not.toBeInTheDocument();
+  });
+});
+
 describe("the benefit copy — a price with no value beside it reads as a tax", () => {
   it("states what boosting DOES, not just what it costs, and never resurrects the deleted in-app warmup or internal vocabulary", async () => {
     mockGet(3, [normal("c1"), normal("c2"), normal("c3")]);

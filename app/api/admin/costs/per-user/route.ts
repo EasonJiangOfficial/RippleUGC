@@ -54,7 +54,7 @@ export async function GET(req: NextRequest) {
   const { searchParams } = new URL(req.url);
   const monthParam = searchParams.get("month") ?? currentMonthParam();
   if (!isValidMonthParam(monthParam)) {
-    return NextResponse.json({ error: "Invalid month, expected YYYY-MM" }, { status: 400 });
+    return NextResponse.json({ error: "Invalid month — expected YYYY-MM" }, { status: 400 });
   }
 
   const page = Math.max(1, Number(searchParams.get("page") ?? 1) || 1);

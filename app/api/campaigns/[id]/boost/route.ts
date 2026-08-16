@@ -72,6 +72,8 @@ const REFUSAL_STATUS: Record<BoostRefusalReason, number> = {
   // PLAN_NOT_ELIGIBLE, not 402: a trial account cannot top up its way past
   // the cap, only upgrade past being trial-funded at all.
   TRIAL_BOOST_CAP: 403,
+  // Book the call — money cannot substitute for it.
+  PARTNER_CALL_REQUIRED: 403,
 };
 
 export async function GET(_req: Request, { params }: Params) {
