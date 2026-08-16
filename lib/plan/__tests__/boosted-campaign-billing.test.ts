@@ -173,7 +173,7 @@ describe("⛳ SOMETHING CAN FINALLY SET A CAMPAIGN TO BOOSTED", () => {
 
     expect(alerted.calls).toHaveLength(1);
     expect(alerted.calls[0]).toMatchObject({
-      severity: "WARN",
+      severity: "ERROR",
       code: "CAMPAIGN_BOOSTED_NEEDS_ACCOUNT_ATTACH",
       entityType: "Campaign",
       entityId: "c1",
@@ -253,6 +253,11 @@ describe("⛳ SOMETHING CAN FINALLY SET A CAMPAIGN TO BOOSTED", () => {
     expect(res).toMatchObject({ ok: true, chargedCredits: PRICE, withinInclusion: false });
     expect(await balanceOf("u1")).toBe(before - PRICE);
     expect(fulfilmentOf("c2")).toBe("BOOSTED");
+    const paidAlert = alerted.calls.find((c) => c.entityId === "c2");
+    expect(paidAlert).toMatchObject({
+      severity: "ERROR",
+      code: "CAMPAIGN_BOOSTED_NEEDS_ACCOUNT_ATTACH",
+    });
   });
 
   it("MAX includes THREE — the fourth is the first to cost", async () => {

@@ -575,7 +575,11 @@ export async function boostCampaign(input: {
     if (justBoosted.current) {
       const boosted = justBoosted.current;
       await recordAlert({
-        severity: "WARN",
+        // ERROR so the health digest mails admin. WARN never leaves the inbox
+        // (digest stays CRITICAL + ERROR only). A creator just paid 50 credits
+        // for a partner-run campaign that cannot post until staff attach
+        // accounts — that is money/ops, not a quiet dashboard row.
+        severity: "ERROR",
         source: ALERT_SOURCES.API_CAMPAIGN_BOOST,
         code: ALERT_CODES.CAMPAIGN_BOOSTED_NEEDS_ACCOUNT_ATTACH,
         message:

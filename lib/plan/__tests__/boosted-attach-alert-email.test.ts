@@ -1,0 +1,145 @@
+/**
+ * FIX FIRST item 6 — CAMPAIGN_BOOSTED_NEEDS_ACCOUNT_ATTACH must email admin.
+ *
+ * Digest stays CRITICAL + ERROR only (`lib/health/digest.ts` is not widened).
+ * A WARN row of this code is swallowed. The call site must raise severity so
+ * a creator who paid 50 credits and needs an account attach pages staff.
+ */
+import fs from "node:fs";
+import path from "node:path";
+import { describe, it, expect, vi, beforeEach } from "vitest";
+
+const { prismaMock, sendDigestMock, sendCriticalMock } = vi.hoisted(() => ({
+  prismaMock: {
+    systemAlert: {
+      findMany: vi.fn(),
+      count: vi.fn(),
+      updateMany: vi.fn(),
+    },
+  },
+  sendDigestMock: vi.fn(),
+  sendCriticalMock: vi.fn(),
+}));
+
+vi.mock("@/lib/prisma", () => ({ prisma: prismaMock }));
+vi.mock("@/lib/email/admin-alerts", () => ({
+  sendHealthAlertDigest: sendDigestMock,
+  sendCriticalAlert: sendCriticalMock,
+}));
+
+import { runHealthAlertDigest } from "@/lib/health/digest";
+import { ALERT_CODES } from "@/lib/alerts/registry";
+
+const CODE = ALERT_CODES.CAMPAIGN_BOOSTED_NEEDS_ACCOUNT_ATTACH;
+
+function row(overrides: Record<string, unknown> = {}) {
+  return {
+    id: "a1",
+    severity: "ERROR",
+    source: "api/campaign-boost",
+    code: CODE,
+    message:
+      'Campaign "Summer push" just became boosted and has no admin-attached account yet.',
+    occurrenceCount: 1,
+    lastSeenAt: new Date("2026-06-08T14:30:00Z"),
+    reopenCount: 0,
+    ...overrides,
+  };
+}
+
+function mockRun(opts: {
+  criticals?: ReturnType<typeof row>[];
+  errors?: ReturnType<typeof row>[];
+  errorTotal?: number;
+}) {
+  const criticals = opts.criticals ?? [];
+  const errors = opts.errors ?? [];
+  const total = opts.errorTotal ?? errors.length;
+  prismaMock.systemAlert.findMany
+    .mockResolvedValueOnce(criticals)
+    .mockResolvedValueOnce(errors);
+  prismaMock.systemAlert.count.mockResolvedValueOnce(total);
+}
+
+/** Severity the boost call site actually records for this code. */
+function callSiteSeverity(): "ERROR" | "CRITICAL" {
+  const src = fs.readFileSync(
+    path.resolve(__dirname, "..", "boosted-campaign-billing.ts"),
+    "utf8",
+  );
+  const idx = src.indexOf("CAMPAIGN_BOOSTED_NEEDS_ACCOUNT_ATTACH");
+  expect(idx).toBeGreaterThan(-1);
+  const before = src.slice(Math.max(0, idx - 500), idx);
+  const match = before.match(/severity:\s*"(ERROR|CRITICAL|WARN|INFO)"/);
+  expect(match).toBeTruthy();
+  const sev = match![1];
+  expect(["ERROR", "CRITICAL"]).toContain(sev);
+  return sev as "ERROR" | "CRITICAL";
+}
+
+beforeEach(() => {
+  prismaMock.systemAlert.findMany.mockReset();
+  prismaMock.systemAlert.count.mockReset().mockResolvedValue(0);
+  prismaMock.systemAlert.updateMany.mockReset().mockResolvedValue({ count: 0 });
+  sendDigestMock
+    .mockReset()
+    .mockResolvedValue([{ to: "a@x.com", deduped: false }]);
+  sendCriticalMock
+    .mockReset()
+    .mockResolvedValue([{ to: "a@x.com", deduped: false }]);
+});
+
+describe("CAMPAIGN_BOOSTED_NEEDS_ACCOUNT_ATTACH is emailed, not swallowed as WARN", () => {
+  it("call-site ERROR/CRITICAL is mailed by the health digest", async () => {
+    const sev = callSiteSeverity();
+    const attach = row({ id: "boost-attach-1", severity: sev, code: CODE });
+
+    if (sev === "CRITICAL") {
+      mockRun({ criticals: [attach] });
+    } else {
+      mockRun({ errors: [attach] });
+    }
+
+    const r = await runHealthAlertDigest();
+
+    if (sev === "CRITICAL") {
+      expect(sendCriticalMock).toHaveBeenCalledTimes(1);
+      expect(sendCriticalMock.mock.calls[0][0]).toMatchObject({
+        code: CODE,
+        severity: "CRITICAL",
+      });
+      expect(r.criticalSent).toBe(1);
+      expect(sendDigestMock).not.toHaveBeenCalled();
+    } else {
+      expect(sendDigestMock).toHaveBeenCalledTimes(1);
+      const [alerts] = sendDigestMock.mock.calls[0] as [
+        Array<{ code: string; severity: string }>,
+      ];
+      expect(alerts).toEqual([
+        expect.objectContaining({ code: CODE, severity: "ERROR" }),
+      ]);
+      expect(r.digestSent).toBe(true);
+      expect(sendCriticalMock).not.toHaveBeenCalled();
+    }
+  });
+
+  it("a WARN row of the same code is not mailed (digest stays CRITICAL + ERROR only)", async () => {
+    const warnRow = row({ id: "swallowed-warn", severity: "WARN", code: CODE });
+    prismaMock.systemAlert.findMany.mockImplementation(
+      async (args: { where: { severity: string } }) =>
+        args.where.severity === "WARN" ? [warnRow] : [],
+    );
+    prismaMock.systemAlert.count.mockImplementation(
+      async (args: { where: { severity: string } }) =>
+        args.where.severity === "WARN" ? 1 : 0,
+    );
+
+    const r = await runHealthAlertDigest();
+
+    expect(sendDigestMock).not.toHaveBeenCalled();
+    expect(sendCriticalMock).not.toHaveBeenCalled();
+    expect(r.digestSent).toBe(false);
+    expect(r.criticalSent).toBe(0);
+    expect(r.errorAlerts).toBe(0);
+  });
+});
