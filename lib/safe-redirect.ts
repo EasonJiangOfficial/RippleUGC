@@ -69,3 +69,51 @@ export function safeInternalPath(
 
   return trimmed;
 }
+
+/**
+ * relativizeInternalCallback — reduce a `callbackUrl` to a RELATIVE in-app path.
+ *
+ * Google Safe Browsing flagged rippleugc.com as a "deceptive site" on the shape
+ * `…?callbackUrl=https://www.rippleugc.com/…` sitting on a page with a password
+ * field. A classifier cannot tell a validated same-origin absolute URL in a
+ * redirect parameter from an off-site one — that pair IS the credential-
+ * harvesting-kit signature. So we never EMIT an absolute callbackUrl, and we
+ * rewrite any that arrives (NextAuth's own `/api/auth/signin` error redirect
+ * builds one from its callback-url cookie, and old links are still in the wild).
+ *
+ * Read-side validation is unchanged: `safeInternalPath` still governs what is
+ * honored, and still rejects every external target.
+ *
+ * @param raw    untrusted `callbackUrl` value; null/undefined ok
+ * @param origin the request origin an absolute URL must match to be internal
+ * @returns an already-safe relative path unchanged, a same-origin absolute URL
+ *          reduced to path+query+hash, or `null` when there is nothing usable
+ *          (external, malformed, or empty) — callers drop the param entirely,
+ *          which is exactly what `safeInternalPath` already did on read.
+ */
+export function relativizeInternalCallback(
+  raw: string | null | undefined,
+  origin: string,
+): string | null {
+  const trimmed = (raw ?? "").trim();
+  if (!trimmed) return null;
+
+  // Already a safe in-app path — hand it back unchanged so callers can compare
+  // by identity and know there is nothing to rewrite (no redirect loop).
+  const asPath = safeInternalPath(trimmed, "");
+  if (asPath) return asPath;
+
+  // A same-origin ABSOLUTE URL — the shape to collapse.
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.origin !== origin) return null;
+    return (
+      safeInternalPath(
+        `${parsed.pathname}${parsed.search}${parsed.hash}`,
+        "",
+      ) || null
+    );
+  } catch {
+    return null;
+  }
+}

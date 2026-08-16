@@ -32,20 +32,31 @@ const nextConfig: NextConfig = {
         source: "/(.*)",
         headers: securityHeaders,
       },
-      // Auth surface hardening (Google Safe Browsing "deceptive pages"
-      // classification, 2026-07-16). NextAuth API + OAuth callback:
-      // noindex so the callback (which carries Google's one-time `code`) is
-      // never crawled/classified, and `no-referrer` so that one-time code
-      // never leaks via the Referer header — even same-origin. This entry
-      // is placed AFTER the "/(.*)" block so its Referrer-Policy: no-referrer
-      // is the LAST value for /api/auth/* and wins over the site-wide
-      // strict-origin-when-cross-origin per the Referrer-Policy spec.
+      // Every API route is noindex/nofollow. Widened from /api/auth/* on
+      // 2026-08-14 after Google Safe Browsing flagged the site a SECOND time
+      // and the sample URLs included /api/oauth/google-drive/callback — an
+      // OAuth callback outside the NextAuth namespace. robots.txt already
+      // Disallows /api/, but Disallow only stops crawling, not indexing (a URL
+      // learned from a link or from Chrome telemetry can still be indexed
+      // URL-only); X-Robots-Tag is what actually forbids indexing.
+      //
+      // This does NOT by itself clear Safe Browsing — that system ignores both
+      // robots.txt and noindex — but it costs nothing and keeps these URLs out
+      // of any index. The real fix is the redirect shape (middleware.ts,
+      // lib/oauth-callback.ts, lib/safe-redirect.ts).
+      {
+        source: "/api/:path*",
+        headers: [{ key: "X-Robots-Tag", value: "noindex, nofollow" }],
+      },
+      // NextAuth API + OAuth callback additionally get `no-referrer`, so
+      // Google's one-time `code` never leaks via the Referer header — even
+      // same-origin. This entry is placed AFTER the "/(.*)" block so its
+      // Referrer-Policy: no-referrer is the LAST value for /api/auth/* and
+      // wins over the site-wide strict-origin-when-cross-origin per the
+      // Referrer-Policy spec.
       {
         source: "/api/auth/:path*",
-        headers: [
-          { key: "X-Robots-Tag", value: "noindex, nofollow" },
-          { key: "Referrer-Policy", value: "no-referrer" },
-        ],
+        headers: [{ key: "Referrer-Policy", value: "no-referrer" }],
       },
       // Belt-and-suspenders noindex on the auth/account pages alongside the
       // per-route layout `metadata.robots` (index:false). Response-header
