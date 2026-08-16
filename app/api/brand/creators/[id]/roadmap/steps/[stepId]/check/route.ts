@@ -7,7 +7,7 @@
 import { NextRequest } from "next/server";
 import { requireBrandSession } from "@/lib/brand-auth";
 import { handleLeaderToggleRoadmapStep } from "@/lib/community/roadmap-leader-check";
-import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
+import { routeHandler } from "@/lib/api/json-boundary";
 
 async function postHandler(
   req: NextRequest,
@@ -23,7 +23,4 @@ async function postHandler(
   );
 }
 
-export const POST = withJsonErrorBoundary(
-  "brand/creators/[id]/roadmap/steps/[stepId]/check POST",
-  postHandler,
-);
+export const POST = routeHandler("brand/creators/[id]/roadmap/steps/[stepId]/check POST", postHandler);

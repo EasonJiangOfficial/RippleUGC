@@ -147,7 +147,7 @@ export function MemberDashboardVisibilityCard({
           tone="blue"
           testId="show-member-community-analytics-toggle"
           label="Show community analytics to members"
-          description="Members see community-wide totals, trend charts, and the ranked peer leaderboard on the community page. Turning this off hides all of that — a member's OWN rank ('You're #N of M') always still shows. Enforced server-side, not just hidden."
+          description="Members see community-wide totals, trend charts, and the ranked peer leaderboard on the community page. Turning this off hides all of that. A member's OWN rank ('You're #N of M') always still shows. Enforced server-side, not just hidden."
         />
 
         <div className="pt-1">
@@ -171,7 +171,7 @@ export function MemberDashboardVisibilityCard({
   return (
     <Card className="p-5">
       <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
-        <LayoutDashboard className="h-5 w-5 text-blue-500 dark:text-blue-400" />
+        <LayoutDashboard className="h-5 w-5 text-[var(--color-primary)]" />
         <h2 className="text-base font-semibold text-themed">Member dashboard</h2>
         {disabled && <OwnerOnlyBadge className="ml-auto" />}
       </div>

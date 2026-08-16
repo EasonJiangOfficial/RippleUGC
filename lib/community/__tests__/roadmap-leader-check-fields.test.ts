@@ -1,22 +1,13 @@
 /**
- * Integration-depth coverage for handleLeaderCompleteRoadmapStep against a
+ * Integration-depth coverage for handleLeaderToggleRoadmapStep against a
  * step that carries FIELDS — deliberately NOT mocking
  * lib/community/roadmap-completion, so the REAL gateFieldResponses gate runs.
  *
- * Codex stop-gate finding: the leader route always called
- * recordRoadmapCompletion(..., []) — an EMPTY fieldResponses array — no
- * matter what the member had already answered. Any step with a required
- * field therefore 400'd for a leader BY CONSTRUCTION, even when that field
- * was already on file (the client's "hide the button" gate only checked
- * `!f.value`, so an ANSWERED required field rendered an actionable button
- * that was guaranteed to fail on click).
- *
- * lib/community/__tests__/roadmap-leader-check.test.ts covers the rest of
- * handleLeaderCompleteRoadmapStep with roadmap-completion mocked out; this
- * file is scoped to the fields interaction specifically, where the real gate
- * has to run for the bug to be visible at all.
+ * #1324: a leader may mark ANY published step done, including one with
+ * unanswered required fields. skipFieldGate is the load-bearing opt-out.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import { NextRequest } from "next/server";
 
 const mocks = vi.hoisted(() => {
   const txMock = {
@@ -49,10 +40,8 @@ vi.mock("@/lib/community/roadmap", () => ({
   getStepForMember: mocks.getStepForMember,
   finishedLessonIdsFor: mocks.finishedLessonIdsFor,
 }));
-// lib/community/roadmap-completion is NOT mocked here — the real
-// recordRoadmapCompletion + gateFieldResponses run, which is the whole point.
 
-import { handleLeaderCompleteRoadmapStep } from "@/lib/community/roadmap-leader-check";
+import { handleLeaderToggleRoadmapStep } from "@/lib/community/roadmap-leader-check";
 
 const ORG_ID = "org-A";
 const MEMBER_ID = "member-1";
@@ -61,6 +50,14 @@ const LEADER_ID = "leader-1";
 const FIELD_ID = "f1";
 
 const scope = { orgKind: "community" as const, orgId: ORG_ID, memberId: MEMBER_ID };
+
+function req(body: unknown) {
+  return new NextRequest("https://app/x", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+}
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -73,11 +70,9 @@ beforeEach(() => {
     fields: [{ id: FIELD_ID, required: true }],
   });
   mocks.finishedLessonIdsFor.mockResolvedValue(new Set());
-  // The leader-check route's own org.roadmapEnabled lookup (plain prisma).
   mocks.prisma.user.findUnique.mockResolvedValue({ roadmapEnabled: true });
   mocks.prisma.roadmapStepFieldResponse.findMany.mockResolvedValue([]);
 
-  // recordRoadmapCompletion's OWN reads, inside the transaction.
   mocks.txMock.roadmapStep.findUnique.mockResolvedValue({
     id: STEP_ID,
     title: "Share your portfolio link",
@@ -86,7 +81,7 @@ beforeEach(() => {
     roadmap: { brandId: ORG_ID, published: true },
     fields: [{ id: FIELD_ID, type: "URL", required: true, mapping: "NONE" }],
   });
-  mocks.txMock.roadmapStepProgress.findUnique.mockResolvedValue(null); // not yet done
+  mocks.txMock.roadmapStepProgress.findUnique.mockResolvedValue(null);
   mocks.txMock.roadmapStepProgress.upsert.mockResolvedValue({});
   mocks.txMock.roadmapStepFieldResponse.upsert.mockResolvedValue({});
   mocks.txMock.brandTeamMember.findMany.mockResolvedValue([]);
@@ -103,30 +98,29 @@ beforeEach(() => {
   });
 });
 
-describe("handleLeaderCompleteRoadmapStep — a step that carries a REQUIRED field", () => {
-  it("succeeds when the member ALREADY answered the required field (stored value forwarded, not dropped)", async () => {
+describe("handleLeaderToggleRoadmapStep — a step that carries a REQUIRED field", () => {
+  it("succeeds when the member ALREADY answered the required field", async () => {
     mocks.prisma.roadmapStepFieldResponse.findMany.mockResolvedValue([
       { fieldId: FIELD_ID, value: "https://member-portfolio.example.com" },
     ]);
 
-    const res = await handleLeaderCompleteRoadmapStep(scope, STEP_ID, LEADER_ID);
+    const res = await handleLeaderToggleRoadmapStep(req({ completed: true }), scope, STEP_ID);
     const body = await res.json();
 
     expect(res.status).toBe(200);
     expect(body).toEqual({ completed: true });
+    expect(mocks.txMock.roadmapStepProgress.upsert).toHaveBeenCalled();
   });
 
-  it("refuses with a SPECIFIC, non-400 status when the required field was never answered — never a bare 400", async () => {
-    mocks.prisma.roadmapStepFieldResponse.findMany.mockResolvedValue([]); // never answered
+  it("still succeeds when the required field was never answered (skipFieldGate)", async () => {
+    mocks.prisma.roadmapStepFieldResponse.findMany.mockResolvedValue([]);
 
-    const res = await handleLeaderCompleteRoadmapStep(scope, STEP_ID, LEADER_ID);
+    const res = await handleLeaderToggleRoadmapStep(req({ completed: true }), scope, STEP_ID);
     const body = await res.json();
 
-    expect(res.status).toBe(409);
-    expect(res.status).not.toBe(400);
-    expect(body.error).toMatch(/needs info only the member can provide/i);
-    expect(body.fieldErrors).toEqual({ f1: "This field is required" });
-    // Refused BEFORE any write.
-    expect(mocks.txMock.roadmapStepProgress.upsert).not.toHaveBeenCalled();
+    expect(res.status).toBe(200);
+    expect(body).toEqual({ completed: true });
+    expect(mocks.txMock.roadmapStepProgress.upsert).toHaveBeenCalled();
+    expect(mocks.txMock.roadmapStepFieldResponse.upsert).not.toHaveBeenCalled();
   });
 });

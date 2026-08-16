@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
 /**
  * `?tab=members` is gone. The real CommunityMemberTabs treats it as an
- * unrecognized tab and opens the first visible tab. The leaderboard never
- * mounts.
+ * unrecognized tab and opens the first visible tab (Dashboard). The
+ * retired Members roster tab never renders. Dashboard may still mount
+ * the leaderboard — that is the dashboard, not the old Members tab.
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen } from "@testing-library/react";
@@ -48,15 +49,15 @@ beforeEach(() => {
 });
 
 describe("retired ?tab=members deep link", () => {
-  it("does not mount the leaderboard and falls back to Course", () => {
+  it("does not render a Members tab; ?tab=members opens Dashboard", () => {
     searchParams.tab = "members";
     render(<CommunityMemberTabs communityId="c-1" opportunitiesEnabled />);
 
-    expect(screen.queryByRole("tab", { name: /members/i })).toBeNull();
-    expect(screen.queryByTestId("view-members")).toBeNull();
-    expect(memberLeaderboard).not.toHaveBeenCalled();
-    expect(screen.getByTestId("view-course")).toBeTruthy();
-    expect(screen.getByRole("tab", { name: /resources/i })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /members/i })).toBeNull();
+    expect(screen.getByRole("button", { name: /dashboard/i })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /resources/i })).toBeTruthy();
+    expect(screen.getByTestId("view-members")).toBeTruthy();
+    expect(memberLeaderboard).toHaveBeenCalled();
   });
 
   it("?tab=resources still opens the GET-only library pane", () => {

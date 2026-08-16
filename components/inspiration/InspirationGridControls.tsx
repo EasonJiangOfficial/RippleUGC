@@ -62,7 +62,7 @@ export function InspirationGridControls({
             aria-pressed={sortBy === opt.value}
             className={`px-2.5 py-1.5 text-xs font-medium transition-colors ${
               sortBy === opt.value
-                ? "bg-blue-600 text-white"
+                ? "bg-[var(--color-primary)] text-[var(--color-primary-foreground)]"
                 : "text-themed/60 hover:text-themed"
             }`}
           >

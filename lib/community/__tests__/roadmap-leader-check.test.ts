@@ -77,6 +77,7 @@ describe("handleLeaderToggleRoadmapStep", () => {
       MEMBER_ID,
       undefined,
       [],
+      null,
       { skipFieldGate: true },
     );
   });

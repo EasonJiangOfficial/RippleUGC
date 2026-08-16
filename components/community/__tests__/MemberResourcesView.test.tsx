@@ -16,7 +16,7 @@ beforeEach(() => {
 });
 
 describe("MemberResourcesView", () => {
-  it("loads GET /api/community/:id/resources and lists a file", async () => {
+  it("loads GET /api/community/member/resources and lists a file", async () => {
     fetchMock.mockResolvedValue({
       ok: true,
       json: () =>
@@ -38,7 +38,7 @@ describe("MemberResourcesView", () => {
     });
     render(<MemberResourcesView communityId="c-1" />);
     expect(await screen.findByText("Creator Brief")).toBeTruthy();
-    expect(fetchMock).toHaveBeenCalledWith("/api/community/c-1/resources");
+    expect(fetchMock).toHaveBeenCalledWith("/api/community/member/resources?communityId=c-1");
     expect(screen.queryByText("Upload")).toBeNull();
     expect(screen.queryByText("Delete")).toBeNull();
     expect(screen.queryByText("New folder")).toBeNull();
@@ -48,7 +48,7 @@ describe("MemberResourcesView", () => {
   it("opens a folder via the member URL, not /api/org/resources", async () => {
     fetchMock.mockImplementation((url: RequestInfo | URL) => {
       const u = String(url);
-      if (u === "/api/community/c-1/resources") {
+      if (u === "/api/community/member/resources?communityId=c-1") {
         return Promise.resolve({
           ok: true,
           json: () =>
@@ -68,7 +68,7 @@ describe("MemberResourcesView", () => {
             }),
         });
       }
-      if (u === "/api/community/c-1/resources?folderId=fold-1") {
+      if (u === "/api/community/member/resources?communityId=c-1&folderId=fold-1") {
         return Promise.resolve({
           ok: true,
           json: () =>

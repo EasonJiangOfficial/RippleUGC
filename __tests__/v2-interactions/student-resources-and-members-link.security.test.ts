@@ -145,7 +145,7 @@ describe("GET /api/community/[id]/resources is the student library", () => {
       fileURLToPath(new URL("../../components/community/MemberResourcesView.tsx", import.meta.url)),
       "utf8",
     );
-    expect(src).toMatch(/\/api\/community\/\$\{communityId\}\/resources/);
+    expect(src).toMatch(/\/api\/community\/member\/resources/);
     expect(src).not.toMatch(/\/api\/org\/resources/);
     expect(src).not.toMatch(/method:\s*["'](POST|PATCH|PUT|DELETE)["']/);
     expect(src).not.toMatch(/upload-url/);

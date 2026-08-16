@@ -1,26 +1,22 @@
 // @vitest-environment jsdom
 /**
- * MemberRoadmapProgressCard — the leader's per-member roadmap pane, including
- * the "Mark done" check-off added 2026-08-15 (owner: "on the team side I
- * should be able to check off items on my end for my creators aswell").
+ * MemberRoadmapProgressCard — leader toggle (#1324).
  *
- * Client-side gating MIRRORS the server's refusals in
- * lib/community/roadmap-leader-check.ts — a leader must never see a button
- * that's guaranteed to 409/400. Covers: actionable steps get a working
- * button; LESSON / lesson-gated / required-field steps get a reason instead;
- * `readOnly` (View as) drops the control entirely; the URL hits the right
- * org's route family (`apiPrefix`-scoped, like every other member-ops pane).
+ * A leader may check and uncheck any published step. The control is the
+ * status icon (aria-label Mark complete / Mark incomplete). View-as
+ * (readOnly) drops the button. The POST body is { completed }.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 
-const toast = vi.hoisted(() => ({
-  success: vi.fn(),
-  error: vi.fn(),
-  warning: vi.fn(),
-  info: vi.fn(),
+vi.mock("@/lib/toast-context", () => ({
+  useToast: () => ({
+    success: vi.fn(),
+    error: vi.fn(),
+    warning: vi.fn(),
+    info: vi.fn(),
+  }),
 }));
-vi.mock("@/lib/toast-context", () => ({ useToast: () => toast }));
 
 import { MemberRoadmapProgressCard } from "@/components/community/MemberRoadmapProgressCard";
 
@@ -42,11 +38,6 @@ function baseStep(over: Record<string, unknown> = {}) {
     startDate: null,
     dueDate: "2026-07-01T00:00:00.000Z",
     completedAt: null,
-    completedByUserId: null,
-    completedByName: null,
-    lessonsTotal: 0,
-    lessonsFinished: 0,
-    fields: [],
     ...over,
   };
 }
@@ -72,12 +63,18 @@ function mockProgress(steps: ReturnType<typeof baseStep>[]) {
 
 const apiPrefix = "/api/community/creators";
 
-describe("MemberRoadmapProgressCard — leader check-off", () => {
-  it("renders a working 'Mark done' button for a plain actionable step", async () => {
+const checkBody = (completed: boolean) => ({
+  method: "POST",
+  headers: { "Content-Type": "application/json" },
+  body: JSON.stringify({ completed }),
+});
+
+describe("MemberRoadmapProgressCard — leader toggle", () => {
+  it("renders a working Mark complete control for a plain step", async () => {
     mockProgress([baseStep()]);
     render(<MemberRoadmapProgressCard memberId="m-1" apiPrefix={apiPrefix} embedded />);
 
-    const button = await screen.findByRole("button", { name: /mark done/i });
+    const button = await screen.findByRole("button", { name: /mark complete/i });
     fetchMock.mockResolvedValueOnce({ ok: true, json: () => Promise.resolve({ completed: true }) });
     mockProgress([baseStep({ completedAt: "2026-07-16T12:00:00.000Z" })]);
 
@@ -86,88 +83,53 @@ describe("MemberRoadmapProgressCard — leader check-off", () => {
     await waitFor(() =>
       expect(fetchMock).toHaveBeenCalledWith(
         "/api/community/creators/m-1/roadmap/steps/step-1/check",
-        { method: "POST" },
+        checkBody(true),
       ),
     );
-    // Reloads and shows the new completed state.
     expect(await screen.findByText(/done jul 16/i)).toBeInTheDocument();
   });
 
-  it("gives a reason instead of a button for a LESSON step (derived completion)", async () => {
+  it("lets a leader complete a LESSON step", async () => {
     mockProgress([baseStep({ kind: "LESSON", lessonsTotal: 2, lessonsFinished: 1 })]);
     render(<MemberRoadmapProgressCard memberId="m-1" apiPrefix={apiPrefix} embedded />);
 
-    await screen.findByText(/completes automatically/i);
-    expect(screen.queryByRole("button", { name: /mark done/i })).not.toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: /mark complete/i })).toBeInTheDocument();
   });
 
-  it("gives a reason instead of a button for a TODO step with an unfinished lesson prerequisite (#79)", async () => {
-    mockProgress([baseStep({ lessonsTotal: 2, lessonsFinished: 1 })]);
-    render(<MemberRoadmapProgressCard memberId="m-1" apiPrefix={apiPrefix} embedded />);
-
-    await screen.findByText(/waiting on the member/i);
-    expect(screen.queryByRole("button", { name: /mark done/i })).not.toBeInTheDocument();
-  });
-
-  it("gives a reason instead of a button for a step with an unanswered required field", async () => {
+  it("lets a leader complete a step with an unanswered required field", async () => {
     mockProgress([
       baseStep({ fields: [{ id: "f1", label: "Portfolio URL", required: true, value: null }] }),
     ]);
     render(<MemberRoadmapProgressCard memberId="m-1" apiPrefix={apiPrefix} embedded />);
 
-    await screen.findByText(/needs info only the member/i);
-    expect(screen.queryByRole("button", { name: /mark done/i })).not.toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: /mark complete/i })).toBeInTheDocument();
   });
 
-  it("still allows the button when a required field is already answered", async () => {
-    mockProgress([
-      baseStep({ fields: [{ id: "f1", label: "Portfolio URL", required: true, value: "https://x.com" }] }),
-    ]);
-    render(<MemberRoadmapProgressCard memberId="m-1" apiPrefix={apiPrefix} embedded />);
-    expect(await screen.findByRole("button", { name: /mark done/i })).toBeInTheDocument();
-  });
-
-  it("shows who completed a step when a leader did it, and nothing extra when the member did", async () => {
-    // Noon UTC (not midnight) so the locale-formatted date is stable across
-    // every timezone this suite might run in.
-    mockProgress([
-      baseStep({
-        id: "s-leader",
-        completedAt: "2026-07-16T12:00:00.000Z",
-        completedByUserId: "leader-1",
-        completedByName: "Coach Sam",
-      }),
-      baseStep({ id: "s-self", completedAt: "2026-07-10T12:00:00.000Z" }),
-    ]);
+  it("uncheck sends completed: false", async () => {
+    mockProgress([baseStep({ completedAt: "2026-07-16T12:00:00.000Z" })]);
     render(<MemberRoadmapProgressCard memberId="m-1" apiPrefix={apiPrefix} embedded />);
 
-    expect(await screen.findByText(/done jul 16 by coach sam/i)).toBeInTheDocument();
-    expect(screen.getByText(/done jul 10/i)).toBeInTheDocument();
-    expect(screen.queryByText(/done jul 10 by/i)).not.toBeInTheDocument();
+    const button = await screen.findByRole("button", { name: /mark incomplete/i });
+    fetchMock.mockResolvedValueOnce({ ok: true, json: () => Promise.resolve({ completed: false }) });
+    mockProgress([baseStep()]);
+
+    fireEvent.click(button);
+
+    await waitFor(() =>
+      expect(fetchMock).toHaveBeenCalledWith(
+        "/api/community/creators/m-1/roadmap/steps/step-1/check",
+        checkBody(false),
+      ),
+    );
   });
 
-  it("readOnly (View as) drops the 'Mark done' control even on an actionable step", async () => {
+  it("readOnly (View as) drops the toggle even on an actionable step", async () => {
     mockProgress([baseStep()]);
     render(<MemberRoadmapProgressCard memberId="m-1" apiPrefix={apiPrefix} readOnly embedded />);
 
     await screen.findByText("Post your first video");
-    expect(screen.queryByRole("button", { name: /mark done/i })).not.toBeInTheDocument();
-  });
-
-  it("surfaces the server's refusal via toast and leaves the step unchanged on failure", async () => {
-    mockProgress([baseStep()]);
-    render(<MemberRoadmapProgressCard memberId="m-1" apiPrefix={apiPrefix} embedded />);
-    const button = await screen.findByRole("button", { name: /mark done/i });
-
-    fetchMock.mockResolvedValueOnce({
-      ok: false,
-      json: () => Promise.resolve({ error: "The member hasn't finished every linked lesson yet." }),
-    });
-    fireEvent.click(button);
-
-    await waitFor(() =>
-      expect(toast.error).toHaveBeenCalledWith("The member hasn't finished every linked lesson yet."),
-    );
+    expect(screen.queryByRole("button", { name: /mark complete/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /mark incomplete/i })).not.toBeInTheDocument();
   });
 
   it("uses the BRAND route family when mounted with the brand apiPrefix", async () => {
@@ -175,16 +137,16 @@ describe("MemberRoadmapProgressCard — leader check-off", () => {
     render(
       <MemberRoadmapProgressCard memberId="m-1" apiPrefix="/api/brand/creators" embedded />,
     );
-    const button = await screen.findByRole("button", { name: /mark done/i });
+    const button = await screen.findByRole("button", { name: /mark complete/i });
     fetchMock.mockResolvedValueOnce({ ok: true, json: () => Promise.resolve({ completed: true }) });
-    mockProgress([baseStep({ completedAt: "2026-07-16T00:00:00.000Z" })]);
+    mockProgress([baseStep({ completedAt: "2026-07-16T12:00:00.000Z" })]);
 
     fireEvent.click(button);
 
     await waitFor(() =>
       expect(fetchMock).toHaveBeenCalledWith(
         "/api/brand/creators/m-1/roadmap/steps/step-1/check",
-        { method: "POST" },
+        checkBody(true),
       ),
     );
   });

@@ -41,9 +41,9 @@ const fmt = (iso: string) =>
   new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric" });
 
 function StatusIcon({ status, completed }: { status: Status; completed: boolean }) {
-  if (completed) return <CheckCircle2 className="h-4 w-4 text-emerald-500" />;
-  if (status === "overdue") return <AlertCircle className="h-4 w-4 text-red-500" />;
-  if (status === "due") return <Circle className="h-4 w-4 text-amber-500" />;
+  if (completed) return <CheckCircle2 className="h-4 w-4 text-[var(--color-success)]" />;
+  if (status === "overdue") return <AlertCircle className="h-4 w-4 text-[var(--color-danger)]" />;
+  if (status === "due") return <Circle className="h-4 w-4 text-[var(--color-warning)]" />;
   return <Circle className="h-4 w-4 text-themed-dim" />;
 }
 
@@ -128,7 +128,7 @@ export function MemberRoadmapProgressCard({
           <span className="text-xs text-themed-muted tabular-nums">
             {progress.done}/{progress.total} done
             {progress.overdue > 0 && (
-              <span className="ml-2 font-medium text-red-500">
+              <span className="ml-2 font-medium text-[var(--color-danger)]">
                 {progress.overdue} overdue
               </span>
             )}
@@ -141,7 +141,7 @@ export function MemberRoadmapProgressCard({
           <span className="text-xs text-themed-muted tabular-nums">
             {progress.done}/{progress.total} done
             {progress.overdue > 0 && (
-              <span className="ml-2 font-medium text-red-500">
+              <span className="ml-2 font-medium text-[var(--color-danger)]">
                 {progress.overdue} overdue
               </span>
             )}
@@ -204,10 +204,10 @@ export function MemberRoadmapProgressCard({
                   ? `${fmt(s.startDate)} – ${fmt(s.dueDate)}`
                   : `Due ${fmt(s.dueDate)}`}
                 {s.status === "overdue" && !s.completedAt && (
-                  <span className="ml-1 font-medium text-red-500">· overdue</span>
+                  <span className="ml-1 font-medium text-[var(--color-danger)]">· overdue</span>
                 )}
                 {s.completedAt && (
-                  <span className="ml-1 text-emerald-500">
+                  <span className="ml-1 text-[var(--color-success)]">
                     · done {fmt(s.completedAt)}
                   </span>
                 )}

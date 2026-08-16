@@ -421,7 +421,12 @@ describe("/settings — the Discord identity-link card is NOT a facet", () => {
       teamMemberships: [ownsBrand, ownsCommunity],
     });
     render(<SettingsPage />);
-    expect(groups()).toEqual({ creator: true, brand: true, community: true });
+    expect(tabLabels()).toEqual(["Creator", "Community", "Brand"]);
+    expect(groups().creator).toBe(true);
+    clickTab("Community");
+    expect(groups().community).toBe(true);
+    clickTab("Brand");
+    expect(groups().brand).toBe(true);
     expect(discordCards()).toBe(1);
   });
 
