@@ -163,6 +163,9 @@ describe("CreatorProgramNav · community programs", () => {
     expect(
       screen.getByRole("link", { name: /opportunities/i }).getAttribute("href"),
     ).toBe("/community-view/community-1?tab=opportunities");
+    expect(
+      screen.getByRole("link", { name: /resources/i }).getAttribute("href"),
+    ).toBe("/community-view/community-1?tab=resources");
     // To-Dos + Weekly Goals are ON BY DEFAULT (owner, 2026-08-09) — this
     // fixture omits `todosAndWeeklyGoalsEnabled` entirely, which is the
     // fail-open path an older/cached /api/creator/programs payload takes, so

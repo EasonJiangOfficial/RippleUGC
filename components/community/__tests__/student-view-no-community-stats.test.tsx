@@ -9,11 +9,9 @@
  *   - STUDENTS get NO community-wide stats surface any more (the "Members"
  *     tab — leaderboard, hero KPIs, trend/platform charts, "you're #N of M"
  *     — is gone from `CommunityMemberTabs`, and `MemberLeaderboardClient` is
- *     never mounted there). Course and Opportunities stay. Resources are
- *     DELIBERATELY still reachable — they were never a standalone tab; they
- *     arrive as attachments inside a course lesson (`OrgResourceAttachmentList`
- *     inside `MemberCourseView`'s `LessonPlayer`), and this change did not
- *     touch that path. See the "resources stay reachable" test below.
+ *     never mounted there). Course, Opportunities, and Resources stay.
+ *     Resources is now a standalone member tab (browse/open only) AND still
+ *     arrives as attachments inside a course lesson. See the tests below.
  *   - LEADERS/MANAGERS are untouched: their community stats
  *     (`CommunityLeaderboard`, `/community/leaderboard`) still render real
  *     rows. This file proves that surface independently of
@@ -45,6 +43,9 @@ vi.mock("@/components/community/MemberRoadmapView", () => ({
 }));
 vi.mock("@/components/community/MemberOpportunitiesView", () => ({
   MemberOpportunitiesView: () => <div data-testid="view-opportunities" />,
+}));
+vi.mock("@/components/community/MemberResourcesView", () => ({
+  MemberResourcesView: () => <div data-testid="view-resources" />,
 }));
 vi.mock("@/components/community/MemberTodoView", () => ({
   MemberTodoView: () => <div data-testid="view-todos" />,
@@ -83,6 +84,7 @@ describe("student view: no community-wide stats, Course/Opportunities kept, reso
     // intent (presence, absence, no Members), under the real accessible role.
     expect(screen.getByRole("tab", { name: /course/i })).toBeTruthy();
     expect(screen.getByRole("tab", { name: /opportunities/i })).toBeTruthy();
+    expect(screen.getByRole("tab", { name: /resources/i })).toBeTruthy();
 
     // No "Members" tab, by name.
     expect(screen.queryByRole("tab", { name: /members/i })).toBeNull();
@@ -163,9 +165,8 @@ describe("student view: no community-wide stats, Course/Opportunities kept, reso
     // Course is the first visible tab and mounts by default with no `?tab=`.
     render(<CommunityMemberTabs communityId="c-1" opportunitiesEnabled />);
 
-    // The real MemberCourseView loaded the fixture course and its lesson's
-    // library-resource attachment — the student's route to resources is a
-    // course lesson, not a standalone tab, and it still works.
+    // Lesson attachments still work. Students also have a standalone
+    // Resources tab (HANDOFF leftover: the library used to be leader-only).
     expect(await screen.findByText("Library resources")).toBeTruthy();
     expect(screen.getByText("Creator Brief")).toBeTruthy();
     expect(screen.getByText("Creator Fundamentals")).toBeTruthy();

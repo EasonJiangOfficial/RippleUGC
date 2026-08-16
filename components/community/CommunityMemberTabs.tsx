@@ -3,7 +3,8 @@
 /**
  * Tabs for the member-facing community view: Course (video lessons, with the
  * library resources attached to each lesson), Roadmap (the checklist),
- * Opportunities, To-Dos and Weekly Goals. Course/Roadmap render their own empty
+ * Opportunities, Resources (the shared library, browse and open only),
+ * To-Dos and Weekly Goals. Course/Roadmap render their own empty
  * states when the community hasn't published them.
  *
  * NO COMMUNITY STATS (owner, 2026-08-14: "student view can we remove where they
@@ -21,10 +22,11 @@
  */
 import { useEffect, useState } from "react";
 import { useSearchParams } from "next/navigation";
-import { GraduationCap, Map as MapIcon, ListChecks, Target, Handshake } from "lucide-react";
+import { GraduationCap, Map as MapIcon, ListChecks, Target, Handshake, FolderOpen } from "lucide-react";
 import { MemberCourseView } from "./MemberCourseView";
 import { MemberRoadmapView } from "./MemberRoadmapView";
 import { MemberOpportunitiesView } from "./MemberOpportunitiesView";
+import { MemberResourcesView } from "./MemberResourcesView";
 import { MemberTodoView } from "./MemberTodoView";
 import { MemberWeeklyGoalsView } from "./MemberWeeklyGoalsView";
 import { Tabs, type TabItem } from "@/components/ui/Tabs";
@@ -37,11 +39,12 @@ import { isTodosAndWeeklyGoalsTabHidden } from "@/lib/org/todos-weekly-goals";
 // present unless the org switched off their own MASTER toggle
 // (User.todosAndWeeklyGoalsEnabled, see visibleTabs below); every other tab is
 // always present.
-type Tab = "course" | "roadmap" | "opportunities" | "todos" | "weekly-goals";
+type Tab = "course" | "roadmap" | "opportunities" | "resources" | "todos" | "weekly-goals";
 const ALL_TABS: readonly TabItem<Tab>[] = [
   { id: "course", label: "Course", icon: GraduationCap },
   { id: "roadmap", label: "Roadmap", icon: MapIcon },
   { id: "opportunities", label: "Opportunities", icon: Handshake },
+  { id: "resources", label: "Resources", icon: FolderOpen },
   { id: "todos", label: "To-Dos", icon: ListChecks },
   { id: "weekly-goals", label: "Weekly Goals", icon: Target },
 ];
@@ -213,6 +216,9 @@ export function CommunityMemberTabs({
       {tab === "roadmap" && <MemberRoadmapView communityId={communityId} />}
       {tab === "opportunities" && opportunitiesEnabled && (
         <MemberOpportunitiesView communityId={communityId} />
+      )}
+      {tab === "resources" && (
+        <MemberResourcesView communityId={communityId} />
       )}
       {/* `tab` can never BE "todos"/"weekly-goals" while the org's master
           toggle is off (they are not in `visibleTabs`, and a deep-link to them

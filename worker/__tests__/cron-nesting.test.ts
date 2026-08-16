@@ -152,6 +152,9 @@ describe("worker — no cron is registered inside another cron's callback (#76)"
     // keyed on rows that only "ultra-script-drop" ever produced. The ORG-side VA
     // and editor product is untouched — no /va, /brand/team or /community/team
     // surface had a cron here.
-    expect(sites.length).toBe(47);
+    //
+    // 47 -> 48 (2026-08-15, Discord leftovers): "discord-health",
+    // "15 */6 * * *", gated on roles.has("housekeeping").
+    expect(sites.length).toBe(48);
   });
 });

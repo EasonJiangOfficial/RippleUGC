@@ -268,6 +268,7 @@ import { runCreatorTodoReminders } from "./creator-todo-reminders";
 import { runWeeklyGoalReminders } from "./weekly-goal-reminders";
 import { runDailyDiscordDigest } from "./daily-discord-digest";
 import { runDiscordMemberProvisioningSweep } from "./discord-member-provision";
+import { runDiscordHealthSweep } from "./discord-health";
 import {
   runTrendingDropSweep,
   runTrendingDropResumeSweep,
@@ -2668,6 +2669,25 @@ if (roles.has("housekeeping")) cron.schedule("*/10 * * * *", () => {
           `${summary.alreadyProvisioned} already, ${summary.failed} failed, ` +
           `${summary.departed} departed (${summary.seen} member(s) seen)` +
           (summary.stoppedReason ? ` — stopped: ${summary.stoppedReason}` : ""),
+      );
+    }
+  });
+});
+
+
+// ─── Discord guild health: every 6 hours ───────────────────────────────────
+// runDiscordHealthChecks used to have exactly one caller (an admin click).
+// A dead invite or missing category stayed silent until someone opened the
+// panel. This tick is the same pattern as discord-member-provision: one
+// housekeeping lock, one alert on a DEFINITIVE fail, quiet when clean.
+if (roles.has("housekeeping")) cron.schedule("15 */6 * * *", () => {
+  void safeWithCronLock("discord-health", 5 * 60 * 1000, async () => {
+    const summary = await runDiscordHealthSweep();
+    if (summary.failed > 0 || summary.stoppedReason) {
+      console.log(
+        `[cron] discord health: ${summary.failed} failed, ${summary.unknown} unknown, ` +
+          `${summary.passed} passed` +
+          (summary.stoppedReason ? `. stopped: ${summary.stoppedReason}` : ""),
       );
     }
   });
