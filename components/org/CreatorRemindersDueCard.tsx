@@ -49,9 +49,9 @@
  * upcoming). It is empty by default and it is the manager's own list, not a feed.
  *
  * It is also deliberately not the Notification inbox (createNotification): that
- * writes a per-USER row and enqueues an EMAIL. This reminder belongs to the ORG
- * (every manager sees it), the owner asked for a dashboard surface, and sending
- * mail is a metered side effect nobody asked for.
+ * writes a per-USER row. This reminder belongs to the ORG (every manager sees
+ * it). Team email on the due date is a separate worker sweep
+ * (worker/creator-reminder-emails.ts), keyed per reminder+date+recipient.
  *
  * TIMEZONE: the browser's own local `YYYY-MM-DD` is sent as `?today=`, and the
  * server compares it as a string against `dueOn`. See lib/org/creator-reminders.ts.
