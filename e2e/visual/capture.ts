@@ -2268,6 +2268,47 @@ const SURFACES: Surface[] = [
       await page.waitForTimeout(300);
     },
   },
+
+  // ═══ Drive auto-post: DEFAULT HASHTAGS, and where they sit ═══════════════
+  // A paying creator, 2026-08-15: *"when i want to add captions or hashtags, i
+  // have to rescroll allll the way down just to redo that process."*
+  //
+  // These two shots are the PROOF for that complaint, so they are deliberately
+  // captured with NO scrolling at all: the whole value of the change is that
+  // the control is reachable at scroll-top, directly under the campaign
+  // picker. A capture that scrolled the element into view would prove it
+  // exists and hide the only thing actually being claimed.
+  {
+    slug: "drive-default-hashtags-empty",
+    path: "/review/harness/drive-rail-choice?world=boosted",
+    settleMs: 400,
+    action: async (page: Page) => {
+      await page
+        .getByRole("option", { name: "Sleep Gummies" })
+        .waitFor({ state: "attached" });
+      await page.getByRole("combobox").first().selectOption("camp-drive");
+      await page.getByTestId("drive-default-hashtags").waitFor();
+      await page.waitForTimeout(600);
+    },
+  },
+  {
+    slug: "drive-default-hashtags-filled",
+    path: "/review/harness/drive-rail-choice?world=boosted",
+    settleMs: 400,
+    action: async (page: Page) => {
+      await page
+        .getByRole("option", { name: "Sleep Gummies" })
+        .waitFor({ state: "attached" });
+      await page.getByRole("combobox").first().selectOption("camp-drive");
+      await page.getByTestId("drive-default-hashtags").waitFor();
+      // Type through the REAL input so the counter, its at-cap colour and the
+      // enabled Save state are all the component's own output, not a fixture.
+      await page
+        .getByTestId("set-default-hashtags-input")
+        .fill("#sleepgummies #ugc #nightroutine #fyp #wellness");
+      await page.waitForTimeout(400);
+    },
+  },
 ];
 
 /**
