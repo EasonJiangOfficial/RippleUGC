@@ -46,9 +46,23 @@ import {
   Pause,
   Play,
   Save,
+  Type,
   Unlink,
 } from "lucide-react";
 import { DriveUploaderInstructions } from "@/components/posts/DriveUploaderInstructions";
+import {
+  DRIVE_CAPTION_CUSTOM_HELP,
+  DRIVE_CAPTION_CUSTOM_LABEL,
+  DRIVE_CAPTION_FILENAME_EXAMPLE,
+  DRIVE_CAPTION_FILENAME_HELP,
+  DRIVE_CAPTION_FILENAME_LABEL,
+  DRIVE_CAPTION_MAX_LENGTH,
+  DRIVE_CAPTION_MODE_CUSTOM,
+  DRIVE_CAPTION_MODE_FILENAME,
+  driveCustomCaptionSaveError,
+  normalizeDriveCaptionMode,
+  type DriveCaptionMode,
+} from "@/lib/drive/auto-caption";
 import { DriveReadyFolderField } from "@/components/posts/DriveReadyFolderField";
 import {
   TikTokPostSettings,
@@ -148,6 +162,8 @@ interface DriveWatchConfig {
   // target this folder auto-schedules. null = normal reels (never blocks
   // publishing, unlike the TikTok/YouTube required fields above).
   igTrialReelType: IgTrialReelType | null;
+  captionMode?: string | null;
+  customCaption?: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -441,6 +457,10 @@ export function DriveAutoPostSettings({
   const [driveInstagram, setDriveInstagram] = useState<InstagramSettings>(
     DEFAULT_INSTAGRAM_SETTINGS,
   );
+  const [captionMode, setCaptionMode] = useState<DriveCaptionMode>(
+    DRIVE_CAPTION_MODE_FILENAME,
+  );
+  const [customCaption, setCustomCaption] = useState("");
   const [driveSaving, setDriveSaving] = useState(false);
   // In-flight guard for the pause/resume toggle. Without one, a double-click
   // fires two PATCHes that flip isActive in opposite directions and the row
@@ -511,6 +531,8 @@ export function DriveAutoPostSettings({
   useEffect(() => {
     if (!driveCampaignId) {
       setDriveWatch(null);
+      setCaptionMode(DRIVE_CAPTION_MODE_FILENAME);
+      setCustomCaption("");
       return;
     }
     setDriveWatchLoading(true);
@@ -528,6 +550,8 @@ export function DriveAutoPostSettings({
           setDriveTiktok(tiktokSettingsFromWatch(data));
           setDriveYoutube(youtubeSettingsFromWatch(data));
           setDriveInstagram(instagramSettingsFromWatch(data));
+          setCaptionMode(normalizeDriveCaptionMode(data.captionMode));
+          setCustomCaption(data.customCaption ?? "");
           if (data.customTimes) {
             try {
               const parsed = JSON.parse(data.customTimes) as string[];
@@ -843,6 +867,12 @@ export function DriveAutoPostSettings({
       return;
     }
 
+    const captionError = driveCustomCaptionSaveError(captionMode, customCaption);
+    if (captionError) {
+      toast.error(captionError);
+      return;
+    }
+
     setDriveSaving(true);
     try {
       const method = driveWatch ? "PATCH" : "POST";
@@ -912,6 +942,12 @@ export function DriveAutoPostSettings({
           ? driveInstagram.trialReelType
           : null;
       }
+
+      body.captionMode = captionMode;
+      body.customCaption =
+        captionMode === DRIVE_CAPTION_MODE_CUSTOM
+          ? customCaption.trim()
+          : customCaption.trim() || null;
 
       const res = await fetch(`/api/campaigns/${driveCampaignId}/drive-watch`, {
         method,
@@ -1262,9 +1298,71 @@ export function DriveAutoPostSettings({
                   </div>
                 </div>
 
-                {/* Schedule Settings */}
+                {/* Caption + schedule */}
                 {driveWatch?.driveConnected && (
                   <>
+                    <div
+                      className="rounded-xl border border-themed bg-black/5 dark:bg-white/5 p-4"
+                      data-testid="drive-caption-settings"
+                    >
+                      <h3 className="text-sm font-medium text-themed-muted mb-3 flex items-center gap-2">
+                        <Type className="w-4 h-4" />
+                        Caption
+                      </h3>
+                      <div className="space-y-3">
+                        <label className="flex items-start gap-3 cursor-pointer">
+                          <input
+                            type="radio"
+                            name="driveCaptionMode"
+                            checked={captionMode === DRIVE_CAPTION_MODE_FILENAME}
+                            onChange={() => setCaptionMode(DRIVE_CAPTION_MODE_FILENAME)}
+                            className="accent-[var(--color-primary)] mt-1"
+                            data-testid="drive-caption-mode-filename"
+                          />
+                          <div className="min-w-0">
+                            <p className="text-sm text-themed">
+                              {DRIVE_CAPTION_FILENAME_LABEL}
+                            </p>
+                            <p className="text-xs text-themed-dim leading-relaxed mt-1">
+                              {DRIVE_CAPTION_FILENAME_HELP}
+                            </p>
+                            <p className="text-xs text-themed-muted leading-relaxed mt-1">
+                              {DRIVE_CAPTION_FILENAME_EXAMPLE}
+                            </p>
+                          </div>
+                        </label>
+                        <label className="flex items-start gap-3 cursor-pointer">
+                          <input
+                            type="radio"
+                            name="driveCaptionMode"
+                            checked={captionMode === DRIVE_CAPTION_MODE_CUSTOM}
+                            onChange={() => setCaptionMode(DRIVE_CAPTION_MODE_CUSTOM)}
+                            className="accent-[var(--color-primary)] mt-1"
+                            data-testid="drive-caption-mode-custom"
+                          />
+                          <div className="min-w-0 flex-1">
+                            <p className="text-sm text-themed">
+                              {DRIVE_CAPTION_CUSTOM_LABEL}
+                            </p>
+                            <p className="text-xs text-themed-dim leading-relaxed mt-1">
+                              {DRIVE_CAPTION_CUSTOM_HELP}
+                            </p>
+                            {captionMode === DRIVE_CAPTION_MODE_CUSTOM && (
+                              <textarea
+                                value={customCaption}
+                                onChange={(e) => setCustomCaption(e.target.value)}
+                                maxLength={DRIVE_CAPTION_MAX_LENGTH}
+                                rows={3}
+                                placeholder="Caption for every video in this folder"
+                                className="mt-2 w-full bg-black/5 dark:bg-white/5 border border-themed rounded-xl px-3 py-2 text-sm text-themed focus:outline-none focus:ring-1 focus:ring-[var(--color-primary)]"
+                                data-testid="drive-custom-caption"
+                              />
+                            )}
+                          </div>
+                        </label>
+                      </div>
+                    </div>
+
                     <div className="rounded-xl border border-themed bg-black/5 dark:bg-white/5 p-4">
                       <h3 className="text-sm font-medium text-themed-muted mb-3 flex items-center gap-2">
                         <Clock className="w-4 h-4" />
@@ -1670,7 +1768,7 @@ export function DriveAutoPostSettings({
                   <span className="flex-shrink-0 w-6 h-6 rounded-full bg-blue-500/15 text-blue-700 dark:text-blue-300 text-xs font-bold flex items-center justify-center">6</span>
                   <div>
                     <span className="font-medium text-themed">Drop videos in the folder</span>
-                    {" -- whenever you add a new video, RippleUGC automatically detects it and downloads it. If the file name matches the caption of a planned post in the Auto Poster, the video fills that post. Otherwise it is scheduled as a new post at the next available time slot, with the file name as the caption"}
+                    {" -- whenever you add a new video, RippleUGC automatically detects it and downloads it. If the file name matches the caption of a planned post in the Auto Poster, the video fills that post. Otherwise it is scheduled as a new post at the next available time slot, using the caption setting you picked"}
                   </div>
                 </li>
                 <li className="flex gap-3">
@@ -1687,7 +1785,7 @@ export function DriveAutoPostSettings({
               </div>
 
               <div className="mt-2 p-3 rounded-xl bg-blue-600/5 border border-blue-600/10 text-xs text-themed-dim">
-                New posts get the file&apos;s name as the caption along with your campaign&apos;s default hashtags.
+                New posts use the caption setting you pick above, plus your campaign&apos;s default hashtags.
                 You can edit any scheduled post before it publishes.
               </div>
 

@@ -101,6 +101,10 @@ import {
   type SlotCandidate,
   type SlotFillStore,
 } from "@/lib/drive/slot-fill";
+import {
+  resolveDriveAutoCaption,
+  stripDriveFilenameExtension,
+} from "@/lib/drive/auto-caption";
 import { isDriveFileDedupeViolation } from "@/lib/drive/ready-import";
 import { importUltraReadyFile, type UltraReadyImportResult } from "@/lib/drive/ready-attach";
 import { recoverFromReadyImportThrow } from "@/lib/ultra/ready-import-recovery";
@@ -4513,8 +4517,14 @@ async function processDriveWatchFolder(
         continue;
       }
 
-      // Build caption from filename (without extension)
-      const filenameWithoutExt = file.name.replace(/\.[^/.]+$/, "");
+      // Caption: filename (default) or the folder's one shared caption.
+      // Empty custom never becomes a blank post (falls back to the file name).
+      const filenameWithoutExt = stripDriveFilenameExtension(file.name);
+      const autoCaption = resolveDriveAutoCaption({
+        mode: folder.captionMode,
+        customCaption: folder.customCaption,
+        fileName: file.name,
+      }).caption;
 
       // Auto Feedback: an auto-imported drive-watch post into a brand-managed
       // campaign whose brand force-enabled approval is HELD at PENDING_APPROVAL
@@ -4635,7 +4645,7 @@ async function processDriveWatchFolder(
         videoId: video.id,
         storagePath,
         fileName: file.name,
-        filenameCaption: filenameWithoutExt,
+        filenameCaption: autoCaption,
         needsApproval,
         status,
         targetSeeds,
@@ -4747,7 +4757,7 @@ async function processDriveWatchFolder(
                 userId: folder.userId,
                 campaignId: folder.campaignId,
                 videoId: video.id,
-                description: filenameWithoutExt,
+                description: autoCaption,
                 hashtags: folder.campaign.defaultHashtags,
                 scheduledAt: scheduleTime,
                 status,
