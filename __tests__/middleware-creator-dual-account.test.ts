@@ -49,6 +49,7 @@ const CREATOR_PAGE_PREFIXES = [
   "/settings",
   "/tools",
   "/video-feedback",
+  "/billing",
 ];
 
 // The unified-settings carve-out (feature #71): /settings is the ONE canonical
@@ -285,7 +286,7 @@ describe("dual-account confinement — EDITOR / HEAD_EDITOR", () => {
 
   it("WITH the flag, an editor reaches creator PAGES", async () => {
     mockGetToken.mockResolvedValue({ ...EDITOR_TOKEN_BASE, isCreatorEnabled: true });
-    for (const prefix of ["/dashboard", "/posts", "/campaigns"]) {
+    for (const prefix of ["/dashboard", "/posts", "/campaigns", "/billing"]) {
       const res = await middleware(reqFor(prefix));
       expect(res.headers.get("location"), `${prefix}`).toBeNull();
       expect(res.status, `${prefix}`).toBe(200);
@@ -364,7 +365,7 @@ describe("dual-account confinement — VA", () => {
 
   it("WITH the flag, a VA reaches creator PAGES", async () => {
     mockGetToken.mockResolvedValue({ ...VA_TOKEN_BASE, isCreatorEnabled: true });
-    for (const prefix of ["/dashboard", "/posts", "/finances"]) {
+    for (const prefix of ["/dashboard", "/posts", "/finances", "/billing"]) {
       const res = await middleware(reqFor(prefix));
       expect(res.headers.get("location"), `${prefix}`).toBeNull();
       expect(res.status, `${prefix}`).toBe(200);

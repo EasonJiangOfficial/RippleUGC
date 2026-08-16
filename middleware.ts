@@ -206,6 +206,10 @@ export async function middleware(req: NextRequest) {
     "/settings",
     "/tools",
     "/video-feedback",
+    // Creator plan page. Plan gates and "Manage billing" deep-link here.
+    // A flagged dual-account editor/VA must reach it; a flagless brand
+    // owner is still ejected (this is not the unified-settings carve-out).
+    "/billing",
   ];
   // /onboarding is shared: creator flow at /onboarding, brand flow at /onboarding/brand.
   // Redirect brand users away from /onboarding (creator tour) but not /onboarding/brand.
