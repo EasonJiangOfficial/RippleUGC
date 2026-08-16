@@ -82,7 +82,7 @@ const RUNBOOK_PATH = fileURLToPath(
  *      cannot reject an existing row and needs no pre-flight query. Re-keys the
  *      partner onboarding call from the USER to the CAMPAIGN;
  *      `User.partnerCallBookedAt` is left in place and NOT copied forward. */
-const EXPECTED_TOTAL_MIGRATION_DIRS = 108;
+const EXPECTED_TOTAL_MIGRATION_DIRS = 109;
 
 /** Must match §1's fenced pending-migration list exactly, in order. */
 const EXPECTED_PENDING = [
@@ -112,6 +112,7 @@ const EXPECTED_PENDING = [
   "20260815120000_roadmap_step_progress_completed_by",
   "20260815130000_discord_trending_drops_spine",
   "20260816010000_drive_watch_caption_settings",
+  "20260816020000_campaign_trend_alert_strip_campaign_noun",
   "20260816090000_edit_request_revision",
   "20260816100000_creator_roadmap_overrides",
   "20260816110000_campaign_messaging_guild_unique",

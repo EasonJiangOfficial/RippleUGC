@@ -110,7 +110,7 @@ beforeEach(() => {
         alertType: "UNDER_DELIVERY",
         severity: "WARN",
         group: "NEEDS_ATTENTION",
-        title: "Campaign Summer Drop delivered 3 of 14 expected videos this week",
+        title: "Summer Drop delivered 3 of 14 expected videos this week",
         message: "Behind pace",
         context: { publishedCount: 3, expectedCount: 14, dailyVideos: 2 },
         readAt: null,

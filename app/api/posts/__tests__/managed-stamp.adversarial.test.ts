@@ -7,8 +7,7 @@
  * must leave the discriminator unset (default false) so ordinary planner
  * placeholders can freely share an instant.
  *
- * Drives the REAL route with a controllable snap gate + a create spy (mirrors the
- * from-drive-batch snap-wiring harness).
+ * Drives the REAL route with a controllable snap gate + a create spy.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { NextRequest } from "next/server";

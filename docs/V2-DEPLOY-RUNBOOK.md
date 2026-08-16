@@ -355,7 +355,7 @@ After (still not cutover):
 
 ## 1. The exact ordered migration list
 
-`prisma/migrations/` on this branch has **108** migration directories (98 at this doc's
+`prisma/migrations/` on this branch has **109** migration directories (98 at this doc's
 original 2026-08-15/16 verification; `20260816100000_creator_roadmap_overrides`,
 `20260816110000_campaign_messaging_guild_unique`, `20260817090000_editor_application_answers`,
 `20260817120000_edit_request_issue`, `20260818090000_drive_watch_folder_premium_rail`,
@@ -373,7 +373,7 @@ not landing order.
 Querying production's `_prisma_migrations` directly (287 rows, 281 distinct
 `migration_name`s recorded `applied`) and diffing against those directory names:
 
-**35 are pending**, in apply order (this is also filesystem/lexical order, which is what
+**36 are pending**, in apply order (this is also filesystem/lexical order, which is what
 `prisma migrate deploy` uses — Prisma does NOT reorder by dependency):
 
 ```
@@ -403,6 +403,7 @@ Querying production's `_prisma_migrations` directly (287 rows, 281 distinct
 20260815120000_roadmap_step_progress_completed_by
 20260815130000_discord_trending_drops_spine
 20260816010000_drive_watch_caption_settings
+20260816020000_campaign_trend_alert_strip_campaign_noun
 20260816090000_edit_request_revision
 20260816100000_creator_roadmap_overrides
 20260816110000_campaign_messaging_guild_unique   ← ⚠️ PRE-FLIGHT QUERY REQUIRED — see below
