@@ -57,6 +57,7 @@ import type { PrismaTx } from "@/lib/credits/tx";
 // right one there. Every REAL user goes through `isCreditMeteredUser`.
 import { isCreditMeteredPlan, isCreditMeteredUser } from "@/lib/credits/plans";
 import { offerBoostedSlotPickerIfNewlyEntitled } from "@/lib/plan/boosted-slot-picker";
+import { PLAN_BILLING_HREF } from "@/lib/plan/refusal-action";
 import { isEditingSurfaceHiddenForPlan } from "@/lib/editor/editing-surface";
 
 /**
@@ -1035,7 +1036,7 @@ async function redirectIfMissingAccess(allowedPlans: readonly Plan[]): Promise<v
   // See the matching note in requirePlanAccess above: a trial-funded MAX must
   // not pass a Pro-tier-gated PAGE either.
   if (!allowedPlans.includes(plan) || isTrialFunded(user as EffectivePlanUser)) {
-    redirect("/billing");
+    redirect(PLAN_BILLING_HREF);
   }
 }
 

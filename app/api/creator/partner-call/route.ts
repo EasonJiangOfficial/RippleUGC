@@ -65,6 +65,7 @@ import {
   PARTNER_CALL_SELF_ATTESTED_NOTE,
   resolvePartnerCallState,
 } from "@/lib/creator/partner-call";
+import { isTrialFunded } from "@/lib/trial-gate";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -126,7 +127,12 @@ async function loadStatus(userId: string): Promise<PartnerCallStatusPayload> {
   ] = await Promise.all([
     prisma.user.findUnique({
       where: { id: userId },
-      select: { partnerCallBookedAt: true },
+      select: {
+        partnerCallBookedAt: true,
+        stripeSubscriptionId: true,
+        trialEndsAt: true,
+        plan: true,
+      },
     }),
     // ⚠️⚠️⚠️ THE ACCOUNTS ESCAPE HATCH, CORRECTED 2026-08-14 SECOND PASS —
     // counts boosted campaigns MISSING a live account, not accounts present.
@@ -209,6 +215,13 @@ async function loadStatus(userId: string): Promise<PartnerCallStatusPayload> {
     // The user-level marker is still read above, for the payload's `bookedAt`
     // field ONLY — it no longer feeds the verdict.
     boostedCampaignsAwaitingCallCount,
+    // Trial signup: offer the Settings booking card even with zero boosted
+    // campaigns. The boost debit gate still requires a per-campaign call.
+    isTrialing: isTrialFunded({
+      stripeSubscriptionId: row?.stripeSubscriptionId ?? null,
+      trialEndsAt: row?.trialEndsAt ?? null,
+      plan: row?.plan,
+    }),
   });
 
   return {

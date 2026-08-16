@@ -25,11 +25,21 @@
  * returning an action refuses nothing; the server re-checks on every call.
  */
 
+/**
+ * Where "manage billing" actually lives. `/billing` is not a route — Settings
+ * already has the Plan & Billing card (Stripe portal). Dead `/billing` links
+ * and plan-gate redirects must land here, not invent a second billing system.
+ */
+export const PLAN_BILLING_HREF = "/settings";
+
 /** The recognised destinations, and the sentence-case label each one gets. */
 const LABELS: Readonly<Record<string, string>> = {
   "/pricing": "Choose a plan",
   "/pricing/decide": "Choose a plan",
   "/campaigns": "Set up a campaign",
+  [PLAN_BILLING_HREF]: "Manage billing",
+  // Leftover wire values from before `/billing` 404'd. Rewritten to
+  // PLAN_BILLING_HREF in planRefusalAction so a stale nextHref still exits.
   "/billing": "Manage billing",
 };
 
@@ -72,11 +82,14 @@ export function planRefusalAction(body: unknown): PlanRefusalAction | null {
 
   const nextHref = str(raw.nextHref);
   if (nextHref && nextHref.startsWith("/") && !nextHref.startsWith("//")) {
+    const pathname = nextHref.split("?")[0] ?? nextHref;
+    // `/billing` 404s. Rewrite leftover wire values to the real Settings card.
+    const href = pathname === "/billing" ? PLAN_BILLING_HREF : nextHref;
     return {
-      href: nextHref,
+      href,
       // Unknown-but-valid paths still get a button — the route knows something
       // this module does not, and a generic verb beats no exit at all.
-      label: LABELS[nextHref.split("?")[0]] ?? "Continue",
+      label: LABELS[href.split("?")[0] ?? href] ?? "Continue",
     };
   }
 

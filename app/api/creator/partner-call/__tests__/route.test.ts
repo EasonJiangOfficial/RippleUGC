@@ -112,7 +112,12 @@ describe("GET /api/creator/partner-call", () => {
     await GET();
     expect(mocks.prisma.user.findUnique).toHaveBeenCalledWith({
       where: { id: USER_ID },
-      select: { partnerCallBookedAt: true },
+      select: {
+        partnerCallBookedAt: true,
+        stripeSubscriptionId: true,
+        trialEndsAt: true,
+        plan: true,
+      },
     });
     // ⚠️⚠️ THE ESCAPE HATCH'S QUERY (2026-08-14, second-pass fix) — counts
     // boosted campaigns MISSING a live account via the CAMPAIGN relation, not
@@ -150,6 +155,20 @@ describe("GET /api/creator/partner-call", () => {
     const body = await (await GET()).json();
     expect(body.required).toBe(false);
     expect(body.satisfied).toBe(true);
+  });
+
+  it("a TRIAL creator with no boosted campaign is offered the book path", async () => {
+    seed({ boostedCampaigns: 0 });
+    mocks.prisma.user.findUnique.mockResolvedValue({
+      partnerCallBookedAt: null,
+      stripeSubscriptionId: null,
+      trialEndsAt: new Date("2026-12-01T00:00:00.000Z"),
+      plan: "MAX",
+    });
+    const body = await (await GET()).json();
+    expect(body.required).toBe(true);
+    expect(body.satisfied).toBe(false);
+    expect(body.bookingUrl).toBe(BOOKING_URL);
   });
 
   it("NO configured booking URL ⇒ not required (never a stuck gate)", async () => {

@@ -447,3 +447,42 @@ describe("the constants the rest of the feature is wired to", () => {
     expect(PARTNER_CALL_STEP_TITLE).not.toBe(PARTNER_CALL_STEP_TITLE.toUpperCase());
   });
 });
+
+describe("trial offer — Settings card visible without a boosted campaign", () => {
+  it("a trialing creator with no boosted campaign IS offered the book path", () => {
+    const state = resolvePartnerCallState({
+      hasBoostedCampaign: false,
+      isTrialing: true,
+      bookingUrlConfigured: true,
+      boostedCampaignsAwaitingCallCount: 0,
+      boostedCampaignsMissingAccountCount: 0,
+    });
+    expect(state.required).toBe(true);
+    expect(state.satisfied).toBe(false);
+    expect(state.satisfiedBy).toBeNull();
+  });
+
+  it("a trialing creator with no booking URL is still not held (no stuck gate)", () => {
+    const state = resolvePartnerCallState({
+      hasBoostedCampaign: false,
+      isTrialing: true,
+      bookingUrlConfigured: false,
+      boostedCampaignsAwaitingCallCount: 0,
+      boostedCampaignsMissingAccountCount: 0,
+    });
+    expect(state.required).toBe(false);
+    expect(state.satisfied).toBe(true);
+  });
+
+  it("isTrialing does not weaken the boosted pre-debit gate", () => {
+    const state = resolvePartnerCallState({
+      hasBoostedCampaign: true,
+      isTrialing: true,
+      bookingUrlConfigured: true,
+      boostedCampaignsAwaitingCallCount: 1,
+      boostedCampaignsMissingAccountCount: 1,
+    });
+    expect(state.required).toBe(true);
+    expect(state.satisfied).toBe(false);
+  });
+});

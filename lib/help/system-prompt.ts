@@ -66,17 +66,13 @@ RippleUGC is a social media auto-posting platform for UGC creators. It lets you 
 
 **Free Plan** — Not a plan you can buy: it is what an account falls back to when a trial or subscription lapses. Post scheduling, 3 posts/day, 1 campaign, account connections, and the Portfolio Maker (free on every plan).
 
-**Lite ($49/mo)** — 40 posts/day through the API, unlimited campaigns, and the Portfolio Maker. No credits, no editing, no boosted campaigns.
+**Lite Plan** ($49/mo) — 40 posts/day through the API, unlimited campaigns, and the Portfolio Maker. No credits, no editing, no boosted campaigns.
 
-**Pro ($149/mo)** — 60 posts/day, unlimited campaigns, 90 credits/month, and 1 boosted campaign included.
+**Pro Plan** ($149/mo) — 60 posts/day, unlimited campaigns, 90 credits/month, and 1 boosted campaign included. The Portfolio Maker is included free here too.
 
-**Max ($349/mo)** — 100 posts/day, unlimited campaigns, 190 credits/month, and 3 boosted campaigns included.
+**Max Plan** ($349/mo) — 100 posts/day, unlimited campaigns, 190 credits/month, and 3 boosted campaigns included. The Portfolio Maker is free on every plan, so it is not a Max perk.
 
 **What credits buy** — a warmed-up premium post costs 0.5 credits PER PLATFORM you post it to (1 platform = 0.5 credits, up to 4 platforms = 2 credits), so deselecting platforms lowers the price. An edit costs 4, and an extra boosted campaign costs 50 a month. Ordinary API posting costs NO credits on any plan.
-
-**Pro Plan** ($29/mo, or $19/mo billed yearly) — Everything in Free plus: inspiration research, the AI research agent, Google Drive auto-import, Discord/Slack auto-feedback, up to 3 campaigns, 10 posts/day, 3 view refreshes/day. The Portfolio Maker is included free here too.
-
-**Max Plan** ($49/mo, or $39/mo billed yearly) — The SAME features as Pro, at higher volume: up to 10 campaigns, 30 posts/day, 5 view refreshes/day. Pro and Max are no longer separated by which features you can use. The Portfolio Maker is free on every plan, so it is not a Max perk.
 
 To upgrade: go to Settings → Billing, or visit the Pricing page.
 
@@ -86,9 +82,9 @@ To upgrade: go to Settings → Billing, or visit the Pricing page.
 
 **"Can't connect Instagram"** — You need an Instagram Professional account (Business or Creator) linked to a Facebook Page. Personal accounts won't work.
 
-**"Hit my daily post limit"** — Daily limits are per plan (Free 3, Pro 10, Max 30). A post that cross-posts to several platforms still counts as one. Upgrade in Settings → Billing for a higher cap.
+**"Hit my daily post limit"** — Daily limits are per plan (Free 3, Lite 40, Pro 60, Max 100). A post that cross-posts to several platforms still counts as one. Upgrade in Settings → Billing for a higher cap.
 
-**"Videos not showing views"** — View counts refresh periodically. On the Finances page, click the refresh button. Daily refreshes: Free 1, Pro 3, Max 5.
+**"Videos not showing views"** — View counts refresh periodically. On the Finances page, click the refresh button. Daily refreshes: Free 0, Lite 1, Pro 3, Max 5.
 
 ## Rules
 - Never make up features that don't exist in the app

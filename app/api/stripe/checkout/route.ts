@@ -71,11 +71,10 @@ export async function POST(req: NextRequest) {
   // managed creator PAYS through exactly this flow — PRO/MAX is what entitles
   // them now — so blocking them here would stop them subscribing at all.
 
-  // Already at or above the requested paid tier. PRO can still upgrade to MAX.
-  if (
-    user.plan === "ADMIN" ||
-    user.plan === parsed.data.tier
-  ) {
+  // ADMIN is operator-granted and never self-serve. Same-tier monthly ↔ yearly
+  // must NOT 409 here — a live subscriber switches interval in place below, and
+  // a trial with no real Stripe sub (no portal) must still reach Checkout.
+  if (user.plan === "ADMIN") {
     return NextResponse.json({ error: "Already subscribed" }, { status: 409 });
   }
 

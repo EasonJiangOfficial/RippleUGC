@@ -177,6 +177,14 @@ export interface PartnerCallSignals {
    * the module header for why plan tier was the wrong key.
    */
   readonly hasBoostedCampaign: boolean;
+  /**
+   * Is this account on the free trial right now? Optional so existing callers
+   * (onboarding roadmap, boost debit) keep the 2026-08-14 loosening: no boost
+   * ⇒ gate skipped. When true, Settings still OFFERS the booking card so a
+   * new signup can book the call the landing page promises. Does NOT replace
+   * the pre-debit partner-call gate on boost.
+   */
+  readonly isTrialing?: boolean;
   /** A booking URL is configured for this deployment. */
   readonly bookingUrlConfigured: boolean;
   /**
@@ -342,9 +350,17 @@ export interface PartnerCallState {
  *     lib/connected-account/admin-connect.ts.
  */
 export function resolvePartnerCallState(signals: PartnerCallSignals): PartnerCallState {
-  const required = signals.hasBoostedCampaign && signals.bookingUrlConfigured;
+  const offerCall =
+    signals.hasBoostedCampaign || signals.isTrialing === true;
+  const required = offerCall && signals.bookingUrlConfigured;
   if (!required) {
     return { required: false, satisfied: true, satisfiedBy: null };
+  }
+  // Trial with no boosted campaign: show the book path. Do not treat
+  // "zero boosted campaigns missing accounts" as the escape hatch — that
+  // count is vacuously 0 when nothing is boosted.
+  if (!signals.hasBoostedCampaign) {
+    return { required: true, satisfied: false, satisfiedBy: null };
   }
   if (signals.boostedCampaignsMissingAccountCount === 0) {
     return { required: true, satisfied: true, satisfiedBy: "accounts-already-attached" };

@@ -9,7 +9,7 @@
  *     subscription + no customer → no-op; missing user → no-op; Stripe error is
  *     swallowed (best-effort, never throws into the delete path).
  *   - redirectIfNotPro / redirectIfNotMax: unauth → /login, missing user →
- *     /login, insufficient plan → /billing, sufficient plan → no redirect.
+ *     /login, insufficient plan → /settings, sufficient plan → no redirect.
  *
  * All DB / Stripe / session boundaries are mocked — no live DB, no Stripe.
  */
@@ -409,10 +409,10 @@ describe("redirectIfNotPro / redirectIfNotMax", () => {
     await expectRedirect(redirectIfNotPro, "/login");
   });
 
-  it("redirects a FREE user to /billing for a Pro-gated page", async () => {
+  it("redirects a FREE user to /settings for a Pro-gated page", async () => {
     mockGetServerSession.mockResolvedValue({ user: { id: "u1" } });
     mockUserFindUnique.mockResolvedValue({ plan: "FREE", trialEndsAt: null });
-    await expectRedirect(redirectIfNotPro, "/billing");
+    await expectRedirect(redirectIfNotPro, "/settings");
   });
 
   it("does NOT redirect a PRO user on a Pro-gated page", async () => {
@@ -423,10 +423,10 @@ describe("redirectIfNotPro / redirectIfNotMax", () => {
     expect(mockRedirect).not.toHaveBeenCalled();
   });
 
-  it("redirects a PRO user to /billing for a MAX-gated page", async () => {
+  it("redirects a PRO user to /settings for a MAX-gated page", async () => {
     mockGetServerSession.mockResolvedValue({ user: { id: "u1" } });
     mockUserFindUnique.mockResolvedValue({ plan: "PRO", trialEndsAt: null });
-    await expectRedirect(redirectIfNotMax, "/billing");
+    await expectRedirect(redirectIfNotMax, "/settings");
   });
 
   // ── INVERTED 2026-08-14 ──────────────────────────────────────────────────
@@ -434,7 +434,7 @@ describe("redirectIfNotPro / redirectIfNotMax", () => {
   // MAX-gated page". `redirectIfMissingAccess` now also refuses a trial-
   // funded user — see the matching requireProUser inversion above and
   // lib/plan-entitlement.ts#isProTierFeatureEligible.
-  it("redirects a trial-funded user (effective MAX, no subscription) to /billing on a MAX-gated page (was: no redirect)", async () => {
+  it("redirects a trial-funded user (effective MAX, no subscription) to /settings on a MAX-gated page (was: no redirect)", async () => {
     mockGetServerSession.mockResolvedValue({ user: { id: "u1" } });
     mockUserFindUnique.mockResolvedValue({
       plan: "FREE",
@@ -442,7 +442,7 @@ describe("redirectIfNotPro / redirectIfNotMax", () => {
       stripeSubscriptionId: null,
       trialDecisionMade: false,
     });
-    await expectRedirect(redirectIfNotMax, "/billing");
+    await expectRedirect(redirectIfNotMax, "/settings");
   });
 
   it("does NOT redirect a paying subscriber even with a stray future trialEndsAt", async () => {
