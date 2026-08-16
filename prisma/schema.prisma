@@ -597,6 +597,24 @@ model User {
   /// legible in support.
   discordLinkedAt DateTime?
 
+  /// ⚠️⚠️ TOMBSTONE (2026-08-15) — NO LONGER READ BY THE PARTNER-CALL GATE.
+  /// Superseded by `Campaign.partnerCallBookedAt`, which is the same
+  /// self-attested marker keyed to the CAMPAIGN instead of the USER. Owner,
+  /// verbatim: *"Also require a booked meeting for each new boosted campaigns
+  /// set up, book a call each time to connect accounts on boosted campaigns"*.
+  ///
+  /// One booking per user was the bug: a creator who attested once satisfied
+  /// the gate for every boosted campaign they would ever create, including ones
+  /// the partner had never touched. `resolvePartnerCallState` no longer reads
+  /// this column at all — it counts boosted campaigns still AWAITING a call.
+  ///
+  /// KEPT, not dropped, and deliberately NOT backfilled in either direction:
+  /// dropping it would destroy the only record of who attested under the old
+  /// rule, and copying it forward onto campaigns would re-create the exact bug
+  /// (one old booking silently covering campaigns nobody discussed). It is a
+  /// historical record now, surfaced nowhere. In production it is moot anyway:
+  /// no campaign is BOOSTED yet, so nobody was ever gated on it.
+  ///
   /// SELF-ATTESTED marker for the partner onboarding call (owner 2026-08-08).
   ///
   /// ⚠️ THIS IS NOT A CONFIRMED BOOKING AND MUST NEVER BE RENDERED AS ONE.
@@ -1065,6 +1083,35 @@ model Campaign {
   // Cleared when boosting is turned off — by the creator, or by the recurring
   // charge sweep when the balance cannot cover a renewal.
   boostedAt        DateTime?
+
+  // ═══ THE PARTNER CALL, KEYED TO THE CAMPAIGN ══════════════════════════════
+  // Owner, verbatim (2026-08-15): *"Also require a booked meeting for each new
+  // boosted campaigns set up, book a call each time to connect accounts on
+  // boosted campaigns"*.
+  //
+  // ⚠️ THIS COLUMN EXISTS BECAUSE `User.partnerCallBookedAt` ANSWERS THE WRONG
+  // QUESTION. That marker is ONE booking per USER, so a creator who attested
+  // once — for campaign A — satisfied the gate forever, and campaign B, boosted
+  // a month later with nothing attached to it, silently inherited A's booking
+  // and was never offered a call. The partner's job on the call is to log into
+  // the accounts for ONE campaign, so the booking has to be keyed the way the
+  // work is. `User.partnerCallBookedAt` is now a tombstone — see its own doc.
+  //
+  // ⚠️ SELF-ATTESTED, exactly like its user-level predecessor and for the same
+  // unavoidable reason: the booking link is a Google appointment schedule,
+  // which publishes NO webhook, so "did they book?" is UNOBSERVABLE from the
+  // link. This records one thing only — the creator pressed a button saying
+  // "I've booked my call" for THIS campaign. Staff confirm on the call itself.
+  // Every surface that renders it carries `PARTNER_CALL_SELF_ATTESTED_NOTE`
+  // (lib/creator/partner-call.ts) saying so, and it is deliberately NOT set by
+  // opening the booking link — an inferred click is a lie the product tells
+  // itself.
+  //
+  // Nullable, no default, NO BACKFILL — and that is a no-op in production
+  // today rather than a deferred problem: all 195 existing campaigns are
+  // NORMAL (`fulfilment` shipped `@default(NORMAL)` with no backfill), so not
+  // one of them is in scope for this gate on deploy day.
+  partnerCallBookedAt DateTime?
 
   // Auto pay-cycle anchor (consumed by autoCreatePayCycles, lib/pay-cycle-service.ts).
   // payCycleAnchorDay:     MONTHLY only — UTC day-of-month the cycle starts (1-28).

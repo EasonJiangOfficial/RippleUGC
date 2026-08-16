@@ -34,7 +34,7 @@ const mocks = vi.hoisted(() => ({
   requireSession: vi.fn(),
   prisma: {
     user: { findUnique: vi.fn(), update: vi.fn(), updateMany: vi.fn() },
-    campaign: { count: vi.fn() },
+    campaign: { count: vi.fn(), findMany: vi.fn(), updateMany: vi.fn() },
   },
   getPartnerCallBookingUrl: vi.fn(),
 }));
@@ -69,21 +69,27 @@ function seed(over: {
   mocks.prisma.user.findUnique.mockResolvedValue({
     partnerCallBookedAt: over.bookedAt ?? null,
   });
-  // TWO `campaign.count` calls, in the route's declared order: the
-  // escape-hatch (missing-account) query FIRST, `hasBoostedCampaign` SECOND.
+  // THREE `campaign.count` calls: missing-account, awaiting-call, boosted.
   mocks.prisma.campaign.count.mockReset();
   mocks.prisma.campaign.count
     .mockResolvedValueOnce(over.boostedCampaignsMissingAccounts ?? 1)
+    .mockResolvedValueOnce(over.boostedCampaignsMissingAccounts ?? 1)
     .mockResolvedValueOnce(over.boostedCampaigns ?? 1);
+  mocks.prisma.campaign.findMany.mockResolvedValue([]);
   mocks.getPartnerCallBookingUrl.mockResolvedValue(
     over.bookingUrl === undefined ? BOOKING_URL : over.bookingUrl,
   );
+  mocks.prisma.campaign.updateMany.mockResolvedValue({ count: 1 });
   mocks.prisma.user.updateMany.mockResolvedValue({ count: 1 });
   mocks.prisma.user.update.mockResolvedValue({});
 }
 
 function deleteReq(body: unknown) {
   return { json: async () => body } as unknown as Parameters<typeof DELETE>[0];
+}
+
+function postReq(body: unknown) {
+  return { json: async () => body } as unknown as Parameters<typeof POST>[0];
 }
 
 beforeEach(() => {
@@ -165,8 +171,8 @@ describe("GET /api/creator/partner-call", () => {
     seed({ bookedAt: new Date("2026-08-08T10:00:00Z") });
     const body = await (await GET()).json();
     expect(body.selfAttestedNote).toBe(PARTNER_CALL_SELF_ATTESTED_NOTE);
-    expect(body.satisfiedBy).toBe("self-attested");
-    // There is no `confirmed` / `verified` field to mistake for one.
+    // User-level bookedAt is a record only — it no longer satisfies the gate.
+    expect(body.bookedAt).toBe("2026-08-08T10:00:00.000Z");
     expect(Object.keys(body)).not.toContain("confirmed");
     expect(Object.keys(body)).not.toContain("verified");
   });
@@ -187,7 +193,8 @@ describe("GET /api/creator/partner-call", () => {
     });
     mocks.prisma.campaign.count.mockReset();
     mocks.prisma.campaign.count
-      .mockRejectedValueOnce(p2022) // the escape-hatch query
+      .mockRejectedValueOnce(p2022) // missing-account
+      .mockRejectedValueOnce(p2022) // awaiting-call
       .mockRejectedValueOnce(p2022); // hasBoostedCampaign
     const res = await GET();
     expect(res.status).toBe(200);
@@ -202,7 +209,8 @@ describe("GET /api/creator/partner-call", () => {
     // satisfied), never silently satisfy off a transient database error.
     mocks.prisma.campaign.count.mockReset();
     mocks.prisma.campaign.count
-      .mockRejectedValueOnce(new Error("connection terminated")) // escape hatch fails
+      .mockRejectedValueOnce(new Error("connection terminated")) // missing-account
+      .mockResolvedValueOnce(1) // awaiting-call
       .mockResolvedValueOnce(1); // hasBoostedCampaign — genuinely true
     const body = await (await GET()).json();
     expect(body.required).toBe(true);
@@ -217,36 +225,37 @@ describe("POST /api/creator/partner-call — the explicit attestation", () => {
       userId: null,
       error: new Response(null, { status: 401 }),
     });
-    const res = await POST();
+    const res = await POST(postReq(null));
     expect(res.status).toBe(401);
-    expect(mocks.prisma.user.updateMany).not.toHaveBeenCalled();
+    expect(mocks.prisma.campaign.updateMany).not.toHaveBeenCalled();
   });
 
-  it("stamps the marker for the session user only, guarded on it being null", async () => {
-    await POST();
-    const call = mocks.prisma.user.updateMany.mock.calls[0]?.[0];
-    expect(call.where).toEqual({ id: USER_ID, partnerCallBookedAt: null });
+  it("stamps the marker on the session user's boosted campaigns, guarded on it being null", async () => {
+    await POST(postReq(null));
+    const call = mocks.prisma.campaign.updateMany.mock.calls[0]?.[0];
+    expect(call.where).toMatchObject({
+      userId: USER_ID,
+      partnerCallBookedAt: null,
+      fulfilment: "BOOSTED",
+    });
     expect(call.data.partnerCallBookedAt).toBeInstanceOf(Date);
   });
 
   it("is FIRST-WINS: re-attesting cannot move an existing timestamp", async () => {
-    // The null guard in the WHERE clause is the whole mechanism — there is no
-    // read-then-write window for a second POST to widen.
     seed({ bookedAt: new Date("2026-08-01T09:00:00Z") });
-    await POST();
-    expect(mocks.prisma.user.updateMany.mock.calls[0][0].where.partnerCallBookedAt).toBeNull();
+    await POST(postReq(null));
+    expect(mocks.prisma.campaign.updateMany.mock.calls[0][0].where.partnerCallBookedAt).toBeNull();
   });
 
   it("answers with the same payload shape a GET would", async () => {
     seed({ bookedAt: new Date("2026-08-08T10:00:00Z") });
-    const body = await (await POST()).json();
-    expect(body.satisfiedBy).toBe("self-attested");
+    const body = await (await POST(postReq(null))).json();
     expect(body.selfAttestedNote).toBe(PARTNER_CALL_SELF_ATTESTED_NOTE);
   });
 
   it("500s when the write fails", async () => {
-    mocks.prisma.user.updateMany.mockRejectedValue(new Error("db down"));
-    expect((await POST()).status).toBe(500);
+    mocks.prisma.campaign.updateMany.mockRejectedValue(new Error("db down"));
+    expect((await POST(postReq(null))).status).toBe(500);
   });
 });
 
@@ -263,11 +272,11 @@ describe("DELETE /api/creator/partner-call — the undo", () => {
     expect(mocks.prisma.user.update).not.toHaveBeenCalled();
   });
 
-  it("clears the marker for the session user on the exact token", async () => {
+  it("clears the marker for the session user's boosted campaigns on the exact token", async () => {
     const res = await DELETE(deleteReq({ confirm: "NOT_BOOKED" }));
     expect(res.status).toBe(200);
-    expect(mocks.prisma.user.update).toHaveBeenCalledWith({
-      where: { id: USER_ID },
+    expect(mocks.prisma.campaign.updateMany).toHaveBeenCalledWith({
+      where: expect.objectContaining({ userId: USER_ID, fulfilment: "BOOSTED" }),
       data: { partnerCallBookedAt: null },
     });
   });
@@ -285,7 +294,7 @@ describe("nothing in this route talks to Google", () => {
   it("resolves the booking URL from settings, never by fetching the calendar", async () => {
     const fetchSpy = vi.spyOn(globalThis, "fetch");
     await GET();
-    await POST();
+    await POST(postReq(null));
     await DELETE(deleteReq({ confirm: "NOT_BOOKED" }));
     expect(fetchSpy).not.toHaveBeenCalled();
     fetchSpy.mockRestore();

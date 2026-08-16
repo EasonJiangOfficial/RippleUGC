@@ -139,6 +139,11 @@ import {
   type BoostedCampaignQuote,
 } from "@/lib/plan/boosted-campaigns";
 import { isExternalHandoffPlan } from "@/lib/plan/publish-routing";
+// ⚠️ WORKER-SAFE. lib/site-settings imports `@/lib/prisma` and `@prisma/client`
+// and nothing else — no next/*, no fetch — so pulling it in here cannot break
+// `runBoostedCampaignCharges`, which the Railway worker calls directly. The
+// read is cached 30s, so it is not a per-call query in practice.
+import { getPartnerCallBookingUrl } from "@/lib/site-settings";
 
 /**
  * The notification type string for a suspended boost. A plain string like every
@@ -165,7 +170,7 @@ export function isBoostedBillingUnavailable(err: unknown): boolean {
   }
   const message = err instanceof Error ? err.message : String(err ?? "");
   return (
-    /column .*(fulfilment|boostedAt)/i.test(message) ||
+    /column .*(fulfilment|boostedAt|partnerCallBookedAt)/i.test(message) ||
     /type "CampaignFulfilment" does not exist/i.test(message)
   );
 }
@@ -212,6 +217,10 @@ const BOOST_CAMPAIGN_SELECT = {
   boostedAt: true,
   archivedAt: true,
   masterCampaignId: true,
+  // ⚠️ ADDED 2026-08-15 so the PRE-CHARGE quote can tell the creator that a
+  // partner call is part of what they are buying. See
+  // `BoostPreview.partnerCallRequired`.
+  partnerCallBookedAt: true,
 } as const;
 
 interface BoostCampaignRow {
@@ -222,6 +231,8 @@ interface BoostCampaignRow {
   boostedAt: Date | null;
   archivedAt: Date | null;
   masterCampaignId: string | null;
+  /** The PER-CAMPAIGN self-attested partner-call marker. Never a verified booking. */
+  partnerCallBookedAt: Date | null;
 }
 
 export type BoostRefusalReason =
@@ -252,7 +263,13 @@ export type BoostRefusalReason =
    * returned BEFORE `debitCreditsInTx` is ever called, for exactly that
    * reason — see `boostCampaign`.
    */
-  | "TRIAL_BOOST_CAP";
+  | "TRIAL_BOOST_CAP"
+  /**
+   * Owner 2026-08-15: the partner call sits BEFORE the 50-credit charge.
+   * A booking URL is configured and this campaign has not been attested.
+   * Not 402 — no top-up unblocks it. Book the call, then boost.
+   */
+  | "PARTNER_CALL_REQUIRED";
 
 export type BoostCampaignResult =
   | {
@@ -266,6 +283,21 @@ export type BoostCampaignResult =
       balanceCredits: number | null;
       cycleKey: string;
       quote: BoostedCampaignQuote;
+      /**
+       * ⚠️ THE MOMENT THE CALL BECOMES REACHABLE (owner 2026-08-15: *"book a
+       * call each time to connect accounts on boosted campaigns"*).
+       *
+       * True when this campaign still needs a partner call booked. The
+       * campaign IS boosted and the 50 credits ARE spent by the time this is
+       * returned — that is deliberate and it is why this field exists: the
+       * creator has just bought a rail whose accounts only a partner can
+       * attach, and this is the response that can say so, at the exact moment
+       * they set the campaign up, instead of leaving them to discover it on
+       * /settings behind a gate a brand-new account cannot even reach.
+       *
+       * NEVER a failure. The boost succeeded; this is the next step.
+       */
+      partnerCallRequired: boolean;
     }
   | {
       ok: false;
@@ -410,6 +442,25 @@ export async function boostCampaign(input: {
         };
       }
 
+      // ⛳ THE CALL GATE, BEFORE ANY DEBIT (owner 2026-08-15: the booked
+      // meeting is required for every new boosted campaign, and it sits
+      // BEFORE the 50-credit charge). Already-boosted returns above, so this
+      // cannot re-lock an idempotent retry. Unset booking URL ⇒ gate ABSENT,
+      // matching resolvePartnerCallState — a forced step with no destination
+      // is a locked-out user.
+      if (campaign.partnerCallBookedAt === null) {
+        const bookingUrl = await getPartnerCallBookingUrl().catch(() => null);
+        if (bookingUrl !== null) {
+          return {
+            ok: false as const,
+            reason: "PARTNER_CALL_REQUIRED" as const,
+            message:
+              "Book a partner call for this campaign before boosting. " +
+              "The partner connects the accounts on that call.",
+          };
+        }
+      }
+
       const existing = await liveBoostedCampaigns(tx, input.userId);
       const existingStickyIds = await stickyPaidCampaignIds(tx, input.userId, existing);
       const quote = quoteCampaignBoost(
@@ -509,6 +560,27 @@ export async function boostCampaign(input: {
         entityId: boosted.campaignId,
         context: { campaignId: boosted.campaignId, userId: input.userId },
       });
+    }
+
+    // ⛳ TELL THEM ABOUT THE CALL, HERE, IN THE RESPONSE TO THE PURCHASE.
+    //
+    // Read AFTER commit and OUTSIDE the transaction, for the same reason
+    // `recordAlert` is: this is a settings lookup on a separate connection and
+    // it must never join the charge's atomicity or its rollback surface. It is
+    // also why a failure here cannot un-charge anybody — `.catch(() => null)`
+    // degrades to "no URL ⇒ no call to promise", exactly as
+    // `resolvePartnerCallState` treats an unset booking URL (ABSENT, never
+    // blocked). The boost has already succeeded either way.
+    if (result.ok) {
+      const bookingUrl = await getPartnerCallBookingUrl().catch(() => null);
+      // Re-read rather than trusting the pre-transaction row: an admin may have
+      // attached the account, or the creator attested, while this ran.
+      const stillUnbooked = await prisma.campaign
+        .count({
+          where: { id: result.campaignId, userId: input.userId, partnerCallBookedAt: null },
+        })
+        .catch(() => 0);
+      return { ...result, partnerCallRequired: bookingUrl !== null && stillUnbooked > 0 };
     }
 
     return result;
@@ -734,6 +806,24 @@ export interface BoostPreview {
   shortfallCredits: number;
   /** True when this campaign cannot be boosted for a structural reason. */
   blockedReason: BoostRefusalReason | null;
+  /**
+   * ⚠️⚠️ THE GATE, SHOWN BEFORE THE MONEY MOVES (owner 2026-08-15: *"book a
+   * call each time to connect accounts on boosted campaigns"*).
+   *
+   * True when a booking URL is configured AND this campaign has not already
+   * been attested. Folded into `blockedReason: "PARTNER_CALL_REQUIRED"` on
+   * the same preview so the quote and the charge refuse the same way —
+   * owner 2026-08-15: the gate sits BEFORE the 50-credit charge.
+   */
+  partnerCallRequired: boolean;
+  /**
+   * Where to book, when the gate is up. Null when no usable URL is configured
+   * (⇒ the gate is ABSENT) or when this campaign does not need a call.
+   * The panel renders the calendar from this rather than a second fetch, so
+   * the quote and the booking destination cannot disagree about whether a
+   * call is required.
+   */
+  partnerCallBookingUrl: string | null;
 }
 
 /**
@@ -776,6 +866,10 @@ export async function previewCampaignBoost(input: {
     balanceCredits: null,
     shortfallCredits: 0,
     blockedReason: null,
+    // FALSE on every short-circuit path (no user, no campaign, wrong plan):
+    // there is nothing to book a call ABOUT when the boost cannot happen.
+    partnerCallRequired: false,
+    partnerCallBookingUrl: null,
     ...over,
   });
 
@@ -831,6 +925,10 @@ export async function previewCampaignBoost(input: {
         ? Math.max(0, quote.chargeCredits - balance.balanceCredits)
         : 0;
 
+    const bookingUrl = await getPartnerCallBookingUrl().catch(() => null);
+    const partnerCallRequired =
+      !boosted && bookingUrl !== null && campaign.partnerCallBookedAt === null;
+
     const blockedReason: BoostRefusalReason | null =
       campaign.archivedAt !== null
         ? "ARCHIVED"
@@ -838,7 +936,9 @@ export async function previewCampaignBoost(input: {
           ? "JOINED_REPLICA"
           : !creditMetered && quote.chargeCredits > 0
             ? "TRIAL_BOOST_CAP"
-            : null;
+            : partnerCallRequired
+              ? "PARTNER_CALL_REQUIRED"
+              : null;
 
     return {
       available: true,
@@ -856,6 +956,8 @@ export async function previewCampaignBoost(input: {
       balanceCredits: balance.balanceCredits,
       shortfallCredits,
       blockedReason,
+      partnerCallRequired,
+      partnerCallBookingUrl: partnerCallRequired ? bookingUrl : null,
     };
   } catch (err) {
     if (isBoostedBillingUnavailable(err)) {

@@ -67,6 +67,14 @@ vi.mock("@/lib/alerts/record", () => ({
   }),
 }));
 
+// This file tests the CHARGE, not the partner-call gate. An unset booking URL
+// makes the gate ABSENT (lib/creator/partner-call.ts) so every case below
+// still exercises debit + fulfilment. The gate itself is
+// lib/plan/__tests__/boosted-partner-call-before-charge.test.ts.
+vi.mock("@/lib/site-settings", () => ({
+  getPartnerCallBookingUrl: async () => null,
+}));
+
 import { createBoostedFakePrisma } from "@/lib/plan/__tests__/fake-boosted-prisma";
 
 const fp = createBoostedFakePrisma();
@@ -1055,6 +1063,11 @@ describe("⚠️ THE COLUMNS ARE NOT DEPLOYED YET — that is reported, not thro
     expect(
       isBoostedBillingUnavailable(
         new Error(`The column \`Campaign.fulfilment\` does not exist`),
+      ),
+    ).toBe(true);
+    expect(
+      isBoostedBillingUnavailable(
+        new Error(`The column \`Campaign.partnerCallBookedAt\` does not exist`),
       ),
     ).toBe(true);
     // ⚠️ NARROW ON PURPOSE. "Swallow everything" in a money path is how an

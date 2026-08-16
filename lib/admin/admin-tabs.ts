@@ -28,6 +28,12 @@ export const ADMIN_TABS = [
   // Admin-controlled account connection for BOOSTED campaigns (owner, 2026-08).
   // The attach/detach/audit-trail screen — see AdminBoostedAccountsTab.tsx.
   "boosted-accounts",
+  // WHO IS WAITING FOR A PARTNER CALL (owner 2026-08-15: "book a call each
+  // time to connect accounts on boosted campaigns"). The read-only queue of
+  // boosted campaigns that are paid for but have no account attached yet. It
+  // sits next to "boosted-accounts" because that tab is where a row in this
+  // queue gets resolved. See AdminPartnerCallsTab.tsx.
+  "partner-calls",
   "settings",
   "referrals",
   "costs",

@@ -51,11 +51,12 @@
  */
 
 import { useCallback, useEffect, useState } from "react";
-import { Zap } from "lucide-react";
+import { CalendarClock, Zap } from "lucide-react";
 
 import { Button } from "@/components/ui/Button";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { BoostedMark } from "@/components/posts/BoostedMark";
+import { PARTNER_CALL_API_PATH } from "@/lib/creator/partner-call";
 import {
   BOOSTED_BENEFIT_HEADLINE,
   BOOSTED_BENEFIT_POINTS,
@@ -77,6 +78,8 @@ export interface BoostPreviewWire {
   balanceCredits: number | null;
   shortfallCredits: number;
   blockedReason: string | null;
+  partnerCallRequired?: boolean;
+  partnerCallBookingUrl?: string | null;
 }
 
 /** UTC date, spelled the way the rest of the creator surfaces spell one. */
@@ -159,6 +162,30 @@ export function BoostCampaignPanel({
     },
     [campaignId, load, onChanged],
   );
+
+  // Attest THIS campaign, then reload the quote. The charge button stays
+  // hidden until the preview comes back with blockedReason null — the gate
+  // sits before the 50-credit charge, so attesting must not also boost.
+  const attestCall = useCallback(async () => {
+    setBusy(true);
+    setMessage(null);
+    try {
+      const res = await fetch(PARTNER_CALL_API_PATH, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ campaignId }),
+      });
+      if (!res.ok) {
+        setMessage("Could not save that. Please try again.");
+        return;
+      }
+      await load();
+    } catch {
+      setMessage("Could not save that. Please try again.");
+    } finally {
+      setBusy(false);
+    }
+  }, [campaignId, load]);
 
   if (loading) {
     return (
@@ -260,6 +287,66 @@ export function BoostCampaignPanel({
           Your trial includes 1 boosted campaign. Upgrade to Pro or Max to boost
           more.
         </p>
+      )}
+
+      {/* ── THE CALL GATE, BEFORE THE CHARGE (owner 2026-08-15) ─────────── */}
+      {preview.eligible &&
+        !preview.boosted &&
+        preview.blockedReason === "PARTNER_CALL_REQUIRED" && (
+        <div
+          data-testid="boost-partner-call"
+          className="space-y-3 border-t border-[var(--hairline)] pt-4"
+        >
+          <div data-testid="boost-benefits" className="space-y-1.5">
+            <p className="text-body-sm font-medium text-themed">
+              {BOOSTED_BENEFIT_HEADLINE}
+            </p>
+            <ul className="space-y-1">
+              {BOOSTED_BENEFIT_POINTS.map((point) => (
+                <li
+                  key={point}
+                  className="flex items-start gap-2 text-body-sm text-themed-muted"
+                >
+                  <span
+                    aria-hidden="true"
+                    className="mt-[7px] h-[7px] w-[7px] shrink-0 bg-[var(--color-primary)]"
+                  />
+                  <span>{point}</span>
+                </li>
+              ))}
+            </ul>
+          </div>
+          <p className="text-body-sm text-themed">
+            Book a partner call for this campaign before boosting. The partner
+            connects the accounts on that call.
+          </p>
+          <div className="flex flex-wrap items-center gap-2">
+            {preview.partnerCallBookingUrl && (
+              <a
+                href={preview.partnerCallBookingUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                data-testid="boost-partner-call-book"
+                className="inline-flex h-9 items-center gap-1.5 border border-[var(--border-strong)] px-3.5 text-control font-medium text-themed transition-colors duration-state ease-state hover:bg-[var(--surface-hover)]"
+              >
+                <CalendarClock className="h-4 w-4" aria-hidden="true" />
+                Open the booking calendar
+              </a>
+            )}
+            <Button
+              size="sm"
+              data-testid="boost-partner-call-attest"
+              onClick={() => void attestCall()}
+              isLoading={busy}
+            >
+              I&apos;ve booked my call
+            </Button>
+          </div>
+          <p className="text-control text-themed-dim">
+            Opening the calendar doesn&apos;t tick this off. Tell us once
+            you&apos;ve actually got a slot, then you can boost.
+          </p>
+        </div>
       )}
 
       {/* ── OFF → ON ─────────────────────────────────────────────────────── */}

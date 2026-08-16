@@ -45,6 +45,8 @@ export interface FakeCampaignRow {
   boostedAt: Date | null;
   archivedAt: Date | null;
   masterCampaignId: string | null;
+  /** Per-campaign self-attested partner-call marker. Null = not booked. */
+  partnerCallBookedAt: Date | null;
 }
 
 export function createBoostedFakePrisma() {
@@ -57,6 +59,7 @@ export function createBoostedFakePrisma() {
     "fulfilment",
     "archivedAt",
     "masterCampaignId",
+    "partnerCallBookedAt",
   ]);
 
   const matchesCampaignWhere = (
@@ -209,6 +212,7 @@ export function createBoostedFakePrisma() {
         boostedAt: null,
         archivedAt: null,
         masterCampaignId: null,
+        partnerCallBookedAt: null,
         ...row,
       };
       campaigns.set(full.id, full);
