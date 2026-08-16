@@ -44,6 +44,10 @@ const withdrawal = vi.hoisted(() => ({
   EDITOR_WITHDRAWAL_OPEN_STATUS: "REQUESTED",
 }));
 vi.mock("@/lib/editor/withdrawal", () => withdrawal);
+const notify = vi.hoisted(() => ({
+  notifyEditorWithdrawalOutcome: vi.fn(async () => ({ notified: true })),
+}));
+vi.mock("@/lib/editor/withdrawal-notify", () => notify);
 
 import { handlePaid } from "../paid";
 import { PAID_COMMAND_NAME, REFERENCE_OPTION } from "../definitions";
@@ -93,6 +97,7 @@ beforeEach(() => {
     ok: true,
     request: {
       id: "wr_1",
+      editorUserId: "ed_1",
       amountCents: 1500,
       amountCredits: "15.00",
       status: "SETTLED",
@@ -127,6 +132,23 @@ describe("the happy path", () => {
     expect(text(res)).toContain("Paid");
     expect(text(res)).toContain("15.00");
     expect(text(res)).toContain("ed****@example.com");
+  });
+
+  it("emails the editor when settle succeeds and they have an address", async () => {
+    db.user.findUnique
+      .mockResolvedValueOnce({ id: "owner_1", adminRole: "ADMIN" })
+      .mockResolvedValueOnce({ name: "Ed", email: "ed@example.com" });
+
+    await handlePaid(interaction());
+
+    expect(notify.notifyEditorWithdrawalOutcome).toHaveBeenCalledWith(
+      expect.objectContaining({
+        requestId: "wr_1",
+        editorUserId: "ed_1",
+        editorEmail: "ed@example.com",
+        outcome: "SETTLED",
+      }),
+    );
   });
 
   it("says plainly that RIPPLE did not send the money", async () => {

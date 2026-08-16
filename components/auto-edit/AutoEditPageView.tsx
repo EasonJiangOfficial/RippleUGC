@@ -355,6 +355,7 @@ export function AutoEditPageView({
           onAddToPlanner={handleAddToPlanner}
           onWithdraw={handleWithdraw}
           onRequestRevision={handleRequestRevision}
+          onLateChoiceDone={load}
           onStartSending={() => setTab("send")}
           canMutate={!impersonating}
         />

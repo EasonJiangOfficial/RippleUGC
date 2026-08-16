@@ -366,11 +366,21 @@ export function buildEditorClaimConfirmedEmail(
   return { subject: `You claimed “${label}”`, html: emailShell(inner) };
 }
 
+export type EditorClaimReturnedCause =
+  | "CLOCK"
+  | "CREATOR_REPOOL"
+  | "CREATOR_REFUND"
+  | "VOLUNTARY";
+
 export interface EditorClaimReturnedEmail {
   editorName: string | null;
   title: string | null;
   /** TRUE ⇒ the request was cancelled outright, not re-offered. */
   cancelled: boolean;
+  /** Why the editor lost the claim. Defaults to the clock running out. */
+  cause?: EditorClaimReturnedCause;
+  /** Display amount forfeited, e.g. `"3.50"`. Always stated. */
+  forfeitedCredits?: string;
   marketplacePath: string;
 }
 
@@ -389,26 +399,54 @@ export function buildEditorClaimReturnedEmail(
   p: EditorClaimReturnedEmail,
 ): MarketplaceEmail {
   const label = p.title?.trim() || "an edit request";
+  const cause = p.cause ?? "CLOCK";
+  const pay = p.forfeitedCredits ? `$${p.forfeitedCredits}` : "$3.50";
+  const headingText =
+    cause === "VOLUNTARY"
+      ? "You handed this job back"
+      : cause === "CREATOR_REFUND"
+        ? "The creator cancelled this job"
+        : cause === "CREATOR_REPOOL"
+          ? "The creator sent this job back to the pool"
+          : "Your claim expired";
+  const why =
+    cause === "VOLUNTARY"
+      ? `You released <strong style="color:${EMAIL_BRAND.ink};">${jobLabel(p.title)}</strong> back to the pool.`
+      : cause === "CREATOR_REFUND"
+        ? `The creator cancelled <strong style="color:${EMAIL_BRAND.ink};">${jobLabel(p.title)}</strong> after you missed the deadline.`
+        : cause === "CREATOR_REPOOL"
+          ? `The creator sent <strong style="color:${EMAIL_BRAND.ink};">${jobLabel(p.title)}</strong> back to the pool after you missed the deadline.`
+          : `The delivery window on <strong style="color:${EMAIL_BRAND.ink};">${jobLabel(p.title)}</strong> ran out before a cut came back, so it is no longer yours.`;
+  const next =
+    cause === "VOLUNTARY"
+      ? "Another editor can pick it up. You keep no claim on it."
+      : p.cancelled
+        ? "It had already been re-offered once, so it has now been cancelled and the creator refunded. There is nothing further to deliver."
+        : "It has gone back into the pool for another editor to pick up. If you still want it, you can claim it again, but so can anyone else.";
   const inner = [
     eyebrow("Editing marketplace", EMAIL_BRAND.warning),
-    heading("Your claim expired"),
+    heading(headingText),
     para(`Hi ${escapeHtml(firstName(p.editorName))},`),
+    para(why),
     para(
-      `The delivery window on <strong style="color:${EMAIL_BRAND.ink};">${jobLabel(p.title)}</strong> ran out before a cut came back, so it is no longer yours.`,
+      `You forfeit <strong style="color:${EMAIL_BRAND.ink};">${pay}</strong> of pay on this job.`,
     ),
-    para(
-      p.cancelled
-        ? "It had already been re-offered once, so it has now been cancelled and the creator refunded. There is nothing further to deliver."
-        : "It has gone back into the pool for another editor to pick up. If you still want it, you can claim it again, but so can anyone else.",
-    ),
+    para(next),
     para("This also frees one of your active job slots."),
     emailButton(link(p.marketplacePath), "Open the marketplace"),
     editorFootnote(false),
   ].join("");
   return {
-    subject: p.cancelled
-      ? `“${label}” was cancelled: the delivery window ran out`
-      : `“${label}” went back to the pool`,
+    subject:
+      cause === "VOLUNTARY"
+        ? `You handed “${label}” back — ${pay} forfeited`
+        : cause === "CREATOR_REFUND"
+          ? `“${label}” was cancelled — ${pay} forfeited`
+          : cause === "CREATOR_REPOOL"
+            ? `“${label}” went back to the pool — ${pay} forfeited`
+            : p.cancelled
+              ? `“${label}” was cancelled: the delivery window ran out`
+              : `“${label}” went back to the pool`,
     html: emailShell(inner),
   };
 }
@@ -600,19 +638,40 @@ export function buildCreatorRequestReturnedEmail(
   };
 }
 
+/**
+ * WHY an edit request ended cancelled-and-refunded.
+ *
+ * ⚠️ `CREATOR` IS A THIRD CAUSE, NOT A RESKIN OF A TIMEOUT (2026-08-15). A
+ * creator withdrawing their own unclaimed request
+ * (`cancelEditRequestByCreator`) refunds exactly like the two Q14 timeouts and
+ * was, until now, the only one of the three that told them NOTHING — no bell
+ * row, no email. Filing it under `CLAIM_TIMEOUT` would have been the cheap fix
+ * and would have mailed a creator "no editor picked this up in time" about a
+ * job they cancelled themselves thirty seconds earlier.
+ */
+export type CreatorRequestCancelledCause =
+  | "CLAIM_TIMEOUT"
+  | "DELIVERY_TIMEOUT"
+  | "CREATOR";
+
 export interface CreatorRequestCancelledEmail {
   creatorName: string | null;
   title: string | null;
   refundedCredits: number;
-  cause: "CLAIM_TIMEOUT" | "DELIVERY_TIMEOUT";
+  cause: CreatorRequestCancelledCause;
   linkPath: string;
 }
 
 /**
- * ⚠️ THE TWO TIMEOUT OUTCOMES GET DIFFERENT COPY, exactly as the in-app
- * notification does. "Nobody wanted it" and "somebody took it and vanished"
- * lead a creator to two different next actions, and flattening them into one
- * "cancelled" is the mistake lib/editor/notifications.ts calls out by name.
+ * ⚠️ THE THREE OUTCOMES GET DIFFERENT COPY, exactly as the in-app notification
+ * does. "Nobody wanted it", "somebody took it and vanished" and "you took it
+ * back" lead a creator to three different next actions, and flattening them
+ * into one "cancelled" is the mistake lib/editor/notifications.ts calls out by
+ * name.
+ *
+ * The CREATOR arm is a RECEIPT, not an apology: they know why it was cancelled,
+ * so the only fact this message carries that they do not already have is the
+ * money one — which is precisely why it exists.
  */
 export function buildCreatorRequestCancelledEmail(
   p: CreatorRequestCancelledEmail,
@@ -622,34 +681,35 @@ export function buildCreatorRequestCancelledEmail(
       ? `<strong style="color:${EMAIL_BRAND.ink};">${p.refundedCredits} credit${p.refundedCredits === 1 ? "" : "s"}</strong> went straight back to your balance.`
       : "Nothing was charged for this one, so there is nothing to refund.";
   const delivery = p.cause === "DELIVERY_TIMEOUT";
+  const byCreator = p.cause === "CREATOR";
+  const title = byCreator
+    ? "Edit request withdrawn, and refunded"
+    : delivery
+      ? "Edit request cancelled: the editor didn't deliver"
+      : "Edit request cancelled: nobody claimed it";
   const inner = [
-    eyebrow("Editing", EMAIL_BRAND.danger),
-    heading(
-      delivery
-        ? "Edit request cancelled: the editor didn't deliver"
-        : "Edit request cancelled: nobody claimed it",
-    ),
+    eyebrow("Editing", byCreator ? EMAIL_BRAND.accent : EMAIL_BRAND.danger),
+    heading(title),
     para(`Hi ${escapeHtml(firstName(p.creatorName))},`),
     para(
-      delivery
-        ? `An editor claimed <strong style="color:${EMAIL_BRAND.ink};">${jobLabel(p.title)}</strong> and the delivery window ran out before a cut came back. It had already been re-offered once, so it's now cancelled.`
-        : `<strong style="color:${EMAIL_BRAND.ink};">${jobLabel(p.title)}</strong> sat in the pool until its claim window ran out and no editor took it.`,
+      byCreator
+        ? `You withdrew <strong style="color:${EMAIL_BRAND.ink};">${jobLabel(p.title)}</strong> before any editor claimed it, so nobody worked on it and nothing is owed.`
+        : delivery
+          ? `An editor claimed <strong style="color:${EMAIL_BRAND.ink};">${jobLabel(p.title)}</strong> and the delivery window ran out before a cut came back. It had already been re-offered once, so it's now cancelled.`
+          : `<strong style="color:${EMAIL_BRAND.ink};">${jobLabel(p.title)}</strong> sat in the pool until its claim window ran out and no editor took it.`,
     ),
     para(refund),
     para(
-      delivery
-        ? "You can raise it again whenever you like: it goes back to the front of an empty queue rather than behind the editor who dropped it."
-        : "Raising it again with a shorter brief, or fewer ingredients, usually gets it claimed faster.",
+      byCreator
+        ? "This is just your receipt — there is nothing for you to do. Send the clips again whenever you are ready."
+        : delivery
+          ? "You can raise it again whenever you like: it goes back to the front of an empty queue rather than behind the editor who dropped it."
+          : "Raising it again with a shorter brief, or fewer ingredients, usually gets it claimed faster.",
     ),
-    emailButton(link(p.linkPath), "Raise it again"),
+    emailButton(link(p.linkPath), byCreator ? "Open your editing queue" : "Raise it again"),
     creatorFootnote(),
   ].join("");
-  return {
-    subject: delivery
-      ? "Edit request cancelled: the editor didn't deliver"
-      : "Edit request cancelled: nobody claimed it",
-    html: emailShell(inner),
-  };
+  return { subject: title, html: emailShell(inner) };
 }
 
 export interface CreatorPostHeldEmail {

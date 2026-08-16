@@ -58,6 +58,8 @@ vi.mock("@/lib/scheduling/hooks", () => ({
 vi.mock("@/lib/credits/refund", () => ({
   refundCreditsInTx: mocks.refundCreditsInTx,
 }));
+const notify = vi.hoisted(() => ({ createNotification: vi.fn(async () => ({ ok: true })) }));
+vi.mock("@/lib/notification-service", () => notify);
 
 import { cancelLinkApproval } from "@/lib/review-link/cancel";
 
@@ -115,6 +117,12 @@ describe("cancelLinkApproval — the undo refunds the approval's charge", () => 
       refType: "SCHEDULED_POST",
       refId: "p1",
     });
+    expect(notify.createNotification).toHaveBeenCalledWith(
+      expect.objectContaining({
+        userId: "u1",
+        type: "CREDITS_REFUNDED",
+      }),
+    );
   });
 
   it("keys the refund off the LEDGER-derived charge key, not an invented one", async () => {

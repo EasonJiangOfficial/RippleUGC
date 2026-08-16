@@ -62,6 +62,7 @@ import {
   settleEditorWithdrawalRequest,
   EDITOR_WITHDRAWAL_OPEN_STATUS,
 } from "@/lib/editor/withdrawal";
+import { notifyEditorWithdrawalOutcome } from "@/lib/editor/withdrawal-notify";
 import { getDiscordMembershipConfig } from "../community-config";
 import { REFERENCE_OPTION } from "./definitions";
 import {
@@ -261,6 +262,24 @@ export async function handlePaid(
         ? "Someone just marked that one paid — it's settled. Nothing was changed by this command."
         : `I couldn't settle that request: ${result.error}`,
     );
+  }
+
+  const editor = await prisma.user
+    .findUnique({
+      where: { id: result.request.editorUserId },
+      select: { name: true, email: true },
+    })
+    .catch(() => null);
+  if (editor?.email) {
+    await notifyEditorWithdrawalOutcome({
+      requestId: result.request.id,
+      editorUserId: result.request.editorUserId,
+      editorName: editor.name,
+      editorEmail: editor.email,
+      amountCents: result.request.amountCents,
+      outcome: "SETTLED",
+      cancelReason: null,
+    }).catch(() => undefined);
   }
 
   return ephemeralReply(

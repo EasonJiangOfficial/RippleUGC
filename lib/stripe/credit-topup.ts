@@ -57,6 +57,7 @@ import { recordAlert } from "@/lib/alerts/record";
 import { ALERT_CODES, ALERT_SOURCES } from "@/lib/alerts/registry";
 import { getOrCreateCreditAccount, MAX_CREDIT_AMOUNT, postCreditEntry } from "@/lib/credits";
 import { resolveCreditHoldability } from "@/lib/credits/adjust";
+import { createNotification } from "@/lib/notification-service";
 
 /** `session.metadata.kind` for a credit top-up. Mirrors `"portfolio"`. */
 export const CREDIT_TOPUP_KIND = "credit-topup";
@@ -107,6 +108,26 @@ export interface CreditTopupResult {
     | "CANNOT_HOLD_CREDITS";
   credits: number;
   balanceCredits: number | null;
+}
+
+
+function notifyBuyerTopupUncredited(
+  userId: string,
+  sessionId: string,
+  credits: number | null,
+): void {
+  const amount =
+    credits && credits > 0 ? `${credits} credits` : "your purchase";
+  createNotification({
+    userId,
+    type: "CREDIT_TOPUP_UNCREDITED",
+    title: "We couldn't add your credits",
+    body:
+      `You paid for ${amount}, but we could not add them to this account. ` +
+      `We're refunding the charge. Reply if you do not see the refund in a few days.`,
+    linkUrl: "/credits",
+    dedupeKey: `credit-topup-uncredited:${sessionId}`,
+  }).catch(() => undefined);
 }
 
 function paymentIntentId(session: Stripe.Checkout.Session): string | null {
@@ -163,6 +184,7 @@ export async function creditTopupFromCheckoutSession(
         paymentIntentId: paymentIntentId(session),
       },
     });
+    if (userId) notifyBuyerTopupUncredited(userId, session.id, null);
     return { credited: false, reason: "BAD_METADATA", credits: 0, balanceCredits: null };
   }
 
@@ -218,6 +240,7 @@ export async function creditTopupFromCheckoutSession(
         paymentIntentId: paymentIntentId(session),
       },
     });
+    notifyBuyerTopupUncredited(userId, session.id, credits);
     return { credited: false, reason: "CANNOT_HOLD_CREDITS", credits, balanceCredits: null };
   }
 

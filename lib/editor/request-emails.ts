@@ -54,11 +54,13 @@ import {
   buildCreatorPostHeldEmail,
   buildCreatorPostRescheduleEmail,
   buildCreatorRequestCancelledEmail,
+  type CreatorRequestCancelledCause,
   buildCreatorRequestClaimedEmail,
   buildCreatorRequestDeliveredEmail,
   buildCreatorRequestReturnedEmail,
   buildEditorClaimConfirmedEmail,
   buildEditorClaimReturnedEmail,
+  type EditorClaimReturnedCause,
   buildEditorJobAvailableEmail,
   buildEditorRevisionRequestedEmail,
   type JobClocks,
@@ -358,6 +360,8 @@ export async function sendEditorClaimReturnedEmail(params: {
   editorUserId: string;
   title: string | null;
   cancelled: boolean;
+  cause?: EditorClaimReturnedCause;
+  forfeitedCredits?: string;
   reclaimStamp: number;
   marketplacePath: string;
 }): Promise<MarketplaceEmailResult> {
@@ -368,6 +372,8 @@ export async function sendEditorClaimReturnedEmail(params: {
       editorName: user.name,
       title: params.title,
       cancelled: params.cancelled,
+      cause: params.cause,
+      forfeitedCredits: params.forfeitedCredits,
       marketplacePath: params.marketplacePath,
     });
     return await enqueue(
@@ -553,7 +559,10 @@ export async function sendCreatorRequestCancelledEmail(params: {
   creatorUserId: string;
   title: string | null;
   refundedCredits: number;
-  cause: "CLAIM_TIMEOUT" | "DELIVERY_TIMEOUT";
+  /** ⚠️ WIDENED 2026-08-15 with a third `CREATOR` cause — see
+   *  `CreatorRequestCancelledCause`. Imported rather than restated so the send
+   *  layer can never accept a cause the template has no copy for. */
+  cause: CreatorRequestCancelledCause;
   linkPath: string;
 }): Promise<MarketplaceEmailResult> {
   try {

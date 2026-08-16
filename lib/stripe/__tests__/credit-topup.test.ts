@@ -29,6 +29,10 @@ const mockRecordAlert = vi.fn(async (..._a: unknown[]) => {});
 vi.mock("@/lib/alerts/record", () => ({
   recordAlert: (...args: unknown[]) => mockRecordAlert(...args),
 }));
+const mockCreateNotification = vi.fn(async () => ({ ok: true }));
+vi.mock("@/lib/notification-service", () => ({
+  createNotification: (...args: unknown[]) => mockCreateNotification(...args),
+}));
 
 import { createFakePrisma } from "@/lib/credits/__tests__/fake-prisma";
 
@@ -68,6 +72,7 @@ async function balanceOf(userId: string): Promise<number> {
 beforeEach(() => {
   fp.reset();
   mockRecordAlert.mockClear();
+  mockCreateNotification.mockClear();
   // The buyer. A paid PRO by default — the handler now asks whether the account
   // can hold credits at all before it posts one, so the user row has to exist.
   fp.seedUser({ id: "u1", plan: "PRO" });
@@ -321,6 +326,13 @@ describe("a Stripe top-up for a LITE user does not silently strand money", () =>
       // The alert has to be actionable: which session, so a human can refund it.
       message: expect.stringContaining("cs_test_1"),
     });
+    expect(mockCreateNotification).toHaveBeenCalledWith(
+      expect.objectContaining({
+        userId: "u1",
+        type: "CREDIT_TOPUP_UNCREDITED",
+        dedupeKey: "credit-topup-uncredited:cs_test_1",
+      }),
+    );
   });
 
   it("a TRIAL-funded buyer is refused too — the rule is holdability, not a tier name", async () => {

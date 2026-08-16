@@ -331,6 +331,7 @@ export function PostEditRequestSection({
       busy={busy}
       onWithdraw={handleWithdraw}
       onAddDelivery={handleAddDelivery}
+      onLateChoiceDone={load}
       onBuyCredits={handleBuyCredits}
     />
   );

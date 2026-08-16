@@ -56,6 +56,8 @@ vi.mock("@/lib/payout/platform-credentials", () => ({
   getPlatformPayPalCredentials: creds.paypal,
   getPlatformWiseEffectiveMode: creds.wiseMode,
 }));
+const notify = vi.hoisted(() => ({ createNotification: vi.fn(async () => ({ ok: true })) }));
+vi.mock("@/lib/notification-service", () => notify);
 
 import { sendEditorPayout } from "../payout";
 import {
@@ -268,6 +270,13 @@ describe("sendEditorPayout — with the flag ON", () => {
       where: { id: "earn-1", status: "RECORDED" },
       data: { status: "FAILED" },
     });
+    expect(notify.createNotification).toHaveBeenCalledWith(
+      expect.objectContaining({
+        userId: "ed-1",
+        type: "EDITOR_PAYOUT_FAILED",
+        dedupeKey: "editor-payout-failed:earn-1",
+      }),
+    );
   });
 
   it("writes NOTHING when the Wise funding outcome is AMBIGUOUS", async () => {

@@ -119,6 +119,8 @@ import {
   type EditGateId,
 } from "@/lib/posts/edit-gates";
 import { EDITOR_MAX_ACTIVE_CLAIMS } from "@/lib/editor/capacity";
+import { editorPayCreditsLabel } from "@/lib/editor/earnings";
+import type { CreatorRequestCancelledCause } from "@/lib/email/editor-marketplace";
 import {
   sendCreatorPostHeldEmail,
   sendCreatorPostRescheduleEmail,
@@ -417,27 +419,52 @@ export async function notifyEditorClaimConfirmed(
  * cycle: the same editor may claim, lose, re-claim and lose the same request,
  * and those are two events that must both be delivered.
  */
+/**
+ * WHY the editor lost the claim — and the pay attached to it.
+ *
+ * ⚠️ THESE ARE NOT THE SAME EMAIL. "The clock ran out", "the creator chose
+ * refund", "the creator chose re-pool" and "you handed it back" all forfeit
+ * the same $3.50, and until 2026-08-15 they all read as "your claim expired"
+ * with no money in the sentence. An editor who lost pay through no fault of
+ * their own (`CLOCK` / `LATE_AUTO_REFUND`) must not read the same words as
+ * one who chose to give the job back.
+ */
+export type EditorClaimReturnedCause =
+  | "CLOCK"
+  | "CREATOR_REPOOL"
+  | "CREATOR_REFUND"
+  | "VOLUNTARY";
+
 export async function notifyEditorClaimReturned(
   editRequestId: string,
   editorUserId: string,
   label: string,
-  opts: { cancelled: boolean; reclaimStamp: number },
+  opts: {
+    cancelled: boolean;
+    reclaimStamp: number;
+    cause?: EditorClaimReturnedCause;
+    forfeitedCredits?: string;
+  },
 ): Promise<boolean> {
+  const cause = opts.cause ?? "CLOCK";
+  const pay = opts.forfeitedCredits ?? editorPayCreditsLabel();
+  const forfeit = ` You forfeit $${pay} of pay on this job.`;
+  const { title, body } = editorClaimReturnedCopy(label, {
+    cancelled: opts.cancelled,
+    cause,
+    forfeit,
+  });
   try {
     const res = await createNotification({
       userId: editorUserId,
-      type: opts.cancelled
-        ? "EDITOR_REQUEST_LAPSED_CANCELLED"
-        : "EDITOR_REQUEST_LAPSED_REOPENED",
-      title: opts.cancelled
-        ? "Your claim expired: the job was cancelled"
-        : "Your claim expired: the job went back to the pool",
-      body: truncate(
-        opts.cancelled
-          ? `The delivery window on ${label} ran out. It had already been re-offered once, so it was cancelled and the creator refunded. This frees one of your active job slots.`
-          : `The delivery window on ${label} ran out, so it is back in the pool for another editor. You can claim it again, but so can anyone else. This frees one of your active job slots.`,
-        280,
-      ),
+      type:
+        cause === "VOLUNTARY"
+          ? "EDITOR_REQUEST_RELEASED"
+          : opts.cancelled
+            ? "EDITOR_REQUEST_LAPSED_CANCELLED"
+            : "EDITOR_REQUEST_LAPSED_REOPENED",
+      title,
+      body: truncate(body, 280),
       linkUrl: EDITOR_MARKETPLACE_PATH,
       dedupeKey: `editor-request-lapsed:${editRequestId}:${editorUserId}:${opts.reclaimStamp}`,
       skipEmail: true,
@@ -447,12 +474,54 @@ export async function notifyEditorClaimReturned(
       editorUserId,
       title: label,
       cancelled: opts.cancelled,
+      cause,
+      forfeitedCredits: pay,
       reclaimStamp: opts.reclaimStamp,
       marketplacePath: EDITOR_MARKETPLACE_PATH,
     }).catch(() => undefined);
     return res.ok;
   } catch {
     return false;
+  }
+}
+
+function editorClaimReturnedCopy(
+  label: string,
+  opts: {
+    cancelled: boolean;
+    cause: EditorClaimReturnedCause;
+    forfeit: string;
+  },
+): { title: string; body: string } {
+  switch (opts.cause) {
+    case "VOLUNTARY":
+      return {
+        title: "You handed this job back",
+        body: `You released ${label} to the pool.${opts.forfeit} This frees one of your active job slots.`,
+      };
+    case "CREATOR_REFUND":
+      return {
+        title: "The creator cancelled this job",
+        body: `The creator cancelled ${label} after you missed the deadline.${opts.forfeit} This frees one of your active job slots.`,
+      };
+    case "CREATOR_REPOOL":
+      return {
+        title: "The creator sent this job back to the pool",
+        body: `The creator re-opened ${label} after you missed the deadline.${opts.forfeit} You can claim it again, but so can anyone else. This frees one of your active job slots.`,
+      };
+    case "CLOCK":
+      return {
+        title: opts.cancelled
+          ? "Your claim expired: the job was cancelled"
+          : "Your claim expired: the job went back to the pool",
+        body: opts.cancelled
+          ? `The delivery window on ${label} ran out. It had already been re-offered once, so it was cancelled and the creator refunded.${opts.forfeit} This frees one of your active job slots.`
+          : `The delivery window on ${label} ran out, so it is back in the pool for another editor.${opts.forfeit} You can claim it again, but so can anyone else. This frees one of your active job slots.`,
+      };
+    default: {
+      const _exhaustive: never = opts.cause;
+      return _exhaustive;
+    }
   }
 }
 
@@ -692,27 +761,38 @@ export async function notifyCreatorRequestReturnedToPool(
 }
 
 /**
- * Q14 — the request was cancelled on timeout and the credits went back.
+ * Q14 — the request was cancelled and the credits went back.
  *
- * ⚠️ THE TWO TIMEOUT OUTCOMES GET DIFFERENT COPY. "Nobody claimed it" and "an
- * editor took it and never delivered" are different events with different
- * implications for whether the creator should try again, and collapsing them
- * into one message is the same mistake the UI is required not to make.
+ * ⚠️ THE THREE OUTCOMES GET DIFFERENT COPY. "Nobody claimed it", "an editor
+ * took it and never delivered" and "you withdrew it yourself" are different
+ * events with different implications for whether the creator should try again,
+ * and collapsing them into one message is the same mistake the UI is required
+ * not to make.
+ *
+ * ⚠️ `CREATOR` IS THE 2026-08-15 ADDITION AND IT CLOSES A SILENT REFUND.
+ * `cancelEditRequestByCreator` refunded 4 credits and notified NOBODY — the one
+ * refunding path in this module that reached no transport at all. It gets its
+ * own cause rather than borrowing `CLAIM_TIMEOUT` because the borrowed copy
+ * ("no editor picked this up in time") is simply false about a job the creator
+ * pulled back themselves, and a message that misdescribes why money moved is
+ * worse than the silence it replaces.
  */
 export async function notifyCreatorRequestCancelled(
   editRequestId: string,
   creatorUserId: string,
   refundedCredits: number,
-  cause: "CLAIM_TIMEOUT" | "DELIVERY_TIMEOUT" = "CLAIM_TIMEOUT",
+  cause: CreatorRequestCancelledCause = "CLAIM_TIMEOUT",
 ): Promise<boolean> {
   const refundClause =
     refundedCredits > 0
       ? ` ${refundedCredits} credit${refundedCredits === 1 ? "" : "s"} went back to your balance.`
       : "";
   const body =
-    cause === "DELIVERY_TIMEOUT"
-      ? `The editor who claimed this didn't deliver in time, so it was cancelled.${refundClause}`
-      : `No editor picked this up in time, so it was cancelled.${refundClause}`;
+    cause === "CREATOR"
+      ? `You withdrew this request before any editor claimed it.${refundClause}`
+      : cause === "DELIVERY_TIMEOUT"
+        ? `The editor who claimed this didn't deliver in time, so it was cancelled.${refundClause}`
+        : `No editor picked this up in time, so it was cancelled.${refundClause}`;
 
   try {
     // ONE point read, for the deep link only. Deliberately NOT a new parameter:
@@ -734,9 +814,11 @@ export async function notifyCreatorRequestCancelled(
       userId: creatorUserId,
       type: "EDIT_REQUEST_CANCELLED",
       title:
-        cause === "DELIVERY_TIMEOUT"
-          ? "Edit request cancelled: editor didn't deliver"
-          : "Edit request cancelled: nobody claimed it",
+        cause === "CREATOR"
+          ? "Edit request withdrawn, and refunded"
+          : cause === "DELIVERY_TIMEOUT"
+            ? "Edit request cancelled: editor didn't deliver"
+            : "Edit request cancelled: nobody claimed it",
       body,
       linkUrl: creatorEditRequestLink(row?.scheduledPostId),
       dedupeKey: `edit-request-cancelled:${editRequestId}`,

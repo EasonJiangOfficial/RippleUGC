@@ -55,7 +55,9 @@ import { isLiveAutoEditRequest } from "@/lib/posts/edit-gates";
 import {
   CREATOR_REQUEST_STATE_META,
   credits,
+  isEditRequestLate,
 } from "@/lib/editor/creator-request-state-meta";
+import { LateChoiceCard } from "@/components/editing/LateChoiceCard";
 import {
   holdsPlannerRow,
   orderCreatorQueue,
@@ -74,6 +76,8 @@ export interface AutoEditQueueProps {
   readonly onAddToPlanner: (requestId: string, campaignId: string) => Promise<void>;
   /** Withdraw an unclaimed request and take the refund. */
   readonly onWithdraw: (requestId: string) => Promise<void>;
+  /** After a late repool/refund — reload the list. */
+  readonly onLateChoiceDone?: () => void;
   /** Reject a delivered cut with feedback and send it back to the same editor. */
   readonly onRequestRevision: (requestId: string, note: string) => Promise<void>;
   /** Switch the page to its send form — the empty state's next step. */
@@ -521,6 +525,7 @@ function QueueDetail({
   onWithdraw,
   onRequestRevision,
   onResolveDelivery,
+  onLateChoiceDone,
 }: {
   row: CreatorQueueRow;
   campaigns: readonly CampaignDto[];
@@ -532,6 +537,7 @@ function QueueDetail({
   onWithdraw: (id: string) => Promise<void>;
   onRequestRevision: (id: string, note: string) => Promise<void>;
   onResolveDelivery: (id: string) => Promise<string | null>;
+  onLateChoiceDone?: () => void;
 }) {
   const r = row.request;
   const meta = CREATOR_REQUEST_STATE_META[r.state];
@@ -686,6 +692,15 @@ function QueueDetail({
         {/* Withdraw is AVAILABLE-only, exactly as the endpoint is: once an
             editor is working, cancelling would be cancelling paid-for labour,
             which nobody has ruled on (see the route's own docblock). */}
+        {isEditRequestLate(r.state, r.deliveryDeadlineAt) && canMutate && (
+          <LateChoiceCard
+            requestId={r.id}
+            deliveryDeadlineAt={r.deliveryDeadlineAt}
+            disabled={busy}
+            onDone={onLateChoiceDone}
+          />
+        )}
+
         {r.state === "AVAILABLE" &&
           (canMutate ? (
             <button
@@ -730,6 +745,7 @@ export function AutoEditQueue({
   onRequestRevision,
   onStartSending,
   canMutate,
+  onLateChoiceDone,
 }: AutoEditQueueProps) {
   const rows = useMemo(() => orderCreatorQueue(requests), [requests]);
   const [openId, setOpenId] = useState<string | null>(null);
@@ -827,6 +843,7 @@ export function AutoEditQueue({
             onWithdraw={onWithdraw}
             onRequestRevision={onRequestRevision}
             onResolveDelivery={resolveDelivery}
+            onLateChoiceDone={onLateChoiceDone}
           />
         )}
       </SlideoutPanel>

@@ -558,7 +558,7 @@ async function alertPlatformChargeReversal(
     return;
   }
 
-  const severity = kind === "disputed" ? "ERROR" : "WARN";
+  const severity = "ERROR";
 
   // 1. Portfolio one-time charge, matched by PaymentIntent id.
   const paymentIntentId = chargePaymentIntentId(charge);

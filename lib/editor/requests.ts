@@ -1545,6 +1545,17 @@ export async function releaseEditRequestByEditor(
       editRequestId,
       result.creatorUserId ?? "",
     ).catch(() => {});
+    // ⛳ THE RELEASING EDITOR IS TOLD THEY LOST THE PAY (2026-08-15).
+    await notifyEditorClaimReturned(
+      editRequestId,
+      editorUserId,
+      result.label ?? "an edit request",
+      {
+        cancelled: false,
+        reclaimStamp: Date.now(),
+        cause: "VOLUNTARY",
+      },
+    ).catch(() => undefined);
   }
 
   return result;
@@ -1756,7 +1767,11 @@ export async function repoolLateEditRequest(
         editRequestId,
         result.loserUserId,
         result.label ?? "an edit request",
-        { cancelled: false, reclaimStamp: now.getTime() },
+        {
+          cancelled: false,
+          reclaimStamp: now.getTime(),
+          cause: "CREATOR_REPOOL",
+        },
       ).catch(() => {});
     }
   }
@@ -1886,7 +1901,11 @@ export async function refundLateEditRequest(
       result.label ?? "an edit request",
       // `cancelled: true` — this one is not coming back, so "you can claim it
       // again" would be false.
-      { cancelled: true, reclaimStamp: now.getTime() },
+      {
+        cancelled: true,
+        reclaimStamp: now.getTime(),
+        cause: "CREATOR_REFUND",
+      },
     ).catch(() => {});
   }
 
@@ -2127,6 +2146,27 @@ export async function cancelEditRequestByCreator(
   }
 
   const refunded = await refundEditRequestCredits(editRequestId, creatorUserId);
+
+  // ⛳ THE CREATOR IS TOLD THE MONEY CAME BACK (2026-08-15).
+  //
+  // This was the one refunding path in the module that reached NO transport:
+  // 4 credits moved and nothing — no bell row, no email — said so. The HTTP
+  // caller gets a toast, but a toast is gone on the next navigation and is not
+  // there at all when the withdraw is made from another surface, so the durable
+  // record has to exist too.
+  //
+  // The SAME shape as `refundLateEditRequest` above: refund the ledger first,
+  // then ONE `.catch(() => undefined)`-wrapped notify, so a notification
+  // failure can never fail — or appear to fail — a refund that has committed.
+  // `EDIT_REQUEST_CANCEL_REASON.CREATOR` is the cause the row itself was
+  // written with a few lines up, passed through rather than re-derived.
+  await notifyCreatorRequestCancelled(
+    editRequestId,
+    creatorUserId,
+    refunded,
+    EDIT_REQUEST_CANCEL_REASON.CREATOR,
+  ).catch(() => undefined);
+
   return { ok: true, refundedCredits: refunded };
 }
 

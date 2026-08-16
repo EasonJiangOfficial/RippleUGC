@@ -99,6 +99,8 @@ import {
 // must never import this module, and `withdrawal-moves-no-money.test.ts`
 // asserts that, so this cannot become a cycle.
 import { EDITOR_WITHDRAWAL_COMMITTED_STATUSES } from "./withdrawal";
+import { createNotification } from "@/lib/notification-service";
+import { formatCredits } from "@/lib/credits/cash-value";
 
 /** Which existing rail pays this editor. No third option is ever added here. */
 export type EditorPayoutRail = "WISE" | "PAYPAL";
@@ -331,6 +333,16 @@ export async function sendEditorPayout(
         where: { id: earningId, status: "RECORDED" },
         data: { status: "FAILED" },
       });
+      createNotification({
+        userId: earning.editorUserId,
+        type: "EDITOR_PAYOUT_FAILED",
+        title: "A payout to you did not go through",
+        body:
+          `Ripple tried to send $${formatCredits(earning.amountCents)} and the ` +
+          `provider rejected it. Nothing left your balance. We'll try again after we look at it.`,
+        linkUrl: "/editor/earnings",
+        dedupeKey: `editor-payout-failed:${earningId}`,
+      }).catch(() => undefined);
     }
     return result;
   }

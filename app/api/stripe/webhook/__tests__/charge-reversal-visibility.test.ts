@@ -397,7 +397,7 @@ describe("charge.refunded — platform plan/portfolio visibility", () => {
     expect(mockRecordAlert).toHaveBeenCalledTimes(1);
     expect(mockRecordAlert).toHaveBeenCalledWith(
       expect.objectContaining({
-        severity: "WARN",
+        severity: "ERROR",
         code: ALERT_CODES.STRIPE_PLAN_CHARGE_REVERSED,
         entityType: "user",
         entityId: "u_paid",
@@ -447,7 +447,7 @@ describe("charge.refunded — platform plan/portfolio visibility", () => {
     expect(mockRecordAlert).toHaveBeenCalledTimes(1);
     expect(mockRecordAlert).toHaveBeenCalledWith(
       expect.objectContaining({
-        severity: "WARN",
+        severity: "ERROR",
         code: ALERT_CODES.STRIPE_PLAN_CHARGE_REVERSED,
         entityType: "portfolio",
         entityId: "pf_paid",
