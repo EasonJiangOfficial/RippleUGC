@@ -82,7 +82,28 @@ export function buildAlertCopy(
   switch (type) {
     case "UNDER_DELIVERY":
       return {
-        title: `Campaign ${fmt(ctx.campaignName)} delivered ${fmt(ctx.publishedCount)} of ${fmt(ctx.expectedCount)} expected videos this week`,
+        /**
+         * ⚠️ NO "Campaign" PREFIX. It used to read `Campaign ${name} delivered
+         * …` and that was wrong twice over.
+         *
+         * WRONG AS A FACT: a Campaign row whose owning brand is a COMMUNITY is
+         * a community programme, not a campaign — the distinction is
+         * first-class in `isCommunityCampaign` (lib/campaign-categories.ts).
+         * The owner caught this on "User Generated Motion UGC Program", which
+         * is one of 18 rows of that name, every one of them
+         * `brand.orgType === COMMUNITY`. Calling it a campaign in an alert
+         * told the community owner their community was something it is not.
+         *
+         * WRONG AS COPY: the alert card already renders the name immediately
+         * above this title, so the prefix repeated it — and none of the three
+         * sibling alerts below carry a noun either (`${name} has spent …`).
+         * This one was the outlier.
+         *
+         * Naming the entity type here would mean branching on org type for a
+         * word the reader does not need. Dropping it is correct for BOTH
+         * kinds, which is why this is a deletion and not a conditional.
+         */
+        title: `${fmt(ctx.campaignName)} delivered ${fmt(ctx.publishedCount)} of ${fmt(ctx.expectedCount)} expected videos this week`,
         message: `${fmt(ctx.publishedCount)} of ${fmt(ctx.expectedCount)} expected videos posted in the last 7 days against a ${fmt(ctx.dailyVideos)}/day target. Check in with the creator or adjust the daily target if needed.`,
       };
     case "BUDGET_CAP_80":

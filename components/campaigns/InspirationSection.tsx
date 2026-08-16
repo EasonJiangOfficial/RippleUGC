@@ -31,6 +31,11 @@ import {
   parseInspirationCreatorFilter,
   inspirationSourceMatchesFilter,
 } from "@/lib/inspiration/video-creator-filter";
+import {
+  sortInspirationVideos,
+  type InspirationVideoSort,
+} from "@/lib/inspiration/video-sort";
+import { InspirationGridControls } from "@/components/inspiration/InspirationGridControls";
 
 interface InspirationVideo {
   id: string;
@@ -236,7 +241,7 @@ export function InspirationSection({ campaignId, compact = false, onUseTranscrip
 
   // Filter, sort & pagination
   const [filterCreator, setFilterCreator] = useState<string>("all");
-  const [sortBy, setSortBy] = useState<"recent" | "views">("recent");
+  const [sortBy, setSortBy] = useState<InspirationVideoSort>("recent");
   const [currentPage, setCurrentPage] = useState(1);
   const PAGE_SIZE = 5;
 
@@ -455,16 +460,10 @@ export function InspirationSection({ campaignId, compact = false, onUseTranscrip
       )
       .map((s) => s.username),
   );
-  const filteredVideos = allVideos.filter((v) => matchingUsernames.has(v.username));
-
-  // Sort
-  if (sortBy === "views") {
-    filteredVideos.sort((a, b) => b.viewCount - a.viewCount);
-  } else {
-    filteredVideos.sort(
-      (a, b) => new Date(b.postedAt).getTime() - new Date(a.postedAt).getTime()
-    );
-  }
+  const filteredVideos = sortInspirationVideos(
+    allVideos.filter((v) => matchingUsernames.has(v.username)),
+    sortBy,
+  );
 
   // Find most recent scrape time across all sources
   const lastUpdated = sources
@@ -662,48 +661,21 @@ export function InspirationSection({ campaignId, compact = false, onUseTranscrip
 
               {/* Filter & Sort Controls */}
               {allVideos.length > 0 && (
-                <div className="flex items-center gap-2 flex-wrap">
-                  <select
-                    value={filterCreator}
-                    onChange={(e) => { setFilterCreator(e.target.value); setCurrentPage(1); }}
-                    className="surface-secondary border border-themed rounded-lg px-2.5 py-1.5 text-xs text-themed focus:outline-none focus:ring-2 focus:ring-blue-600/50"
-                  >
-                    <option value="all">All tracked creators</option>
-                    <option value="campaign">Same campaign</option>
-                    {campaignNicheId ? (
-                      <option value="niche">Same niche</option>
-                    ) : null}
-                    {sources.map((s) => (
-                      <option key={s.id} value={s.username}>
-                        @{s.username} ({s.videos.length})
-                      </option>
-                    ))}
-                  </select>
-                  <div className="flex items-center surface-secondary border border-themed rounded-lg overflow-hidden">
-                    <button
-                        type="button"
-                      onClick={() => setSortBy("recent")}
-                      className={`px-2.5 py-1.5 text-xs font-medium transition-colors ${
-                        sortBy === "recent"
-                          ? "bg-blue-600 text-white"
-                          : "text-themed/60 hover:text-themed"
-                      }`}
-                    >
-                      Most Recent
-                    </button>
-                    <button
-                        type="button"
-                      onClick={() => setSortBy("views")}
-                      className={`px-2.5 py-1.5 text-xs font-medium transition-colors ${
-                        sortBy === "views"
-                          ? "bg-blue-600 text-white"
-                          : "text-themed/60 hover:text-themed"
-                      }`}
-                    >
-                      Most Viewed
-                    </button>
-                  </div>
-                </div>
+                <InspirationGridControls
+                  filterCreator={filterCreator}
+                  onFilterCreator={(value) => {
+                    setFilterCreator(value);
+                    setCurrentPage(1);
+                  }}
+                  sortBy={sortBy}
+                  onSortBy={setSortBy}
+                  sources={sources.map((s) => ({
+                    id: s.id,
+                    username: s.username,
+                    videoCount: s.videos.length,
+                  }))}
+                  campaignNicheId={campaignNicheId}
+                />
               )}
 
               {/* Video Grid */}

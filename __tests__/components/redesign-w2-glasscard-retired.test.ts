@@ -58,7 +58,6 @@ const MIGRATED_FILES = [
   "components/posts/VideoUploadSection.tsx",
   "components/posts/PostPlannerTable.tsx",
   "components/posts/PlannerViewerBoard.tsx",
-  "components/posts/BatchDriveModal.tsx",
   "components/posts/PostPlanner.tsx",
   "components/posts/PostCalendar.tsx",
   "components/posts/PostCommentThread.tsx",

@@ -45,6 +45,10 @@ export interface CampaignInspirationSourceWire {
   readonly lastScrapedAt: string | null;
   readonly scrapeError: string | null;
   readonly publicCreatorId?: string | null;
+  /** MANUAL = creator-added; CAMPAIGN = auto-synced. Omitted → CAMPAIGN. */
+  readonly origin?: "MANUAL" | "CAMPAIGN" | null;
+  /** Drives the Same niche filter — matches campaignNicheId when set. */
+  readonly popularNicheId?: string | null;
   readonly videos: readonly CampaignInspirationVideoWire[];
 }
 
