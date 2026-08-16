@@ -78,6 +78,25 @@ describe("MemberDashboardVisibilityCard — community analytics toggle", () => {
     ).toHaveAttribute("aria-checked", "false");
   });
 
+  it("lays description-heavy toggles in a single-column list, never 3-col", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => ({
+        ok: true,
+        text: async () => JSON.stringify({}),
+        json: async () => ({}),
+      })),
+    );
+    render(<MemberDashboardVisibilityCard endpoint={ENDPOINT} />);
+    await waitFor(() =>
+      expect(screen.getByTestId("settings-toggle-grid")).toBeTruthy(),
+    );
+    const grid = screen.getByTestId("settings-toggle-grid");
+    expect(grid.className).toContain("grid-cols-1");
+    expect(grid.className).not.toContain("grid-cols-2");
+    expect(grid.className).not.toContain("grid-cols-3");
+  });
+
   it("defaults analytics ON when the field is absent (legacy payload)", async () => {
     vi.stubGlobal(
       "fetch",

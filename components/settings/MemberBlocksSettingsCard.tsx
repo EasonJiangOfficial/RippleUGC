@@ -178,7 +178,10 @@ export function MemberBlocksSettingsCard({
           </p>
         )}
 
-        <div className="grid grid-cols-1 gap-2 md:grid-cols-2 xl:grid-cols-3">
+        <div
+          data-testid="settings-toggle-grid"
+          className="grid grid-cols-1 gap-2"
+        >
         {MEMBER_BLOCKS.map((block) => (
           <Toggle
             key={block.key}
@@ -194,7 +197,7 @@ export function MemberBlocksSettingsCard({
             disabled={disabled}
             tone="blue"
             size="sm"
-            className="min-h-11 rounded-lg border border-themed px-2.5 py-2 !mx-0"
+            className="min-h-11 min-w-0 rounded-lg border border-themed px-2.5 py-1.5 !mx-0"
             testId={`member-block-${block.key}-toggle`}
             label={block.label}
             description={block.description}

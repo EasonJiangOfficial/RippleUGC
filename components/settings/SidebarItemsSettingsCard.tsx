@@ -175,7 +175,7 @@ export function SidebarItemsSettingsCard({
   };
 
   const toggleCell =
-    "min-h-11 rounded-lg border border-themed px-2.5 py-2 !mx-0";
+    "min-h-11 min-w-0 rounded-lg border border-themed px-2.5 py-1.5 !mx-0";
 
   const body = (
       <div className="space-y-4">
@@ -190,7 +190,10 @@ export function SidebarItemsSettingsCard({
                   : "Choose which nav items appear in your creator sidebar. Dashboard and Creators always stay visible. Team, Editors, and VAs are on the Team members tab."}
             </p>
           </div>
-          <div className="grid grid-cols-1 gap-2 md:grid-cols-2 xl:grid-cols-3">
+          <div
+            data-testid="settings-toggle-grid"
+            className="grid grid-cols-1 gap-2 sm:grid-cols-2"
+          >
         {matchCreatorSidebar && (
           <Toggle
             checked
@@ -293,7 +296,10 @@ export function SidebarItemsSettingsCard({
               Cards on the creator/org dashboard page — not the sidebar.
             </p>
           </div>
-          <div className="grid grid-cols-1 gap-2 md:grid-cols-2 xl:grid-cols-3">
+          <div
+            data-testid="settings-dashboard-toggle-grid"
+            className="grid grid-cols-1 gap-2"
+          >
           {TOP_LEVEL_MEMBER_BLOCKS.map((block) => (
             <div key={block.key} className="space-y-2">
               <Toggle
