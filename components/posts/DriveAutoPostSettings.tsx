@@ -1167,6 +1167,11 @@ export function DriveAutoPostSettings({
               </button>
             </div>
 
+            {/* Filename = caption. At scroll-top, not in How it works. */}
+            <div className="mb-5">
+              <DriveUploaderInstructions showConsent={false} />
+            </div>
+
             {/* Campaign selector */}
             <div className="mb-5">
               <label className="block text-sm font-medium text-themed-muted mb-2">
@@ -1383,9 +1388,9 @@ export function DriveAutoPostSettings({
                     </div>
                   )}
 
-                  {/* Setup instructions: caption matching + Google consent note */}
+                  {/* Consent next to Connect. Filename rule is at the top. */}
                   <div className="mt-3">
-                    <DriveUploaderInstructions />
+                    <DriveUploaderInstructions showFilenameRule={false} />
                   </div>
                 </div>
 
@@ -1840,8 +1845,8 @@ export function DriveAutoPostSettings({
                 <li className="flex gap-3">
                   <span className="flex-shrink-0 w-6 h-6 rounded-full bg-[color-mix(in_srgb,var(--color-primary)_15%,transparent)] text-[var(--color-primary)] text-xs font-bold flex items-center justify-center">6</span>
                   <div>
-                    <span className="font-medium text-themed">Drop videos in the folder</span>
-                    {" -- whenever you add a new video, RippleUGC automatically detects it and downloads it. If the file name matches the caption of a planned post in the Auto Poster, the video fills that post. Otherwise it is scheduled as a new post at the next available time slot, with the file name as the caption"}
+                    <span className="font-medium text-themed">Name the file the caption, then drop it in</span>
+                    {" -- Ripple uses the file name (without the extension) as the caption. my new coffee routine.mp4 becomes \"my new coffee routine\". If that name matches a planned post, the video fills it. If not, Ripple schedules a new post."}
                   </div>
                 </li>
                 <li className="flex gap-3">

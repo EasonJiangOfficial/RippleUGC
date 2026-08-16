@@ -148,6 +148,10 @@ describe("DriveAutoPostSettings — trial user with an existing Drive connection
     installFetch(CONNECTED_DRIVE_WATCH);
     render(<DriveAutoPostSettings />);
 
+    // Filename rule is at scroll-top, before a campaign is picked.
+    expect(screen.getByTestId("drive-filename-caption-rule")).toBeInTheDocument();
+    expect(screen.getByText("The file name is the caption")).toBeInTheDocument();
+
     // Select the campaign — the picker itself must never be locked (view-level
     // navigation, not an action).
     const select = await screen.findByDisplayValue("Select a campaign...");

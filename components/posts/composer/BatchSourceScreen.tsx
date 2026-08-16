@@ -34,6 +34,14 @@ import { Input } from "@/components/ui/Input";
 import { MAX_BATCH_ITEMS, type BatchSource } from "@/lib/planner/batch-plan";
 
 /**
+ * This tab is a ONE-TIME folder scan, not the Drive watch folder. A creator
+ * hunting for auto-post who lands here loses minutes on a plausible decoy
+ * (HANDOFF-V2 A8). The label and this sentence have to say so.
+ */
+export const DRIVE_BATCH_SCAN_ONCE_COPY =
+  "This scans the folder once. New files you add later are not watched. To auto-post every new drop, open Your accounts and tap Google Drive.";
+
+/**
  * One video the creator has staged but not yet committed.
  *
  * Shared by both bulk panels — `BatchPlanPanel` turns these into planner rows,
@@ -111,7 +119,7 @@ export function BatchSourceScreen({
         {(
           [
             ["upload", "Upload files", UploadCloud],
-            ["drive", "Google Drive folder", FolderSearch],
+            ["drive", "Scan a Drive folder", FolderSearch],
           ] as const
         ).map(([value, label, Icon]) => (
           <button
@@ -186,6 +194,12 @@ export function BatchSourceScreen({
           )}
           <p className="text-control text-themed-dim">
             The folder has to be shared with &quot;Anyone with the link&quot;.
+          </p>
+          <p
+            className="text-control text-themed-muted"
+            data-testid="drive-batch-scan-once"
+          >
+            {DRIVE_BATCH_SCAN_ONCE_COPY}
           </p>
         </div>
       )}
