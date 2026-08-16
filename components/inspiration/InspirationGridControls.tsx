@@ -38,7 +38,7 @@ export function InspirationGridControls({
         value={filterCreator}
         onChange={(e) => onFilterCreator(e.target.value)}
         aria-label="Filter by creator"
-        className="surface-secondary border border-themed rounded-lg px-2.5 py-1.5 text-xs text-themed focus:outline-none focus:ring-2 focus:ring-blue-600/50 min-w-0 max-w-full"
+        className="surface-secondary border border-themed rounded-lg px-2.5 py-1.5 text-xs text-themed focus:outline-none focus:ring-2 focus:ring-[color-mix(in_srgb,var(--link)_20%,transparent)] min-w-0 max-w-full"
       >
         <option value="all">All tracked creators</option>
         <option value="campaign">Same campaign</option>
