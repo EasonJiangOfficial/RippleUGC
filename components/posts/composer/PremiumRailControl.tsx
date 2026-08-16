@@ -46,7 +46,7 @@ import { Toggle } from "@/components/ui/Toggle";
 import {
   BOOSTED_BENEFIT_HEADLINE,
   BOOSTED_BENEFIT_POINTS,
-} from "@/components/posts/BoostedMark";
+} from "@/lib/plan/boosted-campaigns";
 import {
   PREMIUM_RAIL_DEFAULT_NOTE,
   PREMIUM_RAIL_DESCRIPTION,

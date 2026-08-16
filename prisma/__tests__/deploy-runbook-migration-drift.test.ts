@@ -72,8 +72,11 @@ const RUNBOOK_PATH = fileURLToPath(
  *    20260818090000_drive_watch_folder_premium_rail     — additive only: one
  *      nullable, defaultless BOOLEAN on `DriveWatchFolder`. No index and no
  *      constraint, so unlike the guild-unique entry it cannot reject existing
- *      rows. */
-const EXPECTED_TOTAL_MIGRATION_DIRS = 105;
+ *      rows.
+ *    20260817090000_user_v1_migration_marker             — additive only: two
+ *      nullable, defaultless TIMESTAMP(3) columns on `User`. No index, no
+ *      backfill, no existing row touched. */
+const EXPECTED_TOTAL_MIGRATION_DIRS = 106;
 
 /** Must match §1's fenced pending-migration list exactly, in order. */
 const EXPECTED_PENDING = [
@@ -106,6 +109,7 @@ const EXPECTED_PENDING = [
   "20260816100000_creator_roadmap_overrides",
   "20260816110000_campaign_messaging_guild_unique",
   "20260817090000_editor_application_answers",
+  "20260817090000_user_v1_migration_marker",
   "20260817120000_edit_request_issue",
   "20260818090000_drive_watch_folder_premium_rail",
   "20260818120000_editor_earning_forfeit",
