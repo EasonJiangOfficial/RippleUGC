@@ -10,7 +10,11 @@ import { prisma } from "@/lib/prisma";
 import { toNum } from "@/lib/money";
 import { startOfDay, subDays } from "date-fns";
 import { requireAdmin } from "@/lib/admin-auth";
-import { ADMIN_OVERRIDE_SUBSCRIPTION_ID, cancelStripeSubscription } from "@/lib/plan";
+import {
+  ADMIN_OVERRIDE_SUBSCRIPTION_ID,
+  cancelStripeSubscription,
+  isRealStripeSubscriptionId,
+} from "@/lib/plan";
 import { z } from "zod";
 import { monthlyRevenueDetail } from "@/lib/pricing-revenue";
 import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
@@ -533,24 +537,42 @@ async function patchHandler(req: NextRequest) {
     return NextResponse.json({ error: "User not found" }, { status: 404 });
   }
 
-  // Guard against the trial action clobbering a real Stripe subscription.
-  // Setting trialDays would null out `stripeSubscriptionId` even when the
-  // user has an active paid sub on Stripe's side — silently desyncing
-  // local state from Stripe (post-mortem #10). Real Stripe IDs start with
-  // `sub_`; `"admin-override"` is the internal sentinel used by /plan=PRO,
-  // both nulls and that sentinel are fine to clobber, anything else means
-  // there's a real subscription that must be cancelled FIRST on Stripe.
-  if (
-    trialDays !== undefined &&
-    typeof user.stripeSubscriptionId === "string" &&
-    user.stripeSubscriptionId.startsWith("sub_")
-  ) {
+  // ═══ ONE GUARD FOR BOTH BRANCHES THAT CLOBBER `stripeSubscriptionId` ══════
+  // Setting `trialDays` NULLS the id; setting `plan` to a paid tier OVERWRITES
+  // it with the `"admin-override"` sentinel. Both desync local state from
+  // Stripe (post-mortem #10), and until now only the trial half was guarded.
+  //
+  // ⚠️ THE PLAN HALF IS THE ONE THAT ACTUALLY HAPPENS. "Comp this paying
+  // customer to PRO for a month" is routine launch support, and it did two
+  // irreversible things at once: Stripe KEPT BILLING them (nothing is
+  // cancelled here), and the `sub_…` id needed to cancel or refund was
+  // destroyed. `syncPlanFromStripe` skips the sentinel by design, so nothing
+  // ever reconciled it back — recovery meant finding the customer by hand in
+  // the Stripe dashboard.
+  //
+  // ⛳ `isRealStripeSubscriptionId` (lib/plan.ts), NOT a local
+  // `.startsWith("sub_")`. It is the predicate every other real-payer gate in
+  // the repo reads, and it already returns false for BOTH sentinels
+  // (`admin-override`, `dual-account-max`) — which are exactly the values that
+  // must stay clobberable. A second, hand-rolled notion of "real" is how these
+  // two branches drifted apart in the first place.
+  //
+  // `plan: "FREE"` is deliberately ABSENT from this list: it already calls
+  // `cancelStripeSubscription` before clearing the fields, so it is the one
+  // path that stops billing on purpose. Refusing it would remove the only
+  // in-product way to cancel somebody.
+  const clobbersSubscriptionId =
+    trialDays !== undefined ||
+    (plan !== undefined && plan !== "FREE");
+  if (clobbersSubscriptionId && isRealStripeSubscriptionId(user.stripeSubscriptionId)) {
     return NextResponse.json(
       {
         error:
           "User has an active Stripe subscription (" +
           user.stripeSubscriptionId +
-          "). Cancel it on Stripe first, then re-apply the trial. Setting it here would desync local state.",
+          "). Cancel it on Stripe first, then re-apply. Overwriting it here " +
+          "would leave Stripe billing them AND destroy the id needed to cancel " +
+          "or refund.",
       },
       { status: 409 },
     );

@@ -55,6 +55,11 @@ const h = vi.hoisted(() => ({
   // top-level client (pre-check) and the tx client (authoritative check).
   escrowAccountFindUnique: vi.fn(),
   escrowReservationCount: vi.fn(),
+  // D-5 — the editor-money guard's two reads. Both tables cascade on the
+  // editor, so the guard refuses a delete while anything is still owed. Same
+  // spies on the top-level client (pre-check) and the tx client (authoritative).
+  editorEarningCount: vi.fn(),
+  editorWithdrawalRequestCount: vi.fn(),
   transaction: vi.fn(),
   txUserFindUnique: vi.fn(),
   txUserDelete: vi.fn(),
@@ -83,6 +88,10 @@ vi.mock("@/lib/prisma", () => ({
     payCycleFunding: { count: (...a: unknown[]) => h.payCycleFundingCount(...a) },
     escrowAccount: { findUnique: (...a: unknown[]) => h.escrowAccountFindUnique(...a) },
     escrowReservation: { count: (...a: unknown[]) => h.escrowReservationCount(...a) },
+    editorEarning: { count: (...a: unknown[]) => h.editorEarningCount(...a) },
+    editorWithdrawalRequest: {
+      count: (...a: unknown[]) => h.editorWithdrawalRequestCount(...a),
+    },
     $transaction: (...a: unknown[]) => h.transaction(...a),
   },
 }));
@@ -102,6 +111,10 @@ function txClient() {
     payCycleFunding: { count: (...a: unknown[]) => h.payCycleFundingCount(...a) },
     escrowAccount: { findUnique: (...a: unknown[]) => h.escrowAccountFindUnique(...a) },
     escrowReservation: { count: (...a: unknown[]) => h.escrowReservationCount(...a) },
+    editorEarning: { count: (...a: unknown[]) => h.editorEarningCount(...a) },
+    editorWithdrawalRequest: {
+      count: (...a: unknown[]) => h.editorWithdrawalRequestCount(...a),
+    },
     user: {
       findUnique: (...a: unknown[]) => h.txUserFindUnique(...a),
       delete: (...a: unknown[]) => h.txUserDelete(...a),
@@ -157,6 +170,11 @@ beforeEach(() => {
   h.txUserDelete.mockResolvedValue({ id: USER_ID });
   h.txPaymentDeleteMany.mockResolvedValue({ count: 0 });
   h.txConnectedPayoutAccountFindUnique.mockResolvedValue(null);
+  // D-5 default: this user is not an editor who is owed anything, so the delete
+  // paths under test proceed exactly as they did before the guard existed. The
+  // guard's own behaviour is proven in ./user-delete-editor-earnings.test.ts.
+  h.editorEarningCount.mockResolvedValue(0);
+  h.editorWithdrawalRequestCount.mockResolvedValue(0);
   // Default: the departing creator has NO open community apps → the force-decline
   // is a no-op (no locks, no decline). Specific tests override.
   h.txCommunityAppFindMany.mockResolvedValue([]);

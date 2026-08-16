@@ -23,7 +23,15 @@ import fs from "node:fs";
 import path from "node:path";
 
 const db = vi.hoisted(() => ({
-  editorEarning: { findUnique: vi.fn(), updateMany: vi.fn() },
+  // `aggregate` on both tables is the D-2 cross-rail overpay gate: an editor
+  // whose earnings were already paid BY HAND (a SETTLED EditorWithdrawalRequest,
+  // which leaves every underlying earning RECORDED) must not be paid a second
+  // time on this rail. The gate is proven in its own file,
+  // ./payout-settled-withdrawal-overpay.test.ts; here the sums are simply set
+  // wide enough that every send below is within what the editor earned, so
+  // these tests keep asserting exactly what they always did.
+  editorEarning: { findUnique: vi.fn(), updateMany: vi.fn(), aggregate: vi.fn() },
+  editorWithdrawalRequest: { aggregate: vi.fn() },
 }));
 vi.mock("@/lib/prisma", () => ({ prisma: db }));
 
@@ -65,6 +73,8 @@ const DESTINATION = {
 
 const RECORDED_EARNING = {
   id: "earn-1",
+  // D-2: the overpay gate is per EDITOR, so the owning editor rides along.
+  editorUserId: "ed-1",
   amountCents: 200,
   currency: "USD",
   status: "RECORDED",
@@ -75,6 +85,17 @@ beforeEach(() => {
   vi.clearAllMocks();
   db.editorEarning.findUnique.mockResolvedValue(RECORDED_EARNING);
   db.editorEarning.updateMany.mockResolvedValue({ count: 1 });
+  // D-2 defaults: this editor earned exactly this one job and has never
+  // withdrawn, so nothing has been parted with and the send is in bounds.
+  db.editorEarning.aggregate.mockImplementation(
+    async (args: { where?: { status?: unknown } }) =>
+      args?.where?.status === "PAID"
+        ? { _sum: { amountCents: 0 } }
+        : { _sum: { amountCents: RECORDED_EARNING.amountCents } },
+  );
+  db.editorWithdrawalRequest.aggregate.mockResolvedValue({
+    _sum: { amountCents: 0 },
+  });
   creds.wise.mockReturnValue({
     configured: true,
     value: { apiToken: "tok", profileId: 42 },

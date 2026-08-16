@@ -67,6 +67,10 @@ vi.mock("@/lib/plan", () => ({
   ADMIN_OVERRIDE_SUBSCRIPTION_ID: "admin-override",
   cancelStripeSubscription: (...args: unknown[]) =>
     cancelStripeSubscriptionMock(...args),
+  // D-7: the route's real-subscription guard now covers the PLAN branch too and
+  // reads this shared predicate. Real implementation, not a stub.
+  isRealStripeSubscriptionId: (id: unknown) =>
+    typeof id === "string" && id.startsWith("sub_"),
 }));
 
 /**
