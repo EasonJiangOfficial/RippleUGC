@@ -37,27 +37,88 @@ import {
   runDiscordMemberProvisioning,
   type ProvisionSummary,
 } from "@/lib/discord/provisioning";
+import { recordAlert, resolveAlert } from "@/lib/alerts/record";
+import { ALERT_SOURCES, ALERT_CODES } from "@/lib/alerts/registry";
 
 export type { ProvisionSummary };
 
 /**
+ * ⛔ E-3 FIX. `git grep -c recordAlert -- lib/discord/` was zero before this.
+ * A revoked (or otherwise broken) bot token made `runDiscordMemberProvisioning`
+ * stop cold and return an EMPTY summary — seen/provisioned/failed/departed all
+ * 0, only `stoppedReason` set — and `worker/index.ts`'s cron wrapper only
+ * `console.log`s when one of those counts is non-zero. So the failure never
+ * even reached stdout, let alone anyone's attention, while new creators got
+ * no channels AND the E-2 overwrite-repair rotation silently stopped running
+ * (it shares this same tick). This is what made E-1 and E-2 invisible.
+ *
+ * Wired into the SAME alerting system every other worker sweep uses
+ * (`recordAlert`/`resolveAlert`, see e.g. worker/trend-ingest.ts) rather than
+ * inventing a new one.
+ */
+const ALERT_CODE = ALERT_CODES.DISCORD_MEMBER_PROVISION_SWEEP_FAILED;
+
+/**
+ * `stoppedReason` prefixes that must NOT alert:
+ *   - "not configured" — an intentionally unconfigured deployment (preview,
+ *     a fresh environment with no Discord vars yet). Not a bug.
+ *   - "waiting out a Discord rate limit" — the ORIGINAL 429 already alerted
+ *     the tick it first hit (falls through to the generic branch below,
+ *     since its stoppedReason does not start with either prefix here).
+ *     Every LATER tick that finds an already-persisted deadline and skips is
+ *     expected backoff behavior, not a new failure — alerting on every one
+ *     of those would be a real alert storm, not a signal.
+ */
+function isBenignStop(reason: string): boolean {
+  return (
+    reason.startsWith("not configured") ||
+    reason.startsWith("waiting out a Discord rate limit")
+  );
+}
+
+/**
  * One reconciliation tick. Never throws — the cron wrapper treats a rejection
  * as a worker alert, and a Discord outage is not worth an alert storm every
- * ten minutes when the summary already says what happened.
+ * ten minutes when the summary already says what happened. `recordAlert` /
+ * `resolveAlert` themselves never throw either (see lib/alerts/record.ts's
+ * contract), so this can only add visibility, never a new way to reject.
  */
 export async function runDiscordMemberProvisioningSweep(
   now: Date = new Date(),
 ): Promise<ProvisionSummary> {
   try {
-    return await runDiscordMemberProvisioning(now);
+    const summary = await runDiscordMemberProvisioning(now);
+    if (summary.stoppedReason && !isBenignStop(summary.stoppedReason)) {
+      await recordAlert({
+        severity: "ERROR",
+        source: ALERT_SOURCES.DISCORD_MEMBER_PROVISION,
+        code: ALERT_CODE,
+        message: `Discord member-provisioning sweep stopped early: ${summary.stoppedReason}`,
+        context: { seen: summary.seen, failed: summary.failed },
+      });
+    } else {
+      // A clean tick (or a benign no-op) closes any previously open
+      // incident, so a LATER genuine failure reopens as a fresh one instead
+      // of deduping into a stale row nobody is looking at any more.
+      await resolveAlert({ source: ALERT_SOURCES.DISCORD_MEMBER_PROVISION, code: ALERT_CODE });
+    }
+    return summary;
   } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    await recordAlert({
+      severity: "ERROR",
+      source: ALERT_SOURCES.DISCORD_MEMBER_PROVISION,
+      code: ALERT_CODE,
+      message: `Discord member-provisioning sweep threw: ${message}`,
+      error: err,
+    });
     return {
       seen: 0,
       provisioned: 0,
       alreadyProvisioned: 0,
       failed: 0,
       departed: 0,
-      stoppedReason: `sweep threw: ${err instanceof Error ? err.message : String(err)}`,
+      stoppedReason: `sweep threw: ${message}`,
     };
   }
 }

@@ -86,23 +86,33 @@ const { prismaMock, restMock } = vi.hoisted(() => {
           }
           return { ...row };
         }),
-        findMany: vi.fn(async ({ where, orderBy, take }: never) => {
+        count: vi.fn(async ({ where }: never) => {
+          const w = where as { guildId: string; provisionedAt?: { not: null } };
+          return (store.rows as Row[]).filter(
+            (r) => r.guildId === w.guildId && (!w.provisionedAt || r.provisionedAt !== null),
+          ).length;
+        }),
+        findMany: vi.fn(async ({ where, orderBy, skip, take }: never) => {
           const w = where as {
             guildId: string;
             leftAt?: null;
             provisionedAt?: { not: null };
           };
           let rows = (store.rows as Row[]).filter((r) => r.guildId === w.guildId);
-          // The OVERWRITE REPAIR rotation: provisioned rows, oldest-touched
-          // first, bounded by `take`. Modelled rather than ignored so the
-          // "bounded work per tick" property is actually exercised.
+          // The OVERWRITE REPAIR rotation: provisioned rows, ordered however
+          // the caller asks (id — the real, time-derived rotation cursor; or
+          // lastSeenAt — kept for any caller still asking for that), bounded
+          // by `skip`/`take`. Modelled rather than ignored so the "bounded,
+          // rotating work per tick" property is actually exercised.
           if (w.provisionedAt) {
             rows = rows.filter((r) => r.provisionedAt !== null);
-            if (orderBy) {
-              rows = [...rows].sort(
-                (a, b) => a.lastSeenAt.getTime() - b.lastSeenAt.getTime(),
-              );
-            }
+            const orderKey = orderBy && (orderBy as { id?: "asc" }).id ? "id" : "lastSeenAt";
+            rows = [...rows].sort((a, b) =>
+              orderKey === "id"
+                ? a.id.localeCompare(b.id)
+                : a.lastSeenAt.getTime() - b.lastSeenAt.getTime(),
+            );
+            if (typeof skip === "number") rows = rows.slice(skip);
             if (typeof take === "number") rows = rows.slice(0, take);
             return rows.map((r) => ({
               id: r.id,
@@ -189,6 +199,7 @@ import {
   runDiscordMemberProvisioning,
   MAX_ROLE_WRITES_PER_TICK,
   repairChannelOverwrites,
+  REPAIR_ROTATION_TICK_MS,
   provisionMemberChannels,
   markDepartedMembers,
   fetchAllGuildMembers,
@@ -1146,20 +1157,66 @@ describe("repairChannelOverwrites — taking staff access back", () => {
     expect(restMock.replaceChannelOverwrites).toHaveBeenCalledTimes(6);
   });
 
-  it("rotates past a channel it cannot repair instead of retrying it forever", async () => {
+  it("a repair failure does not pin the rotation — the NEXT tick still advances with no per-row cursor to unstick", async () => {
     // The unbounded-retry shape: one deleted channel, or one above the bot in
     // the role hierarchy, must not pin the cursor and starve every other row.
+    // (Was asserted via `touchRow`'s `lastSeenAt` write; the fixed rotation
+    // is purely time-derived, so there is no per-row write left to assert —
+    // the property is now "the next tick's window moved on its own".)
     seedRow(1, ALICE, new Date(0));
     seedRow(2, BOB, new Date(1));
-    restMock.replaceChannelOverwrites.mockResolvedValue({
+    restMock.replaceChannelOverwrites.mockResolvedValueOnce({
       ok: false,
       failure: { kind: "forbidden", message: "no" },
     });
 
-    await repairChannelOverwrites(configured(), 5, NOW);
+    const first = await repairChannelOverwrites(configured(), 5, NOW);
+    expect(first.repaired).toBe(0); // failed on the very first channel touched
 
-    const row = (store.rows as Row[]).find((r) => r.id === "row-1");
-    expect(row?.lastSeenAt).toEqual(NOW);
+    restMock.replaceChannelOverwrites.mockResolvedValue({ ok: true, value: null });
+    restMock.replaceChannelOverwrites.mockClear();
+    const second = await repairChannelOverwrites(
+      configured(),
+      5,
+      new Date(NOW.getTime() + REPAIR_ROTATION_TICK_MS),
+    );
+    // Nothing had to be written to "unstick" the cursor — the clock alone
+    // moved the window forward, and this tick actually did work.
+    expect(second.repaired).toBeGreaterThan(0);
+  });
+
+  it("REPRO (E-2): does NOT collapse to the same 5 rows forever when every row's lastSeenAt/updatedAt is bumped on every tick", async () => {
+    // This is exactly what `provisionMemberChannels`'s per-member upsert does
+    // in production: it runs for EVERY member before the repair step, so
+    // every row's cursor moves together on every tick. An `updatedAt`/
+    // `lastSeenAt`-ordered cursor collapses to a fixed tie-break order (here,
+    // insertion order) and repairs the SAME rows forever; the fix must not.
+    const ROW_COUNT = 20;
+    for (let i = 0; i < ROW_COUNT; i++) {
+      seedRow(i, `9000000000000000${String(i).padStart(2, "0")}`, new Date(0));
+    }
+
+    const repairedRowIndices = new Set<number>();
+    let tick = NOW.getTime();
+    for (let t = 0; t < 8; t++) {
+      // Simulate provisionMemberChannels touching EVERY row before this
+      // tick's repair step runs — the actual production ordering.
+      for (const row of store.rows as Row[]) row.lastSeenAt = new Date(tick);
+
+      restMock.replaceChannelOverwrites.mockClear();
+      await repairChannelOverwrites(configured(), 5, new Date(tick));
+      for (const call of restMock.replaceChannelOverwrites.mock.calls) {
+        const channelId = call[1] as string;
+        const m = /^(?:sup|edt)-(\d+)$/.exec(channelId);
+        if (m) repairedRowIndices.add(Number(m[1]));
+      }
+
+      tick += REPAIR_ROTATION_TICK_MS;
+    }
+
+    // The bug: with the old `updatedAt asc` cursor this stays at 5 (rows
+    // 0-4) forever. The fix must actually rotate through the guild.
+    expect(repairedRowIndices.size).toBeGreaterThan(5);
   });
 
   it("a 429 during repair stops the tick and persists the backoff", async () => {

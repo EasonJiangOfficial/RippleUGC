@@ -15,10 +15,18 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 
-const { runMock } = vi.hoisted(() => ({ runMock: vi.fn() }));
+const { runMock, recordAlertMock, resolveAlertMock } = vi.hoisted(() => ({
+  runMock: vi.fn(),
+  recordAlertMock: vi.fn(),
+  resolveAlertMock: vi.fn(),
+}));
 vi.mock("@/lib/discord/provisioning", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/discord/provisioning")>()),
   runDiscordMemberProvisioning: runMock,
+}));
+vi.mock("@/lib/alerts/record", () => ({
+  recordAlert: recordAlertMock,
+  resolveAlert: resolveAlertMock,
 }));
 
 import { runDiscordMemberProvisioningSweep } from "@/worker/discord-member-provision";
@@ -58,6 +66,82 @@ describe("runDiscordMemberProvisioningSweep", () => {
   it("reports a non-Error throw without crashing", async () => {
     runMock.mockRejectedValue("just a string");
     expect((await runDiscordMemberProvisioningSweep()).stoppedReason).toContain("just a string");
+  });
+});
+
+/**
+ * E-3 (Discord silent failures, 2026-08-15): `git grep -c recordAlert --
+ * lib/discord/` was zero. A revoked bot token made
+ * `runDiscordMemberProvisioning` return an EMPTY summary
+ * (seen/provisioned/failed/departed all 0, only `stoppedReason` set), and
+ * `worker/index.ts`'s console.log is gated on those same counts being
+ * non-zero — so the failure never even reached stdout, let alone an alert.
+ * These lock the wiring in, using the SAME `recordAlert`/`resolveAlert`
+ * system every other worker sweep uses (see e.g. worker/trend-ingest.ts).
+ */
+describe("E-3: the sweep alerts instead of going silent when the bot is broken", () => {
+  it("RED-PROOF: a member-listing failure (a revoked bot token, e.g.) files an alert instead of vanishing", async () => {
+    runMock.mockResolvedValue({
+      seen: 0,
+      provisioned: 0,
+      alreadyProvisioned: 0,
+      failed: 0,
+      departed: 0,
+      stoppedReason: "member listing failed: unauthorized",
+    });
+
+    await runDiscordMemberProvisioningSweep();
+
+    expect(recordAlertMock).toHaveBeenCalledTimes(1);
+    const input = recordAlertMock.mock.calls[0]![0] as { message: string };
+    expect(input.message).toContain("member listing failed: unauthorized");
+  });
+
+  it("does NOT alert on an intentionally unconfigured deployment", async () => {
+    runMock.mockResolvedValue({
+      seen: 0,
+      provisioned: 0,
+      alreadyProvisioned: 0,
+      failed: 0,
+      departed: 0,
+      stoppedReason: "not configured: DISCORD_BOT_TOKEN",
+    });
+
+    await runDiscordMemberProvisioningSweep();
+
+    expect(recordAlertMock).not.toHaveBeenCalled();
+  });
+
+  it("does NOT re-alert every tick while merely waiting out an already-recorded rate limit", async () => {
+    runMock.mockResolvedValue({
+      seen: 0,
+      provisioned: 0,
+      alreadyProvisioned: 0,
+      failed: 0,
+      departed: 0,
+      stoppedReason: "waiting out a Discord rate limit until 2026-08-15T00:00:00.000Z",
+    });
+
+    await runDiscordMemberProvisioningSweep();
+
+    expect(recordAlertMock).not.toHaveBeenCalled();
+  });
+
+  it("resolves any open incident on a clean tick, and does not also fire a fresh alert", async () => {
+    runMock.mockResolvedValue(SUMMARY); // no stoppedReason — a healthy tick
+    await runDiscordMemberProvisioningSweep();
+    expect(resolveAlertMock).toHaveBeenCalledTimes(1);
+    expect(recordAlertMock).not.toHaveBeenCalled();
+  });
+
+  it("alerts when the sweep THROWS, not just when it returns a bad summary", async () => {
+    runMock.mockRejectedValue(new Error("prisma exploded"));
+
+    await runDiscordMemberProvisioningSweep();
+
+    expect(recordAlertMock).toHaveBeenCalledTimes(1);
+    const input = recordAlertMock.mock.calls[0]![0] as { message: string };
+    expect(input.message).toContain("prisma exploded");
   });
 });
 

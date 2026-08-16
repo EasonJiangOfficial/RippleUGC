@@ -1275,10 +1275,20 @@ export const driveWatchQueue = new Queue("drive-watch", {
 //   - "deliver"       — drive ONE DiscordTrendDelivery row through
 //                        lib/discord/trending/deliver.ts's state machine
 //                        (embed -> transcript -> thread -> chunks).
-//                        `jobId = deliveryId` — a re-enqueue (the resume
-//                        cron, or a retried claim) is a BullMQ no-op while a
-//                        job for that id is still pending/active, the same
-//                        `enqueueTranscription` dedup pattern used above.
+//                        jobId is COOLDOWN-BUCKETED per delivery (see
+//                        `discordTrendDeliveryJobId` / `enqueueTrendDelivery`
+//                        below) — a re-enqueue within one bucket (burst
+//                        dedup: the resume cron, or a retried claim, while a
+//                        job for that id is still pending/active) is a
+//                        BullMQ no-op, the same `enqueueTranscription` dedup
+//                        pattern used above. A STATIC `jobId = deliveryId`
+//                        was tried first and was E-1: the state machine is
+//                        persist-and-end, so a 429/5xx job COMPLETES rather
+//                        than throwing, `removeOnComplete: { count: 500 }`
+//                        retains that id, and every later re-enqueue for
+//                        that same delivery — including every resume-cron
+//                        tick and every admin "Retry now" click — silently
+//                        no-opped forever.
 //   - "manual-trigger" — the WORK behind one `/trending` invocation
 //                        (selection + claim + per-video "deliver" enqueues),
 //                        moved OFF the Discord webhook route entirely because
@@ -1326,13 +1336,70 @@ export const discordTrendDropQueue = new Queue<DiscordTrendDropJobData>("discord
   },
 });
 
-/** Enqueue one delivery-drive job. `jobId = deliveryId` — see the queue's
- *  doc comment above for why that alone is the dedup key. */
-export async function enqueueTrendDelivery(deliveryId: string): Promise<void> {
+/**
+ * Bucket width for the delivery-drive queue's jobId — matches the resume
+ * cron's cadence (worker/index.ts, `cron.schedule("*\/5 * * * *", ...)`), so
+ * the NEXT resume-sweep tick always lands in a fresh bucket relative to the
+ * job that set the row's `nextAttemptAt`, instead of colliding with that
+ * job's id in the `removeOnComplete: { count: 500 }` retention set.
+ *
+ * ## Why a static `jobId = deliveryId` was E-1
+ *
+ * `deliver.ts`'s state machine is persist-and-end: a 429/5xx (or a
+ * still-waiting transcript/ASR-budget/thread step) writes `nextAttemptAt`
+ * and the job COMPLETES normally — it never throws. BullMQ's `add()` on an
+ * existing jobId is a documented no-op once that id's hash key is still in
+ * Redis (retained-completed or retained-failed, same mechanism): it only
+ * XADDs a `duplicated` event and returns, never calling `storeJob`, never
+ * pushing onto the wait list (see `videoMirrorJobId`'s doc comment above for
+ * the verbatim bullmq source). With a static id equal to `deliveryId` for
+ * the row's entire lifetime, EVERY re-enqueue after the very first tick was
+ * therefore a silent no-op: the every-5-minute resume cron
+ * (worker/trending-drops.ts#runTrendingDropResumeSweep) could never advance
+ * a stalled delivery past its first phase-batch, and the admin/brand "Retry
+ * now" routes returned `{success:true}` while queuing nothing.
+ *
+ * The fix mirrors `videoMirrorJobId` exactly: bucket the id by wall-clock
+ * time so a re-enqueue from a genuinely later moment gets a fresh id, while
+ * calls within one bucket still collapse (burst dedup unchanged).
+ */
+export const TREND_DELIVERY_RETRY_BUCKET_MS = 5 * 60 * 1000;
+
+/**
+ * Bucket width for an explicit "Retry now" action — short enough that
+ * mashing the button collapses into one job, long enough that a genuine
+ * retry click gets a fresh id even if it lands inside the same normal
+ * bucket as the job that just blocked. Mirrors
+ * `VIDEO_MIRROR_FORCE_BUCKET_MS`'s reasoning exactly.
+ */
+export const TREND_DELIVERY_FORCE_BUCKET_MS = 10 * 60 * 1000;
+
+/** Deterministic, cooldown-bucketed jobId for one delivery-drive job — see
+ *  {@link TREND_DELIVERY_RETRY_BUCKET_MS}'s doc comment for why this is not
+ *  a static `deliveryId`. Shape mirrors {@link videoMirrorJobId}. */
+export function discordTrendDeliveryJobId(
+  deliveryId: string,
+  now: number = Date.now(),
+  opts: { force?: boolean } = {},
+): string {
+  const width = opts.force ? TREND_DELIVERY_FORCE_BUCKET_MS : TREND_DELIVERY_RETRY_BUCKET_MS;
+  const bucket = Math.floor(now / width);
+  const ns = opts.force ? "force-" : "";
+  return `discord-trend-delivery-${ns}${deliveryId}-${bucket}`;
+}
+
+/** Enqueue one delivery-drive job. jobId is cooldown-bucketed — see
+ *  {@link TREND_DELIVERY_RETRY_BUCKET_MS}'s doc comment for why a static
+ *  `deliveryId` silently broke both the resume cron and "Retry now". Pass
+ *  `{ force: true }` for an explicit, user-triggered immediate retry. */
+export async function enqueueTrendDelivery(
+  deliveryId: string,
+  opts: { force?: boolean } = {},
+): Promise<void> {
   await discordTrendDropQueue.add(
     "discord-trend-drop",
     { kind: "deliver", deliveryId } satisfies DiscordTrendDropDeliverJobData,
-    { jobId: deliveryId },
+    { jobId: discordTrendDeliveryJobId(deliveryId, Date.now(), opts) },
   );
 }
 

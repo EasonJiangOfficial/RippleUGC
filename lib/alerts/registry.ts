@@ -64,6 +64,15 @@ export const ALERT_SOURCES = {
   // scheduled sweep, the resume sweep, and the per-delivery send job all
   // share this one source; `code` + `context` carry the specifics.
   CRON_DISCORD_TREND_DROP: "cron/discord-trend-drop",
+  // Discord private-channel provisioning sweep (worker/discord-member-
+  // provision.ts, every 10 minutes). Until 2026-08-15 this source did not
+  // exist at all (`git grep -c recordAlert -- lib/discord/` was zero) — a
+  // revoked bot token made the sweep stop cold with an EMPTY summary
+  // (seen/provisioned/failed/departed all 0), and worker/index.ts only logs
+  // when one of those is non-zero, so the failure was PERFECTLY SILENT while
+  // new creators got no channels and the E-2 overwrite-repair rotation
+  // stopped running too. See DISCORD_MEMBER_PROVISION_SWEEP_FAILED below.
+  DISCORD_MEMBER_PROVISION: "worker/discord-member-provision",
   CRON_HEALTH_ALERT_DIGEST: "cron/health-alert-digest",
   CRON_CAPACITY_CHECK: "cron/capacity-check",
   CRON_CREATOR_TREND_ALERTS: "cron/creator-trend-alerts",
@@ -1035,6 +1044,17 @@ export const ALERT_CODES = {
   // an escalation for him to arbitrate — this alert IS that queue. Entity-scoped
   // per EDIT REQUEST (not per editor): each disputed job is its own decision.
   EDITOR_REVISION_ESCALATED: "EDITOR_REVISION_ESCALATED",
+  // E-3 (Discord silent failures, 2026-08-15): the private-channel
+  // provisioning sweep either threw or stopped early for a REAL reason (the
+  // guild member listing failed, a role/channel write hit 401/403 — a
+  // revoked or misconfigured bot token). Deliberately NOT fired for a
+  // `stoppedReason` of "not configured" (an intentionally unconfigured
+  // deployment) or "waiting out a Discord rate limit" (the ORIGINAL rate
+  // limit already alerted when it first hit; every later tick honoring the
+  // same persisted deadline is not a new failure) — see
+  // worker/discord-member-provision.ts#isBenignStop. ERROR: unlike a single
+  // rate-limited tick, this means the sweep is not doing its job at all.
+  DISCORD_MEMBER_PROVISION_SWEEP_FAILED: "DISCORD_MEMBER_PROVISION_SWEEP_FAILED",
 } as const;
 
 export type AlertCode = (typeof ALERT_CODES)[keyof typeof ALERT_CODES];
