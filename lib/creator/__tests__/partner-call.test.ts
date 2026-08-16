@@ -29,6 +29,7 @@ import {
   PARTNER_CALL_SELF_ATTESTED_NOTE,
   PARTNER_CALL_STEP_TITLE,
   PARTNER_CALL_SURFACE_PATH,
+  BOOSTED_EMPTY_ACCOUNTS_COPY,
   planNeedsPartnerCall,
   resolvePartnerCallState,
 } from "@/lib/creator/partner-call";
@@ -445,6 +446,11 @@ describe("the constants the rest of the feature is wired to", () => {
   it("the step title is sentence case", () => {
     expect(PARTNER_CALL_STEP_TITLE).toBe("Book your partner call");
     expect(PARTNER_CALL_STEP_TITLE).not.toBe(PARTNER_CALL_STEP_TITLE.toUpperCase());
+  });
+
+  it("boosted empty-accounts copy never tells the creator to connect", () => {
+    expect(BOOSTED_EMPTY_ACCOUNTS_COPY.toLowerCase()).not.toContain("connect an account");
+    expect(BOOSTED_EMPTY_ACCOUNTS_COPY.toLowerCase()).toContain("partner");
   });
 });
 

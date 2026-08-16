@@ -20,7 +20,9 @@ import { cn } from "@/lib/utils";
 import {
   CREATE_WIZARD_STEPS,
   TOTAL_CREATE_STEPS,
+  createWizardStepLabel,
 } from "@/components/campaigns/wizard/create-wizard-core";
+import type { FulfilmentValue } from "@/components/campaigns/wizard/FulfilmentChoice";
 
 // ─── Progress rail ──────────────────────────────────────────────────────────
 
@@ -87,6 +89,8 @@ function ProgressRail({ current, onStepClick }: ProgressRailProps) {
 export interface CreateWizardShellProps {
   readonly step: number;
   readonly children: React.ReactNode;
+  /** Step-1 choice: boosted swaps the accounts-step label to the partner call. */
+  readonly fulfilment?: FulfilmentValue | null;
   /** "Back to campaigns" exit — abandons the wizard and returns to /campaigns. */
   readonly onExit: () => void;
   /**
@@ -104,10 +108,11 @@ export interface CreateWizardShellProps {
 export function CreateWizardShell({
   step,
   children,
+  fulfilment,
   onExit,
   onStepClick,
 }: CreateWizardShellProps) {
-  const label = CREATE_WIZARD_STEPS[step - 1]?.label ?? "";
+  const label = createWizardStepLabel(step, fulfilment);
   return (
     <div className="min-h-screen bg-gray-50 dark:bg-[var(--background)] flex flex-col">
       {/* Top bar */}

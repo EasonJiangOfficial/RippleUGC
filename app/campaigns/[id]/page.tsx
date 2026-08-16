@@ -17,6 +17,7 @@ import { InspirationSection } from "@/components/campaigns/InspirationSection";
 import { AccountStatusIndicator } from "@/components/campaigns/AccountStatusIndicator";
 import { CampaignStatsCard } from "@/components/campaigns/CampaignStatsCard";
 import { BoostCampaignPanel } from "@/components/campaigns/BoostCampaignPanel";
+import { BOOSTED_EMPTY_ACCOUNTS_COPY } from "@/lib/creator/partner-call";
 import {
   ManualMatchPanel,
   creatorMatchPanelEndpoints,
@@ -225,6 +226,8 @@ interface Campaign {
   createdAt: string;
   /** Soft-archive (deactivate) timestamp; null = active. */
   archivedAt: string | null;
+  /** Absent on stale payloads → treated as not boosted. */
+  fulfilment?: "NORMAL" | "BOOSTED" | null;
   paymentPerVideo: number | null;
   basePayMinViews: number;
   viewBonuses: ViewBonusTier[] | null;
@@ -1822,6 +1825,7 @@ export default function CampaignDetailPage() {
     const accounts = accountsFor(key);
     const bound = boundElsewhere[key];
     const connecting = connectingPlatform === key;
+    const campaignBoosted = campaign.fulfilment === "BOOSTED";
     return (
       <div key={key} className={`p-5 ${CARD}`}>
         <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
@@ -1832,10 +1836,12 @@ export default function CampaignDetailPage() {
             <Icon className="h-5 w-5 shrink-0 text-themed" />
             <h3 className="text-heading-3 text-themed">{label}</h3>
           </div>
+          {!campaignBoosted && (
           <button onClick={() => startConnect(cfg.connect)} className={GHOST_BTN}>
             <Plus className="h-3.5 w-3.5" />
             Connect
           </button>
+          )}
         </div>
         {connecting && <ConnectingRow />}
         {!connecting && bound && (
@@ -1847,16 +1853,20 @@ export default function CampaignDetailPage() {
         )}
         {accounts.length === 0 && !connecting && !bound ? (
           <div className="border border-dashed border-[var(--hairline)] py-5 text-center">
-            <p className="text-body-sm text-themed-muted">{cfg.emptyLabel}</p>
-            {cfg.emptyNote && (
+            <p className="text-body-sm text-themed-muted">
+              {campaignBoosted ? BOOSTED_EMPTY_ACCOUNTS_COPY : cfg.emptyLabel}
+            </p>
+            {!campaignBoosted && cfg.emptyNote && (
               <p className="mx-auto mt-1 max-w-xs text-body-sm text-themed-muted">{cfg.emptyNote}</p>
             )}
+            {!campaignBoosted && (
             <button
               onClick={() => startConnect(cfg.connect)}
               className="mt-2 text-body-sm text-[var(--link)] underline-offset-2 transition-colors duration-state ease-state hover:underline"
             >
               Connect {label} →
             </button>
+            )}
           </div>
         ) : (
           <div className="space-y-2">
@@ -2242,9 +2252,19 @@ export default function CampaignDetailPage() {
           </span>
         </div>
       )}
+      {campaign.fulfilment === "BOOSTED" && campaign.connectedAccounts.length === 0 ? (
+        <div
+          className={`p-5 ${CARD}`}
+          data-tutorial="campaign-accounts"
+          data-testid="boosted-accounts-empty"
+        >
+          <p className="text-body-sm text-themed-muted">{BOOSTED_EMPTY_ACCOUNTS_COPY}</p>
+        </div>
+      ) : (
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4" data-tutorial="campaign-accounts">
         {PLATFORM_CARDS.map((cfg) => renderPlatformCard(cfg))}
       </div>
+      )}
 
       {/* Default Hashtags + Posting Target — same row (owner request: "put
           these in the same row on the campaign page"). Formerly "Budget &
@@ -2417,7 +2437,7 @@ export default function CampaignDetailPage() {
           shares/saved across the campaign's connected accounts, plus the
           per-account follower/post counts. Shows up immediately after a
           campaign has connected accounts with synced PlatformPost rows. */}
-      <CampaignStatsCard campaignId={id} />
+      <CampaignStatsCard campaignId={id} boosted={campaign.fulfilment === "BOOSTED"} />
 
       {/* Activity Chart */}
       <div className={`space-y-5 p-5 ${CARD}`}>

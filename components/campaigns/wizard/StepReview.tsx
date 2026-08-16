@@ -31,6 +31,7 @@ import {
   dailyVideosLabel,
 } from "@/components/campaigns/wizard/create-wizard-core";
 import type { FulfilmentValue } from "@/components/campaigns/wizard/FulfilmentChoice";
+import { BOOSTED_EMPTY_ACCOUNTS_COPY } from "@/lib/creator/partner-call";
 
 export interface StepReviewProps {
   readonly campaign: WizardCampaign;
@@ -131,8 +132,9 @@ export function StepReview({
 
           <ReviewRow icon={<Share2 className="h-4 w-4" />} label="Accounts">
             <span className="text-themed-muted">
-              Accounts you connected are linked to this campaign. Add more anytime
-              from the campaign page.
+              {fulfilment === "BOOSTED"
+                ? BOOSTED_EMPTY_ACCOUNTS_COPY
+                : "Accounts you connected are linked to this campaign. Add more anytime from the campaign page."}
             </span>
           </ReviewRow>
         </Card>

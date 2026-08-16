@@ -2,7 +2,7 @@
 /**
  * AccountsContent — boosted / PARTNER handles are read-only for the creator.
  * Display uses provider === "PARTNER". partnerManaged is wire-only.
- * The boosted empty state is deferred (needs campaign.fulfilment — Unit 4).
+ * Empty list on an all-boosted creator must not say Connect an account.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, cleanup, within } from "@testing-library/react";
@@ -92,7 +92,10 @@ function oauthAccount(over: Record<string, unknown> = {}) {
   });
 }
 
-function installFetch(payload: Record<string, unknown>[] = []) {
+function installFetch(
+  payload: Record<string, unknown>[] = [],
+  campaigns: Record<string, unknown>[] = [],
+) {
   const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
     const url = typeof input === "string" ? input : input.toString();
     if (url.startsWith("/api/user/plan")) {
@@ -110,7 +113,7 @@ function installFetch(payload: Record<string, unknown>[] = []) {
       } as Response;
     }
     if (url.startsWith("/api/campaigns")) {
-      return { ok: true, json: async () => [] } as Response;
+      return { ok: true, json: async () => campaigns } as Response;
     }
     return { ok: false, json: async () => ({}) } as Response;
   });
@@ -171,5 +174,20 @@ describe("AccountsContent — empty list stays today's copy", () => {
     expect(screen.queryByTestId("boosted-accounts-empty")).toBeNull();
     expect(screen.queryByText(/onboarding call/i)).toBeNull();
     expect(document.body.textContent).not.toMatch(/coming\s*soon/i);
+  });
+});
+
+describe("AccountsContent — boosted empty list does not say Connect", () => {
+  it("tells a boosted-only creator the partner attaches handles", async () => {
+    installFetch([], [
+      { id: "camp-boosted", name: "Boosted", color: null, fulfilment: "BOOSTED" },
+    ]);
+    render(<AccountsContent hideHeading />);
+
+    expect(await screen.findByTestId("boosted-accounts-empty")).toBeTruthy();
+    expect(
+      screen.queryByText("No accounts connected yet. Connect an account to get started."),
+    ).toBeNull();
+    expect(screen.queryByTestId("connect-account-trigger")).toBeNull();
   });
 });
