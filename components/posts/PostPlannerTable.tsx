@@ -1679,6 +1679,7 @@ export function PostPlannerTable({
       scheduledAtIso: string,
       slotIndex: number,
       creativePhase?: CreativePhase,
+      openAfterCreate?: boolean,
     ) => Promise<void>
   >(async () => {});
 
@@ -1899,6 +1900,15 @@ export function PostPlannerTable({
       scheduledAtIso: string,
       slotIndex: number,
       creativePhase: CreativePhase = "NOT_STARTED",
+      /**
+       * Open the slide-out on the new row once it has a real id?
+       *
+       * Defaulted to true so every existing caller keeps its behaviour and only
+       * the Add-row path opts out. Owner, 2026-08-10: "when u add a new ropw
+       * it shpuldnt trigger the slideout the user should be able to add new
+       * roles back to back".
+       */
+      openAfterCreate = true,
     ): Promise<void> => {
       // In-flight guard: a single + Add button is keyed by its
       // (campaignId, slotIndex) so the user can click into different
@@ -1993,7 +2003,12 @@ export function PostPlannerTable({
         //    slideout will fetch /api/posts/[id] and pre-load the draft
         //    for the user to fill in. Closing without saving is fine —
         //    the row is already persisted.
-        onRowClick(campaignId, scheduledAtIso.slice(0, 10), realPost.id, slotIndex);
+        //
+        //    Skipped for the Add-row button (see `openAfterCreate`): the row is
+        //    already committed by this point, so not opening loses nothing.
+        if (openAfterCreate) {
+          onRowClick(campaignId, scheduledAtIso.slice(0, 10), realPost.id, slotIndex);
+        }
       } catch (err) {
         // Network error / unhandled — roll back. Always clean up the
         // pending set so a permanently-failed click doesn't leak a
@@ -2053,10 +2068,11 @@ export function PostPlannerTable({
 
   /**
    * "Add a post" from a per-phase EmptyStatusRow (empty placeholder OR
-   * footer). Same flow as handleNewInBrand: real DB draft + slideout
-   * in EDIT mode. The phase the user clicked is carried into the draft
-   * so the row lands directly in that section instead of bouncing
-   * through NOT_STARTED first.
+   * footer). Same draft flow as handleNewInBrand, but does NOT open the
+   * slideout — the row is committed either way, and leaving it closed is
+   * what makes a run of clicks lay out a week instead of a
+   * click-close-click-close chore. The phase the user clicked is carried
+   * into the draft so the row lands directly in that section.
    */
   const handleAddToPhase = useCallback(
     (phase: CreativePhase) => {
@@ -2070,6 +2086,8 @@ export function PostPlannerTable({
         scheduledAtIso,
         args.slotIndex,
         phase,
+        // Do NOT open the slide-out. Ported from #1284 / origin/main.
+        false,
       );
     },
     [today],
