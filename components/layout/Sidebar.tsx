@@ -68,6 +68,7 @@ import {
   TooltipTrigger,
 } from "@/components/shadcn/tooltip";
 import { HIDEABLE_NAV_KEYS, STAFF_NAV_KEYS, sessionSeesStaffNav } from "@/lib/org/hideable-nav-items";
+import { staffNavHiddenForViewer } from "@/lib/org/staff-nav-access";
 import { CreatorProgramNav } from "@/components/layout/CreatorProgramNav";
 
 type CreatorNavItem = {
@@ -183,12 +184,15 @@ interface OrgFeatureFlags {
   // (MASTER feature switches that also take the feature out of effect
   // server-side): this never gates the underlying page, only the nav entry.
   hiddenNavItems: string[];
+  // Team members tab — hide org Roadmap for coach-only staff, never the leader.
+  showMemberDashboardRoadmap: boolean;
 }
 const DEFAULT_ORG_FEATURE_FLAGS: OrgFeatureFlags = {
   roadmapEnabled: true,
   alertsEnabled: true,
   opportunitiesEnabled: true,
   hiddenNavItems: [],
+  showMemberDashboardRoadmap: true,
 };
 
 /** Filters the Roadmap/Alerts/Opportunities items out of a brand/community nav
@@ -209,11 +213,19 @@ const DEFAULT_ORG_FEATURE_FLAGS: OrgFeatureFlags = {
 function filterOrgNavByFeatureFlags(
   items: typeof brandNavigation,
   flags: OrgFeatureFlags,
+  viewer: { role: string; isCoachingAccount: boolean },
 ): typeof brandNavigation {
   return items.filter((item) => {
+    const isRoadmap =
+      item.href === "/brand/roadmap" || item.href === "/community/roadmap";
+    if (isRoadmap && !flags.roadmapEnabled) {
+      return false;
+    }
     if (
-      (item.href === "/brand/roadmap" || item.href === "/community/roadmap") &&
-      !flags.roadmapEnabled
+      isRoadmap &&
+      flags.showMemberDashboardRoadmap === false &&
+      viewer.isCoachingAccount &&
+      viewer.role !== "BRAND"
     ) {
       return false;
     }
@@ -226,7 +238,14 @@ function filterOrgNavByFeatureFlags(
     if (item.href === "/community/opportunities" && !flags.opportunitiesEnabled) {
       return false;
     }
-    if (HIDEABLE_NAV_KEYS.has(item.key) && flags.hiddenNavItems.includes(item.key)) {
+    if (staffNavHiddenForViewer(item.key, flags.hiddenNavItems, viewer)) {
+      return false;
+    }
+    if (
+      HIDEABLE_NAV_KEYS.has(item.key) &&
+      !STAFF_NAV_KEYS.has(item.key) &&
+      flags.hiddenNavItems.includes(item.key)
+    ) {
       return false;
     }
     return true;
@@ -590,6 +609,7 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
           // Brand navs have no Opportunities item — keep it true (inert).
           opportunitiesEnabled: true,
           hiddenNavItems: Array.isArray(d.hiddenNavItems) ? d.hiddenNavItems : [],
+          showMemberDashboardRoadmap: d.showMemberDashboardRoadmap !== false,
         });
       })
       .catch(() => {
@@ -613,6 +633,7 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
           // Default SHOWING until the fetch proves otherwise (never flash-hide).
           opportunitiesEnabled: d.opportunitiesEnabled ?? true,
           hiddenNavItems: Array.isArray(d.hiddenNavItems) ? d.hiddenNavItems : [],
+          showMemberDashboardRoadmap: d.showMemberDashboardRoadmap !== false,
         });
       })
       .catch(() => {
@@ -645,19 +666,18 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
   // `coachOnlyNav === brandNavigation` identity check above (which decides
   // showsBrandNav/showsCommunityNav) keeps working; filtering only happens
   // at the point of use in navSections below.
+  const orgNavViewer = { role: userRole, isCoachingAccount };
   const filteredBrandNavigation = stripStaffNavForCreators(
-    filterOrgNavByFeatureFlags(
-      brandNavigation,
-      brandOrgFlags,
-    ),
-    sessionSeesStaffNav({ role: userRole, isCoachingAccount }),
+    filterOrgNavByFeatureFlags(brandNavigation, brandOrgFlags, orgNavViewer),
+    sessionSeesStaffNav(orgNavViewer),
   );
   const filteredCommunityNavigation = stripStaffNavForCreators(
     filterOrgNavByFeatureFlags(
       communityNavigation,
       communityOrgFlags,
+      orgNavViewer,
     ),
-    sessionSeesStaffNav({ role: userRole, isCoachingAccount }),
+    sessionSeesStaffNav(orgNavViewer),
   );
   // Non-null by construction: coachOnlyNav is only ever communityNavigation,
   // brandNavigation, or null (see its definition above) — the empty-array

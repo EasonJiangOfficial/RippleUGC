@@ -71,7 +71,12 @@ describe("setCreatorTodoCompletion", () => {
   // place a lost ownership scope OR a lost feature gate is caught. `{ not: false }`
   // (rather than `true`) is the fail-open convention — a NULL/absent column still
   // lets the member check their to-do off.
-  const ORG_ENABLED = { brand: { todosAndWeeklyGoalsEnabled: { not: false } } };
+  const ORG_ENABLED = {
+    brand: {
+      todosAndWeeklyGoalsEnabled: { not: false },
+      showMemberDashboardTodos: { not: false },
+    },
+  };
 
   it("ownership-guards the toggle (updateMany scoped to creatorId) and reports success", async () => {
     prismaMock.creatorTodo.updateMany.mockResolvedValue({ count: 1 });
@@ -102,5 +107,6 @@ describe("setCreatorTodoCompletion", () => {
     // turn every assertion above into `where: { id, creatorId }` again.
     expect(Object.keys(ORG_ENABLED)).toEqual(["brand"]);
     expect(ORG_ENABLED.brand.todosAndWeeklyGoalsEnabled).toEqual({ not: false });
+    expect(ORG_ENABLED.brand.showMemberDashboardTodos).toEqual({ not: false });
   });
 });
