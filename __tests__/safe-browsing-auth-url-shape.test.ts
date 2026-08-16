@@ -33,6 +33,7 @@ import {
 } from "@/lib/safe-redirect";
 import { sessionExpiredResponse } from "@/lib/oauth-callback";
 import { GOOGLE_SIGNIN_RETRY_REDIRECT } from "@/lib/auth";
+import { classifyRoute, isShellLessRoute } from "@/lib/route-classification";
 
 const mockGetToken = vi.hoisted(() => vi.fn());
 vi.mock("next-auth/jwt", () => ({
@@ -260,7 +261,30 @@ describe("OAuth failure destinations", () => {
 });
 
 // ───────────────────────────────────────────────────────────────────────────
-// 5. Source guard — stop the cause from growing back
+// 5. The notice page must actually RENDER for a logged-out visitor
+// ───────────────────────────────────────────────────────────────────────────
+describe("/auth/notice is reachable while signed out", () => {
+  it("classifies as a public, shell-less auth page", () => {
+    // Caught by rendering it: without this, AppLayout's client guard pushes an
+    // anonymous visitor to /login — which recreates the exact
+    // credential-bearing-URL → password-form chain the page exists to break.
+    // The whole fix inverts if this regresses.
+    const route = classifyRoute("/auth/notice");
+    expect(route.isPublicPage).toBe(true);
+    expect(isShellLessRoute(route, "unauthenticated")).toBe(true);
+    expect(isShellLessRoute(route, "authenticated")).toBe(true);
+  });
+
+  it("no middleware guard bounces /auth/notice to /login", async () => {
+    mockGetToken.mockResolvedValue(null);
+    const res = await middleware(reqFor("/auth/notice?reason=session_expired"));
+    expect(res.headers.get("location")).toBeNull();
+    expect(res.status).toBe(200);
+  });
+});
+
+// ───────────────────────────────────────────────────────────────────────────
+// 6. Source guard — stop the cause from growing back
 // ───────────────────────────────────────────────────────────────────────────
 describe("source guard — no absolute callbackUrl may be emitted", () => {
   it("middleware.ts never sets callbackUrl from an absolute URL", () => {
