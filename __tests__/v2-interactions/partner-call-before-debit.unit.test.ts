@@ -73,21 +73,42 @@ afterEach(() => {
 });
 
 describe("unsatisfied partner call outranks a payable 50-credit quote", () => {
-  it("a new boosted campaign with no attestation cannot debit", async () => {
+  it("an unbooked second campaign cannot debit 50 after the included slot is taken", async () => {
     await fundCreator("u1");
-    fp.seedCampaign({ id: "c1", userId: "u1" });
-    const before = await balanceOf("u1");
+    const booked = new Date("2026-07-19T12:00:00.000Z");
+    fp.seedCampaign({ id: "included", userId: "u1", partnerCallBookedAt: booked });
+    fp.seedCampaign({ id: "paid", userId: "u1" });
 
-    const res = await boostCampaign({
+    const first = await boostCampaign({
       userId: "u1",
       plan: "PRO",
-      campaignId: "c1",
+      campaignId: "included",
+      now: MID_CYCLE,
+    });
+    expect(first).toMatchObject({ ok: true, chargedCredits: 0, withinInclusion: true });
+    expect(fp.campaigns.get("included")!.fulfilment).toBe("BOOSTED");
+    expect(boostLedger()).toHaveLength(0);
+    const afterIncluded = await balanceOf("u1");
+
+    const preview = await previewCampaignBoost({
+      userId: "u1",
+      plan: "PRO",
+      campaignId: "paid",
+      now: MID_CYCLE,
+    });
+    expect(preview.chargeCredits).toBe(BOOSTED_CAMPAIGN_CREDITS_PER_MONTH);
+    expect(preview.blockedReason).toBe("PARTNER_CALL_REQUIRED");
+
+    const second = await boostCampaign({
+      userId: "u1",
+      plan: "PRO",
+      campaignId: "paid",
       now: MID_CYCLE,
     });
 
-    expect(res).toMatchObject({ ok: false, reason: "PARTNER_CALL_REQUIRED" });
-    expect(fp.campaigns.get("c1")!.fulfilment).toBe("NORMAL");
-    expect(await balanceOf("u1")).toBe(before);
+    expect(second).toMatchObject({ ok: false, reason: "PARTNER_CALL_REQUIRED" });
+    expect(fp.campaigns.get("paid")!.fulfilment).toBe("NORMAL");
+    expect(await balanceOf("u1")).toBe(afterIncluded);
     expect(boostLedger()).toHaveLength(0);
   });
 
@@ -172,26 +193,48 @@ describe("the gate is absent when it cannot be completed", () => {
 describe("included vs paid slots — the call sits in front of BOTH", () => {
   it("an unsatisfied call blocks a FREE included boost as well as a paid extra", async () => {
     await fundCreator("u1");
+    const booked = new Date("2026-07-19T12:00:00.000Z");
     fp.seedCampaign({ id: "free", userId: "u1" });
     fp.seedCampaign({ id: "paid", userId: "u1" });
 
-    const first = await boostCampaign({
+    const blockedFree = await boostCampaign({
       userId: "u1",
       plan: "PRO",
       campaignId: "free",
       now: MID_CYCLE,
     });
-    const second = await boostCampaign({
+    expect(blockedFree).toMatchObject({ ok: false, reason: "PARTNER_CALL_REQUIRED" });
+    expect(fp.campaigns.get("free")!.fulfilment).toBe("NORMAL");
+    expect(boostLedger()).toHaveLength(0);
+
+    fp.seedCampaign({ id: "free", userId: "u1", partnerCallBookedAt: booked });
+    const included = await boostCampaign({
+      userId: "u1",
+      plan: "PRO",
+      campaignId: "free",
+      now: MID_CYCLE,
+    });
+    expect(included).toMatchObject({ ok: true, chargedCredits: 0, withinInclusion: true });
+    const afterIncluded = await balanceOf("u1");
+
+    const paidPreview = await previewCampaignBoost({
       userId: "u1",
       plan: "PRO",
       campaignId: "paid",
       now: MID_CYCLE,
     });
+    expect(paidPreview.chargeCredits).toBe(BOOSTED_CAMPAIGN_CREDITS_PER_MONTH);
+    expect(paidPreview.blockedReason).toBe("PARTNER_CALL_REQUIRED");
 
-    expect(first).toMatchObject({ ok: false, reason: "PARTNER_CALL_REQUIRED" });
-    expect(second).toMatchObject({ ok: false, reason: "PARTNER_CALL_REQUIRED" });
-    expect(boostLedger()).toHaveLength(0);
-    expect(fp.campaigns.get("free")!.fulfilment).toBe("NORMAL");
+    const blockedPaid = await boostCampaign({
+      userId: "u1",
+      plan: "PRO",
+      campaignId: "paid",
+      now: MID_CYCLE,
+    });
+    expect(blockedPaid).toMatchObject({ ok: false, reason: "PARTNER_CALL_REQUIRED" });
     expect(fp.campaigns.get("paid")!.fulfilment).toBe("NORMAL");
+    expect(await balanceOf("u1")).toBe(afterIncluded);
+    expect(boostLedger()).toHaveLength(0);
   });
 });

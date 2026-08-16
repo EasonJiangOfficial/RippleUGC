@@ -1,41 +1,30 @@
 /**
  * Students cannot WRITE org / community resources.
  *
- * Hits the real route modules (POST / PATCH / DELETE). The Edge wall
- * (`assertNotImpersonatingMutation`) is what student-view uses; the routes
- * themselves refuse a non-leader through `requireOrgLeader`. Dropping either
- * import turns this file red.
+ * Student read-only belongs to middleware: the Edge wall
+ * (`assertNotImpersonatingMutation` behind `middleware.ts` lines 112-114)
+ * is what student-view uses. This file imports and runs that entry point —
+ * matcher + impersonation/student-write wall. Dropping the wall turns
+ * these cases red. The denial is not mocked.
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { NextRequest, NextResponse } from "next/server";
+import { NextRequest } from "next/server";
 
-const mockRequireOrgLeader = vi.hoisted(() => vi.fn());
+process.env.NEXTAUTH_SECRET = "test-secret-for-student-write-authz";
 
-vi.mock("@/lib/community/auth", () => ({
-  requireOrgLeader: () => mockRequireOrgLeader(),
+const mockGetToken = vi.hoisted(() => vi.fn());
+
+vi.mock("next-auth/jwt", () => ({
+  getToken: (...args: unknown[]) => mockGetToken(...args),
 }));
 
-vi.mock("@/lib/prisma", () => ({
-  prisma: {
-    user: { findUnique: vi.fn() },
-    orgResource: { create: vi.fn(), update: vi.fn(), delete: vi.fn() },
-  },
-}));
-
-import {
-  assertNotImpersonatingMutation,
-  READ_ONLY_SESSION_CODE,
-} from "@/lib/community/mutation-guard";
+import { middleware, config } from "@/middleware";
+import { READ_ONLY_SESSION_CODE } from "@/lib/community/mutation-guard";
+import { IMPERSONATION_COOKIE } from "@/lib/community/cookie";
 import {
   STUDENT_VIEW_COOKIE,
   STUDENT_VIEW_EXIT_PATH,
 } from "@/lib/community/student-view-cookie";
-import { POST as postOrgResource } from "@/app/api/org/resources/route";
-import {
-  PATCH as patchOrgResource,
-  DELETE as deleteOrgResource,
-} from "@/app/api/org/resources/[id]/route";
-import { POST as postRoadmapStep } from "@/app/api/community/roadmap/steps/route";
 
 function req(method: string, path: string, cookie?: string): NextRequest {
   return new NextRequest(`http://localhost${path}`, {
@@ -48,86 +37,91 @@ function req(method: string, path: string, cookie?: string): NextRequest {
 }
 
 const STUDENT = `${STUDENT_VIEW_COOKIE}=preview-token`;
+const VIEW_AS = `${IMPERSONATION_COOKIE}=view-as-token`;
 
-const leaderDenied = {
-  userId: null,
-  orgId: null,
-  orgName: null,
-  orgType: null,
-  teamRole: null,
-  roadmapEnabled: null,
-  error: NextResponse.json({ error: "You are not a member of this community" }, { status: 403 }),
-};
+function matcherHits(pathname: string): boolean {
+  return config.matcher.some((pattern) => new RegExp(`^${pattern}$`).test(pathname));
+}
+
+async function readOnlyBody(res: Response) {
+  return (await res.json()) as { code?: string; error?: string };
+}
 
 beforeEach(() => {
-  mockRequireOrgLeader.mockReset();
-  mockRequireOrgLeader.mockResolvedValue(leaderDenied);
+  mockGetToken.mockReset();
+  mockGetToken.mockResolvedValue({ role: "CREATOR" });
 });
 
-describe("student-view cookie blocks every write", () => {
+describe("the real middleware matcher covers the student-write surface", () => {
+  it("admits the org and community write paths the wall must see", () => {
+    expect(matcherHits("/api/org/resources")).toBe(true);
+    expect(matcherHits("/api/org/resources/res_1")).toBe(true);
+    expect(matcherHits("/api/community/roadmap/steps")).toBe(true);
+    expect(matcherHits(STUDENT_VIEW_EXIT_PATH)).toBe(true);
+  });
+
+  it("still excludes the static assets the committed matcher skips", () => {
+    expect(matcherHits("/_next/static/chunk.js")).toBe(false);
+    expect(matcherHits("/favicon.ico")).toBe(false);
+  });
+});
+
+describe("middleware student-write wall", () => {
   it.each(["POST", "PATCH", "PUT", "DELETE"] as const)(
     "%s /api/org/resources is 403 with read_only_session",
     async (method) => {
-      const blocked = assertNotImpersonatingMutation(
-        req(method, "/api/org/resources", STUDENT),
-      );
-      expect(blocked).not.toBeNull();
-      expect(blocked!.status).toBe(403);
-      const body = (await blocked!.json()) as { code?: string; error?: string };
+      const res = await middleware(req(method, "/api/org/resources", STUDENT));
+      expect(res.status).toBe(403);
+      const body = await readOnlyBody(res);
       expect(body.code).toBe(READ_ONLY_SESSION_CODE);
       expect(body.error).toMatch(/Read-only session/i);
     },
   );
 
-  it("POST /api/org/resources refuses a student at the route", async () => {
-    const request = req("POST", "/api/org/resources", STUDENT);
-    expect(assertNotImpersonatingMutation(request)?.status).toBe(403);
-    const res = await postOrgResource(request);
+  it("POST /api/org/resources refuses a student at middleware", async () => {
+    const res = await middleware(req("POST", "/api/org/resources", STUDENT));
     expect(res.status).toBe(403);
-    expect(mockRequireOrgLeader).toHaveBeenCalled();
+    expect((await readOnlyBody(res)).code).toBe(READ_ONLY_SESSION_CODE);
   });
 
-  it("PATCH /api/org/resources/[id] refuses a student at the route", async () => {
-    const request = req("PATCH", "/api/org/resources/res_1", STUDENT);
-    expect(assertNotImpersonatingMutation(request)?.status).toBe(403);
-    const res = await patchOrgResource(request, {
-      params: Promise.resolve({ id: "res_1" }),
-    });
+  it("PATCH /api/org/resources/[id] refuses a student at middleware", async () => {
+    const res = await middleware(req("PATCH", "/api/org/resources/res_1", STUDENT));
     expect(res.status).toBe(403);
-    expect(mockRequireOrgLeader).toHaveBeenCalled();
+    expect((await readOnlyBody(res)).code).toBe(READ_ONLY_SESSION_CODE);
   });
 
-  it("DELETE /api/org/resources/[id] refuses a student at the route", async () => {
-    const request = req("DELETE", "/api/org/resources/res_1", STUDENT);
-    expect(assertNotImpersonatingMutation(request)?.status).toBe(403);
-    const res = await deleteOrgResource(request, {
-      params: Promise.resolve({ id: "res_1" }),
-    });
+  it("DELETE /api/org/resources/[id] refuses a student at middleware", async () => {
+    const res = await middleware(req("DELETE", "/api/org/resources/res_1", STUDENT));
     expect(res.status).toBe(403);
-    expect(mockRequireOrgLeader).toHaveBeenCalled();
+    expect((await readOnlyBody(res)).code).toBe(READ_ONLY_SESSION_CODE);
   });
 
-  it("POST /api/community/roadmap/steps refuses a student at the route", async () => {
-    const request = req("POST", "/api/community/roadmap/steps", STUDENT);
-    expect(assertNotImpersonatingMutation(request)?.status).toBe(403);
-    const res = await postRoadmapStep(request);
+  it("POST /api/community/roadmap/steps refuses a student at middleware", async () => {
+    const res = await middleware(req("POST", "/api/community/roadmap/steps", STUDENT));
     expect(res.status).toBe(403);
-    expect(mockRequireOrgLeader).toHaveBeenCalled();
+    expect((await readOnlyBody(res)).code).toBe(READ_ONLY_SESSION_CODE);
   });
 
-  it("GET and HEAD still pass — the wall is write-only", () => {
-    expect(assertNotImpersonatingMutation(req("GET", "/api/org/resources", STUDENT))).toBeNull();
-    expect(assertNotImpersonatingMutation(req("HEAD", "/api/org/resources", STUDENT))).toBeNull();
-    expect(assertNotImpersonatingMutation(req("OPTIONS", "/api/org/resources", STUDENT))).toBeNull();
-  });
-
-  it("the exit path is the one write that stays open", () => {
-    expect(assertNotImpersonatingMutation(req("POST", STUDENT_VIEW_EXIT_PATH, STUDENT))).toBeNull();
-  });
-
-  it("no cookie ⇒ writes are not blocked by this wall, but the route still refuses a non-leader", async () => {
-    expect(assertNotImpersonatingMutation(req("POST", "/api/org/resources"))).toBeNull();
-    const res = await postOrgResource(req("POST", "/api/org/resources"));
+  it("the same middleware wall refuses a View-as write", async () => {
+    const res = await middleware(req("POST", "/api/org/resources", VIEW_AS));
     expect(res.status).toBe(403);
+    expect((await readOnlyBody(res)).code).toBe(READ_ONLY_SESSION_CODE);
+  });
+
+  it("GET and HEAD still pass — the wall is write-only", async () => {
+    expect((await middleware(req("GET", "/api/org/resources", STUDENT))).status).toBe(200);
+    expect((await middleware(req("HEAD", "/api/org/resources", STUDENT))).status).toBe(200);
+    expect((await middleware(req("OPTIONS", "/api/org/resources", STUDENT))).status).toBe(200);
+  });
+
+  it("the exit path is the one write that stays open", async () => {
+    const res = await middleware(req("POST", STUDENT_VIEW_EXIT_PATH, STUDENT));
+    expect(res.status).toBe(200);
+    expect(res.headers.get("content-type") ?? "").not.toMatch(/json/);
+  });
+
+  it("no cookie ⇒ middleware does not apply the student-write wall", async () => {
+    const res = await middleware(req("POST", "/api/org/resources"));
+    expect(res.status).toBe(200);
   });
 });
