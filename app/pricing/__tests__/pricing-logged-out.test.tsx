@@ -97,6 +97,55 @@ describe("S4 — a logged-out buyer is sent to sign in, not alert()ed", () => {
   });
 });
 
+describe("a downgrade refusal carries nextHref — follow it, do not paint a dead error", () => {
+  /**
+   * POST /api/stripe/checkout 409s year→month / step-down with
+   * `{ error, nextHref: "/billing" }`. Before this, /pricing never read
+   * nextHref (lines 84–91): the customer got a red sentence and no way to
+   * /billing. The money rule itself lives on another branch; this only pins
+   * that the page MOVES when the route names a next href.
+   */
+  it("409 with nextHref=/billing sends them to /billing, not a red sentence", async () => {
+    fetchMock.mockResolvedValueOnce(
+      jsonResponse(409, {
+        error:
+          "Changing to a smaller plan happens in billing, so you can see the new price and when it starts.",
+        nextHref: "/billing",
+      }),
+    );
+    await clickBuy(/get ripple lite/i);
+
+    await waitFor(() => expect(mockPush).toHaveBeenCalledWith("/billing"));
+    expect(screen.queryByTestId("pricing-checkout-error")).not.toBeInTheDocument();
+  });
+
+  it("drops an off-site nextHref and still shows the error — no open redirect", async () => {
+    fetchMock.mockResolvedValueOnce(
+      jsonResponse(409, {
+        error: "Changing to a smaller plan happens in billing.",
+        nextHref: "https://evil.example/pay",
+      }),
+    );
+    await clickBuy(/get ripple lite/i);
+
+    expect(await screen.findByTestId("pricing-checkout-error")).toHaveTextContent(
+      "Changing to a smaller plan happens in billing.",
+    );
+    expect(mockPush).not.toHaveBeenCalled();
+  });
+
+  it("an ordinary error with no nextHref still shows in the page", async () => {
+    fetchMock.mockResolvedValueOnce(
+      jsonResponse(409, { error: "Checkout is paused." }),
+    );
+    await clickBuy(/get creator pro/i);
+    expect(await screen.findByTestId("pricing-checkout-error")).toHaveTextContent(
+      "Checkout is paused.",
+    );
+    expect(mockPush).not.toHaveBeenCalled();
+  });
+});
+
 describe("S3 (receiving half) — the carried tier preselects its card", () => {
   it("?plan=lite selects Lite, not the hardcoded Pro", async () => {
     window.history.replaceState({}, "", "/pricing?plan=lite");

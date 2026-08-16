@@ -20,6 +20,7 @@
  */
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
+import Link from "next/link";
 import { useSession } from "next-auth/react";
 import { fullLogout } from "@/lib/auth/logout";
 import { Card } from "@/components/shadcn/card";
@@ -39,6 +40,7 @@ import { useToast } from "@/lib/toast-context";
 import { useTheme } from "@/lib/theme-context";
 import { safeJson } from "@/lib/safe-json";
 import { ACCOUNTS_SURFACE_PATH } from "@/lib/accounts-surface";
+import { PLAN_BILLING_HREF } from "@/lib/plan/refusal-action";
 import {
   User,
   Mail,
@@ -778,30 +780,16 @@ export function CreatorSettingsSections() {
               button's only possible outcome for them was an error toast.
               `hasBillingAccount` is the server's boolean answer to exactly the
               question the route asks. Anyone without one gets the action that
-              DOES work: pick a plan. */}
+              DOES work: pick a plan. Paying customers go to `/billing` — the
+              in-app page that already opens the portal for money-down. */}
           {profile?.hasBillingAccount ? (
-            <Button
-              variant="secondary"
-              size="sm"
-              onClick={async () => {
-                try {
-                  const res = await fetch("/api/stripe/portal", {
-                    method: "POST",
-                  });
-                  const data = await res.json();
-                  if (data.url) {
-                    window.open(data.url, "_blank");
-                  } else {
-                    toast.error(data.error || "Could not open billing portal");
-                  }
-                } catch (err) {
-                  console.error("[Settings] Billing portal error:", err);
-                  toast.error("Could not open billing portal");
-                }
-              }}
+            <Link
+              href={PLAN_BILLING_HREF}
+              data-testid="settings-manage-billing"
+              className="inline-flex h-8 items-center justify-center whitespace-nowrap px-3 text-control font-medium glass-button text-themed hover:text-themed [@media(pointer:coarse)]:min-h-11"
             >
               Manage subscription
-            </Button>
+            </Link>
           ) : (
             <Button
               variant="primary"
