@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
 import {
+  attachMediaToRoadmap,
   buildCreatorOnboardingRoadmap,
   isNavUnlocked,
   isStepComplete,
@@ -7,6 +8,7 @@ import {
   navLockStep,
   requiresDriveForPlan,
   type CreatorOnboardingStep,
+  type CreatorStepMedia,
 } from "@/lib/creator/onboarding-roadmap-shared";
 import { ACCOUNTS_SURFACE_PATH } from "@/lib/accounts-surface";
 
@@ -796,5 +798,97 @@ describe("navLockStep — the one reader of NAV_RULES", () => {
       },
     ];
     expect(navLockStep(ACCOUNTS_SURFACE_PATH, onlyPartnerCall)?.id).toBe("partner-call");
+  });
+});
+
+describe("attachMediaToRoadmap — presentation only, never a completion signal", () => {
+  const media: CreatorStepMedia = {
+    lessonId: "lesson-1",
+    title: "How to connect Instagram",
+    videoUrl: "https://signed.example/web.mp4",
+    durationSec: 154,
+    pdfUrl: null,
+    textContent: null,
+    links: [],
+    resources: [],
+  };
+
+  it("returns the same object when nothing is attached", () => {
+    const roadmap = buildCreatorOnboardingRoadmap(base, "PRO");
+    expect(attachMediaToRoadmap(roadmap, new Map())).toBe(roadmap);
+  });
+
+  it("hangs material on the matching step AND re-points nextStep at that same object", () => {
+    const roadmap = buildCreatorOnboardingRoadmap(
+      { ...base, campaignCount: 1, accountCount: 0 },
+      "PRO",
+    );
+    expect(roadmap.nextStep?.id).toBe("accounts");
+
+    const merged = attachMediaToRoadmap(roadmap, new Map([["accounts", media]]));
+    const accounts = merged.steps.find((s) => s.id === "accounts");
+    expect(accounts?.media).toEqual(media);
+    expect(merged.nextStep?.media).toEqual(media);
+    expect(merged.nextStep).toBe(accounts);
+    expect(merged.pct).toBe(roadmap.pct);
+    expect(merged.nextStep?.id).toBe("accounts");
+    expect(merged.done).toBe(roadmap.done);
+  });
+
+  it("a step with no matching media is unchanged, including nextStep", () => {
+    const roadmap = buildCreatorOnboardingRoadmap(
+      { ...base, campaignCount: 1, accountCount: 0 },
+      "PRO",
+    );
+    const merged = attachMediaToRoadmap(roadmap, new Map([["publish", media]]));
+    expect(merged.steps.find((s) => s.id === "accounts")?.media).toBeUndefined();
+    expect(merged.nextStep?.media).toBeUndefined();
+    expect(merged.steps.find((s) => s.id === "publish")?.media).toEqual(media);
+  });
+});
+
+describe("attachMediaToRoadmap — presentation only, never a completion signal", () => {
+  const media: CreatorStepMedia = {
+    lessonId: "lesson-1",
+    title: "How to connect Instagram",
+    videoUrl: "https://signed.example/web.mp4",
+    durationSec: 154,
+    pdfUrl: null,
+    textContent: null,
+    links: [],
+    resources: [],
+  };
+
+  it("returns the same object when nothing is attached", () => {
+    const roadmap = buildCreatorOnboardingRoadmap(base, "PRO");
+    expect(attachMediaToRoadmap(roadmap, new Map())).toBe(roadmap);
+  });
+
+  it("hangs material on the matching step AND re-points nextStep at that same object", () => {
+    const roadmap = buildCreatorOnboardingRoadmap(
+      { ...base, campaignCount: 1, accountCount: 0 },
+      "PRO",
+    );
+    expect(roadmap.nextStep?.id).toBe("accounts");
+
+    const merged = attachMediaToRoadmap(roadmap, new Map([["accounts", media]]));
+    const accounts = merged.steps.find((s) => s.id === "accounts");
+    expect(accounts?.media).toEqual(media);
+    expect(merged.nextStep?.media).toEqual(media);
+    expect(merged.nextStep).toBe(accounts);
+    expect(merged.pct).toBe(roadmap.pct);
+    expect(merged.nextStep?.id).toBe("accounts");
+    expect(merged.done).toBe(roadmap.done);
+  });
+
+  it("a step with no matching media is unchanged, including nextStep", () => {
+    const roadmap = buildCreatorOnboardingRoadmap(
+      { ...base, campaignCount: 1, accountCount: 0 },
+      "PRO",
+    );
+    const merged = attachMediaToRoadmap(roadmap, new Map([["publish", media]]));
+    expect(merged.steps.find((s) => s.id === "accounts")?.media).toBeUndefined();
+    expect(merged.nextStep?.media).toBeUndefined();
+    expect(merged.steps.find((s) => s.id === "publish")?.media).toEqual(media);
   });
 });

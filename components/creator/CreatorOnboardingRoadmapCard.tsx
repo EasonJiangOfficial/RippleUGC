@@ -4,6 +4,7 @@ import Link from "next/link";
 import { Map, ArrowRight, CheckCircle2, Circle } from "lucide-react";
 import { RoadmapJourneyTrack } from "@/components/community/RoadmapJourneyTrack";
 import { DiscordJoinValuePanel } from "@/components/discord/DiscordJoinValuePanel";
+import { CreatorStepMediaBlock } from "./CreatorStepMediaBlock";
 import { useCreatorOnboardingRoadmap } from "./useCreatorOnboardingRoadmap";
 import { withSpotlight } from "@/lib/spotlight";
 import type {
@@ -180,6 +181,7 @@ export function CreatorOnboardingRoadmapCard({
                 {!step.completed && !compact && (
                   <p className="text-xs text-themed-muted">{step.description}</p>
                 )}
+                {!compact && step.media && <CreatorStepMediaBlock media={step.media} />}
               </div>
               {/* ⛔ TOMBSTONE: this briefly gave an `optional` step its own
                   permanent "Join" link, because a permanently-optional step is

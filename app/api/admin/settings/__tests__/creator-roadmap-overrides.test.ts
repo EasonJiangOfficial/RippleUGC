@@ -380,4 +380,17 @@ describe("the server sanitises the blob, not the browser", () => {
     );
     expect(upsert.mock.calls[0][0].update.creatorRoadmapOverrides).toEqual({});
   });
+
+  it("persists a step whose ONLY override is attached material", async () => {
+    asAdmin();
+    await PATCH(
+      patchReq({
+        creatorRoadmapOverrides: { steps: { accounts: { lessonId: "clx123abc" } } },
+        creatorRoadmapOverridesBaseline: {},
+      }),
+    );
+    expect(upsert.mock.calls[0][0].update.creatorRoadmapOverrides).toEqual({
+      steps: { accounts: { lessonId: "clx123abc" } },
+    });
+  });
 });
