@@ -710,6 +710,29 @@ async function attachRippleUser(rowId: string, discordUserId: string): Promise<v
  */
 export const MAX_OVERWRITE_REPAIRS_PER_TICK = 5;
 
+/**
+ * ⛔ E-2 FIX. The rotation cursor used to be `orderBy: { updatedAt: "asc" }`
+ * (equivalently `lastSeenAt`, which drives it via `@updatedAt`) — and
+ * `provisionMemberChannels` upserts EVERY present member before this repair
+ * step ever runs, bumping every row's `updatedAt` on every tick. The
+ * ordering therefore collapsed to whatever tiebreak the DB uses among
+ * simultaneous timestamps (stable — member-listing/snowflake order), so
+ * `take: 5` returned the SAME 5 rows forever: not a rotation, a permanent
+ * partial repair. Removing a staff role left ~295 of 300 creators with
+ * permanent read access to private channels while `overwriteRepairs: 5`
+ * reported a healthy-looking sweep.
+ *
+ * The fix: rotate over a STABLE ordering (`id asc` — a cuid, never touched
+ * by the member upsert) using a window computed purely from the CLOCK. No
+ * per-row write can ever re-pin it, because nothing about the window depends
+ * on any row's own state.
+ *
+ * `REPAIR_ROTATION_TICK_MS` matches the provisioning cron's own cadence
+ * (worker/index.ts, `cron.schedule("*\/10 * * * *", ...)` →
+ * discord-member-provision), so a fresh window opens on every tick.
+ */
+export const REPAIR_ROTATION_TICK_MS = 10 * 60 * 1000;
+
 export async function repairChannelOverwrites(
   config: DiscordProvisioningConfig,
   limit: number = MAX_OVERWRITE_REPAIRS_PER_TICK,
@@ -717,19 +740,41 @@ export async function repairChannelOverwrites(
 ): Promise<{ repaired: number; failure?: DiscordFailure }> {
   if (limit <= 0) return { repaired: 0 };
 
+  const where = { guildId: config.guildId, provisionedAt: { not: null } };
+  const select = {
+    id: true,
+    discordUserId: true,
+    supportChannelId: true,
+    editingChannelId: true,
+  } as const;
   let rows: Array<{ id: string; discordUserId: string; supportChannelId: string | null; editingChannelId: string | null }>;
   try {
+    const total = await prisma.discordMemberProvision.count({ where });
+    if (total === 0) return { repaired: 0 };
+
+    const tick = Math.floor(now.getTime() / REPAIR_ROTATION_TICK_MS);
+    const skip = (tick * limit) % total;
+
     rows = (await prisma.discordMemberProvision.findMany({
-      where: { guildId: config.guildId, provisionedAt: { not: null } },
-      orderBy: { updatedAt: "asc" },
+      where,
+      orderBy: { id: "asc" },
+      skip,
       take: limit,
-      select: {
-        id: true,
-        discordUserId: true,
-        supportChannelId: true,
-        editingChannelId: true,
-      },
+      select,
     })) as typeof rows;
+
+    // The window can run past the end of the stable ordering — wrap around
+    // to the front rather than under-filling the tick.
+    if (rows.length < limit) {
+      const wrapped = (await prisma.discordMemberProvision.findMany({
+        where,
+        orderBy: { id: "asc" },
+        take: limit - rows.length,
+        select,
+      })) as typeof rows;
+      const already = new Set(rows.map((r) => r.id));
+      rows = [...rows, ...wrapped.filter((r) => !already.has(r.id))];
+    }
   } catch {
     // A bookkeeping read failing must not fail the sweep.
     return { repaired: 0 };
@@ -748,32 +793,18 @@ export async function repairChannelOverwrites(
       if (!channelId) continue;
       const res = await replaceChannelOverwrites(config.botToken, channelId, desired);
       if (!res.ok) {
-        // Rotate the row anyway so ONE unrepairable channel (deleted in
-        // Discord, or above the bot in the hierarchy) cannot pin the cursor and
-        // starve every other channel forever. That is the unbounded-retry shape
-        // this whole review is about.
-        await touchRow(row.id, now);
+        // Stop the tick on a real failure (unchanged behavior) — but nothing
+        // needs to be "rotated past" any more: the NEXT tick's window is
+        // purely time-derived, so one unrepairable channel (deleted in
+        // Discord, or above the bot in the hierarchy) can never pin the
+        // cursor or starve every other row the way a per-row cursor could.
         return { repaired, failure: res.failure };
       }
       repaired++;
     }
-    await touchRow(row.id, now);
   }
 
   return { repaired };
-}
-
-/** Move a row to the back of the repair rotation. `updatedAt` is @updatedAt,
- *  so any write advances it; `lastSeenAt` is the cheapest honest one to set. */
-async function touchRow(rowId: string, now: Date): Promise<void> {
-  try {
-    await prisma.discordMemberProvision.update({
-      where: { id: rowId },
-      data: { lastSeenAt: now },
-    });
-  } catch {
-    // If this fails the row simply gets retried next tick — bounded either way.
-  }
 }
 
 /**
