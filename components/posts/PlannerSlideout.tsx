@@ -532,18 +532,26 @@ export function PlannerSlideout({
   const sessionUserId =
     (sessionData?.user as { id?: string } | undefined)?.id ?? null;
 
-  // ─── Pro FEATURE check (reference-video / inspiration picker) ─────────────
-  // ⚠️ 2026-08-14 — `proFeaturesAvailable`, NOT `isPro || trial.isTrialing`.
-  // The reference-video picker is Pro-gated server-side via requireProUser →
-  // isProTierFeatureEligible (lib/plan-entitlement.ts), which excludes a
-  // trial-funded account (not one of the trial's three capabilities). The old
-  // `isPro || trial.isTrialing` OR treated any active trial as Pro and left
-  // this section ungreyed for a control the server would then 403.
-  const [isPro, setIsPro] = useState(false);
+  // ─── SOFTWARE-feature check (reference-video / inspiration picker) ────────
+  // ⚠️ 2026-08-14 — a SERVER-COMPUTED field, never `isPro || trial.isTrialing`.
+  // That OR treated any active trial as Pro and left this section ungreyed for
+  // a control the server would then 403.
+  //
+  // ⚠️ 2026-08-15 — `softwareFeaturesAvailable`, NOT `proFeaturesAvailable`.
+  // The reference-video picker reads the inspiration library, which is now a
+  // feature of every SOLD tier including LITE (owner: "give LITE everything
+  // except boosted"); its routes moved to `requireSoftwareFeatureUser` in the
+  // same commit. Reading the PRO field here would grey the picker out for a
+  // paying LITE creator the server would happily serve — the mirror image of
+  // the 2026-08-14 bug, and just as invisible.
+  //
+  // The trial exclusion is UNCHANGED: `isSoftwareFeatureEligible` refuses a
+  // trial-funded account exactly as `isProTierFeatureEligible` does.
+  const [softwareFeatures, setSoftwareFeatures] = useState(false);
   useEffect(() => {
     fetch("/api/user/plan")
       .then((r) => (r.ok ? r.json() : null))
-      .then((d) => setIsPro(Boolean(d?.proFeaturesAvailable)))
+      .then((d) => setSoftwareFeatures(Boolean(d?.softwareFeaturesAvailable)))
       .catch(() => {});
   }, []);
 
@@ -2373,7 +2381,13 @@ export function PlannerSlideout({
               ? { postToAccountIds: Array.from(selectedAccounts) }
               : { accountIds: Array.from(selectedAccounts) }),
             campaignId,
-            recordWarmup: isPro && recordWarmup,
+            // `recordWarmup` is a `const false` (see its declaration), so this
+            // has always sent `false`. The conjunction used to read `isPro &&
+            // …`; that identifier was renamed to `softwareFeatures` on
+            // 2026-08-15, and warmup is emphatically NOT a software feature —
+            // so the dead guard is dropped rather than left reading as though
+            // LITE's widened access could switch the phone farm on.
+            recordWarmup,
             runWarmup,
             // A held post ignores postNow server-side (needsLeadTime forces a
             // 5-minute floor); send the honest value so the request matches
@@ -3062,7 +3076,7 @@ export function PlannerSlideout({
                   </span>
                 </span>
               </button>
-              {isPro && (
+              {softwareFeatures && (
                 <button
                   type="button"
                   onClick={() => setReferencePickerOpen(true)}
@@ -3076,10 +3090,10 @@ export function PlannerSlideout({
             <button
               type="button"
               onClick={() => setReferencePickerOpen(true)}
-              disabled={!isPro}
+              disabled={!softwareFeatures}
               className={
                 "flex items-center gap-2 w-full surface-secondary border border-dashed border-themed p-2.5 text-body text-themed-muted transition-colors duration-state ease-state" +
-                (isPro
+                (softwareFeatures
                   ? " hover:text-themed hover:border-[var(--color-primary)]"
                   : " pointer-events-none grayscale opacity-50")
               }
@@ -3976,7 +3990,7 @@ export function PlannerSlideout({
                     </span>
                   </span>
                 </button>
-                {isPro && (
+                {softwareFeatures && (
                   <button
                     type="button"
                     onClick={() => setReferencePickerOpen(true)}
@@ -3990,10 +4004,10 @@ export function PlannerSlideout({
               <button
                 type="button"
                 onClick={() => setReferencePickerOpen(true)}
-                disabled={!isPro}
+                disabled={!softwareFeatures}
                 className={
                   "flex items-center gap-2 w-full surface-secondary border border-dashed border-themed p-2.5 text-body text-themed-muted transition-colors duration-state ease-state" +
-                  (isPro
+                  (softwareFeatures
                     ? " hover:text-themed hover:border-[var(--color-primary)]"
                     : " pointer-events-none grayscale opacity-50")
                 }
@@ -4832,17 +4846,23 @@ export function PlannerSlideout({
             toggle + confirm modal removed. Original JSX preserved below for
             recovery; `recordWarmup` is now a const false.)
 
-        <div className={`flex items-center justify-between ${!isPro ? "opacity-50" : ""}`}>
+            ⚠️ IF YOU REVIVE THIS, IT MUST NOT READ `softwareFeatures`. The
+            identifier was renamed with the rest of the file on 2026-08-15, but
+            warmup is the PARTNER'S PHONE FARM — credit-metered, PRO+, the one
+            thing LITE genuinely cannot have. Fetch `proFeaturesAvailable` for
+            it, or restoring this block hands the premium rail to LITE.)
+
+        <div className={`flex items-center justify-between ${!softwareFeatures ? "opacity-50" : ""}`}>
           <div>
-            <p className="text-sm font-medium text-themed">Record Warmup {!isPro && <span className="text-[10px] text-themed-dim ml-1">(Pro)</span>}</p>
+            <p className="text-sm font-medium text-themed">Record Warmup {!softwareFeatures && <span className="text-[10px] text-themed-dim ml-1">(Pro)</span>}</p>
             <p className="text-[10px] text-themed-dim mt-0.5">
               Only recommended for testing. Do not use regularly.
             </p>
           </div>
           <Toggle
-            checked={recordWarmup && isPro}
+            checked={recordWarmup && softwareFeatures}
             onChange={(next) => {
-              if (!isPro) return;
+              if (!softwareFeatures) return;
               if (next) {
                 setShowRecordConfirm(true);
               } else {
@@ -4851,7 +4871,7 @@ export function PlannerSlideout({
             }}
             ariaLabel="Record warmup session"
             tone="emerald"
-            disabled={!isPro}
+            disabled={!softwareFeatures}
           />
         </div>
 

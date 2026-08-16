@@ -300,7 +300,17 @@ function campaignLabel(count: number): string {
  * decision from eroding one surface at a time.
  */
 export const PLAN_CARD_TAGLINES: Record<SoldTier, string> = {
-  lite: "Auto-posting essentials. No credits, no inspiration tools.",
+  // ⬅️ REWRITTEN 2026-08-15. It read "Auto-posting essentials. No credits, no
+  // inspiration tools." — and the second half is now flatly false: LITE HAS the
+  // inspiration library, the research agent, Drive batch import, AI Video
+  // Feedback and daily view refreshes (owner: "give LITE everything except
+  // boosted"). Leaving it would have undersold the tier by naming, as its
+  // defining absence, the exact feature the owner named when unlocking it.
+  //
+  // What is genuinely absent is stated instead, and it is the SAME pair the Pro
+  // card sells: boosted campaigns, and the credits that buy editing + premium
+  // posting. Both halves are checked against PLAN_FEATURES.
+  lite: "Every feature. No credits, no boosted campaigns.",
   // ⚠️ NEITHER TAGLINE MAY NAME A PRO-GATED FEATURE AS MAX'S DIFFERENTIATOR.
   // MAX's used to read "Maximum reach & the AI research agent", which PRO has
   // had since 2026-08. That constraint stands.
@@ -312,7 +322,11 @@ export const PLAN_CARD_TAGLINES: Record<SoldTier, string> = {
   // dominated by Pro plus top-ups at every level of usage". The tagline now
   // names the axis that is NOT purchasable at any price: API posting headroom,
   // which has no credit price at all (`POST` is absent from rate-table v2).
-  pro: "Every feature, plus the credits to run the phone-farm rail.",
+  // ⬅️ REWRITTEN 2026-08-15 for the same reason from the other side. "Every
+  // feature" stopped being PRO's differentiator the moment LITE got every
+  // feature too; what PRO actually adds over LITE is the two things credits and
+  // boosting buy. Naming them is also the honest answer to "why upgrade".
+  pro: "Boosted campaigns, plus the credits for editing & premium posting.",
   max: "The API-posting ceiling money can't buy on Pro: 100 a day.",
 };
 
@@ -328,8 +342,8 @@ export const PLAN_CARD_TAGLINES: Record<SoldTier, string> = {
  * top-ups" story back to the customer.
  *
  * The research-agent constraint that produced the duplication is UNCHANGED and
- * still respected: it is a PRO feature, so neither card may use it as MAX's
- * differentiator. It is simply no longer the third bullet on both — PRO's third
+ * has only got STRICTER: as of 2026-08-15 it is a LITE feature, so neither the
+ * PRO nor the MAX card may use it as a differentiator over anything. It is simply no longer the third bullet on both — PRO's third
  * bullet is now its credit allotment (a real PRO advantage over LITE, and never
  * previously stated on any card) and MAX's is the non-purchasable one.
  */
@@ -337,7 +351,11 @@ export const PLAN_CARD_HIGHLIGHTS: Record<SoldTier, readonly string[]> = {
   lite: [
     campaignLabel(PLAN_LIMITS.lite.campaigns),
     `${PLAN_LIMITS.lite.postsPerDay} posts / day`,
-    "Manual upload only",
+    // ⬅️ WAS "Manual upload only" (2026-08-15). That bullet existed to say
+    // "no Drive batch import", which LITE now has — so it was the card
+    // actively denying a feature the tier ships with. Replaced by the thing
+    // the owner unlocked by name, which is also LITE's strongest bullet.
+    "Inspiration library & research agent",
   ],
   pro: [
     campaignLabel(PLAN_LIMITS.pro.campaigns),
@@ -363,13 +381,20 @@ export const PLAN_CARD_HIGHLIGHTS: Record<SoldTier, readonly string[]> = {
  * Either way these bullets follow the table automatically; do not hand-write
  * them.
  *
- * LITE deliberately does NOT list view refreshes (its cap is 0) or any
- * Pro-gated feature: spec Q8 keeps LITE on the old Post-for-Me quota path and
- * OUTSIDE `PRO_TIER_PLANS`, so Drive batch import and the inspiration scraper
- * are genuinely unavailable to it. They appear in
- * {@link PLAN_LANDING_NOT_INCLUDED_LITE} instead.
+ * ⬅️ 2026-08-15: this paragraph used to say LITE "deliberately does NOT list
+ * view refreshes (its cap is 0) or any Pro-gated feature". Both clauses are
+ * gone. LITE's refresh cap is a real number and the software features moved to
+ * `SOFTWARE_FEATURE_PLANS`, so its bullets now list them. What LITE still does
+ * NOT get — boosted campaigns and credits — is in
+ * {@link PLAN_LANDING_NOT_INCLUDED_LITE}.
  */
 export const PLAN_LANDING_INCLUDED: Record<SoldTier, readonly string[]> = {
+  // ⬅️ REBUILT 2026-08-15. LITE's list used to be four bullets that stopped at
+  // "Manual video upload", because everything else was Pro-gated. Five of those
+  // gates moved to `SOFTWARE_FEATURE_PLANS` in the same commit, so the bullets
+  // follow. Every entry below is checked against a `lite: true` (or a real
+  // number) row in PLAN_FEATURES — that agreement is what
+  // lib/__tests__/lite-matrix-matches-gates.test.ts pins.
   lite: [
     `${PLAN_LIMITS.lite.postsPerDay} video uploads per day`,
     campaignLabel(PLAN_LIMITS.lite.campaigns),
@@ -378,7 +403,10 @@ export const PLAN_LANDING_INCLUDED: Record<SoldTier, readonly string[]> = {
     // its vertically-centred check mark floating beside the middle line and
     // made the Lite card's bullet list read as ragged next to Pro's one-liners.
     "Auto-post to Instagram, TikTok, YouTube & Facebook",
-    "Manual video upload",
+    `${PLAN_LIMITS.lite.refreshesPerDay} view refresh per day`,
+    "Google Drive batch import",
+    "Video inspiration scraper",
+    "AI research agent",
   ],
   // ⚠️ PRO's and MAX's FEATURE bullets are now identical, and the ONLY
   // differences between these two lists are the three derived NUMBERS
@@ -441,15 +469,27 @@ export { PLAN_RAILS_SUMMARY };
 /**
  * Features explicitly absent on LITE (landing card footer).
  *
- * Renamed from `PLAN_LANDING_NOT_INCLUDED_FREE`: the card it renders is now
- * the LITE card, because the Free card was removed from the pricing surfaces
- * entirely. "Daily view refreshes" is new to the list and is not a regression —
- * `PLAN_LIMITS.lite.refreshesPerDay` is 0 and both refresh entry points enforce
- * that, so omitting it was the dishonest option.
+ * ⬅️ EMPTIED OF SOFTWARE AND REFILLED WITH THE TWO REAL EXCLUSIONS
+ * (2026-08-15). All four previous entries — daily view refreshes, Drive batch
+ * import, the inspiration scraper and the research agent — are now INCLUDED on
+ * LITE (owner: "give LITE everything except boosted"), and a "not included"
+ * footer listing four features the tier ships with is the worst kind of lie a
+ * pricing page can tell: it argues the customer out of the product.
+ *
+ * What replaces them is the honest reason to upgrade, and it is exactly two
+ * things:
+ *   · BOOSTED CAMPAIGNS — the owner's explicit exclusion. A person warms the
+ *     accounts up and posts by hand; LITE has no premium rail at all
+ *     (lib/plan/publish-routing.ts).
+ *   · CREDITS — LITE is OUTSIDE the credit system, not on a zero balance
+ *     (lib/credits/plans.ts). Editing (4 credits) and premium posting (0.5 per
+ *     platform) are unreachable in consequence.
+ *
+ * Both are stated as the CAPABILITY the buyer misses, not as an internal
+ * mechanism, because "you have no credit balance" means nothing to someone who
+ * has never bought a credit.
  */
 export const PLAN_LANDING_NOT_INCLUDED_LITE = [
-  "Daily view refreshes",
-  "Google Drive batch import",
-  "Video inspiration scraper",
-  "Research agent",
+  "Boosted campaigns (warmed up & posted for you)",
+  "Credits for editing & premium posting",
 ] as const;

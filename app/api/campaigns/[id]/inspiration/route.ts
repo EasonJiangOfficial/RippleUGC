@@ -3,7 +3,7 @@
  * POST /api/campaigns/[id]/inspiration — add a new inspiration source (scrapes immediately)
  */
 import { NextRequest, NextResponse } from "next/server";
-import { requireProUser } from "@/lib/plan";
+import { requireSoftwareFeatureUser } from "@/lib/plan";
 import {
   resolveActingUserId,
   impersonationCookiePresent,
@@ -84,7 +84,7 @@ export async function GET(_req: NextRequest, { params }: Params) {
 async function postHandler(req: NextRequest, { params }: Params) {
   // Pro feature — gate on EFFECTIVE plan (effectivePlan returns FREE for a
   // lapsed/undecided trial, so this no longer leaks to expired-trial MAX rows).
-  const { userId, error } = await requireProUser();
+  const { userId, error } = await requireSoftwareFeatureUser();
   if (error) return error;
 
   // Spend guardrail: adding/re-adding a source enqueues a RapidAPI scrape

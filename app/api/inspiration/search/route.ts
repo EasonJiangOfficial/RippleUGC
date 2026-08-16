@@ -9,7 +9,7 @@
  */
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
-import { requireProUser } from "@/lib/plan";
+import { requireSoftwareFeatureUser } from "@/lib/plan";
 import { searchTrendVideos, MissingOpenAIKeyError } from "@/lib/inspiration/search";
 
 const searchSchema = z.object({
@@ -21,7 +21,7 @@ const searchSchema = z.object({
 });
 
 export async function POST(req: NextRequest) {
-  const { error } = await requireProUser();
+  const { error } = await requireSoftwareFeatureUser();
   if (error) return error;
 
   let body: unknown;

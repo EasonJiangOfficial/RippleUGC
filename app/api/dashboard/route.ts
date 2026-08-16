@@ -42,6 +42,7 @@ import { prisma } from "@/lib/prisma";
 import {
   effectivePlan,
   EFFECTIVE_PLAN_SELECT,
+  PLAN_LIMITS,
   type EffectivePlanUser,
 } from "@/lib/plan";
 import { resolveActingUserId } from "@/lib/community";
@@ -559,7 +560,16 @@ export async function GET(_req: NextRequest) {
       ? siteSettings.maxMaxRefreshes
       : plan === "PRO"
         ? siteSettings.maxProRefreshes
-        : 0; // Free: refresh is a paid feature → 0 so canRefresh=false (button grays out, POST 429s)
+        : // ⬅️ 2026-08-15 — LITE is a PAID tier, so refresh is no longer 0 for
+          // it (owner: "give LITE everything except boosted"). From the marketed
+          // constant, not SiteSettings — there is no `maxLiteRefreshes` column,
+          // so `PLAN_LIMITS.LITE.refreshesPerDay` is both the marketed and the
+          // enforced number and the two cannot drift. Mirrored EXACTLY in the
+          // POST handler below and in /api/campaigns/[id]/refresh-views; all
+          // three must agree or the button and the 429 disagree.
+          plan === "LITE"
+          ? PLAN_LIMITS.LITE.refreshesPerDay
+          : 0; // FREE: a paid feature → 0 so canRefresh=false (button grays out, POST 429s)
   const isToday =
     user?.dashboardRefreshDate &&
     isSameUtcDay(user.dashboardRefreshDate, new Date());
@@ -798,7 +808,10 @@ export async function POST(_req: NextRequest) {
       ? settings.maxMaxRefreshes
       : plan === "PRO"
         ? settings.maxProRefreshes
-        : 0; // Free: refresh is a paid feature (gated; mirrors the GET handler)
+        : // See the GET handler above — same constant, same reason.
+          plan === "LITE"
+          ? PLAN_LIMITS.LITE.refreshesPerDay
+          : 0; // FREE: a paid feature (gated; mirrors the GET handler)
   // Capture `now` ONCE — the same instant drives both the UTC-day comparison
   // and the row stamp. Re-evaluating `new Date()` in two places can land on
   // opposite sides of 00:00 UTC, which would increment today's count but

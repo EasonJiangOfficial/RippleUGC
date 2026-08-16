@@ -13,9 +13,15 @@
  *
  * ═══ WHAT IS PINNED ════════════════════════════════════════════════════════
  * That the SHARED renderer turns an action into a real anchor, and that the
- * composer's assets step — which REPLACES the whole step while it refuses, so
- * a missing exit there is a hard stop — now carries one on both entitlement
- * branches, not only on the credit branch.
+ * composer's assets step carries one on both entitlement branches, not only on
+ * the credit branch.
+ *
+ * ⚠️ The refusal used to REPLACE the whole step (the toggle and the uploader
+ * were gone while it rendered), which is why a missing exit there was a hard
+ * stop. Since 2026-08-15 the toggle stays on screen, disabled — see
+ * components/posts/composer/__tests__/lite-editing-greyed-out.test.tsx. The exit
+ * asserted below matters just as much: the panel is still the only thing on the
+ * step that can send a creator anywhere.
  */
 import { describe, it, expect, vi, afterEach } from "vitest";
 import { render, screen, cleanup } from "@testing-library/react";
@@ -77,7 +83,7 @@ describe("PlanRefusalNotice renders a REAL route, not a sentence", () => {
   });
 });
 
-// ─── The composer's assets step: the step ITSELF is replaced while refusing ──
+// ─── The composer's assets step: the refusal panel, and the exit it carries ──
 
 const GATE: EditRequestGateDto = {
   plan: "PRO",

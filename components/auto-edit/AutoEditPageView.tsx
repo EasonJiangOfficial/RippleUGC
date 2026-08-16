@@ -44,12 +44,19 @@
  * `POST /api/editing/requests` / `POST /api/posts/batch-plan` machinery the
  * composer and slideout already use.
  *
- * ═══ LITE IS ABSENT, NOT REFUSED ════════════════════════════════════════════
- * `isEditingSurfaceHiddenForPlan` (lib/editor/editing-surface.ts) — LITE holds
- * zero credits and is outside the credit system entirely; the only path back
- * to editing is a plan change, which happens on the pricing surfaces. Mirrors
- * `PostEditRequestSection`'s own guard exactly, off the same server-resolved
- * EFFECTIVE plan.
+ * ═══ LITE IS REFUSED, NOT ABSENT (owner, 2026-08-15) ════════════════════════
+ * *"make sure lite auto-editing in any of the flows is greyed out and shows that
+ * they need to upgrade and allows them to skip it"*.
+ *
+ * ⚠️ SUPERSEDES the 2026-08-08 rule, kept here because it is what the code did:
+ *
+ *   > "LITE IS ABSENT, NOT REFUSED. `isEditingSurfaceHiddenForPlan` — LITE holds
+ *   > zero credits and is outside the credit system entirely; the only path back
+ *   > to editing is a plan change, which happens on the pricing surfaces."
+ *
+ * LITE now gets the SAME `auto-edit-plan-gate` refusal as FREE and a lapsed
+ * trial: the reason in plain words (an edit costs credits, this plan has none)
+ * and a "See plans" link. One refusal, every ineligible tier.
  */
 import { useCallback, useEffect, useState } from "react";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
@@ -69,7 +76,6 @@ import {
   ISSUE_REASON_OTHER,
 } from "@/lib/editor/issue-reasons";
 import { useImpersonationStatus } from "@/lib/community/use-impersonation";
-import { isEditingSurfaceHiddenForPlan } from "@/lib/editor/editing-surface";
 import type {
   CampaignDto,
   CreatorRequestDto,
@@ -280,19 +286,13 @@ export function AutoEditPageView({
     );
   }
 
-  // ⛳ LITE HAS NO SURFACE HERE AT ALL — same rule, same predicate,
-  // `PostEditRequestSection` applies inside the slideout. Keyed off the
-  // server-resolved EFFECTIVE plan.
-  if (gate && isEditingSurfaceHiddenForPlan(gate.plan)) {
-    return (
-      <div className="mx-auto max-w-2xl px-4 py-16 text-center" data-testid="auto-edit-lite-absent">
-        <p className="text-sm text-themed-muted">
-          This page isn&apos;t part of your plan.
-        </p>
-      </div>
-    );
-  }
-
+  // ⛳ ONE REFUSAL FOR EVERY INELIGIBLE TIER, LITE INCLUDED.
+  //
+  // A LITE-ONLY plate used to sit above this ("This page isn't part of your
+  // plan.") behind `isEditingSurfaceHiddenForPlan`. It is GONE. The owner's
+  // 2026-08-15 ruling is that LITE sees the feature, the reason and the way to
+  // get it — never a blank no — and that predicate now answers false for every
+  // plan (lib/editor/editing-surface.ts), so the branch was also dead code.
   if (gate && !gate.planEligible) {
     return (
       <div className="mx-auto max-w-2xl px-4 py-16">
@@ -301,8 +301,10 @@ export function AutoEditPageView({
           data-testid="auto-edit-plan-gate"
         >
           <p className="text-sm text-themed leading-relaxed">
-            Editor requests are on Pro and Max. Send your raw footage to
-            Ripple&apos;s editors and the finished cuts land here.
+            Editor requests are on Pro and Max. Having an editor cut a video
+            costs {gate.requiredCredits} credits, and your plan doesn&apos;t
+            include credits — so nothing can be sent from here yet. Planning and
+            posting your own videos carries on as normal.
           </p>
           <a
             href="/pricing"

@@ -6,7 +6,7 @@
  */
 import { NextRequest, NextResponse } from "next/server";
 import { requireSession } from "@/lib/session";
-import { requireProUser } from "@/lib/plan";
+import { requireSoftwareFeatureUser } from "@/lib/plan";
 import { resolveActingUserId } from "@/lib/community";
 import {
   sessionControlsCampaign,
@@ -276,7 +276,7 @@ export async function POST(
   // The UI greys this section out for Free users; this is the real server gate.
   // GET (read config) + DELETE (stop watching) stay session-only so a
   // downgraded user can still inspect and remove an existing watch folder.
-  const { userId, error } = await requireProUser();
+  const { userId, error } = await requireSoftwareFeatureUser();
   if (error) return error;
 
   const { id } = await params;
@@ -621,7 +621,7 @@ export async function PATCH(
   // Pro-only Drive auto-import config — same gate as POST. Pro-check runs
   // before body parse / mutation. DELETE stays session-only so a downgraded
   // user can still tear the folder down.
-  const { userId, error } = await requireProUser();
+  const { userId, error } = await requireSoftwareFeatureUser();
   if (error) {
     // The plan gate builds its own response (403 "This is a Pro feature." /
     // 401 / 404 "User not found"), so there is nothing to merge a code into —
