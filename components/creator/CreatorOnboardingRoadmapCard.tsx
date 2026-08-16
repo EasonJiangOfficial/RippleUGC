@@ -6,7 +6,11 @@ import { RoadmapJourneyTrack } from "@/components/community/RoadmapJourneyTrack"
 import { DiscordJoinValuePanel } from "@/components/discord/DiscordJoinValuePanel";
 import { useCreatorOnboardingRoadmap } from "./useCreatorOnboardingRoadmap";
 import { withSpotlight } from "@/lib/spotlight";
-import type { CreatorOnboardingStep, CreatorOnboardingStepId } from "@/lib/creator/onboarding-roadmap-shared";
+import type {
+  CreatorOnboardingRoadmap,
+  CreatorOnboardingStep,
+  CreatorOnboardingStepId,
+} from "@/lib/creator/onboarding-roadmap-shared";
 
 /**
  * Destination overrides for checklist CTAs that should spotlight a specific
@@ -56,8 +60,17 @@ function ctaHref(step: CreatorOnboardingStep): string {
 export function CreatorOnboardingRoadmapCard({
   compact = false,
   alwaysShow = false,
+  initialRoadmap,
 }: {
   compact?: boolean;
+  /**
+   * A roadmap the HOST already resolved server-side (app/roadmap/page.tsx).
+   * Present ⇒ no client fetch and no loading frame, so the permanent roadmap
+   * page paints its content on the first render and can never show the empty
+   * card that started this whole report. Absent ⇒ the card fetches for itself,
+   * exactly as the two inline placements always have.
+   */
+  initialRoadmap?: CreatorOnboardingRoadmap;
   /**
    * Keep rendering the (completed) checklist in compact mode instead of
    * self-hiding. Default false preserves the original solo-creator behavior:
@@ -70,7 +83,7 @@ export function CreatorOnboardingRoadmapCard({
    */
   alwaysShow?: boolean;
 }) {
-  const { roadmap, loading } = useCreatorOnboardingRoadmap();
+  const { roadmap, loading } = useCreatorOnboardingRoadmap(initialRoadmap);
 
   if (loading || !roadmap) return null;
 
@@ -132,9 +145,27 @@ export function CreatorOnboardingRoadmapCard({
 
       <RoadmapJourneyTrack trail={roadmap.trail} />
 
-      {complete ? (
+      {complete && (
         <p className="mt-4 text-sm font-medium text-[var(--color-success)]">You&apos;re all set: full dashboard unlocked.</p>
-      ) : (
+      )}
+
+      {/* ── WHY A FINISHED CHECKLIST STILL LISTS ITS STEPS (non-compact only) ──
+          `compact` is the dense inline placement (the dashboard / Auto Poster
+          sidebar summary), where a finished checklist has nothing left to say
+          and one line is the right amount of space to spend — unchanged.
+
+          NON-compact is now also the creator's PERMANENT roadmap page
+          (app/roadmap/page.tsx), and a page whose entire body is one green
+          sentence is the same "there is nothing here" the owner reported. The
+          steps stay listed, ticked, so the page is a record of what onboarding
+          was and a place their attached material keeps living, rather than a
+          receipt that deletes the thing it is a receipt for.
+
+          Live surfaces are untouched by this: CreatorWorkspaceHub renders
+          `compact={!focusMode}`, and `focusMode` is `!planDone` — a complete
+          roadmap always has the plan step done, so an inline card that is
+          complete is always compact. */}
+      {(!complete || !compact) && (
         <ul className="mt-4 space-y-2">
           {roadmap.steps.filter((s) => !s.skipped).map((step) => (
             <li

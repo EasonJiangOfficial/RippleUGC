@@ -22,6 +22,7 @@ import {
   isNavUnlocked,
   resolveCreatorNavRules,
   CREATOR_GATEABLE_ROUTES,
+  CREATOR_ROADMAP_PATH,
   CREATOR_UNGATEABLE_PATHS,
   type CreatorOnboardingSignals,
 } from "@/lib/creator/onboarding-roadmap-shared";
@@ -181,6 +182,24 @@ describe("escape hatches can never be gated", () => {
       steps(),
     );
     expect(violations).toEqual([]);
+  });
+
+  /**
+   * The roadmap's own page (2026-08-15). Gating it behind a roadmap step is the
+   * one self-referential lockout: "go finish your checklist" on a page that
+   * refuses to show the checklist. The admin screen never offers it (it is not
+   * in `CREATOR_GATEABLE_ROUTES`), so the door this closes is a hand-written
+   * `navRules` blob — `parseCreatorRoadmapOverrides` accepts any safe-looking
+   * path as a key.
+   */
+  it("the roadmap page can never be gated behind the roadmap", () => {
+    expect(CREATOR_UNGATEABLE_PATHS).toContain(CREATOR_ROADMAP_PATH);
+    const { rules, violations } = resolveCreatorNavRules(
+      { [CREATOR_ROADMAP_PATH]: ["plan"] },
+      steps(),
+    );
+    expect(violations.map((v) => v.reason)).toContain("ungateable");
+    expect(rules[CREATOR_ROADMAP_PATH]).toBeUndefined();
   });
 
   it("settings stays reachable, and it is where two steps send people", () => {

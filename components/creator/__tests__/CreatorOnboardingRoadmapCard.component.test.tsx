@@ -129,6 +129,44 @@ describe("CreatorOnboardingRoadmapCard", () => {
   });
 
   /**
+   * 2026-08-15, the permanent-home fix. Owner: *"The roadmap ... I still don't
+   * see that yet."* His account is fully onboarded, and a finished checklist
+   * rendered exactly one green sentence and nothing else — fine for the dense
+   * inline card, an empty page for /roadmap, which is the whole surface.
+   *
+   * The two cases below are the SAME roadmap and differ only by `compact`, so
+   * they pin the split rather than the outcome: dense summary stays one line,
+   * the page keeps the record.
+   */
+  const completed = {
+    ...roadmap,
+    steps: roadmap.steps.map((s) => ({ ...s, completed: true })),
+    focusMode: false,
+    done: 3,
+    pct: 100,
+    nextStep: null,
+  };
+
+  it("a finished roadmap on the permanent page (non-compact) still lists its steps", () => {
+    mockHook.mockReturnValue({ roadmap: completed, loading: false, reload: vi.fn() });
+    render(<CreatorOnboardingRoadmapCard alwaysShow />);
+
+    expect(screen.getByText("You're all set: full dashboard unlocked.")).toBeInTheDocument();
+    // The record of what was done — not a page whose entire body is one line.
+    expect(screen.getByText("Set up your campaign")).toBeInTheDocument();
+    expect(screen.getByText("Connect your accounts")).toBeInTheDocument();
+    expect(screen.getByText("Publish your first video")).toBeInTheDocument();
+  });
+
+  it("...while the finished INLINE card stays a one-liner", () => {
+    mockHook.mockReturnValue({ roadmap: completed, loading: false, reload: vi.fn() });
+    render(<CreatorOnboardingRoadmapCard compact alwaysShow />);
+
+    expect(screen.getByText("You're all set: full dashboard unlocked.")).toBeInTheDocument();
+    expect(screen.queryByText("Set up your campaign")).toBeNull();
+  });
+
+  /**
    * INVERTED 2026-08-08. This case used to REQUIRE "Connect posting source" to
    * be present (the 2026-07-22 rename of "Connect Google Drive", PR #924). The
    * owner has since dropped Google Drive as an onboarding obligation, so the

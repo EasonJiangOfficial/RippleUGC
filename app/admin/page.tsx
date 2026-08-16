@@ -735,12 +735,32 @@ export default function AdminPage() {
     { id: "editors", label: "Editors", icon: Film },
     // Ripple's own editor-training course. The learner half is /editor/course.
     { id: "editor-course", label: "Editor Course", icon: GraduationCap },
-    // Ripple's own editor onboarding roadmap. The learner half is /editor/roadmap.
-    { id: "editor-roadmap", label: "Editor Roadmap", icon: MapIcon },
+    // ═══ THESE TWO ARE NOT THE SAME THING, AND THE NAMES DO NOT SAY SO ═══════
+    // "Editor Roadmap" and "Creator Roadmap" read almost identically, sit side
+    // by side, and are opposite mechanisms. The owner has landed on the wrong
+    // one, so each carries a `hint` — see `AdminNavItem.hint` for what that is
+    // and why it renders inline rather than as a second line.
+    //
+    // Ripple's own editor onboarding roadmap. The learner half is
+    // /editor/roadmap. A full org-scoped CMS: add, reorder and delete steps,
+    // weeks and linked lessons.
+    {
+      id: "editor-roadmap",
+      label: "Editor Roadmap",
+      icon: MapIcon,
+      hint: "Ripple editors",
+    },
     // The creator half of the same request. Sits beside the editor roadmap
     // because the owner asked for both together; it is a different mechanism
-    // (see AdminCreatorRoadmapTab), not a second copy of the one above.
-    { id: "creator-roadmap", label: "Creator Roadmap", icon: RouteIcon },
+    // (see AdminCreatorRoadmapTab), not a second copy of the one above — a
+    // FIXED, code-owned set of steps whose completion is a live query, so this
+    // tab edits their wording, order and gating and can never add a step.
+    {
+      id: "creator-roadmap",
+      label: "Creator Roadmap",
+      icon: RouteIcon,
+      hint: "Creator onboarding",
+    },
     { id: "editor-resources", label: "Editor Resources", icon: FolderOpen },
     {
       id: "system-health",

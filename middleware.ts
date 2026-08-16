@@ -186,6 +186,11 @@ export async function middleware(req: NextRequest) {
     "/engagement",
     "/finances",
     "/posts",
+    // The creator onboarding roadmap's permanent home (app/roadmap/page.tsx).
+    // NOT the same feature as "/brand/roadmap" or "/community/roadmap", which
+    // are the leader BUILDERS for the org-scoped Roadmap model and are walled
+    // by their own route groups.
+    "/roadmap",
     "/settings",
     "/tools",
     "/video-feedback",

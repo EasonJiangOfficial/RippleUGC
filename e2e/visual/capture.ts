@@ -1400,6 +1400,25 @@ const SURFACES: Surface[] = [
     },
   },
 
+  // ── The creator roadmap's permanent home, /roadmap (2026-08-15) ─────────
+  // Owner: *"The roadmap ... I still don't see that yet."* The checklist had
+  // no route AND deleted itself on completion, so a finished creator — which
+  // his own account is — saw nothing anywhere. BOTH states are captured
+  // because the second one IS the bug: `complete` used to render literally
+  // nothing at all.
+  //
+  // No `settleMs`: this page body takes its roadmap as a PROP (server-resolved
+  // in production, a fixture here), so there is no mount fetch to wait out and
+  // nothing to catch mid-flight.
+  {
+    slug: "creator-roadmap-home-outstanding",
+    path: "/review/harness/creator-roadmap-home?state=outstanding",
+  },
+  {
+    slug: "creator-roadmap-home-complete",
+    path: "/review/harness/creator-roadmap-home?state=complete",
+  },
+
   // ── Onboarding-roadmap "plan" step honest copy ("Open your planner") ────
   // Both load via a client-side stubbed fetch on mount.
   {

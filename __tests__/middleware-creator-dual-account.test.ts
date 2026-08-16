@@ -45,6 +45,8 @@ const CREATOR_PAGE_PREFIXES = [
   "/engagement",
   "/finances",
   "/posts",
+  // The creator roadmap's permanent home — a creator surface like any other.
+  "/roadmap",
   "/settings",
   "/tools",
   "/video-feedback",

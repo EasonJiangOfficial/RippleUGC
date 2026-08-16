@@ -38,6 +38,23 @@ export interface AdminNavItem {
   id: AdminTab;
   label: string;
   icon: LucideIcon;
+  /**
+   * A two-or-three word disambiguator rendered dimmed AFTER the label, for tabs
+   * whose names alone do not say them apart.
+   *
+   * It exists for one real collision: "Editor Roadmap" and "Creator Roadmap"
+   * sit side by side, read almost identically, and are opposite mechanisms —
+   * one is a full org-scoped CMS of weeks, steps and lessons for Ripple's own
+   * editors, the other edits the copy of a fixed, code-owned onboarding
+   * checklist every creator follows. The owner has already gone to the wrong
+   * one.
+   *
+   * INLINE, not a second line, and that is forced: this strip is a
+   * `whitespace-nowrap` horizontal scroller that already overflows at 13 tabs,
+   * so a stacked subtitle would change every tab's height. Pair it with `title`
+   * on the item's own entry when the full sentence is worth a hover.
+   */
+  hint?: string;
   /** Optional small numeric badge (e.g. open debug requests). */
   badge?: number;
   /** Optional accent for the badge (defaults to danger when count > 0). */
@@ -136,6 +153,15 @@ export function AdminNav({ items, activeTab, onSelect }: AdminNavProps) {
             >
               <Icon className="h-4 w-4 shrink-0" aria-hidden />
               <span className="whitespace-nowrap">{item.label}</span>
+              {item.hint && (
+                // Part of the tab's accessible name, deliberately: the hint is
+                // what tells two near-identical tabs apart, so a screen-reader
+                // user needs it as much as a sighted one. Hence a plain span
+                // inside the button, not `aria-hidden` decoration.
+                <span className="whitespace-nowrap font-mono text-micro uppercase text-themed-dim">
+                  {item.hint}
+                </span>
+              )}
               {typeof item.badge === "number" && item.badge > 0 && (
                 <span
                   className={cn(
