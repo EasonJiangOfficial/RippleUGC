@@ -261,7 +261,7 @@ async function candidatePayingUsers(): Promise<
       role: "CREATOR",
       adminRole: { not: "ADMIN" },
       OR: [
-        { plan: { in: ["PRO", "MAX", "ULTRA", "ADMIN"] } },
+        { plan: { in: ["PRO", "MAX", "ADMIN"] } },
         { stripeSubscriptionId: { not: null } },
       ],
     },
