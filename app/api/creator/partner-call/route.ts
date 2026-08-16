@@ -378,14 +378,24 @@ export async function DELETE(req: NextRequest): Promise<NextResponse> {
       data: { partnerCallBookedAt: null },
     });
 
-    // Named undo that matched nothing is not theirs or not there. Unlike
-    // POST there is no "already cleared" fallthrough: we do not filter on
-    // partnerCallBookedAt, so an owned row always matches.
+    // Named undo that matched nothing: 404 only when the campaign is not
+    // theirs. An owned row that did not update (already cleared / race)
+    // falls through to the same 200 payload GET would return.
     if (campaignId && result.count === 0) {
-      return NextResponse.json(
-        { error: "Boosted campaign not found" },
-        { status: 404, headers: { "Cache-Control": "no-store" } },
-      );
+      const exists = await prisma.campaign.count({
+        where: {
+          id: campaignId,
+          userId: userId as string,
+          archivedAt: null,
+          masterCampaignId: null,
+        },
+      });
+      if (exists === 0) {
+        return NextResponse.json(
+          { error: "Boosted campaign not found" },
+          { status: 404, headers: { "Cache-Control": "no-store" } },
+        );
+      }
     }
 
     return NextResponse.json(await loadStatus(userId as string), {

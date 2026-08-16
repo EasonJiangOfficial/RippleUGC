@@ -1,0 +1,160 @@
+/**
+ * Refunds / cancel / delete — money-backwards interactions.
+ *
+ * Un-boost refunds nothing (owner cost is already spent). Cancel / rail-exit
+ * of a boosted *post* refunds that post's PREMIUM_POST charge via
+ * `reconcilePremiumPostCharge`. Campaign delete does not touch the boost
+ * ledger.
+ */
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+const holder = vi.hoisted(() => ({ current: null as unknown }));
+vi.mock("@/lib/prisma", () => ({
+  prisma: new Proxy(
+    {},
+    { get: (_t, prop) => (holder.current as Record<string, unknown>)[prop as string] },
+  ),
+}));
+
+vi.mock("@/lib/notification-service", () => ({
+  createNotification: vi.fn(async () => ({ ok: true, notificationId: "n1" })),
+}));
+
+vi.mock("@/lib/alerts/record", () => ({
+  recordAlert: vi.fn(async () => undefined),
+}));
+
+vi.mock("@/lib/site-settings", () => ({
+  getPartnerCallBookingUrl: async () => null,
+}));
+
+import { createBoostedFakePrisma } from "@/lib/plan/__tests__/fake-boosted-prisma";
+
+const fp = createBoostedFakePrisma();
+holder.current = fp.client;
+
+import { boostCampaign, unboostCampaign } from "@/lib/plan/boosted-campaign-billing";
+import {
+  BOOSTED_CAMPAIGN_CREDITS_PER_MONTH,
+  BOOSTED_CAMPAIGN_REF_TYPE,
+  BOOSTED_CAMPAIGN_REFUND_ON_UNBOOST,
+} from "@/lib/plan/boosted-campaigns";
+import { grantCycleCredits } from "@/lib/credits/cycle";
+import { billingCycleKey } from "@/lib/credits/billing-cycle";
+import { debitCreditsInTx } from "@/lib/credits/debit";
+import { deleteActionFor } from "@/lib/planner/delete-decision";
+import {
+  PREMIUM_POST_CREDITS,
+  reconcilePremiumPostCharge,
+  SCHEDULED_POST_REF_TYPE,
+  scheduledPostChargeKey,
+} from "@/lib/scheduling/hooks";
+
+const ANCHOR_15 = new Date("2025-03-15T09:30:00.000Z");
+const MID_CYCLE = new Date("2026-07-20T03:20:00.000Z");
+
+const balanceOf = async (userId: string) => {
+  const acct = await fp.client.creditAccount.findUnique({ where: { userId } });
+  return acct ? acct.balanceCredits.toNumber() : null;
+};
+
+const entriesOf = (refType: string) =>
+  [...fp.ledgerEntries.values()].filter((e) => e.refType === refType);
+
+async function fundCreator(id: string) {
+  fp.seedUser({ id, plan: "PRO", createdAt: ANCHOR_15 });
+  const user = fp.users.get(id)!;
+  await grantCycleCredits({
+    userId: id,
+    plan: "PRO",
+    cycleKey: billingCycleKey(user, MID_CYCLE),
+  });
+}
+
+beforeEach(() => {
+  fp.reset();
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+describe("un-boost does not give the period back", () => {
+  it("the policy flag is false", () => {
+    expect(BOOSTED_CAMPAIGN_REFUND_ON_UNBOOST).toBe(false);
+  });
+
+  it("unboostCampaign writes no REFUND and leaves the paid extra spent", async () => {
+    await fundCreator("u1");
+    fp.seedCampaign({ id: "c1", userId: "u1" });
+    fp.seedCampaign({ id: "c2", userId: "u1" });
+    await boostCampaign({ userId: "u1", plan: "PRO", campaignId: "c1", now: MID_CYCLE });
+    await boostCampaign({ userId: "u1", plan: "PRO", campaignId: "c2", now: MID_CYCLE });
+    const afterCharge = await balanceOf("u1");
+    expect(entriesOf(BOOSTED_CAMPAIGN_REF_TYPE).some((e) => e.type === "DEBIT")).toBe(true);
+
+    const res = await unboostCampaign({ userId: "u1", campaignId: "c2", now: MID_CYCLE });
+
+    expect(res.ok).toBe(true);
+    expect(await balanceOf("u1")).toBe(afterCharge);
+    expect(entriesOf(BOOSTED_CAMPAIGN_REF_TYPE).some((e) => e.type === "REFUND")).toBe(false);
+    expect(BOOSTED_CAMPAIGN_CREDITS_PER_MONTH).toBe(50);
+  });
+});
+
+describe("cancel / rail-exit of a boosted post refunds that post, not the campaign", () => {
+  it("reconcilePremiumPostCharge(onPremiumRail:false) refunds the post charge", async () => {
+    await fundCreator("u1");
+    const cycleKey = billingCycleKey(fp.users.get("u1")!, MID_CYCLE);
+    const debit = await debitCreditsInTx(fp.tx, {
+      userId: "u1",
+      plan: "PRO",
+      action: "PREMIUM_POST",
+      unitCount: 2,
+      refType: SCHEDULED_POST_REF_TYPE,
+      refId: "post-1",
+      idempotencyKey: scheduledPostChargeKey("post-1"),
+      cycleKey,
+    });
+    expect(debit.ok).toBe(true);
+    const afterDebit = await balanceOf("u1");
+
+    const money = await reconcilePremiumPostCharge({
+      tx: fp.tx,
+      userId: "u1",
+      plan: "PRO",
+      postId: "post-1",
+      targetCount: 0,
+      onPremiumRail: false,
+      origin: "CREATOR_API",
+    });
+
+    expect(money.refunded).toBe(PREMIUM_POST_CREDITS * 2);
+    expect(await balanceOf("u1")).toBe((afterDebit ?? 0) + PREMIUM_POST_CREDITS * 2);
+    expect(entriesOf(SCHEDULED_POST_REF_TYPE).some((e) => e.type === "REFUND")).toBe(true);
+    expect(entriesOf(BOOSTED_CAMPAIGN_REF_TYPE).some((e) => e.type === "REFUND")).toBe(false);
+  });
+});
+
+describe("delete / cancel of a planner row is not a boost refund", () => {
+  it("a scheduled planned row may delete; a posted row is hidden", () => {
+    expect(
+      deleteActionFor({ postId: "p1", status: "SCHEDULED", creativePhase: "PLANNED" }),
+    ).toBe("delete");
+    expect(
+      deleteActionFor({ postId: "p1", status: "PUBLISHED", creativePhase: "POSTED" }),
+    ).toBe("hidden");
+  });
+
+  it("dissolveCampaign never calls refundCredits or unboostCampaign", () => {
+    const src = readFileSync(
+      fileURLToPath(new URL("../../lib/campaign-delete.ts", import.meta.url)),
+      "utf8",
+    );
+    expect(src).not.toMatch(/refundCredits/);
+    expect(src).not.toMatch(/unboostCampaign/);
+    expect(src).toMatch(/export async function dissolveCampaign/);
+  });
+});
