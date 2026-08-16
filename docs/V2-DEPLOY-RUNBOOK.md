@@ -277,20 +277,42 @@ vars on every Railway service that has `housekeeping` in `WORKER_ROLES`, not jus
 
 ### Stripe — credit packs (`/credits`)
 
-| Var | Today | Must become |
-|---|---|---|
-| `STRIPE_CREDIT_PACK_REFILL_PRICE_ID` (25 credits) | Absent everywhere (Vercel + all 3 Railway services checked) | Create |
-| `STRIPE_CREDIT_TOPUP_PRICE_ID` (100 credits, "Starter") | Absent everywhere | Create |
-| `STRIPE_CREDIT_PACK_CREATOR_PRICE_ID` (300 credits) | Absent everywhere | Create |
-| `STRIPE_CREDIT_PACK_STUDIO_PRICE_ID` (750 credits) | Absent everywhere | Create |
+**DONE (2026-08-15) — nothing left here. Do NOT create these again.**
 
-**This is a bigger gap than the old runbook implied.** It's not just missing env vars —
-**verified directly against the Stripe API: zero products with "credit" in the name exist
-in this Stripe account at all**, and no active one-time price matches $25.00/$100.00/
-$300.00/$750.00. The four Stripe **Products and Prices themselves** need to be created
-first (`sellablePacks()` in `lib/credits/packs.ts` only offers a pack once its env var is
-set and non-empty, so a partially-configured launch is safe — it just sells fewer packs —
-but today it's zero of four).
+| Var | Price id | Pack | Amount |
+|---|---|---|---|
+| `STRIPE_CREDIT_PACK_REFILL_PRICE_ID` | `price_1U4rviFDeEerKtlL6P2LDurk` | Refill, 25 credits | $25 |
+| `STRIPE_CREDIT_TOPUP_PRICE_ID` | `price_1U4rvjFDeEerKtlLpdhH82lr` | Starter, 100 credits | $100 |
+| `STRIPE_CREDIT_PACK_CREATOR_PRICE_ID` | `price_1U4rvjFDeEerKtlLQa7CTbjH` | Creator, 300 credits | $300 |
+| `STRIPE_CREDIT_PACK_STUDIO_PRICE_ID` | `price_1U4rvkFDeEerKtlLyC45eivr` | Studio, 750 credits | $750 |
+
+All four Products and Prices were created in **live** Stripe on 2026-08-15 and all four env
+vars are set on **Vercel production**. Read back from the Stripe API and confirmed: correct
+amounts, USD, `active: true`, **one-time** (no `recurring` object — `mode: "payment"` in
+`app/api/credits/topup/route.ts` requires this), and each carries
+`metadata.ripple_pack_id` / `metadata.ripple_credits`.
+
+Created with idempotency keys `ripple-creditpack-{prod,price}-<id>-v1`, so re-running the
+same call returns the same objects instead of duplicating. If you ever need a fifth pack,
+use a NEW key — reusing one of these returns the old object silently.
+
+**Why this was a launch blocker, not a nice-to-have:** `sellablePacks()` in
+`lib/credits/packs.ts` filters `CREDIT_PACKS` to those whose `priceEnvVar` is set. With zero
+set it returned an EMPTY list — no crash, no error, just nothing to buy. Credits are the
+whole V2 revenue model, so top-ups were silently dead. A partially-configured launch is safe
+(it sells fewer packs); a zero-configured one sells none and says nothing.
+
+⚠️ **The price amount does NOT determine how many credits a buyer receives.**
+`creditTopupFromCheckoutSession` (`app/api/stripe/webhook/route.ts`) reads the credit count
+from the checkout **session metadata**, which the top-up route sets from
+`lib/credits/packs.ts`. Changing a Stripe price without changing the pack makes the two
+disagree silently. `CREDIT_CENTS = 100` in `lib/credits/cash-value.ts` fixes one credit at
+exactly $1.00, and `lib/credits/__tests__/cash-value.test.ts` fails on purpose if a pack's
+price stops equalling `credits × $1.00`.
+
+**Not verified:** no live checkout was run against these prices — creating them moves no
+money, and running a real purchase would. The Price objects are confirmed correct; the
+end-to-end buy is not.
 
 ### Handoff sheet (staff scheduling handoff, spec Q9)
 
