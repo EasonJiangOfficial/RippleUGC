@@ -28,10 +28,12 @@
  * shown a credit NUMBER, and this route sends none: no balance, no allotment,
  * no price. The pack list is empty for them, so not even a pack size leaks.
  *
- * ⚠️ ADMIN is `purchasable: false`, same as LITE/FREE. It is unmetered because
- * it is never CHARGED (`isCreditMeteredPlan` excludes ADMIN), and
- * `POST /api/credits/topup` 403s it. This route must match that door — a true
- * flag here would render Buy buttons that only fail.
+ * ⚠️ ADMIN is `purchasable: false`, same as LITE/FREE. It is unmetered
+ * because it is never CHARGED, and `POST /api/credits/topup` 403s it on
+ * the same `creditMetered` gate this route uses. List and purchase must
+ * agree: a pack list with `purchasable: true` that 403s on Buy is a
+ * button that exists to fail. Read-only either way; nothing here can
+ * charge anything.
  */
 import { NextResponse } from "next/server";
 import { sellablePacks, toPublicPack, type PublicCreditPack } from "@/lib/credits/packs";

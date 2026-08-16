@@ -36,7 +36,10 @@
  * rail this page may promise. __tests__/design/editors-landing-facts.test.ts
  * re-derives that from payout-account.ts's exports and fails if this drifts.
  * The W-9 / W-8BEN gate: lib/editor/withdrawal.ts (a filed tax form is
- * required before canRequest is true).
+ * required before canRequest is true). The 10-credit floor is
+ * EDITOR_WITHDRAWAL_MINIMUM_CREDITS. There is no auto-pay and no payout
+ * SLA — requesting emails the owner; money moves by hand, if at all.
+ * EDITOR_PAYOUTS_ENABLED in lib/editor/earnings.ts stays false.
  */
 
 import Link from "next/link";
@@ -52,6 +55,7 @@ const CREDIT_VALUE_USD = "$1.00";
 const CREATOR_PAYS_CREDITS = "4.00";
 const RIPPLE_KEEPS_CREDITS = "0.50";
 const MAX_ACTIVE_CLAIMS = 6;
+const WITHDRAWAL_MINIMUM_CREDITS = "10";
 
 /* ── Motif geometry — the ripple, cross-sectioned ─────────────────────
    One impulse at the center, a wave train decaying to both sides. Same
@@ -479,10 +483,11 @@ export function EditorsClient() {
               </div>
               <p className="mt-6 max-w-[58ch] text-body-sm text-themed-muted">
                 Credits accrue to your editor balance as you deliver. When you
-                want cash, you request a withdrawal. That emails the owner.
-                He pays by PayPal by hand, with no SLA. Minimum is 10 credits,
-                and a tax form (W-9 in the US, W-8BEN elsewhere) must be
-                on file before your first one.
+                want cash, you request a withdrawal. Requesting does not send
+                money. Ripple pays your PayPal by hand, so it is not instant.
+                No auto-pay, no SLA. The minimum is {WITHDRAWAL_MINIMUM_CREDITS}{" "}
+                credits. A tax form (W-9 in the US, W-8BEN elsewhere) must be
+                on file first.
               </p>
             </Reveal>
           </div>
