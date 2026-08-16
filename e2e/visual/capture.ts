@@ -2165,7 +2165,7 @@ const SURFACES: Surface[] = [
   // is DESIGNED to render three different ways, so all three are captured. The
   // real campaign <select> is driven rather than pre-selected — the control
   // only mounts after a campaign is chosen.
-  ...(["boosted", "normal", "ineligible"] as const).map((world) => ({
+  ...(["boosted", "normal", "ineligible", "railLocked", "creditShort"] as const).map((world) => ({
     slug: `drive-rail-choice-${world}`,
     path: `/review/harness/drive-rail-choice?world=${world}`,
     settleMs: 400,
@@ -2276,6 +2276,18 @@ const SURFACES: Surface[] = [
       await page.waitForTimeout(300);
     },
   },
+
+  // ═══ Boosted vs normal: shared surfaces + slideout gate worlds ═══════════
+  {
+    slug: "boosted-differentiation",
+    path: "/review/harness/boosted-differentiation",
+    settleMs: 800,
+  },
+  ...(["create-boosted", "create-normal", "create-boosted-ineligible", "create-boosted-rail-locked", "create-boosted-credit-short"] as const).map((state) => ({
+    slug: `boosted-slideout-${state}`,
+    path: `/review/harness/boosted-slideout?state=${state}`,
+    settleMs: 700,
+  })),
 
   // ═══ Drive auto-post: DEFAULT HASHTAGS, and where they sit ═══════════════
   // A paying creator, 2026-08-15: *"when i want to add captions or hashtags, i

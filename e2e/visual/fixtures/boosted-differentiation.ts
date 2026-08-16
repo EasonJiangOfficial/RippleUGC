@@ -8,12 +8,90 @@
  * obvious in isolation is exactly the failure mode being checked for.
  *
  * Shaped exactly as the real endpoints return them (`GET /api/campaigns`,
- * `GET /api/posts`, `GET /api/campaigns/:id/boost`), so the REAL components
- * are rendered against a stubbed `fetch` — no database, no auth.
+ * `GET /api/posts`, `GET /api/campaigns/:id/boost`, `GET /api/posts/premium-rail`),
+ * so the REAL components are rendered against a stubbed `fetch`. No database,
+ * no auth.
+ *
+ * THE GATE IS NOT ALWAYS-TRUE. A single planEligible/railAvailable true plus
+ * requiredCredits: 1 stub hides the three states the control is designed
+ * around (ineligible hides, rail locked hides, credit short greys with a
+ * reason). Each world below is a real PremiumRailGate the product can return.
  */
+
+import {
+  PREMIUM_RAIL_CREDIT_COST,
+  type PremiumRailGate,
+} from "@/lib/plan/premium-rail";
 
 export const BOOSTED_CAMPAIGN_ID = "camp-boosted";
 export const NORMAL_CAMPAIGN_ID = "camp-normal";
+export const BOOST_ON_CAMPAIGN_ID = "camp-boosted-on";
+export const BOOST_INELIGIBLE_CAMPAIGN_ID = "camp-boost-ineligible";
+export const BOOST_LOCKED_CAMPAIGN_ID = "camp-boost-locked";
+export const BOOST_SHORT_CAMPAIGN_ID = "camp-boost-short";
+
+/** Worlds the premium-rail gate can actually be in. */
+export type PremiumRailGateWorld =
+  | "eligible"
+  | "ineligible"
+  | "railLocked"
+  | "creditShort";
+
+export const HARNESS_PREMIUM_RAIL_GATES: Record<
+  PremiumRailGateWorld,
+  PremiumRailGate
+> = {
+  /** PRO, Sheet up, balance covers a multi-platform post. */
+  eligible: {
+    plan: "PRO",
+    planEligible: true,
+    railAvailable: true,
+    creditMetered: true,
+    balanceCredits: 120,
+    requiredCredits: PREMIUM_RAIL_CREDIT_COST,
+    accountStatus: "ACTIVE",
+  },
+  /** LITE. The partner does not serve this tier. Control renders nothing. */
+  ineligible: {
+    plan: "LITE",
+    planEligible: false,
+    railAvailable: true,
+    creditMetered: false,
+    balanceCredits: 0,
+    requiredCredits: PREMIUM_RAIL_CREDIT_COST,
+    accountStatus: null,
+  },
+  /** PRO, but this deployment cannot deliver (handoff Sheet down). Hidden. */
+  railLocked: {
+    plan: "PRO",
+    planEligible: true,
+    railAvailable: false,
+    creditMetered: true,
+    balanceCredits: 120,
+    requiredCredits: PREMIUM_RAIL_CREDIT_COST,
+    accountStatus: "ACTIVE",
+  },
+  /** PRO, Sheet up, balance is zero. Offered, greyed, names the shortfall. */
+  creditShort: {
+    plan: "PRO",
+    planEligible: true,
+    railAvailable: true,
+    creditMetered: true,
+    balanceCredits: 0,
+    requiredCredits: PREMIUM_RAIL_CREDIT_COST,
+    accountStatus: "ACTIVE",
+  },
+};
+
+/** Slideout ?state= suffix to which gate the stub returns. */
+export function premiumRailGateWorldFromSlideoutState(
+  state: string,
+): PremiumRailGateWorld {
+  if (state.includes("ineligible")) return "ineligible";
+  if (state.includes("rail-locked")) return "railLocked";
+  if (state.includes("credit-short")) return "creditShort";
+  return "eligible";
+}
 
 /** `GET /api/campaigns` — the planner/composer payload. */
 export const HARNESS_CAMPAIGNS = [
@@ -154,4 +232,44 @@ export function boostPreview(over: Record<string, unknown> = {}) {
     blockedReason: null,
     ...over,
   };
+}
+
+/** Named boost-panel worlds. Not always available+eligible. */
+export function boostPreviewFor(
+  world: "off" | "on" | "ineligible" | "unavailable" | "creditShort",
+) {
+  switch (world) {
+    case "off":
+      return boostPreview();
+    case "on":
+      return boostPreview({
+        campaignId: BOOST_ON_CAMPAIGN_ID,
+        boosted: true,
+        boostedAt: "2026-07-01T00:00:00.000Z",
+        activeCount: 1,
+        remainingIncluded: 0,
+      });
+    case "ineligible":
+      return boostPreview({
+        campaignId: BOOST_INELIGIBLE_CAMPAIGN_ID,
+        eligible: false,
+      });
+    case "unavailable":
+      return boostPreview({
+        campaignId: BOOST_LOCKED_CAMPAIGN_ID,
+        available: false,
+      });
+    case "creditShort":
+      return boostPreview({
+        campaignId: BOOST_SHORT_CAMPAIGN_ID,
+        chargeCredits: 50,
+        remainingIncluded: 0,
+        balanceCredits: 10,
+        shortfallCredits: 40,
+      });
+    default: {
+      const _never: never = world;
+      return _never;
+    }
+  }
 }

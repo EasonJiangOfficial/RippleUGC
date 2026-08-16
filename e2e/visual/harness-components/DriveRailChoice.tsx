@@ -15,16 +15,19 @@
  * render body before any child's effect, which is exactly when the panel fires
  * its first probe.
  *
- * THREE WORLDS, because the control's whole design is that it behaves
+ * FIVE WORLDS, because the control's whole design is that it behaves
  * differently in each and a single screenshot proves nothing about the others:
  *
- *   boosted    — the folder rail toggle is GONE. A boosted campaign only
- *                boost-posts (owner, 2026-08-15).
- *   normal     — offered but GREYED with a reason. The owner's hide-vs-disable
- *                line: boosting a campaign is fixable from here.
- *   ineligible — renders NOTHING. A LITE plan cannot reach the partner at all,
- *                and a switch that appears to buy something it cannot deliver
- *                is worse than no switch.
+ *   boosted     — the folder rail toggle is GONE. A boosted campaign only
+ *                 boost-posts (owner, 2026-08-15).
+ *   normal      — offered but GREYED with a reason. The owner's hide-vs-disable
+ *                 line: boosting a campaign is fixable from here.
+ *   ineligible  — renders NOTHING. A LITE plan cannot reach the partner at all,
+ *                 and a switch that appears to buy something it cannot deliver
+ *                 is worse than no switch.
+ *   railLocked  — renders NOTHING. The handoff Sheet is down on this
+ *                 deployment. Same hide rule as ineligible, different reason.
+ *   creditShort — offered, GREYED, names the shortfall. Fixable by topping up.
  *
  * ⚠️ The capture drives the REAL campaign `<select>` (see `capture.ts`), rather
  * than being handed a pre-selected panel — the control only mounts once a
@@ -32,8 +35,25 @@
  * never reaches on its own.
  */
 import { DriveAutoPostSettings } from "@/components/posts/DriveAutoPostSettings";
+import {
+  HARNESS_PREMIUM_RAIL_GATES,
+  type PremiumRailGateWorld,
+} from "@/e2e/visual/fixtures/boosted-differentiation";
 
-export type DriveRailWorld = "boosted" | "normal" | "ineligible";
+export type DriveRailWorld =
+  | "boosted"
+  | "normal"
+  | "ineligible"
+  | "railLocked"
+  | "creditShort";
+
+export const DRIVE_RAIL_WORLDS: readonly DriveRailWorld[] = [
+  "boosted",
+  "normal",
+  "ineligible",
+  "railLocked",
+  "creditShort",
+];
 
 const CAMPAIGN_ID = "camp-drive";
 
@@ -102,17 +122,16 @@ function campaigns(world: DriveRailWorld) {
   ];
 }
 
+function gateWorld(world: DriveRailWorld): PremiumRailGateWorld {
+  if (world === "ineligible") return "ineligible";
+  if (world === "railLocked") return "railLocked";
+  if (world === "creditShort") return "creditShort";
+  return "eligible";
+}
+
 /** `GET /api/posts/premium-rail` — the affordability/eligibility gate. */
 function gate(world: DriveRailWorld) {
-  return {
-    plan: world === "ineligible" ? "LITE" : "PRO",
-    planEligible: world !== "ineligible",
-    railAvailable: true,
-    creditMetered: world !== "ineligible",
-    balanceCredits: 120,
-    requiredCredits: 0.5,
-    accountStatus: "ACTIVE",
-  };
+  return HARNESS_PREMIUM_RAIL_GATES[gateWorld(world)];
 }
 
 function installStubFetch(world: DriveRailWorld) {
@@ -154,7 +173,8 @@ export function DriveRailChoice({ world }: { world: DriveRailWorld }) {
           scroll to <strong>Post to</strong> — the rail control sits directly
           beneath it. On a boosted campaign it reads ON (nothing stored means
           &ldquo;follow the campaign&rdquo;); on a normal one it is greyed with
-          the reason; on an ineligible plan it is absent entirely.
+          the reason; on an ineligible plan or a locked rail it is absent;
+          on a credit-short balance it is greyed and names the shortfall.
         </p>
       </div>
       <DriveAutoPostSettings />
