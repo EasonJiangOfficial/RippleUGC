@@ -132,6 +132,8 @@ export interface BatchMaterialScreenProps {
   readonly scanning: boolean;
   readonly scanError: string;
   readonly onScan: () => void;
+  /** Opens the real Drive watcher. Forwarded to `BatchSourceScreen`. */
+  readonly onOpenDriveAutoPost?: () => void;
 
   readonly onNext: () => void;
 }
@@ -157,6 +159,7 @@ export function BatchMaterialScreen({
   scanning,
   scanError,
   onScan,
+  onOpenDriveAutoPost,
   onNext,
 }: BatchMaterialScreenProps) {
   const inputRef = useRef<HTMLInputElement>(null);
@@ -410,6 +413,7 @@ export function BatchMaterialScreen({
           scanning={scanning}
           scanError={scanError}
           onScan={onScan}
+          onOpenDriveAutoPost={onOpenDriveAutoPost}
           onNext={onNext}
         />
       )}

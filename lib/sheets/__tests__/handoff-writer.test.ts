@@ -24,6 +24,7 @@ import {
   findHandoffSheetHeaderMismatch,
   handoffSheetIdentityRange,
   handoffSheetWritebackRange,
+  alignHandoffSheetRow,
   padHandoffAppendForLiveHeader,
   liveHandoffColumnLetter,
   utcToEtCells,
@@ -207,10 +208,10 @@ describe("the owner's live header — pinned character for character", () => {
     ]);
   });
 
-  it("widens the write-back read to A:Q so a live creator_email column cannot hide handed_off", () => {
-    expect(handoffSheetWritebackRange("Scheduled")).toBe("Scheduled!A:Q");
+  it("widens the write-back read to A:R so a duplicate leftover creator_email cannot hide handed_off", () => {
+    expect(handoffSheetWritebackRange("Scheduled")).toBe("Scheduled!A:R");
     expect(handoffSheetIdentityRange("Scheduled")).toBe("Scheduled!H:M");
-    expect(handoffSheetWritebackRange("Fulfilment")).toBe("Fulfilment!A:Q");
+    expect(handoffSheetWritebackRange("Fulfilment")).toBe("Fulfilment!A:R");
   });
 });
 
@@ -371,6 +372,144 @@ describe("writeScheduledPostToHandoffSheet — the happy path", () => {
     expect(liveHandoffColumnLetter("hashtags", [...HANDOFF_SHEET_HEADER_ROW])).toBe(
       "N",
     );
+  });
+
+  it("missing creator_email column: align and pad are no-ops", () => {
+    const header = [...HANDOFF_SHEET_HEADER_ROW];
+    const row = header.map((name) => (name === "creator_name" ? "Ozzy" : ""));
+    expect(alignHandoffSheetRow(row, header)).toEqual(row);
+    expect(padHandoffAppendForLiveHeader(row, header)).toEqual(row);
+    expect(findHandoffSheetHeaderMismatch(header)).toBeNull();
+  });
+
+  it("empty leftover email cell is stripped on read and padded blank on write", () => {
+    const live = [
+      "submitted_at",
+      "creator_name",
+      "creator_email",
+      ...HANDOFF_SHEET_HEADER_ROW.slice(2),
+    ];
+    const row = live.map((name) => {
+      if (name === "creator_name") return "Ozzy";
+      if (name === "platform") return "TikTok";
+      return "";
+    });
+    const aligned = alignHandoffSheetRow(row, live);
+    expect(aligned).toHaveLength(16);
+    expect(aligned[1]).toBe("Ozzy");
+    expect(aligned[2]).toBe("TikTok");
+    expect(aligned).not.toContain("creator@example.com");
+
+    const padded = padHandoffAppendForLiveHeader(
+      HANDOFF_SHEET_HEADER_ROW.map((name) =>
+        name === "creator_name" ? "Ozzy" : name === "platform" ? "TikTok" : "",
+      ),
+      live,
+    );
+    expect(padded[2]).toBe("");
+    expect(padded).not.toContain("creator@example.com");
+  });
+
+  it("duplicate leftover creator_email columns: strip both, pad both, shift letters by two", () => {
+    const live = [
+      "submitted_at",
+      "creator_name",
+      "creator_email",
+      "creator_email",
+      ...HANDOFF_SHEET_HEADER_ROW.slice(2),
+    ];
+    expect(live).toHaveLength(18);
+    expect(findHandoffSheetHeaderMismatch(live)).toBeNull();
+
+    let emailHits = 0;
+    const row = live.map((name) => {
+      if (name === "creator_name") return "Ozzy";
+      if (name === "creator_email") {
+        emailHits += 1;
+        return emailHits === 1 ? "one@example.com" : "two@example.com";
+      }
+      if (name === "platform") return "TikTok";
+      return "";
+    });
+    const aligned = alignHandoffSheetRow(row, live);
+    expect(aligned).toHaveLength(16);
+    expect(aligned[2]).toBe("TikTok");
+    expect(aligned).not.toContain("one@example.com");
+    expect(aligned).not.toContain("two@example.com");
+
+    const padded = padHandoffAppendForLiveHeader(
+      HANDOFF_SHEET_HEADER_ROW.map((name) =>
+        name === "creator_name" ? "Ozzy" : name === "platform" ? "TikTok" : "",
+      ),
+      live,
+    );
+    expect(padded).toHaveLength(18);
+    expect(padded[2]).toBe("");
+    expect(padded[3]).toBe("");
+    expect(padded[4]).toBe("TikTok");
+    expect(liveHandoffColumnLetter("platform", live)).toBe("E");
+    expect(liveHandoffColumnLetter("handed_off", live)).toBe("R");
+  });
+
+  it("treats CREATOR_EMAIL / Creator_Email as the dropped column", () => {
+    for (const heading of ["CREATOR_EMAIL", "Creator_Email", " creator_email "]) {
+      const live = [
+        "submitted_at",
+        "creator_name",
+        heading,
+        ...HANDOFF_SHEET_HEADER_ROW.slice(2),
+      ];
+      expect(findHandoffSheetHeaderMismatch(live)).toBeNull();
+      const padded = padHandoffAppendForLiveHeader(
+        HANDOFF_SHEET_HEADER_ROW.map((name) =>
+          name === "platform" ? "TikTok" : "",
+        ),
+        live,
+      );
+      expect(padded[2]).toBe("");
+      expect(padded[3]).toBe("TikTok");
+      expect(alignHandoffSheetRow(["", "Ozzy", "PII@x.com", "TikTok"], live)[2]).toBe(
+        "TikTok",
+      );
+    }
+  });
+
+  it("write path pads a blank email cell for leftover, duplicate, and mixed-case headings", async () => {
+    const live = [
+      "submitted_at",
+      "creator_name",
+      "Creator_Email",
+      "CREATOR_EMAIL",
+      ...HANDOFF_SHEET_HEADER_ROW.slice(2),
+    ];
+    fetchMock
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: async () => ({ access_token: "ya29.token", expires_in: 3599 }),
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: async () => ({ values: [live] }),
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: async () => ({ updates: { updatedRange: "Scheduled!A7:R7" } }),
+      });
+
+    const result = await writeScheduledPostToHandoffSheet("post-1", NOW);
+    expect(result.ok).toBe(true);
+
+    const [, appendInit] = appendCall();
+    const body = JSON.parse(String(appendInit.body)) as { values: unknown[][] };
+    const row = body.values[0] as string[];
+    expect(row).toHaveLength(18);
+    expect(row[2]).toBe("");
+    expect(row[3]).toBe("");
+    expect(row[4]).toBe("Instagram, TikTok");
+    expect(row).not.toContain("creator@example.com");
   });
 
   it("NEVER writes a non-empty value into any staff/editor-owned column", async () => {

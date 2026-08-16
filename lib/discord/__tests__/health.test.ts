@@ -101,6 +101,7 @@ function healthyRoles(botPosition = 3) {
 function stubEnv(overrides: Record<string, string | undefined> = {}) {
   const base: Record<string, string | undefined> = {
     DISCORD_BOT_TOKEN: BOT_TOKEN,
+    DISCORD_PUBLIC_KEY: "a".repeat(64),
     DISCORD_COMMUNITY_GUILD_ID: GUILD,
     DISCORD_COMMUNITY_MEMBER_CATEGORY_ID: CAT_CREATOR,
     DISCORD_CREATOR_EDITOR_CHAT_CATEGORY_ID: CAT_EDITOR_CHAT,
@@ -221,6 +222,11 @@ describe("secrets", () => {
       set: false,
     });
   });
+
+  it("lists DISCORD_STAFF_ROLE_IDS (slash-command allowlist the product already reads)", async () => {
+    const report = await runDiscordHealthChecks();
+    expect(report.envVars.some((v) => v.name === "DISCORD_STAFF_ROLE_IDS")).toBe(true);
+  });
 });
 
 // ── THE 404 THAT IS NOT A WRONG ID ───────────────────────────────────────────
@@ -257,10 +263,62 @@ describe("guild membership", () => {
     expect(rest.fetchGuild).not.toHaveBeenCalled();
   });
 
-  it("cannot tell when the guild id is absent, and never renders that as a failure", async () => {
+  it("cannot tell when the guild id is absent locally, and never renders that as a failure", async () => {
     vi.stubEnv("DISCORD_COMMUNITY_GUILD_ID", "");
     const check = byId((await runDiscordHealthChecks()).checks, "guild-membership");
     expect(check.state).toBe("unknown");
+  });
+
+  it("FAILS when the guild id is absent in a prod-like runtime", async () => {
+    vi.stubEnv("VERCEL_ENV", "production");
+    vi.stubEnv("DISCORD_COMMUNITY_GUILD_ID", "");
+    const check = byId((await runDiscordHealthChecks()).checks, "guild-membership");
+    expect(check.state).toBe("fail");
+    expect(check.detail).toMatch(/production-like/i);
+  });
+});
+
+describe("webhook public key", () => {
+  it("passes when DISCORD_PUBLIC_KEY is a 64-char hex key", async () => {
+    const check = byId((await runDiscordHealthChecks()).checks, "webhook-public-key");
+    expect(check.state).toBe("pass");
+  });
+
+  it("cannot tell when the key is absent locally", async () => {
+    vi.stubEnv("DISCORD_PUBLIC_KEY", "");
+    const check = byId((await runDiscordHealthChecks()).checks, "webhook-public-key");
+    expect(check.state).toBe("unknown");
+  });
+
+  it("FAILS when the key is absent in a prod-like runtime", async () => {
+    vi.stubEnv("VERCEL_ENV", "production");
+    vi.stubEnv("DISCORD_PUBLIC_KEY", "");
+    const check = byId((await runDiscordHealthChecks()).checks, "webhook-public-key");
+    expect(check.state).toBe("fail");
+    expect(check.detail).toMatch(/fails closed/i);
+  });
+
+  it("FAILS a malformed key in every runtime (bad webhook)", async () => {
+    vi.stubEnv("DISCORD_PUBLIC_KEY", "not-a-key");
+    const check = byId((await runDiscordHealthChecks()).checks, "webhook-public-key");
+    expect(check.state).toBe("fail");
+    expect(check.detail).toMatch(/64-character hex/i);
+  });
+});
+
+describe("prod-like missing bot token", () => {
+  it("cannot tell when the token is absent locally", async () => {
+    vi.stubEnv("DISCORD_BOT_TOKEN", "");
+    const check = byId((await runDiscordHealthChecks()).checks, "bot-token");
+    expect(check.state).toBe("unknown");
+  });
+
+  it("FAILS when the token is absent in a prod-like runtime", async () => {
+    vi.stubEnv("VERCEL_ENV", "preview");
+    vi.stubEnv("DISCORD_BOT_TOKEN", "");
+    const check = byId((await runDiscordHealthChecks()).checks, "bot-token");
+    expect(check.state).toBe("fail");
+    expect(check.detail).toMatch(/production-like/i);
   });
 });
 
@@ -462,7 +520,9 @@ describe("no token at all", () => {
     expect(rest.fetchCurrentUser).not.toHaveBeenCalled();
     expect(rest.fetchGuild).not.toHaveBeenCalled();
     expect(
-      report.checks.filter((c) => c.id !== "community-invite").some((c) => c.state === "pass"),
+      report.checks
+        .filter((c) => c.id !== "community-invite" && c.id !== "webhook-public-key")
+        .some((c) => c.state === "pass"),
     ).toBe(false);
     expect(byId(report.checks, "bot-token").state).toBe("unknown");
   });
@@ -643,8 +703,11 @@ describe("a global fetch that REJECTS, through the real transport", () => {
 
     const failing = report.checks.filter((c) => c.state === "fail");
     expect(failing.map((c) => c.id)).toEqual([]);
-    // And nothing tells the operator to go and change a working setting.
+    // Local-only rows (webhook public key) do not call Discord, so they may
+    // stay green. Everything that DID ask Discord must say re-run, not "change
+    // this env var".
     for (const check of report.checks) {
+      if (check.state === "pass") continue;
       expect(check.fix, `${check.id}`).toMatch(/re-run/i);
     }
   });

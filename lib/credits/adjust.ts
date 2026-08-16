@@ -69,6 +69,7 @@ import {
   postCreditEntryInTx,
   type PostCreditEntryResult,
 } from "./ledger";
+import { isTrialFunded } from "@/lib/trial-gate";
 import { isCreditMeteredUser } from "./plans";
 import { isHalfCreditMultiple } from "./rates";
 import {
@@ -222,9 +223,7 @@ export async function resolveCreditHoldability(
 
   // Name WHICH reason, because the two need different operator actions: wait
   // for the trial to convert, versus move the account onto a credit plan.
-  const trialFunded = !user.stripeSubscriptionId
-    && Boolean(user.trialEndsAt)
-    && user.trialEndsAt!.getTime() > now.getTime();
+  const trialFunded = isTrialFunded(user, now);
 
   return {
     canHold: false,

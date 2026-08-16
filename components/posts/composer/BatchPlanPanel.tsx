@@ -182,6 +182,8 @@ export interface BatchPlanPanelProps {
    * talks XHR to a presigned S3 URL, which no in-page `fetch` stub can reach.
    */
   readonly runDeps?: Partial<BatchRunDeps>;
+  /** Opens Accounts on the Drive watcher — the real auto-post, not this scan. */
+  readonly onOpenDriveAutoPost?: () => void;
 }
 
 /** `remaining: null` ⇒ uncapped (ADMIN). NOT zero — see the route's GET. */
@@ -206,6 +208,7 @@ export function BatchPlanPanel({
   editGate: providedEditGate,
   autoEditGate: providedAutoEditGate,
   runDeps,
+  onOpenDriveAutoPost,
 }: BatchPlanPanelProps) {
   const toast = useToast();
 
@@ -852,6 +855,7 @@ export function BatchPlanPanel({
             scanning={scanning}
             scanError={scanError}
             onScan={scanFolder}
+            onOpenDriveAutoPost={onOpenDriveAutoPost}
             // ⛳ THE FORK. ON goes to the organiser; OFF goes straight to the
             // plan screen, exactly as it always did.
             onNext={() => setScreen(autoEdit ? "organise" : "plan")}

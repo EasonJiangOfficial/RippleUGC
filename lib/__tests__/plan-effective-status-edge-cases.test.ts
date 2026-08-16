@@ -174,6 +174,65 @@ describe("effectivePlan", () => {
       ),
     ).toBe("MAX");
   });
+
+  it("an EXISTING trial user with a PAST date still gets MAX — the date ends nothing", () => {
+    expect(
+      effectivePlan(
+        mk({
+          plan: "MAX",
+          trialEndsAt: new Date("2020-01-01T00:00:00.000Z"),
+          trialDecisionMade: false,
+        }),
+      ),
+    ).toBe("MAX");
+    expect(
+      effectivePlan(
+        mk({
+          plan: "FREE",
+          trialEndsAt: new Date("2020-01-01T00:00:00.000Z"),
+          trialDecisionMade: false,
+        }),
+      ),
+    ).toBe("MAX");
+  });
+
+  it("a declined FREE user keeps FREE even when trialEndsAt is still in the future", () => {
+    expect(
+      effectivePlan(
+        mk({
+          plan: "FREE",
+          trialEndsAt: new Date("2026-06-13T12:00:00.000Z"),
+          trialDecisionMade: true,
+        }),
+      ),
+    ).toBe("FREE");
+  });
+
+  it("five posted videos resolve to FREE on either side of the date", () => {
+    for (const trialEndsAt of [
+      new Date("2020-01-01T00:00:00.000Z"),
+      new Date("2026-06-13T12:00:00.000Z"),
+    ]) {
+      expect(
+        effectivePlan({
+          ...mk({ plan: "MAX", trialEndsAt }),
+          trialPostsPublished: 5,
+        }),
+      ).toBe("FREE");
+    }
+  });
+
+  it("four posted videos keep MAX — the 6th video is the one that ends it", () => {
+    expect(
+      effectivePlan({
+        ...mk({
+          plan: "MAX",
+          trialEndsAt: new Date("2020-01-01T00:00:00.000Z"),
+        }),
+        trialPostsPublished: 4,
+      }),
+    ).toBe("MAX");
+  });
 });
 
 // ── isRealStripeSubscriptionId ───────────────────────────────────────────────

@@ -122,6 +122,8 @@ export interface BatchPostPanelProps {
   readonly onScheduled: () => void;
   /** Opens the accounts modal — the only fix for "no accounts connected". */
   readonly onConnectAccounts: () => void;
+  /** Opens Accounts on the Drive watcher — the real auto-post, not this scan. */
+  readonly onOpenDriveAutoPost?: () => void;
   /** Pre-resolved allowance, for tests. Undefined ⇒ the panel fetches it. */
   readonly allowance?: DayAllowance | null;
   /** Transport overrides for the RUN, for tests. Same seam BatchPlanPanel has. */
@@ -149,6 +151,7 @@ export function BatchPostPanel({
   onBack,
   onScheduled,
   onConnectAccounts,
+  onOpenDriveAutoPost,
   allowance: providedAllowance,
   runDeps,
   reviewLinkSleep,
@@ -850,6 +853,7 @@ export function BatchPostPanel({
             scanning={scanning}
             scanError={scanError}
             onScan={scanFolder}
+            onOpenDriveAutoPost={onOpenDriveAutoPost}
             onNext={() => setScreen("schedule")}
           />
         )}

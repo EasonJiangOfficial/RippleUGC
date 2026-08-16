@@ -347,7 +347,7 @@ describe("recoverPendingSheetHandoffs — IDEMPOTENCY (the reason this is a swee
     expect(read.method).toBe("GET");
     expect(read.url).toContain(encodeURIComponent(handoffSheetWritebackRange("Fulfilment")));
     expect(read.url).toContain("valueRenderOption=UNFORMATTED_VALUE");
-    expect(handoffSheetWritebackRange("Fulfilment")).toBe("Fulfilment!A:Q");
+    expect(handoffSheetWritebackRange("Fulfilment")).toBe("Fulfilment!A:R");
   });
 
   it("NEVER appends when the sheet could not be READ — an unreadable sheet is not an empty one", async () => {

@@ -136,6 +136,49 @@ describe("the specific cases that make this rule load-bearing for billing", () =
     ).toBe("MAX");
   });
 
+  it("a declined FREE user stays FREE even with a FUTURE trialEndsAt — decision, not date", () => {
+    expect(
+      resolveEffectivePlan(
+        {
+          plan: "FREE",
+          trialEndsAt: FUTURE,
+          stripeSubscriptionId: null,
+          trialDecisionMade: true,
+        },
+        NOW,
+      ),
+    ).toBe("FREE");
+  });
+
+  it("an EXISTING trial with a PAST date still resolves MAX — videos left, not a clock", () => {
+    expect(
+      resolveEffectivePlan(
+        {
+          plan: "FREE",
+          trialEndsAt: PAST,
+          stripeSubscriptionId: null,
+          trialDecisionMade: false,
+        },
+        NOW,
+      ),
+    ).toBe("MAX");
+  });
+
+  it("five posted videos resolve to FREE even when trialEndsAt is still future", () => {
+    expect(
+      resolveEffectivePlan(
+        {
+          plan: "MAX",
+          trialEndsAt: FUTURE,
+          stripeSubscriptionId: null,
+          trialDecisionMade: false,
+          trialPostsPublished: 5,
+        },
+        NOW,
+      ),
+    ).toBe("FREE");
+  });
+
   it("an ACTIVE trial resolves to MAX regardless of the stored column", () => {
     expect(
       resolveEffectivePlan(

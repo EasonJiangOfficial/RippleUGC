@@ -17,6 +17,14 @@
  * is the only sentence that differs between "each one becomes a planner row"
  * and "each one becomes a scheduled post".
  *
+ * ⚠️ THE DRIVE TAB IS A ONE-TIME SCAN, NOT THE WATCHED FOLDER. The leftover
+ * decoy labelled it "Google Drive folder" — the same words as Drive auto-post
+ * — so a creator hunting for a watched folder landed here and got a single
+ * public-folder pull. The tab stays (editors still drop cuts in a shared
+ * folder) but the copy says "once", and `onOpenDriveAutoPost` is the door to
+ * the real watcher in Accounts. Campaign owns that rail; this screen never
+ * offers "post normal on boosted".
+ *
  * ⚠️ THE TESTIDS AND THE `data-batch-continue` HOOK MOVED WITH IT UNCHANGED.
  * `__tests__/components/BatchPlanPanel.test.tsx` and `e2e/visual/capture.ts`
  * select on them.
@@ -68,6 +76,7 @@ export function BatchSourceScreen({
   scanError,
   onScan,
   onNext,
+  onOpenDriveAutoPost,
 }: {
   /** What each staged file becomes. The one sentence the two flows disagree on. */
   /**
@@ -90,6 +99,13 @@ export function BatchSourceScreen({
   readonly scanError: string;
   readonly onScan: () => void;
   readonly onNext: () => void;
+  /**
+   * Opens Accounts with the Drive watcher already expanded. Optional so tests
+   * and the visual harness can mount this screen without the modal. When it
+   * is missing the watched-folder sentence still names Accounts → Google Drive
+   * so the decoy cannot come back as a dead button.
+   */
+  readonly onOpenDriveAutoPost?: () => void;
 }) {
   const inputRef = useRef<HTMLInputElement>(null);
 
@@ -111,13 +127,14 @@ export function BatchSourceScreen({
         {(
           [
             ["upload", "Upload files", UploadCloud],
-            ["drive", "Google Drive folder", FolderSearch],
+            ["drive", "Scan folder once", FolderSearch],
           ] as const
         ).map(([value, label, Icon]) => (
           <button
             key={value}
             type="button"
             role="tab"
+            data-testid={value === "drive" ? "batch-drive-scan-tab" : undefined}
             aria-selected={source === value}
             onClick={() => onSource(value)}
             className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-control transition-colors ${
@@ -167,7 +184,7 @@ export function BatchSourceScreen({
               value={folderUrl}
               onChange={(e) => onFolderUrl(e.target.value)}
               placeholder="https://drive.google.com/drive/folders/..."
-              aria-label="Google Drive folder link"
+              aria-label="Shared folder link"
             />
             <Button
               variant="secondary"
@@ -179,14 +196,35 @@ export function BatchSourceScreen({
             </Button>
           </div>
           {scanError && (
-            <p className="flex items-start gap-1.5 text-control text-[var(--color-danger)]">
+            <p
+              role="alert"
+              className="flex items-start gap-1.5 text-control text-[var(--color-danger)]"
+            >
               <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden />
               {scanError}
             </p>
           )}
-          <p className="text-control text-themed-dim">
-            The folder has to be shared with &quot;Anyone with the link&quot;.
+          <p
+            data-testid="batch-drive-scan-note"
+            className="text-control text-themed-dim"
+          >
+            This pulls videos in once. It does not watch the folder. The folder
+            has to be shared with &quot;Anyone with the link&quot;.
           </p>
+          {onOpenDriveAutoPost ? (
+            <button
+              type="button"
+              data-testid="batch-drive-watch-cta"
+              onClick={onOpenDriveAutoPost}
+              className="text-control text-[var(--color-primary)] underline-offset-2 hover:underline"
+            >
+              Set up a watched folder
+            </button>
+          ) : (
+            <p className="text-control text-themed-dim">
+              To auto-post when you drop files, use Accounts → Google Drive.
+            </p>
+          )}
         </div>
       )}
 

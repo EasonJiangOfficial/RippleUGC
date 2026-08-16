@@ -356,6 +356,28 @@ describe("accounts that cannot hold credits are REFUSED, with the reason", () =>
     expect(fp.accounts.size).toBe(0);
   });
 
+  it("⚠️ an EXISTING trial with a PAST date is still refused — the date ends nothing", async () => {
+    fp.seedUser({
+      id: "u1",
+      plan: "MAX",
+      stripeSubscriptionId: null,
+      trialEndsAt: new Date(Date.now() - 5 * 86_400_000),
+      trialDecisionMade: false,
+    });
+
+    const res = await postManualCreditAdjustment({
+      ...BASE,
+      amountCredits: 50,
+      clientRef: "ref-trial-past-date",
+    });
+
+    expect(res.ok).toBe(false);
+    if (res.ok) return;
+    expect(res.refusal).toBe("ACCOUNT_CANNOT_HOLD_CREDITS");
+    expect(res.message).toContain("free trial");
+    expect(fp.accounts.size).toBe(0);
+  });
+
   it("⚠️ A LEGACY LITE account moved onto a trial is refused too", async () => {
     // Legacy users are being moved onto the trial while keeping LITE features.
     // The trial makes them resolve to MAX, so this combination was the sneakiest

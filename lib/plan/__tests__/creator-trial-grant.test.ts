@@ -22,15 +22,9 @@ import type { Plan } from "@/lib/plan";
 
 const NOW = new Date("2026-07-13T12:00:00.000Z");
 const TEN_DAYS = 10 * 24 * 60 * 60 * 1000;
-// PAST/FUTURE anchor to the REAL wall clock (Date.now()), NOT the fixed `NOW`
-// above. effectivePlan() -> isTrialActive() compares trialEndsAt against
-// Date.now() directly (lib/plan.ts), so anchoring these to a fixed date is a
-// calendar time-bomb: once real time passes NOW + TEN_DAYS, "clearly active"
-// silently becomes past and the GAP-CASE/no-op tests flip. Deriving from
-// Date.now() at test-run time keeps PAST/FUTURE correct forever. NOW itself
-// stays a fixed literal because it only feeds the exact-trialEndsAt-output
-// equality assertions (now + TRIAL_DURATION_MS), which need a stable value,
-// not a real-clock relation.
+// PAST/FUTURE still derive from the real clock so grant OUTPUT (now +
+// TRIAL_DURATION_MS) stays exact. `isTrialActive` no longer compares
+// trialEndsAt to Date.now() — a past date with no decision is still a trial.
 const PAST = new Date(Date.now() - TEN_DAYS); // clearly expired (real clock)
 const FUTURE = new Date(Date.now() + TEN_DAYS); // clearly active (real clock)
 const REAL_SUB = "sub_realStripe123";
@@ -94,6 +88,16 @@ describe("decideCreatorTrialGrant — NO-OP when already MAX-or-better / active 
     // "already has an ACTIVE trial" must be a no-op even if stored plan is FREE.
     const d = decideCreatorTrialGrant(
       user({ plan: "FREE", trialEndsAt: FUTURE, trialDecisionMade: false }),
+      NOW,
+    );
+    expect(d.grant).toBe(false);
+    if (d.grant) throw new Error("expected no grant");
+    expect(d.reason).toBe("effective-plan-MAX");
+  });
+
+  it("EXISTING trial on stored-FREE with a PAST date is still a trial → no-op", () => {
+    const d = decideCreatorTrialGrant(
+      user({ plan: "FREE", trialEndsAt: PAST, trialDecisionMade: false }),
       NOW,
     );
     expect(d.grant).toBe(false);

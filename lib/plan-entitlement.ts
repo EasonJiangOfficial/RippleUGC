@@ -46,34 +46,31 @@ export type DbPlan = PrismaPlan;
 /**
  * Does this row still get the trial's MAX UPGRADE?
  *
- * ⚠️ THE LAST `trialEndsAt > now` IN THE TRIAL PATH, AND IT IS DELIBERATELY
- * STILL HERE (2026-08-15). The owner's ruling — *"for trial contradctions fix
- * them it should be 5 free psots"* — removed the clock from what ENDS the trial
- * (`needsTrialDecision`, `isTrialFunded`, lib/trial-gate.ts). This line does not
- * end anything, and removing it would open a hole the ruling did not ask for:
+ * ⚠️ THERE IS NO CLOCK (owner ruling, 2026-08-15 / leftover 2026-08-16).
+ * `trialEndsAt` is the marker that a trial EXISTS. It is never compared to
+ * `now`. A past date with videos left is still a trial — existing users keep
+ * the rest of their five. A future date with the five spent is not (that
+ * flip is `needsTrialDecision` two lines up, when a caller passes the count).
  *
- *   · WHAT IT DOES NOW. `effectivePlan` reaches it only when
- *     `needsTrialDecision` is FALSE. For the trial cohort that is a no-op on the
- *     outcome — registration stores `plan: "MAX"`, so a trialing row resolves to
- *     MAX through this line while the date holds and through the STORED column
- *     after it. Same answer either way. The five videos, not the date, are what
- *     flip it to FREE, via `needsTrialDecision` two lines up.
- *   · WHY IT CANNOT SIMPLY BECOME `Boolean(trialEndsAt)`. A creator who takes
- *     the decide page's FREE option gets `trialDecisionMade: true`, `plan:
- *     "FREE"`, and KEEPS their `trialEndsAt` (POST /api/pricing/decision/free
- *     does not clear it). `needsTrialDecision` returns false for them — the
- *     decision is made — so an unconditional upgrade here would resolve them to
- *     MAX permanently, free, with nothing left to catch it. Today the date
- *     bounds that leak.
+ * A creator who takes the decide page's FREE option keeps `trialEndsAt`
+ * (`POST /api/pricing/decision/free` does not clear it). `trialDecisionMade`
+ * is what stops the MAX upgrade — not the calendar. A paid
+ * `stripeSubscriptionId` is the same: they bought a plan, so the stored
+ * column wins.
  *
- * Resolving that properly is a product question the ruling did not cover (does a
- * creator who declined keep MAX at all, and until when?), so it is FLAGGED, not
- * improvised. `lib/credits/effective-plan.ts#resolveEffectivePlan` carries the
- * identical line and must move with this one if it ever moves.
+ * `lib/credits/effective-plan.ts#resolveEffectivePlan` and
+ * `lib/scheduling/destination.ts#effectivePlanForHandoff` carry the identical
+ * rule and must move with this one.
  */
-function isTrialActive(trialEndsAt: Date | null): boolean {
-  if (!trialEndsAt) return false;
-  return trialEndsAt.getTime() > Date.now();
+function isTrialActive(user: {
+  trialEndsAt: Date | null;
+  trialDecisionMade: boolean;
+  stripeSubscriptionId: string | null;
+}): boolean {
+  if (!user.trialEndsAt) return false;
+  if (user.trialDecisionMade) return false;
+  if (user.stripeSubscriptionId) return false;
+  return true;
 }
 
 /**
@@ -96,6 +93,13 @@ export interface EffectivePlanUser {
   trialEndsAt: Date | null;
   stripeSubscriptionId: string | null;
   trialDecisionMade: boolean;
+  /**
+   * Optional live count of settled trial posts. Absent reads as 0 inside
+   * `needsTrialDecision` — same as {@link TrialGateUser}. Callers that already
+   * counted (getPlanStatus, canCreatePost) MUST pass it so the 5th/6th video
+   * flips this to FREE. A Prisma `select` cannot supply it.
+   */
+  trialPostsPublished?: number | null;
 }
 
 export const EFFECTIVE_PLAN_SELECT = {
@@ -125,13 +129,13 @@ export function effectivePlan(user: EffectivePlanUser): Plan {
   // ⚠️ "OWES A DECISION" IS NOW A POST COUNT, NOT A DATE (owner ruling,
   // 2026-08-15). This comment used to say "trial expired, not decided, no real
   // paid sub", which was true when `needsTrialDecision` had a TIME trigger. It
-  // does not: it fires only on `trialPostsPublished >= TRIAL_FREE_POSTS`, and
-  // `EffectivePlanUser` carries no count, so from THIS call site it is false
-  // until a caller that can count (getPlanStatus, canCreatePost) says otherwise.
+  // does not: it fires only on `trialPostsPublished >= TRIAL_FREE_POSTS`.
+  // Pass the count when you have it (getPlanStatus, canCreatePost). Absent
+  // reads as 0, so a date-only row stays on trial until someone counts.
   // A row whose `trialEndsAt` merely passed is NOT downgraded here any more, and
   // that is correct: an idle signup still has all five videos.
   if (needsTrialDecision(user)) return "FREE";
-  return isTrialActive(user.trialEndsAt) ? "MAX" : plan;
+  return isTrialActive(user) ? "MAX" : plan;
 }
 
 /**
