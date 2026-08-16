@@ -8,6 +8,7 @@ import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { Check, Crown, Sparkles, ChevronLeft, X, Rocket } from "lucide-react";
 import Link from "next/link";
 import { PLAN_FEATURES, type PlanFeature } from "@/lib/plan-features";
+import { planRefusalAction } from "@/lib/plan/refusal-action";
 import {
   PRICING,
   PLAN_RAILS_SUMMARY,
@@ -87,7 +88,23 @@ function PricingPageInner() {
       } else if (data.error === "Already subscribed") {
         router.push("/dashboard");
       } else {
-        setCheckoutError(data.error || "Could not start checkout");
+        // A 409 that names a route (year→month / step-down → `/billing`)
+        // must MOVE, not paint a red sentence. `planRefusalAction` is the
+        // same validator every other refusal surface uses: same-origin
+        // paths only. We still require `nextHref` itself — an
+        // `upgradeRequired` body would otherwise loop this page.
+        const named =
+          typeof data.nextHref === "string" ? data.nextHref.trim() : "";
+        const next = planRefusalAction(data);
+        if (
+          next &&
+          named.startsWith("/") &&
+          !named.startsWith("//")
+        ) {
+          router.push(next.href);
+        } else {
+          setCheckoutError(data.error || "Could not start checkout");
+        }
       }
     } catch {
       setCheckoutError("Could not start checkout");

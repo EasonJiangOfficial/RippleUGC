@@ -74,6 +74,7 @@ import {
   TooltipTrigger,
 } from "@/components/shadcn/tooltip";
 import { HIDEABLE_NAV_KEYS } from "@/lib/org/hideable-nav-items";
+import { PLAN_BILLING_HREF } from "@/lib/plan/refusal-action";
 import { CreatorProgramNav } from "@/components/layout/CreatorProgramNav";
 import { SidebarCredits } from "@/components/credits/SidebarCredits";
 import { Avatar } from "@/components/ui/Avatar";
@@ -1351,6 +1352,14 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
               >
                 <Settings className="h-4 w-4" />
                 Settings
+              </Link>
+              <Link
+                href={PLAN_BILLING_HREF}
+                onClick={() => setMenuOpen(false)}
+                className="flex items-center gap-3 px-3 py-2.5 text-body-sm text-themed-muted transition-colors duration-state ease-state hover:bg-[var(--surface-hover)] hover:text-themed"
+              >
+                <CreditCard className="h-4 w-4" />
+                Billing
               </Link>
               {/* Support (owner 2026-08-15): "in the menu that pops up if
                   someone clicks the name in the nav bar should be a support

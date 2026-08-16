@@ -196,11 +196,10 @@ describe("a PAYING MAX subscriber", () => {
     ).toBeInTheDocument();
   });
 
-  it("still gets the billing portal — the gate was not narrowed away from MAX", async () => {
+  it("still gets a path to /billing — the gate was not narrowed away from MAX", async () => {
     await renderWith(PAID);
-    expect(
-      screen.getByRole("button", { name: /Manage subscription/i }),
-    ).toBeInTheDocument();
+    const link = screen.getByRole("link", { name: /Manage subscription/i });
+    expect(link).toHaveAttribute("href", "/billing");
   });
 });
 
@@ -218,7 +217,7 @@ describe("the billing button follows the Stripe customer, not the plan", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("an ADMIN comp account WITH a customer still reaches the portal", async () => {
+  it("an ADMIN comp account WITH a customer still reaches /billing", async () => {
     await renderWith({
       plan: "ADMIN",
       effectivePlan: "ADMIN",
@@ -227,8 +226,8 @@ describe("the billing button follows the Stripe customer, not the plan", () => {
       hasBillingAccount: true,
     });
     expect(
-      screen.getByRole("button", { name: /Manage subscription/i }),
-    ).toBeInTheDocument();
+      screen.getByRole("link", { name: /Manage subscription/i }),
+    ).toHaveAttribute("href", "/billing");
   });
 });
 
