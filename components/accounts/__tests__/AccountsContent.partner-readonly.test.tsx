@@ -1,0 +1,175 @@
+// @vitest-environment jsdom
+/**
+ * AccountsContent — boosted / PARTNER handles are read-only for the creator.
+ * Display uses provider === "PARTNER". partnerManaged is wire-only.
+ * The boosted empty state is deferred (needs campaign.fulfilment — Unit 4).
+ */
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { render, screen, cleanup, within } from "@testing-library/react";
+
+vi.mock("framer-motion", () => {
+  const React = require("react");
+  const stableTags: Record<string, unknown> = {};
+  const makeTag = (tag: string) =>
+    React.forwardRef((props: Record<string, unknown>, ref: unknown) => {
+      const { initial, animate, exit, transition, ...rest } = props;
+      return React.createElement(tag, { ...rest, ref });
+    });
+  return {
+    AnimatePresence: ({ children }: { children: React.ReactNode }) => children,
+    motion: new Proxy(
+      {},
+      { get: (_t, tag: string) => (stableTags[tag] ??= makeTag(tag)) },
+    ),
+  };
+});
+vi.mock("next/navigation", () => ({
+  useSearchParams: () => new URLSearchParams(),
+}));
+vi.mock("@/components/ImpersonationBanner", () => ({
+  useImpersonation: () => ({ readOnly: false }),
+}));
+vi.mock("@/lib/toast-context", () => ({
+  useToast: () => ({
+    success: vi.fn(),
+    error: vi.fn(),
+    warning: vi.fn(),
+    info: vi.fn(),
+  }),
+}));
+vi.mock("@/lib/oauth-popup", () => ({
+  launchOAuthWithPopupFallback: () => ({
+    mode: "popup" as const,
+    window: { closed: false } as Window,
+  }),
+  isPopupDefinitelyOpen: () => true,
+}));
+
+import { AccountsContent } from "@/components/accounts/AccountsContent";
+
+function partnerAccount(over: Record<string, unknown> = {}) {
+  return {
+    id: "acc-partner",
+    platform: "INSTAGRAM",
+    username: "ripple_ig",
+    platformUserId: "partner:ripple_ig",
+    provider: "PARTNER",
+    partnerManaged: true,
+    tokenExpiresAt: null,
+    createdAt: "2026-08-01T00:00:00.000Z",
+    tokenExpired: false,
+    tokenExpiresInDays: null,
+    cookieLinked: false,
+    cookieExpired: false,
+    cookieExpiresInDays: null,
+    autoWarmup: false,
+    hasProxy: false,
+    campaignId: "camp-boosted",
+    campaign: { id: "camp-boosted", name: "Boosted", color: null },
+    displayName: null,
+    profilePictureUrl: null,
+    followersCount: null,
+    followsCount: null,
+    mediaCount: null,
+    biography: null,
+    website: null,
+    profileSyncedAt: null,
+    fbPageName: null,
+    ...over,
+  };
+}
+
+function oauthAccount(over: Record<string, unknown> = {}) {
+  return partnerAccount({
+    id: "acc-oauth",
+    username: "self_ig",
+    platformUserId: "ig-oauth-1",
+    provider: "POST_FOR_ME",
+    partnerManaged: false,
+    campaignId: "camp-normal",
+    campaign: { id: "camp-normal", name: "Normal", color: null },
+    ...over,
+  });
+}
+
+function installFetch(payload: Record<string, unknown>[] = []) {
+  const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+    const url = typeof input === "string" ? input : input.toString();
+    if (url.startsWith("/api/user/plan")) {
+      return { ok: true, json: async () => ({ proFeaturesAvailable: true }) } as Response;
+    }
+    if (url.startsWith("/api/accounts/sync-from-pfm")) {
+      return { ok: true, json: async () => ({}) } as Response;
+    }
+    if (url.startsWith("/api/accounts")) {
+      const body = JSON.stringify(payload);
+      return {
+        ok: true,
+        json: async () => payload,
+        text: async () => body,
+      } as Response;
+    }
+    if (url.startsWith("/api/campaigns")) {
+      return { ok: true, json: async () => [] } as Response;
+    }
+    return { ok: false, json: async () => ({}) } as Response;
+  });
+  vi.stubGlobal("fetch", fetchMock);
+}
+
+beforeEach(() => {
+  installFetch();
+});
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
+
+describe("AccountsContent — partner handles are read-only", () => {
+  it("shows the linked handle and the managed-by-Ripple chip", async () => {
+    installFetch([partnerAccount()]);
+    render(<AccountsContent hideHeading />);
+
+    const card = await screen.findByTestId("account-card-acc-partner");
+    expect(within(card).getByText("@ripple_ig")).toBeTruthy();
+    expect(within(card).getByText("Managed by the Ripple team")).toBeTruthy();
+  });
+
+  it("hides Reconnect and Disconnect on a partner row", async () => {
+    installFetch([partnerAccount({ tokenExpired: true })]);
+    render(<AccountsContent hideHeading />);
+    const card = await screen.findByTestId("account-card-acc-partner");
+
+    expect(within(card).queryByRole("button", { name: /Reconnect/i })).toBeNull();
+    expect(within(card).queryByRole("button", { name: /Disconnect/i })).toBeNull();
+  });
+
+  it("hides the campaign picker on a partner row", async () => {
+    installFetch([partnerAccount()]);
+    render(<AccountsContent hideHeading />);
+    const card = await screen.findByTestId("account-card-acc-partner");
+    expect(within(card).queryByRole("combobox")).toBeNull();
+    expect(card.querySelector("select")).toBeNull();
+  });
+
+  it("still lets an OAuth row disconnect", async () => {
+    installFetch([oauthAccount()]);
+    render(<AccountsContent hideHeading />);
+    const card = await screen.findByTestId("account-card-acc-oauth");
+    expect(within(card).getByRole("button", { name: /Disconnect/i })).toBeTruthy();
+  });
+});
+
+describe("AccountsContent — empty list stays today's copy", () => {
+  it("keeps 'No accounts connected yet' and does not mention the onboarding call", async () => {
+    installFetch([]);
+    render(<AccountsContent hideHeading />);
+
+    expect(
+      await screen.findByText("No accounts connected yet. Connect an account to get started."),
+    ).toBeTruthy();
+    expect(screen.queryByTestId("boosted-accounts-empty")).toBeNull();
+    expect(screen.queryByText(/onboarding call/i)).toBeNull();
+    expect(document.body.textContent).not.toMatch(/coming\s*soon/i);
+  });
+});

@@ -145,7 +145,9 @@ interface ConnectedAccount {
   platform: string;
   username: string;
   platformUserId: string;
-  provider: "META_DIRECT" | "TIKTOK_DIRECT" | "YOUTUBE_DIRECT" | "POST_FOR_ME";
+  provider: "META_DIRECT" | "TIKTOK_DIRECT" | "YOUTUBE_DIRECT" | "POST_FOR_ME" | "PARTNER";
+  /** Server-authored: provider === "PARTNER". Never derived from accessToken. */
+  partnerManaged?: boolean;
   tokenExpiresAt: string | null;
   createdAt: string;
   tokenExpired: boolean;
@@ -183,9 +185,15 @@ interface ConnectedAccount {
  * same PFM hosted-auth flow used for every other platform), so the
  * exclusion is removed — any flagged platform now gets the button.
  */
+function isPartnerManagedAccount(account: { provider?: string }): boolean {
+  return account.provider === "PARTNER";
+}
+
 export function shouldShowReconnectButton(
-  account: Pick<ConnectedAccount, "tokenExpired">,
+  account: Pick<ConnectedAccount, "tokenExpired"> &
+    Partial<Pick<ConnectedAccount, "provider">>,
 ): boolean {
+  if (isPartnerManagedAccount(account)) return false;
   return account.tokenExpired;
 }
 
@@ -1214,7 +1222,10 @@ export function AccountsContent({
               animate={{ opacity: 1, scale: 1 }}
               transition={{ delay: i * 0.1 }}
             >
-              <GlassCard className="h-full flex flex-col pt-8">
+              <GlassCard
+                className="h-full flex flex-col pt-8"
+                data-testid={`account-card-${account.id}`}
+              >
                 <div className="flex justify-between items-start mb-4">
                   {(() => {
                     const platform = account.platform.toUpperCase();
@@ -1244,7 +1255,10 @@ export function AccountsContent({
                   })()}
 
                   <div className="flex flex-col items-end gap-1">
-                    {account.tokenExpired && (
+                    {isPartnerManagedAccount(account) && (
+                      <Badge variant="default">Managed by the Ripple team</Badge>
+                    )}
+                    {!isPartnerManagedAccount(account) && account.tokenExpired && (
                       <Badge variant="error" className="animate-pulse">
                         <ShieldAlert className="w-3 h-3 mr-1" />
                         {/* POST_FOR_ME accounts: PFM auto-refreshes the
@@ -1260,7 +1274,8 @@ export function AccountsContent({
                         {reconnectBadgeLabel(account.provider)}
                       </Badge>
                     )}
-                    {!account.tokenExpired &&
+                    {!isPartnerManagedAccount(account) &&
+                      !account.tokenExpired &&
                       account.tokenExpiresInDays !== null &&
                       account.tokenExpiresInDays < 7 &&
                       // TikTok's 24h tokens always read as "expires in 0d" — only show
@@ -1270,7 +1285,8 @@ export function AccountsContent({
                           Expires in {account.tokenExpiresInDays}d
                         </Badge>
                       )}
-                    {!account.tokenExpired &&
+                    {!isPartnerManagedAccount(account) &&
+                      !account.tokenExpired &&
                       (account.tokenExpiresInDays === null ||
                         account.tokenExpiresInDays >= 7 ||
                         account.platform.toUpperCase() === "TIKTOK") && (
@@ -1419,24 +1435,30 @@ export function AccountsContent({
                   })()}
                 </div>
 
-                {/* Campaign selector */}
+                {/* Campaign selector — partner handles are admin-bound. */}
                 <div className="mt-4 p-3 rounded-lg surface-secondary border border-themed">
                   <div className="flex items-center gap-2 mb-2">
                     <FolderOpen className="w-4 h-4 text-themed-muted" />
                     <span className="text-xs font-medium text-themed-muted">Campaign</span>
                   </div>
-                  <select
-                    value={account.campaignId ?? ""}
-                    onChange={(e) => handleCampaignChange(account.id, e.target.value)}
-                    className="w-full h-8 px-2 text-sm rounded-md surface-secondary border border-themed text-themed focus:outline-none focus:ring-1 focus:ring-[var(--color-primary)]"
-                  >
-                    <option value="">No campaign</option>
-                    {campaigns.map((c) => (
-                      <option key={c.id} value={c.id}>
-                        {c.name}
-                      </option>
-                    ))}
-                  </select>
+                  {isPartnerManagedAccount(account) ? (
+                    <p className="text-sm text-themed">
+                      {account.campaign?.name ?? "Assigned by the Ripple team"}
+                    </p>
+                  ) : (
+                    <select
+                      value={account.campaignId ?? ""}
+                      onChange={(e) => handleCampaignChange(account.id, e.target.value)}
+                      className="w-full h-8 px-2 text-sm rounded-md surface-secondary border border-themed text-themed focus:outline-none focus:ring-1 focus:ring-[var(--color-primary)]"
+                    >
+                      <option value="">No campaign</option>
+                      {campaigns.map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {c.name}
+                        </option>
+                      ))}
+                    </select>
+                  )}
                 </div>
 
 
@@ -1508,7 +1530,8 @@ export function AccountsContent({
                   <span className="text-xs text-themed-dim truncate min-w-0">
                     Connected {format(new Date(account.createdAt), "MMM d")}
                   </span>
-                  {shouldShowReconnectButton(account) ? (
+                  {!isPartnerManagedAccount(account) &&
+                    (shouldShowReconnectButton(account) ? (
                     <Button
                       size="sm"
                       className="h-8 px-3 shrink-0 w-full sm:w-auto"
@@ -1536,7 +1559,7 @@ export function AccountsContent({
                       <Trash2 className="w-4 h-4 mr-1.5" />
                       Disconnect
                     </Button>
-                  )}
+                  ))}
                 </div>
               </GlassCard>
             </motion.div>

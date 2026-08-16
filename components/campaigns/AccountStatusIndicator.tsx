@@ -36,17 +36,26 @@ export function AccountStatusIndicator({
   provider,
   usernameLabel,
 }: AccountStatusIndicatorProps) {
+  const partnerManaged = provider === "PARTNER";
   return (
     <div className="flex items-center gap-2">
       <div
-        className={`w-1.5 h-1.5 rounded-full ${expired ? "bg-red-400" : "bg-emerald-400"}`}
+        className={`w-1.5 h-1.5 rounded-full ${
+          partnerManaged || !expired ? "bg-emerald-400" : "bg-red-400"
+        }`}
       />
       <span className="text-sm text-themed-muted">{usernameLabel}</span>
-      {expired && (
-        <div className="flex items-center gap-1 text-xs text-[var(--color-danger)]">
-          <ShieldAlert className="w-3 h-3" />
-          {reconnectBadgeLabel(provider)}
-        </div>
+      {partnerManaged ? (
+        <span className="text-xs text-themed-muted">
+          Managed by the Ripple team
+        </span>
+      ) : (
+        expired && (
+          <div className="flex items-center gap-1 text-xs text-[var(--color-danger)]">
+            <ShieldAlert className="w-3 h-3" />
+            {reconnectBadgeLabel(provider)}
+          </div>
+        )
       )}
     </div>
   );

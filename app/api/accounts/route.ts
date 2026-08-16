@@ -72,8 +72,12 @@ export async function GET(req: NextRequest) {
       // tokenExpired boolean below; the response contract doesn't otherwise
       // expose it.
       const { proxyUrl, profileSyncedAt, needsReauthAt, _count, ...rest } = a;
+      // Display marker for a boosted handle. Safety stays on the token
+      // (hasApiRail / FORBIDDEN_SELECT). accessToken is never selected here.
+      const partnerManaged = a.provider === "PARTNER";
       return {
         ...rest,
+        partnerManaged,
         // Fall back to synced PlatformPost count when upstream mediaCount
         // is absent (POST_FOR_ME accounts).
         mediaCount: a.mediaCount ?? _count.platformPosts,
@@ -84,17 +88,19 @@ export async function GET(req: NextRequest) {
         // recover from (dead refresh token, revoked permission, invalidated
         // session — health-sweep #40). Direct accounts: TikTok access tokens
         // expire every 24h, so we give a 24h grace window past expiry (one
-        // refresh cycle).
+        // refresh cycle). PARTNER rows have no API token — never expire.
         tokenExpired:
-          a.provider === "POST_FOR_ME"
-            ? needsReauthAt != null
-            : a.tokenExpiresAt
-              ? a.platform.toUpperCase() === "TIKTOK"
-                ? isBefore(addHours(a.tokenExpiresAt, 24), new Date())
-                : isBefore(a.tokenExpiresAt, new Date())
-              : false,
+          partnerManaged
+            ? false
+            : a.provider === "POST_FOR_ME"
+              ? needsReauthAt != null
+              : a.tokenExpiresAt
+                ? a.platform.toUpperCase() === "TIKTOK"
+                  ? isBefore(addHours(a.tokenExpiresAt, 24), new Date())
+                  : isBefore(a.tokenExpiresAt, new Date())
+                : false,
         tokenExpiresInDays:
-          a.provider === "POST_FOR_ME"
+          partnerManaged || a.provider === "POST_FOR_ME"
             ? null
             : a.tokenExpiresAt
               ? differenceInDays(a.tokenExpiresAt, new Date())

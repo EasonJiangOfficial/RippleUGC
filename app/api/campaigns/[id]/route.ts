@@ -481,8 +481,12 @@ export async function GET(_req: NextRequest, { params }: Params) {
       // same class as the PATCH leak, and the shared forbidden-field sentinel now
       // classifies both as never-serialize). Mirrors app/api/accounts/route.ts.
       const { needsReauthAt, cookieLinkedAt, cookieExpiresAt, ...rest } = a;
+      // Display marker for a boosted handle. Safety stays on the token
+      // (hasApiRail / FORBIDDEN_SELECT). accessToken is never selected here.
+      const partnerManaged = a.provider === "PARTNER";
       return {
         ...rest,
+        partnerManaged,
         // TikTok access tokens expire every 24h. Normally the worker refreshes
         // them via the refresh token; if it can't (refresh token revoked, app
         // un-authorized, etc.) the access token stays expired and posting will
@@ -494,17 +498,19 @@ export async function GET(_req: NextRequest, { params }: Params) {
         // reflects needsReauthAt, stamped by the worker publish path when it
         // classifies a HARD provider-credential failure PFM's refresh can't
         // recover from (dead refresh token, revoked permission, invalidated
-        // session — health-sweep #40).
+        // session — health-sweep #40). PARTNER rows have no API token.
         tokenExpired:
-          a.provider === "POST_FOR_ME"
-            ? needsReauthAt != null
-            : a.tokenExpiresAt
-              ? a.platform.toUpperCase() === "TIKTOK"
-                ? isBefore(addHours(a.tokenExpiresAt, 24), new Date())
-                : isBefore(a.tokenExpiresAt, new Date())
-              : false,
+          partnerManaged
+            ? false
+            : a.provider === "POST_FOR_ME"
+              ? needsReauthAt != null
+              : a.tokenExpiresAt
+                ? a.platform.toUpperCase() === "TIKTOK"
+                  ? isBefore(addHours(a.tokenExpiresAt, 24), new Date())
+                  : isBefore(a.tokenExpiresAt, new Date())
+                : false,
         tokenExpiresInDays:
-          a.provider === "POST_FOR_ME"
+          partnerManaged || a.provider === "POST_FOR_ME"
             ? null
             : a.tokenExpiresAt
               ? differenceInDays(a.tokenExpiresAt, new Date())
