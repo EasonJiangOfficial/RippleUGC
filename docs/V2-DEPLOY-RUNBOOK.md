@@ -1,18 +1,317 @@
-# V2 DEPLOY RUNBOOK — order matters, and one migration must be held back
+# V2 DEPLOY RUNBOOK
+
+Order matters. One migration must be held back. Cutover is not part of the
+first deploy.
 
 Verified against **production** (`SELECT` on `_prisma_migrations`, via the repo-root
 `.env.local`) and against **this branch's `prisma/migrations/`** on 2026-08-15/16.
 Supersedes the untracked `tmp/plans/V2-DEPLOY-RUNBOOK.md` (last verified 2026-08-10,
-"16 pending migrations" — stale; see "What changed since the old runbook" below).
+"16 pending migrations", stale; see "What changed since the old runbook" below).
 
-This file is tracked (`docs/`), not gitignored (`tmp/`) — it lives in the repo, not on one
+This file is tracked (`docs/`), not gitignored (`tmp/`). It lives in the repo, not on one
 laptop. A guard test (`prisma/__tests__/deploy-runbook-migration-drift.test.ts`) fails the
 suite if `prisma/migrations/` changes without this document being re-verified.
 
-**⚠️ If you are reading this under pressure at 3am: read "Order of operations" (§5)
-directly. Sections 1–4 are the reasoning; §5 is the checklist.**
+**If you are reading this under pressure: do §0, then §5. Do not improvise.**
+§1 to §4 are the reasoning. §0 is the first-deploy checklist. §5 is the
+migration-timing checklist.
+
+Re-checked 2026-08-16 against `origin/main` (`9d54f244`) and epic
+`feat/ripple-v2-hyper-credits` (`2b322858`). Production `_prisma_migrations`
+was last queried live on 2026-08-15/16. Re-run that query on deploy day.
 
 ---
+
+## 0. First deploy (docs + checklists only)
+
+This section is the usable launch card. It does **not** deploy anything.
+Do not run these steps against production from a laptop except the
+destructive-migration hand-apply in §5, and only after the new code is
+serving.
+
+**First deploy means:** merge V2 code to `main`, let Vercel `ripple-ugc`
+and the three Railway workers apply the **additive** migrations, confirm
+the new build is serving.
+
+**First deploy does not mean:** cutover. Do not mark users migrated. Do
+not grant trials. Do not send V1 emails. Do not run `--apply` backfills.
+Do not flip `V2_LIST_PRICING_LIVE_AT` unless the owner approves that
+switch as its own change.
+
+### 0.1 Already on `origin/main` (do not redo)
+
+| PR | SHA | What shipped |
+|---|---|---|
+| [#1313](https://github.com/EasonJiangOfficial/RippleUGC/pull/1313) | `289996ea` | Admin costs: full community roster (quiet students included) and the in-app calendar month picker. |
+| [#1314](https://github.com/EasonJiangOfficial/RippleUGC/pull/1314) | `9d54f244` | Drive Auto Poster caption mode: file name (default) or one custom caption for the watch folder. Adds `captionMode` + `customCaption` on `DriveWatchFolder`. |
+
+#1313 is **already in the epic** (`git merge-base --is-ancestor 289996ea feat/ripple-v2-hyper-credits` is true).
+
+#1314 is **not in the epic** as of `2b322858`. It is the only
+`origin/main` commit the epic is missing. It also adds a migration the
+epic does not have:
+
+```
+prisma/migrations/20260816010000_drive_watch_caption_settings
+```
+
+That folder is on `origin/main` only. Vercel production runs
+`prisma migrate deploy` on every production build, so this migration
+should already be applied in production. The first V2 PR **must**
+forward-merge `origin/main` so the folder is in the tree. If the folder
+is missing, Prisma status is dirty (an applied name with no matching
+directory).
+
+### 0.2 Still on the epic and must land first
+
+The deploy PR is cut from `feat/ripple-v2-hyper-credits` after a
+forward-merge of `origin/main`. These must be in that PR (or already
+on `main`):
+
+1. **Forward-merge `origin/main`.** Brings in #1314 and
+   `20260816010000_drive_watch_caption_settings`. After that merge,
+   `prisma/migrations/` directory count becomes **107**. The pending
+   set in §1 stays **33** (the new folder is already applied, not
+   pending). Update §1's "106" figure and
+   `EXPECTED_TOTAL_MIGRATION_DIRS` in
+   `prisma/__tests__/deploy-runbook-migration-drift.test.ts` in the
+   same commit as the merge. Do not bump the number alone.
+2. **The 33 pending V2 migrations in §1.** Load-bearing for boosted:
+   `20260730000000_hyper_credits` (adds `Plan.LITE`),
+   `20260809120000_v2_pricing_ladder` (adds `Campaign.fulfilment` and
+   `ScheduledPost.premiumRail`),
+   `20260810120000_campaign_boosted_at`.
+   `Campaign.fulfilment` does not exist in production today. Deploy
+   this branch without those migrations and campaign-scoped post
+   create 500s (`app/api/posts/route.ts` selects `fulfilment: true`
+   with no try/catch). Deploy order is not optional.
+3. **Hold
+   `20260808170000_delete_in_app_warmup_product` out of the first
+   push.** `git rm -r` that folder from the launch PR before merge.
+   A local `mv` does nothing. Vercel and Railway clone git. See §2.
+4. **Pre-flight the guild-unique migration**
+   (`20260816110000_campaign_messaging_guild_unique`) against live
+   production. Query is in §1. Zero duplicate `guildId` rows, or stop.
+5. **Do not add `v2/legacy-cutover-wiring`.** It is not in the epic
+   today (`faf6cdcd`). It writes `migratedFromV1At`. That arms the
+   V1 banner. Cutover is a later, separately approved step.
+
+Already in the epic, so they ride along unless you strip them:
+
+- `v2/trial-copy-and-stale-docs` (`931bbc26`)
+- `v2/v1-migration-cohort-copy` (`694226e1`)
+- `v2/drive-poster-ux` (`36518a37`)
+- `v2/signup-repair` tip (`c7913e4e`). Treat signup as still risky.
+  HANDOFF-V2 still listed four signup blockers. Do not call signup
+  done from this runbook.
+
+Not in the epic, and not required for first deploy:
+
+- `v2/legacy-cutover-wiring` (blocked; see above)
+- `v2/drive-filename-caption` (`f242dc94`). Production already has
+  #1314 instead.
+
+### 0.3 Local gate (mandatory, on your machine)
+
+GitHub Actions `test` does **not** run on PRs. It is
+`workflow_dispatch` only (2026-07-25). Do not wait for a `test`
+check. There is no branch protection on `main`.
+
+The gate is local. It is only equivalent to the old CI if you
+forward-merge `origin/main` first.
+
+```bash
+git fetch origin main
+git merge origin/main
+# 0 commits in: git log --oneline HEAD..origin/main
+
+NODE_OPTIONS=--max-old-space-size=5120 npx tsc --noEmit
+
+NODE_OPTIONS="--no-experimental-webstorage --max-old-space-size=5120" npx vitest run
+```
+
+Rules:
+
+- Full `npx vitest run`. Never a scoped glob at merge time.
+- Foreground. Bare. Not piped. Not `|| true`.
+- Do not background vitest and wait for a completion event. It stalls.
+- One full suite at a time. Check `uptime`. Wait if 1-minute load is
+  above about 40.
+- No local dev server while the suite runs.
+- `Errors N errors` with zero failed tests still exits 1. That is a
+  teardown rejection. Read the `Errors` line.
+- After any merge that touches `prisma/schema.prisma`, run
+  `npx prisma generate` in **this** worktree before `tsc`.
+- If `main` moved after the gate, merge `origin/main` forward again
+  and re-run both commands. Never rebase a published branch. Never
+  force-push.
+
+### 0.4 PR to `main` (Vercel `ripple-ugc` only)
+
+Canonical Vercel project: **`ripple-ugc`**. `rugc-main` is deleted.
+
+Preview URLs cannot show boosted. Handoff env vars are Production
+scoped. `railAvailable` is false on preview and the UI hides itself.
+Do not QA boosted on a preview URL.
+
+```bash
+# 1. Open the PR from the forward-merged epic (or a launch branch
+#    cut from it). This docs branch is not the product PR.
+
+# 2. Wait until every GitHub check that actually reports has
+#    concluded. The one that matters is Vercel / ripple-ugc.
+gh pr checks <n> --watch --fail-fast
+
+# 3. If the branch is checked out in a worktree, remove that
+#    worktree first. Otherwise --delete-branch half-fails.
+git worktree remove <path>
+
+# 4. Squash-merge. Never --auto.
+gh pr merge <n> --squash --delete-branch
+```
+
+**Never `gh pr merge --auto`.** This repo does not have
+repository-level auto-merge. `--auto` merges at once. That is how
+#749 landed while `test` was still running. `gh pr view <n> --json
+autoMergeRequest` is `null` even after an "auto-merge" because the
+PR was simply merged.
+
+Ignore failed checks from other integrations unless they block
+merge in GitHub branch protection (today: none do).
+
+If `main` moved after the Vercel check ran, merge `origin/main`
+forward into the branch and let Vercel re-run. Then squash-merge.
+
+### 0.5 Prisma migrate and Railway `prisma generate`
+
+Two platforms, one database. Both apply migrations before new code
+serves. The command is idempotent.
+
+| Platform | When | Command |
+|---|---|---|
+| Vercel production build | `package.json` `build`, only when `VERCEL_ENV=production` | `prisma generate`, then `prisma migrate deploy`, then `next build` |
+| Vercel preview / local `npm run build` | same script, not production | `prisma generate` + `next build`. **No** migrate. |
+| Railway workers (all three) | `railway.toml` `[build]` | `npx prisma generate` |
+| Railway workers (all three) | `railway.toml` `[deploy]` `releaseCommand` | `npx prisma migrate deploy` |
+| Railway workers (all three) | `startCommand` | `npx tsx worker/start.ts` |
+
+Railway services: **Scheduler-Poster**, **Inspiration-Scraper**,
+**Portfolio-builder**, plus Redis. There is no fourth worker.
+`prepost-warmup` is a stale name in `docs/DEPLOYMENT.md`.
+
+Do **not** run `npm run build` on a Railway worker. Workers never
+serve the Next app. A full Next build is how Portfolio-builder OOM'd
+for 25 deploys while the service still read Online.
+
+Do **not** run `prisma migrate deploy` by hand for the additive
+batch. Vercel and Railway both do it from the pushed commit.
+
+Do **not** run `prisma migrate dev` against production.
+
+Hand-apply only the held-back destructive migration, after the new
+code is serving. Commands are in §5 steps 8 to 10.
+
+`npm run build` pins `NODE_OPTIONS=--max-old-space-size=6144`. A
+Vercel build sitting on `Running TypeScript` past about 5 minutes
+is a heap OOM, not a slow queue. Vercel logs show no heap error.
+Read the Railway log for the same commit if a worker still ran a
+Next build. `Duration 45m` + `Error` is the timeout signature.
+
+### 0.6 Cutover is out of scope
+
+Do not run any of these on first deploy, even dry-run against
+production, unless the owner approves cutover as a separate change:
+
+```
+scripts/migrate-pre-v2-users-to-trial.ts
+scripts/send-v1-migration-emails.ts
+scripts/backfill-credit-cycle-cutover.ts          # audit only is still a prod read
+scripts/backfill-credit-cycle-cutover.ts --apply  # writes. Never on first deploy.
+```
+
+Do not merge `v2/legacy-cutover-wiring`.
+Do not write `migratedFromV1At`.
+Do not send the V1 migration email.
+Do not flip `V2_LIST_PRICING_LIVE_AT` in `lib/pricing-legacy.ts`
+unless that code change is its own approved PR. It is hardcoded,
+not an env var.
+
+Why this is hard: the banner in `lib/plan/v1-migration-notice.ts`
+is not gated the way the email is. The moment a writer sets
+`migratedFromV1At` on paying legacy rows, those users see the
+notice on next login. First deploy must leave that writer unshipped
+and unrun.
+
+### 0.7 Rollback
+
+| What failed | What to do | What you cannot undo |
+|---|---|---|
+| Vercel build red, migrate did not apply | Old deployment stays live. Fix the branch, forward-merge, re-gate, re-PR. | Nothing applied. Safe. |
+| Vercel build red after migrate applied | New schema, old code still serving. Fix forward. Do not `migrate reset`. | Additive migrations already on the database. |
+| New build is serving and is wrong | Vercel rollback to the prior production deployment. Railway: redeploy the prior SHA on each worker. Safe only while the destructive warmup migration has **not** run. | Additive schema stays. Old code must tolerate the new columns (it does not select them). |
+| `prisma migrate deploy` stops mid-batch | Read the Vercel or Railway **Release** log. Fix forward or `prisma migrate resolve --rolled-back <name>` / `--applied <name>` per `docs/RUNBOOK.md`. | A half-applied migration. Never edit an applied folder. Write a follow-up. |
+| Destructive warmup already ran | No rollback. SQL is `DROP ... IF EXISTS`. Restore from backup only if you dropped non-empty tables (you were supposed to stop at the empty-table check). | Tables and columns are gone. |
+| Cutover scripts were run by mistake | Stop. Do not send email. Do not run `--apply` again. Treat as an incident. This runbook does not contain a cutover undo. | User markers and mail. |
+
+Never `prisma migrate reset` on production.
+Never force-push `main`.
+Never `gh pr merge --auto`.
+
+### 0.8 First-deploy checklist (print this)
+
+Pre-flight:
+
+- [ ] Read this whole file. Do not skip §2 (the local `mv` plan is wrong).
+- [ ] `git fetch origin main` and epic. Confirm #1313 is in both.
+- [ ] Confirm #1314 is the only `origin/main` commit the epic lacks.
+- [ ] Forward-merge `origin/main` into the launch branch.
+- [ ] Bump runbook §1 directory count 106 to 107 and the drift-test
+      constant in the same commit. Pending list stays 33 names.
+- [ ] `git rm -r prisma/migrations/20260808170000_delete_in_app_warmup_product`
+      and commit. Keep `migration.sql` available via `git show`.
+- [ ] Live `SELECT` on production `_prisma_migrations`. Diff against
+      `prisma/migrations/`. Pending set must still match §1.
+- [ ] Guild-unique pre-flight query in §1 returns 0 rows.
+- [ ] Warmup tables still 0/0/0/0 (query in §6).
+- [ ] `npx prisma generate` if schema changed, then local gate:
+      `tsc --noEmit` exit 0, full `vitest run` exit 0.
+- [ ] `v2/legacy-cutover-wiring` is **not** in the PR.
+- [ ] Cutover scripts will **not** run.
+- [ ] `V2_LIST_PRICING_LIVE_AT` stays `null` unless separately approved.
+- [ ] Stripe legacy price ids are set **before** any new price ids
+      are flipped (see §4). Skip the flip if first deploy is code-only.
+
+PR and promote:
+
+- [ ] PR against `main`. Canonical Vercel project is `ripple-ugc`.
+- [ ] `gh pr checks <n> --watch --fail-fast` is green for Vercel
+      `ripple-ugc`. Do not wait for GitHub Actions `test`.
+- [ ] `gh pr view <n> --json autoMergeRequest` is not being used
+      as a gate. You will squash-merge by hand.
+- [ ] Worktree removed if the branch is checked out.
+- [ ] `gh pr merge <n> --squash --delete-branch`
+- [ ] Vercel production log shows `Applying migration` or
+      `No pending migrations to apply`.
+- [ ] Railway **Release** step on all three workers shows the same.
+- [ ] Railway **Build** is `npx prisma generate`, not `next build`.
+- [ ] New production URL is serving. Hit a page that only works
+      under the new schema.
+- [ ] Do **not** QA boosted on a preview URL.
+
+After (still not cutover):
+
+- [ ] Re-check warmup tables are empty.
+- [ ] Hand-apply the destructive migration only after the new code
+      is serving (§5 steps 8 to 10).
+- [ ] `npx prisma migrate resolve --applied 20260808170000_delete_in_app_warmup_product`
+- [ ] Commit the folder back to `main` and push.
+- [ ] Watch `STRIPE_UNMAPPED_PRICE_ID` and
+      `SHEET_HANDOFF_SWEEP_BLOCKED` if you also flipped Stripe
+      or handoff env (§7).
+- [ ] Stop. Cutover is a later approval.
+
+---
+
 
 ## 1. The exact ordered migration list
 
