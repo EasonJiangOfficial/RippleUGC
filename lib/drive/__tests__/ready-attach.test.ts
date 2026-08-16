@@ -650,8 +650,9 @@ describe("importUltraReadyFile — folder caption setting", () => {
     seedTask("CLAIMED");
     const result = await importUltraReadyFile(baseInput());
     expect(result).toEqual({ outcome: "attached", postId: ROW_ID });
-    expect(h.state.posts[0].description).toBe("RUGC-AB12CD final cut v3");
-    expect(h.state.posts[0].description.trim().length).toBeGreaterThan(0);
+    const caption = h.state.posts[0].description;
+    expect(caption).toBe("RUGC-AB12CD final cut v3");
+    expect((caption ?? "").trim().length).toBeGreaterThan(0);
   });
 });
 
