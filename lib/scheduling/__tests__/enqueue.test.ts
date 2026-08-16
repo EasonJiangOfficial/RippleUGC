@@ -281,6 +281,7 @@ describe("enqueueScheduledPublish — EXTERNAL_SHEET handoff", () => {
       publishHandoff: "SHEET_PENDING",
       publishHandoffAt: null,
       publishJobId: null,
+      premiumRail: true,
     });
 
     // THE decisive assertion. A publish job is what makes a post publishable;

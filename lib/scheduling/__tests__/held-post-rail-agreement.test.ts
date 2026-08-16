@@ -99,6 +99,7 @@ describe("⛳ a HELD post is not billed for a rail that has not been chosen yet"
     expect(
       await resolvePublishDestination({
         userId: USER,
+      campaignId: "camp-1",
         hasVideo: true,
         willPublish: false,
         premiumRail: true,
@@ -119,6 +120,7 @@ describe("⛳ a HELD post is not billed for a rail that has not been chosen yet"
     const deliveredTo = await resolvePublishDestination({
       origin: "BRAND_APPROVAL",
       userId: USER,
+      campaignId: "camp-1",
       hasVideo: true,
       willPublish: true,
       premiumRail: true,
@@ -150,6 +152,7 @@ describe("⛳ a HELD post is not billed for a rail that has not been chosen yet"
     const deliveredTo = await resolvePublishDestination({
       origin: "BRAND_APPROVAL",
       userId: USER,
+      campaignId: "camp-1",
       hasVideo: true,
       willPublish: true,
       premiumRail: true,
@@ -162,7 +165,7 @@ describe("⛳ a HELD post is not billed for a rail that has not been chosen yet"
       {
         origin: "CREATOR_API",
         userId: USER,
-        campaignId: "camp-1",
+      campaignId: "camp-1",
         hasVideo: true,
         hasTargets: true,
         willPublish: true,
@@ -227,6 +230,7 @@ describe("⛳ THE CAMPAIGN GATE, THE SAME AGREEMENT (owner, 2026-08-12)", () => 
     const deliveredTo = await resolvePublishDestination({
       origin: "BRAND_APPROVAL",
       userId: USER,
+      campaignId: "camp-1",
       hasVideo: true,
       willPublish: true,
       premiumRail: true,
@@ -253,6 +257,7 @@ describe("⛳ THE CAMPAIGN GATE, THE SAME AGREEMENT (owner, 2026-08-12)", () => 
     const deliveredTo = await resolvePublishDestination({
       origin: "BRAND_APPROVAL",
       userId: USER,
+      campaignId: "camp-1",
       hasVideo: true,
       willPublish: true,
       premiumRail: true,
@@ -265,7 +270,7 @@ describe("⛳ THE CAMPAIGN GATE, THE SAME AGREEMENT (owner, 2026-08-12)", () => 
       {
         origin: "CREATOR_API",
         userId: USER,
-        campaignId: "camp-1",
+      campaignId: "camp-1",
         hasVideo: true,
         hasTargets: true,
         willPublish: true,

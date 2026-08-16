@@ -95,7 +95,6 @@ import { createScheduledPostRow } from "@/lib/scheduling/create";
 import { INITIAL_TOP_SORT_ORDER } from "@/lib/planner/sort-order";
 import { PLANNER_OPTIMISTIC_DRAFTS } from "@/lib/feature-flags";
 import { isOrgRootBrandCampaign } from "@/lib/campaigns/creator-scope";
-import { CAMPAIGN_FULFILMENT } from "@/lib/plan/boosted-campaigns";
 import {
   hasLinkedAccountCampaign,
   LINKED_ACCOUNT_CAMPAIGN_REFUSAL,
@@ -137,6 +136,7 @@ import {
   resolveRowDeal,
   type BatchOutcome,
 } from "@/lib/planner/batch-plan";
+import { CAMPAIGN_FULFILMENT } from "@/lib/plan/boosted-campaigns";
 
 // ─── Schema ────────────────────────────────────────────────────────────────
 
@@ -377,10 +377,8 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
         (id): id is string => typeof id === "string" && id.length > 0,
       ),
     );
-    // ⛳ `fulfilment` RIDES ALONG ON A READ WE ALREADY DO. The boosted gate
-    // below needs it per campaign, and adding a column to this existing
-    // ownership check costs nothing — a second pass would be a second query per
-    // campaign AND a second chance for the two to disagree.
+    // fulfilment rides along on this ownership read so the rail stamp and the
+    // premium quote cannot disagree about which campaigns are boosted.
     const campaignBoostedById = new Map<string, boolean>();
     for (const id of campaignIdsInPlay) {
       const campaign = await prisma.campaign.findFirst({
@@ -400,11 +398,11 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
     }
 
     // ── The premium quote, RE-PROVEN SERVER-SIDE ───────────────────────────
-    // The panel quoted a total from the same predicate; this is the authority.
-    // ⚠️ THE COUNT IS THE BATCH'S, NOT ONE. `evaluatePremiumRailOffer` prices a
-    // single post, so re-using it here would let a creator holding 0.5 credits
-    // mark twenty rows premium — see the bug docblock on `evaluateBatchPremium`.
-    const premiumCount = items.filter((i) => i.premiumRail === true).length;
+    // Count from the CAMPAIGN, not the request toggle — same as POST /api/posts.
+    const premiumCount = items.filter((i) => {
+      const id = resolveRowDeal(i.campaignId, campaignId);
+      return Boolean(id && campaignBoostedById.get(id));
+    }).length;
     const editCount = items.filter((i) => i.autoEdit === true).length;
 
     // ⛳ THE `/auto-edit` DELIVERIES PAGE'S BATCH-FOLDER ID (EditRequest.
@@ -887,8 +885,10 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
                 creatorRequireApproval: true,
                 ...(item.videoId ? { videoId: item.videoId } : {}),
                 ...(rowCampaignId ? { campaignId: rowCampaignId } : {}),
-                // Stored INTENT, not a charge. See the header.
-                ...(item.premiumRail ? { premiumRail: true } : {}),
+                // Stamp from the campaign, same as POST /api/posts.
+                premiumRail: Boolean(
+                  rowCampaignId && campaignBoostedById.get(rowCampaignId),
+                ),
               },
               select: { id: true },
             }),

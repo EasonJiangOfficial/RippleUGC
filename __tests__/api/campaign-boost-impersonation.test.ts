@@ -48,6 +48,18 @@ vi.mock("@/lib/plan/boosted-campaign-billing", () => ({
   unboostCampaign: vi.fn(async () => ({ ok: true })),
 }));
 
+vi.mock("@/lib/prisma", () => ({
+  prisma: {
+    connectedAccount: {
+      findMany: vi.fn(async () => []),
+      updateMany: vi.fn(async () => ({ count: 0 })),
+    },
+    scheduledPost: {
+      findMany: vi.fn(async () => []),
+    },
+  },
+}));
+
 const route = await import("@/app/api/campaigns/[id]/boost/route");
 
 function params(id: string) {
