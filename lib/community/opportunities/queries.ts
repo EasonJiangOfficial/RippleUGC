@@ -9,9 +9,9 @@ import {
 } from "./dto";
 
 /**
- * The community org's Opportunities master toggle, read fail-CLOSED. A missing
- * row (or a null flag) → `false`, so a data anomaly never leaves the feature
- * silently reachable. Used by the member guard and as a defensive re-check.
+ * The community org's Opportunities master toggle. A missing org row →
+ * `false` (no community, nothing to show). A missing/null flag on an
+ * existing row → `true` (fail OPEN — only an explicit false hides).
  */
 export async function getOpportunitiesEnabled(
   communityId: string,
@@ -20,7 +20,8 @@ export async function getOpportunitiesEnabled(
     where: { id: communityId },
     select: { opportunitiesEnabled: true },
   });
-  return row?.opportunitiesEnabled ?? false;
+  if (!row) return false;
+  return row.opportunitiesEnabled !== false;
 }
 
 /**

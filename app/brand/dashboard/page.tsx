@@ -72,6 +72,7 @@ interface DashboardData {
   /** All-time views ranking (money-free), FULL roster. Rows carry `accounts`
    *  in the PAYLOAD; no leaderboard view renders the @handles. */
   leaderboard: CommunityLeaderboardEntry[];
+  hiddenBlocks?: string[];
 }
 
 const DashboardCharts = dynamic(
@@ -451,6 +452,7 @@ export default function BrandDashboardPage() {
         onWindowChange={setWindow}
         isRefreshing={isLoading}
         variant="brand"
+        hiddenCards={data.hiddenBlocks}
       />
 
       {/* Creator-share donuts — who drives videos / per-platform views /

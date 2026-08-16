@@ -29,7 +29,7 @@ import { FeaturesSettingsCard } from "@/components/settings/FeaturesSettingsCard
 import { AudienceVisibilityCard } from "@/components/settings/AudienceVisibilityCard";
 import { MemberStatusSettings } from "@/components/settings/MemberStatusSettings";
 import { TrackerPhaseSettings } from "@/components/settings/TrackerPhaseSettings";
-import { COMMUNITY_HIDEABLE_NAV_ITEMS } from "@/lib/org/hideable-nav-items";
+import { COMMUNITY_CREATOR_HIDEABLE_NAV_ITEMS } from "@/lib/org/hideable-nav-items";
 import { useToast } from "@/lib/toast-context";
 import { safeJson } from "@/lib/safe-json";
 import { OwnerOnlyBadge, OWNER_ONLY_TITLE } from "@/components/settings/OwnerOnlyBadge";
@@ -638,11 +638,11 @@ export function CommunitySettingsSections({ isOwner = true }: { isOwner?: boolea
           flags, and hiddenMemberBlocks are all in the community allowlist. */}
       <AudienceVisibilityCard
         endpoint="/api/community/settings"
-        items={COMMUNITY_HIDEABLE_NAV_ITEMS}
+        items={COMMUNITY_CREATOR_HIDEABLE_NAV_ITEMS}
         disabled={disabled}
       />
 
-      {/* ── Member statuses (custom card statuses) ─────────────────── */}
+      {/* ── Creator status (custom card statuses) ─────────────────── */}
       {/* Manager-OK: /api/org/member-statuses uses requireOrgSession (owner OR
           manager) with no owner-only field gate. */}
       <MemberStatusSettings orgKind="community" />

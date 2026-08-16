@@ -34,9 +34,8 @@ export interface CommunityLeaderSuccess {
    * The community org's Opportunities MASTER toggle (Settings → Features).
    * Only meaningful to the Opportunities routes — every other community route
    * ignores it. Opportunity routes MUST 404 when this is false (nav gone +
-   * routes unreachable, plan §3.2/§3.3). Fail CLOSED (`?? false`) so a missing
-   * org row never leaves the feature silently in effect — mirrors
-   * {@link requireOrgLeader}'s `roadmapEnabled`.
+   * routes unreachable, plan §3.2/§3.3). Fail OPEN (`!== false`) so a missing
+   * flag never hides Opportunities. A missing org row is rejected above.
    */
   opportunitiesEnabled: boolean;
   error: null;
@@ -111,9 +110,10 @@ export async function requireCommunityLeader(): Promise<CommunityLeaderResult> {
     communityId: brand.brandId,
     communityName: org.brandName,
     teamRole: brand.teamRole,
-    // Fail CLOSED (not `?? true`) — a missing/false flag never leaves the
-    // Opportunities feature silently reachable (mirrors roadmapEnabled).
-    opportunitiesEnabled: org.opportunitiesEnabled ?? false,
+    // Fail OPEN on a missing FLAG (`!== false`): existing communities that
+    // never saved this column must still show Opportunities. Explicit false
+    // still hides. The org row itself was already verified above.
+    opportunitiesEnabled: org.opportunitiesEnabled !== false,
     error: null,
   };
 }

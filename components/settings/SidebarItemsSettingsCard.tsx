@@ -12,10 +12,8 @@
  * INVERSE of the stored `hiddenNavItems` list — a toggle starts checked
  * (shown) unless its key is in the fetched array.
  *
- * `items` is BRAND_HIDEABLE_NAV_ITEMS or COMMUNITY_HIDEABLE_NAV_ITEMS (see
- * lib/org/hideable-nav-items.ts) — the single source of truth also consulted
- * by Sidebar.tsx's filterOrgNavByFeatureFlags, so this card can only ever
- * offer a key the filter is willing to act on.
+ * `items` is the Creators-tab hideable set (see
+ * BRAND_CREATOR_HIDEABLE_NAV_ITEMS / COMMUNITY_CREATOR_HIDEABLE_NAV_ITEMS).
  */
 import { useEffect, useState } from "react";
 import { Card } from "@/components/shadcn/card";
@@ -26,14 +24,36 @@ import { safeJson } from "@/lib/safe-json";
 import { OwnerOnlyBadge, OWNER_ONLY_TITLE } from "@/components/settings/OwnerOnlyBadge";
 import { PanelLeft, Save } from "lucide-react";
 import type { HideableNavItem } from "@/lib/org/hideable-nav-items";
+import { withoutStaffNavItems } from "@/lib/org/hideable-nav-items";
+import {
+  MEMBER_BLOCK_KEYS,
+  TOP_LEVEL_MEMBER_BLOCKS,
+  TREND_CARD_BLOCKS,
+  type MemberBlockKey,
+} from "@/lib/org/member-blocks";
 
 interface SidebarItemsShape {
   hiddenNavItems?: unknown;
+  hiddenMemberBlocks?: unknown;
+  showMemberDashboardRoadmap?: boolean;
+  showMemberDashboardTodos?: boolean;
+  opportunitiesEnabled?: boolean;
 }
 
 function normalizeHidden(raw: unknown): Set<string> {
   if (!Array.isArray(raw)) return new Set();
   return new Set(raw.filter((v): v is string => typeof v === "string"));
+}
+
+function normalizeHiddenBlocks(raw: unknown): Set<MemberBlockKey> {
+  if (!Array.isArray(raw)) return new Set();
+  const out = new Set<MemberBlockKey>();
+  for (const value of raw) {
+    if (typeof value === "string" && MEMBER_BLOCK_KEYS.has(value as MemberBlockKey)) {
+      out.add(value as MemberBlockKey);
+    }
+  }
+  return out;
 }
 
 /**
@@ -52,16 +72,27 @@ export function SidebarItemsSettingsCard({
   items,
   disabled = false,
   embedded = false,
+  matchCreatorSidebar = false,
 }: {
   endpoint: string;
   items: HideableNavItem[];
   disabled?: boolean;
   /** Skip the outer Card when this sits inside AudienceVisibilityCard. */
   embedded?: boolean;
+  /**
+   * Community Creators tab: list matches the live creator program sidebar
+   * (Dashboard, Roadmap, Opportunities, To-Dos, Weekly Goals, Resources).
+   */
+  matchCreatorSidebar?: boolean;
 }) {
   const toast = useToast();
   const [hidden, setHidden] = useState<Set<string>>(new Set());
+  const [hiddenBlocks, setHiddenBlocks] = useState<Set<MemberBlockKey>>(new Set());
+  const [showRoadmap, setShowRoadmap] = useState(true);
+  const [showTodos, setShowTodos] = useState(true);
+  const [showOpportunities, setShowOpportunities] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
+  const creatorItems = withoutStaffNavItems(items);
 
   useEffect(() => {
     let cancelled = false;
@@ -70,6 +101,10 @@ export function SidebarItemsSettingsCard({
       .then((raw) => {
         if (cancelled || !raw) return;
         setHidden(normalizeHidden(raw.hiddenNavItems));
+        setHiddenBlocks(normalizeHiddenBlocks(raw.hiddenMemberBlocks));
+        setShowRoadmap(raw.showMemberDashboardRoadmap ?? true);
+        setShowTodos(raw.showMemberDashboardTodos ?? true);
+        setShowOpportunities(raw.opportunitiesEnabled ?? true);
       })
       .catch(() => {
         /* leave defaults (nothing hidden); the parent surfaces load errors
@@ -87,7 +122,17 @@ export function SidebarItemsSettingsCard({
       const res = await fetch(endpoint, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ hiddenNavItems: Array.from(hidden) }),
+        body: JSON.stringify(
+          matchCreatorSidebar
+            ? {
+                hiddenNavItems: Array.from(hidden),
+                hiddenMemberBlocks: Array.from(hiddenBlocks),
+                showMemberDashboardRoadmap: showRoadmap,
+                showMemberDashboardTodos: showTodos,
+                opportunitiesEnabled: showOpportunities,
+              }
+            : { hiddenNavItems: Array.from(hidden) },
+        ),
       });
       if (!res.ok) {
         const data = await res.json().catch(() => ({ error: "Request failed" }));
@@ -97,6 +142,12 @@ export function SidebarItemsSettingsCard({
       }
       const raw = (await res.json()) as SidebarItemsShape;
       setHidden(normalizeHidden(raw.hiddenNavItems));
+      if (matchCreatorSidebar) {
+        setHiddenBlocks(normalizeHiddenBlocks(raw.hiddenMemberBlocks));
+        setShowRoadmap(raw.showMemberDashboardRoadmap ?? showRoadmap);
+        setShowTodos(raw.showMemberDashboardTodos ?? showTodos);
+        setShowOpportunities(raw.opportunitiesEnabled ?? showOpportunities);
+      }
       toast.success("Sidebar items saved");
     } catch (err: unknown) {
       const message =
@@ -107,43 +158,138 @@ export function SidebarItemsSettingsCard({
     }
   };
 
+  const setBlockVisible = (key: MemberBlockKey, visible: boolean) => {
+    setHiddenBlocks((prev) => {
+      const nextSet = new Set(prev);
+      if (visible) nextSet.delete(key);
+      else nextSet.add(key);
+      return nextSet;
+    });
+  };
+
   const body = (
       <div className="space-y-5">
-        {!embedded && (
-        <p className="-mt-2 text-xs text-themed-dim">
-          Choose which nav items appear in your creator sidebar. Dashboard and
-          Creators always stay visible. This list does not change what members
-          see.
+        <p className={embedded ? "text-xs text-themed-dim" : "-mt-2 text-xs text-themed-dim"}>
+          {matchCreatorSidebar
+            ? "Choose which items appear in the creator sidebar and on the community page. Dashboard and Resources always stay visible. Team, Editors, and VAs are on the Team members tab."
+            : embedded
+              ? "Choose which items appear in the creator sidebar. Dashboard and Creators always stay visible. Team, Editors, and VAs are on the Team members tab."
+              : "Choose which nav items appear in your creator sidebar. Dashboard and Creators always stay visible. Team, Editors, and VAs are on the Team members tab."}
         </p>
-        )}
-        {embedded && (
-        <p className="text-xs text-themed-dim">
-          Choose which items appear in the creator sidebar. Dashboard and
-          Creators always stay visible. This list does not change what members
-          see.
-        </p>
-        )}
 
-        {items.map((item) => (
+        {matchCreatorSidebar && (
           <Toggle
-            key={item.key}
-            checked={!hidden.has(item.key)}
-            onChange={(next) =>
-              setHidden((prev) => {
-                const nextSet = new Set(prev);
-                if (next) nextSet.delete(item.key);
-                else nextSet.add(item.key);
-                return nextSet;
-              })
-            }
-            disabled={disabled}
+            checked
+            onChange={() => undefined}
+            disabled
             tone="blue"
-            testId={`sidebar-item-${item.key}-toggle`}
-            label={item.label}
+            testId="creator-sidebar-dashboard-toggle"
+            label="Dashboard"
+            description="Always on. Creators keep a home in this community."
           />
-        ))}
+        )}
 
-        <div className="pt-1">
+        {matchCreatorSidebar ? (
+          <>
+            <Toggle
+              checked={showRoadmap}
+              onChange={setShowRoadmap}
+              disabled={disabled}
+              tone="blue"
+              testId="show-member-dashboard-roadmap-toggle"
+              label="Roadmap"
+              description="The Roadmap tab on each creator's community sidebar."
+            />
+            <Toggle
+              checked={showOpportunities}
+              onChange={setShowOpportunities}
+              disabled={disabled}
+              tone="blue"
+              testId="sidebar-item-opportunities-toggle"
+              label="Opportunities"
+            />
+            <Toggle
+              checked={showTodos}
+              onChange={setShowTodos}
+              disabled={disabled}
+              tone="blue"
+              testId="creator-sidebar-todos-toggle"
+              label="To-Dos"
+            />
+            <Toggle
+              checked={showTodos}
+              onChange={setShowTodos}
+              disabled={disabled}
+              tone="blue"
+              testId="creator-sidebar-weekly-goals-toggle"
+              label="Weekly Goals"
+            />
+            <Toggle
+              checked
+              onChange={() => undefined}
+              disabled
+              tone="blue"
+              testId="creator-sidebar-resources-toggle"
+              label="Resources"
+              description="Always on. Creators can open community resources."
+            />
+          </>
+        ) : (
+          creatorItems.map((item) => (
+            <Toggle
+              key={item.key}
+              checked={!hidden.has(item.key)}
+              onChange={(next) =>
+                setHidden((prev) => {
+                  const nextSet = new Set(prev);
+                  if (next) nextSet.delete(item.key);
+                  else nextSet.add(item.key);
+                  return nextSet;
+                })
+              }
+              disabled={disabled}
+              tone="blue"
+              testId={`sidebar-item-${item.key}-toggle`}
+              label={item.label}
+            />
+          ))
+        )}
+
+        {matchCreatorSidebar &&
+          TOP_LEVEL_MEMBER_BLOCKS.map((block) => (
+            <div key={block.key} className="space-y-5">
+              <Toggle
+                checked={!hiddenBlocks.has(block.key)}
+                onChange={(next) => setBlockVisible(block.key, next)}
+                disabled={disabled}
+                tone="blue"
+                testId={`member-block-${block.key}-toggle`}
+                label={block.label}
+                description={block.description}
+              />
+              {block.key === "trends" && !hiddenBlocks.has("trends") && (
+                <div
+                  data-testid="trend-card-toggles"
+                  className="ml-4 space-y-5 border-l border-themed pl-4"
+                >
+                  {TREND_CARD_BLOCKS.map((child) => (
+                    <Toggle
+                      key={child.key}
+                      checked={!hiddenBlocks.has(child.key)}
+                      onChange={(next) => setBlockVisible(child.key, next)}
+                      disabled={disabled}
+                      tone="blue"
+                      testId={`member-block-${child.key}-toggle`}
+                      label={child.label}
+                      description={child.description}
+                    />
+                  ))}
+                </div>
+              )}
+            </div>
+          ))}
+
+        <div className="flex justify-center pt-1">
           <Button
             variant="primary"
             size="sm"
@@ -151,9 +297,10 @@ export function SidebarItemsSettingsCard({
             isLoading={isSaving}
             disabled={disabled}
             title={disabled ? OWNER_ONLY_TITLE : undefined}
+            data-testid="audience-creators-save"
           >
             <Save className="h-4 w-4 mr-1.5" />
-            Save Sidebar Items
+            {embedded ? "Save" : "Save Sidebar Items"}
           </Button>
         </div>
       </div>

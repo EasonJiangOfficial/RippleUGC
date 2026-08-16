@@ -73,8 +73,12 @@ import {
   TooltipProvider,
   TooltipTrigger,
 } from "@/components/shadcn/tooltip";
+<<<<<<< HEAD
 import { HIDEABLE_NAV_KEYS } from "@/lib/org/hideable-nav-items";
 import { PLAN_BILLING_HREF } from "@/lib/plan/refusal-action";
+=======
+import { HIDEABLE_NAV_KEYS, STAFF_NAV_KEYS, sessionSeesStaffNav } from "@/lib/org/hideable-nav-items";
+>>>>>>> origin/main
 import { CreatorProgramNav } from "@/components/layout/CreatorProgramNav";
 import { SidebarCredits } from "@/components/credits/SidebarCredits";
 import { Avatar } from "@/components/ui/Avatar";
@@ -369,6 +373,14 @@ function filterOrgNavByFeatureFlags(
     }
     return true;
   });
+}
+
+function stripStaffNavForCreators(
+  items: typeof brandNavigation,
+  seesStaff: boolean,
+): typeof brandNavigation {
+  if (seesStaff) return items;
+  return items.filter((item) => !STAFF_NAV_KEYS.has(item.key));
 }
 
 interface PlanData {
@@ -810,13 +822,19 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
   // `coachOnlyNav === brandNavigation` identity check above (which decides
   // showsBrandNav/showsCommunityNav) keeps working; filtering only happens
   // at the point of use in navSections below.
-  const filteredBrandNavigation = filterOrgNavByFeatureFlags(
-    brandNavigation,
-    brandOrgFlags,
+  const filteredBrandNavigation = stripStaffNavForCreators(
+    filterOrgNavByFeatureFlags(
+      brandNavigation,
+      brandOrgFlags,
+    ),
+    sessionSeesStaffNav({ role: userRole, isCoachingAccount }),
   );
-  const filteredCommunityNavigation = filterOrgNavByFeatureFlags(
-    communityNavigation,
-    communityOrgFlags,
+  const filteredCommunityNavigation = stripStaffNavForCreators(
+    filterOrgNavByFeatureFlags(
+      communityNavigation,
+      communityOrgFlags,
+    ),
+    sessionSeesStaffNav({ role: userRole, isCoachingAccount }),
   );
   // Non-null by construction: coachOnlyNav is only ever communityNavigation,
   // brandNavigation, or null (see its definition above) — the empty-array

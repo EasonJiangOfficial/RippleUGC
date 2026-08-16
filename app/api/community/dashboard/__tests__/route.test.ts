@@ -24,7 +24,7 @@ vi.mock("@/lib/community/auth", () => ({
 // ── Mock Prisma (the real aggregate helpers read through this) ───────────────
 const mockPrisma = vi.hoisted(() => ({
   brandMembership: { findMany: vi.fn() },
-  user: { findMany: vi.fn() },
+  user: { findMany: vi.fn(), findUnique: vi.fn() },
   scheduledPost: { findMany: vi.fn() },
   campaign: { findMany: vi.fn(), findFirst: vi.fn() },
   payment: { groupBy: vi.fn() },

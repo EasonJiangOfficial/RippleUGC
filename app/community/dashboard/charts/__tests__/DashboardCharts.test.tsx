@@ -145,4 +145,19 @@ describe("DashboardCharts — Campaigns band variant gate", () => {
     expect(screen.getByText("Your campaign")).toBeInTheDocument();
     expect(screen.queryByText("Program performance")).not.toBeInTheDocument();
   });
+
+  it("omits TrendsSection when the trends group is hidden", () => {
+    render(
+      <DashboardCharts
+        trends={emptyTrends}
+        creators={emptyCreators}
+        content={emptyContent}
+        window="30d"
+        onWindowChange={() => {}}
+        hiddenCards={["trends"]}
+      />,
+    );
+    expect(screen.queryByTestId("trends")).not.toBeInTheDocument();
+    expect(screen.getByTestId("creators")).toBeInTheDocument();
+  });
 });

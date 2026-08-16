@@ -126,6 +126,7 @@ export default function SettingsPage() {
     facet && facets.some((f) => f.id === facet) ? facet : (facets[0]?.id ?? null);
 
   return (
+<<<<<<< HEAD
     <div className="max-w-3xl space-y-8">
       <PageHeader
         title="Settings"
@@ -152,6 +153,15 @@ export default function SettingsPage() {
           LITE/FREE creator, a brand owner, and every deployment with the
           setting blanked see nothing at all. */}
       <PartnerCallCard />
+=======
+    <div className="mx-auto w-full space-y-8 animate-in fade-in slide-in-from-bottom-4 duration-500">
+      <div>
+        <h1 className="text-2xl font-bold text-themed">Settings</h1>
+        <p className="mt-2 text-themed-muted">
+          Manage your account and workspace settings.
+        </p>
+      </div>
+>>>>>>> origin/main
 
       {facets.length > 1 && (
         <div

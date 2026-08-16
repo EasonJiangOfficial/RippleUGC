@@ -1,12 +1,12 @@
 // @vitest-environment jsdom
 /**
- * AudienceVisibilityCard — one visibility card with Creators | Members tabs.
+ * AudienceVisibilityCard — one visibility card with Creators | Team members tabs.
  *
  * Page-level Settings tabs (Creator / Community / Brand) stay on
  * app/settings/page.tsx. This is a SECOND tab bar inside Community/Brand.
  */
-import { describe, it, expect, vi } from "vitest";
-import { render, screen, fireEvent } from "@testing-library/react";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -20,75 +20,115 @@ vi.mock("@/lib/toast-context", () => ({
   }),
 }));
 
-vi.mock("@/components/settings/SidebarItemsSettingsCard", () => ({
-  SidebarItemsSettingsCard: ({ embedded }: { embedded?: boolean }) => (
-    <div data-testid="card-sidebar-items" data-embedded={String(!!embedded)} />
-  ),
-}));
-vi.mock("@/components/settings/MemberDashboardVisibilityCard", () => ({
-  MemberDashboardVisibilityCard: ({ embedded }: { embedded?: boolean }) => (
-    <div data-testid="card-member-dashboard" data-embedded={String(!!embedded)} />
-  ),
-}));
-vi.mock("@/components/settings/MemberBlocksSettingsCard", () => ({
-  MemberBlocksSettingsCard: ({
-    embedded,
-    inert,
-  }: {
-    embedded?: boolean;
-    inert?: boolean;
-  }) => (
-    <div
-      data-testid="card-member-blocks"
-      data-embedded={String(!!embedded)}
-      data-inert={String(!!inert)}
-    />
-  ),
-}));
-
 import { AudienceVisibilityCard } from "@/components/settings/AudienceVisibilityCard";
-import { COMMUNITY_HIDEABLE_NAV_ITEMS } from "@/lib/org/hideable-nav-items";
+import {
+  COMMUNITY_CREATOR_HIDEABLE_NAV_ITEMS,
+  STAFF_NAV_KEYS,
+  sessionSeesStaffNav,
+} from "@/lib/org/hideable-nav-items";
+
+function stubFetch() {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () => ({
+      ok: true,
+      text: async () =>
+        JSON.stringify({
+          hiddenNavItems: [],
+          hiddenMemberBlocks: [],
+          showMemberDashboardRoadmap: true,
+          showMemberDashboardTodos: true,
+          showMemberCommunityAnalytics: true,
+          opportunitiesEnabled: true,
+        }),
+      json: async () => ({}),
+    })),
+  );
+}
 
 function renderCard(memberBlocksInert = false) {
   return render(
     <AudienceVisibilityCard
       endpoint="/api/community/settings"
-      items={COMMUNITY_HIDEABLE_NAV_ITEMS}
+      items={COMMUNITY_CREATOR_HIDEABLE_NAV_ITEMS}
       memberBlocksInert={memberBlocksInert}
     />,
   );
 }
 
+beforeEach(() => {
+  stubFetch();
+});
+
 describe("AudienceVisibilityCard · inner tabs", () => {
-  it("starts on Creators and shows only the creator sidebar list", () => {
+  it("starts on Creators and shows the creator sidebar list", async () => {
     renderCard();
     expect(screen.getByTestId("audience-visibility-card")).toBeTruthy();
-    expect(screen.getByRole("tablist", { name: "Creator or member visibility" })).toBeTruthy();
+    expect(
+      screen.getByRole("tablist", { name: "Creator or team member visibility" }),
+    ).toBeTruthy();
     expect(screen.getByRole("tab", { name: "Creators" }).getAttribute("aria-selected")).toBe(
       "true",
     );
-    expect(screen.getByTestId("card-sidebar-items").dataset.embedded).toBe("true");
-    expect(screen.queryByTestId("card-member-dashboard")).toBeNull();
-    expect(screen.queryByTestId("card-member-blocks")).toBeNull();
+    expect(screen.getByRole("tab", { name: "Team members" })).toBeTruthy();
+    await waitFor(() =>
+      expect(screen.getByTestId("creator-sidebar-dashboard-toggle")).toBeTruthy(),
+    );
+    expect(screen.getByTestId("show-member-dashboard-roadmap-toggle")).toBeTruthy();
+    expect(screen.getByTestId("sidebar-item-opportunities-toggle")).toBeTruthy();
+    expect(screen.getByTestId("creator-sidebar-todos-toggle")).toBeTruthy();
+    expect(screen.getByTestId("creator-sidebar-weekly-goals-toggle")).toBeTruthy();
+    expect(screen.getByTestId("creator-sidebar-resources-toggle")).toBeTruthy();
+    expect(screen.getByTestId("member-block-hero-toggle")).toBeTruthy();
+    expect(screen.getByTestId("member-block-cadence-toggle")).toBeTruthy();
+    expect(screen.getByTestId("member-block-moneyTrend-toggle")).toBeTruthy();
+    expect(screen.getByTestId("member-block-engagement-toggle")).toBeTruthy();
+    expect(screen.getByTestId("member-block-joins-toggle")).toBeTruthy();
+    expect(screen.queryByText(/^Team$/)).toBeNull();
+    expect(screen.queryByText(/^Editors$/)).toBeNull();
+    expect(screen.queryByText(/^VAs$/)).toBeNull();
+    expect(screen.queryByText(/save sidebar items/i)).toBeNull();
+    for (const key of STAFF_NAV_KEYS) {
+      expect(screen.queryByTestId(`sidebar-item-${key}-toggle`)).toBeNull();
+    }
+    expect(screen.queryByTestId("sidebar-item-alerts-toggle")).toBeNull();
+    expect(screen.queryByTestId("sidebar-item-leaderboard-toggle")).toBeNull();
+    expect(screen.getAllByTestId("audience-creators-save")).toHaveLength(1);
     expect(screen.queryByRole("tablist", { name: "Settings sections" })).toBeNull();
   });
 
-  it("Members tab shows member dashboard + member blocks, not the creator list", () => {
+  it("Team members tab shows dashboard + staff chrome, one Save at the bottom", async () => {
     renderCard();
     fireEvent.click(screen.getByTestId("audience-tab-members"));
     expect(screen.getByTestId("audience-tab-members").getAttribute("aria-selected")).toBe(
       "true",
     );
-    expect(screen.queryByTestId("card-sidebar-items")).toBeNull();
-    expect(screen.getByTestId("card-member-dashboard").dataset.embedded).toBe("true");
-    expect(screen.getByTestId("card-member-blocks").dataset.embedded).toBe("true");
-    expect(screen.getByTestId("card-member-blocks").dataset.inert).toBe("false");
+    await waitFor(() =>
+      expect(screen.getByTestId("show-member-community-analytics-toggle")).toBeTruthy(),
+    );
+    expect(screen.queryByTestId("creator-sidebar-dashboard-toggle")).toBeNull();
+    expect(screen.queryByTestId("member-block-course-toggle")).toBeNull();
+    expect(screen.queryByTestId("analytics-widget-toggles")).toBeNull();
+    expect(screen.queryByTestId("member-block-hero-toggle")).toBeNull();
+    expect(screen.queryByTestId("member-block-cadence-toggle")).toBeNull();
+    for (const key of STAFF_NAV_KEYS) {
+      expect(screen.getByTestId(`sidebar-item-${key}-toggle`)).toBeTruthy();
+    }
+    const saves = screen.getAllByTestId("audience-members-save");
+    expect(saves).toHaveLength(1);
+    const save = saves[0];
+    const team = screen.getByTestId("sidebar-item-team-toggle");
+    expect(
+      save.compareDocumentPosition(team) & Node.DOCUMENT_POSITION_PRECEDING,
+    ).toBeTruthy();
   });
 
-  it("passes memberBlocksInert through on the Members tab", () => {
+  it("passes memberBlocksInert through on the Team members tab", async () => {
     renderCard(true);
     fireEvent.click(screen.getByTestId("audience-tab-members"));
-    expect(screen.getByTestId("card-member-blocks").dataset.inert).toBe("true");
+    await waitFor(() =>
+      expect(screen.getByTestId("member-blocks-inert-note")).toBeTruthy(),
+    );
   });
 
   it("copy never says one list applies to the sidebar and members", () => {

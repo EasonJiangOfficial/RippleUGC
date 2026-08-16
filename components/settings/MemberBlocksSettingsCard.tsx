@@ -150,7 +150,7 @@ export function MemberBlocksSettingsCard({
   const body = (
       <div className="space-y-5">
         <p className="-mt-2 text-xs text-themed-dim">
-          Choose which blocks your members see on the community page. Everything
+          Choose which blocks your team members see on the community page. Everything
           you switch off is withheld on the server, so the data never reaches
           their browser. It is not just hidden from view. A member always keeps
           their own standing line.
@@ -172,7 +172,7 @@ export function MemberBlocksSettingsCard({
             data-testid="member-blocks-master-off-note"
             className="rounded-lg border border-themed bg-[var(--surface-secondary)] px-3 py-2 text-xs text-themed-muted"
           >
-            Community analytics are switched off for members under Member
+            Community analytics are switched off for team members under Member
             dashboard, so the analytics blocks below stay hidden whatever you set
             here. Turn that back on to control them one at a time.
           </p>

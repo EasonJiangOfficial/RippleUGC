@@ -82,6 +82,10 @@
 export type MemberBlockKey =
   | "hero"
   | "trends"
+  | "cadence"
+  | "moneyTrend"
+  | "engagement"
+  | "joins"
   | "content"
   | "leaderboard"
   | "ownStats"
@@ -90,7 +94,7 @@ export type MemberBlockKey =
 export interface MemberBlock {
   /** Stable key — persisted in `User.hiddenMemberBlocks`. Never renamed. */
   key: MemberBlockKey;
-  /** Label shown next to the toggle in Settings → Member blocks. */
+  /** Label shown next to the toggle in Settings → What people see. */
   label: string;
   /** Sentence-case explanation shown under the toggle. */
   description: string;
@@ -102,12 +106,19 @@ export interface MemberBlock {
   kind: "payload" | "master";
   /**
    * True when the pre-existing coarse toggle `User.showMemberCommunityAnalytics`
-   * ALREADY hides this block today. Those five keys are what
+   * ALREADY hides this block today. Those keys are what
    * {@link resolveHiddenMemberBlocks} folds the legacy flag into, which is what
    * makes a community that already has the flag set behave EXACTLY as it does
    * now. See that function for the precedence rule.
    */
   coveredByAnalyticsMaster: boolean;
+  /** Nest under this parent in Settings. Group-off hides every child. */
+  parent?: "trends";
+  /**
+   * Where the card actually renders. Leader-only cards never reach the
+   * member payload (money stays off that surface). Missing = member view.
+   */
+  surfaces?: readonly ("member" | "leader")[];
 }
 
 /**
@@ -129,9 +140,50 @@ export const MEMBER_BLOCKS: readonly MemberBlock[] = [
     key: "trends",
     label: "Trend charts",
     description:
-      "Views by platform, posting cadence, and new members over 30 or 90 days. Off: the trend queries never run.",
+      "The trend section on the community dashboard. Off: the whole group and every card under it are hidden.",
     kind: "payload",
     coveredByAnalyticsMaster: true,
+    surfaces: ["member", "leader"],
+  },
+  {
+    key: "cadence",
+    label: "Posting cadence",
+    description:
+      "The calendar / bars card of posts per day. Off: that card is not sent and not rendered.",
+    kind: "payload",
+    coveredByAnalyticsMaster: true,
+    parent: "trends",
+    surfaces: ["member", "leader"],
+  },
+  {
+    key: "moneyTrend",
+    label: "Earnings over time",
+    description:
+      "The org-dashboard earnings card. Off: that card is withheld on the leader dashboard. Creators never receive this series.",
+    kind: "payload",
+    coveredByAnalyticsMaster: true,
+    parent: "trends",
+    surfaces: ["leader"],
+  },
+  {
+    key: "engagement",
+    label: "Engagement rate",
+    description:
+      "The org-dashboard engagement-rate card. Off: that card is withheld on the leader dashboard.",
+    kind: "payload",
+    coveredByAnalyticsMaster: true,
+    parent: "trends",
+    surfaces: ["leader"],
+  },
+  {
+    key: "joins",
+    label: "New members",
+    description:
+      "The joins-per-day card. Off: that card is not sent and not rendered.",
+    kind: "payload",
+    coveredByAnalyticsMaster: true,
+    parent: "trends",
+    surfaces: ["member", "leader"],
   },
   {
     key: "content",
@@ -186,6 +238,43 @@ export const ANALYTICS_MASTER_BLOCK_KEYS: ReadonlySet<MemberBlockKey> = new Set(
   MEMBER_BLOCKS.filter((b) => b.coveredByAnalyticsMaster).map((b) => b.key),
 );
 
+/** Top-level toggles on the Creators tab (children nest under their parent). */
+export const TOP_LEVEL_MEMBER_BLOCKS: readonly MemberBlock[] = MEMBER_BLOCKS.filter(
+  (block) => !block.parent,
+);
+
+/** Per-card toggles nested under Trend charts. */
+export const TREND_CARD_BLOCKS: readonly MemberBlock[] = MEMBER_BLOCKS.filter(
+  (block) => block.parent === "trends",
+);
+
+function expandHiddenParents(hidden: Set<MemberBlockKey>): void {
+  for (const block of MEMBER_BLOCKS) {
+    if (block.parent && hidden.has(block.parent)) hidden.add(block.key);
+  }
+}
+
+/**
+ * Leader org dashboard only — stored keys plus parent expansion.
+ * Does NOT fold `showMemberCommunityAnalytics` (that master is member-facing).
+ */
+export function resolveHiddenDashboardCards(
+  org: Pick<MemberBlockVisibilitySource, "hiddenMemberBlocks">,
+): ReadonlySet<MemberBlockKey> {
+  const hidden = new Set<MemberBlockKey>();
+  const stored = Array.isArray(org.hiddenMemberBlocks)
+    ? org.hiddenMemberBlocks
+    : [];
+  for (const raw of stored) {
+    if (typeof raw !== "string") continue;
+    if (MEMBER_BLOCK_KEYS.has(raw as MemberBlockKey)) {
+      hidden.add(raw as MemberBlockKey);
+    }
+  }
+  expandHiddenParents(hidden);
+  return hidden;
+}
+
 /** The org columns this resolver reads. Both are optional/nullable so a cached
  *  or pre-migration row reads as "nothing hidden" (today's behaviour). */
 export interface MemberBlockVisibilitySource {
@@ -232,6 +321,7 @@ export function resolveHiddenMemberBlocks(
   if (org.showMemberCommunityAnalytics === false) {
     for (const key of ANALYTICS_MASTER_BLOCK_KEYS) hidden.add(key);
   }
+  expandHiddenParents(hidden);
   return hidden;
 }
 

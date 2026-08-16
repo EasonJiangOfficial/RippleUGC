@@ -3,7 +3,7 @@
 /**
  * Member-dashboard visibility card (2026-07-17 owner directive).
  *
- * TWO independent org toggles controlling what shows on a MEMBER's own
+ * TWO independent org toggles controlling what shows on a team member's own
  * /dashboard: the Roadmap tab (community/brand next-up card) and the
  * combined To-dos + Weekly-goals tabs. Deliberately kept separate from
  * FeaturesSettingsCard: those toggles (roadmapEnabled/alertsEnabled/
@@ -30,11 +30,20 @@ import { useToast } from "@/lib/toast-context";
 import { safeJson } from "@/lib/safe-json";
 import { OwnerOnlyBadge, OWNER_ONLY_TITLE } from "@/components/settings/OwnerOnlyBadge";
 import { LayoutDashboard, Save } from "lucide-react";
+import {
+  STAFF_HIDEABLE_NAV_ITEMS,
+} from "@/lib/org/hideable-nav-items";
 
 interface MemberDashboardVisibilityShape {
   showMemberDashboardRoadmap?: boolean;
   showMemberDashboardTodos?: boolean;
   showMemberCommunityAnalytics?: boolean;
+  hiddenNavItems?: unknown;
+}
+
+function normalizeHiddenNav(raw: unknown): Set<string> {
+  if (!Array.isArray(raw)) return new Set();
+  return new Set(raw.filter((v): v is string => typeof v === "string"));
 }
 
 /**
@@ -52,15 +61,19 @@ export function MemberDashboardVisibilityCard({
   endpoint,
   disabled = false,
   embedded = false,
+  inert = false,
 }: {
   endpoint: string;
   disabled?: boolean;
   embedded?: boolean;
+  /** Brand has no member-facing view yet — note only, toggles still save. */
+  inert?: boolean;
 }) {
   const toast = useToast();
   const [showRoadmap, setShowRoadmap] = useState(true);
   const [showTodos, setShowTodos] = useState(true);
   const [showAnalytics, setShowAnalytics] = useState(true);
+  const [hiddenNav, setHiddenNav] = useState<Set<string>>(new Set());
   const [isSaving, setIsSaving] = useState(false);
 
   useEffect(() => {
@@ -72,6 +85,7 @@ export function MemberDashboardVisibilityCard({
         setShowRoadmap(raw.showMemberDashboardRoadmap ?? true);
         setShowTodos(raw.showMemberDashboardTodos ?? true);
         setShowAnalytics(raw.showMemberCommunityAnalytics ?? true);
+        setHiddenNav(normalizeHiddenNav(raw.hiddenNavItems));
       })
       .catch(() => {
         /* leave defaults; the parent surfaces load errors for its own fields */
@@ -88,11 +102,20 @@ export function MemberDashboardVisibilityCard({
       const res = await fetch(endpoint, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          showMemberDashboardRoadmap: showRoadmap,
-          showMemberDashboardTodos: showTodos,
-          showMemberCommunityAnalytics: showAnalytics,
-        }),
+        body: JSON.stringify(
+          embedded
+            ? {
+                showMemberDashboardRoadmap: showRoadmap,
+                showMemberDashboardTodos: showTodos,
+                showMemberCommunityAnalytics: showAnalytics,
+                hiddenNavItems: Array.from(hiddenNav),
+              }
+            : {
+                showMemberDashboardRoadmap: showRoadmap,
+                showMemberDashboardTodos: showTodos,
+                showMemberCommunityAnalytics: showAnalytics,
+              },
+        ),
       });
       if (!res.ok) {
         const data = await res.json().catch(() => ({ error: "Request failed" }));
@@ -104,6 +127,9 @@ export function MemberDashboardVisibilityCard({
       setShowRoadmap(raw.showMemberDashboardRoadmap ?? showRoadmap);
       setShowTodos(raw.showMemberDashboardTodos ?? showTodos);
       setShowAnalytics(raw.showMemberCommunityAnalytics ?? showAnalytics);
+      if (embedded) {
+        setHiddenNav(normalizeHiddenNav(raw.hiddenNavItems));
+      }
       toast.success("Member dashboard settings saved");
     } catch (err: unknown) {
       const message =
@@ -114,12 +140,32 @@ export function MemberDashboardVisibilityCard({
     }
   };
 
+  const setStaffNavVisible = (key: string, visible: boolean) => {
+    setHiddenNav((prev) => {
+      const nextSet = new Set(prev);
+      if (visible) nextSet.delete(key);
+      else nextSet.add(key);
+      return nextSet;
+    });
+  };
+
   const body = (
       <div className="space-y-5">
         {embedded && (
           <p className="text-xs text-themed-dim">
-            Choose what members see on their community page and sidebar. The
-            dashboard page stays available even when every block below is off.
+            Choose what team members see on their community page and sidebar.
+            The dashboard page stays available even when every block below is
+            off.
+          </p>
+        )}
+        {embedded && inert && (
+          <p
+            data-testid="member-blocks-inert-note"
+            className="rounded-lg border border-themed bg-[var(--surface-secondary)] px-3 py-2 text-xs text-themed-muted"
+          >
+            Your creators reach you through a campaign, which has its own
+            leaderboard — there is no member view into a brand yet. These
+            settings save, but they take effect only on a community.
           </p>
         )}
         <Toggle
@@ -129,7 +175,7 @@ export function MemberDashboardVisibilityCard({
           tone="blue"
           testId="show-member-dashboard-roadmap-toggle"
           label="Show onboarding roadmap"
-          description="The Roadmap tab on each member's community page and sidebar. Turning this off hides that tab for members. The roadmap itself, notifications, and progress tracking stay available to you."
+          description="The Roadmap tab on each team member's community page and sidebar. Turning this off hides that tab for team members. The roadmap itself, notifications, and progress tracking stay available to you."
         />
         <Toggle
           checked={showTodos}
@@ -137,8 +183,8 @@ export function MemberDashboardVisibilityCard({
           disabled={disabled}
           tone="blue"
           testId="show-member-dashboard-todos-toggle"
-          label="Show to-dos & weekly goals on member dashboards"
-          description="The To-dos and Weekly goals tabs on each member's community page and sidebar. Turning this off hides both tabs for members. Nothing is deleted."
+          label="Show to-dos & weekly goals on team member dashboards"
+          description="The To-dos and Weekly goals tabs on each team member's community page and sidebar. Turning this off hides both tabs for team members. Nothing is deleted."
         />
         <Toggle
           checked={showAnalytics}
@@ -146,11 +192,33 @@ export function MemberDashboardVisibilityCard({
           disabled={disabled}
           tone="blue"
           testId="show-member-community-analytics-toggle"
+<<<<<<< HEAD
           label="Show community analytics to members"
           description="Members see community-wide totals, trend charts, and the ranked peer leaderboard on the community page. Turning this off hides all of that. A member's OWN rank ('You're #N of M') always still shows. Enforced server-side, not just hidden."
+=======
+          label="Show community analytics to team members"
+          description="Team members see community-wide totals, trend charts, and the ranked peer leaderboard on the community page. Turning this off hides all of that — a team member's OWN rank ('You're #N of M') always still shows. Enforced server-side, not just hidden."
+>>>>>>> origin/main
         />
 
-        <div className="pt-1">
+        {embedded && (
+          <>
+            {STAFF_HIDEABLE_NAV_ITEMS.map((item) => (
+              <Toggle
+                key={item.key}
+                checked={!hiddenNav.has(item.key)}
+                onChange={(next) => setStaffNavVisible(item.key, next)}
+                disabled={disabled}
+                tone="blue"
+                testId={`sidebar-item-${item.key}-toggle`}
+                label={item.label}
+                description={`Who on the team can see ${item.label} in the org sidebar. Creators in the org never see this item.`}
+              />
+            ))}
+          </>
+        )}
+
+        <div className="flex justify-center pt-1">
           <Button
             variant="primary"
             size="sm"
@@ -158,6 +226,7 @@ export function MemberDashboardVisibilityCard({
             isLoading={isSaving}
             disabled={disabled}
             title={disabled ? OWNER_ONLY_TITLE : undefined}
+            data-testid="audience-members-save"
           >
             <Save className="h-4 w-4 mr-1.5" />
             Save

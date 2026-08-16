@@ -3,20 +3,20 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Target, ChevronDown, AlertCircle } from "lucide-react";
 import { InspirationSection } from "@/components/campaigns/InspirationSection";
+import {
+  inspirationCampaignOptions,
+  type InspirationCampaignOption,
+  type InspirationCampaignSelectorRow,
+} from "@/lib/inspiration/campaign-selector";
 import { SectionHeader } from "./SectionHeader";
 import { EmptyState } from "@/components/ui/EmptyState";
-
-interface CampaignOption {
-  id: string;
-  name: string;
-}
 
 /**
  * "Tracked competitors" section — pick a campaign, then manage that campaign's
  * inspiration sources via the existing <InspirationSection>.
  */
 export function CampaignInspirationPanel() {
-  const [campaigns, setCampaigns] = useState<CampaignOption[]>([]);
+  const [campaigns, setCampaigns] = useState<InspirationCampaignOption[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -41,11 +41,13 @@ export function CampaignInspirationPanel() {
     let cancelled = false;
     (async () => {
       try {
-        const res = await fetch("/api/campaigns");
+        // Same data-layer filter as the campaigns page: COMMUNITY-org rows
+        // (the "UGC Program") stay on Communities nav, not this picker.
+        const res = await fetch("/api/campaigns?excludeCommunities=1");
         if (!res.ok) throw new Error("Failed to load campaigns");
-        const data: Array<{ id: string; name: string }> = await res.json();
+        const data: InspirationCampaignSelectorRow[] = await res.json();
         if (cancelled) return;
-        const options = data.map((c) => ({ id: c.id, name: c.name }));
+        const options = inspirationCampaignOptions(data);
         setCampaigns(options);
         if (options.length > 0) setSelectedId(options[0].id);
       } catch (err) {
@@ -122,9 +124,9 @@ export function CampaignInspirationPanel() {
       ) : campaigns.length === 0 ? (
         <EmptyState
           icon={Target}
-          title="No campaigns to track yet"
+          title="No campaigns yet"
           description="Create a campaign first, then add competitor accounts to watch their videos for inspiration."
-          action={{ label: "Go to Campaigns", href: "/campaigns" }}
+          action={{ label: "Create campaign", href: "/campaigns/new" }}
         />
       ) : (
         selectedId && (

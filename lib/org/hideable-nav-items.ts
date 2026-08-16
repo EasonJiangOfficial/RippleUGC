@@ -16,22 +16,54 @@
  * effect server-side) — the direct URL still works, only the nav entry is
  * suppressed.
  *
- * These lists are CREATOR / leader nav only. Member / student nav reads
- * Member dashboard + Member blocks, never this list.
+ * Team / Editors / VAs are staff chrome: they render on the Team members
+ * tab, not the Creators tab, and creator-role sessions never see those
+ * three in nav even when the toggle is on ({@link sessionSeesStaffNav}).
  *
  * "dashboard"/"creators" are deliberately NEVER listed here (load-bearing
  * navigation). Settings is not a navbar row on the community nav (profile
- * menu only), so it has no toggle. Roadmap / Alerts / Opportunities ARE
- * listed for community: they are real creator nav rows. Features masters
- * still take the feature out of effect; this list only hides the nav entry.
+ * menu only), so it has no toggle.
  */
 
 export interface HideableNavItem {
   /** Stable key — must match the `key` on the corresponding
    *  brandNavigation/communityNavigation entry in Sidebar.tsx. */
   key: string;
-  /** Label shown next to the toggle in Settings → Sidebar Items. */
+  /** Label shown next to the toggle in Settings → What people see. */
   label: string;
+}
+
+/** Staff chrome — Team / Editors / VAs. Lives on the Team members tab. */
+export const STAFF_HIDEABLE_NAV_ITEMS: HideableNavItem[] = [
+  { key: "team", label: "Team" },
+  { key: "editors", label: "Editors" },
+  { key: "vas", label: "VAs" },
+];
+
+export const STAFF_NAV_KEYS: ReadonlySet<string> = new Set(
+  STAFF_HIDEABLE_NAV_ITEMS.map((item) => item.key),
+);
+
+/**
+ * True when this session may see Team / Editors / VAs in org nav (and hit
+ * those routes). Org accounts (role BRAND) and coach-only staff
+ * (isCoachingAccount) may. Creator-role sessions — including a creator who
+ * also sits on a staff team — may not.
+ */
+export function sessionSeesStaffNav(user?: {
+  role?: string;
+  isCoachingAccount?: boolean;
+} | null): boolean {
+  if (!user) return false;
+  if (user.role === "BRAND") return true;
+  if (user.isCoachingAccount === true) return true;
+  return false;
+}
+
+export function withoutStaffNavItems(
+  items: readonly HideableNavItem[],
+): HideableNavItem[] {
+  return items.filter((item) => !STAFF_NAV_KEYS.has(item.key));
 }
 
 /** Hideable items on the BRAND org sidebar (components/layout/Sidebar.tsx
@@ -40,15 +72,15 @@ export const BRAND_HIDEABLE_NAV_ITEMS: HideableNavItem[] = [
   { key: "course", label: "Course" },
   { key: "resources", label: "Resources" },
   { key: "payments", label: "Creator Payments" },
-  { key: "team", label: "Team" },
-  { key: "editors", label: "Editors" },
-  { key: "vas", label: "VAs" },
+  ...STAFF_HIDEABLE_NAV_ITEMS,
 ];
 
 /**
  * Hideable items on the COMMUNITY org sidebar. Order matches
  * `communityNavigation` (skipping always-visible Dashboard + Creators).
- * Editors / VAs stay because those links are real rows on this nav.
+ * The Creators tab of What people see does NOT render this full list — it
+ * renders {@link COMMUNITY_CREATOR_HIDEABLE_NAV_ITEMS}. Staff keys render on
+ * the Team members tab.
  */
 export const COMMUNITY_HIDEABLE_NAV_ITEMS: HideableNavItem[] = [
   { key: "opportunities", label: "Opportunities" },
@@ -57,10 +89,22 @@ export const COMMUNITY_HIDEABLE_NAV_ITEMS: HideableNavItem[] = [
   { key: "roadmap", label: "Roadmap" },
   { key: "alerts", label: "Alerts" },
   { key: "leaderboard", label: "Leaderboard" },
-  { key: "team", label: "Team" },
-  { key: "editors", label: "Editors" },
-  { key: "vas", label: "VAs" },
+  ...STAFF_HIDEABLE_NAV_ITEMS,
 ];
+
+/**
+ * Creators-tab items for a community: hideable keys that also appear on the
+ * live creator program sidebar (CreatorProgramNav), minus Course (that
+ * toggle lives on Team members as a member block).
+ */
+export const COMMUNITY_CREATOR_HIDEABLE_NAV_ITEMS: HideableNavItem[] =
+  withoutStaffNavItems(COMMUNITY_HIDEABLE_NAV_ITEMS).filter(
+    (item) => item.key === "opportunities" || item.key === "roadmap",
+  );
+
+/** Brand Creators tab: org-sidebar items that are not staff chrome. */
+export const BRAND_CREATOR_HIDEABLE_NAV_ITEMS: HideableNavItem[] =
+  withoutStaffNavItems(BRAND_HIDEABLE_NAV_ITEMS);
 
 /**
  * Allowlist of every hideable key across both org kinds — the ONLY set
