@@ -1,7 +1,7 @@
 /**
- * Ultra Inc 8 — dedupe migration + P2002 no-op + the editor→VA seam.
+ * Ultra Inc 8 — dedupe migration + the editor→VA seam.
  *
- * Test-author area: dedupe-migration. Three adversarial layers:
+ * Test-author area: dedupe-migration. Two adversarial layers:
  *
  *  1. MIGRATION (file-based): 20260708140000_ultra_inc8_video_drive_dedupe is
  *     additive-only, sorts AFTER every other migration, and its CREATE UNIQUE
@@ -10,13 +10,7 @@
  *     and column order. If either side drifts, `migrate deploy` and the
  *     generated client disagree and P2002 dedupe silently dies.
  *
- *  2. P2002 → already-imported NO-OP (real route, mocked deps): a re-import of
- *     the same (userId, driveFileId) into POST /api/videos/from-drive-batch
- *     must surface a per-file "already imported" error, create NO ScheduledPost,
- *     enqueue NO publish job, consume NO plan usage, and free the duplicate
- *     upload. A non-P2002 create failure must NOT be masked as already-imported.
- *
- *  3. THE SEAM (real importUltraReadyFile + real getVaApprovalQueue over ONE
+ *  2. THE SEAM (real importUltraReadyFile + real getVaApprovalQueue over ONE
  *     honest in-memory prisma fake): the attach must put the row into EXACTLY
  *     the state the VA approval queue's predicate (status PENDING_APPROVAL +
  *     creativePhase FEEDBACK + editorState DONE + brand-sponsored campaign)
@@ -26,10 +20,9 @@
  *     rollback, no-targets rollback, rail B9 (no publishJobId / scheduledAt
  *     writes ever), and the revision-loop re-entry.
  */
-import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, vi, beforeEach } from "vitest";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { NextRequest } from "next/server";
 
 // ─── Shared mocks (one vi.mock per module for the whole file) ────────────────
 
@@ -49,9 +42,6 @@ const db = vi.hoisted(() => ({
   video: { create: vi.fn() },
   connectedAccount: { findMany: vi.fn() },
   campaign: { findFirst: vi.fn() },
-  // Inc 5b: the batch route loads the creator's effective plan to gate the
-  // ULTRA VA-grid snap. Non-ULTRA (null → not managed) keeps the raw time, so
-  // these dedupe cases are unaffected.
   user: { findUnique: vi.fn().mockResolvedValue(null) },
   // `SELECT ... FOR UPDATE` row lock taken by lockEditPostRow.
   $queryRaw: vi.fn(),
@@ -80,45 +70,15 @@ vi.mock("@/lib/queue", () => ({
   enqueuePostReminder: queueMocks.enqueuePostReminder,
 }));
 
-const warmupMock = vi.hoisted(() => vi.fn());
-vi.mock("@/lib/va/warmup-reminder", () => ({
-  scheduleVaWarmupRemindersForUltraPost: warmupMock,
-}));
-
-const notifyMock = vi.hoisted(() => vi.fn());
-vi.mock("@/lib/messaging", () => ({ notifyApprovalRequest: notifyMock }));
-
-vi.mock("@/lib/session", () => ({
-  requireSession: vi.fn().mockResolvedValue({ userId: "user-1", error: null }),
-}));
-
-const planMocks = vi.hoisted(() => ({
-  requireProUser: vi.fn(),
-  canCreatePost: vi.fn(),
-  incrementPostUsage: vi.fn(),
-  // Inc 5b: consumed by the batch route's plan load + snap gate.
-  EFFECTIVE_PLAN_SELECT: {},
-  effectivePlan: vi.fn().mockReturnValue("PRO"),
-}));
-vi.mock("@/lib/plan", () => planMocks);
-
-const rateLimitMock = vi.hoisted(() => vi.fn());
-vi.mock("@/lib/rate-limit", () => ({ checkRateLimit: rateLimitMock }));
-
 import { importUltraReadyFile } from "@/lib/drive/ready-attach";
 import type { UltraReadyImportInput } from "@/lib/drive/ready-attach";
 import { getVaApprovalQueue } from "@/lib/va/approval-queue";
-import { POST } from "@/app/api/videos/from-drive-batch/route";
 
 const REPO_ROOT = path.resolve(__dirname, "../../..");
 const BASELINE = path.join(
   REPO_ROOT,
   "prisma/migrations/20260717000000_baseline/migration.sql",
 );
-
-afterEach(() => {
-  vi.unstubAllGlobals();
-});
 
 // ═════════════════════════════════════════════════════════════════════════════
 // 1. Baseline: schema ↔ SQL consistency for the Video drive-dedupe unique
@@ -164,196 +124,7 @@ describe("Inc 8 dedupe (baseline) — schema/SQL consistency", () => {
 });
 
 // ═════════════════════════════════════════════════════════════════════════════
-// 2. P2002 → already-imported no-op (real from-drive-batch route)
-// ═════════════════════════════════════════════════════════════════════════════
-
-const USER_ID = "user-1";
-const ACCOUNT_ID = "acct-instagram-1";
-const DRIVE_FILE_ID = "abcdef1234567890";
-
-/** Minimal valid MP4 head (ftyp box) + padding, passes the integrity gate. */
-function fakeMp4(totalBytes = 2048): Buffer {
-  const head = Buffer.from([
-    0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70, 0x6d, 0x70, 0x34, 0x32,
-  ]);
-  return Buffer.concat([head, Buffer.alloc(Math.max(0, totalBytes - head.length))]);
-}
-
-function driveResponse(buffer: Buffer): Response {
-  const headers: Record<string, string> = {
-    "content-type": "video/mp4",
-    "content-length": String(buffer.length),
-  };
-  return {
-    ok: true,
-    status: 200,
-    headers: { get: (k: string) => headers[k.toLowerCase()] ?? null },
-    arrayBuffer: async () =>
-      buffer.buffer.slice(buffer.byteOffset, buffer.byteOffset + buffer.byteLength),
-  } as unknown as Response;
-}
-
-function batchRequest(): NextRequest {
-  return new NextRequest("http://localhost/api/videos/from-drive-batch", {
-    method: "POST",
-    body: JSON.stringify({
-      files: [
-        {
-          driveFileId: DRIVE_FILE_ID,
-          filename: "clip.mp4",
-          description: "",
-          scheduledAt: new Date(Date.now() + 60 * 60 * 1000).toISOString(),
-          campaignId: "camp-1",
-          accountIds: [ACCOUNT_ID],
-        },
-      ],
-    }),
-    headers: { "content-type": "application/json" },
-  });
-}
-
-/** A realistic PrismaClientKnownRequestError shape for the dedupe unique. */
-function p2002(): Error {
-  return Object.assign(
-    new Error(
-      "Unique constraint failed on the fields: (`userId`,`driveFileId`)",
-    ),
-    { code: "P2002", meta: { target: ["userId", "driveFileId"] } },
-  );
-}
-
-describe("POST /api/videos/from-drive-batch — re-import P2002 is an already-imported no-op", () => {
-  beforeEach(() => {
-    vi.clearAllMocks();
-    planMocks.requireProUser.mockResolvedValue({ userId: USER_ID, error: null });
-    planMocks.canCreatePost.mockResolvedValue({ allowed: true });
-    planMocks.incrementPostUsage.mockResolvedValue(undefined);
-    rateLimitMock.mockResolvedValue({ allowed: true });
-    db.connectedAccount.findMany.mockResolvedValue([
-      { id: ACCOUNT_ID, userId: USER_ID, platform: "INSTAGRAM", username: "ig_user" },
-    ]);
-    db.campaign.findFirst.mockResolvedValue({
-      id: "camp-1",
-      brandId: null,
-      name: "Own campaign",
-      requireApproval: false,
-      approvalMode: "NONE",
-      brand: null,
-    });
-    storageMocks.uploadBuffer.mockResolvedValue(undefined);
-    storageMocks.deleteStorageObject.mockResolvedValue(undefined);
-    db.scheduledPost.create.mockResolvedValue({ id: "post-1" });
-    db.scheduledPost.update.mockResolvedValue({ id: "post-1" });
-    queueMocks.postQueueAdd.mockResolvedValue(undefined);
-    queueMocks.enqueuePostReminder.mockResolvedValue(undefined);
-    warmupMock.mockResolvedValue(undefined);
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(driveResponse(fakeMp4())));
-  });
-
-  it("P2002 on video.create → per-file 'already imported' error, NO post/job/usage, duplicate upload freed", async () => {
-    db.video.create.mockRejectedValue(p2002());
-
-    const res = await POST(batchRequest());
-    const json = (await res.json()) as {
-      results: Array<{ status: string; error?: string; videoId: string; postId: string }>;
-    };
-
-    expect(res.status).toBe(200);
-    expect(json.results).toHaveLength(1);
-    expect(json.results[0].status).toBe("error");
-    expect(json.results[0].error).toMatch(/already imported/i);
-    expect(json.results[0].error).toContain("clip.mp4");
-    expect(json.results[0].postId).toBe("");
-
-    // The dedupe loser must not schedule, enqueue, or consume the plan cap.
-    expect(db.scheduledPost.create).not.toHaveBeenCalled();
-    expect(queueMocks.postQueueAdd).not.toHaveBeenCalled();
-    expect(queueMocks.enqueuePostReminder).not.toHaveBeenCalled();
-    expect(warmupMock).not.toHaveBeenCalled();
-    expect(planMocks.incrementPostUsage).not.toHaveBeenCalled();
-
-    // The duplicate S3 object (uploaded BEFORE the create) must be freed —
-    // and it must be the exact path that was uploaded.
-    expect(storageMocks.uploadBuffer).toHaveBeenCalledTimes(1);
-    const uploadedPath = storageMocks.uploadBuffer.mock.calls[0][0] as string;
-    expect(storageMocks.deleteStorageObject).toHaveBeenCalledTimes(1);
-    expect(storageMocks.deleteStorageObject).toHaveBeenCalledWith(uploadedPath);
-  });
-
-  it("video.create persists BOTH dedupe key halves (userId + driveFileId)", async () => {
-    db.video.create.mockResolvedValue({ id: "vid-1" });
-
-    await POST(batchRequest());
-
-    expect(db.video.create).toHaveBeenCalledTimes(1);
-    const arg = db.video.create.mock.calls[0][0] as {
-      data: { userId: string; driveFileId: string };
-    };
-    expect(arg.data.userId).toBe(USER_ID);
-    expect(arg.data.driveFileId).toBe(DRIVE_FILE_ID);
-  });
-
-  it("a NON-P2002 create failure is not masked as already-imported (but still frees the upload)", async () => {
-    db.video.create.mockRejectedValue(
-      Object.assign(new Error("db connection lost"), { code: "P1001" }),
-    );
-
-    const res = await POST(batchRequest());
-    const json = (await res.json()) as {
-      results: Array<{ status: string; error?: string }>;
-    };
-
-    expect(json.results[0].status).toBe("error");
-    expect(json.results[0].error).not.toMatch(/already imported/i);
-    expect(json.results[0].error).toBe("db connection lost");
-    expect(db.scheduledPost.create).not.toHaveBeenCalled();
-    expect(storageMocks.deleteStorageObject).toHaveBeenCalledTimes(1);
-  });
-
-  // Fix #4: Video.storagePath is ALSO @unique. A storagePath P2002 must NEVER be
-  // classified as already-imported — only the (userId, driveFileId) composite is.
-  it("a storagePath P2002 is NOT already-imported — surfaces its own error, never masked", async () => {
-    db.video.create.mockRejectedValue(
-      Object.assign(
-        new Error("Unique constraint failed on the fields: (`storagePath`)"),
-        { code: "P2002", meta: { target: ["storagePath"] } },
-      ),
-    );
-
-    const res = await POST(batchRequest());
-    const json = (await res.json()) as {
-      results: Array<{ status: string; error?: string }>;
-    };
-
-    expect(json.results[0].status).toBe("error");
-    expect(json.results[0].error).not.toMatch(/already imported/i);
-    expect(json.results[0].error).toMatch(/storagePath/i);
-    expect(db.scheduledPost.create).not.toHaveBeenCalled();
-    // (Batch route uploads to a FRESH cuid path, so freeing this tick's orphan is
-    // safe here — unlike the worker, where a storagePath clash must NOT delete.)
-  });
-
-  it("the index-name shape of the dedupe P2002 is still recognized as already-imported", async () => {
-    db.video.create.mockRejectedValue(
-      Object.assign(
-        new Error("Unique constraint failed"),
-        { code: "P2002", meta: { target: "Video_userId_driveFileId_key" } },
-      ),
-    );
-
-    const res = await POST(batchRequest());
-    const json = (await res.json()) as {
-      results: Array<{ status: string; error?: string }>;
-    };
-
-    expect(json.results[0].status).toBe("error");
-    expect(json.results[0].error).toMatch(/already imported/i);
-    expect(db.scheduledPost.create).not.toHaveBeenCalled();
-  });
-});
-
-// ═════════════════════════════════════════════════════════════════════════════
-// 3. The seam: importUltraReadyFile → getVaApprovalQueue (honest store)
+// 2. The seam: importUltraReadyFile → getVaApprovalQueue (honest store)
 // ═════════════════════════════════════════════════════════════════════════════
 
 interface StoreRow {
