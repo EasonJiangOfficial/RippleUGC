@@ -76,7 +76,7 @@ const RUNBOOK_PATH = fileURLToPath(
  *    20260817090000_user_v1_migration_marker             — additive only: two
  *      nullable, defaultless TIMESTAMP(3) columns on `User`. No index, no
  *      backfill, no existing row touched. */
-const EXPECTED_TOTAL_MIGRATION_DIRS = 106;
+const EXPECTED_TOTAL_MIGRATION_DIRS = 107;
 
 /** Must match §1's fenced pending-migration list exactly, in order. */
 const EXPECTED_PENDING = [
@@ -105,6 +105,7 @@ const EXPECTED_PENDING = [
   "20260815120000_membership_personal_brand",
   "20260815120000_roadmap_step_progress_completed_by",
   "20260815130000_discord_trending_drops_spine",
+  "20260816010000_drive_watch_caption_settings",
   "20260816090000_edit_request_revision",
   "20260816100000_creator_roadmap_overrides",
   "20260816110000_campaign_messaging_guild_unique",
