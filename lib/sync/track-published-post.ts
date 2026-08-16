@@ -40,6 +40,12 @@ interface TrackPublishedPostInput {
   caption: string | null;
   /** Thumbnail / media URL, if known. */
   mediaUrl?: string | null;
+  /**
+   * Canonical public permalink, when the caller already has one (staff
+   * writeback pastes it). Persisted onto PlatformPost.permalinkUrl so the
+   * partner analytics job can join on the URL, not just the platform id.
+   */
+  permalinkUrl?: string | null;
   /** When the post went live. Defaults to now. */
   postedAt?: Date;
 }
@@ -69,8 +75,10 @@ export async function trackPublishedPost(
     platformPostId,
     caption,
     mediaUrl,
+    permalinkUrl,
     postedAt,
   } = input;
+  const permalink = permalinkUrl?.trim() ? permalinkUrl.trim() : null;
 
   // RippleUGC only publishes video content; the matching pipeline's hash
   // filter keys off these exact strings (VIDEO / REEL / REELS).
@@ -141,6 +149,7 @@ export async function trackPublishedPost(
   const updatePayload = {
     scheduledPostTargetId: postTargetId,
     ...(existingHasSnapshot ? {} : snapshotFields),
+    ...(permalink ? { permalinkUrl: permalink } : {}),
   };
 
   try {
@@ -157,6 +166,7 @@ export async function trackPublishedPost(
         platform,
         caption: caption ?? null,
         mediaUrl: mediaUrl ?? null,
+        ...(permalink ? { permalinkUrl: permalink } : {}),
         mediaType,
         viewCount: 0,
         likeCount: 0,
@@ -224,6 +234,7 @@ export async function trackPublishedPost(
           data: {
             scheduledPostTargetId: postTargetId,
             ...(racerHasSnapshot ? {} : snapshotFields),
+            ...(permalink ? { permalinkUrl: permalink } : {}),
           },
         });
         return { platformPostRowId: row.id };

@@ -257,6 +257,7 @@ import {
   runInspirationRotationTick,
 } from "./refresh-orchestrator-tick";
 import { runFacebookMetricsRefresh } from "./facebook-metrics-refresh";
+import { runPartnerAnalyticsRefresh } from "./partner-analytics-refresh";
 import { evaluateAllCreatorTrends } from "./creator-trend-alerts";
 import { evaluateAllEditorTrends } from "./editor-trend-alerts";
 import { evaluateAllCampaignTrends } from "./campaign-pace-alerts";
@@ -4039,6 +4040,16 @@ if (roles.has("enrich")) cron.schedule("0 * * * *", () => {
 if (roles.has("enrich")) cron.schedule("0 */6 * * *", () => {
   void safeWithCronLock("facebook-metrics-refresh", 55 * 60 * 1000, async () => {
     await runFacebookMetricsRefresh();
+  });
+});
+
+// ─── Partner analytics refresh (boosted / partner-managed handles) ──────────
+// Same 6-hourly enrich cadence as facebook-metrics-refresh. The partner API
+// shape is a guess isolated in lib/partner-analytics/client.ts; the job
+// no-ops with skipped-no-token when the env is unset. Never writes 0 on miss.
+if (roles.has("enrich")) cron.schedule("0 */6 * * *", () => {
+  void safeWithCronLock("partner-analytics-refresh", 55 * 60 * 1000, async () => {
+    await runPartnerAnalyticsRefresh();
   });
 });
 

@@ -152,6 +152,10 @@ describe("worker — no cron is registered inside another cron's callback (#76)"
     // keyed on rows that only "ultra-script-drop" ever produced. The ORG-side VA
     // and editor product is untouched — no /va, /brand/team or /community/team
     // surface had a cron here.
-    expect(sites.length).toBe(47);
+    //
+    // 47 -> 48 (2026-08-15, boosted partner analytics): ONE cron added —
+    // "partner-analytics-refresh" ("0 */6 * * *", role `enrich`), the
+    // partner-managed handle scrape. Same cadence as facebook-metrics-refresh.
+    expect(sites.length).toBe(48);
   });
 });
