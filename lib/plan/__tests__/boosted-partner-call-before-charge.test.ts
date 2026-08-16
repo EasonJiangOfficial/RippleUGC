@@ -187,4 +187,41 @@ describe("the quote blocks the same way, before the creator confirms", () => {
     expect(preview.partnerCallRequired).toBe(false);
     expect(preview.blockedReason).not.toBe("PARTNER_CALL_REQUIRED");
   });
+
+  it("quote and charge refuse the same way when a trial is over cap AND unbooked", async () => {
+    fp.seedUser({
+      id: "u1",
+      plan: "MAX",
+      createdAt: ANCHOR_15,
+      trialEndsAt: new Date(MID_CYCLE.getTime() + 5 * 24 * 60 * 60 * 1000),
+      stripeSubscriptionId: null,
+    });
+    fp.seedCampaign({
+      id: "c1",
+      userId: "u1",
+      fulfilment: "BOOSTED",
+      boostedAt: MID_CYCLE,
+      partnerCallBookedAt: new Date("2026-07-19T12:00:00.000Z"),
+    });
+    fp.seedCampaign({ id: "c2", userId: "u1" });
+
+    const preview = await previewCampaignBoost({
+      userId: "u1",
+      plan: "MAX",
+      campaignId: "c2",
+      now: MID_CYCLE,
+      creditMetered: false,
+    });
+    const charge = await boostCampaign({
+      userId: "u1",
+      plan: "MAX",
+      campaignId: "c2",
+      now: MID_CYCLE,
+      creditMetered: false,
+    });
+
+    expect(preview.blockedReason).toBe("PARTNER_CALL_REQUIRED");
+    expect(charge).toMatchObject({ ok: false, reason: "PARTNER_CALL_REQUIRED" });
+    expect(preview.blockedReason).toBe(charge.ok ? null : charge.reason);
+  });
 });

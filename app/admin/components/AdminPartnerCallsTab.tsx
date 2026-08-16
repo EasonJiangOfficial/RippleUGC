@@ -40,6 +40,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { AlertTriangle, CalendarCheck, PhoneCall, RefreshCw } from "lucide-react";
 import { Card } from "@/components/shadcn/card";
+import { RippleLoader } from "@/components/shadcn/ripple-loader";
 
 interface QueueRow {
   campaignId: string;
@@ -123,7 +124,7 @@ export default function AdminPartnerCallsTab() {
           </h2>
           <p className="text-muted-foreground mt-1 text-sm">
             Boosted campaigns that are paid for but have no account attached yet. One row per
-            campaign — each needs its own call.
+            campaign. Each needs its own call.
           </p>
         </div>
         <button
@@ -132,15 +133,19 @@ export default function AdminPartnerCallsTab() {
           disabled={loading}
           className="border-border hover:bg-muted inline-flex items-center gap-2 rounded-md border px-3 py-2 text-sm disabled:opacity-50"
         >
-          <RefreshCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} aria-hidden="true" />
+          {loading ? (
+            <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={16} />
+          ) : (
+            <RefreshCw className="h-4 w-4" aria-hidden="true" />
+          )}
           Refresh
         </button>
       </div>
 
       {!available && (
-        <Card className="border-amber-500/40 bg-amber-500/5 p-4">
+        <Card className="border-[var(--warning-fill)] p-4">
           <div className="flex items-start gap-3">
-            <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-amber-500" aria-hidden="true" />
+            <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-[var(--warning-fill)]" aria-hidden="true" />
             <div className="text-sm">
               <p className="font-medium">Boosted campaigns are not switched on here yet.</p>
               <p className="text-muted-foreground mt-1">
@@ -221,8 +226,8 @@ export default function AdminPartnerCallsTab() {
                       <span
                         className={`rounded-full px-2 py-0.5 text-xs ${
                           r.status === "BOOKED"
-                            ? "bg-emerald-500/10 text-emerald-600"
-                            : "bg-amber-500/10 text-amber-600"
+                            ? "bg-[var(--success-fill)] text-[var(--success-fill-label)]"
+                            : "bg-[var(--warning-fill)] text-[var(--warning-fill-label)]"
                         }`}
                       >
                         {r.status === "BOOKED" ? "Call booked" : "No booking yet"}
@@ -239,7 +244,7 @@ export default function AdminPartnerCallsTab() {
                       {waiting !== null && (
                         <>
                           {" · "}
-                          <span className={waiting >= 7 ? "font-semibold text-amber-600" : ""}>
+                          <span className={waiting >= 7 ? "font-semibold text-[var(--warning-fill)]" : ""}>
                             {waiting}d waiting
                           </span>
                         </>
@@ -258,7 +263,7 @@ export default function AdminPartnerCallsTab() {
                   // RENDERED. Staff must never read this column as a confirmed
                   // booking — see PARTNER_CALL_SELF_ATTESTED_NOTE.
                   <p className="text-muted-foreground mt-3 text-xs italic">
-                    The creator told us they booked. Nothing here confirms it — the call itself
+                    The creator told us they booked. Nothing here confirms it. The call itself
                     does.
                   </p>
                 )}
