@@ -87,7 +87,7 @@ export function LeaderVaOverviewView({
         label: "Today completion",
         value: totals.todayRate,
         icon: Percent,
-        colorClass: "text-emerald-500",
+        colorClass: "text-[var(--color-success)]",
       },
     ],
     [totals],

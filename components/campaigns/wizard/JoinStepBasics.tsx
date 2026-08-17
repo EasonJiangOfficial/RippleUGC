@@ -130,7 +130,7 @@ export function JoinStepBasics({
                   )}
                   style={{ backgroundColor: c }}
                 >
-                  {color === c && <Check className="h-4 w-4 text-white" />}
+                  {color === c && <Check className="h-4 w-4 text-[var(--accent-fill-label)]" />}
                 </button>
               ))}
             </div>

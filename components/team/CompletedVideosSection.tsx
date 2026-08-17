@@ -61,7 +61,7 @@ export function CompletedVideosSection({ posts, onSelect }: CompletedVideosSecti
             const rounds = cp.editRevisionCount ?? 0;
             const inner = (
               <div className="flex w-full items-start gap-3 text-left">
-                <div className="h-12 w-12 shrink-0 overflow-hidden rounded-md bg-black/5">
+                <div className="h-12 w-12 shrink-0 overflow-hidden rounded-md bg-black/5 dark:bg-white/5">
                   {cp.video?.id ? (
                     <VideoThumbnail
                       videoId={cp.video.id}

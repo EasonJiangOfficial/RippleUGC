@@ -90,7 +90,7 @@ export function CampaignIncomeOutlook({ campaignId }: { campaignId: string }) {
           {/* Current — exactly the canonical month earnings */}
           <div className="rounded-lg surface-secondary border border-themed p-3">
             <p className="text-xs text-themed-dim mb-1">Current</p>
-            <p className="text-lg font-bold text-emerald-400 tabular-nums">
+            <p className="text-lg font-bold text-[var(--color-success)] tabular-nums">
               {data ? fmtMoney(data.current) : "-"}
             </p>
             <p className="text-[11px] text-themed-dim mt-0.5">Earned so far</p>
@@ -99,7 +99,7 @@ export function CampaignIncomeOutlook({ campaignId }: { campaignId: string }) {
           {/* Projected — max posts × base pay (lib/finances/projection.ts) */}
           <div className="rounded-lg surface-secondary border border-themed p-3">
             <p className="text-xs text-themed-dim mb-1">Projected</p>
-            <p className="text-lg font-bold text-blue-400 tabular-nums">
+            <p className="text-lg font-bold text-[var(--link)] tabular-nums">
               {line ? fmtMoney(line.projected) : "-"}
             </p>
             <p className="text-[11px] text-themed-dim mt-0.5">

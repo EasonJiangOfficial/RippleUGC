@@ -80,7 +80,7 @@ function Dot({ node, active }: { node: TrailNode; active: boolean }) {
   }
   if (node.status === "overdue") {
     return (
-      <span className="inline-block h-3 w-3 rounded-full bg-red-500 ring-4 ring-red-500/15" />
+      <span className="inline-block h-3 w-3 rounded-full bg-[var(--color-danger)] ring-4 ring-[color-mix(in_srgb,var(--color-danger)_15%,transparent)]" />
     );
   }
   if (active) {
@@ -90,7 +90,7 @@ function Dot({ node, active }: { node: TrailNode; active: boolean }) {
   }
   return (
     <span
-      className={`inline-block h-2.5 w-2.5 rounded-full border-2 surface-secondary ${node.status === "due" ? "border-amber-500" : "border-themed"}`}
+      className={`inline-block h-2.5 w-2.5 rounded-full border-2 surface-secondary ${node.status === "due" ? "border-[var(--color-warning)]" : "border-themed"}`}
     />
   );
 }

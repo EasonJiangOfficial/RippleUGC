@@ -218,11 +218,11 @@ export function CreatorInfoCard({
               {busy ? "Saving…" : "Save"}
             </button>
             {saved && (
-              <span className="flex items-center gap-1 text-sm text-emerald-500">
+              <span className="flex items-center gap-1 text-sm text-[var(--color-success)]">
                 <Check className="h-4 w-4" /> Saved
               </span>
             )}
-            {err && <span className="text-sm text-red-500">{err}</span>}
+            {err && <span className="text-sm text-[var(--color-danger)]">{err}</span>}
           </div>
         </div>
       )}

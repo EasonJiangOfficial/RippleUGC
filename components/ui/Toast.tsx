@@ -17,22 +17,22 @@ const typeConfig = {
   success: {
     icon: CheckCircle,
     accent: "border-l-emerald-500",
-    text: "text-emerald-600 dark:text-emerald-300",
+    text: "text-[var(--color-success)]",
   },
   error: {
     icon: AlertCircle,
     accent: "border-l-red-500",
-    text: "text-red-600 dark:text-red-300",
+    text: "text-[var(--color-danger)]",
   },
   warning: {
     icon: AlertTriangle,
     accent: "border-l-amber-500",
-    text: "text-amber-600 dark:text-amber-300",
+    text: "text-[var(--color-warning)]",
   },
   info: {
     icon: Info,
     accent: "border-l-blue-500",
-    text: "text-blue-600 dark:text-blue-300",
+    text: "text-[var(--link)]",
   },
 } as const;
 

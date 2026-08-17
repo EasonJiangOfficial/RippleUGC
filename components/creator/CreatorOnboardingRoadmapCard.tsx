@@ -105,13 +105,13 @@ export function CreatorOnboardingRoadmapCard({
       <RoadmapJourneyTrack trail={roadmap.trail} />
 
       {complete ? (
-        <p className="mt-4 text-sm font-medium text-emerald-500">You&apos;re all set — full dashboard unlocked.</p>
+        <p className="mt-4 text-sm font-medium text-[var(--color-success)]">You&apos;re all set — full dashboard unlocked.</p>
       ) : (
         <ul className="mt-4 space-y-2">
           {roadmap.steps.filter((s) => !s.skipped).map((step) => (
             <li key={step.id} className="flex items-start gap-2 text-sm">
               {step.completed ? (
-                <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-500" />
+                <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-[var(--color-success)]" />
               ) : (
                 <Circle className="mt-0.5 h-4 w-4 shrink-0 text-themed-dim" />
               )}

@@ -193,7 +193,7 @@ export default function Brain3D({
           <button
             key={v}
             onClick={() => setVibe(v)}
-            className={`rounded-full px-2 py-0.5 text-[10px] font-medium transition-colors ${vibe === v ? "bg-blue-500/10 text-blue-600" : "text-[var(--glass-text-muted)] hover:text-[var(--foreground)]"}`}
+            className={`rounded-full px-2 py-0.5 text-[10px] font-medium transition-colors ${vibe === v ? "bg-[color-mix(in_srgb,var(--link)_10%,transparent)] text-[var(--link)]" : "text-[var(--glass-text-muted)] hover:text-[var(--foreground)]"}`}
           >
             {VIBES[v].label}
           </button>

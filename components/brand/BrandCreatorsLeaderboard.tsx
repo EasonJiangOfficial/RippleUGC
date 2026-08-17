@@ -477,7 +477,7 @@ export function BrandCreatorsLeaderboard({
                       <Link
                         href={`/brand/creators/${c.id}`}
                         onClick={(e) => e.stopPropagation()}
-                        className="block truncate font-medium text-themed hover:text-emerald-600 hover:underline"
+                        className="block truncate font-medium text-themed hover:text-[var(--color-success)] hover:underline"
                       >
                         {c.name ?? "Unknown Creator"}
                       </Link>
@@ -597,7 +597,7 @@ export function BrandCreatorsLeaderboard({
                 {showEarnings && (
                   <td className="px-4 py-3 text-sm text-themed tabular-nums">
                     <span className="inline-flex items-center gap-1.5">
-                      <DollarSign className="h-3.5 w-3.5 text-emerald-500" />
+                      <DollarSign className="h-3.5 w-3.5 text-[var(--color-success)]" />
                       {fmtCurrency(c.totalPaid)}
                     </span>
                   </td>

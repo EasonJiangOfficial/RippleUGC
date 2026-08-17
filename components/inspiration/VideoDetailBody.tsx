@@ -155,7 +155,7 @@ export function VideoDetailBody({
           something once there is a column to put it in. */}
       <div className="flex flex-col gap-5 lg:flex-row lg:items-start">
         <div className="space-y-4 lg:w-[280px] lg:shrink-0">
-          <div className="rounded-xl overflow-hidden bg-black aspect-[9/16] max-h-[70vh]">
+          <div className="rounded-xl overflow-hidden bg-[var(--loud)] aspect-[9/16] max-h-[70vh]">
             {player ?? (
               <InlineVideoPlayer
                 id={id}

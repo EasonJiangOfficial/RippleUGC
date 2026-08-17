@@ -1374,9 +1374,8 @@ const SURFACES: Surface[] = [
     action: async (page) => {
       await page.getByRole("tab", { name: "This campaign" }).click();
       await page.waitForTimeout(300);
-      await page
-        .getByTestId("picker-notice-campaign")
-        .selectOption("camp-2");
+      await page.getByTestId("picker-notice-campaign").click();
+      await page.getByRole("option", { name: "Gym reels" }).click();
       await page.waitForTimeout(600);
     },
   },

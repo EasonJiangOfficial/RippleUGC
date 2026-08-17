@@ -996,7 +996,7 @@ function BrandLogo({
       width={size}
       height={size}
       onError={() => setErrored(true)}
-      className="shrink-0 rounded-md bg-white object-contain"
+      className="shrink-0 rounded-md bg-[var(--surface)] object-contain"
       style={{ width: size, height: size }}
     />
   );

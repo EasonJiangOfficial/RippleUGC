@@ -8,7 +8,7 @@ import dynamic from "next/dynamic";
 const Brain3D = dynamic(() => import("@/components/sapient/Brain3D"), {
   ssr: false,
   loading: () => (
-    <div className="mx-auto h-[420px] w-full max-w-[460px] animate-pulse rounded-3xl bg-white/[0.03]" />
+    <div className="mx-auto h-[420px] w-full max-w-[460px] animate-pulse rounded-3xl bg-black/[0.03] dark:bg-white/[0.03]" />
   ),
 });
 import { useEffect, useState, useRef, useCallback } from "react";
@@ -1207,7 +1207,7 @@ const smallFeatures = [
     desc: "See your entire content schedule at a glance. Month, week, or day view. Drag and drop to reschedule.",
     image: "/features/content-calendar.webp",
     placeholder: "Visual content calendar with month view showing scheduled Instagram and TikTok posts",
-    iconBg: "bg-blue-50",
+    iconBg: "bg-[color-mix(in_srgb,var(--link)_10%,transparent)]",
     iconColor: "text-[var(--link)]",
   },
   {
@@ -1216,8 +1216,8 @@ const smallFeatures = [
     desc: "Scrape competitor accounts to see what's going viral. View counts, likes, engagement. Find what works.",
     image: "/features/inspiration-scraper.webp",
     placeholder: "Video inspiration scraper showing competitor TikTok and Instagram videos with view counts and engagement",
-    iconBg: "bg-amber-50",
-    iconColor: "text-amber-600",
+    iconBg: "bg-[color-mix(in_srgb,var(--color-warning)_10%,transparent)]",
+    iconColor: "text-[var(--color-warning)]",
   },
   {
     icon: CloudUpload,
@@ -1225,7 +1225,7 @@ const smallFeatures = [
     desc: "Upload once, reuse forever. All your videos stored securely, ready to schedule to any account.",
     image: "/features/video-library.webp",
     placeholder: "Cloud video library with uploaded UGC videos ready to schedule across social accounts",
-    iconBg: "bg-emerald-50",
+    iconBg: "bg-[color-mix(in_srgb,var(--color-success)_10%,transparent)]",
     iconColor: "text-[var(--color-success)]",
   },
   {
@@ -1234,7 +1234,7 @@ const smallFeatures = [
     desc: "Paste a Drive folder link, scan all videos, and schedule in bulk with auto-spaced times.",
     image: "/features/batch-upload.webp",
     placeholder: "Batch upload videos from Google Drive with auto-spaced scheduling times",
-    iconBg: "bg-blue-50",
+    iconBg: "bg-[color-mix(in_srgb,var(--link)_10%,transparent)]",
     iconColor: "text-[var(--link)]",
   },
   {
@@ -1243,7 +1243,7 @@ const smallFeatures = [
     desc: "Save trending videos to your library and ask the AI research agent what's working: winning formats, hooks, and niches pulled from real creators.",
     image: "/features/inspiration-scraper.webp",
     placeholder: "Inspiration library of saved trending videos with an AI research agent answering what's working",
-    iconBg: "bg-blue-50",
+    iconBg: "bg-[color-mix(in_srgb,var(--link)_10%,transparent)]",
     iconColor: "text-[var(--link)]",
   },
 ];
@@ -1267,7 +1267,7 @@ function ImgPlaceholder({ label, className = "", dark = false }: { label: string
     <div
       className={`flex items-center justify-center text-sm font-medium ${
         dark
-          ? "bg-slate-800/50 text-slate-400"
+          ? "bg-[color-mix(in_srgb,var(--loud)_50%,transparent)] text-themed-muted"
           : "bg-[var(--surface-secondary)] border border-[var(--hairline)] text-themed-muted"
       } ${className}`}
     >
@@ -1383,7 +1383,7 @@ export default function LandingPage() {
       <nav
         className={`fixed top-0 inset-x-0 z-50 flex items-center justify-between px-6 h-14 transition-all duration-300 ${
           navScrolled
-            ? "bg-white/80 backdrop-blur-xl border-b border-[var(--hairline)] shadow-sm"
+            ? "bg-[color-mix(in_srgb,var(--surface)_80%,transparent)] backdrop-blur-xl border-b border-[var(--hairline)] shadow-sm"
             : "bg-transparent border-b border-transparent"
         }`}
       >
@@ -1482,7 +1482,7 @@ export default function LandingPage() {
             transition={{ duration: 0.6, delay: 0.1 }}
             className="inline-flex items-center gap-2 bg-[var(--surface-secondary)] border border-[var(--hairline)] px-4 py-1.5 rounded-full text-sm text-themed-muted mb-5"
           >
-            <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
+            <span className="w-2 h-2 rounded-full bg-[color-mix(in_srgb,var(--color-success)_10%,transparent)]0 animate-pulse" />
             Now posting to Instagram, TikTok, YouTube &amp; Facebook
           </motion.div>
 
@@ -1577,7 +1577,7 @@ export default function LandingPage() {
           className="w-[90vw] max-w-[1200px] mx-auto flex flex-col"
         >
           <motion.div variants={fadeUp} className="text-center mb-10 md:mb-14">
-            <div className="inline-flex items-center gap-2 bg-emerald-50 border border-emerald-100 px-3 py-1 rounded-full text-xs text-[var(--color-success)] uppercase tracking-widest mb-4">
+            <div className="inline-flex items-center gap-2 bg-[color-mix(in_srgb,var(--color-success)_10%,transparent)] border border-[color-mix(in_srgb,var(--color-success)_20%,transparent)] px-3 py-1 rounded-full text-xs text-[var(--color-success)] uppercase tracking-widest mb-4">
               WORKFLOW
             </div>
             <h2 className="text-fluid-heading font-bold text-themed mb-4">
@@ -1600,7 +1600,7 @@ export default function LandingPage() {
                 <p className="text-lg font-bold text-themed"><AnimatedCounter value={maxEarnings.hoursSavedPerMonth} suffix=" hrs" /></p>
                 <p className="text-[9px] text-themed-muted">saved / mo</p>
               </div>
-              <div className="bg-[var(--surface)] rounded-xl border border-emerald-200 px-2 py-3 text-center shadow-sm">
+              <div className="bg-[var(--surface)] rounded-xl border border-[color-mix(in_srgb,var(--color-success)_30%,transparent)] px-2 py-3 text-center shadow-sm">
                 <p className="text-lg font-bold text-[var(--color-success)]"><AnimatedCounter value={maxEarnings.monthlyEarnings} prefix="$" suffix="+" /></p>
                 <p className="text-[9px] text-themed-muted">extra / mo</p>
               </div>
@@ -1628,10 +1628,10 @@ export default function LandingPage() {
                     <div key={item.step} className="flex items-center gap-3 relative">
                       {/* Dot on the line */}
                       <div className={`absolute -left-8 w-[9px] h-[9px] rounded-full border-2 ${
-                        item.automated ? "border-emerald-400 bg-emerald-100" : "border-gray-300 bg-[var(--surface)]"
+                        item.automated ? "border-[var(--color-success)] bg-[color-mix(in_srgb,var(--color-success)_15%,transparent)]" : "border-[var(--border-strong)] bg-[var(--surface)]"
                       }`} style={{ top: "50%", transform: "translateY(-50%) translateX(11px)" }} />
                       <div className={`w-9 h-9 rounded-lg flex items-center justify-center shrink-0 ${
-                        item.automated ? "bg-emerald-50 text-[var(--color-success)]" : "bg-[var(--surface-secondary)] text-themed-dim"
+                        item.automated ? "bg-[color-mix(in_srgb,var(--color-success)_10%,transparent)] text-[var(--color-success)]" : "bg-[var(--surface-secondary)] text-themed-dim"
                       }`}>
                         <Icon className="w-4 h-4" />
                       </div>
@@ -1644,7 +1644,7 @@ export default function LandingPage() {
                           <p className="text-[10px] text-themed-muted mt-0.5">{item.note}</p>
                         ) : null}
                       </div>
-                      {item.automated && <Check className="w-3.5 h-3.5 text-emerald-500 ml-auto shrink-0" />}
+                      {item.automated && <Check className="w-3.5 h-3.5 text-[var(--color-success)] ml-auto shrink-0" />}
                     </div>
                   );
                 })}
@@ -1666,7 +1666,7 @@ export default function LandingPage() {
                 <p className="text-4xl font-bold text-themed"><AnimatedCounter value={maxEarnings.hoursSavedPerMonth} suffix=" hrs" /></p>
                 <p className="text-sm text-themed-muted mt-1">saved per month</p>
               </div>
-              <div className="bg-[var(--surface)] rounded-2xl border border-emerald-200 px-6 py-5 text-center shadow-sm hover:shadow-lg hover:-translate-y-2 transition-all duration-300 conic-border">
+              <div className="bg-[var(--surface)] rounded-2xl border border-[color-mix(in_srgb,var(--color-success)_30%,transparent)] px-6 py-5 text-center shadow-sm hover:shadow-lg hover:-translate-y-2 transition-all duration-300 conic-border">
                 <p className="text-4xl font-bold text-[var(--color-success)]"><AnimatedCounter value={maxEarnings.monthlyEarnings} prefix="$" suffix="+" /></p>
                 <p className="text-sm text-themed-muted mt-1">extra earning potential/mo</p>
               </div>
@@ -1692,7 +1692,7 @@ export default function LandingPage() {
           className="w-[90vw] max-w-[1400px] mx-auto grid grid-cols-1 lg:grid-cols-2 gap-8 lg:gap-16 items-center"
         >
           <motion.div variants={fadeUp}>
-            <div className="inline-flex items-center gap-2 bg-blue-50 border border-blue-100 px-3 py-1 rounded-full text-xs text-[var(--link)] uppercase tracking-widest mb-4">
+            <div className="inline-flex items-center gap-2 bg-[color-mix(in_srgb,var(--link)_10%,transparent)] border border-[color-mix(in_srgb,var(--link)_20%,transparent)] px-3 py-1 rounded-full text-xs text-[var(--link)] uppercase tracking-widest mb-4">
               SCHEDULING
             </div>
             <h2 className="text-fluid-heading font-bold text-themed mb-6">
@@ -1702,7 +1702,7 @@ export default function LandingPage() {
               Connect all your Instagram, TikTok, YouTube and Facebook accounts. Pick your video, write your caption,
               choose the time, and RippleUGC posts it automatically across every account you select. Drag
               and drop in the calendar to reschedule instantly. Posts publish through the platforms&apos;
-              official APIs, so auto-posting <span className="font-medium text-gray-700">never affects your view count or reach</span>.
+              official APIs, so auto-posting <span className="font-medium text-themed">never affects your view count or reach</span>.
             </p>
             <ul className="space-y-3">
               {[
@@ -1722,7 +1722,7 @@ export default function LandingPage() {
           <motion.div variants={fadeUp} className="relative hidden md:block h-[580px]">
             {/* Card 1 (back-left): Caption + Script + Hashtags */}
             <ParallaxLayer speed={-0.04} className="absolute left-0 top-0 w-[65%] z-0">
-            <div className="bg-[var(--surface)] rounded-2xl shadow-xl shadow-gray-200/60 border border-[var(--hairline)] p-6 hover:shadow-2xl hover:shadow-gray-300/40 hover:-translate-y-2 transition-all duration-300 conic-border">
+            <div className="bg-[var(--surface)] rounded-2xl shadow-xl shadow-[color-mix(in_srgb,var(--elevated)_12%,transparent)] border border-[var(--hairline)] p-6 hover:shadow-2xl hover:shadow-[color-mix(in_srgb,var(--elevated)_16%,transparent)] hover:-translate-y-2 transition-all duration-300 conic-border">
               <div className="flex items-center justify-between mb-5">
                 <h3 className="text-base font-semibold text-themed">New Post</h3>
                 <div className="w-6 h-6 rounded-full bg-[var(--surface-secondary)] flex items-center justify-center">
@@ -1759,7 +1759,7 @@ export default function LandingPage() {
                   # Hashtags
                 </label>
                 <div className="rounded-lg border border-[var(--hairline)] bg-[var(--surface-secondary)] px-3 py-2.5">
-                  <p className="text-xs text-gray-700">#studying #college #essays #midterms #student</p>
+                  <p className="text-xs text-themed">#studying #college #essays #midterms #student</p>
                 </div>
                 <p className="text-[10px] text-themed-dim mt-1">Appended to description at posting time</p>
               </div>
@@ -1779,7 +1779,7 @@ export default function LandingPage() {
 
             {/* Card 2 (front-right): Video + Schedule + Accounts */}
             <ParallaxLayer speed={0.03} className="absolute right-0 top-10 w-[65%] z-10">
-            <div className="bg-[var(--surface)] rounded-2xl shadow-2xl shadow-gray-300/50 border border-[var(--hairline)] p-5 md:p-6 hover:shadow-2xl hover:shadow-gray-300/40 hover:-translate-y-2 transition-all duration-300 conic-border">
+            <div className="bg-[var(--surface)] rounded-2xl shadow-2xl shadow-[color-mix(in_srgb,var(--elevated)_20%,transparent)] border border-[var(--hairline)] p-5 md:p-6 hover:shadow-2xl hover:shadow-[color-mix(in_srgb,var(--elevated)_16%,transparent)] hover:-translate-y-2 transition-all duration-300 conic-border">
               {/* Video upload */}
               <div className="mb-4">
                 <label className="text-xs font-medium text-themed-muted flex items-center gap-1.5 mb-1.5">
@@ -1802,7 +1802,7 @@ export default function LandingPage() {
                   <Clock className="w-3 h-3" /> Schedule
                 </label>
                 <div className="rounded-lg border border-[var(--hairline)] bg-[var(--surface-secondary)] px-3 py-2.5">
-                  <p className="text-xs text-gray-700">Apr 1, 2026 at 9:00 AM</p>
+                  <p className="text-xs text-themed">Apr 1, 2026 at 9:00 AM</p>
                 </div>
               </div>
 
@@ -1810,32 +1810,32 @@ export default function LandingPage() {
               <div className="mb-4">
                 <label className="text-xs font-medium text-themed-muted mb-2 block">Accounts</label>
                 <div className="space-y-2">
-                  <div className="flex items-center justify-between rounded-xl bg-blue-50 border border-blue-200 px-3 py-2.5">
+                  <div className="flex items-center justify-between rounded-xl bg-[color-mix(in_srgb,var(--link)_10%,transparent)] border border-[color-mix(in_srgb,var(--link)_30%,transparent)] px-3 py-2.5">
                     <div className="flex items-center gap-2">
                       <div className="w-5 h-5 rounded-full bg-[var(--loud)] flex items-center justify-center">
-                        <svg className="w-3 h-3 fill-white" viewBox="0 0 448 512"><path d="M448,209.91a210.06,210.06,0,0,1-122.77-39.25V349.38A162.55,162.55,0,1,1,185,188.31V278.2a74.62,74.62,0,1,0,52.23,71.18V0l88,0a121.18,121.18,0,0,0,1.86,22.17h0A122.18,122.18,0,0,0,381,102.39a121.43,121.43,0,0,0,67,20.14Z" /></svg>
+                        <svg className="w-3 h-3 fill-[var(--accent-fill-label)]" viewBox="0 0 448 512"><path d="M448,209.91a210.06,210.06,0,0,1-122.77-39.25V349.38A162.55,162.55,0,1,1,185,188.31V278.2a74.62,74.62,0,1,0,52.23,71.18V0l88,0a121.18,121.18,0,0,0,1.86,22.17h0A122.18,122.18,0,0,0,381,102.39a121.43,121.43,0,0,0,67,20.14Z" /></svg>
                       </div>
                       <div>
                         <p className="text-xs font-medium text-themed">@writingwitheason</p>
                         <p className="text-[10px] text-themed-dim">TIKTOK</p>
                       </div>
                     </div>
-                    <div className="w-5 h-5 rounded-full border-2 border-blue-500 bg-[var(--accent-fill)] flex items-center justify-center">
-                      <Check className="w-3 h-3 text-white" />
+                    <div className="w-5 h-5 rounded-full border-2 border-[var(--link)] bg-[var(--accent-fill)] flex items-center justify-center">
+                      <Check className="w-3 h-3 text-[var(--accent-fill-label)]" />
                     </div>
                   </div>
-                  <div className="flex items-center justify-between rounded-xl bg-blue-50 border border-blue-200 px-3 py-2.5">
+                  <div className="flex items-center justify-between rounded-xl bg-[color-mix(in_srgb,var(--link)_10%,transparent)] border border-[color-mix(in_srgb,var(--link)_30%,transparent)] px-3 py-2.5">
                     <div className="flex items-center gap-2">
                       <div className="w-5 h-5 rounded-full bg-[var(--accent-fill)] flex items-center justify-center">
-                        <Instagram className="w-3 h-3 text-white" />
+                        <Instagram className="w-3 h-3 text-[var(--accent-fill-label)]" />
                       </div>
                       <div>
                         <p className="text-xs font-medium text-themed">@writingwitheason</p>
                         <p className="text-[10px] text-themed-dim">INSTAGRAM</p>
                       </div>
                     </div>
-                    <div className="w-5 h-5 rounded-full border-2 border-blue-500 bg-[var(--accent-fill)] flex items-center justify-center">
-                      <Check className="w-3 h-3 text-white" />
+                    <div className="w-5 h-5 rounded-full border-2 border-[var(--link)] bg-[var(--accent-fill)] flex items-center justify-center">
+                      <Check className="w-3 h-3 text-[var(--accent-fill-label)]" />
                     </div>
                   </div>
                 </div>
@@ -1851,7 +1851,7 @@ export default function LandingPage() {
 
           {/* Mobile: single card (no overlap) */}
           <motion.div variants={fadeUp} className="md:hidden">
-            <div className="bg-[var(--surface)] rounded-2xl shadow-xl shadow-gray-200/60 border border-[var(--hairline)] p-5">
+            <div className="bg-[var(--surface)] rounded-2xl shadow-xl shadow-[color-mix(in_srgb,var(--elevated)_12%,transparent)] border border-[var(--hairline)] p-5">
               <div className="flex items-center justify-between mb-4">
                 <h3 className="text-base font-semibold text-themed">New Post</h3>
                 <div className="w-6 h-6 rounded-full bg-[var(--surface-secondary)] flex items-center justify-center">
@@ -1868,7 +1868,7 @@ export default function LandingPage() {
                 <div>
                   <label className="text-xs font-medium text-themed-muted mb-1 block"># Hashtags</label>
                   <div className="rounded-lg border border-[var(--hairline)] bg-[var(--surface-secondary)] px-3 py-2.5">
-                    <p className="text-xs text-gray-700">#studying #college #essays #midterms</p>
+                    <p className="text-xs text-themed">#studying #college #essays #midterms</p>
                   </div>
                 </div>
                 <div>
@@ -1876,24 +1876,24 @@ export default function LandingPage() {
                     <Clock className="w-3 h-3" /> Schedule
                   </label>
                   <div className="rounded-lg border border-[var(--hairline)] bg-[var(--surface-secondary)] px-3 py-2.5">
-                    <p className="text-xs text-gray-700">Apr 1, 2026 at 9:00 AM</p>
+                    <p className="text-xs text-themed">Apr 1, 2026 at 9:00 AM</p>
                   </div>
                 </div>
                 <div className="space-y-2">
                   <label className="text-xs font-medium text-themed-muted block">Accounts</label>
-                  <div className="flex items-center justify-between rounded-xl bg-blue-50 border border-blue-200 px-3 py-2">
+                  <div className="flex items-center justify-between rounded-xl bg-[color-mix(in_srgb,var(--link)_10%,transparent)] border border-[color-mix(in_srgb,var(--link)_30%,transparent)] px-3 py-2">
                     <div className="flex items-center gap-2">
                       <div className="w-5 h-5 rounded-full bg-[var(--loud)] flex items-center justify-center">
-                        <svg className="w-3 h-3 fill-white" viewBox="0 0 448 512"><path d="M448,209.91a210.06,210.06,0,0,1-122.77-39.25V349.38A162.55,162.55,0,1,1,185,188.31V278.2a74.62,74.62,0,1,0,52.23,71.18V0l88,0a121.18,121.18,0,0,0,1.86,22.17h0A122.18,122.18,0,0,0,381,102.39a121.43,121.43,0,0,0,67,20.14Z" /></svg>
+                        <svg className="w-3 h-3 fill-[var(--accent-fill-label)]" viewBox="0 0 448 512"><path d="M448,209.91a210.06,210.06,0,0,1-122.77-39.25V349.38A162.55,162.55,0,1,1,185,188.31V278.2a74.62,74.62,0,1,0,52.23,71.18V0l88,0a121.18,121.18,0,0,0,1.86,22.17h0A122.18,122.18,0,0,0,381,102.39a121.43,121.43,0,0,0,67,20.14Z" /></svg>
                       </div>
                       <span className="text-xs font-medium text-themed">@writingwitheason</span>
                     </div>
                     <Check className="w-4 h-4 text-[var(--link)]" />
                   </div>
-                  <div className="flex items-center justify-between rounded-xl bg-blue-50 border border-blue-200 px-3 py-2">
+                  <div className="flex items-center justify-between rounded-xl bg-[color-mix(in_srgb,var(--link)_10%,transparent)] border border-[color-mix(in_srgb,var(--link)_30%,transparent)] px-3 py-2">
                     <div className="flex items-center gap-2">
                       <div className="w-5 h-5 rounded-full bg-[var(--accent-fill)] flex items-center justify-center">
-                        <Instagram className="w-3 h-3 text-white" />
+                        <Instagram className="w-3 h-3 text-[var(--accent-fill-label)]" />
                       </div>
                       <span className="text-xs font-medium text-themed">@writingwitheason</span>
                     </div>
@@ -1901,7 +1901,7 @@ export default function LandingPage() {
                   </div>
                 </div>
                 <div className="w-full py-2.5 rounded-xl bg-[var(--loud)] text-center">
-                  <span className="text-xs font-semibold text-white">Schedule Post</span>
+                  <span className="text-xs font-semibold text-[var(--accent-fill-label)]">Schedule Post</span>
                 </div>
               </div>
             </div>
@@ -1919,7 +1919,7 @@ export default function LandingPage() {
           className="w-[90vw] max-w-[1400px] mx-auto"
         >
           <motion.div variants={fadeUp} className="text-center mb-12">
-            <div className="inline-flex items-center gap-2 bg-amber-50 border border-amber-100 px-3 py-1 rounded-full text-xs text-amber-600 uppercase tracking-widest mb-4">
+            <div className="inline-flex items-center gap-2 bg-[color-mix(in_srgb,var(--color-warning)_10%,transparent)] border border-[color-mix(in_srgb,var(--color-warning)_20%,transparent)] px-3 py-1 rounded-full text-xs text-[var(--color-warning)] uppercase tracking-widest mb-4">
               EARNINGS
             </div>
             <h2 className="text-fluid-heading font-bold text-themed mb-6">
@@ -1932,7 +1932,7 @@ export default function LandingPage() {
             </p>
           </motion.div>
           <motion.div variants={fadeUp}>
-            <div className="bg-[var(--surface)] rounded-2xl shadow-xl shadow-gray-200/60 border border-[var(--hairline)] p-5 md:p-7 w-[80vw] max-w-[1100px] mx-auto hover:shadow-2xl hover:shadow-gray-300/40 hover:-translate-y-2 transition-all duration-300 conic-border">
+            <div className="bg-[var(--surface)] rounded-2xl shadow-xl shadow-[color-mix(in_srgb,var(--elevated)_12%,transparent)] border border-[var(--hairline)] p-5 md:p-7 w-[80vw] max-w-[1100px] mx-auto hover:shadow-2xl hover:shadow-[color-mix(in_srgb,var(--elevated)_16%,transparent)] hover:-translate-y-2 transition-all duration-300 conic-border">
               {/* Header */}
               <div className="flex items-center justify-between mb-5">
                 <div>
@@ -1947,10 +1947,10 @@ export default function LandingPage() {
               {/* Stat cards */}
               <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mb-5">
                 {[
-                  { label: "Total Earned", value: "$1,847.10", icon: DollarSign, color: "text-emerald-500", bg: "bg-emerald-50" },
-                  { label: "This Month", value: "$625.10", icon: BarChart3, color: "text-[var(--link)]", bg: "bg-blue-50" },
-                  { label: "Avg per Video", value: "$39.30", icon: DollarSign, color: "text-amber-500", bg: "bg-amber-50" },
-                  { label: "Total Videos", value: "47", icon: CalendarDays, color: "text-[var(--link)]", bg: "bg-blue-50" },
+                  { label: "Total Earned", value: "$1,847.10", icon: DollarSign, color: "text-[var(--color-success)]", bg: "bg-[color-mix(in_srgb,var(--color-success)_10%,transparent)]" },
+                  { label: "This Month", value: "$625.10", icon: BarChart3, color: "text-[var(--link)]", bg: "bg-[color-mix(in_srgb,var(--link)_10%,transparent)]" },
+                  { label: "Avg per Video", value: "$39.30", icon: DollarSign, color: "text-[var(--color-warning)]", bg: "bg-[color-mix(in_srgb,var(--color-warning)_10%,transparent)]" },
+                  { label: "Total Videos", value: "47", icon: CalendarDays, color: "text-[var(--link)]", bg: "bg-[color-mix(in_srgb,var(--link)_10%,transparent)]" },
                 ].map((s) => (
                   <div key={s.label} className="rounded-xl border border-[var(--hairline)] bg-[var(--surface-secondary)]/50 p-3 flex items-center gap-3">
                     <div className={`w-8 h-8 rounded-lg ${s.bg} flex items-center justify-center`}>
@@ -1969,7 +1969,7 @@ export default function LandingPage() {
                 <div className="flex items-center justify-between mb-4">
                   <div className="flex items-center gap-2">
                     <BarChart3 className="w-4 h-4 text-themed-dim" />
-                    <span className="text-sm font-semibold text-gray-700">Earnings Over Time</span>
+                    <span className="text-sm font-semibold text-themed">Earnings Over Time</span>
                   </div>
                   <div className="flex gap-0.5 p-0.5 bg-[var(--surface-secondary)] rounded-lg">
                     <span className="px-2.5 py-1 text-[10px] font-medium rounded-md text-themed-dim">Week</span>
@@ -2004,7 +2004,7 @@ export default function LandingPage() {
                     <span className="text-[10px] text-themed-muted">Base Pay</span>
                   </div>
                   <div className="flex items-center gap-1.5">
-                    <span className="w-2 h-2 rounded-full bg-amber-500" />
+                    <span className="w-2 h-2 rounded-full bg-[color-mix(in_srgb,var(--color-warning)_10%,transparent)]0" />
                     <span className="text-[10px] text-themed-muted">View Bonus</span>
                   </div>
                 </div>
@@ -2036,7 +2036,7 @@ export default function LandingPage() {
           className="w-[90vw] max-w-[1400px] mx-auto grid grid-cols-1 lg:grid-cols-2 gap-8 lg:gap-16 items-center"
         >
           <motion.div variants={fadeUp}>
-            <div className="inline-flex items-center gap-2 bg-emerald-50 border border-emerald-100 px-3 py-1 rounded-full text-xs text-[var(--color-success)] uppercase tracking-widest mb-4">
+            <div className="inline-flex items-center gap-2 bg-[color-mix(in_srgb,var(--color-success)_10%,transparent)] border border-[color-mix(in_srgb,var(--color-success)_20%,transparent)] px-3 py-1 rounded-full text-xs text-[var(--color-success)] uppercase tracking-widest mb-4">
               DASHBOARD
             </div>
             <h2 className="text-fluid-heading font-bold text-themed mb-6">
@@ -2061,15 +2061,15 @@ export default function LandingPage() {
             </ul>
           </motion.div>
           <motion.div variants={fadeUp}>
-            <div className="bg-[var(--surface)] rounded-2xl shadow-xl shadow-gray-200/60 border border-[var(--hairline)] p-4 md:p-5 hover:shadow-2xl hover:shadow-gray-300/40 hover:-translate-y-2 transition-all duration-300 conic-border">
+            <div className="bg-[var(--surface)] rounded-2xl shadow-xl shadow-[color-mix(in_srgb,var(--elevated)_12%,transparent)] border border-[var(--hairline)] p-4 md:p-5 hover:shadow-2xl hover:shadow-[color-mix(in_srgb,var(--elevated)_16%,transparent)] hover:-translate-y-2 transition-all duration-300 conic-border">
               <div className="grid grid-cols-3 gap-2.5">
                 {[
-                  { label: "Total Posted", value: "847", icon: CheckCircle2, color: "text-emerald-500", bg: "bg-emerald-50" },
-                  { label: "Scheduled", value: "12", icon: CalendarDays, color: "text-[var(--link)]", bg: "bg-blue-50" },
-                  { label: "Total Views", value: "2,483,219", icon: Eye, color: "text-[var(--link)]", bg: "bg-blue-50" },
-                  { label: "Earnings", value: "$18,725", icon: DollarSign, color: "text-amber-500", bg: "bg-amber-50" },
-                  { label: "This Week", value: "23", icon: BarChart3, color: "text-[var(--link)]", bg: "bg-blue-50" },
-                  { label: "Failed", value: "1", icon: AlertCircle, color: "text-red-400", bg: "bg-red-50" },
+                  { label: "Total Posted", value: "847", icon: CheckCircle2, color: "text-[var(--color-success)]", bg: "bg-[color-mix(in_srgb,var(--color-success)_10%,transparent)]" },
+                  { label: "Scheduled", value: "12", icon: CalendarDays, color: "text-[var(--link)]", bg: "bg-[color-mix(in_srgb,var(--link)_10%,transparent)]" },
+                  { label: "Total Views", value: "2,483,219", icon: Eye, color: "text-[var(--link)]", bg: "bg-[color-mix(in_srgb,var(--link)_10%,transparent)]" },
+                  { label: "Earnings", value: "$18,725", icon: DollarSign, color: "text-[var(--color-warning)]", bg: "bg-[color-mix(in_srgb,var(--color-warning)_10%,transparent)]" },
+                  { label: "This Week", value: "23", icon: BarChart3, color: "text-[var(--link)]", bg: "bg-[color-mix(in_srgb,var(--link)_10%,transparent)]" },
+                  { label: "Failed", value: "1", icon: AlertCircle, color: "text-[var(--color-danger)]", bg: "bg-[color-mix(in_srgb,var(--color-danger)_10%,transparent)]" },
                 ].map((s) => (
                   <div key={s.label} className="rounded-xl border border-[var(--hairline)] bg-[var(--surface-secondary)]/50 p-3 flex items-center gap-2.5">
                     <div className={`w-7 h-7 rounded-lg ${s.bg} flex items-center justify-center shrink-0`}>
@@ -2099,27 +2099,27 @@ export default function LandingPage() {
           <motion.div variants={fadeUp} className="order-2 lg:order-1 justify-self-start lg:justify-self-auto">
             <ParallaxLayer speed={0.04} className="w-full">
             <div className="relative aspect-[4/5] max-w-md lg:max-w-[480px] hover:-translate-y-2 transition-transform duration-300 rounded-3xl">
-              <div className="absolute inset-0 bg-gradient-to-br from-blue-100 to-blue-50 rounded-3xl" />
+              <div className="absolute inset-0 bg-gradient-to-br from-[color-mix(in_srgb,var(--link)_15%,transparent)] to-[color-mix(in_srgb,var(--link)_10%,transparent)] rounded-3xl" />
               <div className="absolute inset-6 bg-[var(--surface)] rounded-2xl shadow-lg border border-[var(--hairline)] p-6 flex flex-col justify-center conic-border">
                 <div className="flex items-center gap-3 mb-6">
-                  <div className="w-10 h-10 rounded-xl bg-blue-50 flex items-center justify-center">
+                  <div className="w-10 h-10 rounded-xl bg-[color-mix(in_srgb,var(--link)_10%,transparent)] flex items-center justify-center">
                     <HardDrive className="w-5 h-5 text-[var(--link)]" />
                   </div>
                   <div>
                     <p className="text-sm font-semibold text-themed">Google Drive</p>
                     <p className="text-xs text-themed-muted">Connected</p>
                   </div>
-                  <div className="ml-auto w-2 h-2 rounded-full bg-emerald-400" />
+                  <div className="ml-auto w-2 h-2 rounded-full bg-[var(--color-success)]" />
                 </div>
                 <div className="space-y-3">
                   {["Morning_Routine.mp4", "GRWM_Date_Night.mp4", "Product_Review.mp4"].map((name, i) => (
                     <div key={name} className="flex items-center gap-3 p-3 rounded-xl bg-[var(--surface-secondary)] border border-[var(--hairline)]">
-                      <div className="w-8 h-8 rounded-lg bg-blue-100 flex items-center justify-center text-xs font-bold text-[var(--link)]">{i + 1}</div>
+                      <div className="w-8 h-8 rounded-lg bg-[color-mix(in_srgb,var(--link)_15%,transparent)] flex items-center justify-center text-xs font-bold text-[var(--link)]">{i + 1}</div>
                       <div className="flex-1 min-w-0">
                         <p className="text-xs font-medium text-themed truncate">{name}</p>
                         <p className="text-[10px] text-themed-muted">{["9:00 AM", "12:00 PM", "6:00 PM"][i]} · Auto-scheduled</p>
                       </div>
-                      <Check className="w-4 h-4 text-emerald-500" />
+                      <Check className="w-4 h-4 text-[var(--color-success)]" />
                     </div>
                   ))}
                 </div>
@@ -2128,7 +2128,7 @@ export default function LandingPage() {
             </ParallaxLayer>
           </motion.div>
           <motion.div variants={fadeUp} className="order-1 lg:order-2">
-            <div className="inline-flex items-center gap-2 bg-blue-50 border border-blue-100 px-3 py-1 rounded-full text-xs text-[var(--link)] uppercase tracking-widest mb-4">
+            <div className="inline-flex items-center gap-2 bg-[color-mix(in_srgb,var(--link)_10%,transparent)] border border-[color-mix(in_srgb,var(--link)_20%,transparent)] px-3 py-1 rounded-full text-xs text-[var(--link)] uppercase tracking-widest mb-4">
               AUTO-SCHEDULE
             </div>
             <h2 className="text-fluid-heading font-bold text-themed mb-6">
@@ -2184,7 +2184,7 @@ export default function LandingPage() {
             features={smallFeatures}
             renderCard={(f) => (
               <div
-                className="bg-[var(--surface)] border border-[var(--hairline)] rounded-2xl hover:shadow-xl hover:shadow-gray-300/40 hover:-translate-y-2 transition-shadow duration-300 flex flex-col conic-border h-full"
+                className="bg-[var(--surface)] border border-[var(--hairline)] rounded-2xl hover:shadow-xl hover:shadow-[color-mix(in_srgb,var(--elevated)_16%,transparent)] hover:-translate-y-2 transition-shadow duration-300 flex flex-col conic-border h-full"
               >
                 <div className="p-6 flex-shrink-0">
                   <div className={`w-10 h-10 rounded-lg ${f.iconBg} flex items-center justify-center mb-4`}>
@@ -2197,10 +2197,10 @@ export default function LandingPage() {
                   {f.title === "Visual Content Calendar" && (
                     <div className="rounded-xl border border-[var(--hairline)] bg-[var(--surface-secondary)] p-3 text-[10px]">
                       <div className="flex items-center justify-between mb-2">
-                        <span className="font-semibold text-gray-700">April 2026</span>
+                        <span className="font-semibold text-themed">April 2026</span>
                         <div className="flex gap-1">
                           <span className="px-1.5 py-0.5 rounded bg-[var(--surface)] text-themed-dim border border-[var(--hairline)]">Week</span>
-                          <span className="px-1.5 py-0.5 rounded bg-[var(--accent-fill)] text-white">Month</span>
+                          <span className="px-1.5 py-0.5 rounded bg-[var(--accent-fill)] text-[var(--accent-fill-label)]">Month</span>
                         </div>
                       </div>
                       <div className="grid grid-cols-7 gap-px bg-[var(--surface-secondary)] rounded overflow-hidden">
@@ -2211,7 +2211,7 @@ export default function LandingPage() {
                           <div key={i} className={`bg-[var(--surface)] py-2 text-center ${i === 7 || i === 14 ? "relative" : ""}`}>
                             <span className="text-themed-muted">{i + 1}</span>
                             {(i === 3 || i === 10 || i === 17 || i === 22) && <div className="mx-auto mt-0.5 w-4 h-0.5 rounded-full bg-[var(--accent-fill)]" />}
-                            {(i === 5 || i === 12 || i === 19) && <div className="mx-auto mt-0.5 w-4 h-0.5 rounded-full bg-blue-300" />}
+                            {(i === 5 || i === 12 || i === 19) && <div className="mx-auto mt-0.5 w-4 h-0.5 rounded-full bg-[color-mix(in_srgb,var(--link)_40%,transparent)]" />}
                           </div>
                         ))}
                       </div>
@@ -2220,20 +2220,20 @@ export default function LandingPage() {
                   {f.title === "Video Inspiration Scraper" && (
                     <div className="rounded-xl border border-[var(--hairline)] bg-[var(--surface-secondary)] p-3">
                       <div className="flex items-center gap-2 mb-2">
-                        <span className="text-[10px] font-semibold text-gray-700">Trending Videos</span>
+                        <span className="text-[10px] font-semibold text-themed">Trending Videos</span>
                         <span className="text-[9px] text-themed-dim">@competitor</span>
                       </div>
                       <div className="grid grid-cols-3 gap-1.5">
                         {[
-                          { views: "2.1M", color: "bg-blue-100" },
+                          { views: "2.1M", color: "bg-[color-mix(in_srgb,var(--link)_15%,transparent)]" },
                           { views: "847K", color: "bg-[var(--surface-secondary)]" },
-                          { views: "1.5M", color: "bg-blue-100" },
-                          { views: "523K", color: "bg-amber-100" },
-                          { views: "3.2M", color: "bg-emerald-100" },
+                          { views: "1.5M", color: "bg-[color-mix(in_srgb,var(--link)_15%,transparent)]" },
+                          { views: "523K", color: "bg-[color-mix(in_srgb,var(--color-warning)_15%,transparent)]" },
+                          { views: "3.2M", color: "bg-[color-mix(in_srgb,var(--color-success)_15%,transparent)]" },
                           { views: "978K", color: "bg-[var(--surface-secondary)]" },
                         ].map((v, i) => (
                           <div key={i} className={`${v.color} rounded-lg aspect-[9/16] flex items-end justify-center pb-1.5`}>
-                            <span className="text-[8px] font-bold text-themed-muted bg-white/80 px-1 rounded">{v.views}</span>
+                            <span className="text-[8px] font-bold text-themed-muted bg-[color-mix(in_srgb,var(--surface)_80%,transparent)] px-1 rounded">{v.views}</span>
                           </div>
                         ))}
                       </div>
@@ -2242,17 +2242,17 @@ export default function LandingPage() {
                   {f.title === "Cloud Video Library" && (
                     <div className="rounded-xl border border-[var(--hairline)] bg-[var(--surface-secondary)] p-3">
                       <div className="flex items-center justify-between mb-2">
-                        <span className="text-[10px] font-semibold text-gray-700">Your Videos</span>
+                        <span className="text-[10px] font-semibold text-themed">Your Videos</span>
                         <span className="text-[9px] text-themed-dim">12 files</span>
                       </div>
                       <div className="space-y-1.5">
                         {["Morning_Routine.mp4", "GRWM_Skincare.mp4", "Product_Unboxing.mp4", "Day_In_My_Life.mp4"].map((name, i) => (
                           <div key={i} className="flex items-center gap-2 bg-[var(--surface)] rounded-lg px-2.5 py-2 border border-[var(--hairline)]">
-                            <div className={`w-8 h-8 rounded ${["bg-blue-100", "bg-[var(--surface-secondary)]", "bg-blue-100", "bg-amber-100"][i]} flex items-center justify-center`}>
+                            <div className={`w-8 h-8 rounded ${["bg-[color-mix(in_srgb,var(--link)_15%,transparent)]", "bg-[var(--surface-secondary)]", "bg-[color-mix(in_srgb,var(--link)_15%,transparent)]", "bg-[color-mix(in_srgb,var(--color-warning)_15%,transparent)]"][i]} flex items-center justify-center`}>
                               <svg className="w-3 h-3 text-themed-muted" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><polygon points="5 3 19 12 5 21 5 3" /></svg>
                             </div>
                             <div className="flex-1 min-w-0">
-                              <p className="text-[10px] font-medium text-gray-700 truncate">{name}</p>
+                              <p className="text-[10px] font-medium text-themed truncate">{name}</p>
                               <p className="text-[8px] text-themed-dim">{["1:24", "0:58", "2:15", "3:02"][i]} · {["24MB", "18MB", "45MB", "62MB"][i]}</p>
                             </div>
                           </div>
@@ -2263,22 +2263,22 @@ export default function LandingPage() {
                   {f.title === "Batch Upload from Google Drive" && (
                     <div className="rounded-xl border border-[var(--hairline)] bg-[var(--surface-secondary)] p-3">
                       <div className="flex items-center gap-2 mb-2">
-                        <div className="w-5 h-5 rounded bg-blue-50 flex items-center justify-center"><svg className="w-3 h-3 text-[var(--link)]" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><rect x="2" y="3" width="20" height="18" rx="2" /><path d="M2 10h20" /></svg></div>
-                        <span className="text-[10px] font-semibold text-gray-700">Batch Upload</span>
+                        <div className="w-5 h-5 rounded bg-[color-mix(in_srgb,var(--link)_10%,transparent)] flex items-center justify-center"><svg className="w-3 h-3 text-[var(--link)]" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><rect x="2" y="3" width="20" height="18" rx="2" /><path d="M2 10h20" /></svg></div>
+                        <span className="text-[10px] font-semibold text-themed">Batch Upload</span>
                       </div>
                       <div className="space-y-1">
                         {["video_01.mp4", "video_02.mp4", "video_03.mp4"].map((name, i) => (
                           <div key={i} className="flex items-center justify-between bg-[var(--surface)] rounded-lg px-2.5 py-1.5 border border-[var(--hairline)]">
                             <div className="flex items-center gap-2">
-                              <div className="w-5 h-5 rounded bg-blue-100 flex items-center justify-center text-[8px] font-bold text-[var(--link)]">{i + 1}</div>
-                              <span className="text-[10px] text-gray-700">{name}</span>
+                              <div className="w-5 h-5 rounded bg-[color-mix(in_srgb,var(--link)_15%,transparent)] flex items-center justify-center text-[8px] font-bold text-[var(--link)]">{i + 1}</div>
+                              <span className="text-[10px] text-themed">{name}</span>
                             </div>
                             <span className="text-[8px] text-themed-dim">{["9:00 AM", "12:00 PM", "6:00 PM"][i]}</span>
                           </div>
                         ))}
                       </div>
                       <div className="mt-2 w-full py-1.5 rounded-lg bg-[var(--accent-fill)] text-center">
-                        <span className="text-[9px] font-semibold text-white">Upload & Schedule (3)</span>
+                        <span className="text-[9px] font-semibold text-[var(--accent-fill-label)]">Upload & Schedule (3)</span>
                       </div>
                     </div>
                   )}
@@ -2288,7 +2288,7 @@ export default function LandingPage() {
                         {["2.4M", "890K", "1.1M"].map((v, i) => (
                           <div
                             key={i}
-                            className="aspect-[9/16] rounded-md bg-blue-100 flex items-end p-1"
+                            className="aspect-[9/16] rounded-md bg-[color-mix(in_srgb,var(--link)_15%,transparent)] flex items-end p-1"
                           >
                             <span className="text-[8px] font-semibold text-themed-muted">{v} views</span>
                           </div>
@@ -2296,8 +2296,8 @@ export default function LandingPage() {
                       </div>
                       <div className="bg-[var(--surface)] rounded-lg px-2.5 py-2 border border-[var(--hairline)]">
                         <div className="flex items-center gap-1.5 mb-1">
-                          <div className="w-3 h-3 rounded-full bg-blue-100 flex items-center justify-center"><span className="text-[6px] font-semibold text-[var(--link)]">AI</span></div>
-                          <span className="text-[10px] font-medium text-gray-700">Research agent</span>
+                          <div className="w-3 h-3 rounded-full bg-[color-mix(in_srgb,var(--link)_15%,transparent)] flex items-center justify-center"><span className="text-[6px] font-semibold text-[var(--link)]">AI</span></div>
+                          <span className="text-[10px] font-medium text-themed">Research agent</span>
                         </div>
                         <p className="text-[9px] text-themed-muted leading-snug">
                           &ldquo;A hook in the first 2s plus a question caption is driving the most saves in your niche right now.&rdquo;
@@ -2310,8 +2310,8 @@ export default function LandingPage() {
                   {f.title === "Auto Engagement Warmup Bot" && (
                     <div className="rounded-xl border border-[var(--hairline)] bg-[var(--surface-secondary)] p-3">
                       <div className="flex items-center justify-between mb-2">
-                        <span className="text-[10px] font-semibold text-gray-700">Warmup Session</span>
-                        <span className="text-[9px] text-emerald-500 font-medium">Active</span>
+                        <span className="text-[10px] font-semibold text-themed">Warmup Session</span>
+                        <span className="text-[9px] text-[var(--color-success)] font-medium">Active</span>
                       </div>
                       <div className="space-y-1.5">
                         {[
@@ -2330,7 +2330,7 @@ export default function LandingPage() {
                         ))}
                       </div>
                       <div className="mt-2 h-1 rounded-full bg-[var(--surface-secondary)] overflow-hidden">
-                        <div className="h-full w-[65%] rounded-full bg-emerald-400" />
+                        <div className="h-full w-[65%] rounded-full bg-[var(--color-success)]" />
                       </div>
                       <p className="text-[8px] text-themed-dim mt-1">Session 65% complete · 4m 12s</p>
                     </div>
@@ -2379,23 +2379,23 @@ export default function LandingPage() {
           >
             <motion.span
               variants={fadeUp}
-              className="inline-flex items-center gap-2 rounded-full border border-blue-400/30 bg-[var(--accent-fill)]/10 px-4 py-1.5 text-[11px] font-semibold uppercase tracking-[0.22em] text-blue-300 backdrop-blur"
+              className="inline-flex items-center gap-2 rounded-full border border-[color-mix(in_srgb,var(--link)_30%,transparent)] bg-[var(--accent-fill)]/10 px-4 py-1.5 text-[11px] font-semibold uppercase tracking-[0.22em] text-[var(--loud-link)] backdrop-blur"
             >
               <Brain className="h-3.5 w-3.5" /> Max · AI Video Feedback
             </motion.span>
             <motion.h2
               variants={fadeUp}
-              className="mx-auto mt-5 max-w-3xl text-4xl md:text-5xl font-extrabold leading-[1.12] tracking-tight text-white [text-wrap:balance]"
+              className="mx-auto mt-5 max-w-3xl text-4xl md:text-5xl font-extrabold leading-[1.12] tracking-tight text-[var(--accent-fill-label)] [text-wrap:balance]"
             >
               See what they{" "}
-              <span className="font-display italic font-normal bg-gradient-to-r from-blue-300 via-blue-400 to-blue-200 bg-clip-text text-transparent inline-block pr-[0.08em]">
+              <span className="font-display italic font-normal bg-gradient-to-r from-[var(--loud-link)] via-[var(--link)] to-[var(--loud-link)] bg-clip-text text-transparent inline-block pr-[0.08em]">
                 feel
               </span>
               , before you post.
             </motion.h2>
             <motion.p
               variants={fadeUp}
-              className="mx-auto mt-5 max-w-2xl text-base md:text-lg leading-relaxed text-white/55"
+              className="mx-auto mt-5 max-w-2xl text-base md:text-lg leading-relaxed text-[var(--accent-fill-label)]/55"
             >
               Drop in a video and get a brain-response read — attention, buy-intent and persuasion,
               second by second — so you fix the dips before they cost you views. Stop guessing what&apos;ll hit.
@@ -2432,16 +2432,16 @@ export default function LandingPage() {
                 <motion.div
                   key={m.label}
                   variants={fadeUp}
-                  className="rounded-2xl border border-white/10 bg-white/[0.04] p-5"
+                  className="rounded-2xl border border-black/10 bg-black/[0.04] p-5 dark:border-white/10 dark:bg-white/[0.04]"
                 >
                   <div className="flex items-center justify-between">
-                    <span className="text-[11px] font-semibold uppercase tracking-[0.18em] text-white/45">{m.label}</span>
-                    <span className="text-2xl font-bold tabular-nums text-white">
+                    <span className="text-[11px] font-semibold uppercase tracking-[0.18em] text-[var(--accent-fill-label)]/45">{m.label}</span>
+                    <span className="text-2xl font-bold tabular-nums text-[var(--accent-fill-label)]">
                       {m.value}
-                      <span className="text-sm font-normal text-white/35"> / 100</span>
+                      <span className="text-sm font-normal text-[var(--accent-fill-label)]/35"> / 100</span>
                     </span>
                   </div>
-                  <div className="mt-3 h-1.5 w-full overflow-hidden rounded-full bg-white/10">
+                  <div className="mt-3 h-1.5 w-full overflow-hidden rounded-full bg-black/10 dark:bg-white/10">
                     <motion.div
                       className="h-full rounded-full"
                       style={{ backgroundImage: m.color }}
@@ -2451,18 +2451,18 @@ export default function LandingPage() {
                       transition={{ duration: 0.9, ease: "easeOut" }}
                     />
                   </div>
-                  <p className="mt-2.5 text-xs leading-snug text-white/40">{m.hint}</p>
+                  <p className="mt-2.5 text-xs leading-snug text-[var(--accent-fill-label)]/40">{m.hint}</p>
                 </motion.div>
               ))}
               <motion.div variants={fadeUp} className="mt-1 flex flex-col items-start gap-3 sm:flex-row sm:items-center">
                 <Link
                   href="/register"
-                  className="group inline-flex shrink-0 items-center gap-2 whitespace-nowrap rounded-full bg-[var(--surface)] px-5 py-2.5 text-sm font-semibold text-themed transition hover:bg-blue-50"
+                  className="group inline-flex shrink-0 items-center gap-2 whitespace-nowrap rounded-full bg-[var(--surface)] px-5 py-2.5 text-sm font-semibold text-themed transition hover:bg-[color-mix(in_srgb,var(--link)_10%,transparent)]"
                 >
                   Try AI Video Feedback
                   <ArrowRight className="h-4 w-4 transition-transform group-hover:translate-x-0.5" />
                 </Link>
-                <span className="text-xs text-white/40">Included with Max · drag the brain to explore</span>
+                <span className="text-xs text-[var(--accent-fill-label)]/40">Included with Max · drag the brain to explore</span>
               </motion.div>
             </motion.div>
           </div>
@@ -2480,7 +2480,7 @@ export default function LandingPage() {
           className="text-center"
         >
           <motion.div variants={fadeUp} className="flex flex-wrap items-center justify-center gap-2 mb-4">
-            <span className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-emerald-50 border border-emerald-200 text-[var(--color-success)] text-xs font-semibold">
+            <span className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-[color-mix(in_srgb,var(--color-success)_10%,transparent)] border border-[color-mix(in_srgb,var(--color-success)_30%,transparent)] text-[var(--color-success)] text-xs font-semibold">
               <Sparkles className="w-3 h-3" />
               7-day free trial included
             </span>
@@ -2557,23 +2557,23 @@ export default function LandingPage() {
             whileInView="visible"
             viewport={{ once: true, amount: 0.2 }}
             variants={fadeUp}
-            className="relative z-10 rounded-3xl border-2 border-blue-300 p-8 flex flex-col shadow-2xl shadow-blue-500/10 ring-1 ring-blue-100"
+            className="relative z-10 rounded-3xl border-2 border-[color-mix(in_srgb,var(--link)_40%,transparent)] p-8 flex flex-col shadow-2xl shadow-[color-mix(in_srgb,var(--link)_10%,transparent)] ring-1 ring-[color-mix(in_srgb,var(--link)_20%,transparent)]"
             style={{ background: "linear-gradient(to bottom, #eff6ff, #ffffff)" }}
           >
             <div
-              className="absolute -top-3.5 left-1/2 -translate-x-1/2 text-white text-[11px] font-bold tracking-wide px-4 py-1.5 rounded-full whitespace-nowrap inline-flex items-center gap-1.5 shadow-lg shadow-blue-500/30"
+              className="absolute -top-3.5 left-1/2 -translate-x-1/2 text-[var(--accent-fill-label)] text-[11px] font-bold tracking-wide px-4 py-1.5 rounded-full whitespace-nowrap inline-flex items-center gap-1.5 shadow-lg shadow-[color-mix(in_srgb,var(--link)_30%,transparent)]"
               style={{ backgroundColor: "#2563eb" }}
             >
               <Sparkles className="w-3 h-3" />
               MOST POPULAR
             </div>
-            <h3 className="text-3xl font-bold text-blue-700 leading-none">Pro</h3>
+            <h3 className="text-3xl font-bold text-[var(--link)] leading-none">Pro</h3>
             <p className="text-sm text-themed-dim mt-2 mb-6">{PLAN_CARD_TAGLINES.pro}</p>
             <div className="flex items-baseline">
               <span className="text-5xl xl:text-6xl font-extrabold text-themed leading-none tracking-tight">
                 {vidsForPrice(yearly ? PRICING.pro.yearlyMonthly : PRICING.pro.monthly)}
               </span>
-              <span className="ml-2 text-xl font-bold text-gray-700">
+              <span className="ml-2 text-xl font-bold text-themed">
                 UGC videos<span className="text-sm font-medium text-themed-dim"> /mo</span>
               </span>
             </div>
@@ -2588,7 +2588,7 @@ export default function LandingPage() {
             )}
             <PlanEarningsBadge plan="pro" variant="light" className="mt-3" />
 
-            <ul className="flex flex-col gap-3 text-sm text-gray-700 mt-8">
+            <ul className="flex flex-col gap-3 text-sm text-themed mt-8">
               {PLAN_LANDING_INCLUDED.pro.map((item) => (
                 <li key={item} className="flex items-center gap-2.5">
                   <Check className="w-4 h-4 text-[var(--link)] shrink-0" />
@@ -2609,23 +2609,23 @@ export default function LandingPage() {
             whileInView="visible"
             viewport={{ once: true, amount: 0.2 }}
             variants={fadeUp}
-            className="relative rounded-3xl border border-blue-200 p-8 flex flex-col shadow-sm md:mt-6"
+            className="relative rounded-3xl border border-[color-mix(in_srgb,var(--link)_30%,transparent)] p-8 flex flex-col shadow-sm md:mt-6"
             style={{ background: "linear-gradient(to bottom, #eff6ff, #ffffff)" }}
           >
             <div
-              className="absolute -top-3.5 left-1/2 -translate-x-1/2 text-white text-[11px] font-bold tracking-wide px-4 py-1.5 rounded-full whitespace-nowrap inline-flex items-center gap-1.5 shadow-lg shadow-blue-500/30"
+              className="absolute -top-3.5 left-1/2 -translate-x-1/2 text-[var(--accent-fill-label)] text-[11px] font-bold tracking-wide px-4 py-1.5 rounded-full whitespace-nowrap inline-flex items-center gap-1.5 shadow-lg shadow-[color-mix(in_srgb,var(--link)_30%,transparent)]"
               style={{ backgroundColor: "#2563eb" }}
             >
               <Rocket className="w-3 h-3" />
               POWER CREATOR
             </div>
-            <h3 className="text-3xl font-bold text-blue-700 leading-none">Max</h3>
+            <h3 className="text-3xl font-bold text-[var(--link)] leading-none">Max</h3>
             <p className="text-sm text-themed-dim mt-2 mb-6">{PLAN_CARD_TAGLINES.max}</p>
             <div className="flex items-baseline">
               <span className="text-5xl xl:text-6xl font-extrabold text-themed leading-none tracking-tight">
                 {vidsForPrice(yearly ? PRICING.max.yearlyMonthly : PRICING.max.monthly)}
               </span>
-              <span className="ml-2 text-xl font-bold text-gray-700">
+              <span className="ml-2 text-xl font-bold text-themed">
                 UGC videos<span className="text-sm font-medium text-themed-dim"> /mo</span>
               </span>
             </div>
@@ -2640,7 +2640,7 @@ export default function LandingPage() {
             )}
             <PlanEarningsBadge plan="max" variant="light" className="mt-3" />
 
-            <ul className="flex flex-col gap-3 text-sm text-gray-700 mt-8">
+            <ul className="flex flex-col gap-3 text-sm text-themed mt-8">
               {[
                 "40 posts per day",
                 "10 campaigns",
@@ -2662,7 +2662,7 @@ export default function LandingPage() {
             <div className="mt-auto pt-6">
               <Link
                 href="/register"
-                className="block text-center py-3.5 rounded-xl text-sm font-semibold text-white hover:opacity-90 transition-opacity shadow-lg shadow-blue-500/30"
+                className="block text-center py-3.5 rounded-xl text-sm font-semibold text-[var(--accent-fill-label)] hover:opacity-90 transition-opacity shadow-lg shadow-[color-mix(in_srgb,var(--link)_30%,transparent)]"
                 style={{ backgroundColor: "#2563eb" }}
               >
                 Start free trial
@@ -2680,12 +2680,12 @@ export default function LandingPage() {
             whileInView="visible"
             viewport={{ once: true, amount: 0.2 }}
             variants={fadeUp}
-            className="relative border border-blue-200 rounded-2xl p-6 md:p-8 flex flex-col md:flex-row md:items-center gap-5 md:gap-8"
+            className="relative border border-[color-mix(in_srgb,var(--link)_30%,transparent)] rounded-2xl p-6 md:p-8 flex flex-col md:flex-row md:items-center gap-5 md:gap-8"
             style={{ background: "linear-gradient(to right, #eff6ff, #ffffff)" }}
           >
             <div className="flex-1">
               <div
-                className="inline-flex items-center gap-1.5 text-white text-xs font-bold px-3 py-1 rounded-full mb-3"
+                className="inline-flex items-center gap-1.5 text-[var(--accent-fill-label)] text-xs font-bold px-3 py-1 rounded-full mb-3"
                 style={{ backgroundColor: "#2563eb" }}
               >
                 <Building2 className="w-3 h-3" />
@@ -2702,7 +2702,7 @@ export default function LandingPage() {
               href={process.env.NEXT_PUBLIC_CALENDLY_URL ?? "#pricing"}
               target="_blank"
               rel="noopener noreferrer"
-              className="shrink-0 text-center py-3 px-6 rounded-xl text-sm font-semibold text-white hover:opacity-90 transition-opacity"
+              className="shrink-0 text-center py-3 px-6 rounded-xl text-sm font-semibold text-[var(--accent-fill-label)] hover:opacity-90 transition-opacity"
               style={{ backgroundColor: "#2563eb" }}
             >
               Contact Sales
@@ -2805,7 +2805,7 @@ export default function LandingPage() {
       {/* ── Contact Sales Modal ────────────────────────────────────── */}
       {showContact && (
         <div
-          className="fixed inset-0 z-[100] flex items-center justify-center bg-black/40 backdrop-blur-sm"
+          className="fixed inset-0 z-[100] flex items-center justify-center bg-[var(--scrim)] backdrop-blur-sm"
           onClick={() => { setShowContact(false); setContactStatus("idle"); }}
         >
           <div className="bg-[var(--surface)] rounded-2xl shadow-2xl w-full max-w-md mx-4 p-8" onClick={(e) => e.stopPropagation()}>
@@ -2821,7 +2821,7 @@ export default function LandingPage() {
                 <p className="text-sm text-themed-muted">We&apos;ll get back to you shortly.</p>
                 <button
                   onClick={() => { setShowContact(false); setContactStatus("idle"); setContactForm({ name: "", email: "", company: "", message: "" }); }}
-                  className="mt-6 px-6 py-2 text-sm font-semibold rounded-xl text-white"
+                  className="mt-6 px-6 py-2 text-sm font-semibold rounded-xl text-[var(--accent-fill-label)]"
                   style={{ backgroundColor: "#2563eb" }}
                 >
                   Close
@@ -2847,25 +2847,25 @@ export default function LandingPage() {
                 className="flex flex-col gap-4"
               >
                 <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-1">Name *</label>
-                  <input required value={contactForm.name} onChange={(e) => setContactForm({ ...contactForm, name: e.target.value })} className="w-full px-4 py-2.5 border border-gray-300 rounded-xl text-sm text-themed focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent" placeholder="Your name" />
+                  <label className="block text-sm font-medium text-themed mb-1">Name *</label>
+                  <input required value={contactForm.name} onChange={(e) => setContactForm({ ...contactForm, name: e.target.value })} className="w-full px-4 py-2.5 border border-[var(--border-strong)] rounded-xl text-sm text-themed focus:outline-none focus:ring-2 focus:ring-[var(--focus)] focus:border-transparent" placeholder="Your name" />
                 </div>
                 <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-1">Email *</label>
-                  <input required type="email" value={contactForm.email} onChange={(e) => setContactForm({ ...contactForm, email: e.target.value })} className="w-full px-4 py-2.5 border border-gray-300 rounded-xl text-sm text-themed focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent" placeholder="you@company.com" />
+                  <label className="block text-sm font-medium text-themed mb-1">Email *</label>
+                  <input required type="email" value={contactForm.email} onChange={(e) => setContactForm({ ...contactForm, email: e.target.value })} className="w-full px-4 py-2.5 border border-[var(--border-strong)] rounded-xl text-sm text-themed focus:outline-none focus:ring-2 focus:ring-[var(--focus)] focus:border-transparent" placeholder="you@company.com" />
                 </div>
                 <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-1">Company</label>
-                  <input value={contactForm.company} onChange={(e) => setContactForm({ ...contactForm, company: e.target.value })} className="w-full px-4 py-2.5 border border-gray-300 rounded-xl text-sm text-themed focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent" placeholder="Your company name" />
+                  <label className="block text-sm font-medium text-themed mb-1">Company</label>
+                  <input value={contactForm.company} onChange={(e) => setContactForm({ ...contactForm, company: e.target.value })} className="w-full px-4 py-2.5 border border-[var(--border-strong)] rounded-xl text-sm text-themed focus:outline-none focus:ring-2 focus:ring-[var(--focus)] focus:border-transparent" placeholder="Your company name" />
                 </div>
                 <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-1">Message *</label>
-                  <textarea required rows={3} value={contactForm.message} onChange={(e) => setContactForm({ ...contactForm, message: e.target.value })} className="w-full px-4 py-2.5 border border-gray-300 rounded-xl text-sm text-themed focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent resize-none" placeholder="Tell us about your needs..." />
+                  <label className="block text-sm font-medium text-themed mb-1">Message *</label>
+                  <textarea required rows={3} value={contactForm.message} onChange={(e) => setContactForm({ ...contactForm, message: e.target.value })} className="w-full px-4 py-2.5 border border-[var(--border-strong)] rounded-xl text-sm text-themed focus:outline-none focus:ring-2 focus:ring-[var(--focus)] focus:border-transparent resize-none" placeholder="Tell us about your needs..." />
                 </div>
                 {contactStatus === "error" && (
-                  <p className="text-sm text-red-600">Something went wrong. Please try again.</p>
+                  <p className="text-sm text-[var(--color-danger)]">Something went wrong. Please try again.</p>
                 )}
-                <button type="submit" disabled={contactStatus === "sending"} className="py-3 rounded-xl text-sm font-semibold text-white hover:opacity-90 transition-opacity disabled:opacity-50" style={{ backgroundColor: "#2563eb" }}>
+                <button type="submit" disabled={contactStatus === "sending"} className="py-3 rounded-xl text-sm font-semibold text-[var(--accent-fill-label)] hover:opacity-90 transition-opacity disabled:opacity-50" style={{ backgroundColor: "#2563eb" }}>
                   {contactStatus === "sending" ? "Sending..." : "Send Message"}
                 </button>
               </form>

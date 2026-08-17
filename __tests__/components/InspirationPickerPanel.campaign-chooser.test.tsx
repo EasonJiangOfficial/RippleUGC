@@ -107,6 +107,21 @@ function renderPanel(
 }
 
 describe("InspirationPickerPanel — the no-campaign notice takes the choice", () => {
+
+beforeEach(() => {
+  const proto = Element.prototype as Element & {
+    hasPointerCapture?: (id: number) => boolean;
+    setPointerCapture?: (id: number) => void;
+    releasePointerCapture?: (id: number) => void;
+  };
+  if (!proto.hasPointerCapture) proto.hasPointerCapture = () => false;
+  if (!proto.setPointerCapture) proto.setPointerCapture = () => {};
+  if (!proto.releasePointerCapture) proto.releasePointerCapture = () => {};
+  if (!Element.prototype.scrollIntoView) {
+    Element.prototype.scrollIntoView = () => {};
+  }
+});
+
   it("offers a campaign chooser on the This campaign tab", async () => {
     const user = userEvent.setup();
     const onCampaignChange = vi.fn();
@@ -115,14 +130,14 @@ describe("InspirationPickerPanel — the no-campaign notice takes the choice", (
     await user.click(await screen.findByRole("tab", { name: "This campaign" }));
     expect(await screen.findByText(/no campaign picked yet/i)).toBeInTheDocument();
 
-    const select = await screen.findByTestId("picker-notice-campaign");
-    expect(select).toBeInTheDocument();
-    // Every campaign the opener knows about is offered, by name.
+    const trigger = await screen.findByTestId("picker-notice-campaign");
+    expect(trigger).toBeInTheDocument();
+    await user.click(trigger);
     for (const c of CAMPAIGNS) {
-      expect(screen.getByRole("option", { name: c.name })).toBeInTheDocument();
+      expect(await screen.findByRole("option", { name: c.name })).toBeInTheDocument();
     }
 
-    await user.selectOptions(select, "camp-2");
+    await user.click(screen.getByRole("option", { name: "Gym reels" }));
     expect(onCampaignChange).toHaveBeenCalledWith("camp-2");
   });
 
@@ -134,10 +149,8 @@ describe("InspirationPickerPanel — the no-campaign notice takes the choice", (
     await user.click(await screen.findByRole("tab", { name: "Niche" }));
     expect(await screen.findByText(/no campaign picked yet/i)).toBeInTheDocument();
 
-    await user.selectOptions(
-      await screen.findByTestId("picker-notice-campaign"),
-      "camp-3",
-    );
+    await user.click(await screen.findByTestId("picker-notice-campaign"));
+    await user.click(await screen.findByRole("option", { name: "Recipe shorts" }));
     expect(onCampaignChange).toHaveBeenCalledWith("camp-3");
   });
 

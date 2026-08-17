@@ -358,7 +358,7 @@ export function AlertsDigestToggle({ variant }: AlertsDigestToggleProps) {
   return (
     <GlassCard>
       <div className="mb-2 flex items-center gap-3 border-b border-themed pb-4">
-        <MessageSquare className="h-5 w-5 text-indigo-500 dark:text-indigo-400" />
+        <MessageSquare className="h-5 w-5 text-[var(--link)]" />
         <h2 className="text-base font-semibold text-themed">Daily Discord digest</h2>
       </div>
       <Toggle
@@ -379,7 +379,7 @@ export function AlertsDigestToggle({ variant }: AlertsDigestToggleProps) {
       )}
       {countsReconcileFailed && (
         <p
-          className="mt-2 flex items-center gap-2 text-xs text-red-500"
+          className="mt-2 flex items-center gap-2 text-xs text-[var(--color-danger)]"
           data-testid="alerts-digest-counts-error"
         >
           Couldn&apos;t confirm the latest digest state.

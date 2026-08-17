@@ -67,7 +67,7 @@ export const InviteCreatorModal = ({
       {open && (
         <>
           <motion.div
-            className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm"
+            className="fixed inset-0 z-50 bg-[var(--scrim)] backdrop-blur-sm"
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
@@ -84,7 +84,7 @@ export const InviteCreatorModal = ({
             >
               <div className="flex items-start justify-between mb-4">
                 <div className="flex items-center gap-3">
-                  <div className="rounded-lg p-2 bg-blue-500/10 text-blue-500">
+                  <div className="rounded-lg p-2 bg-[color-mix(in_srgb,var(--link)_10%,transparent)] text-[var(--link)]">
                     <Mail className="h-5 w-5" />
                   </div>
                   <div>

@@ -114,7 +114,7 @@ export function VaRunsheetAgenda({ runsheet }: { runsheet: VaRunsheet }) {
           <a
             key={b.postId}
             href={`#task-${b.postId}`}
-            className="absolute left-16 right-1 overflow-hidden rounded-md px-2 py-1 text-[11px] text-white shadow-sm transition-opacity hover:opacity-90"
+            className="absolute left-16 right-1 overflow-hidden rounded-md px-2 py-1 text-[11px] text-[var(--loud-text)] shadow-sm transition-opacity hover:opacity-90"
             style={{
               top: `${b.topMin * PX_PER_MIN}px`,
               height: `${b.heightMin * PX_PER_MIN}px`,

@@ -127,7 +127,7 @@ export function AssetUploader({
               type="button"
               onClick={() => remove(idx)}
               aria-label={`Remove ${noun}`}
-              className="absolute right-1 top-1 rounded-full bg-black/60 p-1 text-white hover:bg-black/80"
+              className="absolute right-1 top-1 rounded-full bg-[color-mix(in_srgb,var(--loud)_60%,transparent)] p-1 text-[var(--loud-text)] hover:bg-[color-mix(in_srgb,var(--loud)_80%,transparent)]"
             >
               <X className="h-3 w-3" />
             </button>

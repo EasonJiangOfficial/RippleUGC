@@ -1000,7 +1000,7 @@ export function AccountsContent({
               <button
                 type="button"
                 data-testid="connect-account-trigger"
-                className="group/connect inline-flex items-center gap-2 rounded-xl border border-themed px-4 py-2 text-sm font-medium text-themed transition-colors hover:bg-black/5 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/40 data-[state=open]:bg-black/10 dark:hover:bg-white/5 dark:data-[state=open]:bg-white/10"
+                className="group/connect inline-flex items-center gap-2 rounded-xl border border-themed px-4 py-2 text-sm font-medium text-themed transition-colors hover:bg-black/5 focus:outline-none focus-visible:ring-2 focus-visible:ring-[color-mix(in_srgb,var(--focus)_40%,transparent)] data-[state=open]:bg-black/10 dark:hover:bg-white/5 dark:data-[state=open]:bg-white/10"
               >
                 Connect account
                 <ChevronDown
@@ -1255,7 +1255,7 @@ export function AccountsContent({
                                 <div className="h-5 flex items-center justify-center">
                                   <div className="w-full h-1 rounded-full bg-black/10 dark:bg-white/10 overflow-hidden">
                                     <div
-                                      className="h-full bg-blue-500 rounded-full transition-[width] duration-500 ease-out"
+                                      className="h-full bg-[var(--accent-fill)] rounded-full transition-[width] duration-500 ease-out"
                                       style={{
                                         width: `${feedPollProgressPct({
                                           attempt: syncAttempt,
@@ -1294,7 +1294,7 @@ export function AccountsContent({
                     <span className="text-xs font-medium text-themed-muted">Campaign</span>
                   </div>
                   <Select value={(account.campaignId ) || "__empty__"} onValueChange={(v) => handleCampaignChange(account.id, v)}>
-                    <SelectTrigger className="w-full h-8 px-2 text-sm rounded-md surface-secondary border border-themed text-themed focus:outline-none focus:ring-1 focus:ring-blue-500">
+                    <SelectTrigger className="w-full h-8 px-2 text-sm rounded-md surface-secondary border border-themed text-themed focus:outline-none focus:ring-1 focus:ring-[var(--focus)]">
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>

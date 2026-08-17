@@ -545,11 +545,11 @@ export function AlertsDigestCreatorList({
         <div className="mt-3 space-y-1" data-testid="alerts-digest-creator-list">
           {!loaded && <p className="text-xs text-themed-dim">Loading…</p>}
           {loaded && loadError && (
-            <p className="text-xs text-red-500">Could not load creators.</p>
+            <p className="text-xs text-[var(--color-danger)]">Could not load creators.</p>
           )}
           {loaded && !loadError && reconcileFailed && (
             <p
-              className="flex items-center gap-2 text-xs text-red-500"
+              className="flex items-center gap-2 text-xs text-[var(--color-danger)]"
               data-testid="alerts-digest-reconcile-error"
             >
               Couldn&apos;t confirm the latest digest state.

@@ -89,7 +89,7 @@ export function DaysOfMonthPicker({
               className={cn(
                 "h-8 rounded-lg text-xs font-medium tabular-nums transition-colors",
                 active
-                  ? "bg-pink-500 text-white shadow-sm"
+                  ? "bg-[var(--accent-fill)] text-[var(--accent-fill-label)] shadow-sm"
                   : "surface-secondary text-themed-muted hover:text-themed",
               )}
             >
