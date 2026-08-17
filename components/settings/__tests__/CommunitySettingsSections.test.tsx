@@ -37,11 +37,6 @@ vi.mock("@/components/settings/VisibilitySettingsCard", () => ({
     <div data-testid="card-visibility" data-disabled={String(!!disabled)} />
   ),
 }));
-vi.mock("@/components/settings/FeaturesSettingsCard", () => ({
-  FeaturesSettingsCard: ({ disabled }: { disabled?: boolean }) => (
-    <div data-testid="card-features" data-disabled={String(!!disabled)} />
-  ),
-}));
 vi.mock("@/components/settings/AudienceVisibilityCard", () => ({
   AudienceVisibilityCard: ({
     disabled,
@@ -112,21 +107,18 @@ describe("CommunitySettingsSections · owner (isOwner=true, default)", () => {
     expect(screen.queryByText(/owner only/i)).toBeNull();
   });
 
-  it("stacks Visibility and Features full-width, never in a 3-col crush", async () => {
+  it("stacks Visibility full-width, never in a 3-col crush, and has no Features card", async () => {
     await renderCard(true);
     const stack = screen.getByTestId("settings-copy-card-stack");
     expect(stack.className).toContain("grid-cols-1");
     expect(stack.className).not.toContain("grid-cols-2");
     expect(stack.className).not.toContain("grid-cols-3");
     expect(stack.contains(screen.getByTestId("card-visibility"))).toBe(true);
-    expect(stack.contains(screen.getByTestId("card-features"))).toBe(true);
+    expect(screen.queryByTestId("card-features")).toBeNull();
   });
 
   it("passes disabled=false to every owner-gated sub-card, but NOT to Visibility", async () => {
     await renderCard(true);
-    expect(screen.getByTestId("card-features").dataset.disabled).toBe(
-      "false",
-    );
     expect(screen.getByTestId("card-audience-visibility").dataset.disabled).toBe(
       "false",
     );
@@ -163,9 +155,8 @@ describe("CommunitySettingsSections · manager (isOwner=false)", () => {
     expect(screen.getByText(/owner only/i)).toBeTruthy();
   });
 
-  it("passes disabled=true to Features and the visibility card, but disabled=false to Visibility (leader-wide on community)", async () => {
+  it("passes disabled=true to the visibility card, but disabled=false to Visibility (leader-wide on community)", async () => {
     await renderCard(false);
-    expect(screen.getByTestId("card-features").dataset.disabled).toBe("true");
     expect(screen.getByTestId("card-audience-visibility").dataset.disabled).toBe(
       "true",
     );

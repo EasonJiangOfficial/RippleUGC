@@ -43,8 +43,9 @@ export function AudienceVisibilityCard({
         data-testid="audience-visibility-note"
         className="mb-3 text-xs text-themed-dim"
       >
-        Who sees a product that is still on. Features is the org-wide kill —
-        not these Creators / Team members tabs.
+        Creators is the live creator sidebar. Team members lets you pick
+        Managers, Editors, or VAs. Owner always sees everything. There is
+        no separate Features card.
       </p>
 
       <div
@@ -86,7 +87,8 @@ export function AudienceVisibilityCard({
           items={withoutStaffNavItems(items)}
           disabled={disabled}
           embedded
-          matchCreatorSidebar={!memberBlocksInert}
+          matchCreatorSidebar
+          showOpportunities={!memberBlocksInert}
         />
       )}
       {tab === "members" && (

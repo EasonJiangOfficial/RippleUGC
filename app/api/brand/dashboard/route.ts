@@ -29,6 +29,7 @@ import { requireBrandSession } from "@/lib/brand-auth";
 import { prisma } from "@/lib/prisma";
 import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
 import { resolveHiddenDashboardCards } from "@/lib/org/member-blocks";
+import { applyStaffDashboardCardHides } from "@/lib/org/staff-role-visibility";
 import type { DashboardWindow } from "@/lib/community/dashboard-types";
 import {
   buildOrgDashboard,
@@ -56,15 +57,27 @@ export async function GET(req: NextRequest) {
   // Re-verify the org sub-type from the DB (the JWT `orgType` may be stale — see
   // lib/community/auth.ts). A COMMUNITY org has its own dashboard; reject it
   // here so the brand analytics surface stays brand-only.
-  const org = await prisma.user.findUnique({
-    where: { id: brand.brandId },
-    select: {
-      orgType: true,
-      brandName: true,
-      name: true,
-      hiddenMemberBlocks: true,
-    },
-  });
+  const [org, seat] = await Promise.all([
+    prisma.user.findUnique({
+      where: { id: brand.brandId },
+      select: {
+        orgType: true,
+        brandName: true,
+        name: true,
+        hiddenMemberBlocks: true,
+        hiddenNavItems: true,
+      },
+    }),
+    prisma.brandTeamMember.findUnique({
+      where: {
+        brandId_userId: {
+          brandId: brand.brandId,
+          userId: brand.userId,
+        },
+      },
+      select: { role: true },
+    }),
+  ]);
 
   if (org?.orgType === COMMUNITY_ORG_TYPE) {
     return NextResponse.json(
@@ -83,7 +96,11 @@ export async function GET(req: NextRequest) {
     scope: "brand",
   });
 
-  const hidden = resolveHiddenDashboardCards(org ?? {});
+  const hidden = applyStaffDashboardCardHides(
+    resolveHiddenDashboardCards(org ?? {}),
+    org?.hiddenNavItems,
+    brand.userId === brand.brandId ? "OWNER" : seat?.role,
+  );
   return NextResponse.json({
     ...response,
     hiddenBlocks: [...hidden].sort(),

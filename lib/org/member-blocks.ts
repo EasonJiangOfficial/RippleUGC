@@ -117,7 +117,9 @@ export type MemberBlockKey =
   | "topCreators"
   | "roadmapOverview"
   | "editorProductivity"
-  | "course";
+  | "course"
+  | "dashboard"
+  | "resources";
 
 export type MemberBlockParent =
   | "hero"
@@ -155,8 +157,8 @@ export interface MemberBlock {
    */
   surfaces?: readonly ("member" | "leader")[];
   /**
-   * Settings column. `"navbar"` is a tab, not a dashboard card — Course lives
-   * under Navbar items. Missing = Dashboard.
+   * Settings column. `"navbar"` is a tab, not a dashboard card — Course,
+   * Dashboard, and Resources live under Navbar items. Missing = Dashboard.
    */
   placement?: "dashboard" | "navbar";
 }
@@ -525,6 +527,24 @@ export const MEMBER_BLOCKS: readonly MemberBlock[] = [
     coveredByAnalyticsMaster: false,
     placement: "navbar",
   },
+  {
+    key: "dashboard",
+    label: "Dashboard",
+    description:
+      "The Dashboard tab on the creator community sidebar. Off: the tab is gone and the page stops answering.",
+    kind: "master",
+    coveredByAnalyticsMaster: false,
+    placement: "navbar",
+  },
+  {
+    key: "resources",
+    label: "Resources",
+    description:
+      "The Resources tab on the creator community sidebar. Off: the tab is gone and the library page stops answering.",
+    kind: "master",
+    coveredByAnalyticsMaster: false,
+    placement: "navbar",
+  },
 ];
 
 /**
@@ -548,7 +568,7 @@ export const ANALYTICS_MASTER_BLOCK_KEYS: ReadonlySet<MemberBlockKey> = new Set(
 
 /** Top-level toggles on the Creators tab (children nest under their parent). */
 export const TOP_LEVEL_MEMBER_BLOCKS: readonly MemberBlock[] = MEMBER_BLOCKS.filter(
-  (block) => !block.parent,
+  (block) => !block.parent && block.placement !== "navbar",
 );
 
 /** Dashboard column only — Course is a navbar tab, not a card. */

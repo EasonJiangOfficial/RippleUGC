@@ -22,9 +22,9 @@
  *
  * "dashboard"/"creators" are deliberately NEVER listed here (load-bearing
  * navigation). Settings is not a navbar row on the community nav (profile
- * menu only), so it has no toggle. "roadmap"/"alerts"/"opportunities" are
- * also absent: those already have their own dedicated MASTER toggle
- * (Settings → Features) and must not be double-gated here.
+ * menu only), so it has no toggle. Creator program tabs (roadmap /
+ * opportunities / to-dos) are toggled on the Creators navbar via their
+ * existing kill keys, not this hideable list. Alerts stays on leader nav.
  */
 
 export interface HideableNavItem {
@@ -92,11 +92,10 @@ export const COMMUNITY_HIDEABLE_NAV_ITEMS: HideableNavItem[] = [
 ];
 
 /**
- * Community Creators tab has no extra hideable navbar keys. Roadmap /
- * Opportunities / To-dos live on Features (org kill). Dashboard and
- * Resources stay always on. Course is a navbar member block
- * (hiddenMemberBlocks), not a dashboard card. Dashboard *cards* are
- * member blocks, not this list.
+ * Community Creators tab does not use this hideable list. The live
+ * creator sidebar tabs are explicit toggles on SidebarItemsSettingsCard
+ * (kill keys + Course/Dashboard/Resources member blocks). Dashboard
+ * *cards* are member blocks, not this list.
  */
 export const COMMUNITY_CREATOR_HIDEABLE_NAV_ITEMS: HideableNavItem[] = [];
 

@@ -49,6 +49,11 @@ import {
   isStaffRoadmapPath,
   staffNavKeyFromPath,
 } from "@/lib/org/staff-nav-access";
+import {
+  staffNavHiddenForRole,
+  staffRoadmapHiddenForRole,
+  viewerStaffRoleFromMemberships,
+} from "@/lib/org/staff-role-visibility";
 
 export default function BrandLayout({
   children,
@@ -80,6 +85,15 @@ export default function BrandLayout({
         isCoachingAccount: (session?.user as { isCoachingAccount?: boolean })
           ?.isCoachingAccount,
       };
+      const staffRole = viewerStaffRoleFromMemberships(
+        user?.role,
+        (
+          session?.user as {
+            teamMemberships?: { role: string; orgType?: string }[];
+          }
+        )?.teamMemberships ?? [],
+        "brand",
+      );
       const onStaffRoute = pathname.startsWith("/brand/team");
       if (onStaffRoute && !sessionSeesStaffNav(staffViewer)) {
         router.push("/dashboard");
@@ -95,11 +109,18 @@ export default function BrandLayout({
             const hidden = Array.isArray(d.hiddenNavItems)
               ? d.hiddenNavItems
               : [];
-            if (staffKey && hidden.includes(staffKey)) {
+            if (staffKey && staffNavHiddenForRole(staffKey, hidden, staffRole)) {
               router.push("/brand/dashboard");
               return;
             }
-            if (staffRoadmap && d.showMemberDashboardRoadmap === false) {
+            if (
+              staffRoadmap &&
+              staffRoadmapHiddenForRole(
+                hidden,
+                d.showMemberDashboardRoadmap,
+                staffRole,
+              )
+            ) {
               router.push("/brand/dashboard");
             }
           })

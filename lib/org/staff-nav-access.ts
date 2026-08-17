@@ -1,13 +1,9 @@
 /**
- * Team members tab → staff chrome (Team / Editors / VAs) and staff Roadmap.
+ * Team members tab → per-role staff chrome and staff Roadmap.
  *
- * Settings → What people see → Team members writes `hiddenNavItems` for
- * Team / Editors / VAs and `showMemberDashboardRoadmap` for Roadmap. Those
- * must change what TEAM MEMBERS see, not the leader's own org nav.
- *
- * A leader is the org account (`role === "BRAND"`, or `viewerUserId === orgId`
- * on the server). Coach-only staff (`isCoachingAccount` and not BRAND) honor
- * the hides. Creators never see staff chrome ({@link sessionSeesStaffNav}).
+ * Settings → What people see → Team members writes prefixed
+ * `staff:<role>:<key>` entries on `hiddenNavItems`. OWNER / role=BRAND is
+ * ungated. MANAGER / EDITOR|HEAD_EDITOR / VA each have their own set.
  *
  * Callers: Sidebar.tsx filterOrgNavByFeatureFlags, app/{brand,community}/layout.tsx,
  * app/api/{brand,community}/team{,/editors/overview,/vas/overview}/route.ts.
@@ -15,6 +11,12 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { STAFF_NAV_KEYS } from "@/lib/org/hideable-nav-items";
+import {
+  staffNavHiddenForRole,
+  staffRoadmapHiddenForRole,
+  staffRoleFromSeat,
+  type StaffVisibilityRole,
+} from "@/lib/org/staff-role-visibility";
 
 export type StaffNavKey = "team" | "editors" | "vas";
 
@@ -44,18 +46,35 @@ export function isStaffRoadmapPath(pathname: string): boolean {
   );
 }
 
+export type StaffNavViewer = {
+  role?: string;
+  isCoachingAccount?: boolean;
+  staffSeat?: string | null;
+};
+
+function mappedStaffRole(
+  viewer: StaffNavViewer | null,
+): StaffVisibilityRole | "owner" | null {
+  if (!viewer) return null;
+  if (isOrgLeaderRole(viewer.role)) return "owner";
+  return staffRoleFromSeat(viewer.staffSeat);
+}
+
 /**
- * True when this staff-chrome key should be removed from THIS viewer's nav.
- * Leaders always keep Team / Editors / VAs. Non-staff keys return false
- * (caller uses the generic hiddenNavItems path).
+ * True when this nav key should be removed from THIS viewer's org sidebar.
+ * OWNER / role=BRAND is ungated. Prefixed keys are per seat; legacy
+ * unprefixed Team/Editors/VAs still hide that chrome for every staff role.
  */
 export function staffNavHiddenForViewer(
   key: string,
   hiddenNavItems: readonly string[] | null | undefined,
-  viewer: { role?: string; isCoachingAccount?: boolean } | null,
+  viewer: StaffNavViewer | null,
 ): boolean {
-  if (!STAFF_NAV_KEYS.has(key)) return false;
   if (!isCoachOnlyStaff(viewer)) return false;
+  const role = mappedStaffRole(viewer);
+  if (role === "owner") return false;
+  if (role) return staffNavHiddenForRole(key, hiddenNavItems, role);
+  if (!STAFF_NAV_KEYS.has(key)) return false;
   return Array.isArray(hiddenNavItems) && hiddenNavItems.includes(key);
 }
 
@@ -64,18 +83,37 @@ export function staffNavHiddenForViewer(
  * The org account (`viewerUserId === orgId`) is never refused.
  * Ordering: call AFTER requireBrandSession / requireCommunityLeader.
  */
+async function staffRoleForViewer(
+  orgId: string,
+  viewerUserId: string,
+): Promise<StaffVisibilityRole | "owner" | null> {
+  if (viewerUserId === orgId) return "owner";
+  const seat = await prisma.brandTeamMember.findUnique({
+    where: { brandId_userId: { brandId: orgId, userId: viewerUserId } },
+    select: { role: true },
+  });
+  return staffRoleFromSeat(seat?.role);
+}
+
 export async function refuseHiddenStaffNav(
   orgId: string,
   viewerUserId: string,
   key: StaffNavKey,
 ): Promise<NextResponse | null> {
   if (viewerUserId === orgId) return null;
-  const org = await prisma.user.findUnique({
-    where: { id: orgId },
-    select: { hiddenNavItems: true },
-  });
+  const [org, role] = await Promise.all([
+    prisma.user.findUnique({
+      where: { id: orgId },
+      select: { hiddenNavItems: true },
+    }),
+    staffRoleForViewer(orgId, viewerUserId),
+  ]);
+  if (role === "owner") return null;
   const hidden = Array.isArray(org?.hiddenNavItems) ? org.hiddenNavItems : [];
-  if (hidden.includes(key)) {
+  if (staffNavHiddenForRole(key, hidden, role)) {
+    return NextResponse.json({ error: `${key}_hidden` }, { status: 404 });
+  }
+  if (!role && hidden.includes(key)) {
     return NextResponse.json({ error: `${key}_hidden` }, { status: 404 });
   }
   return null;
@@ -90,10 +128,20 @@ export async function refuseHiddenStaffRoadmap(
   viewerUserId: string,
 ): Promise<NextResponse | null> {
   if (viewerUserId === orgId) return null;
-  const org = await prisma.user.findUnique({
-    where: { id: orgId },
-    select: { showMemberDashboardRoadmap: true },
-  });
-  if (!org || org.showMemberDashboardRoadmap !== false) return null;
-  return NextResponse.json({ error: "roadmap_hidden" }, { status: 404 });
+  const [org, role] = await Promise.all([
+    prisma.user.findUnique({
+      where: { id: orgId },
+      select: { hiddenNavItems: true, showMemberDashboardRoadmap: true },
+    }),
+    staffRoleForViewer(orgId, viewerUserId),
+  ]);
+  if (role === "owner") return null;
+  const hidden = Array.isArray(org?.hiddenNavItems) ? org.hiddenNavItems : [];
+  if (staffRoadmapHiddenForRole(hidden, org?.showMemberDashboardRoadmap, role)) {
+    return NextResponse.json({ error: "roadmap_hidden" }, { status: 404 });
+  }
+  if (!role && org?.showMemberDashboardRoadmap === false) {
+    return NextResponse.json({ error: "roadmap_hidden" }, { status: 404 });
+  }
+  return null;
 }

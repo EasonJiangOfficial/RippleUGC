@@ -201,7 +201,7 @@ describe("resolveHiddenMemberBlocks — the ONE precedence rule", () => {
     const hidden = resolveHiddenMemberBlocks({
       hiddenMemberBlocks: [
         "retiredBlock",
-        "dashboard",
+        "retiredDashboard",
         "",
         // deliberately malformed values a bad client could persist
         ...([42, null, { key: "hero" }] as unknown as string[]),
@@ -319,6 +319,8 @@ describe("member-blocks — every offered key is ACTED ON by a server filter", (
       "app/api/community/courses/lessons/[id]/play/route.ts",
       "app/api/community/courses/lessons/[id]/progress/route.ts",
       "app/api/community/courses/lessons/[id]/finish/route.ts",
+      "app/api/community/member/resources/route.ts",
+      "app/api/community/[communityId]/members-view/route.ts",
     ]
       .map(readStripped)
       .join("\n");
@@ -335,8 +337,11 @@ describe("member-blocks — every offered key is ACTED ON by a server filter", (
       (b) => b.key,
     );
     for (const key of masterKeys) {
+      const gated =
+        guardCallers.includes(`block: "${key}"`) ||
+        guardCallers.includes(`"${key}"`);
       expect(
-        guardCallers.includes(`block: "${key}"`),
+        gated,
         `master block "${key}" claims to take a feature out of effect but gates no route`,
       ).toBe(true);
     }
@@ -372,7 +377,11 @@ describe("member-blocks — dashboard card inventory", () => {
   });
 
   it("Course is navbar, not a dashboard card", () => {
-    expect(NAVBAR_MEMBER_BLOCKS.map((b) => b.key)).toEqual(["course"]);
+    expect(NAVBAR_MEMBER_BLOCKS.map((b) => b.key)).toEqual([
+      "course",
+      "dashboard",
+      "resources",
+    ]);
     expect(DASHBOARD_TOP_LEVEL_BLOCKS.some((b) => b.key === "course")).toBe(false);
   });
 

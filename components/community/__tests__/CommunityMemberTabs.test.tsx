@@ -113,7 +113,7 @@ describe("CommunityMemberTabs · Roadmap follows Member dashboard", () => {
     expect(screen.getByRole("button", { name: /course/i })).toBeTruthy();
   });
 
-  it("Roadmap hides when the Member dashboard toggle is off", () => {
+  it("team Roadmap flag does not hide the creator Roadmap tab", () => {
     searchParams.tab = "roadmap";
     render(
       <CommunityMemberTabs
@@ -123,9 +123,19 @@ describe("CommunityMemberTabs · Roadmap follows Member dashboard", () => {
       />,
     );
 
-    expect(screen.queryByRole("button", { name: /roadmap/i })).toBeNull();
-    expect(screen.queryByTestId("view-roadmap")).toBeNull();
-    expect(screen.getByTestId("view-members")).toBeTruthy();
+    expect(screen.getByRole("button", { name: /roadmap/i })).toBeTruthy();
+  });
+
+  it("creator Dashboard off hides the Dashboard tab", () => {
+    render(
+      <CommunityMemberTabs
+        communityId="c1"
+        dashboardEnabled={false}
+      />,
+    );
+
+    expect(screen.queryByRole("button", { name: /dashboard/i })).toBeNull();
+    expect(screen.getByRole("button", { name: /course/i })).toBeTruthy();
   });
 });
 

@@ -62,7 +62,9 @@ describe("GET /api/community/member/resources", () => {
   it("lists folder contents for a member", async () => {
     const res = await GET(req("?communityId=c-1&folderId=f-1"));
     expect(res.status).toBe(200);
-    expect(mocks.requireCommunityMember).toHaveBeenCalledWith("c-1");
+    expect(mocks.requireCommunityMember).toHaveBeenCalledWith("c-1", {
+      block: "resources",
+    });
     expect(mocks.listFolderContents).toHaveBeenCalledWith("c-1", "f-1");
     expect(await res.json()).toEqual({
       folderId: null,

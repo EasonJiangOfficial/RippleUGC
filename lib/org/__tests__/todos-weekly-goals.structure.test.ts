@@ -315,11 +315,12 @@ describe("the setting is offered on both lenses and defaults ON", () => {
     );
   });
 
-  it("FeaturesSettingsCard renders the toggle and defaults it ON", () => {
+  it("Creators navbar renders the To-Dos and Weekly Goals toggles and defaults them ON", () => {
     const src = code(
-      path.join(ROOT, "components/settings/FeaturesSettingsCard.tsx"),
+      path.join(ROOT, "components/settings/SidebarItemsSettingsCard.tsx"),
     );
-    expect(src).toMatch(/todos-weekly-goals-enabled-toggle/);
+    expect(src).toMatch(/creator-sidebar-todos-toggle/);
+    expect(src).toMatch(/creator-sidebar-weekly-goals-toggle/);
     expect(src).toMatch(/setTodosAndWeeklyGoalsEnabled\s*\]\s*=\s*\n?\s*useState\(true\)/);
   });
 });

@@ -5,8 +5,12 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const findUnique = vi.fn();
+const teamFindUnique = vi.fn();
 vi.mock("@/lib/prisma", () => ({
-  prisma: { user: { findUnique: (...a: unknown[]) => findUnique(...a) } },
+  prisma: {
+    user: { findUnique: (...a: unknown[]) => findUnique(...a) },
+    brandTeamMember: { findUnique: (...a: unknown[]) => teamFindUnique(...a) },
+  },
 }));
 
 import {
@@ -63,11 +67,32 @@ describe("staffNavHiddenForViewer", () => {
   it("ignores non-staff keys", () => {
     expect(staffNavHiddenForViewer("course", ["course"], STAFF)).toBe(false);
   });
+
+  it("VA prefix hides Roadmap for a VA and not a manager", () => {
+    const hidden = ["staff:va:roadmap"];
+    expect(
+      staffNavHiddenForViewer("roadmap", hidden, {
+        ...STAFF,
+        staffSeat: "VA",
+      }),
+    ).toBe(true);
+    expect(
+      staffNavHiddenForViewer("roadmap", hidden, {
+        ...STAFF,
+        staffSeat: "MANAGER",
+      }),
+    ).toBe(false);
+    expect(
+      staffNavHiddenForViewer("roadmap", hidden, LEADER),
+    ).toBe(false);
+  });
 });
 
 describe("refuseHiddenStaffNav", () => {
   beforeEach(() => {
     findUnique.mockReset();
+    teamFindUnique.mockReset();
+    teamFindUnique.mockResolvedValue(null);
   });
 
   it("lets the org account through even when the key is hidden", async () => {
@@ -92,6 +117,8 @@ describe("refuseHiddenStaffNav", () => {
 describe("refuseHiddenStaffRoadmap", () => {
   beforeEach(() => {
     findUnique.mockReset();
+    teamFindUnique.mockReset();
+    teamFindUnique.mockResolvedValue(null);
   });
 
   it("lets the org account through when the member Roadmap toggle is off", async () => {
@@ -111,5 +138,17 @@ describe("refuseHiddenStaffRoadmap", () => {
     expect(await refuseHiddenStaffRoadmap("org-1", "staff-1")).toBeNull();
     findUnique.mockResolvedValue(null);
     expect(await refuseHiddenStaffRoadmap("org-1", "staff-1")).toBeNull();
+  });
+
+  it("VA prefix hides Roadmap for a VA and not a manager", async () => {
+    findUnique.mockResolvedValue({
+      hiddenNavItems: ["staff:va:roadmap"],
+      showMemberDashboardRoadmap: true,
+    });
+    teamFindUnique.mockResolvedValue({ role: "VA" });
+    const denied = await refuseHiddenStaffRoadmap("org-1", "va-1");
+    expect(denied?.status).toBe(404);
+    teamFindUnique.mockResolvedValue({ role: "MANAGER" });
+    expect(await refuseHiddenStaffRoadmap("org-1", "mgr-1")).toBeNull();
   });
 });
