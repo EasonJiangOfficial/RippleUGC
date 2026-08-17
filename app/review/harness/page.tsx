@@ -350,6 +350,16 @@ export default function HarnessIndex() {
       label: "Planner slideout: boosted campaign, credit short (rail greyed)",
     },
     {
+      href: "/review/harness/boosted-upgrade-cta?state=ineligible",
+      label:
+        "Boosted refusals: wizard + boost panel (plan / trial cap) + the picker's ineligible page, each with its upgrade link",
+    },
+    {
+      href: "/review/harness/boosted-upgrade-cta?state=spent",
+      label:
+        "Boosted refusals: the picker's SPENT-inclusion page (a way back, deliberately no upsell)",
+    },
+    {
       href: "/review/harness/drive-rail-choice?world=boosted",
       label: "Drive rail choice: boosted / normal / ineligible / railLocked / creditShort",
     },

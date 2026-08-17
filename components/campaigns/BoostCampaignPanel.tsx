@@ -51,12 +51,14 @@
  */
 
 import { useCallback, useEffect, useState } from "react";
+import Link from "next/link";
 import { CalendarClock, Zap } from "lucide-react";
 
 import { Button } from "@/components/ui/Button";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { BoostedMark } from "@/components/posts/BoostedMark";
 import { PARTNER_CALL_API_PATH } from "@/lib/creator/partner-call";
+import { PLAN_UPGRADE_ACTION } from "@/lib/plan/refusal-action";
 import {
   BOOSTED_BENEFIT_HEADLINE,
   BOOSTED_BENEFIT_POINTS,
@@ -265,13 +267,30 @@ export function BoostCampaignPanel({
 
       {/* ── Not on a plan that can boost at all. Say what would change it. ── */}
       {!preview.eligible && (
-        <p
-          data-testid="boost-ineligible"
-          className="border-t border-[var(--hairline)] pt-4 text-body-sm text-themed-muted"
-        >
-          {BOOSTED_BENEFIT_HEADLINE} Your plan does not include it. Pro
-          includes one boosted campaign and Max includes three.
-        </p>
+        <div className="border-t border-[var(--hairline)] pt-4">
+          <p
+            data-testid="boost-ineligible"
+            className="text-body-sm text-themed-muted"
+          >
+            {BOOSTED_BENEFIT_HEADLINE} Your plan does not include it. Pro
+            includes one boosted campaign and Max includes three.
+          </p>
+          {/* ⚠️ THE LINK THAT WAS NEVER HERE. This panel named the two plans
+              that would fix the refusal and shipped nothing to press — the
+              file did not import `next/link` at all. Reference pattern:
+              components/posts/composer/BatchMaterialScreen.tsx (reason on the
+              page, real <Link> beneath it, same classes). Href and label come
+              from the SHARED `PLAN_UPGRADE_ACTION`, so this panel, the
+              wizard's FulfilmentChoice and the boosted picker cannot drift to
+              three different destinations. */}
+          <Link
+            href={PLAN_UPGRADE_ACTION.href}
+            data-testid="boost-ineligible-upgrade"
+            className="mt-1.5 inline-block text-body-sm font-medium text-[var(--link)] hover:text-[var(--color-primary-hover)]"
+          >
+            {PLAN_UPGRADE_ACTION.label}
+          </Link>
+        </div>
       )}
 
       {preview.eligible && preview.blockedReason === "ARCHIVED" && (
@@ -283,10 +302,24 @@ export function BoostCampaignPanel({
       {/* Trial-funded account beyond its 1-campaign cap (owner, 2026-08-14).
           Same reason server-side: TRIAL_BOOST_CAP. */}
       {preview.eligible && preview.blockedReason === "TRIAL_BOOST_CAP" && (
-        <p data-testid="boost-trial-cap" className="text-body-sm text-themed-muted">
-          Your trial includes 1 boosted campaign. Upgrade to Pro or Max to boost
-          more.
-        </p>
+        <div>
+          <p data-testid="boost-trial-cap" className="text-body-sm text-themed-muted">
+            Your trial includes 1 boosted campaign. Upgrade to Pro or Max to
+            boost more.
+          </p>
+          {/* Same refusal class as PLAN_NOT_ELIGIBLE above — a plan change is
+              what resolves it (the server agrees: TRIAL_BOOST_CAP is one of the
+              two reasons `REFUSAL_IS_UPGRADEABLE` marks true in
+              app/api/campaigns/[id]/boost/route.ts), so it earns the same exit
+              rather than being the one upsell left inert. */}
+          <Link
+            href={PLAN_UPGRADE_ACTION.href}
+            data-testid="boost-trial-cap-upgrade"
+            className="mt-1.5 inline-block text-body-sm font-medium text-[var(--link)] hover:text-[var(--color-primary-hover)]"
+          >
+            {PLAN_UPGRADE_ACTION.label}
+          </Link>
+        </div>
       )}
 
       {/* ── THE CALL GATE, BEFORE THE CHARGE (owner 2026-08-15) ─────────── */}

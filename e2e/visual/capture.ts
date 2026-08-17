@@ -2313,6 +2313,17 @@ const SURFACES: Surface[] = [
     settleMs: 700,
   })),
 
+  // ═══ Boosted refusals: "Upgrade to Pro or Max" with nothing to press ══════
+  // Three surfaces named the two plans that fix the refusal and imported no
+  // `next/link` at all. `spent` is the picker branch that must NOT upsell — a
+  // PRO creator who used their inclusion is told a plan change would help,
+  // which is false; it gets the way back and nothing else.
+  ...(["ineligible", "spent"] as const).map((state) => ({
+    slug: `boosted-upgrade-cta-${state}`,
+    path: `/review/harness/boosted-upgrade-cta?state=${state}`,
+    settleMs: 700,
+  })),
+
   // ═══ Drive auto-post: DEFAULT HASHTAGS, and where they sit ═══════════════
   // A paying creator, 2026-08-15: *"when i want to add captions or hashtags, i
   // have to rescroll allll the way down just to redo that process."*

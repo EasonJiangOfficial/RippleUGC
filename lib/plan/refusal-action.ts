@@ -50,6 +50,27 @@ export interface PlanRefusalAction {
   readonly label: string;
 }
 
+/**
+ * The upgrade action, for a surface that already KNOWS its refusal is an
+ * entitlement one and has no server body to inspect.
+ *
+ * WHY IT IS EXPORTED. Three boosted upsells decide client-side, from
+ * `useCreditBalance` / the boost preview, that this plan cannot boost — there
+ * is no `{ error, upgradeRequired }` body for them to pass through
+ * `planRefusalAction`. Before this they hard-coded the SENTENCE ("Upgrade to
+ * Pro or Max") and shipped no link at all. Handing them the same object the
+ * function returns is what keeps a client-side refusal and a server-side one
+ * pointing at the same place with the same words; the alternative is three
+ * hand-typed hrefs that drift the first time `/pricing` moves.
+ *
+ * ⚠️ STILL PRESENTATION, NEVER ENTITLEMENT — see the module header. Rendering
+ * this grants nothing.
+ */
+export const PLAN_UPGRADE_ACTION: PlanRefusalAction = {
+  href: UPGRADE_HREF,
+  label: LABELS[UPGRADE_HREF],
+};
+
 function str(value: unknown): string | null {
   return typeof value === "string" && value.trim() ? value.trim() : null;
 }
@@ -90,7 +111,7 @@ export function planRefusalAction(body: unknown): PlanRefusalAction | null {
 
   const code = str(raw.code);
   if (raw.upgradeRequired === true || (code && code.startsWith("TRIAL_"))) {
-    return { href: UPGRADE_HREF, label: LABELS[UPGRADE_HREF] };
+    return PLAN_UPGRADE_ACTION;
   }
 
   return null;

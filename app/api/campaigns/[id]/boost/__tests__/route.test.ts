@@ -162,8 +162,50 @@ describe("POST — turning boosting on", () => {
     const res = await POST(req, params);
 
     expect(res.status).toBe(403);
+    const body = await res.json();
     // No credit numbers at all — a LITE creator must not be sent to a checkout.
-    expect(await res.json()).not.toHaveProperty("shortfallCredits");
+    expect(body).not.toHaveProperty("shortfallCredits");
+    // THE OTHER HALF OF THE DEAD END. The body used to be `{ error, reason }`
+    // only, so `planRefusalAction` returned null for it and even a correct
+    // PlanRefusalNotice rendered with no button. Fixing only the components
+    // would have left every refusal that arrives over the WIRE inert.
+    expect(body.upgradeRequired).toBe(true);
+  });
+
+  it("TRIAL_BOOST_CAP is an entitlement refusal and carries upgradeRequired", async () => {
+    boostCampaignMock.mockResolvedValue({
+      ok: false,
+      reason: "TRIAL_BOOST_CAP",
+      message: "trial cap",
+    });
+
+    const res = await POST(req, params);
+
+    expect(res.status).toBe(403);
+    expect(await res.json()).toMatchObject({ upgradeRequired: true });
+  });
+
+  it("INSUFFICIENT_CREDITS does NOT set upgradeRequired — credits, not a plan, unblock it", async () => {
+    boostCampaignMock.mockResolvedValue({
+      ok: false,
+      reason: "INSUFFICIENT_CREDITS",
+      message: "insufficient credits",
+      requiredCredits: 50,
+      balanceCredits: 10,
+      shortfallCredits: 40,
+    });
+
+    expect((await (await POST(req, params)).json()).upgradeRequired).toBeUndefined();
+  });
+
+  it("PARTNER_CALL_REQUIRED does NOT set upgradeRequired — a call unblocks it, not a plan", async () => {
+    boostCampaignMock.mockResolvedValue({
+      ok: false,
+      reason: "PARTNER_CALL_REQUIRED",
+      message: "book the call",
+    });
+
+    expect((await (await POST(req, params)).json()).upgradeRequired).toBeUndefined();
   });
 
   it("BILLING_UNAVAILABLE is 503 — the migration is not deployed, the request is fine", async () => {

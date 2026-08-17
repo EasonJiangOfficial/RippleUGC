@@ -36,10 +36,12 @@
  * toggle, AFTER creation) — the "free, unlimited" and ineligible-plan copy below
  * is deliberately the same wording as that panel's.
  */
+import Link from "next/link";
 import { Rocket, Zap } from "lucide-react";
 import type { Plan as PrismaPlan } from "@prisma/client";
 
 import { useCreditBalance } from "@/components/credits/use-credit-balance";
+import { PLAN_UPGRADE_ACTION } from "@/lib/plan/refusal-action";
 import {
   BOOSTED_BENEFIT_HEADLINE,
   BOOSTED_BENEFIT_POINTS,
@@ -213,14 +215,44 @@ export function FulfilmentChoice({
           )}
 
           {planKnown && !eligible && (
-            <p
-              className="text-xs text-[var(--color-warning)]"
-              data-testid="boosted-ineligible"
-            >
-              Your plan doesn&apos;t include boosted campaigns. Upgrade to Pro
-              or Max to have your accounts warmed up and your posts sent for
-              you.
-            </p>
+            <>
+              <p
+                className="text-xs text-[var(--color-warning)]"
+                data-testid="boosted-ineligible"
+              >
+                Your plan doesn&apos;t include boosted campaigns. Upgrade to Pro
+                or Max to have your accounts warmed up and your posts sent for
+                you.
+              </p>
+              {/* ⚠️ THE WAY OUT, AS A REAL LINK. This branch shipped the words
+                  "Upgrade to Pro or Max" with nothing to press — the file did
+                  not import `next/link` at all. It was the only correctly
+                  GREYED-OUT boosted control in the tree and it still never
+                  became actionable, which is the worst version of the bug: the
+                  creator is told exactly what would fix it and given no way to
+                  do it.
+
+                  Same shape as the batch composer's locked auto-edit block
+                  (components/posts/composer/BatchMaterialScreen.tsx) — reason
+                  on the page, link beneath it, same classes — rather than a
+                  fourth refusal pattern. The href and label come from the
+                  SHARED `PLAN_UPGRADE_ACTION`, so this screen can never
+                  disagree with the server's own refusals about where "upgrade"
+                  goes.
+
+                  No `stopPropagation` needed despite sitting inside the
+                  `<label>`: per HTML's label activation behaviour a click on an
+                  interactive-content descendant (an `<a href>`) does not
+                  activate the control, and in this branch the radio is
+                  `disabled` anyway. */}
+              <Link
+                href={PLAN_UPGRADE_ACTION.href}
+                data-testid="boosted-ineligible-upgrade"
+                className="mt-1.5 inline-block text-xs font-medium text-[var(--link)] hover:text-[var(--color-primary-hover)]"
+              >
+                {PLAN_UPGRADE_ACTION.label}
+              </Link>
+            </>
           )}
         </label>
         )}
