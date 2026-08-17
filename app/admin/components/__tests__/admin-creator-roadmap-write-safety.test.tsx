@@ -250,7 +250,7 @@ describe("the Material picker attaches a lesson without taking the editor down",
     await screen.findByTestId("creator-roadmap-row-campaign");
     fireEvent.click(screen.getByText("Set up your campaign"));
     expect(
-      await screen.findByText(/lesson library could not be loaded/i),
+      await screen.findByText(/library could not be loaded/i),
     ).toBeTruthy();
     expect(screen.getByRole("button", { name: /save roadmap/i })).toBeTruthy();
   });
@@ -260,6 +260,9 @@ describe("the Material picker attaches a lesson without taking the editor down",
     render(<AdminCreatorRoadmapTab />);
     await screen.findByTestId("creator-roadmap-row-campaign");
     fireEvent.click(screen.getByText("Connect your accounts"));
+    // Reusing library material is still here, but DEMOTED behind a disclosure:
+    // uploading straight onto the step is the primary action now.
+    fireEvent.click(await screen.findByRole("button", { name: /library instead/i }));
     const select = await screen.findByTestId("creator-roadmap-accounts-lessonId");
     fireEvent.change(select, { target: { value: "clx-lesson-1" } });
 

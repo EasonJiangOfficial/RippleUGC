@@ -40,9 +40,22 @@
  */
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { ChevronDown, ChevronUp, Route as RouteIcon, RotateCcw } from "lucide-react";
+import {
+  ChevronDown,
+  ChevronUp,
+  Link as LinkIcon,
+  Route as RouteIcon,
+  RotateCcw,
+  Trash2,
+} from "lucide-react";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
+import {
+  LessonAttachmentSlot,
+  type UploadProgress,
+} from "@/components/community/LessonAttachmentSlot";
+import { uploadLessonFile } from "@/lib/upload/lesson-upload";
+import { isUploadCancelled } from "@/lib/upload/multipart-upload";
 import {
   creatorRoadmapStepDefaults,
   defaultCreatorNavRules,
@@ -58,8 +71,8 @@ import {
   CREATOR_ROADMAP_DESCRIPTION_MAX,
   CREATOR_ROADMAP_TITLE_MAX,
   isSafeRoadmapHref,
-  parseCreatorRoadmapOverrides,
   isSafeRoadmapMediaUrl,
+  parseCreatorRoadmapOverrides,
   type CreatorRoadmapOverrides,
   type CreatorRoadmapStepOverride,
 } from "@/lib/creator/onboarding-roadmap-overrides";
@@ -79,6 +92,12 @@ const BTN_SECONDARY =
 const ICON_BTN =
   "inline-flex min-h-[44px] min-w-[44px] items-center justify-center text-themed-muted transition-colors duration-state ease-state hover:text-themed disabled:opacity-30 disabled:hover:text-themed-muted";
 
+/** One outbound link on a lesson — the `resources` JSON array's element shape. */
+interface LessonLink {
+  label: string;
+  url: string;
+}
+
 interface LessonOpt {
   id: string;
   title: string;
@@ -88,6 +107,12 @@ interface LessonOpt {
   summary: string;
   /** No video, PDF, text or attachments: nothing to show a creator. */
   isEmpty: boolean;
+  hasVideo: boolean;
+  hasPdf: boolean;
+  /** The lesson's written notes, so the step editor can edit them in place. */
+  textContent: string;
+  /** The lesson's own outbound links. PLURAL — `resources` is an array. */
+  links: LessonLink[];
 }
 
 interface RawLesson {
@@ -97,8 +122,21 @@ interface RawLesson {
   hasPdf?: boolean;
   hasText?: boolean;
   isEmpty?: boolean;
+  textContent?: string | null;
   resources?: unknown;
   orgResources?: { kind?: string }[];
+}
+
+/** The `resources` column is `Json` — take only well-formed {label,url} pairs. */
+function lessonLinks(raw: unknown): LessonLink[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.flatMap((r) => {
+    if (typeof r !== "object" || r === null) return [];
+    const { label, url } = r as { label?: unknown; url?: unknown };
+    if (typeof label !== "string" || typeof url !== "string") return [];
+    if (label.length === 0 || url.length === 0) return [];
+    return [{ label, url }];
+  });
 }
 
 function lessonSummary(l: RawLesson): string {
@@ -131,7 +169,7 @@ function StatusDot({ tone, children }: { tone: string; children: React.ReactNode
   );
 }
 
-type StepTextField = "title" | "description" | "href" | "mediaUrl";
+type StepTextField = "title" | "description" | "href";
 
 /** Immutably set one field of one step's override, or DELETE it when cleared. */
 function withStepField(
@@ -206,8 +244,26 @@ export default function AdminCreatorRoadmapTab() {
   const [saved, setSaved] = useState<CreatorRoadmapOverrides>({});
   const [draft, setDraft] = useState<CreatorRoadmapOverrides>({});
   const [expanded, setExpanded] = useState<CreatorOnboardingStepId | null>(null);
+  /** Lessons with content — what the "reuse existing material" picker offers. */
   const [lessons, setLessons] = useState<LessonOpt[]>([]);
+  /**
+   * EVERY lesson, empty ones included, keyed by id.
+   *
+   * The picker must not offer an empty lesson (a creator would see nothing),
+   * but a lesson this screen JUST created is empty for the moment between
+   * minting it and the first byte landing — and looking it up in the filtered
+   * list during that window renders "Material missing" over material that is
+   * uploading fine. Two collections, one fetch.
+   */
+  const [allLessons, setAllLessons] = useState<LessonOpt[]>([]);
   const [lessonsState, setLessonsState] = useState<"loading" | "ok" | "failed">("loading");
+  /**
+   * Bumped after any write to the library (upload, link, notes, removal) so the
+   * tree is re-read and every "what is on this step" readout stays true.
+   * Separate from `reloadNonce`, which also re-reads the override blob — that
+   * one would throw away the admin's unsaved copy edits.
+   */
+  const [libraryNonce, setLibraryNonce] = useState(0);
 
   useEffect(() => {
     let alive = true;
@@ -268,10 +324,15 @@ export default function AdminCreatorRoadmapTab() {
                 moduleTitle: m.title ?? "Module",
                 summary: lessonSummary(l),
                 isEmpty: l.isEmpty === true,
+                hasVideo: l.hasVideo === true,
+                hasPdf: l.hasPdf === true,
+                textContent: l.textContent ?? "",
+                links: lessonLinks(l.resources),
               });
             }
           }
         }
+        setAllLessons(flat);
         setLessons(flat.filter((l) => !l.isEmpty));
         setLessonsState("ok");
       } catch {
@@ -282,12 +343,15 @@ export default function AdminCreatorRoadmapTab() {
     return () => {
       alive = false;
     };
-  }, [reloadNonce]);
+  }, [reloadNonce, libraryNonce]);
 
+  /** Lookup for what a step is CARRYING — every lesson, empty ones included. */
   const lessonById = useMemo(
-    () => new Map(lessons.map((l) => [l.id, l])),
-    [lessons],
+    () => new Map(allLessons.map((l) => [l.id, l])),
+    [allLessons],
   );
+
+  const reloadLibrary = useCallback(() => setLibraryNonce((n) => n + 1), []);
 
   /**
    * The steps as a creator would see them ordered, with the draft's copy
@@ -552,8 +616,6 @@ export default function AdminCreatorRoadmapTab() {
           const hidden = override.hidden === true && toggleable;
           const optional = override.optional === true && toggleable;
           const hrefBad = override.href !== undefined && !isSafeRoadmapHref(override.href);
-          const mediaBad =
-            override.mediaUrl !== undefined && !isSafeRoadmapMediaUrl(override.mediaUrl);
           // What the row actually SHOWS. The move buttons name this and not the
           // code default, so a screen reader hears the same step the eye sees.
           const shown = override.title ?? step.title;
@@ -669,34 +731,24 @@ export default function AdminCreatorRoadmapTab() {
                       onChange={setField}
                       onReset={() => setDraft((d) => withStepField(d, step.id, "href", undefined))}
                     />
-                    <FieldRow
-                      label="Media"
+                    <StepMaterial
                       id={step.id}
-                      field="mediaUrl"
-                      value={override.mediaUrl ?? ""}
-                      codeDefault=""
-                      overridden={override.mediaUrl !== undefined}
-                      maxLength={512}
-                      error={
-                        mediaBad
-                          ? "Use a full http(s) link to a video, file, or page"
-                          : null
-                      }
-                      onChange={setField}
-                      onReset={() =>
-                        setDraft((d) => withStepField(d, step.id, "mediaUrl", undefined))
-                      }
-                    />
-
-                    <MaterialRow
-                      id={step.id}
+                      stepTitle={shown}
                       lessons={lessons}
-                      lessonById={lessonById}
+                      attached={
+                        override.lessonId ? lessonById.get(override.lessonId) : undefined
+                      }
+                      attachedId={override.lessonId}
                       state={lessonsState}
-                      value={override.lessonId}
+                      legacyMediaUrl={override.mediaUrl}
+                      onLibraryChanged={reloadLibrary}
                       onChange={(lessonId) => {
                         setSavedNote(false);
                         setDraft((d) => withStepField(d, step.id, "lessonId", lessonId));
+                      }}
+                      onClearLegacyMediaUrl={() => {
+                        setSavedNote(false);
+                        setDraft((d) => withStepField(d, step.id, "mediaUrl", undefined));
                       }}
                     />
 
@@ -845,34 +897,233 @@ export default function AdminCreatorRoadmapTab() {
   );
 }
 
-function MaterialRow({
+/**
+ * ═══ MATERIAL, UPLOADED RIGHT HERE ══════════════════════════════════════════
+ *
+ * Owner, 2026-08-16: *"for attaching media to roadmap items I should be able to
+ * just upload vids, pdfs, links, etc. it shouldn't just be attaching stuff in
+ * ripple resources"*.
+ *
+ * Everything a step can carry — a video, a PDF, links, notes — lives on ONE
+ * platform-org `Lesson`, which already holds all four at once. This block is
+ * the admin's view of that lesson, and it never says the word "lesson": the
+ * container is minted on demand by `POST /api/admin/creator-roadmap/material`
+ * the first time the admin attaches anything, and every write after that is the
+ * EXISTING course-lesson API (`uploadLessonFile`, `PATCH .../lessons/[id]`)
+ * carrying the admin platform-scope header. No second upload pipeline, no
+ * second storage path, no schema change.
+ *
+ * ═══ WHAT HAPPENS WHEN AN UPLOAD FAILS ══════════════════════════════════════
+ *
+ * The upload routes are lesson-scoped, so the lesson has to exist BEFORE the
+ * bytes move — there is no other available order. If the transfer then fails or
+ * is cancelled, that lesson is empty and attached to nothing, so it is DELETED
+ * and the step is left exactly as it was. A lesson that already existed is
+ * never deleted on a failure: it may hold other content, and it may be attached
+ * to another step.
+ *
+ * ═══ WHAT "REMOVE" MEANS, IN TWO PLACES ═════════════════════════════════════
+ *
+ *  · Removing the VIDEO / PDF / a LINK / the NOTES edits the lesson itself —
+ *    every step using it loses that piece, which is the honest meaning of
+ *    deleting shared content.
+ *  · "Remove material from this step" only DETACHES. The lesson survives in
+ *    Ripple's library, because it may well be attached to another step and
+ *    because an admin clearing one step should never silently destroy content.
+ *    Said out loud in the UI rather than left to be discovered.
+ */
+function StepMaterial({
   id,
+  stepTitle,
   lessons,
-  lessonById,
+  attached,
+  attachedId,
   state,
-  value,
+  legacyMediaUrl,
   onChange,
+  onClearLegacyMediaUrl,
+  onLibraryChanged,
 }: {
   id: CreatorOnboardingStepId;
+  /** What the admin sees this step called — the minted lesson's title. */
+  stepTitle: string;
+  /** Lessons that already have content, for the reuse picker. */
   lessons: LessonOpt[];
-  lessonById: Map<string, LessonOpt>;
+  attached: LessonOpt | undefined;
+  attachedId: string | undefined;
   state: "loading" | "ok" | "failed";
-  value: string | undefined;
+  /**
+   * A URL saved by the retired MEDIA paste box. See the removal note below —
+   * it can be removed here, but there is no way to add a new one.
+   */
+  legacyMediaUrl: string | undefined;
   onChange: (lessonId: string | undefined) => void;
+  onClearLegacyMediaUrl: () => void;
+  onLibraryChanged: () => void;
 }) {
-  const attached = value ? lessonById.get(value) : undefined;
-  const dangling = !!value && !attached;
+  const [videoUpload, setVideoUpload] = useState<UploadProgress>(null);
+  const [pdfUpload, setPdfUpload] = useState<UploadProgress>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [linkLabel, setLinkLabel] = useState("");
+  const [linkUrl, setLinkUrl] = useState("");
+  const [notes, setNotes] = useState(attached?.textContent ?? "");
+  const [showPicker, setShowPicker] = useState(false);
+
+  // Adopt the server's copy whenever the library is re-read, so a note saved in
+  // one place is not shadowed by a stale local draft.
+  useEffect(() => setNotes(attached?.textContent ?? ""), [attached?.textContent]);
+
+  const dangling = !!attachedId && !attached && state === "ok";
+  const links = attached?.links ?? [];
+
+  /**
+   * The lesson this step's material lives on, minting one if the step has none.
+   * `created` tells the caller whether a failure afterwards is safe to clean up.
+   */
+  async function ensureLesson(): Promise<{ lessonId: string; created: boolean }> {
+    if (attachedId) return { lessonId: attachedId, created: false };
+    const res = await fetch("/api/admin/creator-roadmap/material", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ title: stepTitle }),
+    });
+    if (!res.ok) {
+      const body = await res.json().catch(() => null);
+      throw new Error(
+        typeof body?.error === "string"
+          ? body.error
+          : `Could not create somewhere to put this (${res.status})`,
+      );
+    }
+    const body = await res.json();
+    if (typeof body?.lessonId !== "string") {
+      throw new Error("The server did not say where to put this");
+    }
+    return { lessonId: body.lessonId, created: true };
+  }
+
+  /** PATCH the backing lesson through the existing course API. */
+  async function patchLesson(lessonId: string, patch: Record<string, unknown>) {
+    const res = await fetch(`/api/community/courses/lessons/${lessonId}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json", ...adminPlatformScopeHeader() },
+      body: JSON.stringify(patch),
+    });
+    if (!res.ok) {
+      const body = await res.json().catch(() => null);
+      throw new Error(
+        typeof body?.error === "string" ? body.error : `The change was not saved (${res.status})`,
+      );
+    }
+  }
+
+  /** Best-effort cleanup of a lesson this block created and never filled. */
+  async function discardLesson(lessonId: string) {
+    await fetch(`/api/community/courses/lessons/${lessonId}`, {
+      method: "DELETE",
+      headers: adminPlatformScopeHeader(),
+    }).catch(() => undefined);
+  }
+
+  async function uploadFile(file: File, kind: "video" | "pdf") {
+    const setUpload = kind === "video" ? setVideoUpload : setPdfUpload;
+    const controller = new AbortController();
+    setUpload({ pct: 0, controller });
+    setError(null);
+    let minted: string | null = null;
+    // Set once the bytes are durably in storage. Tracked so a failure in the
+    // ATTACH below is reported as its own thing rather than folded into "the
+    // upload failed" — storage is already billed for that object.
+    let uploadedPath: string | null = null;
+    try {
+      const { lessonId, created } = await ensureLesson();
+      if (created) minted = lessonId;
+      const { path } = await uploadLessonFile(lessonId, file, kind, {
+        signal: controller.signal,
+        onProgress: (pct) => setUpload((s) => (s ? { ...s, pct } : s)),
+        onFinalizing: () => setUpload((s) => (s ? { ...s, pct: 100, finalizing: true } : s)),
+      });
+      uploadedPath = path;
+      await patchLesson(
+        lessonId,
+        kind === "video"
+          ? { videoPath: path, durationSec: await readDuration(file).catch(() => null) }
+          : { pdfPath: path },
+      );
+      minted = null; // it holds content now; never clean it up
+      onChange(lessonId);
+      onLibraryChanged();
+    } catch (e) {
+      // A cancel is the admin getting what they asked for, not a failure — but
+      // a lesson minted for it is still an empty stub, so it still goes.
+      if (!isUploadCancelled(e)) {
+        setError(
+          uploadedPath
+            ? `The file uploaded, but could not be attached: ${
+                e instanceof Error ? e.message : "unknown reason"
+              }. Do not re-upload yet - the file already exists in storage.`
+            : e instanceof Error
+              ? e.message
+              : "Upload failed (no error details available)",
+        );
+      }
+      if (minted) await discardLesson(minted);
+    } finally {
+      setUpload(null);
+    }
+  }
+
+  /** One guarded write against the backing lesson, minting it if needed. */
+  async function withLesson(
+    run: (lessonId: string) => Promise<void>,
+    failureMessage: string,
+  ) {
+    setBusy(true);
+    setError(null);
+    let minted: string | null = null;
+    try {
+      const { lessonId, created } = await ensureLesson();
+      if (created) minted = lessonId;
+      await run(lessonId);
+      minted = null;
+      onChange(lessonId);
+      onLibraryChanged();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : failureMessage);
+      if (minted) await discardLesson(minted);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function addLink() {
+    const label = linkLabel.trim();
+    const url = linkUrl.trim();
+    if (label.length === 0 || url.length === 0) return;
+    if (!isSafeRoadmapMediaUrl(url)) {
+      setError("Use a full http(s) link.");
+      return;
+    }
+    await withLesson(async (lessonId) => {
+      await patchLesson(lessonId, { resources: [...links, { label, url }] });
+      setLinkLabel("");
+      setLinkUrl("");
+    }, "Could not add the link");
+  }
 
   return (
-    <div>
+    <div className="border-t border-[var(--hairline)] pt-3">
       <div className="mb-1 flex items-center justify-between gap-2">
-        <span className={MICRO}>Material{value ? " · Attached" : ""}</span>
+        <span className={MICRO}>
+          Material{attached ? ` · ${attached.summary}` : attachedId ? " · Attached" : ""}
+        </span>
         <button
           type="button"
           className={`${ICON_BTN} -my-2`}
           aria-label="Remove the material from this step"
-          title="Remove the material from this step"
-          disabled={!value}
+          title="Remove the material from this step. It stays in Ripple's library."
+          disabled={!attachedId}
           onClick={() => onChange(undefined)}
         >
           <RotateCcw className="h-3.5 w-3.5" />
@@ -881,52 +1132,282 @@ function MaterialRow({
 
       {state === "failed" ? (
         <p className={HELP}>
-          Ripple&apos;s lesson library could not be loaded, so material cannot be changed
-          right now. Anything already attached is untouched and creators still see it.
+          Ripple&apos;s library could not be loaded, so material cannot be changed right
+          now. Anything already attached is untouched and creators still see it.
         </p>
       ) : state === "loading" ? (
-        <p className={HELP}>Loading Ripple&apos;s lesson library…</p>
+        <p className={HELP}>Loading what this step is carrying…</p>
       ) : (
-        <>
-          <select
-            data-testid={`creator-roadmap-${id}-lessonId`}
-            aria-label="Material for this step"
-            className={INPUT}
-            value={value ?? ""}
-            onChange={(e) => onChange(e.target.value === "" ? undefined : e.target.value)}
-          >
-            <option value="">No material</option>
-            {dangling && <option value={value}>Missing lesson ({value})</option>}
-            {lessons.map((l) => (
-              <option key={l.id} value={l.id}>
-                {l.courseTitle} · {l.moduleTitle} · {l.title} - {l.summary}
-              </option>
-            ))}
-          </select>
-          {dangling ? (
-            <p className="mt-1 text-body-sm text-[var(--color-danger)]">
-              This lesson is no longer in Ripple&apos;s library, so creators see nothing for
-              it. Pick another one, or remove it.
-            </p>
-          ) : attached ? (
-            <p className={`mt-1 ${HELP}`}>Creators see: {attached.summary}.</p>
-          ) : lessons.length === 0 ? (
-            <p className={`mt-1 ${HELP}`}>
-              Ripple&apos;s library has no lesson with anything in it yet. Add one in the
-              Editor Course tab - a lesson can hold a video, a PDF, notes, links and
-              library files at once, and all of it lands on the step.
-            </p>
-          ) : (
-            <p className={`mt-1 ${HELP}`}>
-              Optional. Attach a lesson and creators get its video, files and links right
-              on this step. It never changes when the step counts as done - that stays a
-              live check on their account.
+        <div className="space-y-3">
+          <p className={HELP}>
+            Upload a video, a PDF, links and notes straight onto this step. Creators see
+            all of it on the step itself. None of it changes when the step counts as done:
+            that stays a live check on their account.
+          </p>
+
+          {dangling && (
+            <p className="text-body-sm text-[var(--color-danger)]">
+              The material attached to this step is no longer in Ripple&apos;s library, so
+              creators see nothing for it. Upload something new, or remove it.
             </p>
           )}
-        </>
+
+          {error !== null && (
+            <p
+              role="alert"
+              className="border border-[var(--color-danger)] px-3 py-2 text-body-sm text-[var(--color-danger)]"
+            >
+              {error}
+            </p>
+          )}
+
+          {/* Video and PDF are independent slots, exactly as they are in the
+              course builder — same component, so progress and cancel behave
+              identically on both screens. */}
+          <div className="flex flex-wrap items-center gap-2">
+            <div data-testid={`creator-roadmap-${id}-video-slot`}>
+              <LessonAttachmentSlot
+                kind="video"
+                label="Video"
+                noun="video"
+                accept="video/*"
+                filled={attached?.hasVideo === true}
+                upload={videoUpload}
+                onPick={(f) => void uploadFile(f, "video")}
+                onRemove={() =>
+                  void withLesson(
+                    (lessonId) => patchLesson(lessonId, { videoPath: null, durationSec: null }),
+                    "Could not remove the video",
+                  )
+                }
+              />
+            </div>
+            <div data-testid={`creator-roadmap-${id}-pdf-slot`}>
+              <LessonAttachmentSlot
+                kind="pdf"
+                label="PDF"
+                noun="PDF"
+                accept="application/pdf"
+                filled={attached?.hasPdf === true}
+                upload={pdfUpload}
+                onPick={(f) => void uploadFile(f, "pdf")}
+                onRemove={() =>
+                  void withLesson(
+                    (lessonId) => patchLesson(lessonId, { pdfPath: null }),
+                    "Could not remove the PDF",
+                  )
+                }
+              />
+            </div>
+          </div>
+
+          {/* ── Links. PLURAL: `resources` is an array, and the owner said
+              "links". This is also the ONLY way to attach a URL now — see the
+              legacy row below for what happened to the MEDIA paste box. ── */}
+          <div>
+            <p className={`mb-1 ${MICRO}`}>Links</p>
+            {links.length > 0 && (
+              <ul className="mb-2 space-y-1">
+                {links.map((l, i) => (
+                  <li key={`${l.url}-${i}`} className="flex items-center gap-2">
+                    <LinkIcon className="h-3.5 w-3.5 shrink-0 text-themed-muted" aria-hidden="true" />
+                    <span className="min-w-0 flex-1 truncate text-body-sm text-themed">
+                      {l.label}
+                      <span className="ml-2 text-themed-dim">{l.url}</span>
+                    </span>
+                    <button
+                      type="button"
+                      className={`${ICON_BTN} -my-2 shrink-0`}
+                      aria-label={`Remove the link ${l.label}`}
+                      disabled={busy}
+                      onClick={() =>
+                        void withLesson(
+                          (lessonId) =>
+                            patchLesson(lessonId, {
+                              resources: links.filter((_, j) => j !== i),
+                            }),
+                          "Could not remove the link",
+                        )
+                      }
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+            <div className="flex flex-wrap items-center gap-2">
+              <input
+                data-testid={`creator-roadmap-${id}-link-label`}
+                aria-label="Link title"
+                placeholder="What it is"
+                className={`${INPUT} min-w-0 flex-1`}
+                maxLength={120}
+                value={linkLabel}
+                onChange={(e) => setLinkLabel(e.target.value)}
+              />
+              <input
+                data-testid={`creator-roadmap-${id}-link-url`}
+                aria-label="Link address"
+                placeholder="https://"
+                className={`${INPUT} min-w-0 flex-[2]`}
+                maxLength={2048}
+                value={linkUrl}
+                onChange={(e) => setLinkUrl(e.target.value)}
+              />
+              <button
+                type="button"
+                className={BTN_SECONDARY}
+                disabled={busy || linkLabel.trim() === "" || linkUrl.trim() === ""}
+                onClick={() => void addLink()}
+              >
+                Add link
+              </button>
+            </div>
+          </div>
+
+          {/* ⛔ THE RETIRED MEDIA PASTE BOX. A free-text "MEDIA" URL field sat
+              here beside the picker. With real upload AND a links list, keeping
+              it would leave THREE ways to put a URL on a step and no rule for
+              which one a creator sees first, so the input is gone. The stored
+              field is still parsed and still rendered to creators, so nothing
+              already saved silently disappears — and it can be removed here,
+              which is the one thing an admin would otherwise be unable to do to
+              a value they can no longer see a control for. */}
+          {legacyMediaUrl !== undefined && (
+            <div className="flex items-center gap-2">
+              <span className="min-w-0 flex-1 truncate text-body-sm text-themed-muted">
+                Older pasted link: {legacyMediaUrl}
+              </span>
+              <button
+                type="button"
+                className={`${ICON_BTN} -my-2 shrink-0`}
+                aria-label="Remove the older pasted link"
+                onClick={onClearLegacyMediaUrl}
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          )}
+
+          {/* ── Notes ─────────────────────────────────────────────────────── */}
+          <div>
+            <p className={`mb-1 ${MICRO}`}>Notes</p>
+            <textarea
+              data-testid={`creator-roadmap-${id}-notes`}
+              aria-label="Notes for this step"
+              className="glass-input w-full px-3 py-2 text-body-sm"
+              rows={3}
+              maxLength={100000}
+              placeholder="Anything a creator should read on this step…"
+              value={notes}
+              onChange={(e) => setNotes(e.target.value)}
+            />
+            {notes !== (attached?.textContent ?? "") && (
+              <button
+                type="button"
+                className={`${BTN_SECONDARY} mt-2`}
+                disabled={busy}
+                onClick={() =>
+                  void withLesson(
+                    (lessonId) =>
+                      patchLesson(lessonId, { textContent: notes.trim() || null }),
+                    "Could not save the notes",
+                  )
+                }
+              >
+                Save notes
+              </button>
+            )}
+          </div>
+
+          {/* ── Reusing material built elsewhere. DEMOTED, not deleted: it is
+              still the only way to put ONE piece of material on two steps. ── */}
+          <div>
+            <button
+              type="button"
+              className={`${MICRO} inline-flex items-center gap-1 hover:text-themed`}
+              onClick={() => setShowPicker((v) => !v)}
+            >
+              {showPicker ? (
+                <ChevronUp className="h-3 w-3" />
+              ) : (
+                <ChevronDown className="h-3 w-3" />
+              )}
+              Use material from Ripple&apos;s library instead
+            </button>
+            {showPicker && (
+              <div className="mt-2">
+                <select
+                  data-testid={`creator-roadmap-${id}-lessonId`}
+                  aria-label="Material for this step"
+                  className={INPUT}
+                  value={attachedId ?? ""}
+                  onChange={(e) => onChange(e.target.value === "" ? undefined : e.target.value)}
+                >
+                  <option value="">No material</option>
+                  {dangling && <option value={attachedId}>Missing material ({attachedId})</option>}
+                  {lessons.map((l) => (
+                    <option key={l.id} value={l.id}>
+                      {l.courseTitle} · {l.moduleTitle} · {l.title} - {l.summary}
+                    </option>
+                  ))}
+                </select>
+                <p className={`mt-1 ${HELP}`}>
+                  Points this step at material that already exists, so one video can serve
+                  several steps. Removing it from a step never deletes it.
+                </p>
+              </div>
+            )}
+          </div>
+        </div>
       )}
     </div>
   );
+}
+
+/** How long to wait for a video's metadata before giving up on its duration. */
+const DURATION_PROBE_TIMEOUT_MS = 5_000;
+
+/**
+ * A video file's duration, read in the browser. Best-effort: a null duration
+ * only costs the creator-side block its timestamp.
+ *
+ * ⚠️ IT MUST BE ABLE TO GIVE UP. This sits between "the bytes are in storage"
+ * and "the path is attached to the lesson", so a promise that never settles
+ * strands a finished upload unattached forever — no error, no progress, just a
+ * step that stays empty. A container that fires neither `loadedmetadata` nor
+ * `error` is not hypothetical: a codec the browser cannot demux does exactly
+ * that, and so does any environment without a real media stack. Hence the cap.
+ */
+function readDuration(file: File): Promise<number> {
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    const finish = (fn: () => void) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      fn();
+    };
+    const timer = setTimeout(
+      () => finish(() => reject(new Error("metadata timed out"))),
+      DURATION_PROBE_TIMEOUT_MS,
+    );
+    let el: HTMLVideoElement;
+    try {
+      el = document.createElement("video");
+      el.preload = "metadata";
+      el.onloadedmetadata = () =>
+        finish(() => {
+          URL.revokeObjectURL(el.src);
+          resolve(Math.round(el.duration));
+        });
+      el.onerror = () => finish(() => reject(new Error("metadata")));
+      el.src = URL.createObjectURL(file);
+    } catch (e) {
+      finish(() => reject(e instanceof Error ? e : new Error("metadata")));
+    }
+  });
 }
 
 /**
