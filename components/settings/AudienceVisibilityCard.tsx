@@ -35,7 +35,7 @@ export function AudienceVisibilityCard({
   return (
     <Card className="p-4" data-testid="audience-visibility-card">
       <div className="mb-3 flex items-center gap-2.5 border-b border-themed pb-3">
-        <Eye className="h-5 w-5 text-blue-500 dark:text-blue-400" />
+        <Eye className="h-5 w-5 text-[var(--color-primary)]" />
         <h2 className="text-base font-semibold text-themed">What people see</h2>
         {disabled && <OwnerOnlyBadge className="ml-auto" />}
       </div>

@@ -293,7 +293,7 @@ export function SidebarItemsSettingsCard({
           <div>
             <h3 className="text-sm font-semibold text-themed">Dashboard</h3>
             <p className="mt-0.5 text-xs text-themed-dim">
-              Cards on the creator/org dashboard page — not the sidebar.
+              Cards on the creator/org dashboard page, not the sidebar.
             </p>
           </div>
           <div
@@ -362,7 +362,7 @@ export function SidebarItemsSettingsCard({
   return (
     <Card className="p-4">
       <div className="mb-3 flex items-center gap-2.5 border-b border-themed pb-3">
-        <PanelLeft className="h-5 w-5 text-blue-500 dark:text-blue-400" />
+        <PanelLeft className="h-5 w-5 text-[var(--color-primary)]" />
         <h2 className="text-base font-semibold text-themed">Sidebar Items</h2>
         {disabled && <OwnerOnlyBadge className="ml-auto" />}
       </div>

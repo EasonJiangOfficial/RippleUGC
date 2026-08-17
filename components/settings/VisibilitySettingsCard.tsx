@@ -94,7 +94,7 @@ export function VisibilitySettingsCard({
   return (
     <Card className="p-4">
       <div className="mb-3 flex items-center gap-2.5 border-b border-themed pb-3">
-        <Eye className="h-5 w-5 text-blue-500 dark:text-blue-400" />
+        <Eye className="h-5 w-5 text-[var(--color-primary)]" />
         <h2 className="text-base font-semibold text-themed">Visibility</h2>
         {disabled && <OwnerOnlyBadge className="ml-auto" />}
       </div>
@@ -113,7 +113,7 @@ export function VisibilitySettingsCard({
           className="min-h-11 min-w-0 rounded-lg border border-themed px-2.5 py-1.5 !mx-0"
           testId="show-dashboard-alerts-toggle"
           label="Show alerts on dashboard"
-          description="The team-alerts strip at the top of your dashboard. Turning this off only hides the strip — alerts still record and the full Alerts page is unaffected."
+          description="The team-alerts strip at the top of your dashboard. Turning this off only hides the strip. Alerts still record and the full Alerts page is unaffected."
         />
         <Toggle
           checked={showNotificationBell}

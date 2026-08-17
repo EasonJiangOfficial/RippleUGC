@@ -130,7 +130,7 @@ export function FeaturesSettingsCard({
   return (
     <Card className="p-4">
       <div className="mb-3 flex items-center gap-2.5 border-b border-themed pb-3">
-        <Sparkles className="h-5 w-5 text-blue-500 dark:text-blue-400" />
+        <Sparkles className="h-5 w-5 text-[var(--color-primary)]" />
         <h2 className="text-base font-semibold text-themed">Features</h2>
         {disabled && <OwnerOnlyBadge className="ml-auto" />}
       </div>
@@ -149,7 +149,7 @@ export function FeaturesSettingsCard({
           className="min-h-11 min-w-0 rounded-lg border border-themed px-2.5 py-1.5 !mx-0"
           testId="roadmap-enabled-toggle"
           label="Roadmap"
-          description="Turning this off removes Roadmap from the nav bar and takes it out of effect for your creators — no new step completions notify your team, and the roadmap pages become unavailable. Re-enabling instantly restores everything; nothing is deleted."
+          description="Turning this off removes Roadmap from the nav bar and takes it out of effect for your creators. No new step completions notify your team, and the roadmap pages become unavailable. Re-enabling instantly restores everything; nothing is deleted."
         />
         <Toggle
           checked={alertsEnabled}
@@ -160,7 +160,7 @@ export function FeaturesSettingsCard({
           className="min-h-11 min-w-0 rounded-lg border border-themed px-2.5 py-1.5 !mx-0"
           testId="alerts-enabled-toggle"
           label="Alerts"
-          description="Turning this off removes Alerts from the nav bar and takes it out of effect — the nightly trend evaluation stops generating alerts for your org, digest emails and Discord pings stop, and the Alerts page shows as disabled. Existing alerts are preserved; re-enabling restores the feed."
+          description="Turning this off removes Alerts from the nav bar and takes it out of effect. The nightly trend evaluation stops generating alerts for your org, digest emails and Discord pings stop, and the Alerts page shows as disabled. Existing alerts are preserved; re-enabling restores the feed."
         />
         {/* ORG-WIDE To-Dos + Weekly Goals master toggle (owner, 2026-08-09:
             "by default it should be on, you should be able to disable it for
@@ -177,7 +177,7 @@ export function FeaturesSettingsCard({
           className="min-h-11 min-w-0 rounded-lg border border-themed px-2.5 py-1.5 !mx-0"
           testId="todos-weekly-goals-enabled-toggle"
           label="To-dos & Weekly goals"
-          description="On by default. Turning this off removes the To-dos and Weekly goals tabs for EVERYONE — your own creator-detail pages as well as your members' community view and sidebar — and takes them out of effect: assigned to-dos and goals stop reaching members, the daily reminder emails stop, and every to-do/weekly-goal route for this org stops answering. Members keep their OWN personal to-dos and goals, which are not yours to remove. Nothing is deleted; re-enabling instantly restores everything."
+          description="On by default. Turning this off removes the To-dos and Weekly goals tabs for EVERYONE (your own creator-detail pages as well as your members' community view and sidebar) and takes them out of effect: assigned to-dos and goals stop reaching members, the daily reminder emails stop, and every to-do/weekly-goal route for this org stops answering. Members keep their OWN personal to-dos and goals, which are not yours to remove. Nothing is deleted; re-enabling instantly restores everything."
         />
         {/* COMMUNITY-only — the brand mount passes showOpportunities=false so
             this toggle (and its opportunitiesEnabled field) never appear on the
@@ -192,7 +192,7 @@ export function FeaturesSettingsCard({
             className="min-h-11 min-w-0 rounded-lg border border-themed px-2.5 py-1.5 !mx-0"
             testId="opportunities-enabled-toggle"
             label="Opportunities"
-            description="Turning this off removes Opportunities from your nav bar and takes it out of effect — your creators can no longer browse or apply to opportunities, member referrals stop, and the board pages become unavailable. Existing posts and applications are preserved; re-enabling instantly restores everything."
+            description="Turning this off removes Opportunities from your nav bar and takes it out of effect. Your creators can no longer browse or apply to opportunities, member referrals stop, and the board pages become unavailable. Existing posts and applications are preserved; re-enabling instantly restores everything."
           />
         )}
         </div>

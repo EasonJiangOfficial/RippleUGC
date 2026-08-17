@@ -248,6 +248,7 @@ export const IMPERSONATION_ROUTE_CLASSES: Readonly<
   "app/api/brand/payments/[id]/payout/paypal/route.ts": "mutation-only (middleware-blocked)", // no GET handler; middleware 403s all non-GET /api/* under a view-as cookie
   "app/api/brand/payments/[id]/payout/wise/route.ts": "mutation-only (middleware-blocked)", // no GET handler; middleware 403s all non-GET /api/* under a view-as cookie
   "app/api/brand/payments/[id]/route.ts": "mutation-only (middleware-blocked)", // no GET handler; middleware 403s all non-GET /api/* under a view-as cookie
+  "app/api/brand/payments/[id]/remind/route.ts": "mutation-only (middleware-blocked)", // no GET handler; middleware 403s all non-GET /api/* under a view-as cookie
   "app/api/brand/payments/route.ts": "exempt: brand-portal real session (requireBrandSession; not view-as acting-user)", // GET does not call resolveActingUserId -> serves the session user's own data; cannot widen to the impersonated creator
   "app/api/brand/payout-method/route.ts": "exempt: brand-portal real session (requireBrandSession; not view-as acting-user)", // GET does not call resolveActingUserId -> serves the session user's own data; cannot widen to the impersonated creator
   "app/api/brand/members/[creatorId]/payout-rail/route.ts": "exempt: brand-portal real session (requireBrandSession; not view-as acting-user)", // PATCH only (mutation — blocked outright by the middleware impersonation write-wall); OWNER-only + act-as guarded; writes the SESSION brand's own membership row
