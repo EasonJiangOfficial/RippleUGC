@@ -272,12 +272,12 @@ export function LiveLogStream({
       <div
         ref={containerRef}
         onScroll={onScroll}
-        className="max-h-80 overflow-y-auto rounded-lg border border-themed bg-black/85 p-3 font-mono text-[11px] leading-relaxed text-themed-muted"
+        className="max-h-80 overflow-y-auto rounded-lg border border-themed bg-[var(--loud)]/85 p-3 font-mono text-[11px] leading-relaxed text-themed-muted"
         role="log"
         aria-live="polite"
       >
         {rows.length === 0 && (
-          <p className="text-zinc-500">Waiting for build output…</p>
+          <p className="text-themed-muted">Waiting for build output…</p>
         )}
         {rows.map((r, i) => {
           const isLatest = i === rows.length - 1;
@@ -292,7 +292,7 @@ export function LiveLogStream({
                 </span>
               ) : (
                 <>
-                  <span className="mr-2 text-zinc-500">
+                  <span className="mr-2 text-themed-muted">
                     {formatTime(r.timestamp)}
                   </span>
                   <span className={`mr-2 ${levelTagClass(r.level)}`}>
@@ -335,11 +335,11 @@ function levelTagClass(level: string): string {
     case "INFO":
       return "text-[var(--color-success)] font-semibold";
     case "STDERR":
-      return "text-rose-400";
+      return "text-[var(--color-danger)]";
     case "STDOUT":
-      return "text-zinc-500";
+      return "text-themed-muted";
     default:
-      return "text-zinc-500";
+      return "text-themed-muted";
   }
 }
 

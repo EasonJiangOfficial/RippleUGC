@@ -150,19 +150,19 @@ const SEVERITY_META: Record<
     label: "Critical",
     icon: AlertOctagon,
     tone: "text-[var(--accent-fill-label)] bg-[var(--danger-fill)] dark:bg-[var(--danger-fill)]",
-    ringTone: "ring-red-500/40",
+    ringTone: "ring-[color-mix(in_srgb,var(--color-danger)_40%,transparent)]",
   },
   ERROR: {
     label: "Error",
     icon: AlertCircle,
     tone: "text-[var(--color-danger)] bg-[color-mix(in_srgb,var(--color-danger)_10%,transparent)]",
-    ringTone: "ring-red-500/20",
+    ringTone: "ring-[color-mix(in_srgb,var(--color-danger)_20%,transparent)]",
   },
   WARN: {
     label: "Warn",
     icon: AlertTriangle,
     tone: "text-[var(--color-warning)] bg-[color-mix(in_srgb,var(--color-warning)_10%,transparent)]",
-    ringTone: "ring-amber-500/20",
+    ringTone: "ring-[color-mix(in_srgb,var(--color-warning)_20%,transparent)]",
   },
   INFO: {
     label: "Info",
@@ -821,7 +821,7 @@ function AlertRowCard({
               <ChevronRight className="h-3 w-3" />
               context
             </summary>
-            <pre className="text-[10px] text-themed font-mono whitespace-pre-wrap break-all max-h-64 overflow-y-auto bg-black/5 dark:bg-black/5 dark:bg-white/5 rounded p-2 mt-1">
+            <pre className="text-[10px] text-themed font-mono whitespace-pre-wrap break-all max-h-64 overflow-y-auto bg-[var(--loud)]/5 dark:bg-[var(--loud)]/5 rounded p-2 mt-1">
               {JSON.stringify(r.context, null, 2)}
             </pre>
           </details>

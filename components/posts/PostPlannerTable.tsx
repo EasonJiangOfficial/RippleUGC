@@ -2111,7 +2111,7 @@ export function PostPlannerTable({
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Search posts…"
             aria-label="Search posts or brands"
-            className="w-full pl-9 pr-3 py-2 rounded-xl bg-black/5 dark:bg-black/5 dark:bg-white/5 border border-themed text-sm text-themed placeholder:text-themed-dim focus:outline-none focus:ring-2 focus:ring-[var(--focus)]/40 transition-all"
+            className="w-full pl-9 pr-3 py-2 rounded-xl bg-[var(--loud)]/5 dark:bg-[var(--loud)]/5 border border-themed text-sm text-themed placeholder:text-themed-dim focus:outline-none focus:ring-2 focus:ring-[var(--focus)]/40 transition-all"
           />
         </div>
         {/* ── Group & sort & view: ONE compact custom menu, not two native
@@ -2338,7 +2338,7 @@ function PhaseSection({
       <button
         type="button"
         onClick={onToggle}
-        className="group w-full flex items-center gap-2 py-2 hover:bg-black/[0.02] dark:hover:bg-white/[0.02] rounded-lg px-1 -mx-1 transition-colors"
+        className="group w-full flex items-center gap-2 py-2 hover:bg-[var(--loud)]/[0.02] rounded-lg px-1 -mx-1 transition-colors"
         aria-expanded={expanded}
         aria-controls={`phase-content-${phase}`}
         id={`phase-${phase}`}
@@ -2358,7 +2358,7 @@ function PhaseSection({
         <span className="text-xs text-themed-dim">
           {totalPosts} {totalPosts === 1 ? "post" : "posts"}
         </span>
-        <div className="flex-1 h-px bg-black/5 dark:bg-black/5 dark:bg-white/5 ml-2" />
+        <div className="flex-1 h-px bg-[var(--loud)]/5 dark:bg-[var(--loud)]/5 ml-2" />
       </button>
 
       <AnimatePresence initial={false}>
@@ -2414,7 +2414,7 @@ function DateSection({
       <button
         type="button"
         onClick={onToggle}
-        className="group w-full flex items-center gap-2 py-2 px-1 -mx-1 rounded-lg hover:bg-black/[0.02] dark:hover:bg-white/[0.02] transition-colors"
+        className="group w-full flex items-center gap-2 py-2 px-1 -mx-1 rounded-lg hover:bg-[var(--loud)]/[0.02] transition-colors"
         aria-expanded={expanded}
         aria-controls={`date-section-content-${section.key}`}
         id={`date-section-${section.key}`}
@@ -2432,7 +2432,7 @@ function DateSection({
         <span className="text-[11px] tabular-nums text-themed-dim">
           {section.totalPosts}
         </span>
-        <div className="flex-1 h-px bg-black/5 dark:bg-black/10 dark:bg-white/10 ml-1" />
+        <div className="flex-1 h-px bg-[var(--loud)]/5 ml-1" />
         {!expanded && (
           <span className="text-[11px] font-medium text-themed-dim group-hover:text-themed-muted">
             Expand
@@ -2469,7 +2469,7 @@ function DateSection({
 
 function DragGhost({ title }: { title: string }) {
   return (
-    <div className="px-3 py-3 rounded-xl bg-white dark:bg-white/[0.08] border border-themed shadow-2xl scale-[1.02] opacity-90 max-w-md">
+    <div className="px-3 py-3 rounded-xl bg-[var(--surface)]  border border-themed shadow-2xl scale-[1.02] opacity-90 max-w-md">
       <div className="flex items-center gap-2 text-themed text-sm font-medium truncate">
         <GripVertical className="w-3.5 h-3.5 text-themed-dim shrink-0" />
         <span className="truncate">{title}</span>
@@ -2524,7 +2524,7 @@ function DeleteConfirmDialog({
           <button
             type="button"
             onClick={onCancel}
-            className="px-3 py-1.5 text-xs rounded-md bg-black/5 dark:bg-black/10 dark:bg-white/10 text-themed-muted hover:bg-black/10 dark:hover:bg-white/15 transition-colors"
+            className="px-3 py-1.5 text-xs rounded-md bg-[var(--loud)]/5 text-themed-muted hover:bg-[var(--loud)]/10 transition-colors"
           >
             Cancel
           </button>
@@ -2532,7 +2532,7 @@ function DeleteConfirmDialog({
             type="button"
             onClick={onConfirm}
             autoFocus
-            className="px-3 py-1.5 text-xs rounded-md bg-[var(--danger-fill)] text-[var(--accent-fill-label)] hover:bg-red-700 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-red-600/60"
+            className="px-3 py-1.5 text-xs rounded-md bg-[var(--danger-fill)] text-[var(--accent-fill-label)] hover:bg-[var(--danger-fill)] transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-danger)]/60"
           >
             Delete
           </button>
@@ -2597,7 +2597,7 @@ function BrandTable({
         type="button"
         onClick={onToggle}
         aria-expanded={expanded}
-        className="group flex items-center gap-2 mb-1.5 hover:bg-black/[0.02] dark:hover:bg-white/[0.02] rounded-md px-1 -mx-1 py-0.5 transition-colors"
+        className="group flex items-center gap-2 mb-1.5 hover:bg-[var(--loud)]/[0.02] rounded-md px-1 -mx-1 py-0.5 transition-colors"
       >
         <motion.span
           animate={{ rotate: expanded ? 90 : 0 }}
@@ -2897,8 +2897,8 @@ function Row({
       {...rowDragProps}
       className={`group relative grid grid-cols-[44px_minmax(0,1fr)_auto] gap-x-3 gap-y-2 sm:grid-cols-[44px_minmax(0,3fr)_minmax(110px,1fr)_minmax(130px,165px)] sm:gap-3 px-3 py-3 text-xs items-center rounded-xl transition-all ${
         isPlaceholder
-          ? "border border-dashed border-themed/60 bg-transparent hover:bg-black/[0.02] dark:hover:bg-white/[0.04] opacity-70 hover:opacity-100 cursor-pointer"
-          : `border border-themed bg-white dark:bg-white/[0.04] hover:shadow-md hover:bg-black/[0.02] dark:hover:bg-white/[0.07] hover:border-themed ${dragEnabled ? "cursor-grab active:cursor-grabbing" : "cursor-pointer"}`
+          ? "border border-dashed border-themed/60 bg-transparent hover:bg-[var(--loud)]/[0.02] opacity-70 hover:opacity-100 cursor-pointer"
+          : `border border-themed bg-[var(--surface)]  hover:shadow-md hover:bg-[var(--loud)]/[0.02]  hover:border-themed ${dragEnabled ? "cursor-grab active:cursor-grabbing" : "cursor-pointer"}`
       } ${isDragging ? "shadow-2xl" : ""}`}
       style={{ borderLeft: `3px ${isPlaceholder ? "dashed" : "solid"} ${brandColor}` }}
     >
@@ -2933,12 +2933,12 @@ function Row({
             // user activates the icon with Enter / Space.
             if (e.key === "Enter" || e.key === " ") e.stopPropagation();
           }}
-          className="absolute top-1.5 right-1.5 p-1 rounded-md text-themed-dim opacity-0 group-hover:opacity-100 focus-visible:opacity-100 hover:bg-[color-mix(in_srgb,var(--color-danger)_10%,transparent)] hover:text-[var(--color-danger)] dark:hover:text-[var(--color-danger)] focus:outline-none focus-visible:ring-2 focus-visible:ring-red-600/60 transition-opacity"
+          className="absolute top-1.5 right-1.5 p-1 rounded-md text-themed-dim opacity-0 group-hover:opacity-100 focus-visible:opacity-100 hover:bg-[color-mix(in_srgb,var(--color-danger)_10%,transparent)] hover:text-[var(--color-danger)] dark:hover:text-[var(--color-danger)] focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-danger)]/60 transition-opacity"
         >
           <X className="w-3.5 h-3.5" />
         </button>
       )}
-      <div className="row-span-2 sm:row-span-1 w-11 h-11 rounded-lg overflow-hidden bg-black/5 dark:bg-black/10 dark:bg-white/10 flex items-center justify-center shrink-0">
+      <div className="row-span-2 sm:row-span-1 w-11 h-11 rounded-lg overflow-hidden bg-[var(--loud)]/5 flex items-center justify-center shrink-0">
         {post.video?.id ? (
           // Uses the stored JPEG when present; otherwise lazily captures the
           // first frame from the video stream and caches it server-side.
@@ -2960,7 +2960,7 @@ function Row({
             e.stopPropagation();
             onClick();
           }}
-          className={`text-left w-full truncate focus:outline-none focus-visible:underline focus-visible:decoration-blue-500 ${
+          className={`text-left w-full truncate focus:outline-none focus-visible:underline focus-visible:decoration-[var(--link)] ${
             isPlaceholder ? "text-themed-dim italic" : "text-themed font-medium"
           }`}
         >
@@ -2999,7 +2999,7 @@ function Row({
         )}
         {formatContext && (
           <span
-            className="mt-0.5 inline-flex items-center gap-1 text-[10px] font-medium text-blue-800 dark:text-[var(--loud-link)]"
+            className="mt-0.5 inline-flex items-center gap-1 text-[10px] font-medium text-[var(--link)] dark:text-[var(--loud-link)]"
             title={formatContext.whyThisWorks ?? undefined}
             data-testid="format-context-marker"
           >
@@ -3144,7 +3144,7 @@ function Row({
                 {scheduledLabel}
               </span>
             }
-            className="group/date -mx-1 -my-0.5 inline-flex max-w-full items-center rounded-lg px-1 py-0.5 text-themed-muted tabular-nums underline decoration-themed/40 underline-offset-2 transition-colors cursor-pointer hover:bg-black/[0.05] hover:text-themed hover:decoration-current focus-visible:bg-black/[0.05] focus-visible:text-themed dark:hover:bg-white/[0.07] dark:focus-visible:bg-white/[0.07] focus:outline-none focus-visible:ring-2 focus-visible:ring-[color-mix(in_srgb,var(--focus)_60%,transparent)]"
+            className="group/date -mx-1 -my-0.5 inline-flex max-w-full items-center rounded-lg px-1 py-0.5 text-themed-muted tabular-nums underline decoration-themed/40 underline-offset-2 transition-colors cursor-pointer hover:bg-[var(--loud)]/[0.05] hover:text-themed hover:decoration-current focus-visible:bg-[var(--loud)]/[0.05] focus-visible:text-themed  focus:outline-none focus-visible:ring-2 focus-visible:ring-[color-mix(in_srgb,var(--focus)_60%,transparent)]"
           />
         ) : (
           /* Not reschedulable through PATCH /api/posts/[id] (published,

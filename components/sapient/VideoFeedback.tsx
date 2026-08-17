@@ -297,7 +297,7 @@ function InputPanel(props: {
           </div>
         )}
         {props.tab === "upload" && (
-          <label className="flex cursor-pointer flex-col items-center justify-center rounded-xl border border-dashed border-[var(--input-border)] py-12 text-center hover:border-blue-400">
+          <label className="flex cursor-pointer flex-col items-center justify-center rounded-xl border border-dashed border-[var(--input-border)] py-12 text-center hover:border-[var(--link)]">
             <Upload className="h-7 w-7 text-[var(--glass-text-dim)]" />
             <span className="mt-3 text-sm font-medium text-[var(--foreground)]">Drop a video or click to upload</span>
             <span className="mt-1 text-xs text-[var(--glass-text-dim)]">MP4 / MOV — we generate a private link and scan it.</span>
@@ -314,10 +314,10 @@ function InputPanel(props: {
               <div className="grid max-h-[58vh] grid-cols-3 gap-2 overflow-y-auto pr-1 sm:grid-cols-4 lg:grid-cols-5">
                 {props.myVideos.map((v) => (
                   <button key={v.id} onClick={() => props.onPickVideo(v)}
-                    className="group relative overflow-hidden rounded-lg border border-[var(--input-border)] bg-[var(--surface-secondary)] text-left transition-colors hover:border-blue-400">
+                    className="group relative overflow-hidden rounded-lg border border-[var(--input-border)] bg-[var(--surface-secondary)] text-left transition-colors hover:border-[var(--link)]">
                     <MyVideoThumb thumbnailUrl={v.thumbnailUrl} />
                     <div className="absolute left-1 top-1 flex gap-0.5">
-                      {v.platforms.map((p) => (<span key={p} className="rounded bg-black/65 px-1 py-0.5 text-[9px] font-semibold uppercase tracking-wide text-[var(--accent-fill-label)] backdrop-blur-sm">{platformAbbrev(p)}</span>))}
+                      {v.platforms.map((p) => (<span key={p} className="rounded bg-[var(--loud)]/65 px-1 py-0.5 text-[9px] font-semibold uppercase tracking-wide text-[var(--accent-fill-label)] backdrop-blur-sm">{platformAbbrev(p)}</span>))}
                     </div>
                     <div className="p-1.5">
                       <p className="truncate text-[10px] text-[var(--glass-text-muted)]">{v.caption ?? v.platforms.join(" · ")}</p>

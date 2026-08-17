@@ -249,7 +249,7 @@ export default function ReconcilePage() {
                   className={[
                     "shrink-0 w-6 h-6 rounded-md border-2 flex items-center justify-center",
                     selected
-                      ? "bg-[var(--accent-fill)] border-blue-600"
+                      ? "bg-[var(--accent-fill)] border-[var(--link)]"
                       : "border-themed",
                   ].join(" ")}
                 >

@@ -1755,7 +1755,7 @@ export default function BrandCreatorPaymentsPage() {
             {/* Pay Cycle */}
             <GlassCard className="p-4">
               <div className="flex items-center gap-2 mb-4 pb-3 border-b border-themed">
-                <Calendar className="h-4 w-4 text-[var(--link)] dark:text-pink-400" />
+                <Calendar className="h-4 w-4 text-[var(--link)] dark:text-[var(--loud-link)]" />
                 <h2 className="text-base font-semibold text-themed">Pay Cycle</h2>
               </div>
               <div className="space-y-3">
@@ -2165,7 +2165,7 @@ export default function BrandCreatorPaymentsPage() {
                                 : cycle.maturitySettlement.status === "READY"
                                   ? "bg-[var(--color-success)]/5"
                                   : cycle.maturityAccrual
-                                    ? "bg-violet-500/[0.06] dark:bg-violet-400/[0.05]"
+                                    ? "bg-[color-mix(in_srgb,var(--link)_6%,transparent)]"
                                     : ""
                             }`}
                           >
@@ -2351,7 +2351,7 @@ export default function BrandCreatorPaymentsPage() {
                                 palette, and it names the action rather than just
                                 reporting a number. */}
                             {cycle.maturitySettlement.failedCents > 0 && (
-                              <div className="w-full mt-1 rounded-lg border border-[color-mix(in_srgb,var(--color-danger)_30%,transparent)] dark:border-red-400/25 bg-[var(--danger-fill)]/[0.07] dark:bg-red-400/[0.06] px-3.5 py-3">
+                              <div className="w-full mt-1 rounded-lg border border-[color-mix(in_srgb,var(--color-danger)_30%,transparent)] dark:border-[color-mix(in_srgb,var(--color-danger)_25%,transparent)] bg-[var(--danger-fill)]/[0.07] dark:bg-[var(--color-danger)]/[0.06] px-3.5 py-3">
                                 <div className="flex items-start gap-2">
                                   <AlertOctagon className="w-4 h-4 text-[var(--color-danger)] shrink-0 mt-0.5" />
                                   <div className="min-w-0 flex-1">
@@ -2380,11 +2380,11 @@ export default function BrandCreatorPaymentsPage() {
                                 delta — maturityAccrual is omitted server-side otherwise. */}
                             {cycle.maturityAccrual &&
                               cycle.maturityAccrual.totalDeltaCents > 0 && (
-                                <div className="w-full mt-1 rounded-lg border border-violet-500/25 dark:border-violet-400/20 bg-violet-500/[0.07] dark:bg-violet-400/[0.06] px-3.5 py-3">
+                                <div className="w-full mt-1 rounded-lg border border-[color-mix(in_srgb,var(--link)_25%,transparent)] bg-[color-mix(in_srgb,var(--link)_7%,transparent)] px-3.5 py-3">
                                   <div className="flex items-start gap-2">
                                     <TrendingUp className="w-4 h-4 text-[var(--link)] shrink-0 mt-0.5" />
                                     <div className="min-w-0 flex-1">
-                                      <p className="text-xs font-semibold text-violet-700 dark:text-violet-300">
+                                      <p className="text-xs font-semibold text-[var(--link)]">
                                         Still earning:{" "}
                                         {fmtMoneyShort(
                                           cycle.maturityAccrual.totalDeltaCents / 100,
@@ -2424,7 +2424,7 @@ export default function BrandCreatorPaymentsPage() {
                                             <span className="text-themed-muted truncate pr-2">
                                               {e.name ?? "Creator"}
                                             </span>
-                                            <span className="font-medium text-violet-600 dark:text-violet-300 shrink-0">
+                                            <span className="font-medium text-[var(--link)] shrink-0">
                                               +{fmtMoneyShort(e.deltaCents / 100)}
                                             </span>
                                           </li>
@@ -2624,7 +2624,7 @@ export default function BrandCreatorPaymentsPage() {
                             key={`${row.rowKind}-${row.id}`}
                             className={`border-b border-themed last:border-0 transition-colors ${
                               isMaturity
-                                ? "bg-violet-500/[0.05] dark:bg-violet-400/[0.04] hover:bg-violet-500/[0.09] dark:hover:bg-violet-400/[0.07]"
+                                ? "bg-[color-mix(in_srgb,var(--link)_5%,transparent)] hover:bg-[color-mix(in_srgb,var(--link)_9%,transparent)]"
                                 : "hover:bg-[var(--surface-hover)]"
                             }`}
                           >
@@ -2649,13 +2649,13 @@ export default function BrandCreatorPaymentsPage() {
                               {isMaturity && (
                                 <Badge
                                   variant="glass"
-                                  className="ml-2 align-middle text-[10px] uppercase tracking-wide border-violet-400/40 text-violet-600 dark:text-violet-300"
+                                  className="ml-2 align-middle text-[10px] uppercase tracking-wide border-[color-mix(in_srgb,var(--link)_40%,transparent)] text-[var(--link)]"
                                 >
                                   Maturity
                                 </Badge>
                               )}
                               {isMaturity && row.originCycle && (
-                                <p className="mt-0.5 flex items-center gap-1 text-[11px] text-violet-600/90 dark:text-violet-300/90">
+                                <p className="mt-0.5 flex items-center gap-1 text-[11px] text-[var(--link)]">
                                   <TrendingUp className="w-3 h-3 shrink-0" />
                                   Extra from{" "}
                                   {format(

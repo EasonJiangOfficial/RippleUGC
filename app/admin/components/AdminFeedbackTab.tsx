@@ -46,15 +46,15 @@ interface FeedbackSummary {
 const CATEGORY_CONFIG = {
   BUG: { label: "Bug", icon: Bug, color: "text-[var(--color-danger)]", bg: "bg-[color-mix(in_srgb,var(--color-danger)_10%,transparent)]" },
   FEATURE_REQUEST: { label: "Feature", icon: Lightbulb, color: "text-[var(--link)]", bg: "bg-[color-mix(in_srgb,var(--link)_10%,transparent)]" },
-  USABILITY: { label: "Usability", icon: AlertTriangle, color: "text-[var(--link)]", bg: "bg-blue-300/10" },
+  USABILITY: { label: "Usability", icon: AlertTriangle, color: "text-[var(--link)]", bg: "bg-[color-mix(in_srgb,var(--link)_10%,transparent)]" },
   OTHER: { label: "Other", icon: HelpCircle, color: "text-[var(--link)]", bg: "bg-[color-mix(in_srgb,var(--link)_10%,transparent)]" },
 };
 
 const STATUS_CONFIG = {
-  OPEN: { label: "Open", color: "text-[var(--link)]", bg: "bg-blue-400/10" },
+  OPEN: { label: "Open", color: "text-[var(--link)]", bg: "bg-[color-mix(in_srgb,var(--link)_10%,transparent)]" },
   ACKNOWLEDGED: { label: "Acknowledged", color: "text-[var(--link)]", bg: "bg-[color-mix(in_srgb,var(--link)_10%,transparent)]" },
   RESOLVED: { label: "Resolved", color: "text-[var(--color-success)]", bg: "bg-[color-mix(in_srgb,var(--color-success)_10%,transparent)]" },
-  DISMISSED: { label: "Dismissed", color: "text-zinc-600 dark:text-zinc-400", bg: "bg-zinc-500/10" },
+  DISMISSED: { label: "Dismissed", color: "text-themed-muted", bg: "bg-[color-mix(in_srgb,var(--elevated)_10%,transparent)]" },
 };
 
 export default function AdminFeedbackTab() {
@@ -152,7 +152,7 @@ export default function AdminFeedbackTab() {
               { label: "Open", value: summary.open, color: "text-[var(--color-warning)]" },
               { label: "Acknowledged", value: summary.acknowledged, color: "text-[var(--link)]" },
               { label: "Resolved", value: summary.resolved, color: "text-[var(--color-success)]" },
-              { label: "Dismissed", value: summary.dismissed, color: "text-zinc-400" },
+              { label: "Dismissed", value: summary.dismissed, color: "text-themed-muted" },
             ].map((stat) => (
               <div key={stat.label} className="flex items-center gap-3 p-4">
                 <div>

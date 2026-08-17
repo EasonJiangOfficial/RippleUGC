@@ -267,11 +267,11 @@ function FolderSearchPicker({
         placeholder="Search folders..."
         onFocus={() => { setOpen(true); setQuery(""); }}
         onChange={(e) => setQuery(e.target.value)}
-        className="w-full bg-black/5 dark:bg-black/5 dark:bg-white/5 border border-themed rounded-xl px-4 py-2.5 text-themed text-sm focus:outline-none focus:ring-1 focus:ring-[var(--focus)] transition-all"
+        className="w-full bg-[var(--loud)]/5 dark:bg-[var(--loud)]/5 border border-themed rounded-xl px-4 py-2.5 text-themed text-sm focus:outline-none focus:ring-1 focus:ring-[var(--focus)] transition-all"
       />
       <ChevronDown className={`absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 text-themed-dim pointer-events-none transition-transform ${open ? "rotate-180" : ""}`} />
       {open && (
-        <div className="absolute z-20 mt-1 w-full max-h-48 overflow-y-auto rounded-xl border border-themed bg-white dark:bg-[var(--background)] shadow-lg">
+        <div className="absolute z-20 mt-1 w-full max-h-48 overflow-y-auto rounded-xl border border-themed bg-[var(--surface)] shadow-lg">
           {filtered.length === 0 ? (
             <div className="px-4 py-3 text-xs text-themed-dim">No folders found</div>
           ) : (
@@ -926,7 +926,7 @@ export function DriveAutoPostSettings({
               <button
                 type="button"
                 onClick={() => setShowInstructions(true)}
-                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium text-themed-muted hover:text-themed bg-black/5 dark:bg-black/5 dark:bg-white/5 border border-themed hover:bg-black/10 dark:hover:bg-black/10 dark:bg-white/10 transition-all shrink-0"
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium text-themed-muted hover:text-themed bg-[var(--loud)]/5 dark:bg-[var(--loud)]/5 border border-themed hover:bg-[var(--loud)]/10 dark:hover:bg-[var(--loud)]/10 transition-all shrink-0"
               >
                 <Info className="w-3.5 h-3.5" />
                 How it works
@@ -939,7 +939,7 @@ export function DriveAutoPostSettings({
                 Campaign
               </label>
               {campaigns.length === 0 ? (
-                <p className="text-sm text-themed-muted bg-black/5 dark:bg-black/5 dark:bg-white/5 p-4 rounded-xl border border-themed">
+                <p className="text-sm text-themed-muted bg-[var(--loud)]/5 dark:bg-[var(--loud)]/5 p-4 rounded-xl border border-themed">
                   No campaigns found.{" "}
                   <a href="/campaigns" className="text-[var(--link)] hover:text-[var(--link)]">
                     Create one first
@@ -948,16 +948,16 @@ export function DriveAutoPostSettings({
               ) : (
                 <div className="relative">
                   <Select value={driveCampaignId || "__empty__"} onValueChange={(v) => setDriveCampaignId(v)}>
-                    <SelectTrigger className="w-full appearance-none bg-black/5 dark:bg-black/5 dark:bg-white/5 border border-themed focus:border-black/30 dark:focus:border-white/30 rounded-xl px-4 py-3 text-themed text-sm focus:outline-none transition-all">
+                    <SelectTrigger className="w-full appearance-none bg-[var(--loud)]/5 dark:bg-[var(--loud)]/5 border border-themed focus:border-black/30 dark:focus:border-white/30 rounded-xl px-4 py-3 text-themed text-sm focus:outline-none transition-all">
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
 
-                    <SelectItem value="__empty__" className="bg-white dark:bg-zinc-900 text-gray-900 dark:text-[var(--accent-fill-label)]">
+                    <SelectItem value="__empty__" className="bg-[var(--surface)] text-themed">
                       Select a campaign...
                     </SelectItem>
                     {campaigns.map((c) => (
-                      <SelectItem key={c.id} value={c.id} className="bg-white dark:bg-zinc-900 text-gray-900 dark:text-[var(--accent-fill-label)]">
+                      <SelectItem key={c.id} value={c.id} className="bg-[var(--surface)] text-themed">
                         {c.name}
                       </SelectItem>
                     ))}
@@ -972,7 +972,7 @@ export function DriveAutoPostSettings({
             {driveCampaignId && (
               <div className="space-y-5">
                 {/* Drive Folder Card */}
-                <div className="rounded-xl border border-themed bg-black/5 dark:bg-black/5 dark:bg-white/5 p-4">
+                <div className="rounded-xl border border-themed bg-[var(--loud)]/5 dark:bg-[var(--loud)]/5 p-4">
                   <h3 className="text-sm font-medium text-themed-muted mb-3 flex items-center gap-2">
                     <FolderOpen className="w-4 h-4" />
                     Drive Folder
@@ -1024,7 +1024,7 @@ export function DriveAutoPostSettings({
                           <button
                             type="button"
                             onClick={() => { setShowFolderPicker(true); fetchDriveFolders(); }}
-                            className="px-3 py-1.5 rounded-lg text-xs font-medium text-themed-muted hover:text-themed bg-black/5 dark:bg-black/5 dark:bg-white/5 border border-themed hover:bg-black/10 dark:hover:bg-black/10 dark:bg-white/10 transition-all"
+                            className="px-3 py-1.5 rounded-lg text-xs font-medium text-themed-muted hover:text-themed bg-[var(--loud)]/5 dark:bg-[var(--loud)]/5 border border-themed hover:bg-[var(--loud)]/10 dark:hover:bg-[var(--loud)]/10 transition-all"
                           >
                             Change
                           </button>
@@ -1062,7 +1062,7 @@ export function DriveAutoPostSettings({
                                   <div className="w-full border-t border-themed" />
                                 </div>
                                 <div className="relative flex justify-center text-[10px]">
-                                  <span className="bg-white dark:bg-[var(--background)] px-2 text-themed-dim">or paste folder link</span>
+                                  <span className="bg-[var(--surface)] px-2 text-themed-dim">or paste folder link</span>
                                 </div>
                               </div>
                               <input
@@ -1082,7 +1082,7 @@ export function DriveAutoPostSettings({
                                   }
                                 }}
                                 placeholder="https://drive.google.com/drive/folders/..."
-                                className="mt-2 w-full bg-black/5 dark:bg-black/5 dark:bg-white/5 border border-themed rounded-xl px-4 py-2.5 text-themed text-sm focus:outline-none focus:ring-1 focus:ring-[var(--focus)] transition-all"
+                                className="mt-2 w-full bg-[var(--loud)]/5 dark:bg-[var(--loud)]/5 border border-themed rounded-xl px-4 py-2.5 text-themed text-sm focus:outline-none focus:ring-1 focus:ring-[var(--focus)] transition-all"
                               />
                             </>
                           )}
@@ -1118,7 +1118,7 @@ export function DriveAutoPostSettings({
                 {/* Schedule Settings */}
                 {driveWatch?.driveConnected && (
                   <>
-                    <div className="rounded-xl border border-themed bg-black/5 dark:bg-black/5 dark:bg-white/5 p-4">
+                    <div className="rounded-xl border border-themed bg-[var(--loud)]/5 dark:bg-[var(--loud)]/5 p-4">
                       <h3 className="text-sm font-medium text-themed-muted mb-3 flex items-center gap-2">
                         <Clock className="w-4 h-4" />
                         Schedule Settings
@@ -1144,7 +1144,7 @@ export function DriveAutoPostSettings({
                                 value={scheduleInterval}
                                 onChange={(e) => setScheduleInterval(parseInt(e.target.value) || 1)}
                                 disabled={scheduleMode !== "interval"}
-                                className="w-16 bg-black/5 dark:bg-black/5 dark:bg-white/5 border border-themed rounded-lg px-2 py-1 text-sm text-themed text-center focus:outline-none disabled:opacity-40"
+                                className="w-16 bg-[var(--loud)]/5 dark:bg-[var(--loud)]/5 border border-themed rounded-lg px-2 py-1 text-sm text-themed text-center focus:outline-none disabled:opacity-40"
                               />
                               <span className="text-sm text-themed">hours, starting at</span>
                               <input
@@ -1152,7 +1152,7 @@ export function DriveAutoPostSettings({
                                 value={scheduleStartTime}
                                 onChange={(e) => setScheduleStartTime(e.target.value)}
                                 disabled={scheduleMode !== "interval"}
-                                className="bg-black/5 dark:bg-black/5 dark:bg-white/5 border border-themed rounded-lg px-2 py-1 text-sm text-themed focus:outline-none disabled:opacity-40"
+                                className="bg-[var(--loud)]/5 dark:bg-[var(--loud)]/5 border border-themed rounded-lg px-2 py-1 text-sm text-themed focus:outline-none disabled:opacity-40"
                               />
                             </div>
                           </div>
@@ -1178,7 +1178,7 @@ export function DriveAutoPostSettings({
                                       type="time"
                                       value={time}
                                       onChange={(e) => handleUpdateCustomTime(i, e.target.value)}
-                                      className="bg-black/5 dark:bg-black/5 dark:bg-white/5 border border-themed rounded-lg px-3 py-1.5 text-sm text-themed focus:outline-none"
+                                      className="bg-[var(--loud)]/5 dark:bg-[var(--loud)]/5 border border-themed rounded-lg px-3 py-1.5 text-sm text-themed focus:outline-none"
                                     />
                                   </div>
                                 ))}
@@ -1219,8 +1219,8 @@ export function DriveAutoPostSettings({
                               key={acc.id}
                               className={`flex items-center gap-3 p-3 rounded-xl border transition-all cursor-pointer ${
                                 driveSelectedAccounts.has(acc.id)
-                                  ? "bg-[var(--accent-fill)]/20 border-blue-600/40"
-                                  : "bg-black/5 dark:bg-black/5 dark:bg-white/5 border-themed hover:border-black/20 dark:hover:border-white/20 hover:bg-black/10 dark:hover:bg-black/10 dark:bg-white/10"
+                                  ? "bg-[var(--accent-fill)]/20 border-[color-mix(in_srgb,var(--link)_40%,transparent)]"
+                                  : "bg-[var(--loud)]/5 dark:bg-[var(--loud)]/5 border-themed hover:border-[var(--border-strong)] dark:hover:border-[color-mix(in_srgb,var(--loud-text)_20%,transparent)] hover:bg-[var(--loud)]/10 dark:hover:bg-[var(--loud)]/10"
                               }`}
                             >
                               <input
@@ -1229,7 +1229,7 @@ export function DriveAutoPostSettings({
                                 checked={driveSelectedAccounts.has(acc.id)}
                                 onChange={() => handleToggleDriveAccount(acc.id)}
                               />
-                              <div className="w-7 h-7 rounded-full bg-black/10 dark:bg-black/10 dark:bg-white/10 flex items-center justify-center shrink-0">
+                              <div className="w-7 h-7 rounded-full bg-[var(--loud)]/10 flex items-center justify-center shrink-0">
                                 {acc.platform.toLowerCase() === "instagram" ? (
                                   <Instagram className="w-3.5 h-3.5 text-[var(--link)]" />
                                 ) : acc.platform.toLowerCase() === "youtube" ? (
@@ -1237,7 +1237,7 @@ export function DriveAutoPostSettings({
                                 ) : acc.platform.toLowerCase() === "facebook" ? (
                                   <Facebook className="w-3.5 h-3.5 text-[var(--chart-facebook)]" />
                                 ) : (
-                                  <TikTokIcon className="w-3.5 h-3.5 fill-white" />
+                                  <TikTokIcon className="w-3.5 h-3.5 fill-[var(--accent-fill-label)]" />
                                 )}
                               </div>
                               <div className="flex-1 min-w-0">
@@ -1454,7 +1454,7 @@ export function DriveAutoPostSettings({
               <button
                 type="button"
                 onClick={() => setShowInstructions(false)}
-                className="absolute top-4 right-4 p-1.5 rounded-full bg-black/5 dark:bg-black/5 dark:bg-white/5 text-themed-dim hover:text-themed transition-colors"
+                className="absolute top-4 right-4 p-1.5 rounded-full bg-[var(--loud)]/5 dark:bg-[var(--loud)]/5 text-themed-dim hover:text-themed transition-colors"
               >
                 <X className="w-4 h-4" />
               </button>

@@ -140,11 +140,11 @@ export function PostCard({
       // push the whole card past the viewport and shove the status badge
       // off-screen (seen at 390px). Inert under the block parent the campaign
       // page uses today; the guard is for any future flex container.
-      className="flex-1 min-w-0 flex gap-4 p-4 rounded-xl surface-secondary border border-themed hover:border-blue-600/30 dark:hover:border-blue-600/30 transition-colors cursor-pointer"
+      className="flex-1 min-w-0 flex gap-4 p-4 rounded-xl surface-secondary border border-themed hover:border-[color-mix(in_srgb,var(--link)_30%,transparent)] dark:hover:border-[color-mix(in_srgb,var(--link)_30%,transparent)] transition-colors cursor-pointer"
     >
       {/* Video thumbnail */}
       {video?.id ? (
-        <div className="shrink-0 w-16 h-28 rounded-lg overflow-hidden bg-black/10 dark:bg-black/5 dark:bg-white/5">
+        <div className="shrink-0 w-16 h-28 rounded-lg overflow-hidden bg-[var(--loud)]/10 dark:bg-[var(--loud)]/5">
           <VideoThumbnail videoId={video.id} preloadedUrl={video.thumbnailUrl ?? undefined} />
         </div>
       ) : (
@@ -201,7 +201,7 @@ export function PostCard({
               }
             >
               {status === "PUBLISHING" && (
-                <span className="inline-block w-1.5 h-1.5 rounded-full bg-amber-400 animate-pulse mr-1.5" />
+                <span className="inline-block w-1.5 h-1.5 rounded-full bg-[var(--color-warning)] animate-pulse mr-1.5" />
               )}
               {status}
             </Badge>

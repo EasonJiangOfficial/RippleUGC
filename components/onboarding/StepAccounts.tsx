@@ -525,13 +525,13 @@ export function StepAccounts({ campaign, onNext, onBack }: StepAccountsProps) {
           "instagram",
           "Instagram",
           <Instagram className="h-4 w-4 text-instagram" />,
-          "mt-4 inline-flex items-center justify-center px-4 py-2.5 rounded-xl text-sm font-medium bg-gradient-to-tr from-purple-600 via-pink-500 to-orange-400 hover:from-purple-700 hover:via-pink-600 hover:to-orange-500 text-[var(--accent-fill-label)] shadow-md shadow-pink-500/25 transition-all duration-200 disabled:opacity-60",
+          "mt-4 inline-flex items-center justify-center px-4 py-2.5 rounded-xl text-sm font-medium bg-[var(--accent-fill)] text-[var(--accent-fill-label)] shadow-md shadow-[color-mix(in_srgb,var(--link)_25%,transparent)] transition-all duration-200 disabled:opacity-60",
         )}
         {renderCard(
           "tiktok",
           "TikTok",
           <TikTokIcon className="h-4 w-4" />,
-          "mt-4 inline-flex items-center justify-center px-4 py-2.5 rounded-xl text-sm font-medium bg-tiktok text-[var(--accent-fill-label)] dark:text-black opacity-95 hover:opacity-100 shadow-md shadow-black/25 transition-all duration-200 disabled:opacity-60",
+          "mt-4 inline-flex items-center justify-center px-4 py-2.5 rounded-xl text-sm font-medium bg-tiktok text-[var(--accent-fill-label)] dark:text-themed opacity-95 hover:opacity-100 shadow-md shadow-[color-mix(in_srgb,var(--elevated)_25%,transparent)] transition-all duration-200 disabled:opacity-60",
         )}
       </div>
 

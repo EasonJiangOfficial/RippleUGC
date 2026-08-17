@@ -16,9 +16,9 @@ export const metadata: Metadata = {
 
 export default function TermsOfServicePage() {
   return (
-    <div className="min-h-screen bg-white dark:bg-[var(--background)]">
+    <div className="min-h-screen bg-[var(--background)]">
       {/* Header */}
-      <header className="border-b border-gray-200 dark:border-gray-800 py-6">
+      <header className="border-b border-[var(--hairline)] py-6">
         <div className="max-w-3xl mx-auto px-6">
           <Link href="/" className="text-sm text-[var(--link)] hover:text-[var(--link)] transition-colors">
             &larr; Back to RippleUGC
@@ -27,13 +27,13 @@ export default function TermsOfServicePage() {
       </header>
 
       <main className="max-w-3xl mx-auto px-6 py-16">
-        <h1 className="text-3xl sm:text-4xl font-bold text-gray-900 dark:text-gray-100 mb-2">Terms of Service</h1>
-        <p className="text-sm text-gray-500 dark:text-gray-400 mb-12">Last updated: July 25, 2026</p>
+        <h1 className="text-3xl sm:text-4xl font-bold text-themed mb-2">Terms of Service</h1>
+        <p className="text-sm text-themed-dim mb-12">Last updated: July 25, 2026</p>
 
-        <div className="prose prose-gray max-w-none space-y-8 text-gray-700 dark:text-gray-300 leading-relaxed">
+        <div className="prose prose-gray max-w-none space-y-8 text-themed leading-relaxed">
 
           <section>
-            <h2 className="text-xl font-semibold text-gray-900 dark:text-gray-100 mb-3">1. Acceptance of Terms</h2>
+            <h2 className="text-xl font-semibold text-themed mb-3">1. Acceptance of Terms</h2>
             <p>
               By accessing or using the RippleUGC platform (&quot;Service&quot;), operated by RippleUGC
               (&quot;we,&quot; &quot;our,&quot; or &quot;us&quot;), you agree to be bound by these Terms
@@ -46,7 +46,7 @@ export default function TermsOfServicePage() {
           </section>
 
           <section>
-            <h2 className="text-xl font-semibold text-gray-900 dark:text-gray-100 mb-3">2. Eligibility</h2>
+            <h2 className="text-xl font-semibold text-themed mb-3">2. Eligibility</h2>
             <ul className="list-disc pl-6 space-y-1">
               <li>You must be at least 16 years of age to use the Service.</li>
               <li>If you are between 16 and 18, you must have your parent or guardian&apos;s consent.</li>
@@ -56,7 +56,7 @@ export default function TermsOfServicePage() {
           </section>
 
           <section>
-            <h2 className="text-xl font-semibold text-gray-900 dark:text-gray-100 mb-3">3. Description of Service</h2>
+            <h2 className="text-xl font-semibold text-themed mb-3">3. Description of Service</h2>
             <p>
               RippleUGC is a content scheduling and management platform that allows users to:
             </p>
@@ -74,7 +74,7 @@ export default function TermsOfServicePage() {
           </section>
 
           <section>
-            <h2 className="text-xl font-semibold text-gray-900 dark:text-gray-100 mb-3">4. Account Responsibilities</h2>
+            <h2 className="text-xl font-semibold text-themed mb-3">4. Account Responsibilities</h2>
             <ul className="list-disc pl-6 space-y-1">
               <li>You are responsible for all activity that occurs under your account.</li>
               <li>You must not share your account credentials with others.</li>
@@ -85,9 +85,9 @@ export default function TermsOfServicePage() {
           </section>
 
           <section>
-            <h2 className="text-xl font-semibold text-gray-900 dark:text-gray-100 mb-3">5. User Content</h2>
+            <h2 className="text-xl font-semibold text-themed mb-3">5. User Content</h2>
 
-            <h3 className="text-lg font-medium text-gray-900 dark:text-gray-100 mt-4 mb-2">5.1 Ownership</h3>
+            <h3 className="text-lg font-medium text-themed mt-4 mb-2">5.1 Ownership</h3>
             <p>
               You retain all ownership rights to the content you upload to the Service. By uploading content,
               you grant us a limited, non-exclusive license to store, process, and transmit your content
@@ -95,7 +95,7 @@ export default function TermsOfServicePage() {
               them to your connected accounts).
             </p>
 
-            <h3 className="text-lg font-medium text-gray-900 dark:text-gray-100 mt-4 mb-2">5.2 Content Restrictions</h3>
+            <h3 className="text-lg font-medium text-themed mt-4 mb-2">5.2 Content Restrictions</h3>
             <p>You agree not to upload, schedule, or publish content that:</p>
             <ul className="list-disc pl-6 space-y-1">
               <li>Infringes on any third party&apos;s intellectual property rights.</li>
@@ -107,7 +107,7 @@ export default function TermsOfServicePage() {
               <li>Is spam or deceptive in nature.</li>
             </ul>
 
-            <h3 className="text-lg font-medium text-gray-900 dark:text-gray-100 mt-4 mb-2">5.3 Content Removal</h3>
+            <h3 className="text-lg font-medium text-themed mt-4 mb-2">5.3 Content Removal</h3>
             <p>
               We reserve the right to remove any content that violates these Terms or applicable law,
               without prior notice. We are not obligated to monitor user content but may do so at our
@@ -116,7 +116,7 @@ export default function TermsOfServicePage() {
           </section>
 
           <section>
-            <h2 className="text-xl font-semibold text-gray-900 dark:text-gray-100 mb-3">6. Third-Party Platform Compliance</h2>
+            <h2 className="text-xl font-semibold text-themed mb-3">6. Third-Party Platform Compliance</h2>
             <ul className="list-disc pl-6 space-y-1">
               <li>You are solely responsible for complying with Instagram&apos;s and TikTok&apos;s terms of service, community guidelines, and content policies.</li>
               <li>RippleUGC uses official platform APIs (Instagram Graph API, TikTok Content Posting API) and is subject to their terms and rate limits.</li>
@@ -127,16 +127,16 @@ export default function TermsOfServicePage() {
           </section>
 
           <section>
-            <h2 className="text-xl font-semibold text-gray-900 dark:text-gray-100 mb-3">7. Subscription and Payment</h2>
+            <h2 className="text-xl font-semibold text-themed mb-3">7. Subscription and Payment</h2>
 
-            <h3 className="text-lg font-medium text-gray-900 dark:text-gray-100 mt-4 mb-2">7.1 Pricing</h3>
+            <h3 className="text-lg font-medium text-themed mt-4 mb-2">7.1 Pricing</h3>
             <ul className="list-disc pl-6 space-y-1">
               <li>The Service offers free and paid subscription plans as described on our pricing page.</li>
               <li>Prices are subject to change with 30 days&apos; notice.</li>
               <li>All prices are in US dollars unless otherwise stated.</li>
             </ul>
 
-            <h3 className="text-lg font-medium text-gray-900 dark:text-gray-100 mt-4 mb-2">7.2 Billing</h3>
+            <h3 className="text-lg font-medium text-themed mt-4 mb-2">7.2 Billing</h3>
             <ul className="list-disc pl-6 space-y-1">
               <li>Payments are processed securely through Stripe.</li>
               <li>Subscriptions are billed on a recurring basis (monthly or annually, depending on your plan).</li>
@@ -144,7 +144,7 @@ export default function TermsOfServicePage() {
               <li>Failed payments may result in service interruption or downgrade.</li>
             </ul>
 
-            <h3 className="text-lg font-medium text-gray-900 dark:text-gray-100 mt-4 mb-2">7.3 Refunds and Cancellation</h3>
+            <h3 className="text-lg font-medium text-themed mt-4 mb-2">7.3 Refunds and Cancellation</h3>
             <ul className="list-disc pl-6 space-y-1">
               <li>You may cancel your subscription at any time through your account settings or Stripe billing portal.</li>
               <li>Cancellation takes effect at the end of the current billing period.</li>
@@ -154,13 +154,13 @@ export default function TermsOfServicePage() {
           </section>
 
           <section>
-            <h2 className="text-xl font-semibold text-gray-900 dark:text-gray-100 mb-3">7.4 Creator Payouts</h2>
+            <h2 className="text-xl font-semibold text-themed mb-3">7.4 Creator Payouts</h2>
             <p>
               Creators can be paid through two different arrangements. Which one applies depends
               on how you fund the campaign, and they are not equivalent — please read both.
             </p>
 
-            <h3 className="text-lg font-medium text-gray-900 dark:text-gray-100 mt-4 mb-2">
+            <h3 className="text-lg font-medium text-themed mt-4 mb-2">
               (a) Direct payouts from your own connected account
             </h3>
             <p>
@@ -170,7 +170,7 @@ export default function TermsOfServicePage() {
               funds.
             </p>
 
-            <h3 className="text-lg font-medium text-gray-900 dark:text-gray-100 mt-4 mb-2">
+            <h3 className="text-lg font-medium text-themed mt-4 mb-2">
               (b) Prefunded balances (&quot;escrow&quot;)
             </h3>
             <p>
@@ -186,7 +186,7 @@ export default function TermsOfServicePage() {
               You are an unsecured creditor of RippleUGC in respect of that balance.
             </p>
 
-            <h3 className="text-lg font-medium text-gray-900 dark:text-gray-100 mt-4 mb-2">
+            <h3 className="text-lg font-medium text-themed mt-4 mb-2">
               Your responsibilities
             </h3>
             <ul className="list-disc pl-6 space-y-1">
@@ -197,7 +197,7 @@ export default function TermsOfServicePage() {
               <li>Your own tax obligations arising from amounts you pay to creators.</li>
             </ul>
 
-            <h3 className="text-lg font-medium text-gray-900 dark:text-gray-100 mt-4 mb-2">
+            <h3 className="text-lg font-medium text-themed mt-4 mb-2">
               Tax information and reporting
             </h3>
             <p>
@@ -216,7 +216,7 @@ export default function TermsOfServicePage() {
           </section>
 
           <section>
-            <h2 className="text-xl font-semibold text-gray-900 dark:text-gray-100 mb-3">8. Intellectual Property</h2>
+            <h2 className="text-xl font-semibold text-themed mb-3">8. Intellectual Property</h2>
             <ul className="list-disc pl-6 space-y-1">
               <li>The Service, including its design, features, code, and branding, is owned by RippleUGC and protected by intellectual property laws.</li>
               <li>You may not copy, modify, distribute, sell, or lease any part of the Service.</li>
@@ -226,7 +226,7 @@ export default function TermsOfServicePage() {
           </section>
 
           <section>
-            <h2 className="text-xl font-semibold text-gray-900 dark:text-gray-100 mb-3">9. Prohibited Uses</h2>
+            <h2 className="text-xl font-semibold text-themed mb-3">9. Prohibited Uses</h2>
             <p>You agree not to:</p>
             <ul className="list-disc pl-6 space-y-1">
               <li>Use the Service for any illegal purpose or in violation of any applicable law.</li>
@@ -241,7 +241,7 @@ export default function TermsOfServicePage() {
           </section>
 
           <section>
-            <h2 className="text-xl font-semibold text-gray-900 dark:text-gray-100 mb-3">10. Service Availability</h2>
+            <h2 className="text-xl font-semibold text-themed mb-3">10. Service Availability</h2>
             <ul className="list-disc pl-6 space-y-1">
               <li>We strive to maintain high availability but do not guarantee uninterrupted access to the Service.</li>
               <li>The Service may be temporarily unavailable due to maintenance, updates, or circumstances beyond our control.</li>
@@ -251,7 +251,7 @@ export default function TermsOfServicePage() {
           </section>
 
           <section>
-            <h2 className="text-xl font-semibold text-gray-900 dark:text-gray-100 mb-3">11. Limitation of Liability</h2>
+            <h2 className="text-xl font-semibold text-themed mb-3">11. Limitation of Liability</h2>
             <p>
               TO THE MAXIMUM EXTENT PERMITTED BY LAW, RIPPLEUGC AND ITS OFFICERS, DIRECTORS, EMPLOYEES,
               AND AGENTS SHALL NOT BE LIABLE FOR:
@@ -270,7 +270,7 @@ export default function TermsOfServicePage() {
           </section>
 
           <section>
-            <h2 className="text-xl font-semibold text-gray-900 dark:text-gray-100 mb-3">12. Disclaimer of Warranties</h2>
+            <h2 className="text-xl font-semibold text-themed mb-3">12. Disclaimer of Warranties</h2>
             <p>
               THE SERVICE IS PROVIDED &quot;AS IS&quot; AND &quot;AS AVAILABLE&quot; WITHOUT WARRANTIES OF
               ANY KIND, WHETHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO IMPLIED WARRANTIES OF
@@ -286,7 +286,7 @@ export default function TermsOfServicePage() {
           </section>
 
           <section>
-            <h2 className="text-xl font-semibold text-gray-900 dark:text-gray-100 mb-3">13. Indemnification</h2>
+            <h2 className="text-xl font-semibold text-themed mb-3">13. Indemnification</h2>
             <p>
               You agree to indemnify, defend, and hold harmless RippleUGC and its officers, directors,
               employees, and agents from any claims, damages, losses, liabilities, and expenses (including
@@ -301,7 +301,7 @@ export default function TermsOfServicePage() {
           </section>
 
           <section>
-            <h2 className="text-xl font-semibold text-gray-900 dark:text-gray-100 mb-3">14. Termination</h2>
+            <h2 className="text-xl font-semibold text-themed mb-3">14. Termination</h2>
             <ul className="list-disc pl-6 space-y-1">
               <li>You may terminate your account at any time by contacting us or through account settings.</li>
               <li>We may suspend or terminate your account at any time for violation of these Terms, with or without notice.</li>
@@ -312,7 +312,7 @@ export default function TermsOfServicePage() {
           </section>
 
           <section>
-            <h2 className="text-xl font-semibold text-gray-900 dark:text-gray-100 mb-3">15. Governing Law and Disputes</h2>
+            <h2 className="text-xl font-semibold text-themed mb-3">15. Governing Law and Disputes</h2>
             <ul className="list-disc pl-6 space-y-1">
               <li>These Terms are governed by the laws of the State of Delaware, United States, without regard to conflict of law principles.</li>
               <li>Any disputes arising from these Terms or the Service shall be resolved through binding arbitration under the rules of the American Arbitration Association.</li>
@@ -322,7 +322,7 @@ export default function TermsOfServicePage() {
           </section>
 
           <section>
-            <h2 className="text-xl font-semibold text-gray-900 dark:text-gray-100 mb-3">16. General</h2>
+            <h2 className="text-xl font-semibold text-themed mb-3">16. General</h2>
             <ul className="list-disc pl-6 space-y-1">
               <li><strong>Entire Agreement:</strong> These Terms, together with our Privacy Policy, constitute the entire agreement between you and RippleUGC.</li>
               <li><strong>Severability:</strong> If any provision of these Terms is found unenforceable, the remaining provisions remain in effect.</li>
@@ -333,7 +333,7 @@ export default function TermsOfServicePage() {
           </section>
 
           <section>
-            <h2 className="text-xl font-semibold text-gray-900 dark:text-gray-100 mb-3">17. Contact Us</h2>
+            <h2 className="text-xl font-semibold text-themed mb-3">17. Contact Us</h2>
             <p>If you have questions about these Terms, please contact us at:</p>
             <ul className="list-none pl-0 mt-2 space-y-1">
               <li><strong>Email:</strong> legal@rippleugc.com</li>

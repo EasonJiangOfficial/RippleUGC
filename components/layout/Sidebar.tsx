@@ -1139,7 +1139,7 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
               // (it's a glass token meant to sit over a blurred backdrop), so
               // this floating menu was see-through. A dropdown needs a solid
               // surface in both themes for readability.
-              className="absolute bottom-full left-4 mb-2 z-50 bg-white dark:bg-[#18181b] border border-themed p-2 shadow-xl rounded-lg min-w-[200px] whitespace-nowrap"
+              className="absolute bottom-full left-4 mb-2 z-50 bg-[var(--surface)] border border-themed p-2 shadow-xl rounded-lg min-w-[200px] whitespace-nowrap"
             >
               <Link
                 href="/settings"

@@ -5,7 +5,7 @@ import Link from "next/link";
  */
 export function FableFooter() {
   return (
-    <footer className="border-t border-white/10">
+    <footer className="border-t border-[color-mix(in_srgb,var(--loud-text)_10%,transparent)]">
       <div className="mx-auto flex w-full max-w-[1400px] flex-col items-center justify-between gap-4 px-5 py-8 md:flex-row md:px-10">
         <span className="fable-display text-sm font-bold tracking-tight text-[#EEF2F7]">
           RippleUGC
@@ -14,13 +14,13 @@ export function FableFooter() {
           <Link href="/pricing" className="transition-colors hover:text-[#EEF2F7]">
             Pricing
           </Link>
-          <span aria-hidden="true" className="text-white/20">
+          <span aria-hidden="true" className="text-[color-mix(in_srgb,var(--loud-text)_20%,transparent)]">
             &middot;
           </span>
           <Link href="/login" className="transition-colors hover:text-[#EEF2F7]">
             Log in
           </Link>
-          <span aria-hidden="true" className="text-white/20">
+          <span aria-hidden="true" className="text-[color-mix(in_srgb,var(--loud-text)_20%,transparent)]">
             &middot;
           </span>
           <Link href="/privacy" className="transition-colors hover:text-[#EEF2F7]">

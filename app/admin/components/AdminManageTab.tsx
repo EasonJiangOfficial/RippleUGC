@@ -108,7 +108,7 @@ export default function AdminManageTab({
         const renderRow = (b: AdminStats["brands"]["brandList"][number]) => {
           const community = b.orgType === COMMUNITY_ORG_TYPE;
           return (
-            <div key={b.id} className="flex items-center justify-between p-3 rounded-lg border border-themed hover:bg-black/[0.03] dark:hover:bg-white/[0.03] transition-colors">
+            <div key={b.id} className="flex items-center justify-between p-3 rounded-lg border border-themed hover:bg-[var(--loud)]/[0.03] transition-colors">
               <div className="min-w-0 flex-1">
                 <div className="flex items-center gap-2 flex-wrap">
                   <span className="text-sm font-medium text-themed">{b.brandName || "Unnamed"}</span>
@@ -196,7 +196,7 @@ export default function AdminManageTab({
           </h2>
           <div className="space-y-2">
             {stats.posts.allUsers.map((u) => (
-              <div key={u.id} className="flex items-center gap-3 p-2.5 rounded-lg hover:bg-black/[0.03] dark:hover:bg-white/[0.03] transition-colors">
+              <div key={u.id} className="flex items-center gap-3 p-2.5 rounded-lg hover:bg-[var(--loud)]/[0.03] transition-colors">
                 <span className="flex-1 min-w-0 flex items-center gap-1.5">
                   <span className="text-sm text-themed truncate">
                     {u.name || u.email}
@@ -236,7 +236,7 @@ export default function AdminManageTab({
                   onClick={() => onTogglePlan(u.id, u.plan)}
                   disabled={togglingPlanId === u.id}
                   className={`px-2 py-0.5 rounded-full text-xs font-medium cursor-pointer hover:opacity-80 transition-opacity disabled:opacity-50 ${
-                    u.plan === "ADMIN" ? "bg-[color-mix(in_srgb,var(--color-danger)_20%,transparent)] text-red-300" : u.plan === "MAX" ? "bg-[var(--surface-secondary)] text-themed" : u.plan === "PRO" ? "bg-[color-mix(in_srgb,var(--color-warning)_20%,transparent)] text-amber-300" : "bg-zinc-500/20 text-themed-muted"
+                    u.plan === "ADMIN" ? "bg-[color-mix(in_srgb,var(--color-danger)_20%,transparent)] text-[var(--color-danger)]" : u.plan === "MAX" ? "bg-[var(--surface-secondary)] text-themed" : u.plan === "PRO" ? "bg-[color-mix(in_srgb,var(--color-warning)_20%,transparent)] text-[var(--color-warning)]" : "bg-[color-mix(in_srgb,var(--elevated)_20%,transparent)] text-themed-muted"
                   }`}
                   title={`Plan (billing tier). Click to cycle: ${u.plan} → ${u.plan === "FREE" ? "PRO" : u.plan === "PRO" ? "ADMIN" : "FREE"}`}
                 >
@@ -266,7 +266,7 @@ export default function AdminManageTab({
                   className={`px-2 py-0.5 rounded-full text-xs font-medium cursor-pointer hover:opacity-80 transition-opacity disabled:opacity-50 ${
                     u.adminRole === "ADMIN"
                       ? "bg-[var(--surface-secondary)] text-themed"
-                      : "bg-zinc-500/20 text-themed-dim"
+                      : "bg-[color-mix(in_srgb,var(--elevated)_20%,transparent)] text-themed-dim"
                   }`}
                   title={`Admin role (platform permission, separate from plan). Click to flip ${u.adminRole} → ${u.adminRole === "ADMIN" ? "USER" : "ADMIN"}${u.id === currentUserId ? ". WARNING: this is YOUR account. Demoting locks you out of /admin." : ""}`}
                 >
@@ -284,7 +284,7 @@ export default function AdminManageTab({
                     onSetTrialDays(u.id, days);
                   }}
                   className={`px-1.5 py-0.5 rounded-full text-[10px] font-medium cursor-pointer hover:opacity-80 transition-opacity ${
-                    u.trialUser ? "bg-[color-mix(in_srgb,var(--color-success)_20%,transparent)] text-[var(--color-success)]" : "bg-zinc-500/20 text-themed-dim"
+                    u.trialUser ? "bg-[color-mix(in_srgb,var(--color-success)_20%,transparent)] text-[var(--color-success)]" : "bg-[color-mix(in_srgb,var(--elevated)_20%,transparent)] text-themed-dim"
                   }`}
                   title="Click to set trial days"
                 >

@@ -364,7 +364,7 @@ export function AllCreatorsSection() {
               onClick={handleRefreshBatch}
               disabled={batchBusy}
               title={`Enqueue a rescrape for the first ${BATCH_SIZE} refreshable creators in the current order.`}
-              className="flex shrink-0 items-center justify-center gap-1.5 rounded-xl border border-themed surface-secondary px-3 py-2 text-xs font-medium text-themed transition-colors hover:bg-black/[0.04] disabled:opacity-50 dark:hover:bg-white/[0.06]"
+              className="flex shrink-0 items-center justify-center gap-1.5 rounded-xl border border-themed surface-secondary px-3 py-2 text-xs font-medium text-themed transition-colors hover:bg-black/[0.04] dark:hover:bg-white/[0.04] disabled:opacity-50 dark:hover:bg-white/[0.06]"
             >
               {batchBusy ? (
                 <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={14} />
@@ -483,7 +483,7 @@ function CreatorGroup({
                 onClick={() => setPage((p) => Math.max(1, p - 1))}
                 disabled={page === 1}
                 aria-label={`Previous page of ${CREATOR_GROUP_LABEL[group]}`}
-                className="rounded-full surface-secondary p-2 text-themed-muted transition-colors hover:bg-black/[0.04] disabled:cursor-not-allowed disabled:opacity-40 dark:hover:bg-white/[0.06]"
+                className="rounded-full surface-secondary p-2 text-themed-muted transition-colors hover:bg-black/[0.04] dark:hover:bg-white/[0.04] disabled:cursor-not-allowed disabled:opacity-40 dark:hover:bg-white/[0.06]"
               >
                 <ChevronLeft className="h-4 w-4" />
               </button>
@@ -495,7 +495,7 @@ function CreatorGroup({
                 onClick={() => setPage((p) => Math.min(pageCount, p + 1))}
                 disabled={page === pageCount}
                 aria-label={`Next page of ${CREATOR_GROUP_LABEL[group]}`}
-                className="rounded-full surface-secondary p-2 text-themed-muted transition-colors hover:bg-black/[0.04] disabled:cursor-not-allowed disabled:opacity-40 dark:hover:bg-white/[0.06]"
+                className="rounded-full surface-secondary p-2 text-themed-muted transition-colors hover:bg-black/[0.04] dark:hover:bg-white/[0.04] disabled:cursor-not-allowed disabled:opacity-40 dark:hover:bg-white/[0.06]"
               >
                 <ChevronRight className="h-4 w-4" />
               </button>
@@ -531,7 +531,7 @@ function CreatorRow({
   const emptyCardWarning = promotionEmptyCardWarning(creator);
 
   return (
-    <div className="flex items-center gap-3 px-3 py-2.5 transition-colors hover:bg-black/[0.02] dark:hover:bg-white/[0.02]">
+    <div className="flex items-center gap-3 px-3 py-2.5 transition-colors hover:bg-[var(--loud)]/[0.02]">
       <span className="shrink-0 rounded border border-themed bg-[var(--surface-secondary)] px-1.5 py-0.5 text-[10px] font-bold uppercase text-themed-muted">
         {platformShortLabel(creator.platform)}
       </span>
@@ -586,7 +586,7 @@ function CreatorRow({
           disabled={busy}
           className={`shrink-0 flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-semibold transition-colors disabled:opacity-50 ${
             emptyCardWarning
-              ? "border-[color-mix(in_srgb,var(--color-warning)_40%,transparent)] bg-[color-mix(in_srgb,var(--color-warning)_10%,transparent)] text-amber-300 hover:bg-[color-mix(in_srgb,var(--color-warning)_20%,transparent)]"
+              ? "border-[color-mix(in_srgb,var(--color-warning)_40%,transparent)] bg-[color-mix(in_srgb,var(--color-warning)_10%,transparent)] text-[var(--color-warning)] hover:bg-[color-mix(in_srgb,var(--color-warning)_20%,transparent)]"
               : "border-[var(--color-success)]/40 bg-[color-mix(in_srgb,var(--color-success)_10%,transparent)] text-[var(--color-success)] hover:bg-[color-mix(in_srgb,var(--color-success)_20%,transparent)]"
           }`}
           title={

@@ -196,8 +196,8 @@ export function InspirationCard({
         }
         className={`rounded-xl border transition-colors group cursor-pointer ${
           usedAsInspiration
-            ? "border-emerald-400 bg-emerald-50 dark:bg-emerald-900/20 ring-1 ring-emerald-400/30"
-            : "surface-secondary border-themed hover:border-blue-600/30 dark:hover:border-blue-600/30"
+            ? "border-[var(--color-success)] bg-[color-mix(in_srgb,var(--color-success)_10%,transparent)] ring-1 ring-[color-mix(in_srgb,var(--color-success)_30%,transparent)]"
+            : "surface-secondary border-themed hover:border-[color-mix(in_srgb,var(--link)_30%,transparent)] dark:hover:border-[color-mix(in_srgb,var(--link)_30%,transparent)]"
         }`}
       >
         <div className="flex gap-4 p-4">
@@ -207,7 +207,7 @@ export function InspirationCard({
             target="_blank"
             rel="noopener noreferrer"
             onClick={(e) => e.stopPropagation()}
-            className="shrink-0 w-16 h-28 rounded-lg overflow-hidden bg-black/10 dark:bg-black/5 dark:bg-white/5 relative"
+            className="shrink-0 w-16 h-28 rounded-lg overflow-hidden bg-[var(--loud)]/10 dark:bg-[var(--loud)]/5 relative"
           >
             {thumbnailUrl ? (
               <img
@@ -220,10 +220,10 @@ export function InspirationCard({
                 <Eye className="w-5 h-5 text-[var(--link)]/70" />
               </div>
             )}
-            <div className="absolute inset-0 flex items-center justify-center bg-black/20 dark:bg-black/10 dark:bg-white/10 opacity-0 group-hover:opacity-100 transition-opacity">
-              <div className="w-8 h-8 rounded-full bg-white/90 flex items-center justify-center shadow-lg">
+            <div className="absolute inset-0 flex items-center justify-center bg-[var(--loud)]/20 opacity-0 group-hover:opacity-100 transition-opacity">
+              <div className="w-8 h-8 rounded-full bg-[var(--surface)] flex items-center justify-center shadow-lg">
                 <Play
-                  className="w-4 h-4 text-gray-900 ml-0.5"
+                  className="w-4 h-4 text-themed ml-0.5"
                   fill="currentColor"
                 />
               </div>
@@ -292,7 +292,7 @@ export function InspirationCard({
 
             {/* Panel — elevated layer (z-[111]), above the planner panel. */}
             <motion.div
-              className="fixed inset-y-0 right-0 z-[111] w-full max-w-md flex flex-col bg-white/95 dark:bg-[var(--background)] backdrop-blur-xl border-l border-themed"
+              className="fixed inset-y-0 right-0 z-[111] w-full max-w-md flex flex-col bg-[var(--surface)] dark:bg-[var(--background)] backdrop-blur-xl border-l border-themed"
               initial={{ x: "100%" }}
               animate={{ x: 0 }}
               exit={{ x: "100%" }}
@@ -306,7 +306,7 @@ export function InspirationCard({
                 <button
                   type="button"
                   onClick={() => setDetailOpen(false)}
-                  className="p-2 rounded-lg surface-secondary text-themed-muted hover:text-themed hover:bg-black/10 dark:hover:bg-black/10 dark:bg-white/10 transition-colors"
+                  className="p-2 rounded-lg surface-secondary text-themed-muted hover:text-themed hover:bg-[var(--loud)]/10 dark:hover:bg-[var(--loud)]/10 transition-colors"
                 >
                   <X className="w-5 h-5" />
                 </button>
@@ -319,7 +319,7 @@ export function InspirationCard({
                   href={postUrl}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="block relative w-full aspect-[9/16] max-h-[400px] rounded-xl overflow-hidden bg-black/10 dark:bg-black/5 dark:bg-white/5 group/thumb"
+                  className="block relative w-full aspect-[9/16] max-h-[400px] rounded-xl overflow-hidden bg-[var(--loud)]/10 dark:bg-[var(--loud)]/5 group/thumb"
                 >
                   {thumbnailUrl ? (
                     <img
@@ -332,10 +332,10 @@ export function InspirationCard({
                       <Eye className="w-10 h-10 text-[var(--link)]/50" />
                     </div>
                   )}
-                  <div className="absolute inset-0 flex items-center justify-center bg-black/30 opacity-0 group-hover/thumb:opacity-100 transition-opacity">
-                    <div className="w-14 h-14 rounded-full bg-white/90 flex items-center justify-center shadow-xl">
+                  <div className="absolute inset-0 flex items-center justify-center bg-[var(--loud)]/30 opacity-0 group-hover/thumb:opacity-100 transition-opacity">
+                    <div className="w-14 h-14 rounded-full bg-[var(--surface)] flex items-center justify-center shadow-xl">
                       <Play
-                        className="w-7 h-7 text-gray-900 ml-1"
+                        className="w-7 h-7 text-themed ml-1"
                         fill="currentColor"
                       />
                     </div>
@@ -366,7 +366,7 @@ export function InspirationCard({
                   <button
                     type="button"
                     onClick={handleCopyLink}
-                    className="w-full flex items-center justify-center gap-2 surface-secondary border border-themed text-themed hover:border-blue-600/40 px-4 py-2.5 rounded-xl text-sm font-medium transition-colors"
+                    className="w-full flex items-center justify-center gap-2 surface-secondary border border-themed text-themed hover:border-[color-mix(in_srgb,var(--link)_40%,transparent)] px-4 py-2.5 rounded-xl text-sm font-medium transition-colors"
                   >
                     {linkCopied ? (
                       <>
@@ -507,7 +507,7 @@ export function InspirationCard({
                   {/* Transcribing progress */}
                   {transcribing && (
                     <div className="mt-3">
-                      <div className="w-full h-1.5 bg-black/10 dark:bg-black/10 dark:bg-white/10 rounded-full overflow-hidden">
+                      <div className="w-full h-1.5 bg-[var(--loud)]/10 rounded-full overflow-hidden">
                         <div className="h-full bg-[var(--accent-fill)] rounded-full animate-[transcribe-progress_2s_ease-in-out_infinite]" />
                       </div>
                       <p className="text-[10px] text-themed-dim mt-1.5">

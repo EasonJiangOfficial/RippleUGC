@@ -38,12 +38,12 @@ export function PlanEarningsBadge({
   const subColor = light
     ? "text-[var(--color-success)]"
     : "text-[var(--color-success)]";
-  const subMuted = light ? "text-gray-400" : "text-themed-dim";
+  const subMuted = "text-themed-dim";
   const panelBg = light
-    ? "bg-white border-gray-200 shadow-xl"
+    ? "bg-[var(--surface)] border-[var(--hairline)] shadow-xl"
     : "bg-[var(--surface)] border border-themed shadow-xl";
-  const panelText = light ? "text-gray-600" : "text-themed-muted";
-  const panelStrong = light ? "text-gray-900" : "text-themed";
+  const panelText = "text-themed-muted";
+  const panelStrong = "text-themed";
 
   return (
     <div

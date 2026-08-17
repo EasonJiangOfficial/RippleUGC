@@ -821,7 +821,7 @@ export function AskPanel() {
                           <span className="mt-0.5 block text-[11px] text-themed-dim">
                             {relativeTime(item.createdAt)}
                             {item.status === "pending" && (
-                              <span className="ml-1.5 rounded-full bg-yellow-500/15 px-1.5 py-0.5 text-[10px] font-medium text-yellow-600 dark:text-[var(--color-warning)]">
+                              <span className="ml-1.5 rounded-full bg-[color-mix(in_srgb,var(--color-warning)_15%,transparent)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--color-warning)] dark:text-[var(--color-warning)]">
                                 pending
                               </span>
                             )}

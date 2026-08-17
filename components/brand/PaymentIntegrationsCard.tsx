@@ -366,7 +366,7 @@ export function PaymentIntegrationsCard({
     return (
       <GlassCard>
         <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
-          <Link2 className="h-5 w-5 text-[var(--link)] dark:text-violet-400" />
+          <Link2 className="h-5 w-5 text-[var(--link)] dark:text-[var(--loud-link)]" />
           <h2 className="text-base font-semibold text-themed">
             Payment Integrations
           </h2>
@@ -391,7 +391,7 @@ export function PaymentIntegrationsCard({
     return (
       <GlassCard>
         <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
-          <Link2 className="h-5 w-5 text-[var(--link)] dark:text-violet-400" />
+          <Link2 className="h-5 w-5 text-[var(--link)] dark:text-[var(--loud-link)]" />
           <h2 className="text-base font-semibold text-themed">
             Payment Integrations
           </h2>
@@ -412,7 +412,7 @@ export function PaymentIntegrationsCard({
     <>
       <GlassCard>
         <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
-          <Link2 className="h-5 w-5 text-[var(--link)] dark:text-violet-400" />
+          <Link2 className="h-5 w-5 text-[var(--link)] dark:text-[var(--loud-link)]" />
           <h2 className="text-base font-semibold text-themed">
             Payment Integrations
           </h2>

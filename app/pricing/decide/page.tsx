@@ -247,7 +247,7 @@ export default function PricingDecidePage() {
                 {/* Recommended badge — floats above card */}
                 {c.badge && (
                   <div className="absolute -top-3.5 inset-x-0 flex justify-center z-10">
-                    <span className="inline-flex items-center gap-1.5 text-[11px] font-bold tracking-wide px-4 py-1.5 rounded-full bg-[var(--accent-fill)] text-[var(--accent-fill-label)] whitespace-nowrap shadow-lg shadow-blue-500/30">
+                    <span className="inline-flex items-center gap-1.5 text-[11px] font-bold tracking-wide px-4 py-1.5 rounded-full bg-[var(--accent-fill)] text-[var(--accent-fill-label)] whitespace-nowrap shadow-lg shadow-[color-mix(in_srgb,var(--link)_30%,transparent)]/30">
                       <Rocket className="w-3 h-3" />
                       {c.badge}
                     </span>

@@ -973,7 +973,7 @@ export default function PostDetailPage() {
       <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
         {/* Video preview */}
         <Card className="p-0 overflow-hidden md:col-span-1">
-          <div className="aspect-[9/16] bg-black/20 dark:bg-black/10 dark:bg-white/10 dark:bg-black/5 dark:bg-white/5 relative">
+          <div className="aspect-[9/16] bg-[var(--loud)]/20 dark:bg-[var(--loud)]/5 relative">
             {post.videoUrl ? (
               <video
                 src={post.videoUrl}
@@ -1062,14 +1062,14 @@ export default function PostDetailPage() {
                         value={editCaption}
                         onChange={(e) => setEditCaption(e.target.value)}
                         rows={3}
-                        className="w-full bg-black/5 dark:bg-black/5 dark:bg-white/5 border border-themed rounded-xl px-4 py-2.5 text-themed text-sm focus:outline-none focus:ring-1 focus:ring-[var(--focus)] resize-none"
+                        className="w-full bg-[var(--loud)]/5 dark:bg-[var(--loud)]/5 border border-themed rounded-xl px-4 py-2.5 text-themed text-sm focus:outline-none focus:ring-1 focus:ring-[var(--focus)] resize-none"
                         placeholder="Write your caption..."
                       />
                       <input
                         type="text"
                         value={editHashtags}
                         onChange={(e) => setEditHashtags(e.target.value)}
-                        className="w-full bg-black/5 dark:bg-black/5 dark:bg-white/5 border border-themed rounded-xl px-4 py-2.5 text-sm text-[var(--link)] focus:outline-none focus:ring-1 focus:ring-[var(--focus)]"
+                        className="w-full bg-[var(--loud)]/5 dark:bg-[var(--loud)]/5 border border-themed rounded-xl px-4 py-2.5 text-sm text-[var(--link)] focus:outline-none focus:ring-1 focus:ring-[var(--focus)]"
                         placeholder="#hashtags #here"
                       />
                       <div className="flex items-center gap-2">
@@ -1228,7 +1228,7 @@ export default function PostDetailPage() {
                 onClick={() => setReplaceMode("upload")}
                 className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-all ${
                   replaceMode === "upload"
-                    ? "bg-[var(--accent-fill)]/20 text-[var(--link)] border border-blue-600/30"
+                    ? "bg-[var(--accent-fill)]/20 text-[var(--link)] border border-[color-mix(in_srgb,var(--link)_30%,transparent)]"
                     : "text-themed-muted hover:text-themed"
                 }`}
               >
@@ -1239,7 +1239,7 @@ export default function PostDetailPage() {
                 onClick={() => setReplaceMode("drive")}
                 className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-all ${
                   replaceMode === "drive"
-                    ? "bg-[var(--accent-fill)]/20 text-[var(--link)] border border-blue-600/30"
+                    ? "bg-[var(--accent-fill)]/20 text-[var(--link)] border border-[color-mix(in_srgb,var(--link)_30%,transparent)]"
                     : "text-themed-muted hover:text-themed"
                 }`}
               >
@@ -1250,7 +1250,7 @@ export default function PostDetailPage() {
 
             {replaceMode === "upload" ? (
               <div>
-                <label className="flex flex-col items-center justify-center w-full h-32 border-2 border-dashed border-themed rounded-xl cursor-pointer hover:border-blue-600/50 transition-colors">
+                <label className="flex flex-col items-center justify-center w-full h-32 border-2 border-dashed border-themed rounded-xl cursor-pointer hover:border-[color-mix(in_srgb,var(--link)_50%,transparent)] transition-colors">
                   <Upload className="w-8 h-8 text-themed-dim mb-2" />
                   <span className="text-sm text-themed-muted">Click to select video</span>
                   <span className="text-xs text-themed-dim mt-1">MP4, MOV, AVI, WebM (max 500 MB)</span>
@@ -1284,7 +1284,7 @@ export default function PostDetailPage() {
                         </button>
                       </div>
                     </div>
-                    <div className="w-full h-2 bg-black/10 dark:bg-black/10 dark:bg-white/10 rounded-full overflow-hidden">
+                    <div className="w-full h-2 bg-[var(--loud)]/10 rounded-full overflow-hidden">
                       <div
                         className="h-full bg-[var(--color-primary)] transition-all duration-300"
                         style={{ width: `${uploadProgress}%` }}
@@ -1300,7 +1300,7 @@ export default function PostDetailPage() {
                   value={driveUrl}
                   onChange={(e) => setDriveUrl(e.target.value)}
                   placeholder="https://drive.google.com/file/d/..."
-                  className="flex-1 px-3 py-2 rounded-lg bg-black/5 dark:bg-black/5 dark:bg-white/5 border border-themed text-themed text-sm placeholder:text-themed-dim focus:outline-none focus:border-blue-600/50"
+                  className="flex-1 px-3 py-2 rounded-lg bg-[var(--loud)]/5 dark:bg-[var(--loud)]/5 border border-themed text-themed text-sm placeholder:text-themed-dim focus:outline-none focus:border-[var(--link)]/50"
                   disabled={isReplacing}
                 />
                 <Button
@@ -1361,7 +1361,7 @@ export default function PostDetailPage() {
       {post.status === "PUBLISHING" && (
         <Card className="p-5">
           <div className="flex items-center gap-3 mb-3">
-            <div className="w-2 h-2 rounded-full bg-amber-400 animate-pulse" />
+            <div className="w-2 h-2 rounded-full bg-[var(--color-warning)] animate-pulse" />
             <h3 className="text-sm font-semibold text-themed">Publishing in progress...</h3>
           </div>
           {(() => {
@@ -1376,7 +1376,7 @@ export default function PostDetailPage() {
                   <span>{done} of {total} targets complete</span>
                   <span>{pct}%</span>
                 </div>
-                <div className="w-full h-2.5 bg-black/10 dark:bg-black/10 dark:bg-white/10 rounded-full overflow-hidden">
+                <div className="w-full h-2.5 bg-[var(--loud)]/10 rounded-full overflow-hidden">
                   <motion.div
                     className="h-full bg-[var(--color-primary)] rounded-full"
                     initial={false}
@@ -1437,7 +1437,7 @@ export default function PostDetailPage() {
                           ? "bg-[color-mix(in_srgb,var(--color-danger)_10%,transparent)] border border-[color-mix(in_srgb,var(--color-danger)_20%,transparent)]"
                           : platform === "FACEBOOK"
                             ? "bg-[var(--chart-facebook)]/10 border border-[var(--chart-facebook)]/20"
-                            : "bg-black/10 dark:bg-white/10 border border-white/20";
+                            : "bg-[var(--loud)]/10 border border-[color-mix(in_srgb,var(--loud-text)_20%,transparent)]";
                     const iconClass =
                       platform === "INSTAGRAM"
                         ? "text-[var(--link)]"
@@ -1594,7 +1594,7 @@ export default function PostDetailPage() {
           <div className="space-y-3">
             {post.engagementSessions.map((session) => (
               <div key={session.id} className="rounded-lg border border-themed overflow-hidden">
-                <div className="flex items-center gap-2 px-3 py-2 bg-black/5 dark:bg-black/5 dark:bg-white/5">
+                <div className="flex items-center gap-2 px-3 py-2 bg-[var(--loud)]/5 dark:bg-[var(--loud)]/5">
                   <span className="text-xs text-themed-muted">
                     @{session.connectedAccount.username}
                   </span>
@@ -1631,7 +1631,7 @@ export default function PostDetailPage() {
             {post.logs.map((log) => (
               <div
                 key={log.id}
-                className="flex items-start gap-3 text-sm p-2.5 rounded-lg bg-black/3 dark:bg-white/3"
+                className="flex items-start gap-3 text-sm p-2.5 rounded-lg bg-[var(--loud)]/3"
               >
                 {getLogIcon(log.level)}
                 <div className="flex-1 min-w-0">

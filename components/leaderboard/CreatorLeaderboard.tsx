@@ -82,23 +82,23 @@ const DISPLAY_COUNT = 5;
  *  blue (off-palette sky/violet/orange/emerald rank tints collapsed to the
  *  single blue identity accent). */
 const RANK_AVATAR_HUES = [
-  "bg-amber-100 text-[var(--color-warning)] dark:bg-[color-mix(in_srgb,var(--color-warning)_20%,transparent)] dark:text-amber-300",
-  "bg-blue-100 text-[var(--link)] dark:bg-[color-mix(in_srgb,var(--link)_20%,transparent)] dark:text-[var(--loud-link)]",
-  "bg-blue-100 text-[var(--link)] dark:bg-[color-mix(in_srgb,var(--link)_20%,transparent)] dark:text-[var(--loud-link)]",
-  "bg-blue-100 text-[var(--link)] dark:bg-[color-mix(in_srgb,var(--link)_20%,transparent)] dark:text-[var(--loud-link)]",
-  "bg-blue-100 text-[var(--link)] dark:bg-[color-mix(in_srgb,var(--link)_20%,transparent)] dark:text-[var(--loud-link)]",
+  "bg-[color-mix(in_srgb,var(--color-warning)_12%,transparent)] text-[var(--color-warning)] dark:bg-[color-mix(in_srgb,var(--color-warning)_20%,transparent)] dark:text-[var(--color-warning)]",
+  "bg-[color-mix(in_srgb,var(--link)_12%,transparent)] text-[var(--link)] dark:bg-[color-mix(in_srgb,var(--link)_20%,transparent)] dark:text-[var(--loud-link)]",
+  "bg-[color-mix(in_srgb,var(--link)_12%,transparent)] text-[var(--link)] dark:bg-[color-mix(in_srgb,var(--link)_20%,transparent)] dark:text-[var(--loud-link)]",
+  "bg-[color-mix(in_srgb,var(--link)_12%,transparent)] text-[var(--link)] dark:bg-[color-mix(in_srgb,var(--link)_20%,transparent)] dark:text-[var(--loud-link)]",
+  "bg-[color-mix(in_srgb,var(--link)_12%,transparent)] text-[var(--link)] dark:bg-[color-mix(in_srgb,var(--link)_20%,transparent)] dark:text-[var(--loud-link)]",
 ] as const;
 
 /** Rank-chip treatment — gold #1 ("top"), neutral otherwise. */
 function rankChipClass(rank: number): string {
-  if (rank === 1) return "border-amber-400 bg-amber-400 text-[var(--accent-fill-label)]";
+  if (rank === 1) return "border-[var(--color-warning)] bg-[var(--color-warning)] text-[var(--accent-fill-label)]";
   return "border-themed bg-[var(--surface)] text-themed-muted";
 }
 
 /** Card chrome — #1 gets the gold border + soft gold gradient, rest neutral. */
 function cardClass(rank: number): string {
   return rank === 1
-    ? "border-amber-400/80 bg-gradient-to-b from-amber-400/15 via-amber-300/5 to-transparent"
+    ? "border-[var(--color-warning)]/80 bg-gradient-to-b from-[color-mix(in_srgb,var(--color-warning)_15%,transparent)] via-[color-mix(in_srgb,var(--color-warning)_5%,transparent)] to-transparent"
     : "border-themed bg-[var(--surface-secondary)]";
 }
 
@@ -135,14 +135,14 @@ function LeaderCard({
           src={entry.image}
           alt={entry.name ?? "Creator"}
           className={`h-16 w-16 rounded-full object-cover ${
-            rank === 1 ? "ring-2 ring-amber-400" : ""
+            rank === 1 ? "ring-2 ring-[var(--color-warning)]" : ""
           }`}
         />
       ) : (
         <span
           className={`flex h-16 w-16 items-center justify-center rounded-full text-xl font-bold ${
             RANK_AVATAR_HUES[(rank - 1) % RANK_AVATAR_HUES.length]
-          } ${rank === 1 ? "ring-2 ring-amber-400" : ""}`}
+          } ${rank === 1 ? "ring-2 ring-[var(--color-warning)]" : ""}`}
         >
           {(entry.name ?? "?")[0]?.toUpperCase()}
         </span>
@@ -331,7 +331,7 @@ export function CreatorLeaderboard({
             {Array.from({ length: DISPLAY_COUNT }).map((_, i) => (
               <div
                 key={i}
-                className="h-48 animate-pulse rounded-2xl bg-black/10 dark:bg-black/10 dark:bg-white/10"
+                className="h-48 animate-pulse rounded-2xl bg-[var(--loud)]/10"
               />
             ))}
           </div>

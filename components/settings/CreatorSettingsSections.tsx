@@ -660,7 +660,7 @@ export function CreatorSettingsSections() {
       {/* ── Plan & Billing ──────────────────────────────────── */}
       <Card className="p-4">
         <div className="flex items-center gap-3 mb-6">
-          <div className="p-2.5 rounded-xl bg-blue-800/10 border border-themed text-blue-800 dark:text-[var(--loud-link)]">
+          <div className="p-2.5 rounded-xl bg-[color-mix(in_srgb,var(--link)_10%,transparent)] border border-themed text-[var(--link)] dark:text-[var(--loud-link)]">
             <Crown className="h-5 w-5" />
           </div>
           <h2 className="text-lg font-semibold text-themed">
@@ -786,7 +786,7 @@ export function CreatorSettingsSections() {
                     className={`p-2 rounded-lg ${
                       account.platform.toUpperCase() === "INSTAGRAM"
                         ? "text-[var(--link)] bg-[color-mix(in_srgb,var(--link)_10%,transparent)]"
-                        : "text-themed bg-black/5 dark:bg-black/10 dark:bg-white/10"
+                        : "text-themed bg-[var(--loud)]/5"
                     }`}
                   >
                     {account.platform.toUpperCase() === "INSTAGRAM" ? (
@@ -875,7 +875,7 @@ export function CreatorSettingsSections() {
           <div className="p-2.5 rounded-xl bg-[color-mix(in_srgb,var(--color-danger)_10%,transparent)] border border-[color-mix(in_srgb,var(--color-danger)_20%,transparent)] text-[var(--color-danger)] dark:text-[var(--color-danger)]">
             <Shield className="h-5 w-5" />
           </div>
-          <h2 className="text-lg font-semibold text-[var(--color-danger)] dark:text-red-300/90">
+          <h2 className="text-lg font-semibold text-[var(--color-danger)] dark:text-[var(--color-danger)]/90">
             Danger Zone
           </h2>
         </div>

@@ -147,7 +147,7 @@ function CaptionDriveHint() {
       aria-label={CAPTION_DRIVE_MATCH_HINT}
     >
       <Info className="w-3 h-3" />
-      <span className="absolute bottom-full left-1/2 -translate-x-1/2 mb-2 w-64 p-2.5 rounded-lg bg-gray-900 text-[var(--accent-fill-label)] text-[11px] leading-relaxed opacity-0 group-hover:opacity-100 group-focus:opacity-100 pointer-events-none transition-opacity z-30 shadow-lg">
+      <span className="absolute bottom-full left-1/2 -translate-x-1/2 mb-2 w-64 p-2.5 rounded-lg bg-[var(--loud)] text-[var(--accent-fill-label)] text-[11px] leading-relaxed opacity-0 group-hover:opacity-100 group-focus:opacity-100 pointer-events-none transition-opacity z-30 shadow-lg">
         {CAPTION_DRIVE_MATCH_HINT}
       </span>
     </span>
@@ -342,7 +342,7 @@ function PlatformGlyph({ platform, className }: { platform: string; className?: 
   if (p === "facebook") {
     return <Facebook className={`${className ?? ""} text-[var(--chart-facebook)]`} />;
   }
-  return <TikTokIcon className={`${className ?? ""} fill-white`} />;
+  return <TikTokIcon className={`${className ?? ""} fill-[var(--accent-fill-label)]`} />;
 }
 
 function toLocalDatetimeString(d: Date): string {
@@ -2531,7 +2531,7 @@ export function PlannerSlideout({
         {isPublishing && (
           <div className="rounded-xl bg-[color-mix(in_srgb,var(--color-warning)_8%,transparent)]0/5 border border-[color-mix(in_srgb,var(--color-warning)_20%,transparent)] p-4">
             <div className="flex items-center gap-2 mb-2">
-              <div className="w-2 h-2 rounded-full bg-amber-400 animate-pulse" />
+              <div className="w-2 h-2 rounded-full bg-[var(--color-warning)] animate-pulse" />
               <span className="text-xs font-semibold text-themed">Publishing...</span>
             </div>
             {(() => {
@@ -2541,7 +2541,7 @@ export function PlannerSlideout({
               return (
                 <div>
                   <div className="w-full h-2 bg-black/10 dark:bg-black/10 dark:bg-white/10 rounded-full overflow-hidden">
-                    <div className="h-full bg-amber-400 transition-all duration-500" style={{ width: `${pct}%` }} />
+                    <div className="h-full bg-[var(--color-warning)] transition-all duration-500" style={{ width: `${pct}%` }} />
                   </div>
                   <p className="text-[10px] text-themed-dim mt-1">{done}/{total} targets · {pct}%</p>
                 </div>
@@ -2649,7 +2649,7 @@ export function PlannerSlideout({
               <button
                 onClick={() => setReplaceMode("upload")}
                 className={`flex-1 px-2 py-1.5 rounded-lg text-xs font-medium transition-all ${
-                  replaceMode === "upload" ? "bg-[var(--accent-fill)]/20 text-[var(--link)] border border-blue-600/30" : "text-themed-muted"
+                  replaceMode === "upload" ? "bg-[var(--accent-fill)]/20 text-[var(--link)] border border-[color-mix(in_srgb,var(--link)_30%,transparent)]" : "text-themed-muted"
                 }`}
               >
                 File Upload
@@ -2657,14 +2657,14 @@ export function PlannerSlideout({
               <button
                 onClick={() => setReplaceMode("drive")}
                 className={`flex-1 px-2 py-1.5 rounded-lg text-xs font-medium transition-all ${
-                  replaceMode === "drive" ? "bg-[var(--accent-fill)]/20 text-[var(--link)] border border-blue-600/30" : "text-themed-muted"
+                  replaceMode === "drive" ? "bg-[var(--accent-fill)]/20 text-[var(--link)] border border-[color-mix(in_srgb,var(--link)_30%,transparent)]" : "text-themed-muted"
                 }`}
               >
                 Google Drive
               </button>
             </div>
             {replaceMode === "upload" ? (
-              <label className="flex flex-col items-center justify-center w-full h-24 border-2 border-dashed border-themed rounded-xl cursor-pointer hover:border-blue-600/50 transition-colors">
+              <label className="flex flex-col items-center justify-center w-full h-24 border-2 border-dashed border-themed rounded-xl cursor-pointer hover:border-[color-mix(in_srgb,var(--link)_50%,transparent)] transition-colors">
                 <UploadCloud className="w-6 h-6 text-themed-dim mb-1" />
                 <span className="text-xs text-themed-muted">Click to select video</span>
                 <input
@@ -3626,7 +3626,7 @@ export function PlannerSlideout({
             <button
               type="button"
               onClick={() => setNeedsReattachVideo(false)}
-              className="text-xs font-medium text-[var(--color-warning)] hover:text-[var(--color-warning)] dark:hover:text-amber-300 transition-colors px-2 py-1"
+              className="text-xs font-medium text-[var(--color-warning)] hover:text-[var(--color-warning)] dark:hover:text-[var(--color-warning)] transition-colors px-2 py-1"
               aria-label="Dismiss"
             >
               Dismiss
@@ -3659,7 +3659,7 @@ export function PlannerSlideout({
                     }}
                     className={`flex items-center gap-3 p-3 rounded-xl border transition-all text-left ${
                       selectedCampaignId === c.id
-                        ? "bg-[var(--accent-fill)]/20 border-blue-600/40"
+                        ? "bg-[var(--accent-fill)]/20 border-[color-mix(in_srgb,var(--link)_40%,transparent)]"
                         : "surface-secondary border-themed hover:bg-black/10 dark:hover:bg-black/10 dark:bg-white/10"
                     }`}
                   >
@@ -3995,7 +3995,7 @@ export function PlannerSlideout({
               onClick={() => setUploadMode("file")}
               className={`flex-1 flex items-center justify-center gap-2 px-3 py-2 rounded-xl text-sm font-medium transition-all ${
                 uploadMode === "file"
-                  ? "bg-[var(--accent-fill)]/20 border border-blue-600/40 text-[var(--link)]"
+                  ? "bg-[var(--accent-fill)]/20 border border-[color-mix(in_srgb,var(--link)_40%,transparent)] text-[var(--link)]"
                   : "surface-secondary border border-themed text-themed-muted hover:bg-black/10 dark:hover:bg-black/10 dark:bg-white/10"
               }`}
             >
@@ -4007,7 +4007,7 @@ export function PlannerSlideout({
               onClick={() => setUploadMode("drive")}
               className={`flex-1 flex items-center justify-center gap-2 px-3 py-2 rounded-xl text-sm font-medium transition-all ${
                 uploadMode === "drive"
-                  ? "bg-[var(--accent-fill)]/20 border border-blue-600/40 text-[var(--link)]"
+                  ? "bg-[var(--accent-fill)]/20 border border-[color-mix(in_srgb,var(--link)_40%,transparent)] text-[var(--link)]"
                   : "surface-secondary border border-themed text-themed-muted hover:bg-black/10 dark:hover:bg-black/10 dark:bg-white/10"
               }`}
             >
@@ -4024,7 +4024,7 @@ export function PlannerSlideout({
                   thumbnail (the binary isn't in localStorage) but the
                   schedule submit reuses the persisted videoId. */}
               {!file && persistedVideoId ? (
-                <div className="rounded-xl bg-black/5 dark:bg-[color-mix(in_srgb,var(--loud)_40%,transparent)] border border-themed p-3 flex items-center gap-3">
+                <div className="rounded-xl bg-black/5 dark:bg-white/5 border border-themed p-3 flex items-center gap-3">
                   <div className="w-8 h-8 rounded-lg bg-[color-mix(in_srgb,var(--color-success)_10%,transparent)] flex justify-center items-center border border-themed shrink-0">
                     <CheckCircle2 className="w-4 h-4 text-[var(--color-success)]" />
                   </div>
@@ -4095,7 +4095,7 @@ export function PlannerSlideout({
               ) : (
                 <div className="space-y-3">
                   {videoPreviewUrl && (
-                    <div className="rounded-xl bg-black mx-auto overflow-hidden" style={{ maxWidth: 200 }}>
+                    <div className="rounded-xl bg-[var(--loud)] mx-auto overflow-hidden" style={{ maxWidth: 200 }}>
                       <video
                         key={videoPreviewUrl}
                         className="w-full rounded-xl"
@@ -4118,7 +4118,7 @@ export function PlannerSlideout({
                     </div>
                   )}
 
-                  <div className="relative rounded-xl bg-black/5 dark:bg-[color-mix(in_srgb,var(--loud)_40%,transparent)] border border-themed p-3 flex items-center gap-3">
+                  <div className="relative rounded-xl bg-black/5 dark:bg-white/5 border border-themed p-3 flex items-center gap-3">
                     <div className="w-8 h-8 rounded-lg bg-[color-mix(in_srgb,var(--link)_10%,transparent)] flex justify-center items-center border border-themed shrink-0">
                       <VideoIcon className="w-4 h-4 text-themed-muted" />
                     </div>
@@ -4396,7 +4396,7 @@ export function PlannerSlideout({
                       required ? "cursor-default" : "cursor-pointer"
                     } ${
                       selectedAccounts.has(acc.id)
-                        ? "bg-[var(--accent-fill)]/20 border-blue-600/40"
+                        ? "bg-[var(--accent-fill)]/20 border-[color-mix(in_srgb,var(--link)_40%,transparent)]"
                         : "surface-secondary border-themed hover:border-black/20 dark:hover:border-white/20 hover:bg-black/10 dark:hover:bg-black/10 dark:bg-white/10"
                     }`}
                   >

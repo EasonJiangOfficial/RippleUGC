@@ -772,7 +772,7 @@ export default function DashboardPage() {
                   </Button>
                   {showRefreshPulse && (
                     <motion.span
-                      className="absolute inset-0 rounded-lg border-2 border-emerald-400"
+                      className="absolute inset-0 rounded-lg border-2 border-[var(--color-success)]"
                       initial={{ opacity: 0.8, scale: 1 }}
                       animate={{ opacity: 0, scale: 1.5 }}
                       transition={{ duration: 0.6 }}
@@ -848,7 +848,7 @@ export default function DashboardPage() {
       >
         <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 divide-x divide-[var(--glass-border)]">
           {[
-            { label: "Posted", value: data.totalPosted, icon: CheckCircle2, color: "text-blue-800 dark:text-blue-200" },
+            { label: "Posted", value: data.totalPosted, icon: CheckCircle2, color: "text-[var(--link)]" },
             { label: "Scheduled", value: data.scheduledCount, icon: CalendarClock, color: "text-[var(--link)]" },
             // publishedThisWeek counts posts published THROUGH Ripple (a
             // scheduling stat), while "Posted" covers the full account
@@ -895,7 +895,7 @@ export default function DashboardPage() {
                     <AnimatedNumber value={stat.value} />
                   </p>
                   {stat.note && (
-                    <p className="text-[11px] leading-tight text-violet-600 dark:text-violet-400 truncate">
+                    <p className="text-[11px] leading-tight text-[var(--link)] truncate">
                       {stat.note}
                     </p>
                   )}

@@ -1711,7 +1711,7 @@ function PlaceholderSlot({
         title={`Add a ${PLATFORM_LABEL[platform]} video to this match`}
         className="w-full flex items-center gap-2 rounded-lg border border-dashed border-themed/60 bg-[var(--surface-secondary)] p-2 hover:border-[var(--link)]/50 hover:bg-[var(--color-primary-hover)]/5 transition-colors"
       >
-        <div className="w-10 h-10 rounded-md flex items-center justify-center bg-black/5 dark:bg-black/5 dark:bg-white/5 shrink-0">
+        <div className="w-10 h-10 rounded-md flex items-center justify-center bg-[var(--loud)]/5 dark:bg-[var(--loud)]/5 shrink-0">
           <Plus className="w-4 h-4 text-themed/40" />
         </div>
         <div className="flex items-center gap-1 min-w-0">
@@ -2086,7 +2086,7 @@ function Thumbnail({
 }) {
   return (
     <div
-      className="rounded-md overflow-hidden bg-black/5 dark:bg-black/5 dark:bg-white/5 shrink-0"
+      className="rounded-md overflow-hidden bg-[var(--loud)]/5 dark:bg-[var(--loud)]/5 shrink-0"
       style={{ width: size, height: size }}
     >
       <PostThumbnail
@@ -2157,7 +2157,7 @@ function ThumbnailVideoLink({
       className="group/thumb relative block shrink-0 rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus)]/50"
     >
       {children}
-      <span className="pointer-events-none absolute inset-0 flex items-center justify-center rounded-md bg-black/45 opacity-0 transition-opacity group-hover/thumb:opacity-100 group-focus-visible/thumb:opacity-100">
+      <span className="pointer-events-none absolute inset-0 flex items-center justify-center rounded-md bg-[color-mix(in_srgb,var(--loud)_45%,transparent)] opacity-0 transition-opacity group-hover/thumb:opacity-100 group-focus-visible/thumb:opacity-100">
         <ExternalLink className="w-3.5 h-3.5 text-[var(--accent-fill-label)]" />
       </span>
     </a>
@@ -2203,7 +2203,7 @@ function PayoutChip({
           e.stopPropagation();
           onEdit();
         }}
-        className={`${className} underline decoration-dotted decoration-emerald-500/50 underline-offset-2 hover:ring-1 hover:ring-emerald-500/40 disabled:opacity-50 transition-shadow`}
+        className={`${className} underline decoration-dotted decoration-[color-mix(in_srgb,var(--color-success)_50%,transparent)] underline-offset-2 hover:ring-1 hover:ring-[color-mix(in_srgb,var(--color-success)_40%,transparent)] disabled:opacity-50 transition-shadow`}
       >
         {busy ? <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={10} className="mr-1" /> : null}
         {label}

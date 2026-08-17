@@ -474,7 +474,7 @@ export function InspirationSection({ campaignId, compact = false, onUseTranscrip
       <button
         type="button"
         onClick={() => setExpanded(!expanded)}
-        className="w-full flex items-center justify-between p-5 hover:bg-black/5 dark:hover:bg-black/5 dark:bg-white/5 transition-colors"
+        className="w-full flex items-center justify-between p-5 hover:bg-[var(--loud)]/5 dark:hover:bg-[var(--loud)]/5 transition-colors"
       >
         <div className="flex items-center gap-2">
           <Sparkles className="w-5 h-5 text-[var(--color-warning)]" />
@@ -546,7 +546,7 @@ export function InspirationSection({ campaignId, compact = false, onUseTranscrip
                       type="button"
                       onClick={handleAddSource}
                       disabled={adding || !newUsername.trim()}
-                      className="flex items-center gap-1 bg-[var(--accent-fill)] hover:bg-blue-800 disabled:opacity-50 disabled:cursor-not-allowed text-[var(--accent-fill-label)] px-3 py-2 rounded-lg text-sm font-medium transition-colors"
+                      className="flex items-center gap-1 bg-[var(--accent-fill)] hover:bg-[var(--color-primary-hover)] disabled:opacity-50 disabled:cursor-not-allowed text-[var(--accent-fill-label)] px-3 py-2 rounded-lg text-sm font-medium transition-colors"
                     >
                       {adding ? (
                         <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={16} />

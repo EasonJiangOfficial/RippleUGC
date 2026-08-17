@@ -98,7 +98,7 @@ export function HeroSection() {
               </Link>
               <Link
                 href="/pricing"
-                className="pointer-events-auto rounded-full border border-white/15 px-7 py-3.5 text-base text-[#EEF2F7] transition-colors hover:border-[#4AE8C8]/60 hover:text-[#4AE8C8]"
+                className="pointer-events-auto rounded-full border border-[color-mix(in_srgb,var(--loud-text)_15%,transparent)] px-7 py-3.5 text-base text-[#EEF2F7] transition-colors hover:border-[#4AE8C8]/60 hover:text-[#4AE8C8]"
               >
                 See pricing
               </Link>

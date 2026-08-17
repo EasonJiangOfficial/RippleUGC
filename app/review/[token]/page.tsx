@@ -63,7 +63,7 @@ function BrandHeader() {
       <Link
         href="/"
         aria-label="Ripple home"
-        className="inline-flex rounded-sm focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-400"
+        className="inline-flex rounded-sm focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--focus)]"
       >
         {/* eslint-disable-next-line @next/next/no-img-element */}
         <img
@@ -103,7 +103,7 @@ function BrandContactCorner() {
   return (
     <Link
       href="/register/brand"
-      className="absolute right-4 top-4 z-10 text-xs text-slate-400 underline-offset-2 transition-colors hover:text-slate-600 hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-400 dark:text-slate-600 dark:hover:text-slate-400"
+      className="absolute right-4 top-4 z-10 text-xs text-themed-muted underline-offset-2 transition-colors hover:text-themed hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--focus)] dark:text-themed dark:hover:text-themed-muted"
     >
       Contact for Brands
     </Link>
@@ -121,7 +121,7 @@ type LoadState =
 /** Shared shell so every terminal screen has identical framing. */
 function Centered({ children }: { children: React.ReactNode }) {
   return (
-    <div className="relative min-h-screen bg-slate-50 dark:bg-slate-950 flex items-center justify-center px-4 py-10">
+    <div className="relative min-h-screen bg-[var(--background)] flex items-center justify-center px-4 py-10">
       <BrandContactCorner />
       <div className="w-full max-w-md">
         <BrandHeader />
@@ -147,24 +147,24 @@ function MessageCard({
   tone: "neutral" | "warning" | "danger" | "success";
 }) {
   const toneClasses = {
-    neutral: "bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-400",
-    warning: "bg-amber-100 text-[var(--color-warning)] dark:bg-[color-mix(in_srgb,var(--color-warning)_15%,transparent)] dark:text-[var(--color-warning)]",
-    danger: "bg-rose-100 text-rose-600 dark:bg-rose-500/15 dark:text-rose-400",
+    neutral: "bg-[var(--surface-secondary)] text-themed-muted dark:bg-[var(--surface-secondary)] dark:text-themed-muted",
+    warning: "bg-[color-mix(in_srgb,var(--color-warning)_12%,transparent)] text-[var(--color-warning)] dark:bg-[color-mix(in_srgb,var(--color-warning)_15%,transparent)] dark:text-[var(--color-warning)]",
+    danger: "bg-[color-mix(in_srgb,var(--color-danger)_12%,transparent)] text-[var(--color-danger)] dark:text-[var(--color-danger)]",
     success:
-      "bg-emerald-100 text-[var(--color-success)] dark:bg-[color-mix(in_srgb,var(--color-success)_15%,transparent)] dark:text-[var(--color-success)]",
+      "bg-[color-mix(in_srgb,var(--color-success)_12%,transparent)] text-[var(--color-success)] dark:bg-[color-mix(in_srgb,var(--color-success)_15%,transparent)] dark:text-[var(--color-success)]",
   }[tone];
 
   return (
-    <div className="rounded-2xl border border-slate-200 bg-white p-8 text-center shadow-sm dark:border-slate-800 dark:bg-slate-900">
+    <div className="rounded-2xl border border-[var(--hairline)] bg-[var(--surface)] p-8 text-center shadow-sm  ">
       <div
         className={`mx-auto mb-5 flex h-14 w-14 items-center justify-center rounded-full ${toneClasses}`}
       >
         {icon}
       </div>
-      <h1 className="text-lg font-semibold text-slate-900 dark:text-slate-100">
+      <h1 className="text-lg font-semibold text-themed">
         {title}
       </h1>
-      <p className="mt-2 text-sm leading-relaxed text-slate-600 dark:text-slate-400">
+      <p className="mt-2 text-sm leading-relaxed text-themed">
         {body}
       </p>
     </div>
@@ -265,7 +265,7 @@ export default function PublicReviewPage({
   if (state.kind === "LOADING") {
     return (
       <Centered>
-        <div className="flex items-center justify-center py-20 text-slate-400 dark:text-slate-500">
+        <div className="flex items-center justify-center py-20 text-themed-muted ">
           <RippleLoader
             variant="inline"
             hideLabel
@@ -334,7 +334,7 @@ export default function PublicReviewPage({
   const isPending = review.status === "PENDING";
 
   return (
-    <div className="relative min-h-screen bg-slate-50 dark:bg-slate-950">
+    <div className="relative min-h-screen bg-[var(--background)]">
       <BrandContactCorner />
       <div className="mx-auto w-full max-w-4xl px-4 py-8 sm:py-12">
         <BrandHeader />
@@ -343,11 +343,11 @@ export default function PublicReviewPage({
             removed per the owner's request; the title + video are self
             explanatory without it. */}
         <header className="mb-6">
-          <h1 className="text-2xl font-semibold text-slate-900 dark:text-slate-100">
+          <h1 className="text-2xl font-semibold text-themed">
             {review.campaignName ?? "Review this video"}
           </h1>
           {review.creatorName && (
-            <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
+            <p className="mt-1 text-sm text-themed-muted">
               Submitted by {review.creatorName}
             </p>
           )}
@@ -379,10 +379,10 @@ export default function PublicReviewPage({
               controls
               playsInline
               preload="metadata"
-              className="max-h-[65vh] w-auto max-w-full rounded-2xl border border-slate-200 bg-black shadow-sm dark:border-slate-800"
+              className="max-h-[65vh] w-auto max-w-full rounded-2xl border border-[var(--hairline)] bg-[var(--loud)] shadow-sm "
             />
           ) : (
-            <div className="flex min-h-[280px] w-full flex-col items-center justify-center gap-3 rounded-2xl border border-slate-200 bg-slate-100 py-16 text-slate-500 shadow-sm dark:border-slate-800 dark:bg-slate-900 dark:text-slate-400">
+            <div className="flex min-h-[280px] w-full flex-col items-center justify-center gap-3 rounded-2xl border border-[var(--hairline)] bg-[var(--surface-secondary)] py-16 text-themed-muted shadow-sm   dark:text-themed-muted">
               <VideoOff className="h-8 w-8" />
               <p className="px-6 text-center text-sm">
                 This video isn&apos;t available to play right now.
@@ -395,11 +395,11 @@ export default function PublicReviewPage({
         <div className="min-w-0">
         {/* ── Caption ───────────────────────────────────────────────────── */}
         {review.caption.trim() && (
-          <section className="rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
-            <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500">
+          <section className="rounded-2xl border border-[var(--hairline)] bg-[var(--surface)] p-5  ">
+            <h2 className="text-xs font-semibold uppercase tracking-wider text-themed-muted ">
               Caption
             </h2>
-            <p className="mt-2 whitespace-pre-wrap text-sm leading-relaxed text-slate-700 dark:text-themed-muted">
+            <p className="mt-2 whitespace-pre-wrap text-sm leading-relaxed text-themed">
               {review.caption}
             </p>
           </section>
@@ -421,11 +421,11 @@ export default function PublicReviewPage({
                   `submittedFeedback`, which is gated on this decision having
                   come through THIS link (see toPublicReviewView). */}
               {review.submittedFeedback && (
-                <div className="mt-4 rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
-                  <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500">
+                <div className="mt-4 rounded-2xl border border-[var(--hairline)] bg-[var(--surface)] p-5  ">
+                  <h2 className="text-xs font-semibold uppercase tracking-wider text-themed-muted ">
                     Your note to the creator
                   </h2>
-                  <blockquote className="mt-2 whitespace-pre-wrap rounded-lg border-l-2 border-amber-300 bg-[color-mix(in_srgb,var(--color-warning)_8%,transparent)] px-3 py-2 text-sm text-slate-700 dark:border-[color-mix(in_srgb,var(--color-warning)_40%,transparent)] dark:bg-[color-mix(in_srgb,var(--color-warning)_10%,transparent)] dark:text-themed-muted">
+                  <blockquote className="mt-2 whitespace-pre-wrap rounded-lg border-l-2 border-[color-mix(in_srgb,var(--color-warning)_40%,transparent)] bg-[color-mix(in_srgb,var(--color-warning)_8%,transparent)] px-3 py-2 text-sm text-themed dark:border-[color-mix(in_srgb,var(--color-warning)_40%,transparent)] dark:bg-[color-mix(in_srgb,var(--color-warning)_10%,transparent)] dark:text-themed-muted">
                     {review.submittedFeedback}
                   </blockquote>
                 </div>
@@ -505,20 +505,20 @@ export default function PublicReviewPage({
           )}
 
           {review.status === "CHANGES_REQUESTED" && (
-            <div className="rounded-2xl border border-slate-200 bg-white p-6 dark:border-slate-800 dark:bg-slate-900">
+            <div className="rounded-2xl border border-[var(--hairline)] bg-[var(--surface)] p-6  ">
               <div className="flex items-start gap-3">
-                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-amber-100 text-[var(--color-warning)] dark:bg-[color-mix(in_srgb,var(--color-warning)_15%,transparent)] dark:text-[var(--color-warning)]">
+                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[color-mix(in_srgb,var(--color-warning)_12%,transparent)] text-[var(--color-warning)] dark:bg-[color-mix(in_srgb,var(--color-warning)_15%,transparent)] dark:text-[var(--color-warning)]">
                   <MessageSquare className="h-5 w-5" />
                 </div>
                 <div className="min-w-0">
-                  <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
+                  <h2 className="text-base font-semibold text-themed">
                     Feedback sent
                   </h2>
-                  <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
+                  <p className="mt-1 text-sm text-themed">
                     Your notes have been sent to the creator.
                   </p>
                   {review.submittedFeedback && (
-                    <blockquote className="mt-3 whitespace-pre-wrap rounded-lg border-l-2 border-slate-300 bg-slate-50 px-3 py-2 text-sm text-slate-700 dark:border-slate-600 dark:bg-slate-800/60 dark:text-themed-muted">
+                    <blockquote className="mt-3 whitespace-pre-wrap rounded-lg border-l-2 border-[var(--border-strong)] bg-[var(--surface-secondary)] px-3 py-2 text-sm text-themed  /60 dark:text-themed-muted">
                       {review.submittedFeedback}
                     </blockquote>
                   )}
@@ -537,11 +537,11 @@ export default function PublicReviewPage({
           )}
 
           {isPending && (
-            <div className="rounded-2xl border border-slate-200 bg-white p-6 dark:border-slate-800 dark:bg-slate-900">
+            <div className="rounded-2xl border border-[var(--hairline)] bg-[var(--surface)] p-6  ">
               {actionError && (
                 <p
                   role="alert"
-                  className="mb-4 rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-700 dark:bg-rose-500/10 dark:text-[var(--color-danger)]"
+                  className="mb-4 rounded-lg bg-[color-mix(in_srgb,var(--color-danger)_8%,transparent)] px-3 py-2 text-sm text-[var(--color-danger)] dark:bg-[color-mix(in_srgb,var(--color-danger)_8%,transparent)]0/10 dark:text-[var(--color-danger)]"
                 >
                   {actionError}
                 </p>
@@ -564,11 +564,11 @@ export default function PublicReviewPage({
                 <div>
                   <label
                     htmlFor="review-feedback"
-                    className="flex items-center gap-2 text-sm font-medium text-slate-700 dark:text-themed-muted"
+                    className="flex items-center gap-2 text-sm font-medium text-themed"
                   >
-                    <MessageSquare className="h-4 w-4 text-slate-400 dark:text-slate-500" />
+                    <MessageSquare className="h-4 w-4 text-themed-muted " />
                     Feedback for the creator
-                    <span className="font-normal text-slate-400 dark:text-slate-500">
+                    <span className="font-normal text-themed-muted ">
                       (optional)
                     </span>
                   </label>
@@ -580,7 +580,7 @@ export default function PublicReviewPage({
                     maxLength={1000}
                     disabled={submitting}
                     placeholder="Anything you'd like the creator to know — with an approval or a denial."
-                    className="mt-2 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-slate-400 focus:outline-none focus:ring-2 focus:ring-slate-200 disabled:opacity-60 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:ring-slate-700"
+                    className="mt-2 w-full rounded-xl border border-[var(--border-strong)] bg-[var(--surface)] px-3 py-2 text-sm text-themed placeholder:text-themed-muted focus:border-[var(--focus)] focus:outline-none focus:ring-2 focus:ring-[color-mix(in_srgb,var(--focus)_20%,transparent)] disabled:opacity-60    dark:placeholder:text-themed-muted "
                   />
                 </div>
                 <div className="flex flex-col gap-3 sm:flex-row">
@@ -589,7 +589,7 @@ export default function PublicReviewPage({
                     onClick={() => void act("approve")}
                     disabled={submitting}
                     data-testid="review-approve"
-                    className="inline-flex flex-1 items-center justify-center gap-2 rounded-xl bg-[var(--accent-fill)] px-5 py-3 text-sm font-semibold text-[var(--danger-fill-label)] transition hover:bg-[var(--accent-fill)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 disabled:cursor-not-allowed disabled:opacity-60"
+                    className="inline-flex flex-1 items-center justify-center gap-2 rounded-xl bg-[var(--accent-fill)] px-5 py-3 text-sm font-semibold text-[var(--danger-fill-label)] transition hover:bg-[var(--accent-fill)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--focus)] disabled:cursor-not-allowed disabled:opacity-60"
                   >
                     {submitting ? (
                       <RippleLoader
@@ -609,7 +609,7 @@ export default function PublicReviewPage({
                     onClick={() => void act("deny")}
                     disabled={submitting}
                     data-testid="review-deny"
-                    className="inline-flex flex-1 items-center justify-center gap-2 rounded-xl border border-rose-300 bg-white px-5 py-3 text-sm font-semibold text-rose-700 transition hover:bg-rose-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-rose-600 disabled:cursor-not-allowed disabled:opacity-60 dark:border-rose-500/40 dark:bg-slate-900 dark:text-[var(--color-danger)] dark:hover:bg-rose-500/10"
+                    className="inline-flex flex-1 items-center justify-center gap-2 rounded-xl border border-[color-mix(in_srgb,var(--color-danger)_35%,transparent)] bg-[var(--surface)] px-5 py-3 text-sm font-semibold text-[var(--color-danger)] transition hover:bg-[color-mix(in_srgb,var(--color-danger)_8%,transparent)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-danger)] disabled:cursor-not-allowed disabled:opacity-60 /40  dark:text-[var(--color-danger)] dark:hover:bg-[color-mix(in_srgb,var(--color-danger)_8%,transparent)]0/10"
                   >
                     <Ban className="h-4 w-4" />
                     Deny

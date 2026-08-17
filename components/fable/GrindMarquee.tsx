@@ -82,7 +82,7 @@ function MarqueeRow({ wave = false }: { wave?: boolean }) {
               {word}
             </span>
           )}
-          <span aria-hidden="true" className="mx-5 text-white/15 md:mx-8">
+          <span aria-hidden="true" className="mx-5 text-[color-mix(in_srgb,var(--loud-text)_15%,transparent)] md:mx-8">
             &middot;
           </span>
         </span>

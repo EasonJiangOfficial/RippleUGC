@@ -42,14 +42,14 @@ function ProgressRail({ current }: { readonly current: number }) {
                 "h-2.5 rounded-full transition-colors duration-300",
                 done && "w-2.5 bg-[var(--accent-fill)]",
                 active && "w-7 bg-[var(--accent-fill)]",
-                !done && !active && "w-2.5 bg-black/15 dark:bg-[color-mix(in_srgb,var(--accent-fill-label)_20%,transparent)]",
+                !done && !active && "w-2.5 bg-[var(--loud)]/15",
               )}
             />
             {i < TOTAL_CREATE_STEPS - 1 && (
               <div
                 className={cn(
                   "h-0.5 w-3 sm:w-5 rounded-full transition-colors duration-300",
-                  done ? "bg-[var(--accent-fill)]/60" : "bg-black/10 dark:bg-black/10 dark:bg-white/10",
+                  done ? "bg-[var(--accent-fill)]/60" : "bg-[var(--loud)]/10",
                 )}
               />
             )}

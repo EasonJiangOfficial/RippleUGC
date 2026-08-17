@@ -53,11 +53,11 @@ function formatBytes(bytes: number): string {
 
 function getCategoryColor(cat: string): string {
   switch (cat) {
-    case "BRAND_GUIDELINES": return "bg-purple-500/20 text-purple-300";
+    case "BRAND_GUIDELINES": return "bg-[color-mix(in_srgb,var(--link)_20%,transparent)] text-[var(--link)]";
     case "VIDEO_GUIDELINES": return "bg-[color-mix(in_srgb,var(--link)_20%,transparent)] text-[var(--loud-link)]";
-    case "WARMUP": return "bg-[color-mix(in_srgb,var(--color-warning)_20%,transparent)] text-amber-300";
-    case "CONTACT": return "bg-green-500/20 text-green-300";
-    default: return "bg-gray-500/20 text-gray-300";
+    case "WARMUP": return "bg-[color-mix(in_srgb,var(--color-warning)_20%,transparent)] text-[var(--color-warning)]";
+    case "CONTACT": return "bg-[color-mix(in_srgb,var(--color-success)_20%,transparent)] text-[var(--color-success)]";
+    default: return "bg-[color-mix(in_srgb,var(--elevated)_20%,transparent)] text-themed-muted";
   }
 }
 
@@ -182,7 +182,7 @@ export function DocumentUpload({ campaignId }: DocumentUploadProps) {
       <div className="flex items-center gap-3">
         <label className="text-sm text-themed-dim">Category:</label>
         <Select value={category || "__empty__"} onValueChange={(v) => setCategory(v)}>
-          <SelectTrigger className="bg-black/10 dark:bg-black/5 dark:bg-white/5 border border-themed rounded-lg px-3 py-1.5 text-sm text-themed focus:outline-none focus:border-[var(--link)]/50">
+          <SelectTrigger className="bg-[var(--loud)]/10 dark:bg-[var(--loud)]/5 border border-themed rounded-lg px-3 py-1.5 text-sm text-themed focus:outline-none focus:border-[var(--link)]/50">
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
@@ -230,7 +230,7 @@ export function DocumentUpload({ campaignId }: DocumentUploadProps) {
       {/* Upload progress */}
       {uploading && (
         <div className="space-y-1">
-          <div className="h-2 bg-black/10 dark:bg-black/10 dark:bg-white/10 rounded-full overflow-hidden">
+          <div className="h-2 bg-[var(--loud)]/10 rounded-full overflow-hidden">
             <motion.div
               className="h-full bg-[var(--accent-fill)] rounded-full"
               initial={{ width: 0 }}
@@ -259,7 +259,7 @@ export function DocumentUpload({ campaignId }: DocumentUploadProps) {
                   initial={{ opacity: 0, y: -10 }}
                   animate={{ opacity: 1, y: 0 }}
                   exit={{ opacity: 0, x: -20 }}
-                  className="flex items-center gap-3 p-3 rounded-lg bg-black/5 dark:bg-black/5 dark:bg-white/5"
+                  className="flex items-center gap-3 p-3 rounded-lg bg-[var(--loud)]/5 dark:bg-[var(--loud)]/5"
                 >
                   <Icon className="w-5 h-5 text-themed-dim shrink-0" />
                   <div className="flex-1 min-w-0">
@@ -277,7 +277,7 @@ export function DocumentUpload({ campaignId }: DocumentUploadProps) {
                     href={doc.downloadUrl}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="p-1.5 rounded-lg hover:bg-black/10 dark:bg-white/10 transition-colors"
+                    className="p-1.5 rounded-lg hover:bg-[var(--loud)]/10 transition-colors"
                     onClick={(e) => e.stopPropagation()}
                   >
                     <Download className="w-4 h-4 text-themed-dim" />

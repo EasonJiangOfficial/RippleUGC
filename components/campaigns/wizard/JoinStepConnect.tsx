@@ -648,25 +648,25 @@ export function JoinStepConnect({
       title: "Instagram",
       icon: <Instagram className="h-4 w-4 text-instagram" />,
       buttonClass:
-        "mt-4 inline-flex items-center justify-center px-4 py-2.5 rounded-xl text-sm font-medium bg-gradient-to-tr from-purple-600 via-pink-500 to-orange-400 hover:from-purple-700 hover:via-pink-600 hover:to-orange-500 text-[var(--accent-fill-label)] shadow-md shadow-pink-500/25 transition-all duration-200 disabled:opacity-60",
+        "mt-4 inline-flex items-center justify-center px-4 py-2.5 rounded-xl text-sm font-medium bg-[var(--accent-fill)] text-[var(--accent-fill-label)] shadow-md shadow-[color-mix(in_srgb,var(--link)_25%,transparent)] transition-all duration-200 disabled:opacity-60",
     },
     tiktok: {
       title: "TikTok",
       icon: <TikTokIcon className="h-4 w-4" />,
       buttonClass:
-        "mt-4 inline-flex items-center justify-center px-4 py-2.5 rounded-xl text-sm font-medium bg-tiktok text-[var(--accent-fill-label)] dark:text-black opacity-95 hover:opacity-100 shadow-md shadow-black/25 transition-all duration-200 disabled:opacity-60",
+        "mt-4 inline-flex items-center justify-center px-4 py-2.5 rounded-xl text-sm font-medium bg-tiktok text-[var(--accent-fill-label)] dark:text-themed opacity-95 hover:opacity-100 shadow-md shadow-[color-mix(in_srgb,var(--elevated)_25%,transparent)] transition-all duration-200 disabled:opacity-60",
     },
     youtube: {
       title: "YouTube",
       icon: <YouTubeIcon className="h-4 w-4" />,
       buttonClass:
-        "mt-4 inline-flex items-center justify-center px-4 py-2.5 rounded-xl text-sm font-medium bg-[var(--chart-youtube)] text-[var(--accent-fill-label)] opacity-95 hover:opacity-100 shadow-md shadow-black/15 transition-all duration-200 disabled:opacity-60",
+        "mt-4 inline-flex items-center justify-center px-4 py-2.5 rounded-xl text-sm font-medium bg-[var(--chart-youtube)] text-[var(--accent-fill-label)] opacity-95 hover:opacity-100 shadow-md shadow-[color-mix(in_srgb,var(--elevated)_15%,transparent)] transition-all duration-200 disabled:opacity-60",
     },
     facebook: {
       title: "Facebook",
       icon: <FacebookIcon className="h-4 w-4" />,
       buttonClass:
-        "mt-4 inline-flex items-center justify-center px-4 py-2.5 rounded-xl text-sm font-medium bg-[var(--chart-facebook)] text-[var(--accent-fill-label)] opacity-95 hover:opacity-100 shadow-md shadow-black/15 transition-all duration-200 disabled:opacity-60",
+        "mt-4 inline-flex items-center justify-center px-4 py-2.5 rounded-xl text-sm font-medium bg-[var(--chart-facebook)] text-[var(--accent-fill-label)] opacity-95 hover:opacity-100 shadow-md shadow-[color-mix(in_srgb,var(--elevated)_15%,transparent)] transition-all duration-200 disabled:opacity-60",
     },
   };
 
@@ -741,13 +741,13 @@ export function JoinStepConnect({
       {errorMsg && (
         <div
           role="alert"
-          className="mt-4 flex items-start gap-3 rounded-xl border border-red-300 bg-red-50 px-4 py-3 text-sm text-[var(--color-danger)] dark:border-[color-mix(in_srgb,var(--color-danger)_40%,transparent)] dark:bg-[color-mix(in_srgb,var(--color-danger)_10%,transparent)] dark:text-red-300"
+          className="mt-4 flex items-start gap-3 rounded-xl border border-[color-mix(in_srgb,var(--color-danger)_35%,transparent)] bg-[color-mix(in_srgb,var(--color-danger)_8%,transparent)] px-4 py-3 text-sm text-[var(--color-danger)] dark:border-[color-mix(in_srgb,var(--color-danger)_40%,transparent)] dark:bg-[color-mix(in_srgb,var(--color-danger)_10%,transparent)] dark:text-[var(--color-danger)]"
         >
           <span className="flex-1">{errorMsg}</span>
           <button
             type="button"
             onClick={() => setErrorMsg(null)}
-            className="shrink-0 font-medium text-[var(--color-danger)] hover:underline dark:text-red-300"
+            className="shrink-0 font-medium text-[var(--color-danger)] hover:underline dark:text-[var(--color-danger)]"
           >
             Dismiss
           </button>
@@ -761,14 +761,14 @@ export function JoinStepConnect({
       {noticeMsg && (
         <div
           role="status"
-          className="mt-4 flex items-start gap-3 rounded-xl border border-amber-300 bg-[color-mix(in_srgb,var(--color-warning)_8%,transparent)] px-4 py-3 text-sm text-amber-800 dark:border-[color-mix(in_srgb,var(--color-warning)_40%,transparent)] dark:bg-[color-mix(in_srgb,var(--color-warning)_10%,transparent)] dark:text-amber-300"
+          className="mt-4 flex items-start gap-3 rounded-xl border border-[color-mix(in_srgb,var(--color-warning)_40%,transparent)] bg-[color-mix(in_srgb,var(--color-warning)_8%,transparent)] px-4 py-3 text-sm text-[var(--color-warning)] dark:border-[color-mix(in_srgb,var(--color-warning)_40%,transparent)] dark:bg-[color-mix(in_srgb,var(--color-warning)_10%,transparent)] dark:text-[var(--color-warning)]"
           data-testid="connect-notice"
         >
           <span className="flex-1">{noticeMsg}</span>
           <button
             type="button"
             onClick={() => setNoticeMsg(null)}
-            className="shrink-0 font-medium text-amber-800 hover:underline dark:text-amber-300"
+            className="shrink-0 font-medium text-[var(--color-warning)] hover:underline dark:text-[var(--color-warning)]"
           >
             Dismiss
           </button>

@@ -83,7 +83,7 @@ export function ChannelCanvas({ variant, label, className }: ChannelCanvasProps)
       ref={wrapRef}
       role="img"
       aria-label={label}
-      className={`overflow-hidden rounded-[12px] border border-white/10 bg-[#0A0E1A] ${className ?? ""}`}
+      className={`overflow-hidden rounded-[12px] border border-[color-mix(in_srgb,var(--loud-text)_10%,transparent)] bg-[#0A0E1A] ${className ?? ""}`}
     >
       <canvas ref={canvasRef} aria-hidden="true" className="fable-mono h-full w-full" />
     </div>

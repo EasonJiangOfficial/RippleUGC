@@ -98,7 +98,7 @@ function BoolCell({ value, variant }: { value: boolean; variant: Variant }) {
   ) : (
     <X
       className={`w-4 h-4 mx-auto ${
-        variant === "light" ? "text-gray-300" : "text-themed-dim"
+        variant === "light" ? "text-themed-muted" : "text-themed-dim"
       }`}
     />
   );
@@ -139,14 +139,14 @@ export function CompetitorComparisonTable({
       <div className="text-center mb-10">
         <h3
           className={`text-2xl md:text-3xl font-bold ${
-            isLight ? "text-gray-900" : "text-themed"
+            "text-themed"
           }`}
         >
           How we stack up
         </h3>
         <p
           className={`mt-2 text-sm ${
-            isLight ? "text-gray-400" : "text-themed-muted"
+            "text-themed-muted"
           }`}
         >
           Built for UGC creators and brand deals — not just another scheduler.
@@ -160,7 +160,7 @@ export function CompetitorComparisonTable({
               <th
                 className={`text-left py-3 px-4 font-medium ${
                   isLight
-                    ? "text-gray-400 border-b border-gray-200"
+                    ? "text-themed-muted border-b border-[var(--hairline)]"
                     : "text-themed-dim border-b border-themed"
                 }`}
               >
@@ -172,10 +172,10 @@ export function CompetitorComparisonTable({
                   className={`py-3 px-3 text-center font-semibold text-xs uppercase tracking-wider ${
                     comp.highlight
                       ? isLight
-                        ? "text-[var(--link)] bg-blue-50/60 border-b-2 border-[var(--link)] rounded-t-lg"
+                        ? "text-[var(--link)] bg-[color-mix(in_srgb,var(--link)_8%,transparent)] border-b-2 border-[var(--link)] rounded-t-lg"
                         : "text-[var(--link)] bg-[color-mix(in_srgb,var(--link)_10%,transparent)] border-b-2 border-[var(--link)] rounded-t-lg"
                       : isLight
-                        ? "text-gray-500 border-b border-gray-200"
+                        ? "text-themed-dim border-b border-[var(--hairline)]"
                         : "text-themed-muted border-b border-themed"
                   }`}
                 >
@@ -191,14 +191,14 @@ export function CompetitorComparisonTable({
                 className={
                   i % 2 === 0
                     ? isLight
-                      ? "bg-gray-50/50"
-                      : "bg-white/[0.02]"
+                      ? "bg-[var(--surface-secondary)]/50"
+                      : "bg-[var(--surface)]/[0.02]"
                     : ""
                 }
               >
                 <td
                   className={`py-3 px-4 font-medium ${
-                    isLight ? "text-gray-700" : "text-themed-muted"
+                    "text-themed"
                   }`}
                 >
                   {row.label}
@@ -209,10 +209,10 @@ export function CompetitorComparisonTable({
                     className={`py-3 px-3 text-center ${
                       comp.highlight
                         ? isLight
-                          ? "bg-blue-50/60 font-semibold text-gray-900"
+                          ? "bg-[color-mix(in_srgb,var(--link)_8%,transparent)] font-semibold text-themed"
                           : "bg-[color-mix(in_srgb,var(--link)_10%,transparent)] font-semibold text-themed"
                         : isLight
-                          ? "text-gray-500"
+                          ? "text-themed-dim"
                           : "text-themed-muted"
                     }`}
                   >
@@ -227,7 +227,7 @@ export function CompetitorComparisonTable({
 
       <p
         className={`text-center text-xs mt-4 ${
-          isLight ? "text-gray-300" : "text-themed-dim"
+          isLight ? "text-themed-muted" : "text-themed-dim"
         }`}
       >
         Pricing as of July 2026. Subject to change by respective providers.

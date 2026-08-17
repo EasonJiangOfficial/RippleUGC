@@ -501,7 +501,7 @@ export function EmbedFrame({
         alt={snapshot.title ?? ""}
         imgClassName="h-full w-full object-cover"
         fallback={
-          <div className="flex h-full w-full flex-col items-center justify-center gap-2 bg-neutral-900 text-[var(--accent-fill-label)]/50">
+          <div className="flex h-full w-full flex-col items-center justify-center gap-2 bg-[var(--loud)] text-[var(--accent-fill-label)]/50">
             <Video className="h-9 w-9" />
             <span className="text-xs">Preview unavailable</span>
           </div>
@@ -509,7 +509,7 @@ export function EmbedFrame({
       />
       {/* Scrim keeps the CTA legible over any thumbnail; non-interactive so the
        *  full-bleed anchor below still receives the click. */}
-      <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[color-mix(in_srgb,var(--loud)_70%,transparent)] via-black/10 to-black/20" />
+      <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[color-mix(in_srgb,var(--loud)_70%,transparent)] via-[color-mix(in_srgb,var(--loud)_10%,transparent)] to-[color-mix(in_srgb,var(--loud)_20%,transparent)]" />
       {href && (
         <a
           href={href}
@@ -518,8 +518,8 @@ export function EmbedFrame({
           className="group absolute inset-0 flex items-center justify-center"
           aria-label={viewOnLabel(snapshot.platform)}
         >
-          <span className="inline-flex items-center gap-2 rounded-full bg-white/95 px-5 py-2.5 text-sm font-semibold text-black shadow-lg transition-transform duration-200 group-hover:scale-105">
-            <Play className="h-4 w-4 fill-black" />
+          <span className="inline-flex items-center gap-2 rounded-full bg-[var(--surface)] px-5 py-2.5 text-sm font-semibold text-themed shadow-lg transition-transform duration-200 group-hover:scale-105">
+            <Play className="h-4 w-4 fill-themed" />
             {viewOnLabel(snapshot.platform)}
           </span>
         </a>

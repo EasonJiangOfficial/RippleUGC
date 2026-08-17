@@ -78,9 +78,9 @@ export function UnifiedVideoCard({
   );
 
   return (
-    <div className="group rounded-xl overflow-hidden surface-secondary border border-themed hover:border-blue-600/30 transition-all duration-200">
+    <div className="group rounded-xl overflow-hidden surface-secondary border border-themed hover:border-[color-mix(in_srgb,var(--link)_30%,transparent)] transition-all duration-200">
       {/* Thumbnail */}
-      <div className="relative aspect-[9/16] bg-black/10 dark:bg-black/5 dark:bg-white/5 overflow-hidden">
+      <div className="relative aspect-[9/16] bg-[var(--loud)]/10 dark:bg-[var(--loud)]/5 overflow-hidden">
         {thumbnail ? (
           <img
             src={thumbnail}

@@ -47,7 +47,7 @@ function PreviewSidebar() {
               className={cn(
                 "group flex items-center gap-x-3 rounded-xl p-3 text-sm font-medium transition-all duration-200",
                 isActive
-                  ? "bg-[color-mix(in_srgb,var(--link)_10%,transparent)] dark:bg-black/10 dark:bg-white/10 text-themed shadow-[inset_0_1px_1px_var(--glass-highlight)]"
+                  ? "bg-[color-mix(in_srgb,var(--link)_10%,transparent)] text-themed shadow-[inset_0_1px_1px_var(--glass-highlight)]"
                   : "text-themed-muted hover:bg-themed-hover hover:text-themed"
               )}
             >

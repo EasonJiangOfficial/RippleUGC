@@ -866,7 +866,7 @@ export default function AdminCampaignsTab() {
                 key={m.id}
                 type="button"
                 onClick={() => openEditor(m)}
-                className="inline-flex items-center gap-2 rounded-lg border border-themed bg-[var(--surface)] px-3 py-1.5 text-sm text-themed hover:bg-black/[0.03] dark:hover:bg-white/[0.03] transition-colors"
+                className="inline-flex items-center gap-2 rounded-lg border border-themed bg-[var(--surface)] px-3 py-1.5 text-sm text-themed hover:bg-[var(--loud)]/[0.03] transition-colors"
               >
                 <span
                   className="w-2.5 h-2.5 rounded-full shrink-0"
@@ -913,7 +913,7 @@ export default function AdminCampaignsTab() {
             <div key={m.id} className="rounded-lg border border-themed">
               <button
                 onClick={() => (expandedId === m.id ? setExpandedId(null) : openEditor(m))}
-                className="w-full flex items-center gap-3 p-3 text-left hover:bg-black/[0.03] dark:hover:bg-white/[0.03] transition-colors"
+                className="w-full flex items-center gap-3 p-3 text-left hover:bg-[var(--loud)]/[0.03] transition-colors"
               >
                 <span
                   className="w-3 h-3 rounded-full shrink-0"
@@ -1099,7 +1099,7 @@ export default function AdminCampaignsTab() {
                     {/* View bonus mode — default REPLACE per schema */}
                     <div className="mt-3">
                       <label className={labelCls}>View bonus mode</label>
-                      <div className="flex gap-1 p-0.5 rounded-lg bg-black/5 dark:bg-black/5 dark:bg-white/5 w-fit mt-1">
+                      <div className="flex gap-1 p-0.5 rounded-lg bg-[var(--loud)]/5 dark:bg-[var(--loud)]/5 w-fit mt-1">
                         {(
                           [
                             ["REPLACE", "Replace base pay"],
@@ -1258,7 +1258,7 @@ export default function AdminCampaignsTab() {
                                     );
                                 }}
                                 disabled={!absorbTargetId || absorbing}
-                                className="px-3 py-1.5 rounded-lg text-xs font-medium bg-amber-600 text-[var(--accent-fill-label)] disabled:opacity-40 hover:bg-[color-mix(in_srgb,var(--color-warning)_8%,transparent)]0 transition-colors"
+                                className="px-3 py-1.5 rounded-lg text-xs font-medium bg-[var(--warning-fill)] text-[var(--accent-fill-label)] disabled:opacity-40 hover:bg-[color-mix(in_srgb,var(--color-warning)_8%,transparent)]0 transition-colors"
                               >
                                 {absorbing ? "Absorbing…" : "Absorb"}
                               </button>

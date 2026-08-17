@@ -1084,7 +1084,7 @@ function BrandCreatorsView() {
                         )}
                         <div className="relative h-14 w-20 shrink-0 overflow-hidden rounded-lg border border-themed surface-secondary flex items-center justify-center">
                           <Video className="h-5 w-5 text-themed-dim" />
-                          <div className="absolute bottom-1 right-1 rounded-md bg-black/70 px-1 py-0.5 text-[var(--accent-fill-label)]">
+                          <div className="absolute bottom-1 right-1 rounded-md bg-[var(--scrim)] px-1 py-0.5 text-[var(--accent-fill-label)]">
                             {v.platform === "TIKTOK" ? (
                               <TikTokIcon className="w-3 h-3" />
                             ) : (
@@ -1145,7 +1145,7 @@ function BrandCreatorsView() {
                   Invite Code
                 </label>
                 <div className="flex items-center gap-2">
-                  <code className="flex-1 rounded-lg bg-black/5 dark:bg-black/5 dark:bg-white/5 px-4 py-2.5 font-mono text-sm text-[var(--link)] border border-themed">
+                  <code className="flex-1 rounded-lg bg-[var(--loud)]/5 dark:bg-[var(--loud)]/5 px-4 py-2.5 font-mono text-sm text-[var(--link)] border border-themed">
                     ACME-SUMMER-2026
                   </code>
                   <Button size="sm" variant="secondary">
@@ -1168,7 +1168,7 @@ function BrandCreatorsView() {
                   Invite Link
                 </label>
                 <div className="flex items-center gap-2">
-                  <div className="flex-1 truncate rounded-lg bg-black/5 dark:bg-black/5 dark:bg-white/5 px-4 py-2.5 text-sm text-themed-muted font-mono border border-themed">
+                  <div className="flex-1 truncate rounded-lg bg-[var(--loud)]/5 dark:bg-[var(--loud)]/5 px-4 py-2.5 text-sm text-themed-muted font-mono border border-themed">
                     https://rippleugc.com/invite/ACME-SUMMER-2026
                   </div>
                   <Button size="sm" variant="ghost">
@@ -1616,7 +1616,7 @@ function BrandTeamView() {
                     "px-2.5 py-1 rounded-full text-xs font-semibold shrink-0",
                     member.role === "OWNER" && "bg-[color-mix(in_srgb,var(--color-warning)_10%,transparent)] text-[var(--color-warning)]",
                     member.role === "MANAGER" && "bg-[color-mix(in_srgb,var(--link)_10%,transparent)] text-[var(--link)]",
-                    member.role === "VIEWER" && "bg-slate-500/10 text-slate-600 dark:text-slate-400",
+                    member.role === "VIEWER" && "bg-[color-mix(in_srgb,var(--elevated)_10%,transparent)] text-themed-muted",
                   )}
                 >
                   {member.role}
@@ -2260,15 +2260,15 @@ function BrandSettingsView() {
               <label className="text-sm text-themed-muted mb-2 block">Preview</label>
               <div className="flex items-center gap-4 p-4 rounded-lg surface-card">
                 <div
-                  className="h-10 w-10 rounded-lg shadow-md border border-white/20"
+                  className="h-10 w-10 rounded-lg shadow-md border border-[color-mix(in_srgb,var(--loud-text)_20%,transparent)]"
                   style={{ backgroundColor: DEMO_BRAND.colors.primary }}
                 />
                 <div
-                  className="h-10 w-10 rounded-lg shadow-md border border-white/20"
+                  className="h-10 w-10 rounded-lg shadow-md border border-[color-mix(in_srgb,var(--loud-text)_20%,transparent)]"
                   style={{ backgroundColor: DEMO_BRAND.colors.secondary }}
                 />
                 <div
-                  className="h-10 flex-1 rounded-lg shadow-md border border-white/20"
+                  className="h-10 flex-1 rounded-lg shadow-md border border-[color-mix(in_srgb,var(--loud-text)_20%,transparent)]"
                   style={{
                     background: `linear-gradient(135deg, ${DEMO_BRAND.colors.primary}, ${DEMO_BRAND.colors.secondary})`,
                   }}
@@ -2290,7 +2290,7 @@ function BrandSettingsView() {
         <Card className="p-5 border-[color-mix(in_srgb,var(--color-danger)_20%,transparent)]">
           <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
             <Shield className="h-5 w-5 text-[var(--color-danger)] dark:text-[var(--color-danger)]" />
-            <h2 className="text-base font-semibold text-[var(--color-danger)] dark:text-red-300/90">Danger Zone</h2>
+            <h2 className="text-base font-semibold text-[var(--color-danger)] dark:text-[var(--color-danger)]/90">Danger Zone</h2>
           </div>
           <p className="text-sm text-themed-muted mb-4">
             Permanently delete your brand account and all associated data including
@@ -2489,7 +2489,7 @@ export default function BrandOnboardingPage() {
 
   if (status === "loading") {
     return (
-      <div className="relative min-h-screen flex items-center justify-center bg-gray-50 dark:bg-[var(--background)]">
+      <div className="relative min-h-screen flex items-center justify-center bg-[var(--background)]">
         <RippleLoader variant="drop" label="Preparing your brand demo…" className="absolute" />
       </div>
     );
@@ -2504,7 +2504,7 @@ export default function BrandOnboardingPage() {
   const isLastPhase = currentPhaseIndex === BRAND_TOTAL_PHASES - 1;
 
   return (
-    <div className="min-h-screen bg-gray-50 dark:bg-[var(--background)] flex">
+    <div className="min-h-screen bg-[var(--background)] flex">
       {/* Demo sidebar */}
       <BrandDemoSidebar currentPhase={currentPhase} />
 
@@ -2532,7 +2532,7 @@ export default function BrandOnboardingPage() {
 
             {/* Progress */}
             <div className="flex-1 max-w-md flex items-center gap-3">
-              <div className="flex-1 h-1.5 rounded-full bg-white/20 overflow-hidden">
+              <div className="flex-1 h-1.5 rounded-full bg-black/20 dark:bg-black/20 dark:bg-white/20 overflow-hidden">
                 <motion.div
                   className="h-full rounded-full bg-[var(--accent-fill-label)] origin-left"
                   initial={false}
@@ -2553,7 +2553,7 @@ export default function BrandOnboardingPage() {
             disabled={isSkipping || isFinishing}
             className={cn(
               "shrink-0 ml-4 px-3 py-1.5 rounded-full text-xs font-medium transition-all",
-              "text-[var(--color-primary-foreground)] opacity-80 hover:opacity-100 hover:bg-black/10 dark:bg-white/10",
+              "text-[var(--color-primary-foreground)] opacity-80 hover:opacity-100 hover:bg-[var(--loud)]/10",
               (isSkipping || isFinishing) && "opacity-50 cursor-not-allowed",
             )}
           >

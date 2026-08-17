@@ -430,7 +430,7 @@ function ViewCountInput({
           min="0"
           value={val}
           onChange={(e) => setVal(e.target.value)}
-          className="w-20 bg-black/10 dark:bg-black/10 dark:bg-white/10 border border-black/20 dark:border-white/20 rounded-lg px-2 py-0.5 text-xs text-themed focus:outline-none focus:border-blue-600"
+          className="w-20 bg-[var(--loud)]/10 border border-[var(--border-strong)] dark:border-[color-mix(in_srgb,var(--loud-text)_20%,transparent)] rounded-lg px-2 py-0.5 text-xs text-themed focus:outline-none focus:border-[var(--link)]"
           onBlur={commit}
         />
         <button type="submit" className="text-[var(--color-success)] hover:text-[var(--color-success)]">
@@ -489,7 +489,7 @@ function PlatformPostCount({
           <span>Syncing posts…</span>
           <span>{count} so far</span>
         </div>
-        <div className="h-1 rounded-full bg-black/10 dark:bg-black/10 dark:bg-white/10 overflow-hidden">
+        <div className="h-1 rounded-full bg-[var(--loud)]/10 overflow-hidden">
           <div
             className="h-full bg-[var(--accent-fill)] rounded-full transition-[width] duration-500 ease-out"
             style={{ width: `${width}%` }}
@@ -1997,12 +1997,12 @@ export default function CampaignDetailPage() {
                     if (e.key === "Enter") void handleSaveName();
                     if (e.key === "Escape") setEditingName(false);
                   }}
-                  className="text-2xl font-bold text-themed bg-black/5 dark:bg-black/5 dark:bg-white/5 border border-themed focus:border-blue-600/50 rounded-lg px-2 py-0.5 focus:outline-none transition-all"
+                  className="text-2xl font-bold text-themed bg-[var(--loud)]/5 dark:bg-[var(--loud)]/5 border border-themed focus:border-[var(--link)]/50 rounded-lg px-2 py-0.5 focus:outline-none transition-all"
                 />
                 <button
                   onClick={handleSaveName}
                   disabled={savingName}
-                  className="flex items-center gap-1 text-xs text-[var(--link)] hover:text-[var(--link)] border border-blue-600/30 hover:border-blue-600/50 rounded-lg px-3 py-1.5 transition-colors disabled:opacity-50"
+                  className="flex items-center gap-1 text-xs text-[var(--link)] hover:text-[var(--link)] border border-[color-mix(in_srgb,var(--link)_30%,transparent)] hover:border-[color-mix(in_srgb,var(--link)_50%,transparent)] rounded-lg px-3 py-1.5 transition-colors disabled:opacity-50"
                 >
                   {savingName ? <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={12} /> : <Check className="w-3 h-3" />}
                   Save
@@ -2062,8 +2062,8 @@ export default function CampaignDetailPage() {
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 items-stretch" data-tutorial="campaign-stats">
         {[
           { label: "Published", value: publishedCount, icon: CheckCircle2, color: "text-[var(--color-success)]", bg: "bg-[var(--color-success)]/10" },
-          { label: "Scheduled", value: scheduledCount, icon: CalendarClock, color: "text-[var(--link)]", bg: "bg-blue-400/10" },
-          { label: "Failed", value: failedCount, icon: AlertOctagon, color: "text-[var(--color-danger)]", bg: "bg-red-400/10" },
+          { label: "Scheduled", value: scheduledCount, icon: CalendarClock, color: "text-[var(--link)]", bg: "bg-[color-mix(in_srgb,var(--link)_10%,transparent)]" },
+          { label: "Failed", value: failedCount, icon: AlertOctagon, color: "text-[var(--color-danger)]", bg: "bg-[color-mix(in_srgb,var(--color-danger)_10%,transparent)]" },
           {
             label:
               earningsScope === "day"
@@ -2129,7 +2129,7 @@ export default function CampaignDetailPage() {
                             aria-pressed={earningsScope === s}
                             className={`px-1.5 py-0.5 rounded-[5px] text-[10px] font-medium transition-colors ${
                               earningsScope === s
-                                ? "bg-black/10 dark:bg-black/10 dark:bg-white/10 text-themed"
+                                ? "bg-[var(--loud)]/10 text-themed"
                                 : "text-themed-dim hover:text-themed-muted"
                             }`}
                           >
@@ -2200,14 +2200,14 @@ export default function CampaignDetailPage() {
                       {expired ? (
                         <button
                           onClick={() => startConnect(a.platform.toLowerCase() as "instagram" | "tiktok")}
-                          className="-mr-1.5 flex h-9 w-9 items-center justify-center rounded-lg text-[var(--link)] hover:text-[var(--loud-link)] hover:bg-black/5 dark:hover:bg-black/5 dark:bg-white/5 transition-colors touch-manipulation"
+                          className="-mr-1.5 flex h-9 w-9 items-center justify-center rounded-lg text-[var(--link)] hover:text-[var(--loud-link)] hover:bg-[var(--loud)]/5 dark:hover:bg-[var(--loud)]/5 transition-colors touch-manipulation"
                           aria-label="Reconnect account"
                           title="Reconnect account"
                         >
                           <RefreshCw className="w-4 h-4" />
                         </button>
                       ) : (
-                        <button onClick={() => handleDisconnect(a.id)} disabled={disconnecting === a.id} aria-label="Disconnect account" className="-mr-1.5 flex h-9 w-9 items-center justify-center rounded-lg text-themed-dim hover:text-[var(--color-danger)] hover:bg-black/5 dark:hover:bg-black/5 dark:bg-white/5 transition-colors disabled:opacity-50 touch-manipulation">
+                        <button onClick={() => handleDisconnect(a.id)} disabled={disconnecting === a.id} aria-label="Disconnect account" className="-mr-1.5 flex h-9 w-9 items-center justify-center rounded-lg text-themed-dim hover:text-[var(--color-danger)] hover:bg-[var(--loud)]/5 dark:hover:bg-[var(--loud)]/5 transition-colors disabled:opacity-50 touch-manipulation">
                           <Trash2 className="w-4 h-4" />
                         </button>
                       )}
@@ -2241,7 +2241,7 @@ export default function CampaignDetailPage() {
               </div>
               <h3 className="font-semibold text-themed">TikTok</h3>
             </div>
-            <button onClick={() => startConnect("tiktok")} className="flex items-center gap-1.5 text-xs text-themed-muted hover:text-themed transition-colors border border-themed hover:border-black/20 dark:hover:border-white/20 rounded-lg px-2.5 py-1.5">
+            <button onClick={() => startConnect("tiktok")} className="flex items-center gap-1.5 text-xs text-themed-muted hover:text-themed transition-colors border border-themed hover:border-[var(--border-strong)] dark:hover:border-[color-mix(in_srgb,var(--loud-text)_20%,transparent)] rounded-lg px-2.5 py-1.5">
               <Plus className="w-3.5 h-3.5" />
               Connect
             </button>
@@ -2273,14 +2273,14 @@ export default function CampaignDetailPage() {
                       {expired ? (
                         <button
                           onClick={() => startConnect(a.platform.toLowerCase() as "instagram" | "tiktok")}
-                          className="-mr-1.5 flex h-9 w-9 items-center justify-center rounded-lg text-[var(--link)] hover:text-[var(--loud-link)] hover:bg-black/5 dark:hover:bg-black/5 dark:bg-white/5 transition-colors touch-manipulation"
+                          className="-mr-1.5 flex h-9 w-9 items-center justify-center rounded-lg text-[var(--link)] hover:text-[var(--loud-link)] hover:bg-[var(--loud)]/5 dark:hover:bg-[var(--loud)]/5 transition-colors touch-manipulation"
                           aria-label="Reconnect account"
                           title="Reconnect account"
                         >
                           <RefreshCw className="w-4 h-4" />
                         </button>
                       ) : (
-                        <button onClick={() => handleDisconnect(a.id)} disabled={disconnecting === a.id} aria-label="Disconnect account" className="-mr-1.5 flex h-9 w-9 items-center justify-center rounded-lg text-themed-dim hover:text-[var(--color-danger)] hover:bg-black/5 dark:hover:bg-black/5 dark:bg-white/5 transition-colors disabled:opacity-50 touch-manipulation">
+                        <button onClick={() => handleDisconnect(a.id)} disabled={disconnecting === a.id} aria-label="Disconnect account" className="-mr-1.5 flex h-9 w-9 items-center justify-center rounded-lg text-themed-dim hover:text-[var(--color-danger)] hover:bg-[var(--loud)]/5 dark:hover:bg-[var(--loud)]/5 transition-colors disabled:opacity-50 touch-manipulation">
                           <Trash2 className="w-4 h-4" />
                         </button>
                       )}
@@ -2343,14 +2343,14 @@ export default function CampaignDetailPage() {
                       {expired ? (
                         <button
                           onClick={() => startConnect("youtube")}
-                          className="-mr-1.5 flex h-9 w-9 items-center justify-center rounded-lg text-[var(--color-danger)] hover:text-[var(--color-danger)] hover:bg-black/5 dark:hover:bg-black/5 dark:bg-white/5 transition-colors touch-manipulation"
+                          className="-mr-1.5 flex h-9 w-9 items-center justify-center rounded-lg text-[var(--color-danger)] hover:text-[var(--color-danger)] hover:bg-[var(--loud)]/5 dark:hover:bg-[var(--loud)]/5 transition-colors touch-manipulation"
                           aria-label="Reconnect account"
                           title="Reconnect account"
                         >
                           <RefreshCw className="w-4 h-4" />
                         </button>
                       ) : (
-                        <button onClick={() => handleDisconnect(a.id)} disabled={disconnecting === a.id} aria-label="Disconnect account" className="-mr-1.5 flex h-9 w-9 items-center justify-center rounded-lg text-themed-dim hover:text-[var(--color-danger)] hover:bg-black/5 dark:hover:bg-black/5 dark:bg-white/5 transition-colors disabled:opacity-50 touch-manipulation">
+                        <button onClick={() => handleDisconnect(a.id)} disabled={disconnecting === a.id} aria-label="Disconnect account" className="-mr-1.5 flex h-9 w-9 items-center justify-center rounded-lg text-themed-dim hover:text-[var(--color-danger)] hover:bg-[var(--loud)]/5 dark:hover:bg-[var(--loud)]/5 transition-colors disabled:opacity-50 touch-manipulation">
                           <Trash2 className="w-4 h-4" />
                         </button>
                       )}
@@ -2413,14 +2413,14 @@ export default function CampaignDetailPage() {
                       {expired ? (
                         <button
                           onClick={() => startConnect("facebook")}
-                          className="-mr-1.5 flex h-9 w-9 items-center justify-center rounded-lg text-[var(--link)] hover:text-[var(--loud-link)] hover:bg-black/5 dark:hover:bg-black/5 dark:bg-white/5 transition-colors touch-manipulation"
+                          className="-mr-1.5 flex h-9 w-9 items-center justify-center rounded-lg text-[var(--link)] hover:text-[var(--loud-link)] hover:bg-[var(--loud)]/5 dark:hover:bg-[var(--loud)]/5 transition-colors touch-manipulation"
                           aria-label="Reconnect account"
                           title="Reconnect account"
                         >
                           <RefreshCw className="w-4 h-4" />
                         </button>
                       ) : (
-                        <button onClick={() => handleDisconnect(a.id)} disabled={disconnecting === a.id} aria-label="Disconnect account" className="-mr-1.5 flex h-9 w-9 items-center justify-center rounded-lg text-themed-dim hover:text-[var(--color-danger)] hover:bg-black/5 dark:hover:bg-black/5 dark:bg-white/5 transition-colors disabled:opacity-50 touch-manipulation">
+                        <button onClick={() => handleDisconnect(a.id)} disabled={disconnecting === a.id} aria-label="Disconnect account" className="-mr-1.5 flex h-9 w-9 items-center justify-center rounded-lg text-themed-dim hover:text-[var(--color-danger)] hover:bg-[var(--loud)]/5 dark:hover:bg-[var(--loud)]/5 transition-colors disabled:opacity-50 touch-manipulation">
                           <Trash2 className="w-4 h-4" />
                         </button>
                       )}
@@ -2485,7 +2485,7 @@ export default function CampaignDetailPage() {
                 }}
                 placeholder="#brand #marketing #ugc"
                 rows={2}
-                className="w-full bg-black/5 dark:bg-black/5 dark:bg-white/5 border border-themed focus:border-blue-600/50 rounded-xl px-3 py-2 text-sm text-themed focus:outline-none transition-all resize-none"
+                className="w-full bg-[var(--loud)]/5 dark:bg-[var(--loud)]/5 border border-themed focus:border-[var(--link)]/50 rounded-xl px-3 py-2 text-sm text-themed focus:outline-none transition-all resize-none"
               />
               <div className="flex items-center justify-between">
                 <span className={`text-xs ${(draftHashtags.match(/#\S+/g) ?? []).length >= 5 ? "text-[var(--color-warning)]" : "text-themed-dim"}`}>
@@ -2498,7 +2498,7 @@ export default function CampaignDetailPage() {
                   <button
                     onClick={handleSaveHashtags}
                     disabled={savingHashtags}
-                    className="flex items-center gap-1 text-xs text-[var(--link)] hover:text-[var(--link)] border border-blue-600/30 hover:border-blue-600/50 rounded-lg px-3 py-1.5 transition-colors disabled:opacity-50"
+                    className="flex items-center gap-1 text-xs text-[var(--link)] hover:text-[var(--link)] border border-[color-mix(in_srgb,var(--link)_30%,transparent)] hover:border-[color-mix(in_srgb,var(--link)_50%,transparent)] rounded-lg px-3 py-1.5 transition-colors disabled:opacity-50"
                   >
                     {savingHashtags ? <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={12} /> : <Check className="w-3 h-3" />}
                     Save
@@ -2567,7 +2567,7 @@ export default function CampaignDetailPage() {
                     value={draftDailyVideos}
                     onChange={(e) => setDraftDailyVideos(e.target.value === "" ? "" : parseInt(e.target.value) || "")}
                     onBlur={() => setDraftDailyVideos((v) => Math.min(30, Math.max(1, Number(v) || 1)))}
-                    className="w-20 bg-black/5 dark:bg-black/5 dark:bg-white/5 border border-themed focus:border-blue-600/50 rounded-xl px-3 py-2 text-sm text-themed focus:outline-none transition-all [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                    className="w-20 bg-[var(--loud)]/5 dark:bg-[var(--loud)]/5 border border-themed focus:border-[var(--link)]/50 rounded-xl px-3 py-2 text-sm text-themed focus:outline-none transition-all [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
                   />
                   <span className="text-xs text-themed-dim">videos per day</span>
                 </div>
@@ -2579,7 +2579,7 @@ export default function CampaignDetailPage() {
                 <button
                   onClick={handleSaveBudgetTarget}
                   disabled={savingBudgetTarget}
-                  className="flex items-center gap-1 text-xs text-[var(--link)] hover:text-[var(--link)] border border-blue-600/30 hover:border-blue-600/50 rounded-lg px-3 py-1.5 transition-colors disabled:opacity-50"
+                  className="flex items-center gap-1 text-xs text-[var(--link)] hover:text-[var(--link)] border border-[color-mix(in_srgb,var(--link)_30%,transparent)] hover:border-[color-mix(in_srgb,var(--link)_50%,transparent)] rounded-lg px-3 py-1.5 transition-colors disabled:opacity-50"
                 >
                   {savingBudgetTarget ? <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={12} /> : <Check className="w-3 h-3" />}
                   Save
@@ -2615,14 +2615,14 @@ export default function CampaignDetailPage() {
           <div className="flex gap-2">
             <div className="flex gap-1 p-1 surface-secondary border border-themed rounded-xl">
               {(["ALL", "instagram", "tiktok"] as PlatformFilter[]).map((p) => (
-                <button key={p} onClick={() => setChartPlatform(p)} className={`px-3 py-1 rounded-lg text-xs font-medium transition-all ${chartPlatform === p ? "bg-black/10 dark:bg-black/10 dark:bg-white/10 text-themed" : "text-themed-dim hover:text-themed-muted"}`}>
+                <button key={p} onClick={() => setChartPlatform(p)} className={`px-3 py-1 rounded-lg text-xs font-medium transition-all ${chartPlatform === p ? "bg-[var(--loud)]/10 text-themed" : "text-themed-dim hover:text-themed-muted"}`}>
                   {p === "ALL" ? "All" : p.charAt(0).toUpperCase() + p.slice(1)}
                 </button>
               ))}
             </div>
             <div className="flex gap-1 p-1 surface-secondary border border-themed rounded-xl">
               {(["7d", "30d", "90d"] as TimeRange[]).map((r) => (
-                <button key={r} onClick={() => setTimeRange(r)} className={`px-3 py-1 rounded-lg text-xs font-medium transition-all ${timeRange === r ? "bg-black/10 dark:bg-black/10 dark:bg-white/10 text-themed" : "text-themed-dim hover:text-themed-muted"}`}>
+                <button key={r} onClick={() => setTimeRange(r)} className={`px-3 py-1 rounded-lg text-xs font-medium transition-all ${timeRange === r ? "bg-[var(--loud)]/10 text-themed" : "text-themed-dim hover:text-themed-muted"}`}>
                   {r}
                 </button>
               ))}
@@ -2676,7 +2676,7 @@ export default function CampaignDetailPage() {
               Set by {campaign.brand?.brandName ?? campaign.brand?.name ?? "brand"}
             </span>
           ) : !editingRevenue ? (
-            <button onClick={() => setEditingRevenue(true)} className="flex items-center gap-1.5 text-xs text-themed-muted hover:text-themed transition-colors border border-themed hover:border-black/20 dark:hover:border-white/20 rounded-lg px-3 py-1.5">
+            <button onClick={() => setEditingRevenue(true)} className="flex items-center gap-1.5 text-xs text-themed-muted hover:text-themed transition-colors border border-themed hover:border-[var(--border-strong)] dark:hover:border-[color-mix(in_srgb,var(--loud-text)_20%,transparent)] rounded-lg px-3 py-1.5">
               <Pencil className="w-3.5 h-3.5" />
               Edit
             </button>
@@ -2705,7 +2705,7 @@ export default function CampaignDetailPage() {
                   disabled={togglingActive || !campaign}
                   className={`shrink-0 text-xs font-semibold px-3 py-1.5 rounded-lg border transition-colors disabled:opacity-50 ${
                     campaign?.archivedAt
-                      ? "border-blue-600 text-[var(--link)] hover:bg-[var(--color-primary-hover)]/10"
+                      ? "border-[var(--link)] text-[var(--link)] hover:bg-[var(--color-primary-hover)]/10"
                       : "border-[var(--color-warning)]/50 text-[var(--color-warning)] hover:bg-[color-mix(in_srgb,var(--color-warning)_10%,transparent)]"
                   }`}
                 >
@@ -2761,7 +2761,7 @@ export default function CampaignDetailPage() {
           </div>
 
           {/* Earnings breakdown — grouped by tier */}
-          <div className="bg-black/[0.03] dark:bg-white/[0.03] border border-themed rounded-xl p-4 space-y-3">
+          <div className="bg-[var(--loud)]/[0.03] border border-themed rounded-xl p-4 space-y-3">
             <h3 className="text-xs text-themed-dim uppercase tracking-wider mb-3">Earnings breakdown</h3>
 
             {revenueByVideo.length === 0 ? (
@@ -2819,14 +2819,14 @@ export default function CampaignDetailPage() {
             {retainerPerCycle > 0 && (
               <div className="flex justify-between items-start gap-2 text-sm">
                 <div className="flex items-center gap-2 text-themed-muted min-w-0">
-                  <span className="text-xs px-2 py-0.5 rounded-md bg-violet-500/10 border border-violet-500/20 text-violet-400 font-medium shrink-0">
+                  <span className="text-xs px-2 py-0.5 rounded-md bg-[color-mix(in_srgb,var(--link)_10%,transparent)] border border-[color-mix(in_srgb,var(--link)_20%,transparent)] text-[var(--link)] font-medium shrink-0">
                     Retainer
                   </span>
                   <span className="text-xs text-themed-dim">
                     on top of the videos above
                   </span>
                 </div>
-                <span className="text-violet-400 font-medium whitespace-nowrap">
+                <span className="text-[var(--link)] font-medium whitespace-nowrap">
                   +${fmt(retainerPerCycle)}
                   <span className="text-themed-dim font-normal"> / cycle</span>
                 </span>
@@ -2843,7 +2843,7 @@ export default function CampaignDetailPage() {
       {/* Video Inspiration — Pro only */}
       <div className="relative">
         {!isPro && (
-          <div className="absolute inset-0 z-10 flex items-center justify-center bg-gray-400/30 dark:bg-gray-700/40 rounded-xl backdrop-blur-[2px]">
+          <div className="absolute inset-0 z-10 flex items-center justify-center bg-[color-mix(in_srgb,var(--elevated)_30%,transparent)] rounded-xl backdrop-blur-[2px]">
             <Link href="/pricing" className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[var(--accent-fill)] text-[var(--accent-fill-label)] text-xs font-medium hover:bg-[var(--color-primary-hover)] transition-colors">
               <Sparkles className="w-3 h-3" />
               Upgrade to Pro
@@ -2927,7 +2927,7 @@ export default function CampaignDetailPage() {
                 <button
                   onClick={handleRefreshViews}
                   disabled={refreshingViews || (!refreshIsAdmin && refreshesRemaining <= 0)}
-                  className="flex items-center gap-1.5 text-xs text-themed-muted hover:text-themed disabled:opacity-40 disabled:pointer-events-none transition-colors border border-themed hover:border-black/20 dark:hover:border-white/20 rounded-lg px-3 py-1.5"
+                  className="flex items-center gap-1.5 text-xs text-themed-muted hover:text-themed disabled:opacity-40 disabled:pointer-events-none transition-colors border border-themed hover:border-[var(--border-strong)] dark:hover:border-[color-mix(in_srgb,var(--loud-text)_20%,transparent)] rounded-lg px-3 py-1.5"
                   title={
                     refreshIsAdmin
                       ? "Unlimited refreshes (admin)"
@@ -3004,14 +3004,14 @@ export default function CampaignDetailPage() {
               <div className="flex flex-wrap gap-2 mb-4">
                 <div className="flex gap-1 p-1 glass-panel rounded-xl">
                   {(["ALL", "instagram", "tiktok"] as PlatformFilter[]).map((f) => (
-                    <button key={f} onClick={() => setPlatformFilter(f)} className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-all ${platformFilter === f ? "bg-black/10 dark:bg-black/10 dark:bg-white/10 text-themed" : "text-themed-dim hover:text-themed-muted"}`}>
+                    <button key={f} onClick={() => setPlatformFilter(f)} className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-all ${platformFilter === f ? "bg-[var(--loud)]/10 text-themed" : "text-themed-dim hover:text-themed-muted"}`}>
                       {f === "ALL" ? "All Platforms" : f.charAt(0).toUpperCase() + f.slice(1)}
                     </button>
                   ))}
                 </div>
                 <div className="flex gap-1 p-1 glass-panel rounded-xl">
                   {([{ value: "recent", label: "Recent" }, { value: "upcoming", label: "Upcoming" }, { value: "oldest", label: "Oldest" }] as { value: SortOption; label: string }[]).map((s) => (
-                    <button key={s.value} onClick={() => setSort(s.value)} className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-all ${sort === s.value ? "bg-black/10 dark:bg-black/10 dark:bg-white/10 text-themed" : "text-themed-dim hover:text-themed-muted"}`}>
+                    <button key={s.value} onClick={() => setSort(s.value)} className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-all ${sort === s.value ? "bg-[var(--loud)]/10 text-themed" : "text-themed-dim hover:text-themed-muted"}`}>
                       {s.label}
                     </button>
                   ))}

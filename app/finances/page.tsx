@@ -995,7 +995,7 @@ export default function FinancesPage() {
         <div className="relative">
           <button
             onClick={() => { setShowCampaignDropdown(!showCampaignDropdown); setShowTimeDropdown(false); setShowSortDropdown(false); }}
-            className="flex items-center gap-2 px-4 py-2 rounded-xl glass-panel text-sm text-themed hover:border-blue-600/30 transition-colors"
+            className="flex items-center gap-2 px-4 py-2 rounded-xl glass-panel text-sm text-themed hover:border-[color-mix(in_srgb,var(--link)_30%,transparent)] transition-colors"
           >
             {selectedCampaignName}
             <ChevronDown className="w-3.5 h-3.5 text-themed-dim" />
@@ -1005,7 +1005,7 @@ export default function FinancesPage() {
               <button
                 onClick={() => { setCampaignFilter(""); setShowCampaignDropdown(false); }}
                 className={`w-full text-left px-4 py-2.5 text-sm transition-colors ${
-                  !campaignFilter ? "bg-[color-mix(in_srgb,var(--link)_10%,transparent)] text-[var(--link)]" : "text-themed hover:bg-black/5 dark:hover:bg-black/5 dark:bg-white/5"
+                  !campaignFilter ? "bg-[color-mix(in_srgb,var(--link)_10%,transparent)] text-[var(--link)]" : "text-themed hover:bg-[var(--loud)]/5 dark:hover:bg-[var(--loud)]/5"
                 }`}
               >
                 All Campaigns
@@ -1015,7 +1015,7 @@ export default function FinancesPage() {
                   key={c.id}
                   onClick={() => { setCampaignFilter(c.id); setShowCampaignDropdown(false); }}
                   className={`w-full text-left px-4 py-2.5 text-sm transition-colors ${
-                    campaignFilter === c.id ? "bg-[color-mix(in_srgb,var(--link)_10%,transparent)] text-[var(--link)]" : "text-themed hover:bg-black/5 dark:hover:bg-black/5 dark:bg-white/5"
+                    campaignFilter === c.id ? "bg-[color-mix(in_srgb,var(--link)_10%,transparent)] text-[var(--link)]" : "text-themed hover:bg-[var(--loud)]/5 dark:hover:bg-[var(--loud)]/5"
                   }`}
                 >
                   {c.name}
@@ -1029,7 +1029,7 @@ export default function FinancesPage() {
         <div className="relative">
           <button
             onClick={() => { setShowTimeDropdown(!showTimeDropdown); setShowCampaignDropdown(false); setShowSortDropdown(false); }}
-            className="flex items-center gap-2 px-4 py-2 rounded-xl glass-panel text-sm text-themed hover:border-blue-600/30 transition-colors"
+            className="flex items-center gap-2 px-4 py-2 rounded-xl glass-panel text-sm text-themed hover:border-[color-mix(in_srgb,var(--link)_30%,transparent)] transition-colors"
           >
             <Calendar className="w-3.5 h-3.5 text-themed-dim" />
             {selectedTimeName}
@@ -1042,7 +1042,7 @@ export default function FinancesPage() {
                   key={opt.value}
                   onClick={() => { setTimePeriod(opt.value); setShowTimeDropdown(false); }}
                   className={`w-full text-left px-4 py-2.5 text-sm transition-colors ${
-                    timePeriod === opt.value ? "bg-[color-mix(in_srgb,var(--link)_10%,transparent)] text-[var(--link)]" : "text-themed hover:bg-black/5 dark:hover:bg-black/5 dark:bg-white/5"
+                    timePeriod === opt.value ? "bg-[color-mix(in_srgb,var(--link)_10%,transparent)] text-[var(--link)]" : "text-themed hover:bg-[var(--loud)]/5 dark:hover:bg-[var(--loud)]/5"
                   }`}
                 >
                   {opt.label}
@@ -1108,7 +1108,7 @@ export default function FinancesPage() {
         <div className="relative">
           <button
             onClick={() => { setShowSortDropdown(!showSortDropdown); setShowCampaignDropdown(false); setShowTimeDropdown(false); }}
-            className="flex items-center gap-2 px-4 py-2 rounded-xl glass-panel text-sm text-themed hover:border-blue-600/30 transition-colors"
+            className="flex items-center gap-2 px-4 py-2 rounded-xl glass-panel text-sm text-themed hover:border-[color-mix(in_srgb,var(--link)_30%,transparent)] transition-colors"
           >
             <ArrowUpDown className="w-3.5 h-3.5 text-themed-dim" />
             {selectedSortName}
@@ -1121,7 +1121,7 @@ export default function FinancesPage() {
                   key={opt.value}
                   onClick={() => { setSortBy(opt.value); setShowSortDropdown(false); }}
                   className={`w-full text-left px-4 py-2.5 text-sm transition-colors ${
-                    sortBy === opt.value ? "bg-[color-mix(in_srgb,var(--link)_10%,transparent)] text-[var(--link)]" : "text-themed hover:bg-black/5 dark:hover:bg-black/5 dark:bg-white/5"
+                    sortBy === opt.value ? "bg-[color-mix(in_srgb,var(--link)_10%,transparent)] text-[var(--link)]" : "text-themed hover:bg-[var(--loud)]/5 dark:hover:bg-[var(--loud)]/5"
                   }`}
                 >
                   {opt.label}
@@ -1273,7 +1273,7 @@ export default function FinancesPage() {
                         );
                       }}
                       onClick={(ev) => ev.stopPropagation()}
-                      className="w-3.5 h-3.5 rounded border-themed accent-blue-600 cursor-pointer"
+                      className="w-3.5 h-3.5 rounded border-themed accent-[var(--accent-fill)] cursor-pointer"
                     />
                   </th>
                   <th className="text-left px-4 py-3 text-xs text-themed-dim font-medium">Date</th>
@@ -1300,7 +1300,7 @@ export default function FinancesPage() {
                     onClick={() => {
                       router.push(`/posts/${e.scheduledPostId ?? e.id}`);
                     }}
-                    className={`border-b border-themed last:border-0 hover:bg-black/3 dark:hover:bg-white/3 transition-all cursor-pointer ${isIgnored ? "opacity-50" : ""} ${isSelected ? "bg-[color-mix(in_srgb,var(--link)_5%,transparent)]" : ""}`}
+                    className={`border-b border-themed last:border-0 hover:bg-[var(--loud)]/3 transition-all cursor-pointer ${isIgnored ? "opacity-50" : ""} ${isSelected ? "bg-[color-mix(in_srgb,var(--link)_5%,transparent)]" : ""}`}
                   >
                     <td className="px-3 py-3 text-center">
                       <input
@@ -1323,7 +1323,7 @@ export default function FinancesPage() {
                           });
                         }}
                         onClick={(ev) => ev.stopPropagation()}
-                        className="w-3.5 h-3.5 rounded border-themed accent-blue-600 cursor-pointer"
+                        className="w-3.5 h-3.5 rounded border-themed accent-[var(--accent-fill)] cursor-pointer"
                       />
                     </td>
                     <td className={`px-4 py-3 text-themed-muted whitespace-nowrap ${isIgnored ? "line-through" : ""}`}>
@@ -1401,7 +1401,7 @@ export default function FinancesPage() {
                               target="_blank"
                               rel="noopener noreferrer"
                               onClick={(ev) => ev.stopPropagation()}
-                              className="flex items-center gap-1 px-2 py-1 rounded-lg text-xs surface-secondary hover:bg-black/10 dark:hover:bg-black/10 dark:bg-white/10 transition-colors text-themed-muted hover:text-themed"
+                              className="flex items-center gap-1 px-2 py-1 rounded-lg text-xs surface-secondary hover:bg-[var(--loud)]/10 dark:hover:bg-[var(--loud)]/10 transition-colors text-themed-muted hover:text-themed"
                               title={`${t.platform} @${t.username} (${fmtViews(t.viewCount ?? 0)} views)`}
                             >
                               {t.platform === "INSTAGRAM" ? (

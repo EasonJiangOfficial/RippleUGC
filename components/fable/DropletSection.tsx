@@ -28,7 +28,7 @@ function CssDroplet({ hidden }: { hidden: boolean }) {
   return (
     <div
       aria-hidden="true"
-      className="absolute left-1/2 top-1/2 h-[62%] w-[62%] -translate-x-1/2 -translate-y-1/2 rounded-full border border-white/10 transition-opacity duration-700"
+      className="absolute left-1/2 top-1/2 h-[62%] w-[62%] -translate-x-1/2 -translate-y-1/2 rounded-full border border-[color-mix(in_srgb,var(--loud-text)_10%,transparent)] transition-opacity duration-700"
       style={{
         opacity: hidden ? 0 : 1,
         background:

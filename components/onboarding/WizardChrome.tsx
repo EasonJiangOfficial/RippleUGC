@@ -47,14 +47,14 @@ function ProgressRail({ current }: { readonly current: number }) {
                 "h-2.5 rounded-full transition-colors duration-300",
                 done && "w-2.5 bg-[var(--accent-fill)]",
                 active && "w-7 bg-[var(--accent-fill)]",
-                !done && !active && "w-2.5 bg-black/15 dark:bg-white/20",
+                !done && !active && "w-2.5 bg-[var(--loud)]/15",
               )}
             />
             {i < TOTAL_WIZARD_STEPS - 1 && (
               <div
                 className={cn(
                   "h-0.5 w-3 sm:w-5 rounded-full transition-colors duration-300",
-                  done ? "bg-[var(--accent-fill)]/60" : "bg-black/10 dark:bg-black/10 dark:bg-white/10",
+                  done ? "bg-[var(--accent-fill)]/60" : "bg-[var(--loud)]/10",
                 )}
               />
             )}
@@ -77,7 +77,7 @@ export interface WizardShellProps {
 export function WizardShell({ step, children, onSkip, skipping }: WizardShellProps) {
   const label = WIZARD_STEPS[step - 1]?.label ?? "";
   return (
-    <div className="min-h-screen bg-gray-50 dark:bg-[var(--background)] flex flex-col">
+    <div className="min-h-screen bg-[var(--background)] flex flex-col">
       {/* Top bar */}
       <div className="sticky top-0 z-40 border-b border-themed bg-[color-mix(in_srgb,var(--background)_80%,transparent)] backdrop-blur-md">
         <div className="mx-auto max-w-3xl px-4 sm:px-6 py-4 flex items-center justify-between gap-4">
@@ -115,8 +115,8 @@ export function WizardShell({ step, children, onSkip, skipping }: WizardShellPro
         disabled={skipping}
         className={cn(
           "fixed bottom-6 right-6 z-50 flex items-center gap-2 px-4 py-2.5 rounded-full text-sm font-medium transition-all",
-          "bg-[color-mix(in_srgb,var(--loud)_40%,transparent)] dark:bg-black/10 dark:bg-white/10 backdrop-blur-md text-[var(--accent-fill-label)]/80 hover:text-[var(--accent-fill-label)] hover:bg-[var(--scrim)] dark:hover:bg-white/20",
-          "border border-white/10 shadow-lg",
+          "bg-[color-mix(in_srgb,var(--loud)_40%,transparent)] backdrop-blur-md text-[var(--accent-fill-label)]/80 hover:text-[var(--accent-fill-label)] hover:bg-[var(--scrim)]",
+          "border border-[var(--hairline)] shadow-lg",
           skipping && "opacity-50 cursor-not-allowed",
         )}
       >

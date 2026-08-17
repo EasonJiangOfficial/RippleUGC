@@ -293,7 +293,7 @@ export function AlertCard({
                 aria-label="Ping this alert to Discord"
                 aria-expanded={pickerOpen}
                 onClick={() => setPickerOpen((v) => !v)}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-themed px-3 py-1.5 text-xs font-medium text-indigo-600 transition-colors hover:bg-[var(--surface-hover)] focus:outline-none focus:ring-2 focus:ring-indigo-500/20 dark:text-indigo-300"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-themed px-3 py-1.5 text-xs font-medium text-[var(--link)] transition-colors hover:bg-[var(--surface-hover)] focus:outline-none focus:ring-2 focus:ring-[var(--focus)]/20 dark:text-[var(--loud-link)]"
               >
                 <Send className="h-3.5 w-3.5" aria-hidden="true" />
                 Ping Discord
@@ -322,7 +322,7 @@ export function AlertCard({
                 type="button"
                 onClick={handlePing}
                 disabled={!pingChannelId || pinging}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--accent-fill)] px-3 py-1.5 text-xs font-medium text-[var(--accent-fill-label)] transition-colors hover:bg-[var(--accent-fill)] focus:outline-none focus:ring-2 focus:ring-indigo-500/20 disabled:opacity-50"
+                className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--accent-fill)] px-3 py-1.5 text-xs font-medium text-[var(--accent-fill-label)] transition-colors hover:bg-[var(--accent-fill)] focus:outline-none focus:ring-2 focus:ring-[var(--focus)]/20 disabled:opacity-50"
               >
                 <Send className="h-3.5 w-3.5" aria-hidden="true" />
                 {pinging ? "Sending…" : "Send"}

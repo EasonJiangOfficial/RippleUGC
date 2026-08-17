@@ -78,7 +78,7 @@ export function ConnectWarmupWarningModal({
           <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-[var(--color-warning)]" />
           <p className="text-sm text-themed">
             Only connect a{" "}
-            <span className="font-bold text-amber-800 dark:text-amber-300">warmed-up</span>{" "}
+            <span className="font-bold text-[var(--color-warning)] dark:text-[var(--color-warning)]">warmed-up</span>{" "}
             account. Connecting a brand-new or inactive {label} to autoposting
             risks a platform{" "}
             <span className="font-bold text-[var(--color-danger)]">suspension or ban</span>.
@@ -114,19 +114,19 @@ export function ConnectWarmupWarningModal({
         </ul>
 
         {showInstagramPersonalAccountWarning ? (
-          <div className="rounded-2xl border border-sky-500/30 bg-sky-500/10 px-4 py-3">
+          <div className="rounded-2xl border border-[color-mix(in_srgb,var(--link)_30%,transparent)] bg-[color-mix(in_srgb,var(--link)_10%,transparent)] px-4 py-3">
             <button
               type="button"
               onClick={() => setPersonalAccountInfoExpanded((v) => !v)}
               className="flex w-full items-center gap-3 text-left"
               aria-expanded={personalAccountInfoExpanded}
             >
-              <Instagram className="h-5 w-5 shrink-0 text-sky-700 dark:text-sky-300" />
+              <Instagram className="h-5 w-5 shrink-0 text-[var(--link)]" />
               <span className="flex-1 text-sm font-medium text-themed">
                 What if it&apos;s a Personal account?
               </span>
               <ChevronDown
-                className={`h-4 w-4 shrink-0 text-sky-700 dark:text-sky-300 transition-transform ${
+                className={`h-4 w-4 shrink-0 text-[var(--link)] transition-transform ${
                   personalAccountInfoExpanded ? "rotate-180" : ""
                 }`}
               />
@@ -135,7 +135,7 @@ export function ConnectWarmupWarningModal({
               <div className="mt-2 space-y-2 pl-8 text-sm text-themed">
                 <p className="text-themed-muted">
                   Instagram only connects{" "}
-                  <span className="font-bold text-sky-800 dark:text-sky-200">
+                  <span className="font-bold text-[var(--link)]">
                     Creator or Business
                   </span>{" "}
                   accounts, and will tell you to{" "}

@@ -261,7 +261,7 @@ export function ScanResults({ scan, onReset }: { scan: ScanResultsData; onReset:
               preload="metadata"
               onError={() => setVideoOk(false)}
               onTimeUpdate={(e) => setCur(clampSec(e.currentTarget.currentTime))}
-              className="mx-auto max-h-[360px] w-auto rounded-xl bg-black"
+              className="mx-auto max-h-[360px] w-auto rounded-xl bg-[var(--loud)]"
             />
             <div className="min-w-0">
               <div className="flex items-center justify-between">
@@ -282,7 +282,7 @@ export function ScanResults({ scan, onReset }: { scan: ScanResultsData; onReset:
                   value={ci}
                   onChange={(e) => seek(Number(e.target.value))}
                   aria-label="Scrub video timeline"
-                  className="mt-3 w-full accent-emerald-400"
+                  className="mt-3 w-full accent-[var(--success-fill)]"
                 />
               )}
               {n > 0 && (
@@ -315,7 +315,7 @@ export function ScanResults({ scan, onReset }: { scan: ScanResultsData; onReset:
       {/* Insights */}
       {scan.insights && scan.insights.length > 0 && (
         <div>
-          <div className="mb-3 flex items-center gap-2"><Lightbulb className="h-4 w-4 text-amber-300" /><h3 className="text-sm font-semibold text-[var(--foreground)]">What to change</h3></div>
+          <div className="mb-3 flex items-center gap-2"><Lightbulb className="h-4 w-4 text-[var(--color-warning)]" /><h3 className="text-sm font-semibold text-[var(--foreground)]">What to change</h3></div>
           <div className="space-y-2.5">
             {scan.insights.map((ins) => (
               <Card key={ins.id}>

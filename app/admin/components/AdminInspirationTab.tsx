@@ -150,7 +150,7 @@ function popularState(c: AdminCreator): {
       label: "Popular",
       title:
         "You promoted this creator. It shows on the Inspiration page and stays there until you demote or remove it.",
-      className: "bg-green-500/15 text-green-400 border-green-500/30",
+      className: "bg-[color-mix(in_srgb,var(--color-success)_15%,transparent)] text-[var(--color-success)] border-[color-mix(in_srgb,var(--color-success)_30%,transparent)]",
     };
   }
   if (c.excludedByAdmin) {
@@ -344,7 +344,7 @@ export default function AdminInspirationTab() {
             {v.label}
             {v.id === "review" && reviewCount > 0 && (
               <span
-                className="ml-1.5 inline-flex min-w-[1.25rem] items-center justify-center rounded-full bg-[color-mix(in_srgb,var(--color-warning)_8%,transparent)]0 px-1.5 py-0.5 text-[10px] font-bold tabular-nums text-black"
+                className="ml-1.5 inline-flex min-w-[1.25rem] items-center justify-center rounded-full bg-[color-mix(in_srgb,var(--color-warning)_8%,transparent)]0 px-1.5 py-0.5 text-[10px] font-bold tabular-nums text-themed"
                 aria-label={`${reviewCount} creators waiting for review`}
               >
                 {reviewCount}
@@ -1165,7 +1165,7 @@ function PopularCreatorsView({ niches }: { niches: Niche[] }) {
             type="checkbox"
             checked={showPopularOnly}
             onChange={(e) => setShowPopularOnly(e.target.checked)}
-            className="w-3.5 h-3.5 accent-blue-600"
+            className="w-3.5 h-3.5 accent-[var(--accent-fill)]"
           />
           Popular only
         </label>
@@ -1239,7 +1239,7 @@ function PopularCreatorsView({ niches }: { niches: Niche[] }) {
           </span>
           <button
             onClick={() => load(search.trim())}
-            className="text-red-300 hover:text-red-200 underline"
+            className="text-[var(--color-danger)] hover:text-[var(--color-danger)] underline"
           >
             Retry
           </button>
@@ -1320,7 +1320,7 @@ function PopularCreatorsView({ niches }: { niches: Niche[] }) {
                     <span
                       className={`ml-2 inline-flex max-w-full items-center gap-1 truncate rounded border px-1.5 py-0.5 text-[10px] font-medium ${
                         c.derivedCampaignKind === "COMMUNITY"
-                          ? "border-purple-500/30 bg-[color-mix(in_srgb,var(--link)_10%,transparent)] text-purple-300"
+                          ? "border-[color-mix(in_srgb,var(--link)_30%,transparent)] bg-[color-mix(in_srgb,var(--link)_10%,transparent)] text-[var(--loud-link)]"
                           : "border-[color-mix(in_srgb,var(--link)_30%,transparent)] bg-[color-mix(in_srgb,var(--link)_10%,transparent)] text-[var(--loud-link)]"
                       }`}
                       title={
@@ -1442,7 +1442,7 @@ function PopularCreatorsView({ niches }: { niches: Niche[] }) {
                     <button
                       onClick={() => setOverride(c, "DEMOTE")}
                       disabled={busyId === c.id}
-                      className="flex items-center gap-1 rounded-lg border border-themed px-2.5 py-1 text-xs font-medium text-themed-muted hover:border-[color-mix(in_srgb,var(--color-warning)_40%,transparent)] hover:text-amber-300 disabled:opacity-40"
+                      className="flex items-center gap-1 rounded-lg border border-themed px-2.5 py-1 text-xs font-medium text-themed-muted hover:border-[color-mix(in_srgb,var(--color-warning)_40%,transparent)] hover:text-[var(--color-warning)] disabled:opacity-40"
                       title="Take them off the Inspiration page but keep them in the library. You can promote them again any time."
                     >
                       <ArrowDownCircle className="w-3.5 h-3.5" />
@@ -1451,7 +1451,7 @@ function PopularCreatorsView({ niches }: { niches: Niche[] }) {
                     <button
                       onClick={() => removeFromInspiration(c)}
                       disabled={removingId === c.id}
-                      className="flex items-center gap-1 rounded-lg border border-red-500/50 bg-[color-mix(in_srgb,var(--color-danger)_15%,transparent)] px-2.5 py-1 text-xs font-semibold text-red-300 hover:bg-[var(--danger-fill)]/25 disabled:opacity-40"
+                      className="flex items-center gap-1 rounded-lg border border-[color-mix(in_srgb,var(--color-danger)_50%,transparent)] bg-[color-mix(in_srgb,var(--color-danger)_15%,transparent)] px-2.5 py-1 text-xs font-semibold text-[var(--color-danger)] hover:bg-[var(--danger-fill)]/25 disabled:opacity-40"
                       title="Take them off the page AND stop suggesting them for review. Permanent until you promote them by hand."
                     >
                       {removingId === c.id ? (
@@ -1617,7 +1617,7 @@ function PopularReviewQueueView({
           </span>
           <button
             onClick={load}
-            className="text-red-300 hover:text-red-200 underline"
+            className="text-[var(--color-danger)] hover:text-[var(--color-danger)] underline"
           >
             Retry
           </button>
@@ -1707,7 +1707,7 @@ function PopularReviewQueueView({
                   )}
                   {c.placeholderHandle && (
                     <span
-                      className="rounded-full border border-[color-mix(in_srgb,var(--color-warning)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-warning)_10%,transparent)] px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-amber-300"
+                      className="rounded-full border border-[color-mix(in_srgb,var(--color-warning)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-warning)_10%,transparent)] px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-[var(--color-warning)]"
                       title="This creator's real handle hasn't been resolved yet, so there's no profile to open. Safe to leave for now — it'll come back with a proper handle once it's fixed."
                     >
                       Handle unresolved
@@ -1748,7 +1748,7 @@ function PopularReviewQueueView({
               <button
                 onClick={() => decide(c, false)}
                 disabled={busyId === c.id}
-                className="flex items-center gap-1 rounded-lg border border-red-500/50 bg-[color-mix(in_srgb,var(--color-danger)_15%,transparent)] px-3 py-1.5 text-xs font-semibold text-red-300 hover:bg-[var(--danger-fill)]/25 disabled:opacity-40"
+                className="flex items-center gap-1 rounded-lg border border-[color-mix(in_srgb,var(--color-danger)_50%,transparent)] bg-[color-mix(in_srgb,var(--color-danger)_15%,transparent)] px-3 py-1.5 text-xs font-semibold text-[var(--color-danger)] hover:bg-[var(--danger-fill)]/25 disabled:opacity-40"
                 title="Never suggest this creator again."
               >
                 <Ban className="h-3.5 w-3.5" />
@@ -2065,7 +2065,7 @@ function TrendingFormatsView({ niches }: { niches: Niche[] }) {
             onClick={() => {
               void refetch();
             }}
-            className="text-red-300 hover:text-red-200 underline"
+            className="text-[var(--color-danger)] hover:text-[var(--color-danger)] underline"
           >
             Retry
           </button>
@@ -2130,7 +2130,7 @@ function TrendingFormatsView({ niches }: { niches: Niche[] }) {
                   onClick={() => toggleNiche("currentNicheIds", n.id)}
                   className={`rounded-full border px-2.5 py-1 text-xs ${
                     draft.currentNicheIds.includes(n.id)
-                      ? "bg-emerald-600 border-emerald-600 text-[var(--accent-fill-label)]"
+                      ? "bg-[var(--success-fill)] border-[var(--success-fill)] text-[var(--accent-fill-label)]"
                       : "surface-secondary border-themed text-themed-muted"
                   }`}
                 >
@@ -2152,7 +2152,7 @@ function TrendingFormatsView({ niches }: { niches: Niche[] }) {
                   onClick={() => toggleNiche("experimentalNicheIds", n.id)}
                   className={`rounded-full border px-2.5 py-1 text-xs ${
                     draft.experimentalNicheIds.includes(n.id)
-                      ? "bg-amber-600 border-amber-600 text-[var(--accent-fill-label)]"
+                      ? "bg-[var(--warning-fill)] border-[var(--warning-fill)] text-[var(--accent-fill-label)]"
                       : "surface-secondary border-themed text-themed-muted"
                   }`}
                 >
@@ -2179,7 +2179,7 @@ function TrendingFormatsView({ niches }: { niches: Niche[] }) {
               onChange={(e) =>
                 setDraft({ ...draft, isPublished: e.target.checked })
               }
-              className="w-4 h-4 accent-blue-600"
+              className="w-4 h-4 accent-[var(--accent-fill)]"
             />
             Published (visible on the Inspiration page)
           </label>

@@ -106,17 +106,17 @@ function PlatformGlyph({
 const STATUS_COLORS: Record<string, string> = {
   PUBLISHED: "bg-[color-mix(in_srgb,var(--color-success)_20%,transparent)] border-[var(--color-success)]/40 text-[var(--color-success)]",
   FAILED: "bg-[color-mix(in_srgb,var(--color-danger)_20%,transparent)] border-[color-mix(in_srgb,var(--color-danger)_40%,transparent)] text-[var(--color-danger)]",
-  SCHEDULED: "bg-[var(--accent-fill)]/20 border-blue-600/40 text-[var(--link)]",
+  SCHEDULED: "bg-[var(--accent-fill)]/20 border-[color-mix(in_srgb,var(--link)_40%,transparent)] text-[var(--link)]",
   PUBLISHING: "bg-[color-mix(in_srgb,var(--color-warning)_20%,transparent)] border-[color-mix(in_srgb,var(--color-warning)_40%,transparent)] text-[var(--color-warning)]",
-  CANCELLED: "bg-zinc-500/20 border-zinc-500/40 text-zinc-400",
+  CANCELLED: "bg-[color-mix(in_srgb,var(--elevated)_20%,transparent)] border-[color-mix(in_srgb,var(--elevated)_40%,transparent)] text-themed-muted",
 };
 
 const STATUS_DOT_COLORS: Record<string, string> = {
   PUBLISHED: "bg-[var(--color-success)]",
-  FAILED: "bg-red-400",
+  FAILED: "bg-[var(--color-danger)]",
   SCHEDULED: "bg-[var(--accent-fill)]",
-  PUBLISHING: "bg-amber-400",
-  CANCELLED: "bg-zinc-400",
+  PUBLISHING: "bg-[var(--color-warning)]",
+  CANCELLED: "bg-[var(--elevated)]",
 };
 
 function getStatusBadgeVariant(status: string) {
@@ -479,7 +479,7 @@ export function PostCalendar() {
                 className={`px-3 py-1.5 text-xs font-medium transition-all capitalize ${
                   viewMode === mode
                     ? "bg-[var(--accent-fill)]/20 text-[var(--link)]"
-                    : "text-themed-muted hover:text-themed hover:bg-black/5 dark:hover:bg-black/5 dark:bg-white/5"
+                    : "text-themed-muted hover:text-themed hover:bg-[var(--loud)]/5 dark:hover:bg-[var(--loud)]/5"
                 }`}
               >
                 {mode === "month" && <LayoutGrid className="w-3.5 h-3.5 inline mr-1" />}
@@ -506,7 +506,7 @@ export function PostCalendar() {
             <h2 className="text-lg font-bold text-themed">{headerLabel()}</h2>
             <button
               onClick={goToday}
-              className="text-xs px-2.5 py-1 rounded-lg border border-themed text-themed-muted hover:text-themed hover:bg-black/5 dark:hover:bg-black/5 dark:bg-white/5 transition-all"
+              className="text-xs px-2.5 py-1 rounded-lg border border-themed text-themed-muted hover:text-themed hover:bg-[var(--loud)]/5 dark:hover:bg-[var(--loud)]/5 transition-all"
             >
               Today
             </button>
@@ -599,10 +599,10 @@ export function PostCalendar() {
                     }}
                     className={`min-h-[112px] rounded-xl flex flex-col items-stretch pt-1.5 px-1 pb-1 gap-1 transition-all relative border cursor-pointer ${
                       isSelected
-                        ? "bg-[var(--accent-fill)]/30 border-blue-600/50"
+                        ? "bg-[var(--accent-fill)]/30 border-[var(--link)]/50"
                         : isToday
-                        ? "bg-black/10 dark:bg-black/10 dark:bg-white/10 border-black/20 dark:border-white/20"
-                        : "hover:bg-black/5 dark:hover:bg-black/5 dark:bg-white/5 border-transparent"
+                        ? "bg-[var(--loud)]/10 border-[var(--border-strong)] dark:border-[color-mix(in_srgb,var(--loud-text)_20%,transparent)]"
+                        : "hover:bg-[var(--loud)]/5 dark:hover:bg-[var(--loud)]/5 border-transparent"
                     }`}
                   >
                     <span
@@ -733,7 +733,7 @@ export function PostCalendar() {
                           <Link
                             key={post.id}
                             href={`/posts/${post.id}`}
-                            className="flex items-center justify-between p-3 rounded-xl surface-secondary border border-themed hover:border-blue-600/30 transition-all group"
+                            className="flex items-center justify-between p-3 rounded-xl surface-secondary border border-themed hover:border-[color-mix(in_srgb,var(--link)_30%,transparent)] transition-all group"
                           >
                             <div className="flex items-center gap-3 flex-1 min-w-0">
                               {post.video && (
@@ -949,7 +949,7 @@ export function PostCalendar() {
                                 <GripVertical className="w-4 h-4 opacity-40 shrink-0" />
                               )}
                               {post.video && (
-                                <div className="w-8 h-8 rounded-lg bg-black/10 dark:bg-black/10 dark:bg-white/10 flex items-center justify-center shrink-0">
+                                <div className="w-8 h-8 rounded-lg bg-[var(--loud)]/10 flex items-center justify-center shrink-0">
                                   <Video className="w-4 h-4" />
                                 </div>
                               )}

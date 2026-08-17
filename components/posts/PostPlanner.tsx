@@ -64,7 +64,7 @@ const STAGE_TAG: Record<
   NOT_STARTED: {
     label: "Not started",
     className:
-      "bg-black/5 text-themed-muted dark:bg-black/10 dark:bg-white/10 dark:text-themed-muted",
+      "bg-[var(--loud)]/5 text-themed-muted dark:text-themed-muted",
   },
   FILMING: {
     label: "Filming",
@@ -72,7 +72,7 @@ const STAGE_TAG: Record<
   },
   EDITING: {
     label: "Editing",
-    className: "bg-blue-800/15 text-blue-800 dark:text-[var(--loud-link)]",
+    className: "bg-[color-mix(in_srgb,var(--link)_15%,transparent)] text-[var(--link)] dark:text-[var(--loud-link)]",
   },
   POSTED: {
     label: "Posted",
@@ -796,7 +796,7 @@ export function PostPlanner({ onBlockClick, refreshKey, draftScanKey }: PostPlan
                 className={`flex items-center gap-1.5 px-3 py-1.5 transition-all ${
                   plannerMode === "planning"
                     ? "bg-[var(--accent-fill)] text-[var(--accent-fill-label)]"
-                    : "surface-secondary text-themed-muted hover:bg-black/10 dark:hover:bg-black/10 dark:bg-white/10"
+                    : "surface-secondary text-themed-muted hover:bg-[var(--loud)]/10 dark:hover:bg-[var(--loud)]/10"
                 }`}
               >
                 <ClipboardList className="w-3 h-3" />
@@ -808,7 +808,7 @@ export function PostPlanner({ onBlockClick, refreshKey, draftScanKey }: PostPlan
                 className={`flex items-center gap-1.5 px-3 py-1.5 transition-all ${
                   plannerMode === "schedule"
                     ? "bg-[var(--accent-fill)] text-[var(--accent-fill-label)]"
-                    : "surface-secondary text-themed-muted hover:bg-black/10 dark:hover:bg-black/10 dark:bg-white/10"
+                    : "surface-secondary text-themed-muted hover:bg-[var(--loud)]/10 dark:hover:bg-[var(--loud)]/10"
                 }`}
               >
                 <CalendarCheck className="w-3 h-3" />
@@ -820,7 +820,7 @@ export function PostPlanner({ onBlockClick, refreshKey, draftScanKey }: PostPlan
                 className={`flex items-center gap-1.5 px-3 py-1.5 transition-all ${
                   plannerMode === "stages"
                     ? "bg-[var(--accent-fill)] text-[var(--accent-fill-label)]"
-                    : "surface-secondary text-themed-muted hover:bg-black/10 dark:hover:bg-black/10 dark:bg-white/10"
+                    : "surface-secondary text-themed-muted hover:bg-[var(--loud)]/10 dark:hover:bg-[var(--loud)]/10"
                 }`}
               >
                 <Layers className="w-3 h-3" />
@@ -835,7 +835,7 @@ export function PostPlanner({ onBlockClick, refreshKey, draftScanKey }: PostPlan
               <Info className="w-4 h-4" />
             </button>
             {showPlannerInfo && (
-              <div className="absolute top-full right-0 mt-2 w-72 p-3 rounded-xl bg-white dark:bg-gray-900 border border-themed shadow-lg z-20 text-xs space-y-2">
+              <div className="absolute top-full right-0 mt-2 w-72 p-3 rounded-xl bg-[var(--surface)] border border-themed shadow-lg z-20 text-xs space-y-2">
                 <div>
                   <span className="font-semibold text-themed flex items-center gap-1"><ClipboardList className="w-3 h-3" /> Planning View</span>
                   <p className="text-themed-muted mt-0.5">Shows your daily video targets as template blocks. Videos appear here when created, so you can track what you need to make today.</p>
@@ -857,7 +857,7 @@ export function PostPlanner({ onBlockClick, refreshKey, draftScanKey }: PostPlan
               className={`px-4 py-1.5 transition-all ${
                 viewMode === "day"
                   ? "bg-[var(--accent-fill)] text-[var(--accent-fill-label)]"
-                  : "bg-black/5 dark:bg-black/5 dark:bg-white/5 text-themed-muted hover:bg-black/10 dark:hover:bg-black/10 dark:bg-white/10"
+                  : "bg-[var(--loud)]/5 dark:bg-[var(--loud)]/5 text-themed-muted hover:bg-[var(--loud)]/10 dark:hover:bg-[var(--loud)]/10"
               }`}
             >
               Day
@@ -868,7 +868,7 @@ export function PostPlanner({ onBlockClick, refreshKey, draftScanKey }: PostPlan
               className={`px-4 py-1.5 transition-all ${
                 viewMode === "week"
                   ? "bg-[var(--accent-fill)] text-[var(--accent-fill-label)]"
-                  : "bg-black/5 dark:bg-black/5 dark:bg-white/5 text-themed-muted hover:bg-black/10 dark:hover:bg-black/10 dark:bg-white/10"
+                  : "bg-[var(--loud)]/5 dark:bg-[var(--loud)]/5 text-themed-muted hover:bg-[var(--loud)]/10 dark:hover:bg-[var(--loud)]/10"
               }`}
             >
               Week
@@ -956,7 +956,7 @@ export function PostPlanner({ onBlockClick, refreshKey, draftScanKey }: PostPlan
                           .map((post) => (
                             <div
                               key={post.id}
-                              className="relative w-full p-3 rounded-xl border-2 bg-white dark:bg-black/5 dark:bg-white/5 text-left cursor-pointer hover:shadow-md transition-shadow"
+                              className="relative w-full p-3 rounded-xl border-2 bg-[var(--surface)] dark:bg-[var(--loud)]/5 text-left cursor-pointer hover:shadow-md transition-shadow"
                               style={{ borderColor: group.color }}
                               onClick={() => onBlockClick(post.campaignId ?? "", format(new Date(post.scheduledAt), "yyyy-MM-dd"), post.id)}
                               role="button"
@@ -1051,7 +1051,7 @@ export function PostPlanner({ onBlockClick, refreshKey, draftScanKey }: PostPlan
                   {dayLabel(date).split(",").slice(1).join(",").trim()}
                 </span>
               </h3>
-              <div className="flex-1 h-px bg-black/10 dark:bg-black/10 dark:bg-white/10" />
+              <div className="flex-1 h-px bg-[var(--loud)]/10" />
             </div>
 
             {/* Flat block grid */}
@@ -1071,8 +1071,8 @@ export function PostPlanner({ onBlockClick, refreshKey, draftScanKey }: PostPlan
                         onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onBlockClick(slot.campaignId, date, post.id, slotIdx); } }}
                         className={`relative w-full p-3 rounded-xl border-2 transition-all text-left group cursor-pointer shadow-sm ${
                           isRejected
-                            ? "bg-red-50/50 dark:bg-red-900/10 opacity-80"
-                            : "bg-white dark:bg-black/5 dark:bg-white/5"
+                            ? "bg-[color-mix(in_srgb,var(--color-danger)_8%,transparent)] opacity-80"
+                            : "bg-[var(--surface)] dark:bg-[var(--loud)]/5"
                         }`}
                         style={{
                           borderColor: isRejected ? `${slot.campaignColor}50` : slot.campaignColor,
@@ -1082,7 +1082,7 @@ export function PostPlanner({ onBlockClick, refreshKey, draftScanKey }: PostPlan
                           <button
                             type="button"
                             onClick={(e) => deleteRejectedPost(post.id, e)}
-                            className="absolute top-1.5 right-1.5 p-0.5 rounded-md opacity-0 group-hover:opacity-100 hover:bg-red-100 dark:hover:bg-red-900/30 transition-all z-10"
+                            className="absolute top-1.5 right-1.5 p-0.5 rounded-md opacity-0 group-hover:opacity-100 hover:bg-[color-mix(in_srgb,var(--color-danger)_12%,transparent)] transition-all z-10"
                             aria-label="Delete rejected post"
                           >
                             <Trash2 className="w-3 h-3 text-[var(--color-danger)]" />
@@ -1127,13 +1127,13 @@ export function PostPlanner({ onBlockClick, refreshKey, draftScanKey }: PostPlan
                         tabIndex={0}
                         onClick={() => onBlockClick(slot.campaignId, date, undefined, slotIdx)}
                         onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onBlockClick(slot.campaignId, date, undefined, slotIdx); } }}
-                        className="w-full p-3 rounded-xl border-2 border-dashed transition-all text-left group cursor-pointer bg-[color-mix(in_srgb,var(--color-warning)_8%,transparent)]/50 dark:bg-amber-900/10 relative"
+                        className="w-full p-3 rounded-xl border-2 border-dashed transition-all text-left group cursor-pointer bg-[color-mix(in_srgb,var(--color-warning)_8%,transparent)]/50 dark:bg-[color-mix(in_srgb,var(--color-warning)_10%,transparent)] relative"
                         style={{ borderColor: `${color}60` }}
                       >
                         <button
                           type="button"
                           onClick={(e) => deleteDraft(templateDraft.draftKey, e)}
-                          className="absolute top-1.5 right-1.5 p-0.5 rounded-md opacity-0 group-hover:opacity-100 hover:bg-red-100 dark:hover:bg-red-900/30 transition-all"
+                          className="absolute top-1.5 right-1.5 p-0.5 rounded-md opacity-0 group-hover:opacity-100 hover:bg-[color-mix(in_srgb,var(--color-danger)_12%,transparent)] transition-all"
                         >
                           <Trash2 className="w-3 h-3 text-[var(--color-danger)]" />
                         </button>
@@ -1180,7 +1180,7 @@ export function PostPlanner({ onBlockClick, refreshKey, draftScanKey }: PostPlan
                       <button
                         type="button"
                         onClick={(e) => dismissTemplateSlot(slot.campaignId, date, slotIdx, e)}
-                        className="absolute top-1.5 right-1.5 p-0.5 rounded-md opacity-0 group-hover:opacity-100 hover:bg-red-100 dark:hover:bg-red-900/30 transition-all"
+                        className="absolute top-1.5 right-1.5 p-0.5 rounded-md opacity-0 group-hover:opacity-100 hover:bg-[color-mix(in_srgb,var(--color-danger)_12%,transparent)] transition-all"
                       >
                         <Trash2 className="w-3 h-3 text-[var(--color-danger)]" />
                       </button>
@@ -1257,14 +1257,14 @@ export function PostPlanner({ onBlockClick, refreshKey, draftScanKey }: PostPlan
                     tabIndex={0}
                     onClick={() => onBlockClick(draft.initialCampaignId, date, undefined, draft.slotIndex)}
                     onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onBlockClick(draft.initialCampaignId, date, undefined, draft.slotIndex); } }}
-                    className="w-full p-3 rounded-xl border-2 border-dashed transition-all text-left group cursor-pointer bg-[color-mix(in_srgb,var(--color-warning)_8%,transparent)]/50 dark:bg-amber-900/10 relative"
+                    className="w-full p-3 rounded-xl border-2 border-dashed transition-all text-left group cursor-pointer bg-[color-mix(in_srgb,var(--color-warning)_8%,transparent)]/50 dark:bg-[color-mix(in_srgb,var(--color-warning)_10%,transparent)] relative"
                     style={{ borderColor: `${color}60` }}
                   >
                     {/* Delete draft button */}
                     <button
                       type="button"
                       onClick={(e) => deleteDraft(draft.draftKey, e)}
-                      className="absolute top-1.5 right-1.5 p-0.5 rounded-md opacity-0 group-hover:opacity-100 hover:bg-red-100 dark:hover:bg-red-900/30 transition-all"
+                      className="absolute top-1.5 right-1.5 p-0.5 rounded-md opacity-0 group-hover:opacity-100 hover:bg-[color-mix(in_srgb,var(--color-danger)_12%,transparent)] transition-all"
                     >
                       <Trash2 className="w-3 h-3 text-[var(--color-danger)]" />
                     </button>

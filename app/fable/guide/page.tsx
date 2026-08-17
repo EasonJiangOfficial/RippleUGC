@@ -14,7 +14,7 @@ export const metadata: Metadata = {
 export default function FableGuidePage() {
   return (
     <div>
-      <header className="relative h-[220px] overflow-hidden border-b border-white/10">
+      <header className="relative h-[220px] overflow-hidden border-b border-[color-mix(in_srgb,var(--loud-text)_10%,transparent)]">
         <HeroCanvasLoader calm className="absolute inset-0" />
         <div className="relative z-10 mx-auto flex h-full w-full max-w-[72ch] items-end px-5 pb-6">
           <Link
@@ -103,7 +103,7 @@ export default function FableGuidePage() {
           </p>
         </section>
 
-        <section className="mt-10 rounded-[20px] border border-white/10 bg-[#0A0E1A] p-6">
+        <section className="mt-10 rounded-[20px] border border-[color-mix(in_srgb,var(--loud-text)_10%,transparent)] bg-[#0A0E1A] p-6">
           <p className="leading-relaxed text-[#8A94A8]">
             Built end to end by{" "}
             <span className="text-[#EEF2F7]">Claude Fable 5</span> (Anthropic):

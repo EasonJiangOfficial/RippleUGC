@@ -756,8 +756,8 @@ export default function AdminSettingsTab({
 
             <SettingsGroup
               icon={Banknote}
-              iconBg="bg-sky-500/10"
-              iconColor="text-sky-600 dark:text-sky-400"
+              iconBg="bg-[color-mix(in_srgb,var(--link)_10%,transparent)]"
+              iconColor="text-[var(--link)]"
               title="Wise payouts (launch gate)"
               hint="Automatic-batch switch, global emergency stop, and the per-brand launch allowlist"
               className="lg:col-span-2"
@@ -835,7 +835,7 @@ export default function AdminSettingsTab({
             <SettingsGroup
               icon={Banknote}
               iconBg="bg-[var(--accent-fill)]/10"
-              iconColor="text-indigo-600 dark:text-indigo-400"
+              iconColor="text-[var(--link)]"
               title="PayPal payouts (emergency stop)"
               hint="Global kill switch for every brand-credentialed PayPal send"
               className="lg:col-span-2"

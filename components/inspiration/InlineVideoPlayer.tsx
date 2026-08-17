@@ -502,7 +502,7 @@ export function InlineVideoPlayer({ id, source, posterUrl, platform, postUrl }: 
           <button
             type="button"
             onClick={handleRetry}
-            className="inline-flex items-center gap-1.5 rounded-full bg-white/95 px-3 py-1.5 text-xs font-semibold text-black shadow"
+            className="inline-flex items-center gap-1.5 rounded-full bg-[var(--surface)] px-3 py-1.5 text-xs font-semibold text-themed shadow"
           >
             <RefreshCw className="h-3 w-3" />
             Retry

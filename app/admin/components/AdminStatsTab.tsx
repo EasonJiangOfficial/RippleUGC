@@ -539,7 +539,7 @@ export default function AdminStatsTab({
           <button
             onClick={loadWorkerStatus}
             disabled={workerLoading}
-            className="px-3 py-1.5 rounded-lg text-xs font-medium surface-secondary border border-themed hover:border-black/20 dark:hover:border-white/20 transition-colors flex items-center gap-1.5"
+            className="px-3 py-1.5 rounded-lg text-xs font-medium surface-secondary border border-themed hover:border-[var(--border-strong)] dark:hover:border-[color-mix(in_srgb,var(--loud-text)_20%,transparent)] transition-colors flex items-center gap-1.5"
           >
             {workerLoading ? (
               <RippleLoader variant="inline" hideLabel color="current" label="Refreshing" size={14} />
@@ -556,7 +556,7 @@ export default function AdminStatsTab({
             const meta = SERVICE_LABELS[key] ?? { label: key, description: "" };
 
             const statusColor = !hb
-              ? "text-zinc-400"
+              ? "text-themed-muted"
               : hb.stale
               ? "text-[var(--color-warning)]"
               : hb.status === "ok"
@@ -566,7 +566,7 @@ export default function AdminStatsTab({
               : "text-[var(--link)]";
 
             const statusBg = !hb
-              ? "bg-zinc-500/10"
+              ? "bg-[color-mix(in_srgb,var(--elevated)_10%,transparent)]"
               : hb.stale
               ? "bg-[color-mix(in_srgb,var(--color-warning)_10%,transparent)]"
               : hb.status === "ok"
@@ -710,7 +710,7 @@ export default function AdminStatsTab({
                           style={{ height: `${Math.max(pct, 4)}%` }}
                           title={`${d.date}: ${d.count}`}
                         >
-                          <div className="absolute -top-6 left-1/2 -translate-x-1/2 hidden group-hover:block text-xs text-themed bg-zinc-800 px-1.5 py-0.5 rounded whitespace-nowrap font-mono tabular-nums">
+                          <div className="absolute -top-6 left-1/2 -translate-x-1/2 hidden group-hover:block text-xs text-themed bg-[var(--loud)] px-1.5 py-0.5 rounded whitespace-nowrap font-mono tabular-nums">
                             {d.count}
                           </div>
                         </div>
@@ -778,7 +778,7 @@ export default function AdminStatsTab({
                           onClick={() => onTogglePlan(u.id, u.plan)}
                           disabled={togglingPlanId === u.id}
                           className={`px-2 py-0.5 rounded-full text-xs font-medium cursor-pointer hover:opacity-80 transition-opacity disabled:opacity-50 ${
-                            u.plan === "ADMIN" ? "bg-[color-mix(in_srgb,var(--color-danger)_20%,transparent)] text-red-300" : u.plan === "MAX" ? "bg-[color-mix(in_srgb,var(--link)_20%,transparent)] text-[var(--link)]" : u.plan === "PRO" ? "bg-[color-mix(in_srgb,var(--color-warning)_20%,transparent)] text-amber-300" : "bg-zinc-500/20 text-themed-muted"
+                            u.plan === "ADMIN" ? "bg-[color-mix(in_srgb,var(--color-danger)_20%,transparent)] text-[var(--color-danger)]" : u.plan === "MAX" ? "bg-[color-mix(in_srgb,var(--link)_20%,transparent)] text-[var(--link)]" : u.plan === "PRO" ? "bg-[color-mix(in_srgb,var(--color-warning)_20%,transparent)] text-[var(--color-warning)]" : "bg-[color-mix(in_srgb,var(--elevated)_20%,transparent)] text-themed-muted"
                           }`}
                           title={`Plan (billing tier). Click to cycle: ${u.plan} → ${u.plan === "FREE" ? "PRO" : u.plan === "PRO" ? "ADMIN" : "FREE"}`}
                         >
@@ -790,7 +790,7 @@ export default function AdminStatsTab({
                           className={`px-2 py-0.5 rounded-full text-xs font-medium cursor-pointer hover:opacity-80 transition-opacity disabled:opacity-50 ${
                             u.adminRole === "ADMIN"
                               ? "bg-[color-mix(in_srgb,var(--link)_20%,transparent)] text-[var(--link)]"
-                              : "bg-zinc-500/20 text-themed-dim"
+                              : "bg-[color-mix(in_srgb,var(--elevated)_20%,transparent)] text-themed-dim"
                           }`}
                           title={`Admin role (platform permission, separate from plan). Click to flip ${u.adminRole} → ${u.adminRole === "ADMIN" ? "USER" : "ADMIN"}${u.id === currentUserId ? ". WARNING: this is YOUR account. Demoting locks you out of /admin." : ""}`}
                         >
@@ -914,7 +914,7 @@ export default function AdminStatsTab({
               <button
                 onClick={onBulkRefresh}
                 disabled={refreshingCreators}
-                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-600/20 hover:bg-amber-600/30 text-[var(--color-warning)] text-xs font-medium transition-colors disabled:opacity-50"
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[var(--warning-fill)]/20 hover:bg-[var(--warning-fill)]/30 text-[var(--color-warning)] text-xs font-medium transition-colors disabled:opacity-50"
               >
                 {refreshingCreators ? (
                   <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={14} />
@@ -954,7 +954,7 @@ export default function AdminStatsTab({
                     onClick={() => onSetAddCreatorPlatform("TIKTOK")}
                     className={`flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium transition-colors ${
                       addCreatorPlatform === "TIKTOK"
-                        ? "bg-zinc-400/30 text-zinc-200"
+                        ? "bg-[color-mix(in_srgb,var(--elevated)_30%,transparent)] text-themed-muted"
                         : "bg-[var(--surface-secondary)] text-themed-muted hover:text-themed"
                     }`}
                   >
@@ -977,7 +977,7 @@ export default function AdminStatsTab({
                 <button
                   onClick={onAddCreator}
                   disabled={addingCreator || !addCreatorUsername.trim()}
-                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600/20 hover:bg-emerald-600/30 text-[var(--color-success)] text-xs font-medium transition-colors disabled:opacity-50"
+                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[color-mix(in_srgb,var(--color-success)_20%,transparent)] hover:bg-[color-mix(in_srgb,var(--color-success)_30%,transparent)] text-[var(--color-success)] text-xs font-medium transition-colors disabled:opacity-50"
                 >
                   {addingCreator ? (
                     <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={14} />
