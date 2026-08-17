@@ -27,15 +27,6 @@ function workerSrc(): string {
   );
 }
 
-function driveBatchSrc(): string {
-  return readFileSync(
-    fileURLToPath(
-      new URL("../../app/api/videos/from-drive-batch/route.ts", import.meta.url),
-    ),
-    "utf8",
-  );
-}
-
 const SHEET_ENV: Record<string, string> = {
   GOOGLE_CLIENT_ID: "client-id",
   GOOGLE_CLIENT_SECRET: "client-secret",
@@ -114,15 +105,6 @@ describe("Drive new-row and fill stamp from campaign fulfilment", () => {
     const body = src.slice(start, end);
     expect(body).toMatch(STAMP);
     expect(body).not.toMatch(/folder\.premiumRail/);
-  });
-
-  it("from-drive-batch stamps every create from campaign.fulfilment", () => {
-    const src = driveBatchSrc();
-    const hits = src.match(
-      /premiumRail:\s*campaign\.fulfilment === CAMPAIGN_FULFILMENT\.BOOSTED/g,
-    );
-    expect(hits?.length).toBeGreaterThanOrEqual(3);
-    expect(src).not.toMatch(/folder\.premiumRail/);
   });
 });
 

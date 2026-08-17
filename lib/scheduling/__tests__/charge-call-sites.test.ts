@@ -39,13 +39,18 @@ const SKIP_DIR = new Set(["node_modules", ".next", ".git", ".claude"]);
 const ALL_ORIGINS: readonly ScheduleOrigin[] = [
   "CREATOR_API",
   "CREATOR_DRAFT",
-  "DRIVE_BATCH_IMPORT",
   "DRIVE_WATCH_WORKER",
   // TOMBSTONE (2026-08-14): "ULTRA_SCRIPT_DROP" was a ninth origin. Its only
   // creation site was lib/ultra/script-drop.ts, deleted with the
   // Ripple-operated managed-creator program. The ScheduleOrigin value itself is
   // KEPT in lib/scheduling/types.ts because it is persisted on real
   // ScheduledPost rows; this list is "origins with a live creation site".
+  //
+  // TOMBSTONE (2026-08-16): "DRIVE_BATCH_IMPORT" was an eighth origin. Its
+  // only creation site was app/api/videos/from-drive-batch/route.ts, deleted
+  // as leftover dead code once BatchDriveModal (its only frontend caller)
+  // was retired. Same rule: the ScheduleOrigin value stays in
+  // lib/scheduling/types.ts for persisted rows; this list drops it.
   "PLANNER_DAILY_ROWS",
   "EDIT_REQUEST_DELIVERY",
   "BATCH_PLAN",
