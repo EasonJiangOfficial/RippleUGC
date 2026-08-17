@@ -8,12 +8,27 @@
  *
  * ═══ THIS IS NOT A TICKET SYSTEM, AND MUST NEVER LOOK LIKE ONE ═════════════
  * Support happens in the creator's own private Discord channel, provisioned by
- * the sweep in `lib/discord/provisioning.ts`. So there is no form here, no
- * "we'll get back to you", no email address. Two jobs only:
- *   1. answer the common things so the question is never asked, and
- *   2. put the creator in the right Discord room in one click.
- * The routing for (2) lives in `lib/discord/support-link.ts`, which handles the
+ * the sweep in `lib/discord/provisioning.ts`. So there is no "we'll get back to
+ * you", no email address, and no queue. Three jobs, IN THIS ORDER:
+ *   1. put the creator in the right Discord room in one click,
+ *   2. answer the common things so the question is never asked, and
+ *   3. take a bug report or a piece of feedback that needs no reply.
+ * The routing for (1) lives in `lib/discord/support-link.ts`, which handles the
  * not-linked case as a first-class state rather than a dead end.
+ *
+ * ═══ WHY (3) IS LAST, AND WHY IT IS HERE AT ALL ════════════════════════════
+ * Added 2026-08-16. `components/help/FeedbackForm.tsx` was mounted ONLY in the
+ * floating "?" `HelpWidget`, which is being replaced by a full-screen agent —
+ * so feedback and bug reporting were about to have no door anywhere in the
+ * product. The owner moved that door here.
+ *
+ * It sits BELOW the FAQs on purpose. A form above them is the exact
+ * anti-pattern this page was designed against: it invites the question the FAQ
+ * already answers, and it outranks Discord, which is the real support path. So
+ * the two intents stay separated by placement — someone who wants a HUMAN hits
+ * the Discord card first, and someone reporting a BUG is pointed straight down
+ * by the anchor in the header rather than having to hunt. The form itself is
+ * imported, never copied: see `components/support/SupportFeedbackSection.tsx`.
  *
  * ═══ WHY A SERVER COMPONENT ════════════════════════════════════════════════
  * Resolving "your own private channel" needs `User.discordUserId` AND the
@@ -41,6 +56,7 @@ import { prisma } from "@/lib/prisma";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { DiscordIcon } from "@/components/ui/PlatformIcon";
 import { buildSupportFaqs } from "@/lib/support/faqs";
+import { SupportFeedbackSection } from "@/components/support/SupportFeedbackSection";
 import {
   resolveSupportDestination,
   type SupportAction,
@@ -150,7 +166,20 @@ export default async function SupportPage() {
             Support
           </span>
         }
-        description="Most answers are below. For anything else, message us in your private Discord channel. That is where we answer."
+        description={
+          <>
+            Most answers are below. For anything else, message us in your private Discord
+            channel. That is where we answer. Found a bug?{" "}
+            <a
+              href="#report"
+              data-testid="support-report-jump"
+              className="font-medium text-[var(--link)] hover:underline"
+            >
+              Report it here
+            </a>
+            .
+          </>
+        }
       />
 
       {/* ═══ THE PRIMARY ACTION ═══════════════════════════════════════════
@@ -223,17 +252,11 @@ export default async function SupportPage() {
         </section>
       ))}
 
-      <p className="text-body text-themed-muted">
-        Still stuck? Ask in your private Discord channel and we will pick it up there.{" "}
-        <a
-          href={destination.primary.href}
-          target={destination.primary.external ? "_blank" : undefined}
-          rel={destination.primary.external ? "noopener noreferrer" : undefined}
-          className="font-medium text-[var(--link)] hover:underline"
-        >
-          {destination.primary.label}
-        </a>
-      </p>
+      {/* Last, and deliberately so. See the docblock: a form above the FAQs
+          invites the question the FAQ already answers, and outranks Discord.
+          It replaces the old "Still stuck?" footer, which pointed at the same
+          Discord destination this section's inline link does. */}
+      <SupportFeedbackSection ask={destination.primary} />
     </div>
   );
 }
