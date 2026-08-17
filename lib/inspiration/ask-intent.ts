@@ -677,6 +677,171 @@ export function campaignNameTokens(name: string): string[] {
     .filter(Boolean);
 }
 
+// ═══════════════════════════════════════════════════════════════════════════
+// FILTER EXTRACTION — free text → `findScripts` filters (./ask-scripts.ts)
+// ═══════════════════════════════════════════════════════════════════════════
+//
+// Three parsers, and deliberately only three. TIME is NOT here: it is already
+// parsed by ./ask-time.ts#parseAskTimeWindow, and a second time parser is the
+// exact drift this file's header warns about. NICHE and CAMPAIGN are not here
+// either — `matchAskCampaign` above and the route's `nicheId` already resolve
+// them. FORMAT tokens are not here for the same reason: they are consumed by
+// `classifyAskEntityIntent`'s FORMAT_INTENT_TOKENS (and, for the hook/script
+// distinction, by `AskIntent.aspect`), and `FindScriptsFilters` has no format
+// field to feed anyway.
+
+/**
+ * Creator handles named in a question — the `creatorHandles` filter.
+ *
+ * Two shapes, both unambiguous:
+ *   `@lj_tradez`  an explicit at-mention
+ *   `lj_tradez`   a bare token carrying an UNDERSCORE
+ *
+ * ponytail: underscore-bearing bare tokens only. A bare single-word handle
+ * ("show me hormozi's scripts") is NOT recovered, because every English word
+ * is also a candidate at that point and `findScripts` turns a handle into a
+ * mandatory `username IN (…)` predicate — a wrong handle returns zero rows,
+ * which is worse than no handle filter at all. Upgrade path if it matters:
+ * resolve candidate tokens against `PublicCreator.username` in the route
+ * (a DB read, so it cannot live in this pure module) rather than guessing here.
+ *
+ * Returned RAW, in question order, deduped case-insensitively. Canonical form
+ * is `findScripts`' job — it runs `canonicalHandleList` over whatever it gets,
+ * so folding here would just be a second copy of that rule.
+ */
+export const MAX_ASK_FILTER_HANDLES = 5;
+
+const ASK_HANDLE_PATTERN =
+  /@([a-z0-9._]{2,30})|\b([a-z0-9]+(?:_[a-z0-9]+)+)\b/gi;
+
+export function extractAskCreatorHandles(question: string): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const m of question.matchAll(ASK_HANDLE_PATTERN)) {
+    const raw = (m[1] ?? m[2] ?? "").replace(/[.]+$/, "");
+    if (raw.length < 2) continue;
+    const key = raw.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(raw);
+    if (out.length >= MAX_ASK_FILTER_HANDLES) break;
+  }
+  return out;
+}
+
+/** Platform words → the `platform` filter. Same union as `SearchFilters`. */
+const PLATFORM_BY_TOKEN: ReadonlyMap<string, "INSTAGRAM" | "TIKTOK" | "YOUTUBE"> =
+  new Map([
+    ["tiktok", "TIKTOK"],
+    ["tiktoks", "TIKTOK"],
+    ["instagram", "INSTAGRAM"],
+    ["insta", "INSTAGRAM"],
+    ["ig", "INSTAGRAM"],
+    ["youtube", "YOUTUBE"],
+    ["yt", "YOUTUBE"],
+  ]);
+
+/**
+ * The single platform a question narrows to, or undefined.
+ *
+ * Undefined when the question names NONE **or more than one** — "compare my
+ * tiktok and instagram scripts" is a request for both, and narrowing it to
+ * whichever appeared first would silently answer a different question.
+ * "reels"/"shorts" are deliberately absent: both are already VIDEO entity
+ * nouns (see VIDEO_INTENT_TOKENS / ASK_STOP_WORDS), and creators use them as
+ * generic words for short-form video far more often than as a platform.
+ */
+export function extractAskPlatform(
+  question: string,
+): "INSTAGRAM" | "TIKTOK" | "YOUTUBE" | undefined {
+  const found = new Set<"INSTAGRAM" | "TIKTOK" | "YOUTUBE">();
+  for (const t of rawTokens(question)) {
+    const p = PLATFORM_BY_TOKEN.get(t);
+    if (p) found.add(p);
+  }
+  return found.size === 1 ? [...found][0] : undefined;
+}
+
+/**
+ * Units that make a nearby number a DURATION, not a count — "the last 7 days"
+ * must never become `limit: 7`. ./ask-time.ts owns that number; this parser
+ * only has to decline it.
+ */
+const ASK_DURATION_UNIT =
+  /^(?:d|h|w|m|mo|yr|yrs|hour|hours|min|mins|minute|minutes|day|days|week|weeks|month|months|year|years)$/;
+
+/** Words that introduce a time span rather than a quantity. */
+const ASK_DURATION_LEAD = /^(?:last|past|next|previous|within|since|over|ago)$/;
+
+/**
+ * The row count a question asked for — the `limit` filter. Undefined when the
+ * question named no number, which leaves `findScripts` on its own default.
+ *
+ * NOT clamped here: `findScripts` already honours an over-large request out
+ * loud (`appliedLimit < requestedLimit` in `AskScriptOutcome`), and clamping
+ * here would destroy the very number that reporting depends on.
+ */
+export function extractAskQuantity(question: string): number | undefined {
+  const words = rawTokens(question);
+  for (let i = 0; i < words.length; i++) {
+    if (!/^\d{1,3}$/.test(words[i]!)) continue;
+    if (ASK_DURATION_UNIT.test(words[i + 1] ?? "")) continue;
+    if (ASK_DURATION_LEAD.test(words[i - 1] ?? "")) continue;
+    const n = Number(words[i]);
+    if (n >= 1) return n;
+  }
+  return undefined;
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// PROPOSAL MARKER — how a stored proposal id reaches the browser
+// ═══════════════════════════════════════════════════════════════════════════
+
+/**
+ * The agent's answer is a single `TrendAskQuery.answer` TEXT column, and that
+ * column is the ONLY channel the worker has to the panel: the poll route
+ * (`GET /api/inspiration/ask/[id]`) serves `{question, status, answer,
+ * citations}` and there is no column, and no field on that response, for a
+ * proposal id. So when the agent proposes planner rows, the worker appends
+ * this marker to the answer text and the card strips it back off.
+ *
+ * It lives in THIS module because this module is pure — no Prisma, no network
+ * — which is what lets a client component import it (the same reason
+ * `classifyRippleAgentRoute` reuses `classifyAskEntityIntent` from here). The
+ * store itself, `lib/inspiration/ask-proposal.ts`, imports Redis and can never
+ * be reached from a browser bundle.
+ *
+ * ⚠️ The marker is an ID, never a list. Everything the card renders comes back
+ * from `GET /api/inspiration/ask/proposal/[id]`, server-side, which is the
+ * whole point of the store being server-held (see that module's docblock).
+ */
+const ASK_PROPOSAL_MARKER_RE = /\n*\[\[ripple-proposal:([0-9a-fA-F-]{36})\]\]\s*$/;
+
+/** Render the marker the worker appends to an answer that carries a proposal. */
+export function formatAskProposalMarker(proposalId: string): string {
+  return `\n\n[[ripple-proposal:${proposalId}]]`;
+}
+
+/**
+ * Split an answer into its display text and the proposal id, if any.
+ *
+ * Always returns the text with the marker removed — a client that ignores
+ * `proposalId` still renders clean prose, so an older panel against a newer
+ * worker degrades to "no confirm card" rather than to a visible token.
+ */
+export function extractAskProposalMarker(answer: string | null | undefined): {
+  text: string;
+  proposalId: string | null;
+} {
+  if (!answer) return { text: answer ?? "", proposalId: null };
+  const m = ASK_PROPOSAL_MARKER_RE.exec(answer);
+  if (!m) return { text: answer, proposalId: null };
+  return {
+    text: answer.slice(0, m.index).trimEnd(),
+    proposalId: m[1]!.toLowerCase(),
+  };
+}
+
 /**
  * Whether the question is one our OWN tables answer authoritatively — a
  * popularity/ranking or plain stats lookup over videos, creators, or formats.
