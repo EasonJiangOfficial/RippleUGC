@@ -1,5 +1,13 @@
 "use client";
 
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/shadcn/select";
+
 /**
  * MemberStatusPicker — the shared status pill + dropdown rendered on BOTH
  * member rosters (community creator cards + the brand creators leaderboard).
@@ -78,7 +86,7 @@ export function MemberStatusPicker({
       <Link
         href={settingsHref}
         onClick={(e) => e.stopPropagation()}
-        className="inline-flex w-fit items-center text-xs font-medium text-blue-600 transition hover:underline dark:text-blue-400"
+        className="inline-flex w-fit items-center text-xs font-medium text-[var(--link)] transition hover:underline"
       >
         Set up statuses…
       </Link>
@@ -88,21 +96,20 @@ export function MemberStatusPicker({
   return (
     <span className="inline-flex items-center gap-1.5">
       {status && <MemberStatusPill status={status} />}
-      <select
-        aria-label={ariaLabel}
-        value={status?.id ?? ""}
-        disabled={disabled}
-        onChange={(e) => onChange(e.target.value === "" ? null : e.target.value)}
-        onClick={(e) => e.stopPropagation()}
-        className="glass-input rounded-lg py-1 pl-2 pr-6 text-xs text-themed"
-      >
-        <option value="">No status</option>
+      <Select value={(status?.id ) || "__empty__"} onValueChange={(v) => onChange(v === "__empty__" ? null : v)} disabled={disabled}>
+        <SelectTrigger className="glass-input rounded-lg py-1 pl-2 pr-6 text-xs text-themed" aria-label={ariaLabel} onClick={(e) => e.stopPropagation()}>
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+
+        <SelectItem value="__empty__">No status</SelectItem>
         {options.map((o) => (
-          <option key={o.id} value={o.id}>
+          <SelectItem key={o.id} value={o.id}>
             {o.label}
-          </option>
+          </SelectItem>
         ))}
-      </select>
+              </SelectContent>
+      </Select>
     </span>
   );
 }

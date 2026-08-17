@@ -1,4 +1,11 @@
 "use client";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/shadcn/select";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
 
 import { useEffect, useMemo, useState } from "react";
@@ -273,23 +280,23 @@ export function ConnectedAccountsPicker({
                     {item.platform === "INSTAGRAM" ? "Instagram" : "TikTok"}
                   </span>
                   {onCategoryChange && (
-                    <select
-                      value={categories?.[item.id] ?? "NORMAL"}
-                      onChange={(e) =>
+                    <Select value={(categories?.[item.id] ?? "NORMAL") || "__empty__"} onValueChange={(v) =>
                         onCategoryChange(
                           item.id,
-                          e.target.value as PortfolioVideoCategory,
-                        )
-                      }
-                      aria-label={`Category for linked video ${item.id}`}
-                      className="ml-auto rounded-lg border border-[var(--input-border)] bg-[var(--input-bg)] px-2 py-1 text-xs"
-                    >
+                          v as PortfolioVideoCategory,
+                        )}>
+                      <SelectTrigger className="ml-auto rounded-lg border border-[var(--input-border)] bg-[var(--input-bg)] px-2 py-1 text-xs" aria-label={`Category for linked video ${item.id}`}>
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+
                       {PORTFOLIO_VIDEO_CATEGORIES.map((c) => (
-                        <option key={c} value={c}>
+                        <SelectItem key={c} value={c}>
                           {CATEGORY_LABELS[c]}
-                        </option>
+                        </SelectItem>
                       ))}
-                    </select>
+                                          </SelectContent>
+                    </Select>
                   )}
                 </li>
               ))}

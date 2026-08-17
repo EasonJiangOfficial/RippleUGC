@@ -124,7 +124,7 @@ export function PostCommentThread({ scheduledPostId }: PostCommentThreadProps) {
                   className="w-8 h-8 rounded-full shrink-0 object-cover"
                 />
               ) : (
-                <div className="w-8 h-8 rounded-full shrink-0 bg-blue-600/20 text-blue-500 flex items-center justify-center text-xs font-semibold">
+                <div className="w-8 h-8 rounded-full shrink-0 bg-[color-mix(in_srgb,var(--link)_20%,transparent)] text-[var(--link)] flex items-center justify-center text-xs font-semibold">
                   {getInitials(comment.author)}
                 </div>
               )}

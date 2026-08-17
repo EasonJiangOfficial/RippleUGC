@@ -1,5 +1,13 @@
 "use client";
 
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/shadcn/select";
+
 import { useEffect, useState } from "react";
 import { Target, ChevronDown, AlertCircle } from "lucide-react";
 import { InspirationSection } from "@/components/campaigns/InspirationSection";
@@ -63,18 +71,19 @@ export function CampaignInspirationPanel() {
               <label htmlFor="campaign-picker" className="sr-only">
                 Choose campaign
               </label>
-              <select
-                id="campaign-picker"
-                value={selectedId}
-                onChange={(e) => setSelectedId(e.target.value)}
-                className="appearance-none rounded-xl border border-themed surface-secondary py-2 pl-3 pr-9 text-sm font-medium text-themed transition-colors hover:bg-themed-hover focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60"
-              >
+              <Select value={selectedId || "__empty__"} onValueChange={(v) => setSelectedId(v)}>
+                <SelectTrigger className="appearance-none rounded-xl border border-themed surface-secondary py-2 pl-3 pr-9 text-sm font-medium text-themed transition-colors hover:bg-themed-hover focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus)]" id="campaign-picker">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+
                 {campaigns.map((c) => (
-                  <option key={c.id} value={c.id}>
+                  <SelectItem key={c.id} value={c.id}>
                     {c.name}
-                  </option>
+                  </SelectItem>
                 ))}
-              </select>
+                              </SelectContent>
+              </Select>
               <ChevronDown
                 className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-themed-dim"
                 aria-hidden

@@ -1,5 +1,13 @@
 "use client";
 
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/shadcn/select";
+
 /**
  * Community LEADER creator-list ROSTER — a CARD GRID (Feature 1), replacing the
  * legacy table. Each card shows the creator's identity, connected-account handle
@@ -420,26 +428,27 @@ export default function CommunityCreatorsPage() {
                 </label>
                 <div className="relative inline-flex items-center">
                   <ArrowUpDown className="pointer-events-none absolute left-2.5 h-3.5 w-3.5 text-themed-dim" />
-                  <select
-                    id="creator-sort"
-                    value={`${sortKey}:${sortDir}`}
-                    onChange={(e) => {
-                      const [k, d] = e.target.value.split(":") as [
+                  <Select value={(`${sortKey}:${sortDir}`) || "__empty__"} onValueChange={(v) => {
+                      const [k, d] = v.split(":") as [
                         SortKey,
                         SortDir,
                       ];
                       setSortKey(k);
                       setSortDir(d);
-                    }}
-                    className="glass-input rounded-lg py-1.5 pl-8 pr-3 text-xs text-themed"
-                  >
-                    <option value="totalViews:desc">Most views</option>
-                    <option value="totalViews:asc">Fewest views</option>
-                    <option value="videoCount:desc">Most videos</option>
-                    <option value="videoCount:asc">Fewest videos</option>
-                    <option value="name:asc">Name (A–Z)</option>
-                    <option value="name:desc">Name (Z–A)</option>
-                  </select>
+                    }}>
+                    <SelectTrigger className="glass-input rounded-lg py-1.5 pl-8 pr-3 text-xs text-themed" id="creator-sort">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+
+                    <SelectItem value="totalViews:desc">Most views</SelectItem>
+                    <SelectItem value="totalViews:asc">Fewest views</SelectItem>
+                    <SelectItem value="videoCount:desc">Most videos</SelectItem>
+                    <SelectItem value="videoCount:asc">Fewest videos</SelectItem>
+                    <SelectItem value="name:asc">Name (A–Z)</SelectItem>
+                    <SelectItem value="name:desc">Name (Z–A)</SelectItem>
+                                      </SelectContent>
+                  </Select>
                 </div>
               </div>
             )}

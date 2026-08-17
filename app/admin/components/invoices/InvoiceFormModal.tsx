@@ -1,5 +1,13 @@
 "use client";
 
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/shadcn/select";
+
 import { useEffect, useMemo, useState } from "react";
 import { X, Plus, Trash2 } from "lucide-react";
 import { Card } from "@/components/shadcn/card";
@@ -212,19 +220,20 @@ export default function InvoiceFormModal({ brands, initial, onClose, onSaved }: 
         <div className="space-y-4">
           <div>
             <label className="block text-xs font-medium text-themed-muted mb-1">Organization</label>
-            <select
-              value={brandId}
-              disabled={isEdit}
-              onChange={(e) => setBrandId(e.target.value)}
-              className="w-full rounded-lg border border-themed bg-[var(--surface-secondary)] h-9 px-2 text-sm text-themed disabled:opacity-60"
-            >
-              <option value="">Select an organization…</option>
+            <Select value={brandId || "__empty__"} onValueChange={(v) => setBrandId(v)} disabled={isEdit}>
+              <SelectTrigger className="w-full rounded-lg border border-themed bg-[var(--surface-secondary)] h-9 px-2 text-sm text-themed disabled:opacity-60">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+
+              <SelectItem value="__empty__">Select an organization…</SelectItem>
               {brands.map((b) => (
-                <option key={b.id} value={b.id}>
+                <SelectItem key={b.id} value={b.id}>
                   {b.brandName ?? b.email}
-                </option>
+                </SelectItem>
               ))}
-            </select>
+                          </SelectContent>
+            </Select>
           </div>
 
           {/* Structure toggle */}

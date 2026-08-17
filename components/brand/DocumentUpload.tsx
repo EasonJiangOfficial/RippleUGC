@@ -1,5 +1,13 @@
 "use client";
 
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/shadcn/select";
+
 import { useState, useCallback, useRef, useEffect } from "react";
 import { GlassCard } from "@/components/ui/GlassCard";
 import { Button } from "@/components/ui/Button";
@@ -173,17 +181,19 @@ export function DocumentUpload({ campaignId }: DocumentUploadProps) {
 
       <div className="flex items-center gap-3">
         <label className="text-sm text-themed-dim">Category:</label>
-        <select
-          value={category}
-          onChange={(e) => setCategory(e.target.value)}
-          className="bg-black/10 dark:bg-white/5 border border-themed rounded-lg px-3 py-1.5 text-sm text-themed focus:outline-none focus:border-blue-500/50"
-        >
+        <Select value={category || "__empty__"} onValueChange={(v) => setCategory(v)}>
+          <SelectTrigger className="bg-black/10 dark:bg-white/5 border border-themed rounded-lg px-3 py-1.5 text-sm text-themed focus:outline-none focus:border-blue-500/50">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+
           {CATEGORIES.map((c) => (
-            <option key={c.value} value={c.value}>
+            <SelectItem key={c.value} value={c.value}>
               {c.label}
-            </option>
+            </SelectItem>
           ))}
-        </select>
+                  </SelectContent>
+        </Select>
       </div>
 
       {/* Drop zone */}

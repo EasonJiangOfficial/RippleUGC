@@ -252,7 +252,7 @@ export function StatusPicker({
                   className={`w-full flex items-center justify-between gap-2 px-2 py-1.5 rounded-md text-left transition-colors ${
                     opt.enabled
                       ? isFocused
-                        ? "bg-blue-600/10"
+                        ? "bg-[color-mix(in_srgb,var(--accent-fill)_10%,transparent)]"
                         : "hover:bg-black/[0.04] dark:hover:bg-white/[0.04]"
                       : "cursor-not-allowed"
                   }`}

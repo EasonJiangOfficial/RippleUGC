@@ -1,5 +1,13 @@
 "use client";
 
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/shadcn/select";
+
 /**
  * Payout-cycle cadence card (brand facet only). Extracted verbatim from
  * app/brand/settings/page.tsx so the unified settings page (feature #71) keeps
@@ -99,7 +107,7 @@ export function PayoutCycleCard() {
   return (
     <Card className="p-5">
       <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
-        <CalendarClock className="h-5 w-5 text-blue-500 dark:text-blue-400" />
+        <CalendarClock className="h-5 w-5 text-[var(--link)]" />
         <h2 className="text-base font-semibold text-themed">Payout Cycle</h2>
       </div>
 
@@ -108,19 +116,20 @@ export function PayoutCycleCard() {
           <label className="text-sm text-themed-muted mb-1.5 block">
             How often creators are paid
           </label>
-          <select
-            value={payoutCadence}
-            onChange={(e) =>
-              setPayoutCadence(e.target.value as PayoutCadenceLabel)
-            }
-            className="glass-input w-full px-4 py-2.5 text-sm rounded-xl sm:max-w-xs"
-          >
+          <Select value={payoutCadence || "__empty__"} onValueChange={(v) =>
+              setPayoutCadence(v as PayoutCadenceLabel)}>
+            <SelectTrigger className="glass-input w-full px-4 py-2.5 text-sm rounded-xl sm:max-w-xs">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+
             {PAYOUT_CADENCE_LABELS.map((label) => (
-              <option key={label} value={label}>
+              <SelectItem key={label} value={label}>
                 {label}
-              </option>
+              </SelectItem>
             ))}
-          </select>
+                      </SelectContent>
+          </Select>
           <p className="mt-1.5 text-xs text-themed-dim">
             Pay cycles automatically aggregate each creator&apos;s earnings into a
             payout on this schedule.

@@ -1,5 +1,13 @@
 "use client";
 
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/shadcn/select";
+
 /**
  * Leader-facing PERSONAL INFO card for one community member, on the creator-
  * detail page. The leader records the member's phone, weekly meeting day/time,
@@ -151,19 +159,20 @@ export function CreatorInfoCard({
           <div>
             <span className={labelCls}>Weekly meeting</span>
             <div className="flex gap-2">
-              <select
-                aria-label="Meeting day of week"
-                value={day}
-                onChange={(e) => setDay(e.target.value)}
-                className={inputCls}
-              >
-                <option value="">No set day</option>
+              <Select value={day || "__empty__"} onValueChange={(v) => setDay(v)}>
+                <SelectTrigger className={inputCls} aria-label="Meeting day of week">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+
+                <SelectItem value="__empty__">No set day</SelectItem>
                 {DAYS.map((d, i) => (
-                  <option key={i} value={String(i)}>
+                  <SelectItem key={i} value={String(i)}>
                     {d}
-                  </option>
+                  </SelectItem>
                 ))}
-              </select>
+                              </SelectContent>
+              </Select>
               <input
                 aria-label="Meeting time"
                 type="time"

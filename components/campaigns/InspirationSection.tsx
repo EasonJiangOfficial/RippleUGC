@@ -1,5 +1,13 @@
 "use client";
 
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/shadcn/select";
+
 import { useState, useEffect, useCallback } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import {
@@ -523,16 +531,17 @@ export function InspirationSection({ campaignId, compact = false, onUseTranscrip
                       placeholder="Enter username (e.g. @brandname)"
                       className="flex-1 surface-secondary border border-themed rounded-lg px-3 py-2 text-sm text-themed placeholder:text-themed/40 focus:outline-none focus:ring-2 focus:ring-blue-600/50"
                     />
-                    <select
-                      value={newPlatform}
-                      onChange={(e) =>
-                        setNewPlatform(e.target.value as "INSTAGRAM" | "TIKTOK")
-                      }
-                      className="surface-secondary border border-themed rounded-lg px-3 py-2 text-sm text-themed focus:outline-none focus:ring-2 focus:ring-blue-600/50"
-                    >
-                      <option value="INSTAGRAM">Instagram</option>
-                      <option value="TIKTOK">TikTok</option>
-                    </select>
+                    <Select value={newPlatform || "__empty__"} onValueChange={(v) =>
+                        setNewPlatform(v as "INSTAGRAM" | "TIKTOK")}>
+                      <SelectTrigger className="surface-secondary border border-themed rounded-lg px-3 py-2 text-sm text-themed focus:outline-none focus:ring-2 focus:ring-blue-600/50">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+
+                      <SelectItem value="INSTAGRAM">Instagram</SelectItem>
+                      <SelectItem value="TIKTOK">TikTok</SelectItem>
+                                          </SelectContent>
+                    </Select>
                     <button
                       type="button"
                       onClick={handleAddSource}
@@ -631,22 +640,24 @@ export function InspirationSection({ campaignId, compact = false, onUseTranscrip
               {/* Filter & Sort Controls */}
               {allVideos.length > 0 && (
                 <div className="flex items-center gap-2 flex-wrap">
-                  <select
-                    value={filterCreator}
-                    onChange={(e) => { setFilterCreator(e.target.value); setCurrentPage(1); }}
-                    className="surface-secondary border border-themed rounded-lg px-2.5 py-1.5 text-xs text-themed focus:outline-none focus:ring-2 focus:ring-blue-600/50"
-                  >
-                    <option value="all">All tracked creators</option>
-                    <option value="campaign">Same campaign</option>
+                  <Select value={filterCreator || "__empty__"} onValueChange={(v) => { setFilterCreator(v); setCurrentPage(1); }}>
+                    <SelectTrigger className="surface-secondary border border-themed rounded-lg px-2.5 py-1.5 text-xs text-themed focus:outline-none focus:ring-2 focus:ring-blue-600/50">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+
+                    <SelectItem value="all">All tracked creators</SelectItem>
+                    <SelectItem value="campaign">Same campaign</SelectItem>
                     {campaignNicheId ? (
-                      <option value="niche">Same niche</option>
+                      <SelectItem value="niche">Same niche</SelectItem>
                     ) : null}
                     {sources.map((s) => (
-                      <option key={s.id} value={s.username}>
+                      <SelectItem key={s.id} value={s.username}>
                         @{s.username} ({s.videos.length})
-                      </option>
+                      </SelectItem>
                     ))}
-                  </select>
+                                      </SelectContent>
+                  </Select>
                   <div className="flex items-center surface-secondary border border-themed rounded-lg overflow-hidden">
                     <button
                         type="button"

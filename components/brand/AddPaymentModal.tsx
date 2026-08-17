@@ -1,5 +1,13 @@
 "use client";
 
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/shadcn/select";
+
 /**
  * Add Payment modal — records a manual (out-of-band) payment to a creator.
  *
@@ -183,40 +191,42 @@ export function AddPaymentModal({
           <label className="block text-xs font-medium text-themed-muted mb-1.5">
             Creator
           </label>
-          <select
-            value={creatorId}
-            onChange={(e) => setCreatorId(e.target.value)}
-            className="glass-input w-full px-4 py-2.5 text-sm rounded-xl"
-            aria-label="Creator"
-          >
-            <option value="">
+          <Select value={creatorId || "__empty__"} onValueChange={(v) => setCreatorId(v)}>
+            <SelectTrigger className="glass-input w-full px-4 py-2.5 text-sm rounded-xl" aria-label="Creator">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+
+            <SelectItem value="__empty__">
               {creatorsLoading ? "Loading creators..." : "Select creator..."}
-            </option>
+            </SelectItem>
             {creators.map((c) => (
-              <option key={c.id} value={c.id}>
+              <SelectItem key={c.id} value={c.id}>
                 {c.name ?? c.email}
-              </option>
+              </SelectItem>
             ))}
-          </select>
+                      </SelectContent>
+          </Select>
         </div>
 
         <div>
           <label className="block text-xs font-medium text-themed-muted mb-1.5">
             Campaign
           </label>
-          <select
-            value={campaignId}
-            onChange={(e) => setCampaignId(e.target.value)}
-            className="glass-input w-full px-4 py-2.5 text-sm rounded-xl"
-            aria-label="Campaign"
-          >
-            <option value="">Select campaign...</option>
+          <Select value={campaignId || "__empty__"} onValueChange={(v) => setCampaignId(v)}>
+            <SelectTrigger className="glass-input w-full px-4 py-2.5 text-sm rounded-xl" aria-label="Campaign">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+
+            <SelectItem value="__empty__">Select campaign...</SelectItem>
             {campaigns.map((c) => (
-              <option key={c.id} value={c.id}>
+              <SelectItem key={c.id} value={c.id}>
                 {c.name}
-              </option>
+              </SelectItem>
             ))}
-          </select>
+                      </SelectContent>
+          </Select>
         </div>
 
         <div className="grid grid-cols-2 gap-3">
@@ -238,18 +248,19 @@ export function AddPaymentModal({
             <label className="block text-xs font-medium text-themed-muted mb-1.5">
               Method
             </label>
-            <select
-              value={method}
-              onChange={(e) => setMethod(e.target.value)}
-              className="glass-input w-full px-4 py-2.5 text-sm rounded-xl"
-              aria-label="Payment method"
-            >
+            <Select value={method || "__empty__"} onValueChange={(v) => setMethod(v)}>
+              <SelectTrigger className="glass-input w-full px-4 py-2.5 text-sm rounded-xl" aria-label="Payment method">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+
               {PAYMENT_METHODS.map((m) => (
-                <option key={m.value} value={m.value}>
+                <SelectItem key={m.value} value={m.value}>
                   {m.label}
-                </option>
+                </SelectItem>
               ))}
-            </select>
+                          </SelectContent>
+            </Select>
           </div>
         </div>
 

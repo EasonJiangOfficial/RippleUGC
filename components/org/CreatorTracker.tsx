@@ -1,5 +1,13 @@
 "use client";
 
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/shadcn/select";
+
 /**
  * CreatorTracker — the traffic-light PROGRESS TRACKER table rendered on BOTH
  * creators pages (brand + community), behind a "Roster | Tracker" toggle. One
@@ -290,23 +298,29 @@ function TrackerRow({
         ) : (
           <span className="inline-flex items-center gap-1.5">
             {t.light && <LightDot light={t.light} />}
-            <select
-              aria-label={`Set tracker light for ${displayName}`}
-              value={t.light ?? ""}
-              onChange={(e) =>
+            <Select
+              value={t.light || "__empty__"}
+              onValueChange={(v) =>
                 onCommit(c.id, {
-                  light: e.target.value === "" ? null : (e.target.value as TrackerLight),
+                  light: v === "__empty__" ? null : (v as TrackerLight),
                 })
               }
-              className="glass-input rounded-lg py-1 pl-2 pr-6 text-xs text-themed"
             >
-              <option value="">No light</option>
-              {LIGHT_ORDER.map((l) => (
-                <option key={l} value={l}>
-                  {LIGHT_META[l].label}
-                </option>
-              ))}
-            </select>
+              <SelectTrigger
+                aria-label={`Set tracker light for ${displayName}`}
+                className="glass-input rounded-lg py-1 pl-2 pr-6 text-xs text-themed"
+              >
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="__empty__">No light</SelectItem>
+                {LIGHT_ORDER.map((l) => (
+                  <SelectItem key={l} value={l}>
+                    {LIGHT_META[l].label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
           </span>
         )}
       </td>
@@ -383,23 +397,29 @@ function TrackerRow({
             Set up phases…
           </Link>
         ) : (
-          <select
-            aria-label={`Set phase for ${displayName}`}
-            value={t.phase?.id ?? ""}
-            onChange={(e) =>
+          <Select
+            value={t.phase?.id || "__empty__"}
+            onValueChange={(v) =>
               onCommit(c.id, {
-                phaseId: e.target.value === "" ? null : e.target.value,
+                phaseId: v === "__empty__" ? null : v,
               })
             }
-            className="glass-input rounded-lg py-1 pl-2 pr-6 text-xs text-themed"
           >
-            <option value="">No phase</option>
-            {phaseOptions.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.label}
-              </option>
-            ))}
-          </select>
+            <SelectTrigger
+              aria-label={`Set phase for ${displayName}`}
+              className="glass-input rounded-lg py-1 pl-2 pr-6 text-xs text-themed"
+            >
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="__empty__">No phase</SelectItem>
+              {phaseOptions.map((ph) => (
+                <SelectItem key={ph.id} value={ph.id}>
+                  {ph.label}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
         )}
       </td>
     </tr>

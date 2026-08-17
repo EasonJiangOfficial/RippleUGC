@@ -24,7 +24,7 @@ export function EscrowPointerCard() {
   return (
     <GlassCard>
       <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
-        <Wallet className="h-5 w-5 text-violet-500 dark:text-violet-400" />
+        <Wallet className="h-5 w-5 text-[var(--link)]" />
         <h2 className="text-base font-semibold text-themed">
           Payment Integrations
         </h2>

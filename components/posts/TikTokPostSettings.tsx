@@ -17,6 +17,13 @@
  */
 "use client";
 
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/shadcn/select";
 import { useEffect, useState } from "react";
 import { AlertCircle } from "lucide-react";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
@@ -353,10 +360,8 @@ export function TikTokPostSettings({
         <label className="block text-sm font-medium text-themed mb-1">
           Who can view this video <span className="text-red-400">*</span>
         </label>
-        <select
-          value={selectedPrivacyValue}
-          onChange={(e) => {
-            const next = e.target.value as TikTokPrivacyLevel | "";
+        <Select value={selectedPrivacyValue || "__empty__"} onValueChange={(v) => {
+            const next = v as TikTokPrivacyLevel | "";
             // User picked a new privacy — dismiss the "we just cleared
             // your privacy" banner if it was showing.
             if (privacyClearedByBranded) setPrivacyClearedByBranded(false);
@@ -370,23 +375,22 @@ export function TikTokPostSettings({
             } else {
               update({ privacyLevel: next });
             }
-          }}
-          className="w-full bg-transparent border border-themed rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-blue-500"
-          required
-          disabled={!hasPrivacyOptions}
-          aria-invalid={!hasPrivacyOptions || undefined}
-          data-testid={`tiktok-privacy-${accountId}`}
-        >
-          <option value="" disabled>
+          }} disabled={!hasPrivacyOptions}>
+          <SelectTrigger className="w-full bg-transparent border border-themed rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-blue-500" id={!hasPrivacyOptions || undefined}>
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+
+          <SelectItem value="__empty__" disabled>
             {hasPrivacyOptions
               ? "Select who can view…"
               : "No privacy options available"}
-          </option>
+          </SelectItem>
           {info.privacyLevelOptions.map((opt) => {
             const level = opt as TikTokPrivacyLevel;
             const disabled = brandedBlocksPrivate && level === "SELF_ONLY";
             return (
-              <option
+              <SelectItem
                 key={opt}
                 value={opt}
                 disabled={disabled}
@@ -397,10 +401,11 @@ export function TikTokPostSettings({
               >
                 {PRIVACY_LABEL[level] ?? opt}
                 {disabled ? " (branded content cannot be private)" : ""}
-              </option>
+              </SelectItem>
             );
           })}
-        </select>
+                  </SelectContent>
+        </Select>
         {!hasPrivacyOptions && (
           <p className="text-xs text-red-400 bg-red-500/5 border border-red-500/40 rounded-lg p-2 mt-2">
             TikTok did not return any privacy options for this account. Reconnect

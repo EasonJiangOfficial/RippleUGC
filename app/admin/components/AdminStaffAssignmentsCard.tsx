@@ -1,4 +1,12 @@
 "use client";
+
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/shadcn/select";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -289,39 +297,42 @@ export function AdminStaffAssignmentsCard() {
               <span className="text-xs font-medium text-themed-muted">
                 Staff member
               </span>
-              <select
-                value={selectedStaffId}
-                onChange={(e) => handleSelectStaff(e.target.value)}
-                className={selectCls}
-              >
-                <option value="">Select staff…</option>
+              <Select value={selectedStaffId || "__empty__"} onValueChange={(v) => handleSelectStaff(v)}>
+                <SelectTrigger className={selectCls}>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+
+                <SelectItem value="__empty__">Select staff…</SelectItem>
                 {staff.map((s) => (
-                  <option key={s.userId} value={s.userId}>
+                  <SelectItem key={s.userId} value={s.userId}>
                     {(s.name || s.email) +
                       " · " +
                       (ROLE_LABELS[s.role] ?? s.role)}
-                  </option>
+                  </SelectItem>
                 ))}
-              </select>
+                              </SelectContent>
+              </Select>
             </label>
 
             <label className="block space-y-1">
               <span className="text-xs font-medium text-themed-muted">
                 Ultra creator
               </span>
-              <select
-                value={selectedCreatorId}
-                onChange={(e) => setSelectedCreatorId(e.target.value)}
-                disabled={!assignable}
-                className={selectCls}
-              >
-                <option value="">Select creator…</option>
+              <Select value={selectedCreatorId || "__empty__"} onValueChange={(v) => setSelectedCreatorId(v)} disabled={!assignable}>
+                <SelectTrigger className={selectCls}>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+
+                <SelectItem value="__empty__">Select creator…</SelectItem>
                 {creatorPool.map((c) => (
-                  <option key={c.id} value={c.id}>
+                  <SelectItem key={c.id} value={c.id}>
                     {c.name || c.email}
-                  </option>
+                  </SelectItem>
                 ))}
-              </select>
+                              </SelectContent>
+              </Select>
             </label>
           </div>
 

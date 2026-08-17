@@ -1,5 +1,13 @@
 "use client";
 
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/shadcn/select";
+
 import { useState } from "react";
 import { motion } from "framer-motion";
 import { Card } from "@/components/shadcn/card";
@@ -377,23 +385,23 @@ function BrandBillingSettingsGroup({
           </p>
         </div>
         <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-          <select
-            aria-label="Brand to invoice"
-            value={selectedBrandId}
-            onChange={(e) => setSelectedBrandId(e.target.value)}
-            onFocus={loadBrands}
-            className="glass-input h-9 w-full rounded-lg border border-themed bg-[var(--surface-secondary)] px-3 text-sm text-themed sm:max-w-sm"
-          >
-            <option value="">
+          <Select value={selectedBrandId || "__empty__"} onValueChange={(v) => setSelectedBrandId(v)}>
+            <SelectTrigger className="glass-input h-9 w-full rounded-lg border border-themed bg-[var(--surface-secondary)] px-3 text-sm text-themed sm:max-w-sm" aria-label="Brand to invoice">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+
+            <SelectItem value="__empty__">
               {loadingBrands ? "Loading brands…" : "Select a brand…"}
-            </option>
+            </SelectItem>
             {(brands ?? []).map((b) => (
-              <option key={b.id} value={b.id}>
+              <SelectItem key={b.id} value={b.id}>
                 {(b.brandName ?? b.email) +
                   ` · ${b.seatCount} seat${b.seatCount === 1 ? "" : "s"}`}
-              </option>
+              </SelectItem>
             ))}
-          </select>
+                      </SelectContent>
+          </Select>
           <button
             type="button"
             onClick={handleSendInvoice}

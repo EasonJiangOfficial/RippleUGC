@@ -1,5 +1,13 @@
 "use client";
 
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/shadcn/select";
+
 /**
  * PayoutInfoCard — creator-facing "How you get paid" editor, scoped to a
  * single brand: Bank (Stripe) / PayPal / Wise.
@@ -527,17 +535,17 @@ export function PayoutInfoCard({ brandId, brandName }: PayoutInfoCardProps) {
                               Optional
                             </span>
                           </label>
-                          <select
-                            id="wise-payout-currency"
-                            value={wiseCurrency}
-                            onChange={(e) => setWiseCurrency(e.target.value)}
-                            className="glass-input h-10 w-full rounded-xl px-3 text-sm text-themed"
-                          >
+                          <Select value={wiseCurrency || "__empty__"} onValueChange={(v) => setWiseCurrency(v)}>
+                            <SelectTrigger className="glass-input h-10 w-full rounded-xl px-3 text-sm text-themed" id="wise-payout-currency">
+                              <SelectValue />
+                            </SelectTrigger>
+                            <SelectContent>
+
                             <optgroup label="Available">
                               {AVAILABLE_PAYOUT_CURRENCIES.map((c) => (
-                                <option key={c.code} value={c.code}>
+                                <SelectItem key={c.code} value={c.code}>
                                   {c.code} — {c.name}
-                                </option>
+                                </SelectItem>
                               ))}
                             </optgroup>
                             {/* Listed but refused on purpose: a creator hunting
@@ -545,12 +553,13 @@ export function PayoutInfoCard({ brandId, brandName }: PayoutInfoCardProps) {
                                 conclude we forgot their currency. */}
                             <optgroup label="Needs bank details we don't collect">
                               {BANK_DETAIL_PAYOUT_CURRENCIES.map((c) => (
-                                <option key={c.code} value={c.code}>
+                                <SelectItem key={c.code} value={c.code}>
                                   {c.code} — {c.name}
-                                </option>
+                                </SelectItem>
                               ))}
                             </optgroup>
-                          </select>
+                                                      </SelectContent>
+                          </Select>
                           {currencyIssue ? (
                             <div className="flex items-start gap-2.5 rounded-xl border border-amber-500/40 bg-amber-500/10 p-3">
                               <Info className="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />

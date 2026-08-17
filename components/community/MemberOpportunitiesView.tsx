@@ -1,5 +1,13 @@
 "use client";
 
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/shadcn/select";
+
 /**
  * Member-facing Opportunities view (mounted by CommunityMemberTabs like the
  * other member views — hence the exact `{ communityId }` signature). Members
@@ -255,19 +263,20 @@ export function MemberOpportunitiesView({ communityId }: { communityId: string }
               aria-label="Search opportunities"
               className="w-full rounded-full border border-themed surface-card px-4 py-2 text-sm text-themed placeholder:text-themed-dim focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/50 sm:max-w-xs"
             />
-            <select
-              value={niche}
-              onChange={(e) => setNiche(e.target.value)}
-              aria-label="Filter by niche"
-              className="rounded-full border border-themed surface-card px-3 py-2 text-sm text-themed-muted focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/50"
-            >
-              <option value="">All niches</option>
+            <Select value={niche || "__empty__"} onValueChange={(v) => setNiche(v)}>
+              <SelectTrigger className="rounded-full border border-themed surface-card px-3 py-2 text-sm text-themed-muted focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/50" aria-label="Filter by niche">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+
+              <SelectItem value="__empty__">All niches</SelectItem>
               {allNiches.map((n) => (
-                <option key={n} value={n}>
+                <SelectItem key={n} value={n}>
                   {n}
-                </option>
+                </SelectItem>
               ))}
-            </select>
+                          </SelectContent>
+            </Select>
             <input
               type="text"
               value={videoType}

@@ -1,5 +1,13 @@
 "use client";
 
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/shadcn/select";
+
 import { useEffect, useState, useCallback, useMemo } from "react";
 import { Star, ChevronLeft, ChevronRight, Search } from "lucide-react";
 import { SectionHeader } from "./SectionHeader";
@@ -189,21 +197,20 @@ export function PopularCreatorsSection({
               </label>
               <label className="flex items-center gap-2 text-xs text-themed-muted">
                 <span className="shrink-0">Sort</span>
-                <select
-                  aria-label="Sort"
-                  value={sort}
-                  onChange={(e) =>
-                    setSort(e.target.value as PopularCreatorSortKey)
-                  }
-                  title={POPULAR_CREATOR_SORTS.find((s) => s.key === sort)?.hint}
-                  className="rounded-xl border border-themed surface-secondary px-2.5 py-2 text-sm text-themed focus:border-blue-500/50 focus:outline-none"
-                >
+                <Select value={sort || "__empty__"} onValueChange={(v) =>
+                    setSort(v as PopularCreatorSortKey)}>
+                  <SelectTrigger className="rounded-xl border border-themed surface-secondary px-2.5 py-2 text-sm text-themed focus:border-blue-500/50 focus:outline-none" aria-label="Sort">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+
                   {POPULAR_CREATOR_SORTS.map((option) => (
-                    <option key={option.key} value={option.key}>
+                    <SelectItem key={option.key} value={option.key}>
                       {option.label}
-                    </option>
+                    </SelectItem>
                   ))}
-                </select>
+                                  </SelectContent>
+                </Select>
               </label>
             </div>
           )}

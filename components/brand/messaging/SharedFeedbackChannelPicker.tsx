@@ -1,5 +1,13 @@
 "use client";
 
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/shadcn/select";
+
 /**
  * SharedFeedbackChannelPicker — the optional campaign-wide feedback channel
  * for one messaging platform (brand settings, Auto Feedback).
@@ -127,21 +135,20 @@ export function SharedFeedbackChannelPicker({
           connecting.
         </p>
       )}
-      <select
-        aria-label="Shared feedback channel"
-        data-testid={`feedback-channel-select-${platform.toLowerCase()}`}
-        value={feedbackChannelId ?? OFF}
-        disabled={disabled}
-        onChange={(e) => handleSelect(e.target.value)}
-        className="glass-input w-full max-w-xs px-3 py-2 text-sm rounded-lg disabled:opacity-50"
-      >
-        <option value={OFF}>Off (no shared feedback)</option>
+      <Select value={(feedbackChannelId ?? OFF) || "__empty__"} onValueChange={(v) => handleSelect(v)} disabled={disabled}>
+        <SelectTrigger className="glass-input w-full max-w-xs px-3 py-2 text-sm rounded-lg disabled:opacity-50" id={`feedback-channel-select-${platform.toLowerCase()}`} aria-label="Shared feedback channel">
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+
+        <SelectItem value={OFF}>Off (no shared feedback)</SelectItem>
         {options.map((c) => (
-          <option key={c.id} value={c.id}>
+          <SelectItem key={c.id} value={c.id}>
             {platform === "SLACK" ? `#${c.name}` : c.name}
-          </option>
+          </SelectItem>
         ))}
-      </select>
+              </SelectContent>
+      </Select>
     </div>
   );
 }

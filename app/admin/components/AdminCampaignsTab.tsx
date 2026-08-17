@@ -1,5 +1,13 @@
 "use client";
 
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/shadcn/select";
+
 /**
  * AdminCampaignsTab — admin-side campaign management (campaign overhaul
  * Phase 1; plan: docs/plans/admin-campaigns-and-join.md).
@@ -774,33 +782,37 @@ export default function AdminCampaignsTab() {
           </div>
           <div className="w-56">
             <label className={labelCls}>Brand (optional)</label>
-            <select
-              value={newBrandId}
-              onChange={(e) => setNewBrandId(e.target.value)}
-              className={inputCls()}
-            >
-              <option value="">Standalone (no brand)</option>
+            <Select value={newBrandId || "__empty__"} onValueChange={(v) => setNewBrandId(v)}>
+              <SelectTrigger className={inputCls()}>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+
+              <SelectItem value="__empty__">Standalone (no brand)</SelectItem>
               {brands.map((b) => (
-                <option key={b.id} value={b.id}>
+                <SelectItem key={b.id} value={b.id}>
                   {b.label}
-                </option>
+                </SelectItem>
               ))}
-            </select>
+                          </SelectContent>
+            </Select>
           </div>
           <div className="w-44">
             <label className={labelCls}>Niche (optional)</label>
-            <select
-              value={newNicheId}
-              onChange={(e) => setNewNicheId(e.target.value)}
-              className={inputCls()}
-            >
-              <option value="">None</option>
+            <Select value={newNicheId || "__empty__"} onValueChange={(v) => setNewNicheId(v)}>
+              <SelectTrigger className={inputCls()}>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+
+              <SelectItem value="__empty__">None</SelectItem>
               {niches.map((n) => (
-                <option key={n.id} value={n.id}>
+                <SelectItem key={n.id} value={n.id}>
                   {n.name}
-                </option>
+                </SelectItem>
               ))}
-            </select>
+                          </SelectContent>
+            </Select>
           </div>
           <div>
             <label className={labelCls}>Color</label>
@@ -946,18 +958,20 @@ export default function AdminCampaignsTab() {
                     </div>
                     <div>
                       <label className={labelCls}>Niche</label>
-                      <select
-                        value={editor.nicheId}
-                        onChange={(e) => setEditor({ ...editor, nicheId: e.target.value })}
-                        className={inputCls()}
-                      >
-                        <option value="">No niche</option>
+                      <Select value={editor.nicheId || "__empty__"} onValueChange={(v) => setEditor({ ...editor, nicheId: v })}>
+                        <SelectTrigger className={inputCls()}>
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+
+                        <SelectItem value="__empty__">No niche</SelectItem>
                         {niches.map((n) => (
-                          <option key={n.id} value={n.id}>
+                          <SelectItem key={n.id} value={n.id}>
                             {n.name}
-                          </option>
+                          </SelectItem>
                         ))}
-                      </select>
+                                              </SelectContent>
+                      </Select>
                     </div>
                   </div>
 
@@ -1215,19 +1229,20 @@ export default function AdminCampaignsTab() {
                               master are archived.
                             </p>
                             <div className="flex flex-wrap items-center gap-2">
-                              <select
-                                aria-label="Absorb into master"
-                                value={absorbTargetId}
-                                onChange={(e) => setAbsorbTargetId(e.target.value)}
-                                className={inputCls("sm:w-72")}
-                              >
-                                <option value="">Select a master…</option>
+                              <Select value={absorbTargetId || "__empty__"} onValueChange={(v) => setAbsorbTargetId(v)}>
+                                <SelectTrigger className={inputCls("sm:w-72")} aria-label="Absorb into master">
+                                  <SelectValue />
+                                </SelectTrigger>
+                                <SelectContent>
+
+                                <SelectItem value="__empty__">Select a master…</SelectItem>
                                 {absorbTargets.map((t) => (
-                                  <option key={t.id} value={t.id}>
+                                  <SelectItem key={t.id} value={t.id}>
                                     {t.name} · {t.brandLabel}
-                                  </option>
+                                  </SelectItem>
                                 ))}
-                              </select>
+                                                              </SelectContent>
+                              </Select>
                               <button
                                 type="button"
                                 onClick={() => {
@@ -1324,15 +1339,16 @@ export default function AdminCampaignsTab() {
               <span className="text-xs font-medium text-themed">
                 {selectedIds.size} selected
               </span>
-              <select
-                value={selectMode}
-                onChange={(e) => setSelectMode(e.target.value as "new" | "existing")}
-                aria-label="Group target mode"
-                className="rounded-lg border border-themed bg-transparent px-2 py-1 text-xs text-themed focus:outline-none focus:ring-2 focus:ring-blue-600/40"
-              >
-                <option value="new">New master</option>
-                <option value="existing">Add to existing master</option>
-              </select>
+              <Select value={selectMode || "__empty__"} onValueChange={(v) => setSelectMode(v as "new" | "existing")}>
+                <SelectTrigger className="rounded-lg border border-themed bg-transparent px-2 py-1 text-xs text-themed focus:outline-none focus:ring-2 focus:ring-blue-600/40" aria-label="Group target mode">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+
+                <SelectItem value="new">New master</SelectItem>
+                <SelectItem value="existing">Add to existing master</SelectItem>
+                              </SelectContent>
+              </Select>
             </div>
             {selectMode === "new" ? (
               <div className="flex flex-wrap items-center gap-2">
@@ -1343,19 +1359,20 @@ export default function AdminCampaignsTab() {
                   aria-label="Master name"
                   className="min-w-[160px] flex-1 rounded-lg border border-themed bg-transparent px-2 py-1 text-xs text-themed focus:outline-none focus:ring-2 focus:ring-blue-600/40"
                 />
-                <select
-                  value={groupBrandId}
-                  onChange={(e) => setGroupBrandId(e.target.value)}
-                  aria-label="Group under brand"
-                  className="rounded-lg border border-themed bg-transparent px-2 py-1 text-xs text-themed focus:outline-none focus:ring-2 focus:ring-blue-600/40"
-                >
-                  <option value="">Standalone (no brand)</option>
+                <Select value={groupBrandId || "__empty__"} onValueChange={(v) => setGroupBrandId(v)}>
+                  <SelectTrigger className="rounded-lg border border-themed bg-transparent px-2 py-1 text-xs text-themed focus:outline-none focus:ring-2 focus:ring-blue-600/40" aria-label="Group under brand">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+
+                  <SelectItem value="__empty__">Standalone (no brand)</SelectItem>
                   {brands.map((b) => (
-                    <option key={b.id} value={b.id}>
+                    <SelectItem key={b.id} value={b.id}>
                       {b.label}
-                    </option>
+                    </SelectItem>
                   ))}
-                </select>
+                                  </SelectContent>
+                </Select>
                 <input
                   type="color"
                   value={groupColor}
@@ -1380,19 +1397,20 @@ export default function AdminCampaignsTab() {
               </div>
             ) : (
               <div className="flex flex-wrap items-center gap-2">
-                <select
-                  value={selectTargetMasterId}
-                  onChange={(e) => setSelectTargetMasterId(e.target.value)}
-                  aria-label="Add to existing master"
-                  className="min-w-[200px] flex-1 rounded-lg border border-themed bg-transparent px-2 py-1 text-xs text-themed focus:outline-none focus:ring-2 focus:ring-blue-600/40"
-                >
-                  <option value="">Select a master…</option>
+                <Select value={selectTargetMasterId || "__empty__"} onValueChange={(v) => setSelectTargetMasterId(v)}>
+                  <SelectTrigger className="min-w-[200px] flex-1 rounded-lg border border-themed bg-transparent px-2 py-1 text-xs text-themed focus:outline-none focus:ring-2 focus:ring-blue-600/40" aria-label="Add to existing master">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+
+                  <SelectItem value="__empty__">Select a master…</SelectItem>
                   {masters.map((m) => (
-                    <option key={m.id} value={m.id}>
+                    <SelectItem key={m.id} value={m.id}>
                       {m.name} · {m.brandId ? m.brandLabel : "Standalone"}
-                    </option>
+                    </SelectItem>
                   ))}
-                </select>
+                                  </SelectContent>
+                </Select>
                 <button
                   onClick={() => void handleGroupSelected()}
                   disabled={selectGrouping || !selectTargetMasterId}
@@ -1442,19 +1460,20 @@ export default function AdminCampaignsTab() {
                   color swatch away from its own label. max-w + truncate pins
                   the width at every viewport; min-w-0 lets it actually shrink
                   inside the flex row. */}
-              <select
-                value={groupTargetMasterId}
-                onChange={(e) => setGroupTargetMasterId(e.target.value)}
-                aria-label="Group under master"
-                className="min-w-0 max-w-[14rem] truncate rounded-lg border border-themed bg-transparent px-2 py-1 text-xs text-themed focus:outline-none focus:ring-2 focus:ring-blue-600/40 sm:max-w-xs"
-              >
-                <option value="">New standalone master</option>
+              <Select value={groupTargetMasterId || "__empty__"} onValueChange={(v) => setGroupTargetMasterId(v)}>
+                <SelectTrigger className="min-w-0 max-w-[14rem] truncate rounded-lg border border-themed bg-transparent px-2 py-1 text-xs text-themed focus:outline-none focus:ring-2 focus:ring-blue-600/40 sm:max-w-xs" aria-label="Group under master">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+
+                <SelectItem value="__empty__">New standalone master</SelectItem>
                 {masters.map((m) => (
-                  <option key={m.id} value={m.id}>
+                  <SelectItem key={m.id} value={m.id}>
                     {m.name} · {m.brandId ? m.brandLabel : "Standalone"}
-                  </option>
+                  </SelectItem>
                 ))}
-              </select>
+                              </SelectContent>
+              </Select>
               {!groupTargetMasterId && (
                 // Label + swatch travel together — wrapping them apart reads
                 // as an orphaned control.

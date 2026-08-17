@@ -1,4 +1,12 @@
 "use client";
+
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/shadcn/select";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -237,15 +245,17 @@ export function AdminVaShiftCard({ vaUserId, vaLabel }: AdminVaShiftCardProps) {
           <div className="grid gap-4 sm:grid-cols-3">
             <label className="block space-y-1">
               <span className="text-xs font-medium text-themed-muted">Timezone</span>
-              <select
-                value={timezone}
-                onChange={(e) => setTimezone(e.target.value)}
-                className={inputCls}
-              >
+              <Select value={timezone || "__empty__"} onValueChange={(v) => setTimezone(v)}>
+                <SelectTrigger className={inputCls}>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+
                 {tzOptions.map((tz) => (
-                  <option key={tz} value={tz}>{tz}</option>
+                  <SelectItem key={tz} value={tz}>{tz}</SelectItem>
                 ))}
-              </select>
+                              </SelectContent>
+              </Select>
             </label>
             <label className="block space-y-1">
               <span className="text-xs font-medium text-themed-muted">Shift start</span>

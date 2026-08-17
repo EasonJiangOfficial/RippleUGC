@@ -56,7 +56,7 @@ export function PayoutStatementsSection({
   return (
     <Card className="p-5">
       <div className="flex items-center gap-2 mb-4">
-        <FileText className="w-5 h-5 text-blue-400" />
+        <FileText className="w-5 h-5 text-[var(--link)]" />
         <h2 className="text-lg font-semibold text-themed">Payout Statements</h2>
       </div>
       {statements.length === 0 ? (

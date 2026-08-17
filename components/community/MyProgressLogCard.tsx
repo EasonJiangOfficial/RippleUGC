@@ -1,5 +1,13 @@
 "use client";
 
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/shadcn/select";
+
 /**
  * MyProgressLogCard — the member SELF-REPORT composer for the daily progress
  * logger, mounted in CreatorWorkspaceHub (the generic /dashboard) alongside
@@ -148,19 +156,19 @@ export function MyProgressLogCard() {
             <label htmlFor="progress-log-community" className="text-xs text-themed-dim">
               Community
             </label>
-            <select
-              id="progress-log-community"
-              aria-label="Community"
-              value={orgId || communities[0]?.orgId}
-              onChange={(e) => setOrgId(e.target.value)}
-              className="mt-1 w-full rounded-lg border border-themed bg-transparent px-2 py-1.5 text-sm text-themed"
-            >
+            <Select value={(orgId || communities[0]?.orgId) || "__empty__"} onValueChange={(v) => setOrgId(v)}>
+              <SelectTrigger className="mt-1 w-full rounded-lg border border-themed bg-transparent px-2 py-1.5 text-sm text-themed" id="progress-log-community" aria-label="Community">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+
               {communities.map((c) => (
-                <option key={c.orgId} value={c.orgId}>
+                <SelectItem key={c.orgId} value={c.orgId}>
                   {c.orgName}
-                </option>
+                </SelectItem>
               ))}
-            </select>
+                          </SelectContent>
+            </Select>
           </div>
         )}
 
@@ -185,7 +193,7 @@ export function MyProgressLogCard() {
             {todayEntry ? "Update" : "Post"}
           </button>
         </div>
-        {err && <p className="text-xs text-red-500">{err}</p>}
+        {err && <p className="text-xs text-[var(--color-danger)]">{err}</p>}
       </div>
 
       {recent.length > 0 && (

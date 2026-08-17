@@ -1,5 +1,13 @@
 "use client";
 
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/shadcn/select";
+
 /**
  * DriveAutoPostSettings — the Google Drive "posting source" configuration.
  *
@@ -939,20 +947,22 @@ export function DriveAutoPostSettings({
                 </p>
               ) : (
                 <div className="relative">
-                  <select
-                    value={driveCampaignId}
-                    onChange={(e) => setDriveCampaignId(e.target.value)}
-                    className="w-full appearance-none bg-black/5 dark:bg-white/5 border border-themed focus:border-black/30 dark:focus:border-white/30 rounded-xl px-4 py-3 text-themed text-sm focus:outline-none transition-all"
-                  >
-                    <option value="" className="bg-white dark:bg-zinc-900 text-gray-900 dark:text-white">
+                  <Select value={driveCampaignId || "__empty__"} onValueChange={(v) => setDriveCampaignId(v)}>
+                    <SelectTrigger className="w-full appearance-none bg-black/5 dark:bg-white/5 border border-themed focus:border-black/30 dark:focus:border-white/30 rounded-xl px-4 py-3 text-themed text-sm focus:outline-none transition-all">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+
+                    <SelectItem value="__empty__" className="bg-white dark:bg-zinc-900 text-gray-900 dark:text-white">
                       Select a campaign...
-                    </option>
+                    </SelectItem>
                     {campaigns.map((c) => (
-                      <option key={c.id} value={c.id} className="bg-white dark:bg-zinc-900 text-gray-900 dark:text-white">
+                      <SelectItem key={c.id} value={c.id} className="bg-white dark:bg-zinc-900 text-gray-900 dark:text-white">
                         {c.name}
-                      </option>
+                      </SelectItem>
                     ))}
-                  </select>
+                                      </SelectContent>
+                  </Select>
                   <ChevronDown className="absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 text-themed-dim pointer-events-none" />
                 </div>
               )}

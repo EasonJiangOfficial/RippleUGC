@@ -1,5 +1,13 @@
 "use client";
 
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/shadcn/select";
+
 import { useCallback, useEffect, useState } from "react";
 import { motion } from "framer-motion";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
@@ -420,37 +428,41 @@ export default function AdminUltraTab() {
         <div className="grid gap-4 md:grid-cols-2">
           <label className="block space-y-1">
             <span className="text-xs font-medium text-themed-muted">Ultra creator</span>
-            <select
-              value={selectedCreatorId}
-              onChange={(e) => {
-                setSelectedCreatorId(e.target.value);
+            <Select value={selectedCreatorId || "__empty__"} onValueChange={(v) => {
+                setSelectedCreatorId(v);
                 setSelectedBrandId("");
-              }}
-              className="glass-input h-10 w-full rounded-lg border border-themed bg-[var(--surface-secondary)] px-3 text-sm text-themed"
-            >
-              <option value="">Select creator…</option>
+              }}>
+              <SelectTrigger className="glass-input h-10 w-full rounded-lg border border-themed bg-[var(--surface-secondary)] px-3 text-sm text-themed">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+
+              <SelectItem value="__empty__">Select creator…</SelectItem>
               {ultraCreators.map((c) => (
-                <option key={c.id} value={c.id}>
+                <SelectItem key={c.id} value={c.id}>
                   {c.name || c.email}
-                </option>
+                </SelectItem>
               ))}
-            </select>
+                          </SelectContent>
+            </Select>
           </label>
 
           <label className="block space-y-1">
             <span className="text-xs font-medium text-themed-muted">Brand org</span>
-            <select
-              value={selectedBrandId}
-              onChange={(e) => setSelectedBrandId(e.target.value)}
-              className="glass-input h-10 w-full rounded-lg border border-themed bg-[var(--surface-secondary)] px-3 text-sm text-themed"
-            >
-              <option value="">Select brand…</option>
+            <Select value={selectedBrandId || "__empty__"} onValueChange={(v) => setSelectedBrandId(v)}>
+              <SelectTrigger className="glass-input h-10 w-full rounded-lg border border-themed bg-[var(--surface-secondary)] px-3 text-sm text-themed">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+
+              <SelectItem value="__empty__">Select brand…</SelectItem>
               {brands.map((b) => (
-                <option key={b.id} value={b.id}>
+                <SelectItem key={b.id} value={b.id}>
                   {b.brandName || b.email}
-                </option>
+                </SelectItem>
               ))}
-            </select>
+                          </SelectContent>
+            </Select>
           </label>
         </div>
 
@@ -527,34 +539,38 @@ export default function AdminUltraTab() {
             <div className="grid gap-4 md:grid-cols-2">
               <label className="block space-y-1">
                 <span className="text-xs font-medium text-themed-muted">VA</span>
-                <select
-                  value={selectedVaId}
-                  onChange={(e) => setSelectedVaId(e.target.value)}
-                  className="glass-input h-10 w-full rounded-lg border border-themed bg-[var(--surface-secondary)] px-3 text-sm text-themed"
-                >
-                  <option value="">Select VA…</option>
+                <Select value={selectedVaId || "__empty__"} onValueChange={(v) => setSelectedVaId(v)}>
+                  <SelectTrigger className="glass-input h-10 w-full rounded-lg border border-themed bg-[var(--surface-secondary)] px-3 text-sm text-themed">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+
+                  <SelectItem value="__empty__">Select VA…</SelectItem>
                   {vas.map((v) => (
-                    <option key={v.userId} value={v.userId}>
+                    <SelectItem key={v.userId} value={v.userId}>
                       {v.name || v.email} ({v.assignedCount}/{v.maxCreators})
-                    </option>
+                    </SelectItem>
                   ))}
-                </select>
+                                  </SelectContent>
+                </Select>
               </label>
 
               <label className="block space-y-1">
                 <span className="text-xs font-medium text-themed-muted">Ultra creator</span>
-                <select
-                  value={selectedVaCreatorId}
-                  onChange={(e) => setSelectedVaCreatorId(e.target.value)}
-                  className="glass-input h-10 w-full rounded-lg border border-themed bg-[var(--surface-secondary)] px-3 text-sm text-themed"
-                >
-                  <option value="">Select creator…</option>
+                <Select value={selectedVaCreatorId || "__empty__"} onValueChange={(v) => setSelectedVaCreatorId(v)}>
+                  <SelectTrigger className="glass-input h-10 w-full rounded-lg border border-themed bg-[var(--surface-secondary)] px-3 text-sm text-themed">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+
+                  <SelectItem value="__empty__">Select creator…</SelectItem>
                   {vaCreators.map((c) => (
-                    <option key={c.id} value={c.id}>
+                    <SelectItem key={c.id} value={c.id}>
                       {c.name || c.email}
-                    </option>
+                    </SelectItem>
                   ))}
-                </select>
+                                  </SelectContent>
+                </Select>
               </label>
             </div>
 

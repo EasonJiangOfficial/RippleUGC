@@ -1,5 +1,13 @@
 "use client";
 
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/shadcn/select";
+
 import { useState, useEffect, useCallback, useRef } from "react";
 import type { KeyboardEvent, ReactNode } from "react";
 import {
@@ -478,18 +486,19 @@ function SortSelect({
   ariaLabel: string;
 }) {
   return (
-    <select
-      value={value}
-      onChange={(e) => onChange(e.target.value as PanelSortOption)}
-      className="shrink-0 text-xs bg-[var(--surface)] border border-themed rounded-lg px-3 py-1.5 text-themed font-medium focus:outline-none focus:border-blue-500/50 cursor-pointer"
-      aria-label={ariaLabel}
-    >
+    <Select value={value || "__empty__"} onValueChange={(v) => onChange(v as PanelSortOption)}>
+      <SelectTrigger className="shrink-0 text-xs bg-[var(--surface)] border border-themed rounded-lg px-3 py-1.5 text-themed font-medium focus:outline-none focus:border-blue-500/50 cursor-pointer" aria-label={ariaLabel}>
+        <SelectValue />
+      </SelectTrigger>
+      <SelectContent>
+
       {PANEL_SORT_OPTIONS.map((opt) => (
-        <option key={opt.value} value={opt.value}>
+        <SelectItem key={opt.value} value={opt.value}>
           {opt.label}
-        </option>
+        </SelectItem>
       ))}
-    </select>
+          </SelectContent>
+    </Select>
   );
 }
 

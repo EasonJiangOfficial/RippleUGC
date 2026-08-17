@@ -1,5 +1,13 @@
 "use client";
 
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/shadcn/select";
+
 /**
  * One creator-trend-alert card (§7). Wins render with an emerald accent,
  * needs-attention with amber; the icon follows the alert type; the metric
@@ -296,20 +304,20 @@ export function AlertCard({
           {/* Inline channel picker for the manual Discord ping */}
           {canPing && pickerOpen && (
             <div className="mt-3 flex flex-wrap items-center gap-2">
-              <select
-                aria-label="Discord channel to ping"
-                value={pingChannelId}
-                disabled={pinging}
-                onChange={(e) => setPingChannelId(e.target.value)}
-                className="glass-input max-w-[220px] rounded-lg px-3 py-1.5 text-xs disabled:opacity-50"
-              >
-                <option value="">Choose a channel…</option>
+              <Select value={pingChannelId || "__empty__"} onValueChange={(v) => setPingChannelId(v)} disabled={pinging}>
+                <SelectTrigger className="glass-input max-w-[220px] rounded-lg px-3 py-1.5 text-xs disabled:opacity-50" aria-label="Discord channel to ping">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+
+                <SelectItem value="__empty__">Choose a channel…</SelectItem>
                 {discordChannels.map((c) => (
-                  <option key={c.id} value={c.id}>
+                  <SelectItem key={c.id} value={c.id}>
                     {c.name}
-                  </option>
+                  </SelectItem>
                 ))}
-              </select>
+                              </SelectContent>
+              </Select>
               <button
                 type="button"
                 onClick={handlePing}

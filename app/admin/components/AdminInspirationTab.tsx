@@ -1,5 +1,13 @@
 "use client";
 
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/shadcn/select";
+
 import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { motion } from "framer-motion";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
@@ -1085,21 +1093,25 @@ function PopularCreatorsView({ niches }: { niches: Niche[] }) {
             className="flex-1 min-w-[12rem] surface-secondary border border-themed rounded-lg px-3 py-2 text-sm text-themed focus:outline-none focus:ring-2 focus:ring-blue-600/50"
             disabled={adding}
           />
-          <select
+          <Select
             value={addPlatform}
-            onChange={(e) =>
-              setAddPlatform(
-                e.target.value as "INSTAGRAM" | "TIKTOK" | "YOUTUBE",
-              )
+            onValueChange={(v) =>
+              setAddPlatform(v as "INSTAGRAM" | "TIKTOK" | "YOUTUBE")
             }
             disabled={adding}
-            className="surface-secondary border border-themed rounded-lg px-2 py-2 text-sm text-themed focus:outline-none focus:ring-2 focus:ring-blue-600/50"
-            title="Used when only a bare @handle is entered. URLs override this."
           >
-            <option value="INSTAGRAM">Instagram</option>
-            <option value="TIKTOK">TikTok</option>
-            <option value="YOUTUBE">YouTube</option>
-          </select>
+            <SelectTrigger
+              className="surface-secondary border border-themed rounded-lg px-2 py-2 text-sm text-themed focus:outline-none focus:ring-2 focus:ring-[var(--focus)]"
+              title="Used when only a bare @handle is entered. URLs override this."
+            >
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="INSTAGRAM">Instagram</SelectItem>
+              <SelectItem value="TIKTOK">TikTok</SelectItem>
+              <SelectItem value="YOUTUBE">YouTube</SelectItem>
+            </SelectContent>
+          </Select>
           <button
             onClick={addCreator}
             disabled={adding || !addInput.trim()}
@@ -1335,68 +1347,53 @@ function PopularCreatorsView({ niches }: { niches: Niche[] }) {
                     // actually rendered.
                     const { value, derived } = campaignSelectState(c, campaigns);
                     return (
-                      <select
-                        value={value}
-                        onChange={(e) => assignToCampaign(c, e.target.value)}
-                        // Assigning implies "show this creator to that
-                        // campaign's members", which only means anything once
-                        // the creator is actually on the page. Promote first.
-                        disabled={busyId === c.id || !c.isPopular}
-                        title={
-                          !c.isPopular
-                            ? "Promote this creator first, then assign a campaign."
-                            : derived
-                              ? "Campaign auto-derived from this creator's inspiration link — not yet persisted. Pick it (or another) to save the assignment."
-                              : "Assign a campaign (sets niche from it) or No campaign to clear — they stay popular under their niche"
-                        }
-                        className={`surface-secondary border rounded-lg px-2 py-1.5 text-xs text-themed disabled:opacity-40 focus:outline-none focus:ring-2 focus:ring-blue-600/50 ${
+                      <Select value={value || "__empty__"} onValueChange={(v) => assignToCampaign(c, v)} disabled={busyId === c.id || !c.isPopular}>
+                        <SelectTrigger className={`surface-secondary border rounded-lg px-2 py-1.5 text-xs text-themed disabled:opacity-40 focus:outline-none focus:ring-2 focus:ring-blue-600/50 ${
                           derived ? "border-blue-500/40" : "border-themed"
-                        }`}
-                      >
-                        <option value="">No campaign</option>
+                        }`} id={True}>
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+
+                        <SelectItem value="__empty__">No campaign</SelectItem>
                         {campaigns.map((cp) => (
-                          <option key={cp.id} value={cp.id}>
+                          <SelectItem key={cp.id} value={cp.id}>
                             {cp.name}
-                          </option>
+                          </SelectItem>
                         ))}
-                      </select>
+                                              </SelectContent>
+                      </Select>
                     );
                   })()}
-                <select
-                  value={c.popularNicheId ?? ""}
-                  onChange={(e) => setNiche(c, e.target.value || null)}
-                  disabled={busyId === c.id || !c.isPopular}
-                  title={
-                    !c.isPopular
-                      ? "Promote this creator first — the niche only decides who sees them on the Inspiration page."
-                      : !c.popularNicheId && c.derivedNicheId
-                        ? "Niche auto-derived from the campaign this creator inspires. Pick a niche to override."
-                        : undefined
-                  }
-                  className={`surface-secondary border rounded-lg px-2 py-1.5 text-xs text-themed disabled:opacity-40 focus:outline-none focus:ring-2 focus:ring-blue-600/50 ${
+                <Select value={(c.popularNicheId) || "__empty__"} onValueChange={(v) => setNiche(c, v || null)} disabled={busyId === c.id || !c.isPopular}>
+                  <SelectTrigger className={`surface-secondary border rounded-lg px-2 py-1.5 text-xs text-themed disabled:opacity-40 focus:outline-none focus:ring-2 focus:ring-blue-600/50 ${
                     !c.popularNicheId && c.derivedNicheId
                       ? "border-blue-500/40"
                       : "border-themed"
-                  }`}
-                >
+                  }`} id={True}>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+
                   {/* Empty value = "use the campaign-derived default". Its label
                       reflects that derived niche when one exists, so the admin
                       sees where the creator will land without any manual pick.
                       Selecting a specific niche overrides (manual wins). */}
-                  <option value="">
+                  <SelectItem value="__empty__">
                     {!c.popularNicheId && c.derivedNicheId
                       ? `Auto: ${
                           niches.find((n) => n.id === c.derivedNicheId)?.name ??
                           "campaign niche"
                         }`
                       : "No niche"}
-                  </option>
+                  </SelectItem>
                   {niches.map((n) => (
-                    <option key={n.id} value={n.id}>
+                    <SelectItem key={n.id} value={n.id}>
                       {n.name}
-                    </option>
+                    </SelectItem>
                   ))}
-                </select>
+                                  </SelectContent>
+                </Select>
                 <button
                   onClick={() => rescrape(c)}
                   disabled={rescrapingId === c.id}
@@ -2553,19 +2550,20 @@ function CorpusToolsPanel({ niches }: { niches: Niche[] }) {
 
           <div className="space-y-1.5">
             <div className="flex flex-wrap items-center gap-2">
-              <select
-                value={seedNicheId}
-                onChange={(e) => setSeedNicheId(e.target.value)}
-                disabled={seeding}
-                className="surface-card border border-themed rounded-lg px-2 py-2 text-xs text-themed disabled:opacity-40 focus:outline-none focus:ring-2 focus:ring-blue-600/50"
-              >
-                <option value="">Pick a niche</option>
+              <Select value={seedNicheId || "__empty__"} onValueChange={(v) => setSeedNicheId(v)} disabled={seeding}>
+                <SelectTrigger className="surface-card border border-themed rounded-lg px-2 py-2 text-xs text-themed disabled:opacity-40 focus:outline-none focus:ring-2 focus:ring-blue-600/50">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+
+                <SelectItem value="__empty__">Pick a niche</SelectItem>
                 {niches.map((n) => (
-                  <option key={n.id} value={n.id}>
+                  <SelectItem key={n.id} value={n.id}>
                     {n.name}
-                  </option>
+                  </SelectItem>
                 ))}
-              </select>
+                              </SelectContent>
+              </Select>
               <button
                 onClick={runSeed}
                 disabled={seeding || !seedNicheId}

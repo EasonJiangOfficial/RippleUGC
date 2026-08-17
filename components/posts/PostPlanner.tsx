@@ -1,5 +1,13 @@
 "use client";
 
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/shadcn/select";
+
 import { useState, useEffect, useMemo, useCallback, useRef } from "react";
 import { Card } from "@/components/shadcn/card";
 import { Badge } from "@/components/ui/Badge";
@@ -171,18 +179,19 @@ function StageTag({
       onClick={(e) => e.stopPropagation()}
       onKeyDown={(e) => e.stopPropagation()}
     >
-      <select
-        aria-label="Stage"
-        value={stage}
-        onChange={(e) => onChange(e.target.value as PipelineStage)}
-        className={`appearance-none rounded-full px-2 py-0.5 text-[10px] font-medium cursor-pointer pr-5 focus:outline-none focus:ring-1 focus:ring-blue-500 ${cfg.className}`}
-      >
+      <Select value={stage || "__empty__"} onValueChange={(v) => onChange(v as PipelineStage)}>
+        <SelectTrigger className={`appearance-none rounded-full px-2 py-0.5 text-[10px] font-medium cursor-pointer pr-5 focus:outline-none focus:ring-1 focus:ring-blue-500 ${cfg.className}`} aria-label="Stage">
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+
         {STAGE_OPTIONS.map((o) => (
-          <option key={o.value} value={o.value} className="text-themed">
+          <SelectItem key={o.value} value={o.value} className="text-themed">
             {o.label}
-          </option>
+          </SelectItem>
         ))}
-      </select>
+              </SelectContent>
+      </Select>
       <ChevronDown className="w-3 h-3 absolute right-1 top-1/2 -translate-y-1/2 pointer-events-none opacity-60" />
     </div>
   );
@@ -990,21 +999,23 @@ export function PostPlanner({ onBlockClick, refreshKey, draftScanKey }: PostPlan
                                 onClick={(e) => e.stopPropagation()}
                               >
                                 <span className="text-[10px] text-themed-dim">Stage:</span>
-                                <select
-                                  className="text-[10px] surface-secondary border border-themed rounded px-1.5 py-0.5 text-themed focus:outline-none focus:ring-1 focus:ring-blue-500"
-                                  value={derivedStage(post) ?? ""}
-                                  onChange={(e) => {
-                                    const next = e.target.value as PipelineStage | "";
+                                <Select value={(derivedStage(post)) || "__empty__"} onValueChange={(v) => {
+                                    const next = v as PipelineStage | "";
                                     if (!next) return;
                                     updatePipelineStage(post.id, next);
-                                  }}
-                                >
+                                  }}>
+                                  <SelectTrigger className="text-[10px] surface-secondary border border-themed rounded px-1.5 py-0.5 text-themed focus:outline-none focus:ring-1 focus:ring-blue-500" id={True}>
+                                    <SelectValue />
+                                  </SelectTrigger>
+                                  <SelectContent>
+
                                   {STAGE_OPTIONS.map((o) => (
-                                    <option key={o.value} value={o.value}>
+                                    <SelectItem key={o.value} value={o.value}>
                                       {o.label}
-                                    </option>
+                                    </SelectItem>
                                   ))}
-                                </select>
+                                                                  </SelectContent>
+                                </Select>
                                 <ChevronDown className="w-3 h-3 text-themed-dim" />
                               </div>
                             </div>

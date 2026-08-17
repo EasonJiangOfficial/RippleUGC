@@ -1,5 +1,13 @@
 "use client";
 
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/shadcn/select";
+
 /**
  * AlertRoutingMatrix — Discord auto-ping routing on the Alerts page (Phase 2).
  * Shown only when the org's Discord is connected.
@@ -209,22 +217,20 @@ export function AlertRoutingMatrix() {
             <p className="mb-2 text-xs text-themed-dim">
               Celebration channel for win-type alerts. Off by default.
             </p>
-            <select
-              id="wins-channel-select"
-              aria-label="Wins channel"
-              data-testid="wins-channel-select"
-              value={winsChannelId ?? WINS_OFF}
-              disabled={winsChannelDisabled}
-              onChange={(e) => void handleWinsChannelSelect(e.target.value)}
-              className="glass-input w-full max-w-xs rounded-lg px-3 py-2 text-sm disabled:opacity-50"
-            >
-              <option value={WINS_OFF}>Off (no Wins channel)</option>
+            <Select value={(winsChannelId ?? WINS_OFF) || "__empty__"} onValueChange={(v) => void handleWinsChannelSelect(v)} disabled={winsChannelDisabled}>
+              <SelectTrigger className="glass-input w-full max-w-xs rounded-lg px-3 py-2 text-sm disabled:opacity-50" id="wins-channel-select" aria-label="Wins channel">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+
+              <SelectItem value={WINS_OFF}>Off (no Wins channel)</SelectItem>
               {winsChannelOptions.map((c) => (
-                <option key={c.id} value={c.id}>
+                <SelectItem key={c.id} value={c.id}>
                   {c.name}
-                </option>
+                </SelectItem>
               ))}
-            </select>
+                          </SelectContent>
+            </Select>
           </div>
           {WINS_ALERT_TYPES.map((type) => (
             <RoutingRow
@@ -312,27 +318,25 @@ function RoutingRow({
         {ALERT_TYPE_LABEL[type]}
       </span>
       <div className="flex items-center gap-3">
-        <select
-          aria-label={`${ALERT_TYPE_LABEL[type]} target`}
-          data-testid={`routing-target-${type}`}
-          value={config.target}
-          disabled={saving || !config.autoPing}
-          onChange={(e) =>
-            onChange(type, { ...config, target: e.target.value })
-          }
-          className="glass-input rounded-lg px-2 py-1 text-sm disabled:opacity-50"
-        >
+        <Select value={config.target || "__empty__"} onValueChange={(v) =>
+            onChange(type, { ...config, target: v })} disabled={saving || !config.autoPing}>
+          <SelectTrigger className="glass-input rounded-lg px-2 py-1 text-sm disabled:opacity-50" id={`routing-target-${type}`} aria-label={`${ALERT_TYPE_LABEL[type]} target`}>
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+
           {isWin ? (
-            <option value={TARGET_WINS}>Wins channel</option>
+            <SelectItem value={TARGET_WINS}>Wins channel</SelectItem>
           ) : (
-            <option value={TARGET_CREATORS}>Each creator&apos;s channel</option>
+            <SelectItem value={TARGET_CREATORS}>Each creator&apos;s channel</SelectItem>
           )}
           {channels.map((c) => (
-            <option key={c.id} value={c.id}>
+            <SelectItem key={c.id} value={c.id}>
               #{c.name}
-            </option>
+            </SelectItem>
           ))}
-        </select>
+                  </SelectContent>
+        </Select>
         <button
           type="button"
           role="switch"

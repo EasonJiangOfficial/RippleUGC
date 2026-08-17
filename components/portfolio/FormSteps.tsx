@@ -1,5 +1,13 @@
 "use client";
 
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/shadcn/select";
+
 import { useEffect, useMemo, useState } from "react";
 import { Check, ImageOff, Link2Off, Plus, Search, Trash2 } from "lucide-react";
 import { AssetUploader } from "@/components/portfolio/AssetUploader";
@@ -70,18 +78,19 @@ function CategorySelect({
   return (
     <label className="flex items-center gap-1.5 text-xs text-[var(--glass-text-muted)]">
       <span className="shrink-0">Category</span>
-      <select
-        value={value}
-        onChange={(e) => onChange(e.target.value as PortfolioVideoCategory)}
-        aria-label={ariaLabel}
-        className="rounded-lg border border-[var(--input-border)] bg-[var(--input-bg)] px-2 py-2 text-sm"
-      >
+      <Select value={value || "__empty__"} onValueChange={(v) => onChange(v as PortfolioVideoCategory)}>
+        <SelectTrigger className="rounded-lg border border-[var(--input-border)] bg-[var(--input-bg)] px-2 py-2 text-sm" aria-label={ariaLabel}>
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+
         {PORTFOLIO_VIDEO_CATEGORIES.map((c) => (
-          <option key={c} value={c}>
+          <SelectItem key={c} value={c}>
             {CATEGORY_LABELS[c]}
-          </option>
+          </SelectItem>
         ))}
-      </select>
+              </SelectContent>
+      </Select>
     </label>
   );
 }
@@ -219,21 +228,22 @@ export function HandlesStep({ draft, update, errors }: StepProps) {
           className="rounded-lg border border-[var(--input-border)] bg-[var(--surface)] p-3"
         >
           <div className="flex gap-2">
-            <select
-              value={h.platform}
-              onChange={(e) =>
+            <Select value={h.platform || "__empty__"} onValueChange={(v) =>
                 setHandle(idx, {
-                  platform: e.target.value as (typeof PLATFORMS)[number],
-                })
-              }
-              className="rounded-lg border border-[var(--input-border)] bg-[var(--input-bg)] px-2 py-2 text-sm"
-            >
+                  platform: v as (typeof PLATFORMS)[number],
+                })}>
+              <SelectTrigger className="rounded-lg border border-[var(--input-border)] bg-[var(--input-bg)] px-2 py-2 text-sm">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+
               {PLATFORMS.map((p) => (
-                <option key={p} value={p}>
+                <SelectItem key={p} value={p}>
                   {p}
-                </option>
+                </SelectItem>
               ))}
-            </select>
+                          </SelectContent>
+            </Select>
             <input
               value={h.handle}
               onChange={(e) => setHandle(idx, { handle: e.target.value })}

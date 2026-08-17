@@ -1,5 +1,13 @@
 "use client";
 
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/shadcn/select";
+
 /**
  * ChannelMappingTable — per-creator channel mapping for one platform (R1).
  *
@@ -168,23 +176,21 @@ export function ChannelMappingTable({
                     {messagingCreatorName(creator)}
                   </td>
                   <td className="px-4 py-2.5">
-                    <select
-                      aria-label={`Channel for ${messagingCreatorName(creator)}`}
-                      data-testid={`channel-select-${creator.id}`}
-                      value={current?.channelId ?? NO_CHANNEL}
-                      disabled={disabled || savingId === creator.id}
-                      onChange={(e) =>
-                        handleSelect(creator, e.target.value, options)
-                      }
-                      className="glass-input w-full max-w-xs px-3 py-2 text-sm rounded-lg disabled:opacity-50"
-                    >
-                      <option value={NO_CHANNEL}>No channel</option>
+                    <Select value={(current?.channelId ?? NO_CHANNEL) || "__empty__"} onValueChange={(v) =>
+                        handleSelect(creator, v, options)} disabled={disabled || savingId === creator.id}>
+                      <SelectTrigger className="glass-input w-full max-w-xs px-3 py-2 text-sm rounded-lg disabled:opacity-50" id={`channel-select-${creator.id}`} aria-label={`Channel for ${messagingCreatorName(creator)}`}>
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+
+                      <SelectItem value={NO_CHANNEL}>No channel</SelectItem>
                       {options.map((c) => (
-                        <option key={c.id} value={c.id}>
+                        <SelectItem key={c.id} value={c.id}>
                           {platform === "SLACK" ? `#${c.name}` : c.name}
-                        </option>
+                        </SelectItem>
                       ))}
-                    </select>
+                                          </SelectContent>
+                    </Select>
                   </td>
                 </tr>
               );

@@ -1,5 +1,13 @@
 "use client";
 
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/shadcn/select";
+
 /**
  * ConnectPayoutsCard — creator-side settings card for connecting a Stripe
  * Express payout account, so RippleUGC can pay them directly when a brand's
@@ -300,19 +308,19 @@ export function ConnectPayoutsCard() {
           >
             Country where you live (or where your business is registered)
           </label>
-          <select
-            id="payout-country"
-            value={selectedCountry}
-            onChange={(e) => setSelectedCountry(e.target.value)}
-            disabled={isStarting}
-            className="glass-input w-full px-4 py-2.5 text-sm rounded-xl sm:max-w-xs"
-          >
+          <Select value={selectedCountry || "__empty__"} onValueChange={(v) => setSelectedCountry(v)} disabled={isStarting}>
+            <SelectTrigger className="glass-input w-full px-4 py-2.5 text-sm rounded-xl sm:max-w-xs" id="payout-country">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+
             {SUPPORTED_PAYOUT_COUNTRY_OPTIONS.map((o) => (
-              <option key={o.code} value={o.code}>
+              <SelectItem key={o.code} value={o.code}>
                 {o.name}
-              </option>
+              </SelectItem>
             ))}
-          </select>
+                      </SelectContent>
+          </Select>
           <p className="mt-1.5 text-xs text-themed-dim">
             The country where you reside, or where your business is legally
             established — not necessarily your bank&apos;s country. You&apos;re

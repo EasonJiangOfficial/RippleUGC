@@ -1,5 +1,13 @@
 "use client";
 
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/shadcn/select";
+
 import { useState, useEffect } from "react";
 import { motion } from "framer-motion";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
@@ -303,25 +311,29 @@ export default function AdminCostsTab() {
                 placeholder="$/mo"
                 className="w-full surface-secondary border border-themed rounded-lg px-2.5 py-1.5 text-sm text-themed placeholder:text-themed/30 focus:outline-none focus:ring-2 focus:ring-blue-600/50"
               />
-              <select
-                value={addForm.category}
-                onChange={(e) => setAddForm({ ...addForm, category: e.target.value })}
-                className="w-full surface-secondary border border-themed rounded-lg px-2.5 py-1.5 text-sm text-themed focus:outline-none focus:ring-2 focus:ring-blue-600/50"
-              >
-                <option value="api">Expense · API</option>
-                <option value="hosting">Expense · Hosting</option>
-                <option value="storage">Expense · Storage</option>
-                <option value="email">Expense · Email</option>
-                <option value="revenue">Revenue</option>
-              </select>
-              <select
-                value={addForm.frequency}
-                onChange={(e) => setAddForm({ ...addForm, frequency: e.target.value })}
-                className="w-full surface-secondary border border-themed rounded-lg px-2.5 py-1.5 text-sm text-themed focus:outline-none focus:ring-2 focus:ring-blue-600/50"
-              >
-                <option value="monthly">Monthly</option>
-                <option value="oneTime">One-time</option>
-              </select>
+              <Select value={addForm.category || "__empty__"} onValueChange={(v) => setAddForm({ ...addForm, category: v })}>
+                <SelectTrigger className="w-full surface-secondary border border-themed rounded-lg px-2.5 py-1.5 text-sm text-themed focus:outline-none focus:ring-2 focus:ring-blue-600/50">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+
+                <SelectItem value="api">Expense · API</SelectItem>
+                <SelectItem value="hosting">Expense · Hosting</SelectItem>
+                <SelectItem value="storage">Expense · Storage</SelectItem>
+                <SelectItem value="email">Expense · Email</SelectItem>
+                <SelectItem value="revenue">Revenue</SelectItem>
+                              </SelectContent>
+              </Select>
+              <Select value={addForm.frequency || "__empty__"} onValueChange={(v) => setAddForm({ ...addForm, frequency: v })}>
+                <SelectTrigger className="w-full surface-secondary border border-themed rounded-lg px-2.5 py-1.5 text-sm text-themed focus:outline-none focus:ring-2 focus:ring-blue-600/50">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+
+                <SelectItem value="monthly">Monthly</SelectItem>
+                <SelectItem value="oneTime">One-time</SelectItem>
+                              </SelectContent>
+              </Select>
             </div>
             <div className="flex items-center gap-2 pt-2">
               <button

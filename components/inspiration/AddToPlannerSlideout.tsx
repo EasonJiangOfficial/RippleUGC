@@ -1,5 +1,13 @@
 "use client";
 
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/shadcn/select";
+
 /**
  * AddToPlannerSlideout — right-side slide-out opened by clicking a Trending
  * Now tile, or a tile in InspirationCard, on the inspiration page. Below the
@@ -431,25 +439,25 @@ function AddToPlannerBody({
               </div>
             ) : (
               <div className="relative">
-                <select
-                  id="planner-campaign-select"
-                  value={campaignId}
-                  onChange={(e) => setCampaignId(e.target.value)}
-                  disabled={campaignsLoading || campaigns.length === 0}
-                  className="w-full appearance-none rounded-xl border border-themed surface-secondary py-2 pl-3 pr-9 text-sm font-medium text-themed transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60 disabled:cursor-not-allowed disabled:opacity-60"
-                >
+                <Select value={campaignId || "__empty__"} onValueChange={(v) => setCampaignId(v)} disabled={campaignsLoading || campaigns.length === 0}>
+                  <SelectTrigger className="w-full appearance-none rounded-xl border border-themed surface-secondary py-2 pl-3 pr-9 text-sm font-medium text-themed transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60 disabled:cursor-not-allowed disabled:opacity-60" id="planner-campaign-select">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+
                   {campaignsLoading ? (
-                    <option value="">Loading campaigns…</option>
+                    <SelectItem value="__empty__">Loading campaigns…</SelectItem>
                   ) : campaigns.length === 0 ? (
-                    <option value="">No campaigns yet</option>
+                    <SelectItem value="__empty__">No campaigns yet</SelectItem>
                   ) : (
                     campaigns.map((c) => (
-                      <option key={c.id} value={c.id}>
+                      <SelectItem key={c.id} value={c.id}>
                         {c.name}
-                      </option>
+                      </SelectItem>
                     ))
                   )}
-                </select>
+                                  </SelectContent>
+                </Select>
                 <ChevronDown
                   className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-themed-dim"
                   aria-hidden

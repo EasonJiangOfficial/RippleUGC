@@ -1,5 +1,13 @@
 "use client";
 
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/shadcn/select";
+
 /**
  * AdminSystemHealthTab — unified failure / health feed, plus user feedback.
  *
@@ -1245,18 +1253,20 @@ export default function AdminSystemHealthTab() {
             );
           })}
 
-          <select
-            value={stateFilter}
-            onChange={(e) => {
+          <Select value={stateFilter || "__empty__"} onValueChange={(v) => {
               setOffset(0);
-              setStateFilter(e.target.value as "open" | "resolved" | "all");
-            }}
-            className="text-xs px-2 py-1.5 rounded-md border border-[var(--glass-border)] bg-[var(--surface-secondary)] text-themed"
-          >
-            <option value="open">Open</option>
-            <option value="resolved">Resolved</option>
-            <option value="all">All</option>
-          </select>
+              setStateFilter(v as "open" | "resolved" | "all");
+            }}>
+            <SelectTrigger className="text-xs px-2 py-1.5 rounded-md border border-[var(--glass-border)] bg-[var(--surface-secondary)] text-themed">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+
+            <SelectItem value="open">Open</SelectItem>
+            <SelectItem value="resolved">Resolved</SelectItem>
+            <SelectItem value="all">All</SelectItem>
+                      </SelectContent>
+          </Select>
 
           {/* Grouping toggle. ON collapses every alert sharing a source/code
               into one line, so a multi-entity incident reads as ONE problem. */}

@@ -113,7 +113,7 @@ export function InviteLandingCard({
       {authStatus === "authenticated" && isBrand && (
         <div className="surface-card p-4 rounded-xl text-left">
           <div className="flex items-start gap-2">
-            <AlertCircle className="w-5 h-5 text-yellow-500 flex-shrink-0 mt-0.5" />
+            <AlertCircle className="w-5 h-5 text-[var(--color-warning)] flex-shrink-0 mt-0.5" />
             <div>
               <p className="text-themed font-medium text-sm">
                 Brand account detected

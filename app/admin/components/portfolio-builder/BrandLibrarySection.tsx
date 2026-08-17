@@ -1,4 +1,12 @@
 "use client";
+
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/shadcn/select";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
 
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -381,25 +389,26 @@ export default function BrandLibrarySection() {
                       <X className="h-3 w-3" /> Reject
                     </button>
                     <div className="flex items-center gap-1.5">
-                      <select
-                        value={mergeTarget[b.id] ?? ""}
-                        onChange={(e) =>
+                      <Select value={(mergeTarget[b.id]) || "__empty__"} onValueChange={(v) =>
                           setMergeTarget({
                             ...mergeTarget,
-                            [b.id]: e.target.value,
-                          })
-                        }
-                        className="rounded-lg border border-themed bg-[var(--surface-secondary)] h-8 px-2 text-xs text-themed"
-                      >
-                        <option value="">Merge into…</option>
+                            [b.id]: v,
+                          })}>
+                        <SelectTrigger className="rounded-lg border border-themed bg-[var(--surface-secondary)] h-8 px-2 text-xs text-themed" id={True}>
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+
+                        <SelectItem value="__empty__">Merge into…</SelectItem>
                         {approvedTargets
                           .filter((t) => t.id !== b.id)
                           .map((t) => (
-                            <option key={t.id} value={t.id}>
+                            <SelectItem key={t.id} value={t.id}>
                               {t.name}
-                            </option>
+                            </SelectItem>
                           ))}
-                      </select>
+                                              </SelectContent>
+                      </Select>
                       <button
                         type="button"
                         onClick={() => {

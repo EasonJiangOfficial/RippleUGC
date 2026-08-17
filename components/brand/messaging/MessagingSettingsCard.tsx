@@ -15,7 +15,7 @@ export function MessagingSettingsCard() {
   return (
     <GlassCard>
       <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
-        <Plug className="h-5 w-5 text-indigo-500 dark:text-indigo-400" />
+        <Plug className="h-5 w-5 text-[var(--link)]" />
         <h2 className="text-base font-semibold text-themed">
           Messaging Integrations
         </h2>

@@ -136,7 +136,7 @@ export function BrandMatchingLibrary({
     <section aria-label="Matching library">
       {readOnly ? (
         <p className="mb-3 flex items-center gap-2 text-xs text-themed-muted">
-          <Layers className="h-3.5 w-3.5 shrink-0 text-blue-500 dark:text-blue-400" />
+          <Layers className="h-3.5 w-3.5 shrink-0 text-[var(--link)]" />
           Read-only while a View-as session is live.
         </p>
       ) : null}

@@ -1,5 +1,13 @@
 "use client";
 
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/shadcn/select";
+
 /**
  * Shareable staff-invite LINK panel — shown on the unified team card for both
  * the brand (/brand/team) and community (/community/team) surfaces. The org is
@@ -128,15 +136,17 @@ export function ShareableInviteLink({ apiBase }: { apiBase: string }) {
       </div>
 
       <div className="mb-4 flex flex-wrap items-center gap-2">
-        <select
-          value={role}
-          onChange={(e) => setRole(e.target.value)}
-          className="glass-input h-10 cursor-pointer px-3 text-sm"
-        >
-          <option value="MANAGER">Manager</option>
-          <option value="EDITOR">Editor</option>
-          <option value="VA">VA</option>
-        </select>
+        <Select value={role || "__empty__"} onValueChange={(v) => setRole(v)}>
+          <SelectTrigger className="glass-input h-10 cursor-pointer px-3 text-sm">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+
+          <SelectItem value="MANAGER">Manager</SelectItem>
+          <SelectItem value="EDITOR">Editor</SelectItem>
+          <SelectItem value="VA">VA</SelectItem>
+                  </SelectContent>
+        </Select>
         <Button size="sm" onClick={generate} isLoading={busy} disabled={busy}>
           <Link2 className="mr-1.5 h-4 w-4" />
           Generate link

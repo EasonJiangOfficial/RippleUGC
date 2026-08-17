@@ -415,7 +415,7 @@ export function VideoInsightsPanel({
               <div className="flex flex-wrap items-center gap-1.5">
                 <Hash className="h-3.5 w-3.5 shrink-0 text-themed-dim" />
                 {data.hashtags.map((tag) => (
-                  <span key={tag} className="text-blue-600 dark:text-blue-400">
+                  <span key={tag} className="text-[var(--link)]">
                     {tag}
                   </span>
                 ))}

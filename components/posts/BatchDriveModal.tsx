@@ -1,5 +1,13 @@
 "use client";
 
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/shadcn/select";
+
 import React, { useState, useCallback, useEffect, useRef } from "react";
 import { createPortal } from "react-dom";
 import { motion, AnimatePresence } from "framer-motion";
@@ -869,22 +877,23 @@ export function BatchDriveModal({ open, onClose, campaigns, onBatchComplete }: B
                         <div className="space-y-2">
                           <label className="text-sm font-medium text-themed">Campaign</label>
                           <div className="relative">
-                            <select
-                              value={campaignId}
-                              onChange={(e) => {
-                                setCampaignId(e.target.value);
+                            <Select value={campaignId || "__empty__"} onValueChange={(v) => {
+                                setCampaignId(v);
                                 setSelectedAccountIds(new Set());
-                              }}
-                              disabled={uploading}
-                              className="glass-input w-full h-12 px-4 pr-10 text-sm appearance-none cursor-pointer"
-                            >
-                              <option value="">Select a campaign...</option>
+                              }} disabled={uploading}>
+                              <SelectTrigger className="glass-input w-full h-12 px-4 pr-10 text-sm appearance-none cursor-pointer">
+                                <SelectValue />
+                              </SelectTrigger>
+                              <SelectContent>
+
+                              <SelectItem value="__empty__">Select a campaign...</SelectItem>
                               {campaigns.map((c) => (
-                                <option key={c.id} value={c.id}>
+                                <SelectItem key={c.id} value={c.id}>
                                   {c.name}
-                                </option>
+                                </SelectItem>
                               ))}
-                            </select>
+                                                          </SelectContent>
+                            </Select>
                             <ChevronDown className="absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 text-themed-muted pointer-events-none" />
                           </div>
                         </div>
@@ -989,15 +998,17 @@ export function BatchDriveModal({ open, onClose, campaigns, onBatchComplete }: B
                                   <div className="space-y-1">
                                     <label className="text-xs text-themed-muted">Visibility</label>
                                     <div className="relative">
-                                      <select
-                                        value={s.privacy}
-                                        onChange={(e) => update({ privacy: e.target.value as YouTubePrivacy })}
-                                        className="glass-input w-full h-10 px-3 pr-8 text-sm appearance-none cursor-pointer"
-                                      >
-                                        <option value="public">Public</option>
-                                        <option value="unlisted">Unlisted</option>
-                                        <option value="private">Private</option>
-                                      </select>
+                                      <Select value={s.privacy || "__empty__"} onValueChange={(v) => update({ privacy: v as YouTubePrivacy })}>
+                                        <SelectTrigger className="glass-input w-full h-10 px-3 pr-8 text-sm appearance-none cursor-pointer">
+                                          <SelectValue />
+                                        </SelectTrigger>
+                                        <SelectContent>
+
+                                        <SelectItem value="public">Public</SelectItem>
+                                        <SelectItem value="unlisted">Unlisted</SelectItem>
+                                        <SelectItem value="private">Private</SelectItem>
+                                                                              </SelectContent>
+                                      </Select>
                                       <ChevronDown className="absolute right-2 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-themed-muted pointer-events-none" />
                                     </div>
                                   </div>
@@ -1068,19 +1079,21 @@ export function BatchDriveModal({ open, onClose, campaigns, onBatchComplete }: B
                                 <div className="space-y-1">
                                   <label className="text-xs text-themed-muted">Who can view <span className="text-red-600 dark:text-red-400">*</span></label>
                                   <div className="relative">
-                                    <select
-                                      value={s.privacyLevel}
-                                      onChange={(e) => update({ privacyLevel: e.target.value as TikTokPrivacyLevel })}
-                                      className="glass-input w-full h-10 px-3 pr-8 text-sm appearance-none cursor-pointer"
-                                    >
-                                      <option value="">Select privacy...</option>
-                                      <option value="PUBLIC_TO_EVERYONE">Everyone</option>
-                                      <option value="MUTUAL_FOLLOW_FRIENDS">Friends</option>
-                                      <option value="FOLLOWER_OF_CREATOR">Followers</option>
-                                      <option value="SELF_ONLY" disabled={brandedBlocksPrivate}>
+                                    <Select value={s.privacyLevel || "__empty__"} onValueChange={(v) => update({ privacyLevel: v as TikTokPrivacyLevel })}>
+                                      <SelectTrigger className="glass-input w-full h-10 px-3 pr-8 text-sm appearance-none cursor-pointer">
+                                        <SelectValue />
+                                      </SelectTrigger>
+                                      <SelectContent>
+
+                                      <SelectItem value="__empty__">Select privacy...</SelectItem>
+                                      <SelectItem value="PUBLIC_TO_EVERYONE">Everyone</SelectItem>
+                                      <SelectItem value="MUTUAL_FOLLOW_FRIENDS">Friends</SelectItem>
+                                      <SelectItem value="FOLLOWER_OF_CREATOR">Followers</SelectItem>
+                                      <SelectItem value="SELF_ONLY" disabled={brandedBlocksPrivate}>
                                         Only me{brandedBlocksPrivate ? " (branded content can't be private)" : ""}
-                                      </option>
-                                    </select>
+                                      </SelectItem>
+                                                                          </SelectContent>
+                                    </Select>
                                     <ChevronDown className="absolute right-2 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-themed-muted pointer-events-none" />
                                   </div>
                                   {!s.privacyLevel && (

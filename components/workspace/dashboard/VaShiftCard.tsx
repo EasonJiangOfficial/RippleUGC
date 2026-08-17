@@ -130,7 +130,7 @@ export function VaShiftCard() {
       </p>
 
       {sent ? (
-        <p className="mt-4 text-sm text-emerald-500">
+        <p className="mt-4 text-sm text-[var(--color-success)]">
           Change request sent to your admin.
         </p>
       ) : open ? (

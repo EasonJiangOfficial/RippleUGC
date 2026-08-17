@@ -1,5 +1,13 @@
 "use client";
 
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/shadcn/select";
+
 /**
  * Community LEADERSHIP team card — manage the community's staff (the people
  * who run the community), as opposed to the creator roster invites that live
@@ -266,17 +274,18 @@ export function CommunityLeadersCard() {
             className="glass-input h-10 flex-1 px-3 text-sm"
             required
           />
-          <select
-            value={inviteRole}
-            onChange={(e) => setInviteRole(e.target.value)}
-            className="glass-input h-10 cursor-pointer px-3 text-sm sm:w-40"
-            aria-label="Invite role"
-          >
-            <option value="MANAGER">Manager</option>
-            <option value="EDITOR">Editor</option>
-              <option value="HEAD_EDITOR">Head editor</option>
-            <option value="VA">VA</option>
-          </select>
+          <Select value={inviteRole || "__empty__"} onValueChange={(v) => setInviteRole(v)}>
+            <SelectTrigger className="glass-input h-10 cursor-pointer px-3 text-sm sm:w-40" aria-label="Invite role">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+
+            <SelectItem value="MANAGER">Manager</SelectItem>
+            <SelectItem value="EDITOR">Editor</SelectItem>
+              <SelectItem value="HEAD_EDITOR">Head editor</SelectItem>
+            <SelectItem value="VA">VA</SelectItem>
+                      </SelectContent>
+          </Select>
           <Button
             type="submit"
             size="sm"
@@ -373,20 +382,20 @@ export function CommunityLeadersCard() {
               {isOwner && !member.isOwner && (
                 <div className="flex items-center gap-2">
                   <div className="relative">
-                    <select
-                      value={member.role}
-                      onChange={(e) =>
-                        handleChangeRole(member.id, e.target.value)
-                      }
-                      disabled={changingRoleId === member.id}
-                      className="glass-input cursor-pointer appearance-none rounded-lg px-3 py-1.5 pr-7 text-xs disabled:opacity-50"
-                    >
-                      <option value="OWNER">Owner</option>
-                      <option value="MANAGER">Manager</option>
-                      <option value="EDITOR">Editor</option>
-              <option value="HEAD_EDITOR">Head editor</option>
-                      <option value="VA">VA</option>
-                    </select>
+                    <Select value={member.role || "__empty__"} onValueChange={(v) =>
+                        handleChangeRole(member.id, v)} disabled={changingRoleId === member.id}>
+                      <SelectTrigger className="glass-input cursor-pointer appearance-none rounded-lg px-3 py-1.5 pr-7 text-xs disabled:opacity-50" id={True}>
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+
+                      <SelectItem value="OWNER">Owner</SelectItem>
+                      <SelectItem value="MANAGER">Manager</SelectItem>
+                      <SelectItem value="EDITOR">Editor</SelectItem>
+              <SelectItem value="HEAD_EDITOR">Head editor</SelectItem>
+                      <SelectItem value="VA">VA</SelectItem>
+                                          </SelectContent>
+                    </Select>
                     <ChevronDown className="pointer-events-none absolute right-2 top-1/2 h-3 w-3 -translate-y-1/2 text-themed-muted" />
                   </div>
 

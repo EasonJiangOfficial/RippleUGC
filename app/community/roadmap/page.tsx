@@ -1,4 +1,12 @@
 "use client";
+
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/shadcn/select";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
 
 /**
@@ -536,15 +544,17 @@ export default function RoadmapBuilderPage() {
       {/* Add step */}
       <div className="mb-8 space-y-3 rounded-xl surface-card p-4">
         <div className="flex flex-wrap items-center gap-2">
-          <select
-            value={kind}
-            onChange={(e) => setKind(e.target.value as "LESSON" | "TODO" | "MODULE")}
-            className="rounded-lg border border-themed bg-transparent px-3 py-2 text-sm text-themed focus:outline-none"
-          >
-            <option value="TODO">To-do</option>
-            <option value="LESSON">Watch lesson(s)</option>
-            <option value="MODULE">Complete a module</option>
-          </select>
+          <Select value={kind || "__empty__"} onValueChange={(v) => setKind(v as "LESSON" | "TODO" | "MODULE")}>
+            <SelectTrigger className="rounded-lg border border-themed bg-transparent px-3 py-2 text-sm text-themed focus:outline-none">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+
+            <SelectItem value="TODO">To-do</SelectItem>
+            <SelectItem value="LESSON">Watch lesson(s)</SelectItem>
+            <SelectItem value="MODULE">Complete a module</SelectItem>
+                      </SelectContent>
+          </Select>
           <input
             value={title}
             onChange={(e) => setTitle(e.target.value)}
@@ -615,18 +625,20 @@ export default function RoadmapBuilderPage() {
           </div>
         </div>
         {kind === "MODULE" && (
-          <select
-            value={moduleId}
-            onChange={(e) => setModuleId(e.target.value)}
-            className="w-full rounded-lg border border-themed bg-transparent px-3 py-2 text-sm text-themed focus:outline-none"
-          >
-            <option value="">Pick a module…</option>
+          <Select value={moduleId || "__empty__"} onValueChange={(v) => setModuleId(v)}>
+            <SelectTrigger className="w-full rounded-lg border border-themed bg-transparent px-3 py-2 text-sm text-themed focus:outline-none">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+
+            <SelectItem value="__empty__">Pick a module…</SelectItem>
             {modules.map((m) => (
-              <option key={m.id} value={m.id}>
+              <SelectItem key={m.id} value={m.id}>
                 {m.courseTitle} · {m.title}
-              </option>
+              </SelectItem>
             ))}
-          </select>
+                      </SelectContent>
+          </Select>
         )}
         <label className="flex items-center gap-2 text-sm text-themed-muted">
           <input
@@ -767,32 +779,33 @@ function LessonPicker({
           ))}
         </ul>
       )}
-      <select
-        value=""
-        onChange={(e) => {
-          if (e.target.value) onChange([...selectedIds, e.target.value]);
+      <Select
+        value="__empty__"
+        onValueChange={(v) => {
+          if (v && v !== "__empty__") onChange([...selectedIds, v]);
         }}
-        // NIT fix: with nothing left to add, this must be genuinely disabled
-        // (not just labeled that way) — otherwise it opens to an empty menu.
         disabled={available.length === 0}
-        aria-label={
-          available.length === 0
-            ? "No more linkable lessons to add"
-            : selected.length > 0
-              ? "Add another lesson"
-              : "Add a lesson"
-        }
-        className="w-full rounded-lg border border-themed bg-transparent px-3 py-2 text-sm text-themed focus:outline-none disabled:cursor-not-allowed disabled:opacity-50"
       >
-        <option value="">
-          {available.length > 0 ? "Add a lesson…" : "No more linkable lessons"}
-        </option>
+        <SelectTrigger
+          aria-label={
+            available.length === 0
+              ? "No more linkable lessons to add"
+              : selected.length > 0
+                ? "Add another lesson"
+                : "Add a lesson"
+          }
+          className="w-full rounded-lg border border-themed bg-transparent px-3 py-2 text-sm text-themed focus:outline-none disabled:cursor-not-allowed disabled:opacity-50"
+        >
+          <SelectValue placeholder={available.length > 0 ? "Add a lesson…" : "No more linkable lessons"} />
+        </SelectTrigger>
+        <SelectContent>
         {available.map((l) => (
-          <option key={l.id} value={l.id}>
+          <SelectItem key={l.id} value={l.id}>
             {l.title}
-          </option>
+          </SelectItem>
         ))}
-      </select>
+        </SelectContent>
+      </Select>
     </div>
   );
 }
@@ -1146,26 +1159,28 @@ function StepRow({
                   aria-label="Field label"
                   className="min-w-[9rem] flex-1 rounded-md border border-themed bg-transparent px-2 py-1 text-xs text-themed placeholder:text-themed-dim focus:outline-none"
                 />
-                <select
-                  value={f.type}
-                  onChange={(e) => updateField(i, { type: e.target.value as FieldType })}
-                  aria-label="Field type"
-                  className="rounded-md border border-themed bg-transparent px-1.5 py-1 text-xs text-themed focus:outline-none"
-                >
+                <Select value={f.type || "__empty__"} onValueChange={(v) => updateField(i, { type: v as FieldType })}>
+                  <SelectTrigger className="rounded-md border border-themed bg-transparent px-1.5 py-1 text-xs text-themed focus:outline-none" aria-label="Field type">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+
                   {FIELD_TYPE_OPTIONS.map((o) => (
-                    <option key={o.value} value={o.value}>{o.label}</option>
+                    <SelectItem key={o.value} value={o.value}>{o.label}</SelectItem>
                   ))}
-                </select>
-                <select
-                  value={f.mapping}
-                  onChange={(e) => updateField(i, { mapping: e.target.value as FieldMapping })}
-                  aria-label="Auto-fill mapping"
-                  className="rounded-md border border-themed bg-transparent px-1.5 py-1 text-xs text-themed focus:outline-none"
-                >
+                                  </SelectContent>
+                </Select>
+                <Select value={f.mapping || "__empty__"} onValueChange={(v) => updateField(i, { mapping: v as FieldMapping })}>
+                  <SelectTrigger className="rounded-md border border-themed bg-transparent px-1.5 py-1 text-xs text-themed focus:outline-none" aria-label="Auto-fill mapping">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+
                   {MAPPING_OPTIONS_BY_TYPE[f.type].map((o) => (
-                    <option key={o.value} value={o.value}>{o.label}</option>
+                    <SelectItem key={o.value} value={o.value}>{o.label}</SelectItem>
                   ))}
-                </select>
+                                  </SelectContent>
+                </Select>
                 <label className="flex items-center gap-1 text-xs text-themed-muted">
                   <input
                     type="checkbox"

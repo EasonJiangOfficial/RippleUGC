@@ -1,5 +1,13 @@
 "use client";
 
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/shadcn/select";
+
 import { useEffect, useState, useCallback, useRef } from "react";
 import { payoutRowDisabledReason } from "@/lib/brand/payout-row-status";
 import { GlassCard } from "@/components/ui/GlassCard";
@@ -1755,22 +1763,23 @@ export default function BrandCreatorPaymentsPage() {
                   <label className="block text-sm font-medium text-themed-muted mb-1.5">
                     Frequency
                   </label>
-                  <select
-                    value={paymentSettings.payCycleFrequency}
-                    onChange={(e) =>
+                  <Select value={paymentSettings.payCycleFrequency || "__empty__"} onValueChange={(v) =>
                       updateSettingsField(
                         "payCycleFrequency",
-                        e.target.value as PayCycleFrequency,
-                      )
-                    }
-                    className="glass-input w-full h-9 px-3 py-1 text-sm rounded-xl"
-                  >
-                    <option value="NONE">None</option>
-                    <option value="WEEKLY">Weekly</option>
-                    <option value="BIWEEKLY">Bi-weekly</option>
-                    <option value="MONTHLY">Monthly</option>
-                    <option value="DAYS_OF_MONTH">Specific days</option>
-                  </select>
+                        v as PayCycleFrequency,
+                      )}>
+                    <SelectTrigger className="glass-input w-full h-9 px-3 py-1 text-sm rounded-xl">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+
+                    <SelectItem value="NONE">None</SelectItem>
+                    <SelectItem value="WEEKLY">Weekly</SelectItem>
+                    <SelectItem value="BIWEEKLY">Bi-weekly</SelectItem>
+                    <SelectItem value="MONTHLY">Monthly</SelectItem>
+                    <SelectItem value="DAYS_OF_MONTH">Specific days</SelectItem>
+                                      </SelectContent>
+                  </Select>
                 </div>
                 {paymentSettings.payCycleFrequency === "DAYS_OF_MONTH" && (
                   <DaysOfMonthPicker
@@ -1786,25 +1795,25 @@ export default function BrandCreatorPaymentsPage() {
                     <label className="block text-sm font-medium text-themed-muted mb-1.5">
                       Cycle starts on
                     </label>
-                    <select
-                      value={paymentSettings.payCycleAnchorDay ?? 1}
-                      onChange={(e) =>
+                    <Select value={(paymentSettings.payCycleAnchorDay ?? 1) || "__empty__"} onValueChange={(v) =>
                         updateSettingsField(
                           "payCycleAnchorDay",
-                          parseInt(e.target.value, 10),
-                        )
-                      }
-                      className="glass-input w-full h-9 px-3 py-1 text-sm rounded-xl"
-                      aria-label="Monthly cycle start day"
-                    >
+                          parseInt(v, 10),
+                        )}>
+                      <SelectTrigger className="glass-input w-full h-9 px-3 py-1 text-sm rounded-xl" aria-label="Monthly cycle start day">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+
                       {Array.from({ length: 28 }, (_, i) => i + 1).map(
                         (day) => (
-                          <option key={day} value={day}>
+                          <SelectItem key={day} value={day}>
                             The {ordinalDay(day)} of each month
-                          </option>
+                          </SelectItem>
                         ),
                       )}
-                    </select>
+                                          </SelectContent>
+                    </Select>
                     <p className="mt-1.5 text-xs text-themed-dim">
                       Each cycle starts on this day and ends the day before
                       the next one begins. Changing it only affects future
@@ -1818,23 +1827,23 @@ export default function BrandCreatorPaymentsPage() {
                     <label className="block text-sm font-medium text-themed-muted mb-1.5">
                       Cycle starts on
                     </label>
-                    <select
-                      value={paymentSettings.payCycleAnchorWeekday ?? 1}
-                      onChange={(e) =>
+                    <Select value={(paymentSettings.payCycleAnchorWeekday ?? 1) || "__empty__"} onValueChange={(v) =>
                         updateSettingsField(
                           "payCycleAnchorWeekday",
-                          parseInt(e.target.value, 10),
-                        )
-                      }
-                      className="glass-input w-full h-9 px-3 py-1 text-sm rounded-xl"
-                      aria-label="Weekly cycle start day"
-                    >
+                          parseInt(v, 10),
+                        )}>
+                      <SelectTrigger className="glass-input w-full h-9 px-3 py-1 text-sm rounded-xl" aria-label="Weekly cycle start day">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+
                       {WEEKDAY_ORDER.map((weekday) => (
-                        <option key={weekday} value={weekday}>
+                        <SelectItem key={weekday} value={weekday}>
                           {WEEKDAY_LABELS[weekday]}
-                        </option>
+                        </SelectItem>
                       ))}
-                    </select>
+                                          </SelectContent>
+                    </Select>
                     <p className="mt-1.5 text-xs text-themed-dim">
                       Cycles start on this weekday and run{" "}
                       {paymentSettings.payCycleFrequency === "BIWEEKLY"
@@ -2044,23 +2053,24 @@ export default function BrandCreatorPaymentsPage() {
               <label className="text-xs font-medium text-themed-dim">
                 Pay cycle
               </label>
-              <select
-                value={cycleFilter}
-                onChange={(e) => {
-                  const next = e.target.value;
+              <Select value={cycleFilter || "__empty__"} onValueChange={(v) => {
+                  const next = v;
                   setCycleFilter(next);
                   if (next) setExpandedId(next);
-                }}
-                className="glass-input px-4 py-2 text-sm rounded-xl"
-                aria-label="Select pay-cycle date range"
-              >
-                <option value="">All date ranges</option>
+                }}>
+                <SelectTrigger className="glass-input px-4 py-2 text-sm rounded-xl" aria-label="Select pay-cycle date range">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+
+                <SelectItem value="__empty__">All date ranges</SelectItem>
                 {payCycles.map((cycle) => (
-                  <option key={cycle.id} value={cycle.id}>
+                  <SelectItem key={cycle.id} value={cycle.id}>
                     {formatCycleRange(cycle)}
-                  </option>
+                  </SelectItem>
                 ))}
-              </select>
+                              </SelectContent>
+              </Select>
             </div>
           )}
 
@@ -2773,18 +2783,20 @@ export default function BrandCreatorPaymentsPage() {
             <label className="block text-xs font-medium text-themed-muted mb-1.5">
               Campaign
             </label>
-            <select
-              value={newCampaignId}
-              onChange={(e) => setNewCampaignId(e.target.value)}
-              className="glass-input w-full px-4 py-2.5 text-sm rounded-xl"
-            >
-              <option value="">Select campaign...</option>
+            <Select value={newCampaignId || "__empty__"} onValueChange={(v) => setNewCampaignId(v)}>
+              <SelectTrigger className="glass-input w-full px-4 py-2.5 text-sm rounded-xl">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+
+              <SelectItem value="__empty__">Select campaign...</SelectItem>
               {campaigns.map((c) => (
-                <option key={c.id} value={c.id}>
+                <SelectItem key={c.id} value={c.id}>
                   {c.name}
-                </option>
+                </SelectItem>
               ))}
-            </select>
+                          </SelectContent>
+            </Select>
             {showAutoCycleHelper && (
               <p className="mt-1.5 text-xs text-themed-dim">
                 Cycles are created automatically for this campaign; manual
@@ -2797,20 +2809,21 @@ export default function BrandCreatorPaymentsPage() {
             <label className="block text-xs font-medium text-themed-muted mb-1.5">
               Frequency
             </label>
-            <select
-              value={newFrequency}
-              onChange={(e) =>
+            <Select value={newFrequency || "__empty__"} onValueChange={(v) =>
                 handleNewFrequencyChange(
-                  e.target.value as PayCycleCreateFrequency,
-                )
-              }
-              className="glass-input w-full px-4 py-2.5 text-sm rounded-xl"
-            >
-              <option value="WEEKLY">Weekly</option>
-              <option value="BIWEEKLY">Bi-weekly</option>
-              <option value="MONTHLY">Monthly</option>
-              <option value="CUSTOM">Custom</option>
-            </select>
+                  v as PayCycleCreateFrequency,
+                )}>
+              <SelectTrigger className="glass-input w-full px-4 py-2.5 text-sm rounded-xl">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+
+              <SelectItem value="WEEKLY">Weekly</SelectItem>
+              <SelectItem value="BIWEEKLY">Bi-weekly</SelectItem>
+              <SelectItem value="MONTHLY">Monthly</SelectItem>
+              <SelectItem value="CUSTOM">Custom</SelectItem>
+                          </SelectContent>
+            </Select>
           </div>
 
           <div className="grid grid-cols-2 gap-3">

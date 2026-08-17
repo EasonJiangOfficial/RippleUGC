@@ -1,5 +1,13 @@
 "use client";
 
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/shadcn/select";
+
 /**
  * Cost-per-download tile for the brand analytics dashboard.
  *
@@ -204,19 +212,19 @@ export function CostPerDownloadTile({ window }: CostPerDownloadTileProps) {
           <div className="flex flex-wrap items-end gap-2">
             <label className="flex flex-col gap-1 text-[11px] text-themed-dim">
               <span>Month</span>
-              <select
-                aria-label="Downloads month"
-                value={editMonth ?? ""}
-                onChange={(e) => setEditMonth(Number(e.target.value))}
-                disabled={isSaving}
-                className="rounded-md border border-themed bg-[var(--surface-secondary)] px-2 py-1 text-xs text-themed focus:outline-none focus:ring-1 focus:ring-[var(--ring)] disabled:opacity-60"
-              >
+              <Select value={(editMonth) || "__empty__"} onValueChange={(v) => setEditMonth(Number(v))} disabled={isSaving}>
+                <SelectTrigger className="rounded-md border border-themed bg-[var(--surface-secondary)] px-2 py-1 text-xs text-themed focus:outline-none focus:ring-1 focus:ring-[var(--ring)] disabled:opacity-60" aria-label="Downloads month">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+
                 {MONTH_LABELS.map((label, i) => (
-                  <option key={label} value={i + 1}>
+                  <SelectItem key={label} value={i + 1}>
                     {label} {editYear ?? ""}
-                  </option>
+                  </SelectItem>
                 ))}
-              </select>
+                              </SelectContent>
+              </Select>
             </label>
             <label className="flex flex-col gap-1 text-[11px] text-themed-dim">
               <span>Downloads</span>

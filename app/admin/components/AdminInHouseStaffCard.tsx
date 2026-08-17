@@ -1,4 +1,12 @@
 "use client";
+
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/shadcn/select";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -233,15 +241,17 @@ export function AdminInHouseStaffCard({
       <div className="grid gap-4 md:grid-cols-2">
         <label className="block space-y-1">
           <span className="text-xs font-medium text-themed-muted">Role</span>
-          <select
-            value={role}
-            onChange={(e) => setRole(e.target.value as StaffRole)}
-            className={inputCls}
-          >
-            <option value="EDITOR">Editor</option>
-            <option value="HEAD_EDITOR">Head editor</option>
-            <option value="VA">VA</option>
-          </select>
+          <Select value={role || "__empty__"} onValueChange={(v) => setRole(v as StaffRole)}>
+            <SelectTrigger className={inputCls}>
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+
+            <SelectItem value="EDITOR">Editor</SelectItem>
+            <SelectItem value="HEAD_EDITOR">Head editor</SelectItem>
+            <SelectItem value="VA">VA</SelectItem>
+                      </SelectContent>
+          </Select>
         </label>
 
         <label className="block space-y-1">
@@ -306,17 +316,19 @@ export function AdminInHouseStaffCard({
         <div className="grid gap-4 border-t border-themed pt-4 md:grid-cols-3">
           <label className="block space-y-1">
             <span className="text-xs font-medium text-themed-muted">Timezone</span>
-            <select
-              value={timezone}
-              onChange={(e) => setTimezone(e.target.value)}
-              className={inputCls}
-            >
+            <Select value={timezone || "__empty__"} onValueChange={(v) => setTimezone(v)}>
+              <SelectTrigger className={inputCls}>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+
               {tzOptions.map((tz) => (
-                <option key={tz} value={tz}>
+                <SelectItem key={tz} value={tz}>
                   {tz}
-                </option>
+                </SelectItem>
               ))}
-            </select>
+                          </SelectContent>
+            </Select>
           </label>
           <label className="block space-y-1">
             <span className="text-xs font-medium text-themed-muted">

@@ -15,6 +15,13 @@
 "use client";
 
 import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/shadcn/select";
+import {
   YOUTUBE_CATEGORIES,
   DEFAULT_YOUTUBE_CATEGORY_ID,
 } from "@/lib/youtube/categories";
@@ -177,20 +184,20 @@ export function YouTubePostSettings({
         <label className="block text-sm font-medium text-themed mb-1">
           Visibility
         </label>
-        <select
-          value={settings.privacy}
-          onChange={(e) =>
-            update({ privacy: e.target.value as YouTubePrivacy })
-          }
-          className="w-full bg-transparent border border-themed rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-blue-500"
-          data-testid={`youtube-privacy-${accountId}`}
-        >
+        <Select value={settings.privacy || "__empty__"} onValueChange={(v) =>
+            update({ privacy: v as YouTubePrivacy })}>
+          <SelectTrigger className="w-full bg-transparent border border-themed rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-blue-500" id={`youtube-privacy-${accountId}`}>
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+
           {(Object.keys(PRIVACY_LABEL) as YouTubePrivacy[]).map((p) => (
-            <option key={p} value={p}>
+            <SelectItem key={p} value={p}>
               {PRIVACY_LABEL[p]}
-            </option>
+            </SelectItem>
           ))}
-        </select>
+                  </SelectContent>
+        </Select>
       </div>
 
       {/* Category — only shown for the direct YouTube Data API path
@@ -203,18 +210,19 @@ export function YouTubePostSettings({
           <label className="block text-sm font-medium text-themed mb-1">
             Category
           </label>
-          <select
-            value={settings.categoryId}
-            onChange={(e) => update({ categoryId: e.target.value })}
-            className="w-full bg-transparent border border-themed rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-blue-500"
-            data-testid={`youtube-category-${accountId}`}
-          >
+          <Select value={settings.categoryId || "__empty__"} onValueChange={(v) => update({ categoryId: v })}>
+            <SelectTrigger className="w-full bg-transparent border border-themed rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-blue-500" id={`youtube-category-${accountId}`}>
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+
             {YOUTUBE_CATEGORIES.map((c) => (
-              <option key={c.id} value={c.id}>
+              <SelectItem key={c.id} value={c.id}>
                 {c.label}
-              </option>
+              </SelectItem>
             ))}
-          </select>
+                      </SelectContent>
+          </Select>
         </div>
       )}
 

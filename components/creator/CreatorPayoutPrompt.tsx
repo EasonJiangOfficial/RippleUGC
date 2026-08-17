@@ -1,4 +1,11 @@
 "use client";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/shadcn/select";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
 
 /**
@@ -110,19 +117,19 @@ export function CreatorPayoutPrompt() {
       <div className="flex shrink-0 items-center gap-2">
         {/* Country selector — only before the account exists; immutable after. */}
         {state.country === null && (
-          <select
-            aria-label="Country where you live or your business is registered"
-            value={selectedCountry}
-            onChange={(e) => setSelectedCountry(e.target.value)}
-            disabled={connecting}
-            className="glass-input rounded-lg px-3 py-2 text-sm disabled:opacity-60"
-          >
+          <Select value={selectedCountry || "__empty__"} onValueChange={(v) => setSelectedCountry(v)} disabled={connecting}>
+            <SelectTrigger className="glass-input rounded-lg px-3 py-2 text-sm disabled:opacity-60" aria-label="Country where you live or your business is registered">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+
             {SUPPORTED_PAYOUT_COUNTRY_OPTIONS.map((o) => (
-              <option key={o.code} value={o.code}>
+              <SelectItem key={o.code} value={o.code}>
                 {o.name}
-              </option>
+              </SelectItem>
             ))}
-          </select>
+                      </SelectContent>
+          </Select>
         )}
         <button
           onClick={() => void connect()}

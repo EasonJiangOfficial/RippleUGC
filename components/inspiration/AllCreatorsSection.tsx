@@ -1,4 +1,11 @@
 "use client";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/shadcn/select";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -337,18 +344,19 @@ export function AllCreatorsSection() {
 
             <label className="flex items-center gap-2 text-xs text-themed-muted">
               <span className="shrink-0">Sort</span>
-              <select
-                value={sort}
-                onChange={(e) => setSort(e.target.value as CreatorSortKey)}
-                title={CREATOR_SORTS.find((s) => s.key === sort)?.hint}
-                className="rounded-xl border border-themed surface-secondary px-2.5 py-2 text-sm text-themed focus:border-blue-500/50 focus:outline-none"
-              >
+              <Select value={sort || "__empty__"} onValueChange={(v) => setSort(v as CreatorSortKey)}>
+                <SelectTrigger className="rounded-xl border border-themed surface-secondary px-2.5 py-2 text-sm text-themed focus:border-blue-500/50 focus:outline-none">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+
                 {CREATOR_SORTS.map((option) => (
-                  <option key={option.key} value={option.key}>
+                  <SelectItem key={option.key} value={option.key}>
                     {option.label}
-                  </option>
+                  </SelectItem>
                 ))}
-              </select>
+                              </SelectContent>
+              </Select>
             </label>
 
             <button

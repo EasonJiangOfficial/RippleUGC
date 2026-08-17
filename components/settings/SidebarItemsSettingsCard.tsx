@@ -112,7 +112,7 @@ export function SidebarItemsSettingsCard({
   return (
     <Card className="p-4">
       <div className="mb-3 flex items-center gap-2.5 border-b border-themed pb-3">
-        <PanelLeft className="h-5 w-5 text-blue-500 dark:text-blue-400" />
+        <PanelLeft className="h-5 w-5 text-[var(--link)]" />
         <h2 className="text-base font-semibold text-themed">Sidebar Items</h2>
         {disabled && <OwnerOnlyBadge className="ml-auto" />}
       </div>

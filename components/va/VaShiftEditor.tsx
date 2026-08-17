@@ -1,5 +1,13 @@
 "use client";
 
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/shadcn/select";
+
 /**
  * Brand-manager per-VA shift editor (non-Ultra VAs only — the API fences to the
  * acting brand's own VAs; an Ultra/platform-org VA never reaches this component
@@ -208,7 +216,7 @@ export function VaShiftEditor({
                 </p>
               )}
               {msg && (
-                <p className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1.5 text-xs text-emerald-600 dark:text-emerald-300">
+                <p className="rounded-lg border border-[color-mix(in_srgb,var(--color-success)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-success)_10%,transparent)] px-2.5 py-1.5 text-xs text-[var(--color-success)]">
                   {msg}
                 </p>
               )}
@@ -227,17 +235,19 @@ export function VaShiftEditor({
                   <span className="text-[10px] font-medium uppercase tracking-wide text-[var(--glass-text-muted)]">
                     Timezone
                   </span>
-                  <select
-                    value={timezone}
-                    onChange={(e) => setTimezone(e.target.value)}
-                    className={inputCls}
-                  >
+                  <Select value={timezone || "__empty__"} onValueChange={(v) => setTimezone(v)}>
+                    <SelectTrigger className={inputCls}>
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+
                     {tzOptions.map((tz) => (
-                      <option key={tz} value={tz}>
+                      <SelectItem key={tz} value={tz}>
                         {tz}
-                      </option>
+                      </SelectItem>
                     ))}
-                  </select>
+                                      </SelectContent>
+                  </Select>
                 </label>
                 <label className="block space-y-1">
                   <span className="text-[10px] font-medium uppercase tracking-wide text-[var(--glass-text-muted)]">

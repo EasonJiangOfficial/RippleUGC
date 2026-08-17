@@ -42,7 +42,7 @@ export function NicheChipsInput({
         {value.map((n) => (
           <span
             key={n}
-            className="inline-flex items-center gap-1 rounded-full bg-blue-600/15 px-2.5 py-1 text-xs font-medium text-blue-600 dark:text-blue-300"
+            className="inline-flex items-center gap-1 rounded-full bg-[color-mix(in_srgb,var(--link)_15%,transparent)] px-2.5 py-1 text-xs font-medium text-[var(--link)]"
           >
             {n}
             <button

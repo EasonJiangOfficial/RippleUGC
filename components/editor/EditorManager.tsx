@@ -1,5 +1,13 @@
 "use client";
 
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/shadcn/select";
+
 /**
  * Leader-facing editor management: invite video-editor staff and assign org
  * students to them. Mirrors components/va/VaManager.tsx.
@@ -320,25 +328,24 @@ export function EditorManager({
                 {availableStudents.length > 0 && (
                   <div className="flex items-center gap-2">
                     <Plus className="h-3.5 w-3.5 text-[var(--glass-text-muted)]" />
-                    <select
-                      disabled={busy}
-                      defaultValue=""
-                      onChange={(e) => {
-                        const v = e.target.value;
-                        e.target.value = "";
-                        if (v) void assign(editor.userId, v);
+                    <Select
+                      value="__empty__"
+                      onValueChange={(v) => {
+                        if (v && v !== "__empty__") void assign(editor.userId, v);
                       }}
-                      className="rounded-lg border border-[var(--glass-border)] bg-[var(--surface-secondary)] px-2 py-1 text-xs text-themed outline-none"
+                      disabled={busy}
                     >
-                      <option value="" disabled>
-                        Assign a student…
-                      </option>
-                      {availableStudents.map((c) => (
-                        <option key={c.userId} value={c.userId}>
-                          {c.name ?? c.email}
-                        </option>
-                      ))}
-                    </select>
+                      <SelectTrigger className="h-auto rounded-lg border border-[var(--glass-border)] bg-[var(--surface-secondary)] px-2 py-1 text-xs text-themed outline-none">
+                        <SelectValue placeholder="Assign a student…" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {availableStudents.map((c) => (
+                          <SelectItem key={c.userId} value={c.userId}>
+                            {c.name ?? c.email}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
                   </div>
                 )}
               </GlassCard>

@@ -177,7 +177,7 @@ export function TrackerPhaseSettings({
   return (
     <Card className="p-5">
       <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
-        <ListChecks className="h-5 w-5 text-blue-500 dark:text-blue-400" />
+        <ListChecks className="h-5 w-5 text-[var(--link)]" />
         <div>
           <h2 className="text-base font-semibold text-themed">Tracker phases</h2>
           <p className="text-xs text-themed-muted">

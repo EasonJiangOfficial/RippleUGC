@@ -1,5 +1,13 @@
 "use client";
 
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/shadcn/select";
+
 /**
  * Multi-select picker for Org Resources library items — used by Course lesson
  * editor and Roadmap step builder. Full-replace semantics: `selectedIds` is the
@@ -99,30 +107,33 @@ export function OrgResourcePicker({
           .
         </p>
       ) : (
-        <select
-          value=""
-          disabled={disabled || available.length === 0}
-          onChange={(e) => {
-            if (e.target.value) onChange([...selectedIds, e.target.value]);
+        <Select
+          value="__empty__"
+          onValueChange={(v) => {
+            if (v && v !== "__empty__") onChange([...selectedIds, v]);
           }}
-          aria-label={
-            available.length === 0
-              ? "No more resources to attach"
-              : selected.length > 0
-                ? "Attach another resource"
-                : "Attach a resource"
-          }
-          className="w-full rounded-lg border border-themed bg-transparent px-3 py-2 text-sm text-themed focus:outline-none disabled:cursor-not-allowed disabled:opacity-50"
+          disabled={disabled || available.length === 0}
         >
-          <option value="">
-            {available.length > 0 ? "Attach a resource…" : "No more resources to attach"}
-          </option>
-          {available.map((r) => (
-            <option key={r.id} value={r.id}>
-              [{r.kind}] {r.title}
-            </option>
-          ))}
-        </select>
+          <SelectTrigger
+            aria-label={
+              available.length === 0
+                ? "No more resources to attach"
+                : selected.length > 0
+                  ? "Attach another resource"
+                  : "Attach a resource"
+            }
+            className="w-full rounded-lg border border-themed bg-transparent px-3 py-2 text-sm text-themed focus:outline-none disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            <SelectValue placeholder={available.length > 0 ? "Attach a resource…" : "No more resources to attach"} />
+          </SelectTrigger>
+          <SelectContent>
+            {available.map((r) => (
+              <SelectItem key={r.id} value={r.id}>
+                [{r.kind}] {r.title}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
       )}
     </div>
   );

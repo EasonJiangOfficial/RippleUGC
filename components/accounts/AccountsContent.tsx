@@ -1,5 +1,13 @@
 "use client";
 
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/shadcn/select";
+
 /**
  * AccountsContent — connect / reconnect / disconnect for the creator's social
  * accounts.
@@ -1285,18 +1293,20 @@ export function AccountsContent({
                     <FolderOpen className="w-4 h-4 text-themed-muted" />
                     <span className="text-xs font-medium text-themed-muted">Campaign</span>
                   </div>
-                  <select
-                    value={account.campaignId ?? ""}
-                    onChange={(e) => handleCampaignChange(account.id, e.target.value)}
-                    className="w-full h-8 px-2 text-sm rounded-md surface-secondary border border-themed text-themed focus:outline-none focus:ring-1 focus:ring-blue-500"
-                  >
-                    <option value="">No campaign</option>
+                  <Select value={(account.campaignId ) || "__empty__"} onValueChange={(v) => handleCampaignChange(account.id, v)}>
+                    <SelectTrigger className="w-full h-8 px-2 text-sm rounded-md surface-secondary border border-themed text-themed focus:outline-none focus:ring-1 focus:ring-blue-500">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+
+                    <SelectItem value="__empty__">No campaign</SelectItem>
                     {campaigns.map((c) => (
-                      <option key={c.id} value={c.id}>
+                      <SelectItem key={c.id} value={c.id}>
                         {c.name}
-                      </option>
+                      </SelectItem>
                     ))}
-                  </select>
+                                      </SelectContent>
+                  </Select>
                 </div>
 
 

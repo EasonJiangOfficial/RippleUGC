@@ -39,7 +39,7 @@ export function BrandSectionHeading({
         style={{ background: "var(--color-primary)" }}
       />
       <div className="min-w-0">
-        <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-blue-600 dark:text-blue-400">
+        <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-[var(--link)]">
           {eyebrow}
         </p>
         <h2 className="truncate text-xl font-bold leading-tight tracking-tight text-themed">
