@@ -101,9 +101,15 @@ import {
   markAskProposalApplied,
   readAskProposal,
   MAX_ASK_PROPOSAL_ROWS,
+  ASK_PROPOSAL_TIMEZONE,
   type AskProposal,
   type AskProposalItem,
+  type AskProposalSchedule,
 } from "@/lib/inspiration/ask-proposal";
+// The DST-correct wall-clock rail, shared with the staff handoff sheet — see
+// `scheduleProposalTimes`. Pure, no I/O.
+import { addCalendarDays, localMinToUtc, parseDateISO } from "@/lib/va/schedule/tz";
+import type { CalendarDate } from "@/lib/va/schedule/types";
 import { prisma } from "@/lib/prisma";
 import { checkRateLimit } from "@/lib/rate-limit";
 import { createScheduledPostRow } from "@/lib/scheduling/create";
@@ -394,6 +400,82 @@ const REFERENCE_TYPE_BY_SOURCE: Readonly<
 };
 
 /**
+ * The ET wall-clock window a scheduled day's rows are spread across — 09:00 to
+ * 21:00, twelve hours.
+ *
+ * Not midnight-to-midnight, which would put rows at 03:00 for any `perDay`
+ * above about four, and not a narrow band either: at the ceiling of 20 a day it
+ * still leaves 36 minutes between rows. It is a POSTING day, so it is the hours
+ * a person posts in.
+ *
+ * ⚠️ 09:00 IS ALSO WHY NO SPRING-FORWARD CASE IS NEEDED. `localMinToUtc` throws
+ * on a wall time that does not exist (02:00–03:00 ET on the transition day);
+ * every slot this produces is inside 09:00–21:00, so the gap is unreachable.
+ * The `catch` below exists anyway, and abandons the whole schedule rather than
+ * emitting one wrong instant — see `scheduleProposalTimes`.
+ */
+const PROPOSAL_DAY_START_MIN = 9 * 60;
+const PROPOSAL_DAY_END_MIN = 21 * 60;
+
+/**
+ * The stored schedule → one UTC instant per row, or `null` to fall back.
+ *
+ * ═══ WHY IT IS CALENDAR ARITHMETIC AND NOT `+ 24h` ══════════════════════════
+ * Each row's day is computed as a CALENDAR date (`addCalendarDays`) and only
+ * then materialised into an instant in `ASK_PROPOSAL_TIMEZONE`. Adding
+ * 86_400_000 ms per day instead would be an hour wrong on either side of a DST
+ * transition — the creator asked for "9am each day", and 9am is a wall clock,
+ * not a duration. `localMinToUtc` is the same DST-correct rail `utcToEtCells`
+ * and the handoff sheet already use, so a planner row and its staff sheet cell
+ * cannot disagree about which day it is.
+ *
+ * ═══ THE ORDER IS TOTAL AND CARRIES NO `now` ════════════════════════════════
+ * Row `i` takes day `floor(i / perDay)` and slot `i % perDay`, so times rise
+ * strictly: within a day by the slot step, across days because 21:00 precedes
+ * the next 09:00. Nothing here reads the clock, so two renders of the same
+ * proposal produce the same instants and the rows cannot reshuffle.
+ *
+ * ⛳ AND NOTHING HERE CLAMPS, because nothing here can need to.
+ * `normalizeProposalSchedule` stores only dates strictly AFTER today in this
+ * zone, and a proposal expires in an hour, so the earliest slot a stored
+ * schedule can name is at least eight hours after the last moment its button
+ * still works. See that function for why "tomorrow at the earliest" is the rule.
+ */
+function scheduleProposalTimes(
+  schedule: AskProposalSchedule,
+  count: number,
+): string[] | null {
+  if (count <= 0) return null;
+  let start: CalendarDate;
+  try {
+    start = parseDateISO(schedule.startDate);
+  } catch {
+    // A blob whose date this cannot read is a blob from a version that stored
+    // something else. Fall back rather than throw: the confirm still works.
+    return null;
+  }
+  const perDay = Math.max(1, Math.floor(schedule.perDay));
+  const step =
+    perDay > 1 ? (PROPOSAL_DAY_END_MIN - PROPOSAL_DAY_START_MIN) / perDay : 0;
+
+  const out: string[] = [];
+  for (let i = 0; i < count; i += 1) {
+    const cal = addCalendarDays(start, Math.floor(i / perDay));
+    const min = PROPOSAL_DAY_START_MIN + Math.round((i % perDay) * step);
+    try {
+      out.push(localMinToUtc(cal, min, ASK_PROPOSAL_TIMEZONE).toISOString());
+    } catch {
+      // Unreachable at 09:00–21:00 (see the constants). If it ever fires,
+      // abandon the WHOLE schedule — a partial one would put some rows on the
+      // asked-for days and the rest an hour from now, which is the one outcome
+      // worse than plainly falling back.
+      return null;
+    }
+  }
+  return out;
+}
+
+/**
  * The stored proposal → this route's OWN `items` shape.
  *
  * ⚠️⚠️ THE DAY CAP DOES NOT BOUND THIS BRANCH, AND `MAX_ASK_PROPOSAL_ROWS` IS
@@ -418,14 +500,19 @@ function expandProposalItems(
   proposal: AskProposal,
   items: readonly AskProposalItem[],
 ): z.input<typeof schema> {
-  // One hour out, then the batch panel's own default spacing — the same
+  // The schedule the agent asked for, when it asked for one — otherwise one
+  // hour out, then the batch panel's own default spacing, the same
   // `spreadSchedule` the manual batch uses, so twenty confirmed rows do not
   // land on one instant and become twenty rows to re-time by hand.
-  const times = spreadSchedule({
-    startISO: new Date(Date.now() + 3_600_000).toISOString(),
-    intervalHours: DEFAULT_BATCH_INTERVAL_HOURS,
-    count: items.length,
-  });
+  const times =
+    (proposal.schedule
+      ? scheduleProposalTimes(proposal.schedule, items.length)
+      : null) ??
+    spreadSchedule({
+      startISO: new Date(Date.now() + 3_600_000).toISOString(),
+      intervalHours: DEFAULT_BATCH_INTERVAL_HOURS,
+      count: items.length,
+    });
   return {
     // ⛳ THE PROPOSAL *IS* THE RUN. See `confirmSchema`.
     batchRunId: proposal.id,

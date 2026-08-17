@@ -130,6 +130,8 @@ vi.mock("@/lib/prisma", async () => {
 });
 
 const route = await import("@/app/api/posts/batch-plan/route");
+// The REAL freeze predicate — see block ④. Pure instant arithmetic, no mocks.
+const { boostedChangeFrozenFrom } = await import("@/lib/scheduling/destination");
 const { createAskProposal } = await import("@/lib/inspiration/ask-proposal");
 
 function confirmReq(body: Record<string, unknown>) {
@@ -452,5 +454,194 @@ describe("the plain batch path is untouched", () => {
 
     expect(res.status).toBe(200);
     expect(store.rows).toHaveLength(1);
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════════════════
+// ③ THE SCHEDULE THE AGENT ASKED FOR IS THE SCHEDULE THAT IS WRITTEN
+// ═══════════════════════════════════════════════════════════════════════════
+
+/**
+ * Both cases below were reproduced RED before `expandProposalItems` grew a
+ * schedule: the door hardcoded `now + 1h` spread by
+ * `DEFAULT_BATCH_INTERVAL_HOURS`, so a supplied `startDate` landed the rows
+ * TODAY and a supplied `perDay` changed nothing at all.
+ *
+ * ⛳ THEY ASSERT ET WALL-CLOCK DATES, NOT UTC ONES. A row's `scheduledAt` is a
+ * UTC instant; the thing that must be true is which `America/New_York`
+ * CALENDAR DAY it falls on, because that is the day the creator was told. In
+ * August 09:00 ET is 13:00 UTC, so a UTC reading of these instants agrees by
+ * luck — the 21:00 ET slot (01:00 UTC the NEXT day) is where a UTC reading
+ * breaks, and the `perDay` case below crosses it.
+ */
+const ET = "America/New_York";
+
+/** The `YYYY-MM-DD` an instant falls on in ET. */
+function etDay(iso: string): string {
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone: ET,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(new Date(iso));
+}
+
+/** N proposed videos carrying a stored schedule. */
+async function proposeScheduled(
+  count: number,
+  schedule: { startDate: string; perDay: number },
+): Promise<string> {
+  const created = await createAskProposal({
+    userId: "creator-1",
+    schedule,
+    items: Array.from({ length: count }, (_, i) => ({
+      source: "TREND_VIDEO" as const,
+      videoId: `trend-${i}`,
+      handle: `@c${i}`,
+      thumbnailUrl: null,
+      postedAt: null,
+      hasScript: true,
+    })),
+  });
+  if (!created.ok) throw new Error("proposal not stored");
+  return created.proposalId;
+}
+
+/** A date far enough out that no test clock drift can make it "today". */
+function futureDate(daysAhead: number): string {
+  const d = new Date(Date.now() + daysAhead * 86_400_000);
+  return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}-${String(d.getUTCDate()).padStart(2, "0")}`;
+}
+
+describe("⛳ a stored startDate is the day the rows land on", () => {
+  it("RED WITHOUT THE FIX: rows start on the stored date, not an hour from now", async () => {
+    const startDate = futureDate(30);
+    const proposalId = await proposeScheduled(1, { startDate, perDay: 1 });
+
+    await route.POST(confirmReq({ proposalId }));
+
+    expect(store.rows).toHaveLength(1);
+    // Hardcoded `now + 1h` put this on TODAY. It must be on the asked-for day.
+    expect(etDay(store.rows[0].scheduledAt.toISOString())).toBe(startDate);
+  });
+});
+
+describe("⛳ a stored perDay is the number of rows per day", () => {
+  it("RED WITHOUT THE FIX: 6 rows at 3/day occupy exactly 3 days", async () => {
+    const startDate = futureDate(30);
+    const proposalId = await proposeScheduled(6, { startDate, perDay: 3 });
+
+    await route.POST(confirmReq({ proposalId }));
+
+    expect(store.rows).toHaveLength(6);
+    const days = store.rows.map((r: any) => etDay(r.scheduledAt.toISOString()));
+    // 4h spacing from now+1h spread 6 rows over ~20 hours — one or two days,
+    // and never these three. 3 per day means day 0, day 0, day 0, day 1, ...
+    expect(days).toEqual([
+      startDate,
+      startDate,
+      startDate,
+      futureDate(31),
+      futureDate(31),
+      futureDate(31),
+    ]);
+  });
+
+  it("rows are strictly increasing, so a re-render cannot reshuffle them", async () => {
+    const proposalId = await proposeScheduled(6, {
+      startDate: futureDate(30),
+      perDay: 3,
+    });
+
+    await route.POST(confirmReq({ proposalId }));
+
+    const times = store.rows.map((r: any) => r.scheduledAt.getTime());
+    expect(times).toEqual([...times].sort((a, b) => a - b));
+    expect(new Set(times).size).toBe(6);
+  });
+
+  it("a proposal with NO schedule keeps the old now+1h behaviour", async () => {
+    const { proposalId } = await proposeThree();
+
+    await route.POST(confirmReq({ proposalId }));
+
+    const first = store.rows[0].scheduledAt.getTime();
+    expect(first).toBeGreaterThan(Date.now() + 3_000_000);
+    expect(first).toBeLessThan(Date.now() + 4_200_000);
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════════════════
+// ④ THE BOOSTED CHANGE FREEZE — VERIFIED, NOT ASSUMED
+// ═══════════════════════════════════════════════════════════════════════════
+
+/**
+ * ⚠️ THESE ROWS *CAN* BE BOOSTED, AND THE FIRST TEST BELOW PINS WHY IT MATTERS.
+ *
+ * The tempting assumption is "agent rows are never on the partner rail, so the
+ * freeze cannot bite". That is FALSE. The row write stamps the rail FROM THE
+ * CAMPAIGN, not from the request:
+ *
+ *   `premiumRail: Boolean(rowCampaignId && campaignBoostedById.get(rowCampaignId))`
+ *
+ * and `executeProposeTool` matches the model's `campaignName` against every
+ * non-archived deal the caller owns, with no fulfilment filter. So a creator
+ * who says "add these to my Phrasly deal" and whose Phrasly deal is BOOSTED
+ * gets `premiumRail: true` rows.
+ *
+ * `boostedChangeFrozenFrom` then freezes any such row less than
+ * `BOOSTED_CHANGE_FREEZE_MS` (3h) from now — meaning the creator cannot change
+ * or cancel the time on a row that was born moments ago.
+ *
+ * ⛔ THAT IS A PRE-EXISTING DEFECT ON THE FALLBACK PATH, reproduced here rather
+ * than fixed: `now + 1h` is inside a 3h window by construction, so every
+ * boosted-deal proposal has ALWAYS confirmed into instantly-frozen rows. The
+ * stored-schedule path does not have it — the earliest instant a stored
+ * schedule can name is 09:00 ET tomorrow — and these two tests keep the
+ * difference visible so the fallback is fixed deliberately, not discovered
+ * again.
+ */
+describe("⚠️ the 3-hour boosted change freeze", () => {
+  it("a SCHEDULED proposal's rows are outside the freeze window", async () => {
+    const proposalId = await proposeScheduled(6, {
+      startDate: futureDate(30),
+      perDay: 3,
+    });
+
+    await route.POST(confirmReq({ proposalId }));
+
+    // The real function, against the instants the door really wrote, asked the
+    // hostile question: WOULD these be frozen if the deal were boosted?
+    for (const row of store.rows) {
+      expect(
+        boostedChangeFrozenFrom({ premiumRail: true, scheduledAt: row.scheduledAt }),
+      ).toBeNull();
+    }
+  });
+
+  it("⛔ REPRODUCES: the now+1h fallback lands INSIDE the freeze window", async () => {
+    const { proposalId } = await proposeThree();
+
+    await route.POST(confirmReq({ proposalId }));
+
+    // 1 hour < 3 hours. On a boosted deal the creator could not re-time or
+    // cancel the very first row the moment it appeared.
+    expect(
+      boostedChangeFrozenFrom({
+        premiumRail: true,
+        scheduledAt: store.rows[0].scheduledAt,
+      }),
+    ).not.toBeNull();
+
+    // ⛳ It does NOT bite today, because these rows are stamped from the
+    // campaign and this proposal carries none — which is the ONLY thing
+    // standing between the case above and a real creator.
+    expect(store.rows[0].premiumRail).toBe(false);
+    expect(
+      boostedChangeFrozenFrom({
+        premiumRail: store.rows[0].premiumRail,
+        scheduledAt: store.rows[0].scheduledAt,
+      }),
+    ).toBeNull();
   });
 });

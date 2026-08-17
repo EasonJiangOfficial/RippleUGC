@@ -70,6 +70,18 @@ export const HARNESS_PENDING_READ = {
   items: HARNESS_PROPOSAL_ITEMS,
 };
 
+/**
+ * The same proposal, carrying the schedule the agent asked for.
+ *
+ * ⛳ `startDate` IS AN `America/New_York` CALENDAR DATE, not an instant — that
+ * is the shape the store holds (see `AskProposalSchedule`), and rendering it
+ * is where a browser in another zone can silently show the day before.
+ */
+export const HARNESS_SCHEDULED_READ = {
+  ...HARNESS_PENDING_READ,
+  schedule: { startDate: "2026-09-01", perDay: 3 },
+};
+
 /** The recorded summary a second confirm is replayed from. */
 export const HARNESS_APPLIED_READ = {
   status: "applied",
@@ -124,6 +136,7 @@ export const HARNESS_STALE_MESSAGE =
 
 export const HARNESS_PROPOSAL_CASES = [
   "pending",
+  "pending-scheduled",
   "applying",
   "applied-fresh",
   "applied-replay",

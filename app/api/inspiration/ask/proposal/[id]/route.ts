@@ -62,6 +62,12 @@ export async function GET(_req: Request, { params }: Params): Promise<NextRespon
     proposalId: id,
     campaignId: lookup.proposal.campaignId,
     createdAt: lookup.proposal.createdAt,
+    // The start date and cadence the agent asked for, or null when it asked for
+    // none. Normalised at proposal time and stored, so this is exactly what
+    // `expandProposalItems` will schedule — which is the only reason the card
+    // is allowed to print a date next to a confirm button. `?? null` because a
+    // blob minted before the field existed parses back without the key.
+    schedule: lookup.proposal.schedule ?? null,
     // Served verbatim from the store. `userId` is NOT echoed — the caller is
     // the owner by construction (a foreign owner already read as "expired"),
     // so repeating it back would add an identifier and no information.

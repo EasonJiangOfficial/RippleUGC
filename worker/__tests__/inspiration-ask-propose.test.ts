@@ -157,6 +157,11 @@ vi.mock("@/lib/usage/attribution", () => ({
 const fetchMock = vi.hoisted(() => vi.fn());
 vi.stubGlobal("fetch", fetchMock);
 
+// The REAL store runs in this suite (`@/lib/inspiration/ask-proposal` is not
+// mocked), so this is the same ceiling the tool clamps against — asserted, not
+// re-typed as a literal that could drift.
+const { MAX_ASK_PROPOSAL_PER_DAY } = await import("@/lib/inspiration/ask-proposal");
+
 // ─── Fixtures ────────────────────────────────────────────────────────────────
 
 /** Three VIDEO citations, numbered exactly as the prompt prints them. */
@@ -576,16 +581,76 @@ describe("propose_planner_rows", () => {
     expect(output.note).toMatch(/no deal of theirs is called/i);
   });
 
-  it("never lets the model promise a schedule the confirm door will not honour", async () => {
-    mockToolThenAnswer({ refs: [1], startDate: "2026-09-01", perDay: 3 });
+  // ═════════════════════════════════════════════════════════════════════════
+  // THE SCHEDULE — REPORTED HONESTLY IN BOTH DIRECTIONS
+  //
+  // ⚠️ THIS BLOCK REPLACED A TEST THAT PINNED `scheduleApplied: false`
+  // UNCONDITIONALLY. That was never a property worth keeping — it WAS the gap:
+  // the tool took a start date and a per-day rate and applied neither, and the
+  // assertion existed only to stop the ANSWER promising what the button would
+  // not do. The proposal now carries the schedule and `expandProposalItems`
+  // writes it, so the property that matters is the one below — `scheduleApplied`
+  // is true exactly when the confirm door will really honour it, and the
+  // refusal branch is still pinned, immediately after.
+  //
+  // ⛳ DATES ARE COMPUTED, NEVER LITERALS. The test this replaced said
+  // "2026-09-01", which silently becomes a PAST date on 2026-09-02 and would
+  // have flipped the suite onto the other branch without anyone touching it.
+  // ═════════════════════════════════════════════════════════════════════════
+
+  /** A `YYYY-MM-DD` `n` days from now. Negative is in the past. */
+  function daysOut(n: number): string {
+    const d = new Date(Date.now() + n * 86_400_000);
+    return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}-${String(d.getUTCDate()).padStart(2, "0")}`;
+  }
+
+  it("stores a usable start date and rate, and tells the model it may say so", async () => {
+    const startDate = daysOut(7);
+    mockToolThenAnswer({ refs: [1], startDate, perDay: 3 });
     await runJob(job());
+
+    // On the BLOB — the only copy the confirm door reads.
+    expect(storedProposal().schedule).toEqual({ startDate, perDay: 3 });
+
+    const followUp = requestBody(1).input as Array<Record<string, string>>;
+    const output = JSON.parse(
+      followUp.find((i) => i.type === "function_call_output")!.output,
+    );
+    expect(output.scheduleApplied).toBe(true);
+    expect(output.schedule).toEqual({ startDate, perDay: 3 });
+    expect(output.note).toContain(startDate);
+  });
+
+  it("refuses a PAST start date, stores none, and forbids the promise", async () => {
+    mockToolThenAnswer({ refs: [1], startDate: daysOut(-1), perDay: 3 });
+    await runJob(job());
+
+    // ⛔ The rows are still proposed. Only the SCHEDULE is refused, and it is
+    // refused rather than clamped forward onto a day nobody asked for.
+    expect(storedProposal().items).toHaveLength(1);
+    expect(storedProposal().schedule).toBeNull();
 
     const followUp = requestBody(1).input as Array<Record<string, string>>;
     const output = JSON.parse(
       followUp.find((i) => i.type === "function_call_output")!.output,
     );
     expect(output.scheduleApplied).toBe(false);
-    expect(output.note).toMatch(/cannot be set here/i);
+    expect(output.schedule).toBeNull();
+    expect(output.note).toMatch(/not a future date/i);
+    expect(output.note).toMatch(/do not promise/i);
+  });
+
+  it("clamps an absurd perDay rather than refusing the whole schedule", async () => {
+    const startDate = daysOut(7);
+    mockToolThenAnswer({ refs: [1], startDate, perDay: 999 });
+    await runJob(job());
+
+    // A rate is not a promise about a named day, so it is capped, not refused —
+    // and the capped value is what is stored, shown and scheduled.
+    expect(storedProposal().schedule).toEqual({
+      startDate,
+      perDay: MAX_ASK_PROPOSAL_PER_DAY,
+    });
   });
 
   // ═════════════════════════════════════════════════════════════════════════
