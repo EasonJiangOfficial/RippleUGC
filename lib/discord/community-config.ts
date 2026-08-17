@@ -74,7 +74,15 @@ export const DISCORD_PROVISIONING_ENV_VARS = [
  * uses: No limit, and verified live on 2026-08-15: it resolves to "RippleUGC",
  * guild id 1521288715736055808, with `expires_at: null`.
  */
-export const DEFAULT_DISCORD_COMMUNITY_INVITE_URL = "https://discord.gg/yPn8EYmjAu";
+// ⚠️ THIS CONSTANT HAS NOW ROTTED TWICE. It is a FALLBACK, never the source of
+// truth — set `DISCORD_COMMUNITY_INVITE_URL` in the environment instead, which
+// rotates without a deploy.
+//   · `KCC4QztBh` died first (Discord code 50270, "Invite is expired").
+//   · `yPn8EYmjAu` was revoked by the owner on 2026-08-16.
+// Both are pinned as dead in `__tests__/health.test.ts` so neither can come
+// back. When this one dies, add it there too rather than only swapping it here.
+// Verified live 2026-08-16: guild `RippleUGC` (1521288715736055808), never expires.
+export const DEFAULT_DISCORD_COMMUNITY_INVITE_URL = "https://discord.gg/WvJnGbxJ6p";
 
 export interface DiscordMembershipConfig {
   readonly botToken: string;

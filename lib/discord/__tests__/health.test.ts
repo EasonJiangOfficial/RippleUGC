@@ -750,14 +750,22 @@ describe("parseDiscordInviteCode", () => {
     expect(parseDiscordInviteCode(DEFAULT_DISCORD_COMMUNITY_INVITE_URL)).toBeTruthy();
   });
 
-  it("the built-in default is NOT the known-dead KCC4QztBh invite", () => {
-    // 2026-08-15: Discord answered that code with 50270 "Invite is expired",
-    // and it was the fallback in every environment, so every new creator was
-    // sent to a dead link on a MANDATORY onboarding step.
-    expect(parseDiscordInviteCode(DEFAULT_DISCORD_COMMUNITY_INVITE_URL)).not.toBe(
-      "KCC4QztBh",
-    );
-    expect(DEFAULT_DISCORD_COMMUNITY_INVITE_URL).not.toContain("KCC4QztBh");
+  it("the built-in default is none of the known-dead invites", () => {
+    // Every code here was once the fallback and is now dead. The default sits on
+    // a MANDATORY onboarding step, so reverting to any of them sends every new
+    // creator to a dead link — which has already happened twice.
+    //
+    //   KCC4QztBh  2026-08-15 — Discord answered 50270 "Invite is expired".
+    //   yPn8EYmjAu 2026-08-16 — revoked by the owner after minting a new invite.
+    //
+    // ⚠️ When the current default dies, ADD IT HERE. Swapping the constant
+    // without pinning the corpse is how the same link came back the first time.
+    const DEAD_INVITE_CODES = ["KCC4QztBh", "yPn8EYmjAu"] as const;
+    const code = parseDiscordInviteCode(DEFAULT_DISCORD_COMMUNITY_INVITE_URL);
+    for (const dead of DEAD_INVITE_CODES) {
+      expect(code).not.toBe(dead);
+      expect(DEFAULT_DISCORD_COMMUNITY_INVITE_URL).not.toContain(dead);
+    }
   });
 });
 
@@ -776,7 +784,13 @@ describe("the community invite check", () => {
     await runDiscordHealthChecks();
 
     const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit | undefined];
-    expect(url).toContain("/invites/yPn8EYmjAu");
+    // Derived, never a literal: this asserted the invite code by hand and broke
+    // the day the default was rotated (2026-08-16) — a test failing for a reason
+    // that has nothing to do with what it checks. What matters here is that the
+    // request is UNAUTHENTICATED, not which invite it happens to read.
+    expect(url).toContain(
+      `/invites/${parseDiscordInviteCode(DEFAULT_DISCORD_COMMUNITY_INVITE_URL)}`,
+    );
     expect(url).toContain("with_counts=true");
     expect(init?.method).toBe("GET");
     expect(JSON.stringify(init?.headers ?? {})).not.toContain(BOT_TOKEN);
