@@ -161,7 +161,11 @@ const SPINNER_RENDER_ALLOWLIST = [
     "components/community/OpportunityApplicationsPanel.tsx",
     "components/creator/ConnectPayoutsCard.tsx",
     "components/creator/PayoutInfoCard.tsx",
-    "components/help/HelpChat.tsx",
+    // components/help/HelpChat.tsx was DELETED (2026-08-16), not migrated: the
+    // help bot and the research bot merged into one Ripple agent, and the help
+    // stream now lives in AskPanel's `submitHelp`. The entry is removed rather
+    // than left behind because this allowlist is staleness-checked below, and a
+    // path that no longer exists on disk should fail that check.
     "components/inspiration/AddToPlannerSlideout.tsx",
     "components/marketplace/InboxClient.tsx",
     "components/marketplace/ProfileEditor.tsx",

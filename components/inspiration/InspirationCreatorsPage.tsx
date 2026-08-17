@@ -12,6 +12,10 @@ import { TrendingFormatsSection } from "./TrendingFormatsSection";
 import { TrendingNowSection } from "./TrendingNowSection";
 import { AskPanel } from "./AskPanel";
 import { NicheFilterChips, type NicheOption } from "./NicheFilterChips";
+import {
+  rippleAgentAccess,
+  type RippleAgentAccess,
+} from "@/lib/agent/ripple-agent-route";
 
 /**
  * ⚠️ THERE IS NO `isMax` HERE ANY MORE (2026-08).
@@ -41,6 +45,19 @@ import { NicheFilterChips, type NicheOption } from "./NicheFilterChips";
 interface PlanState {
   isPro: boolean;
   loaded: boolean;
+  /**
+   * Which Ripple agent this creator gets. `isPro` above is the LIBRARY gate
+   * (software features, LITE included) and stays exactly as it was; this is
+   * the AGENT tier, and the two genuinely differ for a paying LITE
+   * subscriber — who sees the whole library and a limited agent inside it.
+   *
+   * Derived from the SAME `/api/user/plan` payload this component already
+   * fetches, through `rippleAgentAccess`, so the page never re-derives an
+   * entitlement the server already computed (`proFeaturesAvailable` is
+   * `isProTierFeatureEligible`, `softwareFeaturesAvailable` is
+   * `isSoftwareFeatureEligible`).
+   */
+  access: RippleAgentAccess;
 }
 
 interface NicheApiItem {
@@ -62,7 +79,11 @@ interface NicheApiItem {
  * Free users see a greyed preview with an upgrade CTA (never hidden).
  */
 export function InspirationCreatorsPage() {
-  const [plan, setPlan] = useState<PlanState>({ isPro: false, loaded: false });
+  const [plan, setPlan] = useState<PlanState>({
+    isPro: false,
+    loaded: false,
+    access: "help",
+  });
   // Full niche taxonomy from the API (with per-section counts).
   const [niches, setNiches] = useState<NicheApiItem[]>([]);
   // Shared niche selection — drives all three discovery sections at once.
@@ -89,10 +110,14 @@ export function InspirationCreatorsPage() {
       .then((data) => {
         if (cancelled) return;
         const hasAccess = Boolean(data?.softwareFeaturesAvailable);
-        setPlan({ isPro: hasAccess, loaded: true });
+        setPlan({
+          isPro: hasAccess,
+          loaded: true,
+          access: rippleAgentAccess(data ?? {}),
+        });
       })
       .catch(() => {
-        if (!cancelled) setPlan({ isPro: false, loaded: true });
+        if (!cancelled) setPlan({ isPro: false, loaded: true, access: "help" });
       });
     return () => {
       cancelled = true;
@@ -175,6 +200,7 @@ export function InspirationCreatorsPage() {
 
       {plan.isPro ? (
         <ProContent
+          access={plan.access}
           nicheChips={nicheChips}
           nicheNames={nicheNames}
           selectedNiche={selectedNiche}
@@ -189,6 +215,7 @@ export function InspirationCreatorsPage() {
 }
 
 interface ProContentProps {
+  access: RippleAgentAccess;
   nicheChips: NicheOption[];
   nicheNames: Record<string, string>;
   selectedNiche: string | null;
@@ -198,6 +225,7 @@ interface ProContentProps {
 
 /** The full Pro experience — hero console, shared niche bar, discovery feed. */
 function ProContent({
+  access,
   nicheChips,
   nicheNames,
   selectedNiche,
@@ -211,7 +239,7 @@ function ProContent({
           The `isMax ? <AskPanel/> : <ResearchAgentMaxGate/>` fork that used to
           live here — and the locked plate it rendered — are gone; see the
           PlanState docblock at the top of this file. */}
-      <AskPanel />
+      <AskPanel access={access} />
 
       {/* Discovery zone — one shared niche bar scopes every section below. */}
       <div className="space-y-10">

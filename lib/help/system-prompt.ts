@@ -26,7 +26,9 @@ RippleUGC is a social media auto-posting platform for UGC creators. It lets you 
 
 **Finances** (/finances) — Track earnings across all campaigns. See per-video view counts, base pay, view bonuses, and total earnings, set date ranges, and drill into a single video.
 
-**Inspiration** (/inspiration) — Research content: track competitor creators, browse popular creators by niche, study trending video formats, and ask the AI research agent questions about what's working. Pro/Max only (the research agent included — it is no longer Max-only); Free users see a greyed preview with an upgrade CTA.
+**Inspiration** (/inspiration) — Research content: track competitor creators, browse popular creators by niche, study trending video formats, and ask the Ripple agent what's working. Lite, Pro and Max all get the inspiration library and the agent inside it; Free users see a greyed preview with an upgrade CTA.
+
+**The Ripple agent** (the blue Ripple icon, bottom right of every page) — One agent for two kinds of question, and you never pick a mode. Product questions ("how do I connect TikTok?") are answered straight away. Research questions ("what's working in my niche?") search the trend library and come back with real videos and sources, which takes a few minutes. What each plan gets: the help side answers on EVERY plan, including Free and during the trial. Lite adds research over the inspiration library with cited results, with a shorter result list. Pro and Max add full video scripts, transcripts of links you paste, and letting the agent act on what it finds. Adding rows to the planner automatically is not built yet.
 
 **Portfolio Maker** (/portfolio-maker) — Generate a bespoke AI-built portfolio website for your creator brand. Included FREE on every plan (and for signed-out visitors) — there is no charge and no subscription for it, ever. It goes live at yourname.rippleugc.com and stays online permanently.
 

@@ -9,6 +9,7 @@ const {
   trendAskQueryFindManyMock,
   campaignFindManyMock,
   nicheFindUniqueMock,
+  userFindUniqueMock,
   MissingOpenAIKeyError,
 } = vi.hoisted(() => {
   class MissingOpenAIKeyError extends Error {
@@ -25,6 +26,7 @@ const {
     trendAskQueryFindManyMock: vi.fn(),
     campaignFindManyMock: vi.fn(),
     nicheFindUniqueMock: vi.fn(),
+    userFindUniqueMock: vi.fn(),
     MissingOpenAIKeyError,
   };
 });
@@ -46,11 +48,19 @@ vi.mock("@/lib/prisma", () => ({
     // can scope retrieval to the creators actually attached to that campaign.
     campaign: { findMany: campaignFindManyMock },
     niche: { findUnique: nicheFindUniqueMock },
+    // 2026-08-16: the route re-reads the caller's entitlement columns to
+    // decide FULL vs LIMITED agent depth. Admission is still
+    // requireSoftwareFeatureUser (LITE included) — this only chooses how deep
+    // the retrieval goes and whether pasted links are transcribed.
+    user: { findUnique: userFindUniqueMock },
   },
 }));
 vi.mock("@/lib/queue", () => ({
   inspirationAskQueue: { add: askQueueAddMock },
 }));
+// Only retrieval is stubbed. `capAskContext` deliberately lives in the PURE
+// lib/agent/ripple-agent-route module instead of here, so the LIMITED-tier
+// tests below exercise the real cap rather than a stub of it.
 vi.mock("@/lib/inspiration/ask", () => ({
   retrieveAskContext: retrieveAskContextMock,
 }));
@@ -97,6 +107,15 @@ beforeEach(() => {
   // Default: the caller has no campaigns, so no campaign scope is resolved.
   campaignFindManyMock.mockResolvedValue([]);
   nicheFindUniqueMock.mockResolvedValue(null);
+  // Default: a genuinely paying PRO subscriber, i.e. the FULL agent. Every
+  // pre-existing assertion in this file describes the full-depth behaviour, so
+  // this default keeps them describing the same thing.
+  userFindUniqueMock.mockResolvedValue({
+    plan: "PRO",
+    trialEndsAt: null,
+    stripeSubscriptionId: "sub_live",
+    trialDecisionMade: true,
+  });
 });
 
 describe("GET /api/inspiration/ask", () => {
@@ -276,6 +295,154 @@ describe("POST /api/inspiration/ask", () => {
     // undefined, not false — keeps the BullMQ payload byte-identical to
     // before this feature in the non-empty-corpus case.
     expect(jobData.corpusEmpty).toBeUndefined();
+  });
+
+  /**
+   * ═══ LITE CAN LOOK. PRO/MAX CAN ACT. ═══════════════════════════════════════
+   * Owner, 2026-08-16: the full Ripple agent is PRO/MAX; LITE keeps the
+   * inspiration library and a LIMITED agent. Admission is unchanged
+   * (`requireSoftwareFeatureUser` still admits LITE — a LITE creator is not
+   * refused), so the whole tier difference lives in these two behaviours, and
+   * they are the part with revenue attached.
+   */
+  describe("agent tier: LIMITED (a paying LITE subscriber)", () => {
+    /** A genuinely paying LITE row: real subscription, no trial funding. */
+    const LITE_USER = {
+      plan: "LITE",
+      trialEndsAt: null,
+      stripeSubscriptionId: "sub_live",
+      trialDecisionMade: true,
+    };
+
+    it("still ADMITS a LITE caller — the limit is depth, not access", async () => {
+      requireProUserMock.mockResolvedValue({ userId: "u1", error: null });
+      userFindUniqueMock.mockResolvedValue(LITE_USER);
+      retrieveAskContextMock.mockResolvedValue({
+        citations: [citation],
+        videoBlocks: ["[1] ..."],
+      });
+      trendAskQueryCreateMock.mockResolvedValue({ id: "q-lite", status: "pending" });
+
+      const res = await POST(makeReq({ question: "What hooks are working?" }));
+      expect(res.status).toBe(200);
+      expect(askQueueAddMock).toHaveBeenCalledTimes(1);
+    });
+
+    it("caps the retrieved citations, and the cap reaches BOTH the job and the response", async () => {
+      requireProUserMock.mockResolvedValue({ userId: "u1", error: null });
+      userFindUniqueMock.mockResolvedValue(LITE_USER);
+      const many = Array.from({ length: 9 }, (_, i) => ({
+        ...citation,
+        index: i + 1,
+        videoId: `v${i}`,
+      }));
+      retrieveAskContextMock.mockResolvedValue({
+        citations: many,
+        videoBlocks: many.map((_, i) => `[${i + 1}] block`),
+        contextBlocks: many.map((_, i) => `[${i + 1}] block`),
+      });
+      trendAskQueryCreateMock.mockResolvedValue({ id: "q-lite2", status: "pending" });
+
+      const res = await POST(makeReq({ question: "What hooks are working?" }));
+      const body = await res.json();
+
+      // The response feeds the client's Sources rail and the persisted
+      // citations column, so a cap that only reached the prompt would leave a
+      // LITE creator looking at nine source cards under a three-source answer.
+      expect(body.citations).toHaveLength(3);
+      const [, jobData] = askQueueAddMock.mock.calls[0];
+      expect(jobData.context.videoBlocks).toHaveLength(3);
+      // And the row that gets persisted carries the capped set too.
+      expect(trendAskQueryCreateMock.mock.calls[0][0].data.citations).toHaveLength(3);
+    });
+
+    it("does NOT cap a full-agent (PRO) caller", async () => {
+      requireProUserMock.mockResolvedValue({ userId: "u1", error: null });
+      // beforeEach already seeds a paying PRO row.
+      const many = Array.from({ length: 9 }, (_, i) => ({
+        ...citation,
+        index: i + 1,
+        videoId: `v${i}`,
+      }));
+      retrieveAskContextMock.mockResolvedValue({
+        citations: many,
+        videoBlocks: many.map((_, i) => `[${i + 1}] block`),
+        contextBlocks: many.map((_, i) => `[${i + 1}] block`),
+      });
+      trendAskQueryCreateMock.mockResolvedValue({ id: "q-pro", status: "pending" });
+
+      const res = await POST(makeReq({ question: "What hooks are working?" }));
+      const body = await res.json();
+      expect(body.citations).toHaveLength(9);
+    });
+
+    it("drops pasted video links, so no transcript is ever retrieved for LITE", async () => {
+      // Pasting a link is the ONLY way a transcript enters an answer in this
+      // product (corpus video blocks carry hook + caption, never a transcript
+      // — see formatVideoBlock). So "no script retrieval below the full agent"
+      // is exactly this, and it is also the expensive half: dropping the links
+      // is what stops the worker's yt-dlp fetch and ASR spend.
+      requireProUserMock.mockResolvedValue({ userId: "u1", error: null });
+      userFindUniqueMock.mockResolvedValue(LITE_USER);
+      retrieveAskContextMock.mockResolvedValue({ citations: [], videoBlocks: [] });
+      trendAskQueryCreateMock.mockResolvedValue({ id: "q-lite3", status: "pending" });
+
+      const res = await POST(
+        makeReq({
+          question:
+            "What do you think of https://www.tiktok.com/@user/video/7123456789012345678 ?",
+        }),
+      );
+
+      expect(res.status).toBe(200);
+      const [, jobData] = askQueueAddMock.mock.calls[0];
+      // Dropped, not refused: the question is still answered from the corpus.
+      expect(jobData.videoUrls).toBeUndefined();
+      expect(jobData.excessVideoLinkCount).toBeUndefined();
+    });
+
+    it("a TRIAL-funded account is treated as NOT full, even though effectivePlan says MAX", async () => {
+      // effectivePlan resolves an active, undecided trial to "MAX". The trial's
+      // entitlement is auto-posting / auto-warmup / auto-editing over five
+      // videos (owner, 2026-08-14), and the research agent is not among them —
+      // isProTierFeatureEligible is the predicate that closes that gap, and
+      // this asserts the route reads it rather than the plan name.
+      requireProUserMock.mockResolvedValue({ userId: "u1", error: null });
+      userFindUniqueMock.mockResolvedValue({
+        plan: "MAX",
+        trialEndsAt: new Date("2026-08-20T00:00:00Z"),
+        stripeSubscriptionId: null,
+        trialDecisionMade: false,
+      });
+      retrieveAskContextMock.mockResolvedValue({ citations: [], videoBlocks: [] });
+      trendAskQueryCreateMock.mockResolvedValue({ id: "q-trial", status: "pending" });
+
+      await POST(
+        makeReq({
+          question:
+            "What do you think of https://www.tiktok.com/@user/video/7123456789012345678 ?",
+        }),
+      );
+      const [, jobData] = askQueueAddMock.mock.calls[0];
+      expect(jobData.videoUrls).toBeUndefined();
+    });
+
+    it("fails CLOSED when the entitlement row cannot be read", async () => {
+      // A missing row must not silently grant the full agent.
+      requireProUserMock.mockResolvedValue({ userId: "u1", error: null });
+      userFindUniqueMock.mockResolvedValue(null);
+      retrieveAskContextMock.mockResolvedValue({ citations: [], videoBlocks: [] });
+      trendAskQueryCreateMock.mockResolvedValue({ id: "q-null", status: "pending" });
+
+      await POST(
+        makeReq({
+          question:
+            "What do you think of https://www.tiktok.com/@user/video/7123456789012345678 ?",
+        }),
+      );
+      const [, jobData] = askQueueAddMock.mock.calls[0];
+      expect(jobData.videoUrls).toBeUndefined();
+    });
   });
 
   describe("user-provided video links (owner: not limited to the corpus)", () => {
