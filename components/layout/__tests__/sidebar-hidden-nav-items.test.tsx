@@ -312,7 +312,12 @@ describe("Sidebar · Team members toggles hide staff chrome for staff only", () 
     expect(screen.getByRole("link", { name: /dashboard/i })).toBeTruthy();
   });
 
-  it("coach-only staff lose Roadmap when showMemberDashboardRoadmap is off", async () => {
+  // INVERTED (was "coach-only staff lose Roadmap when
+  // showMemberDashboardRoadmap is off"). That column is CREATOR-facing - the
+  // Creators tab wrote it until #1331 re-pointed the toggle to
+  // `roadmapEnabled` with no migration - so reading it here took Roadmap away
+  // from exactly the audience the customer did not choose.
+  it("coach-only staff KEEP Roadmap on the legacy showMemberDashboardRoadmap column", async () => {
     stubCoachSession("COMMUNITY");
     stubFetch({
       settings: { showMemberDashboardRoadmap: false, hiddenNavItems: [] },
@@ -320,9 +325,32 @@ describe("Sidebar · Team members toggles hide staff chrome for staff only", () 
     render(<SidebarContent />);
 
     await waitFor(() =>
+      expect(screen.getByRole("link", { name: /roadmap/i })).toBeTruthy(),
+    );
+    expect(screen.getByRole("link", { name: /dashboard/i })).toBeTruthy();
+  });
+
+  it("coach-only staff lose Roadmap on their OWN staff:<role>:roadmap key", async () => {
+    stubCoachSession("COMMUNITY");
+    stubFetch({
+      settings: { hiddenNavItems: ["staff:manager:roadmap"] },
+    });
+    render(<SidebarContent />);
+
+    await waitFor(() =>
       expect(screen.queryByRole("link", { name: /roadmap/i })).toBeNull(),
     );
     expect(screen.getByRole("link", { name: /dashboard/i })).toBeTruthy();
+  });
+
+  it("a VA's key never hides a MANAGER's Roadmap", async () => {
+    stubCoachSession("COMMUNITY");
+    stubFetch({ settings: { hiddenNavItems: ["staff:va:roadmap"] } });
+    render(<SidebarContent />);
+
+    await waitFor(() =>
+      expect(screen.getByRole("link", { name: /roadmap/i })).toBeTruthy(),
+    );
   });
 
   it("leader keeps Roadmap when showMemberDashboardRoadmap is off", async () => {

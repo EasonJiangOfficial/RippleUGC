@@ -28,7 +28,11 @@ import { Button } from "@/components/ui/Button";
 import { Toggle } from "@/components/ui/Toggle";
 import { useToast } from "@/lib/toast-context";
 import { safeJson } from "@/lib/safe-json";
-import { OwnerOnlyBadge, OWNER_ONLY_TITLE } from "@/components/settings/OwnerOnlyBadge";
+import {
+  OwnerOnlyBadge,
+  OWNER_ONLY_TITLE,
+  SAVE_BLOCKED_UNTIL_LOADED_TITLE,
+} from "@/components/settings/OwnerOnlyBadge";
 import { LayoutDashboard, Save } from "lucide-react";
 import { cn } from "@/lib/utils";
 import {
@@ -41,7 +45,6 @@ import {
   hiddenCardsForRole,
   hiddenNavForRole,
   staffNavbarItemsFor,
-  staffNavKey,
   type StaffVisibilityRole,
 } from "@/lib/org/staff-role-visibility";
 
@@ -104,6 +107,16 @@ export function MemberDashboardVisibilityCard({
   const [cardsByRole, setCardsByRole] =
     useState<Record<StaffVisibilityRole, Set<string>>>(emptyRoleSets);
   const [isSaving, setIsSaving] = useState(false);
+  /**
+   * The state defaults above are EMPTY/ON — placeholders, not data. This card
+   * OWNS every `staff:<role>:*` key on `hiddenNavItems`, so a Save before (or
+   * after a failed) load would PATCH an empty array and destroy the whole
+   * per-role visibility set. Save stays locked until the GET resolves
+   * SUCCESSFULLY; a failed load is surfaced and stays locked.
+   */
+  const [loadState, setLoadState] = useState<"loading" | "ready" | "error">(
+    "loading",
+  );
 
   const hydrateStaff = (raw: MemberDashboardVisibilityShape) => {
     const hidden = normalizeHiddenNav(raw.hiddenNavItems);
@@ -111,14 +124,14 @@ export function MemberDashboardVisibilityCard({
     const nextNav = emptyRoleSets();
     const nextCards = emptyRoleSets();
     for (const role of STAFF_VISIBILITY_ROLES) {
+      // Per-role nav comes ONLY from the staff-prefixed keys this tab writes.
+      // It deliberately does NOT seed from `showMemberDashboardRoadmap`: that
+      // column was written by the CREATORS tab before #1331 re-pointed the
+      // toggle to `roadmapEnabled`, so seeding from it applied a creator-
+      // audience choice to managers, editors and VAs — and the next Save then
+      // froze that wrong audience into real staff keys.
       nextNav[role] = hiddenNavForRole(hidden, role);
       nextCards[role] = hiddenCardsForRole(hidden, role);
-      if (
-        raw.showMemberDashboardRoadmap === false &&
-        !hidden.includes(staffNavKey(role, "roadmap"))
-      ) {
-        nextNav[role].add("roadmap");
-      }
       if (
         raw.showMemberCommunityAnalytics === false &&
         nextCards[role].size === 0
@@ -132,18 +145,25 @@ export function MemberDashboardVisibilityCard({
 
   useEffect(() => {
     let cancelled = false;
+    setLoadState("loading");
     fetch(endpoint)
       .then((r) => (r.ok ? safeJson<MemberDashboardVisibilityShape>(r) : null))
       .then((raw) => {
-        if (cancelled || !raw) return;
+        if (cancelled) return;
+        // A non-ok response and an unparseable body are both FAILURES here.
+        if (!raw) {
+          setLoadState("error");
+          return;
+        }
         setShowRoadmap(raw.showMemberDashboardRoadmap ?? true);
         setShowTodos(raw.showMemberDashboardTodos ?? true);
         setShowAnalytics(raw.showMemberCommunityAnalytics ?? true);
         setAlertsEnabled(raw.alertsEnabled ?? true);
         hydrateStaff(raw);
+        setLoadState("ready");
       })
       .catch(() => {
-        /* leave defaults; the parent surfaces load errors for its own fields */
+        if (!cancelled) setLoadState("error");
       });
     return () => {
       cancelled = true;
@@ -151,7 +171,8 @@ export function MemberDashboardVisibilityCard({
   }, [endpoint]);
 
   const handleSave = async () => {
-    if (disabled) return; // defense in depth — the Save button is also disabled below.
+    // defense in depth — the Save button is also disabled below.
+    if (disabled || loadState !== "ready") return;
     setIsSaving(true);
     try {
       const res = await fetch(endpoint, {
@@ -219,8 +240,20 @@ export function MemberDashboardVisibilityCard({
   const roleNav = navByRole[pickedRole];
   const roleCards = cardsByRole[pickedRole];
 
+  const loadErrorNote = loadState === "error" && (
+    <p
+      data-testid="settings-load-error"
+      role="alert"
+      className="rounded-lg border border-red-500/40 bg-red-500/10 px-3 py-2 text-xs text-red-600 dark:text-red-400"
+    >
+      We could not load these settings, so saving is off — a save now would
+      overwrite what is stored. Reload the page to try again.
+    </p>
+  );
+
   const body = (
       <div className="space-y-4">
+        {loadErrorNote}
         <p
           data-testid="staff-owner-ungated-note"
           className="text-xs text-themed-dim"
@@ -369,8 +402,14 @@ export function MemberDashboardVisibilityCard({
             size="sm"
             onClick={handleSave}
             isLoading={isSaving}
-            disabled={disabled}
-            title={disabled ? OWNER_ONLY_TITLE : undefined}
+            disabled={disabled || loadState !== "ready"}
+            title={
+              disabled
+                ? OWNER_ONLY_TITLE
+                : loadState !== "ready"
+                  ? SAVE_BLOCKED_UNTIL_LOADED_TITLE
+                  : undefined
+            }
             data-testid="audience-members-save"
           >
             <Save className="h-4 w-4 mr-1.5" />
@@ -390,6 +429,7 @@ export function MemberDashboardVisibilityCard({
         {disabled && <OwnerOnlyBadge className="ml-auto" />}
       </div>
       <div className="space-y-3">
+        {loadErrorNote}
         <div
           data-testid="settings-toggle-grid"
           className="grid grid-cols-1 gap-2"
@@ -431,8 +471,14 @@ export function MemberDashboardVisibilityCard({
             size="sm"
             onClick={handleSave}
             isLoading={isSaving}
-            disabled={disabled}
-            title={disabled ? OWNER_ONLY_TITLE : undefined}
+            disabled={disabled || loadState !== "ready"}
+            title={
+              disabled
+                ? OWNER_ONLY_TITLE
+                : loadState !== "ready"
+                  ? SAVE_BLOCKED_UNTIL_LOADED_TITLE
+                  : undefined
+            }
           >
             <Save className="h-4 w-4 mr-1.5" />
             Save

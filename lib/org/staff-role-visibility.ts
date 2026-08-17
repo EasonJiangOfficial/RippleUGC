@@ -180,27 +180,31 @@ export function staffNavHiddenForRole(
   return hiddenNavForRole(hidden, role).has(key);
 }
 
-export function hasStaffRoadmapPrefixes(
-  hiddenNavItems: readonly string[] | null | undefined,
-): boolean {
-  const hidden = Array.isArray(hiddenNavItems) ? hiddenNavItems : [];
-  return STAFF_VISIBILITY_ROLES.some((role) =>
-    hidden.includes(staffNavKey(role, "roadmap")),
-  );
-}
-
+/**
+ * Hide the org Roadmap for a staff seat.
+ *
+ * Reads ONLY the `staff:<role>:roadmap` keys the Team members tab writes.
+ *
+ * It used to fall back to `User.showMemberDashboardRoadmap` when no prefixed
+ * key existed. That column is CREATOR-facing: before #1331 the CREATORS tab of
+ * "What people see" wrote it (see `4c56aa55^:130-131`), and #1331 re-pointed
+ * that toggle to `roadmapEnabled` with no migration. So every stored `false`
+ * means "hide Roadmap from CREATORS" — reading it here applied that choice to
+ * managers, editors and VAs instead, the exact opposite audience. The column
+ * keeps its creator meaning in lib/creator/dashboard-block-visibility.ts and
+ * lib/community/member-access.ts; the STAFF decision no longer consults it.
+ *
+ * Fails OPEN: a seat with no explicit Team-members choice keeps Roadmap.
+ */
 export function staffRoadmapHiddenForRole(
   hiddenNavItems: readonly string[] | null | undefined,
-  showMemberDashboardRoadmap: boolean | null | undefined,
   role: StaffVisibilityRole | "owner" | null,
 ): boolean {
-  if (role === "owner") return false;
+  if (!role || role === "owner") return false;
   const hidden = Array.isArray(hiddenNavItems) ? hiddenNavItems : [];
-  if (hasStaffRoadmapPrefixes(hidden)) {
-    if (!role) return false;
-    return hiddenNavForRole(hidden, role).has("roadmap");
-  }
-  return showMemberDashboardRoadmap === false;
+  // `hiddenNavForRole`'s legacy fallback only covers team/editors/vas, so an
+  // unprefixed key can never resurrect the old cross-audience behaviour here.
+  return hiddenNavForRole(hidden, role).has("roadmap");
 }
 
 export function applyStaffDashboardCardHides(
