@@ -141,7 +141,7 @@ export function JoinDiscordCard() {
           type="button"
           onClick={dismiss}
           aria-label="Dismiss Join Discord"
-          className="absolute right-1.5 top-1.5 z-20 flex h-6 w-6 items-center justify-center rounded-full text-[var(--accent-fill-label)]/60 transition-colors hover:text-[var(--accent-fill-label)] focus:outline-none focus:ring-2 focus:ring-white/70 focus-visible:ring-2"
+          className="absolute right-1.5 top-1.5 z-20 flex h-6 w-6 items-center justify-center rounded-full text-[var(--accent-fill-label)]/60 transition-colors hover:text-[var(--accent-fill-label)] focus:outline-none focus:ring-2 focus:ring-[color-mix(in_srgb,var(--accent-fill-label)_70%,transparent)] focus-visible:ring-2"
         >
           <X className="h-3.5 w-3.5" aria-hidden="true" />
         </button>

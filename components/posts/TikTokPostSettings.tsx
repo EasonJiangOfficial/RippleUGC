@@ -376,7 +376,7 @@ export function TikTokPostSettings({
               update({ privacyLevel: next });
             }
           }} disabled={!hasPrivacyOptions}>
-          <SelectTrigger className="w-full bg-transparent border border-themed rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-blue-500" id={!hasPrivacyOptions || undefined}>
+          <SelectTrigger className="w-full bg-transparent border border-themed rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-[var(--link)]" id={!hasPrivacyOptions || undefined}>
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
@@ -585,7 +585,7 @@ export function TikTokPostSettings({
               </div>
             </label>
             {labelNotice && (
-              <div className="text-xs text-[var(--link)] bg-[color-mix(in_srgb,var(--link)_5%,transparent)] border border-blue-500/40 rounded-lg p-2">
+              <div className="text-xs text-[var(--link)] bg-[color-mix(in_srgb,var(--link)_5%,transparent)] border border-[color-mix(in_srgb,var(--link)_40%,transparent)] rounded-lg p-2">
                 {labelNotice}
               </div>
             )}

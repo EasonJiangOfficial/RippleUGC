@@ -459,7 +459,7 @@ function NichesView({
           onChange={(e) => setNewName(e.target.value)}
           onKeyDown={(e) => e.key === "Enter" && addNiche()}
           placeholder="New niche name (e.g. Fitness)"
-          className="flex-1 surface-secondary border border-themed rounded-lg px-3 py-2 text-sm text-themed focus:outline-none focus:ring-2 focus:ring-blue-600/50"
+          className="flex-1 surface-secondary border border-themed rounded-lg px-3 py-2 text-sm text-themed focus:outline-none focus:ring-2 focus:ring-[var(--focus)]/50"
         />
         <button
           onClick={addNiche}
@@ -494,7 +494,7 @@ function NichesView({
                     value={editName}
                     onChange={(e) => setEditName(e.target.value)}
                     onKeyDown={(e) => e.key === "Enter" && renameNiche(n.id)}
-                    className="flex-1 surface-secondary border border-themed rounded-lg px-2 py-1 text-sm text-themed focus:outline-none focus:ring-2 focus:ring-blue-600/50"
+                    className="flex-1 surface-secondary border border-themed rounded-lg px-2 py-1 text-sm text-themed focus:outline-none focus:ring-2 focus:ring-[var(--focus)]/50"
                     autoFocus
                   />
                   <button
@@ -1090,7 +1090,7 @@ function PopularCreatorsView({ niches }: { niches: Niche[] }) {
             onChange={(e) => setAddInput(e.target.value)}
             onKeyDown={(e) => e.key === "Enter" && !adding && addCreator()}
             placeholder="Paste a profile URL or type @handle (e.g. https://instagram.com/babblershii or @khaby.lame)"
-            className="flex-1 min-w-[12rem] surface-secondary border border-themed rounded-lg px-3 py-2 text-sm text-themed focus:outline-none focus:ring-2 focus:ring-blue-600/50"
+            className="flex-1 min-w-[12rem] surface-secondary border border-themed rounded-lg px-3 py-2 text-sm text-themed focus:outline-none focus:ring-2 focus:ring-[var(--focus)]/50"
             disabled={adding}
           />
           <Select
@@ -1145,7 +1145,7 @@ function PopularCreatorsView({ niches }: { niches: Niche[] }) {
           onChange={(e) => setSearch(e.target.value)}
           onKeyDown={(e) => e.key === "Enter" && load(search.trim())}
           placeholder="Search existing creators by username…"
-          className="flex-1 surface-secondary border border-themed rounded-lg px-3 py-2 text-sm text-themed focus:outline-none focus:ring-2 focus:ring-blue-600/50"
+          className="flex-1 surface-secondary border border-themed rounded-lg px-3 py-2 text-sm text-themed focus:outline-none focus:ring-2 focus:ring-[var(--focus)]/50"
         />
         <button
           onClick={() => load(search.trim())}
@@ -1348,8 +1348,8 @@ function PopularCreatorsView({ niches }: { niches: Niche[] }) {
                     const { value, derived } = campaignSelectState(c, campaigns);
                     return (
                       <Select value={value || "__empty__"} onValueChange={(v) => assignToCampaign(c, v)} disabled={busyId === c.id || !c.isPopular}>
-                        <SelectTrigger className={`surface-secondary border rounded-lg px-2 py-1.5 text-xs text-themed disabled:opacity-40 focus:outline-none focus:ring-2 focus:ring-blue-600/50 ${
-                          derived ? "border-blue-500/40" : "border-themed"
+                        <SelectTrigger className={`surface-secondary border rounded-lg px-2 py-1.5 text-xs text-themed disabled:opacity-40 focus:outline-none focus:ring-2 focus:ring-[var(--focus)]/50 ${
+                          derived ? "border-[color-mix(in_srgb,var(--link)_40%,transparent)]" : "border-themed"
                         }`} id={True}>
                           <SelectValue />
                         </SelectTrigger>
@@ -1366,9 +1366,9 @@ function PopularCreatorsView({ niches }: { niches: Niche[] }) {
                     );
                   })()}
                 <Select value={(c.popularNicheId) || "__empty__"} onValueChange={(v) => setNiche(c, v || null)} disabled={busyId === c.id || !c.isPopular}>
-                  <SelectTrigger className={`surface-secondary border rounded-lg px-2 py-1.5 text-xs text-themed disabled:opacity-40 focus:outline-none focus:ring-2 focus:ring-blue-600/50 ${
+                  <SelectTrigger className={`surface-secondary border rounded-lg px-2 py-1.5 text-xs text-themed disabled:opacity-40 focus:outline-none focus:ring-2 focus:ring-[var(--focus)]/50 ${
                     !c.popularNicheId && c.derivedNicheId
-                      ? "border-blue-500/40"
+                      ? "border-[color-mix(in_srgb,var(--link)_40%,transparent)]"
                       : "border-themed"
                   }`} id={True}>
                     <SelectValue />
@@ -1426,7 +1426,7 @@ function PopularCreatorsView({ niches }: { niches: Niche[] }) {
                   <button
                     onClick={() => setOverride(c, "PROMOTE")}
                     disabled={busyId === c.id}
-                    className="flex items-center gap-1 rounded-lg border border-emerald-500/40 bg-[color-mix(in_srgb,var(--color-success)_10%,transparent)] px-2.5 py-1 text-xs font-semibold text-[var(--color-success)] hover:bg-[color-mix(in_srgb,var(--color-success)_20%,transparent)] disabled:opacity-40"
+                    className="flex items-center gap-1 rounded-lg border border-[var(--color-success)]/40 bg-[color-mix(in_srgb,var(--color-success)_10%,transparent)] px-2.5 py-1 text-xs font-semibold text-[var(--color-success)] hover:bg-[color-mix(in_srgb,var(--color-success)_20%,transparent)] disabled:opacity-40"
                     title={
                       c.excludedByAdmin
                         ? "Put this creator back on the Inspiration page. This also clears the earlier removal."
@@ -1735,7 +1735,7 @@ function PopularReviewQueueView({
               <button
                 onClick={() => decide(c, true)}
                 disabled={busyId === c.id}
-                className="flex items-center gap-1 rounded-lg border border-emerald-500/40 bg-[color-mix(in_srgb,var(--color-success)_15%,transparent)] px-3 py-1.5 text-xs font-semibold text-[var(--color-success)] hover:bg-[var(--color-success)]/25 disabled:opacity-40"
+                className="flex items-center gap-1 rounded-lg border border-[var(--color-success)]/40 bg-[color-mix(in_srgb,var(--color-success)_15%,transparent)] px-3 py-1.5 text-xs font-semibold text-[var(--color-success)] hover:bg-[var(--color-success)]/25 disabled:opacity-40"
                 title="Add this creator to the Inspiration page."
               >
                 {busyId === c.id ? (
@@ -2106,7 +2106,7 @@ function TrendingFormatsView({ niches }: { niches: Niche[] }) {
             value={draft.name}
             onChange={(e) => setDraft({ ...draft, name: e.target.value })}
             placeholder="Format name"
-            className="w-full surface-secondary border border-themed rounded-lg px-3 py-2 text-sm text-themed focus:outline-none focus:ring-2 focus:ring-blue-600/50"
+            className="w-full surface-secondary border border-themed rounded-lg px-3 py-2 text-sm text-themed focus:outline-none focus:ring-2 focus:ring-[var(--focus)]/50"
           />
           <textarea
             value={draft.description}
@@ -2115,7 +2115,7 @@ function TrendingFormatsView({ niches }: { niches: Niche[] }) {
             }
             placeholder="Description: what the format is and how to use it"
             rows={3}
-            className="w-full surface-secondary border border-themed rounded-lg px-3 py-2 text-sm text-themed focus:outline-none focus:ring-2 focus:ring-blue-600/50"
+            className="w-full surface-secondary border border-themed rounded-lg px-3 py-2 text-sm text-themed focus:outline-none focus:ring-2 focus:ring-[var(--focus)]/50"
           />
 
           {/* Current niches */}
@@ -2169,7 +2169,7 @@ function TrendingFormatsView({ niches }: { niches: Niche[] }) {
             }
             placeholder="Example video URLs, one TikTok/Instagram link per line"
             rows={3}
-            className="w-full surface-secondary border border-themed rounded-lg px-3 py-2 text-sm text-themed focus:outline-none focus:ring-2 focus:ring-blue-600/50"
+            className="w-full surface-secondary border border-themed rounded-lg px-3 py-2 text-sm text-themed focus:outline-none focus:ring-2 focus:ring-[var(--focus)]/50"
           />
 
           <label className="flex items-center gap-2 text-sm text-themed">
@@ -2525,7 +2525,7 @@ function CorpusToolsPanel({ niches }: { niches: Niche[] }) {
               <button
                 onClick={runBackfillMediaUrls}
                 disabled={backfilling}
-                className="flex items-center gap-1.5 rounded-lg border border-themed px-3 py-2 text-sm font-medium text-themed hover:border-blue-500/40 hover:text-[var(--loud-link)] disabled:opacity-50"
+                className="flex items-center gap-1.5 rounded-lg border border-themed px-3 py-2 text-sm font-medium text-themed hover:border-[color-mix(in_srgb,var(--link)_40%,transparent)] hover:text-[var(--loud-link)] disabled:opacity-50"
               >
                 {backfilling ? (
                   <RippleLoader variant="inline" hideLabel color="current" label="Backfilling" size={16} />
@@ -2551,7 +2551,7 @@ function CorpusToolsPanel({ niches }: { niches: Niche[] }) {
           <div className="space-y-1.5">
             <div className="flex flex-wrap items-center gap-2">
               <Select value={seedNicheId || "__empty__"} onValueChange={(v) => setSeedNicheId(v)} disabled={seeding}>
-                <SelectTrigger className="surface-card border border-themed rounded-lg px-2 py-2 text-xs text-themed disabled:opacity-40 focus:outline-none focus:ring-2 focus:ring-blue-600/50">
+                <SelectTrigger className="surface-card border border-themed rounded-lg px-2 py-2 text-xs text-themed disabled:opacity-40 focus:outline-none focus:ring-2 focus:ring-[var(--focus)]/50">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
@@ -2567,7 +2567,7 @@ function CorpusToolsPanel({ niches }: { niches: Niche[] }) {
               <button
                 onClick={runSeed}
                 disabled={seeding || !seedNicheId}
-                className="flex items-center gap-1.5 rounded-lg border border-themed px-3 py-2 text-sm font-medium text-themed hover:border-emerald-500/40 hover:text-[var(--color-success)] disabled:opacity-50"
+                className="flex items-center gap-1.5 rounded-lg border border-themed px-3 py-2 text-sm font-medium text-themed hover:border-[var(--color-success)]/40 hover:text-[var(--color-success)] disabled:opacity-50"
               >
                 {seeding ? (
                   <RippleLoader variant="inline" hideLabel color="current" label="Seeding" size={16} />

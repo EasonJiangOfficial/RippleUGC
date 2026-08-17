@@ -165,7 +165,7 @@ export default function VideoDetailPage() {
               href={video.postUrl}
               target="_blank"
               rel="noopener noreferrer"
-              className="flex items-center gap-1.5 text-xs text-[var(--link)] hover:text-[var(--link)] transition-colors border border-[color-mix(in_srgb,var(--link)_20%,transparent)] hover:border-blue-500/40 rounded-lg px-3 py-1.5"
+              className="flex items-center gap-1.5 text-xs text-[var(--link)] hover:text-[var(--link)] transition-colors border border-[color-mix(in_srgb,var(--link)_20%,transparent)] hover:border-[color-mix(in_srgb,var(--link)_40%,transparent)] rounded-lg px-3 py-1.5"
             >
               <ExternalLink className="w-3 h-3" />
               View on Platform
@@ -337,7 +337,7 @@ export default function VideoDetailPage() {
                   href={url}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="flex items-center gap-1.5 text-xs text-[var(--link)] hover:text-[var(--link)] transition-colors border border-[color-mix(in_srgb,var(--link)_20%,transparent)] hover:border-blue-500/40 rounded-lg px-3 py-1.5 shrink-0"
+                  className="flex items-center gap-1.5 text-xs text-[var(--link)] hover:text-[var(--link)] transition-colors border border-[color-mix(in_srgb,var(--link)_20%,transparent)] hover:border-[color-mix(in_srgb,var(--link)_40%,transparent)] rounded-lg px-3 py-1.5 shrink-0"
                 >
                   <ExternalLink className="w-3 h-3" />
                   View

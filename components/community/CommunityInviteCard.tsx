@@ -60,7 +60,7 @@ function statusBadge(invite: CommunityInvite): StatusBadge {
   if (invite.expired || invite.status === "EXPIRED") {
     return {
       label: "Expired",
-      className: "bg-zinc-500/10 text-zinc-500 dark:text-zinc-400",
+      className: "bg-[color-mix(in_srgb,var(--elevated)_10%,transparent)] text-themed-muted",
       icon: XCircle,
     };
   }
@@ -197,7 +197,7 @@ export function CommunityInviteCard({
             Invite Code
           </label>
           <div className="flex items-center gap-2">
-            <code className="flex-1 truncate rounded-lg border border-themed bg-black/5 px-4 py-2.5 font-mono text-sm text-cyan-500 dark:bg-black/5 dark:bg-white/5 dark:text-cyan-300">
+            <code className="flex-1 truncate rounded-lg border border-themed bg-black/5 px-4 py-2.5 font-mono text-sm text-[var(--link)] dark:bg-black/5 dark:bg-white/5 dark:text-cyan-300">
               {inviteCode ?? "—"}
             </code>
             <Button

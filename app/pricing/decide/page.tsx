@@ -154,7 +154,7 @@ export default function PricingDecidePage() {
       label: "Max",
       price: PRICING.max,
       accent: "text-[var(--link)]",
-      accentBorder: "border-blue-500/50",
+      accentBorder: "border-[var(--link)]/50",
       btn: "bg-[var(--accent-fill)] hover:bg-[var(--color-primary-hover)]",
       badge: "Your trial plan · Recommended",
       icon: Rocket,
@@ -187,7 +187,7 @@ export default function PricingDecidePage() {
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.4, ease: "easeOut" }}
         >
-          <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-[color-mix(in_srgb,var(--color-warning)_10%,transparent)] border border-amber-500/25 text-[var(--color-warning)] text-xs font-semibold mb-5 tracking-wide">
+          <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-[color-mix(in_srgb,var(--color-warning)_10%,transparent)] border border-[var(--color-warning)]/25 text-[var(--color-warning)] text-xs font-semibold mb-5 tracking-wide">
             <Timer className="w-3.5 h-3.5" />
             Your 7-day free trial has ended
           </div>
@@ -259,7 +259,7 @@ export default function PricingDecidePage() {
                   className={[
                     "surface-card rounded-3xl flex flex-col h-full p-8 lg:p-6 xl:p-8",
                     c.highlighted
-                      ? "border-2 border-blue-500/60"
+                      ? "border-2 border-[color-mix(in_srgb,var(--link)_60%,transparent)]"
                       : `border ${c.accentBorder}`,
                   ].join(" ")}
                 >

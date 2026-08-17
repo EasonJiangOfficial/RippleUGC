@@ -529,11 +529,11 @@ export function InspirationSection({ campaignId, compact = false, onUseTranscrip
                         }
                       }}
                       placeholder="Enter username (e.g. @brandname)"
-                      className="flex-1 surface-secondary border border-themed rounded-lg px-3 py-2 text-sm text-themed placeholder:text-themed/40 focus:outline-none focus:ring-2 focus:ring-blue-600/50"
+                      className="flex-1 surface-secondary border border-themed rounded-lg px-3 py-2 text-sm text-themed placeholder:text-themed/40 focus:outline-none focus:ring-2 focus:ring-[var(--focus)]/50"
                     />
                     <Select value={newPlatform || "__empty__"} onValueChange={(v) =>
                         setNewPlatform(v as "INSTAGRAM" | "TIKTOK")}>
-                      <SelectTrigger className="surface-secondary border border-themed rounded-lg px-3 py-2 text-sm text-themed focus:outline-none focus:ring-2 focus:ring-blue-600/50">
+                      <SelectTrigger className="surface-secondary border border-themed rounded-lg px-3 py-2 text-sm text-themed focus:outline-none focus:ring-2 focus:ring-[var(--focus)]/50">
                         <SelectValue />
                       </SelectTrigger>
                       <SelectContent>
@@ -641,7 +641,7 @@ export function InspirationSection({ campaignId, compact = false, onUseTranscrip
               {allVideos.length > 0 && (
                 <div className="flex items-center gap-2 flex-wrap">
                   <Select value={filterCreator || "__empty__"} onValueChange={(v) => { setFilterCreator(v); setCurrentPage(1); }}>
-                    <SelectTrigger className="surface-secondary border border-themed rounded-lg px-2.5 py-1.5 text-xs text-themed focus:outline-none focus:ring-2 focus:ring-blue-600/50">
+                    <SelectTrigger className="surface-secondary border border-themed rounded-lg px-2.5 py-1.5 text-xs text-themed focus:outline-none focus:ring-2 focus:ring-[var(--focus)]/50">
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>

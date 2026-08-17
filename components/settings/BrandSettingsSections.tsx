@@ -501,7 +501,7 @@ export function BrandSettingsSections({ isOwner = true }: { isOwner?: boolean })
                     <ImageIcon className="h-8 w-8 text-themed-dim" />
                   )}
                 </div>
-                <div className="absolute inset-0 rounded-xl bg-black/50 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
+                <div className="absolute inset-0 rounded-xl bg-[var(--scrim)] opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
                   <Upload className="h-5 w-5 text-[var(--accent-fill-label)]" />
                 </div>
               </label>
@@ -725,7 +725,7 @@ export function BrandSettingsSections({ isOwner = true }: { isOwner?: boolean })
                 type="button"
                 onClick={() => setColors({ ...colors, background: "#0B1020" })}
                 disabled={disabled}
-                className="w-full rounded-xl border border-dashed border-themed px-4 py-3 text-sm text-themed-muted hover:text-themed hover:border-blue-500/50 transition-colors disabled:cursor-not-allowed disabled:hover:text-themed-muted disabled:hover:border-themed"
+                className="w-full rounded-xl border border-dashed border-themed px-4 py-3 text-sm text-themed-muted hover:text-themed hover:border-[var(--link)]/50 transition-colors disabled:cursor-not-allowed disabled:hover:text-themed-muted disabled:hover:border-themed"
               >
                 + Use a custom background
               </button>

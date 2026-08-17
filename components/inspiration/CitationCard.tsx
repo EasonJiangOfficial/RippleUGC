@@ -41,7 +41,7 @@ export function CitationCard({ citation, flash }: CitationCardProps) {
   const baseClasses =
     "group relative flex flex-col gap-2.5 rounded-xl border border-themed surface-secondary p-3 text-left transition-colors hover:bg-themed-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color-mix(in_srgb,var(--focus)_60%,transparent)]";
   const flashClass = flash
-    ? " ring-2 ring-blue-500/60 [transition:box-shadow_0.25s_ease-out]"
+    ? " ring-2 ring-[color-mix(in_srgb,var(--focus)_60%,transparent)] [transition:box-shadow_0.25s_ease-out]"
     : "";
   const cls = baseClasses + flashClass;
 

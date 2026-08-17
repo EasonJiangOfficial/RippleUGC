@@ -180,7 +180,7 @@ export function EscrowAddFundsModal({
                   className={cn(
                     "flex flex-col gap-1.5 rounded-xl border p-4 text-left transition-colors",
                     selected
-                      ? "border-blue-500/60 bg-[color-mix(in_srgb,var(--link)_10%,transparent)]"
+                      ? "border-[color-mix(in_srgb,var(--link)_60%,transparent)] bg-[color-mix(in_srgb,var(--link)_10%,transparent)]"
                       : "border-themed hover:bg-themed-hover",
                   )}
                 >

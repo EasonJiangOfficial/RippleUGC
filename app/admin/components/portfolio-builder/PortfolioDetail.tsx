@@ -571,7 +571,7 @@ function JobHistoryRow({
               <summary className="cursor-pointer text-themed-dim">
                 stdout tail ({ctx.stdoutTail.length} chars)
               </summary>
-              <pre className="mt-1 max-h-48 overflow-auto whitespace-pre-wrap break-all rounded bg-black/40 p-2 font-mono text-[10px] text-zinc-300">
+              <pre className="mt-1 max-h-48 overflow-auto whitespace-pre-wrap break-all rounded bg-[color-mix(in_srgb,var(--loud)_40%,transparent)] p-2 font-mono text-[10px] text-themed-muted">
                 {ctx.stdoutTail}
               </pre>
             </details>
@@ -581,7 +581,7 @@ function JobHistoryRow({
               <summary className="cursor-pointer text-themed-dim">
                 stderr tail ({ctx.stderrTail.length} chars)
               </summary>
-              <pre className="mt-1 max-h-48 overflow-auto whitespace-pre-wrap break-all rounded bg-black/40 p-2 font-mono text-[10px] text-rose-300">
+              <pre className="mt-1 max-h-48 overflow-auto whitespace-pre-wrap break-all rounded bg-[color-mix(in_srgb,var(--loud)_40%,transparent)] p-2 font-mono text-[10px] text-[var(--color-danger)]">
                 {ctx.stderrTail}
               </pre>
             </details>

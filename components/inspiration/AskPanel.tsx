@@ -683,7 +683,7 @@ export function AskPanel() {
         {/* Soft top accent wash */}
         <div
           aria-hidden
-          className="pointer-events-none absolute inset-x-0 top-0 h-32 bg-gradient-to-b from-blue-500/[0.07] to-transparent"
+          className="pointer-events-none absolute inset-x-0 top-0 h-32 bg-gradient-to-b from-[color-mix(in_srgb,var(--link)_7%,transparent)] to-transparent"
         />
 
         <div className="relative p-6 sm:p-7">
@@ -821,7 +821,7 @@ export function AskPanel() {
                           <span className="mt-0.5 block text-[11px] text-themed-dim">
                             {relativeTime(item.createdAt)}
                             {item.status === "pending" && (
-                              <span className="ml-1.5 rounded-full bg-yellow-500/15 px-1.5 py-0.5 text-[10px] font-medium text-yellow-600 dark:text-yellow-400">
+                              <span className="ml-1.5 rounded-full bg-yellow-500/15 px-1.5 py-0.5 text-[10px] font-medium text-yellow-600 dark:text-[var(--color-warning)]">
                                 pending
                               </span>
                             )}
@@ -939,7 +939,7 @@ export function AskPanel() {
             }}
             className="mt-5"
           >
-            <div className="flex items-center gap-2 rounded-xl border border-themed surface-secondary px-2.5 py-2 transition-shadow focus-within:ring-2 focus-within:ring-blue-600/50">
+            <div className="flex items-center gap-2 rounded-xl border border-themed surface-secondary px-2.5 py-2 transition-shadow focus-within:ring-2 focus-within:ring-[var(--focus)]/50">
               <Sparkles className="ml-1 h-4 w-4 shrink-0 text-themed-dim" aria-hidden />
               <label htmlFor="ask-input" className="sr-only">
                 Ask a question about UGC trends

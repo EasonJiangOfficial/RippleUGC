@@ -181,7 +181,7 @@ export default function ReconcilePage() {
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.4, ease: "easeOut" }}
         >
-          <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-[color-mix(in_srgb,var(--color-warning)_10%,transparent)] border border-amber-500/25 text-[var(--color-warning)] text-xs font-semibold mb-5 tracking-wide">
+          <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-[color-mix(in_srgb,var(--color-warning)_10%,transparent)] border border-[var(--color-warning)]/25 text-[var(--color-warning)] text-xs font-semibold mb-5 tracking-wide">
             <AlertTriangle className="w-3.5 h-3.5" />
             Your plan changed: choose what to keep
           </div>
@@ -238,7 +238,7 @@ export default function ReconcilePage() {
                 className={[
                   "w-full text-left rounded-2xl border p-4 flex items-center gap-4 transition-all",
                   selected
-                    ? "border-blue-500/60 bg-[var(--accent-fill)]/[0.06] shadow-[0_0_18px_rgba(59,130,246,0.12)]"
+                    ? "border-[color-mix(in_srgb,var(--link)_60%,transparent)] bg-[var(--accent-fill)]/[0.06] shadow-[0_0_18px_rgba(59,130,246,0.12)]"
                     : atCap
                       ? "border-themed opacity-50 cursor-not-allowed"
                       : "border-themed hover:border-themed-strong hover:bg-[var(--surface-hover)]",

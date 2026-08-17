@@ -630,7 +630,7 @@ export function PaymentsCreatorRoster({
               data-testid="views-freshness"
               className={`mb-3 flex flex-col gap-2 rounded-lg border px-3 py-2 sm:flex-row sm:items-center sm:justify-between ${
                 freshness.stale
-                  ? "border-amber-300/60 bg-[color-mix(in_srgb,var(--color-warning)_8%,transparent)]/70 dark:border-[color-mix(in_srgb,var(--color-warning)_30%,transparent)] dark:bg-[color-mix(in_srgb,var(--color-warning)_10%,transparent)]"
+                  ? "border-[color-mix(in_srgb,var(--color-warning)_60%,transparent)] bg-[color-mix(in_srgb,var(--color-warning)_8%,transparent)]/70 dark:border-[color-mix(in_srgb,var(--color-warning)_30%,transparent)] dark:bg-[color-mix(in_srgb,var(--color-warning)_10%,transparent)]"
                   : "border-themed bg-white/40 dark:bg-black/5 dark:bg-white/5"
               }`}
             >

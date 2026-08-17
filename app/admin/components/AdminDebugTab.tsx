@@ -130,7 +130,7 @@ export default function AdminDebugTab({
                     </div>
 
                     {dr.userNote && (
-                      <div className="rounded-lg bg-[color-mix(in_srgb,var(--link)_5%,transparent)] border border-blue-500/15 p-3">
+                      <div className="rounded-lg bg-[color-mix(in_srgb,var(--link)_5%,transparent)] border border-[var(--link)]/15 p-3">
                         <span className="block text-[10px] font-medium text-[var(--link)]/80 uppercase mb-1">User Description</span>
                         <p className="text-sm text-themed">{dr.userNote}</p>
                       </div>

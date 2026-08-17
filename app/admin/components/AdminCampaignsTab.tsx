@@ -130,7 +130,7 @@ interface EditorState {
 }
 
 function inputCls(extra = ""): string {
-  return `w-full rounded-lg border border-themed bg-transparent px-2.5 py-1.5 text-sm text-themed placeholder:text-themed-dim focus:outline-none focus:ring-2 focus:ring-blue-600/40 ${extra}`;
+  return `w-full rounded-lg border border-themed bg-transparent px-2.5 py-1.5 text-sm text-themed placeholder:text-themed-dim focus:outline-none focus:ring-2 focus:ring-[var(--focus)]/40 ${extra}`;
 }
 
 const labelCls = "block text-[10px] font-medium uppercase tracking-wider text-themed-dim mb-1";
@@ -1334,13 +1334,13 @@ export default function AdminCampaignsTab() {
           above — grouping is not required.
         </p>
         {selectedIds.size > 0 && (
-          <div className="mb-4 space-y-2 rounded-lg border border-blue-500/40 bg-[color-mix(in_srgb,var(--link)_5%,transparent)] p-3">
+          <div className="mb-4 space-y-2 rounded-lg border border-[color-mix(in_srgb,var(--link)_40%,transparent)] bg-[color-mix(in_srgb,var(--link)_5%,transparent)] p-3">
             <div className="flex flex-wrap items-center gap-2">
               <span className="text-xs font-medium text-themed">
                 {selectedIds.size} selected
               </span>
               <Select value={selectMode || "__empty__"} onValueChange={(v) => setSelectMode(v as "new" | "existing")}>
-                <SelectTrigger className="rounded-lg border border-themed bg-transparent px-2 py-1 text-xs text-themed focus:outline-none focus:ring-2 focus:ring-blue-600/40" aria-label="Group target mode">
+                <SelectTrigger className="rounded-lg border border-themed bg-transparent px-2 py-1 text-xs text-themed focus:outline-none focus:ring-2 focus:ring-[var(--focus)]/40" aria-label="Group target mode">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
@@ -1357,10 +1357,10 @@ export default function AdminCampaignsTab() {
                   onChange={(e) => setSelectMasterName(e.target.value)}
                   placeholder="Master name"
                   aria-label="Master name"
-                  className="min-w-[160px] flex-1 rounded-lg border border-themed bg-transparent px-2 py-1 text-xs text-themed focus:outline-none focus:ring-2 focus:ring-blue-600/40"
+                  className="min-w-[160px] flex-1 rounded-lg border border-themed bg-transparent px-2 py-1 text-xs text-themed focus:outline-none focus:ring-2 focus:ring-[var(--focus)]/40"
                 />
                 <Select value={groupBrandId || "__empty__"} onValueChange={(v) => setGroupBrandId(v)}>
-                  <SelectTrigger className="rounded-lg border border-themed bg-transparent px-2 py-1 text-xs text-themed focus:outline-none focus:ring-2 focus:ring-blue-600/40" aria-label="Group under brand">
+                  <SelectTrigger className="rounded-lg border border-themed bg-transparent px-2 py-1 text-xs text-themed focus:outline-none focus:ring-2 focus:ring-[var(--focus)]/40" aria-label="Group under brand">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -1398,7 +1398,7 @@ export default function AdminCampaignsTab() {
             ) : (
               <div className="flex flex-wrap items-center gap-2">
                 <Select value={selectTargetMasterId || "__empty__"} onValueChange={(v) => setSelectTargetMasterId(v)}>
-                  <SelectTrigger className="min-w-[200px] flex-1 rounded-lg border border-themed bg-transparent px-2 py-1 text-xs text-themed focus:outline-none focus:ring-2 focus:ring-blue-600/40" aria-label="Add to existing master">
+                  <SelectTrigger className="min-w-[200px] flex-1 rounded-lg border border-themed bg-transparent px-2 py-1 text-xs text-themed focus:outline-none focus:ring-2 focus:ring-[var(--focus)]/40" aria-label="Add to existing master">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -1461,7 +1461,7 @@ export default function AdminCampaignsTab() {
                   the width at every viewport; min-w-0 lets it actually shrink
                   inside the flex row. */}
               <Select value={groupTargetMasterId || "__empty__"} onValueChange={(v) => setGroupTargetMasterId(v)}>
-                <SelectTrigger className="min-w-0 max-w-[14rem] truncate rounded-lg border border-themed bg-transparent px-2 py-1 text-xs text-themed focus:outline-none focus:ring-2 focus:ring-blue-600/40 sm:max-w-xs" aria-label="Group under master">
+                <SelectTrigger className="min-w-0 max-w-[14rem] truncate rounded-lg border border-themed bg-transparent px-2 py-1 text-xs text-themed focus:outline-none focus:ring-2 focus:ring-[var(--focus)]/40 sm:max-w-xs" aria-label="Group under master">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>

@@ -254,7 +254,7 @@ export default function AdminManageTab({
                       disabled={togglingOpsAlertsId === u.id}
                       onChange={(e) => onToggleOpsAlerts(u.id, e.target.checked)}
                       aria-label={`Ops alert emails for ${u.email}`}
-                      className="h-4 w-4 shrink-0 cursor-pointer accent-blue-500 disabled:cursor-not-allowed disabled:opacity-50"
+                      className="h-4 w-4 shrink-0 cursor-pointer accent-[var(--accent-fill)] disabled:cursor-not-allowed disabled:opacity-50"
                     />
                     <span className="hidden lg:inline">Ops alerts</span>
                   </label>

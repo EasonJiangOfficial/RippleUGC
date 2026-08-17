@@ -113,7 +113,7 @@ export function ViewAsCreatorClient({ creatorId }: { creatorId: string }) {
     { label: "Total Views", value: fmt(data.totalViews), icon: Eye, color: "text-[var(--link)]" },
     { label: "Videos Posted", value: fmt(data.totalPosted), icon: Video, color: "text-[var(--link)]" },
     { label: "Earnings", value: money(data.totalEarnings), icon: DollarSign, color: "text-[var(--color-success)]" },
-    { label: "Likes", value: fmt(data.totalLikes), icon: Heart, color: "text-rose-500" },
+    { label: "Likes", value: fmt(data.totalLikes), icon: Heart, color: "text-[var(--color-danger)]" },
     { label: "Comments", value: fmt(data.totalComments), icon: MessageCircle, color: "text-[var(--color-warning)]" },
   ];
 

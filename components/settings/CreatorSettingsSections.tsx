@@ -436,7 +436,7 @@ export function CreatorSettingsSections() {
                       .slice(0, 2)}
                   </div>
                 )}
-                <label className="absolute inset-0 flex items-center justify-center rounded-full bg-black/50 opacity-0 group-hover:opacity-100 cursor-pointer transition-opacity">
+                <label className="absolute inset-0 flex items-center justify-center rounded-full bg-[var(--scrim)] opacity-0 group-hover:opacity-100 cursor-pointer transition-opacity">
                   {isUploadingAvatar ? (
                     <Spinner size="sm" />
                   ) : (

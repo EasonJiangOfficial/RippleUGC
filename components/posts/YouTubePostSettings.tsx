@@ -127,7 +127,7 @@ export function YouTubePostSettings({
     >
       {/* Account identification */}
       <div className="flex items-center gap-3 pb-2 border-b border-themed">
-        <div className="w-9 h-9 rounded-full bg-red-600/15 flex items-center justify-center">
+        <div className="w-9 h-9 rounded-full bg-[var(--danger-fill)]/15 flex items-center justify-center">
           <svg
             viewBox="0 0 24 24"
             className="w-5 h-5 fill-red-500"
@@ -157,7 +157,7 @@ export function YouTubePostSettings({
             maxLength={TITLE_MAX_LEN + 20 /* allow overrun so the warning shows */}
             onChange={(e) => update({ title: e.target.value })}
             placeholder="Video title for YouTube"
-            className="w-full bg-transparent border border-themed rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-blue-500"
+            className="w-full bg-transparent border border-themed rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-[var(--link)]"
             data-testid={`youtube-title-${accountId}`}
           />
           <div className="flex items-center justify-between mt-1">
@@ -186,7 +186,7 @@ export function YouTubePostSettings({
         </label>
         <Select value={settings.privacy || "__empty__"} onValueChange={(v) =>
             update({ privacy: v as YouTubePrivacy })}>
-          <SelectTrigger className="w-full bg-transparent border border-themed rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-blue-500" id={`youtube-privacy-${accountId}`}>
+          <SelectTrigger className="w-full bg-transparent border border-themed rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-[var(--link)]" id={`youtube-privacy-${accountId}`}>
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
@@ -211,7 +211,7 @@ export function YouTubePostSettings({
             Category
           </label>
           <Select value={settings.categoryId || "__empty__"} onValueChange={(v) => update({ categoryId: v })}>
-            <SelectTrigger className="w-full bg-transparent border border-themed rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-blue-500" id={`youtube-category-${accountId}`}>
+            <SelectTrigger className="w-full bg-transparent border border-themed rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-[var(--link)]" id={`youtube-category-${accountId}`}>
               <SelectValue />
             </SelectTrigger>
             <SelectContent>

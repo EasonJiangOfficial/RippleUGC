@@ -76,7 +76,7 @@ export function InquiryForm({
   }
 
   const inputClass =
-    "w-full rounded-xl border border-themed surface-card px-4 py-2.5 text-sm text-themed placeholder:text-themed-dim focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/50";
+    "w-full rounded-xl border border-themed surface-card px-4 py-2.5 text-sm text-themed placeholder:text-themed-dim focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus)]/50";
 
   return (
     <form onSubmit={submit} className="space-y-3" noValidate>

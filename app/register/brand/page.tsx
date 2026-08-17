@@ -59,7 +59,7 @@ export default function BrandRegisterPage() {
             transition={{ duration: 0.25 }}
           >
             <div className="mb-5 text-center">
-              <div className="mb-3 inline-flex h-10 w-10 items-center justify-center rounded-xl border border-emerald-500/20 bg-[color-mix(in_srgb,var(--color-success)_10%,transparent)]">
+              <div className="mb-3 inline-flex h-10 w-10 items-center justify-center rounded-xl border border-[color-mix(in_srgb,var(--color-success)_20%,transparent)] bg-[color-mix(in_srgb,var(--color-success)_10%,transparent)]">
                 <CheckCircle2 size={20} className="text-[var(--color-success)]" />
               </div>
               <h1 className="text-2xl font-bold tracking-tight text-themed">

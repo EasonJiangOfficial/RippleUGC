@@ -211,9 +211,9 @@ function isTikTokSettingsValid(s: TikTokSettings): boolean {
 
 function statusBorderClass(status: FileUploadStatus): string {
   switch (status) {
-    case "queued": return "border-black/5 dark:border-white/5";
-    case "uploading": return "border-blue-500/40";
-    case "success": return "border-emerald-500/40";
+    case "queued": return "border-black/5 dark:border-black/5 dark:border-white/5";
+    case "uploading": return "border-[color-mix(in_srgb,var(--link)_40%,transparent)]";
+    case "success": return "border-[var(--color-success)]/40";
     case "error": return "border-[color-mix(in_srgb,var(--color-danger)_40%,transparent)]";
   }
 }
@@ -912,7 +912,7 @@ export function BatchDriveModal({ open, onClose, campaigns, onBatchComplete }: B
                                     disabled={uploading}
                                     className={`inline-flex items-center gap-2 px-3 py-2 rounded-xl border text-sm transition-all ${
                                       isSelected
-                                        ? "border-blue-500/50 bg-[color-mix(in_srgb,var(--link)_20%,transparent)] text-[var(--link)]"
+                                        ? "border-[var(--link)]/50 bg-[color-mix(in_srgb,var(--link)_20%,transparent)] text-[var(--link)]"
                                         : "border-black/10 dark:border-white/10 bg-black/5 dark:bg-black/5 dark:bg-white/5 text-themed-muted hover:border-black/20 dark:hover:border-white/20"
                                     }`}
                                   >
@@ -1020,7 +1020,7 @@ export function BatchDriveModal({ open, onClose, campaigns, onBatchComplete }: B
                                       onClick={() => update({ madeForKids: false })}
                                       className={`flex-1 flex items-center justify-center gap-2 px-3 py-2 rounded-xl border text-sm transition-all ${
                                         s.madeForKids === false
-                                          ? "border-emerald-500/50 bg-[color-mix(in_srgb,var(--color-success)_20%,transparent)] text-[var(--color-success)]"
+                                          ? "border-[var(--color-success)]/50 bg-[color-mix(in_srgb,var(--color-success)_20%,transparent)] text-[var(--color-success)]"
                                           : "border-black/10 dark:border-white/10 bg-black/5 dark:bg-black/5 dark:bg-white/5 text-themed-muted"
                                       }`}
                                     >
@@ -1031,7 +1031,7 @@ export function BatchDriveModal({ open, onClose, campaigns, onBatchComplete }: B
                                       onClick={() => update({ madeForKids: true })}
                                       className={`flex-1 flex items-center justify-center gap-2 px-3 py-2 rounded-xl border text-sm transition-all ${
                                         s.madeForKids === true
-                                          ? "border-blue-500/50 bg-[color-mix(in_srgb,var(--link)_20%,transparent)] text-[var(--link)]"
+                                          ? "border-[var(--link)]/50 bg-[color-mix(in_srgb,var(--link)_20%,transparent)] text-[var(--link)]"
                                           : "border-black/10 dark:border-white/10 bg-black/5 dark:bg-black/5 dark:bg-white/5 text-themed-muted"
                                       }`}
                                     >
@@ -1118,7 +1118,7 @@ export function BatchDriveModal({ open, onClose, campaigns, onBatchComplete }: B
                                         onClick={() => update({ [key]: !s[key] })}
                                         className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs transition-all ${
                                           s[key]
-                                            ? "border-blue-500/50 bg-[color-mix(in_srgb,var(--link)_20%,transparent)] text-[var(--link)]"
+                                            ? "border-[var(--link)]/50 bg-[color-mix(in_srgb,var(--link)_20%,transparent)] text-[var(--link)]"
                                             : "border-black/10 dark:border-white/10 bg-black/5 dark:bg-black/5 dark:bg-white/5 text-themed-muted"
                                         }`}
                                       >
@@ -1275,7 +1275,7 @@ export function BatchDriveModal({ open, onClose, campaigns, onBatchComplete }: B
                                 className={`flex items-center gap-3 px-4 py-3 border-b last:border-b-0 transition-all duration-300 ${
                                   fileStatus
                                     ? `${statusBorderClass(fileStatus.status)} ${statusBgClass(fileStatus.status)}`
-                                    : `border-black/5 dark:border-white/5 ${isSelected ? "bg-[color-mix(in_srgb,var(--link)_5%,transparent)]" : ""}`
+                                    : `border-black/5 dark:border-black/5 dark:border-white/5 ${isSelected ? "bg-[color-mix(in_srgb,var(--link)_5%,transparent)]" : ""}`
                                 } ${fileStatus?.status === "uploading" ? "animate-pulse" : ""}`}
                               >
                                 {/* Status indicator or checkbox */}

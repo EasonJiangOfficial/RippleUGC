@@ -229,7 +229,7 @@ export function StepCampaign({ onCreated }: StepCampaignProps) {
                   value={joinSearch}
                   onChange={(e) => setJoinSearch(e.target.value)}
                   placeholder="Search by campaign, brand, or niche…"
-                  className="w-full rounded-lg border border-themed bg-[var(--surface-secondary)] px-3 py-2 text-sm text-themed placeholder:text-themed-dim focus:outline-none focus:border-blue-500/50"
+                  className="w-full rounded-lg border border-themed bg-[var(--surface-secondary)] px-3 py-2 text-sm text-themed placeholder:text-themed-dim focus:outline-none focus:border-[var(--link)]/50"
                 />
               )}
               {joinableLoading ? (
@@ -254,7 +254,7 @@ export function StepCampaign({ onCreated }: StepCampaignProps) {
                 filteredJoinable.map((j) => (
                   <div
                     key={j.id}
-                    className="p-3 rounded-xl border border-themed hover:border-blue-500/40 transition-colors space-y-2.5"
+                    className="p-3 rounded-xl border border-themed hover:border-[color-mix(in_srgb,var(--link)_40%,transparent)] transition-colors space-y-2.5"
                   >
                     <div className="flex items-center gap-3">
                       {j.logoUrl ? (
@@ -361,7 +361,7 @@ export function StepCampaign({ onCreated }: StepCampaignProps) {
                     if (e.key === "Enter") void handleCreate();
                   }}
                   placeholder="e.g. Study Content, Fitness Clips…"
-                  className="w-full bg-black/5 dark:bg-black/5 dark:bg-white/5 border border-themed focus:border-blue-500/50 rounded-xl px-4 py-3 text-themed text-sm focus:outline-none transition-all"
+                  className="w-full bg-black/5 dark:bg-black/5 dark:bg-white/5 border border-themed focus:border-[var(--link)]/50 rounded-xl px-4 py-3 text-themed text-sm focus:outline-none transition-all"
                   autoFocus
                 />
               </div>
@@ -380,7 +380,7 @@ export function StepCampaign({ onCreated }: StepCampaignProps) {
                       className={cn(
                         "h-9 w-9 rounded-full flex items-center justify-center transition-transform",
                         color === c
-                          ? "ring-2 ring-offset-2 ring-blue-500 ring-offset-white dark:ring-offset-black scale-110"
+                          ? "ring-2 ring-offset-2 ring-[var(--focus)] ring-offset-white dark:ring-offset-black scale-110"
                           : "hover:scale-105",
                       )}
                       style={{ backgroundColor: c }}

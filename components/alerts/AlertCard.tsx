@@ -262,7 +262,7 @@ export function AlertCard({
           <div className="mt-3 flex flex-wrap items-center gap-2">
             <Link
               href={subjectHref}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--accent-fill)] px-3 py-1.5 text-xs font-medium text-[var(--accent-fill-label)] transition-colors hover:bg-[var(--color-primary-hover)] focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--accent-fill)] px-3 py-1.5 text-xs font-medium text-[var(--accent-fill-label)] transition-colors hover:bg-[var(--color-primary-hover)] focus:outline-none focus:ring-2 focus:ring-[var(--focus)]/20"
             >
               {subjectLabel}
             </Link>
@@ -271,7 +271,7 @@ export function AlertCard({
                 type="button"
                 aria-label="Mark alert as read"
                 onClick={() => onMarkRead(alert.id)}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-themed px-3 py-1.5 text-xs font-medium text-themed-muted transition-colors hover:bg-[var(--surface-hover)] hover:text-themed focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-themed px-3 py-1.5 text-xs font-medium text-themed-muted transition-colors hover:bg-[var(--surface-hover)] hover:text-themed focus:outline-none focus:ring-2 focus:ring-[var(--focus)]/20"
               >
                 <Check className="h-3.5 w-3.5" aria-hidden="true" />
                 Mark Read
@@ -281,7 +281,7 @@ export function AlertCard({
               type="button"
               aria-label="Dismiss alert"
               onClick={() => onDismiss(alert.id)}
-              className="inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium text-themed-dim transition-colors hover:bg-[var(--surface-hover)] hover:text-themed focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+              className="inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium text-themed-dim transition-colors hover:bg-[var(--surface-hover)] hover:text-themed focus:outline-none focus:ring-2 focus:ring-[var(--focus)]/20"
             >
               <X className="h-3.5 w-3.5" aria-hidden="true" />
               Dismiss

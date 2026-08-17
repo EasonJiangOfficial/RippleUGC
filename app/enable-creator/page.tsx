@@ -186,7 +186,7 @@ export default function EnableCreatorPage() {
           <div className="space-y-4" data-testid="enable-creator-denied">
             <div
               role="alert"
-              className="flex items-start gap-2 rounded-xl border border-amber-500/20 bg-[color-mix(in_srgb,var(--color-warning)_10%,transparent)] p-2.5 text-sm text-[var(--color-warning)]"
+              className="flex items-start gap-2 rounded-xl border border-[color-mix(in_srgb,var(--color-warning)_20%,transparent)] bg-[color-mix(in_srgb,var(--color-warning)_10%,transparent)] p-2.5 text-sm text-[var(--color-warning)]"
             >
               <AlertCircle size={16} className="mt-0.5 shrink-0" />
               <p>

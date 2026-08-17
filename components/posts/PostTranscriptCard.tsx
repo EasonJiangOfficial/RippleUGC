@@ -143,7 +143,7 @@ export function PostTranscriptCard({
       </div>
 
       {errorMessage && (
-        <div className="flex items-start gap-2 mt-3 p-2.5 rounded-lg bg-[color-mix(in_srgb,var(--color-warning)_10%,transparent)] border border-amber-500/20">
+        <div className="flex items-start gap-2 mt-3 p-2.5 rounded-lg bg-[color-mix(in_srgb,var(--color-warning)_10%,transparent)] border border-[color-mix(in_srgb,var(--color-warning)_20%,transparent)]">
           <AlertTriangle className="w-4 h-4 text-[var(--color-warning)] shrink-0 mt-0.5" />
           <p className="text-xs text-[var(--color-warning)] leading-relaxed">{errorMessage}</p>
         </div>

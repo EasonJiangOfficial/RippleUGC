@@ -149,7 +149,7 @@ export default function AdminFeedbackTab() {
           <div className="grid grid-cols-5 divide-x divide-[var(--glass-border)]">
             {[
               { label: "Total", value: summary.total, color: "text-themed" },
-              { label: "Open", value: summary.open, color: "text-yellow-400" },
+              { label: "Open", value: summary.open, color: "text-[var(--color-warning)]" },
               { label: "Acknowledged", value: summary.acknowledged, color: "text-[var(--link)]" },
               { label: "Resolved", value: summary.resolved, color: "text-[var(--color-success)]" },
               { label: "Dismissed", value: summary.dismissed, color: "text-zinc-400" },
@@ -256,7 +256,7 @@ export default function AdminFeedbackTab() {
                             alt="Feedback screenshot"
                             className="max-h-64 max-w-full rounded-lg border border-[var(--glass-border)] object-contain"
                           />
-                          <span className="absolute top-2 right-2 flex items-center gap-1 rounded-md bg-black/60 px-2 py-1 text-[10px] text-[var(--accent-fill-label)] opacity-0 group-hover:opacity-100 transition-opacity">
+                          <span className="absolute top-2 right-2 flex items-center gap-1 rounded-md bg-[var(--scrim)] px-2 py-1 text-[10px] text-[var(--accent-fill-label)] opacity-0 group-hover:opacity-100 transition-opacity">
                             <ExternalLink className="h-3 w-3" />
                             Open
                           </span>
@@ -303,7 +303,7 @@ export default function AdminFeedbackTab() {
                           setNoteEdits((prev) => ({ ...prev, [fb.id]: e.target.value }))
                         }
                         rows={2}
-                        className="w-full rounded-lg border border-[var(--glass-border)] bg-[var(--surface-secondary)] px-3 py-2 text-sm text-themed resize-none focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
+                        className="w-full rounded-lg border border-[var(--glass-border)] bg-[var(--surface-secondary)] px-3 py-2 text-sm text-themed resize-none focus:border-[var(--link)] focus:outline-none focus:ring-1 focus:ring-[var(--focus)]"
                         placeholder="Add a note..."
                       />
                       {noteEdits[fb.id] !== undefined && noteEdits[fb.id] !== (fb.adminNote ?? "") && (

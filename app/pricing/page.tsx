@@ -95,7 +95,7 @@ export default function PricingPage() {
 
         <div className="text-center mb-8">
           <div className="flex flex-wrap items-center justify-center gap-2 mb-4">
-            <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-[color-mix(in_srgb,var(--color-success)_10%,transparent)] border border-emerald-500/20 text-[var(--color-success)] text-xs font-semibold">
+            <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-[color-mix(in_srgb,var(--color-success)_10%,transparent)] border border-[color-mix(in_srgb,var(--color-success)_20%,transparent)] text-[var(--color-success)] text-xs font-semibold">
               <Sparkles className="w-3 h-3" />
               7-day free trial: full Max access, no card required
             </div>

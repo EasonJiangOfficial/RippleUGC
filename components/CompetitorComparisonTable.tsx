@@ -172,8 +172,8 @@ export function CompetitorComparisonTable({
                   className={`py-3 px-3 text-center font-semibold text-xs uppercase tracking-wider ${
                     comp.highlight
                       ? isLight
-                        ? "text-[var(--link)] bg-blue-50/60 border-b-2 border-blue-500 rounded-t-lg"
-                        : "text-[var(--link)] bg-[color-mix(in_srgb,var(--link)_10%,transparent)] border-b-2 border-blue-500 rounded-t-lg"
+                        ? "text-[var(--link)] bg-blue-50/60 border-b-2 border-[var(--link)] rounded-t-lg"
+                        : "text-[var(--link)] bg-[color-mix(in_srgb,var(--link)_10%,transparent)] border-b-2 border-[var(--link)] rounded-t-lg"
                       : isLight
                         ? "text-gray-500 border-b border-gray-200"
                         : "text-themed-muted border-b border-themed"

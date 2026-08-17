@@ -99,7 +99,7 @@ const EDITOR_STATE_BADGE: Record<
 > = {
   NOT_STARTED: {
     label: "Not started editing",
-    className: "bg-slate-500/15 text-slate-600 dark:text-slate-300",
+    className: "bg-slate-500/15 text-slate-600 dark:text-themed-muted",
   },
   IN_PROGRESS: {
     label: "Editing",

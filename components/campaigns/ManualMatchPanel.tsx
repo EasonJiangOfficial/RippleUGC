@@ -487,7 +487,7 @@ function SortSelect({
 }) {
   return (
     <Select value={value || "__empty__"} onValueChange={(v) => onChange(v as PanelSortOption)}>
-      <SelectTrigger className="shrink-0 text-xs bg-[var(--surface)] border border-themed rounded-lg px-3 py-1.5 text-themed font-medium focus:outline-none focus:border-blue-500/50 cursor-pointer" aria-label={ariaLabel}>
+      <SelectTrigger className="shrink-0 text-xs bg-[var(--surface)] border border-themed rounded-lg px-3 py-1.5 text-themed font-medium focus:outline-none focus:border-[var(--link)]/50 cursor-pointer" aria-label={ariaLabel}>
         <SelectValue />
       </SelectTrigger>
       <SelectContent>
@@ -943,7 +943,7 @@ export function ManualMatchPanel({
             onChange={(e) => setEditValue(e.target.value)}
             onKeyDown={(e) => handlePayoutEditKeyDown(e, payout)}
             onBlur={() => commitPayoutEdit(payout)}
-            className="w-20 rounded-md border border-themed bg-transparent px-1.5 py-0.5 text-right text-[11px] text-themed focus:outline-none focus:ring-2 focus:ring-blue-500/30"
+            className="w-20 rounded-md border border-themed bg-transparent px-1.5 py-0.5 text-right text-[11px] text-themed focus:outline-none focus:ring-2 focus:ring-[var(--focus)]/30"
           />
         </span>
       );
@@ -1187,7 +1187,7 @@ export function ManualMatchPanel({
           same number on the brand and creator lenses (and the same number the
           pay cycle pays). Rendered only when the earnings endpoint loaded. */}
       {earnings && (
-        <div className="mb-4 flex items-center justify-between gap-3 rounded-xl border border-emerald-500/20 bg-[var(--color-success)]/5 px-4 py-3">
+        <div className="mb-4 flex items-center justify-between gap-3 rounded-xl border border-[color-mix(in_srgb,var(--color-success)_20%,transparent)] bg-[var(--color-success)]/5 px-4 py-3">
           <div className="flex items-center gap-2.5 min-w-0">
             <DollarSign className="w-4 h-4 text-[var(--color-success)] shrink-0" />
             <div className="min-w-0">
@@ -1211,7 +1211,7 @@ export function ManualMatchPanel({
           onClick={() => setTab("matched")}
           className={`flex-1 pb-2.5 text-xs font-medium transition-colors border-b-2 ${
             tab === "matched"
-              ? "border-blue-500 text-[var(--link)]"
+              ? "border-[var(--link)] text-[var(--link)]"
               : "border-transparent text-themed-dim hover:text-themed"
           }`}
         >
@@ -1223,7 +1223,7 @@ export function ManualMatchPanel({
           onClick={() => setTab("unmatched")}
           className={`flex-1 pb-2.5 text-xs font-medium transition-colors border-b-2 ${
             tab === "unmatched"
-              ? "border-blue-500 text-[var(--link)]"
+              ? "border-[var(--link)] text-[var(--link)]"
               : "border-transparent text-themed-dim hover:text-themed"
           }`}
         >
@@ -1709,7 +1709,7 @@ function PlaceholderSlot({
         type="button"
         onClick={open ? onClose : onOpen}
         title={`Add a ${PLATFORM_LABEL[platform]} video to this match`}
-        className="w-full flex items-center gap-2 rounded-lg border border-dashed border-themed/60 bg-[var(--surface-secondary)] p-2 hover:border-blue-500/50 hover:bg-[var(--color-primary-hover)]/5 transition-colors"
+        className="w-full flex items-center gap-2 rounded-lg border border-dashed border-themed/60 bg-[var(--surface-secondary)] p-2 hover:border-[var(--link)]/50 hover:bg-[var(--color-primary-hover)]/5 transition-colors"
       >
         <div className="w-10 h-10 rounded-md flex items-center justify-center bg-black/5 dark:bg-black/5 dark:bg-white/5 shrink-0">
           <Plus className="w-4 h-4 text-themed/40" />
@@ -1776,7 +1776,7 @@ function PlaceholderSlot({
                       setAdding(null);
                     }
                   }}
-                  className={`w-full flex items-center gap-2 rounded-md border border-themed p-1.5 text-left hover:border-blue-500/40 hover:bg-[var(--color-primary-hover)]/5 disabled:opacity-50 transition-colors ${
+                  className={`w-full flex items-center gap-2 rounded-md border border-themed p-1.5 text-left hover:border-[color-mix(in_srgb,var(--link)_40%,transparent)] hover:bg-[var(--color-primary-hover)]/5 disabled:opacity-50 transition-colors ${
                     irrelevant || offCampaign ? "opacity-50 cursor-not-allowed" : ""
                   }`}
                 >
@@ -2154,7 +2154,7 @@ function ThumbnailVideoLink({
       title={`Open this post on ${platformDisplayName(platform)}`}
       aria-label={`Open this post on ${platformDisplayName(platform)}`}
       onClick={(e) => e.stopPropagation()}
-      className="group/thumb relative block shrink-0 rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/50"
+      className="group/thumb relative block shrink-0 rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus)]/50"
     >
       {children}
       <span className="pointer-events-none absolute inset-0 flex items-center justify-center rounded-md bg-black/45 opacity-0 transition-opacity group-hover/thumb:opacity-100 group-focus-visible/thumb:opacity-100">
@@ -2373,7 +2373,7 @@ function PostCard({
               <Thumbnail url={post.mediaUrl} healUrl={healUrl} size={56} />
             </ThumbnailVideoLink>
             {style && (
-              <div className={`pointer-events-none absolute top-1 right-1 w-3 h-3 rounded-full ${style.dotColor} border border-white/50`} />
+              <div className={`pointer-events-none absolute top-1 right-1 w-3 h-3 rounded-full ${style.dotColor} border border-black/5 dark:border-white/50`} />
             )}
           </div>
           <button

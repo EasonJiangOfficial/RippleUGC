@@ -1957,7 +1957,7 @@ export default function BrandCreatorPaymentsPage() {
                         aria-pressed={paymentSettings.cyclePayoutMode === value}
                         className={`text-left text-xs px-3 py-2 rounded-lg border transition-colors ${
                           paymentSettings.cyclePayoutMode === value
-                            ? "border-blue-500/60 bg-[color-mix(in_srgb,var(--link)_15%,transparent)] text-[var(--link)] dark:text-[var(--loud-link)]"
+                            ? "border-[color-mix(in_srgb,var(--link)_60%,transparent)] bg-[color-mix(in_srgb,var(--link)_15%,transparent)] text-[var(--link)] dark:text-[var(--loud-link)]"
                             : "border-themed text-themed-muted hover:text-themed"
                         }`}
                       >
@@ -2019,7 +2019,7 @@ export default function BrandCreatorPaymentsPage() {
             onClick={() => setActiveTab("cycles")}
             className={`pb-3 text-sm font-medium transition-colors ${
               activeTab === "cycles"
-                ? "text-themed border-b-2 border-blue-500 -mb-px"
+                ? "text-themed border-b-2 border-[var(--link)] -mb-px"
                 : "text-themed-muted hover:text-themed"
             }`}
           >
@@ -2029,7 +2029,7 @@ export default function BrandCreatorPaymentsPage() {
             onClick={() => setActiveTab("payments")}
             className={`pb-3 text-sm font-medium transition-colors ${
               activeTab === "payments"
-                ? "text-themed border-b-2 border-blue-500 -mb-px"
+                ? "text-themed border-b-2 border-[var(--link)] -mb-px"
                 : "text-themed-muted hover:text-themed"
             }`}
           >
@@ -2474,7 +2474,7 @@ export default function BrandCreatorPaymentsPage() {
                                         [cycle.id]: e.target.checked,
                                       }))
                                     }
-                                    className="h-3.5 w-3.5 rounded border-themed accent-blue-500"
+                                    className="h-3.5 w-3.5 rounded border-themed accent-[var(--accent-fill)]"
                                   />
                                   Count views through now
                                 </label>

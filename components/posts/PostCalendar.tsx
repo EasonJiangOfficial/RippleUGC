@@ -104,7 +104,7 @@ function PlatformGlyph({
 // ─── Status color helpers ───────────────────────────────────────────────────
 
 const STATUS_COLORS: Record<string, string> = {
-  PUBLISHED: "bg-[color-mix(in_srgb,var(--color-success)_20%,transparent)] border-emerald-500/40 text-[var(--color-success)]",
+  PUBLISHED: "bg-[color-mix(in_srgb,var(--color-success)_20%,transparent)] border-[var(--color-success)]/40 text-[var(--color-success)]",
   FAILED: "bg-[color-mix(in_srgb,var(--color-danger)_20%,transparent)] border-[color-mix(in_srgb,var(--color-danger)_40%,transparent)] text-[var(--color-danger)]",
   SCHEDULED: "bg-[var(--accent-fill)]/20 border-blue-600/40 text-[var(--link)]",
   PUBLISHING: "bg-[color-mix(in_srgb,var(--color-warning)_20%,transparent)] border-[color-mix(in_srgb,var(--color-warning)_40%,transparent)] text-[var(--color-warning)]",

@@ -34,10 +34,10 @@ const CATEGORY_LABELS: Record<string, string> = {
 
 function getCategoryColor(cat: string): string {
   switch (cat) {
-    case "BRAND_GUIDELINES": return "bg-purple-500/20 text-purple-600 dark:text-purple-300";
+    case "BRAND_GUIDELINES": return "bg-[color-mix(in_srgb,var(--link)_20%,transparent)] text-[var(--link)]";
     case "VIDEO_GUIDELINES": return "bg-[color-mix(in_srgb,var(--link)_20%,transparent)] text-[var(--link)] dark:text-[var(--loud-link)]";
     case "WARMUP": return "bg-[color-mix(in_srgb,var(--color-warning)_20%,transparent)] text-[var(--color-warning)]";
-    case "CONTACT": return "bg-green-500/20 text-green-600 dark:text-green-300";
+    case "CONTACT": return "bg-[color-mix(in_srgb,var(--color-success)_20%,transparent)] text-[var(--color-success)]";
     default: return "surface-secondary text-themed-muted";
   }
 }

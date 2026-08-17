@@ -115,7 +115,7 @@ export function WizardShell({ step, children, onSkip, skipping }: WizardShellPro
         disabled={skipping}
         className={cn(
           "fixed bottom-6 right-6 z-50 flex items-center gap-2 px-4 py-2.5 rounded-full text-sm font-medium transition-all",
-          "bg-black/40 dark:bg-black/10 dark:bg-white/10 backdrop-blur-md text-[var(--accent-fill-label)]/80 hover:text-[var(--accent-fill-label)] hover:bg-black/60 dark:hover:bg-white/20",
+          "bg-[color-mix(in_srgb,var(--loud)_40%,transparent)] dark:bg-black/10 dark:bg-white/10 backdrop-blur-md text-[var(--accent-fill-label)]/80 hover:text-[var(--accent-fill-label)] hover:bg-[var(--scrim)] dark:hover:bg-white/20",
           "border border-white/10 shadow-lg",
           skipping && "opacity-50 cursor-not-allowed",
         )}

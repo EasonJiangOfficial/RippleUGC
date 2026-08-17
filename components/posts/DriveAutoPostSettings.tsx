@@ -267,7 +267,7 @@ function FolderSearchPicker({
         placeholder="Search folders..."
         onFocus={() => { setOpen(true); setQuery(""); }}
         onChange={(e) => setQuery(e.target.value)}
-        className="w-full bg-black/5 dark:bg-black/5 dark:bg-white/5 border border-themed rounded-xl px-4 py-2.5 text-themed text-sm focus:outline-none focus:ring-1 focus:ring-blue-500 transition-all"
+        className="w-full bg-black/5 dark:bg-black/5 dark:bg-white/5 border border-themed rounded-xl px-4 py-2.5 text-themed text-sm focus:outline-none focus:ring-1 focus:ring-[var(--focus)] transition-all"
       />
       <ChevronDown className={`absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 text-themed-dim pointer-events-none transition-transform ${open ? "rotate-180" : ""}`} />
       {open && (
@@ -1082,7 +1082,7 @@ export function DriveAutoPostSettings({
                                   }
                                 }}
                                 placeholder="https://drive.google.com/drive/folders/..."
-                                className="mt-2 w-full bg-black/5 dark:bg-black/5 dark:bg-white/5 border border-themed rounded-xl px-4 py-2.5 text-themed text-sm focus:outline-none focus:ring-1 focus:ring-blue-500 transition-all"
+                                className="mt-2 w-full bg-black/5 dark:bg-black/5 dark:bg-white/5 border border-themed rounded-xl px-4 py-2.5 text-themed text-sm focus:outline-none focus:ring-1 focus:ring-[var(--focus)] transition-all"
                               />
                             </>
                           )}
@@ -1132,7 +1132,7 @@ export function DriveAutoPostSettings({
                             name="scheduleMode"
                             checked={scheduleMode === "interval"}
                             onChange={() => setScheduleMode("interval")}
-                            className="accent-blue-500"
+                            className="accent-[var(--accent-fill)]"
                           />
                           <div className="flex-1">
                             <div className="flex items-center gap-2 flex-wrap">
@@ -1165,7 +1165,7 @@ export function DriveAutoPostSettings({
                             name="scheduleMode"
                             checked={scheduleMode === "custom"}
                             onChange={() => setScheduleMode("custom")}
-                            className="accent-blue-500 mt-1"
+                            className="accent-[var(--accent-fill)] mt-1"
                           />
                           <div className="flex-1">
                             <span className="text-sm text-themed">Custom times:</span>
@@ -1435,7 +1435,7 @@ export function DriveAutoPostSettings({
           >
             {/* Overlay */}
             <motion.div
-              className="absolute inset-0 bg-black/60 backdrop-blur-sm"
+              className="absolute inset-0 bg-[var(--scrim)] backdrop-blur-sm"
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}

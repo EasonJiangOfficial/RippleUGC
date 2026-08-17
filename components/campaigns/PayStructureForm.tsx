@@ -710,7 +710,7 @@ export function PayStructureForm({
                         draftCpmMode === value
                           ? readOnly
                             ? "border-themed bg-black/10 dark:bg-white/15 text-themed font-medium"
-                            : "border-blue-500/60 bg-[color-mix(in_srgb,var(--link)_15%,transparent)] text-[var(--link)] dark:text-[var(--loud-link)] font-medium"
+                            : "border-[color-mix(in_srgb,var(--link)_60%,transparent)] bg-[color-mix(in_srgb,var(--link)_15%,transparent)] text-[var(--link)] dark:text-[var(--loud-link)] font-medium"
                           : "border-themed text-themed-muted hover:text-themed"
                       }`}
                     >
@@ -832,7 +832,7 @@ export function PayStructureForm({
                         draftTierEval === value
                           ? readOnly
                             ? "border-themed bg-black/10 dark:bg-white/15"
-                            : "border-blue-500/60 bg-[color-mix(in_srgb,var(--link)_15%,transparent)]"
+                            : "border-[color-mix(in_srgb,var(--link)_60%,transparent)] bg-[color-mix(in_srgb,var(--link)_15%,transparent)]"
                           : "border-themed hover:border-black/25 dark:hover:border-white/25"
                       }`}
                     >
@@ -887,7 +887,7 @@ export function PayStructureForm({
                   value={mode}
                   checked={draftBonusMode === mode}
                   onChange={() => setDraftBonusMode(mode)}
-                  className="accent-blue-500"
+                  className="accent-[var(--accent-fill)]"
                 />
                 <span className="text-xs text-themed-muted">
                   {mode === "REPLACE" ? "Replace base pay" : "Add onto base pay"}
@@ -1045,7 +1045,7 @@ export function PayStructureForm({
               Cancel
             </button>
           )}
-          <button type="button" onClick={submit} disabled={saving} className="inline-flex items-center gap-1.5 text-xs text-[var(--color-success)] hover:text-[var(--color-success)] border border-[color-mix(in_srgb,var(--color-success)_30%,transparent)] hover:border-emerald-500/50 rounded-lg px-3 py-1.5 transition-colors disabled:opacity-50">
+          <button type="button" onClick={submit} disabled={saving} className="inline-flex items-center gap-1.5 text-xs text-[var(--color-success)] hover:text-[var(--color-success)] border border-[color-mix(in_srgb,var(--color-success)_30%,transparent)] hover:border-[var(--color-success)]/50 rounded-lg px-3 py-1.5 transition-colors disabled:opacity-50">
             <Check className="w-3.5 h-3.5" />
             {saving ? "Saving…" : "Save"}
           </button>

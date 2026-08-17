@@ -182,7 +182,7 @@ export function DocumentUpload({ campaignId }: DocumentUploadProps) {
       <div className="flex items-center gap-3">
         <label className="text-sm text-themed-dim">Category:</label>
         <Select value={category || "__empty__"} onValueChange={(v) => setCategory(v)}>
-          <SelectTrigger className="bg-black/10 dark:bg-black/5 dark:bg-white/5 border border-themed rounded-lg px-3 py-1.5 text-sm text-themed focus:outline-none focus:border-blue-500/50">
+          <SelectTrigger className="bg-black/10 dark:bg-black/5 dark:bg-white/5 border border-themed rounded-lg px-3 py-1.5 text-sm text-themed focus:outline-none focus:border-[var(--link)]/50">
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
@@ -207,8 +207,8 @@ export function DocumentUpload({ campaignId }: DocumentUploadProps) {
         onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") fileInputRef.current?.click(); }}
         className={`border-2 border-dashed rounded-xl p-8 text-center transition-colors cursor-pointer ${
           dragOver
-            ? "border-blue-500 bg-[color-mix(in_srgb,var(--link)_10%,transparent)]"
-            : "border-themed hover:border-blue-500/50"
+            ? "border-[var(--link)] bg-[color-mix(in_srgb,var(--link)_10%,transparent)]"
+            : "border-themed hover:border-[var(--link)]/50"
         }`}
       >
         <Upload className="w-8 h-8 mx-auto mb-3 text-themed-dim" />

@@ -226,7 +226,7 @@ function CampaignCard({
             <div className="flex items-center gap-2 flex-wrap">
               <h3 className="text-lg font-bold text-themed">{campaign.name}</h3>
               {campaign.isSponsored && (
-                <span className="shrink-0 px-2 py-0.5 rounded-full text-[10px] font-semibold uppercase tracking-wide bg-[color-mix(in_srgb,var(--link)_15%,transparent)] text-[var(--link)] border border-blue-500/25">
+                <span className="shrink-0 px-2 py-0.5 rounded-full text-[10px] font-semibold uppercase tracking-wide bg-[color-mix(in_srgb,var(--link)_15%,transparent)] text-[var(--link)] border border-[var(--link)]/25">
                   Sponsored
                 </span>
               )}
@@ -706,7 +706,7 @@ export function CampaignsPageContent({
                       <div className="mt-3 p-3 bg-[color-mix(in_srgb,var(--color-warning)_10%,transparent)] border border-[color-mix(in_srgb,var(--color-warning)_30%,transparent)] rounded-xl text-left">
                         <p className="text-xs text-[var(--color-warning)] font-medium mb-1">Connected accounts will be unlinked:</p>
                         {campaignToDelete.connectedAccounts.map((a) => (
-                          <p key={a.id} className="text-xs text-[var(--color-warning)]/80 dark:text-amber-300/80">• @{a.username} ({a.platform})</p>
+                          <p key={a.id} className="text-xs text-[var(--color-warning)]/80 dark:text-[var(--color-warning)]">• @{a.username} ({a.platform})</p>
                         ))}
                       </div>
                     )}
@@ -745,7 +745,7 @@ export function CampaignsPageContent({
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
-            className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm"
+            className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[var(--scrim)] backdrop-blur-sm"
             onClick={(e) => e.target === e.currentTarget && setShowCreate(false)}
           >
             <motion.div
@@ -800,7 +800,7 @@ export function CampaignsPageContent({
                         value={joinSearch}
                         onChange={(e) => setJoinSearch(e.target.value)}
                         placeholder="Search by campaign, brand, or niche…"
-                        className="w-full rounded-lg border border-themed bg-[var(--surface-secondary)] px-3 py-2 text-sm text-themed placeholder:text-themed-dim focus:outline-none focus:border-blue-500/50"
+                        className="w-full rounded-lg border border-themed bg-[var(--surface-secondary)] px-3 py-2 text-sm text-themed placeholder:text-themed-dim focus:outline-none focus:border-[var(--link)]/50"
                       />
                     )}
                     {joinableLoading ? (
@@ -837,7 +837,7 @@ export function CampaignsPageContent({
                       return filtered.map((j) => (
                         <div
                           key={j.id}
-                          className="p-3 rounded-xl border border-themed hover:border-blue-500/40 transition-colors space-y-2.5"
+                          className="p-3 rounded-xl border border-themed hover:border-[color-mix(in_srgb,var(--link)_40%,transparent)] transition-colors space-y-2.5"
                         >
                           <div className="flex items-center gap-3">
                             {/* Logo block (falls back to the color dot) */}
@@ -965,7 +965,7 @@ export function CampaignsPageContent({
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
-            className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm"
+            className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[var(--scrim)] backdrop-blur-sm"
             onClick={(e) => e.target === e.currentTarget && setShowJoinBrand(false)}
           >
             <motion.div

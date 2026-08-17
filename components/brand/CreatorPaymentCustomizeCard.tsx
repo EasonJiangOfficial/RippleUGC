@@ -619,7 +619,7 @@ export function CreatorPaymentCustomizeCard({
                       value={mode}
                       checked={bonusMode === mode}
                       onChange={() => setBonusMode(mode)}
-                      className="accent-blue-500"
+                      className="accent-[var(--accent-fill)]"
                     />
                     <span className="text-sm text-themed">
                       {mode === "REPLACE"

@@ -1941,7 +1941,7 @@ export default function CampaignDetailPage() {
               <button
                 type="button"
                 onClick={() => setColorPickerOpen((o) => !o)}
-                className="w-4 h-12 rounded-full transition-transform hover:scale-110 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-offset-[var(--background)] focus:ring-blue-500"
+                className="w-4 h-12 rounded-full transition-transform hover:scale-110 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-offset-[var(--background)] focus:ring-[var(--focus)]"
                 style={{ backgroundColor: accentColor }}
                 title="Change campaign color"
                 aria-label="Change campaign color"
@@ -2171,7 +2171,7 @@ export default function CampaignDetailPage() {
               </div>
               <h3 className="font-semibold text-themed">Instagram</h3>
             </div>
-            <button onClick={() => startConnect("instagram")} className="flex items-center gap-1.5 text-xs text-[var(--link)] hover:text-[var(--loud-link)] transition-colors border border-[color-mix(in_srgb,var(--link)_20%,transparent)] hover:border-blue-500/40 rounded-lg px-2.5 py-1.5">
+            <button onClick={() => startConnect("instagram")} className="flex items-center gap-1.5 text-xs text-[var(--link)] hover:text-[var(--loud-link)] transition-colors border border-[color-mix(in_srgb,var(--link)_20%,transparent)] hover:border-[color-mix(in_srgb,var(--link)_40%,transparent)] rounded-lg px-2.5 py-1.5">
               <Plus className="w-3.5 h-3.5" />
               Connect
             </button>
@@ -2236,7 +2236,7 @@ export default function CampaignDetailPage() {
         <Card className="p-5">
           <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
             <div className="flex items-center gap-3">
-              <div className="p-2 rounded-xl bg-black/40 dark:bg-black/40 border border-themed">
+              <div className="p-2 rounded-xl bg-[color-mix(in_srgb,var(--loud)_40%,transparent)] dark:bg-[color-mix(in_srgb,var(--loud)_40%,transparent)] border border-themed">
                 <TikTokIcon className="w-5 h-5 text-[var(--accent-fill-label)]" />
               </div>
               <h3 className="font-semibold text-themed">TikTok</h3>
@@ -2381,7 +2381,7 @@ export default function CampaignDetailPage() {
               </div>
               <h3 className="font-semibold text-themed">Facebook</h3>
             </div>
-            <button onClick={() => startConnect("facebook")} className="flex items-center gap-1.5 text-xs text-[var(--link)] hover:text-[var(--loud-link)] transition-colors border border-[color-mix(in_srgb,var(--link)_20%,transparent)] hover:border-blue-500/40 rounded-lg px-2.5 py-1.5">
+            <button onClick={() => startConnect("facebook")} className="flex items-center gap-1.5 text-xs text-[var(--link)] hover:text-[var(--loud-link)] transition-colors border border-[color-mix(in_srgb,var(--link)_20%,transparent)] hover:border-[color-mix(in_srgb,var(--link)_40%,transparent)] rounded-lg px-2.5 py-1.5">
               <Plus className="w-3.5 h-3.5" />
               Connect
             </button>
@@ -2666,7 +2666,7 @@ export default function CampaignDetailPage() {
       <Card className="p-5">
         <div className="flex items-center justify-between mb-5">
           <div className="flex items-center gap-3">
-            <div className="p-2 rounded-xl bg-[color-mix(in_srgb,var(--color-success)_10%,transparent)] border border-emerald-500/20">
+            <div className="p-2 rounded-xl bg-[color-mix(in_srgb,var(--color-success)_10%,transparent)] border border-[color-mix(in_srgb,var(--color-success)_20%,transparent)]">
               <DollarSign className="w-5 h-5 text-[var(--color-success)]" />
             </div>
             <h2 className="text-base font-semibold text-themed">Revenue Tracking</h2>
@@ -2706,7 +2706,7 @@ export default function CampaignDetailPage() {
                   className={`shrink-0 text-xs font-semibold px-3 py-1.5 rounded-lg border transition-colors disabled:opacity-50 ${
                     campaign?.archivedAt
                       ? "border-blue-600 text-[var(--link)] hover:bg-[var(--color-primary-hover)]/10"
-                      : "border-amber-500/50 text-[var(--color-warning)] hover:bg-[color-mix(in_srgb,var(--color-warning)_10%,transparent)]"
+                      : "border-[var(--color-warning)]/50 text-[var(--color-warning)] hover:bg-[color-mix(in_srgb,var(--color-warning)_10%,transparent)]"
                   }`}
                 >
                   {togglingActive
@@ -2783,7 +2783,7 @@ export default function CampaignDetailPage() {
                   t.count > 0 && (
                     <div key={t.tier.views} className="flex justify-between items-center text-sm">
                       <div className="flex items-center gap-2 text-themed-muted">
-                        <span className="text-xs px-2 py-0.5 rounded-md bg-[color-mix(in_srgb,var(--color-success)_10%,transparent)] border border-emerald-500/20 text-[var(--color-success)] font-medium">{fmtViews(t.tier.views)}+</span>
+                        <span className="text-xs px-2 py-0.5 rounded-md bg-[color-mix(in_srgb,var(--color-success)_10%,transparent)] border border-[color-mix(in_srgb,var(--color-success)_20%,transparent)] text-[var(--color-success)] font-medium">{fmtViews(t.tier.views)}+</span>
                         <span>{t.count} video{t.count !== 1 ? "s" : ""} × ${fmt(t.tier.bonus)}</span>
                       </div>
                       <span className="text-[var(--color-success)] font-medium">${fmt(t.subtotal)}</span>
@@ -3063,7 +3063,7 @@ export default function CampaignDetailPage() {
 
       {/* Reschedule modal */}
       {reschedulePostId && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm" onClick={() => setReschedulePostId(null)}>
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[var(--scrim)] backdrop-blur-sm" onClick={() => setReschedulePostId(null)}>
           <div className="bg-[var(--surface)] rounded-2xl p-6 w-full max-w-sm shadow-2xl border border-themed" onClick={(e) => e.stopPropagation()}>
             <h3 className="text-lg font-bold text-themed mb-4 flex items-center gap-2">
               <CalendarClock className="w-5 h-5 text-[var(--color-warning)]" />

@@ -564,13 +564,13 @@ export function PayoutInfoCard({ brandId, brandName }: PayoutInfoCardProps) {
                             <div className="flex items-start gap-2.5 rounded-xl border border-[color-mix(in_srgb,var(--color-warning)_40%,transparent)] bg-[color-mix(in_srgb,var(--color-warning)_10%,transparent)] p-3">
                               <Info className="mt-0.5 h-4 w-4 shrink-0 text-[var(--color-warning)]" />
                               <div className="space-y-2">
-                                <p className="text-xs leading-relaxed text-amber-800 dark:text-amber-200">
+                                <p className="text-xs leading-relaxed text-[var(--color-warning)]">
                                   {currencyIssue}
                                 </p>
                                 <button
                                   type="button"
                                   onClick={() => setWiseCurrency(DEFAULT_PAYOUT_CURRENCY)}
-                                  className="text-xs font-semibold text-[var(--color-warning)] underline underline-offset-2 hover:text-amber-800 dark:text-amber-300 dark:hover:text-amber-200"
+                                  className="text-xs font-semibold text-[var(--color-warning)] underline underline-offset-2 hover:text-[var(--color-warning)]"
                                 >
                                   Switch back to US Dollar
                                 </button>

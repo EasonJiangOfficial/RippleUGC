@@ -223,7 +223,7 @@ export function ProfileEditor() {
         />
         {hidden ? (
           <div className="rounded-xl border border-[color-mix(in_srgb,var(--color-warning)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-warning)_10%,transparent)] p-4">
-            <p className="text-sm text-amber-200/90">
+            <p className="text-sm text-[var(--color-warning)]">
               You&apos;re hidden. Your public profile
               {data.slug ? ` (/creators/${data.slug})` : ""} isn&apos;t visible
               and you won&apos;t show up in the directory.

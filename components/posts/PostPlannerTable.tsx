@@ -2111,7 +2111,7 @@ export function PostPlannerTable({
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Search posts…"
             aria-label="Search posts or brands"
-            className="w-full pl-9 pr-3 py-2 rounded-xl bg-black/5 dark:bg-black/5 dark:bg-white/5 border border-themed text-sm text-themed placeholder:text-themed-dim focus:outline-none focus:ring-2 focus:ring-blue-600/40 transition-all"
+            className="w-full pl-9 pr-3 py-2 rounded-xl bg-black/5 dark:bg-black/5 dark:bg-white/5 border border-themed text-sm text-themed placeholder:text-themed-dim focus:outline-none focus:ring-2 focus:ring-[var(--focus)]/40 transition-all"
           />
         </div>
         {/* ── Group & sort & view: ONE compact custom menu, not two native
@@ -2331,7 +2331,7 @@ function PhaseSection({
       ref={setNodeRef}
       className={`rounded-xl transition-colors ${
         isDropHighlight
-          ? "ring-2 ring-blue-500/60 ring-offset-2 ring-offset-transparent bg-[var(--accent-fill)]/[0.04]"
+          ? "ring-2 ring-[color-mix(in_srgb,var(--focus)_60%,transparent)] ring-offset-2 ring-offset-transparent bg-[var(--accent-fill)]/[0.04]"
           : ""
       }`}
     >
@@ -2504,7 +2504,7 @@ function DeleteConfirmDialog({
       role="dialog"
       aria-modal="true"
       aria-label="Confirm delete"
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-[var(--scrim)] p-4"
       onClick={onCancel}
     >
       <div
@@ -2532,7 +2532,7 @@ function DeleteConfirmDialog({
             type="button"
             onClick={onConfirm}
             autoFocus
-            className="px-3 py-1.5 text-xs rounded-md bg-red-600 text-[var(--accent-fill-label)] hover:bg-red-700 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-red-600/60"
+            className="px-3 py-1.5 text-xs rounded-md bg-[var(--danger-fill)] text-[var(--accent-fill-label)] hover:bg-red-700 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-red-600/60"
           >
             Delete
           </button>

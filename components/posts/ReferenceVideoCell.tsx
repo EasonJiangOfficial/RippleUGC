@@ -321,7 +321,7 @@ export function ReferenceVideoCell({
           onClick={handleUnlinkClick}
           disabled={unlinking}
           aria-label="Remove reference video"
-          className="shrink-0 mr-0.5 w-4 h-4 inline-flex items-center justify-center rounded text-themed-dim hover:text-[var(--color-danger)] dark:hover:text-[var(--color-danger)] hover:bg-red-600/10 transition-colors disabled:opacity-40 focus:outline-none focus-visible:ring-2 focus-visible:ring-[color-mix(in_srgb,var(--focus)_40%,transparent)]"
+          className="shrink-0 mr-0.5 w-4 h-4 inline-flex items-center justify-center rounded text-themed-dim hover:text-[var(--color-danger)] dark:hover:text-[var(--color-danger)] hover:bg-[var(--danger-fill)]/10 transition-colors disabled:opacity-40 focus:outline-none focus-visible:ring-2 focus-visible:ring-[color-mix(in_srgb,var(--focus)_40%,transparent)]"
         >
           <XIcon className="w-3 h-3" />
         </button>

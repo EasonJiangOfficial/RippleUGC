@@ -473,7 +473,7 @@ export function InlineVideoPlayer({ id, source, posterUrl, platform, postUrl }: 
             its own copy rather than borrowing `preparing`'s or showing none. */}
         <div
           role="status"
-          className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-black/40 px-4 text-center"
+          className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-[color-mix(in_srgb,var(--loud)_40%,transparent)] px-4 text-center"
         >
           <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={24} className="text-[var(--accent-fill-label)]" />
           <span className="text-xs font-medium text-[var(--accent-fill-label)]/95">
@@ -496,7 +496,7 @@ export function InlineVideoPlayer({ id, source, posterUrl, platform, postUrl }: 
         // fallback for the unavailable state; no next/image size context here.
         <img src={posterUrl} alt="" className="absolute inset-0 h-full w-full object-cover" />
       )}
-      <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-black/60 px-4 text-center">
+      <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-[var(--scrim)] px-4 text-center">
         <span className="text-xs text-[var(--accent-fill-label)]/90">{unavailableMessage(platform, reason)}</span>
         {!permanentlyUnsupported && (
           <button

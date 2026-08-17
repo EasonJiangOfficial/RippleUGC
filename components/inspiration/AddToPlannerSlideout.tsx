@@ -400,7 +400,7 @@ function AddToPlannerBody({
           alongside a WORKING player. postUrl is passed so a playback FAILURE
           (permanent for TikTok/YouTube, transient for Instagram) isn't a dead
           end — see InlineVideoPlayer.tsx's module doc. */}
-          <div className="rounded-xl overflow-hidden bg-black aspect-[9/16] max-h-[50vh]">
+          <div className="rounded-xl overflow-hidden bg-[var(--loud)] aspect-[9/16] max-h-[50vh]">
             <InlineVideoPlayer
               id={item.id}
               source={refType}

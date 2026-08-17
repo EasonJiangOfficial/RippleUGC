@@ -1062,14 +1062,14 @@ export default function PostDetailPage() {
                         value={editCaption}
                         onChange={(e) => setEditCaption(e.target.value)}
                         rows={3}
-                        className="w-full bg-black/5 dark:bg-black/5 dark:bg-white/5 border border-themed rounded-xl px-4 py-2.5 text-themed text-sm focus:outline-none focus:ring-1 focus:ring-blue-500 resize-none"
+                        className="w-full bg-black/5 dark:bg-black/5 dark:bg-white/5 border border-themed rounded-xl px-4 py-2.5 text-themed text-sm focus:outline-none focus:ring-1 focus:ring-[var(--focus)] resize-none"
                         placeholder="Write your caption..."
                       />
                       <input
                         type="text"
                         value={editHashtags}
                         onChange={(e) => setEditHashtags(e.target.value)}
-                        className="w-full bg-black/5 dark:bg-black/5 dark:bg-white/5 border border-themed rounded-xl px-4 py-2.5 text-sm text-[var(--link)] focus:outline-none focus:ring-1 focus:ring-blue-500"
+                        className="w-full bg-black/5 dark:bg-black/5 dark:bg-white/5 border border-themed rounded-xl px-4 py-2.5 text-sm text-[var(--link)] focus:outline-none focus:ring-1 focus:ring-[var(--focus)]"
                         placeholder="#hashtags #here"
                       />
                       <div className="flex items-center gap-2">

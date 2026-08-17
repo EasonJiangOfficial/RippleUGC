@@ -396,7 +396,7 @@ export function CommunitySettingsSections({ isOwner = true }: { isOwner?: boolea
                     <ImageIcon className="h-8 w-8 text-themed-dim" />
                   )}
                 </div>
-                <div className="absolute inset-0 rounded-xl bg-black/50 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
+                <div className="absolute inset-0 rounded-xl bg-[var(--scrim)] opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
                   <Upload className="h-5 w-5 text-[var(--accent-fill-label)]" />
                 </div>
               </label>
@@ -543,7 +543,7 @@ export function CommunitySettingsSections({ isOwner = true }: { isOwner?: boolea
               <button
                 type="button"
                 onClick={() => setColors({ ...colors, background: "#0B1020" })}
-                className="w-full rounded-xl border border-dashed border-themed px-4 py-3 text-sm text-themed-muted hover:text-themed hover:border-blue-500/50 transition-colors"
+                className="w-full rounded-xl border border-dashed border-themed px-4 py-3 text-sm text-themed-muted hover:text-themed hover:border-[var(--link)]/50 transition-colors"
               >
                 + Use a custom background
               </button>

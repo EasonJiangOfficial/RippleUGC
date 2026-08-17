@@ -239,7 +239,7 @@ export default function RegisterPage() {
                   <motion.div
                     initial={{ opacity: 0, y: -10 }}
                     animate={{ opacity: 1, y: 0 }}
-                    className="flex items-center gap-2 rounded-xl border border-yellow-500/20 bg-yellow-500/10 p-2.5 text-sm text-[var(--color-warning)]"
+                    className="flex items-center gap-2 rounded-xl border border-[color-mix(in_srgb,var(--color-warning)_20%,transparent)] bg-[color-mix(in_srgb,var(--color-warning)_10%,transparent)] p-2.5 text-sm text-[var(--color-warning)]"
                     data-testid="existing-email-bridge"
                   >
                     <AlertCircle size={16} />
@@ -261,7 +261,7 @@ export default function RegisterPage() {
                       This email may already have an account.{" "}
                       <Link
                         href="/login?callbackUrl=%2Fenable-creator"
-                        className="font-medium underline transition-colors hover:text-yellow-400"
+                        className="font-medium underline transition-colors hover:text-[var(--color-warning)]"
                       >
                         Sign in to continue
                       </Link>

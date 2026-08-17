@@ -273,7 +273,7 @@ export default function BrandCreatorDetailPage({
   const { creator } = data;
 
   const stats = [
-    { label: "Total Views", value: formatNumber(creator.totalViews), icon: Eye, color: "text-cyan-500" },
+    { label: "Total Views", value: formatNumber(creator.totalViews), icon: Eye, color: "text-[var(--link)]" },
     { label: "Total Videos", value: formatNumber(creator.videoCount), icon: Video, color: "text-[var(--link)]" },
     { label: "Total Paid", value: formatMoney(creator.totalPaid), icon: DollarSign, color: "text-[var(--color-success)]" },
     { label: "Platforms", value: String(creator.platforms.length), icon: Share2, color: "text-[var(--link)]" },

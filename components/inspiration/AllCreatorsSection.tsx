@@ -338,14 +338,14 @@ export function AllCreatorsSection() {
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
                 placeholder="Search by handle or name…"
-                className="w-full rounded-xl border border-themed surface-secondary py-2 pl-9 pr-3 text-sm text-themed placeholder:text-themed-dim focus:border-blue-500/50 focus:outline-none"
+                className="w-full rounded-xl border border-themed surface-secondary py-2 pl-9 pr-3 text-sm text-themed placeholder:text-themed-dim focus:border-[var(--link)]/50 focus:outline-none"
               />
             </label>
 
             <label className="flex items-center gap-2 text-xs text-themed-muted">
               <span className="shrink-0">Sort</span>
               <Select value={sort || "__empty__"} onValueChange={(v) => setSort(v as CreatorSortKey)}>
-                <SelectTrigger className="rounded-xl border border-themed surface-secondary px-2.5 py-2 text-sm text-themed focus:border-blue-500/50 focus:outline-none">
+                <SelectTrigger className="rounded-xl border border-themed surface-secondary px-2.5 py-2 text-sm text-themed focus:border-[var(--link)]/50 focus:outline-none">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
@@ -587,7 +587,7 @@ function CreatorRow({
           className={`shrink-0 flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-semibold transition-colors disabled:opacity-50 ${
             emptyCardWarning
               ? "border-[color-mix(in_srgb,var(--color-warning)_40%,transparent)] bg-[color-mix(in_srgb,var(--color-warning)_10%,transparent)] text-amber-300 hover:bg-[color-mix(in_srgb,var(--color-warning)_20%,transparent)]"
-              : "border-emerald-500/40 bg-[color-mix(in_srgb,var(--color-success)_10%,transparent)] text-[var(--color-success)] hover:bg-[color-mix(in_srgb,var(--color-success)_20%,transparent)]"
+              : "border-[var(--color-success)]/40 bg-[color-mix(in_srgb,var(--color-success)_10%,transparent)] text-[var(--color-success)] hover:bg-[color-mix(in_srgb,var(--color-success)_20%,transparent)]"
           }`}
           title={
             emptyCardWarning

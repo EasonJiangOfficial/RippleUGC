@@ -149,7 +149,7 @@ const SEVERITY_META: Record<
   CRITICAL: {
     label: "Critical",
     icon: AlertOctagon,
-    tone: "text-[var(--accent-fill-label)] bg-red-600 dark:bg-[var(--danger-fill)]",
+    tone: "text-[var(--accent-fill-label)] bg-[var(--danger-fill)] dark:bg-[var(--danger-fill)]",
     ringTone: "ring-red-500/40",
   },
   ERROR: {
@@ -168,7 +168,7 @@ const SEVERITY_META: Record<
     label: "Info",
     icon: Info,
     tone: "text-[var(--link)] bg-[color-mix(in_srgb,var(--link)_10%,transparent)]",
-    ringTone: "ring-blue-500/20",
+    ringTone: "ring-[var(--focus)]/20",
   },
 };
 

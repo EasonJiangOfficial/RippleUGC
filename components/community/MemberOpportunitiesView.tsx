@@ -261,10 +261,10 @@ export function MemberOpportunitiesView({ communityId }: { communityId: string }
               onChange={(e) => setQ(e.target.value)}
               placeholder="Search opportunities…"
               aria-label="Search opportunities"
-              className="w-full rounded-full border border-themed surface-card px-4 py-2 text-sm text-themed placeholder:text-themed-dim focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/50 sm:max-w-xs"
+              className="w-full rounded-full border border-themed surface-card px-4 py-2 text-sm text-themed placeholder:text-themed-dim focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus)]/50 sm:max-w-xs"
             />
             <Select value={niche || "__empty__"} onValueChange={(v) => setNiche(v)}>
-              <SelectTrigger className="rounded-full border border-themed surface-card px-3 py-2 text-sm text-themed-muted focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/50" aria-label="Filter by niche">
+              <SelectTrigger className="rounded-full border border-themed surface-card px-3 py-2 text-sm text-themed-muted focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus)]/50" aria-label="Filter by niche">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -283,7 +283,7 @@ export function MemberOpportunitiesView({ communityId }: { communityId: string }
               onChange={(e) => setVideoType(e.target.value)}
               placeholder="Video type…"
               aria-label="Filter by video type"
-              className="w-full rounded-full border border-themed surface-card px-4 py-2 text-sm text-themed placeholder:text-themed-dim focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/50 sm:w-40"
+              className="w-full rounded-full border border-themed surface-card px-4 py-2 text-sm text-themed placeholder:text-themed-dim focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus)]/50 sm:w-40"
             />
           </div>
 
@@ -397,7 +397,7 @@ export function MemberOpportunitiesView({ communityId }: { communityId: string }
               maxLength={1000}
               rows={4}
               placeholder="Add a short pitch or relevant links…"
-              className="w-full rounded-lg border border-themed surface-card px-3 py-2 text-sm text-themed placeholder:text-themed-dim focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/50"
+              className="w-full rounded-lg border border-themed surface-card px-3 py-2 text-sm text-themed placeholder:text-themed-dim focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus)]/50"
             />
           </div>
           <div className="flex justify-end gap-3">

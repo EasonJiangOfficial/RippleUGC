@@ -227,7 +227,7 @@ function ResearchAgentMaxGate() {
         {/* Same soft accent wash as the live AskPanel */}
         <div
           aria-hidden
-          className="pointer-events-none absolute inset-x-0 top-0 h-32 bg-gradient-to-b from-blue-500/[0.07] to-transparent"
+          className="pointer-events-none absolute inset-x-0 top-0 h-32 bg-gradient-to-b from-[color-mix(in_srgb,var(--link)_7%,transparent)] to-transparent"
         />
 
         <div className="relative p-6 sm:p-7">

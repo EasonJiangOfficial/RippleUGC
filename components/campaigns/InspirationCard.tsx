@@ -282,7 +282,7 @@ export function InspirationCard({
                     z-[100] it rendered BEHIND the planner and the user saw
                     nothing on click. */}
                 <motion.div
-                  className="fixed inset-0 z-[110] bg-black/40 backdrop-blur-sm"
+                  className="fixed inset-0 z-[110] bg-[color-mix(in_srgb,var(--loud)_40%,transparent)] backdrop-blur-sm"
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
@@ -340,7 +340,7 @@ export function InspirationCard({
                       />
                     </div>
                   </div>
-                  <div className="absolute bottom-3 left-3 flex items-center gap-1.5 bg-black/60 backdrop-blur-sm text-[var(--accent-fill-label)] text-xs px-2.5 py-1 rounded-full">
+                  <div className="absolute bottom-3 left-3 flex items-center gap-1.5 bg-[var(--scrim)] backdrop-blur-sm text-[var(--accent-fill-label)] text-xs px-2.5 py-1 rounded-full">
                     <ExternalLink className="w-3 h-3" />
                     Open in {platform === "INSTAGRAM" ? "Instagram" : "TikTok"}
                   </div>

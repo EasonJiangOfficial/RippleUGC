@@ -16,7 +16,7 @@ interface InvoiceTableProps {
 }
 
 const STATUS_STYLE: Record<InvoiceStatus, string> = {
-  DRAFT: "bg-slate-500/20 text-slate-300",
+  DRAFT: "bg-[color-mix(in_srgb,var(--elevated)_20%,transparent)] text-themed-muted",
   ISSUING: "bg-[color-mix(in_srgb,var(--color-warning)_20%,transparent)] text-[var(--color-warning)]",
   ISSUED: "bg-[color-mix(in_srgb,var(--link)_20%,transparent)] text-[var(--link)]",
   PAID: "bg-[color-mix(in_srgb,var(--color-success)_20%,transparent)] text-[var(--color-success)]",

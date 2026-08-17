@@ -971,7 +971,7 @@ export default function AdminStatsTab({
                   onKeyDown={(e) => {
                     if (e.key === "Enter") onAddCreator();
                   }}
-                  className="flex-1 rounded-lg border border-themed bg-[var(--surface-secondary)] px-3 py-1.5 text-sm text-themed placeholder:text-themed-dim focus:outline-none focus:border-blue-500/50"
+                  className="flex-1 rounded-lg border border-themed bg-[var(--surface-secondary)] px-3 py-1.5 text-sm text-themed placeholder:text-themed-dim focus:outline-none focus:border-[var(--link)]/50"
                 />
                 {/* Add button */}
                 <button

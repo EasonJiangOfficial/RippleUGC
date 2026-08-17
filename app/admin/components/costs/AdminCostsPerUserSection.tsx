@@ -188,7 +188,7 @@ export default function AdminCostsPerUserSection() {
             type="month"
             value={month}
             onChange={(e) => handleMonthChange(e.target.value)}
-            className="surface-secondary border border-themed rounded-lg px-2.5 py-1.5 text-sm text-themed focus:outline-none focus:ring-2 focus:ring-blue-600/50"
+            className="surface-secondary border border-themed rounded-lg px-2.5 py-1.5 text-sm text-themed focus:outline-none focus:ring-2 focus:ring-[var(--focus)]/50"
           />
         </div>
       </div>
@@ -383,7 +383,7 @@ function SortButton({
     <button
       type="button"
       onClick={onClick}
-      className="inline-flex items-center gap-1 hover:text-themed transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/50 rounded"
+      className="inline-flex items-center gap-1 hover:text-themed transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus)]/50 rounded"
       aria-pressed={active}
     >
       {label}

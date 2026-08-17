@@ -666,7 +666,7 @@ function citationComponents(
     ),
     em: ({ children }) => <em className="italic">{wrap(children, "em")}</em>,
     blockquote: ({ children }) => (
-      <blockquote className="mb-2 border-l-2 border-blue-500/40 pl-2.5 italic text-themed-muted last:mb-0 dark:border-blue-400/40">
+      <blockquote className="mb-2 border-l-2 border-[color-mix(in_srgb,var(--link)_40%,transparent)] pl-2.5 italic text-themed-muted last:mb-0 dark:border-[color-mix(in_srgb,var(--link)_40%,transparent)]">
         {wrap(children, "bq")}
       </blockquote>
     ),

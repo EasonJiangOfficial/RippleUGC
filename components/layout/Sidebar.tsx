@@ -912,7 +912,7 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
                         {!collapsed && (
                           <motion.div
                             layoutId="sidebar-active-bar"
-                            className="absolute -left-4 inset-y-1.5 w-[3px] rounded-r-full bg-[var(--accent-fill)] dark:bg-blue-400"
+                            className="absolute -left-4 inset-y-1.5 w-[3px] rounded-r-full bg-[var(--accent-fill)] dark:bg-[var(--loud-link)]"
                             transition={{ type: "spring", stiffness: 350, damping: 30 }}
                           />
                         )}
@@ -1237,7 +1237,7 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
               <div className="my-1 border-t border-themed" />
               <button
                 onClick={() => fullLogout({ callbackUrl: "/" })}
-                className="flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-sm text-[var(--color-danger)] dark:text-red-300/80 hover:bg-[color-mix(in_srgb,var(--color-danger)_10%,transparent)] hover:text-[var(--color-danger)] dark:hover:text-[var(--color-danger)] transition-colors"
+                className="flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-sm text-[var(--color-danger)] dark:text-[var(--color-danger)] hover:bg-[color-mix(in_srgb,var(--color-danger)_10%,transparent)] hover:text-[var(--color-danger)] dark:hover:text-[var(--color-danger)] transition-colors"
               >
                 <LogOut className="h-4 w-4" />
                 Log Out

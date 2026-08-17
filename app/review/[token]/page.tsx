@@ -399,7 +399,7 @@ export default function PublicReviewPage({
             <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500">
               Caption
             </h2>
-            <p className="mt-2 whitespace-pre-wrap text-sm leading-relaxed text-slate-700 dark:text-slate-300">
+            <p className="mt-2 whitespace-pre-wrap text-sm leading-relaxed text-slate-700 dark:text-themed-muted">
               {review.caption}
             </p>
           </section>
@@ -425,7 +425,7 @@ export default function PublicReviewPage({
                   <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500">
                     Your note to the creator
                   </h2>
-                  <blockquote className="mt-2 whitespace-pre-wrap rounded-lg border-l-2 border-amber-300 bg-[color-mix(in_srgb,var(--color-warning)_8%,transparent)] px-3 py-2 text-sm text-slate-700 dark:border-[color-mix(in_srgb,var(--color-warning)_40%,transparent)] dark:bg-[color-mix(in_srgb,var(--color-warning)_10%,transparent)] dark:text-slate-300">
+                  <blockquote className="mt-2 whitespace-pre-wrap rounded-lg border-l-2 border-amber-300 bg-[color-mix(in_srgb,var(--color-warning)_8%,transparent)] px-3 py-2 text-sm text-slate-700 dark:border-[color-mix(in_srgb,var(--color-warning)_40%,transparent)] dark:bg-[color-mix(in_srgb,var(--color-warning)_10%,transparent)] dark:text-themed-muted">
                     {review.submittedFeedback}
                   </blockquote>
                 </div>
@@ -518,7 +518,7 @@ export default function PublicReviewPage({
                     Your notes have been sent to the creator.
                   </p>
                   {review.submittedFeedback && (
-                    <blockquote className="mt-3 whitespace-pre-wrap rounded-lg border-l-2 border-slate-300 bg-slate-50 px-3 py-2 text-sm text-slate-700 dark:border-slate-600 dark:bg-slate-800/60 dark:text-slate-300">
+                    <blockquote className="mt-3 whitespace-pre-wrap rounded-lg border-l-2 border-slate-300 bg-slate-50 px-3 py-2 text-sm text-slate-700 dark:border-slate-600 dark:bg-slate-800/60 dark:text-themed-muted">
                       {review.submittedFeedback}
                     </blockquote>
                   )}
@@ -541,7 +541,7 @@ export default function PublicReviewPage({
               {actionError && (
                 <p
                   role="alert"
-                  className="mb-4 rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-700 dark:bg-rose-500/10 dark:text-rose-300"
+                  className="mb-4 rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-700 dark:bg-rose-500/10 dark:text-[var(--color-danger)]"
                 >
                   {actionError}
                 </p>
@@ -564,7 +564,7 @@ export default function PublicReviewPage({
                 <div>
                   <label
                     htmlFor="review-feedback"
-                    className="flex items-center gap-2 text-sm font-medium text-slate-700 dark:text-slate-300"
+                    className="flex items-center gap-2 text-sm font-medium text-slate-700 dark:text-themed-muted"
                   >
                     <MessageSquare className="h-4 w-4 text-slate-400 dark:text-slate-500" />
                     Feedback for the creator
@@ -609,7 +609,7 @@ export default function PublicReviewPage({
                     onClick={() => void act("deny")}
                     disabled={submitting}
                     data-testid="review-deny"
-                    className="inline-flex flex-1 items-center justify-center gap-2 rounded-xl border border-rose-300 bg-white px-5 py-3 text-sm font-semibold text-rose-700 transition hover:bg-rose-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-rose-600 disabled:cursor-not-allowed disabled:opacity-60 dark:border-rose-500/40 dark:bg-slate-900 dark:text-rose-300 dark:hover:bg-rose-500/10"
+                    className="inline-flex flex-1 items-center justify-center gap-2 rounded-xl border border-rose-300 bg-white px-5 py-3 text-sm font-semibold text-rose-700 transition hover:bg-rose-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-rose-600 disabled:cursor-not-allowed disabled:opacity-60 dark:border-rose-500/40 dark:bg-slate-900 dark:text-[var(--color-danger)] dark:hover:bg-rose-500/10"
                   >
                     <Ban className="h-4 w-4" />
                     Deny

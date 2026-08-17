@@ -162,7 +162,7 @@ export function AskPanelFullPage({
             <div
               aria-hidden
               onClick={() => setMobileSidebarOpen(false)}
-              className="fixed inset-0 z-[101] bg-black/50 lg:hidden"
+              className="fixed inset-0 z-[101] bg-[var(--scrim)] lg:hidden"
             />
           )}
 
@@ -249,7 +249,7 @@ export function AskPanelFullPage({
                           one in exactly the surface a user returns to after
                           leaving a multi-minute ask. */}
                       {item.status === "pending" && (
-                        <span className="ml-1.5 rounded-full bg-yellow-500/15 px-1.5 py-0.5 text-[9px] font-medium text-yellow-600 dark:text-yellow-400">
+                        <span className="ml-1.5 rounded-full bg-yellow-500/15 px-1.5 py-0.5 text-[9px] font-medium text-yellow-600 dark:text-[var(--color-warning)]">
                           pending
                         </span>
                       )}
@@ -390,7 +390,7 @@ export function AskPanelFullPage({
                     e.preventDefault();
                     onSubmit(input);
                   }}
-                  className="flex items-end gap-2 rounded-2xl border border-themed surface-secondary px-3 py-2.5 transition-shadow focus-within:ring-2 focus-within:ring-blue-600/50"
+                  className="flex items-end gap-2 rounded-2xl border border-themed surface-secondary px-3 py-2.5 transition-shadow focus-within:ring-2 focus-within:ring-[var(--focus)]/50"
                 >
                   <label htmlFor="ask-input-fullpage" className="sr-only">
                     Ask a question about UGC trends

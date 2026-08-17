@@ -2529,7 +2529,7 @@ export function PlannerSlideout({
 
         {/* Publishing progress */}
         {isPublishing && (
-          <div className="rounded-xl bg-[color-mix(in_srgb,var(--color-warning)_8%,transparent)]0/5 border border-amber-500/20 p-4">
+          <div className="rounded-xl bg-[color-mix(in_srgb,var(--color-warning)_8%,transparent)]0/5 border border-[color-mix(in_srgb,var(--color-warning)_20%,transparent)] p-4">
             <div className="flex items-center gap-2 mb-2">
               <div className="w-2 h-2 rounded-full bg-amber-400 animate-pulse" />
               <span className="text-xs font-semibold text-themed">Publishing...</span>
@@ -2724,7 +2724,7 @@ export function PlannerSlideout({
 
         {/* Revenue */}
         {existingPost.revenue && existingPost.revenue.total > 0 && (
-          <div className="rounded-xl bg-[var(--color-success)]/5 border border-emerald-500/20 p-4">
+          <div className="rounded-xl bg-[var(--color-success)]/5 border border-[color-mix(in_srgb,var(--color-success)_20%,transparent)] p-4">
             <div className="flex items-center gap-2 mb-3">
               <DollarSign className="w-4 h-4 text-[var(--color-success)]" />
               <span className="text-xs font-semibold text-themed">Revenue</span>
@@ -2782,7 +2782,7 @@ export function PlannerSlideout({
                 value={editCaption}
                 onChange={(e) => setEditCaption(e.target.value)}
                 rows={3}
-                className="w-full surface-secondary border border-themed rounded-xl px-4 py-2.5 text-themed text-sm focus:outline-none focus:ring-1 focus:ring-blue-500 resize-none"
+                className="w-full surface-secondary border border-themed rounded-xl px-4 py-2.5 text-themed text-sm focus:outline-none focus:ring-1 focus:ring-[var(--focus)] resize-none"
                 placeholder="Write your caption..."
               />
               <div>
@@ -2791,7 +2791,7 @@ export function PlannerSlideout({
                   type="text"
                   value={editHashtags}
                   onChange={(e) => setEditHashtags(e.target.value)}
-                  className="w-full surface-secondary border border-themed rounded-xl px-4 py-2.5 text-sm text-[var(--link)] focus:outline-none focus:ring-1 focus:ring-blue-500"
+                  className="w-full surface-secondary border border-themed rounded-xl px-4 py-2.5 text-sm text-[var(--link)] focus:outline-none focus:ring-1 focus:ring-[var(--focus)]"
                   placeholder="#hashtags #here"
                 />
               </div>
@@ -2826,7 +2826,7 @@ export function PlannerSlideout({
                   startEditingCaption();
                 }
               }}
-              className="surface-secondary border border-themed rounded-xl p-4 text-sm text-themed whitespace-pre-wrap cursor-pointer hover:border-blue-500/40 hover:bg-black/5 dark:hover:bg-black/5 dark:bg-white/5 transition-colors"
+              className="surface-secondary border border-themed rounded-xl p-4 text-sm text-themed whitespace-pre-wrap cursor-pointer hover:border-[color-mix(in_srgb,var(--link)_40%,transparent)] hover:bg-black/5 dark:hover:bg-black/5 dark:bg-white/5 transition-colors"
             >
               {existingPost.description || "No caption"}
             </div>
@@ -2869,7 +2869,7 @@ export function PlannerSlideout({
                     startEditingCaption();
                   }
                 }}
-                className="surface-secondary border border-themed rounded-xl p-4 text-sm text-[var(--link)] cursor-pointer hover:border-blue-500/40 hover:bg-black/5 dark:hover:bg-black/5 dark:bg-white/5 transition-colors"
+                className="surface-secondary border border-themed rounded-xl p-4 text-sm text-[var(--link)] cursor-pointer hover:border-[color-mix(in_srgb,var(--link)_40%,transparent)] hover:bg-black/5 dark:hover:bg-black/5 dark:bg-white/5 transition-colors"
               >
                 {existingPost.hashtags}
               </div>
@@ -2949,7 +2949,7 @@ export function PlannerSlideout({
             <button
               type="button"
               onClick={() => setReferencePickerOpen(true)}
-              className="flex items-center gap-2 w-full rounded-xl surface-secondary border border-dashed border-themed p-2.5 text-sm text-themed-muted hover:text-themed hover:border-blue-500 transition-colors"
+              className="flex items-center gap-2 w-full rounded-xl surface-secondary border border-dashed border-themed p-2.5 text-sm text-themed-muted hover:text-themed hover:border-[var(--link)] transition-colors"
             >
               <Plus className="w-4 h-4 shrink-0" />
               Browse inspiration · add reference
@@ -3097,7 +3097,7 @@ export function PlannerSlideout({
                         else next.add(a.id);
                         setEditAccountIds(next);
                       }}
-                      className="accent-blue-500"
+                      className="accent-[var(--accent-fill)]"
                     />
                     <div className="w-7 h-7 rounded-full bg-black/10 dark:bg-black/10 dark:bg-white/10 flex items-center justify-center shrink-0">
                       <PlatformGlyph platform={a.platform} className="w-3.5 h-3.5" />
@@ -3567,7 +3567,7 @@ export function PlannerSlideout({
         {showRestoredBanner && (
           <div
             role="status"
-            className="flex items-start gap-3 rounded-xl border border-blue-500/40 bg-[color-mix(in_srgb,var(--link)_10%,transparent)] p-3"
+            className="flex items-start gap-3 rounded-xl border border-[color-mix(in_srgb,var(--link)_40%,transparent)] bg-[color-mix(in_srgb,var(--link)_10%,transparent)] p-3"
           >
             <RotateCcw className="w-4 h-4 mt-0.5 text-[var(--link)] shrink-0" />
             <div className="flex-1 text-sm">
@@ -3755,7 +3755,7 @@ export function PlannerSlideout({
               <button
                 type="button"
                 onClick={() => setReferencePickerOpen(true)}
-                className="flex items-center gap-2 w-full rounded-xl surface-secondary border border-dashed border-themed p-2.5 text-sm text-themed-muted hover:text-themed hover:border-blue-500 transition-colors"
+                className="flex items-center gap-2 w-full rounded-xl surface-secondary border border-dashed border-themed p-2.5 text-sm text-themed-muted hover:text-themed hover:border-[var(--link)] transition-colors"
               >
                 <Plus className="w-4 h-4 shrink-0" />
                 Browse inspiration · add reference
@@ -4024,7 +4024,7 @@ export function PlannerSlideout({
                   thumbnail (the binary isn't in localStorage) but the
                   schedule submit reuses the persisted videoId. */}
               {!file && persistedVideoId ? (
-                <div className="rounded-xl bg-black/5 dark:bg-black/40 border border-themed p-3 flex items-center gap-3">
+                <div className="rounded-xl bg-black/5 dark:bg-[color-mix(in_srgb,var(--loud)_40%,transparent)] border border-themed p-3 flex items-center gap-3">
                   <div className="w-8 h-8 rounded-lg bg-[color-mix(in_srgb,var(--color-success)_10%,transparent)] flex justify-center items-center border border-themed shrink-0">
                     <CheckCircle2 className="w-4 h-4 text-[var(--color-success)]" />
                   </div>
@@ -4054,8 +4054,8 @@ export function PlannerSlideout({
                       : "cursor-pointer"
                   } ${
                     isDragging
-                      ? "border-blue-500 bg-[color-mix(in_srgb,var(--link)_10%,transparent)] scale-[1.02]"
-                      : "border-black/20 dark:border-white/20 hover:bg-black/5 dark:hover:bg-black/5 dark:bg-white/5 hover:border-blue-500/50"
+                      ? "border-[var(--link)] bg-[color-mix(in_srgb,var(--link)_10%,transparent)] scale-[1.02]"
+                      : "border-black/20 dark:border-white/20 hover:bg-black/5 dark:hover:bg-black/5 dark:bg-white/5 hover:border-[var(--link)]/50"
                   }`}
                   onDragOver={(e) => {
                     e.preventDefault();
@@ -4118,7 +4118,7 @@ export function PlannerSlideout({
                     </div>
                   )}
 
-                  <div className="relative rounded-xl bg-black/5 dark:bg-black/40 border border-themed p-3 flex items-center gap-3">
+                  <div className="relative rounded-xl bg-black/5 dark:bg-[color-mix(in_srgb,var(--loud)_40%,transparent)] border border-themed p-3 flex items-center gap-3">
                     <div className="w-8 h-8 rounded-lg bg-[color-mix(in_srgb,var(--link)_10%,transparent)] flex justify-center items-center border border-themed shrink-0">
                       <VideoIcon className="w-4 h-4 text-themed-muted" />
                     </div>
@@ -4578,7 +4578,7 @@ export function PlannerSlideout({
         </div>
 
         {showRecordConfirm && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50">
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-[var(--scrim)]">
             <div className="surface-card rounded-xl p-6 max-w-sm mx-4 shadow-xl">
               <h3 className="text-lg font-semibold text-themed mb-2">Enable Warmup Recording?</h3>
               <p className="text-sm text-themed-muted mb-4">

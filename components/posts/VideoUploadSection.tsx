@@ -277,8 +277,8 @@ export function VideoUploadSection({
                 compact ? "p-4" : "p-8"
               } ${
                 isDragging
-                  ? "border-blue-500 bg-[color-mix(in_srgb,var(--link)_10%,transparent)] scale-[1.02]"
-                  : "border-black/20 dark:border-white/20 hover:bg-black/5 dark:hover:bg-black/5 dark:bg-white/5 hover:border-blue-500/50"
+                  ? "border-[var(--link)] bg-[color-mix(in_srgb,var(--link)_10%,transparent)] scale-[1.02]"
+                  : "border-black/20 dark:border-white/20 hover:bg-black/5 dark:hover:bg-black/5 dark:bg-white/5 hover:border-[var(--link)]/50"
               }`}
               onDragOver={(e) => {
                 e.preventDefault();
@@ -322,7 +322,7 @@ export function VideoUploadSection({
               {/* Video preview */}
               {videoPreviewUrl && (
                 <div
-                  className={`relative rounded-xl overflow-hidden bg-black aspect-[9/16] mx-auto ${
+                  className={`relative rounded-xl overflow-hidden bg-[var(--loud)] aspect-[9/16] mx-auto ${
                     compact ? "max-h-[200px]" : "max-h-[300px]"
                   }`}
                 >
@@ -336,7 +336,7 @@ export function VideoUploadSection({
               )}
 
               {/* File info */}
-              <div className="relative rounded-xl bg-black/5 dark:bg-black/40 border border-themed p-4 flex items-center gap-4">
+              <div className="relative rounded-xl bg-black/5 dark:bg-[color-mix(in_srgb,var(--loud)_40%,transparent)] border border-themed p-4 flex items-center gap-4">
                 <div className="w-10 h-10 rounded-lg bg-[color-mix(in_srgb,var(--link)_10%,transparent)] flex justify-center items-center border border-themed shrink-0">
                   <VideoIcon className="w-5 h-5 text-themed-muted" />
                 </div>

@@ -300,7 +300,7 @@ export default function AdminCostsTab() {
                 value={addForm.name}
                 onChange={(e) => setAddForm({ ...addForm, name: e.target.value })}
                 placeholder="Name (e.g. Domain, Contractor, Sponsor deal)"
-                className="sm:col-span-2 w-full surface-secondary border border-themed rounded-lg px-2.5 py-1.5 text-sm text-themed placeholder:text-themed/30 focus:outline-none focus:ring-2 focus:ring-blue-600/50"
+                className="sm:col-span-2 w-full surface-secondary border border-themed rounded-lg px-2.5 py-1.5 text-sm text-themed placeholder:text-themed/30 focus:outline-none focus:ring-2 focus:ring-[var(--focus)]/50"
               />
               <input
                 type="number"
@@ -309,10 +309,10 @@ export default function AdminCostsTab() {
                 value={addForm.monthlyCost}
                 onChange={(e) => setAddForm({ ...addForm, monthlyCost: e.target.value })}
                 placeholder="$/mo"
-                className="w-full surface-secondary border border-themed rounded-lg px-2.5 py-1.5 text-sm text-themed placeholder:text-themed/30 focus:outline-none focus:ring-2 focus:ring-blue-600/50"
+                className="w-full surface-secondary border border-themed rounded-lg px-2.5 py-1.5 text-sm text-themed placeholder:text-themed/30 focus:outline-none focus:ring-2 focus:ring-[var(--focus)]/50"
               />
               <Select value={addForm.category || "__empty__"} onValueChange={(v) => setAddForm({ ...addForm, category: v })}>
-                <SelectTrigger className="w-full surface-secondary border border-themed rounded-lg px-2.5 py-1.5 text-sm text-themed focus:outline-none focus:ring-2 focus:ring-blue-600/50">
+                <SelectTrigger className="w-full surface-secondary border border-themed rounded-lg px-2.5 py-1.5 text-sm text-themed focus:outline-none focus:ring-2 focus:ring-[var(--focus)]/50">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
@@ -325,7 +325,7 @@ export default function AdminCostsTab() {
                               </SelectContent>
               </Select>
               <Select value={addForm.frequency || "__empty__"} onValueChange={(v) => setAddForm({ ...addForm, frequency: v })}>
-                <SelectTrigger className="w-full surface-secondary border border-themed rounded-lg px-2.5 py-1.5 text-sm text-themed focus:outline-none focus:ring-2 focus:ring-blue-600/50">
+                <SelectTrigger className="w-full surface-secondary border border-themed rounded-lg px-2.5 py-1.5 text-sm text-themed focus:outline-none focus:ring-2 focus:ring-[var(--focus)]/50">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
@@ -400,7 +400,7 @@ export default function AdminCostsTab() {
                           min="0"
                           value={editForm.monthlyCost}
                           onChange={(e) => setEditForm({ ...editForm, monthlyCost: e.target.value })}
-                          className="w-full surface-secondary border border-themed rounded-lg px-2.5 py-1.5 text-sm text-themed focus:outline-none focus:ring-2 focus:ring-blue-600/50"
+                          className="w-full surface-secondary border border-themed rounded-lg px-2.5 py-1.5 text-sm text-themed focus:outline-none focus:ring-2 focus:ring-[var(--focus)]/50"
                         />
                       </div>
                       <div>
@@ -410,7 +410,7 @@ export default function AdminCostsTab() {
                           value={editForm.plan}
                           onChange={(e) => setEditForm({ ...editForm, plan: e.target.value })}
                           placeholder="e.g. Pro"
-                          className="w-full surface-secondary border border-themed rounded-lg px-2.5 py-1.5 text-sm text-themed placeholder:text-themed/30 focus:outline-none focus:ring-2 focus:ring-blue-600/50"
+                          className="w-full surface-secondary border border-themed rounded-lg px-2.5 py-1.5 text-sm text-themed placeholder:text-themed/30 focus:outline-none focus:ring-2 focus:ring-[var(--focus)]/50"
                         />
                       </div>
                       <div>
@@ -420,7 +420,7 @@ export default function AdminCostsTab() {
                           value={editForm.usage}
                           onChange={(e) => setEditForm({ ...editForm, usage: e.target.value })}
                           placeholder="e.g. Free tier"
-                          className="w-full surface-secondary border border-themed rounded-lg px-2.5 py-1.5 text-sm text-themed placeholder:text-themed/30 focus:outline-none focus:ring-2 focus:ring-blue-600/50"
+                          className="w-full surface-secondary border border-themed rounded-lg px-2.5 py-1.5 text-sm text-themed placeholder:text-themed/30 focus:outline-none focus:ring-2 focus:ring-[var(--focus)]/50"
                         />
                       </div>
                     </div>

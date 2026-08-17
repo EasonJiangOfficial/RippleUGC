@@ -272,7 +272,7 @@ export function LiveLogStream({
       <div
         ref={containerRef}
         onScroll={onScroll}
-        className="max-h-80 overflow-y-auto rounded-lg border border-themed bg-black/85 p-3 font-mono text-[11px] leading-relaxed text-zinc-300"
+        className="max-h-80 overflow-y-auto rounded-lg border border-themed bg-black/85 p-3 font-mono text-[11px] leading-relaxed text-themed-muted"
         role="log"
         aria-live="polite"
       >
@@ -318,11 +318,11 @@ function levelClass(level: string): string {
     case "INFO":
       return "text-[var(--color-success)]";
     case "STDERR":
-      return "text-rose-300/80";
+      return "text-[var(--color-danger)]/80";
     case "STDOUT":
-      return "text-zinc-300/85";
+      return "text-themed-muted/85";
     default:
-      return "text-zinc-300";
+      return "text-themed-muted";
   }
 }
 

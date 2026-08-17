@@ -65,7 +65,7 @@ export function BrainViz({ activations, size = "panel" }: BrainVizProps) {
 
   return (
     <div
-      className="relative w-full overflow-hidden rounded-2xl border border-white/5"
+      className="relative w-full overflow-hidden rounded-2xl border border-black/5 dark:border-white/5"
       style={{
         height: h,
         background:

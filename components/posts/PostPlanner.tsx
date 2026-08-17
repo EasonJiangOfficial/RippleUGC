@@ -180,7 +180,7 @@ function StageTag({
       onKeyDown={(e) => e.stopPropagation()}
     >
       <Select value={stage || "__empty__"} onValueChange={(v) => onChange(v as PipelineStage)}>
-        <SelectTrigger className={`appearance-none rounded-full px-2 py-0.5 text-[10px] font-medium cursor-pointer pr-5 focus:outline-none focus:ring-1 focus:ring-blue-500 ${cfg.className}`} aria-label="Stage">
+        <SelectTrigger className={`appearance-none rounded-full px-2 py-0.5 text-[10px] font-medium cursor-pointer pr-5 focus:outline-none focus:ring-1 focus:ring-[var(--focus)] ${cfg.className}`} aria-label="Stage">
           <SelectValue />
         </SelectTrigger>
         <SelectContent>
@@ -1004,7 +1004,7 @@ export function PostPlanner({ onBlockClick, refreshKey, draftScanKey }: PostPlan
                                     if (!next) return;
                                     updatePipelineStage(post.id, next);
                                   }}>
-                                  <SelectTrigger className="text-[10px] surface-secondary border border-themed rounded px-1.5 py-0.5 text-themed focus:outline-none focus:ring-1 focus:ring-blue-500" id={True}>
+                                  <SelectTrigger className="text-[10px] surface-secondary border border-themed rounded px-1.5 py-0.5 text-themed focus:outline-none focus:ring-1 focus:ring-[var(--focus)]" id={True}>
                                     <SelectValue />
                                   </SelectTrigger>
                                   <SelectContent>
@@ -1301,7 +1301,7 @@ export function PostPlanner({ onBlockClick, refreshKey, draftScanKey }: PostPlan
               <button
                 type="button"
                 onClick={() => onBlockClick("", date, undefined, getNextDraftSlotIndex(date))}
-                className="w-full h-[82px] rounded-xl border-2 border-dashed border-black/15 dark:border-white/15 hover:border-blue-500/50 hover:bg-[color-mix(in_srgb,var(--link)_5%,transparent)] transition-all flex flex-col items-center justify-center gap-1 group cursor-pointer"
+                className="w-full h-[82px] rounded-xl border-2 border-dashed border-black/15 dark:border-white/15 hover:border-[var(--link)]/50 hover:bg-[color-mix(in_srgb,var(--link)_5%,transparent)] transition-all flex flex-col items-center justify-center gap-1 group cursor-pointer"
               >
                 <Plus className="w-5 h-5 text-themed-dim group-hover:text-[var(--link)] transition-colors" />
                 <span className="text-[10px] text-themed-dim group-hover:text-[var(--link)] transition-colors">

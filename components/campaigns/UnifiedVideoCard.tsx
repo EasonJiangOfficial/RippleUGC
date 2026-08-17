@@ -98,7 +98,7 @@ export function UnifiedVideoCard({
           {platformPosts.map((p) => (
             <div
               key={p.linkId}
-              className="bg-black/60 backdrop-blur-sm rounded-full p-1.5"
+              className="bg-[var(--scrim)] backdrop-blur-sm rounded-full p-1.5"
               title={`@${p.username} on ${p.platform}`}
             >
               <PlatformBadgeIcon platform={p.platform} className="w-3.5 h-3.5" />
@@ -117,7 +117,7 @@ export function UnifiedVideoCard({
         )}
 
         {/* Posted date */}
-        <div className="absolute bottom-2 left-2 bg-black/60 backdrop-blur-sm rounded-full px-2 py-0.5 text-[10px] text-[var(--accent-fill-label)]">
+        <div className="absolute bottom-2 left-2 bg-[var(--scrim)] backdrop-blur-sm rounded-full px-2 py-0.5 text-[10px] text-[var(--accent-fill-label)]">
           {timeAgo(earliestPost.postedAt)}
         </div>
       </div>

@@ -287,14 +287,14 @@ export function MarketplaceClient({ initial, initialParams }: MarketplaceClientP
               onChange={(e) => setQ(e.target.value)}
               placeholder="Search creators, niches…"
               aria-label="Search creators"
-              className="w-full rounded-full border border-themed surface-card px-5 py-2.5 text-sm text-themed placeholder:text-themed-dim focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/50 sm:max-w-xs"
+              className="w-full rounded-full border border-themed surface-card px-5 py-2.5 text-sm text-themed placeholder:text-themed-dim focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus)]/50 sm:max-w-xs"
             />
             <div className="flex items-center gap-2">
               <label htmlFor="mp-sort" className="sr-only">
                 Sort creators
               </label>
               <Select value={sort || "__empty__"} onValueChange={(v) => setSort(v as MarketplaceSort)}>
-                <SelectTrigger className="rounded-full border border-themed surface-card px-4 py-2.5 text-sm text-themed-muted focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/50" id="mp-sort">
+                <SelectTrigger className="rounded-full border border-themed surface-card px-4 py-2.5 text-sm text-themed-muted focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus)]/50" id="mp-sort">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>

@@ -206,7 +206,7 @@ export function PaymentControlModal({
         animate={{ opacity: 1 }}
         exit={{ opacity: 0 }}
         onClick={() => !isSaving && onClose()}
-        className="absolute inset-0 bg-black/60 backdrop-blur-sm"
+        className="absolute inset-0 bg-[var(--scrim)] backdrop-blur-sm"
       />
 
       <motion.div

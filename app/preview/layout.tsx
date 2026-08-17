@@ -64,7 +64,7 @@ function PreviewSidebar() {
       </nav>
 
       {/* Trial banner */}
-      <div className="mx-4 mb-3 rounded-xl bg-[color-mix(in_srgb,var(--color-success)_10%,transparent)] border border-emerald-500/20 p-3">
+      <div className="mx-4 mb-3 rounded-xl bg-[color-mix(in_srgb,var(--color-success)_10%,transparent)] border border-[color-mix(in_srgb,var(--color-success)_20%,transparent)] p-3">
         <div className="flex items-center justify-between mb-2">
           <span className="text-xs font-medium text-[var(--color-success)]">
             5 days left in free trial

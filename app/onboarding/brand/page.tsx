@@ -800,11 +800,11 @@ function BrandDashboardView() {
                       </td>
                       <td className="px-4 py-3">
                         {c.pendingPayment > 0 ? (
-                          <span className="inline-flex items-center rounded-full bg-[color-mix(in_srgb,var(--color-warning)_10%,transparent)] border border-amber-500/20 px-2 py-0.5 text-[11px] font-medium text-[var(--color-warning)]">
+                          <span className="inline-flex items-center rounded-full bg-[color-mix(in_srgb,var(--color-warning)_10%,transparent)] border border-[color-mix(in_srgb,var(--color-warning)_20%,transparent)] px-2 py-0.5 text-[11px] font-medium text-[var(--color-warning)]">
                             {formatCurrency(c.pendingPayment)} pending
                           </span>
                         ) : (
-                          <span className="inline-flex items-center rounded-full bg-[color-mix(in_srgb,var(--color-success)_10%,transparent)] border border-emerald-500/20 px-2 py-0.5 text-[11px] font-medium text-[var(--color-success)]">
+                          <span className="inline-flex items-center rounded-full bg-[color-mix(in_srgb,var(--color-success)_10%,transparent)] border border-[color-mix(in_srgb,var(--color-success)_20%,transparent)] px-2 py-0.5 text-[11px] font-medium text-[var(--color-success)]">
                             Paid
                           </span>
                         )}
@@ -1735,7 +1735,7 @@ function BrandPaymentsView() {
               <div className="flex-1 min-w-0">
                 <div className="flex items-center gap-2">
                   <p className="text-sm font-semibold text-themed">PayPal</p>
-                  <span className="inline-flex items-center rounded-full bg-[color-mix(in_srgb,var(--color-success)_10%,transparent)] border border-emerald-500/20 px-2 py-0.5 text-[10px] font-medium text-[var(--color-success)]">
+                  <span className="inline-flex items-center rounded-full bg-[color-mix(in_srgb,var(--color-success)_10%,transparent)] border border-[color-mix(in_srgb,var(--color-success)_20%,transparent)] px-2 py-0.5 text-[10px] font-medium text-[var(--color-success)]">
                     Connected
                   </span>
                 </div>
@@ -1842,11 +1842,11 @@ function BrandPaymentsView() {
                 </label>
                 <div className="flex flex-wrap gap-3">
                   <label className="flex items-center gap-2">
-                    <input type="radio" name="demo-bonus-mode" readOnly className="accent-blue-500" />
+                    <input type="radio" name="demo-bonus-mode" readOnly className="accent-[var(--accent-fill)]" />
                     <span className="text-sm text-themed">Replace base pay</span>
                   </label>
                   <label className="flex items-center gap-2">
-                    <input type="radio" name="demo-bonus-mode" defaultChecked readOnly className="accent-blue-500" />
+                    <input type="radio" name="demo-bonus-mode" defaultChecked readOnly className="accent-[var(--accent-fill)]" />
                     <span className="text-sm text-themed">Add onto base pay</span>
                   </label>
                 </div>
@@ -1897,7 +1897,7 @@ function BrandPaymentsView() {
             className={cn(
               "pb-3 text-sm font-medium transition-colors",
               activeTab === "cycles"
-                ? "text-themed border-b-2 border-blue-500 -mb-px"
+                ? "text-themed border-b-2 border-[var(--link)] -mb-px"
                 : "text-themed-muted hover:text-themed",
             )}
           >
@@ -1909,7 +1909,7 @@ function BrandPaymentsView() {
             className={cn(
               "pb-3 text-sm font-medium transition-colors",
               activeTab === "payments"
-                ? "text-themed border-b-2 border-blue-500 -mb-px"
+                ? "text-themed border-b-2 border-[var(--link)] -mb-px"
                 : "text-themed-muted hover:text-themed",
             )}
           >
@@ -2515,7 +2515,7 @@ export default function BrandOnboardingPage() {
             while a tour step is active (see app/tutorial.css); the per-step
             popover button is the primary skip affordance. */}
         <div
-          className="onboarding-skip-chrome sticky top-0 z-[50] flex items-center justify-between px-4 sm:px-6 py-3 border-b border-white/5"
+          className="onboarding-skip-chrome sticky top-0 z-[50] flex items-center justify-between px-4 sm:px-6 py-3 border-b border-black/5 dark:border-white/5"
           style={{
             background: "var(--color-primary)",
           }}

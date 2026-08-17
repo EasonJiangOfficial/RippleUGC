@@ -363,7 +363,7 @@ export function CommunityLeadersCard() {
                       handleToggleAlerts(member.id, e.target.checked)
                     }
                     aria-label={`Creator alert emails for ${member.email}`}
-                    className="h-4 w-4 shrink-0 cursor-pointer accent-blue-500 disabled:cursor-not-allowed disabled:opacity-50"
+                    className="h-4 w-4 shrink-0 cursor-pointer accent-[var(--accent-fill)] disabled:cursor-not-allowed disabled:opacity-50"
                   />
                   <span className="hidden sm:inline">Creator alert emails</span>
                 </label>
