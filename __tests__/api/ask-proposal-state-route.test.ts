@@ -1,0 +1,123 @@
+/**
+ * `GET /api/inspiration/ask/proposal/[id]` — the READ door for a stored
+ * proposal. It renders the card; it can never plan a row.
+ *
+ * The three properties worth pinning: it is gated NOW (not at proposal time), a
+ * dead proposal is a 410 with the SAME sentence the confirm door uses, and a
+ * proposal belonging to somebody else is indistinguishable from a dead one.
+ */
+import { describe, it, expect, vi, beforeEach } from "vitest";
+
+const kv = vi.hoisted(() => new Map<string, string>());
+const gates = vi.hoisted(() => ({ softwareFeature: null as null | { status: number } }));
+
+vi.mock("@/lib/rate-limit", () => ({
+  sharedRedis: () => ({
+    get: async (k: string) => kv.get(k) ?? null,
+    set: async (k: string, v: string, ...opts: unknown[]) => {
+      if (opts.includes("NX") && kv.has(k)) return null;
+      kv.set(k, v);
+      return "OK";
+    },
+  }),
+}));
+vi.mock("@/lib/plan", async () => {
+  const { NextResponse } = await import("next/server");
+  return {
+    requireSoftwareFeatureUser: async () =>
+      gates.softwareFeature
+        ? { userId: null, error: NextResponse.json({ error: "gated" }, gates.softwareFeature) }
+        : { userId: "creator-1", error: null },
+  };
+});
+
+const route = await import("@/app/api/inspiration/ask/proposal/[id]/route");
+const { createAskProposal, markAskProposalApplied } = await import(
+  "@/lib/inspiration/ask-proposal"
+);
+const { STALE_PROPOSAL_MESSAGE } = await import("@/lib/planner/batch-plan");
+
+const get = (id: string) =>
+  route.GET(new Request(`https://t/api/inspiration/ask/proposal/${id}`), {
+    params: Promise.resolve({ id }),
+  });
+
+async function propose(userId = "creator-1"): Promise<string> {
+  const created = await createAskProposal({
+    userId,
+    campaignId: "camp-1",
+    items: [
+      {
+        source: "TREND_VIDEO",
+        videoId: "trend-0",
+        handle: "@c0",
+        thumbnailUrl: null,
+        postedAt: null,
+        hasScript: true,
+      },
+    ],
+  });
+  if (!created.ok) throw new Error("proposal not stored");
+  return created.proposalId;
+}
+
+beforeEach(() => {
+  kv.clear();
+  gates.softwareFeature = null;
+});
+
+describe("GET /api/inspiration/ask/proposal/[id]", () => {
+  it("serves the stored rows, with the refs the STORE minted", async () => {
+    const id = await propose();
+
+    const body = await (await get(id)).json();
+
+    expect(body.status).toBe("pending");
+    expect(body.campaignId).toBe("camp-1");
+    expect(body.items).toHaveLength(1);
+    expect(body.items[0].ref).toBe(`${id}:0`);
+    // The blob never carries model-written script text — only whether one exists.
+    expect(body.items[0].hasScript).toBe(true);
+    expect(body.items[0].script).toBeUndefined();
+  });
+
+  it("a dead proposal is 410 with the confirm door's own sentence", async () => {
+    const id = await propose();
+    kv.clear();
+
+    const res = await get(id);
+
+    expect(res.status).toBe(410);
+    expect((await res.json()).error).toBe(STALE_PROPOSAL_MESSAGE);
+  });
+
+  it("somebody else's proposal reads exactly like a dead one", async () => {
+    const id = await propose("creator-2");
+
+    const res = await get(id);
+
+    expect(res.status).toBe(410);
+    // No "forbidden" — a distinct answer would confirm the id exists.
+    expect((await res.json()).error).toBe(STALE_PROPOSAL_MESSAGE);
+  });
+
+  it("reports an already-confirmed proposal with the recorded ids", async () => {
+    const id = await propose();
+    await markAskProposalApplied(id, {
+      createdPostIds: ["row-1"],
+      skippedRefs: [],
+    });
+
+    const body = await (await get(id)).json();
+
+    expect(body.status).toBe("applied");
+    expect(body.createdPostIds).toEqual(["row-1"]);
+  });
+
+  it("is gated at READ time — a lapsed plan cannot even see the list", async () => {
+    const id = await propose();
+    gates.softwareFeature = { status: 403 };
+
+    expect((await get(id)).status).toBe(403);
+  });
+});
