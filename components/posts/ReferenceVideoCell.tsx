@@ -219,7 +219,7 @@ export function ReferenceVideoCell({
             e.stopPropagation();
             setPickerOpen(true);
           }}
-          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-medium text-themed-dim hover:text-blue-600 dark:hover:text-blue-400 hover:bg-blue-600/10 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/40"
+          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-medium text-themed-dim hover:text-[var(--link)] dark:hover:text-[var(--link)] hover:bg-[color-mix(in_srgb,var(--link)_10%,transparent)] transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/40"
           aria-label="Add reference video"
         >
           <Plus className="w-3 h-3" />
@@ -321,7 +321,7 @@ export function ReferenceVideoCell({
           onClick={handleUnlinkClick}
           disabled={unlinking}
           aria-label="Remove reference video"
-          className="shrink-0 mr-0.5 w-4 h-4 inline-flex items-center justify-center rounded text-themed-dim hover:text-red-600 dark:hover:text-red-400 hover:bg-red-600/10 transition-colors disabled:opacity-40 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/40"
+          className="shrink-0 mr-0.5 w-4 h-4 inline-flex items-center justify-center rounded text-themed-dim hover:text-[var(--color-danger)] dark:hover:text-[var(--color-danger)] hover:bg-red-600/10 transition-colors disabled:opacity-40 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/40"
         >
           <XIcon className="w-3 h-3" />
         </button>

@@ -59,7 +59,7 @@ export function NicheFilterChips({
               onClick={() => onSelect(isAll ? null : chip.id)}
               className={cn(
                 "relative shrink-0 rounded-full px-3.5 py-1.5 text-sm font-medium transition-colors duration-150",
-                "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60 focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--background)]",
+                "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color-mix(in_srgb,var(--focus)_60%,transparent)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--background)]",
                 isSelected
                   ? "text-[var(--color-primary-foreground)]"
                   : "border border-themed text-themed-muted hover:bg-themed-hover hover:text-themed",
@@ -79,7 +79,7 @@ export function NicheFilterChips({
                     className={cn(
                       "rounded-full px-1.5 text-[11px] tabular-nums",
                       isSelected
-                        ? "bg-white/20 text-[var(--color-primary-foreground)]"
+                        ? "bg-[color-mix(in_srgb,var(--accent-fill-label)_20%,transparent)] text-[var(--color-primary-foreground)]"
                         : "surface-secondary text-themed-dim",
                     )}
                   >

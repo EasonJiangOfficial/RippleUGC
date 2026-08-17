@@ -114,7 +114,7 @@ export function DriveReadyFolderField({
             type="button"
             onClick={onClear}
             disabled={clearing}
-            className="flex-shrink-0 text-[11px] font-medium text-blue-500 hover:text-blue-400 transition-colors disabled:opacity-50"
+            className="flex-shrink-0 text-[11px] font-medium text-[var(--link)] hover:text-[var(--loud-link)] transition-colors disabled:opacity-50"
           >
             {READY_CLEAR_COPY}
           </button>
@@ -137,7 +137,7 @@ export function DriveReadyFolderField({
       {forced && (
         <div
           role="alert"
-          className="flex items-start gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-600 dark:text-amber-300"
+          className="flex items-start gap-2 rounded-xl border border-[color-mix(in_srgb,var(--color-warning)_30%,transparent)] bg-[var(--color-warning)]/10 px-3 py-2 text-xs text-[var(--color-warning)]"
         >
           <AlertTriangle className="w-3.5 h-3.5 mt-0.5 flex-shrink-0" />
           <p>{READY_ULTRA_PAUSED_COPY}</p>
@@ -153,7 +153,7 @@ export function DriveReadyFolderField({
           <button
             type="button"
             onClick={() => setShowInput(true)}
-            className="flex-shrink-0 text-[11px] font-medium text-blue-500 hover:text-blue-400 transition-colors"
+            className="flex-shrink-0 text-[11px] font-medium text-[var(--link)] hover:text-[var(--loud-link)] transition-colors"
           >
             {READY_SET_REVEAL_COPY}
           </button>

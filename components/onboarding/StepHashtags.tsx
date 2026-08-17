@@ -115,7 +115,7 @@ export function StepHashtags({
                 if (e.key === "Enter") void handleContinue();
               }}
               placeholder="#fyp #studytok #productivity"
-              className="w-full bg-black/5 dark:bg-white/5 border border-themed focus:border-blue-500/50 rounded-xl px-4 py-3 text-themed text-sm focus:outline-none transition-all disabled:opacity-70 disabled:cursor-not-allowed"
+              className="w-full bg-black/5 dark:bg-white/5 border border-themed focus:border-[color-mix(in_srgb,var(--focus)_50%,transparent)] rounded-xl px-4 py-3 text-themed text-sm focus:outline-none transition-all disabled:opacity-70 disabled:cursor-not-allowed"
               autoFocus={!readOnly}
             />
             {!readOnly && (
@@ -132,7 +132,7 @@ export function StepHashtags({
                   key={`${t}-${i}`}
                   initial={{ opacity: 0, scale: 0.85 }}
                   animate={{ opacity: 1, scale: 1 }}
-                  className="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-medium bg-blue-500/10 border border-blue-500/20 text-blue-500 dark:text-blue-400"
+                  className="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-medium bg-[color-mix(in_srgb,var(--link)_10%,transparent)] border border-[color-mix(in_srgb,var(--link)_20%,transparent)] text-[var(--link)]"
                 >
                   {t}
                 </motion.span>
@@ -141,7 +141,7 @@ export function StepHashtags({
           )}
 
           {tooMany && (
-            <p className="text-sm text-amber-500" role="alert">
+            <p className="text-sm text-[var(--color-warning)]" role="alert">
               Maximum {MAX_DEFAULT_HASHTAGS} hashtags allowed
             </p>
           )}

@@ -18,14 +18,14 @@ function toResponse(dashboard: VaDashboard): VaDashboardResponse {
     {
       label: "Pending",
       count: dashboard.todayQueue.pending,
-      colorClass: "bg-amber-500",
+      colorClass: "bg-[var(--color-warning)]",
     },
     {
       label: "Claimed",
       count: dashboard.todayQueue.claimed,
-      colorClass: "bg-indigo-500",
+      colorClass: "bg-[var(--accent-fill)]",
     },
-    { label: "Done", count: done, colorClass: "bg-emerald-500" },
+    { label: "Done", count: done, colorClass: "bg-[var(--color-success)]" },
   ].filter((bar) => bar.count > 0);
 
   return {

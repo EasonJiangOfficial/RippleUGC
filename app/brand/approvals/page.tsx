@@ -16,9 +16,9 @@ export default function BrandApprovalsPage() {
     <div className="space-y-6">
       <div>
         <h1 className="text-2xl font-bold tracking-tight text-themed flex items-center gap-2">
-          <ClipboardCheck className="h-6 w-6 text-blue-600 dark:text-blue-400" />
+          <ClipboardCheck className="h-6 w-6 text-[var(--link)]" />
           Post{" "}
-          <span className="font-display italic text-blue-600 dark:text-blue-400">
+          <span className="font-display italic text-[var(--link)]">
             approvals
           </span>
         </h1>

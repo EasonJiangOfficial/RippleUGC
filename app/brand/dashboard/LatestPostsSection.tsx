@@ -363,7 +363,7 @@ function PlatformHandle({
     );
   }
   return (
-    <span className="inline-flex min-w-0 items-center gap-1 font-medium text-red-600 dark:text-red-400">
+    <span className="inline-flex min-w-0 items-center gap-1 font-medium text-[var(--color-danger)]">
       <YouTubeIcon className={cls} />
       <span className="truncate">{text}</span>
     </span>
@@ -443,7 +443,7 @@ function LatestPostRow({
       <span className="pointer-events-none absolute inset-0 flex items-center justify-center">
         <Play
           aria-hidden="true"
-          className="h-4 w-4 text-white drop-shadow"
+          className="h-4 w-4 text-[var(--accent-fill-label)] drop-shadow"
           fill="currentColor"
         />
       </span>

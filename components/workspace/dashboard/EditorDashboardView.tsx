@@ -135,7 +135,7 @@ export function EditorDashboardView({ initialData = null }: EditorDashboardViewP
             href: `/editor/${s.id}`,
           })),
           queue: [
-            { label: "Not started editing", count: inEditing, colorClass: "bg-slate-400" },
+            { label: "Not started editing", count: inEditing, colorClass: "bg-[var(--glass-text-muted)]" },
           ],
           activity: [],
         };
@@ -176,7 +176,7 @@ export function EditorDashboardView({ initialData = null }: EditorDashboardViewP
         label: "Completed this week",
         value: o?.completedThisWeek ?? 0,
         icon: CheckCircle2,
-        colorClass: "text-emerald-500",
+        colorClass: "text-[var(--color-success)]",
       },
     ];
   }, [dashboard]);

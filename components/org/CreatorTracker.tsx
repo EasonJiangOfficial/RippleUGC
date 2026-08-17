@@ -168,7 +168,7 @@ export function CreatorTracker({
         Track each creator&apos;s progress: set a traffic light, their start
         date, the next milestone, any bottlenecks, and their current phase.
         Manage the phase list in{" "}
-        <Link href={settingsHref} className="font-medium text-blue-600 hover:underline dark:text-blue-400">
+        <Link href={settingsHref} className="font-medium text-[var(--link)] hover:underline">
           settings
         </Link>
         .
@@ -392,7 +392,7 @@ function TrackerRow({
         ) : phaseOptions.length === 0 ? (
           <Link
             href={settingsHref}
-            className="inline-flex w-fit items-center text-xs font-medium text-blue-600 transition hover:underline dark:text-blue-400"
+            className="inline-flex w-fit items-center text-xs font-medium text-[var(--link)] transition hover:underline dark:text-[var(--link)]"
           >
             Set up phases…
           </Link>

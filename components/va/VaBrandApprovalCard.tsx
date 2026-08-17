@@ -217,7 +217,7 @@ export function VaBrandApprovalCard({
                 {copied ? "Copied link!" : "Send to brand"}
               </Button>
               {post.vaSentToBrandAt ? (
-                <span className="inline-flex items-center gap-1 text-xs text-emerald-600 dark:text-emerald-400">
+                <span className="inline-flex items-center gap-1 text-xs text-[var(--color-success)]">
                   <Check className="w-3.5 h-3.5" />
                   Sent
                   {waitingHours !== null && waitingHours > 0 && (

@@ -168,7 +168,7 @@ export function CreatorCadenceSection({ creatorId }: { creatorId: string }) {
     <GlassCard>
       <div className="mb-6 flex flex-col gap-3 border-b border-themed pb-4 sm:flex-row sm:items-center sm:justify-between">
         <div className="flex items-center gap-3">
-          <CalendarDays className="h-5 w-5 text-emerald-500 dark:text-emerald-400" />
+          <CalendarDays className="h-5 w-5 text-[var(--color-success)] dark:text-[var(--color-success)]" />
           <h2 className="text-base font-semibold text-themed">
             Posting Cadence
           </h2>
@@ -367,11 +367,11 @@ export function CreatorCadenceSection({ creatorId }: { creatorId: string }) {
                     </div>
                     <div className="ml-auto flex items-center gap-4 text-sm">
                       <span className="inline-flex items-center gap-1 text-themed tabular-nums">
-                        <Eye className="h-3.5 w-3.5 text-blue-500" />
+                        <Eye className="h-3.5 w-3.5 text-[var(--link)]" />
                         {fmtNum(v.views)}
                       </span>
                       <span className="inline-flex items-center gap-1 text-themed-muted tabular-nums">
-                        <Heart className="h-3.5 w-3.5 text-blue-700 dark:text-blue-300" />
+                        <Heart className="h-3.5 w-3.5 text-[var(--link)]" />
                         {fmtNum(v.engagement)}
                       </span>
                       <span className="hidden w-24 text-right text-xs text-themed-dim tabular-nums sm:inline">

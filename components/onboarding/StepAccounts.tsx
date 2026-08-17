@@ -411,7 +411,7 @@ export function StepAccounts({ campaign, onNext, onBack }: StepAccountsProps) {
               <h3 className="font-semibold text-themed">{title}</h3>
             </div>
             {linked.length > 0 && (
-              <span className="flex items-center gap-1 text-xs text-emerald-500 dark:text-emerald-400 font-medium">
+              <span className="flex items-center gap-1 text-xs text-[var(--color-success)] dark:text-[var(--color-success)] font-medium">
                 <CheckCircle2 className="h-3.5 w-3.5" /> Connected
               </span>
             )}
@@ -486,7 +486,7 @@ export function StepAccounts({ campaign, onNext, onBack }: StepAccountsProps) {
           {missingRequired.length > 0 && (
             <div
               data-testid="required-platforms-missing"
-              className="mt-2 flex items-start gap-2 text-amber-600 dark:text-amber-400"
+              className="mt-2 flex items-start gap-2 text-[var(--color-warning)]"
             >
               <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
               <p>

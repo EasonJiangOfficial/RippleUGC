@@ -72,13 +72,13 @@ export function AlertNotificationStrip({
   return (
     <Card className="p-4">
       <div className="flex items-center gap-2.5">
-        <Zap className="h-4 w-4 text-blue-500" aria-hidden="true" />
+        <Zap className="h-4 w-4 text-[var(--link)]" aria-hidden="true" />
         <span className="text-sm font-semibold text-themed">
           Team alerts
         </span>
         <span
           aria-label={`${unreadCount} unread alerts`}
-          className="inline-flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-red-500 px-1 text-[10px] font-bold text-white"
+          className="inline-flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-[var(--danger-fill)] px-1 text-[10px] font-bold text-[var(--danger-fill-label)]"
         >
           {unreadCount > 99 ? "99+" : unreadCount}
         </span>
@@ -100,8 +100,8 @@ export function AlertNotificationStrip({
                 aria-hidden="true"
                 className={
                   a.group === "WINS"
-                    ? "mt-1 h-1.5 w-1.5 shrink-0 self-center rounded-full bg-emerald-500"
-                    : "mt-1 h-1.5 w-1.5 shrink-0 self-center rounded-full bg-amber-500"
+                    ? "mt-1 h-1.5 w-1.5 shrink-0 self-center rounded-full bg-[var(--color-success)]"
+                    : "mt-1 h-1.5 w-1.5 shrink-0 self-center rounded-full bg-[var(--color-warning)]"
                 }
               />
               <span className="truncate">

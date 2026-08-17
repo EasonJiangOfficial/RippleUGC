@@ -96,9 +96,9 @@ export function ExpiredTokenBanner() {
   return (
     <div
       role="alert"
-      className="flex items-start gap-3 rounded-2xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm"
+      className="flex items-start gap-3 rounded-2xl border border-[color-mix(in_srgb,var(--color-danger)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-danger)_10%,transparent)] px-4 py-3 text-sm"
     >
-      <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-red-400" />
+      <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-[var(--color-danger)]" />
       <div className="flex-1">
         <p className="font-medium text-themed">
           {expired.length === 1
@@ -118,7 +118,7 @@ export function ExpiredTokenBanner() {
       <button
         onClick={handleDismiss}
         aria-label="Dismiss"
-        className="-mr-1 -mt-1 rounded-md p-1 text-themed-muted hover:bg-white/5 hover:text-themed"
+        className="-mr-1 -mt-1 rounded-md p-1 text-themed-muted hover:bg-black/5 dark:hover:bg-white/5 hover:text-themed"
       >
         <X className="h-4 w-4" />
       </button>

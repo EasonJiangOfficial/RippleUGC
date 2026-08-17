@@ -194,7 +194,7 @@ export function CostPerDownloadTile({ window }: CostPerDownloadTileProps) {
                 : `No downloads entered for the ${periodLabel}`}
           </p>
           {error && (
-            <p className="mt-1 text-[11px] font-medium text-rose-500">{error}</p>
+            <p className="mt-1 text-[11px] font-medium text-[var(--color-danger)]">{error}</p>
           )}
         </div>
 
@@ -244,7 +244,7 @@ export function CostPerDownloadTile({ window }: CostPerDownloadTileProps) {
               type="button"
               onClick={() => void save()}
               disabled={isSaving}
-              className="inline-flex h-[26px] items-center gap-1 rounded-md bg-[var(--chart-earnings)] px-2.5 text-xs font-medium text-white transition-opacity hover:opacity-90 disabled:opacity-60"
+              className="inline-flex h-[26px] items-center gap-1 rounded-md bg-[var(--chart-earnings)] px-2.5 text-xs font-medium text-[var(--accent-fill-label)] transition-opacity hover:opacity-90 disabled:opacity-60"
             >
               <Check className="h-3.5 w-3.5" />
               Save

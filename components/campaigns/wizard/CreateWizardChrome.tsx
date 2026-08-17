@@ -42,7 +42,7 @@ function ProgressRail({ current }: { readonly current: number }) {
                 "h-2.5 rounded-full transition-colors duration-300",
                 done && "w-2.5 bg-blue-500",
                 active && "w-7 bg-blue-500",
-                !done && !active && "w-2.5 bg-black/15 dark:bg-white/20",
+                !done && !active && "w-2.5 bg-black/15 dark:bg-[color-mix(in_srgb,var(--accent-fill-label)_20%,transparent)]",
               )}
             />
             {i < TOTAL_CREATE_STEPS - 1 && (
@@ -76,7 +76,7 @@ export function CreateWizardShell({
 }: CreateWizardShellProps) {
   const label = CREATE_WIZARD_STEPS[step - 1]?.label ?? "";
   return (
-    <div className="min-h-screen bg-gray-50 dark:bg-[var(--background)] flex flex-col">
+    <div className="min-h-screen bg-[var(--background)] flex flex-col">
       {/* Top bar */}
       <div className="sticky top-0 z-40 border-b border-themed bg-gray-50/80 dark:bg-[var(--background)]/80 backdrop-blur-md">
         <div className="mx-auto max-w-3xl px-4 sm:px-6 py-4 flex items-center justify-between gap-4">

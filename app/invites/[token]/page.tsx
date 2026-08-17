@@ -129,7 +129,7 @@ export default function InviteLandingPage({
     return (
       <div className="min-h-screen flex items-center justify-center p-4 bg-[var(--background)]">
         <GlassCard variant="glass" className="max-w-md w-full text-center">
-          <AlertCircle className="w-12 h-12 text-red-500 mx-auto mb-4" />
+          <AlertCircle className="w-12 h-12 text-[var(--color-danger)] mx-auto mb-4" />
           <h1 className="text-2xl font-bold text-themed mb-2">Invite not found</h1>
           <p className="text-themed-muted mb-6">
             {loadError ?? "This invite link is invalid or has been cancelled."}
@@ -146,7 +146,7 @@ export default function InviteLandingPage({
     return (
       <div className="min-h-screen flex items-center justify-center p-4 bg-[var(--background)]">
         <GlassCard variant="glass" className="max-w-md w-full text-center">
-          <Clock className="w-12 h-12 text-yellow-500 mx-auto mb-4" />
+          <Clock className="w-12 h-12 text-[var(--color-warning)] mx-auto mb-4" />
           <h1 className="text-2xl font-bold text-themed mb-2">Invite expired</h1>
           <p className="text-themed-muted mb-6">
             This invite has expired. Ask {invite.brand.brandName} to send a new
@@ -164,7 +164,7 @@ export default function InviteLandingPage({
     return (
       <div className="min-h-screen flex items-center justify-center p-4 bg-[var(--background)]">
         <GlassCard variant="glass" className="max-w-md w-full text-center">
-          <CheckCircle2 className="w-12 h-12 text-green-500 mx-auto mb-4" />
+          <CheckCircle2 className="w-12 h-12 text-[var(--color-success)] mx-auto mb-4" />
           <h1 className="text-2xl font-bold text-themed mb-2">
             Already accepted
           </h1>
@@ -183,7 +183,7 @@ export default function InviteLandingPage({
     return (
       <div className="min-h-screen flex items-center justify-center p-4 bg-[var(--background)]">
         <GlassCard variant="glass" className="max-w-md w-full text-center">
-          <AlertCircle className="w-12 h-12 text-red-500 mx-auto mb-4" />
+          <AlertCircle className="w-12 h-12 text-[var(--color-danger)] mx-auto mb-4" />
           <h1 className="text-2xl font-bold text-themed mb-2">Invite cancelled</h1>
           <p className="text-themed-muted mb-6">
             {invite.brand.brandName} cancelled this invite.

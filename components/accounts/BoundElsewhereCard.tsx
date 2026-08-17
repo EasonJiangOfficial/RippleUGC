@@ -54,7 +54,7 @@ export function BoundElsewhereCard({
     return (
       <div
         role="status"
-        className="p-3 rounded-xl border border-amber-400/40 bg-amber-50 dark:bg-amber-500/10 text-sm text-amber-700 dark:text-amber-300 space-y-1"
+        className="p-3 rounded-xl border border-amber-400/40 bg-amber-50 dark:bg-[var(--color-warning)]/10 text-sm text-amber-700 dark:text-amber-300 space-y-1"
       >
         <p className="font-medium">
           This {platformLabel} account is connected but not attached to “
@@ -70,7 +70,7 @@ export function BoundElsewhereCard({
   return (
     <div
       role="status"
-      className="p-3 rounded-xl border border-amber-400/40 bg-amber-50 dark:bg-amber-500/10 text-sm text-amber-700 dark:text-amber-300 space-y-1"
+      className="p-3 rounded-xl border border-amber-400/40 bg-amber-50 dark:bg-[var(--color-warning)]/10 text-sm text-amber-700 dark:text-amber-300 space-y-1"
     >
       <p className="font-medium">
         This {platformLabel} account is already connected to “{campaignName}”.

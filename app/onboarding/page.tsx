@@ -201,7 +201,7 @@ export default function OnboardingPage() {
 
   if (!ready) {
     return (
-      <div className="relative min-h-screen flex items-center justify-center bg-gray-50 dark:bg-[var(--background)]">
+      <div className="relative min-h-screen flex items-center justify-center bg-[var(--background)]">
         <RippleLoader variant="drop" label="Setting things up…" className="absolute" />
       </div>
     );

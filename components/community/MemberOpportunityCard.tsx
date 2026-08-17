@@ -17,8 +17,8 @@ import {
 } from "./opportunities-shared";
 
 const APP_PILL: Record<ApplicationStatus, { label: string; className: string }> = {
-  PENDING: { label: "Pending", className: "bg-amber-500/15 text-amber-600 dark:text-amber-300" },
-  ACCEPTED: { label: "Accepted", className: "bg-emerald-500/15 text-emerald-600 dark:text-emerald-300" },
+  PENDING: { label: "Pending", className: "bg-[var(--color-warning)]/15 text-amber-600 dark:text-amber-300" },
+  ACCEPTED: { label: "Accepted", className: "bg-[var(--color-success)]/15 text-emerald-600 dark:text-emerald-300" },
   DECLINED: { label: "Declined", className: "bg-themed-hover text-themed-dim" },
 };
 
@@ -95,7 +95,7 @@ export function MemberOpportunityCard({
           href={opp.externalLink}
           target="_blank"
           rel="noopener noreferrer"
-          className="mt-2 inline-flex items-center gap-1 text-xs font-medium text-blue-600 hover:underline dark:text-blue-300"
+          className="mt-2 inline-flex items-center gap-1 text-xs font-medium text-[var(--link)] hover:underline dark:text-blue-300"
         >
           View brief <ExternalLink className="h-3 w-3" />
         </a>

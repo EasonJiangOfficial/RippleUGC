@@ -28,8 +28,8 @@ export default function LoaderPreviewPage() {
   }, [cycle])
 
   return (
-    <main className="flex min-h-screen items-center justify-center bg-white">
-      <p className="max-w-md text-center text-sm text-gray-500">
+    <main className="flex min-h-screen items-center justify-center bg-[var(--background)]">
+      <p className="max-w-md text-center text-sm text-themed-muted">
         Ripple loader demo — the full-screen drop replays every{" "}
         {(CYCLE_MS / 1000).toFixed(1)}s. The page text underneath is what the
         reveal fades into.

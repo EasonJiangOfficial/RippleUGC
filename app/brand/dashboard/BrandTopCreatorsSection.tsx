@@ -348,7 +348,7 @@ function accountChipParts(platform: TopCreatorAccount["platform"]): {
   if (platform === "FACEBOOK") {
     return { Icon: FacebookIcon, tint: "text-[var(--chart-facebook)]" };
   }
-  return { Icon: YouTubeIcon, tint: "text-red-600 dark:text-red-400" };
+  return { Icon: YouTubeIcon, tint: "text-[var(--color-danger)]" };
 }
 
 /**

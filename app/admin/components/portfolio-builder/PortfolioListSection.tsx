@@ -75,7 +75,7 @@ export default function PortfolioListSection() {
             onClick={() => setFilter(s)}
             className={`rounded-full px-3 py-1 text-xs font-medium ${
               filter === s
-                ? "bg-blue-600 text-white"
+                ? "bg-[var(--accent-fill)] text-[var(--accent-fill-label)]"
                 : "border border-themed text-themed-muted hover:text-themed"
             }`}
           >
@@ -98,7 +98,7 @@ export default function PortfolioListSection() {
             <div
               key={p.id}
               onClick={() => setSelectedId(p.id)}
-              className="cursor-pointer rounded-xl border border-themed bg-[var(--surface)] p-4 transition-colors hover:border-blue-500/50"
+              className="cursor-pointer rounded-xl border border-themed bg-[var(--surface)] p-4 transition-colors hover:border-[color-mix(in_srgb,var(--focus)_50%,transparent)]"
             >
               <div className="flex items-center justify-between gap-3">
                 <div className="min-w-0">

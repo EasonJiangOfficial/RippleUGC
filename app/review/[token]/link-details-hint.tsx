@@ -117,7 +117,7 @@ export function LinkDetailsHint({ text }: { text: string }) {
               e.preventDefault();
             }
           }}
-          className="inline-flex h-7 w-7 items-center justify-center rounded-full text-slate-400 transition-colors hover:text-slate-600 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-400 dark:text-slate-500 dark:hover:text-slate-300"
+          className="inline-flex h-7 w-7 items-center justify-center rounded-full text-themed-muted transition-colors hover:text-themed focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--focus)] dark:text-themed-dim dark:hover:text-themed-muted"
         >
           <Eye className="h-4 w-4" aria-hidden="true" />
         </button>

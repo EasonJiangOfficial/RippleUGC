@@ -58,7 +58,7 @@ export function CommunityRoadmapOverview() {
         <span className="text-xs text-themed-muted">
           {overview.onTrack} on track
           {overview.behindCount > 0 && (
-            <span className="ml-2 font-medium text-red-500">
+            <span className="ml-2 font-medium text-[var(--color-danger)]">
               {overview.behindCount} behind
             </span>
           )}
@@ -96,14 +96,14 @@ export function CommunityRoadmapOverview() {
                   href={`/community/creators/${m.memberId}`}
                   className="flex items-center gap-3 rounded-lg surface-secondary px-3 py-2.5 transition hover:border-[var(--color-primary)]/40"
                 >
-                  <AlertCircle className="h-4 w-4 shrink-0 text-red-500" />
+                  <AlertCircle className="h-4 w-4 shrink-0 text-[var(--color-danger)]" />
                   <span className="min-w-0 flex-1 truncate text-sm text-themed">
                     {m.name ?? "Member"}
                   </span>
                   <span className="text-xs tabular-nums text-themed-muted">
                     {m.pct}%
                   </span>
-                  <span className="text-xs font-medium text-red-500">
+                  <span className="text-xs font-medium text-[var(--color-danger)]">
                     {m.overdue} overdue
                   </span>
                 </Link>

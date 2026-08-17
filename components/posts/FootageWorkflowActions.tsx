@@ -74,7 +74,7 @@ export function FootageWorkflowActions({
           <Send className="h-3 w-3" />
           {pending === "HAND_OFF" ? "Sending…" : "Hand off for editing"}
         </button>
-        {error ? <span className="text-[10px] text-red-600">{error}</span> : null}
+        {error ? <span className="text-[10px] text-[var(--color-danger)]">{error}</span> : null}
       </div>
     );
   }
@@ -90,12 +90,12 @@ export function FootageWorkflowActions({
           type="button"
           disabled={pending !== null}
           onClick={() => void run("APPROVE")}
-          className="inline-flex items-center gap-1 rounded-md bg-emerald-500/15 px-2 py-1 text-[11px] font-medium text-emerald-700 hover:bg-emerald-500/25 disabled:opacity-50 dark:text-emerald-300"
+          className="inline-flex items-center gap-1 rounded-md bg-[var(--color-success)]/15 px-2 py-1 text-[11px] font-medium text-emerald-700 hover:bg-[var(--color-success)]/25 disabled:opacity-50 dark:text-emerald-300"
         >
           <Check className="h-3 w-3" />
           {pending === "APPROVE" ? "Saving…" : "Approve video"}
         </button>
-        {error ? <span className="text-[10px] text-red-600">{error}</span> : null}
+        {error ? <span className="text-[10px] text-[var(--color-danger)]">{error}</span> : null}
       </div>
     );
   }

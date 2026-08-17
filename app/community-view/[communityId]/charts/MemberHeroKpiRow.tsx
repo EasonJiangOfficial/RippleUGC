@@ -74,9 +74,9 @@ export function MemberHeroKpiRow({ hero }: MemberHeroKpiRowProps) {
           card.delta.deltaPct === null
             ? "text-themed-dim"
             : isUp
-              ? "text-emerald-600 dark:text-emerald-400"
+              ? "text-[var(--color-success)]"
               : isDown
-                ? "text-rose-600 dark:text-rose-400"
+                ? "text-[var(--color-danger)]"
                 : "text-themed-dim";
 
         return (

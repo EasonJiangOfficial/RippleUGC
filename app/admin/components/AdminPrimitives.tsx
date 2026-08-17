@@ -96,7 +96,7 @@ export function AdminSegmented<T extends string>({
             onClick={() => onChange(opt.value)}
             className={cn(
               "relative inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg font-medium transition-colors",
-              "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60",
+              "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color-mix(in_srgb,var(--focus)_60%,transparent)]",
               size === "sm" ? "px-2.5 py-1 text-xs" : "px-3 py-1.5 text-sm",
               isActive
                 ? "text-themed"
@@ -158,7 +158,7 @@ export function AdminSubViewTabs<T extends string>({
             onClick={() => onChange(item.id)}
             className={cn(
               "relative inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg px-3 py-1.5 text-sm font-medium transition-colors",
-              "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60",
+              "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color-mix(in_srgb,var(--focus)_60%,transparent)]",
               isActive ? "text-themed" : "text-themed-muted hover:text-themed",
             )}
           >

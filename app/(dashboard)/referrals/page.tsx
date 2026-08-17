@@ -109,7 +109,7 @@ function StatCard({
             <p className="mt-1 text-xs text-themed-muted">{sub}</p>
           ) : null}
         </div>
-        <div className="rounded-xl border border-themed bg-[var(--surface-secondary)] p-2.5 text-blue-600 dark:text-blue-400">
+        <div className="rounded-xl border border-themed bg-[var(--surface-secondary)] p-2.5 text-[var(--link)]">
           <Icon className="h-5 w-5" />
         </div>
       </div>
@@ -225,7 +225,7 @@ export default function ReferralsPage() {
       <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <h1 className="text-2xl font-semibold text-themed flex items-center gap-2">
-            <Gift className="h-7 w-7 text-blue-600 dark:text-blue-400" />
+            <Gift className="h-7 w-7 text-[var(--link)]" />
             Referrals
           </h1>
           <p className="mt-1 text-sm text-themed-muted">
@@ -298,8 +298,8 @@ export default function ReferralsPage() {
                 {formatUsd(data.rewards.proCents)}
               </p>
             </li>
-            <li className="rounded-xl border border-blue-500/30 bg-blue-500/5 px-4 py-3">
-              <p className="text-xs font-medium uppercase tracking-wide text-blue-600 dark:text-blue-400">
+            <li className="rounded-xl border border-[color-mix(in_srgb,var(--link)_30%,transparent)] bg-[color-mix(in_srgb,var(--link)_5%,transparent)] px-4 py-3">
+              <p className="text-xs font-medium uppercase tracking-wide text-[var(--link)]">
                 Max subscription
               </p>
               <p className="mt-1 text-xl font-semibold tabular-nums text-themed">

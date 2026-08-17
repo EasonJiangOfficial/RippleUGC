@@ -85,7 +85,7 @@ export function CreatorAccountCard() {
   return (
     <Card className="p-5">
       <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
-        <Clapperboard className="h-5 w-5 text-blue-500 dark:text-blue-400" />
+        <Clapperboard className="h-5 w-5 text-[var(--link)]" />
         <h2 className="text-base font-semibold text-themed">Creator account</h2>
       </div>
 
@@ -106,14 +106,14 @@ export function CreatorAccountCard() {
           disabled={saving}
           onChange={(e) => handleToggle(e.target.checked)}
           aria-label="Enable creator account"
-          className="h-5 w-5 shrink-0 cursor-pointer accent-blue-500 disabled:opacity-50"
+          className="h-5 w-5 shrink-0 cursor-pointer accent-[var(--accent-fill)] disabled:opacity-50"
         />
       </div>
 
       {enabled && (
         <Link
           href={CREATOR_WORKSPACE_HOME}
-          className="mt-4 inline-flex items-center gap-1.5 text-sm font-medium text-blue-600 dark:text-blue-400 hover:underline"
+          className="mt-4 inline-flex items-center gap-1.5 text-sm font-medium text-[var(--link)] hover:underline"
         >
           Go to creator dashboard
           <ArrowRight className="h-4 w-4" />

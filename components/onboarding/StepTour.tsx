@@ -244,7 +244,7 @@ export function StepTour({ campaign, onFinish, finishing, onBack }: StepTourProp
             onClick={() => setPanel(i)}
             className={cn(
               "h-2 rounded-full transition-all duration-300",
-              i === panel ? "w-8 bg-blue-500" : "w-2 bg-black/15 dark:bg-white/20 hover:bg-black/25 dark:hover:bg-white/30",
+              i === panel ? "w-8 bg-blue-500" : "w-2 bg-black/15 dark:bg-[color-mix(in_srgb,var(--accent-fill-label)_20%,transparent)] hover:bg-black/25 dark:hover:bg-white/30",
             )}
           />
         ))}
@@ -265,7 +265,7 @@ export function StepTour({ campaign, onFinish, finishing, onBack }: StepTourProp
               className="p-6 sm:p-8 min-h-[16rem] flex flex-col"
             >
               <div className="flex items-center gap-3 mb-3">
-                <div className="p-2.5 rounded-xl bg-blue-500/10 border border-themed text-blue-500 dark:text-blue-400">
+                <div className="p-2.5 rounded-xl bg-[color-mix(in_srgb,var(--link)_10%,transparent)] border border-themed text-[var(--link)]">
                   <Icon className="h-5 w-5" />
                 </div>
                 <h3 className="text-lg font-semibold text-themed">{active.title}</h3>
@@ -276,7 +276,7 @@ export function StepTour({ campaign, onFinish, finishing, onBack }: StepTourProp
               {panel === DRIVE_PANEL_INDEX && (
                 <div className="mt-5">
                   {drive?.linked ? (
-                    <span className="inline-flex items-center gap-2 text-sm text-emerald-500 dark:text-emerald-400 font-medium">
+                    <span className="inline-flex items-center gap-2 text-sm text-[var(--color-success)] dark:text-[var(--color-success)] font-medium">
                       <CheckCircle2 className="h-4 w-4" /> Google Drive linked — the planner is unlocked.
                     </span>
                   ) : driveConnecting ? (
@@ -294,7 +294,7 @@ export function StepTour({ campaign, onFinish, finishing, onBack }: StepTourProp
                     </Button>
                   )}
                   {driveError && (
-                    <p className="mt-2 text-sm text-amber-500" role="alert">{driveError}</p>
+                    <p className="mt-2 text-sm text-[var(--color-warning)]" role="alert">{driveError}</p>
                   )}
                 </div>
               )}

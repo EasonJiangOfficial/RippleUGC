@@ -82,7 +82,7 @@ export function EditorQueueView() {
       </header>
 
       {errorMsg && (
-        <div className="flex items-center gap-2 rounded-lg border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-700 dark:text-red-400">
+        <div className="flex items-center gap-2 rounded-lg border border-[color-mix(in_srgb,var(--color-danger)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-danger)_10%,transparent)] px-4 py-3 text-sm text-red-700 dark:text-[var(--color-danger)]">
           <AlertTriangle className="h-4 w-4 shrink-0" /> {errorMsg}
         </div>
       )}
@@ -171,7 +171,7 @@ function PoolRowCard({
               {row.creator.name ?? "Creator"}
             </span>
             {row.footageReadyAt && (
-              <span className="inline-flex items-center gap-1 rounded bg-emerald-500/15 px-2 py-0.5 text-xs font-medium text-emerald-700 dark:text-emerald-400">
+              <span className="inline-flex items-center gap-1 rounded bg-[var(--color-success)]/15 px-2 py-0.5 text-xs font-medium text-emerald-700 dark:text-[var(--color-success)]">
                 <Clapperboard className="h-3 w-3" /> Footage ready
               </span>
             )}
@@ -210,7 +210,7 @@ function PoolRowCard({
       </div>
 
       {row.revisionNote && (
-        <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-700 dark:text-amber-300">
+        <div className="rounded-lg border border-amber-500/30 bg-[var(--color-warning)]/10 px-3 py-2 text-xs text-amber-700 dark:text-amber-300">
           <span className="font-semibold">Changes requested:</span> {row.revisionNote}
         </div>
       )}

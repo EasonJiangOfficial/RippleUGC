@@ -596,7 +596,7 @@ function PlatformInline({ platform }: { platform: DashboardPlatform }) {
     );
   }
   return (
-    <span className="inline-flex items-center gap-1 font-medium text-red-600 dark:text-red-400">
+    <span className="inline-flex items-center gap-1 font-medium text-[var(--color-danger)]">
       <YouTubeIcon className={cls} /> YouTube
     </span>
   );

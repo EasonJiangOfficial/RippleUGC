@@ -19,11 +19,11 @@ export function DriveUploaderInstructions() {
   return (
     <div className="space-y-2" data-testid="drive-uploader-instructions">
       <div className="flex items-start gap-2 p-3 rounded-xl bg-blue-600/5 border border-blue-600/10 text-xs text-themed-dim leading-relaxed">
-        <Info className="w-3.5 h-3.5 mt-0.5 flex-shrink-0 text-blue-400" />
+        <Info className="w-3.5 h-3.5 mt-0.5 flex-shrink-0 text-[var(--link)]" />
         <p>{DRIVE_MATCH_RULE_COPY}</p>
       </div>
-      <div className="flex items-start gap-2 p-3 rounded-xl bg-amber-500/5 border border-amber-500/10 text-xs text-themed-dim leading-relaxed">
-        <ShieldAlert className="w-3.5 h-3.5 mt-0.5 flex-shrink-0 text-amber-400" />
+      <div className="flex items-start gap-2 p-3 rounded-xl bg-[var(--color-warning)]/5 border border-amber-500/10 text-xs text-themed-dim leading-relaxed">
+        <ShieldAlert className="w-3.5 h-3.5 mt-0.5 flex-shrink-0 text-[var(--color-warning)]" />
         <p>{DRIVE_CONSENT_NOTE_COPY}</p>
       </div>
     </div>

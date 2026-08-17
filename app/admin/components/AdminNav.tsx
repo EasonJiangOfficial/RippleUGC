@@ -127,7 +127,7 @@ export function AdminNav({ items, activeTab, onSelect }: AdminNavProps) {
               onClick={() => onSelect(item.id)}
               className={cn(
                 "relative inline-flex shrink-0 snap-start items-center gap-1.5 rounded-xl px-3.5 py-2 text-sm font-medium transition-colors",
-                "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60 focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--background)]",
+                "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color-mix(in_srgb,var(--focus)_60%,transparent)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--background)]",
                 isActive
                   ? "text-themed"
                   : "text-themed-muted hover:text-themed",
@@ -149,7 +149,7 @@ export function AdminNav({ items, activeTab, onSelect }: AdminNavProps) {
                     "ml-0.5 inline-flex h-5 min-w-[20px] items-center justify-center rounded-full px-1 text-[10px] font-bold tabular-nums",
                     item.badgeTone === "muted"
                       ? "bg-[var(--surface-secondary)] text-themed-muted"
-                      : "bg-red-500 text-white",
+                      : "bg-[var(--danger-fill)] text-[var(--danger-fill-label)]",
                   )}
                   aria-label={`${item.badge} open`}
                 >

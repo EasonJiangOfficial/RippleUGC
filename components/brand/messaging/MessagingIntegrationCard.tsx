@@ -48,13 +48,13 @@ const META: Record<
     label: "Discord",
     icon: MessageSquare,
     oauthPath: "/api/oauth/discord",
-    accent: "text-indigo-500 dark:text-indigo-400",
+    accent: "text-[var(--link)]",
   },
   SLACK: {
     label: "Slack",
     icon: Hash,
     oauthPath: "/api/oauth/slack",
-    accent: "text-emerald-500 dark:text-emerald-400",
+    accent: "text-[var(--color-success)] dark:text-[var(--color-success)]",
   },
 };
 
@@ -176,7 +176,7 @@ export function MessagingIntegrationCard({
         ) : connected ? (
           <span
             data-testid={`${slug}-connected`}
-            className="inline-flex items-center gap-1.5 rounded-full bg-emerald-500/15 text-emerald-600 dark:text-emerald-300 px-2.5 py-1 text-xs font-medium"
+            className="inline-flex items-center gap-1.5 rounded-full bg-[var(--color-success)]/15 text-[var(--color-success)] px-2.5 py-1 text-xs font-medium"
           >
             <CheckCircle2 className="h-3.5 w-3.5" />
             Connected

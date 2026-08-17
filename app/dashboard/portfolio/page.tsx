@@ -116,7 +116,7 @@ function ManageCard({
         <div className="min-w-0">
           <div className="flex items-center gap-2">
             <span
-              className={`inline-block h-2 w-2 rounded-full ${portfolio.isLive ? "bg-emerald-500" : "bg-amber-500"}`}
+              className={`inline-block h-2 w-2 rounded-full ${portfolio.isLive ? "bg-[var(--color-success)]" : "bg-[var(--color-warning)]"}`}
             />
             <span className="text-sm font-semibold text-themed">
               {STATUS_LABEL[portfolio.status] ?? portfolio.status}

@@ -218,7 +218,7 @@ export function ProgressLogTimeline({ orgKind, creatorId, readOnly = false }: Pr
                     type="button"
                     onClick={() => void remove(entry.id)}
                     disabled={deletingId === entry.id}
-                    className="shrink-0 rounded-md p-1.5 text-themed-dim transition hover:text-red-500 disabled:opacity-40"
+                    className="shrink-0 rounded-md p-1.5 text-themed-dim transition hover:text-[var(--color-danger)] disabled:opacity-40"
                     aria-label="Delete entry"
                   >
                     <Trash2 className="h-3.5 w-3.5" />
@@ -232,7 +232,7 @@ export function ProgressLogTimeline({ orgKind, creatorId, readOnly = false }: Pr
               type="button"
               onClick={() => void loadMore()}
               disabled={loadingMore}
-              className="mt-3 text-sm font-medium text-blue-600 transition hover:underline disabled:opacity-40 dark:text-blue-400"
+              className="mt-3 text-sm font-medium text-[var(--link)] transition hover:underline disabled:opacity-40 dark:text-[var(--link)]"
             >
               {loadingMore ? "Loading…" : "Load more"}
             </button>

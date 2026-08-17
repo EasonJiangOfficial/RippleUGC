@@ -122,7 +122,7 @@ export function InboxClient() {
                   </div>
                   <a
                     href={`mailto:${inq.fromEmail}`}
-                    className="text-sm text-blue-400 hover:text-blue-300"
+                    className="text-sm text-[var(--link)] hover:text-blue-300"
                   >
                     {inq.fromEmail}
                   </a>

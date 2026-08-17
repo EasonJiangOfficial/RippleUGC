@@ -23,9 +23,9 @@ function Notice({
   action: React.ReactNode;
 }) {
   return (
-    <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-3">
+    <div className="rounded-xl border border-[color-mix(in_srgb,var(--color-warning)_30%,transparent)] bg-[var(--color-warning)]/10 px-4 py-3">
       <div className="flex items-start gap-3">
-        <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-amber-500" />
+        <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-[var(--color-warning)]" />
         <div className="min-w-0 flex-1">
           <p className="text-sm font-medium text-themed">{title}</p>
           <p className="mt-1 text-xs text-themed-muted">{body}</p>

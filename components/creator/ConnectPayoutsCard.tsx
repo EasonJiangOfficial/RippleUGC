@@ -236,7 +236,7 @@ export function ConnectPayoutsCard() {
     return (
       <GlassCard>
         <div className="flex items-center gap-3 mb-6">
-          <div className="p-2.5 rounded-xl bg-emerald-500/10 border border-themed text-emerald-500 dark:text-emerald-400">
+          <div className="p-2.5 rounded-xl bg-[color-mix(in_srgb,var(--color-success)_10%,transparent)] border border-themed text-[var(--color-success)] dark:text-[var(--color-success)]">
             <Landmark className="h-5 w-5" />
           </div>
           <h2 className="text-lg font-semibold text-themed">Payouts</h2>
@@ -259,7 +259,7 @@ export function ConnectPayoutsCard() {
   return (
     <GlassCard>
       <div className="flex items-center gap-3 mb-6">
-        <div className="p-2.5 rounded-xl bg-emerald-500/10 border border-themed text-emerald-500 dark:text-emerald-400">
+        <div className="p-2.5 rounded-xl bg-[color-mix(in_srgb,var(--color-success)_10%,transparent)] border border-themed text-[var(--color-success)] dark:text-[var(--color-success)]">
           <Landmark className="h-5 w-5" />
         </div>
         <h2 className="text-lg font-semibold text-themed">Payouts</h2>
@@ -282,8 +282,8 @@ export function ConnectPayoutsCard() {
       )}
 
       {dueRequirements.length > 0 && account.status !== "READY" && (
-        <div className="mt-4 rounded-lg border border-amber-500/40 bg-amber-500/10 p-3">
-          <p className="text-xs font-medium text-amber-700 dark:text-amber-300">
+        <div className="mt-4 rounded-lg border border-[color-mix(in_srgb,var(--color-warning)_40%,transparent)] bg-[var(--color-warning)]/10 p-3">
+          <p className="text-xs font-medium text-[var(--color-warning)]">
             Stripe still needs:
           </p>
           <ul className="mt-1.5 flex flex-wrap gap-1.5">

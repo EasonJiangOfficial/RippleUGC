@@ -693,7 +693,7 @@ export default function AdminPage() {
               {authError && (
                 <p
                   role="alert"
-                  className="rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-center text-sm text-red-600 dark:text-red-300"
+                  className="rounded-lg border border-[color-mix(in_srgb,var(--color-danger)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-danger)_10%,transparent)] px-3 py-2 text-center text-sm text-[var(--color-danger)]"
                 >
                   {authError}
                 </p>
@@ -702,7 +702,7 @@ export default function AdminPage() {
               <button
                 type="submit"
                 disabled={authLoading || !password}
-                className="glass-button-primary h-11 w-full rounded-xl text-sm font-semibold transition-colors disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60 focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--background)]"
+                className="glass-button-primary h-11 w-full rounded-xl text-sm font-semibold transition-colors disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color-mix(in_srgb,var(--focus)_60%,transparent)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--background)]"
               >
                 {authLoading ? "Verifying…" : "Unlock"}
               </button>

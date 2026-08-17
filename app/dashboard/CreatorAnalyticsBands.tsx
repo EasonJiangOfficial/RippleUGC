@@ -120,7 +120,7 @@ function AnalyticsBandsError({
     <div
       className={`chart-card flex flex-col items-center justify-center p-10 text-center ${className ?? ""}`}
     >
-      <AlertOctagon className="mb-2 h-8 w-8 text-red-400" />
+      <AlertOctagon className="mb-2 h-8 w-8 text-[var(--color-danger)]" />
       <p className="text-sm text-themed-muted">{error}</p>
       <button
         type="button"

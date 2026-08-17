@@ -121,7 +121,7 @@ export default function InviteCodeLandingPage({
     return (
       <div className="min-h-screen flex items-center justify-center p-4 bg-[var(--background)]">
         <GlassCard variant="glass" className="max-w-md w-full text-center">
-          <AlertCircle className="w-12 h-12 text-red-500 mx-auto mb-4" />
+          <AlertCircle className="w-12 h-12 text-[var(--color-danger)] mx-auto mb-4" />
           <h1 className="text-2xl font-bold text-themed mb-2">Invite not found</h1>
           <p className="text-themed-muted mb-6">
             {loadError ?? "This invite link is invalid or has been cancelled."}

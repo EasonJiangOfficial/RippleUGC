@@ -246,7 +246,7 @@ export function NotificationInbox() {
               {unreadCount > 0 && (
                 <button
                   onClick={handleMarkAllRead}
-                  className="flex items-center gap-1 text-xs text-blue-500 hover:text-blue-400 transition-colors"
+                  className="flex items-center gap-1 text-xs text-[var(--link)] hover:text-[var(--loud-link)] transition-colors"
                 >
                   <Check className="w-3 h-3" />
                   Mark all read

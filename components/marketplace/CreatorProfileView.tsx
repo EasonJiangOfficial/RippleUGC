@@ -67,8 +67,8 @@ function WorkTile({ video }: { video: MarketplaceVideo }) {
         }
       />
       {/* Dark gradient sits over the photo for legibility — intentional. */}
-      <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/75 to-transparent p-3">
-        <div className="flex items-center gap-1.5 text-white">
+      <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-[color-mix(in_srgb,var(--loud)_75%,transparent)] to-transparent p-3">
+        <div className="flex items-center gap-1.5 text-[var(--loud-text)]">
           <PlatformGlyph platform={video.platform} className="h-3.5 w-3.5" />
           <span className="text-sm font-semibold tabular-nums">
             {fmtCompact(video.views)}
@@ -83,7 +83,7 @@ function WorkTile({ video }: { video: MarketplaceVideo }) {
       href={video.permalinkUrl}
       target="_blank"
       rel="noopener noreferrer nofollow"
-      className="block rounded-xl focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60"
+      className="block rounded-xl focus:outline-none focus-visible:ring-2 focus-visible:ring-[color-mix(in_srgb,var(--focus)_60%,transparent)]"
     >
       {inner}
     </a>
@@ -125,7 +125,7 @@ function AccountCard({ account }: { account: MarketplaceAccount }) {
       href={account.profileUrl}
       target="_blank"
       rel="noopener noreferrer nofollow"
-      className="block rounded-xl focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60"
+      className="block rounded-xl focus:outline-none focus-visible:ring-2 focus-visible:ring-[color-mix(in_srgb,var(--focus)_60%,transparent)]"
     >
       {body}
     </a>

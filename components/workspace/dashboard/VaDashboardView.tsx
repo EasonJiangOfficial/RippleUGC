@@ -128,11 +128,11 @@ export function VaDashboardView({ initialData = null }: VaDashboardViewProps) {
             href: `/va/${c.id}`,
           })),
           todayQueue: [
-            { label: "Done", count: todayDone, colorClass: "bg-emerald-500" },
+            { label: "Done", count: todayDone, colorClass: "bg-[var(--color-success)]" },
             {
               label: "Remaining",
               count: Math.max(0, todayTotal - todayDone),
-              colorClass: "bg-amber-500",
+              colorClass: "bg-[var(--color-warning)]",
             },
           ],
           activity: [],
@@ -180,7 +180,7 @@ export function VaDashboardView({ initialData = null }: VaDashboardViewProps) {
         label: "Completion rate",
         value: formatRate(o?.completionRate ?? null),
         icon: Percent,
-        colorClass: "text-emerald-500",
+        colorClass: "text-[var(--color-success)]",
       },
     ];
   }, [dashboard]);

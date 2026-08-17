@@ -27,7 +27,7 @@ export default function CommunityTeamPage() {
       <div>
         <h1 className="text-2xl font-bold tracking-tight text-themed">
           Community{" "}
-          <span className="font-display italic text-blue-600 dark:text-blue-400">
+          <span className="font-display italic text-[var(--link)]">
             team
           </span>
         </h1>

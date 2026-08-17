@@ -282,9 +282,9 @@ export type StatCardColor =
 
 // Only true status colors tint the icon; everything else is neutral ink.
 const STATUS_ICON: Partial<Record<StatCardColor, string>> = {
-  red: "text-red-500",
-  amber: "text-amber-500",
-  green: "text-emerald-500",
+  red: "text-[var(--color-danger)]",
+  amber: "text-[var(--color-warning)]",
+  green: "text-[var(--color-success)]",
 };
 
 export function StatCard({

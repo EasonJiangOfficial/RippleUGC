@@ -56,8 +56,8 @@ export default async function CreatorProfilePage({ params }: Params) {
   if (!profile) notFound();
 
   return (
-    <main className="min-h-screen bg-white text-gray-700">
-      <nav className="border-b border-gray-200">
+    <main className="min-h-screen bg-[var(--background)] text-themed">
+      <nav className="border-b border-[var(--hairline)]">
         <div className="mx-auto flex max-w-5xl items-center justify-between px-5 py-4">
           <Link href="/" aria-label="RippleUGC home">
             {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -66,7 +66,7 @@ export default async function CreatorProfilePage({ params }: Params) {
           {/* "Browse creators" back-link disabled (owner directive 2026-07-17 — /marketplace route killed). Restore when re-enabled.
           <Link
             href="/marketplace"
-            className="text-sm text-gray-500 transition hover:text-gray-900"
+            className="text-sm text-themed-muted transition hover:text-gray-900"
           >
             Browse creators
           </Link>

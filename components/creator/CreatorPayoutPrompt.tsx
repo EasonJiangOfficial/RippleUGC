@@ -100,9 +100,9 @@ export function CreatorPayoutPrompt() {
   const started = state.detailsSubmitted;
 
   return (
-    <div className="mb-5 flex flex-col gap-3 rounded-xl border border-amber-500/30 bg-amber-500/5 p-4 sm:flex-row sm:items-center sm:justify-between">
+    <div className="mb-5 flex flex-col gap-3 rounded-xl border border-[color-mix(in_srgb,var(--color-warning)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-warning)_5%,transparent)] p-4 sm:flex-row sm:items-center sm:justify-between">
       <div className="flex items-start gap-3">
-        <Landmark className="mt-0.5 h-5 w-5 shrink-0 text-amber-500" />
+        <Landmark className="mt-0.5 h-5 w-5 shrink-0 text-[var(--color-warning)]" />
         <div>
           <p className="text-sm font-medium text-themed">
             {started ? "Finish connecting your bank to get paid" : "Connect your bank to get paid"}

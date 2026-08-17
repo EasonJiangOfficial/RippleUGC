@@ -63,7 +63,7 @@ function rosterKeyOf(entries: ReadonlyArray<CreatorLeaderboardEntry>): string {
  *  are neutralized to the themed surface chip (off-palette silver/bronze tints
  *  dropped per the single blue + semantic identity). */
 function rankBadgeClass(rank: number): string {
-  if (rank === 1) return "border-amber-400 bg-amber-400 text-white";
+  if (rank === 1) return "border-[var(--warning-fill)] bg-[var(--warning-fill)] text-[var(--warning-fill-label)]";
   return "border-themed bg-[var(--surface)] text-themed-muted";
 }
 
@@ -147,7 +147,7 @@ function RowBody({
             : `${fmtCompact(entry.totalViews)} views`}
         </span>
         {metric !== "earnings" && entry.totalEarnings != null && (
-          <span className="mt-0.5 block text-[11px] font-semibold tabular-nums text-emerald-600 dark:text-emerald-400">
+          <span className="mt-0.5 block text-[11px] font-semibold tabular-nums text-[var(--color-success)]">
             {fmtMoney(entry.totalEarnings)} earned
           </span>
         )}

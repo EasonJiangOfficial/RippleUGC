@@ -81,7 +81,7 @@ export function SetDefaultHashtagsPrompt({
           setValue(suggestedValue?.trim() ?? "");
           setOpen(true);
         }}
-        className="inline-flex items-center gap-1.5 text-xs text-blue-500 hover:text-blue-400 transition-colors"
+        className="inline-flex items-center gap-1.5 text-xs text-[var(--link)] hover:text-[var(--loud-link)] transition-colors"
         data-testid="set-default-hashtags-prompt"
       >
         <Hash className="w-3 h-3" />
@@ -114,7 +114,7 @@ export function SetDefaultHashtagsPrompt({
         <span
           className={`text-xs ${
             countHashtags(value) >= MAX_HASHTAGS
-              ? "text-amber-400"
+              ? "text-[var(--color-warning)]"
               : "text-themed-dim"
           }`}
         >
@@ -132,7 +132,7 @@ export function SetDefaultHashtagsPrompt({
             type="button"
             onClick={save}
             disabled={saving || !value.trim()}
-            className="px-3 py-1.5 rounded-lg text-xs font-medium bg-blue-600 text-white hover:bg-blue-500 transition-colors disabled:opacity-50"
+            className="px-3 py-1.5 rounded-lg text-xs font-medium bg-[var(--accent-fill)] text-[var(--accent-fill-label)] hover:bg-blue-500 transition-colors disabled:opacity-50"
             data-testid="set-default-hashtags-save"
           >
             {saving ? "Saving…" : "Save default"}

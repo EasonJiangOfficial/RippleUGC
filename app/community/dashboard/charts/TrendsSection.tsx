@@ -731,7 +731,7 @@ export function SectionHeading({ eyebrow, title, action }: SectionHeadingProps) 
         style={{ background: "var(--color-primary)" }}
       />
       <div>
-        <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-blue-600 dark:text-blue-400">
+        <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-[var(--link)]">
           {eyebrow}
         </p>
         <h2 className="text-xl font-bold leading-tight tracking-tight text-themed">

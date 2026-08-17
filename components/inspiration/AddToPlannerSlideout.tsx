@@ -440,7 +440,7 @@ function AddToPlannerBody({
             ) : (
               <div className="relative">
                 <Select value={campaignId || "__empty__"} onValueChange={(v) => setCampaignId(v)} disabled={campaignsLoading || campaigns.length === 0}>
-                  <SelectTrigger className="w-full appearance-none rounded-xl border border-themed surface-secondary py-2 pl-3 pr-9 text-sm font-medium text-themed transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60 disabled:cursor-not-allowed disabled:opacity-60" id="planner-campaign-select">
+                  <SelectTrigger className="w-full appearance-none rounded-xl border border-themed surface-secondary py-2 pl-3 pr-9 text-sm font-medium text-themed transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[color-mix(in_srgb,var(--focus)_60%,transparent)] disabled:cursor-not-allowed disabled:opacity-60" id="planner-campaign-select">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -569,7 +569,7 @@ function AddToPlannerBody({
               </span>
             )}
             {transcriptError && (
-              <div className="rounded-lg border border-red-500/40 bg-red-500/5 p-3 text-xs text-red-700 dark:text-red-300">
+              <div className="rounded-lg border border-[color-mix(in_srgb,var(--color-danger)_40%,transparent)] bg-[color-mix(in_srgb,var(--color-danger)_5%,transparent)] p-3 text-xs text-red-700 dark:text-red-300">
                 {transcriptError}
               </div>
             )}

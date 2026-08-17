@@ -251,7 +251,7 @@ export default function BrandLibrarySection() {
               type="button"
               onClick={create}
               disabled={busy === "create"}
-              className="mt-3 flex items-center gap-1.5 rounded-lg bg-blue-700 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-600 disabled:opacity-60"
+              className="mt-3 flex items-center gap-1.5 rounded-lg bg-[var(--accent-fill)] px-4 py-2 text-sm font-semibold text-[var(--accent-fill-label)] hover:bg-[var(--color-primary-hover)] disabled:opacity-60"
             >
               {busy === "create" ? (
                 <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={16} />
@@ -304,7 +304,7 @@ export default function BrandLibrarySection() {
                       disabled={busy === `${b.id}:active`}
                       className={`rounded-full px-2.5 py-1 text-xs font-medium ${
                         b.active
-                          ? "bg-emerald-500/10 text-emerald-500"
+                          ? "bg-[color-mix(in_srgb,var(--color-success)_10%,transparent)] text-[var(--color-success)]"
                           : "surface-secondary text-themed-muted"
                       }`}
                     >
@@ -374,7 +374,7 @@ export default function BrandLibrarySection() {
                         patch(b.id, { status: "APPROVED" }, "approve")
                       }
                       disabled={busy === `${b.id}:approve`}
-                      className="flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-medium text-white disabled:opacity-50"
+                      className="flex items-center gap-1.5 rounded-lg bg-[var(--success-fill)] px-3 py-1.5 text-xs font-medium text-[var(--success-fill-label)] disabled:opacity-50"
                     >
                       <Check className="h-3 w-3" /> Approve
                     </button>
@@ -455,7 +455,7 @@ function SubTab({
       onClick={onClick}
       className={`rounded-lg px-4 py-2 text-sm font-medium transition-all ${
         active
-          ? "bg-blue-600/20 text-blue-400"
+          ? "bg-[color-mix(in_srgb,var(--link)_20%,transparent)] text-[var(--link)]"
           : "text-themed-muted hover:text-themed"
       }`}
     >

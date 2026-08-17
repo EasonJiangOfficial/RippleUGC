@@ -48,7 +48,7 @@ export default function AdminLeadsPage() {
       </div>
 
       {error && (
-        <div className="rounded-lg border border-red-500/40 bg-red-500/5 p-4 text-sm text-red-600">
+        <div className="rounded-lg border border-[color-mix(in_srgb,var(--color-danger)_40%,transparent)] bg-[color-mix(in_srgb,var(--color-danger)_5%,transparent)] p-4 text-sm text-[var(--color-danger)]">
           {error}
         </div>
       )}
@@ -83,8 +83,8 @@ export default function AdminLeadsPage() {
                     <span
                       className={`rounded-full px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide ${
                         l.qualified
-                          ? "bg-emerald-500/15 text-emerald-600"
-                          : "bg-zinc-500/15 text-themed-muted"
+                          ? "bg-[color-mix(in_srgb,var(--color-success)_15%,transparent)] text-[var(--color-success)]"
+                          : "bg-[color-mix(in_srgb,var(--elevated)_15%,transparent)] text-themed-muted"
                       }`}
                     >
                       {l.qualified ? "Qualified" : "Below bar"}

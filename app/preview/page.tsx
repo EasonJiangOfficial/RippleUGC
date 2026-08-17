@@ -112,7 +112,7 @@ export default function PreviewIndex() {
           return (
             <Link key={page.href} href={page.href}>
               <GlassCard className="flex items-start gap-4 p-5 cursor-pointer hover:bg-black/[0.02] dark:hover:bg-white/[0.02] transition-colors">
-                <div className="rounded-xl p-3 bg-blue-600/10 border border-blue-600/20 text-blue-600 shrink-0">
+                <div className="rounded-xl p-3 bg-[color-mix(in_srgb,var(--link)_10%,transparent)] border border-[color-mix(in_srgb,var(--link)_20%,transparent)] text-[var(--link)] shrink-0">
                   <Icon className="h-5 w-5" />
                 </div>
                 <div className="flex-1 min-w-0">
