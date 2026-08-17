@@ -71,6 +71,19 @@ export function resolveSupportDestination(
 ): SupportDestination {
   const invite = discordCommunityInviteUrl();
 
+  // ONE BUTTON PER STATE — these are sequential steps, not a choice.
+  //
+  // This branch used to offer "Join the Ripple server" alongside "Connect
+  // Discord", and the second button quietly broke the promise in the explainer.
+  // Joining without linking means Ripple never learns WHICH Discord account is
+  // yours, so it cannot find you in the guild, no private channel is opened,
+  // and nothing says why. The user did the thing the page offered and got a
+  // worse outcome than if they had ignored it.
+  //
+  // Connecting is the only next step that leads anywhere. The invite is not
+  // lost: once linked, the very next state below hands it over with "Open
+  // Discord". Owner, 2026-08-16: *"whys there 2 options for discord it should
+  // just to join, whys there a connect thing"* — the confusion is the report.
   if (!state.linked) {
     return {
       primary: {
@@ -79,14 +92,9 @@ export function resolveSupportDestination(
         label: "Connect Discord",
         external: false,
       },
-      secondary: {
-        kind: "server",
-        href: invite,
-        label: "Join the Ripple server",
-        external: true,
-      },
+      secondary: null,
       explainer:
-        "Connect your Discord account and join the server. We open a private channel for you there, and that is where we answer you.",
+        "Connect your Discord account and we will open a private channel for you in the Ripple server. That is where we answer you.",
     };
   }
 

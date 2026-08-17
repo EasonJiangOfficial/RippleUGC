@@ -47,7 +47,11 @@ describe("resolveSupportDestination — the invite comes from the config accesso
       supportChannelId: null,
     });
 
-    expect(notLinked.secondary?.href).toBe("https://discord.gg/rotated-by-operator");
+    // INVERTED 2026-08-16: this asserted the NOT-LINKED state carried the invite
+    // on a second button. It no longer does — that button let someone join
+    // without linking, which silently prevents the private channel it promises.
+    // The rotated invite must still reach the user, one state later.
+    expect(notLinked.secondary).toBeNull();
     expect(linkedNoChannel.primary.href).toBe("https://discord.gg/rotated-by-operator");
     // And it is the accessor's answer, not a coincidence.
     expect(linkedNoChannel.primary.href).toBe(discordCommunityInviteUrl());
@@ -89,10 +93,13 @@ describe("resolveSupportDestination — linked vs not-linked", () => {
     expect(d.primary.kind).toBe("link");
     expect(d.primary.href).toBe(DISCORD_LINK_START_PATH);
     expect(d.primary.external).toBe(false);
-    // Linking and joining are two different things — offering only one leaves
-    // the other undone, which is the dead end this page must not produce.
-    expect(d.secondary?.kind).toBe("server");
-    expect(d.secondary?.external).toBe(true);
+    // INVERTED 2026-08-16. The old rule here was "offering only one leaves the
+    // other undone". That reasoning was backwards: joining WITHOUT linking is
+    // the dead end, because Ripple never learns which Discord account is yours
+    // and the private channel this card promises is never opened. Linking is
+    // the only next step that leads anywhere, and the invite is handed over in
+    // the very next state. One button per state; these are steps, not options.
+    expect(d.secondary).toBeNull();
   });
 
   it("LINKED with a provisioned channel: deep-links straight into it", () => {
