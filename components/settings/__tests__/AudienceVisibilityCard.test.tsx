@@ -24,7 +24,6 @@ import { AudienceVisibilityCard } from "@/components/settings/AudienceVisibility
 import {
   COMMUNITY_CREATOR_HIDEABLE_NAV_ITEMS,
   STAFF_NAV_KEYS,
-  sessionSeesStaffNav,
 } from "@/lib/org/hideable-nav-items";
 
 function stubFetch() {
@@ -78,14 +77,7 @@ describe("AudienceVisibilityCard · inner tabs", () => {
     expect(screen.getByRole("heading", { name: "Dashboard" })).toBeTruthy();
     const navbar = screen.getByTestId("creators-navbar-items");
     const dashboard = screen.getByTestId("creators-dashboard-cards");
-    expect(navbar.contains(screen.getByTestId("show-member-dashboard-roadmap-toggle"))).toBe(
-      true,
-    );
-    expect(navbar.contains(screen.getByTestId("sidebar-item-opportunities-toggle"))).toBe(
-      true,
-    );
-    expect(navbar.contains(screen.getByTestId("creator-sidebar-todos-toggle"))).toBe(true);
-    expect(navbar.contains(screen.getByTestId("creator-sidebar-weekly-goals-toggle"))).toBe(
+    expect(navbar.contains(screen.getByTestId("creator-sidebar-dashboard-toggle"))).toBe(
       true,
     );
     expect(navbar.contains(screen.getByTestId("creator-sidebar-resources-toggle"))).toBe(
@@ -95,6 +87,13 @@ describe("AudienceVisibilityCard · inner tabs", () => {
     expect(dashboard.contains(screen.getByTestId("member-block-standing-toggle"))).toBe(
       true,
     );
+    expect(screen.queryByTestId("show-member-dashboard-roadmap-toggle")).toBeNull();
+    expect(screen.queryByTestId("sidebar-item-opportunities-toggle")).toBeNull();
+    expect(screen.queryByTestId("creator-sidebar-todos-toggle")).toBeNull();
+    expect(screen.queryByTestId("creator-sidebar-weekly-goals-toggle")).toBeNull();
+    expect(screen.queryByTestId("opportunities-enabled-toggle")).toBeNull();
+    expect(screen.queryByTestId("roadmap-enabled-toggle")).toBeNull();
+    expect(screen.queryByTestId("todos-weekly-goals-enabled-toggle")).toBeNull();
     expect(dashboard.contains(screen.getByTestId("member-block-hero-toggle"))).toBe(true);
     expect(dashboard.contains(screen.getByTestId("member-block-heroMembers-toggle"))).toBe(
       true,

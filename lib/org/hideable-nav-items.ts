@@ -22,7 +22,9 @@
  *
  * "dashboard"/"creators" are deliberately NEVER listed here (load-bearing
  * navigation). Settings is not a navbar row on the community nav (profile
- * menu only), so it has no toggle.
+ * menu only), so it has no toggle. "roadmap"/"alerts"/"opportunities" are
+ * also absent: those already have their own dedicated MASTER toggle
+ * (Settings → Features) and must not be double-gated here.
  */
 
 export interface HideableNavItem {
@@ -83,24 +85,20 @@ export const BRAND_HIDEABLE_NAV_ITEMS: HideableNavItem[] = [
  * the Team members tab.
  */
 export const COMMUNITY_HIDEABLE_NAV_ITEMS: HideableNavItem[] = [
-  { key: "opportunities", label: "Opportunities" },
   { key: "course", label: "Course" },
   { key: "resources", label: "Resources" },
-  { key: "roadmap", label: "Roadmap" },
-  { key: "alerts", label: "Alerts" },
   { key: "leaderboard", label: "Leaderboard" },
   ...STAFF_HIDEABLE_NAV_ITEMS,
 ];
 
 /**
- * Creators-tab items for a community: hideable keys that also appear on the
- * live creator program sidebar (CreatorProgramNav). Course is a navbar
- * member block (hiddenMemberBlocks), not a dashboard card.
+ * Community Creators tab has no extra hideable navbar keys. Roadmap /
+ * Opportunities / To-dos live on Features (org kill). Dashboard and
+ * Resources stay always on. Course is a navbar member block
+ * (hiddenMemberBlocks), not a dashboard card. Dashboard *cards* are
+ * member blocks, not this list.
  */
-export const COMMUNITY_CREATOR_HIDEABLE_NAV_ITEMS: HideableNavItem[] =
-  withoutStaffNavItems(COMMUNITY_HIDEABLE_NAV_ITEMS).filter(
-    (item) => item.key === "opportunities" || item.key === "roadmap",
-  );
+export const COMMUNITY_CREATOR_HIDEABLE_NAV_ITEMS: HideableNavItem[] = [];
 
 /** Brand Creators tab: org-sidebar items that are not staff chrome. */
 export const BRAND_CREATOR_HIDEABLE_NAV_ITEMS: HideableNavItem[] =

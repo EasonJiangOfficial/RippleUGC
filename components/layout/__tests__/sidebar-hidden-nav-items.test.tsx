@@ -262,7 +262,7 @@ describe("Sidebar · community hidden nav items", () => {
     );
   });
 
-  it("Sidebar Items hide creator nav rows; leader keeps Team", async () => {
+  it("stale Features keys in hiddenNavItems are no-ops; leader keeps Team", async () => {
     stubSession("COMMUNITY");
     stubFetch({
       settings: {
@@ -271,12 +271,11 @@ describe("Sidebar · community hidden nav items", () => {
     });
     render(<SidebarContent />);
 
-    await waitFor(() =>
-      expect(screen.queryByRole("link", { name: /opportunities/i })).toBeNull(),
-    );
+    await waitFor(() => expect(fetchMock).toHaveBeenCalled());
+    expect(screen.getByRole("link", { name: /opportunities/i })).toBeTruthy();
+    expect(screen.getByRole("link", { name: /roadmap/i })).toBeTruthy();
+    expect(screen.getByRole("link", { name: /alerts/i })).toBeTruthy();
     expect(screen.getByRole("link", { name: /^team$/i })).toBeTruthy();
-    expect(screen.queryByRole("link", { name: /roadmap/i })).toBeNull();
-    expect(screen.queryByRole("link", { name: /alerts/i })).toBeNull();
     expect(screen.getByRole("link", { name: /leaderboard/i })).toBeTruthy();
   });
 });

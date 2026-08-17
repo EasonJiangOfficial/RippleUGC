@@ -39,6 +39,13 @@ export function AudienceVisibilityCard({
         <h2 className="text-base font-semibold text-themed">What people see</h2>
         {disabled && <OwnerOnlyBadge className="ml-auto" />}
       </div>
+      <p
+        data-testid="audience-visibility-note"
+        className="mb-3 text-xs text-themed-dim"
+      >
+        Who sees a product that is still on. Features is the org-wide kill —
+        not these Creators / Team members tabs.
+      </p>
 
       <div
         role="tablist"

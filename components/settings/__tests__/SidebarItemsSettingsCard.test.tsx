@@ -104,9 +104,11 @@ describe("SidebarItemsSettingsCard · hydration", () => {
     );
     await waitFor(() => expect(fetchMock).toHaveBeenCalled());
     expect(await screen.findByTestId("sidebar-item-leaderboard-toggle")).toBeTruthy();
-    expect(await screen.findByTestId("sidebar-item-opportunities-toggle")).toBeTruthy();
-    expect(await screen.findByTestId("sidebar-item-roadmap-toggle")).toBeTruthy();
-    expect(await screen.findByTestId("sidebar-item-alerts-toggle")).toBeTruthy();
+    expect(await screen.findByTestId("sidebar-item-course-toggle")).toBeTruthy();
+    expect(await screen.findByTestId("sidebar-item-resources-toggle")).toBeTruthy();
+    expect(screen.queryByTestId("sidebar-item-opportunities-toggle")).toBeNull();
+    expect(screen.queryByTestId("sidebar-item-roadmap-toggle")).toBeNull();
+    expect(screen.queryByTestId("sidebar-item-alerts-toggle")).toBeNull();
     expect(screen.queryByTestId("sidebar-item-payments-toggle")).toBeNull();
     for (const key of STAFF_NAV_KEYS) {
       expect(screen.queryByTestId(`sidebar-item-${key}-toggle`)).toBeNull();
