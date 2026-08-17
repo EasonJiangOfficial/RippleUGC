@@ -584,7 +584,7 @@ describe("PATCH /api/community/settings — hiddenMemberBlocks", () => {
     seedLeader();
     mocks.prisma.user.update.mockResolvedValue(COMMUNITY_PROFILE);
     await PATCH(
-      patchReq({ hiddenMemberBlocks: ["leaderboard", "nope", "dashboard"] }),
+      patchReq({ hiddenMemberBlocks: ["leaderboard", "nope", "retiredDashboard"] }),
     );
     expect(mocks.prisma.user.update).toHaveBeenCalledWith(
       expect.objectContaining({

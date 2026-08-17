@@ -195,9 +195,10 @@ export function staffRoadmapHiddenForRole(
   showMemberDashboardRoadmap: boolean | null | undefined,
   role: StaffVisibilityRole | "owner" | null,
 ): boolean {
-  if (!role || role === "owner") return false;
+  if (role === "owner") return false;
   const hidden = Array.isArray(hiddenNavItems) ? hiddenNavItems : [];
   if (hasStaffRoadmapPrefixes(hidden)) {
+    if (!role) return false;
     return hiddenNavForRole(hidden, role).has("roadmap");
   }
   return showMemberDashboardRoadmap === false;

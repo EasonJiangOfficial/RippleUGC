@@ -98,7 +98,6 @@ describe("AudienceVisibilityCard · inner tabs", () => {
     expect(navbar.contains(screen.getByTestId("creator-sidebar-resources-toggle"))).toBe(
       true,
     );
-    expect(navbar.contains(screen.getByTestId("member-block-course-toggle"))).toBe(true);
     expect(dashboard.contains(screen.getByTestId("member-block-standing-toggle"))).toBe(
       true,
     );

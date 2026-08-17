@@ -214,7 +214,7 @@ export function MemberDashboardVisibilityCard({
   const roleNav = navByRole[pickedRole];
   const roleCards = cardsByRole[pickedRole];
 
-  const body = embedded ? (
+  const body = (
       <div className="space-y-4">
         <p
           data-testid="staff-owner-ungated-note"

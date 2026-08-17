@@ -151,16 +151,14 @@ export interface MemberBlock {
   coveredByAnalyticsMaster: boolean;
   /** Nest under this parent in Settings. Group-off hides every child. */
   parent?: MemberBlockParent;
-  /** Navbar tab, not a dashboard card. */
-  placement?: "navbar";
   /**
    * Where the card actually renders. Leader-only cards never reach the
    * member payload (money stays off that surface). Missing = member view.
    */
   surfaces?: readonly ("member" | "leader")[];
   /**
-   * Settings column. `"navbar"` is a tab, not a dashboard card — Course lives
-   * under Navbar items. Missing = Dashboard.
+   * Settings column. `"navbar"` is a tab, not a dashboard card — Course,
+   * Dashboard, and Resources live under Navbar items. Missing = Dashboard.
    */
   placement?: "dashboard" | "navbar";
 }

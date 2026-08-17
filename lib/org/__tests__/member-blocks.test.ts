@@ -201,7 +201,7 @@ describe("resolveHiddenMemberBlocks — the ONE precedence rule", () => {
     const hidden = resolveHiddenMemberBlocks({
       hiddenMemberBlocks: [
         "retiredBlock",
-        "dashboard",
+        "retiredDashboard",
         "",
         // deliberately malformed values a bad client could persist
         ...([42, null, { key: "hero" }] as unknown as string[]),
@@ -377,7 +377,11 @@ describe("member-blocks — dashboard card inventory", () => {
   });
 
   it("Course is navbar, not a dashboard card", () => {
-    expect(NAVBAR_MEMBER_BLOCKS.map((b) => b.key)).toEqual(["course"]);
+    expect(NAVBAR_MEMBER_BLOCKS.map((b) => b.key)).toEqual([
+      "course",
+      "dashboard",
+      "resources",
+    ]);
     expect(DASHBOARD_TOP_LEVEL_BLOCKS.some((b) => b.key === "course")).toBe(false);
   });
 
