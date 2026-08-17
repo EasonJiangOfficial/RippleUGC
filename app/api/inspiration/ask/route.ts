@@ -73,7 +73,9 @@ import {
   extractAskPlatform,
   extractAskQuantity,
   matchAskCampaign,
+  matchAskNiche,
   type AskCampaignScope,
+  type AskNicheScope,
 } from "@/lib/inspiration/ask-intent";
 import { extractVideoUrls } from "@/lib/inspiration/ask-links";
 import { parseAskTimeWindow } from "@/lib/inspiration/ask-time";
@@ -155,6 +157,41 @@ async function resolveAskCampaign(
     };
   }
   return matchAskCampaign(question, campaigns);
+}
+
+/**
+ * Resolve the NICHE an Ask question is scoped to.
+ *
+ * Owner report 2026-08-16: *"Find the top 10 viral videos in Ai tool from this
+ * week"* came back with a college video, a coding video, a gym video and a
+ * study video. `nicheId` was read ONLY from `parsed.data.nicheId` — the
+ * dropdown — and nothing parsed the niche out of the typed words, so the
+ * search ran with no niche at all.
+ *
+ * Same shape as {@link resolveAskCampaign} deliberately, including
+ * re-verifying an explicitly posted id against the table rather than trusting
+ * it: an id that names no row must not become a filter (or a scope-note claim)
+ * of its own.
+ *
+ * ⚠️ AN EXPLICIT `nicheId` WINS. A dropdown choice is a statement of intent;
+ * a match against prose is a guess, and a guess must never override the
+ * statement. Only when the client sent nothing do the typed words decide.
+ *
+ * `Niche` is a small global table (17 rows in production), so reading all of
+ * it is cheaper than the round trip that would narrow it.
+ */
+async function resolveAskNiche(
+  question: string,
+  requestedNicheId?: string,
+): Promise<AskNicheScope | null> {
+  const niches = await prisma.niche.findMany({ select: { id: true, name: true } });
+  if (requestedNicheId) {
+    const row = niches.find((n) => n.id === requestedNicheId);
+    return row
+      ? { id: row.id, name: row.name, nameTokens: campaignNameTokens(row.name) }
+      : null;
+  }
+  return matchAskNiche(question, niches);
 }
 
 /**
@@ -377,12 +414,14 @@ export async function POST(req: NextRequest) {
       parsed.data.question,
       parsed.data.campaignId,
     );
-    const niche = parsed.data.nicheId
-      ? await prisma.niche.findUnique({
-          where: { id: parsed.data.nicheId },
-          select: { name: true },
-        })
-      : null;
+    // The niche now comes from the DROPDOWN **or** the typed words — see
+    // `resolveAskNiche` for the owner report that made the second path
+    // necessary. Everything downstream reads `niche?.id`, never
+    // `parsed.data.nicheId`, so the two sources cannot drift.
+    const niche = await resolveAskNiche(
+      parsed.data.question,
+      parsed.data.nicheId,
+    );
     // 1a. Resolve the TIME window the question asked about, against the
     //     CALLER'S local calendar (2026-08 owner report: *"if I ask for
     //     formats this week ... it shouldnt be referencing things weeks ago or
@@ -395,7 +434,7 @@ export async function POST(req: NextRequest) {
       tzOffsetMinutes: parsed.data.tzOffsetMinutes,
     });
     const retrieved = await retrieveAskContext(parsed.data.question, {
-      nicheId: parsed.data.nicheId,
+      nicheId: niche?.id,
       campaignIds: campaign?.ids,
       campaignName: campaign?.name ?? null,
       nicheName: niche?.name ?? null,
@@ -403,8 +442,13 @@ export async function POST(req: NextRequest) {
       // A token that resolved to a campaign is a SCOPE, not a keyword — it
       // must never re-enter retrieval as an ILIKE predicate. Leaving
       // "phrasly" in is what zeroed the format retrieval and produced the
-      // Phrasly.AI web answer (2026-07-31 owner report).
-      consumedTokens: campaign?.nameTokens,
+      // Phrasly.AI web answer (2026-07-31 owner report). A niche name resolved
+      // from the prose is consumed for the SAME reason: "tool" must not come
+      // back as a mandatory caption predicate inside the Ai-tool niche.
+      consumedTokens: [
+        ...(campaign?.nameTokens ?? []),
+        ...(niche?.nameTokens ?? []),
+      ],
     });
 
     // LOWER RESULT CAP for a LIMITED (paying LITE) account — a genuine prefix
@@ -433,7 +477,7 @@ export async function POST(req: NextRequest) {
     const wantsScripts = fullAgent && retrieved.intent?.aspect === "script";
     const scriptOutcome = wantsScripts
       ? await findScripts({
-          nicheId: parsed.data.nicheId,
+          nicheId: niche?.id,
           platform: extractAskPlatform(parsed.data.question),
           creatorHandles: extractAskCreatorHandles(parsed.data.question),
           limit: extractAskQuantity(parsed.data.question),

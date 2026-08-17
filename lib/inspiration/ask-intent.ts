@@ -215,6 +215,12 @@ export const ASK_STOP_WORDS: ReadonlySet<string> = new Set([
   "stat", "stats", "statistic", "statistics", "view", "views",
   // ─── question-frame verbs + filler (2026-07-31) ──────────────────────────
   "about", "bad", "doing", "done", "good", "great", "help", "helping",
+  // "find"/"search" are the same class as the "show"/"list"/"tell" frame verbs
+  // already here, and were missing: the owner's *"Find the top 10 viral videos
+  // in Ai tool from this week"* left "find" as a subject token, where it both
+  // clears the 4-character NAME floor (so it can substring-match a handle) and
+  // pollutes the unmatched-subject note added for that same report.
+  "find", "finding", "finds", "search", "searching",
   "helps", "made", "make", "makes", "making", "nice", "really", "something",
   "stuff", "thing", "things", "use", "used", "uses", "using", "way", "ways",
   "well", "work", "worked", "working", "works",
@@ -400,6 +406,25 @@ export function describeAskScope(
      */
     weakMatchTokens?: readonly string[] | null;
     /**
+     * The question's SUBJECT words when they resolved to no scope at all — no
+     * campaign, no niche, no creator handle — and no other honesty channel
+     * fired.
+     *
+     * This is the TOTAL miss, and it is the one #1208's widen-on-miss cannot
+     * express (owner report 2026-08-16). Widening is right when the niche
+     * matched and the WINDOW was thin: the items are the right subject, just
+     * older, and `timeWindow.satisfied: false` labels them. It is wrong when
+     * the subject never matched anything, because then the widened set is the
+     * top of the UNFILTERED corpus — which is how *"the top 10 viral videos in
+     * Ai tool from this week"* came back as a college video, a coding video, a
+     * gym video and a study video, every one badged "Outside this week". The
+     * badge was honest; the eight results were not an answer.
+     *
+     * Empty/absent when the question named no subject at all ("what's trending
+     * this week?"), which the whole-corpus top genuinely DOES answer.
+     */
+    unmatchedSubjectTokens?: readonly string[] | null;
+    /**
      * When a FORMAT retrieval was scoped by a campaign, formats carry no
      * campaign link of their own — the scope is derived through the campaign's
      * ATTACHED creators' niches. Announced so the model can explain the
@@ -533,6 +558,23 @@ export function describeAskScope(
         `that happens to share the name.`,
     );
   }
+  if (scope.unmatchedSubjectTokens && scope.unmatchedSubjectTokens.length > 0) {
+    const words = scope.unmatchedSubjectTokens
+      .map((t) => `"${t}"`)
+      .join(", ");
+    parts.push(
+      `NOTHING WAS FOUND FOR THE SUBJECT OF THIS QUESTION. The word(s) ` +
+        `${words} match no niche, no campaign and no creator we hold, so ` +
+        `retrieval could not be narrowed to what was asked about at all. Say ` +
+        `that plainly and FIRST, in one short sentence: our corpus has no ` +
+        `matching items yet — then offer to widen or rephrase the question. ` +
+        `Anything listed below is the top of the UNFILTERED corpus, not ` +
+        `material about ${words}: do not present it as an answer to the ` +
+        `question, do not rank it as though it were, and do not pad the ` +
+        `answer with it. A short honest "we don't have this yet" is the ` +
+        `correct answer here.`,
+    );
+  }
   if (scope.videosBelowSimilarityFloor) {
     parts.push(
       `No video in the corpus is a close match for this question — every ` +
@@ -659,6 +701,78 @@ export function matchAskCampaign<
     };
   }
   return null;
+}
+
+/** A resolved niche scope: the row's own id and name, plus its tokens. */
+export interface AskNicheScope {
+  readonly id: string;
+  /** The niche name as the row spells it — for the prompt's scope note. */
+  readonly name: string;
+  /**
+   * The normalized tokens of the matched niche NAME, CONSUMED out of the
+   * question for exactly the reason {@link AskCampaignScope.nameTokens}
+   * documents: a token that resolved to a platform entity is a SCOPE, not a
+   * keyword. Leaving "tool" in would re-enter retrieval as a mandatory
+   * `caption ILIKE '%tool%'` predicate and zero out the very niche the scope
+   * just selected.
+   */
+  readonly nameTokens: readonly string[];
+}
+
+/**
+ * Resolve a NICHE named in the question to one of the real `Niche` rows.
+ *
+ * Owner report 2026-08-16: *"Find the top 10 viral videos in Ai tool from this
+ * week"* returned a college video, a coding video, a gym video and a study
+ * video — nothing about AI tools. `nicheId` arrived ONLY from the client's
+ * dropdown, nothing parsed the niche out of the typed words, so "in Ai tool"
+ * was silently dropped and the search ran across the whole corpus. This
+ * recovers the structured filter from the prose, exactly as
+ * {@link matchAskCampaign} already does for campaigns.
+ *
+ * Rules, in order:
+ *  1. Longest name first, so "Social Media" wins over a hypothetical "Social".
+ *  2. Whole-PHRASE match on singularized tokens, case-insensitive — so the
+ *     row "Ai tool" matches "Ai tool", "ai tools" and "AI Tools" alike. This
+ *     is the tolerance the owner's wording needed.
+ *  3. Names shorter than {@link ASK_TOKEN_MIN_LENGTH} are skipped. The floor
+ *     is looser than `matchAskCampaign`'s deliberately: campaign names are
+ *     user-authored free text substring-matched against handles, while niches
+ *     are a small curated global list matched WHOLE-TOKEN with boundaries, so
+ *     "UGC" is safe where a 3-character campaign name would not be.
+ *
+ * @param niches the `Niche` table. Global and non-tenant — unlike campaigns
+ *   there is nothing here that could leak another user's data.
+ */
+export function matchAskNiche<T extends { id: string; name: string }>(
+  question: string,
+  niches: readonly T[],
+): AskNicheScope | null {
+  const phrase = (s: string) =>
+    ` ${campaignNameTokens(s).map(singularizeNicheToken).join(" ")} `;
+  const haystack = phrase(question);
+  const ranked = [...niches].sort((a, b) => b.name.length - a.name.length);
+  for (const n of ranked) {
+    const tokens = campaignNameTokens(n.name);
+    if (tokens.join("").length < ASK_TOKEN_MIN_LENGTH) continue;
+    if (!haystack.includes(phrase(n.name))) continue;
+    return { id: n.id, name: n.name, nameTokens: tokens };
+  }
+  return null;
+}
+
+/**
+ * Fold a trailing plural "s" so "tools" and "tool" are the same word.
+ *
+ * ponytail: naive suffix strip, not a stemmer. It is only ever applied to
+ * both sides of the SAME comparison, so the worst case is a niche that fails
+ * to match an irregular plural ("people"), never a wrong niche. Upgrade path
+ * if a real niche name needs it: a two-entry irregular map, not a dependency.
+ */
+function singularizeNicheToken(token: string): string {
+  return token.length > 3 && token.endsWith("s") && !token.endsWith("ss")
+    ? token.slice(0, -1)
+    : token;
 }
 
 /**

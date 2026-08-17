@@ -239,6 +239,26 @@ export function AskPanel({
   /** Cancellation token for the live poll loop; flipped on unmount, on a new
    *  question, and when a different thread is loaded. */
   const pollTokenRef = useRef<PollToken | null>(null);
+  /**
+   * ⚠️ A REF, NOT `busy` — and that is the whole point.
+   *
+   * `busy` is React state, so it does not change until React re-renders. Two
+   * events in the SAME frame (a double click on send, Enter held down, a
+   * template pill that also focuses and submits) both read `busy === false`
+   * and both submit. The owner hit this within two minutes of real use: the
+   * question was posted TWICE, which is two rows, two worker jobs, and two of
+   * the ten metered Ask slots an hour burned for one answer.
+   *
+   * A ref is checked and set SYNCHRONOUSLY, before any `await`, so the second
+   * event in the frame sees the claim the first one made. Same pattern, same
+   * reason, as `AskProposalCard.tsx` and `AddToPlannerSlideout.tsx` — do not
+   * invent a third.
+   *
+   * Claimed in the two LEAVES (`submitHelp` / `submitResearch`), not in
+   * `submit()`, because `submitResearch` is also reachable directly from the
+   * escalate button under a help answer.
+   */
+  const submittingRef = useRef(false);
 
   const cancelActivePoll = useCallback(() => {
     if (pollTokenRef.current) pollTokenRef.current.cancelled = true;
@@ -759,6 +779,9 @@ export function AskPanel({
    * escalation to real research underneath it.
    */
   async function submitHelp(trimmed: string) {
+    // Synchronous claim — see `submittingRef`.
+    if (submittingRef.current) return;
+    submittingRef.current = true;
     historyEntryRequestRef.current++;
     cancelActivePoll();
     setError(null);
@@ -838,13 +861,29 @@ export function AskPanel({
       writeAnswer("Sorry, I could not connect. Please try again.");
     } finally {
       setHelpStreaming(false);
+      submittingRef.current = false;
     }
   }
 
+  /**
+   * The RESEARCH path's entry point. Holds `submittingRef` for the whole turn,
+   * so a second event in the same frame — before `loading` has rendered — can
+   * never start a second billed ask.
+   */
   async function submitResearch(question: string) {
     const trimmed = question.trim();
-    if (!trimmed || busy) return;
+    // Synchronous claim — see `submittingRef`. `busy` is kept as well: it
+    // still blocks a submit made minutes later, while the answer polls.
+    if (!trimmed || busy || submittingRef.current) return;
+    submittingRef.current = true;
+    try {
+      await runResearchTurn(trimmed);
+    } finally {
+      submittingRef.current = false;
+    }
+  }
 
+  async function runResearchTurn(trimmed: string) {
     // Invalidate any in-flight loadHistoryEntry citations fetch — a new
     // conversation is starting, so a stale response must not patch turns[1].
     historyEntryRequestRef.current++;
@@ -1271,8 +1310,6 @@ export function AskPanel({
         pendingCitations={pendingCitations}
         input={input}
         suggestions={suggestions}
-        templateCampaigns={suggestionCampaigns}
-        templateNiches={suggestionNiches}
         campaignNames={campaignNames}
         access={access}
         busy={busy}

@@ -41,7 +41,10 @@ vi.mock("@/lib/plan-entitlement", () => ({
 vi.mock("@/lib/prisma", () => ({
   prisma: {
     campaign: { findMany: vi.fn(async () => []) },
-    niche: { findUnique: vi.fn(async () => null) },
+    // The route now resolves the niche from the QUESTION TEXT as well as from
+    // the dropdown (see `resolveAskNiche`), so it reads the whole small table
+    // instead of one row by id.
+    niche: { findMany: vi.fn(async () => []) },
     user: { findUnique: vi.fn(async () => ({ plan: "PRO" })) },
     trendAskQuery: {
       findMany: vi.fn(async () => []),
