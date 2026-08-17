@@ -392,6 +392,7 @@ interface OverviewTileProps {
   caption: string;
   /** Chips row (per-platform split or paid/pending). */
   children?: React.ReactNode;
+  cardKey?: string;
 }
 
 /** One Overview tile — styled after the HeroKpiRow cards (accent hairline,
@@ -405,6 +406,7 @@ function OverviewTile({
   delta,
   caption,
   children,
+  cardKey,
 }: OverviewTileProps) {
   return (
     <motion.div
@@ -416,6 +418,7 @@ function OverviewTile({
         delay: index * 0.07,
       }}
       data-testid="overview-tile"
+      data-dashboard-card={cardKey}
       className="chart-card relative flex flex-col overflow-hidden p-5 sm:p-6"
     >
       <span
@@ -484,13 +487,38 @@ interface BrandOverviewSectionProps {
   variant?: OverviewVariant;
   /** Emits the active, complete period whenever this component fires a fetch. */
   onPeriodChange?: (period: BrandOverviewPeriod) => void;
+  /** Org-hidden overview tiles. Off omits that tile; siblings reflow. */
+  hiddenCards?: ReadonlySet<string> | readonly string[];
+}
+
+function overviewGridClass(count: number): string {
+  if (count <= 1) return "xl:grid-cols-1";
+  if (count === 2) return "xl:grid-cols-2";
+  if (count === 3) return "xl:grid-cols-3";
+  if (count === 4) return "xl:grid-cols-4";
+  return "xl:grid-cols-5";
 }
 
 export function BrandOverviewSection({
   variant = "brand",
   onPeriodChange,
+  hiddenCards,
 }: BrandOverviewSectionProps = {}) {
   const isCommunity = variant === "community";
+  const hidden = hiddenCards instanceof Set
+    ? hiddenCards
+    : new Set(hiddenCards ?? []);
+  const showMembers = isCommunity && !hidden.has("heroMembers");
+  const showVideos = !hidden.has("heroVideos");
+  const showViews = !hidden.has("heroViews");
+  const showAudience = !hidden.has("overviewAudience");
+  const showPayouts = !hidden.has("overviewPayouts");
+  const visibleTileCount =
+    Number(showMembers) +
+    Number(showVideos) +
+    Number(showViews) +
+    Number(showAudience) +
+    Number(showPayouts);
   const endpoint = isCommunity
     ? "/api/community/overview"
     : "/api/brand/overview";
@@ -650,12 +678,11 @@ export function BrandOverviewSection({
         <div
           aria-busy="true"
           aria-label="Loading overview"
-          className={`grid grid-cols-1 gap-4 sm:grid-cols-2 ${GRID_COLS[variant]}`}
+          className={`grid grid-cols-1 gap-4 sm:grid-cols-2 ${overviewGridClass(visibleTileCount)}`}
         >
-          {/* One skeleton per real tile — count and columns BOTH derive from
-              TILE_COUNT/GRID_COLS, so the settled band can never come back a
-              tile short of the boxes the skeleton drew. */}
-          {Array.from({ length: TILE_COUNT[variant] }).map((_, i) => (
+          {/* One skeleton per visible tile so hide+reflow cannot leave a
+              trailing empty column. */}
+          {Array.from({ length: visibleTileCount }).map((_, i) => (
             <div
               key={i}
               data-testid="overview-skeleton"
@@ -667,14 +694,14 @@ export function BrandOverviewSection({
         <div
           aria-busy={isLoading || awaitingInput}
           className={`grid grid-cols-1 gap-4 transition-opacity sm:grid-cols-2 ${
-            GRID_COLS[variant]
+            overviewGridClass(visibleTileCount)
           } ${isLoading || awaitingInput ? "opacity-60" : ""}`}
         >
           {/* COMMUNITY-only lead tile: the roster headline (a point-in-time
               snapshot — membership isn't range-filtered here, so no delta).
               It is the 5th tile the community lens adds on top of the brand's
               four (hence TILE_COUNT.community === 5). */}
-          {isCommunity && (
+          {showMembers && (
             <OverviewTile
               label="Members"
               value={fmtCompact(data.members?.total ?? 0)}
@@ -683,9 +710,11 @@ export function BrandOverviewSection({
               index={0}
               delta={null}
               caption="current roster"
+              cardKey="heroMembers"
             />
           )}
 
+          {showVideos && (
           <OverviewTile
             label="Videos"
             value={fmtCompact(data.videos.total)}
@@ -694,10 +723,13 @@ export function BrandOverviewSection({
             index={isCommunity ? 1 : 0}
             delta={data.deltas?.videos ?? null}
             caption={data.deltas ? deltaCaption : "posted in range"}
+            cardKey="heroVideos"
           >
             <PlatformChips split={data.videos.byPlatform} />
           </OverviewTile>
+          )}
 
+          {showViews && (
           <OverviewTile
             label="Views"
             value={fmtCompact(data.views.total)}
@@ -706,12 +738,15 @@ export function BrandOverviewSection({
             index={isCommunity ? 2 : 1}
             delta={data.deltas?.views ?? null}
             caption={data.deltas ? deltaCaption : "total reach in range"}
+            cardKey="heroViews"
           >
             <PlatformChips split={data.views.byPlatform} />
           </OverviewTile>
+          )}
 
           {/* Audience is a point-in-time snapshot (follower history isn't
               stored) — same number on every range, so no delta. */}
+          {showAudience && (
           <OverviewTile
             label="Audience"
             value={fmtCompact(data.audience.total)}
@@ -722,9 +757,11 @@ export function BrandOverviewSection({
             index={isCommunity ? 3 : 2}
             delta={null}
             caption="current followers"
+            cardKey="overviewAudience"
           >
             <PlatformChips split={data.audience.byPlatform} />
           </OverviewTile>
+          )}
 
           {/* Payouts — ONE tile for BOTH lenses (it used to be two forks that
               behaved differently on a payload with no `payouts`: brand showed
@@ -735,6 +772,7 @@ export function BrandOverviewSection({
               between the skeleton and the settled state.
               Community: leader-only — that route is requireCommunityLeader-
               gated and the member-facing lens never renders this section. */}
+          {showPayouts && (
           <OverviewTile
             label="Payouts"
             value={fmtCurrency(data.payouts?.total ?? 0)}
@@ -745,6 +783,7 @@ export function BrandOverviewSection({
             caption={
               isCommunity ? "total earned by members" : "paid + pending in range"
             }
+            cardKey="overviewPayouts"
           >
             {/* Payments are per-creator, not per-platform — the split here is
                 settlement state instead of platform chips. */}
@@ -757,6 +796,7 @@ export function BrandOverviewSection({
               </span>
             </div>
           </OverviewTile>
+          )}
         </div>
       )}
     </section>

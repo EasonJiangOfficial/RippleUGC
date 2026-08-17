@@ -27,9 +27,11 @@ import type { HideableNavItem } from "@/lib/org/hideable-nav-items";
 import { withoutStaffNavItems } from "@/lib/org/hideable-nav-items";
 import {
   MEMBER_BLOCK_KEYS,
-  TOP_LEVEL_MEMBER_BLOCKS,
-  TREND_CARD_BLOCKS,
+  DASHBOARD_TOP_LEVEL_BLOCKS,
+  NAVBAR_MEMBER_BLOCKS,
+  childrenOf,
   type MemberBlockKey,
+  type MemberBlockParent,
 } from "@/lib/org/member-blocks";
 
 interface SidebarItemsShape {
@@ -163,7 +165,7 @@ export function SidebarItemsSettingsCard({
             <h3 className="text-sm font-semibold text-themed">Navbar items</h3>
             <p className="mt-0.5 text-xs text-themed-dim">
               {matchCreatorSidebar
-                ? "Dashboard and Resources stay on. Turn off Roadmap, Opportunities, or To-dos for the whole org under Features. Team, Editors, and VAs are on the Team members tab."
+                ? "Dashboard and Resources stay on. Course is a member tab. Turn off Roadmap, Opportunities, or To-dos for the whole org under Features. Team, Editors, and VAs are on the Team members tab."
                 : embedded
                   ? "Sidebar tabs only. Dashboard and Creators stay on. Team, Editors, and VAs are on the Team members tab."
                   : "Choose which nav items appear in your creator sidebar. Dashboard and Creators always stay visible. Team, Editors, and VAs are on the Team members tab."}
@@ -186,6 +188,22 @@ export function SidebarItemsSettingsCard({
             description="Always on. Creators keep a home in this community."
           />
         )}
+
+        {matchCreatorSidebar &&
+          NAVBAR_MEMBER_BLOCKS.map((block) => (
+            <Toggle
+              key={block.key}
+              checked={!hiddenBlocks.has(block.key)}
+              onChange={(next) => setBlockVisible(block.key, next)}
+              disabled={disabled}
+              tone="blue"
+              size="sm"
+              className={toggleCell}
+              testId={`member-block-${block.key}-toggle`}
+              label={block.label}
+              description={block.description}
+            />
+          ))}
 
         {matchCreatorSidebar ? (
           <Toggle
@@ -236,7 +254,13 @@ export function SidebarItemsSettingsCard({
             data-testid="settings-dashboard-toggle-grid"
             className="grid grid-cols-1 gap-2"
           >
-          {TOP_LEVEL_MEMBER_BLOCKS.map((block) => (
+          {DASHBOARD_TOP_LEVEL_BLOCKS.map((block) => {
+            const childBlocks = childrenOf(block.key as MemberBlockParent);
+            const nestTestId =
+              block.key === "trends"
+                ? "trend-card-toggles"
+                : `${block.key}-card-toggles`;
+            return (
             <div key={block.key} className="space-y-2">
               <Toggle
                 checked={!hiddenBlocks.has(block.key)}
@@ -249,12 +273,12 @@ export function SidebarItemsSettingsCard({
                 label={block.label}
                 description={block.description}
               />
-              {block.key === "trends" && !hiddenBlocks.has("trends") && (
+              {childBlocks.length > 0 && (
                 <div
-                  data-testid="trend-card-toggles"
+                  data-testid={nestTestId}
                   className="ml-3 space-y-2 border-l border-themed pl-3"
                 >
-                  {TREND_CARD_BLOCKS.map((child) => (
+                  {childBlocks.map((child) => (
                     <Toggle
                       key={child.key}
                       checked={!hiddenBlocks.has(child.key)}
@@ -271,7 +295,8 @@ export function SidebarItemsSettingsCard({
                 </div>
               )}
             </div>
-          ))}
+            );
+          })}
           </div>
         </section>
         )}

@@ -83,6 +83,10 @@ describe("AudienceVisibilityCard · inner tabs", () => {
     expect(navbar.contains(screen.getByTestId("creator-sidebar-resources-toggle"))).toBe(
       true,
     );
+    expect(navbar.contains(screen.getByTestId("member-block-course-toggle"))).toBe(true);
+    expect(dashboard.contains(screen.getByTestId("member-block-standing-toggle"))).toBe(
+      true,
+    );
     expect(screen.queryByTestId("show-member-dashboard-roadmap-toggle")).toBeNull();
     expect(screen.queryByTestId("sidebar-item-opportunities-toggle")).toBeNull();
     expect(screen.queryByTestId("creator-sidebar-todos-toggle")).toBeNull();
@@ -91,6 +95,15 @@ describe("AudienceVisibilityCard · inner tabs", () => {
     expect(screen.queryByTestId("roadmap-enabled-toggle")).toBeNull();
     expect(screen.queryByTestId("todos-weekly-goals-enabled-toggle")).toBeNull();
     expect(dashboard.contains(screen.getByTestId("member-block-hero-toggle"))).toBe(true);
+    expect(dashboard.contains(screen.getByTestId("member-block-heroMembers-toggle"))).toBe(
+      true,
+    );
+    expect(dashboard.contains(screen.getByTestId("member-block-heroVideos-toggle"))).toBe(
+      true,
+    );
+    expect(dashboard.contains(screen.getByTestId("member-block-heroViews-toggle"))).toBe(
+      true,
+    );
     expect(dashboard.contains(screen.getByTestId("member-block-trends-toggle"))).toBe(true);
     expect(dashboard.contains(screen.getByTestId("member-block-cadence-toggle"))).toBe(true);
     expect(dashboard.contains(screen.getByTestId("member-block-moneyTrend-toggle"))).toBe(
@@ -100,14 +113,55 @@ describe("AudienceVisibilityCard · inner tabs", () => {
       true,
     );
     expect(dashboard.contains(screen.getByTestId("member-block-joins-toggle"))).toBe(true);
+    expect(dashboard.contains(screen.getByTestId("member-block-viewsTrend-toggle"))).toBe(
+      true,
+    );
     expect(dashboard.contains(screen.getByTestId("member-block-content-toggle"))).toBe(true);
+    expect(dashboard.contains(screen.getByTestId("member-block-viewsByPlatform-toggle"))).toBe(
+      true,
+    );
+    expect(dashboard.contains(screen.getByTestId("member-block-videosByPlatform-toggle"))).toBe(
+      true,
+    );
+    expect(dashboard.contains(screen.getByTestId("member-block-viewDistribution-toggle"))).toBe(
+      true,
+    );
     expect(dashboard.contains(screen.getByTestId("member-block-leaderboard-toggle"))).toBe(
       true,
     );
     expect(dashboard.contains(screen.getByTestId("member-block-ownStats-toggle"))).toBe(
       true,
     );
-    expect(dashboard.contains(screen.getByTestId("member-block-course-toggle"))).toBe(true);
+    expect(dashboard.contains(screen.getByTestId("member-block-overviewAudience-toggle"))).toBe(
+      true,
+    );
+    expect(dashboard.contains(screen.getByTestId("member-block-overviewPayouts-toggle"))).toBe(
+      true,
+    );
+    expect(dashboard.contains(screen.getByTestId("member-block-rosterActivity-toggle"))).toBe(
+      true,
+    );
+    expect(dashboard.contains(screen.getByTestId("member-block-rosterAvgViews-toggle"))).toBe(
+      true,
+    );
+    expect(dashboard.contains(screen.getByTestId("member-block-rosterEngagement-toggle"))).toBe(
+      true,
+    );
+    expect(dashboard.contains(screen.getByTestId("member-block-rosterMomentum-toggle"))).toBe(
+      true,
+    );
+    expect(dashboard.contains(screen.getByTestId("member-block-shareVideos-toggle"))).toBe(
+      true,
+    );
+    expect(dashboard.contains(screen.getByTestId("member-block-topVideos-toggle"))).toBe(
+      true,
+    );
+    expect(dashboard.contains(screen.getByTestId("member-block-latestPosts-toggle"))).toBe(
+      true,
+    );
+    expect(dashboard.contains(screen.queryByTestId("member-block-course-toggle"))).toBe(
+      false,
+    );
     expect(screen.queryByText(/^Team$/)).toBeNull();
     expect(screen.queryByText(/^Editors$/)).toBeNull();
     expect(screen.queryByText(/^VAs$/)).toBeNull();
@@ -163,8 +217,11 @@ describe("AudienceVisibilityCard · inner tabs", () => {
     expect(screen.getByRole("heading", { name: "Navbar items" })).toBeTruthy();
     expect(screen.getByRole("heading", { name: "Dashboard" })).toBeTruthy();
     expect(screen.getByTestId("member-block-hero-toggle")).toBeTruthy();
-    expect(screen.getByTestId("member-block-course-toggle")).toBeTruthy();
+    expect(screen.getByTestId("member-block-standing-toggle")).toBeTruthy();
+    expect(screen.queryByTestId("member-block-course-toggle")).toBeNull();
     expect(screen.getByTestId("trend-card-toggles")).toBeTruthy();
+    expect(screen.getByTestId("hero-card-toggles")).toBeTruthy();
+    expect(screen.getByTestId("content-card-toggles")).toBeTruthy();
     for (const key of STAFF_NAV_KEYS) {
       expect(screen.queryByTestId(`sidebar-item-${key}-toggle`)).toBeNull();
     }

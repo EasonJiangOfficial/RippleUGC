@@ -768,6 +768,16 @@ describe("MemberLeaderboardClient — per-block visibility", () => {
     expect(screen.getByText("#2")).toBeTruthy();
   });
 
+  it("standing OFF: the #N of M line goes, hero and board stay", async () => {
+    mockFetchOk(withBlocksHidden(["standing"]));
+    render(<MemberLeaderboardClient communityId="community-1" />);
+
+    await waitFor(() => expect(screen.getAllByTestId("lb-row").length).toBe(3));
+    expect(screen.queryByText("#2")).toBeNull();
+    expect(screen.getByText("Your stats")).toBeTruthy();
+    expect(screen.getByText("Leaderboard")).toBeTruthy();
+  });
+
   it("ownStats OFF: the 'Your stats' card goes, the leaderboard stays", async () => {
     mockFetchOk(withBlocksHidden(["ownStats"]));
     render(<MemberLeaderboardClient communityId="community-1" />);

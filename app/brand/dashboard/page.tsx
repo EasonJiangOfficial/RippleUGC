@@ -349,6 +349,8 @@ export default function BrandDashboardPage() {
     return <DashboardSkeleton />;
   }
 
+  const hidden = new Set(data.hiddenBlocks ?? []);
+
   return (
     <div className="space-y-10">
       {/* Header */}
@@ -424,6 +426,7 @@ export default function BrandDashboardPage() {
         <BrandOverviewSection
           key={`overview-${refreshNonce}`}
           onPeriodChange={setPeriod}
+          hiddenCards={hidden}
         />
         <CostPerDownloadTile key={`cpd-${refreshNonce}`} window={window} />
       </div>
@@ -445,7 +448,11 @@ export default function BrandDashboardPage() {
       {/* Creator-share donuts — who drives videos / per-platform views /
           engagement (Top 10 creators + Others), directly below the Content
           band. Scoped by the Overview selector; brand-scoped server-side. */}
-      <CreatorShareSection key={`shares-${refreshNonce}`} period={period} />
+      <CreatorShareSection
+        key={`shares-${refreshNonce}`}
+        period={period}
+        hiddenCards={hidden}
+      />
 
       {/* The ONE combined creator leaderboard — Top-5 cards (default) ↔
           all-creators medal rows, with the Most Views / Most Videos toggle
@@ -455,6 +462,7 @@ export default function BrandDashboardPage() {
           Affordances are IDENTICAL to the community dashboard's leaderboard:
           the card/row opens the creator's detail page, and the explicit
           per-card/row "View as" starts a read-only session. */}
+      {!hidden.has("leaderboard") && (
       <WindowedCreatorLeaderboard
         key={`leaderboard-${refreshNonce}`}
         initialEntries={data.leaderboard}
@@ -464,6 +472,7 @@ export default function BrandDashboardPage() {
         onSelect={(creatorId) => router.push(`/brand/creators/${creatorId}`)}
         onViewAs={viewAs}
       />
+      )}
 
       {/* Top Videos + Top Creators — side by side >=lg, stacked on mobile
           (owner: "you use to have the top creators next to the top videos...
@@ -472,7 +481,9 @@ export default function BrandDashboardPage() {
           unified dashboard pager standard. Top Creators ranks by in-range
           views over the same brand-scoped post set and links each handle
           chip to the creator's profile on that platform. */}
+      {(!hidden.has("topVideos") || !hidden.has("topCreators")) && (
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+        {!hidden.has("topVideos") && (
         <BrandTopVideos
           key={`topvideos-${refreshNonce}`}
           initialVideos={data.content.topVideos}
@@ -484,11 +495,15 @@ export default function BrandDashboardPage() {
           }
           campaignOptions={campaignOptions}
         />
+        )}
+        {!hidden.has("topCreators") && (
         <BrandTopCreators
           key={`topcreators-${refreshNonce}`}
           fetchTopCreators={fetchTopCreators}
         />
+        )}
       </div>
+      )}
 
       {/* Latest Posts — the brand's newest posts (postedAt desc), NOT de-duped:
           IG + TikTok copies are separate rows by design. Self-contained — owns
@@ -497,6 +512,7 @@ export default function BrandDashboardPage() {
           (The old bottom creators TABLE folded into the leaderboard's
           all-creators view above; per-creator earnings live on /brand/payments
           and /brand/creators.) */}
+      {!hidden.has("latestPosts") && (
       <LatestPostsSection
         key={`latest-${refreshNonce}`}
         thumbnailHealUrl={(postId) =>
@@ -504,6 +520,7 @@ export default function BrandDashboardPage() {
         }
         campaignOptions={campaignOptions}
       />
+      )}
     </div>
   );
 }

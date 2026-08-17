@@ -92,6 +92,7 @@ export default function MemberDashboardCharts({
         <ContentSection
           content={{ ...content, topVideos: [] }}
           platformMixOnly
+          hiddenCards={hiddenCards}
         />
       )}
     </div>

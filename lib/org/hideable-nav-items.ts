@@ -94,8 +94,9 @@ export const COMMUNITY_HIDEABLE_NAV_ITEMS: HideableNavItem[] = [
 /**
  * Community Creators tab has no extra hideable navbar keys. Roadmap /
  * Opportunities / To-dos live on Features (org kill). Dashboard and
- * Resources stay always on. Dashboard *cards* are member blocks, not
- * this list.
+ * Resources stay always on. Course is a navbar member block
+ * (hiddenMemberBlocks), not a dashboard card. Dashboard *cards* are
+ * member blocks, not this list.
  */
 export const COMMUNITY_CREATOR_HIDEABLE_NAV_ITEMS: HideableNavItem[] = [];
 
