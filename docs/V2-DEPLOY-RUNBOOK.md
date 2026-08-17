@@ -270,6 +270,9 @@ Do not flip `V2_LIST_PRICING_LIVE_AT` in `lib/pricing-legacy.ts`
 unless that code change is its own approved PR. It is hardcoded,
 not an env var.
 
+The usable cutover card is **§8**. Do not run it on first deploy.
+It exists so launch day is not improvised from §5 steps 12–17.
+
 Why this is hard: the banner in `lib/plan/v1-migration-notice.ts`
 is not gated the way the email is. The moment a writer sets
 `migratedFromV1At` on paying legacy rows, those users see the
@@ -986,3 +989,54 @@ NODE_OPTIONS="--no-experimental-webstorage --max-old-space-size=5120" npx vitest
 - **Whether the new $149/$349 Stripe prices are correctly attached to the live product/
   webhook configuration end-to-end** (checkout flow, webhook mapping) — I verified the
   Price *objects* exist with the right amounts and are ACTIVE; I did not run a live checkout.
+
+---
+
+## 8. Legacy customer cutover card (docs only — do not run)
+
+Use this under pressure. Commands live in §5 steps 12–17. This card is the
+order and the stop rules. **Do not run any step until the owner says go.**
+
+About **154** pre-V2 users: ~94 non-paying (trial deck) and ~60 paying
+(payer deck). The writer of `migratedFromV1At` is what makes the in-app
+notice appear. Mail is last.
+
+### 8.0 Hard stop — before any marker write
+
+1. **Ship the count-based trial cron to Railway first.** `origin/main`'s
+   09:30 job still selects on a `trialEndsAt` date window and mails
+   "Your 7-day free trial has ended". Stamping a shared `trialEndsAt`
+   across the cohort, then leaving that cron live, false-blasts the
+   whole group on days 7 and 8. The post-count fix lives on the V2
+   branch only. If Railway is still on the date-window cron, **stop**.
+2. Merge `v2/legacy-cutover` (`40aa5170`) **whole, or not at all**.
+   It carries `isV1MigrationPayer`. Merging the marker writer without
+   that fix tells a paying PRO they cannot hold or spend credits.
+3. Never run `prisma/manual/20260814120000_v2_all_users_to_lite.sql`.
+   That file downgrades every PRO/MAX row to LITE.
+4. Never write prod from the repo-root `.env.local`.
+
+### 8.1 Order (only after the owner says go)
+
+1. Dry-run `scripts/migrate-pre-v2-users-to-trial.ts` (§5 step 12).
+   If `would-grant` is the whole table, **stop**.
+2. Apply with `--apply` (§5 step 13). Confirm `flagged=` and `marked=`
+   match the dry-run.
+3. ⛔ **Sign in as a paying legacy account** (`cohort=payer`).
+   Banner must be the payer deck: subscription and price unchanged,
+   no "What you lost", no 5-video trial. `data-cohort="payer"`.
+4. ⛔ **Sign in as a trial legacy account** (`cohort=trial`).
+   Banner must be the trial deck. They must not be forced to
+   `/pricing/decide`.
+5. ⛔ **If a payer sees the loss deck, or a trial user sees the paid
+   reassurance, stop.** Do not flip pricing. Do not send mail.
+6. Flip `V2_LIST_PRICING_LIVE_AT` only as its own approved change
+   (§5 step 15).
+7. Dry-run then `--send` the V1 email sweep (§5 steps 16–17).
+   `candidates` must equal step 13's `marked`.
+
+### 8.2 If you already wrote markers by mistake
+
+Stop. Do not send email. Do not run `--apply` again. Treat as an
+incident. This card has no undo for `creatorTrialGrantedAt` or
+`migratedFromV1At`.
