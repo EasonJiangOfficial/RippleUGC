@@ -145,5 +145,12 @@ describe("the billing and trial internals never reach the wire", () => {
     // Belt and braces: no identifier smuggled into another field.
     expect(JSON.stringify(body)).not.toContain("cus_secret");
     expect(JSON.stringify(body)).not.toContain("sub_secret");
+    expect(body.hasPaidSubscription).toBe(true);
+  });
+
+  it("hasPaidSubscription is false when there is no live subscription", async () => {
+    const body = await get({ stripeSubscriptionId: null });
+    expect(body.hasPaidSubscription).toBe(false);
+    expect(body).not.toHaveProperty("stripeSubscriptionId");
   });
 });

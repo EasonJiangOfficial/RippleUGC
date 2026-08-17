@@ -1,23 +1,25 @@
 /**
  * Unit tests for scripts/migrate-pre-v2-users-to-trial.ts against a minimal
  * fake Prisma `user` delegate (in-memory Map + a real compare-and-set
- * `updateMany`, mirroring the CAS idiom `scripts/backfill-stranded-posts-
- * and-sort-order.ts` and `lib/plan/__tests__/fake-boosted-prisma.ts` already
- * use in this repo). No database is touched.
+ * `updateMany`). No database is touched.
  *
  * The decision itself (`decideCreatorTrialGrant`) is unit-tested exhaustively
  * in lib/plan/__tests__/creator-trial-grant.test.ts — these tests are about
- * the SWEEP: scope (which plans get queried), the write (only the two
- * permitted fields), and idempotency (the marker, and the CAS under a race).
+ * the SWEEP: scope, the three writes (grant / trial flag / cohort marker),
+ * and idempotency.
  */
 import { describe, it, expect } from "vitest";
 import {
   PRE_V2_TRIAL_MIGRATION_PLANS,
+  isLegacyPayer,
   planTrialMigration,
   runTrialMigration,
   type MigrationCandidate,
   type MigrationPrisma,
 } from "../migrate-pre-v2-users-to-trial";
+import { v1MigrationCohort } from "@/lib/plan/v1-migration-notice";
+import { isTrialFunded } from "@/lib/trial-gate";
+
 const NOW = new Date("2026-08-14T12:00:00.000Z");
 const TEN_DAYS = 10 * 24 * 60 * 60 * 1000;
 const PAST = new Date(NOW.getTime() - TEN_DAYS);
@@ -34,11 +36,17 @@ function candidate(overrides: Partial<MigrationCandidate> & { id: string }): Mig
   };
 }
 
+/**
+ * The stored row is WIDER than the SELECT shape: the sweep writes
+ * `migratedFromV1At`, which it never reads back.
+ */
+type StoredRow = MigrationCandidate & { migratedFromV1At?: Date | null };
+
 /** In-memory fake mirroring the repo's CAS-`updateMany` idiom. No DB. */
 function createFakeMigrationPrisma(seed: MigrationCandidate[]) {
-  const store = new Map<string, MigrationCandidate>(seed.map((u) => [u.id, { ...u }]));
+  const store = new Map<string, StoredRow>(seed.map((u) => [u.id, { ...u }]));
   const updateManyCalls: Array<{
-    where: { id: string; creatorTrialGrantedAt: null };
+    where: Record<string, unknown> & { id: string };
     data: Record<string, unknown>;
   }> = [];
 
@@ -51,8 +59,14 @@ function createFakeMigrationPrisma(seed: MigrationCandidate[]) {
       async updateMany({ where, data }) {
         updateManyCalls.push({ where, data });
         const row = store.get(where.id);
-        // COMPARE-AND-SET: only writes if the marker still matches `null`.
-        if (!row || row.creatorTrialGrantedAt !== where.creatorTrialGrantedAt) {
+        if (!row) return { count: 0 };
+        if ("creatorTrialGrantedAt" in where && (row.creatorTrialGrantedAt ?? null) !== null) {
+          return { count: 0 };
+        }
+        if ("trialEndsAt" in where && (row.trialEndsAt ?? null) !== null) {
+          return { count: 0 };
+        }
+        if ("migratedFromV1At" in where && (row.migratedFromV1At ?? null) !== null) {
           return { count: 0 };
         }
         Object.assign(row, data);
@@ -70,11 +84,16 @@ describe("PRE_V2_TRIAL_MIGRATION_PLANS — the 'pre-V2 user' scope", () => {
   });
 });
 
-describe("planTrialMigration — pure decision layer", () => {
-  // Owner ruling 2026-08-15: trial is 5 posted videos, no clock.
-  // A stored-MAX row with a past trialEndsAt and no decision used to look
-  // like FREE (date-based needsTrialDecision) and get a grant. That gap is
-  // closed: effectivePlan stays MAX, so the sweep correctly skips.
+describe("isLegacyPayer — the write-side discriminator", () => {
+  it("treats any truthy stripeSubscriptionId as a payer", () => {
+    expect(isLegacyPayer({ stripeSubscriptionId: "sub_realPro123" })).toBe(true);
+    expect(isLegacyPayer({ stripeSubscriptionId: "admin-override" })).toBe(true);
+    expect(isLegacyPayer({ stripeSubscriptionId: null })).toBe(false);
+    expect(isLegacyPayer({ stripeSubscriptionId: "" })).toBe(false);
+  });
+});
+
+describe("planTrialMigration — no clock, so a lapsed date is not a grant", () => {
   it("skips a stored-MAX lapsed-date undecided user as effective-plan-MAX", () => {
     const rows = planTrialMigration(
       [candidate({ id: "u1", plan: "MAX", trialEndsAt: PAST, trialDecisionMade: false })],
@@ -97,15 +116,17 @@ describe("runTrialMigration — dry-run writes nothing", () => {
 
     const summary = await runTrialMigration(fake.client, { apply: false, now: NOW });
 
-    expect(summary.granted).toBe(0); // no clock: stored MAX stays MAX
+    expect(summary.granted).toBe(0);
     expect(summary.written).toBe(0);
+    expect(summary.flagged).toBe(0);
+    expect(summary.marked).toBe(0);
     expect(fake.updateManyCalls).toHaveLength(0);
-    expect(fake.store.get("u1")).toEqual(seed[0]); // unchanged
+    expect(fake.store.get("u1")).toEqual(seed[0]);
   });
 });
 
-describe("runTrialMigration — an already-paid PRO/MAX user is untouched", () => {
-  it("a paying PRO subscriber (real Stripe sub) is never granted or written", async () => {
+describe("runTrialMigration — paying legacy users keep every paid field", () => {
+  it("a paying PRO subscriber is marked, never granted or flagged", async () => {
     const seed = [
       candidate({
         id: "u2",
@@ -119,11 +140,54 @@ describe("runTrialMigration — an already-paid PRO/MAX user is untouched", () =
 
     expect(summary.granted).toBe(0);
     expect(summary.written).toBe(0);
-    expect(fake.updateManyCalls).toHaveLength(0);
-    expect(fake.store.get("u2")).toEqual(seed[0]);
+    expect(summary.flagged).toBe(0);
+    expect(summary.marked).toBe(1);
+    expect(fake.store.get("u2")).toEqual({ ...seed[0], migratedFromV1At: NOW });
+    expect(
+      v1MigrationCohort({
+        migratedFromV1At: NOW,
+        v1NoticeDismissedAt: null,
+        creatorTrialGrantedAt: null,
+      }),
+    ).toBe("payer");
   });
 
-  it("a paying/actively-trialing MAX account is never granted or written", async () => {
+  it("granted then paid → payer deck; grant stamp and paid fields stay", async () => {
+    const grantedAt = new Date("2026-07-01T00:00:00.000Z");
+    const seed = [
+      candidate({
+        id: "later-payer",
+        plan: "PRO",
+        stripeSubscriptionId: "sub_after_trial",
+        creatorTrialGrantedAt: grantedAt,
+        trialEndsAt: PAST,
+        trialDecisionMade: true,
+      }),
+    ];
+    const fake = createFakeMigrationPrisma(seed);
+    const summary = await runTrialMigration(fake.client, { apply: true, now: NOW });
+
+    expect(summary.granted).toBe(0);
+    expect(summary.flagged).toBe(0);
+    expect(summary.marked).toBe(1);
+    const row = fake.store.get("later-payer")!;
+    expect(row.plan).toBe("PRO");
+    expect(row.stripeSubscriptionId).toBe("sub_after_trial");
+    expect(row.trialDecisionMade).toBe(true);
+    expect(row.creatorTrialGrantedAt).toEqual(grantedAt);
+    expect(row.trialEndsAt).toEqual(PAST);
+    expect(row.migratedFromV1At).toEqual(NOW);
+    expect(
+      v1MigrationCohort({
+        migratedFromV1At: row.migratedFromV1At ?? null,
+        v1NoticeDismissedAt: null,
+        creatorTrialGrantedAt: row.creatorTrialGrantedAt,
+        stripeSubscriptionId: row.stripeSubscriptionId,
+      }),
+    ).toBe("payer");
+  });
+
+  it("a paying MAX account is marked, never granted or flagged", async () => {
     const future = new Date(NOW.getTime() + TEN_DAYS);
     const seed = [
       candidate({ id: "u3", plan: "MAX", stripeSubscriptionId: "sub_realMax456", trialEndsAt: future }),
@@ -132,13 +196,14 @@ describe("runTrialMigration — an already-paid PRO/MAX user is untouched", () =
     const summary = await runTrialMigration(fake.client, { apply: true, now: NOW });
 
     expect(summary.granted).toBe(0);
-    expect(fake.updateManyCalls).toHaveLength(0);
-    expect(fake.store.get("u3")).toEqual(seed[0]);
+    expect(summary.flagged).toBe(0);
+    expect(summary.marked).toBe(1);
+    expect(fake.store.get("u3")).toEqual({ ...seed[0], migratedFromV1At: NOW });
   });
 });
 
-describe("runTrialMigration — a stored-MAX lapsed-date row is not written", () => {
-  it("apply=true still writes nothing: the gap case is closed, not granted", async () => {
+describe("runTrialMigration — stamps the trial flag without rewriting the clock", () => {
+  it("flags a stored-MAX lapsed-date row and leaves trialEndsAt alone", async () => {
     const seed = [
       candidate({ id: "u1", plan: "MAX", trialEndsAt: PAST, trialDecisionMade: false }),
     ];
@@ -148,30 +213,171 @@ describe("runTrialMigration — a stored-MAX lapsed-date row is not written", ()
 
     expect(summary.granted).toBe(0);
     expect(summary.written).toBe(0);
-    expect(fake.updateManyCalls).toHaveLength(0);
-    expect(fake.store.get("u1")).toEqual(seed[0]);
+    expect(summary.flagged).toBe(1);
+    expect(summary.marked).toBe(1);
+
+    const row = fake.store.get("u1")!;
+    expect(row.trialEndsAt).toEqual(PAST);
+    expect(row.creatorTrialGrantedAt).toEqual(NOW);
+    expect(row.migratedFromV1At).toEqual(NOW);
+    expect(row.plan).toBe("MAX");
+    expect(row.trialDecisionMade).toBe(false);
+    expect(
+      v1MigrationCohort({
+        migratedFromV1At: row.migratedFromV1At ?? null,
+        v1NoticeDismissedAt: null,
+        creatorTrialGrantedAt: row.creatorTrialGrantedAt,
+      }),
+    ).toBe("trial");
+
+    // Flag write is ONLY the grant timestamp. Marker is a separate write.
+    expect(Object.keys(fake.updateManyCalls[0].data)).toEqual(["creatorTrialGrantedAt"]);
+    expect(fake.updateManyCalls[0].where).toEqual({ id: "u1", creatorTrialGrantedAt: null });
+    expect(fake.updateManyCalls[1].where).toEqual({ id: "u1", migratedFromV1At: null });
+  });
+
+  it("stamps a trialEndsAt marker when it is null so isTrialFunded matches the copy", async () => {
+    const seed = [
+      candidate({
+        id: "u-null-clock",
+        plan: "PRO",
+        trialEndsAt: null,
+        trialDecisionMade: false,
+      }),
+    ];
+    const fake = createFakeMigrationPrisma(seed);
+    const summary = await runTrialMigration(fake.client, { apply: true, now: NOW });
+
+    expect(summary.granted).toBe(0);
+    expect(summary.flagged).toBe(1);
+    expect(summary.marked).toBe(1);
+    const row = fake.store.get("u-null-clock")!;
+    expect(row.plan).toBe("PRO");
+    expect(row.stripeSubscriptionId).toBeNull();
+    expect(row.trialDecisionMade).toBe(false);
+    expect(row.creatorTrialGrantedAt).toEqual(NOW);
+    expect(row.trialEndsAt).toEqual(NOW);
+    expect(row.trialEndsAt?.getTime()).toBe(NOW.getTime());
+    expect(
+      isTrialFunded({
+        stripeSubscriptionId: row.stripeSubscriptionId,
+        trialEndsAt: row.trialEndsAt,
+        plan: row.plan,
+      }),
+    ).toBe(true);
+    expect(
+      v1MigrationCohort({
+        migratedFromV1At: row.migratedFromV1At ?? null,
+        v1NoticeDismissedAt: null,
+        creatorTrialGrantedAt: row.creatorTrialGrantedAt,
+        stripeSubscriptionId: row.stripeSubscriptionId,
+      }),
+    ).toBe("trial");
+  });
+
+  it("funds a grant-stamp-only row (trialEndsAt still null) without re-arming the grant", async () => {
+    const grantedAt = new Date("2026-07-01T00:00:00.000Z");
+    const seed = [
+      candidate({
+        id: "u-grant-no-clock",
+        plan: "PRO",
+        trialEndsAt: null,
+        creatorTrialGrantedAt: grantedAt,
+        stripeSubscriptionId: null,
+        trialDecisionMade: false,
+      }),
+    ];
+    const fake = createFakeMigrationPrisma(seed);
+    const summary = await runTrialMigration(fake.client, { apply: true, now: NOW });
+
+    expect(summary.granted).toBe(0);
+    expect(summary.written).toBe(0);
+    expect(summary.flagged).toBe(1);
+    expect(summary.marked).toBe(1);
+    const row = fake.store.get("u-grant-no-clock")!;
+    expect(row.plan).toBe("PRO");
+    expect(row.stripeSubscriptionId).toBeNull();
+    expect(row.trialDecisionMade).toBe(false);
+    expect(row.creatorTrialGrantedAt).toEqual(grantedAt);
+    expect(row.trialEndsAt).toEqual(NOW);
+    expect(row.trialEndsAt?.getTime()).toBe(NOW.getTime());
+    expect(
+      isTrialFunded({
+        stripeSubscriptionId: row.stripeSubscriptionId,
+        trialEndsAt: row.trialEndsAt,
+        plan: row.plan,
+      }),
+    ).toBe(true);
+    expect(
+      v1MigrationCohort({
+        migratedFromV1At: row.migratedFromV1At ?? null,
+        v1NoticeDismissedAt: null,
+        creatorTrialGrantedAt: row.creatorTrialGrantedAt,
+        stripeSubscriptionId: row.stripeSubscriptionId,
+      }),
+    ).toBe("trial");
+    expect(fake.updateManyCalls[0].where).toEqual({
+      id: "u-grant-no-clock",
+      trialEndsAt: null,
+    });
+    expect(Object.keys(fake.updateManyCalls[0].data)).toEqual(["trialEndsAt"]);
+  });
+
+  it("flags BEFORE it marks, so a crash between the two leaves silent-not-mailed", async () => {
+    const fake = createFakeMigrationPrisma([
+      candidate({ id: "u1", plan: "MAX", trialEndsAt: PAST, trialDecisionMade: false }),
+    ]);
+
+    await runTrialMigration(fake.client, { apply: true, now: NOW });
+
+    expect(fake.updateManyCalls).toHaveLength(2);
+    expect(fake.updateManyCalls[0].where).toEqual({ id: "u1", creatorTrialGrantedAt: null });
+    expect(fake.updateManyCalls[1].where).toEqual({ id: "u1", migratedFromV1At: null });
   });
 });
 
-describe("runTrialMigration — idempotent: a second run grants nothing extra", () => {
-  it("first run skips the closed gap; second run still writes zero", async () => {
+describe("runTrialMigration — marks EVERY candidate in one sweep", () => {
+  it("flags the trial row and marks both the trial row and the payer", async () => {
+    const seed = [
+      candidate({ id: "trial", plan: "MAX", trialEndsAt: PAST, trialDecisionMade: false }),
+      candidate({ id: "payer", plan: "PRO", stripeSubscriptionId: "sub_x", trialDecisionMade: true }),
+    ];
+    const fake = createFakeMigrationPrisma(seed);
+
+    const summary = await runTrialMigration(fake.client, { apply: true, now: NOW });
+
+    expect(summary.written).toBe(0);
+    expect(summary.flagged).toBe(1);
+    expect(summary.marked).toBe(2);
+    expect(fake.store.get("trial")!.migratedFromV1At).toEqual(NOW);
+    expect(fake.store.get("trial")!.creatorTrialGrantedAt).toEqual(NOW);
+    expect(fake.store.get("payer")!.migratedFromV1At).toEqual(NOW);
+    expect(fake.store.get("payer")!.creatorTrialGrantedAt ?? null).toBeNull();
+  });
+});
+
+describe("runTrialMigration — idempotent: a second run writes nothing extra", () => {
+  it("first run flags and marks once; second run writes zero", async () => {
     const seed = [
       candidate({ id: "u1", plan: "MAX", trialEndsAt: PAST, trialDecisionMade: false }),
     ];
     const fake = createFakeMigrationPrisma(seed);
 
     const first = await runTrialMigration(fake.client, { apply: true, now: NOW });
-    expect(first.granted).toBe(0);
-    expect(first.written).toBe(0);
-
+    expect(first.flagged).toBe(1);
+    expect(first.marked).toBe(1);
+    const stampedAt = fake.store.get("u1")!.migratedFromV1At;
+    const flaggedAt = fake.store.get("u1")!.creatorTrialGrantedAt;
     const trialEndsAtAfterFirst = fake.store.get("u1")!.trialEndsAt;
 
-    const second = await runTrialMigration(fake.client, {
-      apply: true,
-      now: new Date(NOW.getTime() + TEN_DAYS), // even run days later
-    });
+    const later = new Date(NOW.getTime() + TEN_DAYS);
+    const second = await runTrialMigration(fake.client, { apply: true, now: later });
     expect(second.granted).toBe(0);
     expect(second.written).toBe(0);
+    expect(second.flagged).toBe(0);
+    expect(second.marked).toBe(0);
+    expect(fake.store.get("u1")!.migratedFromV1At).toEqual(stampedAt);
+    expect(fake.store.get("u1")!.creatorTrialGrantedAt).toEqual(flaggedAt);
     expect(fake.store.get("u1")!.trialEndsAt).toEqual(trialEndsAtAfterFirst);
   });
 });
@@ -188,8 +394,9 @@ describe("runTrialMigration — scope: FREE, ADMIN and LITE rows are never fetch
 
     const summary = await runTrialMigration(fake.client, { apply: true, now: NOW });
 
-    expect(summary.candidates).toBe(1); // only u1 was even queried
-    expect(summary.written).toBe(0); // MAX lapsed-date is a skip, not a grant
+    expect(summary.candidates).toBe(1);
+    expect(summary.flagged).toBe(1);
+    expect(summary.marked).toBe(1);
     for (const id of ["free1", "admin1", "lite1"]) {
       expect(fake.store.get(id)).toEqual(seed.find((u) => u.id === id));
       expect(fake.updateManyCalls.some((c) => c.where.id === id)).toBe(false);
@@ -202,7 +409,6 @@ describe("the CAS write refuses a raced marker", () => {
     const fake = createFakeMigrationPrisma([
       candidate({ id: "u1", plan: "MAX", trialEndsAt: PAST }),
     ]);
-    // Simulate a concurrent writer that already claimed the marker.
     fake.store.get("u1")!.creatorTrialGrantedAt = new Date("2026-08-14T00:00:00.000Z");
 
     const res = await fake.client.user.updateMany({
@@ -210,5 +416,20 @@ describe("the CAS write refuses a raced marker", () => {
       data: { trialEndsAt: NOW, creatorTrialGrantedAt: NOW },
     });
     expect(res.count).toBe(0);
+  });
+
+  it("the marker's OWN CAS returns count 0 when migratedFromV1At is already set", async () => {
+    const fake = createFakeMigrationPrisma([
+      candidate({ id: "u1", plan: "MAX", trialEndsAt: PAST }),
+    ]);
+    const original = new Date("2026-08-14T00:00:00.000Z");
+    fake.store.get("u1")!.migratedFromV1At = original;
+
+    const res = await fake.client.user.updateMany({
+      where: { id: "u1", migratedFromV1At: null },
+      data: { migratedFromV1At: NOW },
+    });
+    expect(res.count).toBe(0);
+    expect(fake.store.get("u1")!.migratedFromV1At).toEqual(original);
   });
 });

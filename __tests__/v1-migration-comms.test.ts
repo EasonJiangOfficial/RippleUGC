@@ -103,6 +103,18 @@ describe("V1 migration cohort predicate", () => {
     expect(v1MigrationCopyFor(payerUser())).toBe(V1_MIGRATION_PAYER_COPY);
   });
 
+  it("granted then paid → payer deck, even with a leftover grant stamp", () => {
+    const laterPayer = trialUser({ stripeSubscriptionId: "sub_after_trial" });
+    expect(v1MigrationCohort(laterPayer)).toBe("payer");
+    expect(v1MigrationCopyFor(laterPayer)).toBe(V1_MIGRATION_PAYER_COPY);
+    expect(v1MigrationCohort(trialUser({ hasPaidSubscription: true }))).toBe(
+      "payer",
+    );
+    expect(v1MigrationCohort(trialUser({ stripeSubscriptionId: "" }))).toBe(
+      "trial",
+    );
+  });
+
   it("selects the grant timestamp so the banner can tell the cohorts apart", () => {
     expect(V1_MIGRATION_NOTICE_SELECT).toEqual({
       migratedFromV1At: true,
@@ -221,6 +233,16 @@ describe("V1 migration email", () => {
     expect(built).not.toBeNull();
     expect(built!.subject).toBe(V1_MIGRATION_PAYER_COPY.subject);
     expect(built!.html).toContain(V1_MIGRATION_PAYER_COPY.intro);
+  });
+
+  it("renders the payer deck for a granted user who later subscribed", () => {
+    const built = buildV1MigrationEmail(
+      trialUser({ stripeSubscriptionId: "sub_after_trial" }),
+    );
+    expect(built).not.toBeNull();
+    expect(built!.subject).toBe(V1_MIGRATION_PAYER_COPY.subject);
+    expect(built!.html).toContain(V1_MIGRATION_PAYER_COPY.intro);
+    expect(built!.html).not.toContain("A trial of 5 videos");
   });
 
   it("renders NOTHING for a non-legacy user", () => {

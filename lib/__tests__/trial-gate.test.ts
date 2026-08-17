@@ -324,6 +324,15 @@ describe("isTrialFunded — TRUE only while Ripple is paying", () => {
     ).toBe(true);
   });
 
+  it("a cutover marker stamped as `now` is funded — it is not a lockout clock", () => {
+    expect(
+      isTrialFunded({ stripeSubscriptionId: null, trialEndsAt: NOW, plan: "PRO" }, NOW),
+    ).toBe(true);
+    expect(
+      isTrialFunded({ stripeSubscriptionId: null, trialEndsAt: null, plan: "PRO" }, NOW),
+    ).toBe(false);
+  });
+
   it("no trial date at all is not — an operator-provisioned seat is not a trial", () => {
     // lib/team/provision.ts writes exactly this shape: stored MAX, no trial.
     expect(

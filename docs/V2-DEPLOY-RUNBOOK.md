@@ -788,9 +788,104 @@ never truncate the list.
 11. **Set the credit-pack Stripe products/prices** (§4 — these don't exist in Stripe yet,
     this is more than an env var change) and their four env vars, and the two handoff-sheet
     vars, on Vercel and Scheduler-Poster.
-12. **Edit `V2_LIST_PRICING_LIVE_AT` in `lib/pricing-legacy.ts`** to the launch timestamp,
+12. **Dry-run the legacy-user cutover** (read-only — this flag writes NOTHING):
+    ```bash
+    npx dotenv -e .env.local -- npx tsx scripts/migrate-pre-v2-users-to-trial.ts
+    ```
+    Read the whole plan before continuing. There is **no clock**: a stored-MAX row whose
+    `trialEndsAt` already passed still has its five videos, so `would-grant` should be
+    **near zero**. Expect:
+    - one `skip … cohort=trial` line per non-paying legacy PRO/MAX row (~94),
+    - one `skip … cohort=payer` line per paying legacy subscriber (~60),
+    - `would-flag=` ≈ the trial lines, `would-mark=` = `candidates`.
+    If `would-grant` is the whole table, STOP — the population is wrong and step 13 is
+    not reversible. *Rollback: none needed, nothing was written.*
+13. ⛔ **Apply the legacy-user cutover.**
+    ```bash
+    npx dotenv -e .env.local -- npx tsx scripts/migrate-pre-v2-users-to-trial.ts --apply
+    ```
+    Makes up to **three independent compare-and-set writes** per candidate:
+    - **the grant** (`trialEndsAt`, `creatorTrialGrantedAt`) — only rows
+      `decideCreatorTrialGrant` approved (rare now that the clock is gone). Guarded on
+      `creatorTrialGrantedAt: null`.
+    - **the trial flag** (`creatorTrialGrantedAt` only) — every non-paying candidate
+      who was not just granted. Does **not** rewrite `trialEndsAt`. This is what makes
+      `v1MigrationCohort` return `"trial"` so `v1MigrationCopyFor` picks the
+      loss-and-trial deck.
+    - **the cohort marker** (`migratedFromV1At`) — **every** pre-V2 candidate, including
+      the ~60 paying legacy PRO/MAX subscribers. Guarded on `migratedFromV1At: null`.
+
+    It never touches `plan` or `trialDecisionMade`. Confirm `flagged=` matches
+    `would-flag=`, and `marked=` matches `candidates=`, from step 12. A large `raced=`
+    means something else is writing the same rows — stop and investigate.
+    ⛔ **No rollback.** `creatorTrialGrantedAt` is a ONE-SHOT marker: re-running is a safe
+    no-op, but a flagged row can never be un-flagged by this script.
+    ℹ️ If the run dies partway, re-run it. The flag is written *before* the marker
+    precisely so a crash leaves rows flagged-but-unmarked — silent and repairable —
+    rather than marked-but-unflagged, which would mail a trial user the payer deck.
+14. **Verify on real accounts before anyone is mailed.** Sign in as a **trial** legacy
+    user (a `cohort=trial` id from step 13) and confirm:
+    - the V1 → V2 notice banner renders the **trial** deck (`data-cohort="trial"` —
+      "A trial of 5 videos", "What you lost" names credits only),
+    - the account is **not** force-redirected to `/pricing/decide` (the clock is gone;
+      they still have their five videos unless they already posted them).
+
+    Then sign in as a **paying** legacy account (a `cohort=payer` id from step 13).
+    Confirm the banner renders the **payer** deck (`data-cohort="payer"` — "Your
+    subscription and your price are unchanged", no "What you lost", no 5-video trial).
+    ⛔ **If a payer sees the trial/loss deck, or a trial user sees the paid-plan
+    reassurance, stop and do not proceed to step 15 or 17.** The two decks are
+    `v1MigrationCopyFor`; the discriminator is `creatorTrialGrantedAt`. *Rollback:
+    none, read-only.*
+15. **Edit `V2_LIST_PRICING_LIVE_AT` in `lib/pricing-legacy.ts`** to the launch timestamp,
     commit, push, confirm deploy. *No rollback other than another code change — it's a
     normal deploy, not a migration.*
+16. **Dry-run the V1 migration email sweep** (read-only — writes NOTHING without `--send`):
+    ```bash
+    npx dotenv -e .env.local -- npx tsx scripts/send-v1-migration-emails.ts
+    ```
+    Its query is `V1_MIGRATION_EMAIL_SWEEP_WHERE` (`migratedFromV1At IS NOT NULL` and
+    nothing else). `candidates` here **must equal step 13's `marked`**. If it is 0,
+    step 13 did not stamp the marker — stop, do not pass `--send`.
+    Each line prints `cohort=trial|payer` and the subject of the notice that row
+    will get, via `v1MigrationCohort` / `v1MigrationCopyFor`. Confirm:
+    - `trial notice` ≈ step 13's `flagged` (plus any rare grants),
+    - `payer notice` ≈ the paying skips,
+    - `trial notice + payer notice + missing email` = `candidates`.
+    Check `missing email` too: those rows get the banner but no mail.
+17. ⛔ **Send the V1 migration emails.**
+    ```bash
+    npx dotenv -e .env.local -- npx tsx scripts/send-v1-migration-emails.ts --send
+    ```
+    This enqueues into `EmailOutbox` as PENDING; the worker's `drainOutbox`
+    (`lib/email/outbox.ts`) is what actually delivers. Re-running is safe — each message is
+    keyed `v1-migration:{userId}` with no date, so a second run reports `deduped` and mails
+    nobody twice.
+    ⛔ **No rollback once the worker drains the outbox.** Mail that has left cannot be
+    recalled. If you need to abort between enqueue and delivery, stop the worker's outbox
+    drain first — deleting PENDING rows afterwards is a race you will lose.
+
+### Why steps 12–17 sit exactly there, and not earlier
+
+Four ordering constraints, all of them load-bearing:
+
+1. **The cutover comes after step 10, not after step 6.** Steps 6–9 are the window where a
+   Vercel/Railway rollback is still the correct response to a problem. `creatorTrialGrantedAt`
+   is one-shot, so flagging inside that window risks burning it for 154 people in a rollback
+   that "should" have been free. Step 10 is the first point where the deploy is committed.
+2. **The cutover comes before the pricing flip (15).** Step 15 is what makes V2 list pricing
+   live. Every legacy user who meets the new paywall must already be holding their trial
+   (or their paid plan) and their notice when it appears.
+3. **The marker is stamped (13) before anything selects on it (14, 16, 17).** The banner and
+   the email sweep both read `migratedFromV1At`. Run either one first and it silently
+   matches zero rows and reports success.
+4. **The email goes out last.** It must land after both banners are proven to render the
+   right deck (14), and after pricing is live (15), so it does not describe prices
+   `/pricing` is not yet showing.
+
+There is **no day-6–7 trial-end burst**. The trial is five videos, not a date. The daily
+`trial-end-alerts` cron that still keys on a `trialEndsAt` window is leftover clock code
+(see leftover notes); it must not be treated as a launch-night capacity event.
 
 ## 6. Pre-flight checklist (read-only)
 
@@ -873,6 +968,10 @@ NODE_OPTIONS="--no-experimental-webstorage --max-old-space-size=5120" npx vitest
   gap on the Lite prices.
 - Dropped: the old runbook's media-bucket `PublicAccessBlockConfiguration` note — out of
   scope for this revision's brief; not re-verified, not carried forward as fact.
+- Added: §5 steps 12–17, the legacy-user cutover. The writer of `migratedFromV1At` and
+  the trial-cohort flag (`creatorTrialGrantedAt` on non-payers). Both cohorts are mailed;
+  `v1MigrationCopyFor` picks the deck. The trial clock is gone, so `would-grant` is near
+  zero and there is no synchronized day-6 trial-end burst.
 
 ## What I could not verify (marked explicitly, not silently assumed)
 
