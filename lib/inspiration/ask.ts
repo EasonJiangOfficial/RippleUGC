@@ -27,6 +27,7 @@ import {
   allowedEntityKinds,
   classifyAskEntityIntent,
   describeAskScope,
+  extractAskCreatorHandles,
   isCorpusAnswerableAsk,
   isPopularityRankedAsk,
   tokenizeAskQuestion,
@@ -1834,6 +1835,27 @@ export async function retrieveAskContext(
     videosBelowSimilarityFloor ||
     (videoWeakMatchTokens?.length ?? 0) > 0;
 
+  // ─── TOTAL MISS vs PARTIAL MISS (owner report 2026-08-16) ─────────────────
+  // Widen-on-miss (#1208) is right when the subject matched and the corpus was
+  // thin — the items are the right subject, just older, and the window label
+  // says so. It is WRONG when the subject matched nothing, because then the
+  // widened set is the top of the unfiltered corpus and the two cases look
+  // identical on screen: eight unrelated videos, each honestly badged "Outside
+  // this week", answering neither half of the question.
+  //
+  // The distinguisher, and it is true by construction rather than guessed: the
+  // question carried subject words, NONE of them resolved to a campaign, a
+  // niche or a creator handle, and no other honesty channel fired. A question
+  // with no subject words at all ("what's trending this week?") is genuinely
+  // answered by the corpus top, so it must stay silent here.
+  const unmatchedSubjectTokens =
+    !filters.nicheName &&
+    !filters.campaignName &&
+    !widened &&
+    extractAskCreatorHandles(question).length === 0
+      ? tokenizeAskQuestionForNames(question)
+      : [];
+
   // ─── Time-window honesty ──────────────────────────────────────────────────
   // The window is "satisfied" only when every ENABLED path that returned
   // anything returned it from INSIDE the window. A path that had to widen out
@@ -1868,6 +1890,7 @@ export async function retrieveAskContext(
     widenedTokens: widenedTokens.length > 0 ? widenedTokens : null,
     videosBelowSimilarityFloor,
     weakMatchTokens: videoWeakMatchTokens,
+    unmatchedSubjectTokens,
     formatNicheSource:
       formatNicheScope && filters.campaignName
         ? {
