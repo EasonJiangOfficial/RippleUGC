@@ -9,6 +9,7 @@ const {
   trendAskQueryFindManyMock,
   campaignFindManyMock,
   nicheFindUniqueMock,
+  nicheFindManyMock,
   userFindUniqueMock,
   MissingOpenAIKeyError,
 } = vi.hoisted(() => {
@@ -26,6 +27,7 @@ const {
     trendAskQueryFindManyMock: vi.fn(),
     campaignFindManyMock: vi.fn(),
     nicheFindUniqueMock: vi.fn(),
+    nicheFindManyMock: vi.fn(),
     userFindUniqueMock: vi.fn(),
     MissingOpenAIKeyError,
   };
@@ -47,7 +49,10 @@ vi.mock("@/lib/prisma", () => ({
     // 2026-07-29: the route now resolves the campaign a question names, so it
     // can scope retrieval to the creators actually attached to that campaign.
     campaign: { findMany: campaignFindManyMock },
-    niche: { findUnique: nicheFindUniqueMock },
+    // 2026-08-17: the route now also lists niches to resolve one from the
+    // QUESTION TEXT (matchAskNiche). Without findMany the route throws and
+    // every test in this file 500s — which is exactly how it was found.
+    niche: { findUnique: nicheFindUniqueMock, findMany: nicheFindManyMock },
     // 2026-08-16: the route re-reads the caller's entitlement columns to
     // decide FULL vs LIMITED agent depth. Admission is still
     // requireSoftwareFeatureUser (LITE included) — this only chooses how deep
@@ -107,6 +112,8 @@ beforeEach(() => {
   // Default: the caller has no campaigns, so no campaign scope is resolved.
   campaignFindManyMock.mockResolvedValue([]);
   nicheFindUniqueMock.mockResolvedValue(null);
+  // Default: no niches on the account, so no niche is resolved from the text.
+  nicheFindManyMock.mockResolvedValue([]);
   // Default: a genuinely paying PRO subscriber, i.e. the FULL agent. Every
   // pre-existing assertion in this file describes the full-depth behaviour, so
   // this default keeps them describing the same thing.
@@ -741,7 +748,16 @@ describe("POST /api/inspiration/ask — campaign scope", () => {
 
   it("resolves the niche NAME for the prompt's scope note", async () => {
     campaignFindManyMock.mockResolvedValue([]);
-    nicheFindUniqueMock.mockResolvedValue({ name: "Study" });
+    // 2026-08-17: `resolveAskNiche` now reads the WHOLE niche table once with
+    // `findMany` and resolves the requested id from that list, because the same
+    // list is needed anyway to match a niche out of the question text. It no
+    // longer calls `findUnique` at all, so mocking that has no effect.
+    //
+    // Two properties this preserves, both worth keeping asserted: an explicit
+    // client `nicheId` still wins over anything parsed from the text, and the
+    // id forwarded to retrieval is the one the DATABASE returned, never the raw
+    // client value echoed back.
+    nicheFindManyMock.mockResolvedValue([{ id: "n1", name: "Study" }]);
     await POST(makeReq({ question: "top videos", nicheId: "n1" }));
     expect(retrieveAskContextMock).toHaveBeenCalledWith(
       "top videos",
