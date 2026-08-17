@@ -94,12 +94,49 @@ describe("Ripple agent command picker, by tier", () => {
     expect(onUseTemplate).toHaveBeenCalledTimes(1);
   });
 
-  it("the planner ACTIONS are never live, on any tier, because they do not exist", () => {
-    // A picker is a promise. The propose-and-confirm action layer is a
-    // separate unit that is not built, so these must never be a click that
-    // silently does nothing — that turns curiosity into distrust on the first
-    // try, which is worse than an absent feature.
-    for (const access of ["full", "limited"] as const) {
+  /**
+   * ⛳ THIS TEST WAS FLIPPED ON PURPOSE, 2026-08-16, AND IS NOT WEAKER FOR IT.
+   *
+   * It used to assert `Fill my week` is disabled on EVERY tier with the reason
+   * "Arrives with planner actions". That was correct while the propose-and-
+   * confirm action layer did not exist: a picker is a promise, and a command
+   * that silently does nothing turns curiosity into distrust on the first try.
+   *
+   * The action layer now exists — components/inspiration/AskProposalCard.tsx,
+   * over `POST /api/posts/batch-plan`'s confirm door — so the old assertion has
+   * become the bug it was written to prevent, in reverse: it would pin a
+   * shipped capability shut.
+   *
+   * The GUARD ITSELF IS KEPT, aimed at the rule that survived the flip and is
+   * still the one easy to lose in a refactor:
+   *   1. DO commands are LIVE for the full agent, and clicking one FILLS THE
+   *      COMPOSER rather than planning anything. The whole owner requirement is
+   *      that a human presses confirm; a command that wrote rows on click would
+   *      be the behaviour being replaced.
+   *   2. Below the full agent they are GREYED WITH THE PLAN REASON, never
+   *      hidden, and via the same `pro` gate every other command uses.
+   *
+   * If a future change makes these unavailable again, change this test in the
+   * same commit and say why here. Deleting it is what must not happen.
+   */
+  it("FULL: the planner ACTIONS are live and fill the composer, they never plan on click", () => {
+    const { onUseTemplate } = renderPicker("full");
+    const fill = screen.getByText("Fill my week").closest("button")!;
+    expect(fill).not.toBeDisabled();
+    expect(fill.textContent).not.toContain("Arrives with planner actions");
+
+    fill.click();
+    // Fills the composer, exactly like every other command. The proposal (and
+    // therefore the confirm card) only exists after the creator SENDS it.
+    expect(onUseTemplate).toHaveBeenCalledTimes(1);
+    const sentence = onUseTemplate.mock.calls[0][0] as string;
+    // The phrasing is what routes the question to the planner tool rather than
+    // to plain research, so it is pinned, not incidental.
+    expect(sentence).toContain("add them to my planner as rows");
+  });
+
+  it("the planner ACTIONS are Pro and Max only, greyed with the reason below that", () => {
+    for (const access of ["limited", "help"] as const) {
       const onUseTemplate = vi.fn();
       const { unmount } = render(
         <AgentTemplatePicker
@@ -111,9 +148,24 @@ describe("Ripple agent command picker, by tier", () => {
       );
       const fill = screen.getByText("Fill my week").closest("button")!;
       expect(fill, access).toBeDisabled();
-      expect(fill.textContent).toContain("Arrives with planner actions");
+      expect(fill.textContent, access).toContain("Pro and Max");
       unmount();
     }
+  });
+
+  it("no command anywhere still claims planner actions are unbuilt", () => {
+    // The reason string had a second home: the DO group's footnote. A flipped
+    // flag with stale copy underneath it is the same lie, one line lower.
+    const { container } = render(
+      <AgentTemplatePicker
+        access="full"
+        campaigns={CAMPAIGNS}
+        niches={NICHES}
+        onUseTemplate={vi.fn()}
+      />,
+    );
+    expect(container.textContent).not.toContain("Arrives with planner actions");
+    expect(container.textContent).not.toContain("next thing being built");
   });
 
   it("the dials are populated from the creator's REAL campaigns and niches", () => {

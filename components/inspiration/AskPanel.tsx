@@ -13,6 +13,7 @@ import {
   ChevronDown,
 } from "lucide-react";
 import { AskPanelFullPage } from "./AskPanelFullPage";
+import { AskProposalCard } from "./AskProposalCard";
 import type { AskCitation } from "@/lib/inspiration/ask";
 // Shared leaf — both this panel and AskPanelFullPage import from it instead
 // of from each other. See ./ask-shared.tsx for why (TDZ import cycle).
@@ -113,6 +114,8 @@ interface AskStartResponse {
   id: string;
   status: "pending" | "done" | "failed";
   citations: AskCitation[];
+  /** See `AskPollResponse.proposalId`. */
+  proposalId?: string | null;
 }
 
 interface AskPollResponse {
@@ -123,6 +126,16 @@ interface AskPollResponse {
    *  on any older API response shape. Always sanitized server-side, but
    *  re-sanitized here too since this crossed the wire as JSON. */
   citations?: AskCitation[];
+  /**
+   * Set when the agent's planner tool minted a proposal for this ask (see
+   * lib/inspiration/ask-proposal.ts). OPTIONAL, and read defensively, because
+   * the tool that writes it is a separate unit: until it ships this field is
+   * simply absent on every response and no card renders. That is the whole
+   * seam — the client needs no change on the day the server starts sending it.
+   *
+   * It is an ID and never a list. See `ChatTurn.proposalId` in ./ask-shared.
+   */
+  proposalId?: string | null;
 }
 
 /** Shape of GET /api/inspiration/ask/[id] — the poll route, also used to
@@ -292,8 +305,12 @@ export function AskPanel({
   // cap/ordering rule). Fetched ONCE here and passed down to
   // AskPanelFullPage so both surfaces render the identical chip set instead
   // of each fetching (and each risking a different fallback moment).
+  // Carries `id` alongside `name` purely so AskProposalCard can NAME the
+  // campaign a proposal lands in — the confirm card must say which campaign
+  // before the click, the proposal blob carries only the id, and this list is
+  // already in memory. `buildAskSuggestions` ignores the extra field.
   const [suggestionCampaigns, setSuggestionCampaigns] = useState<
-    { name: string }[]
+    { id: string; name: string }[]
   >([]);
   const [suggestionNiches, setSuggestionNiches] = useState<{ name: string }[]>(
     [],
@@ -316,7 +333,7 @@ export function AskPanel({
         setSuggestionCampaigns(
           data
             .filter((c) => c.brand?.orgType !== COMMUNITY_ORG_TYPE)
-            .map((c) => ({ name: c.name })),
+            .map((c) => ({ id: c.id, name: c.name })),
         );
       } catch {
         // Leave suggestionCampaigns empty — general chips still show.
@@ -346,6 +363,18 @@ export function AskPanel({
         niches: suggestionNiches,
       }),
     [suggestionCampaigns, suggestionNiches],
+  );
+
+  /**
+   * `campaignId -> name`, for the confirm card's blast-radius header. Built
+   * from the list already fetched above rather than by a second request: the
+   * card is told which campaign, never asked to find out.
+   */
+  const campaignNames = useMemo(
+    () =>
+      Object.fromEntries(suggestionCampaigns.map((c) => [c.id, c.name])) as
+        Readonly<Record<string, string>>,
+    [suggestionCampaigns],
   );
 
   useEffect(() => {
@@ -517,9 +546,16 @@ export function AskPanel({
       if (!res.ok) return;
       if (historyEntryRequestRef.current !== requestId) return; // superseded
       const citations = sanitizeAskCitations(data.citations);
+      // The proposal id rides back with the citations, so re-opening a past
+      // thread restores its confirm card. That card then asks the read door
+      // what state the proposal is in, which is how a thread confirmed in
+      // another tab reopens as "already added" rather than as a live button.
+      const proposalId = data.proposalId ?? null;
       setTurns((prev) =>
         prev.map((turn, i) =>
-          i === 1 && turn.role === "assistant" ? { ...turn, citations } : turn,
+          i === 1 && turn.role === "assistant"
+            ? { ...turn, citations, proposalId }
+            : turn,
         ),
       );
     } catch {
@@ -644,6 +680,10 @@ export function AskPanel({
           text: result!.answer ?? "",
           citations: failed ? [] : citations,
           failed,
+          // A FAILED ask never carries a confirm card: there is no answer, so
+          // there is nothing a proposal could have been grounded in. Same rule
+          // as the Sources rail two lines up.
+          proposalId: failed ? null : (result!.proposalId ?? null),
         },
       ]);
 
@@ -1106,6 +1146,16 @@ export function AskPanel({
                             text={turn.text}
                             citations={turn.citations ?? []}
                           />
+                          {/* THE CONFIRM CARD. Under the answer, not instead of
+                              it: the creator reads what the agent found, then
+                              agrees to the rows. It renders only when the agent
+                              actually proposed something. */}
+                          {turn.proposalId && (
+                            <AskProposalCard
+                              proposalId={turn.proposalId}
+                              campaignNames={campaignNames}
+                            />
+                          )}
                           {turn.helpRouted &&
                             turn.sourceQuestion &&
                             canResearch &&
@@ -1216,6 +1266,7 @@ export function AskPanel({
         suggestions={suggestions}
         templateCampaigns={suggestionCampaigns}
         templateNiches={suggestionNiches}
+        campaignNames={campaignNames}
         access={access}
         busy={busy}
         canEscalate={canResearch && !busy}
