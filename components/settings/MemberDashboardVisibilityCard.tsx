@@ -181,7 +181,7 @@ export function MemberDashboardVisibilityCard({
           className="min-h-11 min-w-0 rounded-lg border border-themed px-2.5 py-1.5 !mx-0"
           testId="show-member-dashboard-roadmap-toggle"
           label="Show onboarding roadmap"
-          description="The Roadmap tab on each team member's community page and sidebar. Turning this off hides that tab for team members. The roadmap itself, notifications, and progress tracking stay available to you."
+          description="Hides the Roadmap tab for people in the program. The product stays on — Features is the org-wide kill. Notifications and progress tracking stay available to you."
         />
         <Toggle
           checked={showTodos}
@@ -192,7 +192,7 @@ export function MemberDashboardVisibilityCard({
           className="min-h-11 min-w-0 rounded-lg border border-themed px-2.5 py-1.5 !mx-0"
           testId="show-member-dashboard-todos-toggle"
           label="Show to-dos & weekly goals on team member dashboards"
-          description="The To-dos and Weekly goals tabs on each team member's community page and sidebar. Turning this off hides both tabs for team members. Nothing is deleted."
+          description="Hides the To-dos and Weekly goals tabs for people in the program. The product stays on — Features is the org-wide kill. Nothing is deleted."
         />
         <Toggle
           checked={showAnalytics}

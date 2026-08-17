@@ -35,9 +35,6 @@ import {
 interface SidebarItemsShape {
   hiddenNavItems?: unknown;
   hiddenMemberBlocks?: unknown;
-  showMemberDashboardRoadmap?: boolean;
-  showMemberDashboardTodos?: boolean;
-  opportunitiesEnabled?: boolean;
 }
 
 function normalizeHidden(raw: unknown): Set<string> {
@@ -80,17 +77,15 @@ export function SidebarItemsSettingsCard({
   /** Skip the outer Card when this sits inside AudienceVisibilityCard. */
   embedded?: boolean;
   /**
-   * Community Creators tab: list matches the live creator program sidebar
-   * (Dashboard, Roadmap, Opportunities, To-Dos, Weekly Goals, Resources).
+   * Community Creators tab: always-on Dashboard + Resources, plus dashboard
+   * cards. Roadmap / Opportunities / To-dos are Features org kills, not
+   * navbar twins here.
    */
   matchCreatorSidebar?: boolean;
 }) {
   const toast = useToast();
   const [hidden, setHidden] = useState<Set<string>>(new Set());
   const [hiddenBlocks, setHiddenBlocks] = useState<Set<MemberBlockKey>>(new Set());
-  const [showRoadmap, setShowRoadmap] = useState(true);
-  const [showTodos, setShowTodos] = useState(true);
-  const [showOpportunities, setShowOpportunities] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
   const creatorItems = withoutStaffNavItems(items);
 
@@ -102,9 +97,6 @@ export function SidebarItemsSettingsCard({
         if (cancelled || !raw) return;
         setHidden(normalizeHidden(raw.hiddenNavItems));
         setHiddenBlocks(normalizeHiddenBlocks(raw.hiddenMemberBlocks));
-        setShowRoadmap(raw.showMemberDashboardRoadmap ?? true);
-        setShowTodos(raw.showMemberDashboardTodos ?? true);
-        setShowOpportunities(raw.opportunitiesEnabled ?? true);
       })
       .catch(() => {
         /* leave defaults (nothing hidden); the parent surfaces load errors
@@ -123,20 +115,12 @@ export function SidebarItemsSettingsCard({
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(
-          matchCreatorSidebar
+          embedded || matchCreatorSidebar
             ? {
                 hiddenNavItems: Array.from(hidden),
                 hiddenMemberBlocks: Array.from(hiddenBlocks),
-                showMemberDashboardRoadmap: showRoadmap,
-                showMemberDashboardTodos: showTodos,
-                opportunitiesEnabled: showOpportunities,
               }
-            : embedded
-              ? {
-                  hiddenNavItems: Array.from(hidden),
-                  hiddenMemberBlocks: Array.from(hiddenBlocks),
-                }
-              : { hiddenNavItems: Array.from(hidden) },
+            : { hiddenNavItems: Array.from(hidden) },
         ),
       });
       if (!res.ok) {
@@ -149,11 +133,6 @@ export function SidebarItemsSettingsCard({
       setHidden(normalizeHidden(raw.hiddenNavItems));
       if (embedded || matchCreatorSidebar) {
         setHiddenBlocks(normalizeHiddenBlocks(raw.hiddenMemberBlocks));
-      }
-      if (matchCreatorSidebar) {
-        setShowRoadmap(raw.showMemberDashboardRoadmap ?? showRoadmap);
-        setShowTodos(raw.showMemberDashboardTodos ?? showTodos);
-        setShowOpportunities(raw.opportunitiesEnabled ?? showOpportunities);
       }
       toast.success("Sidebar items saved");
     } catch (err: unknown) {
@@ -184,7 +163,7 @@ export function SidebarItemsSettingsCard({
             <h3 className="text-sm font-semibold text-themed">Navbar items</h3>
             <p className="mt-0.5 text-xs text-themed-dim">
               {matchCreatorSidebar
-                ? "Sidebar tabs only. Dashboard and Resources stay on. Team, Editors, and VAs are on the Team members tab."
+                ? "Dashboard and Resources stay on. Turn off Roadmap, Opportunities, or To-dos for the whole org under Features. Team, Editors, and VAs are on the Team members tab."
                 : embedded
                   ? "Sidebar tabs only. Dashboard and Creators stay on. Team, Editors, and VAs are on the Team members tab."
                   : "Choose which nav items appear in your creator sidebar. Dashboard and Creators always stay visible. Team, Editors, and VAs are on the Team members tab."}
@@ -209,60 +188,17 @@ export function SidebarItemsSettingsCard({
         )}
 
         {matchCreatorSidebar ? (
-          <>
-            <Toggle
-              checked={showRoadmap}
-              onChange={setShowRoadmap}
-              disabled={disabled}
-              tone="blue"
-              size="sm"
-              className={toggleCell}
-              testId="show-member-dashboard-roadmap-toggle"
-              label="Roadmap"
-              description="The Roadmap tab on each creator's community sidebar."
-            />
-            <Toggle
-              checked={showOpportunities}
-              onChange={setShowOpportunities}
-              disabled={disabled}
-              tone="blue"
-              size="sm"
-              className={toggleCell}
-              testId="sidebar-item-opportunities-toggle"
-              label="Opportunities"
-            />
-            <Toggle
-              checked={showTodos}
-              onChange={setShowTodos}
-              disabled={disabled}
-              tone="blue"
-              size="sm"
-              className={toggleCell}
-              testId="creator-sidebar-todos-toggle"
-              label="To-Dos"
-            />
-            <Toggle
-              checked={showTodos}
-              onChange={setShowTodos}
-              disabled={disabled}
-              tone="blue"
-              size="sm"
-              className={toggleCell}
-              testId="creator-sidebar-weekly-goals-toggle"
-              label="Weekly Goals"
-            />
-            <Toggle
-              checked
-              onChange={() => undefined}
-              disabled
-              tone="blue"
-              size="sm"
-              className={toggleCell}
-              testId="creator-sidebar-resources-toggle"
-              label="Resources"
-              description="Always on. Creators can open community resources."
-            />
-          </>
+          <Toggle
+            checked
+            onChange={() => undefined}
+            disabled
+            tone="blue"
+            size="sm"
+            className={toggleCell}
+            testId="creator-sidebar-resources-toggle"
+            label="Resources"
+            description="Always on. Creators can open community resources."
+          />
         ) : (
           creatorItems.map((item) => (
             <Toggle
