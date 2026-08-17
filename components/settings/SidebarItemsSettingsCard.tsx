@@ -21,7 +21,11 @@ import { Button } from "@/components/ui/Button";
 import { Toggle } from "@/components/ui/Toggle";
 import { useToast } from "@/lib/toast-context";
 import { safeJson } from "@/lib/safe-json";
-import { OwnerOnlyBadge, OWNER_ONLY_TITLE } from "@/components/settings/OwnerOnlyBadge";
+import {
+  OwnerOnlyBadge,
+  OWNER_ONLY_TITLE,
+  SAVE_BLOCKED_UNTIL_LOADED_TITLE,
+} from "@/components/settings/OwnerOnlyBadge";
 import { PanelLeft, Save } from "lucide-react";
 import type { HideableNavItem } from "@/lib/org/hideable-nav-items";
 import { withoutStaffNavItems } from "@/lib/org/hideable-nav-items";
@@ -98,23 +102,39 @@ export function SidebarItemsSettingsCard({
     useState(true);
   const [opportunitiesEnabled, setOpportunitiesEnabled] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
+  /**
+   * The state defaults above are EMPTY/ON — they are placeholders, not data.
+   * Saving them over a real row wipes it (a failed GET used to look exactly
+   * like "nothing is hidden"), so Save stays locked until the GET resolves
+   * SUCCESSFULLY. A failed load is surfaced and stays locked; it never
+   * masquerades as a legitimate empty setting.
+   */
+  const [loadState, setLoadState] = useState<"loading" | "ready" | "error">(
+    "loading",
+  );
   const creatorItems = withoutStaffNavItems(items);
 
   useEffect(() => {
     let cancelled = false;
+    setLoadState("loading");
     fetch(endpoint)
       .then((r) => (r.ok ? safeJson<SidebarItemsShape>(r) : null))
       .then((raw) => {
-        if (cancelled || !raw) return;
+        if (cancelled) return;
+        // A non-ok response and an unparseable body are both FAILURES here.
+        if (!raw) {
+          setLoadState("error");
+          return;
+        }
         setHidden(normalizeHidden(raw.hiddenNavItems));
         setHiddenBlocks(normalizeHiddenBlocks(raw.hiddenMemberBlocks));
         setRoadmapEnabled(raw.roadmapEnabled ?? true);
         setTodosAndWeeklyGoalsEnabled(raw.todosAndWeeklyGoalsEnabled ?? true);
         setOpportunitiesEnabled(raw.opportunitiesEnabled ?? true);
+        setLoadState("ready");
       })
       .catch(() => {
-        /* leave defaults (nothing hidden); the parent surfaces load errors
-           for its own fields */
+        if (!cancelled) setLoadState("error");
       });
     return () => {
       cancelled = true;
@@ -122,16 +142,21 @@ export function SidebarItemsSettingsCard({
   }, [endpoint]);
 
   const handleSave = async () => {
-    if (disabled) return; // defense in depth — the Save button is also disabled below.
+    // defense in depth — the Save button is also disabled below.
+    if (disabled || loadState !== "ready") return;
     setIsSaving(true);
     try {
       const res = await fetch(endpoint, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(
+          // `hiddenNavItems` is deliberately ABSENT from this branch: the
+          // Creators tab renders no control for it (Course/Dashboard/
+          // Resources are member BLOCKS here, and Team/Editors/VAs live on
+          // the Team members tab), so echoing the field back could only ever
+          // overwrite the staff keys that tab owns.
           matchCreatorSidebar
             ? {
-                hiddenNavItems: Array.from(hidden),
                 hiddenMemberBlocks: Array.from(hiddenBlocks),
                 roadmapEnabled,
                 todosAndWeeklyGoalsEnabled,
@@ -187,6 +212,16 @@ export function SidebarItemsSettingsCard({
 
   const body = (
       <div className="space-y-4">
+        {loadState === "error" && (
+          <p
+            data-testid="settings-load-error"
+            role="alert"
+            className="rounded-lg border border-red-500/40 bg-red-500/10 px-3 py-2 text-xs text-red-600 dark:text-red-400"
+          >
+            We could not load these settings, so saving is off — a save now
+            would overwrite what is stored. Reload the page to try again.
+          </p>
+        )}
         <section data-testid="creators-navbar-items" className="space-y-2">
           <div>
             <h3 className="text-sm font-semibold text-themed">Navbar items</h3>
@@ -374,8 +409,14 @@ export function SidebarItemsSettingsCard({
             size="sm"
             onClick={handleSave}
             isLoading={isSaving}
-            disabled={disabled}
-            title={disabled ? OWNER_ONLY_TITLE : undefined}
+            disabled={disabled || loadState !== "ready"}
+            title={
+              disabled
+                ? OWNER_ONLY_TITLE
+                : loadState !== "ready"
+                  ? SAVE_BLOCKED_UNTIL_LOADED_TITLE
+                  : undefined
+            }
             data-testid="audience-creators-save"
           >
             <Save className="h-4 w-4 mr-1.5" />

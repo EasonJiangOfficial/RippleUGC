@@ -120,8 +120,16 @@ export async function refuseHiddenStaffNav(
 }
 
 /**
- * After auth: 404 a team member when the Team members Roadmap toggle is off.
- * Leaders keep /community/roadmap and /brand/roadmap.
+ * After auth: 404 a team member when the Team members tab hid Roadmap for
+ * that seat's role. The org account and leaders keep /community/roadmap and
+ * /brand/roadmap. `requireOrgLeader` admits VA and EDITOR seats, so this is
+ * the only server-side gate on the roadmap APIs — the layout redirect is
+ * client-side and fails OPEN on a settings-read error.
+ *
+ * Reads ONLY `staff:<role>:roadmap`. It used to also 404 on the legacy
+ * CREATOR-facing `showMemberDashboardRoadmap` column — see
+ * {@link staffRoadmapHiddenForRole} for why that hid Roadmap from the wrong
+ * audience.
  */
 export async function refuseHiddenStaffRoadmap(
   orgId: string,
@@ -131,16 +139,13 @@ export async function refuseHiddenStaffRoadmap(
   const [org, role] = await Promise.all([
     prisma.user.findUnique({
       where: { id: orgId },
-      select: { hiddenNavItems: true, showMemberDashboardRoadmap: true },
+      select: { hiddenNavItems: true },
     }),
     staffRoleForViewer(orgId, viewerUserId),
   ]);
   if (role === "owner") return null;
   const hidden = Array.isArray(org?.hiddenNavItems) ? org.hiddenNavItems : [];
-  if (staffRoadmapHiddenForRole(hidden, org?.showMemberDashboardRoadmap, role)) {
-    return NextResponse.json({ error: "roadmap_hidden" }, { status: 404 });
-  }
-  if (!role && org?.showMemberDashboardRoadmap === false) {
+  if (staffRoadmapHiddenForRole(hidden, role)) {
     return NextResponse.json({ error: "roadmap_hidden" }, { status: 404 });
   }
   return null;

@@ -113,14 +113,7 @@ export default function BrandLayout({
               router.push("/brand/dashboard");
               return;
             }
-            if (
-              staffRoadmap &&
-              staffRoadmapHiddenForRole(
-                hidden,
-                d.showMemberDashboardRoadmap,
-                staffRole,
-              )
-            ) {
+            if (staffRoadmap && staffRoadmapHiddenForRole(hidden, staffRole)) {
               router.push("/brand/dashboard");
             }
           })

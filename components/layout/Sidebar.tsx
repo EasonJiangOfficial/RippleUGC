@@ -188,16 +188,17 @@ interface OrgFeatureFlags {
   // lib/org/hideable-nav-items.ts. Distinct from the three booleans above
   // (MASTER feature switches that also take the feature out of effect
   // server-side): this never gates the underlying page, only the nav entry.
+  // Team members tab — hide org Roadmap for coach-only staff, never the
+  // leader. Carried as `staff:<role>:roadmap` entries on this same list; the
+  // legacy `showMemberDashboardRoadmap` column is NOT read here any more (it
+  // is creator-facing, see staffRoadmapHiddenForRole).
   hiddenNavItems: string[];
-  // Team members tab — hide org Roadmap for coach-only staff, never the leader.
-  showMemberDashboardRoadmap: boolean;
 }
 const DEFAULT_ORG_FEATURE_FLAGS: OrgFeatureFlags = {
   roadmapEnabled: true,
   alertsEnabled: true,
   opportunitiesEnabled: true,
   hiddenNavItems: [],
-  showMemberDashboardRoadmap: true,
 };
 
 /** Filters the Roadmap/Alerts/Opportunities items out of a brand/community nav
@@ -234,14 +235,7 @@ function filterOrgNavByFeatureFlags(
     if (isRoadmap && !flags.roadmapEnabled) {
       return false;
     }
-    if (
-      isRoadmap &&
-      staffRoadmapHiddenForRole(
-        flags.hiddenNavItems,
-        flags.showMemberDashboardRoadmap,
-        staffRole,
-      )
-    ) {
+    if (isRoadmap && staffRoadmapHiddenForRole(flags.hiddenNavItems, staffRole)) {
       return false;
     }
     if (
@@ -627,7 +621,6 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
           // Brand navs have no Opportunities item — keep it true (inert).
           opportunitiesEnabled: true,
           hiddenNavItems: Array.isArray(d.hiddenNavItems) ? d.hiddenNavItems : [],
-          showMemberDashboardRoadmap: d.showMemberDashboardRoadmap !== false,
         });
       })
       .catch(() => {
@@ -651,7 +644,6 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
           // Default SHOWING until the fetch proves otherwise (never flash-hide).
           opportunitiesEnabled: d.opportunitiesEnabled ?? true,
           hiddenNavItems: Array.isArray(d.hiddenNavItems) ? d.hiddenNavItems : [],
-          showMemberDashboardRoadmap: d.showMemberDashboardRoadmap !== false,
         });
       })
       .catch(() => {

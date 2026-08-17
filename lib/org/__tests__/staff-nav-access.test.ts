@@ -126,15 +126,30 @@ describe("refuseHiddenStaffRoadmap", () => {
     expect(findUnique).not.toHaveBeenCalled();
   });
 
-  it("404s a team member when showMemberDashboardRoadmap is false", async () => {
-    findUnique.mockResolvedValue({ showMemberDashboardRoadmap: false });
+  // INVERTED (was "404s a team member when showMemberDashboardRoadmap is
+  // false"). That column is CREATOR-facing: the Creators tab wrote it until
+  // #1331 re-pointed the toggle to `roadmapEnabled` with no migration, so
+  // honouring it here 404'd managers/editors/VAs off a roadmap the customer
+  // meant to hide from creators. Only the Team members tab's own
+  // `staff:<role>:roadmap` keys decide this now.
+  it("does NOT 404 a team member on the legacy showMemberDashboardRoadmap column", async () => {
+    findUnique.mockResolvedValue({
+      hiddenNavItems: [],
+      showMemberDashboardRoadmap: false,
+    });
+    expect(await refuseHiddenStaffRoadmap("org-1", "staff-1")).toBeNull();
+  });
+
+  it("404s a team member when a staff:<role>:roadmap key is set", async () => {
+    findUnique.mockResolvedValue({ hiddenNavItems: ["staff:manager:roadmap"] });
+    teamFindUnique.mockResolvedValue({ role: "MANAGER" });
     const denied = await refuseHiddenStaffRoadmap("org-1", "staff-1");
     expect(denied?.status).toBe(404);
     expect(await denied?.json()).toEqual({ error: "roadmap_hidden" });
   });
 
-  it("fails open when the flag is missing", async () => {
-    findUnique.mockResolvedValue({ showMemberDashboardRoadmap: true });
+  it("fails open when nothing is hidden, and when the org row is missing", async () => {
+    findUnique.mockResolvedValue({ hiddenNavItems: [] });
     expect(await refuseHiddenStaffRoadmap("org-1", "staff-1")).toBeNull();
     findUnique.mockResolvedValue(null);
     expect(await refuseHiddenStaffRoadmap("org-1", "staff-1")).toBeNull();
