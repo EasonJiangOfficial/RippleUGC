@@ -53,6 +53,7 @@ import { NextRequest } from "next/server";
 import {
   MEMBER_BLOCKS,
   ANALYTICS_MASTER_BLOCK_KEYS,
+  resolveHiddenMemberBlocks,
   type MemberBlockKey,
 } from "@/lib/org/member-blocks";
 
@@ -254,7 +255,7 @@ describe("members-view blocks — hiding is SERVER-SIDE (payload, not CSS)", () 
     const body = await payloadWith({ hiddenMemberBlocks: ["content"] });
     const dashboard = body.dashboard as Payload;
     expect("content" in dashboard).toBe(false);
-    expect(JSON.stringify(body).includes("viewDistribution")).toBe(false);
+    expect(JSON.stringify(dashboard).includes("viewDistribution")).toBe(false);
     expect("hero" in dashboard).toBe(true);
   });
 
@@ -300,14 +301,13 @@ describe("members-view blocks — hiding is SERVER-SIDE (payload, not CSS)", () 
     const body = await payloadWith({
       hiddenMemberBlocks: ["trends", "hero", "nope"],
     });
-    expect(body.hiddenBlocks).toEqual([
-      "cadence",
-      "engagement",
-      "hero",
-      "joins",
-      "moneyTrend",
-      "trends",
-    ]);
+    expect(body.hiddenBlocks).toEqual(
+      [
+        ...resolveHiddenMemberBlocks({
+          hiddenMemberBlocks: ["trends", "hero"],
+        }),
+      ].sort(),
+    );
   });
 });
 

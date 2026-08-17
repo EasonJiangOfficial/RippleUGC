@@ -154,6 +154,7 @@ const mockPrisma = vi.hoisted(() => ({
   postTarget: { findMany: vi.fn() },
   // @handle decoration for the TOP leaderboard rows (attachLeaderboardAccounts).
   connectedAccount: { findMany: vi.fn() },
+  brandTeamMember: { findUnique: vi.fn() },
 }));
 vi.mock("@/lib/prisma", () => ({ prisma: mockPrisma }));
 vi.mock("@/lib/resolve-image", () => ({

@@ -9,6 +9,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { requireOrgLeader } from "@/lib/community/auth";
+import { refuseHiddenStaffRoadmap } from "@/lib/org/staff-nav-access";
 import { findLinkableLessons, findOwnedModule } from "@/lib/community/courses";
 import {
   canonicalStartOffset,
@@ -66,11 +67,16 @@ async function patchHandler(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> },
 ) {
-  const { orgId, roadmapEnabled, error } = await requireOrgLeader();
+  const { orgId, userId, roadmapEnabled, error } = await requireOrgLeader();
   if (error) return error;
   if (!roadmapEnabled) {
     return NextResponse.json({ error: "roadmap_disabled" }, { status: 404 });
   }
+  // Team members tab, per-role Roadmap. requireOrgLeader admits VA and
+  // EDITOR seats, so this is the only SERVER-side gate on the leader roadmap
+  // API; the layout redirect is client-side and fails OPEN on a read error.
+  const staffHidden = await refuseHiddenStaffRoadmap(orgId!, userId!);
+  if (staffHidden) return staffHidden;
   const { id } = await params;
 
   // Ownership + current window in ONE read — needed to validate a partial range
@@ -415,11 +421,16 @@ async function deleteHandler(
   _req: NextRequest,
   { params }: { params: Promise<{ id: string }> },
 ) {
-  const { orgId, roadmapEnabled, error } = await requireOrgLeader();
+  const { orgId, userId, roadmapEnabled, error } = await requireOrgLeader();
   if (error) return error;
   if (!roadmapEnabled) {
     return NextResponse.json({ error: "roadmap_disabled" }, { status: 404 });
   }
+  // Team members tab, per-role Roadmap. requireOrgLeader admits VA and
+  // EDITOR seats, so this is the only SERVER-side gate on the leader roadmap
+  // API; the layout redirect is client-side and fails OPEN on a read error.
+  const staffHidden = await refuseHiddenStaffRoadmap(orgId!, userId!);
+  if (staffHidden) return staffHidden;
   const { id } = await params;
 
   if (!(await findOwnedStep(orgId!, id))) {

@@ -8,15 +8,21 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { requireOrgLeader } from "@/lib/community/auth";
+import { refuseHiddenStaffRoadmap } from "@/lib/org/staff-nav-access";
 import { getRoadmapForLeader, getOrCreateRoadmap } from "@/lib/community/roadmap";
 import { routeHandler } from "@/lib/api/json-boundary";
 
 export async function GET() {
-  const { orgId, roadmapEnabled, error } = await requireOrgLeader();
+  const { orgId, userId, roadmapEnabled, error } = await requireOrgLeader();
   if (error) return error;
   if (!roadmapEnabled) {
     return NextResponse.json({ error: "roadmap_disabled" }, { status: 404 });
   }
+  // Team members tab, per-role Roadmap. requireOrgLeader admits VA and
+  // EDITOR seats, so this is the only SERVER-side gate on the leader roadmap
+  // API; the layout redirect is client-side and fails OPEN on a read error.
+  const staffHidden = await refuseHiddenStaffRoadmap(orgId!, userId!);
+  if (staffHidden) return staffHidden;
   const { roadmap, steps } = await getRoadmapForLeader(orgId!);
   return NextResponse.json({ roadmap, steps });
 }
@@ -29,11 +35,16 @@ const putSchema = z
   .refine((d) => Object.keys(d).length > 0, { message: "No fields to update" });
 
 async function putHandler(req: NextRequest) {
-  const { orgId, roadmapEnabled, error } = await requireOrgLeader();
+  const { orgId, userId, roadmapEnabled, error } = await requireOrgLeader();
   if (error) return error;
   if (!roadmapEnabled) {
     return NextResponse.json({ error: "roadmap_disabled" }, { status: 404 });
   }
+  // Team members tab, per-role Roadmap. requireOrgLeader admits VA and
+  // EDITOR seats, so this is the only SERVER-side gate on the leader roadmap
+  // API; the layout redirect is client-side and fails OPEN on a read error.
+  const staffHidden = await refuseHiddenStaffRoadmap(orgId!, userId!);
+  if (staffHidden) return staffHidden;
 
   const parsed = putSchema.safeParse(await req.json().catch(() => null));
   if (!parsed.success) {

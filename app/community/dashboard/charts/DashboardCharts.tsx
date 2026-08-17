@@ -95,7 +95,9 @@ export default function DashboardCharts({
         }
       />
       )}
-      <CreatorsSection creators={creators} />
+      {!hidden.has("roster") && (
+        <CreatorsSection creators={creators} hiddenCards={hidden} />
+      )}
       {/* Campaigns band — BRAND ONLY. The community "Program performance" /
           "Campaign performance — Views per campaign across all members
           (top 8)" band was REMOVED on owner request 2026-07-17: a community
@@ -106,6 +108,7 @@ export default function DashboardCharts({
       {variant === "brand" && campaigns && (
         <CampaignsSection campaigns={campaigns} variant={variant} />
       )}
+      {!hidden.has("content") && (
       <ContentSection
         content={content}
         variant={variant}
@@ -115,7 +118,9 @@ export default function DashboardCharts({
         // member-facing view uses ContentSection directly (no flag) and keeps
         // its static top-videos grid.
         platformMixOnly
+        hiddenCards={hidden}
       />
+      )}
     </div>
   );
 }

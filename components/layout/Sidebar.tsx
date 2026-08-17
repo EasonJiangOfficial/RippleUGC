@@ -75,6 +75,12 @@ import {
 } from "@/components/shadcn/tooltip";
 import { HIDEABLE_NAV_KEYS, STAFF_NAV_KEYS, sessionSeesStaffNav } from "@/lib/org/hideable-nav-items";
 import { PLAN_BILLING_HREF } from "@/lib/plan/refusal-action";
+import { staffNavHiddenForViewer } from "@/lib/org/staff-nav-access";
+import {
+  staffNavHiddenForRole,
+  staffRoadmapHiddenForRole,
+  viewerStaffRoleFromMemberships,
+} from "@/lib/org/staff-role-visibility";
 import { CreatorProgramNav } from "@/components/layout/CreatorProgramNav";
 import { SidebarCredits } from "@/components/credits/SidebarCredits";
 import { Avatar } from "@/components/ui/Avatar";
@@ -320,6 +326,10 @@ interface OrgFeatureFlags {
   // lib/org/hideable-nav-items.ts. Distinct from the three booleans above
   // (MASTER feature switches that also take the feature out of effect
   // server-side): this never gates the underlying page, only the nav entry.
+  // Team members tab — hide org Roadmap for coach-only staff, never the
+  // leader. Carried as `staff:<role>:roadmap` entries on this same list; the
+  // legacy `showMemberDashboardRoadmap` column is NOT read here any more (it
+  // is creator-facing, see staffRoadmapHiddenForRole).
   hiddenNavItems: string[];
 }
 const DEFAULT_ORG_FEATURE_FLAGS: OrgFeatureFlags = {
@@ -342,17 +352,28 @@ const DEFAULT_ORG_FEATURE_FLAGS: OrgFeatureFlags = {
  *  unhideable, not just absent from the settings UI.
  *
  *  Features masters (roadmap/alerts/opportunities) still drop the row when
- *  the feature is off. Sidebar Items can ALSO hide those same rows. Both
- *  gates apply; an early return used to skip hiddenNavItems for those keys. */
+ *  the feature is off. Those keys are NOT in HIDEABLE_NAV_KEYS, so a stale
+ *  hiddenNavItems entry for them is a no-op — one switch per product. */
 function filterOrgNavByFeatureFlags(
   items: typeof brandNavigation,
   flags: OrgFeatureFlags,
+  viewer: {
+    role: string;
+    isCoachingAccount: boolean;
+    staffSeat?: string | null;
+    staffRole?: ReturnType<typeof viewerStaffRoleFromMemberships>;
+  },
 ): typeof brandNavigation {
+  const staffRole =
+    viewer.staffRole ??
+    viewerStaffRoleFromMemberships(viewer.role, [], "community");
   return items.filter((item) => {
-    if (
-      (item.href === "/brand/roadmap" || item.href === "/community/roadmap") &&
-      !flags.roadmapEnabled
-    ) {
+    const isRoadmap =
+      item.href === "/brand/roadmap" || item.href === "/community/roadmap";
+    if (isRoadmap && !flags.roadmapEnabled) {
+      return false;
+    }
+    if (isRoadmap && staffRoadmapHiddenForRole(flags.hiddenNavItems, staffRole)) {
       return false;
     }
     if (
@@ -364,7 +385,17 @@ function filterOrgNavByFeatureFlags(
     if (item.href === "/community/opportunities" && !flags.opportunitiesEnabled) {
       return false;
     }
-    if (HIDEABLE_NAV_KEYS.has(item.key) && flags.hiddenNavItems.includes(item.key)) {
+    if (staffNavHiddenForViewer(item.key, flags.hiddenNavItems, viewer)) {
+      return false;
+    }
+    if (staffNavHiddenForRole(item.key, flags.hiddenNavItems, staffRole)) {
+      return false;
+    }
+    if (
+      HIDEABLE_NAV_KEYS.has(item.key) &&
+      !STAFF_NAV_KEYS.has(item.key) &&
+      flags.hiddenNavItems.includes(item.key)
+    ) {
       return false;
     }
     return true;
@@ -818,19 +849,38 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
   // `coachOnlyNav === brandNavigation` identity check above (which decides
   // showsBrandNav/showsCommunityNav) keeps working; filtering only happens
   // at the point of use in navSections below.
+  const brandStaffRole = viewerStaffRoleFromMemberships(
+    userRole,
+    teamMemberships,
+    "brand",
+  );
+  const communityStaffRole = viewerStaffRoleFromMemberships(
+    userRole,
+    teamMemberships,
+    "community",
+  );
+  const orgNavViewer = {
+    role: userRole,
+    isCoachingAccount,
+    staffSeat:
+      communityStaffRole === "owner" || brandStaffRole === "owner"
+        ? "OWNER"
+        : (teamMemberships[0]?.role ?? null),
+  };
   const filteredBrandNavigation = stripStaffNavForCreators(
-    filterOrgNavByFeatureFlags(
-      brandNavigation,
-      brandOrgFlags,
-    ),
-    sessionSeesStaffNav({ role: userRole, isCoachingAccount }),
+    filterOrgNavByFeatureFlags(brandNavigation, brandOrgFlags, {
+      ...orgNavViewer,
+      staffRole: brandStaffRole,
+    }),
+    sessionSeesStaffNav(orgNavViewer),
   );
   const filteredCommunityNavigation = stripStaffNavForCreators(
     filterOrgNavByFeatureFlags(
       communityNavigation,
       communityOrgFlags,
+      { ...orgNavViewer, staffRole: communityStaffRole },
     ),
-    sessionSeesStaffNav({ role: userRole, isCoachingAccount }),
+    sessionSeesStaffNav(orgNavViewer),
   );
   // Non-null by construction: coachOnlyNav is only ever communityNavigation,
   // brandNavigation, or null (see its definition above) — the empty-array

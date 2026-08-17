@@ -16,6 +16,11 @@ export default function HarnessIndex() {
       label: "Ripple V2 — living design-language page (Signal · Grid · Klein; ?theme=dark)",
     },
     {
+      href: "/review/harness/settings-visibility-cards",
+      label:
+        "Settings → What people see — Creators + Team members tabs, loaded vs load-FAILED (Save locked)",
+    },
+    {
       href: "/review/harness/phase-pills",
       label:
         "Planner phase pills — all six states on card + page, both themes (contrast)",

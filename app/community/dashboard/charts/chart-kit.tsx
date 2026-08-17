@@ -227,6 +227,8 @@ interface ChartCardProps {
   height?: number | "auto";
   delay?: number;
   className?: string;
+  /** Stable dashboard-card key — inventory + per-card hide. */
+  cardKey?: string;
   children: ReactNode;
 }
 
@@ -245,6 +247,7 @@ export function ChartCard({
   height = 240,
   delay = 0,
   className,
+  cardKey,
   children,
 }: ChartCardProps) {
   return (
@@ -253,6 +256,7 @@ export function ChartCard({
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: 0.4, ease: [0.16, 1, 0.3, 1], delay }}
       className={className}
+      data-dashboard-card={cardKey}
     >
       <div className="chart-card h-full flex flex-col p-5 sm:p-6">
         {/* `flex-wrap` + a title FLOOR (`basis-48`) + a SHRINKABLE action

@@ -407,6 +407,7 @@ export function BrandTopVideos({
       accent="var(--chart-8)"
       height="auto"
       delay={0.05}
+      cardKey="topVideos"
       action={
         // Range tabs over the sort toggle — the half-width card can't fit
         // both controls side by side without wrapping awkwardly. In

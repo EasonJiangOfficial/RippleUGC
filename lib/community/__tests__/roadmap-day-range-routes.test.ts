@@ -55,6 +55,14 @@ vi.mock("@/lib/community/auth", () => ({
   requireOrgLeader: requireLeaderMock,
 }));
 vi.mock("@/lib/prisma", () => ({ prisma: prismaMock }));
+vi.mock("@/lib/org/staff-nav-access", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/org/staff-nav-access")>()),
+  // These suites cover roadmap CRUD, not the per-role staff gate (that has
+  // its own tests in lib/org/__tests__). Their prisma mocks do not carry the
+  // user/brandTeamMember reads the real guard makes. Same pattern as
+  // app/api/community/team/__tests__/route.test.ts uses for refuseHiddenStaffNav.
+  refuseHiddenStaffRoadmap: vi.fn().mockResolvedValue(null),
+}));
 vi.mock("@/lib/community/courses", () => ({
   findOwnedLesson: findOwnedLessonMock,
 }));

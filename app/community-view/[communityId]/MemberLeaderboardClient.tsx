@@ -512,8 +512,8 @@ export function MemberLeaderboardClient({
               {/* Copy follows the payload: a member sees their OWN standing and
                   the community-wide picture, never another member's numbers. */}
               Your standing and this community&rsquo;s overall reach.
-              {data.viewerRank != null && (
-                <>
+              {!hiddenBlocks.has("standing") && data.viewerRank != null && (
+                <span data-dashboard-card="standing">
                   {" "}
                   You&rsquo;re{" "}
                   <span className="font-mono font-medium tabular-nums text-themed">
@@ -524,7 +524,7 @@ export function MemberLeaderboardClient({
                     {data.totalMembers}
                   </span>
                   .
-                </>
+                </span>
               )}
             </>
           }
@@ -539,12 +539,24 @@ export function MemberLeaderboardClient({
           server then sends neither `dashboard.hero` NOR non-zero totals. */}
       {!hiddenBlocks.has("hero") &&
         (dashboard?.hero ? (
-          <MemberHeroKpiRow hero={dashboard.hero} />
+          <MemberHeroKpiRow hero={dashboard.hero} hiddenCards={hiddenBlocks} />
         ) : (
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-            <StatCard label="Members" value={fmtNum(data.totalMembers)} icon={Users} />
-            <StatCard label="Videos" value={fmtNum(data.totalVideos)} icon={Video} />
-            <StatCard label="Total Views" value={fmtNum(data.totalViews)} icon={Eye} />
+            {!hiddenBlocks.has("heroMembers") && (
+              <div data-dashboard-card="heroMembers">
+                <StatCard label="Members" value={fmtNum(data.totalMembers)} icon={Users} />
+              </div>
+            )}
+            {!hiddenBlocks.has("heroVideos") && (
+              <div data-dashboard-card="heroVideos">
+                <StatCard label="Videos" value={fmtNum(data.totalVideos)} icon={Video} />
+              </div>
+            )}
+            {!hiddenBlocks.has("heroViews") && (
+              <div data-dashboard-card="heroViews">
+                <StatCard label="Total Views" value={fmtNum(data.totalViews)} icon={Eye} />
+              </div>
+            )}
           </div>
         ))}
 
@@ -593,7 +605,9 @@ export function MemberLeaderboardClient({
           coarse analytics master) → the server sends viewerStats:null and only
           the "#N of M" line above survives. */}
       {!hiddenBlocks.has("ownStats") && viewerStats && (
+        <div data-dashboard-card="ownStats">
         <ViewerStatsCard row={viewerStats} />
+        </div>
       )}
 
       {/* LEADERBOARD — views-ranked, the viewer's own row highlighted.
@@ -611,7 +625,10 @@ export function MemberLeaderboardClient({
           the payload to reveal; this condition only stops the "No members yet"
           empty state from claiming the community is empty when it isn't. */}
       {!hiddenBlocks.has("leaderboard") && (
-        <div className="overflow-hidden border border-[var(--hairline)] bg-[var(--surface)]">
+        <div
+          data-dashboard-card="leaderboard"
+          className="overflow-hidden border border-[var(--hairline)] bg-[var(--surface)]"
+        >
           <div className="flex items-center gap-2 border-b border-[var(--border-strong)] px-5 py-3">
             <Trophy className="h-4 w-4 text-[var(--color-primary)]" />
             <h2 className="font-mono text-micro uppercase text-themed-muted">

@@ -58,6 +58,8 @@ function visibleTabs(flags: {
   todosAndWeeklyGoalsEnabled: boolean;
   showMemberDashboardRoadmap: boolean;
   showMemberDashboardTodos: boolean;
+  dashboardEnabled: boolean;
+  resourcesEnabled: boolean;
 }) {
   const ids = new Set(visibleStudentNavTabs(flags));
   return ALL_TABS.filter((t) => ids.has(t.id));
@@ -100,6 +102,8 @@ interface CommunityMemberTabsProps {
   showMemberDashboardRoadmap?: boolean;
   /** Member dashboard card — User.showMemberDashboardTodos. Fail open. */
   showMemberDashboardTodos?: boolean;
+  dashboardEnabled?: boolean;
+  resourcesEnabled?: boolean;
 }
 
 export function CommunityMemberTabs({
@@ -110,6 +114,8 @@ export function CommunityMemberTabs({
   todosAndWeeklyGoalsEnabled = true,
   showMemberDashboardRoadmap = true,
   showMemberDashboardTodos = true,
+  dashboardEnabled = true,
+  resourcesEnabled = true,
 }: CommunityMemberTabsProps) {
   const tabFlags = {
     opportunitiesEnabled,
@@ -118,6 +124,8 @@ export function CommunityMemberTabs({
     todosAndWeeklyGoalsEnabled,
     showMemberDashboardRoadmap,
     showMemberDashboardTodos,
+    dashboardEnabled,
+    resourcesEnabled,
   };
   const tabs = visibleTabs(tabFlags);
 

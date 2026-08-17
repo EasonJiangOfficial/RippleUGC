@@ -210,12 +210,15 @@ export async function getAssignedWeeklyGoalSummariesForMember(
           brandName: true,
           orgType: true,
           todosAndWeeklyGoalsEnabled: true,
+          showMemberDashboardTodos: true,
         },
       },
     },
   });
   const enabledMemberships = memberships.filter(
-    (m) => m.brand.todosAndWeeklyGoalsEnabled !== false,
+    (m) =>
+      m.brand.todosAndWeeklyGoalsEnabled !== false &&
+      m.brand.showMemberDashboardTodos !== false,
   );
   if (enabledMemberships.length === 0) return [];
   const brandIds = enabledMemberships.map((m) => m.brandId);

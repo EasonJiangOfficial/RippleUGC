@@ -44,6 +44,16 @@ import {
   type WorkspaceSessionUser,
 } from "@/lib/team/workspace";
 import { sessionSeesStaffNav } from "@/lib/org/hideable-nav-items";
+import {
+  isCoachOnlyStaff,
+  isStaffRoadmapPath,
+  staffNavKeyFromPath,
+} from "@/lib/org/staff-nav-access";
+import {
+  staffNavHiddenForRole,
+  staffRoadmapHiddenForRole,
+  viewerStaffRoleFromMemberships,
+} from "@/lib/org/staff-role-visibility";
 
 export default function BrandLayout({
   children,
@@ -70,16 +80,46 @@ export default function BrandLayout({
 
     // Session-carried access needs no act-as check.
     if (hasBrandAccess) {
+      const staffViewer = {
+        role: user?.role,
+        isCoachingAccount: (session?.user as { isCoachingAccount?: boolean })
+          ?.isCoachingAccount,
+      };
+      const staffRole = viewerStaffRoleFromMemberships(
+        user?.role,
+        (
+          session?.user as {
+            teamMemberships?: { role: string; orgType?: string }[];
+          }
+        )?.teamMemberships ?? [],
+        "brand",
+      );
       const onStaffRoute = pathname.startsWith("/brand/team");
-      if (
-        onStaffRoute &&
-        !sessionSeesStaffNav({
-          role: user?.role,
-          isCoachingAccount: (session?.user as { isCoachingAccount?: boolean })
-            ?.isCoachingAccount,
-        })
-      ) {
+      if (onStaffRoute && !sessionSeesStaffNav(staffViewer)) {
         router.push("/dashboard");
+        return;
+      }
+      const staffKey = staffNavKeyFromPath(pathname);
+      const staffRoadmap = isStaffRoadmapPath(pathname);
+      if ((staffKey || staffRoadmap) && isCoachOnlyStaff(staffViewer)) {
+        void fetch("/api/brand/settings")
+          .then((r) => (r.ok ? r.json() : null))
+          .then((d) => {
+            if (!d) return;
+            const hidden = Array.isArray(d.hiddenNavItems)
+              ? d.hiddenNavItems
+              : [];
+            if (staffKey && staffNavHiddenForRole(staffKey, hidden, staffRole)) {
+              router.push("/brand/dashboard");
+              return;
+            }
+            if (staffRoadmap && staffRoadmapHiddenForRole(hidden, staffRole)) {
+              router.push("/brand/dashboard");
+            }
+          })
+          .catch(() => {
+            /* fail open — never bounce on a settings read error */
+          });
       }
       return;
     }

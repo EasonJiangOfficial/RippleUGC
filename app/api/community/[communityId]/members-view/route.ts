@@ -79,6 +79,7 @@ import type {
   MemberViewResponse,
 } from "@/lib/community/member-view/types";
 import {
+  isMemberBlockHidden,
   resolveHiddenMemberBlocks,
   type MemberBlockKey,
 } from "@/lib/org/member-blocks";
@@ -263,6 +264,10 @@ export async function GET(
     }
   }
 
+  if (isMemberBlockHidden(community, "dashboard")) {
+    return NextResponse.json({ error: "dashboard_hidden" }, { status: 404 });
+  }
+
   const communityName = community.brandName ?? community.name ?? "Community";
   // Community brand theme (colors only — NO logo; the member view keeps the
   // Ripple logo). Invalid/absent brandColors → null → members see the default
@@ -342,6 +347,14 @@ export async function GET(
   const showContent = shows("content");
   const showCadence = shows("cadence");
   const showJoins = shows("joins");
+  const showViewsTrend = shows("viewsTrend");
+  const showHeroMembers = shows("heroMembers");
+  const showHeroVideos = shows("heroVideos");
+  const showHeroViews = shows("heroViews");
+  const showViewsByPlatform = shows("viewsByPlatform");
+  const showVideosByPlatform = shows("videosByPlatform");
+  const showViewDistribution = shows("viewDistribution");
+  const showStanding = shows("standing");
 
   // Money-free, peer-free dashboard bundle scoped to THIS community's members.
   // The ranked rows already carry every member's identity (name + image), so the
@@ -369,6 +382,41 @@ export async function GET(
   if (dashboard?.trends) {
     if (!showCadence) dashboard.trends.cadence = [];
     if (!showJoins) dashboard.trends.newMembers = [];
+    if (!showViewsTrend) dashboard.trends.viewsByPlatform = [];
+  }
+  if (dashboard?.hero) {
+    if (!showHeroMembers) {
+      dashboard.hero.totalMembers = 0;
+      dashboard.hero.deltas.members = {
+        current: 0,
+        previous: 0,
+        direction: "flat",
+        deltaPct: null,
+      };
+    }
+    if (!showHeroVideos) {
+      dashboard.hero.totalVideos = 0;
+      dashboard.hero.deltas.videos = {
+        current: 0,
+        previous: 0,
+        direction: "flat",
+        deltaPct: null,
+      };
+    }
+    if (!showHeroViews) {
+      dashboard.hero.totalViews = 0;
+      dashboard.hero.deltas.views = {
+        current: 0,
+        previous: 0,
+        direction: "flat",
+        deltaPct: null,
+      };
+    }
+  }
+  if (dashboard?.content) {
+    if (!showViewsByPlatform) dashboard.content.platformViews = [];
+    if (!showVideosByPlatform) dashboard.content.platformVideos = [];
+    if (!showViewDistribution) dashboard.content.viewDistribution = [];
   }
 
   // Community-WIDE totals (not per-peer): summed from the ranked rows here, on
@@ -376,10 +424,10 @@ export async function GET(
   // have to be shipped for the client to add up. They ARE the hero block's
   // fallback numbers, so the hero toggle governs them: hidden → zeroed, exactly
   // as the coarse flag has always zeroed them.
-  const totalVideos = showHero
+  const totalVideos = showHero && showHeroVideos
     ? rankedRows.reduce((sum, r) => sum + r.videoCount, 0)
     : 0;
-  const totalViews = showHero
+  const totalViews = showHero && showHeroViews
     ? rankedRows.reduce((sum, r) => sum + r.totalViews, 0)
     : 0;
 
@@ -390,7 +438,7 @@ export async function GET(
     totalMembers: memberIds.length,
     totalVideos,
     totalViews,
-    viewerRank,
+    viewerRank: showStanding ? viewerRank : null,
     // The ONE place peers cross the wire. Explicit field allowlist, ranked
     // order, money-free — see `toLeaderboardEntry`. Hidden → the empty array;
     // no peer name, rank, image or view count is serialized at all.

@@ -78,7 +78,7 @@ const patchSchema = z.object({
   // filterOrgNavByFeatureFlags's HIDEABLE_NAV_KEYS allowlist), not here —
   // this route is already owner-only for the whole PATCH (requireBrandOwner
   // below), same as roadmapEnabled/alertsEnabled.
-  hiddenNavItems: z.array(z.string().max(50)).max(50).optional(),
+  hiddenNavItems: z.array(z.string().max(80)).max(200).optional(),
   // Community-wide analytics visibility for members (owner-only via the route's
   // requireBrandOwner gate). See prisma/schema.prisma User.showMemberCommunityAnalytics.
   showMemberCommunityAnalytics: z.boolean().optional(),

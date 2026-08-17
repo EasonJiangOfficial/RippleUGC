@@ -21,22 +21,27 @@ import { Button } from "@/components/ui/Button";
 import { Toggle } from "@/components/ui/Toggle";
 import { useToast } from "@/lib/toast-context";
 import { safeJson } from "@/lib/safe-json";
-import { OwnerOnlyBadge, OWNER_ONLY_TITLE } from "@/components/settings/OwnerOnlyBadge";
+import {
+  OwnerOnlyBadge,
+  OWNER_ONLY_TITLE,
+  SAVE_BLOCKED_UNTIL_LOADED_TITLE,
+} from "@/components/settings/OwnerOnlyBadge";
 import { PanelLeft, Save } from "lucide-react";
 import type { HideableNavItem } from "@/lib/org/hideable-nav-items";
 import { withoutStaffNavItems } from "@/lib/org/hideable-nav-items";
 import {
   MEMBER_BLOCK_KEYS,
-  TOP_LEVEL_MEMBER_BLOCKS,
-  TREND_CARD_BLOCKS,
+  DASHBOARD_TOP_LEVEL_BLOCKS,
+  childrenOf,
   type MemberBlockKey,
+  type MemberBlockParent,
 } from "@/lib/org/member-blocks";
 
 interface SidebarItemsShape {
   hiddenNavItems?: unknown;
   hiddenMemberBlocks?: unknown;
-  showMemberDashboardRoadmap?: boolean;
-  showMemberDashboardTodos?: boolean;
+  roadmapEnabled?: boolean;
+  todosAndWeeklyGoalsEnabled?: boolean;
   opportunitiesEnabled?: boolean;
 }
 
@@ -73,6 +78,7 @@ export function SidebarItemsSettingsCard({
   disabled = false,
   embedded = false,
   matchCreatorSidebar = false,
+  showOpportunities = false,
 }: {
   endpoint: string;
   items: HideableNavItem[];
@@ -80,35 +86,55 @@ export function SidebarItemsSettingsCard({
   /** Skip the outer Card when this sits inside AudienceVisibilityCard. */
   embedded?: boolean;
   /**
-   * Community Creators tab: list matches the live creator program sidebar
-   * (Dashboard, Roadmap, Opportunities, To-Dos, Weekly Goals, Resources).
+   * Creators tab: list matches the live creator program sidebar
+   * (Dashboard, Course, Roadmap, To-Dos, Weekly Goals, Resources).
+   * Every tab is changeable. Opportunities only when it is on that sidebar.
    */
   matchCreatorSidebar?: boolean;
+  /** Opportunities is on the community creator sidebar, not brand. */
+  showOpportunities?: boolean;
 }) {
   const toast = useToast();
   const [hidden, setHidden] = useState<Set<string>>(new Set());
   const [hiddenBlocks, setHiddenBlocks] = useState<Set<MemberBlockKey>>(new Set());
-  const [showRoadmap, setShowRoadmap] = useState(true);
-  const [showTodos, setShowTodos] = useState(true);
-  const [showOpportunities, setShowOpportunities] = useState(true);
+  const [roadmapEnabled, setRoadmapEnabled] = useState(true);
+  const [todosAndWeeklyGoalsEnabled, setTodosAndWeeklyGoalsEnabled] =
+    useState(true);
+  const [opportunitiesEnabled, setOpportunitiesEnabled] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
+  /**
+   * The state defaults above are EMPTY/ON — they are placeholders, not data.
+   * Saving them over a real row wipes it (a failed GET used to look exactly
+   * like "nothing is hidden"), so Save stays locked until the GET resolves
+   * SUCCESSFULLY. A failed load is surfaced and stays locked; it never
+   * masquerades as a legitimate empty setting.
+   */
+  const [loadState, setLoadState] = useState<"loading" | "ready" | "error">(
+    "loading",
+  );
   const creatorItems = withoutStaffNavItems(items);
 
   useEffect(() => {
     let cancelled = false;
+    setLoadState("loading");
     fetch(endpoint)
       .then((r) => (r.ok ? safeJson<SidebarItemsShape>(r) : null))
       .then((raw) => {
-        if (cancelled || !raw) return;
+        if (cancelled) return;
+        // A non-ok response and an unparseable body are both FAILURES here.
+        if (!raw) {
+          setLoadState("error");
+          return;
+        }
         setHidden(normalizeHidden(raw.hiddenNavItems));
         setHiddenBlocks(normalizeHiddenBlocks(raw.hiddenMemberBlocks));
-        setShowRoadmap(raw.showMemberDashboardRoadmap ?? true);
-        setShowTodos(raw.showMemberDashboardTodos ?? true);
-        setShowOpportunities(raw.opportunitiesEnabled ?? true);
+        setRoadmapEnabled(raw.roadmapEnabled ?? true);
+        setTodosAndWeeklyGoalsEnabled(raw.todosAndWeeklyGoalsEnabled ?? true);
+        setOpportunitiesEnabled(raw.opportunitiesEnabled ?? true);
+        setLoadState("ready");
       })
       .catch(() => {
-        /* leave defaults (nothing hidden); the parent surfaces load errors
-           for its own fields */
+        if (!cancelled) setLoadState("error");
       });
     return () => {
       cancelled = true;
@@ -116,20 +142,25 @@ export function SidebarItemsSettingsCard({
   }, [endpoint]);
 
   const handleSave = async () => {
-    if (disabled) return; // defense in depth — the Save button is also disabled below.
+    // defense in depth — the Save button is also disabled below.
+    if (disabled || loadState !== "ready") return;
     setIsSaving(true);
     try {
       const res = await fetch(endpoint, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(
+          // `hiddenNavItems` is deliberately ABSENT from this branch: the
+          // Creators tab renders no control for it (Course/Dashboard/
+          // Resources are member BLOCKS here, and Team/Editors/VAs live on
+          // the Team members tab), so echoing the field back could only ever
+          // overwrite the staff keys that tab owns.
           matchCreatorSidebar
             ? {
-                hiddenNavItems: Array.from(hidden),
                 hiddenMemberBlocks: Array.from(hiddenBlocks),
-                showMemberDashboardRoadmap: showRoadmap,
-                showMemberDashboardTodos: showTodos,
-                opportunitiesEnabled: showOpportunities,
+                roadmapEnabled,
+                todosAndWeeklyGoalsEnabled,
+                ...(showOpportunities ? { opportunitiesEnabled } : {}),
               }
             : embedded
               ? {
@@ -151,9 +182,11 @@ export function SidebarItemsSettingsCard({
         setHiddenBlocks(normalizeHiddenBlocks(raw.hiddenMemberBlocks));
       }
       if (matchCreatorSidebar) {
-        setShowRoadmap(raw.showMemberDashboardRoadmap ?? showRoadmap);
-        setShowTodos(raw.showMemberDashboardTodos ?? showTodos);
-        setShowOpportunities(raw.opportunitiesEnabled ?? showOpportunities);
+        setRoadmapEnabled(raw.roadmapEnabled ?? roadmapEnabled);
+        setTodosAndWeeklyGoalsEnabled(
+          raw.todosAndWeeklyGoalsEnabled ?? todosAndWeeklyGoalsEnabled,
+        );
+        setOpportunitiesEnabled(raw.opportunitiesEnabled ?? opportunitiesEnabled);
       }
       toast.success("Sidebar items saved");
     } catch (err: unknown) {
@@ -179,88 +212,111 @@ export function SidebarItemsSettingsCard({
 
   const body = (
       <div className="space-y-4">
+        {loadState === "error" && (
+          <p
+            data-testid="settings-load-error"
+            role="alert"
+            className="rounded-lg border border-[var(--color-danger)] bg-[color-mix(in_srgb,var(--color-danger)_8%,transparent)] px-3 py-2 text-xs text-[var(--color-danger)]"
+          >
+            We could not load these settings, so saving is off: a save now
+            would overwrite what is stored. Reload the page to try again.
+          </p>
+        )}
         <section data-testid="creators-navbar-items" className="space-y-2">
           <div>
             <h3 className="text-sm font-semibold text-themed">Navbar items</h3>
             <p className="mt-0.5 text-xs text-themed-dim">
               {matchCreatorSidebar
-                ? "Sidebar tabs only. Dashboard and Resources stay on. Team, Editors, and VAs are on the Team members tab."
+                ? "The creator sidebar. Off hides that tab and stops its jobs and pages. Alerts is leader-only: set it on Team members."
                 : embedded
-                  ? "Sidebar tabs only. Dashboard and Creators stay on. Team, Editors, and VAs are on the Team members tab."
-                  : "Choose which nav items appear in your creator sidebar. Dashboard and Creators always stay visible. Team, Editors, and VAs are on the Team members tab."}
+                  ? "Sidebar tabs only. Team, Editors, and VAs are on the Team members tab."
+                  : "Choose which nav items appear in your creator sidebar. Team, Editors, and VAs are on the Team members tab."}
             </p>
           </div>
           <div
             data-testid="settings-toggle-grid"
             className="grid grid-cols-1 gap-2 sm:grid-cols-2"
           >
-        {matchCreatorSidebar && (
-          <Toggle
-            checked
-            onChange={() => undefined}
-            disabled
-            tone="blue"
-            size="sm"
-            className={toggleCell}
-            testId="creator-sidebar-dashboard-toggle"
-            label="Dashboard"
-            description="Always on. Creators keep a home in this community."
-          />
-        )}
-
         {matchCreatorSidebar ? (
           <>
             <Toggle
-              checked={showRoadmap}
-              onChange={setShowRoadmap}
+              checked={!hiddenBlocks.has("dashboard")}
+              onChange={(next) => setBlockVisible("dashboard", next)}
               disabled={disabled}
               tone="blue"
               size="sm"
               className={toggleCell}
-              testId="show-member-dashboard-roadmap-toggle"
+              testId="creator-sidebar-dashboard-toggle"
+              label="Dashboard"
+              description="Off hides Dashboard for creators and the page stops answering."
+            />
+            <Toggle
+              checked={!hiddenBlocks.has("course")}
+              onChange={(next) => setBlockVisible("course", next)}
+              disabled={disabled}
+              tone="blue"
+              size="sm"
+              className={toggleCell}
+              testId="creator-sidebar-course-toggle"
+              label="Course"
+              description="The Course tab on each creator's community sidebar."
+            />
+            <Toggle
+              checked={roadmapEnabled}
+              onChange={setRoadmapEnabled}
+              disabled={disabled}
+              tone="blue"
+              size="sm"
+              className={toggleCell}
+              testId="creator-sidebar-roadmap-toggle"
               label="Roadmap"
-              description="The Roadmap tab on each creator's community sidebar."
+              description="Off hides Roadmap for creators and stops roadmap emails and pages. Team members have their own toggle."
             />
+            {showOpportunities && (
             <Toggle
-              checked={showOpportunities}
-              onChange={setShowOpportunities}
+              checked={opportunitiesEnabled}
+              onChange={setOpportunitiesEnabled}
               disabled={disabled}
               tone="blue"
               size="sm"
               className={toggleCell}
-              testId="sidebar-item-opportunities-toggle"
+              testId="creator-sidebar-opportunities-toggle"
               label="Opportunities"
+              description="Off hides Opportunities for creators and stops apply and referrals."
             />
+            )}
             <Toggle
-              checked={showTodos}
-              onChange={setShowTodos}
+              checked={todosAndWeeklyGoalsEnabled}
+              onChange={setTodosAndWeeklyGoalsEnabled}
               disabled={disabled}
               tone="blue"
               size="sm"
               className={toggleCell}
               testId="creator-sidebar-todos-toggle"
               label="To-Dos"
+              description="Off hides To-Dos for creators and stops to-do reminder emails."
             />
             <Toggle
-              checked={showTodos}
-              onChange={setShowTodos}
+              checked={todosAndWeeklyGoalsEnabled}
+              onChange={setTodosAndWeeklyGoalsEnabled}
               disabled={disabled}
               tone="blue"
               size="sm"
               className={toggleCell}
               testId="creator-sidebar-weekly-goals-toggle"
               label="Weekly Goals"
+              description="Off hides Weekly Goals for creators and stops weekly-goal reminder emails."
             />
             <Toggle
-              checked
-              onChange={() => undefined}
-              disabled
+              checked={!hiddenBlocks.has("resources")}
+              onChange={(next) => setBlockVisible("resources", next)}
+              disabled={disabled}
               tone="blue"
               size="sm"
               className={toggleCell}
               testId="creator-sidebar-resources-toggle"
               label="Resources"
-              description="Always on. Creators can open community resources."
+              description="Off hides Resources for creators and the library page stops answering."
             />
           </>
         ) : (
@@ -300,7 +356,13 @@ export function SidebarItemsSettingsCard({
             data-testid="settings-dashboard-toggle-grid"
             className="grid grid-cols-1 gap-2"
           >
-          {TOP_LEVEL_MEMBER_BLOCKS.map((block) => (
+          {DASHBOARD_TOP_LEVEL_BLOCKS.map((block) => {
+            const childBlocks = childrenOf(block.key as MemberBlockParent);
+            const nestTestId =
+              block.key === "trends"
+                ? "trend-card-toggles"
+                : `${block.key}-card-toggles`;
+            return (
             <div key={block.key} className="space-y-2">
               <Toggle
                 checked={!hiddenBlocks.has(block.key)}
@@ -313,12 +375,12 @@ export function SidebarItemsSettingsCard({
                 label={block.label}
                 description={block.description}
               />
-              {block.key === "trends" && !hiddenBlocks.has("trends") && (
+              {childBlocks.length > 0 && (
                 <div
-                  data-testid="trend-card-toggles"
+                  data-testid={nestTestId}
                   className="ml-3 space-y-2 border-l border-themed pl-3"
                 >
-                  {TREND_CARD_BLOCKS.map((child) => (
+                  {childBlocks.map((child) => (
                     <Toggle
                       key={child.key}
                       checked={!hiddenBlocks.has(child.key)}
@@ -335,7 +397,8 @@ export function SidebarItemsSettingsCard({
                 </div>
               )}
             </div>
-          ))}
+            );
+          })}
           </div>
         </section>
         )}
@@ -346,8 +409,14 @@ export function SidebarItemsSettingsCard({
             size="sm"
             onClick={handleSave}
             isLoading={isSaving}
-            disabled={disabled}
-            title={disabled ? OWNER_ONLY_TITLE : undefined}
+            disabled={disabled || loadState !== "ready"}
+            title={
+              disabled
+                ? OWNER_ONLY_TITLE
+                : loadState !== "ready"
+                  ? SAVE_BLOCKED_UNTIL_LOADED_TITLE
+                  : undefined
+            }
             data-testid="audience-creators-save"
           >
             <Save className="h-4 w-4 mr-1.5" />

@@ -24,7 +24,6 @@ import { AudienceVisibilityCard } from "@/components/settings/AudienceVisibility
 import {
   COMMUNITY_CREATOR_HIDEABLE_NAV_ITEMS,
   STAFF_NAV_KEYS,
-  sessionSeesStaffNav,
 } from "@/lib/org/hideable-nav-items";
 
 function stubFetch() {
@@ -78,20 +77,46 @@ describe("AudienceVisibilityCard · inner tabs", () => {
     expect(screen.getByRole("heading", { name: "Dashboard" })).toBeTruthy();
     const navbar = screen.getByTestId("creators-navbar-items");
     const dashboard = screen.getByTestId("creators-dashboard-cards");
-    expect(navbar.contains(screen.getByTestId("show-member-dashboard-roadmap-toggle"))).toBe(
+    expect(navbar.contains(screen.getByTestId("creator-sidebar-dashboard-toggle"))).toBe(
       true,
     );
-    expect(navbar.contains(screen.getByTestId("sidebar-item-opportunities-toggle"))).toBe(
+    expect(navbar.contains(screen.getByTestId("creator-sidebar-course-toggle"))).toBe(
       true,
     );
-    expect(navbar.contains(screen.getByTestId("creator-sidebar-todos-toggle"))).toBe(true);
+    expect(navbar.contains(screen.getByTestId("creator-sidebar-roadmap-toggle"))).toBe(
+      true,
+    );
+    expect(navbar.contains(screen.getByTestId("creator-sidebar-opportunities-toggle"))).toBe(
+      true,
+    );
+    expect(navbar.contains(screen.getByTestId("creator-sidebar-todos-toggle"))).toBe(
+      true,
+    );
     expect(navbar.contains(screen.getByTestId("creator-sidebar-weekly-goals-toggle"))).toBe(
       true,
     );
     expect(navbar.contains(screen.getByTestId("creator-sidebar-resources-toggle"))).toBe(
       true,
     );
+    expect(dashboard.contains(screen.getByTestId("member-block-standing-toggle"))).toBe(
+      true,
+    );
+    expect(screen.queryByTestId("show-member-dashboard-roadmap-toggle")).toBeNull();
+    expect(screen.queryByTestId("alerts-enabled-toggle")).toBeNull();
+    expect(screen.queryByTestId("creator-sidebar-alerts-toggle")).toBeNull();
+    expect(screen.queryByTestId("opportunities-enabled-toggle")).toBeNull();
+    expect(screen.queryByTestId("roadmap-enabled-toggle")).toBeNull();
+    expect(screen.queryByTestId("todos-weekly-goals-enabled-toggle")).toBeNull();
     expect(dashboard.contains(screen.getByTestId("member-block-hero-toggle"))).toBe(true);
+    expect(dashboard.contains(screen.getByTestId("member-block-heroMembers-toggle"))).toBe(
+      true,
+    );
+    expect(dashboard.contains(screen.getByTestId("member-block-heroVideos-toggle"))).toBe(
+      true,
+    );
+    expect(dashboard.contains(screen.getByTestId("member-block-heroViews-toggle"))).toBe(
+      true,
+    );
     expect(dashboard.contains(screen.getByTestId("member-block-trends-toggle"))).toBe(true);
     expect(dashboard.contains(screen.getByTestId("member-block-cadence-toggle"))).toBe(true);
     expect(dashboard.contains(screen.getByTestId("member-block-moneyTrend-toggle"))).toBe(
@@ -101,14 +126,55 @@ describe("AudienceVisibilityCard · inner tabs", () => {
       true,
     );
     expect(dashboard.contains(screen.getByTestId("member-block-joins-toggle"))).toBe(true);
+    expect(dashboard.contains(screen.getByTestId("member-block-viewsTrend-toggle"))).toBe(
+      true,
+    );
     expect(dashboard.contains(screen.getByTestId("member-block-content-toggle"))).toBe(true);
+    expect(dashboard.contains(screen.getByTestId("member-block-viewsByPlatform-toggle"))).toBe(
+      true,
+    );
+    expect(dashboard.contains(screen.getByTestId("member-block-videosByPlatform-toggle"))).toBe(
+      true,
+    );
+    expect(dashboard.contains(screen.getByTestId("member-block-viewDistribution-toggle"))).toBe(
+      true,
+    );
     expect(dashboard.contains(screen.getByTestId("member-block-leaderboard-toggle"))).toBe(
       true,
     );
     expect(dashboard.contains(screen.getByTestId("member-block-ownStats-toggle"))).toBe(
       true,
     );
-    expect(dashboard.contains(screen.getByTestId("member-block-course-toggle"))).toBe(true);
+    expect(dashboard.contains(screen.getByTestId("member-block-overviewAudience-toggle"))).toBe(
+      true,
+    );
+    expect(dashboard.contains(screen.getByTestId("member-block-overviewPayouts-toggle"))).toBe(
+      true,
+    );
+    expect(dashboard.contains(screen.getByTestId("member-block-rosterActivity-toggle"))).toBe(
+      true,
+    );
+    expect(dashboard.contains(screen.getByTestId("member-block-rosterAvgViews-toggle"))).toBe(
+      true,
+    );
+    expect(dashboard.contains(screen.getByTestId("member-block-rosterEngagement-toggle"))).toBe(
+      true,
+    );
+    expect(dashboard.contains(screen.getByTestId("member-block-rosterMomentum-toggle"))).toBe(
+      true,
+    );
+    expect(dashboard.contains(screen.getByTestId("member-block-shareVideos-toggle"))).toBe(
+      true,
+    );
+    expect(dashboard.contains(screen.getByTestId("member-block-topVideos-toggle"))).toBe(
+      true,
+    );
+    expect(dashboard.contains(screen.getByTestId("member-block-latestPosts-toggle"))).toBe(
+      true,
+    );
+    expect(dashboard.contains(screen.queryByTestId("member-block-course-toggle"))).toBe(
+      false,
+    );
     expect(screen.queryByText(/^Team$/)).toBeNull();
     expect(screen.queryByText(/^Editors$/)).toBeNull();
     expect(screen.queryByText(/^VAs$/)).toBeNull();
@@ -122,30 +188,51 @@ describe("AudienceVisibilityCard · inner tabs", () => {
     expect(screen.queryByRole("tablist", { name: "Settings sections" })).toBeNull();
   });
 
-  it("Team members tab shows dashboard + staff chrome, one Save at the bottom", async () => {
+  it("Team members tab shows role picker plus Navbar and Dashboard", async () => {
     renderCard();
     fireEvent.click(screen.getByTestId("audience-tab-members"));
     expect(screen.getByTestId("audience-tab-members").getAttribute("aria-selected")).toBe(
       "true",
     );
     await waitFor(() =>
-      expect(screen.getByTestId("show-member-community-analytics-toggle")).toBeTruthy(),
+      expect(screen.getByTestId("staff-owner-ungated-note")).toBeTruthy(),
     );
+    expect(screen.getByRole("tablist", { name: "Staff role visibility" })).toBeTruthy();
+    expect(screen.getByTestId("staff-role-tab-manager").getAttribute("aria-selected")).toBe(
+      "true",
+    );
+    expect(screen.getByTestId("staff-role-tab-editor")).toBeTruthy();
+    expect(screen.getByTestId("staff-role-tab-va")).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Navbar" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Dashboard" })).toBeTruthy();
+    expect(screen.getByTestId("staff-manager-nav-roadmap-toggle")).toBeTruthy();
+    expect(screen.getByTestId("team-alerts-enabled-toggle")).toBeTruthy();
+    expect(screen.getByTestId("staff-manager-nav-team-toggle")).toBeTruthy();
+    expect(screen.getByTestId("staff-manager-card-analytics-toggle")).toBeTruthy();
     expect(screen.queryByTestId("creator-sidebar-dashboard-toggle")).toBeNull();
-    expect(screen.queryByTestId("member-block-course-toggle")).toBeNull();
-    expect(screen.queryByTestId("analytics-widget-toggles")).toBeNull();
-    expect(screen.queryByTestId("member-block-hero-toggle")).toBeNull();
-    expect(screen.queryByTestId("member-block-cadence-toggle")).toBeNull();
-    for (const key of STAFF_NAV_KEYS) {
-      expect(screen.getByTestId(`sidebar-item-${key}-toggle`)).toBeTruthy();
-    }
+    expect(screen.queryByTestId("show-member-dashboard-roadmap-toggle")).toBeNull();
     const saves = screen.getAllByTestId("audience-members-save");
     expect(saves).toHaveLength(1);
-    const save = saves[0];
-    const team = screen.getByTestId("sidebar-item-team-toggle");
+  });
+
+  it("VA Roadmap off does not turn Manager Roadmap off", async () => {
+    renderCard();
+    fireEvent.click(screen.getByTestId("audience-tab-members"));
+    await waitFor(() =>
+      expect(screen.getByTestId("staff-manager-nav-roadmap-toggle")).toBeTruthy(),
+    );
     expect(
-      save.compareDocumentPosition(team) & Node.DOCUMENT_POSITION_PRECEDING,
-    ).toBeTruthy();
+      screen.getByTestId("staff-manager-nav-roadmap-toggle").getAttribute("aria-checked"),
+    ).toBe("true");
+    fireEvent.click(screen.getByTestId("staff-role-tab-va"));
+    fireEvent.click(screen.getByTestId("staff-va-nav-roadmap-toggle"));
+    expect(
+      screen.getByTestId("staff-va-nav-roadmap-toggle").getAttribute("aria-checked"),
+    ).toBe("false");
+    fireEvent.click(screen.getByTestId("staff-role-tab-manager"));
+    expect(
+      screen.getByTestId("staff-manager-nav-roadmap-toggle").getAttribute("aria-checked"),
+    ).toBe("true");
   });
 
   it("passes memberBlocksInert through on the Team members tab", async () => {
@@ -162,10 +249,18 @@ describe("AudienceVisibilityCard · inner tabs", () => {
       expect(screen.getByTestId("creators-dashboard-cards")).toBeTruthy(),
     );
     expect(screen.getByRole("heading", { name: "Navbar items" })).toBeTruthy();
+    expect(screen.getByTestId("creator-sidebar-dashboard-toggle")).toBeTruthy();
+    expect(screen.getByTestId("creator-sidebar-roadmap-toggle")).toBeTruthy();
+    expect(screen.getByTestId("creator-sidebar-todos-toggle")).toBeTruthy();
+    expect(screen.getByTestId("creator-sidebar-weekly-goals-toggle")).toBeTruthy();
+    expect(screen.queryByTestId("creator-sidebar-opportunities-toggle")).toBeNull();
     expect(screen.getByRole("heading", { name: "Dashboard" })).toBeTruthy();
     expect(screen.getByTestId("member-block-hero-toggle")).toBeTruthy();
-    expect(screen.getByTestId("member-block-course-toggle")).toBeTruthy();
+    expect(screen.getByTestId("member-block-standing-toggle")).toBeTruthy();
+    expect(screen.queryByTestId("member-block-course-toggle")).toBeNull();
     expect(screen.getByTestId("trend-card-toggles")).toBeTruthy();
+    expect(screen.getByTestId("hero-card-toggles")).toBeTruthy();
+    expect(screen.getByTestId("content-card-toggles")).toBeTruthy();
     for (const key of STAFF_NAV_KEYS) {
       expect(screen.queryByTestId(`sidebar-item-${key}-toggle`)).toBeNull();
     }

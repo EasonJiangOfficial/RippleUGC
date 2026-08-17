@@ -82,6 +82,19 @@ interface ContentSectionProps {
    * renders byte-identical to before.
    */
   leadCard?: ReactNode;
+  /**
+   * Stable block keys to omit from the platform-mix row. Omitted cards are
+   * not mounted, so leftovers reflow. An empty mix row is not rendered.
+   */
+  hiddenCards?: ReadonlySet<string> | readonly string[];
+}
+
+export function platformMixRowClass(visibleCount: number): string {
+  if (visibleCount <= 1) return "grid grid-cols-1 items-start gap-4";
+  if (visibleCount === 2 || visibleCount >= 4) {
+    return "grid grid-cols-1 items-start gap-4 lg:grid-cols-2";
+  }
+  return "grid grid-cols-1 items-start gap-4 lg:grid-cols-3";
 }
 
 export function ContentSection({
@@ -89,6 +102,7 @@ export function ContentSection({
   variant = "community",
   platformMixOnly,
   leadCard,
+  hiddenCards,
 }: ContentSectionProps) {
   const {
     topVideos,
@@ -123,20 +137,20 @@ export function ContentSection({
 
   const histData = viewDistribution.map((b, i) => ({ ...b, i }));
   const histEmpty = viewDistribution.every((b) => b.count === 0);
-
-  // Grid columns follow the actual card count so the row never has a
-  // half-empty trailing cell: 2 cards (no platform mix) → 2-up, 3 cards
-  // (platform mix, no lead) → 3-up (unchanged from before), 4 cards
-  // (platform mix + the creator's Earnings lead card) → 2×2.
+  const hidden = hiddenCards instanceof Set
+    ? hiddenCards
+    : new Set(hiddenCards ?? []);
+  const showViewsDonut = !hidden.has("viewsByPlatform");
+  const showVideosDonut = platformMix && !hidden.has("videosByPlatform");
+  const showDist = !hidden.has("viewDistribution");
   const trioCardCount =
-    (leadCard ? 1 : 0) + 1 /* views */ + (platformMix ? 1 : 0) /* videos */ +
-    1 /* distribution */;
-  const trioCols =
-    trioCardCount >= 4
-      ? "lg:grid-cols-2"
-      : trioCardCount === 3
-        ? "lg:grid-cols-3"
-        : "lg:grid-cols-2";
+    Number(Boolean(leadCard)) +
+    Number(showViewsDonut) +
+    Number(showVideosDonut) +
+    Number(showDist);
+  if (trioCardCount === 0 && platformMix) {
+    return null;
+  }
 
   return (
     <section className="space-y-5">
@@ -158,7 +172,7 @@ export function ContentSection({
           dashboard. The BRAND dashboard renders its interactive Top-Videos card
           (app/brand/dashboard/BrandTopVideosSection) side-by-side with Top
           Creators on the page itself, so the brand variant skips this card. */}
-      {!platformMix && (
+      {!platformMix && !hidden.has("topVideos") && (
         <ChartCard
           title="Top videos"
           subtitle="Most-viewed posts across the community"
@@ -166,6 +180,7 @@ export function ContentSection({
           accent="var(--chart-8)"
           height="auto"
           delay={0.05}
+          cardKey="topVideos"
         >
           {topVideos.length === 0 ? (
             <ChartEmpty
@@ -183,13 +198,18 @@ export function ContentSection({
         </ChartCard>
       )}
 
-      <div className={`grid grid-cols-1 items-start gap-4 ${trioCols}`}>
+      {trioCardCount > 0 && (
+      <div
+        data-testid="platform-mix-row"
+        className={platformMixRowClass(trioCardCount)}
+      >
         {/* Lead card (creator only) — Earnings over time, sharing the
             platform-mix row now that the creator dashboard has no
             Posting-cadence card to pair it with. */}
         {leadCard}
 
         {/* (14) Views by platform donut. */}
+        {showViewsDonut && (
         <ChartCard
           title="Views by platform"
           subtitle="Share of total views"
@@ -197,6 +217,7 @@ export function ContentSection({
           accent="var(--chart-views)"
           height={280}
           delay={0.1}
+          cardKey="viewsByPlatform"
         >
           {platformSlices.length === 0 ? (
             <ChartEmpty icon={PieIcon} message="No views to split yet" />
@@ -208,11 +229,12 @@ export function ContentSection({
             />
           )}
         </ChartCard>
+        )}
 
         {/* (14b) Videos by platform COUNT donut — BRAND variant only. The
             companion to the views donut: how many videos were posted to each
             platform (de-duped). The center reads the combined de-duped total. */}
-        {platformMix && (
+        {showVideosDonut && (
           <ChartCard
             title="Videos by platform"
             subtitle="Posts published per platform"
@@ -220,6 +242,7 @@ export function ContentSection({
             accent="var(--chart-videos)"
             height={280}
             delay={0.12}
+            cardKey="videosByPlatform"
           >
             {videoSlices.length === 0 ? (
               <ChartEmpty
@@ -238,6 +261,7 @@ export function ContentSection({
         )}
 
         {/* (15) View-distribution histogram. */}
+        {showDist && (
         <ChartCard
           title="View distribution"
           subtitle="Posts grouped by view count"
@@ -245,6 +269,7 @@ export function ContentSection({
           accent="var(--chart-videos)"
           height={280}
           delay={0.15}
+          cardKey="viewDistribution"
         >
           {histEmpty ? (
             <ChartEmpty icon={BarChart3} message="No posts to bucket yet" />
@@ -293,7 +318,9 @@ export function ContentSection({
             </ResponsiveContainer>
           )}
         </ChartCard>
+        )}
       </div>
+      )}
     </section>
   );
 }

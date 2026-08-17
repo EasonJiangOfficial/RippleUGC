@@ -28,10 +28,23 @@ import {
 
 interface MemberHeroKpiRowProps {
   hero: MemberHeroKpis;
+  hiddenCards?: ReadonlySet<string> | readonly string[];
+}
+
+const HERO_CARD_KEYS = {
+  Members: "heroMembers",
+  Videos: "heroVideos",
+  Views: "heroViews",
+} as const;
+
+export function heroRowClass(visibleCount: number): string {
+  if (visibleCount <= 1) return "grid grid-cols-1 gap-4";
+  if (visibleCount === 2) return "grid grid-cols-1 gap-4 sm:grid-cols-2";
+  return "grid grid-cols-1 gap-4 sm:grid-cols-3";
 }
 
 interface KpiSpec {
-  label: string;
+  label: keyof typeof HERO_CARD_KEYS;
   value: string;
   delta: KpiDelta;
   icon: ComponentType<{ className?: string }>;
@@ -39,8 +52,11 @@ interface KpiSpec {
   accent: string;
 }
 
-export function MemberHeroKpiRow({ hero }: MemberHeroKpiRowProps) {
-  const cards: KpiSpec[] = [
+export function MemberHeroKpiRow({ hero, hiddenCards }: MemberHeroKpiRowProps) {
+  const hidden = hiddenCards instanceof Set
+    ? hiddenCards
+    : new Set(hiddenCards ?? []);
+  const allCards: KpiSpec[] = [
     {
       label: "Members",
       value: fmtCompact(hero.totalMembers),
@@ -63,9 +79,13 @@ export function MemberHeroKpiRow({ hero }: MemberHeroKpiRowProps) {
       accent: ACCENT.views,
     },
   ];
+  const cards = allCards.filter(
+    (card) => !hidden.has(HERO_CARD_KEYS[card.label]),
+  );
+  if (cards.length === 0) return null;
 
   return (
-    <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+    <div className={heroRowClass(cards.length)}>
       {cards.map((card, i) => {
         const Icon = card.icon;
         const isUp = card.delta.direction === "up";
@@ -82,6 +102,7 @@ export function MemberHeroKpiRow({ hero }: MemberHeroKpiRowProps) {
         return (
           <motion.div
             key={card.label}
+            data-dashboard-card={HERO_CARD_KEYS[card.label]}
             initial={{ opacity: 0, y: 16 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{

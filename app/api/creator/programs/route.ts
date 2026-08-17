@@ -72,6 +72,8 @@ export interface CreatorProgramRow {
   todosAndWeeklyGoalsEnabled: boolean;
   showMemberDashboardRoadmap: boolean;
   showMemberDashboardTodos: boolean;
+  dashboardEnabled: boolean;
+  resourcesEnabled: boolean;
   relation: CreatorProgramRelation;
 }
 
@@ -136,6 +138,8 @@ function toRow(org: OrgRow, relation: CreatorProgramRelation): CreatorProgramRow
     todosAndWeeklyGoalsEnabled: org.todosAndWeeklyGoalsEnabled !== false,
     showMemberDashboardRoadmap: org.showMemberDashboardRoadmap !== false,
     showMemberDashboardTodos: org.showMemberDashboardTodos !== false,
+    dashboardEnabled: !isMemberBlockHidden(org, "dashboard"),
+    resourcesEnabled: !isMemberBlockHidden(org, "resources"),
     relation,
   };
 }

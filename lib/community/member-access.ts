@@ -122,6 +122,11 @@ export interface RequireCommunityMemberOptions {
    * gate is applied to it just like a real member's.
    */
   allowPlatformEditor?: boolean;
+  /**
+   * Team members tab gate. After membership, 404 when the org hid that
+   * member-dashboard surface. Same ordering as `block`.
+   */
+  memberDashboard?: "roadmap" | "todos";
 }
 
 export async function requireCommunityMember(
@@ -169,6 +174,37 @@ export async function requireCommunityMember(
     return NextResponse.json({ error: `${block}_hidden` }, { status: 404 });
   };
 
+  const memberDashboardGate = async (): Promise<NextResponse | null> => {
+    const tab = options?.memberDashboard;
+    if (!tab) return null;
+    const org = await prisma.user.findUnique({
+      where: { id: communityId },
+      select: {
+        showMemberDashboardRoadmap: true,
+        showMemberDashboardTodos: true,
+        roadmapEnabled: true,
+        todosAndWeeklyGoalsEnabled: true,
+      },
+    });
+    if (!org) return null;
+    if (tab === "roadmap") {
+      if (
+        org.showMemberDashboardRoadmap === false ||
+        org.roadmapEnabled === false
+      ) {
+        return NextResponse.json({ error: "roadmap_hidden" }, { status: 404 });
+      }
+      return null;
+    }
+    if (
+      org.showMemberDashboardTodos === false ||
+      org.todosAndWeeklyGoalsEnabled === false
+    ) {
+      return NextResponse.json({ error: "todos_hidden" }, { status: 404 });
+    }
+    return null;
+  };
+
   const membership = await prisma.brandMembership.findUnique({
     where: {
       brandId_creatorId: { brandId: communityId, creatorId: acting.actingUserId },
@@ -176,7 +212,7 @@ export async function requireCommunityMember(
     select: { joinedAt: true },
   });
   if (membership) {
-    const blocked = await blockGate();
+    const blocked = (await blockGate()) ?? (await memberDashboardGate());
     if (blocked) {
       return { memberId: null, joinedAt: null, preview: false, error: blocked };
     }
@@ -225,7 +261,7 @@ export async function requireCommunityMember(
       // Student view is a PREVIEW OF THE MEMBER SURFACE, so it must honour the
       // block gate too — otherwise the one surface built to show a leader what
       // their members see would be the one surface that lies about it.
-      const blocked = await blockGate();
+      const blocked = (await blockGate()) ?? (await memberDashboardGate());
       if (blocked) {
         return { memberId: null, joinedAt: null, preview: false, error: blocked };
       }

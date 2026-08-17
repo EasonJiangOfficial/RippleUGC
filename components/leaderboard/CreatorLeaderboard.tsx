@@ -332,7 +332,7 @@ export function CreatorLeaderboard({
   const showRows = showAllCreatorsView && view === "all";
 
   return (
-    <GlassCard className="p-0 overflow-hidden">
+    <GlassCard className="p-0 overflow-hidden" data-dashboard-card="leaderboard">
       <div className="flex flex-wrap items-center gap-3 border-b border-themed px-5 py-4">
         <span role="img" aria-label="trophy" className="text-base leading-none">
           🏆

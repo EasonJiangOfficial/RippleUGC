@@ -31,6 +31,13 @@ const mocks = vi.hoisted(() => ({
   reorderRoadmapSteps: vi.fn(),
   getMemberRoadmapView: vi.fn(),
   prismaUpdate: vi.fn(),
+  // `refuseHiddenStaffRoadmap` (the staff Roadmap gate main added to every
+  // leader roadmap entry point) reads these two. They are mocked to the
+  // "nothing hidden, no staff seat" shape so the gate RUNS FOR REAL here and
+  // returns null — this file pins SCOPING, and the gate's own behaviour is
+  // covered by lib/org/__tests__/staff-nav-access.test.ts.
+  prismaUserFindUnique: vi.fn(),
+  prismaBrandTeamMemberFindUnique: vi.fn(),
 }));
 
 vi.mock("@/lib/community/auth", () => ({ requireOrgLeader: mocks.requireOrgLeader }));
@@ -46,6 +53,8 @@ vi.mock("@/lib/community/roadmap", () => ({
 vi.mock("@/lib/prisma", () => ({
   prisma: {
     roadmap: { update: mocks.prismaUpdate, updateMany: vi.fn() },
+    user: { findUnique: mocks.prismaUserFindUnique },
+    brandTeamMember: { findUnique: mocks.prismaBrandTeamMemberFindUnique },
   },
 }));
 
@@ -74,6 +83,11 @@ function req(url: string, body?: unknown) {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  // Org row with an EMPTY hiddenNavItems and no staff seat for the viewer, so
+  // refuseHiddenStaffRoadmap resolves to null (nothing hidden) and the scoping
+  // assertions below see the route's real behaviour.
+  mocks.prismaUserFindUnique.mockResolvedValue({ hiddenNavItems: [] });
+  mocks.prismaBrandTeamMemberFindUnique.mockResolvedValue(null);
   mocks.getRoadmapForLeader.mockResolvedValue({
     roadmap: { id: "rm-1", brandId: PLATFORM_ORG, title: "Editor Roadmap" },
     steps: [],
@@ -193,7 +207,12 @@ describe("an admin edit shows up on the editor side (same brandId, both paths)",
 });
 
 describe("the member roadmap route admits an approved editor (opt-in, platform-org only)", () => {
-  it("calls requireCommunityMember with { allowPlatformEditor: true }", async () => {
+  // Both gates travel together after the main merge: `allowPlatformEditor`
+  // admits the editor on the PLATFORM org, and `memberDashboard: "roadmap"`
+  // is the Team-members visibility gate. They are orthogonal — the
+  // allowPlatformEditor branch in requireCommunityMember never runs the
+  // memberDashboard gate — so an approved editor is unaffected by it.
+  it("calls requireCommunityMember with { allowPlatformEditor: true, memberDashboard: 'roadmap' }", async () => {
     mocks.requireCommunityMember.mockResolvedValue({
       memberId: "editor-1",
       joinedAt: new Date("2026-08-01"),
@@ -207,6 +226,7 @@ describe("the member roadmap route admits an approved editor (opt-in, platform-o
     );
     expect(mocks.requireCommunityMember).toHaveBeenCalledWith(PLATFORM_ORG, {
       allowPlatformEditor: true,
+      memberDashboard: "roadmap",
     });
   });
 

@@ -25,7 +25,6 @@ import { Input } from "@/components/ui/Input";
 import { Spinner } from "@/components/ui/Spinner";
 import { CreatorAlertEmailCard } from "@/components/settings/CreatorAlertEmailCard";
 import { VisibilitySettingsCard } from "@/components/settings/VisibilitySettingsCard";
-import { FeaturesSettingsCard } from "@/components/settings/FeaturesSettingsCard";
 import { AudienceVisibilityCard } from "@/components/settings/AudienceVisibilityCard";
 import { MemberStatusSettings } from "@/components/settings/MemberStatusSettings";
 import { TrackerPhaseSettings } from "@/components/settings/TrackerPhaseSettings";
@@ -627,17 +626,6 @@ export function CommunitySettingsSections({ isOwner = true }: { isOwner?: boolea
           NOT in the community route's owner-only field allowlist (leader-wide),
           unlike the BRAND mount — no `disabled` passed. */}
       <VisibilitySettingsCard endpoint="/api/community/settings" />
-
-      {/* ── Features ───────────────────────────────────────────────── */}
-      {/* showOpportunities: the Opportunities master toggle is COMMUNITY-only —
-          only this community surface exposes it; the brand mount omits it.
-          Owner-only: roadmapEnabled/alertsEnabled/opportunitiesEnabled ARE in
-          the community route's owner-only field allowlist. */}
-      <FeaturesSettingsCard
-        endpoint="/api/community/settings"
-        showOpportunities
-        disabled={disabled}
-      />
       </div>
 
       {/* ── What people see (Creators | Members) ─────────────────────── */}

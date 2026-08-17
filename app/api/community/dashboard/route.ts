@@ -24,6 +24,7 @@ import { z } from "zod";
 import { requireCommunityLeader } from "@/lib/community/auth";
 import { prisma } from "@/lib/prisma";
 import { resolveHiddenDashboardCards } from "@/lib/org/member-blocks";
+import { applyStaffDashboardCardHides } from "@/lib/org/staff-role-visibility";
 import type { DashboardWindow } from "@/lib/community/dashboard-types";
 import {
   buildOrgDashboard,
@@ -58,27 +59,28 @@ export async function GET(req: NextRequest) {
     window,
   );
 
-  const org = await prisma.user.findUnique({
-    where: { id: leader.communityId },
-    select: { hiddenMemberBlocks: true },
-  });
-  const hidden = resolveHiddenDashboardCards(org ?? {});
-  const named = [
-    "cadence",
-    "moneyTrend",
-    "engagement",
-    "joins",
-    "trends",
-    "hero",
-    "content",
-    "leaderboard",
-    "ownStats",
-    "course",
-  ] as const;
+  const [org, seat] = await Promise.all([
+    prisma.user.findUnique({
+      where: { id: leader.communityId },
+      select: { hiddenMemberBlocks: true, hiddenNavItems: true },
+    }),
+    prisma.brandTeamMember.findUnique({
+      where: {
+        brandId_userId: {
+          brandId: leader.communityId,
+          userId: leader.userId,
+        },
+      },
+      select: { role: true },
+    }),
+  ]);
+  const hidden = applyStaffDashboardCardHides(
+    resolveHiddenDashboardCards(org ?? {}),
+    org?.hiddenNavItems,
+    leader.userId === leader.communityId ? "OWNER" : seat?.role,
+  );
   return NextResponse.json({
     ...response,
-    hiddenBlocks: [...hidden].filter((key) =>
-      (named as readonly string[]).includes(key),
-    ),
+    hiddenBlocks: [...hidden].sort(),
   });
 }

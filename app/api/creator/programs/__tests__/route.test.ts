@@ -156,6 +156,8 @@ describe("GET /api/creator/programs — memberships (relation: MEMBER)", () => {
         // deep link can disappear with the tab. Neither seeded org hides
         // anything, so it is true — today's behaviour, preserved by default.
         courseEnabled: true,
+        dashboardEnabled: true,
+        resourcesEnabled: true,
         // Org-wide To-Dos + Weekly Goals master toggle (owner, 2026-08-09).
         // Neither seeded org sets the column, and the route FAILS OPEN on an
         // absent value, so both rows report true — which is also the requested
@@ -172,6 +174,8 @@ describe("GET /api/creator/programs — memberships (relation: MEMBER)", () => {
         roadmapEnabled: false,
         opportunitiesEnabled: true,
         courseEnabled: true,
+        dashboardEnabled: true,
+        resourcesEnabled: true,
         todosAndWeeklyGoalsEnabled: true,
         showMemberDashboardRoadmap: true,
         showMemberDashboardTodos: true,

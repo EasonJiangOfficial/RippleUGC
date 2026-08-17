@@ -337,6 +337,8 @@ export default function CommunityDashboardPage() {
     return <DashboardSkeleton />;
   }
 
+  const hidden = new Set(data.hiddenBlocks ?? []);
+
   return (
     <div className="space-y-10">
       {/* Header. The eyebrow sits above PageHeader (which carries
@@ -401,6 +403,7 @@ export default function CommunityDashboardPage() {
         key={`ov-${refreshNonce}`}
         variant="community"
         onPeriodChange={setPeriod}
+        hiddenCards={hidden}
       />
 
       {/* The 16 visuals — lazy recharts bundle. The 30d/90d toggle lives on the
@@ -423,6 +426,7 @@ export default function CommunityDashboardPage() {
         key={`share-${refreshNonce}`}
         endpoint="/api/community/creator-shares"
         period={period}
+        hiddenCards={hidden}
       />
 
       {/* The ONE combined leaderboard (shared with the brand dashboard) —
@@ -434,6 +438,7 @@ export default function CommunityDashboardPage() {
           instead, so a leader could never reach /community/creators/[id] from
           here), and the explicit per-card/row "View as" starts the read-only
           session the removed Members table used to carry. */}
+      {!hidden.has("leaderboard") && (
       <WindowedCreatorLeaderboard
         key={`lb-${refreshNonce}`}
         initialEntries={data.leaderboard}
@@ -443,16 +448,21 @@ export default function CommunityDashboardPage() {
         onSelect={(creatorId) => router.push(`/community/creators/${creatorId}`)}
         onViewAs={viewAs}
       />
+      )}
 
       {/* Roadmap overview — overall completion + who's behind (self-fetches
           /api/community/roadmap/overview; self-hides when no published roadmap).
           Sits by the leaderboard since both are member-management surfaces. */}
-      <CommunityRoadmapOverview key={`rm-${refreshNonce}`} />
+      {!hidden.has("roadmapOverview") && (
+        <CommunityRoadmapOverview key={`rm-${refreshNonce}`} />
+      )}
 
       {/* Editor productivity — per-editor videos edited + avg edit time. Owner +
           managers only (endpoint requireOrgLeader-gated); self-hides when the
           org has no editors. MONEY-FREE (counts + durations only). */}
-      <EditorProductivitySection key={`ep-${refreshNonce}`} />
+      {!hidden.has("editorProductivity") && (
+        <EditorProductivitySection key={`ep-${refreshNonce}`} />
+      )}
 
       {/* Top Videos + Latest Posts — side by side >=lg, stacked on mobile
           (owner 2026-07-17: "the top post and latest post should be two
@@ -461,11 +471,13 @@ export default function CommunityDashboardPage() {
           grid this card's own internal layout (range tabs stacked over sort
           tabs) is already built to fit at half width). Same data, same
           fetchers — visual restructure only. */}
+      {( !hidden.has("topVideos") || !hidden.has("latestPosts") ) && (
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
         {/* Top Videos — interactive (brand parity): owns its
             Day/Week/Month/Custom range tabs, views/recent sort + Prev/Next
             page pagination via /api/community/top-videos; the payload bakes the
             all-time first page. */}
+        {!hidden.has("topVideos") && (
         <BrandTopVideos
           key={`tv-${refreshNonce}`}
           initialVideos={data.content.topVideos}
@@ -480,11 +492,13 @@ export default function CommunityDashboardPage() {
           }
           campaignOptions={campaignOptions}
         />
+        )}
 
         {/* Latest Posts — the members' newest posts (postedAt desc), NOT
             de-duped: IG + TikTok copies are separate rows by design. Shared
             section pointed at /api/community/latest-posts with its own
             Prev/Next page pager over the server cursor. */}
+        {!hidden.has("latestPosts") && (
         <LatestPostsSection
           key={`lp-${refreshNonce}`}
           fetchLatestPosts={fetchLatestPosts}
@@ -494,7 +508,9 @@ export default function CommunityDashboardPage() {
           }
           campaignOptions={campaignOptions}
         />
+        )}
       </div>
+      )}
     </div>
   );
 }

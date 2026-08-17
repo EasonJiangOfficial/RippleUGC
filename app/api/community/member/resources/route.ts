@@ -18,7 +18,9 @@ export async function GET(req: NextRequest) {
     );
   }
 
-  const { error } = await requireCommunityMember(communityId);
+  const { error } = await requireCommunityMember(communityId, {
+    block: "resources",
+  });
   if (error) return error;
 
   const rawFolderId = url.searchParams.get("folderId");

@@ -74,6 +74,28 @@ const TINY_WEBM = Buffer.from(
 );
 
 const SURFACES: Surface[] = [
+  // ═══ Settings → "What people see" (fix/settings-visibility-data-loss) ═══
+  // The REAL AudienceVisibilityCard, loaded vs load-FAILED side by side. The
+  // failed-load column is the state the data-loss bug lived in: Save must be
+  // locked there, because saving the empty pre-load defaults is what wiped
+  // every staff:<role>:* key. Both inner tabs are captured — the Creators tab
+  // is the default, and `action` drives the REAL tab button for the other.
+  {
+    slug: "settings-visibility-creators",
+    path: "/review/harness/settings-visibility-cards",
+    settleMs: 300,
+  },
+  {
+    slug: "settings-visibility-team-members",
+    path: "/review/harness/settings-visibility-cards",
+    settleMs: 300,
+    action: async (page) => {
+      for (const tab of await page.getByTestId("audience-tab-members").all()) {
+        await tab.click();
+      }
+      await page.waitForTimeout(250);
+    },
+  },
   // ═══ Bulk plan: material + the organiser (owner, 2026-08-12) ═══════════
   // *"it should be upload your material … then theres a organzing tool that
   // assigns clips to certain videos … also wheres the auto editing toggle? The

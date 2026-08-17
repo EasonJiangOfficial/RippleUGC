@@ -286,6 +286,62 @@ describe("member page authorization — a verified member is admitted with the v
     expect(tabsProps.at(-1)?.courseEnabled).toBe(true);
   });
 
+  it("?tab=roadmap 404s when the Features Roadmap kill is off", async () => {
+    seedSession("member-1");
+    mocks.prisma.user.findUnique.mockImplementation(
+      (args: { select?: Record<string, unknown> }) => {
+        if (args.select && "brandColors" in args.select) {
+          return Promise.resolve({
+            brandColors: { primary: "#111111", secondary: "#222222" },
+            opportunitiesEnabled: true,
+            hiddenMemberBlocks: [],
+            showMemberCommunityAnalytics: true,
+            showMemberDashboardRoadmap: true,
+            showMemberDashboardTodos: true,
+            roadmapEnabled: false,
+            todosAndWeeklyGoalsEnabled: true,
+          });
+        }
+        return Promise.resolve({ role: "BRAND", orgType: "COMMUNITY" });
+      },
+    );
+    seedMembership(true);
+    await expect(
+      CommunityMemberViewPage({
+        params: Promise.resolve({ communityId: "community-A" }),
+        searchParams: Promise.resolve({ tab: "roadmap" }),
+      }),
+    ).rejects.toThrow(NotFoundError);
+  });
+
+  it("?tab=dashboard 404s when the Dashboard member block is off", async () => {
+    seedSession("member-1");
+    mocks.prisma.user.findUnique.mockImplementation(
+      (args: { select?: Record<string, unknown> }) => {
+        if (args.select && "brandColors" in args.select) {
+          return Promise.resolve({
+            brandColors: { primary: "#111111", secondary: "#222222" },
+            opportunitiesEnabled: true,
+            hiddenMemberBlocks: ["dashboard"],
+            showMemberCommunityAnalytics: true,
+            showMemberDashboardRoadmap: true,
+            showMemberDashboardTodos: true,
+            roadmapEnabled: true,
+            todosAndWeeklyGoalsEnabled: true,
+          });
+        }
+        return Promise.resolve({ role: "BRAND", orgType: "COMMUNITY" });
+      },
+    );
+    seedMembership(true);
+    await expect(
+      CommunityMemberViewPage({
+        params: Promise.resolve({ communityId: "community-A" }),
+        searchParams: Promise.resolve({ tab: "dashboard" }),
+      }),
+    ).rejects.toThrow(NotFoundError);
+  });
+
   it("the block columns ride the SAME post-auth query (no extra round trip)", async () => {
     seedSession("member-1");
     seedOrg({ role: "BRAND", orgType: "COMMUNITY" }, true, ["course"]);

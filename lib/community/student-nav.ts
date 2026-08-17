@@ -48,38 +48,38 @@ export interface StudentNavFlags {
   todosAndWeeklyGoalsEnabled?: boolean;
   showMemberDashboardRoadmap?: boolean;
   showMemberDashboardTodos?: boolean;
+  dashboardEnabled?: boolean;
+  resourcesEnabled?: boolean;
 }
 
 /**
  * The tabs a student actually sees after org flags.
  *
- *  - Dashboard — always. All-blocks-off still leaves this tab.
+ *  - Dashboard — fail OPEN. Hidden when the Dashboard member block is off.
  *  - Course — fail OPEN. Hidden only when the Course member block is off.
  *  - Roadmap — Member dashboard + Features master, both fail OPEN.
  *  - Opportunities — fail OPEN. Hidden only when the Features master is
  *    explicitly false. Missing / null / undefined = shown.
  *  - To-Dos / Weekly Goals — Member dashboard + Features master, fail OPEN.
- *  - Resources — always shown. GET-only on the member surface.
+ *  - Resources — fail OPEN. Hidden when the Resources member block is off.
  */
 export function visibleStudentNavTabs(
   flags: StudentNavFlags = {},
 ): StudentNavTabId[] {
+  const dashboardOn = flags.dashboardEnabled !== false;
   const courseOn = flags.courseEnabled !== false;
   const opportunitiesOn = flags.opportunitiesEnabled !== false;
-  const roadmapOn =
-    flags.roadmapEnabled !== false &&
-    flags.showMemberDashboardRoadmap !== false;
-  const todosOn =
-    flags.todosAndWeeklyGoalsEnabled !== false &&
-    flags.showMemberDashboardTodos !== false;
+  const roadmapOn = flags.roadmapEnabled !== false;
+  const todosOn = flags.todosAndWeeklyGoalsEnabled !== false;
+  const resourcesOn = flags.resourcesEnabled !== false;
 
   return STUDENT_NAV_TAB_IDS.filter((id) => {
-    if (id === "dashboard") return true;
+    if (id === "dashboard") return dashboardOn;
     if (id === "course") return courseOn;
     if (id === "roadmap") return roadmapOn;
     if (id === "opportunities") return opportunitiesOn;
     if (id === "todos" || id === "weekly-goals") return todosOn;
-    if (id === "resources") return true;
+    if (id === "resources") return resourcesOn;
     return false;
   });
 }

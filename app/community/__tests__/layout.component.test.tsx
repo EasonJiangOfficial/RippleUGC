@@ -124,6 +124,27 @@ describe("CommunityLayout — admin act-as gate resilience", () => {
 
   // Community-specific: /community/login renders for anyone (even unauth),
   // unaffected by the act-as gate. Regression for Bugbot #211.
+  it("coach-only staff on /community/team with Team hidden → redirects to dashboard", async () => {
+    pathname = "/community/team";
+    sessionState = authed({
+      role: "CREATOR",
+      isCoachingAccount: true,
+      teamMemberships: [{ orgType: "COMMUNITY", role: "MANAGER" }],
+    });
+    hookState = hook({ status: "not-impersonating" });
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      json: () => Promise.resolve({ hiddenNavItems: ["team"] }),
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    renderLayout();
+    expect(screen.getByText("community-content")).toBeInTheDocument();
+    await vi.waitFor(() =>
+      expect(push).toHaveBeenCalledWith("/community/dashboard"),
+    );
+    vi.unstubAllGlobals();
+  });
+
   it("/community/login is public → renders children even unauthenticated, no redirect", () => {
     pathname = "/community/login";
     sessionState = { status: "unauthenticated", data: null };

@@ -122,15 +122,20 @@ export function MemberTrendsSection({
   const membersEmpty =
     allZero(membersData.map((p) => p.joined)) &&
     allZero(membersData.map((p) => p.cumulative));
+  const showViewsTrend = !hidden.has("viewsTrend");
   const showCadence = !hidden.has("cadence");
   const showJoins = Boolean(newMembers) && !hidden.has("joins");
   const pairCount = Number(showCadence) + Number(showJoins);
+  if (!showViewsTrend && pairCount === 0) {
+    return null;
+  }
 
   return (
     <section className="space-y-5">
       <SectionHeading eyebrow="Trends" title={title} action={windowControl} />
 
       {/* (1) Views over time, stacked by platform — full-width lead chart. */}
+      {showViewsTrend && (
       <ChartCard
         title="Views by platform"
         subtitle={`Daily views, stacked by platform · ${span}`}
@@ -138,6 +143,7 @@ export function MemberTrendsSection({
         accent="var(--chart-views)"
         height={300}
         delay={0.05}
+        cardKey="viewsTrend"
       >
         {viewsEmpty ? (
           <ChartEmpty
@@ -234,6 +240,7 @@ export function MemberTrendsSection({
           </ResponsiveContainer>
         )}
       </ChartCard>
+      )}
 
       {pairCount > 0 && (
       <div
@@ -249,6 +256,7 @@ export function MemberTrendsSection({
           accent="var(--chart-videos)"
           height={220}
           delay={0.1}
+          cardKey="cadence"
         >
           {cadenceEmpty ? (
             <ChartEmpty icon={CalendarDays} message="No posts in this window" />
@@ -307,6 +315,7 @@ export function MemberTrendsSection({
           accent="var(--chart-members)"
           height={220}
           delay={0.15}
+          cardKey="joins"
         >
           {membersEmpty ? (
             <ChartEmpty icon={UserPlus} message="No new members in this window" />

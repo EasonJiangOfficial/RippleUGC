@@ -52,7 +52,7 @@ export function CommunityRoadmapOverview() {
   if (!loaded || !overview) return null; // no published roadmap → render nothing
 
   return (
-    <Card className="p-5">
+    <Card className="p-5" data-dashboard-card="roadmapOverview">
       <div className="mb-4 flex items-center justify-between gap-3 border-b border-[var(--hairline)] pb-4">
         <div className="flex items-center gap-3">
           <MapIcon className="h-5 w-5 text-[var(--color-primary)]" />
