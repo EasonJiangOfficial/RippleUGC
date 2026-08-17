@@ -67,19 +67,19 @@ const FIND_COMMANDS: readonly AgentCommand[] = [
   {
     id: "top-videos",
     label: "Top videos",
-    description: "Best performers in your niche, with the numbers.",
+    description: "Best performers, with the numbers.",
     sentence: `Find the top 10 viral videos ${SCOPE} from ${TIME}`,
   },
   {
     id: "creator-watch",
     label: "What a creator is doing",
-    description: "Their recent hits and what they have in common.",
+    description: "Their hits, and the pattern in them.",
     sentence: `Which creators are winning ${SCOPE} ${TIME}, and what do their recent hits have in common?`,
   },
   {
     id: "formats",
     label: "Formats that are working",
-    description: "Which formats are landing right now.",
+    description: "What is landing right now.",
     sentence: `Which formats are working ${SCOPE} ${TIME}?`,
   },
   {
@@ -100,26 +100,26 @@ const MAKE_COMMANDS: readonly AgentCommand[] = [
   {
     id: "script-ideas",
     label: "Script ideas",
-    description: "Fresh angles built on what is working now.",
+    description: "Fresh angles from what works now.",
     sentence: `Give me script ideas ${SCOPE}, built on what is working ${TIME}`,
   },
   {
     id: "adapt-script",
     label: "Adapt a script",
-    description: "A format that worked elsewhere, rewritten for you.",
+    description: "A winning format, rewritten for you.",
     pro: true,
     sentence: `Take a format that is working ${SCOPE} and adapt it into a beat by beat script for my niche`,
   },
   {
     id: "write-hooks",
     label: "Write hooks",
-    description: "Opening lines in the style of what performs.",
+    description: "Openers in the style that performs.",
     sentence: `Write hooks ${SCOPE} in the style of the hooks performing ${TIME}`,
   },
   {
     id: "why-worked",
     label: "Why did this work",
-    description: "What made a video land, beat by beat.",
+    description: "What made a video land.",
     sentence: `Break down beat by beat why the top videos ${SCOPE} ${TIME} worked`,
   },
 ];
@@ -134,7 +134,7 @@ const DO_COMMANDS: readonly AgentCommand[] = [
   {
     id: "fill-week",
     label: "Fill my week",
-    description: "Find videos and add them as planner rows.",
+    description: "Videos, added as planner rows.",
     pro: true,
     sentence: `Find viral videos ${SCOPE} from ${TIME} and add them to my planner as rows`,
   },
@@ -247,10 +247,10 @@ export function AgentCommandMenu({ access, onUseTemplate }: AgentCommandMenuProp
           // Opens UPWARD: the composer is docked at the bottom of the panel.
           // Width is capped against the viewport so it never overflows at
           // 390px, and the list scrolls rather than growing past the screen.
-          className="absolute bottom-full left-0 z-30 mb-2 max-h-[60vh] w-[min(21rem,calc(100vw-2rem))] overflow-y-auto rounded-xl border border-themed surface-card p-1.5 shadow-lg"
+          className="absolute bottom-full left-0 z-30 mb-2 max-h-[75vh] w-[min(26rem,calc(100vw-2rem))] overflow-y-auto rounded-xl border border-themed surface-card p-1.5 shadow-lg"
         >
           {GROUPS.map((group) => (
-            <div key={group.verb} className="px-1 py-1">
+            <div key={group.verb} className="px-1 py-0.5">
               <p className="flex items-center gap-1.5 px-1.5 py-1 font-mono text-micro uppercase text-themed-dim">
                 <span aria-hidden>{group.icon}</span>
                 {group.verb}
@@ -276,8 +276,8 @@ export function AgentCommandMenu({ access, onUseTemplate }: AgentCommandMenuProp
                     }}
                     className={
                       disabled
-                        ? "flex w-full cursor-not-allowed items-baseline gap-2 rounded-lg px-1.5 py-1.5 text-left opacity-60"
-                        : "flex w-full items-baseline gap-2 rounded-lg px-1.5 py-1.5 text-left transition-colors hover:bg-themed-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color-mix(in_srgb,var(--color-primary)_60%,transparent)]"
+                        ? "flex w-full cursor-not-allowed items-baseline gap-2 rounded-lg px-1.5 py-1 text-left opacity-60"
+                        : "flex w-full items-baseline gap-2 rounded-lg px-1.5 py-1 text-left transition-colors hover:bg-themed-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color-mix(in_srgb,var(--color-primary)_60%,transparent)]"
                     }
                   >
                     {disabled && (
@@ -299,9 +299,8 @@ export function AgentCommandMenu({ access, onUseTemplate }: AgentCommandMenuProp
           ))}
           {/* Says the confirm step OUT LOUD, before the click. A creator who
               thinks "Fill my week" writes rows immediately will not press it. */}
-          <p className="border-t border-themed px-2.5 py-2 text-xs leading-relaxed text-themed-dim">
-            Commands fill the box so you can edit them. The agent never writes
-            to your planner on its own.
+          <p className="border-t border-themed px-2.5 py-2 text-xs text-themed-dim">
+            Commands fill the box. The agent never plans on its own.
           </p>
         </div>
       )}
