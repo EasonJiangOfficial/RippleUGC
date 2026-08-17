@@ -20,7 +20,7 @@ import {
 } from "./ask-shared";
 import { AskProposalCard } from "./AskProposalCard";
 import { RippleMark } from "@/components/agent/RippleMark";
-import { AgentTemplatePicker } from "@/components/agent/AgentTemplatePicker";
+import { AgentCommandMenu } from "@/components/agent/AgentCommandMenu";
 import { PlanRefusalNotice } from "@/components/plan/PlanRefusalNotice";
 import type { RippleAgentAccess } from "@/lib/agent/ripple-agent-route";
 import type { AskCitation } from "@/lib/inspiration/ask";
@@ -46,18 +46,10 @@ export interface AskPanelFullPageProps {
    *  copies. */
   suggestions: string[];
   /**
-   * The creator's REAL campaign and niche names, fetched once by AskPanel for
-   * the suggestion chips and reused here for the template picker's scope dial.
-   * Passed down rather than re-fetched, for the same reason the chips are:
-   * one fetcher, one fallback moment, no chance of the two rows disagreeing.
-   */
-  templateCampaigns: readonly { name: string }[];
-  templateNiches: readonly { name: string }[];
-  /**
-   * `campaignId -> name`, for the confirm card's blast-radius header. Same
-   * fetch-once-pass-down rule as `templateCampaigns` above: the card must NAME
-   * the campaign before the click, and the proposal blob carries only its id.
-   * Optional so the two review harnesses render unchanged.
+   * `campaignId -> name`, for the confirm card's blast-radius header. Fetched
+   * once by AskPanel and passed down, like `suggestions` above: the card must
+   * NAME the campaign before the click, and the proposal blob carries only its
+   * id. Optional so the two review harnesses render unchanged.
    */
   campaignNames?: Readonly<Record<string, string>>;
   /**
@@ -136,52 +128,6 @@ function RippleAgentTierMark({ access }: { access: RippleAgentAccess }) {
 }
 
 /**
- * What this agent can do, in three lines, in the empty state.
- *
- * The pills are the main answer to "the user should know what the agent is
- * capable of" (owner). This is the quiet second answer, and it exists because
- * the two PATHS are otherwise invisible: a creator has no way to guess that
- * "how do I connect TikTok?" comes back in a second while "what is working in
- * my niche?" takes minutes, and that difference is the whole architecture.
- *
- * The third line changes by tier rather than disappearing, so a LITE creator
- * reads what the fuller agent adds instead of never learning it exists.
- */
-function RippleAgentCapabilities({ access }: { access: RippleAgentAccess }) {
-  const lines =
-    access === "full"
-      ? [
-          "How Ripple works, answered right away.",
-          "What is working in your niches, with real cited videos and their scripts.",
-          "Batch requests, like finding this week's viral videos for a campaign.",
-        ]
-      : access === "limited"
-        ? [
-            "How Ripple works, answered right away.",
-            "What is working in your niches, with real cited videos.",
-            "Video scripts and batch requests are on Pro and Max.",
-          ]
-        : [
-            "How Ripple works, answered right away.",
-            "Setup, billing, scheduling, and troubleshooting.",
-            "Niche research with cited videos starts on Lite.",
-          ];
-  return (
-    <ul className="mt-4 space-y-1.5 text-left text-xs leading-relaxed text-themed-muted">
-      {lines.map((line) => (
-        <li key={line} className="flex items-start gap-2">
-          <span
-            aria-hidden="true"
-            className="mt-[6px] h-[5px] w-[5px] shrink-0 bg-[color-mix(in_srgb,var(--color-primary)_55%,transparent)]"
-          />
-          <span>{line}</span>
-        </li>
-      ))}
-    </ul>
-  );
-}
-
-/**
  * The way out of a tier limit. `null` for the full agent — a creator who is
  * not being refused anything must not be sold to.
  */
@@ -242,8 +188,6 @@ export function AskPanelFullPage({
   pendingCitations,
   input,
   suggestions,
-  templateCampaigns,
-  templateNiches,
   campaignNames,
   access,
   busy,
@@ -523,44 +467,32 @@ export function AskPanelFullPage({
                 // decorative icon over one sentence. It collapses on its own
                 // once a conversation starts: `hasConversation` flips and the
                 // whole block is replaced by the thread.
-                <div className="mx-auto flex w-full max-w-2xl flex-col items-center px-4 py-8 text-center">
-                  <RippleMark className="mb-3 h-10 w-10" />
-                  <h2 className="text-xl font-semibold text-themed">
-                    Ask the{" "}
-                    <span className="font-display italic font-normal text-[1.08em]">
-                      Ripple
-                    </span>{" "}
-                    agent
-                  </h2>
-                  <p className="mt-1.5 max-w-lg text-sm text-themed-muted">
-                    Product questions come back straight away. Research goes and
-                    reads your niches first.
-                  </p>
-                  <RippleAgentCapabilities access={access} />
-
-                  {/* The way out of a tier limit, directly above the greyed
-                      commands it explains rather than docked away from them. */}
-                  <div className="mt-4 w-full text-left">
-                    <RippleAgentUpgradeNotice access={access} />
-                  </div>
-
-                  <div className="mt-1 w-full">
-                    <AgentTemplatePicker
-                      access={access}
-                      campaigns={templateCampaigns}
-                      niches={templateNiches}
-                      onUseTemplate={(sentence) => {
-                        onInputChange(sentence);
-                        composerRef.current?.focus();
-                      }}
-                    />
+                <div className="mx-auto flex w-full max-w-3xl flex-col px-4 py-8">
+                  {/* ⚠️ A TITLE, AND THEN THE PILLS. Nothing else.
+                      This block used to carry a subtitle, three capability
+                      bullets and a sixteen-card command grid, and it filled a
+                      1440x900 viewport before the creator had typed anything
+                      (owner, 2026-08-17). The commands moved into the menu next
+                      to the composer (components/agent/AgentCommandMenu.tsx),
+                      which is where a creator looks for them anyway; the
+                      capability lines went with them, because a menu you can
+                      open IS the list of what the agent does. */}
+                  <div className="flex flex-col items-center text-center">
+                    <RippleMark className="mb-3 h-10 w-10" />
+                    <h2 className="text-xl font-semibold text-themed">
+                      Ask the{" "}
+                      <span className="font-display italic font-normal text-[1.08em]">
+                        Ripple
+                      </span>{" "}
+                      agent
+                    </h2>
                   </div>
 
                   {/* The contextual ask chips (campaign / niche / general).
-                      They live UNDER the picker rather than in the dock: the
-                      picker teaches the shape of a request, these are the
-                      one-tap version of it for this particular creator. */}
-                  <div className="mt-3 flex flex-wrap justify-center gap-2">
+                      LEFT-ALIGNED and wrapping: centred, they stacked one per
+                      row and read as a menu of four sentences rather than a
+                      row of chips. */}
+                  <div className="mt-6 flex flex-wrap justify-start gap-2">
                     {suggestions.map((s) => (
                       <AskSuggestionChip key={s} question={s} onSelect={onSubmit} />
                     ))}
@@ -631,18 +563,11 @@ export function AskPanelFullPage({
             {/* Docked composer */}
             <div className="shrink-0 border-t border-themed px-4 py-4">
               <div className="mx-auto w-full max-w-3xl">
-                {/* ⚠️ THE DOCK IS THE COMPOSER, AND ALMOST NOTHING ELSE.
-                    The chips row and the upgrade notice used to live here too,
-                    and together they ate roughly half of a 1440x900 viewport:
-                    measured on the empty state, the command picker was clipped
-                    to its first row and the LIMITED variant showed only the top
-                    edge of one box. The picker is the thing that teaches what
-                    the agent does, so it gets the room. Both moved INTO the
-                    empty state, which scrolls; the notice stays docked only
-                    once a conversation has started and the empty state is gone.
-                    Never rendered for the full agent: a creator who is not
+                {/* The way out of a tier limit, docked in BOTH states now that
+                    the empty state no longer carries a copy of it. One line,
+                    and never rendered for the full agent: a creator who is not
                     being refused anything must not be sold to. */}
-                {hasConversation && <RippleAgentUpgradeNotice access={access} />}
+                <RippleAgentUpgradeNotice access={access} />
 
                 <form
                   onSubmit={(e) => {
@@ -651,6 +576,15 @@ export function AskPanelFullPage({
                   }}
                   className="flex items-end gap-2 rounded-2xl border border-themed surface-secondary px-3 py-2.5 transition-shadow focus-within:ring-2 focus-within:ring-[color-mix(in_srgb,var(--color-primary)_50%,transparent)]"
                 >
+                  {/* The commands, one icon wide. See AgentCommandMenu for why
+                      this replaced the sixteen-card grid. */}
+                  <AgentCommandMenu
+                    access={access}
+                    onUseTemplate={(sentence) => {
+                      onInputChange(sentence);
+                      composerRef.current?.focus();
+                    }}
+                  />
                   <label htmlFor="ask-input-fullpage" className="sr-only">
                     Ask a question about UGC trends
                   </label>

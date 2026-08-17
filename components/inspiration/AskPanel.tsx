@@ -1310,8 +1310,6 @@ export function AskPanel({
         pendingCitations={pendingCitations}
         input={input}
         suggestions={suggestions}
-        templateCampaigns={suggestionCampaigns}
-        templateNiches={suggestionNiches}
         campaignNames={campaignNames}
         access={access}
         busy={busy}
