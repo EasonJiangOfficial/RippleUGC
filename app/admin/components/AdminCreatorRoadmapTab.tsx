@@ -1236,12 +1236,17 @@ function StepMaterial({
                 ))}
               </ul>
             )}
-            <div className="flex flex-wrap items-center gap-2">
+            {/* STACKED below `sm`. Three controls sharing one row at 390px
+                shrank both inputs to about sixty pixels, which truncated even
+                the PLACEHOLDERS ("What it", "http…") — caught in the 390px
+                capture. `flex-wrap` did not save it: `flex-1` shrinks before
+                it wraps. */}
+            <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
               <input
                 data-testid={`creator-roadmap-${id}-link-label`}
                 aria-label="Link title"
                 placeholder="What it is"
-                className={`${INPUT} min-w-0 flex-1`}
+                className={`${INPUT} min-w-0 sm:flex-1`}
                 maxLength={120}
                 value={linkLabel}
                 onChange={(e) => setLinkLabel(e.target.value)}
@@ -1250,14 +1255,14 @@ function StepMaterial({
                 data-testid={`creator-roadmap-${id}-link-url`}
                 aria-label="Link address"
                 placeholder="https://"
-                className={`${INPUT} min-w-0 flex-[2]`}
+                className={`${INPUT} min-w-0 sm:flex-[2]`}
                 maxLength={2048}
                 value={linkUrl}
                 onChange={(e) => setLinkUrl(e.target.value)}
               />
               <button
                 type="button"
-                className={BTN_SECONDARY}
+                className={`${BTN_SECONDARY} shrink-0 justify-center`}
                 disabled={busy || linkLabel.trim() === "" || linkUrl.trim() === ""}
                 onClick={() => void addLink()}
               >

@@ -2358,6 +2358,35 @@ const SURFACES: Surface[] = [
     path: "/review/harness/campaign-deactivate-top",
     settleMs: 400,
   },
+
+  // ── Admin → Creator Roadmap: material attached ON the step ────────────────
+  // Owner 2026-08-16: *"for attaching media to roadmap items I should be able
+  // to just upload vids, pdfs, links, etc."*. The three states worth looking
+  // at are the one an admin starts from, the one they stare at while a big
+  // file moves, and the one they end up with.
+  {
+    slug: "roadmap-material-empty",
+    path: "/review/harness/creator-roadmap-material?case=empty",
+    settleMs: 900,
+  },
+  {
+    // The progress pill and its cancel, over a transport stalled at 45%.
+    slug: "roadmap-material-uploading",
+    path: "/review/harness/creator-roadmap-material?case=uploading",
+    settleMs: 1400,
+  },
+  {
+    slug: "roadmap-material-full",
+    path: "/review/harness/creator-roadmap-material?case=full",
+    settleMs: 900,
+  },
+  // ...and what a CREATOR gets for that step. Attaching media only the admin
+  // can see is not the feature.
+  {
+    slug: "roadmap-material-creator-side",
+    path: "/review/harness/creator-roadmap-home?state=material",
+    settleMs: 600,
+  },
 ];
 
 /**
