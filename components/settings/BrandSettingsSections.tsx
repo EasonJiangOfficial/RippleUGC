@@ -420,7 +420,7 @@ export function BrandSettingsSections({ isOwner = true }: { isOwner?: boolean })
       {/* ── Program Details ────────────────────────────────────────── */}
       <Card className="p-4">
         <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
-          <Building2 className="h-5 w-5 text-blue-500 dark:text-blue-400" />
+          <Building2 className="h-5 w-5 text-[var(--link)]" />
           <h2 className="text-base font-semibold text-themed">Program Details</h2>
           {disabled && <OwnerOnlyBadge className="ml-auto" />}
         </div>
@@ -502,7 +502,7 @@ export function BrandSettingsSections({ isOwner = true }: { isOwner?: boolean })
                   )}
                 </div>
                 <div className="absolute inset-0 rounded-xl bg-black/50 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
-                  <Upload className="h-5 w-5 text-white" />
+                  <Upload className="h-5 w-5 text-[var(--accent-fill-label)]" />
                 </div>
               </label>
               <div className="flex-1">
@@ -522,7 +522,7 @@ export function BrandSettingsSections({ isOwner = true }: { isOwner?: boolean })
                     type="button"
                     onClick={handleLogoDelete}
                     disabled={disabled}
-                    className="mt-2 text-xs text-red-500 hover:text-red-400 disabled:opacity-50 disabled:hover:text-red-500 disabled:cursor-not-allowed"
+                    className="mt-2 text-xs text-[var(--color-danger)] hover:text-[var(--color-danger)] disabled:opacity-50 disabled:hover:text-[var(--color-danger)] disabled:cursor-not-allowed"
                   >
                     Remove logo
                   </button>
@@ -571,7 +571,7 @@ export function BrandSettingsSections({ isOwner = true }: { isOwner?: boolean })
               return (
                 <p
                   className={`mt-1 text-xs ${
-                    overLimit ? "text-red-500" : "text-themed-dim"
+                    overLimit ? "text-[var(--color-danger)]" : "text-themed-dim"
                   }`}
                 >
                   {tagCount}/5 hashtags · used on every creator post in this program
@@ -619,7 +619,7 @@ export function BrandSettingsSections({ isOwner = true }: { isOwner?: boolean })
       {/* ── Brand Colors ───────────────────────────────────────────── */}
       <Card className="p-4">
         <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
-          <Palette className="h-5 w-5 text-blue-500 dark:text-blue-400" />
+          <Palette className="h-5 w-5 text-[var(--link)]" />
           <h2 className="text-base font-semibold text-themed">Brand Colors</h2>
           {disabled && <OwnerOnlyBadge className="ml-auto" />}
         </div>
@@ -850,10 +850,10 @@ export function BrandSettingsSections({ isOwner = true }: { isOwner?: boolean })
       </div>
 
       {/* ── Danger Zone ────────────────────────────────────────────── */}
-      <Card className="p-4 border-red-500/20">
+      <Card className="p-4 border-[color-mix(in_srgb,var(--color-danger)_20%,transparent)]">
         <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
-          <Shield className="h-5 w-5 text-red-500 dark:text-red-400" />
-          <h2 className="text-base font-semibold text-red-500 dark:text-red-300/90">
+          <Shield className="h-5 w-5 text-[var(--color-danger)] dark:text-[var(--color-danger)]" />
+          <h2 className="text-base font-semibold text-[var(--color-danger)] dark:text-red-300/90">
             Danger Zone
           </h2>
           {disabled && <OwnerOnlyBadge className="ml-auto" />}

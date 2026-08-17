@@ -131,7 +131,7 @@ export default function PortfolioDetail({
             title={
               busy ? "Wait for the current generation to finish" : undefined
             }
-            className="flex items-center gap-1.5 rounded-lg bg-blue-700 px-3 py-1.5 text-sm font-semibold text-white hover:bg-blue-600 disabled:opacity-50"
+            className="flex items-center gap-1.5 rounded-lg bg-[var(--accent-fill)] px-3 py-1.5 text-sm font-semibold text-[var(--danger-fill-label)] hover:bg-[var(--color-primary-hover)] disabled:opacity-50"
           >
             <Pencil className="h-4 w-4" /> Edit full settings
           </button>
@@ -180,14 +180,14 @@ export default function PortfolioDetail({
             href={data.liveUrl}
             target="_blank"
             rel="noopener noreferrer"
-            className="mt-4 inline-flex items-center gap-1.5 text-sm font-medium text-blue-500 hover:underline"
+            className="mt-4 inline-flex items-center gap-1.5 text-sm font-medium text-[var(--link)] hover:underline"
           >
             <ExternalLink className="h-4 w-4" />
             {data.liveUrl}
           </a>
         )}
         {data.generationError && (
-          <p className="mt-3 break-words rounded bg-red-500/10 px-2 py-1.5 text-xs text-red-500">
+          <p className="mt-3 break-words rounded bg-[color-mix(in_srgb,var(--color-danger)_10%,transparent)] px-2 py-1.5 text-xs text-[var(--color-danger)]">
             {data.generationError.slice(0, 600)}
           </p>
         )}
@@ -204,7 +204,7 @@ export default function PortfolioDetail({
       {/* Live Claude Code build log */}
       <div className="rounded-xl border border-themed bg-[var(--surface)] p-6">
         <h3 className="mb-3 flex items-center gap-2 text-sm font-medium uppercase tracking-wide text-themed-muted">
-          <Sparkles className="h-4 w-4 text-blue-500" />
+          <Sparkles className="h-4 w-4 text-[var(--link)]" />
           Claude Code: live build log
         </h3>
         <LiveLogStream
@@ -218,7 +218,7 @@ export default function PortfolioDetail({
       {/* Admin regenerate — unlimited */}
       <div className="rounded-xl border border-themed bg-[var(--surface)] p-6">
         <h3 className="flex items-center gap-2 text-sm font-medium text-themed">
-          <Sparkles className="h-4 w-4 text-blue-500" />
+          <Sparkles className="h-4 w-4 text-[var(--link)]" />
           Edit &amp; regenerate (admin, unlimited)
         </h3>
         <p className="mt-1 text-xs text-themed-dim">
@@ -243,7 +243,7 @@ export default function PortfolioDetail({
               data.status === "GENERATING" ||
               data.status === "PENDING"
             }
-            className="flex items-center gap-1.5 rounded-lg bg-blue-700 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-600 disabled:opacity-50"
+            className="flex items-center gap-1.5 rounded-lg bg-[var(--accent-fill)] px-4 py-2 text-sm font-semibold text-[var(--danger-fill-label)] hover:bg-[var(--color-primary-hover)] disabled:opacity-50"
           >
             {regenerating ? (
               <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={16} />
@@ -257,7 +257,7 @@ export default function PortfolioDetail({
           )}
         </div>
         {(data.status === "GENERATING" || data.status === "PENDING") && (
-          <p className="mt-2 text-xs text-amber-500">
+          <p className="mt-2 text-xs text-[var(--color-warning)]">
             A generation is already in progress.
           </p>
         )}
@@ -390,7 +390,7 @@ function OwnerCard({
   return (
     <div className="rounded-xl border border-themed bg-[var(--surface)] p-6">
       <h3 className="flex items-center gap-2 text-sm font-medium text-themed">
-        <UserRound className="h-4 w-4 text-blue-500" />
+        <UserRound className="h-4 w-4 text-[var(--link)]" />
         Account owner
       </h3>
       <p className="mt-1 text-xs text-themed-dim">
@@ -410,7 +410,7 @@ function OwnerCard({
                 <p className="text-xs text-themed-muted">{owner.email}</p>
               )}
               {emailMismatch && (
-                <p className="mt-1 text-xs text-amber-500">
+                <p className="mt-1 text-xs text-[var(--color-warning)]">
                   Note: linked account email differs from the portfolio email (
                   {portfolioEmail}).
                 </p>
@@ -455,7 +455,7 @@ function OwnerCard({
           type="button"
           onClick={link}
           disabled={busy !== null || email.trim().length === 0}
-          className="flex items-center gap-1.5 rounded-lg bg-blue-700 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-600 disabled:opacity-50"
+          className="flex items-center gap-1.5 rounded-lg bg-[var(--accent-fill)] px-4 py-2 text-sm font-semibold text-[var(--danger-fill-label)] hover:bg-[var(--color-primary-hover)] disabled:opacity-50"
         >
           {busy === "link" ? (
             <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={16} />
@@ -469,7 +469,7 @@ function OwnerCard({
       {msg && (
         <p
           className={`mt-2 text-sm ${
-            msg.kind === "ok" ? "text-emerald-500" : "text-red-500"
+            msg.kind === "ok" ? "text-[var(--color-success)]" : "text-[var(--color-danger)]"
           }`}
         >
           {msg.text}
@@ -519,17 +519,17 @@ function JobHistoryRow({
         <p className="mt-1.5 text-xs text-themed-muted">“{job.feedback}”</p>
       )}
       {isFailed && job.errorPhase && (
-        <p className="mt-1.5 inline-block rounded bg-red-500/15 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-red-400">
+        <p className="mt-1.5 inline-block rounded bg-[color-mix(in_srgb,var(--color-danger)_15%,transparent)] px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-[var(--color-danger)]">
           phase: {job.errorPhase}
         </p>
       )}
       {job.errorMessage && (
-        <p className="mt-1.5 break-words rounded bg-red-500/10 px-2 py-1 text-xs text-red-500">
+        <p className="mt-1.5 break-words rounded bg-[color-mix(in_srgb,var(--color-danger)_10%,transparent)] px-2 py-1 text-xs text-[var(--color-danger)]">
           {job.errorMessage}
         </p>
       )}
       {isFailed && ctx && (
-        <div className="mt-2 space-y-2 rounded-lg border border-red-500/30 bg-red-500/5 p-2 text-[11px] text-themed-muted">
+        <div className="mt-2 space-y-2 rounded-lg border border-[color-mix(in_srgb,var(--color-danger)_30%,transparent)] bg-[var(--danger-fill)]/5 p-2 text-[11px] text-themed-muted">
           <div className="flex flex-wrap gap-x-4 gap-y-1">
             {typeof ctx.exitCode === "number" && (
               <span>
@@ -597,7 +597,7 @@ function JobHistoryRow({
         <button
           type="button"
           onClick={() => setShowLogs((s) => !s)}
-          className="text-[11px] font-medium text-blue-500 hover:underline"
+          className="text-[11px] font-medium text-[var(--link)] hover:underline"
         >
           {showLogs ? "Hide logs" : "Show this job's logs"}
         </button>

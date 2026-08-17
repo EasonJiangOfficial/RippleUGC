@@ -149,7 +149,7 @@ export function YouTubePostSettings({
       {showTitle && (
         <div>
           <label className="block text-sm font-medium text-themed mb-1">
-            Title <span className="text-red-400">*</span>
+            Title <span className="text-[var(--color-danger)]">*</span>
           </label>
           <input
             type="text"
@@ -170,7 +170,7 @@ export function YouTubePostSettings({
             </span>
             <span
               className={`text-xs ${
-                titleTooLong ? "text-red-400" : "text-themed-dim"
+                titleTooLong ? "text-[var(--color-danger)]" : "text-themed-dim"
               }`}
             >
               {title.length}/{TITLE_MAX_LEN}
@@ -229,7 +229,7 @@ export function YouTubePostSettings({
       {/* Made for kids (COPPA) — required choice, no default */}
       <div>
         <div className="text-sm font-medium text-themed mb-1">
-          Is this video made for kids? <span className="text-red-400">*</span>
+          Is this video made for kids? <span className="text-[var(--color-danger)]">*</span>
         </div>
         <p className="text-xs text-themed-dim mb-2">
           Required by law (COPPA). Regardless of your location, you must
@@ -262,7 +262,7 @@ export function YouTubePostSettings({
           </label>
         </div>
         {settings.madeForKids === null && (
-          <p className="text-xs text-amber-400 bg-amber-500/5 border border-amber-500/40 rounded-lg p-2 mt-2">
+          <p className="text-xs text-[var(--color-warning)] bg-[color-mix(in_srgb,var(--color-warning)_8%,transparent)]0/5 border border-[color-mix(in_srgb,var(--color-warning)_40%,transparent)] rounded-lg p-2 mt-2">
             You must pick whether this video is made for kids before posting.
           </p>
         )}

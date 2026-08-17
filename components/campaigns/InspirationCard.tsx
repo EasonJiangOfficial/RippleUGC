@@ -165,7 +165,7 @@ export function InspirationCard({
 
   const PlatformIcon =
     platform === "INSTAGRAM" ? (
-      <Instagram className="w-3.5 h-3.5 text-blue-400" />
+      <Instagram className="w-3.5 h-3.5 text-[var(--link)]" />
     ) : (
       <TikTokIcon className="w-3 h-3 text-themed-muted" />
     );
@@ -207,7 +207,7 @@ export function InspirationCard({
             target="_blank"
             rel="noopener noreferrer"
             onClick={(e) => e.stopPropagation()}
-            className="shrink-0 w-16 h-28 rounded-lg overflow-hidden bg-black/10 dark:bg-white/5 relative"
+            className="shrink-0 w-16 h-28 rounded-lg overflow-hidden bg-black/10 dark:bg-black/5 dark:bg-white/5 relative"
           >
             {thumbnailUrl ? (
               <img
@@ -217,10 +217,10 @@ export function InspirationCard({
               />
             ) : (
               <div className="w-full h-full flex items-center justify-center surface-secondary border border-themed">
-                <Eye className="w-5 h-5 text-blue-500/70" />
+                <Eye className="w-5 h-5 text-[var(--link)]/70" />
               </div>
             )}
-            <div className="absolute inset-0 flex items-center justify-center bg-black/20 opacity-0 group-hover:opacity-100 transition-opacity">
+            <div className="absolute inset-0 flex items-center justify-center bg-black/20 dark:bg-black/10 dark:bg-white/10 opacity-0 group-hover:opacity-100 transition-opacity">
               <div className="w-8 h-8 rounded-full bg-white/90 flex items-center justify-center shadow-lg">
                 <Play
                   className="w-4 h-4 text-gray-900 ml-0.5"
@@ -306,7 +306,7 @@ export function InspirationCard({
                 <button
                   type="button"
                   onClick={() => setDetailOpen(false)}
-                  className="p-2 rounded-lg surface-secondary text-themed-muted hover:text-themed hover:bg-black/10 dark:hover:bg-white/10 transition-colors"
+                  className="p-2 rounded-lg surface-secondary text-themed-muted hover:text-themed hover:bg-black/10 dark:hover:bg-black/10 dark:bg-white/10 transition-colors"
                 >
                   <X className="w-5 h-5" />
                 </button>
@@ -319,7 +319,7 @@ export function InspirationCard({
                   href={postUrl}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="block relative w-full aspect-[9/16] max-h-[400px] rounded-xl overflow-hidden bg-black/10 dark:bg-white/5 group/thumb"
+                  className="block relative w-full aspect-[9/16] max-h-[400px] rounded-xl overflow-hidden bg-black/10 dark:bg-black/5 dark:bg-white/5 group/thumb"
                 >
                   {thumbnailUrl ? (
                     <img
@@ -329,7 +329,7 @@ export function InspirationCard({
                     />
                   ) : (
                     <div className="w-full h-full flex items-center justify-center">
-                      <Eye className="w-10 h-10 text-blue-500/50" />
+                      <Eye className="w-10 h-10 text-[var(--link)]/50" />
                     </div>
                   )}
                   <div className="absolute inset-0 flex items-center justify-center bg-black/30 opacity-0 group-hover/thumb:opacity-100 transition-opacity">
@@ -340,7 +340,7 @@ export function InspirationCard({
                       />
                     </div>
                   </div>
-                  <div className="absolute bottom-3 left-3 flex items-center gap-1.5 bg-black/60 backdrop-blur-sm text-white text-xs px-2.5 py-1 rounded-full">
+                  <div className="absolute bottom-3 left-3 flex items-center gap-1.5 bg-black/60 backdrop-blur-sm text-[var(--accent-fill-label)] text-xs px-2.5 py-1 rounded-full">
                     <ExternalLink className="w-3 h-3" />
                     Open in {platform === "INSTAGRAM" ? "Instagram" : "TikTok"}
                   </div>
@@ -370,7 +370,7 @@ export function InspirationCard({
                   >
                     {linkCopied ? (
                       <>
-                        <Check className="w-4 h-4 text-emerald-500" />
+                        <Check className="w-4 h-4 text-[var(--color-success)]" />
                         Link copied
                       </>
                     ) : (
@@ -386,7 +386,7 @@ export function InspirationCard({
                 <div className="grid grid-cols-3 gap-3">
                   {viewCount > 0 && (
                     <div className="flex flex-col items-center gap-1 surface-secondary rounded-xl p-3">
-                      <Eye className="w-5 h-5 text-blue-400" />
+                      <Eye className="w-5 h-5 text-[var(--link)]" />
                       <span className="text-lg font-semibold text-themed">
                         {fmtCount(viewCount)}
                       </span>
@@ -396,7 +396,7 @@ export function InspirationCard({
                     </div>
                   )}
                   <div className="flex flex-col items-center gap-1 surface-secondary rounded-xl p-3">
-                    <Heart className="w-5 h-5 text-red-400" />
+                    <Heart className="w-5 h-5 text-[var(--color-danger)]" />
                     <span className="text-lg font-semibold text-themed">
                       {fmtCount(likeCount)}
                     </span>
@@ -405,7 +405,7 @@ export function InspirationCard({
                     </span>
                   </div>
                   <div className="flex flex-col items-center gap-1 surface-secondary rounded-xl p-3">
-                    <MessageCircle className="w-5 h-5 text-blue-400" />
+                    <MessageCircle className="w-5 h-5 text-[var(--link)]" />
                     <span className="text-lg font-semibold text-themed">
                       {fmtCount(commentCount)}
                     </span>
@@ -443,7 +443,7 @@ export function InspirationCard({
                               setDetailOpen(false);
                               toast.success("Transcript added to script field");
                             }}
-                            className="flex items-center gap-1 text-xs font-medium text-emerald-500 hover:text-emerald-400 transition-colors"
+                            className="flex items-center gap-1 text-xs font-medium text-[var(--color-success)] hover:text-[var(--color-success)] transition-colors"
                           >
                             <FileText className="w-3.5 h-3.5" />
                             Use Transcript
@@ -451,7 +451,7 @@ export function InspirationCard({
                         )}
                         <button
                           onClick={handleCopy}
-                          className="flex items-center gap-1 text-xs font-medium text-blue-500 hover:text-blue-400 transition-colors"
+                          className="flex items-center gap-1 text-xs font-medium text-[var(--link)] hover:text-[var(--link)] transition-colors"
                         >
                           {copied ? (
                             <>
@@ -483,7 +483,7 @@ export function InspirationCard({
                       // WHY (visible text, not a title attribute an AT/
                       // keyboard user on a disabled control can't reach).
                       disabled={transcribing || budgetExhausted}
-                      className="w-full flex items-center justify-center gap-2 bg-blue-600 hover:bg-blue-700 disabled:opacity-60 disabled:cursor-not-allowed text-white px-4 py-3 rounded-xl text-sm font-medium transition-colors"
+                      className="w-full flex items-center justify-center gap-2 bg-[var(--accent-fill)] hover:bg-[var(--accent-fill)] disabled:opacity-60 disabled:cursor-not-allowed text-[var(--accent-fill-label)] px-4 py-3 rounded-xl text-sm font-medium transition-colors"
                     >
                       {transcribing ? (
                         <>
@@ -507,8 +507,8 @@ export function InspirationCard({
                   {/* Transcribing progress */}
                   {transcribing && (
                     <div className="mt-3">
-                      <div className="w-full h-1.5 bg-black/10 dark:bg-white/10 rounded-full overflow-hidden">
-                        <div className="h-full bg-blue-500 rounded-full animate-[transcribe-progress_2s_ease-in-out_infinite]" />
+                      <div className="w-full h-1.5 bg-black/10 dark:bg-black/10 dark:bg-white/10 rounded-full overflow-hidden">
+                        <div className="h-full bg-[var(--accent-fill)] rounded-full animate-[transcribe-progress_2s_ease-in-out_infinite]" />
                       </div>
                       <p className="text-[10px] text-themed-dim mt-1.5">
                         Transcribing audio... This may take a moment.

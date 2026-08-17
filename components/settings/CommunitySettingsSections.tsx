@@ -314,7 +314,7 @@ export function CommunitySettingsSections({ isOwner = true }: { isOwner?: boolea
       {/* ── Community Profile ──────────────────────────────────────── */}
       <Card className="p-4">
         <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
-          <Building2 className="h-5 w-5 text-blue-500 dark:text-blue-400" />
+          <Building2 className="h-5 w-5 text-[var(--link)]" />
           <h2 className="text-base font-semibold text-themed">
             Community Profile
           </h2>
@@ -397,7 +397,7 @@ export function CommunitySettingsSections({ isOwner = true }: { isOwner?: boolea
                   )}
                 </div>
                 <div className="absolute inset-0 rounded-xl bg-black/50 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
-                  <Upload className="h-5 w-5 text-white" />
+                  <Upload className="h-5 w-5 text-[var(--accent-fill-label)]" />
                 </div>
               </label>
               <div className="flex-1">
@@ -418,7 +418,7 @@ export function CommunitySettingsSections({ isOwner = true }: { isOwner?: boolea
                     onClick={handleLogoDelete}
                     disabled={disabled}
                     title={disabled ? OWNER_ONLY_TITLE : undefined}
-                    className="mt-2 text-xs text-red-500 hover:text-red-400 disabled:opacity-50 disabled:hover:text-red-500 disabled:cursor-not-allowed"
+                    className="mt-2 text-xs text-[var(--color-danger)] hover:text-[var(--color-danger)] disabled:opacity-50 disabled:hover:text-[var(--color-danger)] disabled:cursor-not-allowed"
                   >
                     Remove logo
                   </button>
@@ -446,7 +446,7 @@ export function CommunitySettingsSections({ isOwner = true }: { isOwner?: boolea
       {/* ── Brand Colors ───────────────────────────────────────────── */}
       <Card className="p-4">
         <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
-          <Palette className="h-5 w-5 text-blue-500 dark:text-blue-400" />
+          <Palette className="h-5 w-5 text-[var(--link)]" />
           <h2 className="text-base font-semibold text-themed">Brand Colors</h2>
         </div>
 

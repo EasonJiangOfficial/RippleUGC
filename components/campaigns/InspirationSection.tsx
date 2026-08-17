@@ -96,19 +96,19 @@ function renderSourceChip(
       className="flex items-center gap-2 surface-secondary border border-themed rounded-full px-3 py-1.5"
     >
       {source.platform === "INSTAGRAM" ? (
-        <Instagram className="w-3.5 h-3.5 text-blue-400" />
+        <Instagram className="w-3.5 h-3.5 text-[var(--link)]" />
       ) : (
         <TikTokIcon className="w-3.5 h-3.5 text-themed" />
       )}
       <span className="text-sm text-themed">@{source.username}</span>
       {scrapingSourceIds.has(source.id) ? (
-        <span className="flex items-center gap-1 text-[10px] text-blue-400">
+        <span className="flex items-center gap-1 text-[10px] text-[var(--link)]">
           <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={12} />
           Fetching videos…
         </span>
       ) : source.scrapeError ? (
         <span
-          className="flex items-center gap-1 text-[10px] text-red-400 max-w-[12rem]"
+          className="flex items-center gap-1 text-[10px] text-[var(--color-danger)] max-w-[12rem]"
           title={source.scrapeError}
         >
           <AlertCircle className="w-3 h-3 shrink-0" />
@@ -125,7 +125,7 @@ function renderSourceChip(
           type="button"
           onClick={() => onRetry(source.id)}
           disabled={retryingSourceId === source.id}
-          className="text-themed/40 hover:text-blue-400 disabled:cursor-not-allowed transition-colors"
+          className="text-themed/40 hover:text-[var(--link)] disabled:cursor-not-allowed transition-colors"
           title="Retry fetch"
         >
           {retryingSourceId === source.id ? (
@@ -140,7 +140,7 @@ function renderSourceChip(
           type="button"
           onClick={() => onDelete(source.id)}
           disabled={deletingSourceId === source.id}
-          className="text-themed/40 hover:text-red-400 disabled:cursor-not-allowed transition-colors"
+          className="text-themed/40 hover:text-[var(--color-danger)] disabled:cursor-not-allowed transition-colors"
           title="Remove source"
         >
           {deletingSourceId === source.id ? (
@@ -474,10 +474,10 @@ export function InspirationSection({ campaignId, compact = false, onUseTranscrip
       <button
         type="button"
         onClick={() => setExpanded(!expanded)}
-        className="w-full flex items-center justify-between p-5 hover:bg-black/5 dark:hover:bg-white/5 transition-colors"
+        className="w-full flex items-center justify-between p-5 hover:bg-black/5 dark:hover:bg-black/5 dark:bg-white/5 transition-colors"
       >
         <div className="flex items-center gap-2">
-          <Sparkles className="w-5 h-5 text-amber-400" />
+          <Sparkles className="w-5 h-5 text-[var(--color-warning)]" />
           <h3 className="text-lg font-semibold text-themed">Video Inspiration</h3>
           {sources.length > 0 && (
             <Badge variant="default" className="ml-2">
@@ -504,7 +504,7 @@ export function InspirationSection({ campaignId, compact = false, onUseTranscrip
             <div className="px-5 pb-5 space-y-4">
               {/* Error banner */}
               {error && (
-                <div className="flex items-center gap-2 bg-red-500/10 text-red-400 rounded-lg px-3 py-2 text-sm">
+                <div className="flex items-center gap-2 bg-[color-mix(in_srgb,var(--color-danger)_10%,transparent)] text-[var(--color-danger)] rounded-lg px-3 py-2 text-sm">
                   <AlertCircle className="w-4 h-4 flex-shrink-0" />
                   {error}
                 </div>
@@ -546,7 +546,7 @@ export function InspirationSection({ campaignId, compact = false, onUseTranscrip
                       type="button"
                       onClick={handleAddSource}
                       disabled={adding || !newUsername.trim()}
-                      className="flex items-center gap-1 bg-blue-700 hover:bg-blue-800 disabled:opacity-50 disabled:cursor-not-allowed text-white px-3 py-2 rounded-lg text-sm font-medium transition-colors"
+                      className="flex items-center gap-1 bg-[var(--accent-fill)] hover:bg-blue-800 disabled:opacity-50 disabled:cursor-not-allowed text-[var(--accent-fill-label)] px-3 py-2 rounded-lg text-sm font-medium transition-colors"
                     >
                       {adding ? (
                         <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={16} />
@@ -557,7 +557,7 @@ export function InspirationSection({ campaignId, compact = false, onUseTranscrip
                     </button>
                   </div>
                   {addError && (
-                    <p className="text-xs text-red-400">{addError}</p>
+                    <p className="text-xs text-[var(--color-danger)]">{addError}</p>
                   )}
                 </>
               )}
@@ -664,7 +664,7 @@ export function InspirationSection({ campaignId, compact = false, onUseTranscrip
                       onClick={() => setSortBy("recent")}
                       className={`px-2.5 py-1.5 text-xs font-medium transition-colors ${
                         sortBy === "recent"
-                          ? "bg-blue-600 text-white"
+                          ? "bg-[var(--accent-fill)] text-[var(--accent-fill-label)]"
                           : "text-themed/60 hover:text-themed"
                       }`}
                     >
@@ -675,7 +675,7 @@ export function InspirationSection({ campaignId, compact = false, onUseTranscrip
                       onClick={() => setSortBy("views")}
                       className={`px-2.5 py-1.5 text-xs font-medium transition-colors ${
                         sortBy === "views"
-                          ? "bg-blue-600 text-white"
+                          ? "bg-[var(--accent-fill)] text-[var(--accent-fill-label)]"
                           : "text-themed/60 hover:text-themed"
                       }`}
                     >
@@ -752,7 +752,7 @@ export function InspirationSection({ campaignId, compact = false, onUseTranscrip
                               onClick={() => setCurrentPage(page)}
                               className={`w-8 h-8 text-xs font-medium rounded-lg transition-colors ${
                                 page === safePage
-                                  ? "bg-blue-600 text-white"
+                                  ? "bg-[var(--accent-fill)] text-[var(--accent-fill-label)]"
                                   : "border border-themed text-themed-muted hover:text-themed"
                               }`}
                             >

@@ -536,13 +536,13 @@ function BrandDemoSidebar({ currentPhase }: { currentPhase: BrandTutorialPhase }
               key={item.name}
               className={cn(
                 "group relative flex items-center gap-x-3 rounded-lg p-2.5 text-sm font-medium transition-colors duration-150 cursor-default",
-                active ? "bg-blue-600/10 text-themed" : "text-themed-muted",
+                active ? "bg-[color-mix(in_srgb,var(--link)_10%,transparent)] text-themed" : "text-themed-muted",
               )}
             >
               <item.icon
                 className={cn(
                   "h-[18px] w-[18px] shrink-0 transition-colors",
-                  active ? "text-blue-600" : "text-themed-dim",
+                  active ? "text-[var(--link)]" : "text-themed-dim",
                 )}
               />
               {item.name}
@@ -593,11 +593,11 @@ function BrandDashboardView() {
 
   // Matches the real compact-strip stats exactly: Creators / Videos / Views / Spent / Pending
   const stats = [
-    { label: "Creators", value: String(DEMO_CREATORS.length), icon: Users, color: "text-blue-500" },
-    { label: "Videos", value: String(totalVideos), icon: Video, color: "text-blue-500" },
-    { label: "Views", value: totalViews.toLocaleString(), icon: Eye, color: "text-blue-500" },
-    { label: "Spent", value: formatCurrency(totalSpent), icon: DollarSign, color: "text-emerald-500" },
-    { label: "Pending", value: formatCurrency(pendingPayments), icon: Clock, color: "text-amber-500" },
+    { label: "Creators", value: String(DEMO_CREATORS.length), icon: Users, color: "text-[var(--link)]" },
+    { label: "Videos", value: String(totalVideos), icon: Video, color: "text-[var(--link)]" },
+    { label: "Views", value: totalViews.toLocaleString(), icon: Eye, color: "text-[var(--link)]" },
+    { label: "Spent", value: formatCurrency(totalSpent), icon: DollarSign, color: "text-[var(--color-success)]" },
+    { label: "Pending", value: formatCurrency(pendingPayments), icon: Clock, color: "text-[var(--color-warning)]" },
   ];
 
   return (
@@ -606,7 +606,7 @@ function BrandDashboardView() {
       <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-3">
         <div>
           <h1 className="text-2xl font-bold tracking-tight text-themed">
-            Your <span className="font-display italic text-blue-600 dark:text-blue-400">command center</span>
+            Your <span className="font-display italic text-[var(--link)]">command center</span>
           </h1>
           <p className="mt-1 text-sm text-themed-muted">
             1 active campaign across {DEMO_CREATORS.length} creators
@@ -649,7 +649,7 @@ function BrandDashboardView() {
       <div data-tutorial="dashboard-charts" className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         <Card className="p-5">
           <div className="flex items-center gap-3 mb-4 pb-4 border-b border-themed">
-            <Eye className="h-5 w-5 text-blue-500 dark:text-blue-400" />
+            <Eye className="h-5 w-5 text-[var(--link)]" />
             <div className="min-w-0">
               <h2 className="text-base font-semibold text-themed">Views over time</h2>
               <p className="text-xs text-themed-dim mt-0.5">Platform views, last 90 days</p>
@@ -676,7 +676,7 @@ function BrandDashboardView() {
 
         <Card className="p-5">
           <div className="flex items-center gap-3 mb-4 pb-4 border-b border-themed">
-            <Video className="h-5 w-5 text-blue-500 dark:text-blue-400" />
+            <Video className="h-5 w-5 text-[var(--link)]" />
             <div className="min-w-0">
               <h2 className="text-base font-semibold text-themed">Videos posted</h2>
               <p className="text-xs text-themed-dim mt-0.5">New videos per day, last 90 days</p>
@@ -697,7 +697,7 @@ function BrandDashboardView() {
 
         <Card className="p-5">
           <div className="flex items-center gap-3 mb-4 pb-4 border-b border-themed">
-            <MessageSquare className="h-5 w-5 text-blue-500 dark:text-blue-400" />
+            <MessageSquare className="h-5 w-5 text-[var(--link)]" />
             <div className="min-w-0">
               <h2 className="text-base font-semibold text-themed">Engagement</h2>
               <p className="text-xs text-themed-dim mt-0.5">Post comments, last 90 days</p>
@@ -724,7 +724,7 @@ function BrandDashboardView() {
 
         <Card className="p-5">
           <div className="flex items-center gap-3 mb-4 pb-4 border-b border-themed">
-            <TrendingUp className="h-5 w-5 text-emerald-500 dark:text-emerald-400" />
+            <TrendingUp className="h-5 w-5 text-[var(--color-success)]" />
             <div className="min-w-0">
               <h2 className="text-base font-semibold text-themed">Payments sent</h2>
               <p className="text-xs text-themed-dim mt-0.5">Amount paid per day, last 90 days</p>
@@ -753,7 +753,7 @@ function BrandDashboardView() {
       >
         <Card className="p-5">
           <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
-            <Users className="h-5 w-5 text-blue-500 dark:text-blue-400" />
+            <Users className="h-5 w-5 text-[var(--link)]" />
             <h2 className="text-base font-semibold text-themed">
               Creator Performance
             </h2>
@@ -800,11 +800,11 @@ function BrandDashboardView() {
                       </td>
                       <td className="px-4 py-3">
                         {c.pendingPayment > 0 ? (
-                          <span className="inline-flex items-center rounded-full bg-amber-500/10 border border-amber-500/20 px-2 py-0.5 text-[11px] font-medium text-amber-600 dark:text-amber-300">
+                          <span className="inline-flex items-center rounded-full bg-[color-mix(in_srgb,var(--color-warning)_10%,transparent)] border border-amber-500/20 px-2 py-0.5 text-[11px] font-medium text-[var(--color-warning)]">
                             {formatCurrency(c.pendingPayment)} pending
                           </span>
                         ) : (
-                          <span className="inline-flex items-center rounded-full bg-emerald-500/10 border border-emerald-500/20 px-2 py-0.5 text-[11px] font-medium text-emerald-600 dark:text-emerald-300">
+                          <span className="inline-flex items-center rounded-full bg-[color-mix(in_srgb,var(--color-success)_10%,transparent)] border border-emerald-500/20 px-2 py-0.5 text-[11px] font-medium text-[var(--color-success)]">
                             Paid
                           </span>
                         )}
@@ -827,7 +827,7 @@ function BrandDashboardView() {
       >
         <Card className="p-5">
           <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
-            <Activity className="h-5 w-5 text-blue-500 dark:text-blue-400" />
+            <Activity className="h-5 w-5 text-[var(--link)]" />
             <h2 className="text-base font-semibold text-themed">
               Recent Creator Activity
             </h2>
@@ -844,7 +844,7 @@ function BrandDashboardView() {
                 className="flex items-center justify-between rounded-lg p-4 surface-secondary hover:bg-[var(--surface-hover)] transition-colors"
               >
                 <div className="flex items-start gap-4 flex-1 min-w-0">
-                  <div className="rounded-lg p-2 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400">
+                  <div className="rounded-lg p-2 bg-[color-mix(in_srgb,var(--color-success)_10%,transparent)] text-[var(--color-success)]">
                     <Video className="h-4 w-4" />
                   </div>
                   <div className="flex-1 min-w-0">
@@ -887,10 +887,10 @@ function BrandCreatorsView() {
   // Matches the compact-stat strip on the real /brand/creators page:
   // Total Creators / Total Videos / Total Views / Total Paid.
   const stats = [
-    { label: "Total Creators", value: totalCreators, icon: Users, color: "text-blue-500" },
-    { label: "Total Videos", value: totalVideos, icon: Video, color: "text-blue-600" },
-    { label: "Total Views", value: formatNumber(totalViews), icon: Eye, color: "text-blue-500" },
-    { label: "Total Paid", value: formatCurrency(totalPaid), icon: DollarSign, color: "text-emerald-500" },
+    { label: "Total Creators", value: totalCreators, icon: Users, color: "text-[var(--link)]" },
+    { label: "Total Videos", value: totalVideos, icon: Video, color: "text-[var(--link)]" },
+    { label: "Total Views", value: formatNumber(totalViews), icon: Eye, color: "text-[var(--link)]" },
+    { label: "Total Paid", value: formatCurrency(totalPaid), icon: DollarSign, color: "text-[var(--color-success)]" },
   ];
 
   const leaderboard = [...DEMO_CREATORS]
@@ -902,7 +902,7 @@ function BrandCreatorsView() {
       {/* Header — matches real /brand/creators headline */}
       <div>
         <h1 className="text-2xl font-bold tracking-tight text-themed">
-          Your <span className="font-display italic text-blue-600 dark:text-blue-400">creators</span>
+          Your <span className="font-display italic text-[var(--link)]">creators</span>
         </h1>
         <p className="mt-1 text-sm text-themed-muted">
           Manage the creators in your UGC program.
@@ -955,7 +955,7 @@ function BrandCreatorsView() {
             className="w-full px-5 py-4 border-b border-themed flex items-center gap-2"
             aria-expanded={leaderboardExpanded}
           >
-            <Trophy className="w-4 h-4 text-amber-500" />
+            <Trophy className="w-4 h-4 text-[var(--color-warning)]" />
             <h3 className="text-sm font-semibold text-themed flex-1 text-left">
               Leaderboard
             </h3>
@@ -1050,7 +1050,7 @@ function BrandCreatorsView() {
                               {formatNumber(c.views)}
                             </div>
                             <div className="flex items-center gap-1.5 text-sm text-themed tabular-nums">
-                              <DollarSign className="w-3.5 h-3.5 text-emerald-500" />
+                              <DollarSign className="w-3.5 h-3.5 text-[var(--color-success)]" />
                               {formatCurrency(c.earnings)}
                             </div>
                           </div>
@@ -1084,7 +1084,7 @@ function BrandCreatorsView() {
                         )}
                         <div className="relative h-14 w-20 shrink-0 overflow-hidden rounded-lg border border-themed surface-secondary flex items-center justify-center">
                           <Video className="h-5 w-5 text-themed-dim" />
-                          <div className="absolute bottom-1 right-1 rounded-md bg-black/70 px-1 py-0.5 text-white">
+                          <div className="absolute bottom-1 right-1 rounded-md bg-black/70 px-1 py-0.5 text-[var(--accent-fill-label)]">
                             {v.platform === "TIKTOK" ? (
                               <TikTokIcon className="w-3 h-3" />
                             ) : (
@@ -1128,7 +1128,7 @@ function BrandCreatorsView() {
             className="flex items-center gap-3 w-full text-left"
             aria-expanded={inviteExpanded}
           >
-            <Mail className="h-5 w-5 text-blue-500 dark:text-blue-400" />
+            <Mail className="h-5 w-5 text-[var(--link)]" />
             <h2 className="text-base font-semibold text-themed flex-1">
               Invite Creators
             </h2>
@@ -1145,7 +1145,7 @@ function BrandCreatorsView() {
                   Invite Code
                 </label>
                 <div className="flex items-center gap-2">
-                  <code className="flex-1 rounded-lg bg-black/5 dark:bg-white/5 px-4 py-2.5 font-mono text-sm text-blue-600 dark:text-blue-400 border border-themed">
+                  <code className="flex-1 rounded-lg bg-black/5 dark:bg-black/5 dark:bg-white/5 px-4 py-2.5 font-mono text-sm text-[var(--link)] border border-themed">
                     ACME-SUMMER-2026
                   </code>
                   <Button size="sm" variant="secondary">
@@ -1168,7 +1168,7 @@ function BrandCreatorsView() {
                   Invite Link
                 </label>
                 <div className="flex items-center gap-2">
-                  <div className="flex-1 truncate rounded-lg bg-black/5 dark:bg-white/5 px-4 py-2.5 text-sm text-themed-muted font-mono border border-themed">
+                  <div className="flex-1 truncate rounded-lg bg-black/5 dark:bg-black/5 dark:bg-white/5 px-4 py-2.5 text-sm text-themed-muted font-mono border border-themed">
                     https://rippleugc.com/invite/ACME-SUMMER-2026
                   </div>
                   <Button size="sm" variant="ghost">
@@ -1244,10 +1244,10 @@ function BrandCreatorDetailView() {
   const topVideoDates = ["Apr 3, 2026", "Mar 28, 2026", "Mar 21, 2026", "Mar 14, 2026"];
 
   const stats = [
-    { label: "Total Views", value: formatNumber(creator.totalViews), icon: Eye, color: "text-blue-500" },
-    { label: "Total Videos", value: formatNumber(creator.videoCount), icon: Video, color: "text-blue-500" },
-    { label: "Total Paid", value: formatCurrency(creator.totalPaid), icon: DollarSign, color: "text-emerald-500" },
-    { label: "Platforms", value: String(creator.platforms.length), icon: Share2, color: "text-blue-500" },
+    { label: "Total Views", value: formatNumber(creator.totalViews), icon: Eye, color: "text-[var(--link)]" },
+    { label: "Total Videos", value: formatNumber(creator.videoCount), icon: Video, color: "text-[var(--link)]" },
+    { label: "Total Paid", value: formatCurrency(creator.totalPaid), icon: DollarSign, color: "text-[var(--color-success)]" },
+    { label: "Platforms", value: String(creator.platforms.length), icon: Share2, color: "text-[var(--link)]" },
   ];
 
   return (
@@ -1291,7 +1291,7 @@ function BrandCreatorDetailView() {
       <div data-tutorial="creator-payout">
         <Card className="p-5">
           <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
-            <DollarSign className="h-5 w-5 text-emerald-500 dark:text-emerald-400" />
+            <DollarSign className="h-5 w-5 text-[var(--color-success)]" />
             <h2 className="text-base font-semibold text-themed">Payout Info</h2>
           </div>
           <div className="space-y-2">
@@ -1341,7 +1341,7 @@ function BrandCreatorDetailView() {
       >
         <Card className="p-5">
           <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
-            <BarChart3 className="h-5 w-5 text-blue-500 dark:text-blue-400" />
+            <BarChart3 className="h-5 w-5 text-[var(--link)]" />
             <h2 className="text-base font-semibold text-themed">Views Over Time (last 90 days)</h2>
           </div>
           <ResponsiveContainer width="100%" height={280}>
@@ -1386,7 +1386,7 @@ function BrandCreatorDetailView() {
       >
         <Card className="p-5">
           <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
-            <Share2 className="h-5 w-5 text-blue-500 dark:text-blue-400" />
+            <Share2 className="h-5 w-5 text-[var(--link)]" />
             <h2 className="text-base font-semibold text-themed">Views Per Platform</h2>
           </div>
           <ResponsiveContainer width="100%" height={240}>
@@ -1418,7 +1418,7 @@ function BrandCreatorDetailView() {
       >
         <Card className="p-5">
           <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
-            <TrendingUp className="h-5 w-5 text-amber-500 dark:text-amber-400" />
+            <TrendingUp className="h-5 w-5 text-[var(--color-warning)]" />
             <h2 className="text-base font-semibold text-themed">Earnings Per Month (last 12 months)</h2>
           </div>
           <ResponsiveContainer width="100%" height={280}>
@@ -1450,7 +1450,7 @@ function BrandCreatorDetailView() {
       >
         <Card className="p-5">
           <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
-            <Calendar className="h-5 w-5 text-emerald-500 dark:text-emerald-400" />
+            <Calendar className="h-5 w-5 text-[var(--color-success)]" />
             <h2 className="text-base font-semibold text-themed">Post Frequency (last 90 days)</h2>
           </div>
           <ResponsiveContainer width="100%" height={240}>
@@ -1485,7 +1485,7 @@ function BrandCreatorDetailView() {
       >
         <Card className="p-5">
           <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
-            <Video className="h-5 w-5 text-emerald-500 dark:text-emerald-400" />
+            <Video className="h-5 w-5 text-[var(--color-success)]" />
             <h2 className="text-base font-semibold text-themed">Top Videos</h2>
           </div>
           <div className="overflow-x-auto -mx-6">
@@ -1558,7 +1558,7 @@ function BrandTeamView() {
       {/* Header — matches real /brand/team headline + copy */}
       <div>
         <h1 className="text-2xl font-bold tracking-tight text-themed">
-          Your <span className="font-display italic text-blue-600 dark:text-blue-400">team</span>
+          Your <span className="font-display italic text-[var(--link)]">team</span>
         </h1>
         <p className="text-sm text-themed-muted mt-1">
           Manage who has access to your brand account.
@@ -1573,7 +1573,7 @@ function BrandTeamView() {
       >
         <Card className="p-5">
           <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
-            <UserPlus className="h-5 w-5 text-blue-500 dark:text-blue-400" />
+            <UserPlus className="h-5 w-5 text-[var(--link)]" />
             <h2 className="text-base font-semibold text-themed">Invite Team Member</h2>
           </div>
           <div className="flex gap-3">
@@ -1595,7 +1595,7 @@ function BrandTeamView() {
       >
         <Card className="p-5">
           <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
-            <Users className="h-5 w-5 text-blue-500 dark:text-blue-400" />
+            <Users className="h-5 w-5 text-[var(--link)]" />
             <h2 className="text-base font-semibold text-themed">Team Members</h2>
           </div>
           <div className="space-y-2">
@@ -1614,8 +1614,8 @@ function BrandTeamView() {
                 <span
                   className={cn(
                     "px-2.5 py-1 rounded-full text-xs font-semibold shrink-0",
-                    member.role === "OWNER" && "bg-amber-500/10 text-amber-600 dark:text-amber-400",
-                    member.role === "MANAGER" && "bg-blue-500/10 text-blue-600 dark:text-blue-400",
+                    member.role === "OWNER" && "bg-[color-mix(in_srgb,var(--color-warning)_10%,transparent)] text-[var(--color-warning)]",
+                    member.role === "MANAGER" && "bg-[color-mix(in_srgb,var(--link)_10%,transparent)] text-[var(--link)]",
                     member.role === "VIEWER" && "bg-slate-500/10 text-slate-600 dark:text-slate-400",
                   )}
                 >
@@ -1689,10 +1689,10 @@ function BrandPaymentsView() {
   const openCyclesCount = DEMO_PAY_CYCLES.filter((c) => c.status === "OPEN").length;
 
   const stats = [
-    { label: "Total Paid", value: formatCurrency(totalPaid), icon: DollarSign, color: "text-emerald-500" },
-    { label: "Total Pending", value: formatCurrency(totalPending), icon: Clock, color: "text-amber-500" },
+    { label: "Total Paid", value: formatCurrency(totalPaid), icon: DollarSign, color: "text-[var(--color-success)]" },
+    { label: "Total Pending", value: formatCurrency(totalPending), icon: Clock, color: "text-[var(--color-warning)]" },
     { label: "Total Failed", value: formatCurrency(totalFailed), icon: AlertOctagon, color: "text-themed-dim" },
-    { label: "Open Cycles", value: String(openCyclesCount), icon: Calendar, color: "text-blue-500" },
+    { label: "Open Cycles", value: String(openCyclesCount), icon: Calendar, color: "text-[var(--link)]" },
   ];
 
   return (
@@ -1701,7 +1701,7 @@ function BrandPaymentsView() {
       <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold tracking-tight text-themed">
-            Creator <span className="font-display italic text-blue-600 dark:text-blue-400">payments</span>
+            Creator <span className="font-display italic text-[var(--link)]">payments</span>
           </h1>
           <p className="mt-1 text-sm text-themed-muted">
             Manage pay cycles and creator payouts.
@@ -1723,19 +1723,19 @@ function BrandPaymentsView() {
       <div data-tutorial="payment-integrations">
         <Card className="p-5">
           <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
-            <CreditCard className="h-5 w-5 text-blue-500 dark:text-blue-400" />
+            <CreditCard className="h-5 w-5 text-[var(--link)]" />
             <h2 className="text-base font-semibold text-themed">Payment Integrations</h2>
             <span className="ml-auto text-xs text-themed-dim">Connect your payout providers</span>
           </div>
           <div className="grid gap-4 sm:grid-cols-2">
             <div className="rounded-xl border border-themed surface-secondary p-4 flex items-start gap-3">
-              <div className="h-10 w-10 rounded-lg bg-blue-500/10 flex items-center justify-center shrink-0">
-                <CreditCard className="h-5 w-5 text-blue-500" />
+              <div className="h-10 w-10 rounded-lg bg-[color-mix(in_srgb,var(--link)_10%,transparent)] flex items-center justify-center shrink-0">
+                <CreditCard className="h-5 w-5 text-[var(--link)]" />
               </div>
               <div className="flex-1 min-w-0">
                 <div className="flex items-center gap-2">
                   <p className="text-sm font-semibold text-themed">PayPal</p>
-                  <span className="inline-flex items-center rounded-full bg-emerald-500/10 border border-emerald-500/20 px-2 py-0.5 text-[10px] font-medium text-emerald-600 dark:text-emerald-300">
+                  <span className="inline-flex items-center rounded-full bg-[color-mix(in_srgb,var(--color-success)_10%,transparent)] border border-emerald-500/20 px-2 py-0.5 text-[10px] font-medium text-[var(--color-success)]">
                     Connected
                   </span>
                 </div>
@@ -1746,8 +1746,8 @@ function BrandPaymentsView() {
               </div>
             </div>
             <div className="rounded-xl border border-themed surface-secondary p-4 flex items-start gap-3">
-              <div className="h-10 w-10 rounded-lg bg-blue-500/10 flex items-center justify-center shrink-0">
-                <ArrowRightLeft className="h-5 w-5 text-blue-500" />
+              <div className="h-10 w-10 rounded-lg bg-[color-mix(in_srgb,var(--link)_10%,transparent)] flex items-center justify-center shrink-0">
+                <ArrowRightLeft className="h-5 w-5 text-[var(--link)]" />
               </div>
               <div className="flex-1 min-w-0">
                 <p className="text-sm font-semibold text-themed">Wise</p>
@@ -1792,7 +1792,7 @@ function BrandPaymentsView() {
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
           <Card className="p-5">
             <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
-              <Calendar className="h-5 w-5 text-blue-500 dark:text-blue-400" />
+              <Calendar className="h-5 w-5 text-[var(--link)]" />
               <h2 className="text-base font-semibold text-themed">Pay Cycle</h2>
             </div>
             <div className="space-y-4">
@@ -1813,7 +1813,7 @@ function BrandPaymentsView() {
 
           <Card className="p-5">
             <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
-              <DollarSign className="h-5 w-5 text-amber-500 dark:text-amber-400" />
+              <DollarSign className="h-5 w-5 text-[var(--color-warning)]" />
               <h2 className="text-base font-semibold text-themed">Payment Structure</h2>
             </div>
             <div className="space-y-5">
@@ -1861,14 +1861,14 @@ function BrandPaymentsView() {
                     <div className="flex-1 glass-input px-3 py-2 text-sm rounded-xl text-themed">10,000 views</div>
                     <div className="flex-1 glass-input px-3 py-2 text-sm rounded-xl text-themed">$25 bonus</div>
                     <Button size="icon" variant="ghost" aria-label="Remove tier">
-                      <Trash2 size={16} className="text-red-400" />
+                      <Trash2 size={16} className="text-[var(--color-danger)]" />
                     </Button>
                   </div>
                   <div className="flex items-center gap-2">
                     <div className="flex-1 glass-input px-3 py-2 text-sm rounded-xl text-themed">50,000 views</div>
                     <div className="flex-1 glass-input px-3 py-2 text-sm rounded-xl text-themed">$75 bonus</div>
                     <Button size="icon" variant="ghost" aria-label="Remove tier">
-                      <Trash2 size={16} className="text-red-400" />
+                      <Trash2 size={16} className="text-[var(--color-danger)]" />
                     </Button>
                   </div>
                   <Button size="sm" variant="ghost" className="self-start">
@@ -1952,9 +1952,9 @@ function BrandPaymentsView() {
                     <span
                       className={cn(
                         "inline-flex items-center rounded-full px-2.5 py-0.5 text-[11px] font-medium",
-                        cycle.status === "OPEN" && "bg-amber-500/10 text-amber-600 dark:text-amber-300",
-                        cycle.status === "CLOSED" && "bg-blue-500/10 text-blue-600 dark:text-blue-400",
-                        cycle.status === "PAID" && "bg-emerald-500/10 text-emerald-600 dark:text-emerald-300",
+                        cycle.status === "OPEN" && "bg-[color-mix(in_srgb,var(--color-warning)_10%,transparent)] text-[var(--color-warning)]",
+                        cycle.status === "CLOSED" && "bg-[color-mix(in_srgb,var(--link)_10%,transparent)] text-[var(--link)]",
+                        cycle.status === "PAID" && "bg-[color-mix(in_srgb,var(--color-success)_10%,transparent)] text-[var(--color-success)]",
                       )}
                     >
                       {cycle.status === "OPEN" ? "Open" : cycle.status === "CLOSED" ? "Closed" : "Paid"}
@@ -2010,7 +2010,7 @@ function BrandPaymentsView() {
                             <td className="px-4 py-3 text-right text-themed-muted">
                               {formatCurrency(entry.basePay)}
                             </td>
-                            <td className="px-4 py-3 text-right text-emerald-400">
+                            <td className="px-4 py-3 text-right text-[var(--color-success)]">
                               {formatCurrency(entry.bonusPay)}
                             </td>
                             <td className="px-4 py-3 text-right font-semibold text-themed">
@@ -2043,7 +2043,7 @@ function BrandPaymentsView() {
       {activeTab === "payments" && (
         <Card className="p-5">
           <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
-            <DollarSign className="text-blue-500 dark:text-blue-400 h-5 w-5" />
+            <DollarSign className="text-[var(--link)] h-5 w-5" />
             <h2 className="text-base font-semibold text-themed">All Payments</h2>
             <span className="ml-auto inline-flex items-center rounded-full border border-themed bg-themed-hover px-2.5 py-0.5 text-[11px] font-medium text-themed-muted">
               2 payments
@@ -2087,8 +2087,8 @@ function BrandPaymentsView() {
                       <span
                         className={cn(
                           "inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-medium",
-                          p.status === "SENT" && "bg-emerald-500/10 text-emerald-600 dark:text-emerald-300",
-                          p.status === "PENDING" && "bg-amber-500/10 text-amber-600 dark:text-amber-300",
+                          p.status === "SENT" && "bg-[color-mix(in_srgb,var(--color-success)_10%,transparent)] text-[var(--color-success)]",
+                          p.status === "PENDING" && "bg-[color-mix(in_srgb,var(--color-warning)_10%,transparent)] text-[var(--color-warning)]",
                         )}
                       >
                         {p.status}
@@ -2108,7 +2108,7 @@ function BrandPaymentsView() {
                           </Button>
                         </div>
                       ) : (
-                        <span className="text-xs text-emerald-500 dark:text-emerald-400 font-medium">
+                        <span className="text-xs text-[var(--color-success)] font-medium">
                           Complete
                         </span>
                       )}
@@ -2132,7 +2132,7 @@ function BrandSettingsView() {
       {/* Header — matches real /brand/settings headline */}
       <div>
         <h1 className="text-2xl font-bold tracking-tight text-themed">
-          Brand <span className="font-display italic text-blue-600 dark:text-blue-400">settings</span>
+          Brand <span className="font-display italic text-[var(--link)]">settings</span>
         </h1>
         <p className="mt-1 text-sm text-themed-muted">
           Manage your brand profile and colors.
@@ -2143,7 +2143,7 @@ function BrandSettingsView() {
       <div data-tutorial="settings-program">
         <Card className="p-5">
           <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
-            <Building2 className="h-5 w-5 text-blue-500 dark:text-blue-400" />
+            <Building2 className="h-5 w-5 text-[var(--link)]" />
             <h2 className="text-base font-semibold text-themed">Program Details</h2>
           </div>
           <div className="space-y-4">
@@ -2226,7 +2226,7 @@ function BrandSettingsView() {
       <div data-tutorial="settings-colors">
         <Card className="p-5">
           <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
-            <Palette className="h-5 w-5 text-blue-500 dark:text-blue-400" />
+            <Palette className="h-5 w-5 text-[var(--link)]" />
             <h2 className="text-base font-semibold text-themed">Brand Colors</h2>
           </div>
           <div className="space-y-5">
@@ -2287,10 +2287,10 @@ function BrandSettingsView() {
 
       {/* Danger Zone — mirrors the red-outlined delete card */}
       <div data-tutorial="settings-danger">
-        <Card className="p-5 border-red-500/20">
+        <Card className="p-5 border-[color-mix(in_srgb,var(--color-danger)_20%,transparent)]">
           <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
-            <Shield className="h-5 w-5 text-red-500 dark:text-red-400" />
-            <h2 className="text-base font-semibold text-red-500 dark:text-red-300/90">Danger Zone</h2>
+            <Shield className="h-5 w-5 text-[var(--color-danger)] dark:text-[var(--color-danger)]" />
+            <h2 className="text-base font-semibold text-[var(--color-danger)] dark:text-red-300/90">Danger Zone</h2>
           </div>
           <p className="text-sm text-themed-muted mb-4">
             Permanently delete your brand account and all associated data including
@@ -2534,7 +2534,7 @@ export default function BrandOnboardingPage() {
             <div className="flex-1 max-w-md flex items-center gap-3">
               <div className="flex-1 h-1.5 rounded-full bg-white/20 overflow-hidden">
                 <motion.div
-                  className="h-full rounded-full bg-white origin-left"
+                  className="h-full rounded-full bg-[var(--accent-fill-label)] origin-left"
                   initial={false}
                   animate={{ scaleX: progressPct / 100 }}
                   transition={{ type: "spring", stiffness: 120, damping: 20 }}
@@ -2553,7 +2553,7 @@ export default function BrandOnboardingPage() {
             disabled={isSkipping || isFinishing}
             className={cn(
               "shrink-0 ml-4 px-3 py-1.5 rounded-full text-xs font-medium transition-all",
-              "text-[var(--color-primary-foreground)] opacity-80 hover:opacity-100 hover:bg-white/10",
+              "text-[var(--color-primary-foreground)] opacity-80 hover:opacity-100 hover:bg-black/10 dark:bg-white/10",
               (isSkipping || isFinishing) && "opacity-50 cursor-not-allowed",
             )}
           >

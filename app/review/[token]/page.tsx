@@ -148,10 +148,10 @@ function MessageCard({
 }) {
   const toneClasses = {
     neutral: "bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-400",
-    warning: "bg-amber-100 text-amber-600 dark:bg-amber-500/15 dark:text-amber-400",
+    warning: "bg-amber-100 text-[var(--color-warning)] dark:bg-[color-mix(in_srgb,var(--color-warning)_15%,transparent)] dark:text-[var(--color-warning)]",
     danger: "bg-rose-100 text-rose-600 dark:bg-rose-500/15 dark:text-rose-400",
     success:
-      "bg-emerald-100 text-emerald-600 dark:bg-emerald-500/15 dark:text-emerald-400",
+      "bg-emerald-100 text-[var(--color-success)] dark:bg-[color-mix(in_srgb,var(--color-success)_15%,transparent)] dark:text-[var(--color-success)]",
   }[tone];
 
   return (
@@ -425,7 +425,7 @@ export default function PublicReviewPage({
                   <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500">
                     Your note to the creator
                   </h2>
-                  <blockquote className="mt-2 whitespace-pre-wrap rounded-lg border-l-2 border-amber-300 bg-amber-50 px-3 py-2 text-sm text-slate-700 dark:border-amber-500/40 dark:bg-amber-500/10 dark:text-slate-300">
+                  <blockquote className="mt-2 whitespace-pre-wrap rounded-lg border-l-2 border-amber-300 bg-[color-mix(in_srgb,var(--color-warning)_8%,transparent)] px-3 py-2 text-sm text-slate-700 dark:border-[color-mix(in_srgb,var(--color-warning)_40%,transparent)] dark:bg-[color-mix(in_srgb,var(--color-warning)_10%,transparent)] dark:text-slate-300">
                     {review.submittedFeedback}
                   </blockquote>
                 </div>
@@ -507,7 +507,7 @@ export default function PublicReviewPage({
           {review.status === "CHANGES_REQUESTED" && (
             <div className="rounded-2xl border border-slate-200 bg-white p-6 dark:border-slate-800 dark:bg-slate-900">
               <div className="flex items-start gap-3">
-                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-amber-100 text-amber-600 dark:bg-amber-500/15 dark:text-amber-400">
+                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-amber-100 text-[var(--color-warning)] dark:bg-[color-mix(in_srgb,var(--color-warning)_15%,transparent)] dark:text-[var(--color-warning)]">
                   <MessageSquare className="h-5 w-5" />
                 </div>
                 <div className="min-w-0">
@@ -589,7 +589,7 @@ export default function PublicReviewPage({
                     onClick={() => void act("approve")}
                     disabled={submitting}
                     data-testid="review-approve"
-                    className="inline-flex flex-1 items-center justify-center gap-2 rounded-xl bg-blue-600 px-5 py-3 text-sm font-semibold text-white transition hover:bg-blue-700 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 disabled:cursor-not-allowed disabled:opacity-60"
+                    className="inline-flex flex-1 items-center justify-center gap-2 rounded-xl bg-[var(--accent-fill)] px-5 py-3 text-sm font-semibold text-[var(--danger-fill-label)] transition hover:bg-[var(--accent-fill)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 disabled:cursor-not-allowed disabled:opacity-60"
                   >
                     {submitting ? (
                       <RippleLoader

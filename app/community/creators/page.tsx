@@ -313,18 +313,18 @@ export default function CommunityCreatorsPage() {
 
   // Summary bar — Total Earnings intentionally DROPPED (CR-8). Money-free.
   const stats = [
-    { label: "Creators", value: String(creators.length), icon: Users, color: "text-blue-500" },
+    { label: "Creators", value: String(creators.length), icon: Users, color: "text-[var(--link)]" },
     {
       label: "Total Videos",
       value: formatNumber(creators.reduce((s, c) => s + c.videoCount, 0)),
       icon: Video,
-      color: "text-blue-500",
+      color: "text-[var(--link)]",
     },
     {
       label: "Total Views",
       value: formatNumber(creators.reduce((s, c) => s + c.totalViews, 0)),
       icon: Eye,
-      color: "text-blue-500",
+      color: "text-[var(--link)]",
     },
   ];
 
@@ -341,7 +341,7 @@ export default function CommunityCreatorsPage() {
       <div>
         <h1 className="text-2xl font-bold tracking-tight text-themed">
           Your{" "}
-          <span className="font-display italic text-blue-600 dark:text-blue-400">
+          <span className="font-display italic text-[var(--link)]">
             creators
           </span>
         </h1>
@@ -692,7 +692,7 @@ function CreatorCard({
           target="_blank"
           rel="noopener noreferrer"
           onClick={(e) => e.stopPropagation()}
-          className="inline-flex w-fit items-center gap-1.5 text-xs font-medium text-blue-600 transition hover:underline dark:text-blue-400"
+          className="inline-flex w-fit items-center gap-1.5 text-xs font-medium text-[var(--link)] transition hover:underline dark:text-[var(--link)]"
         >
           <Link2 className="h-3.5 w-3.5" />
           Portfolio ↗

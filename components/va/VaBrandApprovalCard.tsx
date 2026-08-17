@@ -150,7 +150,7 @@ export function VaBrandApprovalCard({
             preload="metadata"
             playsInline
             data-testid="va-approval-video"
-            className="w-full sm:w-44 aspect-[9/16] rounded-xl bg-black/80 object-contain border border-themed"
+            className="w-full sm:w-44 aspect-[9/16] rounded-xl bg-[color-mix(in_srgb,var(--loud)_80%,transparent)] object-contain border border-themed"
           />
         ) : (
           <div className="w-full sm:w-44 aspect-[9/16] rounded-xl surface-secondary border border-themed flex flex-col items-center justify-center gap-2 text-themed-dim">
@@ -168,7 +168,7 @@ export function VaBrandApprovalCard({
             {post.student.name?.trim() || "Creator"}
           </span>
           {post.isBrandSponsored && post.campaign && (
-            <span className="inline-flex items-center rounded-md bg-blue-500/15 text-blue-700 dark:text-blue-300 px-2 py-0.5 text-xs font-medium">
+            <span className="inline-flex items-center rounded-md bg-[color-mix(in_srgb,var(--link)_15%,transparent)] text-[var(--link)] px-2 py-0.5 text-xs font-medium">
               {post.campaign.brandName?.trim() || post.campaign.name}
             </span>
           )}

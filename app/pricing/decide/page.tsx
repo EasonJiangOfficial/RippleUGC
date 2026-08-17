@@ -139,9 +139,9 @@ export default function PricingDecidePage() {
       key: "pro" as const,
       label: "Pro",
       price: PRICING.pro,
-      accent: "text-blue-500",
-      accentBorder: "border-blue-500/30",
-      btn: "bg-blue-600 hover:bg-blue-500",
+      accent: "text-[var(--link)]",
+      accentBorder: "border-[color-mix(in_srgb,var(--link)_30%,transparent)]",
+      btn: "bg-[var(--accent-fill)] hover:bg-[var(--color-primary-hover)]",
       badge: "",
       icon: Crown,
       cta: "Downgrade to Pro",
@@ -153,9 +153,9 @@ export default function PricingDecidePage() {
       key: "max" as const,
       label: "Max",
       price: PRICING.max,
-      accent: "text-blue-500",
+      accent: "text-[var(--link)]",
       accentBorder: "border-blue-500/50",
-      btn: "bg-blue-600 hover:bg-blue-500",
+      btn: "bg-[var(--accent-fill)] hover:bg-[var(--color-primary-hover)]",
       badge: "Your trial plan · Recommended",
       icon: Rocket,
       cta: "Keep Max",
@@ -187,7 +187,7 @@ export default function PricingDecidePage() {
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.4, ease: "easeOut" }}
         >
-          <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-amber-500/10 border border-amber-500/25 text-amber-600 dark:text-amber-400 text-xs font-semibold mb-5 tracking-wide">
+          <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-[color-mix(in_srgb,var(--color-warning)_10%,transparent)] border border-amber-500/25 text-[var(--color-warning)] text-xs font-semibold mb-5 tracking-wide">
             <Timer className="w-3.5 h-3.5" />
             Your 7-day free trial has ended
           </div>
@@ -205,7 +205,7 @@ export default function PricingDecidePage() {
         {/* ── Error banner ───────────────────────────────────────── */}
         {error && (
           <motion.div
-            className="mb-6 rounded-xl bg-red-500/10 border border-red-500/20 px-4 py-3 text-sm text-red-600 dark:text-red-400 text-center"
+            className="mb-6 rounded-xl bg-[color-mix(in_srgb,var(--color-danger)_10%,transparent)] border border-[color-mix(in_srgb,var(--color-danger)_20%,transparent)] px-4 py-3 text-sm text-[var(--color-danger)] text-center"
             initial={{ opacity: 0, y: -8 }}
             animate={{ opacity: 1, y: 0 }}
           >
@@ -226,7 +226,7 @@ export default function PricingDecidePage() {
           />
           <span className={`text-sm font-medium transition-colors ${interval === "yearly" ? "text-themed" : "text-themed-dim"}`}>
             Yearly
-            <span className="ml-2 text-xs text-emerald-500 font-bold bg-emerald-500/10 px-2 py-0.5 rounded-full">
+            <span className="ml-2 text-xs text-[var(--color-success)] font-bold bg-[color-mix(in_srgb,var(--color-success)_10%,transparent)] px-2 py-0.5 rounded-full">
               Save up to 29%
             </span>
           </span>
@@ -247,7 +247,7 @@ export default function PricingDecidePage() {
                 {/* Recommended badge — floats above card */}
                 {c.badge && (
                   <div className="absolute -top-3.5 inset-x-0 flex justify-center z-10">
-                    <span className="inline-flex items-center gap-1.5 text-[11px] font-bold tracking-wide px-4 py-1.5 rounded-full bg-blue-600 text-white whitespace-nowrap shadow-lg shadow-blue-500/30">
+                    <span className="inline-flex items-center gap-1.5 text-[11px] font-bold tracking-wide px-4 py-1.5 rounded-full bg-[var(--accent-fill)] text-[var(--accent-fill-label)] whitespace-nowrap shadow-lg shadow-blue-500/30">
                       <Rocket className="w-3 h-3" />
                       {c.badge}
                     </span>
@@ -291,7 +291,7 @@ export default function PricingDecidePage() {
                         {vidsForPrice(interval === "yearly" ? c.price.yearlyMonthly : c.price.monthly)} UGC videos at ${UGC_VIDEO_RATE} each
                       </p>
                       {interval === "yearly" ? (
-                        <p className="text-sm text-emerald-500 mt-1">
+                        <p className="text-sm text-[var(--color-success)] mt-1">
                           ${c.price.yearlyTotal}/year billed annually
                         </p>
                       ) : (
@@ -344,7 +344,7 @@ export default function PricingDecidePage() {
                     onClick={c.onClick}
                     disabled={action !== null}
                     className={[
-                      "mt-auto w-full py-3.5 rounded-xl text-sm font-bold text-white",
+                      "mt-auto w-full py-3.5 rounded-xl text-sm font-bold text-[var(--accent-fill-label)]",
                       "disabled:opacity-60 transition-all duration-200",
                       "flex items-center justify-center gap-2",
                       c.btn,
@@ -394,24 +394,24 @@ export default function PricingDecidePage() {
               </div>
 
               {/* Pro column header */}
-              <div className="px-3 py-4 border-b border-themed text-center bg-blue-500/[0.04]">
+              <div className="px-3 py-4 border-b border-themed text-center bg-[var(--accent-fill)]/[0.04]">
                 <div className="flex flex-col items-center gap-1.5">
-                  <span className="inline-flex items-center gap-1 text-xs font-bold text-blue-600 dark:text-blue-400">
+                  <span className="inline-flex items-center gap-1 text-xs font-bold text-[var(--link)]">
                     <Crown className="w-3 h-3" />
                     Pro
                   </span>
-                  <div className="w-8 h-0.5 rounded-full bg-blue-500/50" />
+                  <div className="w-8 h-0.5 rounded-full bg-[color-mix(in_srgb,var(--link)_5%,transparent)]0" />
                 </div>
               </div>
 
               {/* Max column header */}
-              <div className="px-3 py-4 border-b border-themed text-center bg-blue-500/[0.05]">
+              <div className="px-3 py-4 border-b border-themed text-center bg-[var(--accent-fill)]/[0.05]">
                 <div className="flex flex-col items-center gap-1.5">
-                  <span className="inline-flex items-center gap-1 text-xs font-bold text-blue-600 dark:text-blue-400">
+                  <span className="inline-flex items-center gap-1 text-xs font-bold text-[var(--link)]">
                     <Rocket className="w-3 h-3" />
                     Max
                   </span>
-                  <div className="w-8 h-0.5 rounded-full bg-blue-500/60" />
+                  <div className="w-8 h-0.5 rounded-full bg-[var(--accent-fill)]/60" />
                 </div>
               </div>
 
@@ -451,18 +451,18 @@ function Cell({
   const bg =
     tone === "blue"
       ? odd
-        ? "bg-blue-500/[0.06]"
-        : "bg-blue-500/[0.03]"
+        ? "bg-[var(--accent-fill)]/[0.06]"
+        : "bg-[var(--accent-fill)]/[0.03]"
       : odd
       ? "bg-[var(--surface-secondary)]"
       : "";
-  const checkColor = tone === "blue" ? "text-blue-500" : "text-themed-dim";
+  const checkColor = tone === "blue" ? "text-[var(--link)]" : "text-themed-dim";
   return (
     <div
       className={`px-3 py-3.5 flex items-center justify-center text-center ${bg} ${border}`}
     >
       {value === false ? (
-        <X className="w-4 h-4 text-red-400/50 shrink-0" />
+        <X className="w-4 h-4 text-[var(--color-danger)]/50 shrink-0" />
       ) : value === true ? (
         <Check className={`w-4 h-4 shrink-0 ${checkColor}`} />
       ) : (

@@ -87,10 +87,10 @@ interface VaAssignmentRow {
 }
 
 const STATUS_BADGE: Record<string, string> = {
-  PENDING: "bg-amber-500/15 text-amber-400 border-amber-500/30",
-  APPROVED: "bg-emerald-500/15 text-emerald-400 border-emerald-500/30",
-  REJECTED: "bg-red-500/15 text-red-400 border-red-500/30",
-  WAITLISTED: "bg-blue-500/15 text-blue-400 border-blue-500/30",
+  PENDING: "bg-[color-mix(in_srgb,var(--color-warning)_15%,transparent)] text-[var(--color-warning)] border-[color-mix(in_srgb,var(--color-warning)_30%,transparent)]",
+  APPROVED: "bg-[color-mix(in_srgb,var(--color-success)_15%,transparent)] text-[var(--color-success)] border-[color-mix(in_srgb,var(--color-success)_30%,transparent)]",
+  REJECTED: "bg-[color-mix(in_srgb,var(--color-danger)_15%,transparent)] text-[var(--color-danger)] border-[color-mix(in_srgb,var(--color-danger)_30%,transparent)]",
+  WAITLISTED: "bg-[color-mix(in_srgb,var(--link)_15%,transparent)] text-[var(--link)] border-[color-mix(in_srgb,var(--link)_30%,transparent)]",
 };
 
 export default function AdminUltraTab() {
@@ -326,7 +326,7 @@ export default function AdminUltraTab() {
       className="space-y-6"
     >
       {error && (
-        <p role="alert" className="rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-sm text-red-600 dark:text-red-300">
+        <p role="alert" className="rounded-lg border border-[color-mix(in_srgb,var(--color-danger)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-danger)_10%,transparent)] px-3 py-2 text-sm text-[var(--color-danger)]">
           {error}
         </p>
       )}
@@ -382,7 +382,7 @@ export default function AdminUltraTab() {
                       type="button"
                       disabled={actingId === app.id}
                       onClick={() => void handleApplicationAction(app.id, "approve")}
-                      className="inline-flex items-center gap-1 rounded-lg bg-emerald-500/15 px-3 py-1.5 text-xs font-medium text-emerald-400 hover:bg-emerald-500/25 disabled:opacity-50"
+                      className="inline-flex items-center gap-1 rounded-lg bg-[color-mix(in_srgb,var(--color-success)_15%,transparent)] px-3 py-1.5 text-xs font-medium text-[var(--color-success)] hover:bg-[var(--color-success)]/25 disabled:opacity-50"
                     >
                       {actingId === app.id ? <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={14} /> : <CheckCircle2 className="h-3.5 w-3.5" />}
                       Approve
@@ -392,7 +392,7 @@ export default function AdminUltraTab() {
                         type="button"
                         disabled={actingId === app.id}
                         onClick={() => void handleApplicationAction(app.id, "waitlist")}
-                        className="inline-flex items-center gap-1 rounded-lg bg-blue-500/15 px-3 py-1.5 text-xs font-medium text-blue-400 hover:bg-blue-500/25 disabled:opacity-50"
+                        className="inline-flex items-center gap-1 rounded-lg bg-[color-mix(in_srgb,var(--link)_15%,transparent)] px-3 py-1.5 text-xs font-medium text-[var(--link)] hover:bg-[color-mix(in_srgb,var(--link)_25%,transparent)] disabled:opacity-50"
                       >
                         <Clock className="h-3.5 w-3.5" />
                         Waitlist
@@ -402,7 +402,7 @@ export default function AdminUltraTab() {
                       type="button"
                       disabled={actingId === app.id}
                       onClick={() => void handleApplicationAction(app.id, "reject")}
-                      className="inline-flex items-center gap-1 rounded-lg bg-red-500/15 px-3 py-1.5 text-xs font-medium text-red-400 hover:bg-red-500/25 disabled:opacity-50"
+                      className="inline-flex items-center gap-1 rounded-lg bg-[color-mix(in_srgb,var(--color-danger)_15%,transparent)] px-3 py-1.5 text-xs font-medium text-[var(--color-danger)] hover:bg-[var(--danger-fill)]/25 disabled:opacity-50"
                     >
                       <XCircle className="h-3.5 w-3.5" />
                       Reject
@@ -650,7 +650,7 @@ export default function AdminUltraTab() {
                         type="button"
                         disabled={vaAssigning}
                         onClick={() => void handleVaUnassign(a.creatorUserId)}
-                        className="text-xs text-red-400 hover:text-red-300 disabled:opacity-50"
+                        className="text-xs text-[var(--color-danger)] hover:text-[var(--color-danger)] disabled:opacity-50"
                       >
                         Unassign
                       </button>

@@ -475,11 +475,11 @@ export function InlineVideoPlayer({ id, source, posterUrl, platform, postUrl }: 
           role="status"
           className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-black/40 px-4 text-center"
         >
-          <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={24} className="text-white" />
-          <span className="text-xs font-medium text-white/95">
+          <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={24} className="text-[var(--accent-fill-label)]" />
+          <span className="text-xs font-medium text-[var(--accent-fill-label)]/95">
             {isPreparing ? "Preparing this video…" : "Loading video…"}
           </span>
-          <span className="text-[11px] text-white/70">
+          <span className="text-[11px] text-[var(--accent-fill-label)]/70">
             {isPreparing
               ? preparingSecondaryMessage(reason)
               : "Checking whether this video is ready to play."}
@@ -497,7 +497,7 @@ export function InlineVideoPlayer({ id, source, posterUrl, platform, postUrl }: 
         <img src={posterUrl} alt="" className="absolute inset-0 h-full w-full object-cover" />
       )}
       <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-black/60 px-4 text-center">
-        <span className="text-xs text-white/90">{unavailableMessage(platform, reason)}</span>
+        <span className="text-xs text-[var(--accent-fill-label)]/90">{unavailableMessage(platform, reason)}</span>
         {!permanentlyUnsupported && (
           <button
             type="button"
@@ -513,7 +513,7 @@ export function InlineVideoPlayer({ id, source, posterUrl, platform, postUrl }: 
             href={postUrl}
             target="_blank"
             rel="noopener noreferrer"
-            className="inline-flex items-center gap-1 text-xs font-medium text-white/90 underline underline-offset-2 hover:text-white"
+            className="inline-flex items-center gap-1 text-xs font-medium text-[var(--accent-fill-label)]/90 underline underline-offset-2 hover:text-[var(--accent-fill-label)]"
           >
             Open on {platformLabel(platform)}
             <ArrowUpRight className="h-3 w-3" />

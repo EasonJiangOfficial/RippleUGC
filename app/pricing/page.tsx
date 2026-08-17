@@ -66,8 +66,8 @@ export default function PricingPage() {
       label: "Creator Pro",
       badge: "Most Popular",
       badgeIcon: Sparkles,
-      accent: "text-blue-500",
-      btn: "bg-blue-600 hover:bg-blue-500",
+      accent: "text-[var(--link)]",
+      btn: "bg-[var(--accent-fill)] hover:bg-[var(--color-primary-hover)]",
       highlighted: true,
     },
     {
@@ -76,8 +76,8 @@ export default function PricingPage() {
       label: "Ripple Max",
       badge: "Power Creator",
       badgeIcon: Rocket,
-      accent: "text-blue-500",
-      btn: "bg-blue-600 hover:bg-blue-500",
+      accent: "text-[var(--link)]",
+      btn: "bg-[var(--accent-fill)] hover:bg-[var(--color-primary-hover)]",
       highlighted: false,
     },
   ];
@@ -95,7 +95,7 @@ export default function PricingPage() {
 
         <div className="text-center mb-8">
           <div className="flex flex-wrap items-center justify-center gap-2 mb-4">
-            <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-emerald-500/10 border border-emerald-500/20 text-emerald-600 dark:text-emerald-400 text-xs font-semibold">
+            <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-[color-mix(in_srgb,var(--color-success)_10%,transparent)] border border-emerald-500/20 text-[var(--color-success)] text-xs font-semibold">
               <Sparkles className="w-3 h-3" />
               7-day free trial: full Max access, no card required
             </div>
@@ -129,7 +129,7 @@ export default function PricingPage() {
             }`}
           >
             Yearly
-            <span className="ml-1.5 text-xs text-emerald-500 font-semibold">
+            <span className="ml-1.5 text-xs text-[var(--color-success)] font-semibold">
               Save up to 29%
             </span>
           </span>
@@ -145,13 +145,13 @@ export default function PricingPage() {
                 key={c.tier}
                 glowColor={c.highlighted ? "primary" : undefined}
                 className={`p-7 relative flex flex-col ${
-                  c.highlighted ? "border-blue-500/30" : "border-blue-500/20"
+                  c.highlighted ? "border-[color-mix(in_srgb,var(--link)_30%,transparent)]" : "border-[color-mix(in_srgb,var(--link)_20%,transparent)]"
                 }`}
               >
                 <div className="absolute -top-3.5 left-1/2 -translate-x-1/2">
                   <span
-                    className={`inline-flex items-center gap-1.5 text-xs font-bold px-4 py-1.5 rounded-full text-white whitespace-nowrap ${
-                      c.highlighted ? "bg-blue-600" : "bg-blue-500"
+                    className={`inline-flex items-center gap-1.5 text-xs font-bold px-4 py-1.5 rounded-full text-[var(--accent-fill-label)] whitespace-nowrap ${
+                      c.highlighted ? "bg-[var(--accent-fill)]" : "bg-[var(--accent-fill)]"
                     }`}
                   >
                     <BadgeIcon className="w-3 h-3" />
@@ -176,7 +176,7 @@ export default function PricingPage() {
                     {vidsForPrice(interval === "yearly" ? price.yearlyMonthly : price.monthly)} UGC videos at ${UGC_VIDEO_RATE} each
                   </p>
                   {interval === "yearly" ? (
-                    <p className="text-sm text-emerald-500 mt-1">
+                    <p className="text-sm text-[var(--color-success)] mt-1">
                       ${price.yearlyTotal}/year billed annually
                     </p>
                   ) : (
@@ -194,7 +194,7 @@ export default function PricingPage() {
                           key={f.name}
                           className="flex items-center gap-2.5 text-themed-dim/70"
                         >
-                          <X className="w-4 h-4 text-red-400/50 shrink-0" />
+                          <X className="w-4 h-4 text-[var(--color-danger)]/50 shrink-0" />
                           <span className="line-through decoration-themed-dim/40">
                             {f.name}
                           </span>
@@ -213,7 +213,7 @@ export default function PricingPage() {
                 <button
                   onClick={() => handleUpgrade(c.tier)}
                   disabled={loading !== null}
-                  className={`w-full py-3.5 rounded-xl text-sm font-semibold text-white disabled:opacity-60 transition-all flex items-center justify-center gap-2 ${c.btn}`}
+                  className={`w-full py-3.5 rounded-xl text-sm font-semibold text-[var(--danger-fill-label)] disabled:opacity-60 transition-all flex items-center justify-center gap-2 ${c.btn}`}
                 >
                   {loading === c.tier ? (
                     <>

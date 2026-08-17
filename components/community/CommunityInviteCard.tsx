@@ -53,7 +53,7 @@ function statusBadge(invite: CommunityInvite): StatusBadge {
   if (invite.status === "ACCEPTED") {
     return {
       label: "Accepted",
-      className: "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400",
+      className: "bg-[color-mix(in_srgb,var(--color-success)_10%,transparent)] text-[var(--color-success)]",
       icon: CheckCircle2,
     };
   }
@@ -66,7 +66,7 @@ function statusBadge(invite: CommunityInvite): StatusBadge {
   }
   return {
     label: "Pending",
-    className: "bg-amber-500/10 text-amber-600 dark:text-amber-400",
+    className: "bg-[color-mix(in_srgb,var(--color-warning)_10%,transparent)] text-[var(--color-warning)]",
     icon: Clock,
   };
 }
@@ -187,7 +187,7 @@ export function CommunityInviteCard({
       {/* Invite creators — code + link + email */}
       <GlassCard>
         <div className="mb-6 flex items-center gap-3 border-b border-themed pb-4">
-          <UserPlus className="h-5 w-5 text-blue-500 dark:text-blue-400" />
+          <UserPlus className="h-5 w-5 text-[var(--link)]" />
           <h2 className="text-base font-semibold text-themed">Invite creators</h2>
         </div>
 
@@ -197,7 +197,7 @@ export function CommunityInviteCard({
             Invite Code
           </label>
           <div className="flex items-center gap-2">
-            <code className="flex-1 truncate rounded-lg border border-themed bg-black/5 px-4 py-2.5 font-mono text-sm text-cyan-500 dark:bg-white/5 dark:text-cyan-300">
+            <code className="flex-1 truncate rounded-lg border border-themed bg-black/5 px-4 py-2.5 font-mono text-sm text-cyan-500 dark:bg-black/5 dark:bg-white/5 dark:text-cyan-300">
               {inviteCode ?? "—"}
             </code>
             <Button
@@ -235,7 +235,7 @@ export function CommunityInviteCard({
               Invite Link
             </label>
             <div className="flex items-center gap-2">
-              <div className="flex-1 truncate rounded-lg border border-themed bg-black/5 px-4 py-2.5 font-mono text-sm text-themed-muted dark:bg-white/5">
+              <div className="flex-1 truncate rounded-lg border border-themed bg-black/5 px-4 py-2.5 font-mono text-sm text-themed-muted dark:bg-black/5 dark:bg-white/5">
                 {inviteLink}
               </div>
               <Button
@@ -277,12 +277,12 @@ export function CommunityInviteCard({
               </Button>
             </form>
             {inviteError && (
-              <p className="mt-2 text-sm text-red-500 dark:text-red-400">
+              <p className="mt-2 text-sm text-[var(--color-danger)] dark:text-[var(--color-danger)]">
                 {inviteError}
               </p>
             )}
             {inviteSuccess && (
-              <p className="mt-2 text-sm text-emerald-600 dark:text-emerald-400">
+              <p className="mt-2 text-sm text-[var(--color-success)]">
                 {inviteSuccess}
               </p>
             )}
@@ -293,7 +293,7 @@ export function CommunityInviteCard({
       {/* Sent invites */}
       <GlassCard>
         <div className="mb-6 flex items-center gap-3 border-b border-themed pb-4">
-          <Users className="h-5 w-5 text-blue-500 dark:text-blue-400" />
+          <Users className="h-5 w-5 text-[var(--link)]" />
           <h2 className="text-base font-semibold text-themed">Invites</h2>
         </div>
 
@@ -320,7 +320,7 @@ export function CommunityInviteCard({
                   key={invite.id}
                   className="flex items-center gap-4 rounded-lg surface-secondary p-3"
                 >
-                  <div className="flex h-10 w-10 items-center justify-center rounded-full border border-themed bg-blue-600/15 text-sm font-medium text-themed">
+                  <div className="flex h-10 w-10 items-center justify-center rounded-full border border-themed bg-[var(--accent-fill)]/15 text-sm font-medium text-themed">
                     {invite.email[0]?.toUpperCase()}
                   </div>
                   <div className="min-w-0 flex-1">

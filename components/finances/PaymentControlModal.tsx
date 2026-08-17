@@ -221,12 +221,12 @@ export function PaymentControlModal({
         onClick={(ev) => ev.stopPropagation()}
         className="relative w-full max-w-sm glass-panel overflow-hidden shadow-2xl rounded-2xl"
       >
-        <div className="absolute top-0 right-0 -mr-16 -mt-16 w-32 h-32 rounded-full bg-emerald-500/20 blur-3xl pointer-events-none" />
+        <div className="absolute top-0 right-0 -mr-16 -mt-16 w-32 h-32 rounded-full bg-[color-mix(in_srgb,var(--color-success)_20%,transparent)] blur-3xl pointer-events-none" />
 
         <div className="relative z-10 p-5">
           {/* Header */}
           <div className="flex items-start gap-3 mb-4">
-            <div className="p-2 rounded-xl surface-secondary text-emerald-600 dark:text-emerald-400 shrink-0">
+            <div className="p-2 rounded-xl surface-secondary text-[var(--color-success)] shrink-0">
               <DollarSign className="w-4 h-4" />
             </div>
             <div className="min-w-0">
@@ -295,7 +295,7 @@ export function PaymentControlModal({
               the brand set; every control above/below is disabled to match. */}
           {locked && (
             <p
-              className="text-[11px] text-amber-500 mb-4 -mt-2"
+              className="text-[11px] text-[var(--color-warning)] mb-4 -mt-2"
               role="note"
             >
               Your brand set this payout amount — ask them to change it.
@@ -309,14 +309,14 @@ export function PaymentControlModal({
           <div
             className={`w-full flex items-center justify-between gap-3 rounded-xl border px-3 py-2.5 mb-4 transition-colors ${
               ignore
-                ? "border-amber-500/40 bg-amber-500/10"
+                ? "border-[color-mix(in_srgb,var(--color-warning)_40%,transparent)] bg-[color-mix(in_srgb,var(--color-warning)_10%,transparent)]"
                 : "border-themed surface-secondary"
             } ${isSaving ? "opacity-60 pointer-events-none" : ""}`}
           >
             <span className="flex items-center gap-2 min-w-0">
               <EyeOff
                 className={`w-3.5 h-3.5 shrink-0 ${
-                  ignore ? "text-amber-500" : "text-themed-dim"
+                  ignore ? "text-[var(--color-warning)]" : "text-themed-dim"
                 }`}
               />
               <span className="text-left min-w-0">
@@ -340,7 +340,7 @@ export function PaymentControlModal({
           )}
 
           {errorMsg && (
-            <p className="text-xs text-red-500 mb-3" role="alert">
+            <p className="text-xs text-[var(--color-danger)] mb-3" role="alert">
               {errorMsg}
             </p>
           )}

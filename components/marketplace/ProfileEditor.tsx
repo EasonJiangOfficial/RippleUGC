@@ -174,7 +174,7 @@ export function ProfileEditor() {
               maxLength={1200}
               rows={4}
               placeholder="Tell brands what you make and who you make it for."
-              className="w-full rounded-xl border border-white/10 bg-white/5 px-4 py-3 text-sm text-themed placeholder:text-themed/40 focus:border-white/20 focus:outline-none"
+              className="w-full rounded-xl border border-white/10 bg-black/5 dark:bg-white/5 px-4 py-3 text-sm text-themed placeholder:text-themed/40 focus:border-white/20 focus:outline-none"
             />
           </Field>
           <div className="grid gap-4 sm:grid-cols-2">
@@ -222,7 +222,7 @@ export function ProfileEditor() {
           description="When on, you won't appear in the directory and your public profile page won't be visible."
         />
         {hidden ? (
-          <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-4">
+          <div className="rounded-xl border border-[color-mix(in_srgb,var(--color-warning)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-warning)_10%,transparent)] p-4">
             <p className="text-sm text-amber-200/90">
               You&apos;re hidden. Your public profile
               {data.slug ? ` (/creators/${data.slug})` : ""} isn&apos;t visible
@@ -234,7 +234,7 @@ export function ProfileEditor() {
             <Link
               href={`/creators/${data.slug}`}
               target="_blank"
-              className="inline-block text-sm text-blue-400 hover:text-blue-300"
+              className="inline-block text-sm text-[var(--link)] hover:text-[var(--loud-link)]"
             >
               View your public profile →
             </Link>
@@ -265,10 +265,10 @@ export function ProfileEditor() {
           Save profile
         </Button>
         {msg?.type === "success" && (
-          <span className="text-sm text-emerald-400">{msg.text}</span>
+          <span className="text-sm text-[var(--color-success)]">{msg.text}</span>
         )}
         {msg?.type === "error" && (
-          <span className="text-sm text-red-400">{msg.text}</span>
+          <span className="text-sm text-[var(--color-danger)]">{msg.text}</span>
         )}
       </div>
     </div>

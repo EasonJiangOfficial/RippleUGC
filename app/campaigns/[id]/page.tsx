@@ -430,10 +430,10 @@ function ViewCountInput({
           min="0"
           value={val}
           onChange={(e) => setVal(e.target.value)}
-          className="w-20 bg-black/10 dark:bg-white/10 border border-black/20 dark:border-white/20 rounded-lg px-2 py-0.5 text-xs text-themed focus:outline-none focus:border-blue-600"
+          className="w-20 bg-black/10 dark:bg-black/10 dark:bg-white/10 border border-black/20 dark:border-white/20 rounded-lg px-2 py-0.5 text-xs text-themed focus:outline-none focus:border-blue-600"
           onBlur={commit}
         />
-        <button type="submit" className="text-emerald-400 hover:text-emerald-300">
+        <button type="submit" className="text-[var(--color-success)] hover:text-[var(--color-success)]">
           <Check className="w-3.5 h-3.5" />
         </button>
         <button type="button" onClick={() => setEditing(false)} className="text-themed-dim hover:text-themed-muted">
@@ -489,9 +489,9 @@ function PlatformPostCount({
           <span>Syncing posts…</span>
           <span>{count} so far</span>
         </div>
-        <div className="h-1 rounded-full bg-black/10 dark:bg-white/10 overflow-hidden">
+        <div className="h-1 rounded-full bg-black/10 dark:bg-black/10 dark:bg-white/10 overflow-hidden">
           <div
-            className="h-full bg-blue-500 rounded-full transition-[width] duration-500 ease-out"
+            className="h-full bg-[var(--accent-fill)] rounded-full transition-[width] duration-500 ease-out"
             style={{ width: `${width}%` }}
           />
         </div>
@@ -1855,7 +1855,7 @@ export default function CampaignDetailPage() {
   const chartData = hasGraphData ? buildChartData(graphEntries, timeRange, chartPlatform) : (hasPosts ? buildChartData([], timeRange, chartPlatform) : buildPlaceholderData());
   const accentColor = campaign.color ?? "#2563eb";
   // Readable text for the generated monogram fallback below (hardcoded
-  // `text-white` was unreadable on a light DB-snapshot campaign color).
+  // `text-[var(--accent-fill-label)]` was unreadable on a light DB-snapshot campaign color).
   const accentTextColor = readableForeground(accentColor);
   // Sponsoring brand's theme (brand campaigns only; null when the brand has no
   // usable theme → page renders exactly as before). Colors ONLY — the sidebar
@@ -1997,12 +1997,12 @@ export default function CampaignDetailPage() {
                     if (e.key === "Enter") void handleSaveName();
                     if (e.key === "Escape") setEditingName(false);
                   }}
-                  className="text-2xl font-bold text-themed bg-black/5 dark:bg-white/5 border border-themed focus:border-blue-600/50 rounded-lg px-2 py-0.5 focus:outline-none transition-all"
+                  className="text-2xl font-bold text-themed bg-black/5 dark:bg-black/5 dark:bg-white/5 border border-themed focus:border-blue-600/50 rounded-lg px-2 py-0.5 focus:outline-none transition-all"
                 />
                 <button
                   onClick={handleSaveName}
                   disabled={savingName}
-                  className="flex items-center gap-1 text-xs text-blue-500 hover:text-blue-400 border border-blue-600/30 hover:border-blue-600/50 rounded-lg px-3 py-1.5 transition-colors disabled:opacity-50"
+                  className="flex items-center gap-1 text-xs text-[var(--link)] hover:text-[var(--link)] border border-blue-600/30 hover:border-blue-600/50 rounded-lg px-3 py-1.5 transition-colors disabled:opacity-50"
                 >
                   {savingName ? <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={12} /> : <Check className="w-3 h-3" />}
                   Save
@@ -2061,9 +2061,9 @@ export default function CampaignDetailPage() {
       {/* Stats */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 items-stretch" data-tutorial="campaign-stats">
         {[
-          { label: "Published", value: publishedCount, icon: CheckCircle2, color: "text-emerald-400", bg: "bg-emerald-400/10" },
-          { label: "Scheduled", value: scheduledCount, icon: CalendarClock, color: "text-blue-400", bg: "bg-blue-400/10" },
-          { label: "Failed", value: failedCount, icon: AlertOctagon, color: "text-red-400", bg: "bg-red-400/10" },
+          { label: "Published", value: publishedCount, icon: CheckCircle2, color: "text-[var(--color-success)]", bg: "bg-[var(--color-success)]/10" },
+          { label: "Scheduled", value: scheduledCount, icon: CalendarClock, color: "text-[var(--link)]", bg: "bg-blue-400/10" },
+          { label: "Failed", value: failedCount, icon: AlertOctagon, color: "text-[var(--color-danger)]", bg: "bg-red-400/10" },
           {
             label:
               earningsScope === "day"
@@ -2073,8 +2073,8 @@ export default function CampaignDetailPage() {
                   : "Total Earnings",
             value: `$${fmt(displayedEarnings)}`,
             icon: DollarSign,
-            color: "text-emerald-400",
-            bg: "bg-emerald-400/10",
+            color: "text-[var(--color-success)]",
+            bg: "bg-[var(--color-success)]/10",
             scopeToggle: true as const,
           },
         ].map((stat, i) => {
@@ -2129,7 +2129,7 @@ export default function CampaignDetailPage() {
                             aria-pressed={earningsScope === s}
                             className={`px-1.5 py-0.5 rounded-[5px] text-[10px] font-medium transition-colors ${
                               earningsScope === s
-                                ? "bg-black/10 dark:bg-white/10 text-themed"
+                                ? "bg-black/10 dark:bg-black/10 dark:bg-white/10 text-themed"
                                 : "text-themed-dim hover:text-themed-muted"
                             }`}
                           >
@@ -2167,11 +2167,11 @@ export default function CampaignDetailPage() {
           <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
             <div className="flex items-center gap-3">
               <div className="p-2 rounded-xl bg-[var(--color-primary)]/10 border border-themed">
-                <Instagram className="w-5 h-5 text-blue-400" />
+                <Instagram className="w-5 h-5 text-[var(--link)]" />
               </div>
               <h3 className="font-semibold text-themed">Instagram</h3>
             </div>
-            <button onClick={() => startConnect("instagram")} className="flex items-center gap-1.5 text-xs text-blue-400 hover:text-blue-300 transition-colors border border-blue-500/20 hover:border-blue-500/40 rounded-lg px-2.5 py-1.5">
+            <button onClick={() => startConnect("instagram")} className="flex items-center gap-1.5 text-xs text-[var(--link)] hover:text-[var(--loud-link)] transition-colors border border-[color-mix(in_srgb,var(--link)_20%,transparent)] hover:border-blue-500/40 rounded-lg px-2.5 py-1.5">
               <Plus className="w-3.5 h-3.5" />
               Connect
             </button>
@@ -2187,7 +2187,7 @@ export default function CampaignDetailPage() {
           {instagramAccounts.length === 0 && connectingPlatform !== "INSTAGRAM" && !boundElsewhere.INSTAGRAM ? (
             <div className="py-5 text-center border border-dashed border-themed rounded-xl">
               <p className="text-sm text-themed-dim">No Instagram accounts linked</p>
-              <button onClick={() => startConnect("instagram")} className="mt-2 text-xs text-blue-400 hover:text-blue-300 transition-colors">Connect Instagram →</button>
+              <button onClick={() => startConnect("instagram")} className="mt-2 text-xs text-[var(--link)] hover:text-[var(--loud-link)] transition-colors">Connect Instagram →</button>
             </div>
           ) : (
             <div className="space-y-2">
@@ -2200,14 +2200,14 @@ export default function CampaignDetailPage() {
                       {expired ? (
                         <button
                           onClick={() => startConnect(a.platform.toLowerCase() as "instagram" | "tiktok")}
-                          className="-mr-1.5 flex h-9 w-9 items-center justify-center rounded-lg text-blue-400 hover:text-blue-300 hover:bg-black/5 dark:hover:bg-white/5 transition-colors touch-manipulation"
+                          className="-mr-1.5 flex h-9 w-9 items-center justify-center rounded-lg text-[var(--link)] hover:text-[var(--loud-link)] hover:bg-black/5 dark:hover:bg-black/5 dark:bg-white/5 transition-colors touch-manipulation"
                           aria-label="Reconnect account"
                           title="Reconnect account"
                         >
                           <RefreshCw className="w-4 h-4" />
                         </button>
                       ) : (
-                        <button onClick={() => handleDisconnect(a.id)} disabled={disconnecting === a.id} aria-label="Disconnect account" className="-mr-1.5 flex h-9 w-9 items-center justify-center rounded-lg text-themed-dim hover:text-red-400 hover:bg-black/5 dark:hover:bg-white/5 transition-colors disabled:opacity-50 touch-manipulation">
+                        <button onClick={() => handleDisconnect(a.id)} disabled={disconnecting === a.id} aria-label="Disconnect account" className="-mr-1.5 flex h-9 w-9 items-center justify-center rounded-lg text-themed-dim hover:text-[var(--color-danger)] hover:bg-black/5 dark:hover:bg-black/5 dark:bg-white/5 transition-colors disabled:opacity-50 touch-manipulation">
                           <Trash2 className="w-4 h-4" />
                         </button>
                       )}
@@ -2237,7 +2237,7 @@ export default function CampaignDetailPage() {
           <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
             <div className="flex items-center gap-3">
               <div className="p-2 rounded-xl bg-black/40 dark:bg-black/40 border border-themed">
-                <TikTokIcon className="w-5 h-5 text-white" />
+                <TikTokIcon className="w-5 h-5 text-[var(--accent-fill-label)]" />
               </div>
               <h3 className="font-semibold text-themed">TikTok</h3>
             </div>
@@ -2273,14 +2273,14 @@ export default function CampaignDetailPage() {
                       {expired ? (
                         <button
                           onClick={() => startConnect(a.platform.toLowerCase() as "instagram" | "tiktok")}
-                          className="-mr-1.5 flex h-9 w-9 items-center justify-center rounded-lg text-blue-400 hover:text-blue-300 hover:bg-black/5 dark:hover:bg-white/5 transition-colors touch-manipulation"
+                          className="-mr-1.5 flex h-9 w-9 items-center justify-center rounded-lg text-[var(--link)] hover:text-[var(--loud-link)] hover:bg-black/5 dark:hover:bg-black/5 dark:bg-white/5 transition-colors touch-manipulation"
                           aria-label="Reconnect account"
                           title="Reconnect account"
                         >
                           <RefreshCw className="w-4 h-4" />
                         </button>
                       ) : (
-                        <button onClick={() => handleDisconnect(a.id)} disabled={disconnecting === a.id} aria-label="Disconnect account" className="-mr-1.5 flex h-9 w-9 items-center justify-center rounded-lg text-themed-dim hover:text-red-400 hover:bg-black/5 dark:hover:bg-white/5 transition-colors disabled:opacity-50 touch-manipulation">
+                        <button onClick={() => handleDisconnect(a.id)} disabled={disconnecting === a.id} aria-label="Disconnect account" className="-mr-1.5 flex h-9 w-9 items-center justify-center rounded-lg text-themed-dim hover:text-[var(--color-danger)] hover:bg-black/5 dark:hover:bg-black/5 dark:bg-white/5 transition-colors disabled:opacity-50 touch-manipulation">
                           <Trash2 className="w-4 h-4" />
                         </button>
                       )}
@@ -2343,14 +2343,14 @@ export default function CampaignDetailPage() {
                       {expired ? (
                         <button
                           onClick={() => startConnect("youtube")}
-                          className="-mr-1.5 flex h-9 w-9 items-center justify-center rounded-lg text-red-400 hover:text-red-300 hover:bg-black/5 dark:hover:bg-white/5 transition-colors touch-manipulation"
+                          className="-mr-1.5 flex h-9 w-9 items-center justify-center rounded-lg text-[var(--color-danger)] hover:text-[var(--color-danger)] hover:bg-black/5 dark:hover:bg-black/5 dark:bg-white/5 transition-colors touch-manipulation"
                           aria-label="Reconnect account"
                           title="Reconnect account"
                         >
                           <RefreshCw className="w-4 h-4" />
                         </button>
                       ) : (
-                        <button onClick={() => handleDisconnect(a.id)} disabled={disconnecting === a.id} aria-label="Disconnect account" className="-mr-1.5 flex h-9 w-9 items-center justify-center rounded-lg text-themed-dim hover:text-red-400 hover:bg-black/5 dark:hover:bg-white/5 transition-colors disabled:opacity-50 touch-manipulation">
+                        <button onClick={() => handleDisconnect(a.id)} disabled={disconnecting === a.id} aria-label="Disconnect account" className="-mr-1.5 flex h-9 w-9 items-center justify-center rounded-lg text-themed-dim hover:text-[var(--color-danger)] hover:bg-black/5 dark:hover:bg-black/5 dark:bg-white/5 transition-colors disabled:opacity-50 touch-manipulation">
                           <Trash2 className="w-4 h-4" />
                         </button>
                       )}
@@ -2381,7 +2381,7 @@ export default function CampaignDetailPage() {
               </div>
               <h3 className="font-semibold text-themed">Facebook</h3>
             </div>
-            <button onClick={() => startConnect("facebook")} className="flex items-center gap-1.5 text-xs text-blue-400 hover:text-blue-300 transition-colors border border-blue-500/20 hover:border-blue-500/40 rounded-lg px-2.5 py-1.5">
+            <button onClick={() => startConnect("facebook")} className="flex items-center gap-1.5 text-xs text-[var(--link)] hover:text-[var(--loud-link)] transition-colors border border-[color-mix(in_srgb,var(--link)_20%,transparent)] hover:border-blue-500/40 rounded-lg px-2.5 py-1.5">
               <Plus className="w-3.5 h-3.5" />
               Connect
             </button>
@@ -2400,7 +2400,7 @@ export default function CampaignDetailPage() {
               <p className="mt-1 mx-auto max-w-xs text-xs text-themed-dim">
                 Facebook connects through a <span className="font-medium">Page you admin</span> — a personal profile won&apos;t work. Sign in as the Page admin, then tick the Page and allow every permission on Meta&apos;s screen.
               </p>
-              <button onClick={() => startConnect("facebook")} className="mt-2 text-xs text-blue-400 hover:text-blue-300 transition-colors">Connect Facebook →</button>
+              <button onClick={() => startConnect("facebook")} className="mt-2 text-xs text-[var(--link)] hover:text-[var(--loud-link)] transition-colors">Connect Facebook →</button>
             </div>
           ) : (
             <div className="space-y-2">
@@ -2413,14 +2413,14 @@ export default function CampaignDetailPage() {
                       {expired ? (
                         <button
                           onClick={() => startConnect("facebook")}
-                          className="-mr-1.5 flex h-9 w-9 items-center justify-center rounded-lg text-blue-400 hover:text-blue-300 hover:bg-black/5 dark:hover:bg-white/5 transition-colors touch-manipulation"
+                          className="-mr-1.5 flex h-9 w-9 items-center justify-center rounded-lg text-[var(--link)] hover:text-[var(--loud-link)] hover:bg-black/5 dark:hover:bg-black/5 dark:bg-white/5 transition-colors touch-manipulation"
                           aria-label="Reconnect account"
                           title="Reconnect account"
                         >
                           <RefreshCw className="w-4 h-4" />
                         </button>
                       ) : (
-                        <button onClick={() => handleDisconnect(a.id)} disabled={disconnecting === a.id} aria-label="Disconnect account" className="-mr-1.5 flex h-9 w-9 items-center justify-center rounded-lg text-themed-dim hover:text-red-400 hover:bg-black/5 dark:hover:bg-white/5 transition-colors disabled:opacity-50 touch-manipulation">
+                        <button onClick={() => handleDisconnect(a.id)} disabled={disconnecting === a.id} aria-label="Disconnect account" className="-mr-1.5 flex h-9 w-9 items-center justify-center rounded-lg text-themed-dim hover:text-[var(--color-danger)] hover:bg-black/5 dark:hover:bg-black/5 dark:bg-white/5 transition-colors disabled:opacity-50 touch-manipulation">
                           <Trash2 className="w-4 h-4" />
                         </button>
                       )}
@@ -2461,7 +2461,7 @@ export default function CampaignDetailPage() {
         <Card className="p-4 h-full min-w-0">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
-              <Hash className="w-4 h-4 text-blue-500" />
+              <Hash className="w-4 h-4 text-[var(--link)]" />
               <span className="text-sm font-medium text-themed-muted">Default Hashtags</span>
             </div>
             {!editingHashtags && !brandControlled && (
@@ -2485,10 +2485,10 @@ export default function CampaignDetailPage() {
                 }}
                 placeholder="#brand #marketing #ugc"
                 rows={2}
-                className="w-full bg-black/5 dark:bg-white/5 border border-themed focus:border-blue-600/50 rounded-xl px-3 py-2 text-sm text-themed focus:outline-none transition-all resize-none"
+                className="w-full bg-black/5 dark:bg-black/5 dark:bg-white/5 border border-themed focus:border-blue-600/50 rounded-xl px-3 py-2 text-sm text-themed focus:outline-none transition-all resize-none"
               />
               <div className="flex items-center justify-between">
-                <span className={`text-xs ${(draftHashtags.match(/#\S+/g) ?? []).length >= 5 ? "text-amber-400" : "text-themed-dim"}`}>
+                <span className={`text-xs ${(draftHashtags.match(/#\S+/g) ?? []).length >= 5 ? "text-[var(--color-warning)]" : "text-themed-dim"}`}>
                   {(draftHashtags.match(/#\S+/g) ?? []).length} / 5 hashtags
                 </span>
                 <div className="flex gap-2">
@@ -2498,7 +2498,7 @@ export default function CampaignDetailPage() {
                   <button
                     onClick={handleSaveHashtags}
                     disabled={savingHashtags}
-                    className="flex items-center gap-1 text-xs text-blue-500 hover:text-blue-400 border border-blue-600/30 hover:border-blue-600/50 rounded-lg px-3 py-1.5 transition-colors disabled:opacity-50"
+                    className="flex items-center gap-1 text-xs text-[var(--link)] hover:text-[var(--link)] border border-blue-600/30 hover:border-blue-600/50 rounded-lg px-3 py-1.5 transition-colors disabled:opacity-50"
                   >
                     {savingHashtags ? <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={12} /> : <Check className="w-3 h-3" />}
                     Save
@@ -2536,7 +2536,7 @@ export default function CampaignDetailPage() {
         <Card className="p-4 h-full min-w-0" data-testid="budget-target-card">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
-              <VideoIcon className="w-4 h-4 text-blue-500" />
+              <VideoIcon className="w-4 h-4 text-[var(--link)]" />
               <span className="text-sm font-medium text-themed-muted">Posting Target</span>
             </div>
             {!editingBudgetTarget && !brandControlled && (
@@ -2567,7 +2567,7 @@ export default function CampaignDetailPage() {
                     value={draftDailyVideos}
                     onChange={(e) => setDraftDailyVideos(e.target.value === "" ? "" : parseInt(e.target.value) || "")}
                     onBlur={() => setDraftDailyVideos((v) => Math.min(30, Math.max(1, Number(v) || 1)))}
-                    className="w-20 bg-black/5 dark:bg-white/5 border border-themed focus:border-blue-600/50 rounded-xl px-3 py-2 text-sm text-themed focus:outline-none transition-all [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                    className="w-20 bg-black/5 dark:bg-black/5 dark:bg-white/5 border border-themed focus:border-blue-600/50 rounded-xl px-3 py-2 text-sm text-themed focus:outline-none transition-all [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
                   />
                   <span className="text-xs text-themed-dim">videos per day</span>
                 </div>
@@ -2579,7 +2579,7 @@ export default function CampaignDetailPage() {
                 <button
                   onClick={handleSaveBudgetTarget}
                   disabled={savingBudgetTarget}
-                  className="flex items-center gap-1 text-xs text-blue-500 hover:text-blue-400 border border-blue-600/30 hover:border-blue-600/50 rounded-lg px-3 py-1.5 transition-colors disabled:opacity-50"
+                  className="flex items-center gap-1 text-xs text-[var(--link)] hover:text-[var(--link)] border border-blue-600/30 hover:border-blue-600/50 rounded-lg px-3 py-1.5 transition-colors disabled:opacity-50"
                 >
                   {savingBudgetTarget ? <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={12} /> : <Check className="w-3 h-3" />}
                   Save
@@ -2615,14 +2615,14 @@ export default function CampaignDetailPage() {
           <div className="flex gap-2">
             <div className="flex gap-1 p-1 surface-secondary border border-themed rounded-xl">
               {(["ALL", "instagram", "tiktok"] as PlatformFilter[]).map((p) => (
-                <button key={p} onClick={() => setChartPlatform(p)} className={`px-3 py-1 rounded-lg text-xs font-medium transition-all ${chartPlatform === p ? "bg-black/10 dark:bg-white/10 text-themed" : "text-themed-dim hover:text-themed-muted"}`}>
+                <button key={p} onClick={() => setChartPlatform(p)} className={`px-3 py-1 rounded-lg text-xs font-medium transition-all ${chartPlatform === p ? "bg-black/10 dark:bg-black/10 dark:bg-white/10 text-themed" : "text-themed-dim hover:text-themed-muted"}`}>
                   {p === "ALL" ? "All" : p.charAt(0).toUpperCase() + p.slice(1)}
                 </button>
               ))}
             </div>
             <div className="flex gap-1 p-1 surface-secondary border border-themed rounded-xl">
               {(["7d", "30d", "90d"] as TimeRange[]).map((r) => (
-                <button key={r} onClick={() => setTimeRange(r)} className={`px-3 py-1 rounded-lg text-xs font-medium transition-all ${timeRange === r ? "bg-black/10 dark:bg-white/10 text-themed" : "text-themed-dim hover:text-themed-muted"}`}>
+                <button key={r} onClick={() => setTimeRange(r)} className={`px-3 py-1 rounded-lg text-xs font-medium transition-all ${timeRange === r ? "bg-black/10 dark:bg-black/10 dark:bg-white/10 text-themed" : "text-themed-dim hover:text-themed-muted"}`}>
                   {r}
                 </button>
               ))}
@@ -2655,7 +2655,7 @@ export default function CampaignDetailPage() {
               <div className="text-center">
                 <VideoIcon className="w-8 h-8 mx-auto mb-2 text-themed-muted" />
                 <p className="text-sm text-themed-muted font-medium">No posts yet</p>
-                <Link href="/posts/create" className="text-xs text-blue-500 hover:text-blue-400 transition-colors mt-1 inline-block">Schedule your first post →</Link>
+                <Link href="/posts/create" className="text-xs text-[var(--link)] hover:text-[var(--link)] transition-colors mt-1 inline-block">Schedule your first post →</Link>
               </div>
             </div>
           )}
@@ -2666,8 +2666,8 @@ export default function CampaignDetailPage() {
       <Card className="p-5">
         <div className="flex items-center justify-between mb-5">
           <div className="flex items-center gap-3">
-            <div className="p-2 rounded-xl bg-emerald-500/10 border border-emerald-500/20">
-              <DollarSign className="w-5 h-5 text-emerald-400" />
+            <div className="p-2 rounded-xl bg-[color-mix(in_srgb,var(--color-success)_10%,transparent)] border border-emerald-500/20">
+              <DollarSign className="w-5 h-5 text-[var(--color-success)]" />
             </div>
             <h2 className="text-base font-semibold text-themed">Revenue Tracking</h2>
           </div>
@@ -2705,8 +2705,8 @@ export default function CampaignDetailPage() {
                   disabled={togglingActive || !campaign}
                   className={`shrink-0 text-xs font-semibold px-3 py-1.5 rounded-lg border transition-colors disabled:opacity-50 ${
                     campaign?.archivedAt
-                      ? "border-blue-600 text-blue-500 hover:bg-blue-600/10"
-                      : "border-amber-500/50 text-amber-500 hover:bg-amber-500/10"
+                      ? "border-blue-600 text-[var(--link)] hover:bg-[var(--color-primary-hover)]/10"
+                      : "border-amber-500/50 text-[var(--color-warning)] hover:bg-[color-mix(in_srgb,var(--color-warning)_10%,transparent)]"
                   }`}
                 >
                   {togglingActive
@@ -2783,10 +2783,10 @@ export default function CampaignDetailPage() {
                   t.count > 0 && (
                     <div key={t.tier.views} className="flex justify-between items-center text-sm">
                       <div className="flex items-center gap-2 text-themed-muted">
-                        <span className="text-xs px-2 py-0.5 rounded-md bg-emerald-500/10 border border-emerald-500/20 text-emerald-400 font-medium">{fmtViews(t.tier.views)}+</span>
+                        <span className="text-xs px-2 py-0.5 rounded-md bg-[color-mix(in_srgb,var(--color-success)_10%,transparent)] border border-emerald-500/20 text-[var(--color-success)] font-medium">{fmtViews(t.tier.views)}+</span>
                         <span>{t.count} video{t.count !== 1 ? "s" : ""} × ${fmt(t.tier.bonus)}</span>
                       </div>
-                      <span className="text-emerald-400 font-medium">${fmt(t.subtotal)}</span>
+                      <span className="text-[var(--color-success)] font-medium">${fmt(t.subtotal)}</span>
                     </div>
                   )
                 ))}
@@ -2794,14 +2794,14 @@ export default function CampaignDetailPage() {
                 {tierSummary.cpmTotal > 0 && (
                   <div className="flex justify-between items-center text-sm">
                     <div className="flex items-center gap-2 text-themed-muted">
-                      <span className="text-xs px-2 py-0.5 rounded-md bg-blue-500/10 border border-blue-500/20 text-blue-400 font-medium">CPM</span>
+                      <span className="text-xs px-2 py-0.5 rounded-md bg-[color-mix(in_srgb,var(--link)_10%,transparent)] border border-[color-mix(in_srgb,var(--link)_20%,transparent)] text-[var(--link)] font-medium">CPM</span>
                       <span>
                         {cpmRateVal !== null && cpmRateVal > 0
                           ? `$${fmt(cpmRateVal)} / ${fmtViews(cpmViewUnitVal)} views`
                           : "tiered rate"}
                       </span>
                     </div>
-                    <span className="text-blue-400 font-medium">${fmt(tierSummary.cpmTotal)}</span>
+                    <span className="text-[var(--link)] font-medium">${fmt(tierSummary.cpmTotal)}</span>
                   </div>
                 )}
               </div>
@@ -2809,7 +2809,7 @@ export default function CampaignDetailPage() {
 
             <div className="border-t border-themed pt-3 flex justify-between">
               <span className="font-semibold text-themed-muted">Total Earned</span>
-              <span className="font-bold text-xl text-emerald-400">${fmt(grandTotal)}</span>
+              <span className="font-bold text-xl text-[var(--color-success)]">${fmt(grandTotal)}</span>
             </div>
 
             {/* Retainer — its OWN line, deliberately OUTSIDE the total above.
@@ -2844,7 +2844,7 @@ export default function CampaignDetailPage() {
       <div className="relative">
         {!isPro && (
           <div className="absolute inset-0 z-10 flex items-center justify-center bg-gray-400/30 dark:bg-gray-700/40 rounded-xl backdrop-blur-[2px]">
-            <Link href="/pricing" className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-600 text-white text-xs font-medium hover:bg-blue-500 transition-colors">
+            <Link href="/pricing" className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[var(--accent-fill)] text-[var(--accent-fill-label)] text-xs font-medium hover:bg-[var(--color-primary-hover)] transition-colors">
               <Sparkles className="w-3 h-3" />
               Upgrade to Pro
             </Link>
@@ -3004,14 +3004,14 @@ export default function CampaignDetailPage() {
               <div className="flex flex-wrap gap-2 mb-4">
                 <div className="flex gap-1 p-1 glass-panel rounded-xl">
                   {(["ALL", "instagram", "tiktok"] as PlatformFilter[]).map((f) => (
-                    <button key={f} onClick={() => setPlatformFilter(f)} className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-all ${platformFilter === f ? "bg-black/10 dark:bg-white/10 text-themed" : "text-themed-dim hover:text-themed-muted"}`}>
+                    <button key={f} onClick={() => setPlatformFilter(f)} className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-all ${platformFilter === f ? "bg-black/10 dark:bg-black/10 dark:bg-white/10 text-themed" : "text-themed-dim hover:text-themed-muted"}`}>
                       {f === "ALL" ? "All Platforms" : f.charAt(0).toUpperCase() + f.slice(1)}
                     </button>
                   ))}
                 </div>
                 <div className="flex gap-1 p-1 glass-panel rounded-xl">
                   {([{ value: "recent", label: "Recent" }, { value: "upcoming", label: "Upcoming" }, { value: "oldest", label: "Oldest" }] as { value: SortOption; label: string }[]).map((s) => (
-                    <button key={s.value} onClick={() => setSort(s.value)} className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-all ${sort === s.value ? "bg-black/10 dark:bg-white/10 text-themed" : "text-themed-dim hover:text-themed-muted"}`}>
+                    <button key={s.value} onClick={() => setSort(s.value)} className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-all ${sort === s.value ? "bg-black/10 dark:bg-black/10 dark:bg-white/10 text-themed" : "text-themed-dim hover:text-themed-muted"}`}>
                       {s.label}
                     </button>
                   ))}
@@ -3023,7 +3023,7 @@ export default function CampaignDetailPage() {
                   <div className="py-16 text-center text-themed-dim border border-dashed border-themed rounded-2xl glass-panel">
                     <VideoIcon className="w-10 h-10 mx-auto mb-3 text-themed-dim" />
                     <p>No scheduled posts found.</p>
-                    <Link href="/posts/create" className="inline-block mt-3 text-blue-500 hover:text-blue-400 text-sm transition-colors">Schedule a post →</Link>
+                    <Link href="/posts/create" className="inline-block mt-3 text-[var(--link)] hover:text-[var(--link)] text-sm transition-colors">Schedule a post →</Link>
                   </div>
                 ) : (
                   pagedPosts.map((post, i) => (
@@ -3066,7 +3066,7 @@ export default function CampaignDetailPage() {
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm" onClick={() => setReschedulePostId(null)}>
           <div className="bg-[var(--surface)] rounded-2xl p-6 w-full max-w-sm shadow-2xl border border-themed" onClick={(e) => e.stopPropagation()}>
             <h3 className="text-lg font-bold text-themed mb-4 flex items-center gap-2">
-              <CalendarClock className="w-5 h-5 text-amber-600 dark:text-amber-400" />
+              <CalendarClock className="w-5 h-5 text-[var(--color-warning)]" />
               Reschedule Post
             </h3>
             <label className="block text-sm text-themed-muted mb-2">New date &amp; time</label>
@@ -3086,7 +3086,7 @@ export default function CampaignDetailPage() {
               <button
                 onClick={handleReschedule}
                 disabled={rescheduling || !rescheduleDate}
-                className="px-4 py-2 text-sm bg-blue-600 hover:bg-blue-500 text-white rounded-lg disabled:opacity-50 transition-colors flex items-center gap-2"
+                className="px-4 py-2 text-sm bg-[var(--accent-fill)] hover:bg-[var(--color-primary-hover)] text-[var(--accent-fill-label)] rounded-lg disabled:opacity-50 transition-colors flex items-center gap-2"
               >
                 {rescheduling && <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={14} />}
                 Reschedule

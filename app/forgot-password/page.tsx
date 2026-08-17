@@ -102,7 +102,7 @@ export default function ForgotPasswordPage() {
                 <form onSubmit={handleSendCode} className="space-y-5">
                   {error && (
                     <motion.div initial={{ opacity: 0, y: -10 }} animate={{ opacity: 1, y: 0 }}
-                      className="p-3 bg-red-500/10 border border-red-500/20 rounded-xl flex items-center gap-2 text-red-400 text-sm">
+                      className="p-3 bg-[color-mix(in_srgb,var(--color-danger)_10%,transparent)] border border-[color-mix(in_srgb,var(--color-danger)_20%,transparent)] rounded-xl flex items-center gap-2 text-[var(--color-danger)] text-sm">
                       <AlertCircle size={16} /><p>{error}</p>
                     </motion.div>
                   )}
@@ -113,7 +113,7 @@ export default function ForgotPasswordPage() {
                 </form>
 
                 <div className="mt-6 text-center text-sm text-themed-muted">
-                  <Link href="/login" className="text-blue-400 hover:text-blue-300 font-medium transition-colors">
+                  <Link href="/login" className="text-[var(--link)] hover:text-[var(--loud-link)] font-medium transition-colors">
                     Back to login
                   </Link>
                 </div>
@@ -125,8 +125,8 @@ export default function ForgotPasswordPage() {
             <motion.div key="code" initial={{ opacity: 0, x: 20 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: 20 }} transition={{ duration: 0.25 }}>
               <GlassCard glowColor="none" className="p-8">
                 <div className="text-center mb-8">
-                  <div className="inline-flex items-center justify-center w-14 h-14 rounded-2xl bg-blue-600/10 border border-blue-600/20 mb-4">
-                    <ShieldCheck size={28} className="text-blue-400" />
+                  <div className="inline-flex items-center justify-center w-14 h-14 rounded-2xl bg-[color-mix(in_srgb,var(--link)_10%,transparent)] border border-[color-mix(in_srgb,var(--link)_20%,transparent)] mb-4">
+                    <ShieldCheck size={28} className="text-[var(--link)]" />
                   </div>
                   <h1 className="text-2xl font-bold text-themed mb-2">Check Your Email</h1>
                   <p className="text-themed-muted text-sm">
@@ -138,7 +138,7 @@ export default function ForgotPasswordPage() {
                 <form onSubmit={handleVerifyCode} className="space-y-5">
                   {error && (
                     <motion.div initial={{ opacity: 0, y: -10 }} animate={{ opacity: 1, y: 0 }}
-                      className="p-3 bg-red-500/10 border border-red-500/20 rounded-xl flex items-center gap-2 text-red-400 text-sm">
+                      className="p-3 bg-[color-mix(in_srgb,var(--color-danger)_10%,transparent)] border border-[color-mix(in_srgb,var(--color-danger)_20%,transparent)] rounded-xl flex items-center gap-2 text-[var(--color-danger)] text-sm">
                       <AlertCircle size={16} /><p>{error}</p>
                     </motion.div>
                   )}
@@ -150,7 +150,7 @@ export default function ForgotPasswordPage() {
                     value={code}
                     onChange={(e) => setCode(e.target.value.replace(/\D/g, "").slice(0, 6))}
                     required
-                    className="w-full text-center text-3xl font-bold tracking-[0.5em] h-16 rounded-xl bg-black/5 dark:bg-white/5 border border-themed text-themed placeholder:text-themed-dim focus:outline-none focus:border-white/30 focus:ring-1 focus:ring-white/30"
+                    className="w-full text-center text-3xl font-bold tracking-[0.5em] h-16 rounded-xl bg-black/5 dark:bg-black/5 dark:bg-white/5 border border-themed text-themed placeholder:text-themed-dim focus:outline-none focus:border-white/30 focus:ring-1 focus:ring-white/30"
                   />
                   <Button type="submit" variant="primary" className="w-full" isLoading={isLoading}>
                     Continue
@@ -159,7 +159,7 @@ export default function ForgotPasswordPage() {
 
                 <div className="mt-6 text-center text-sm text-themed-dim">
                   Didn&apos;t get it?{" "}
-                  <button type="button" onClick={() => setStep("email")} className="text-blue-400 hover:text-blue-300 font-medium transition-colors">
+                  <button type="button" onClick={() => setStep("email")} className="text-[var(--link)] hover:text-[var(--loud-link)] font-medium transition-colors">
                     Go back
                   </button>
                 </div>
@@ -180,7 +180,7 @@ export default function ForgotPasswordPage() {
                 <form onSubmit={handleResetPassword} className="space-y-5">
                   {error && (
                     <motion.div initial={{ opacity: 0, y: -10 }} animate={{ opacity: 1, y: 0 }}
-                      className="p-3 bg-red-500/10 border border-red-500/20 rounded-xl flex items-center gap-2 text-red-400 text-sm">
+                      className="p-3 bg-[color-mix(in_srgb,var(--color-danger)_10%,transparent)] border border-[color-mix(in_srgb,var(--color-danger)_20%,transparent)] rounded-xl flex items-center gap-2 text-[var(--color-danger)] text-sm">
                       <AlertCircle size={16} /><p>{error}</p>
                     </motion.div>
                   )}

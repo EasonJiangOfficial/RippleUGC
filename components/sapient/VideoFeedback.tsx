@@ -109,7 +109,7 @@ function MacGate() {
   return (
     <Shell>
       <div className="mx-auto max-w-md py-28 text-center">
-        <Brain className="mx-auto h-10 w-10 text-blue-500" />
+        <Brain className="mx-auto h-10 w-10 text-[var(--link)]" />
         <h1 className="mt-5 text-2xl font-semibold text-[var(--foreground)]">AI Video Feedback is Mac-only for now</h1>
         <p className="mt-3 text-sm leading-relaxed text-[var(--glass-text-muted)]">
           The brain-response studio is tuned for Mac during early access. Open it on a Mac to score your videos and get neural feedback.
@@ -202,7 +202,7 @@ function Feedback() {
   return (
     <div>
       <header className="mb-8 flex items-center gap-3">
-        <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-blue-500/10 text-blue-600"><Brain className="h-5 w-5" /></div>
+        <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[color-mix(in_srgb,var(--link)_10%,transparent)] text-[var(--link)]"><Brain className="h-5 w-5" /></div>
         <div>
           <h1 className="text-xl font-semibold tracking-tight text-[var(--foreground)]">AI Video Feedback</h1>
           <p className="text-xs text-[var(--glass-text-muted)]">Brain-response feedback on your videos, before you post.</p>
@@ -228,8 +228,8 @@ function Feedback() {
         {(phase === "submitting" || phase === "scanning") && (
           <motion.div key="loading" initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="py-24 text-center">
             <div className="relative mx-auto h-16 w-16">
-              <motion.div className="absolute inset-0 rounded-full bg-blue-500/20" animate={{ scale: [1, 1.4, 1], opacity: [0.6, 0, 0.6] }} transition={{ duration: 2, repeat: Infinity }} />
-              <div className="flex h-16 w-16 items-center justify-center rounded-full bg-blue-500/10"><Brain className="h-7 w-7 text-blue-600" /></div>
+              <motion.div className="absolute inset-0 rounded-full bg-[color-mix(in_srgb,var(--link)_20%,transparent)]" animate={{ scale: [1, 1.4, 1], opacity: [0.6, 0, 0.6] }} transition={{ duration: 2, repeat: Infinity }} />
+              <div className="flex h-16 w-16 items-center justify-center rounded-full bg-[color-mix(in_srgb,var(--link)_10%,transparent)]"><Brain className="h-7 w-7 text-[var(--link)]" /></div>
             </div>
             <p className="mt-6 text-sm font-medium text-[var(--foreground)]">{phase === "submitting" ? "Sending your video to the brain-response engine…" : "Scanning — reading attention, emotion, intent second by second…"}</p>
             <p className="mt-1.5 text-xs text-[var(--glass-text-dim)]">This takes a couple of minutes. You can leave — it&apos;ll be in your history.</p>
@@ -277,7 +277,7 @@ function InputPanel(props: {
       <div className="flex gap-1 rounded-xl bg-[var(--surface-secondary)] p-1">
         {tabs.map(({ id, label, Icon }) => (
           <button key={id} onClick={() => props.setTab(id)}
-            className={`flex flex-1 items-center justify-center gap-2 rounded-lg py-2.5 text-sm font-medium transition-colors ${props.tab === id ? "bg-blue-500/10 text-blue-600" : "text-[var(--glass-text-muted)] hover:text-[var(--foreground)]"}`}>
+            className={`flex flex-1 items-center justify-center gap-2 rounded-lg py-2.5 text-sm font-medium transition-colors ${props.tab === id ? "bg-[color-mix(in_srgb,var(--link)_10%,transparent)] text-[var(--link)]" : "text-[var(--glass-text-muted)] hover:text-[var(--foreground)]"}`}>
             <Icon className="h-4 w-4" />{label}
           </button>
         ))}
@@ -290,7 +290,7 @@ function InputPanel(props: {
               <input value={props.linkUrl} onChange={(e) => props.setLinkUrl(e.target.value)} placeholder="https://…"
                 className="flex-1 rounded-xl border border-[var(--input-border)] bg-[var(--input-bg)] px-4 py-2.5 text-sm text-[var(--foreground)] outline-none focus:border-[var(--color-primary)]" />
               <button onClick={props.onSubmitLink} disabled={!/^https?:\/\//.test(props.linkUrl.trim())}
-                className="rounded-xl bg-[var(--color-primary)] px-4 py-2.5 text-sm font-semibold text-[var(--color-primary-foreground)] transition hover:bg-blue-500 disabled:opacity-40">
+                className="rounded-xl bg-[var(--color-primary)] px-4 py-2.5 text-sm font-semibold text-[var(--color-primary-foreground)] transition hover:bg-[var(--color-primary-hover)] disabled:opacity-40">
                 <Sparkles className="mr-1.5 inline h-4 w-4" />Scan
               </button>
             </div>
@@ -317,7 +317,7 @@ function InputPanel(props: {
                     className="group relative overflow-hidden rounded-lg border border-[var(--input-border)] bg-[var(--surface-secondary)] text-left transition-colors hover:border-blue-400">
                     <MyVideoThumb thumbnailUrl={v.thumbnailUrl} />
                     <div className="absolute left-1 top-1 flex gap-0.5">
-                      {v.platforms.map((p) => (<span key={p} className="rounded bg-black/65 px-1 py-0.5 text-[9px] font-semibold uppercase tracking-wide text-white backdrop-blur-sm">{platformAbbrev(p)}</span>))}
+                      {v.platforms.map((p) => (<span key={p} className="rounded bg-black/65 px-1 py-0.5 text-[9px] font-semibold uppercase tracking-wide text-[var(--accent-fill-label)] backdrop-blur-sm">{platformAbbrev(p)}</span>))}
                     </div>
                     <div className="p-1.5">
                       <p className="truncate text-[10px] text-[var(--glass-text-muted)]">{v.caption ?? v.platforms.join(" · ")}</p>

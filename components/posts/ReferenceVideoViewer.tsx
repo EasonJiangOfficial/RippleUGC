@@ -441,7 +441,7 @@ function ReferenceVideoBody({
             </span>
           )}
           {transcriptError && (
-            <div className="rounded-lg border border-red-500/40 bg-red-500/5 p-3 text-xs text-red-700 dark:text-red-300">
+            <div className="rounded-lg border border-[color-mix(in_srgb,var(--color-danger)_40%,transparent)] bg-[var(--danger-fill)]/5 p-3 text-xs text-[var(--color-danger)]">
               {transcriptError}
             </div>
           )}
@@ -501,7 +501,7 @@ export function EmbedFrame({
         alt={snapshot.title ?? ""}
         imgClassName="h-full w-full object-cover"
         fallback={
-          <div className="flex h-full w-full flex-col items-center justify-center gap-2 bg-neutral-900 text-white/50">
+          <div className="flex h-full w-full flex-col items-center justify-center gap-2 bg-neutral-900 text-[var(--accent-fill-label)]/50">
             <Video className="h-9 w-9" />
             <span className="text-xs">Preview unavailable</span>
           </div>
@@ -509,7 +509,7 @@ export function EmbedFrame({
       />
       {/* Scrim keeps the CTA legible over any thumbnail; non-interactive so the
        *  full-bleed anchor below still receives the click. */}
-      <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/70 via-black/10 to-black/20" />
+      <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[color-mix(in_srgb,var(--loud)_70%,transparent)] via-black/10 to-black/20" />
       {href && (
         <a
           href={href}

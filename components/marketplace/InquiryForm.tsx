@@ -66,7 +66,7 @@ export function InquiryForm({
 
   if (status === "sent") {
     return (
-      <div className="rounded-2xl border border-emerald-500/30 bg-[color-mix(in_srgb,var(--color-success)_10%,transparent)] p-6 text-center">
+      <div className="rounded-2xl border border-[color-mix(in_srgb,var(--color-success)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-success)_10%,transparent)] p-6 text-center">
         <p className="text-xl font-semibold text-themed">Message sent</p>
         <p className="mt-1 text-sm text-themed-muted">
           {creatorName.split(" ")[0]} will get back to you by email.

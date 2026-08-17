@@ -193,7 +193,7 @@ function LeaderboardCard({
     <GlassCard className="p-0 overflow-hidden">
       <div className="px-5 py-4 border-b border-themed flex items-center justify-between gap-3">
         <div className="flex items-center gap-2">
-          <Trophy className="w-4 h-4 text-amber-500" />
+          <Trophy className="w-4 h-4 text-[var(--color-warning)]" />
           <h3 className="text-sm font-semibold text-themed">Leaderboard</h3>
         </div>
         <div className="flex gap-1 p-1 surface-secondary rounded-lg">
@@ -307,7 +307,7 @@ export default function CommunityViewPage() {
     return (
       <div className="max-w-md mx-auto py-16">
         <GlassCard className="p-8 text-center space-y-3">
-          <AlertCircle className="w-10 h-10 mx-auto text-red-400" />
+          <AlertCircle className="w-10 h-10 mx-auto text-[var(--color-danger)]" />
           <p className="text-themed font-semibold">{error}</p>
           <p className="text-sm text-themed-muted">
             You can only view communities you belong to.
@@ -335,19 +335,19 @@ export default function CommunityViewPage() {
           label="Members"
           value={data.totalMembers}
           icon={Users}
-          color="text-violet-500"
+          color="text-[var(--link)]"
         />
         <StatCard
           label="Videos"
           value={data.totalVideos}
           icon={Video}
-          color="text-blue-500"
+          color="text-[var(--link)]"
         />
         <StatCard
           label="Total Views"
           value={data.totalViews}
           icon={Eye}
-          color="text-emerald-500"
+          color="text-[var(--color-success)]"
         />
       </div>
 

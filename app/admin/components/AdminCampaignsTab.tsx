@@ -727,7 +727,7 @@ export default function AdminCampaignsTab() {
   }
   if (loadError) {
     return (
-      <div className="rounded-xl border border-red-500/40 bg-red-500/5 p-6 text-sm text-red-500">
+      <div className="rounded-xl border border-[color-mix(in_srgb,var(--color-danger)_40%,transparent)] bg-[var(--danger-fill)]/5 p-6 text-sm text-[var(--color-danger)]">
         {loadError}
       </div>
     );
@@ -752,7 +752,7 @@ export default function AdminCampaignsTab() {
             onClick={() => setCreateMode("open")}
             className={`px-3 py-1 rounded-md text-xs font-medium transition-colors ${
               createMode === "open"
-                ? "bg-blue-600 text-white"
+                ? "bg-[var(--accent-fill)] text-[var(--accent-fill-label)]"
                 : "text-themed-muted hover:text-themed"
             }`}
           >
@@ -763,7 +763,7 @@ export default function AdminCampaignsTab() {
             onClick={() => setCreateMode("private")}
             className={`px-3 py-1 rounded-md text-xs font-medium transition-colors ${
               createMode === "private"
-                ? "bg-blue-600 text-white"
+                ? "bg-[var(--accent-fill)] text-[var(--accent-fill-label)]"
                 : "text-themed-muted hover:text-themed"
             }`}
           >
@@ -827,7 +827,7 @@ export default function AdminCampaignsTab() {
           <button
             onClick={() => void handleCreate()}
             disabled={!newName.trim() || creating}
-            className="px-4 py-1.5 rounded-lg bg-blue-600 text-white text-sm font-medium disabled:opacity-40 hover:bg-blue-500 transition-colors"
+            className="px-4 py-1.5 rounded-lg bg-[var(--accent-fill)] text-[var(--accent-fill-label)] text-sm font-medium disabled:opacity-40 hover:bg-[var(--color-primary-hover)] transition-colors"
           >
             {creating
               ? "Creating…"
@@ -847,13 +847,13 @@ export default function AdminCampaignsTab() {
           </p>
         )}
         {createError && (
-          <p className="mt-2 text-xs text-red-500">{createError}</p>
+          <p className="mt-2 text-xs text-[var(--color-danger)]">{createError}</p>
         )}
       </Card>
 
       {/* ── Open campaigns (quick list) ─────────────────────────────────── */}
       {openMasters.length > 0 && (
-        <div className="rounded-xl border border-blue-500/30 bg-blue-500/5 p-6">
+        <div className="rounded-xl border border-[color-mix(in_srgb,var(--link)_30%,transparent)] bg-[color-mix(in_srgb,var(--link)_5%,transparent)] p-6">
           <h2 className="text-lg font-semibold text-themed mb-1">
             Open campaigns ({openMasters.length})
           </h2>
@@ -897,7 +897,7 @@ export default function AdminCampaignsTab() {
         </h2>
         {absorbMsg && (
           <p
-            className={`mb-3 text-xs ${absorbMsg.startsWith("Absorbed:") ? "text-emerald-500" : "text-red-500"}`}
+            className={`mb-3 text-xs ${absorbMsg.startsWith("Absorbed:") ? "text-[var(--color-success)]" : "text-[var(--color-danger)]"}`}
             role="status"
           >
             {absorbMsg}
@@ -922,12 +922,12 @@ export default function AdminCampaignsTab() {
                 <span className="text-sm font-medium text-themed truncate">{m.name}</span>
                 <span className="text-xs text-themed-dim truncate">{m.brandLabel}</span>
                 {m.niche && (
-                  <span className="px-1.5 py-0.5 rounded-full text-[10px] font-medium uppercase tracking-wide bg-emerald-500/15 text-emerald-600 dark:text-emerald-300">
+                  <span className="px-1.5 py-0.5 rounded-full text-[10px] font-medium uppercase tracking-wide bg-[color-mix(in_srgb,var(--color-success)_15%,transparent)] text-[var(--color-success)]">
                     {m.niche.name}
                   </span>
                 )}
                 {m.isJoinable && (
-                  <span className="px-1.5 py-0.5 rounded-full text-[10px] font-medium uppercase tracking-wide bg-blue-500/15 text-blue-600 dark:text-blue-300">
+                  <span className="px-1.5 py-0.5 rounded-full text-[10px] font-medium uppercase tracking-wide bg-[color-mix(in_srgb,var(--link)_15%,transparent)] text-[var(--link)] dark:text-[var(--loud-link)]">
                     Open join
                   </span>
                 )}
@@ -1099,7 +1099,7 @@ export default function AdminCampaignsTab() {
                     {/* View bonus mode — default REPLACE per schema */}
                     <div className="mt-3">
                       <label className={labelCls}>View bonus mode</label>
-                      <div className="flex gap-1 p-0.5 rounded-lg bg-black/5 dark:bg-white/5 w-fit mt-1">
+                      <div className="flex gap-1 p-0.5 rounded-lg bg-black/5 dark:bg-black/5 dark:bg-white/5 w-fit mt-1">
                         {(
                           [
                             ["REPLACE", "Replace base pay"],
@@ -1158,7 +1158,7 @@ export default function AdminCampaignsTab() {
                                 viewBonuses: editor.viewBonuses.filter((_, j) => j !== i),
                               })
                             }
-                            className="text-themed-dim hover:text-red-500 transition-colors"
+                            className="text-themed-dim hover:text-[var(--color-danger)] transition-colors"
                             aria-label="Remove bonus row"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
@@ -1172,7 +1172,7 @@ export default function AdminCampaignsTab() {
                             viewBonuses: [...editor.viewBonuses, { views: 0, bonus: 0 }],
                           })
                         }
-                        className="text-xs text-blue-500 hover:text-blue-400 transition-colors"
+                        className="text-xs text-[var(--link)] hover:text-[var(--link)] transition-colors"
                       >
                         + Add view bonus
                       </button>
@@ -1258,7 +1258,7 @@ export default function AdminCampaignsTab() {
                                     );
                                 }}
                                 disabled={!absorbTargetId || absorbing}
-                                className="px-3 py-1.5 rounded-lg text-xs font-medium bg-amber-600 text-white disabled:opacity-40 hover:bg-amber-500 transition-colors"
+                                className="px-3 py-1.5 rounded-lg text-xs font-medium bg-amber-600 text-[var(--accent-fill-label)] disabled:opacity-40 hover:bg-[color-mix(in_srgb,var(--color-warning)_8%,transparent)]0 transition-colors"
                               >
                                 {absorbing ? "Absorbing…" : "Absorb"}
                               </button>
@@ -1295,21 +1295,21 @@ export default function AdminCampaignsTab() {
                     <div className="ml-auto flex items-center gap-2">
                       {saveMsg && (
                         <span
-                          className={`text-xs ${saveMsg === "Saved." ? "text-emerald-500" : "text-red-500"}`}
+                          className={`text-xs ${saveMsg === "Saved." ? "text-[var(--color-success)]" : "text-[var(--color-danger)]"}`}
                         >
                           {saveMsg}
                         </span>
                       )}
                       <button
                         onClick={() => void handleArchive(m.id, m.name)}
-                        className="px-3 py-1.5 rounded-lg text-xs text-red-500 hover:bg-red-500/10 transition-colors"
+                        className="px-3 py-1.5 rounded-lg text-xs text-[var(--color-danger)] hover:bg-[color-mix(in_srgb,var(--color-danger)_10%,transparent)] transition-colors"
                       >
                         Archive
                       </button>
                       <button
                         onClick={() => void handleSave(m.id)}
                         disabled={saving || !editor.name.trim()}
-                        className="px-4 py-1.5 rounded-lg bg-blue-600 text-white text-sm font-medium disabled:opacity-40 hover:bg-blue-500 transition-colors"
+                        className="px-4 py-1.5 rounded-lg bg-[var(--accent-fill)] text-[var(--accent-fill-label)] text-sm font-medium disabled:opacity-40 hover:bg-[var(--color-primary-hover)] transition-colors"
                       >
                         {saving ? "Saving…" : "Save"}
                       </button>
@@ -1334,7 +1334,7 @@ export default function AdminCampaignsTab() {
           above — grouping is not required.
         </p>
         {selectedIds.size > 0 && (
-          <div className="mb-4 space-y-2 rounded-lg border border-blue-500/40 bg-blue-500/5 p-3">
+          <div className="mb-4 space-y-2 rounded-lg border border-blue-500/40 bg-[color-mix(in_srgb,var(--link)_5%,transparent)] p-3">
             <div className="flex flex-wrap items-center gap-2">
               <span className="text-xs font-medium text-themed">
                 {selectedIds.size} selected
@@ -1383,7 +1383,7 @@ export default function AdminCampaignsTab() {
                 <button
                   onClick={() => void handleGroupSelected()}
                   disabled={selectGrouping || !selectMasterName.trim()}
-                  className="ml-auto px-2.5 py-1 rounded-lg bg-blue-600 text-white text-[11px] font-medium disabled:opacity-40 hover:bg-blue-500 transition-colors"
+                  className="ml-auto px-2.5 py-1 rounded-lg bg-[var(--accent-fill)] text-[var(--accent-fill-label)] text-[11px] font-medium disabled:opacity-40 hover:bg-[var(--color-primary-hover)] transition-colors"
                 >
                   {selectGrouping ? "Grouping…" : `Group ${selectedIds.size} selected`}
                 </button>
@@ -1414,7 +1414,7 @@ export default function AdminCampaignsTab() {
                 <button
                   onClick={() => void handleGroupSelected()}
                   disabled={selectGrouping || !selectTargetMasterId}
-                  className="ml-auto px-2.5 py-1 rounded-lg bg-blue-600 text-white text-[11px] font-medium disabled:opacity-40 hover:bg-blue-500 transition-colors"
+                  className="ml-auto px-2.5 py-1 rounded-lg bg-[var(--accent-fill)] text-[var(--accent-fill-label)] text-[11px] font-medium disabled:opacity-40 hover:bg-[var(--color-primary-hover)] transition-colors"
                 >
                   {selectGrouping ? "Grouping…" : `Group ${selectedIds.size} selected`}
                 </button>
@@ -1443,7 +1443,7 @@ export default function AdminCampaignsTab() {
             message the instant it appears. */}
         {selectGroupMsg && (
           <p
-            className={`mb-4 text-xs ${selectGroupMsg.startsWith("Grouped") ? "text-emerald-500" : "text-red-500"}`}
+            className={`mb-4 text-xs ${selectGroupMsg.startsWith("Grouped") ? "text-[var(--color-success)]" : "text-[var(--color-danger)]"}`}
           >
             {selectGroupMsg}
           </p>
@@ -1493,7 +1493,7 @@ export default function AdminCampaignsTab() {
               )}
               {groupMsg && (
                 <span
-                  className={`text-xs ${groupMsg.startsWith("Grouped") ? "text-emerald-500" : "text-red-500"}`}
+                  className={`text-xs ${groupMsg.startsWith("Grouped") ? "text-[var(--color-success)]" : "text-[var(--color-danger)]"}`}
                 >
                   {groupMsg}
                 </span>
@@ -1502,7 +1502,7 @@ export default function AdminCampaignsTab() {
             {clusters.map((rows) => (
               <div
                 key={rows[0].id}
-                className="rounded-lg border border-amber-500/40 bg-amber-500/5 p-3"
+                className="rounded-lg border border-[color-mix(in_srgb,var(--color-warning)_40%,transparent)] bg-[color-mix(in_srgb,var(--color-warning)_8%,transparent)]0/5 p-3"
               >
                 <div className="flex items-center gap-2 mb-1.5">
                   <p className="text-xs font-medium text-themed">
@@ -1512,7 +1512,7 @@ export default function AdminCampaignsTab() {
                     onClick={() => void handleGroup(rows)}
                     disabled={groupingKey !== null}
                     title={`Group these ${rows.length} campaigns under one master (keeps every creator's metrics)${groupTargetMasterId ? "" : " — new standalone master"}`}
-                    className="ml-auto px-2.5 py-1 rounded-lg bg-blue-600 text-white text-[11px] font-medium disabled:opacity-40 hover:bg-blue-500 transition-colors"
+                    className="ml-auto px-2.5 py-1 rounded-lg bg-[var(--accent-fill)] text-[var(--accent-fill-label)] text-[11px] font-medium disabled:opacity-40 hover:bg-[var(--color-primary-hover)] transition-colors"
                   >
                     {groupingKey === rows[0].id ? "Grouping…" : "Group into master"}
                   </button>

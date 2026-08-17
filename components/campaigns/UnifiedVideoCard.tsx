@@ -29,9 +29,9 @@ function PlatformBadgeIcon({
   className: string;
 }) {
   if (platform === "INSTAGRAM")
-    return <Instagram className={`${className} text-blue-400`} />;
+    return <Instagram className={`${className} text-[var(--link)]`} />;
   if (platform === "YOUTUBE")
-    return <YouTubeIcon className={`${className} text-red-500`} />;
+    return <YouTubeIcon className={`${className} text-[var(--color-danger)]`} />;
   if (platform === "FACEBOOK")
     return <FacebookIcon className={`${className} text-[#1877F2]`} />;
   return <TikTokIcon className={className} />;
@@ -80,7 +80,7 @@ export function UnifiedVideoCard({
   return (
     <div className="group rounded-xl overflow-hidden surface-secondary border border-themed hover:border-blue-600/30 transition-all duration-200">
       {/* Thumbnail */}
-      <div className="relative aspect-[9/16] bg-black/10 dark:bg-white/5 overflow-hidden">
+      <div className="relative aspect-[9/16] bg-black/10 dark:bg-black/5 dark:bg-white/5 overflow-hidden">
         {thumbnail ? (
           <img
             src={thumbnail}
@@ -108,16 +108,16 @@ export function UnifiedVideoCard({
 
         {/* Linked badge */}
         {aggregated.postCount > 1 && (
-          <div className="absolute top-2 left-2 bg-blue-600/80 backdrop-blur-sm rounded-full px-2 py-0.5 flex items-center gap-1">
-            <Link2 className="w-3 h-3 text-white" />
-            <span className="text-[10px] text-white font-medium">
+          <div className="absolute top-2 left-2 bg-[var(--accent-fill)]/80 backdrop-blur-sm rounded-full px-2 py-0.5 flex items-center gap-1">
+            <Link2 className="w-3 h-3 text-[var(--accent-fill-label)]" />
+            <span className="text-[10px] text-[var(--accent-fill-label)] font-medium">
               {aggregated.postCount} linked
             </span>
           </div>
         )}
 
         {/* Posted date */}
-        <div className="absolute bottom-2 left-2 bg-black/60 backdrop-blur-sm rounded-full px-2 py-0.5 text-[10px] text-white">
+        <div className="absolute bottom-2 left-2 bg-black/60 backdrop-blur-sm rounded-full px-2 py-0.5 text-[10px] text-[var(--accent-fill-label)]">
           {timeAgo(earliestPost.postedAt)}
         </div>
       </div>

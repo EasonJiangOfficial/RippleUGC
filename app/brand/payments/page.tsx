@@ -1599,25 +1599,25 @@ export default function BrandCreatorPaymentsPage() {
       label: "Total Owed",
       value: formatCurrency(totalOwed),
       icon: Banknote,
-      color: totalOwed > 0 ? "text-amber-500" : "text-themed-dim",
+      color: totalOwed > 0 ? "text-[var(--color-warning)]" : "text-themed-dim",
     },
     {
       label: "Total Paid",
       value: formatCurrency(summary.totalPaid),
       icon: DollarSign,
-      color: "text-emerald-500",
+      color: "text-[var(--color-success)]",
     },
     {
       label: "Total Pending",
       value: formatCurrency(summary.totalPending),
       icon: Clock,
-      color: summary.totalPending > 0 ? "text-amber-500" : "text-themed-dim",
+      color: summary.totalPending > 0 ? "text-[var(--color-warning)]" : "text-themed-dim",
     },
     {
       label: "Open Cycles",
       value: openCyclesCount.toString(),
       icon: Calendar,
-      color: openCyclesCount > 0 ? "text-blue-500" : "text-themed-dim",
+      color: openCyclesCount > 0 ? "text-[var(--link)]" : "text-themed-dim",
     },
   ];
 
@@ -1654,7 +1654,7 @@ export default function BrandCreatorPaymentsPage() {
         <div>
           <h1 className="text-2xl font-bold tracking-tight text-themed">
             Creator{" "}
-            <span className="font-display italic text-blue-600 dark:text-blue-400">
+            <span className="font-display italic text-[var(--link)]">
               payments
             </span>
           </h1>
@@ -1717,7 +1717,7 @@ export default function BrandCreatorPaymentsPage() {
 
       {/* Inline payment error banner */}
       {paymentsError && payments.length > 0 && (
-        <div className="rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-600 dark:text-red-300">
+        <div className="rounded-xl border border-[color-mix(in_srgb,var(--color-danger)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-danger)_10%,transparent)] px-4 py-3 text-sm text-[var(--color-danger)]">
           {paymentsError}
         </div>
       )}
@@ -1755,7 +1755,7 @@ export default function BrandCreatorPaymentsPage() {
             {/* Pay Cycle */}
             <GlassCard className="p-4">
               <div className="flex items-center gap-2 mb-4 pb-3 border-b border-themed">
-                <Calendar className="h-4 w-4 text-pink-500 dark:text-pink-400" />
+                <Calendar className="h-4 w-4 text-[var(--link)] dark:text-pink-400" />
                 <h2 className="text-base font-semibold text-themed">Pay Cycle</h2>
               </div>
               <div className="space-y-3">
@@ -1864,7 +1864,7 @@ export default function BrandCreatorPaymentsPage() {
             {/* Payment Structure */}
             <GlassCard className="p-4">
               <div className="flex items-center gap-2 mb-4 pb-3 border-b border-themed">
-                <DollarSign className="h-4 w-4 text-amber-500 dark:text-amber-400" />
+                <DollarSign className="h-4 w-4 text-[var(--color-warning)]" />
                 <h2 className="text-base font-semibold text-themed">
                   Payment Structure
                 </h2>
@@ -1957,7 +1957,7 @@ export default function BrandCreatorPaymentsPage() {
                         aria-pressed={paymentSettings.cyclePayoutMode === value}
                         className={`text-left text-xs px-3 py-2 rounded-lg border transition-colors ${
                           paymentSettings.cyclePayoutMode === value
-                            ? "border-blue-500/60 bg-blue-500/15 text-blue-600 dark:text-blue-300"
+                            ? "border-blue-500/60 bg-[color-mix(in_srgb,var(--link)_15%,transparent)] text-[var(--link)] dark:text-[var(--loud-link)]"
                             : "border-themed text-themed-muted hover:text-themed"
                         }`}
                       >
@@ -2161,9 +2161,9 @@ export default function BrandCreatorPaymentsPage() {
                           <div
                             className={`flex flex-wrap items-center justify-between gap-2 px-5 py-3 border-t border-themed ${
                               cycle.maturitySettlement.status === "HELD"
-                                ? "bg-red-500/5"
+                                ? "bg-[var(--danger-fill)]/5"
                                 : cycle.maturitySettlement.status === "READY"
-                                  ? "bg-emerald-500/5"
+                                  ? "bg-[var(--color-success)]/5"
                                   : cycle.maturityAccrual
                                     ? "bg-violet-500/[0.06] dark:bg-violet-400/[0.05]"
                                     : ""
@@ -2187,7 +2187,7 @@ export default function BrandCreatorPaymentsPage() {
                               )}
                               {cycle.maturitySettlement.status === "PARTIAL" && (
                                 <>
-                                  <TrendingUp className="w-3.5 h-3.5 text-violet-500 shrink-0" />
+                                  <TrendingUp className="w-3.5 h-3.5 text-[var(--link)] shrink-0" />
                                   <span className="text-themed-muted">
                                     Rolling top-ups active — window open until{" "}
                                     <span className="font-medium text-themed">
@@ -2202,7 +2202,7 @@ export default function BrandCreatorPaymentsPage() {
                               )}
                               {cycle.maturitySettlement.status === "READY" && (
                                 <>
-                                  <DollarSign className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
+                                  <DollarSign className="w-3.5 h-3.5 text-[var(--color-success)] shrink-0" />
                                   <span className="text-themed-muted">
                                     Maturity top-up ready:{" "}
                                     <span className="font-semibold text-themed">
@@ -2249,7 +2249,7 @@ export default function BrandCreatorPaymentsPage() {
                               {cycle.maturitySettlement.status === "SETTLED" && (
                                 <>
                                   {cycle.maturitySettlement.failedCents > 0 ? (
-                                    <AlertOctagon className="w-3.5 h-3.5 text-red-500 shrink-0" />
+                                    <AlertOctagon className="w-3.5 h-3.5 text-[var(--color-danger)] shrink-0" />
                                   ) : cycle.maturitySettlement.reconcilingCents > 0 ? (
                                     /* Not a green check: some of this money was
                                        dispatched and the provider never
@@ -2257,9 +2257,9 @@ export default function BrandCreatorPaymentsPage() {
                                        tick over an unconfirmed transfer is the
                                        exact false reassurance this bucket
                                        exists to remove. */
-                                    <Clock className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+                                    <Clock className="w-3.5 h-3.5 text-[var(--color-warning)] shrink-0" />
                                   ) : (
-                                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
+                                    <CheckCircle2 className="w-3.5 h-3.5 text-[var(--color-success)] shrink-0" />
                                   )}
                                   <span className="text-themed-dim">
                                     {cycle.maturitySettlement.paidOutCents > 0 && (
@@ -2351,11 +2351,11 @@ export default function BrandCreatorPaymentsPage() {
                                 palette, and it names the action rather than just
                                 reporting a number. */}
                             {cycle.maturitySettlement.failedCents > 0 && (
-                              <div className="w-full mt-1 rounded-lg border border-red-500/30 dark:border-red-400/25 bg-red-500/[0.07] dark:bg-red-400/[0.06] px-3.5 py-3">
+                              <div className="w-full mt-1 rounded-lg border border-[color-mix(in_srgb,var(--color-danger)_30%,transparent)] dark:border-red-400/25 bg-[var(--danger-fill)]/[0.07] dark:bg-red-400/[0.06] px-3.5 py-3">
                                 <div className="flex items-start gap-2">
-                                  <AlertOctagon className="w-4 h-4 text-red-500 shrink-0 mt-0.5" />
+                                  <AlertOctagon className="w-4 h-4 text-[var(--color-danger)] shrink-0 mt-0.5" />
                                   <div className="min-w-0 flex-1">
-                                    <p className="text-xs font-semibold text-red-700 dark:text-red-300">
+                                    <p className="text-xs font-semibold text-[var(--color-danger)]">
                                       {fmtMoneyShort(
                                         cycle.maturitySettlement.failedCents / 100,
                                       )}{" "}
@@ -2382,7 +2382,7 @@ export default function BrandCreatorPaymentsPage() {
                               cycle.maturityAccrual.totalDeltaCents > 0 && (
                                 <div className="w-full mt-1 rounded-lg border border-violet-500/25 dark:border-violet-400/20 bg-violet-500/[0.07] dark:bg-violet-400/[0.06] px-3.5 py-3">
                                   <div className="flex items-start gap-2">
-                                    <TrendingUp className="w-4 h-4 text-violet-500 shrink-0 mt-0.5" />
+                                    <TrendingUp className="w-4 h-4 text-[var(--link)] shrink-0 mt-0.5" />
                                     <div className="min-w-0 flex-1">
                                       <p className="text-xs font-semibold text-violet-700 dark:text-violet-300">
                                         Still earning:{" "}
@@ -2528,7 +2528,7 @@ export default function BrandCreatorPaymentsPage() {
         >
           {paymentsError && payments.length === 0 ? (
             <GlassCard className="max-w-md text-center mx-auto">
-              <AlertOctagon className="mx-auto h-12 w-12 text-red-400 mb-4" />
+              <AlertOctagon className="mx-auto h-12 w-12 text-[var(--color-danger)] mb-4" />
               <h2 className="text-xl font-semibold mb-2 text-themed">
                 Error Loading Payments
               </h2>
@@ -2541,7 +2541,7 @@ export default function BrandCreatorPaymentsPage() {
           ) : (
             <GlassCard>
               <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
-                <DollarSign className="text-blue-500 dark:text-blue-400 h-5 w-5" />
+                <DollarSign className="text-[var(--link)] h-5 w-5" />
                 <h2 className="text-base font-semibold text-themed">
                   All Payments
                 </h2>
@@ -2754,7 +2754,7 @@ export default function BrandCreatorPaymentsPage() {
                                 )}
                                 {(row.status === "SENT" ||
                                   row.status === "CONFIRMED") && (
-                                  <span className="text-xs text-emerald-500 dark:text-emerald-400 font-medium">
+                                  <span className="text-xs text-[var(--color-success)] font-medium">
                                     Complete
                                   </span>
                                 )}
@@ -2900,7 +2900,7 @@ export default function BrandCreatorPaymentsPage() {
         {wrongCycleWarning && (
           <div className="space-y-5">
             <div className="flex gap-3">
-              <div className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-amber-500/15 text-amber-500">
+              <div className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[color-mix(in_srgb,var(--color-warning)_15%,transparent)] text-[var(--color-warning)]">
                 <AlertOctagon className="h-5 w-5" />
               </div>
               <p className="text-sm leading-relaxed text-themed-muted">

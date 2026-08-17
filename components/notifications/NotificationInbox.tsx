@@ -219,7 +219,7 @@ export function NotificationInbox() {
       >
         <Bell className="w-5 h-5 text-themed-muted" />
         {unreadCount > 0 && (
-          <span className="absolute -top-0.5 -right-0.5 flex items-center justify-center min-w-[18px] h-[18px] px-1 text-[10px] font-bold text-white bg-red-500 rounded-full">
+          <span className="absolute -top-0.5 -right-0.5 flex items-center justify-center min-w-[18px] h-[18px] px-1 text-[10px] font-bold text-[var(--accent-fill-label)] bg-[var(--danger-fill)] rounded-full">
             {unreadCount > 99 ? "99+" : unreadCount}
           </span>
         )}
@@ -271,7 +271,7 @@ export function NotificationInbox() {
                     key={notification.id}
                     onClick={() => handleClickNotification(notification)}
                     className={`w-full text-left px-4 py-3 border-b border-themed/50 hover:bg-[var(--surface-hover)] transition-colors ${
-                      !notification.read ? "bg-blue-500/5" : ""
+                      !notification.read ? "bg-[color-mix(in_srgb,var(--link)_5%,transparent)]" : ""
                     }`}
                   >
                     <div className="flex items-start gap-3">
@@ -279,7 +279,7 @@ export function NotificationInbox() {
                       <div className="pt-1.5 shrink-0">
                         <div
                           className={`w-2 h-2 rounded-full ${
-                            notification.read ? "bg-transparent" : "bg-blue-500"
+                            notification.read ? "bg-transparent" : "bg-[var(--accent-fill)]"
                           }`}
                         />
                       </div>

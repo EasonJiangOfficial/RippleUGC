@@ -322,7 +322,7 @@ export function ScanResults({ scan, onReset }: { scan: ScanResultsData; onReset:
                 <div className="flex items-center gap-2">
                   <span className="text-sm font-semibold text-[var(--foreground)]">{ins.title}</span>
                   {ins.atSecond != null && <span className="rounded-full bg-[var(--surface-secondary)] px-2 py-0.5 text-[10px] tabular-nums text-[var(--glass-text-muted)]">{mmss(ins.atSecond)}</span>}
-                  {ins.kind === "predictive" && <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] text-emerald-600">drives reach</span>}
+                  {ins.kind === "predictive" && <span className="rounded-full bg-[color-mix(in_srgb,var(--color-success)_15%,transparent)] px-2 py-0.5 text-[10px] text-[var(--color-success)]">drives reach</span>}
                 </div>
                 <p className="mt-1.5 text-sm leading-relaxed text-[var(--glass-text-muted)]">{ins.detail}</p>
               </Card>
@@ -414,7 +414,7 @@ export function ScanResults({ scan, onReset }: { scan: ScanResultsData; onReset:
                 <p className="mb-1 text-[10px] font-semibold uppercase tracking-wide text-[var(--glass-text-dim)]">Persuasion levers you used</p>
                 {(m.tactics ?? []).slice(0, 3).map((t, i) => (
                   <p key={i} className="text-[11px] text-[var(--glass-text-muted)]">
-                    <span className="text-emerald-600">{t.tactic}</span>{t.at_sec != null ? ` · ${mmss(t.at_sec)}` : ""}
+                    <span className="text-[var(--color-success)]">{t.tactic}</span>{t.at_sec != null ? ` · ${mmss(t.at_sec)}` : ""}
                   </p>
                 ))}
               </div>

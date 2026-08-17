@@ -363,7 +363,7 @@ export function PayoutInfoCard({ brandId, brandName }: PayoutInfoCardProps) {
           className="flex items-center gap-3 w-full text-left"
           aria-expanded={expanded}
         >
-          <DollarSign className="h-5 w-5 text-emerald-500 dark:text-emerald-400" />
+          <DollarSign className="h-5 w-5 text-[var(--color-success)]" />
           <h2 className="text-base font-semibold text-themed">
             How you get paid — {brandName}
           </h2>
@@ -561,8 +561,8 @@ export function PayoutInfoCard({ brandId, brandName }: PayoutInfoCardProps) {
                                                       </SelectContent>
                           </Select>
                           {currencyIssue ? (
-                            <div className="flex items-start gap-2.5 rounded-xl border border-amber-500/40 bg-amber-500/10 p-3">
-                              <Info className="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
+                            <div className="flex items-start gap-2.5 rounded-xl border border-[color-mix(in_srgb,var(--color-warning)_40%,transparent)] bg-[color-mix(in_srgb,var(--color-warning)_10%,transparent)] p-3">
+                              <Info className="mt-0.5 h-4 w-4 shrink-0 text-[var(--color-warning)]" />
                               <div className="space-y-2">
                                 <p className="text-xs leading-relaxed text-amber-800 dark:text-amber-200">
                                   {currencyIssue}
@@ -570,7 +570,7 @@ export function PayoutInfoCard({ brandId, brandName }: PayoutInfoCardProps) {
                                 <button
                                   type="button"
                                   onClick={() => setWiseCurrency(DEFAULT_PAYOUT_CURRENCY)}
-                                  className="text-xs font-semibold text-amber-700 underline underline-offset-2 hover:text-amber-800 dark:text-amber-300 dark:hover:text-amber-200"
+                                  className="text-xs font-semibold text-[var(--color-warning)] underline underline-offset-2 hover:text-amber-800 dark:text-amber-300 dark:hover:text-amber-200"
                                 >
                                   Switch back to US Dollar
                                 </button>
@@ -623,7 +623,7 @@ export function PayoutInfoCard({ brandId, brandName }: PayoutInfoCardProps) {
                     )}
 
                     {validationError && (
-                      <p className="text-xs text-red-400 font-medium">
+                      <p className="text-xs text-[var(--color-danger)] font-medium">
                         {validationError}
                       </p>
                     )}
@@ -683,7 +683,7 @@ function MethodRadio({ label, value, current, onSelect }: MethodRadioProps) {
       className={
         "flex-1 h-10 rounded-xl border text-sm font-medium transition-all " +
         (selected
-          ? "border-emerald-500/60 bg-emerald-500/15 text-emerald-600 dark:text-emerald-300"
+          ? "border-[color-mix(in_srgb,var(--color-success)_60%,transparent)] bg-[color-mix(in_srgb,var(--color-success)_15%,transparent)] text-[var(--color-success)]"
           : "border-themed text-themed-muted hover:text-themed bg-themed-hover")
       }
       aria-pressed={selected}

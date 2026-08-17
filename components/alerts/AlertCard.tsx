@@ -197,8 +197,8 @@ export function AlertCard({
   const subjectHref = subject.href;
   const subjectLabel = subject.label;
   const accent = isWin
-    ? "bg-emerald-500/10 border-emerald-500/30 text-emerald-600 dark:text-emerald-300"
-    : "bg-amber-500/10 border-amber-500/30 text-amber-600 dark:text-amber-300";
+    ? "bg-[color-mix(in_srgb,var(--color-success)_10%,transparent)] border-[color-mix(in_srgb,var(--color-success)_30%,transparent)] text-[var(--color-success)]"
+    : "bg-[color-mix(in_srgb,var(--color-warning)_10%,transparent)] border-[color-mix(in_srgb,var(--color-warning)_30%,transparent)] text-[var(--color-warning)]";
 
   return (
     <article
@@ -231,7 +231,7 @@ export function AlertCard({
                 className="h-8 w-8 rounded-full object-cover"
               />
             ) : (
-              <span className="flex h-8 w-8 items-center justify-center rounded-full bg-blue-500/30 text-xs font-bold text-themed">
+              <span className="flex h-8 w-8 items-center justify-center rounded-full bg-[var(--accent-fill)]/30 text-xs font-bold text-themed">
                 {(subjectName ?? "?")[0]?.toUpperCase()}
               </span>
             )}
@@ -262,7 +262,7 @@ export function AlertCard({
           <div className="mt-3 flex flex-wrap items-center gap-2">
             <Link
               href={subjectHref}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-medium text-white transition-colors hover:bg-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--accent-fill)] px-3 py-1.5 text-xs font-medium text-[var(--accent-fill-label)] transition-colors hover:bg-[var(--color-primary-hover)] focus:outline-none focus:ring-2 focus:ring-blue-500/20"
             >
               {subjectLabel}
             </Link>
@@ -322,7 +322,7 @@ export function AlertCard({
                 type="button"
                 onClick={handlePing}
                 disabled={!pingChannelId || pinging}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-medium text-white transition-colors hover:bg-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 disabled:opacity-50"
+                className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--accent-fill)] px-3 py-1.5 text-xs font-medium text-[var(--accent-fill-label)] transition-colors hover:bg-[var(--accent-fill)] focus:outline-none focus:ring-2 focus:ring-indigo-500/20 disabled:opacity-50"
               >
                 <Send className="h-3.5 w-3.5" aria-hidden="true" />
                 {pinging ? "Sending…" : "Send"}

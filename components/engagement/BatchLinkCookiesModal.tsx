@@ -185,8 +185,8 @@ export function BatchLinkCookiesModal({
     return (
       <Modal isOpen onClose={onClose} title="Link Browser Sessions">
         <div className="space-y-4">
-          <div className="flex items-start gap-3 p-4 rounded-lg border border-amber-500/30 bg-amber-500/10">
-            <AlertTriangle className="w-5 h-5 text-amber-600 dark:text-amber-400 mt-0.5 shrink-0" />
+          <div className="flex items-start gap-3 p-4 rounded-lg border border-[color-mix(in_srgb,var(--color-warning)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-warning)_10%,transparent)]">
+            <AlertTriangle className="w-5 h-5 text-[var(--color-warning)] mt-0.5 shrink-0" />
             <div>
               <p className="text-sm font-medium text-themed mb-1">
                 Cookie Bridge Extension Required
@@ -199,13 +199,13 @@ export function BatchLinkCookiesModal({
 
           <div className="space-y-3 text-sm text-themed-muted">
             <div className="flex items-start gap-3">
-              <span className="flex-shrink-0 w-6 h-6 rounded-full bg-blue-600/10 text-blue-500 text-xs font-bold flex items-center justify-center">1</span>
+              <span className="flex-shrink-0 w-6 h-6 rounded-full bg-[color-mix(in_srgb,var(--link)_10%,transparent)] text-[var(--link)] text-xs font-bold flex items-center justify-center">1</span>
               <div>
                 <p>Download and install the Cookie Bridge extension</p>
                 <a
                   href="/rippleugc-cookie-bridge.zip"
                   download
-                  className="inline-flex items-center gap-1.5 mt-2 px-3 py-1.5 rounded-lg bg-blue-600 text-white text-xs font-medium hover:bg-blue-500 transition-colors"
+                  className="inline-flex items-center gap-1.5 mt-2 px-3 py-1.5 rounded-lg bg-[var(--accent-fill)] text-[var(--accent-fill-label)] text-xs font-medium hover:bg-[var(--color-primary-hover)] transition-colors"
                 >
                   <ExternalLink className="w-3 h-3" />
                   Download Extension
@@ -213,18 +213,18 @@ export function BatchLinkCookiesModal({
               </div>
             </div>
             <div className="flex items-start gap-3">
-              <span className="flex-shrink-0 w-6 h-6 rounded-full bg-blue-600/10 text-blue-500 text-xs font-bold flex items-center justify-center">2</span>
+              <span className="flex-shrink-0 w-6 h-6 rounded-full bg-[color-mix(in_srgb,var(--link)_10%,transparent)] text-[var(--link)] text-xs font-bold flex items-center justify-center">2</span>
               <div>
                 <p>Install in Chrome:</p>
                 <ol className="mt-1 text-xs text-themed-dim space-y-0.5 list-decimal ml-4">
-                  <li>Go to <code className="px-1 py-0.5 rounded bg-black/10 dark:bg-white/10">chrome://extensions</code></li>
+                  <li>Go to <code className="px-1 py-0.5 rounded bg-black/10 dark:bg-black/10 dark:bg-white/10">chrome://extensions</code></li>
                   <li>Enable <strong className="text-themed-muted">Developer mode</strong> (top right)</li>
                   <li>Click <strong className="text-themed-muted">Load unpacked</strong> and select the unzipped folder</li>
                 </ol>
               </div>
             </div>
             <div className="flex items-start gap-3">
-              <span className="flex-shrink-0 w-6 h-6 rounded-full bg-blue-600/10 text-blue-500 text-xs font-bold flex items-center justify-center">3</span>
+              <span className="flex-shrink-0 w-6 h-6 rounded-full bg-[color-mix(in_srgb,var(--link)_10%,transparent)] text-[var(--link)] text-xs font-bold flex items-center justify-center">3</span>
               <p>Come back here and click &quot;Link&quot; on each account.</p>
             </div>
           </div>
@@ -343,7 +343,7 @@ export function BatchLinkCookiesModal({
         )}
 
         {error && (
-          <div className="flex items-start gap-2 p-3 rounded-lg border border-red-500/30 bg-red-500/10 text-sm text-red-700 dark:text-red-300">
+          <div className="flex items-start gap-2 p-3 rounded-lg border border-[color-mix(in_srgb,var(--color-danger)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-danger)_10%,transparent)] text-sm text-[var(--color-danger)]">
             <XCircle className="w-4 h-4 mt-0.5 shrink-0" />
             <span>{error}</span>
           </div>

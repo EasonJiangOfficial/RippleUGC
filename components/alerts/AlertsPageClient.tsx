@@ -277,7 +277,7 @@ export function AlertsPageClient({ variant }: AlertsPageClientProps) {
       <div className="space-y-6">
         <Header variant={variant} unreadCount={null} />
         <GlassCard className="max-w-md text-center">
-          <AlertOctagon className="mx-auto mb-3 h-10 w-10 text-red-400" />
+          <AlertOctagon className="mx-auto mb-3 h-10 w-10 text-[var(--color-danger)]" />
           <h2 className="mb-1 text-lg font-semibold text-themed">
             Could not load alerts
           </h2>
@@ -330,7 +330,7 @@ export function AlertsPageClient({ variant }: AlertsPageClientProps) {
           </p>
           <Link
             href="/settings"
-            className="mt-5 inline-flex items-center gap-1.5 text-sm font-medium text-blue-600 transition-colors hover:text-blue-500 dark:text-blue-400"
+            className="mt-5 inline-flex items-center gap-1.5 text-sm font-medium text-[var(--link)] transition-colors hover:text-[var(--link)]"
           >
             Go to Settings
           </Link>
@@ -381,7 +381,7 @@ export function AlertsPageClient({ variant }: AlertsPageClientProps) {
             </p>
             <Link
               href={dashboardHref}
-              className="mt-5 inline-flex items-center gap-1.5 text-sm font-medium text-blue-600 transition-colors hover:text-blue-500 dark:text-blue-400"
+              className="mt-5 inline-flex items-center gap-1.5 text-sm font-medium text-[var(--link)] transition-colors hover:text-[var(--link)]"
             >
               <ArrowLeft className="h-4 w-4" aria-hidden="true" />
               Back to Dashboard
@@ -413,7 +413,7 @@ export function AlertsPageClient({ variant }: AlertsPageClientProps) {
           {wins.length > 0 && (
             <AlertGroup
               heading="Wins"
-              accentClass="text-emerald-600 dark:text-emerald-300"
+              accentClass="text-[var(--color-success)]"
               alerts={wins}
               variant={variant}
               onMarkRead={markRead}
@@ -426,7 +426,7 @@ export function AlertsPageClient({ variant }: AlertsPageClientProps) {
           {attention.length > 0 && (
             <AlertGroup
               heading="Needs Attention"
-              accentClass="text-amber-600 dark:text-amber-300"
+              accentClass="text-[var(--color-warning)]"
               alerts={attention}
               variant={variant}
               onMarkRead={markRead}
@@ -472,13 +472,13 @@ function Header({
 }) {
   return (
     <div>
-      <p className="mb-1 text-[11px] font-semibold uppercase tracking-[0.16em] text-blue-600 dark:text-blue-400">
+      <p className="mb-1 text-[11px] font-semibold uppercase tracking-[0.16em] text-[var(--link)]">
         {variant === "brand" ? "Brand analytics" : "Community analytics"}
       </p>
       <h1 className="flex items-center gap-3 text-3xl font-bold leading-[1.05] tracking-tight text-themed sm:text-4xl">
         Alerts
         {unreadCount !== null && unreadCount > 0 && (
-          <span className="inline-flex h-6 min-w-[24px] items-center justify-center rounded-full bg-red-500 px-1.5 text-xs font-bold text-white">
+          <span className="inline-flex h-6 min-w-[24px] items-center justify-center rounded-full bg-[var(--danger-fill)] px-1.5 text-xs font-bold text-[var(--accent-fill-label)]">
             {unreadCount > 99 ? "99+" : unreadCount}
           </span>
         )}

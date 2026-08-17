@@ -977,7 +977,7 @@ export function ManualMatchPanel({
           e.stopPropagation();
           void applyOverride(payout, null);
         }}
-        className="rounded-full p-0.5 hover:bg-amber-500/20 disabled:opacity-50"
+        className="rounded-full p-0.5 hover:bg-[color-mix(in_srgb,var(--color-warning)_20%,transparent)] disabled:opacity-50"
       >
         <X className="w-2.5 h-2.5" />
       </button>
@@ -993,7 +993,7 @@ export function ManualMatchPanel({
                   ? `${brandAdjustText} — ${payout.overrideReason}`
                   : brandAdjustText
               }
-              className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 px-1.5 py-0.5 text-[9px] font-medium text-amber-500 shrink-0 max-w-[240px]"
+              className="inline-flex items-center gap-1 rounded-full bg-[color-mix(in_srgb,var(--color-warning)_15%,transparent)] px-1.5 py-0.5 text-[9px] font-medium text-[var(--color-warning)] shrink-0 max-w-[240px]"
             >
               <span className="truncate">
                 {brandAdjustText}
@@ -1004,7 +1004,7 @@ export function ManualMatchPanel({
               {resetButton}
             </span>
           ) : (
-            <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 px-1.5 py-0.5 text-[9px] font-medium text-amber-500 shrink-0">
+            <span className="inline-flex items-center gap-1 rounded-full bg-[color-mix(in_srgb,var(--color-warning)_15%,transparent)] px-1.5 py-0.5 text-[9px] font-medium text-[var(--color-warning)] shrink-0">
               Custom
               {resetButton}
             </span>
@@ -1187,9 +1187,9 @@ export function ManualMatchPanel({
           same number on the brand and creator lenses (and the same number the
           pay cycle pays). Rendered only when the earnings endpoint loaded. */}
       {earnings && (
-        <div className="mb-4 flex items-center justify-between gap-3 rounded-xl border border-emerald-500/20 bg-emerald-500/5 px-4 py-3">
+        <div className="mb-4 flex items-center justify-between gap-3 rounded-xl border border-emerald-500/20 bg-[var(--color-success)]/5 px-4 py-3">
           <div className="flex items-center gap-2.5 min-w-0">
-            <DollarSign className="w-4 h-4 text-emerald-500 shrink-0" />
+            <DollarSign className="w-4 h-4 text-[var(--color-success)] shrink-0" />
             <div className="min-w-0">
               <p className="text-xs font-semibold text-themed">Total payout</p>
               <p className="text-[11px] text-themed-dim truncate">
@@ -1198,7 +1198,7 @@ export function ManualMatchPanel({
               </p>
             </div>
           </div>
-          <span className="text-base font-bold text-emerald-500 tabular-nums shrink-0">
+          <span className="text-base font-bold text-[var(--color-success)] tabular-nums shrink-0">
             {fmtMoney(earnings.totalEarnings)}
           </span>
         </div>
@@ -1211,7 +1211,7 @@ export function ManualMatchPanel({
           onClick={() => setTab("matched")}
           className={`flex-1 pb-2.5 text-xs font-medium transition-colors border-b-2 ${
             tab === "matched"
-              ? "border-blue-500 text-blue-500"
+              ? "border-blue-500 text-[var(--link)]"
               : "border-transparent text-themed-dim hover:text-themed"
           }`}
         >
@@ -1223,7 +1223,7 @@ export function ManualMatchPanel({
           onClick={() => setTab("unmatched")}
           className={`flex-1 pb-2.5 text-xs font-medium transition-colors border-b-2 ${
             tab === "unmatched"
-              ? "border-blue-500 text-blue-500"
+              ? "border-blue-500 text-[var(--link)]"
               : "border-transparent text-themed-dim hover:text-themed"
           }`}
         >
@@ -1626,7 +1626,7 @@ function MatchedPostCard({
                 onClick={onRemove}
                 title="Remove this post from the match"
                 aria-label={`Remove ${post.platform} post from match`}
-                className="inline-flex items-center gap-1 text-[10px] font-medium text-themed-dim hover:text-red-500 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+                className="inline-flex items-center gap-1 text-[10px] font-medium text-themed-dim hover:text-[var(--color-danger)] disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
               >
                 {removing ? (
                   <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={10} />
@@ -1709,9 +1709,9 @@ function PlaceholderSlot({
         type="button"
         onClick={open ? onClose : onOpen}
         title={`Add a ${PLATFORM_LABEL[platform]} video to this match`}
-        className="w-full flex items-center gap-2 rounded-lg border border-dashed border-themed/60 bg-[var(--surface-secondary)] p-2 hover:border-blue-500/50 hover:bg-blue-500/5 transition-colors"
+        className="w-full flex items-center gap-2 rounded-lg border border-dashed border-themed/60 bg-[var(--surface-secondary)] p-2 hover:border-blue-500/50 hover:bg-[var(--color-primary-hover)]/5 transition-colors"
       >
-        <div className="w-10 h-10 rounded-md flex items-center justify-center bg-black/5 dark:bg-white/5 shrink-0">
+        <div className="w-10 h-10 rounded-md flex items-center justify-center bg-black/5 dark:bg-black/5 dark:bg-white/5 shrink-0">
           <Plus className="w-4 h-4 text-themed/40" />
         </div>
         <div className="flex items-center gap-1 min-w-0">
@@ -1732,7 +1732,7 @@ function PlaceholderSlot({
               type="button"
               onClick={onClose}
               aria-label="Close picker"
-              className="p-0.5 rounded text-themed-dim hover:text-red-500 transition-colors"
+              className="p-0.5 rounded text-themed-dim hover:text-[var(--color-danger)] transition-colors"
             >
               <X className="w-3 h-3" />
             </button>
@@ -1776,7 +1776,7 @@ function PlaceholderSlot({
                       setAdding(null);
                     }
                   }}
-                  className={`w-full flex items-center gap-2 rounded-md border border-themed p-1.5 text-left hover:border-blue-500/40 hover:bg-blue-500/5 disabled:opacity-50 transition-colors ${
+                  className={`w-full flex items-center gap-2 rounded-md border border-themed p-1.5 text-left hover:border-blue-500/40 hover:bg-[var(--color-primary-hover)]/5 disabled:opacity-50 transition-colors ${
                     irrelevant || offCampaign ? "opacity-50 cursor-not-allowed" : ""
                   }`}
                 >
@@ -1928,7 +1928,7 @@ function UnmatchedTab({
                 <button
                   type="button"
                   onClick={() => onRemoveCommitted(i)}
-                  className="ml-auto p-0.5 rounded text-themed-dim hover:text-red-500 transition-colors shrink-0"
+                  className="ml-auto p-0.5 rounded text-themed-dim hover:text-[var(--color-danger)] transition-colors shrink-0"
                   aria-label="Remove match"
                 >
                   <X className="w-3 h-3" />
@@ -1968,7 +1968,7 @@ function UnmatchedTab({
                   <button
                     type="button"
                     onClick={() => onRemoveDraftSlot(pl)}
-                    className="p-0.5 rounded text-themed-dim hover:text-red-500 transition-colors shrink-0"
+                    className="p-0.5 rounded text-themed-dim hover:text-[var(--color-danger)] transition-colors shrink-0"
                     aria-label={`Remove ${PLATFORM_LABEL[pl]} from draft`}
                   >
                     <X className="w-3 h-3" />
@@ -2050,7 +2050,7 @@ function UnmatchedTab({
           type="button"
           onClick={onMatchAll}
           disabled={totalMatches === 0 || matching}
-          className="w-full flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-blue-600 text-white text-sm font-medium hover:bg-blue-700 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+          className="w-full flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-[var(--accent-fill)] text-[var(--accent-fill-label)] text-sm font-medium hover:bg-[var(--accent-fill)] disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
         >
           {matching ? (
             <>
@@ -2086,7 +2086,7 @@ function Thumbnail({
 }) {
   return (
     <div
-      className="rounded-md overflow-hidden bg-black/5 dark:bg-white/5 shrink-0"
+      className="rounded-md overflow-hidden bg-black/5 dark:bg-black/5 dark:bg-white/5 shrink-0"
       style={{ width: size, height: size }}
     >
       <PostThumbnail
@@ -2158,7 +2158,7 @@ function ThumbnailVideoLink({
     >
       {children}
       <span className="pointer-events-none absolute inset-0 flex items-center justify-center rounded-md bg-black/45 opacity-0 transition-opacity group-hover/thumb:opacity-100 group-focus-visible/thumb:opacity-100">
-        <ExternalLink className="w-3.5 h-3.5 text-white" />
+        <ExternalLink className="w-3.5 h-3.5 text-[var(--accent-fill-label)]" />
       </span>
     </a>
   );
@@ -2190,7 +2190,7 @@ function PayoutChip({
   const className = `inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-semibold tabular-nums ${
     zeroed
       ? "bg-[var(--surface-secondary)] text-themed-dim"
-      : "bg-emerald-500/15 text-emerald-500"
+      : "bg-[color-mix(in_srgb,var(--color-success)_15%,transparent)] text-[var(--color-success)]"
   }`;
   const label = fmtMoney(zeroed ? 0 : payout.attributedTotal);
   if (onEdit) {
@@ -2246,7 +2246,7 @@ function IrrelevantBadge({ by = null }: { by?: "BRAND" | "CREATOR" | null }) {
             ? "Marked irrelevant by your brand"
             : undefined
       }
-      className="inline-flex items-center gap-1 rounded-full bg-red-500/15 px-1.5 py-0.5 text-[9px] font-medium text-red-500 shrink-0"
+      className="inline-flex items-center gap-1 rounded-full bg-[color-mix(in_srgb,var(--color-danger)_15%,transparent)] px-1.5 py-0.5 text-[9px] font-medium text-[var(--color-danger)] shrink-0"
     >
       <Ban className="w-2.5 h-2.5" /> Irrelevant{suffix}
     </span>
@@ -2303,7 +2303,7 @@ function IrrelevantToggle({
             ? "Undo: count this post in payouts and stats again"
             : "Mark irrelevant: exclude this post from payouts and every brand statistic"
       }
-      className="inline-flex items-center gap-1 text-[10px] font-medium text-red-500 hover:text-red-600 disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:text-red-500 transition-colors"
+      className="inline-flex items-center gap-1 text-[10px] font-medium text-[var(--color-danger)] hover:text-[var(--color-danger)] disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:text-[var(--color-danger)] transition-colors"
     >
       <Ban className="w-2.5 h-2.5" />
       {irrelevant ? "Undo irrelevant" : "Mark Irrelevant"}
@@ -2362,7 +2362,7 @@ function PostCard({
         className={`w-full rounded-lg border transition-all duration-150 ${
           style
             ? `${style.border} ${style.bg} ring-1 ${style.ring}`
-            : "border-themed hover:border-blue-500/30 bg-[var(--surface-secondary)]"
+            : "border-themed hover:border-[color-mix(in_srgb,var(--link)_30%,transparent)] bg-[var(--surface-secondary)]"
         } ${disabled && !style ? "opacity-40" : ""} ${
           irrelevant ? "opacity-50" : ""
         }`}

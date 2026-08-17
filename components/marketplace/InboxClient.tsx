@@ -78,7 +78,7 @@ export function InboxClient() {
             aria-pressed={tab === t.key}
             className={`rounded-full px-4 py-1.5 text-sm transition ${
               tab === t.key
-                ? "bg-white/10 text-themed"
+                ? "bg-black/10 dark:bg-white/10 text-themed"
                 : "text-themed/60 hover:text-themed"
             }`}
           >
@@ -115,14 +115,14 @@ export function InboxClient() {
                       <span className="text-sm text-themed/60">· {inq.fromBrand}</span>
                     )}
                     {inq.status === "NEW" && (
-                      <span className="rounded-full bg-blue-500/20 px-2 py-0.5 text-xs text-blue-300">
+                      <span className="rounded-full bg-[color-mix(in_srgb,var(--link)_20%,transparent)] px-2 py-0.5 text-xs text-[var(--loud-link)]">
                         New
                       </span>
                     )}
                   </div>
                   <a
                     href={`mailto:${inq.fromEmail}`}
-                    className="text-sm text-[var(--link)] hover:text-blue-300"
+                    className="text-sm text-[var(--link)] hover:text-[var(--loud-link)]"
                   >
                     {inq.fromEmail}
                   </a>

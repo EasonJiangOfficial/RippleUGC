@@ -207,12 +207,12 @@ export default function AdminInvoicesTab() {
       {conflictNotice && (
         <div
           role="alert"
-          className="flex items-center justify-between gap-3 px-4 py-3 rounded-xl text-sm font-medium bg-amber-500/20 text-amber-400"
+          className="flex items-center justify-between gap-3 px-4 py-3 rounded-xl text-sm font-medium bg-[color-mix(in_srgb,var(--color-warning)_20%,transparent)] text-[var(--color-warning)]"
         >
           <span>This invoice changed in another session — refresh</span>
           <button
             onClick={handleConflictRefresh}
-            className="shrink-0 px-3 py-1.5 rounded-lg bg-amber-500/30 hover:bg-amber-500/40 text-amber-100 text-xs font-semibold transition-colors"
+            className="shrink-0 px-3 py-1.5 rounded-lg bg-[color-mix(in_srgb,var(--color-warning)_30%,transparent)] hover:bg-[color-mix(in_srgb,var(--color-warning)_8%,transparent)]0/40 text-[var(--warning-fill-label)] text-xs font-semibold transition-colors"
           >
             Refresh
           </button>
@@ -222,7 +222,7 @@ export default function AdminInvoicesTab() {
       {banner && (
         <div
           className={`px-4 py-3 rounded-xl text-sm font-medium ${
-            banner.startsWith("Error") ? "bg-red-500/20 text-red-400" : "bg-emerald-500/20 text-emerald-400"
+            banner.startsWith("Error") ? "bg-[color-mix(in_srgb,var(--color-danger)_20%,transparent)] text-[var(--color-danger)]" : "bg-[color-mix(in_srgb,var(--color-success)_20%,transparent)] text-[var(--color-success)]"
           }`}
         >
           {banner}
@@ -232,12 +232,12 @@ export default function AdminInvoicesTab() {
       <Card className="p-5">
         <div className="flex items-center justify-between mb-4">
           <h2 className="text-lg font-semibold text-themed flex items-center gap-2">
-            <FileText className="w-5 h-5 text-blue-500" />
+            <FileText className="w-5 h-5 text-[var(--link)]" />
             Invoices
           </h2>
           <button
             onClick={handleCreate}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-700 hover:bg-blue-600 text-white text-xs font-medium transition-colors"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[var(--accent-fill)] hover:bg-[var(--color-primary-hover)] text-[var(--accent-fill-label)] text-xs font-medium transition-colors"
           >
             <Plus className="w-3.5 h-3.5" />
             New invoice

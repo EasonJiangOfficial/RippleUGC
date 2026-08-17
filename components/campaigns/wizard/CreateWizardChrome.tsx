@@ -40,8 +40,8 @@ function ProgressRail({ current }: { readonly current: number }) {
               layout
               className={cn(
                 "h-2.5 rounded-full transition-colors duration-300",
-                done && "w-2.5 bg-blue-500",
-                active && "w-7 bg-blue-500",
+                done && "w-2.5 bg-[var(--accent-fill)]",
+                active && "w-7 bg-[var(--accent-fill)]",
                 !done && !active && "w-2.5 bg-black/15 dark:bg-[color-mix(in_srgb,var(--accent-fill-label)_20%,transparent)]",
               )}
             />
@@ -49,7 +49,7 @@ function ProgressRail({ current }: { readonly current: number }) {
               <div
                 className={cn(
                   "h-0.5 w-3 sm:w-5 rounded-full transition-colors duration-300",
-                  done ? "bg-blue-500/60" : "bg-black/10 dark:bg-white/10",
+                  done ? "bg-[var(--accent-fill)]/60" : "bg-black/10 dark:bg-black/10 dark:bg-white/10",
                 )}
               />
             )}
@@ -78,7 +78,7 @@ export function CreateWizardShell({
   return (
     <div className="min-h-screen bg-[var(--background)] flex flex-col">
       {/* Top bar */}
-      <div className="sticky top-0 z-40 border-b border-themed bg-gray-50/80 dark:bg-[var(--background)]/80 backdrop-blur-md">
+      <div className="sticky top-0 z-40 border-b border-themed bg-[color-mix(in_srgb,var(--background)_80%,transparent)] backdrop-blur-md">
         <div className="mx-auto max-w-3xl px-4 sm:px-6 py-4 flex items-center justify-between gap-4">
           <button
             type="button"

@@ -47,14 +47,14 @@ function PreviewSidebar() {
               className={cn(
                 "group flex items-center gap-x-3 rounded-xl p-3 text-sm font-medium transition-all duration-200",
                 isActive
-                  ? "bg-blue-600/10 dark:bg-white/10 text-themed shadow-[inset_0_1px_1px_var(--glass-highlight)]"
+                  ? "bg-[color-mix(in_srgb,var(--link)_10%,transparent)] dark:bg-black/10 dark:bg-white/10 text-themed shadow-[inset_0_1px_1px_var(--glass-highlight)]"
                   : "text-themed-muted hover:bg-themed-hover hover:text-themed"
               )}
             >
               <item.icon
                 className={cn(
                   "h-5 w-5 shrink-0 transition-colors",
-                  isActive ? "text-blue-600 dark:text-blue-500" : "text-themed-dim group-hover:text-themed-muted"
+                  isActive ? "text-[var(--link)] dark:text-[var(--link)]" : "text-themed-dim group-hover:text-themed-muted"
                 )}
               />
               {item.name}
@@ -64,19 +64,19 @@ function PreviewSidebar() {
       </nav>
 
       {/* Trial banner */}
-      <div className="mx-4 mb-3 rounded-xl bg-emerald-500/10 border border-emerald-500/20 p-3">
+      <div className="mx-4 mb-3 rounded-xl bg-[color-mix(in_srgb,var(--color-success)_10%,transparent)] border border-emerald-500/20 p-3">
         <div className="flex items-center justify-between mb-2">
-          <span className="text-xs font-medium text-emerald-600 dark:text-emerald-400">
+          <span className="text-xs font-medium text-[var(--color-success)]">
             5 days left in free trial
           </span>
         </div>
-        <div className="h-1.5 rounded-full bg-emerald-500/10 overflow-hidden">
+        <div className="h-1.5 rounded-full bg-[color-mix(in_srgb,var(--color-success)_10%,transparent)] overflow-hidden">
           <div
-            className="h-full rounded-full bg-emerald-500"
+            className="h-full rounded-full bg-[var(--color-success)]"
             style={{ width: "71%" }}
           />
         </div>
-        <span className="mt-2 flex items-center gap-1 text-xs font-medium text-blue-600 dark:text-blue-400">
+        <span className="mt-2 flex items-center gap-1 text-xs font-medium text-[var(--link)]">
           <Sparkles className="h-3 w-3" />
           Subscribe to Pro
         </span>
@@ -85,7 +85,7 @@ function PreviewSidebar() {
       {/* User section */}
       <div className="p-4 mt-auto">
         <div className="flex w-full items-center gap-3 rounded-xl p-3 text-sm font-medium text-themed-muted">
-          <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-blue-600/15 border border-themed text-xs font-bold text-themed">
+          <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-[var(--accent-fill)]/15 border border-themed text-xs font-bold text-themed">
             EJ
           </div>
           <div className="flex-1 text-left min-w-0">

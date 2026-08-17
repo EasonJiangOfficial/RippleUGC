@@ -103,7 +103,7 @@ export default function VaInviteLandingPage({
     return (
       <div className="min-h-screen flex items-center justify-center p-4 bg-[var(--background)]">
         <GlassCard variant="glass" className="max-w-md w-full text-center">
-          <AlertCircle className="w-12 h-12 text-red-500 mx-auto mb-4" />
+          <AlertCircle className="w-12 h-12 text-[var(--color-danger)] mx-auto mb-4" />
           <h1 className="text-2xl font-bold text-themed mb-2">Invite not found</h1>
           <p className="text-themed-muted mb-6">{loadError ?? "This invite link is invalid."}</p>
           <Button onClick={() => router.push("/")} variant="secondary">Go to RippleUGC</Button>
@@ -116,7 +116,7 @@ export default function VaInviteLandingPage({
     return (
       <div className="min-h-screen flex items-center justify-center p-4 bg-[var(--background)]">
         <GlassCard variant="glass" className="max-w-md w-full text-center">
-          <Clock className="w-12 h-12 text-yellow-500 mx-auto mb-4" />
+          <Clock className="w-12 h-12 text-[var(--color-warning)] mx-auto mb-4" />
           <h1 className="text-2xl font-bold text-themed mb-2">Invite expired</h1>
           <p className="text-themed-muted mb-6">Ask the creator to send a new invite.</p>
           <Button onClick={() => router.push("/")} variant="secondary">Go to RippleUGC</Button>
@@ -129,7 +129,7 @@ export default function VaInviteLandingPage({
     return (
       <div className="min-h-screen flex items-center justify-center p-4 bg-[var(--background)]">
         <GlassCard variant="glass" className="max-w-md w-full text-center">
-          <CheckCircle2 className="w-12 h-12 text-green-500 mx-auto mb-4" />
+          <CheckCircle2 className="w-12 h-12 text-[var(--color-success)] mx-auto mb-4" />
           <h1 className="text-2xl font-bold text-themed mb-2">Already accepted</h1>
           <p className="text-themed-muted mb-6">This invite has already been used.</p>
           <Button onClick={() => router.push("/va")}>Go to VA workspace</Button>
@@ -155,9 +155,9 @@ export default function VaInviteLandingPage({
               <p className="text-xs text-themed-dim">Invited as {invite.vaEmail}</p>
             </>
           ) : isBrand ? (
-            <p className="text-sm text-red-500">Brand accounts cannot accept VA invites.</p>
+            <p className="text-sm text-[var(--color-danger)]">Brand accounts cannot accept VA invites.</p>
           ) : (
-            <Button onClick={() => void handleAccept()} isLoading={accepting} className="w-full bg-indigo-600">
+            <Button onClick={() => void handleAccept()} isLoading={accepting} className="w-full bg-[var(--accent-fill)]">
               Accept invite
             </Button>
           )}

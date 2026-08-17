@@ -304,7 +304,7 @@ function ProjectionBySummary({
   return (
     <Card className="p-5">
       <h2 className="text-lg font-semibold text-themed mb-1 flex items-center gap-2">
-        <TrendingUp className="w-5 h-5 text-blue-400" />
+        <TrendingUp className="w-5 h-5 text-[var(--link)]" />
         Projected by Campaign
       </h2>
       <p className="text-xs text-themed-dim mb-4">
@@ -362,7 +362,7 @@ function BrandEarningsSummary({
   return (
     <Card className="p-5">
       <h2 className="text-lg font-semibold text-themed mb-4 flex items-center gap-2">
-        <DollarSign className="w-5 h-5 text-emerald-400" />
+        <DollarSign className="w-5 h-5 text-[var(--color-success)]" />
         Earnings by Campaign
       </h2>
       <div className="space-y-3">
@@ -383,7 +383,7 @@ function BrandEarningsSummary({
               <div className="text-right">
                 <p className="text-sm font-bold text-themed">{fmtMoney(s.totalEarned)}</p>
                 {s.bonus > 0 && (s.bonusMode === "ADD" || s.bonus > s.basePay) && (
-                  <p className="text-xs text-emerald-400">
+                  <p className="text-xs text-[var(--color-success)]">
                     {s.bonusMode === "REPLACE"
                       ? `${fmtMoney(s.bonus)} bonus (replaces base)`
                       : `+${fmtMoney(s.bonus)} bonus`}
@@ -834,18 +834,18 @@ export default function FinancesPage() {
   const stats =
     incomeView === "current"
       ? [
-          { label: "Total Earned", value: fmtMoney(filteredSummary.totalEarned), icon: DollarSign, color: "text-emerald-400" },
+          { label: "Total Earned", value: fmtMoney(filteredSummary.totalEarned), icon: DollarSign, color: "text-[var(--color-success)]" },
           // The API anchors summary.thisMonth to the window's effective end —
           // for a historical custom range the card shows the window's most
           // recent month, so relabel it (see lib/finances/earnings-report.ts).
-          { label: monthSummaryLabel(timePeriod, customEnd), value: fmtMoney(filteredSummary.thisMonth), icon: Calendar, color: "text-blue-500" },
-          { label: "Avg per Video", value: fmtMoney(filteredSummary.avgPerVideo), icon: TrendingUp, color: "text-blue-400" },
-          { label: "Total Videos", value: filteredSummary.totalVideos.toString(), icon: VideoIcon, color: "text-blue-400" },
+          { label: monthSummaryLabel(timePeriod, customEnd), value: fmtMoney(filteredSummary.thisMonth), icon: Calendar, color: "text-[var(--link)]" },
+          { label: "Avg per Video", value: fmtMoney(filteredSummary.avgPerVideo), icon: TrendingUp, color: "text-[var(--link)]" },
+          { label: "Total Videos", value: filteredSummary.totalVideos.toString(), icon: VideoIcon, color: "text-[var(--link)]" },
         ]
       : [
-          { label: "Projected Earnings", value: projection ? fmtMoney(projection.totals.projected) : "-", icon: TrendingUp, color: "text-blue-400" },
-          { label: "Current Earned", value: fmtMoney(filteredSummary.totalEarned), icon: DollarSign, color: "text-emerald-400" },
-          { label: "Max Posts", value: projection ? projection.totals.maxPosts.toLocaleString() : "-", icon: VideoIcon, color: "text-blue-400" },
+          { label: "Projected Earnings", value: projection ? fmtMoney(projection.totals.projected) : "-", icon: TrendingUp, color: "text-[var(--link)]" },
+          { label: "Current Earned", value: fmtMoney(filteredSummary.totalEarned), icon: DollarSign, color: "text-[var(--color-success)]" },
+          { label: "Max Posts", value: projection ? projection.totals.maxPosts.toLocaleString() : "-", icon: VideoIcon, color: "text-[var(--link)]" },
           {
             label: "Avg Base Pay / Post",
             value:
@@ -853,7 +853,7 @@ export default function FinancesPage() {
                 ? fmtMoney(projection.totals.projected / projection.totals.maxPosts)
                 : "-",
             icon: DollarSign,
-            color: "text-blue-400",
+            color: "text-[var(--link)]",
           },
         ];
 
@@ -881,12 +881,12 @@ export default function FinancesPage() {
 
       {/* Projection-lens caption — clear labeling that these are estimates */}
       {incomeView === "projected" && (
-        <div className="rounded-xl glass-panel border border-blue-500/20 px-4 py-2.5 text-xs text-themed-muted">
-          <span className="font-semibold text-blue-500">Projection</span>
+        <div className="rounded-xl glass-panel border border-[color-mix(in_srgb,var(--link)_20%,transparent)] px-4 py-2.5 text-xs text-themed-muted">
+          <span className="font-semibold text-[var(--link)]">Projection</span>
           {": max posts × base pay for the selected period (bonuses/CPM excluded). "}
           Display only. Payouts always come from real posts.
           {projectionUnavailableHint && (
-            <span className="block mt-1 text-amber-500">{projectionUnavailableHint}</span>
+            <span className="block mt-1 text-[var(--color-warning)]">{projectionUnavailableHint}</span>
           )}
           {/* "All Time" has no period bound, so there is nothing to prorate
               the projected line over — point users at the bounded ranges. */}
@@ -1005,7 +1005,7 @@ export default function FinancesPage() {
               <button
                 onClick={() => { setCampaignFilter(""); setShowCampaignDropdown(false); }}
                 className={`w-full text-left px-4 py-2.5 text-sm transition-colors ${
-                  !campaignFilter ? "bg-blue-600/10 text-blue-500" : "text-themed hover:bg-black/5 dark:hover:bg-white/5"
+                  !campaignFilter ? "bg-[color-mix(in_srgb,var(--link)_10%,transparent)] text-[var(--link)]" : "text-themed hover:bg-black/5 dark:hover:bg-black/5 dark:bg-white/5"
                 }`}
               >
                 All Campaigns
@@ -1015,7 +1015,7 @@ export default function FinancesPage() {
                   key={c.id}
                   onClick={() => { setCampaignFilter(c.id); setShowCampaignDropdown(false); }}
                   className={`w-full text-left px-4 py-2.5 text-sm transition-colors ${
-                    campaignFilter === c.id ? "bg-blue-600/10 text-blue-500" : "text-themed hover:bg-black/5 dark:hover:bg-white/5"
+                    campaignFilter === c.id ? "bg-[color-mix(in_srgb,var(--link)_10%,transparent)] text-[var(--link)]" : "text-themed hover:bg-black/5 dark:hover:bg-black/5 dark:bg-white/5"
                   }`}
                 >
                   {c.name}
@@ -1042,7 +1042,7 @@ export default function FinancesPage() {
                   key={opt.value}
                   onClick={() => { setTimePeriod(opt.value); setShowTimeDropdown(false); }}
                   className={`w-full text-left px-4 py-2.5 text-sm transition-colors ${
-                    timePeriod === opt.value ? "bg-blue-600/10 text-blue-500" : "text-themed hover:bg-black/5 dark:hover:bg-white/5"
+                    timePeriod === opt.value ? "bg-[color-mix(in_srgb,var(--link)_10%,transparent)] text-[var(--link)]" : "text-themed hover:bg-black/5 dark:hover:bg-black/5 dark:bg-white/5"
                   }`}
                 >
                   {opt.label}
@@ -1070,7 +1070,7 @@ export default function FinancesPage() {
               }
               className={`px-3 py-1.5 rounded-lg text-sm transition-colors ${
                 incomeView === opt.value
-                  ? "bg-blue-600/15 text-blue-500 font-medium"
+                  ? "bg-[var(--accent-fill)]/15 text-[var(--link)] font-medium"
                   : "text-themed-muted hover:text-themed"
               }`}
             >
@@ -1121,7 +1121,7 @@ export default function FinancesPage() {
                   key={opt.value}
                   onClick={() => { setSortBy(opt.value); setShowSortDropdown(false); }}
                   className={`w-full text-left px-4 py-2.5 text-sm transition-colors ${
-                    sortBy === opt.value ? "bg-blue-600/10 text-blue-500" : "text-themed hover:bg-black/5 dark:hover:bg-white/5"
+                    sortBy === opt.value ? "bg-[color-mix(in_srgb,var(--link)_10%,transparent)] text-[var(--link)]" : "text-themed hover:bg-black/5 dark:hover:bg-black/5 dark:bg-white/5"
                   }`}
                 >
                   {opt.label}
@@ -1156,12 +1156,12 @@ export default function FinancesPage() {
           initial={{ opacity: 0, y: -8 }}
           animate={{ opacity: 1, y: 0 }}
           exit={{ opacity: 0 }}
-          className="sticky top-2 z-30 flex flex-wrap items-center justify-between gap-3 rounded-xl glass-panel border border-blue-500/30 px-4 py-2.5 shadow-lg"
+          className="sticky top-2 z-30 flex flex-wrap items-center justify-between gap-3 rounded-xl glass-panel border border-[color-mix(in_srgb,var(--link)_30%,transparent)] px-4 py-2.5 shadow-lg"
           role="region"
           aria-label="Bulk selection actions"
         >
           <div className="flex items-center gap-2 text-sm text-themed">
-            <CheckSquare className="w-4 h-4 text-blue-500" />
+            <CheckSquare className="w-4 h-4 text-[var(--link)]" />
             <span className="font-semibold">{selectedIds.size}</span>
             <span className="text-themed-muted">
               payment{selectedIds.size === 1 ? "" : "s"} selected
@@ -1300,7 +1300,7 @@ export default function FinancesPage() {
                     onClick={() => {
                       router.push(`/posts/${e.scheduledPostId ?? e.id}`);
                     }}
-                    className={`border-b border-themed last:border-0 hover:bg-black/3 dark:hover:bg-white/3 transition-all cursor-pointer ${isIgnored ? "opacity-50" : ""} ${isSelected ? "bg-blue-500/5" : ""}`}
+                    className={`border-b border-themed last:border-0 hover:bg-black/3 dark:hover:bg-white/3 transition-all cursor-pointer ${isIgnored ? "opacity-50" : ""} ${isSelected ? "bg-[color-mix(in_srgb,var(--link)_5%,transparent)]" : ""}`}
                   >
                     <td className="px-3 py-3 text-center">
                       <input
@@ -1331,8 +1331,8 @@ export default function FinancesPage() {
                     </td>
                     <td className="px-4 py-3">
                       <div className="flex items-center gap-2">
-                        <VideoIcon className="w-3.5 h-3.5 text-blue-500/70 shrink-0" />
-                        <span className={`text-themed truncate max-w-[180px] hover:text-blue-500 transition-colors ${isIgnored ? "line-through" : ""}`}>{e.description}</span>
+                        <VideoIcon className="w-3.5 h-3.5 text-[var(--link)]/70 shrink-0" />
+                        <span className={`text-themed truncate max-w-[180px] hover:text-[var(--link)] transition-colors ${isIgnored ? "line-through" : ""}`}>{e.description}</span>
                         {isOverride && !isIgnored && (
                           <Badge variant="default" className="!py-0 !px-1.5 text-[10px]">
                             Custom
@@ -1359,7 +1359,7 @@ export default function FinancesPage() {
                       {isOverride ? (
                         <span className="text-themed-dim">Custom</span>
                       ) : e.bonus > 0 ? (
-                        <span className="text-emerald-400">
+                        <span className="text-[var(--color-success)]">
                           {fmtMoney(e.bonus)}
                           {e.tier && <span className="text-xs text-themed-dim ml-1">({e.tier})</span>}
                         </span>
@@ -1379,8 +1379,8 @@ export default function FinancesPage() {
                         aria-label={`Edit payment for ${e.description}`}
                         className={`group inline-flex items-center gap-1.5 rounded-lg px-2 py-1 -mr-2 font-semibold transition-colors ${
                           isIgnored
-                            ? "text-themed-dim hover:bg-amber-500/10"
-                            : "text-themed hover:bg-emerald-500/10 hover:text-emerald-500"
+                            ? "text-themed-dim hover:bg-[color-mix(in_srgb,var(--color-warning)_10%,transparent)]"
+                            : "text-themed hover:bg-[color-mix(in_srgb,var(--color-success)_10%,transparent)] hover:text-[var(--color-success)]"
                         }`}
                       >
                         <span className={isIgnored ? "line-through" : ""}>
@@ -1401,13 +1401,13 @@ export default function FinancesPage() {
                               target="_blank"
                               rel="noopener noreferrer"
                               onClick={(ev) => ev.stopPropagation()}
-                              className="flex items-center gap-1 px-2 py-1 rounded-lg text-xs surface-secondary hover:bg-black/10 dark:hover:bg-white/10 transition-colors text-themed-muted hover:text-themed"
+                              className="flex items-center gap-1 px-2 py-1 rounded-lg text-xs surface-secondary hover:bg-black/10 dark:hover:bg-black/10 dark:bg-white/10 transition-colors text-themed-muted hover:text-themed"
                               title={`${t.platform} @${t.username} (${fmtViews(t.viewCount ?? 0)} views)`}
                             >
                               {t.platform === "INSTAGRAM" ? (
                                 <Instagram className="w-3 h-3" />
                               ) : t.platform === "YOUTUBE" ? (
-                                <Youtube className="w-3 h-3 text-red-500" />
+                                <Youtube className="w-3 h-3 text-[var(--color-danger)]" />
                               ) : (
                                 <TikTokIcon className="w-3 h-3" />
                               )}

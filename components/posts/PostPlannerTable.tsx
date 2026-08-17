@@ -2111,7 +2111,7 @@ export function PostPlannerTable({
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Search posts…"
             aria-label="Search posts or brands"
-            className="w-full pl-9 pr-3 py-2 rounded-xl bg-black/5 dark:bg-white/5 border border-themed text-sm text-themed placeholder:text-themed-dim focus:outline-none focus:ring-2 focus:ring-blue-600/40 transition-all"
+            className="w-full pl-9 pr-3 py-2 rounded-xl bg-black/5 dark:bg-black/5 dark:bg-white/5 border border-themed text-sm text-themed placeholder:text-themed-dim focus:outline-none focus:ring-2 focus:ring-blue-600/40 transition-all"
           />
         </div>
         {/* ── Group & sort & view: ONE compact custom menu, not two native
@@ -2331,7 +2331,7 @@ function PhaseSection({
       ref={setNodeRef}
       className={`rounded-xl transition-colors ${
         isDropHighlight
-          ? "ring-2 ring-blue-500/60 ring-offset-2 ring-offset-transparent bg-blue-500/[0.04]"
+          ? "ring-2 ring-blue-500/60 ring-offset-2 ring-offset-transparent bg-[var(--accent-fill)]/[0.04]"
           : ""
       }`}
     >
@@ -2358,7 +2358,7 @@ function PhaseSection({
         <span className="text-xs text-themed-dim">
           {totalPosts} {totalPosts === 1 ? "post" : "posts"}
         </span>
-        <div className="flex-1 h-px bg-black/5 dark:bg-white/5 ml-2" />
+        <div className="flex-1 h-px bg-black/5 dark:bg-black/5 dark:bg-white/5 ml-2" />
       </button>
 
       <AnimatePresence initial={false}>
@@ -2432,7 +2432,7 @@ function DateSection({
         <span className="text-[11px] tabular-nums text-themed-dim">
           {section.totalPosts}
         </span>
-        <div className="flex-1 h-px bg-black/5 dark:bg-white/10 ml-1" />
+        <div className="flex-1 h-px bg-black/5 dark:bg-black/10 dark:bg-white/10 ml-1" />
         {!expanded && (
           <span className="text-[11px] font-medium text-themed-dim group-hover:text-themed-muted">
             Expand
@@ -2524,7 +2524,7 @@ function DeleteConfirmDialog({
           <button
             type="button"
             onClick={onCancel}
-            className="px-3 py-1.5 text-xs rounded-md bg-black/5 dark:bg-white/10 text-themed-muted hover:bg-black/10 dark:hover:bg-white/15 transition-colors"
+            className="px-3 py-1.5 text-xs rounded-md bg-black/5 dark:bg-black/10 dark:bg-white/10 text-themed-muted hover:bg-black/10 dark:hover:bg-white/15 transition-colors"
           >
             Cancel
           </button>
@@ -2532,7 +2532,7 @@ function DeleteConfirmDialog({
             type="button"
             onClick={onConfirm}
             autoFocus
-            className="px-3 py-1.5 text-xs rounded-md bg-red-600 text-white hover:bg-red-700 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-red-600/60"
+            className="px-3 py-1.5 text-xs rounded-md bg-red-600 text-[var(--accent-fill-label)] hover:bg-red-700 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-red-600/60"
           >
             Delete
           </button>
@@ -2689,7 +2689,7 @@ function BrandTable({
                       onToggleShowAll();
                     }}
                     aria-expanded={isShowAllProp}
-                    className="w-full flex items-center justify-center gap-2 px-3 py-2 text-xs text-themed-dim hover:text-blue-600 dark:hover:text-blue-400 hover:bg-blue-600/5 transition-colors rounded-xl border border-dashed border-themed/60"
+                    className="w-full flex items-center justify-center gap-2 px-3 py-2 text-xs text-themed-dim hover:text-[var(--link)] dark:hover:text-[var(--link)] hover:bg-[color-mix(in_srgb,var(--link)_5%,transparent)] transition-colors rounded-xl border border-dashed border-themed/60"
                   >
                     {isShowAllProp
                       ? "Show less"
@@ -2704,7 +2704,7 @@ function BrandTable({
                   e.stopPropagation();
                   onNewInBrand(seedCampaignId, phase);
                 }}
-                className="w-full flex items-center justify-center gap-2 px-3 py-2.5 text-xs text-themed-dim hover:text-blue-600 dark:hover:text-blue-400 hover:bg-blue-600/5 transition-colors rounded-xl border border-dashed border-themed"
+                className="w-full flex items-center justify-center gap-2 px-3 py-2.5 text-xs text-themed-dim hover:text-[var(--link)] dark:hover:text-[var(--link)] hover:bg-[color-mix(in_srgb,var(--link)_5%,transparent)] transition-colors rounded-xl border border-dashed border-themed"
               >
                 <Plus className="w-3.5 h-3.5" />
                 New page
@@ -2933,12 +2933,12 @@ function Row({
             // user activates the icon with Enter / Space.
             if (e.key === "Enter" || e.key === " ") e.stopPropagation();
           }}
-          className="absolute top-1.5 right-1.5 p-1 rounded-md text-themed-dim opacity-0 group-hover:opacity-100 focus-visible:opacity-100 hover:bg-red-500/10 hover:text-red-600 dark:hover:text-red-400 focus:outline-none focus-visible:ring-2 focus-visible:ring-red-600/60 transition-opacity"
+          className="absolute top-1.5 right-1.5 p-1 rounded-md text-themed-dim opacity-0 group-hover:opacity-100 focus-visible:opacity-100 hover:bg-[color-mix(in_srgb,var(--color-danger)_10%,transparent)] hover:text-[var(--color-danger)] dark:hover:text-[var(--color-danger)] focus:outline-none focus-visible:ring-2 focus-visible:ring-red-600/60 transition-opacity"
         >
           <X className="w-3.5 h-3.5" />
         </button>
       )}
-      <div className="row-span-2 sm:row-span-1 w-11 h-11 rounded-lg overflow-hidden bg-black/5 dark:bg-white/10 flex items-center justify-center shrink-0">
+      <div className="row-span-2 sm:row-span-1 w-11 h-11 rounded-lg overflow-hidden bg-black/5 dark:bg-black/10 dark:bg-white/10 flex items-center justify-center shrink-0">
         {post.video?.id ? (
           // Uses the stored JPEG when present; otherwise lazily captures the
           // first frame from the video stream and caches it server-side.
@@ -2989,7 +2989,7 @@ function Row({
         )}
         {ultraScriptDropped && (
           <span
-            className="mt-0.5 inline-flex items-center gap-1 text-[10px] font-medium text-blue-600 dark:text-blue-400"
+            className="mt-0.5 inline-flex items-center gap-1 text-[10px] font-medium text-[var(--link)]"
             title="Today's script from your brand inspiration — film this and attach your video"
             data-testid="ultra-script-marker"
           >
@@ -2999,7 +2999,7 @@ function Row({
         )}
         {formatContext && (
           <span
-            className="mt-0.5 inline-flex items-center gap-1 text-[10px] font-medium text-blue-800 dark:text-blue-300"
+            className="mt-0.5 inline-flex items-center gap-1 text-[10px] font-medium text-blue-800 dark:text-[var(--loud-link)]"
             title={formatContext.whyThisWorks ?? undefined}
             data-testid="format-context-marker"
           >
@@ -3080,7 +3080,7 @@ function Row({
             />
             {post.footageApprovedAt && phase === "FEEDBACK" ? (
               <span
-                className="mt-1 inline-flex items-center rounded-md bg-emerald-500/15 px-2 py-0.5 text-[10px] font-medium text-emerald-700 dark:text-emerald-300"
+                className="mt-1 inline-flex items-center rounded-md bg-[color-mix(in_srgb,var(--color-success)_15%,transparent)] px-2 py-0.5 text-[10px] font-medium text-[var(--color-success)]"
                 data-testid="footage-approved-tag"
               >
                 Approved
@@ -3144,7 +3144,7 @@ function Row({
                 {scheduledLabel}
               </span>
             }
-            className="group/date -mx-1 -my-0.5 inline-flex max-w-full items-center rounded-lg px-1 py-0.5 text-themed-muted tabular-nums underline decoration-themed/40 underline-offset-2 transition-colors cursor-pointer hover:bg-black/[0.05] hover:text-themed hover:decoration-current focus-visible:bg-black/[0.05] focus-visible:text-themed dark:hover:bg-white/[0.07] dark:focus-visible:bg-white/[0.07] focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60"
+            className="group/date -mx-1 -my-0.5 inline-flex max-w-full items-center rounded-lg px-1 py-0.5 text-themed-muted tabular-nums underline decoration-themed/40 underline-offset-2 transition-colors cursor-pointer hover:bg-black/[0.05] hover:text-themed hover:decoration-current focus-visible:bg-black/[0.05] focus-visible:text-themed dark:hover:bg-white/[0.07] dark:focus-visible:bg-white/[0.07] focus:outline-none focus-visible:ring-2 focus-visible:ring-[color-mix(in_srgb,var(--focus)_60%,transparent)]"
           />
         ) : (
           /* Not reschedulable through PATCH /api/posts/[id] (published,

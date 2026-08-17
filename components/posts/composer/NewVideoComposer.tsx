@@ -589,7 +589,7 @@ export function NewVideoComposer({
         <button
           type="button"
           onClick={goBack}
-          className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium text-themed-muted transition-colors hover:bg-black/5 hover:text-themed dark:hover:bg-white/5"
+          className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium text-themed-muted transition-colors hover:bg-black/5 hover:text-themed dark:hover:bg-black/5 dark:bg-white/5"
         >
           <ArrowLeft className="h-3.5 w-3.5" />
           Back
@@ -601,7 +601,7 @@ export function NewVideoComposer({
               className={`h-1 flex-1 rounded-full transition-colors ${
                 i <= currentIndex
                   ? "bg-[var(--color-primary)]"
-                  : "bg-black/10 dark:bg-white/10"
+                  : "bg-black/10 dark:bg-black/10 dark:bg-white/10"
               }`}
             />
           ))}
@@ -689,7 +689,7 @@ export function NewVideoComposer({
                   maxLength={2200}
                   placeholder="Say something about this video…"
                   aria-label="Caption"
-                  className="w-full resize-y rounded-xl border border-themed bg-black/5 px-4 py-3 text-sm text-themed placeholder:text-themed-dim transition-all focus:outline-none focus:ring-2 focus:ring-blue-600/40 dark:bg-white/5"
+                  className="w-full resize-y rounded-xl border border-themed bg-black/5 px-4 py-3 text-sm text-themed placeholder:text-themed-dim transition-all focus:outline-none focus:ring-2 focus:ring-blue-600/40 dark:bg-black/5 dark:bg-white/5"
                 />
               </div>
 
@@ -711,7 +711,7 @@ export function NewVideoComposer({
                   }}
                   placeholder="#grwm #fyp"
                   aria-label="Hashtags"
-                  className="w-full rounded-xl border border-themed bg-black/5 px-4 py-3 text-sm text-themed placeholder:text-themed-dim transition-all focus:outline-none focus:ring-2 focus:ring-blue-600/40 dark:bg-white/5"
+                  className="w-full rounded-xl border border-themed bg-black/5 px-4 py-3 text-sm text-themed placeholder:text-themed-dim transition-all focus:outline-none focus:ring-2 focus:ring-blue-600/40 dark:bg-black/5 dark:bg-white/5"
                 />
                 <p className="text-xs text-themed-dim">
                   They post after the caption. Leave it blank if you&apos;d
@@ -867,7 +867,7 @@ function PathCard({
     <button
       type="button"
       onClick={onClick}
-      className="group flex flex-col items-center gap-2 rounded-2xl border border-themed bg-white px-6 py-8 text-center transition-all hover:-translate-y-0.5 hover:border-[var(--color-primary)] hover:shadow-lg focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60 dark:bg-white/[0.04] dark:hover:bg-white/[0.07]"
+      className="group flex flex-col items-center gap-2 rounded-2xl border border-themed bg-white px-6 py-8 text-center transition-all hover:-translate-y-0.5 hover:border-[var(--color-primary)] hover:shadow-lg focus:outline-none focus-visible:ring-2 focus-visible:ring-[color-mix(in_srgb,var(--focus)_60%,transparent)] dark:bg-white/[0.04] dark:hover:bg-white/[0.07]"
     >
       <span className="text-themed-muted transition-colors group-hover:text-[var(--color-primary)]">
         {icon}
@@ -901,8 +901,8 @@ function VideoStep({
 }) {
   if (videoId) {
     return (
-      <div className="flex items-center gap-3 rounded-xl border border-emerald-500/30 bg-emerald-500/5 px-4 py-3">
-        <Check className="h-4 w-4 shrink-0 text-emerald-500" />
+      <div className="flex items-center gap-3 rounded-xl border border-[color-mix(in_srgb,var(--color-success)_30%,transparent)] bg-[var(--color-success)]/5 px-4 py-3">
+        <Check className="h-4 w-4 shrink-0 text-[var(--color-success)]" />
         <span className="min-w-0 flex-1 truncate text-sm text-themed">
           {videoName || "Video uploaded"}
         </span>
@@ -910,7 +910,7 @@ function VideoStep({
           type="button"
           onClick={onClear}
           aria-label="Remove this video"
-          className="rounded-md p-1 text-themed-dim transition-colors hover:bg-black/5 hover:text-themed dark:hover:bg-white/10"
+          className="rounded-md p-1 text-themed-dim transition-colors hover:bg-black/5 hover:text-themed dark:hover:bg-black/10 dark:bg-white/10"
         >
           <X className="h-4 w-4" />
         </button>
@@ -931,7 +931,7 @@ function VideoStep({
           />
           Uploading… {Math.round(uploadPct)}%
         </div>
-        <div className="h-1 overflow-hidden rounded-full bg-black/10 dark:bg-white/10">
+        <div className="h-1 overflow-hidden rounded-full bg-black/10 dark:bg-black/10 dark:bg-white/10">
           <div
             className="h-full rounded-full bg-[var(--color-primary)] transition-all"
             style={{ width: `${Math.min(100, Math.max(0, uploadPct))}%` }}
@@ -953,7 +953,7 @@ function VideoStep({
       <button
         type="button"
         onClick={() => fileInputRef.current?.click()}
-        className="flex w-full flex-col items-center gap-2 rounded-2xl border border-dashed border-themed px-6 py-10 text-center transition-colors hover:border-[var(--color-primary)] hover:bg-blue-600/[0.03] focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60"
+        className="flex w-full flex-col items-center gap-2 rounded-2xl border border-dashed border-themed px-6 py-10 text-center transition-colors hover:border-[var(--color-primary)] hover:bg-[var(--color-primary-hover)]/[0.03] focus:outline-none focus-visible:ring-2 focus-visible:ring-[color-mix(in_srgb,var(--focus)_60%,transparent)]"
       >
         <UploadCloud className="h-7 w-7 text-themed-dim" />
         <span className="text-sm font-medium text-themed">
@@ -998,7 +998,7 @@ function ReferenceStep({
           type="button"
           onClick={onClear}
           aria-label="Remove this reference"
-          className="rounded-md p-1 text-themed-dim transition-colors hover:bg-black/5 hover:text-themed dark:hover:bg-white/10"
+          className="rounded-md p-1 text-themed-dim transition-colors hover:bg-black/5 hover:text-themed dark:hover:bg-black/10 dark:bg-white/10"
         >
           <X className="h-4 w-4" />
         </button>
@@ -1011,7 +1011,7 @@ function ReferenceStep({
       <button
         type="button"
         onClick={onOpenPicker}
-        className="flex w-full flex-col items-center gap-2 rounded-2xl border border-dashed border-themed px-6 py-10 text-center transition-colors hover:border-[var(--color-primary)] hover:bg-blue-600/[0.03] focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60"
+        className="flex w-full flex-col items-center gap-2 rounded-2xl border border-dashed border-themed px-6 py-10 text-center transition-colors hover:border-[var(--color-primary)] hover:bg-[var(--color-primary-hover)]/[0.03] focus:outline-none focus-visible:ring-2 focus-visible:ring-[color-mix(in_srgb,var(--focus)_60%,transparent)]"
       >
         <Sparkles className="h-7 w-7 text-themed-dim" />
         <span className="text-sm font-medium text-themed">
@@ -1072,8 +1072,8 @@ function CampaignStep({
             onClick={() => onCampaignChange(c.id)}
             className={`flex w-full items-center gap-3 rounded-xl border px-4 py-3 text-left transition-all ${
               selected
-                ? "border-[var(--color-primary)] bg-blue-600/10"
-                : "border-themed bg-black/5 hover:bg-black/10 dark:bg-white/5 dark:hover:bg-white/10"
+                ? "border-[var(--color-primary)] bg-[color-mix(in_srgb,var(--link)_10%,transparent)]"
+                : "border-themed bg-black/5 hover:bg-black/10 dark:bg-black/5 dark:bg-white/5 dark:hover:bg-black/10 dark:bg-white/10"
             }`}
           >
             <span className="min-w-0 flex-1">
@@ -1182,8 +1182,8 @@ function PlatformsStep({
                 aria-pressed={selected}
                 className={`flex w-full items-center gap-3 rounded-xl border px-4 py-3 text-left transition-all ${
                   selected
-                    ? "border-[var(--color-primary)] bg-blue-600/10"
-                    : "border-themed bg-black/5 hover:bg-black/10 dark:bg-white/5 dark:hover:bg-white/10"
+                    ? "border-[var(--color-primary)] bg-[color-mix(in_srgb,var(--link)_10%,transparent)]"
+                    : "border-themed bg-black/5 hover:bg-black/10 dark:bg-black/5 dark:bg-white/5 dark:hover:bg-black/10 dark:bg-white/10"
                 }`}
               >
                 <PlatformGlyph platform={a.platform} />

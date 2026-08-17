@@ -443,7 +443,7 @@ function ModalBody({
       )}
       {state.kind === "send-error" && (
         <>
-          <div className="mb-3 rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-600 dark:text-red-300 flex items-start gap-2">
+          <div className="mb-3 rounded-lg border border-[color-mix(in_srgb,var(--color-danger)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-danger)_10%,transparent)] px-3 py-2 text-xs text-[var(--color-danger)] flex items-start gap-2">
             <AlertCircle className="h-4 w-4 flex-shrink-0 mt-0.5" />
             <span>{state.message}</span>
           </div>
@@ -488,7 +488,7 @@ function ErrorBody({
 }) {
   return (
     <div>
-      <div className="mb-4 rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-600 dark:text-red-300 flex items-start gap-2">
+      <div className="mb-4 rounded-lg border border-[color-mix(in_srgb,var(--color-danger)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-danger)_10%,transparent)] px-3 py-2 text-xs text-[var(--color-danger)] flex items-start gap-2">
         <AlertCircle className="h-4 w-4 flex-shrink-0 mt-0.5" />
         <span>{message}</span>
       </div>
@@ -517,7 +517,7 @@ function NoCreatorInfoBody({
     <div>
       <div className="mb-4 rounded-xl border border-themed p-4 bg-themed-hover">
         <div className="flex items-start gap-3">
-          <UserX className="h-5 w-5 text-amber-500 flex-shrink-0 mt-0.5" />
+          <UserX className="h-5 w-5 text-[var(--color-warning)] flex-shrink-0 mt-0.5" />
           <div>
             <h3 className="text-sm font-medium text-themed">
               Creator hasn&apos;t saved payout info
@@ -697,7 +697,7 @@ function SuccessBody() {
         initial={{ scale: 0.6, opacity: 0 }}
         animate={{ scale: 1, opacity: 1 }}
         transition={{ type: "spring", damping: 15, stiffness: 300 }}
-        className="h-14 w-14 rounded-full bg-emerald-500/15 text-emerald-500 flex items-center justify-center mb-3"
+        className="h-14 w-14 rounded-full bg-[color-mix(in_srgb,var(--color-success)_15%,transparent)] text-[var(--color-success)] flex items-center justify-center mb-3"
       >
         <Check className="h-7 w-7" />
       </motion.div>
@@ -725,7 +725,7 @@ function ReconcilingBody({ method }: { method: "PAYPAL" | "WISE" }) {
         initial={{ scale: 0.6, opacity: 0 }}
         animate={{ scale: 1, opacity: 1 }}
         transition={{ type: "spring", damping: 15, stiffness: 300 }}
-        className="mb-3 flex h-14 w-14 items-center justify-center rounded-full bg-amber-500/15 text-amber-500"
+        className="mb-3 flex h-14 w-14 items-center justify-center rounded-full bg-[color-mix(in_srgb,var(--color-warning)_15%,transparent)] text-[var(--color-warning)]"
       >
         <Clock className="h-7 w-7" />
       </motion.div>

@@ -59,8 +59,8 @@ export default function BrandRegisterPage() {
             transition={{ duration: 0.25 }}
           >
             <div className="mb-5 text-center">
-              <div className="mb-3 inline-flex h-10 w-10 items-center justify-center rounded-xl border border-emerald-500/20 bg-emerald-500/10">
-                <CheckCircle2 size={20} className="text-emerald-400" />
+              <div className="mb-3 inline-flex h-10 w-10 items-center justify-center rounded-xl border border-emerald-500/20 bg-[color-mix(in_srgb,var(--color-success)_10%,transparent)]">
+                <CheckCircle2 size={20} className="text-[var(--color-success)]" />
               </div>
               <h1 className="text-2xl font-bold tracking-tight text-themed">
                 Message sent
@@ -77,7 +77,7 @@ export default function BrandRegisterPage() {
                   Already have an account?{" "}
                   <Link
                     href="/login/brand"
-                    className="font-medium text-blue-500 transition-colors hover:text-blue-400"
+                    className="font-medium text-[var(--link)] transition-colors hover:text-[var(--link)]"
                   >
                     Sign in
                   </Link>
@@ -100,8 +100,8 @@ export default function BrandRegisterPage() {
             transition={{ duration: 0.25 }}
           >
             <div className="mb-5 text-center">
-              <div className="mb-3 inline-flex h-10 w-10 items-center justify-center rounded-xl border border-blue-500/20 bg-blue-500/10">
-                <Building2 size={20} className="text-blue-400" />
+              <div className="mb-3 inline-flex h-10 w-10 items-center justify-center rounded-xl border border-[color-mix(in_srgb,var(--link)_20%,transparent)] bg-[color-mix(in_srgb,var(--link)_10%,transparent)]">
+                <Building2 size={20} className="text-[var(--link)]" />
               </div>
               <h1 className="text-2xl font-bold tracking-tight text-themed">
                 Talk to Sales
@@ -118,7 +118,7 @@ export default function BrandRegisterPage() {
                   Already have an account?{" "}
                   <Link
                     href="/login/brand"
-                    className="font-medium text-blue-500 transition-colors hover:text-blue-400"
+                    className="font-medium text-[var(--link)] transition-colors hover:text-[var(--link)]"
                   >
                     Sign in
                   </Link>
@@ -130,7 +130,7 @@ export default function BrandRegisterPage() {
                   <motion.div
                     initial={{ opacity: 0, y: -10 }}
                     animate={{ opacity: 1, y: 0 }}
-                    className="flex items-center gap-2 rounded-xl border border-red-500/20 bg-red-500/10 p-2.5 text-sm text-red-400"
+                    className="flex items-center gap-2 rounded-xl border border-[color-mix(in_srgb,var(--color-danger)_20%,transparent)] bg-[color-mix(in_srgb,var(--color-danger)_10%,transparent)] p-2.5 text-sm text-[var(--color-danger)]"
                   >
                     <AlertCircle size={16} />
                     <p>{error}</p>

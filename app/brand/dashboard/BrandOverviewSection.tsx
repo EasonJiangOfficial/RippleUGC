@@ -235,7 +235,7 @@ function RangeSelector({
                     )}
                   </span>
                   {c.status === "OPEN" && (
-                    <span className="shrink-0 rounded-full bg-emerald-500/10 px-1.5 py-0.5 text-[10px] font-medium text-emerald-600 dark:text-emerald-400">
+                    <span className="shrink-0 rounded-full bg-[color-mix(in_srgb,var(--color-success)_10%,transparent)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--color-success)]">
                       Current
                     </span>
                   )}
@@ -336,7 +336,7 @@ function PlatformChips({
         {format(split.TIKTOK)}
       </span>
       <span className={chipCls} aria-label={`YouTube ${format(split.YOUTUBE)}`}>
-        <YouTubeIcon className={`${iconCls} text-red-600 dark:text-red-400`} />
+        <YouTubeIcon className={`${iconCls} text-[var(--color-danger)]`} />
         {format(split.YOUTUBE)}
       </span>
       {facebook > 0 && (
@@ -575,7 +575,7 @@ export function BrandOverviewSection({
           style={{ background: "var(--color-primary)" }}
         />
         <div>
-          <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-blue-600 dark:text-blue-400">
+          <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-[var(--link)]">
             Overview
           </p>
           <h2 className="text-xl font-bold leading-tight tracking-tight text-themed">
@@ -604,7 +604,7 @@ export function BrandOverviewSection({
 
       {error ? (
         <div className="chart-card flex flex-col items-center justify-center p-8 text-center">
-          <AlertOctagon className="mb-2 h-6 w-6 text-red-400" />
+          <AlertOctagon className="mb-2 h-6 w-6 text-[var(--color-danger)]" />
           <p className="text-sm text-themed-muted">{error}</p>
           <button
             type="button"
@@ -707,10 +707,10 @@ export function BrandOverviewSection({
               {/* Payments are per-creator, not per-platform — the split here is
                   settlement state instead of platform chips. */}
               <div className="mt-3 flex flex-wrap items-center gap-1.5">
-                <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/10 px-2 py-0.5 text-[11px] font-medium text-emerald-600 nums dark:text-emerald-400">
+                <span className="inline-flex items-center gap-1 rounded-full bg-[color-mix(in_srgb,var(--color-success)_10%,transparent)] px-2 py-0.5 text-[11px] font-medium text-[var(--color-success)] nums dark:text-[var(--color-success)]">
                   Paid {fmtCurrency(data.payouts?.paid ?? 0)}
                 </span>
-                <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/10 px-2 py-0.5 text-[11px] font-medium text-amber-600 nums dark:text-amber-400">
+                <span className="inline-flex items-center gap-1 rounded-full bg-[color-mix(in_srgb,var(--color-warning)_10%,transparent)] px-2 py-0.5 text-[11px] font-medium text-[var(--color-warning)] nums dark:text-[var(--color-warning)]">
                   Pending {fmtCurrency(data.payouts?.pending ?? 0)}
                 </span>
               </div>
@@ -731,10 +731,10 @@ export function BrandOverviewSection({
               caption="total earned by members"
             >
               <div className="mt-3 flex flex-wrap items-center gap-1.5">
-                <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/10 px-2 py-0.5 text-[11px] font-medium text-emerald-600 nums dark:text-emerald-400">
+                <span className="inline-flex items-center gap-1 rounded-full bg-[color-mix(in_srgb,var(--color-success)_10%,transparent)] px-2 py-0.5 text-[11px] font-medium text-[var(--color-success)] nums dark:text-[var(--color-success)]">
                   Paid {fmtCurrency(data.payouts.paid)}
                 </span>
-                <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/10 px-2 py-0.5 text-[11px] font-medium text-amber-600 nums dark:text-amber-400">
+                <span className="inline-flex items-center gap-1 rounded-full bg-[color-mix(in_srgb,var(--color-warning)_10%,transparent)] px-2 py-0.5 text-[11px] font-medium text-[var(--color-warning)] nums dark:text-[var(--color-warning)]">
                   Pending {fmtCurrency(data.payouts.pending)}
                 </span>
               </div>

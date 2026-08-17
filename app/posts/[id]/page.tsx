@@ -303,9 +303,9 @@ function getStatusBadgeVariant(status: string) {
 
 function getLogIcon(level: string) {
   switch (level) {
-    case "ERROR": return <XCircle className="w-4 h-4 text-red-400 shrink-0" />;
-    case "WARN": return <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0" />;
-    default: return <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />;
+    case "ERROR": return <XCircle className="w-4 h-4 text-[var(--color-danger)] shrink-0" />;
+    case "WARN": return <AlertTriangle className="w-4 h-4 text-[var(--color-warning)] shrink-0" />;
+    default: return <CheckCircle2 className="w-4 h-4 text-[var(--color-success)] shrink-0" />;
   }
 }
 
@@ -370,7 +370,7 @@ function InstagramInsightsSection({ postId, hasReel }: InstagramInsightsSectionP
   return (
     <Card className="p-5">
       <div className="flex items-center gap-2 mb-4">
-        <Instagram className="w-4 h-4 text-blue-400" />
+        <Instagram className="w-4 h-4 text-[var(--link)]" />
         <h3 className="text-sm font-semibold text-themed">Instagram Insights</h3>
       </div>
 
@@ -380,7 +380,7 @@ function InstagramInsightsSection({ postId, hasReel }: InstagramInsightsSectionP
         </div>
       ) : errorMessage ? (
         <div className="py-6 text-center">
-          <AlertTriangle className="w-5 h-5 text-amber-400 mx-auto mb-2" />
+          <AlertTriangle className="w-5 h-5 text-[var(--color-warning)] mx-auto mb-2" />
           <p className="text-sm text-themed-muted">{errorMessage}</p>
         </div>
       ) : insights === null ? (
@@ -937,7 +937,7 @@ export default function PostDetailPage() {
                 setIsDeleting(false);
               }
             }}
-            className="flex items-center gap-1.5 px-3 py-1 text-xs font-medium text-red-400 hover:text-red-300 bg-red-500/10 hover:bg-red-500/20 border border-red-500/30 rounded-lg transition-all"
+            className="flex items-center gap-1.5 px-3 py-1 text-xs font-medium text-[var(--color-danger)] hover:text-[var(--color-danger)] bg-[color-mix(in_srgb,var(--color-danger)_10%,transparent)] hover:bg-[color-mix(in_srgb,var(--color-danger)_20%,transparent)] border border-[color-mix(in_srgb,var(--color-danger)_30%,transparent)] rounded-lg transition-all"
           >
             <Trash2 className="w-3 h-3" />
             {isDeleting ? "Deleting..." : "Delete"}
@@ -973,7 +973,7 @@ export default function PostDetailPage() {
       <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
         {/* Video preview */}
         <Card className="p-0 overflow-hidden md:col-span-1">
-          <div className="aspect-[9/16] bg-black/20 dark:bg-white/5 relative">
+          <div className="aspect-[9/16] bg-black/20 dark:bg-black/10 dark:bg-white/10 dark:bg-black/5 dark:bg-white/5 relative">
             {post.videoUrl ? (
               <video
                 src={post.videoUrl}
@@ -1024,7 +1024,7 @@ export default function PostDetailPage() {
             <div className="p-3 border-t border-themed">
               <button
                 onClick={() => setShowReplace(!showReplace)}
-                className="w-full flex items-center justify-center gap-2 text-xs text-blue-500 hover:text-blue-400 transition-colors py-1.5"
+                className="w-full flex items-center justify-center gap-2 text-xs text-[var(--link)] hover:text-[var(--link)] transition-colors py-1.5"
               >
                 <Upload className="w-3.5 h-3.5" />
                 Replace Video
@@ -1049,7 +1049,7 @@ export default function PostDetailPage() {
                           setEditHashtags(post.hashtags ?? "");
                           setIsEditingCaption(true);
                         }}
-                        className="flex items-center gap-1 text-xs text-themed-dim hover:text-blue-500 transition-colors"
+                        className="flex items-center gap-1 text-xs text-themed-dim hover:text-[var(--link)] transition-colors"
                       >
                         <Pencil className="w-3 h-3" />
                         Edit
@@ -1062,14 +1062,14 @@ export default function PostDetailPage() {
                         value={editCaption}
                         onChange={(e) => setEditCaption(e.target.value)}
                         rows={3}
-                        className="w-full bg-black/5 dark:bg-white/5 border border-themed rounded-xl px-4 py-2.5 text-themed text-sm focus:outline-none focus:ring-1 focus:ring-blue-500 resize-none"
+                        className="w-full bg-black/5 dark:bg-black/5 dark:bg-white/5 border border-themed rounded-xl px-4 py-2.5 text-themed text-sm focus:outline-none focus:ring-1 focus:ring-blue-500 resize-none"
                         placeholder="Write your caption..."
                       />
                       <input
                         type="text"
                         value={editHashtags}
                         onChange={(e) => setEditHashtags(e.target.value)}
-                        className="w-full bg-black/5 dark:bg-white/5 border border-themed rounded-xl px-4 py-2.5 text-sm text-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
+                        className="w-full bg-black/5 dark:bg-black/5 dark:bg-white/5 border border-themed rounded-xl px-4 py-2.5 text-sm text-[var(--link)] focus:outline-none focus:ring-1 focus:ring-blue-500"
                         placeholder="#hashtags #here"
                       />
                       <div className="flex items-center gap-2">
@@ -1089,7 +1089,7 @@ export default function PostDetailPage() {
                         {post.description || <span className="text-themed-dim italic">No caption</span>}
                       </p>
                       {post.hashtags && (
-                        <p className="mt-2 text-sm text-blue-500">{post.hashtags}</p>
+                        <p className="mt-2 text-sm text-[var(--link)]">{post.hashtags}</p>
                       )}
                     </>
                   )}
@@ -1111,7 +1111,7 @@ export default function PostDetailPage() {
               {/* Time info */}
               <div className="flex flex-wrap items-center gap-4 pt-3 border-t border-themed">
                 <div className="flex items-center gap-2 text-sm text-themed-muted">
-                  <CalendarDays className="w-4 h-4 text-blue-500" />
+                  <CalendarDays className="w-4 h-4 text-[var(--link)]" />
                   <span>Scheduled: {format(new Date(post.scheduledAt), "MMM d, yyyy · h:mm a")}</span>
                 </div>
                 <div className="flex items-center gap-2 text-sm text-themed-muted">
@@ -1124,7 +1124,7 @@ export default function PostDetailPage() {
                       setRescheduleDate(format(new Date(post.scheduledAt), "yyyy-MM-dd'T'HH:mm"));
                       setShowReschedule(!showReschedule);
                     }}
-                    className="flex items-center gap-1.5 text-xs text-blue-500 hover:text-blue-400 transition-colors ml-auto"
+                    className="flex items-center gap-1.5 text-xs text-[var(--link)] hover:text-[var(--link)] transition-colors ml-auto"
                   >
                     <CalendarDays className="w-3.5 h-3.5" />
                     {post.status === "FAILED" ? "Reschedule" : "Change Time"}
@@ -1180,17 +1180,17 @@ export default function PostDetailPage() {
           {/* Stats overview */}
           <div className="grid grid-cols-3 gap-3">
             <Card className="p-4 text-center">
-              <Eye className="w-5 h-5 mx-auto mb-1.5 text-blue-500" />
+              <Eye className="w-5 h-5 mx-auto mb-1.5 text-[var(--link)]" />
               <p className="text-2xl font-bold text-themed">{fmtNumber(post.totalViews)}</p>
               <p className="text-xs text-themed-dim mt-0.5">Views</p>
             </Card>
             <Card className="p-4 text-center">
-              <Heart className="w-5 h-5 mx-auto mb-1.5 text-blue-400" />
+              <Heart className="w-5 h-5 mx-auto mb-1.5 text-[var(--link)]" />
               <p className="text-2xl font-bold text-themed">{fmtNumber(totalLikes)}</p>
               <p className="text-xs text-themed-dim mt-0.5">Likes</p>
             </Card>
             <Card className="p-4 text-center">
-              <MessageCircle className="w-5 h-5 mx-auto mb-1.5 text-blue-400" />
+              <MessageCircle className="w-5 h-5 mx-auto mb-1.5 text-[var(--link)]" />
               <p className="text-2xl font-bold text-themed">{fmtNumber(totalComments)}</p>
               <p className="text-xs text-themed-dim mt-0.5">Comments</p>
             </Card>
@@ -1228,7 +1228,7 @@ export default function PostDetailPage() {
                 onClick={() => setReplaceMode("upload")}
                 className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-all ${
                   replaceMode === "upload"
-                    ? "bg-blue-600/20 text-blue-500 border border-blue-600/30"
+                    ? "bg-[var(--accent-fill)]/20 text-[var(--link)] border border-blue-600/30"
                     : "text-themed-muted hover:text-themed"
                 }`}
               >
@@ -1239,7 +1239,7 @@ export default function PostDetailPage() {
                 onClick={() => setReplaceMode("drive")}
                 className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-all ${
                   replaceMode === "drive"
-                    ? "bg-blue-600/20 text-blue-500 border border-blue-600/30"
+                    ? "bg-[var(--accent-fill)]/20 text-[var(--link)] border border-blue-600/30"
                     : "text-themed-muted hover:text-themed"
                 }`}
               >
@@ -1284,7 +1284,7 @@ export default function PostDetailPage() {
                         </button>
                       </div>
                     </div>
-                    <div className="w-full h-2 bg-black/10 dark:bg-white/10 rounded-full overflow-hidden">
+                    <div className="w-full h-2 bg-black/10 dark:bg-black/10 dark:bg-white/10 rounded-full overflow-hidden">
                       <div
                         className="h-full bg-[var(--color-primary)] transition-all duration-300"
                         style={{ width: `${uploadProgress}%` }}
@@ -1300,7 +1300,7 @@ export default function PostDetailPage() {
                   value={driveUrl}
                   onChange={(e) => setDriveUrl(e.target.value)}
                   placeholder="https://drive.google.com/file/d/..."
-                  className="flex-1 px-3 py-2 rounded-lg bg-black/5 dark:bg-white/5 border border-themed text-themed text-sm placeholder:text-themed-dim focus:outline-none focus:border-blue-600/50"
+                  className="flex-1 px-3 py-2 rounded-lg bg-black/5 dark:bg-black/5 dark:bg-white/5 border border-themed text-themed text-sm placeholder:text-themed-dim focus:outline-none focus:border-blue-600/50"
                   disabled={isReplacing}
                 />
                 <Button
@@ -1321,7 +1321,7 @@ export default function PostDetailPage() {
       {post.revenue && post.revenue.total > 0 && (
         <Card className="p-5">
           <div className="flex items-center gap-2 mb-4">
-            <DollarSign className="w-5 h-5 text-emerald-400" />
+            <DollarSign className="w-5 h-5 text-[var(--color-success)]" />
             <h3 className="text-sm font-semibold text-themed">Estimated Revenue</h3>
           </div>
           {/* CPM column renders only when the deal has a CPM component, so
@@ -1337,19 +1337,19 @@ export default function PostDetailPage() {
             </div>
             <div>
               <p className="text-xs text-themed-dim">View Bonus</p>
-              <p className="text-lg font-bold text-emerald-400">{fmtMoney(post.revenue.bonus)}</p>
+              <p className="text-lg font-bold text-[var(--color-success)]">{fmtMoney(post.revenue.bonus)}</p>
             </div>
             {(post.revenue.cpm ?? 0) > 0 && (
               <div>
                 <p className="text-xs text-themed-dim">CPM</p>
-                <p className="text-lg font-bold text-emerald-400">
+                <p className="text-lg font-bold text-[var(--color-success)]">
                   {fmtMoney(post.revenue.cpm ?? 0)}
                 </p>
               </div>
             )}
             <div>
               <p className="text-xs text-themed-dim">Total</p>
-              <p className="text-2xl font-bold text-emerald-500 dark:text-emerald-400">
+              <p className="text-2xl font-bold text-[var(--color-success)]">
                 {fmtMoney(post.revenue.total)}
               </p>
             </div>
@@ -1376,7 +1376,7 @@ export default function PostDetailPage() {
                   <span>{done} of {total} targets complete</span>
                   <span>{pct}%</span>
                 </div>
-                <div className="w-full h-2.5 bg-black/10 dark:bg-white/10 rounded-full overflow-hidden">
+                <div className="w-full h-2.5 bg-black/10 dark:bg-black/10 dark:bg-white/10 rounded-full overflow-hidden">
                   <motion.div
                     className="h-full bg-[var(--color-primary)] rounded-full"
                     initial={false}
@@ -1432,17 +1432,17 @@ export default function PostDetailPage() {
                     const platform = target.connectedAccount.platform.toUpperCase();
                     const containerClass =
                       platform === "INSTAGRAM"
-                        ? "bg-blue-500/10 border border-blue-500/20"
+                        ? "bg-[color-mix(in_srgb,var(--link)_10%,transparent)] border border-[color-mix(in_srgb,var(--link)_20%,transparent)]"
                         : platform === "YOUTUBE"
-                          ? "bg-red-500/10 border border-red-500/20"
+                          ? "bg-[color-mix(in_srgb,var(--color-danger)_10%,transparent)] border border-[color-mix(in_srgb,var(--color-danger)_20%,transparent)]"
                           : platform === "FACEBOOK"
                             ? "bg-[var(--chart-facebook)]/10 border border-[var(--chart-facebook)]/20"
-                            : "bg-white/10 border border-white/20";
+                            : "bg-black/10 dark:bg-white/10 border border-white/20";
                     const iconClass =
                       platform === "INSTAGRAM"
-                        ? "text-blue-400"
+                        ? "text-[var(--link)]"
                         : platform === "YOUTUBE"
-                          ? "text-red-500"
+                          ? "text-[var(--color-danger)]"
                           : platform === "FACEBOOK"
                             ? "text-[var(--chart-facebook)]"
                             : "text-themed-muted";
@@ -1475,7 +1475,7 @@ export default function PostDetailPage() {
                               href={postUrl}
                               target="_blank"
                               rel="noopener noreferrer"
-                              className="text-sm font-medium text-themed hover:text-blue-500 transition-colors inline-flex items-center gap-1 min-w-0 max-w-full"
+                              className="text-sm font-medium text-themed hover:text-[var(--link)] transition-colors inline-flex items-center gap-1 min-w-0 max-w-full"
                             >
                               <span className="truncate">@{target.connectedAccount.username}</span>
                               <ExternalLink className="w-3 h-3 opacity-70 shrink-0" />
@@ -1509,7 +1509,7 @@ export default function PostDetailPage() {
                   (target.autoRetryAt &&
                   new Date(target.autoRetryAt).getTime() > Date.now() ? (
                     <span
-                      className="inline-flex items-center gap-1.5 text-xs font-medium text-amber-600 dark:text-amber-400 shrink-0"
+                      className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--color-warning)] shrink-0"
                       title="TikTok hit its daily posting limit — we'll retry automatically when it resets. No action needed."
                     >
                       <Clock className="w-3.5 h-3.5" />
@@ -1537,15 +1537,15 @@ export default function PostDetailPage() {
                     (desktop only) keeps them flush right exactly as before. */}
                 <div className="flex items-center flex-wrap gap-3 sm:gap-5 sm:ml-auto">
                   <div className="flex items-center gap-1 text-sm text-themed-muted">
-                    <Eye className="w-3.5 h-3.5 text-blue-500" />
+                    <Eye className="w-3.5 h-3.5 text-[var(--link)]" />
                     <span>{fmtNumber(views)}</span>
                   </div>
                   <div className="flex items-center gap-1 text-sm text-themed-muted">
-                    <Heart className="w-3.5 h-3.5 text-blue-400" />
+                    <Heart className="w-3.5 h-3.5 text-[var(--link)]" />
                     <span>{fmtNumber(likes)}</span>
                   </div>
                   <div className="flex items-center gap-1 text-sm text-themed-muted">
-                    <MessageCircle className="w-3.5 h-3.5 text-blue-400" />
+                    <MessageCircle className="w-3.5 h-3.5 text-[var(--link)]" />
                     <span>{fmtNumber(comments)}</span>
                   </div>
                 </div>
@@ -1594,7 +1594,7 @@ export default function PostDetailPage() {
           <div className="space-y-3">
             {post.engagementSessions.map((session) => (
               <div key={session.id} className="rounded-lg border border-themed overflow-hidden">
-                <div className="flex items-center gap-2 px-3 py-2 bg-black/5 dark:bg-white/5">
+                <div className="flex items-center gap-2 px-3 py-2 bg-black/5 dark:bg-black/5 dark:bg-white/5">
                   <span className="text-xs text-themed-muted">
                     @{session.connectedAccount.username}
                   </span>

@@ -211,7 +211,7 @@ export default function RegisterPage() {
                   Already have an account?{" "}
                   <Link
                     href="/login"
-                    className="font-medium text-blue-500 transition-colors hover:text-blue-400"
+                    className="font-medium text-[var(--link)] transition-colors hover:text-[var(--link)]"
                   >
                     Sign in
                   </Link>
@@ -239,7 +239,7 @@ export default function RegisterPage() {
                   <motion.div
                     initial={{ opacity: 0, y: -10 }}
                     animate={{ opacity: 1, y: 0 }}
-                    className="flex items-center gap-2 rounded-xl border border-yellow-500/20 bg-yellow-500/10 p-2.5 text-sm text-yellow-500"
+                    className="flex items-center gap-2 rounded-xl border border-yellow-500/20 bg-yellow-500/10 p-2.5 text-sm text-[var(--color-warning)]"
                     data-testid="existing-email-bridge"
                   >
                     <AlertCircle size={16} />
@@ -272,7 +272,7 @@ export default function RegisterPage() {
                   <motion.div
                     initial={{ opacity: 0, y: -10 }}
                     animate={{ opacity: 1, y: 0 }}
-                    className="flex items-center gap-2 rounded-xl border border-red-500/20 bg-red-500/10 p-2.5 text-sm text-red-400"
+                    className="flex items-center gap-2 rounded-xl border border-[color-mix(in_srgb,var(--color-danger)_20%,transparent)] bg-[color-mix(in_srgb,var(--color-danger)_10%,transparent)] p-2.5 text-sm text-[var(--color-danger)]"
                   >
                     <AlertCircle size={16} />
                     <p>{error}</p>
@@ -337,8 +337,8 @@ export default function RegisterPage() {
             transition={{ duration: 0.25 }}
           >
             <div className="mb-5 text-center">
-              <div className="mb-3 inline-flex h-10 w-10 items-center justify-center rounded-xl border border-blue-500/20 bg-blue-500/10">
-                <ShieldCheck size={20} className="text-blue-400" />
+              <div className="mb-3 inline-flex h-10 w-10 items-center justify-center rounded-xl border border-[color-mix(in_srgb,var(--link)_20%,transparent)] bg-[color-mix(in_srgb,var(--link)_10%,transparent)]">
+                <ShieldCheck size={20} className="text-[var(--link)]" />
               </div>
               <h1 className="mb-1 text-2xl font-bold tracking-tight text-themed">
                 Verify Email
@@ -355,7 +355,7 @@ export default function RegisterPage() {
                   <motion.div
                     initial={{ opacity: 0, y: -10 }}
                     animate={{ opacity: 1, y: 0 }}
-                    className="flex items-center gap-2 rounded-xl border border-red-500/20 bg-red-500/10 p-2.5 text-sm text-red-400"
+                    className="flex items-center gap-2 rounded-xl border border-[color-mix(in_srgb,var(--color-danger)_20%,transparent)] bg-[color-mix(in_srgb,var(--color-danger)_10%,transparent)] p-2.5 text-sm text-[var(--color-danger)]"
                   >
                     <AlertCircle size={16} />
                     <p>{error}</p>
@@ -370,7 +370,7 @@ export default function RegisterPage() {
                   value={code}
                   onChange={(e) => setCode(e.target.value.replace(/\D/g, "").slice(0, 6))}
                   required
-                  className="h-12 w-full rounded-lg border border-themed bg-black/5 text-center text-xl font-bold tracking-[0.25em] text-themed placeholder:text-themed-dim focus:border-white/30 focus:outline-none focus:ring-1 focus:ring-white/30 dark:bg-white/5 sm:text-2xl sm:tracking-[0.4em]"
+                  className="h-12 w-full rounded-lg border border-themed bg-black/5 text-center text-xl font-bold tracking-[0.25em] text-themed placeholder:text-themed-dim focus:border-white/30 focus:outline-none focus:ring-1 focus:ring-white/30 dark:bg-black/5 dark:bg-white/5 sm:text-2xl sm:tracking-[0.4em]"
                 />
 
                 <Button
@@ -393,7 +393,7 @@ export default function RegisterPage() {
                     type="button"
                     onClick={handleResend}
                     disabled={resendCooldown > 0 || isResending}
-                    className="font-medium text-blue-500 transition-colors hover:text-blue-400 disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:text-blue-500"
+                    className="font-medium text-[var(--link)] transition-colors hover:text-[var(--link)] disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:text-[var(--link)]"
                   >
                     {resendCooldown > 0
                       ? `Resend code (${resendCooldown}s)`
@@ -403,7 +403,7 @@ export default function RegisterPage() {
                   <button
                     type="button"
                     onClick={() => setStep("register")}
-                    className="font-medium text-blue-500 transition-colors hover:text-blue-400"
+                    className="font-medium text-[var(--link)] transition-colors hover:text-[var(--link)]"
                   >
                     Go back
                   </button>

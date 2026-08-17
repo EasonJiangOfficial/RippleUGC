@@ -20,7 +20,7 @@ export default function PrivacyPolicyPage() {
       {/* Header */}
       <header className="border-b border-gray-200 dark:border-gray-800 py-6">
         <div className="max-w-3xl mx-auto px-6">
-          <Link href="/" className="text-sm text-blue-600 hover:text-blue-700 transition-colors">
+          <Link href="/" className="text-sm text-[var(--link)] hover:text-[var(--link)] transition-colors">
             &larr; Back to RippleUGC
           </Link>
         </div>
@@ -141,12 +141,12 @@ export default function PrivacyPolicyPage() {
               </li>
               <li>
                 <strong>Email request:</strong> Email{" "}
-                <a href="mailto:privacy@rippleugc.com" className="text-blue-600 hover:underline">privacy@rippleugc.com</a>{" "}
+                <a href="mailto:privacy@rippleugc.com" className="text-[var(--link)] hover:underline">privacy@rippleugc.com</a>{" "}
                 with the subject "Data Deletion Request" and your account email.
               </li>
               <li>
                 <strong>Status:</strong> Track the status of a deletion request at{" "}
-                <Link href="/data-deletion-status" className="text-blue-600 hover:underline">/data-deletion-status</Link>.
+                <Link href="/data-deletion-status" className="text-[var(--link)] hover:underline">/data-deletion-status</Link>.
               </li>
             </ul>
           </section>

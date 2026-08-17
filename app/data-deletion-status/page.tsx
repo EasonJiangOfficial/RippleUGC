@@ -23,7 +23,7 @@ export default async function DataDeletionStatusPage({
         <div className="max-w-3xl mx-auto px-6">
           <Link
             href="/"
-            className="text-sm text-blue-600 hover:text-blue-700 transition-colors"
+            className="text-sm text-[var(--link)] hover:text-[var(--link)] transition-colors"
           >
             &larr; Back to RippleUGC
           </Link>
@@ -56,7 +56,7 @@ export default async function DataDeletionStatusPage({
               To delete your full RippleUGC account, please email{" "}
               <a
                 href="mailto:support@rippleugc.com"
-                className="text-blue-600 hover:underline"
+                className="text-[var(--link)] hover:underline"
               >
                 support@rippleugc.com
               </a>
@@ -87,7 +87,7 @@ export default async function DataDeletionStatusPage({
                 Email{" "}
                 <a
                   href="mailto:support@rippleugc.com"
-                  className="text-blue-600 hover:underline"
+                  className="text-[var(--link)] hover:underline"
                 >
                   support@rippleugc.com
                 </a>{" "}

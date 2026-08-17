@@ -44,16 +44,16 @@ interface FeedbackSummary {
 // text hue. Semantic tones (red = bug/danger, emerald = resolved/success,
 // zinc = dismissed/neutral) are kept; everything non-semantic stays blue.
 const CATEGORY_CONFIG = {
-  BUG: { label: "Bug", icon: Bug, color: "text-red-700 dark:text-red-300", bg: "bg-red-500/10" },
-  FEATURE_REQUEST: { label: "Feature", icon: Lightbulb, color: "text-blue-700 dark:text-blue-300", bg: "bg-blue-600/10" },
-  USABILITY: { label: "Usability", icon: AlertTriangle, color: "text-blue-700 dark:text-blue-300", bg: "bg-blue-300/10" },
-  OTHER: { label: "Other", icon: HelpCircle, color: "text-blue-700 dark:text-blue-300", bg: "bg-blue-500/10" },
+  BUG: { label: "Bug", icon: Bug, color: "text-[var(--color-danger)]", bg: "bg-[color-mix(in_srgb,var(--color-danger)_10%,transparent)]" },
+  FEATURE_REQUEST: { label: "Feature", icon: Lightbulb, color: "text-[var(--link)]", bg: "bg-[color-mix(in_srgb,var(--link)_10%,transparent)]" },
+  USABILITY: { label: "Usability", icon: AlertTriangle, color: "text-[var(--link)]", bg: "bg-blue-300/10" },
+  OTHER: { label: "Other", icon: HelpCircle, color: "text-[var(--link)]", bg: "bg-[color-mix(in_srgb,var(--link)_10%,transparent)]" },
 };
 
 const STATUS_CONFIG = {
-  OPEN: { label: "Open", color: "text-blue-700 dark:text-blue-300", bg: "bg-blue-400/10" },
-  ACKNOWLEDGED: { label: "Acknowledged", color: "text-blue-700 dark:text-blue-300", bg: "bg-blue-600/10" },
-  RESOLVED: { label: "Resolved", color: "text-emerald-700 dark:text-emerald-300", bg: "bg-emerald-500/10" },
+  OPEN: { label: "Open", color: "text-[var(--link)]", bg: "bg-blue-400/10" },
+  ACKNOWLEDGED: { label: "Acknowledged", color: "text-[var(--link)]", bg: "bg-[color-mix(in_srgb,var(--link)_10%,transparent)]" },
+  RESOLVED: { label: "Resolved", color: "text-[var(--color-success)]", bg: "bg-[color-mix(in_srgb,var(--color-success)_10%,transparent)]" },
   DISMISSED: { label: "Dismissed", color: "text-zinc-600 dark:text-zinc-400", bg: "bg-zinc-500/10" },
 };
 
@@ -150,8 +150,8 @@ export default function AdminFeedbackTab() {
             {[
               { label: "Total", value: summary.total, color: "text-themed" },
               { label: "Open", value: summary.open, color: "text-yellow-400" },
-              { label: "Acknowledged", value: summary.acknowledged, color: "text-blue-400" },
-              { label: "Resolved", value: summary.resolved, color: "text-emerald-400" },
+              { label: "Acknowledged", value: summary.acknowledged, color: "text-[var(--link)]" },
+              { label: "Resolved", value: summary.resolved, color: "text-[var(--color-success)]" },
               { label: "Dismissed", value: summary.dismissed, color: "text-zinc-400" },
             ].map((stat) => (
               <div key={stat.label} className="flex items-center gap-3 p-4">
@@ -174,7 +174,7 @@ export default function AdminFeedbackTab() {
             onClick={() => { setFilter(f); setPage(1); loadFeedback(f, 1); }}
             className={`rounded-full px-3 py-1 text-xs font-medium transition-colors ${
               filter === f
-                ? "bg-blue-600/20 text-blue-400"
+                ? "bg-[var(--accent-fill)]/20 text-[var(--link)]"
                 : "text-themed-muted hover:text-themed"
             }`}
           >
@@ -256,7 +256,7 @@ export default function AdminFeedbackTab() {
                             alt="Feedback screenshot"
                             className="max-h-64 max-w-full rounded-lg border border-[var(--glass-border)] object-contain"
                           />
-                          <span className="absolute top-2 right-2 flex items-center gap-1 rounded-md bg-black/60 px-2 py-1 text-[10px] text-white opacity-0 group-hover:opacity-100 transition-opacity">
+                          <span className="absolute top-2 right-2 flex items-center gap-1 rounded-md bg-black/60 px-2 py-1 text-[10px] text-[var(--accent-fill-label)] opacity-0 group-hover:opacity-100 transition-opacity">
                             <ExternalLink className="h-3 w-3" />
                             Open
                           </span>
@@ -311,7 +311,7 @@ export default function AdminFeedbackTab() {
                           type="button"
                           onClick={() => handleSaveNote(fb.id)}
                           disabled={updatingId === fb.id}
-                          className="mt-1 rounded-lg bg-blue-600 px-3 py-1 text-xs font-medium text-white hover:bg-blue-500 disabled:opacity-40"
+                          className="mt-1 rounded-lg bg-[var(--accent-fill)] px-3 py-1 text-xs font-medium text-[var(--accent-fill-label)] hover:bg-[var(--color-primary-hover)] disabled:opacity-40"
                         >
                           {updatingId === fb.id ? "Saving..." : "Save Note"}
                         </button>

@@ -337,11 +337,11 @@ function TopVideoCard({ video }: TopVideoCardProps) {
         )}
 
         {/* Gradient scrim for legibility. */}
-        <div className="pointer-events-none absolute inset-x-0 bottom-0 h-2/3 bg-gradient-to-t from-black/70 to-transparent" />
+        <div className="pointer-events-none absolute inset-x-0 bottom-0 h-2/3 bg-gradient-to-t from-[color-mix(in_srgb,var(--loud)_70%,transparent)] to-transparent" />
 
         {/* Platform chip. */}
         <span
-          className="absolute left-2 top-2 inline-flex items-center gap-1 rounded-full bg-black/55 px-2 py-0.5 text-[10px] font-medium text-white backdrop-blur"
+          className="absolute left-2 top-2 inline-flex items-center gap-1 rounded-full bg-[color-mix(in_srgb,var(--loud)_55%,transparent)] px-2 py-0.5 text-[10px] font-medium text-[var(--accent-fill-label)] backdrop-blur"
           title={PLATFORM_LABELS[video.platform]}
         >
           <span
@@ -353,7 +353,7 @@ function TopVideoCard({ video }: TopVideoCardProps) {
         </span>
 
         {/* Views + engagement readout. */}
-        <div className="absolute inset-x-0 bottom-0 p-2 text-white">
+        <div className="absolute inset-x-0 bottom-0 p-2 text-[var(--accent-fill-label)]">
           <div className="flex items-center gap-2 text-xs font-semibold tabular-nums">
             <span className="inline-flex items-center gap-1">
               <Eye className="h-3 w-3" />

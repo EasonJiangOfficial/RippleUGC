@@ -435,7 +435,7 @@ export function ReviewLinkShare({
             onClick={(e) => e.stopPropagation()}
             onKeyDown={stopKeys}
             data-testid="review-link-url"
-            className="inline-flex items-center gap-1 rounded text-[10px] font-medium text-blue-600 hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60 dark:text-blue-400"
+            className="inline-flex items-center gap-1 rounded text-[10px] font-medium text-[var(--link)] hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-[color-mix(in_srgb,var(--focus)_60%,transparent)] dark:text-[var(--link)]"
           >
             <Link2 className="w-3 h-3 shrink-0" aria-hidden="true" />
             <span className="whitespace-nowrap">Review link</span>
@@ -466,7 +466,7 @@ export function ReviewLinkShare({
           //
           // Never removed from the DOM and never `pointer-events: none`, so it
           // keeps its place in the tab order whichever branch applies.
-          className={`inline-flex shrink-0 items-center gap-1 rounded p-1 text-[10px] font-medium text-themed-dim transition-opacity duration-150 hover:bg-black/5 hover:text-themed focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60 dark:hover:bg-white/10 ${
+          className={`inline-flex shrink-0 items-center gap-1 rounded p-1 text-[10px] font-medium text-themed-dim transition-opacity duration-150 hover:bg-black/5 hover:text-themed focus:outline-none focus-visible:ring-2 focus-visible:ring-[color-mix(in_srgb,var(--focus)_60%,transparent)] dark:hover:bg-black/10 dark:bg-white/10 ${
             hoverReveal
               ? "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100"
               : ""
@@ -475,7 +475,7 @@ export function ReviewLinkShare({
           {copied ? (
             <>
               <Check
-                className="w-3.5 h-3.5 text-emerald-500"
+                className="w-3.5 h-3.5 text-[var(--color-success)]"
                 aria-hidden="true"
               />
               <span className="whitespace-nowrap">Copied</span>
@@ -483,7 +483,7 @@ export function ReviewLinkShare({
           ) : failed ? (
             <>
               <AlertTriangle
-                className="w-3.5 h-3.5 text-amber-500"
+                className="w-3.5 h-3.5 text-[var(--color-warning)]"
                 aria-hidden="true"
               />
               <span className="whitespace-nowrap">Press ⌘C</span>
@@ -493,7 +493,7 @@ export function ReviewLinkShare({
             // clipboard failure: there is nothing to press ⌘C on.
             <>
               <AlertTriangle
-                className="w-3.5 h-3.5 text-amber-500"
+                className="w-3.5 h-3.5 text-[var(--color-warning)]"
                 aria-hidden="true"
               />
               <span className="whitespace-nowrap">Try again</span>
@@ -542,15 +542,15 @@ export function ReviewLinkShare({
       disabled={minting}
       aria-busy={minting || undefined}
       data-testid="review-link-regenerate"
-      className="inline-flex w-fit items-center gap-1.5 rounded-md border border-themed bg-[var(--surface)] px-2 py-1 text-xs font-medium text-themed transition-colors hover:bg-black/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60 disabled:opacity-60 dark:hover:bg-white/10"
+      className="inline-flex w-fit items-center gap-1.5 rounded-md border border-themed bg-[var(--surface)] px-2 py-1 text-xs font-medium text-themed transition-colors hover:bg-black/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color-mix(in_srgb,var(--focus)_60%,transparent)] disabled:opacity-60 dark:hover:bg-black/10 dark:bg-white/10"
     >
-      <Link2 className="h-3.5 w-3.5 shrink-0 text-blue-500" aria-hidden="true" />
+      <Link2 className="h-3.5 w-3.5 shrink-0 text-[var(--link)]" aria-hidden="true" />
       <span>{minting ? "Getting a link…" : "Get a new link"}</span>
     </button>
   ) : null;
 
   const mintError = mintFailed ? (
-    <p className="text-xs text-amber-600 dark:text-amber-400">
+    <p className="text-xs text-[var(--color-warning)]">
       Couldn&apos;t generate a link just now — try again.
     </p>
   ) : null;
@@ -569,7 +569,7 @@ export function ReviewLinkShare({
           className={`inline-flex items-center gap-1.5 text-xs ${
             revoked
               ? "text-themed-dim"
-              : "text-amber-600 dark:text-amber-400"
+              : "text-[var(--color-warning)]"
           }`}
         >
           <Icon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
@@ -624,7 +624,7 @@ export function ReviewLinkShare({
     >
       {!compact && (
         <div className="flex items-center gap-1.5 text-xs font-medium text-themed">
-          <Link2 className="h-3.5 w-3.5 text-blue-500" aria-hidden="true" />
+          <Link2 className="h-3.5 w-3.5 text-[var(--link)]" aria-hidden="true" />
           <span>Brand review link</span>
         </div>
       )}
@@ -640,12 +640,12 @@ export function ReviewLinkShare({
           copies. Capping it keeps the pair reading as one control. */}
       <div
         data-testid="review-link-field"
-        className={`group flex items-center gap-2 min-w-0 w-full rounded-md bg-black/5 pr-1 transition-colors focus-within:bg-black/[0.07] dark:bg-white/5 dark:focus-within:bg-white/10 ${
+        className={`group flex items-center gap-2 min-w-0 w-full rounded-md bg-black/5 pr-1 transition-colors focus-within:bg-black/[0.07] dark:bg-black/5 dark:bg-white/5 dark:focus-within:bg-black/10 dark:bg-white/10 ${
           compact ? "max-w-xl" : ""
         }`}
       >
         <Link2
-          className="ml-2 h-3.5 w-3.5 shrink-0 text-blue-500"
+          className="ml-2 h-3.5 w-3.5 shrink-0 text-[var(--link)]"
           aria-hidden="true"
         />
         {/* THE URL IS A REAL LINK. The owner: "so a creator can just click on
@@ -673,7 +673,7 @@ export function ReviewLinkShare({
           // field reads as inert text, not as something to click. The dotted
           // rule is the cheapest honest signal that it is interactive without
           // turning a 60-character token into a loud blue banner.
-          className="flex-1 min-w-0 truncate rounded-md py-1 font-mono text-[11px] leading-5 text-themed-muted underline decoration-dotted decoration-1 underline-offset-2 transition-colors hover:text-blue-600 hover:decoration-solid focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60 dark:hover:text-blue-400"
+          className="flex-1 min-w-0 truncate rounded-md py-1 font-mono text-[11px] leading-5 text-themed-muted underline decoration-dotted decoration-1 underline-offset-2 transition-colors hover:text-[var(--link)] hover:decoration-solid focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color-mix(in_srgb,var(--focus)_60%,transparent)] dark:hover:text-[var(--link)]"
         >
           {url}
         </a>
@@ -692,7 +692,7 @@ export function ReviewLinkShare({
           // none`, so it stays in the tab order and keeps its accessible name
           // whichever branch applies — invisible is a paint state here, not an
           // existence state.
-          className={`inline-flex shrink-0 items-center gap-1.5 rounded-md border border-themed bg-[var(--surface)] px-2 py-1 text-xs font-medium text-themed transition-opacity duration-150 hover:bg-black/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60 dark:hover:bg-white/10 ${
+          className={`inline-flex shrink-0 items-center gap-1.5 rounded-md border border-themed bg-[var(--surface)] px-2 py-1 text-xs font-medium text-themed transition-opacity duration-150 hover:bg-black/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color-mix(in_srgb,var(--focus)_60%,transparent)] dark:hover:bg-black/10 dark:bg-white/10 ${
             hoverReveal
               ? "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100"
               : ""
@@ -701,7 +701,7 @@ export function ReviewLinkShare({
           {copied ? (
             <>
               <Check
-                className="h-3.5 w-3.5 text-emerald-500"
+                className="h-3.5 w-3.5 text-[var(--color-success)]"
                 aria-hidden="true"
               />
               <span>Copied</span>
@@ -721,7 +721,7 @@ export function ReviewLinkShare({
       </span>
 
       {failed && (
-        <p className="w-full text-xs text-amber-600 dark:text-amber-400">
+        <p className="w-full text-xs text-[var(--color-warning)]">
           Couldn&apos;t copy automatically — the link is selected, press
           &#8984;C.
         </p>

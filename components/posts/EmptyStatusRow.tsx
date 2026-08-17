@@ -55,8 +55,8 @@ export function EmptyStatusRow({ phase, variant, onAdd }: EmptyStatusRowProps) {
       }
       className={
         variant === "empty"
-          ? "w-full flex items-center gap-2 px-3 py-3 text-xs text-themed-dim hover:text-[var(--link)] dark:hover:text-[var(--link)] hover:bg-blue-600/5 transition-colors border border-dashed border-themed rounded-xl focus:outline-none focus-visible:ring-2 focus-visible:ring-[color-mix(in_srgb,var(--focus)_60%,transparent)]"
-          : "w-full flex items-center gap-2 px-3 py-2 text-xs text-themed-dim hover:text-[var(--link)] dark:hover:text-[var(--link)] hover:bg-blue-600/5 transition-colors rounded-md border border-dashed border-themed/60 focus:outline-none focus-visible:ring-2 focus-visible:ring-[color-mix(in_srgb,var(--focus)_60%,transparent)]"
+          ? "w-full flex items-center gap-2 px-3 py-3 text-xs text-themed-dim hover:text-[var(--link)] dark:hover:text-[var(--link)] hover:bg-[color-mix(in_srgb,var(--link)_5%,transparent)] transition-colors border border-dashed border-themed rounded-xl focus:outline-none focus-visible:ring-2 focus-visible:ring-[color-mix(in_srgb,var(--focus)_60%,transparent)]"
+          : "w-full flex items-center gap-2 px-3 py-2 text-xs text-themed-dim hover:text-[var(--link)] dark:hover:text-[var(--link)] hover:bg-[color-mix(in_srgb,var(--link)_5%,transparent)] transition-colors rounded-md border border-dashed border-themed/60 focus:outline-none focus-visible:ring-2 focus-visible:ring-[color-mix(in_srgb,var(--focus)_60%,transparent)]"
       }
     >
       <Plus className="w-3.5 h-3.5" />

@@ -153,10 +153,10 @@ function intensityClass(count: number): string {
   if (count === 0) {
     return "bg-black/[0.04] dark:bg-white/[0.05] border border-black/[0.04] dark:border-white/[0.04]";
   }
-  if (count === 1) return "bg-blue-500/25";
-  if (count <= 3) return "bg-blue-500/45";
-  if (count <= 5) return "bg-blue-500/70";
-  return "bg-blue-500";
+  if (count === 1) return "bg-[var(--accent-fill)]/25";
+  if (count <= 3) return "bg-[var(--accent-fill)]/45";
+  if (count <= 5) return "bg-[var(--accent-fill)]/70";
+  return "bg-[var(--accent-fill)]";
 }
 
 function formatDateLabel(iso: string): string {
@@ -369,7 +369,7 @@ export function ConsistencyHeatmap() {
     <Card className="p-5">
       <div className="flex items-center justify-between mb-4 gap-3 flex-wrap">
         <div className="flex items-center gap-2 min-w-0">
-          <CalendarDays className="h-4 w-4 text-blue-500 shrink-0" />
+          <CalendarDays className="h-4 w-4 text-[var(--link)] shrink-0" />
           <h2 className="text-sm font-semibold text-themed truncate">
             Posting consistency
           </h2>
@@ -380,14 +380,14 @@ export function ConsistencyHeatmap() {
         {data && (
           <div className="flex items-center gap-4 text-xs text-themed-muted">
             <span className="inline-flex items-center gap-1.5">
-              <Flame className="h-3.5 w-3.5 text-blue-500" />
+              <Flame className="h-3.5 w-3.5 text-[var(--link)]" />
               <span className="tabular-nums font-medium text-themed">
                 {data.currentStreak}
               </span>{" "}
               <span className="text-themed-dim">day streak</span>
             </span>
             <span className="inline-flex items-center gap-1.5">
-              <Trophy className="h-3.5 w-3.5 text-blue-700 dark:text-blue-300" />
+              <Trophy className="h-3.5 w-3.5 text-[var(--link)]" />
               <span className="tabular-nums font-medium text-themed">
                 {data.longestStreak}
               </span>{" "}

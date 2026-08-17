@@ -200,10 +200,10 @@ export function AskSuggestionChip({
       type="button"
       title={question}
       onClick={() => onSelect(question)}
-      className="group inline-flex max-w-full items-center gap-1.5 rounded-full border border-themed px-3 py-1.5 text-xs font-medium text-themed-muted transition-colors hover:bg-themed-hover hover:text-themed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60 focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--background)]"
+      className="group inline-flex max-w-full items-center gap-1.5 rounded-full border border-themed px-3 py-1.5 text-xs font-medium text-themed-muted transition-colors hover:bg-themed-hover hover:text-themed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color-mix(in_srgb,var(--focus)_60%,transparent)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--background)]"
     >
       <span className="min-w-0 truncate">{question}</span>
-      <ArrowUpRight className="h-3 w-3 shrink-0 text-themed-dim transition-colors group-hover:text-blue-500" />
+      <ArrowUpRight className="h-3 w-3 shrink-0 text-themed-dim transition-colors group-hover:text-[var(--link)]" />
     </button>
   );
 }
@@ -454,7 +454,7 @@ function splitCitations(
           key={`${keyPrefix}-c-${key++}`}
           type="button"
           onClick={() => onClick(idx)}
-          className="relative -top-[0.35em] ml-0.5 inline-flex h-3.5 min-w-[0.875rem] items-center justify-center rounded-full bg-blue-500/15 px-[3px] align-baseline text-[9px] font-semibold leading-none text-blue-600 transition-colors hover:bg-blue-500/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60 dark:text-blue-400"
+          className="relative -top-[0.35em] ml-0.5 inline-flex h-3.5 min-w-[0.875rem] items-center justify-center rounded-full bg-[color-mix(in_srgb,var(--link)_15%,transparent)] px-[3px] align-baseline text-[9px] font-semibold leading-none text-[var(--link)] transition-colors hover:bg-[var(--color-primary-hover)]/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color-mix(in_srgb,var(--focus)_60%,transparent)] dark:text-[var(--link)]"
           aria-label={`Jump to source ${idx}`}
         >
           {idx}
@@ -590,7 +590,7 @@ function CodeBlockCopyButton({ text }: { text: string }) {
     <button
       type="button"
       onClick={handleClick}
-      className="absolute right-2 top-2 inline-flex items-center gap-1 rounded-full border border-themed surface-card px-2 py-0.5 text-[10px] font-medium text-themed-muted shadow-sm transition-colors hover:bg-themed-hover hover:text-themed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60"
+      className="absolute right-2 top-2 inline-flex items-center gap-1 rounded-full border border-themed surface-card px-2 py-0.5 text-[10px] font-medium text-themed-muted shadow-sm transition-colors hover:bg-themed-hover hover:text-themed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color-mix(in_srgb,var(--focus)_60%,transparent)]"
     >
       {copied ? (
         <>
@@ -675,7 +675,7 @@ function citationComponents(
         href={href}
         target="_blank"
         rel="noopener noreferrer"
-        className="text-blue-600 underline underline-offset-2 hover:text-blue-500 dark:text-blue-400"
+        className="text-[var(--link)] underline underline-offset-2 hover:text-[var(--link)]"
       >
         {children}
       </a>

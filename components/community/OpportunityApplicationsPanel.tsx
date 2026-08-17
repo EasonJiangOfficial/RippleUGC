@@ -19,8 +19,8 @@ import {
 } from "./opportunities-shared";
 
 const STATUS_PILL: Record<ApplicationStatus, string> = {
-  PENDING: "bg-[var(--color-warning)]/15 text-amber-600 dark:text-amber-300",
-  ACCEPTED: "bg-[var(--color-success)]/15 text-emerald-600 dark:text-emerald-300",
+  PENDING: "bg-[var(--color-warning)]/15 text-[var(--color-warning)]",
+  ACCEPTED: "bg-[var(--color-success)]/15 text-[var(--color-success)]",
   DECLINED: "bg-themed-hover text-themed-dim",
 };
 
@@ -163,7 +163,7 @@ export function OpportunityApplicationsPanel({
                         onClick={() => void decide(a, "DECLINED")}
                         disabled={deciding === a.id}
                         aria-label="Decline applicant"
-                        className="rounded-lg p-1.5 text-themed-dim transition hover:bg-red-500/15 hover:text-[var(--color-danger)] disabled:opacity-50"
+                        className="rounded-lg p-1.5 text-themed-dim transition hover:bg-[color-mix(in_srgb,var(--color-danger)_15%,transparent)] hover:text-[var(--color-danger)] disabled:opacity-50"
                       >
                         <X className="h-4 w-4" />
                       </button>

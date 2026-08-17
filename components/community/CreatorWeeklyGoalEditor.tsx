@@ -146,11 +146,11 @@ export function CreatorWeeklyGoalEditor({
               <li key={g.id} className="flex items-start gap-3 rounded-lg surface-secondary px-3 py-2.5">
                 <span className="mt-0.5 shrink-0">
                   {g.completedAt ? (
-                    <CheckCircle2 className="h-4 w-4 text-emerald-500" />
+                    <CheckCircle2 className="h-4 w-4 text-[var(--color-success)]" />
                   ) : g.status === "overdue" ? (
-                    <AlertCircle className="h-4 w-4 text-red-500" />
+                    <AlertCircle className="h-4 w-4 text-[var(--color-danger)]" />
                   ) : (
-                    <Circle className={`h-4 w-4 ${g.status === "due" ? "text-amber-500" : "text-themed-dim"}`} />
+                    <Circle className={`h-4 w-4 ${g.status === "due" ? "text-[var(--color-warning)]" : "text-themed-dim"}`} />
                   )}
                 </span>
                 <div className="min-w-0 flex-1">
@@ -159,7 +159,7 @@ export function CreatorWeeklyGoalEditor({
                   <p className="mt-0.5 text-xs text-themed-dim">
                     Week of {fmtWeek(g.weekStartDate)}
                     {g.status === "overdue" && !g.completedAt && (
-                      <span className="ml-1 font-medium text-red-500">· overdue</span>
+                      <span className="ml-1 font-medium text-[var(--color-danger)]">· overdue</span>
                     )}
                   </p>
                 </div>
@@ -167,7 +167,7 @@ export function CreatorWeeklyGoalEditor({
                   <button onClick={() => setEditingId(g.id)} className="rounded-md p-1.5 text-themed-dim transition hover:text-themed" aria-label="Edit goal">
                     <Pencil className="h-3.5 w-3.5" />
                   </button>
-                  <button onClick={() => void remove(g.id)} className="rounded-md p-1.5 text-themed-dim transition hover:text-red-500" aria-label="Delete goal">
+                  <button onClick={() => void remove(g.id)} className="rounded-md p-1.5 text-themed-dim transition hover:text-[var(--color-danger)]" aria-label="Delete goal">
                     <Trash2 className="h-3.5 w-3.5" />
                   </button>
                 </div>

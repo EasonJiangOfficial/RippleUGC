@@ -241,7 +241,7 @@ export default function BrandTeamPage() {
     <div className="space-y-6">
       <div>
         <h1 className="text-2xl font-bold tracking-tight text-themed">
-          Your <span className="font-display italic text-blue-600 dark:text-blue-400">team</span>
+          Your <span className="font-display italic text-[var(--link)]">team</span>
         </h1>
         <p className="text-sm text-themed-muted mt-1">
           Manage who has access to your brand account.
@@ -251,7 +251,7 @@ export default function BrandTeamPage() {
       {canInvite && (
         <GlassCard>
           <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
-            <UserPlus className="h-5 w-5 text-blue-500 dark:text-blue-400" />
+            <UserPlus className="h-5 w-5 text-[var(--link)]" />
             <h2 className="text-base font-semibold text-themed">Invite Team Member</h2>
           </div>
           <form onSubmit={handleInvite} className="flex flex-col gap-2 sm:flex-row">
@@ -285,20 +285,20 @@ export default function BrandTeamPage() {
             </Button>
           </form>
           {inviteError && (
-            <p className="text-sm text-red-500 dark:text-red-400 mt-2">{inviteError}</p>
+            <p className="text-sm text-[var(--color-danger)] dark:text-[var(--color-danger)] mt-2">{inviteError}</p>
           )}
           {inviteSuccess && (
-            <p className="text-sm text-emerald-600 dark:text-emerald-400 mt-2">{inviteSuccess}</p>
+            <p className="text-sm text-[var(--color-success)] mt-2">{inviteSuccess}</p>
           )}
           {inviteWarning && (
-            <p className="text-sm text-amber-600 dark:text-amber-400 mt-2">{inviteWarning}</p>
+            <p className="text-sm text-[var(--color-warning)] mt-2">{inviteWarning}</p>
           )}
         </GlassCard>
       )}
 
       <GlassCard>
         <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
-          <Users className="h-5 w-5 text-blue-500 dark:text-blue-400" />
+          <Users className="h-5 w-5 text-[var(--link)]" />
           <h2 className="text-base font-semibold text-themed">Team Members</h2>
         </div>
 
@@ -326,7 +326,7 @@ export default function BrandTeamPage() {
                     className="w-10 h-10 rounded-full object-cover"
                   />
                 ) : (
-                  <div className="w-10 h-10 rounded-full bg-blue-600/15 border border-themed flex items-center justify-center text-sm font-medium text-themed">
+                  <div className="w-10 h-10 rounded-full bg-[var(--accent-fill)]/15 border border-themed flex items-center justify-center text-sm font-medium text-themed">
                     {(member.name ?? member.email)[0]?.toUpperCase()}
                   </div>
                 )}
@@ -369,8 +369,8 @@ export default function BrandTeamPage() {
                 <span
                   className={`px-2.5 py-1 rounded-full text-xs font-semibold ${
                     member.role === "OWNER"
-                      ? "bg-amber-500/10 text-amber-600 dark:text-amber-400"
-                      : "bg-blue-500/10 text-blue-600 dark:text-blue-400"
+                      ? "bg-[color-mix(in_srgb,var(--color-warning)_10%,transparent)] text-[var(--color-warning)]"
+                      : "bg-[color-mix(in_srgb,var(--link)_10%,transparent)] text-[var(--link)]"
                   }`}
                 >
                   {member.role}
@@ -411,7 +411,7 @@ export default function BrandTeamPage() {
                     <button
                       onClick={() => handleRemove(member.id)}
                       disabled={removingId === member.id}
-                      className="p-1.5 rounded-lg hover:bg-red-500/10 text-red-500 dark:text-red-400 transition-colors disabled:opacity-50"
+                      className="p-1.5 rounded-lg hover:bg-[color-mix(in_srgb,var(--color-danger)_10%,transparent)] text-[var(--color-danger)] dark:text-[var(--color-danger)] transition-colors disabled:opacity-50"
                       title="Remove member"
                       aria-label="Remove member"
                     >

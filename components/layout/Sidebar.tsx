@@ -887,7 +887,7 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
                         : "gap-x-2.5 px-2.5 py-1.5",
                       locked && "opacity-40 cursor-not-allowed",
                       isActive
-                        ? "font-medium text-blue-700 dark:text-blue-300"
+                        ? "font-medium text-[var(--link)]"
                         : "font-medium text-themed-muted hover:bg-[var(--surface-hover)] hover:text-themed"
                     )}
                   >
@@ -898,7 +898,7 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
                             neutral surface-secondary fill. */}
                         <motion.div
                           layoutId="sidebar-active"
-                          className="absolute inset-0 rounded-lg bg-blue-500/10"
+                          className="absolute inset-0 rounded-lg bg-[color-mix(in_srgb,var(--link)_10%,transparent)]"
                           transition={{ type: "spring", stiffness: 350, damping: 30 }}
                         />
                         {/* Blue left-edge indicator — slides between items on
@@ -912,7 +912,7 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
                         {!collapsed && (
                           <motion.div
                             layoutId="sidebar-active-bar"
-                            className="absolute -left-4 inset-y-1.5 w-[3px] rounded-r-full bg-blue-600 dark:bg-blue-400"
+                            className="absolute -left-4 inset-y-1.5 w-[3px] rounded-r-full bg-[var(--accent-fill)] dark:bg-blue-400"
                             transition={{ type: "spring", stiffness: 350, damping: 30 }}
                           />
                         )}
@@ -922,7 +922,7 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
                       strokeWidth={1.75}
                       className={cn(
                         "relative z-10 h-[18px] w-[18px] shrink-0 transition-colors",
-                        isActive ? "text-blue-600 dark:text-blue-400" : "text-themed-dim group-hover:text-themed-muted"
+                        isActive ? "text-[var(--link)]" : "text-themed-dim group-hover:text-themed-muted"
                       )}
                       aria-hidden="true"
                     />
@@ -938,7 +938,7 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
                       <span
                         aria-label={`${alertsUnreadByHref[item.href]} unread alerts`}
                         className={cn(
-                          "z-10 inline-flex items-center justify-center min-w-[18px] h-[18px] px-1 text-[10px] font-bold text-white bg-red-500 rounded-full",
+                          "z-10 inline-flex items-center justify-center min-w-[18px] h-[18px] px-1 text-[10px] font-bold text-[var(--accent-fill-label)] bg-[var(--danger-fill)] rounded-full",
                           collapsed
                             ? "absolute -top-0.5 -right-0.5"
                             : "relative ml-auto"
@@ -1041,7 +1041,7 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
         <div className="mx-4 mb-3">
           <Link
             href="/pricing"
-            className="flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-blue-600 text-white text-xs font-medium hover:bg-blue-500 transition-colors"
+            className="flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-[var(--accent-fill)] text-[var(--accent-fill-label)] text-xs font-medium hover:bg-[var(--color-primary-hover)] transition-colors"
           >
             <Sparkles className="h-3.5 w-3.5" />
             Upgrade to Pro
@@ -1051,21 +1051,21 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
 
       {/* Trial countdown — active trial (PRO plan but no Stripe subscription) */}
       {!isBrand && !coachOnlyNav && planLoaded && isTrialUser && (
-        <div className="mx-4 mb-3 rounded-xl bg-blue-500/10 border border-blue-500/20 p-3">
+        <div className="mx-4 mb-3 rounded-xl bg-[color-mix(in_srgb,var(--link)_10%,transparent)] border border-[color-mix(in_srgb,var(--link)_20%,transparent)] p-3">
           <div className="flex items-center justify-between mb-2">
-            <span className="text-xs font-medium text-blue-600 dark:text-blue-400">
+            <span className="text-xs font-medium text-[var(--link)]">
               {trialDaysLeft} day{trialDaysLeft !== 1 ? "s" : ""} left in free trial
             </span>
           </div>
-          <div className="h-1.5 rounded-full bg-black/10 dark:bg-white/10 overflow-hidden">
+          <div className="h-1.5 rounded-full bg-black/10 dark:bg-black/10 dark:bg-white/10 overflow-hidden">
             <div
-              className="h-full rounded-full bg-blue-500"
+              className="h-full rounded-full bg-[var(--accent-fill)]"
               style={{ width: `${trialProgress * 100}%` }}
             />
           </div>
           <Link
             href="/pricing"
-            className="mt-2 flex items-center gap-1 text-xs font-medium text-blue-600 dark:text-blue-400 hover:text-blue-500 dark:hover:text-blue-300 transition-colors"
+            className="mt-2 flex items-center gap-1 text-xs font-medium text-[var(--link)] hover:text-[var(--link)] dark:hover:text-[var(--loud-link)] transition-colors"
           >
             <Sparkles className="h-3 w-3" />
             Stay Max
@@ -1075,10 +1075,10 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
 
       {/* Trial expired — not subscribed */}
       {!isBrand && !coachOnlyNav && planLoaded && userPlan === "FREE" && trialExpired && (
-        <div className="mx-4 mb-3 rounded-xl bg-red-500/10 border border-red-500/20 p-3">
+        <div className="mx-4 mb-3 rounded-xl bg-[color-mix(in_srgb,var(--color-danger)_10%,transparent)] border border-[color-mix(in_srgb,var(--color-danger)_20%,transparent)] p-3">
           <div className="flex items-center gap-1.5 mb-2">
-            <AlertTriangle className="h-3.5 w-3.5 text-red-500" />
-            <span className="text-xs font-medium text-red-600 dark:text-red-400">
+            <AlertTriangle className="h-3.5 w-3.5 text-[var(--color-danger)]" />
+            <span className="text-xs font-medium text-[var(--color-danger)]">
               Trial expired
             </span>
           </div>
@@ -1087,7 +1087,7 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
           </p>
           <Link
             href="/pricing/decide"
-            className="flex items-center gap-1 text-xs font-medium text-blue-600 dark:text-blue-400 hover:text-blue-500 dark:hover:text-blue-300 transition-colors"
+            className="flex items-center gap-1 text-xs font-medium text-[var(--link)] hover:text-[var(--link)] dark:hover:text-[var(--loud-link)] transition-colors"
           >
             <Sparkles className="h-3 w-3" />
             Choose your plan
@@ -1097,13 +1097,13 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
 
       {/* Pro expiry countdown */}
       {!isBrand && !coachOnlyNav && planLoaded && isExpiring && (
-        <div className="mx-4 mb-3 rounded-xl bg-blue-600/10 border border-blue-600/20 p-3">
+        <div className="mx-4 mb-3 rounded-xl bg-[color-mix(in_srgb,var(--link)_10%,transparent)] border border-[color-mix(in_srgb,var(--link)_20%,transparent)] p-3">
           <div className="flex items-center justify-between mb-2">
-            <span className="text-xs font-medium text-blue-600 dark:text-blue-400">
+            <span className="text-xs font-medium text-[var(--link)]">
               Pro expires in {daysLeft} day{daysLeft !== 1 ? "s" : ""}
             </span>
           </div>
-          <div className="h-1.5 rounded-full bg-blue-600/10 overflow-hidden">
+          <div className="h-1.5 rounded-full bg-[color-mix(in_srgb,var(--link)_10%,transparent)] overflow-hidden">
             <div
               className="h-full rounded-full bg-[var(--color-primary)] transition-all duration-300"
               style={{ width: `${expiryProgress * 100}%` }}
@@ -1111,7 +1111,7 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
           </div>
           <Link
             href="/pricing"
-            className="mt-2 flex items-center gap-1 text-xs font-medium text-blue-600 dark:text-blue-400 hover:text-blue-500 dark:hover:text-blue-300 transition-colors"
+            className="mt-2 flex items-center gap-1 text-xs font-medium text-[var(--link)] hover:text-[var(--link)] dark:hover:text-[var(--loud-link)] transition-colors"
           >
             <Sparkles className="h-3 w-3" />
             Regain Pro
@@ -1204,7 +1204,7 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
                 <Link
                   href="/pricing"
                   onClick={() => setMenuOpen(false)}
-                  className="flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-sm text-blue-600 dark:text-blue-400 hover:bg-blue-500/10 hover:text-blue-500 dark:hover:text-blue-300 transition-colors"
+                  className="flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-sm text-[var(--link)] hover:bg-[var(--color-primary-hover)]/10 hover:text-[var(--link)] dark:hover:text-[var(--loud-link)] transition-colors"
                 >
                   <Sparkles className="h-4 w-4" />
                   Regain Pro
@@ -1213,7 +1213,7 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
                 <Link
                   href={trialExpired ? "/pricing/decide" : "/pricing"}
                   onClick={() => setMenuOpen(false)}
-                  className="flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-sm text-blue-500 hover:bg-blue-500/10 hover:text-blue-400 transition-colors"
+                  className="flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-sm text-[var(--link)] hover:bg-[var(--color-primary-hover)]/10 hover:text-[var(--link)] transition-colors"
                 >
                   <Sparkles className="h-4 w-4" />
                   {trialExpired
@@ -1237,7 +1237,7 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
               <div className="my-1 border-t border-themed" />
               <button
                 onClick={() => fullLogout({ callbackUrl: "/" })}
-                className="flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-sm text-red-500 dark:text-red-300/80 hover:bg-red-500/10 hover:text-red-600 dark:hover:text-red-300 transition-colors"
+                className="flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-sm text-[var(--color-danger)] dark:text-red-300/80 hover:bg-[color-mix(in_srgb,var(--color-danger)_10%,transparent)] hover:text-[var(--color-danger)] dark:hover:text-[var(--color-danger)] transition-colors"
               >
                 <LogOut className="h-4 w-4" />
                 Log Out
@@ -1264,7 +1264,7 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
                   className="h-6 w-6 shrink-0 rounded-md object-cover border border-themed"
                 />
               ) : (
-                <div className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-blue-600/15 border border-themed text-[10px] font-bold text-themed">
+                <div className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-[var(--accent-fill)]/15 border border-themed text-[10px] font-bold text-themed">
                   {initials}
                 </div>
               )}

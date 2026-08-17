@@ -693,16 +693,16 @@ export function AskPanel() {
               at that width for the same reason. */}
           <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between sm:gap-4">
             <div className="flex items-start gap-3.5">
-              <span className="mt-0.5 hidden h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-blue-500/10 sm:flex">
+              <span className="mt-0.5 hidden h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[color-mix(in_srgb,var(--link)_10%,transparent)] sm:flex">
                 <Sparkles
-                  className="h-5 w-5 text-blue-600 dark:text-blue-400"
+                  className="h-5 w-5 text-[var(--link)]"
                   aria-hidden
                 />
               </span>
               <div className="min-w-0 space-y-1">
-                <p className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.14em] text-blue-600 dark:text-blue-400">
+                <p className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.14em] text-[var(--link)]">
                   <span
-                    className="h-1.5 w-1.5 rounded-full bg-blue-500"
+                    className="h-1.5 w-1.5 rounded-full bg-[var(--accent-fill)]"
                     aria-hidden
                   />
                   Research console
@@ -734,7 +734,7 @@ export function AskPanel() {
               <button
                 type="button"
                 onClick={() => (historyOpen ? setHistoryOpen(false) : openHistory())}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-themed px-2.5 py-1.5 text-xs font-medium text-themed-muted transition-colors hover:bg-themed-hover hover:text-themed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-themed px-2.5 py-1.5 text-xs font-medium text-themed-muted transition-colors hover:bg-themed-hover hover:text-themed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color-mix(in_srgb,var(--focus)_60%,transparent)]"
                 aria-expanded={historyOpen}
                 aria-label="Toggle ask history"
               >
@@ -749,7 +749,7 @@ export function AskPanel() {
                 <button
                   type="button"
                   onClick={startNewChat}
-                  className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-themed px-2.5 py-1.5 text-xs font-medium text-themed-muted transition-colors hover:bg-themed-hover hover:text-themed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60"
+                  className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-themed px-2.5 py-1.5 text-xs font-medium text-themed-muted transition-colors hover:bg-themed-hover hover:text-themed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color-mix(in_srgb,var(--focus)_60%,transparent)]"
                 >
                   <RotateCcw className="h-3.5 w-3.5" />
                   New question
@@ -777,7 +777,7 @@ export function AskPanel() {
                     <button
                       type="button"
                       onClick={() => setHistoryOpen(false)}
-                      className="flex h-5 w-5 items-center justify-center rounded text-themed-dim hover:text-themed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60"
+                      className="flex h-5 w-5 items-center justify-center rounded text-themed-dim hover:text-themed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color-mix(in_srgb,var(--focus)_60%,transparent)]"
                       aria-label="Close history"
                     >
                       <X className="h-3.5 w-3.5" />
@@ -813,7 +813,7 @@ export function AskPanel() {
                         <button
                           type="button"
                           onClick={() => loadHistoryEntry(item)}
-                          className="flex-1 text-left text-sm text-themed hover:text-blue-600 dark:hover:text-blue-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60 rounded"
+                          className="flex-1 text-left text-sm text-themed hover:text-[var(--link)] dark:hover:text-[var(--link)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color-mix(in_srgb,var(--focus)_60%,transparent)] rounded"
                         >
                           <span className="line-clamp-2 leading-snug">
                             {item.question}
@@ -826,7 +826,7 @@ export function AskPanel() {
                               </span>
                             )}
                             {item.status === "failed" && (
-                              <span className="ml-1.5 rounded-full bg-red-500/15 px-1.5 py-0.5 text-[10px] font-medium text-red-600 dark:text-red-400">
+                              <span className="ml-1.5 rounded-full bg-[color-mix(in_srgb,var(--color-danger)_15%,transparent)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--color-danger)]">
                                 failed
                               </span>
                             )}
@@ -838,7 +838,7 @@ export function AskPanel() {
                           // opacity-60 rather than opacity-0: a hover-only
                           // affordance is unreachable on touch, where there
                           // is no hover state to reveal it.
-                          className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded text-themed-dim opacity-60 transition-opacity hover:text-[var(--color-danger)] group-hover:opacity-100 focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60"
+                          className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded text-themed-dim opacity-60 transition-opacity hover:text-[var(--color-danger)] group-hover:opacity-100 focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color-mix(in_srgb,var(--focus)_60%,transparent)]"
                           aria-label={`Delete question: ${item.question}`}
                         >
                           <Trash2 className="h-3.5 w-3.5" />
@@ -853,7 +853,7 @@ export function AskPanel() {
                           type="button"
                           onClick={() => loadHistoryPage(historyNextCursor)}
                           disabled={historyLoading}
-                          className="w-full rounded-lg py-1.5 text-xs font-medium text-themed-muted transition-colors hover:bg-themed-hover hover:text-themed disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60"
+                          className="w-full rounded-lg py-1.5 text-xs font-medium text-themed-muted transition-colors hover:bg-themed-hover hover:text-themed disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color-mix(in_srgb,var(--focus)_60%,transparent)]"
                         >
                           {historyLoading ? (
                             <span className="flex items-center justify-center gap-1.5">
@@ -960,7 +960,7 @@ export function AskPanel() {
               <button
                 type="submit"
                 disabled={loading || !input.trim()}
-                className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[var(--color-primary)] text-[var(--color-primary-foreground)] transition-all hover:opacity-90 active:scale-95 disabled:cursor-not-allowed disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60 focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--background)]"
+                className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[var(--color-primary)] text-[var(--color-primary-foreground)] transition-all hover:opacity-90 active:scale-95 disabled:cursor-not-allowed disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color-mix(in_srgb,var(--focus)_60%,transparent)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--background)]"
                 aria-label="Send question"
               >
                 {loading ? (

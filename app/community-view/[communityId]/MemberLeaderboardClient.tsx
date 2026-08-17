@@ -201,7 +201,7 @@ function VideoCard({ video }: { video: MemberVideo }) {
             </div>
           }
         />
-        <span className="absolute top-1.5 left-1.5 rounded bg-black/55 px-1.5 py-0.5 text-[10px] font-medium text-white">
+        <span className="absolute top-1.5 left-1.5 rounded bg-[color-mix(in_srgb,var(--loud)_55%,transparent)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--accent-fill-label)]">
           {video.platform}
         </span>
       </div>
@@ -249,7 +249,7 @@ function MemberRow({
               {row.name ?? "Creator"}
             </p>
             {row.isViewer && (
-              <span className="rounded-full bg-[var(--primary)] px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-white">
+              <span className="rounded-full bg-[var(--primary)] px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-[var(--accent-fill-label)]">
                 You
               </span>
             )}
@@ -448,7 +448,7 @@ export function MemberLeaderboardClient({
     return (
       <div className="max-w-md mx-auto py-16">
         <GlassCard className="p-8 text-center space-y-3">
-          <AlertCircle className="w-10 h-10 mx-auto text-red-400" />
+          <AlertCircle className="w-10 h-10 mx-auto text-[var(--color-danger)]" />
           <p className="text-themed font-semibold">{error}</p>
           <p className="text-sm text-themed-muted">
             You can only view communities you belong to.
@@ -488,7 +488,7 @@ export function MemberLeaderboardClient({
       <BrandThemeStyle colors={data.theme ?? null} />
       {/* Header */}
       <div>
-        <p className="mb-1 text-[11px] font-semibold uppercase tracking-[0.16em] text-blue-600 dark:text-blue-400">
+        <p className="mb-1 text-[11px] font-semibold uppercase tracking-[0.16em] text-[var(--link)]">
           {analyticsHidden ? "Your standing" : "Community analytics"}
         </p>
         {/* Leader-uploaded logo beside the org name (mirrors BrandSidebar's
@@ -505,7 +505,7 @@ export function MemberLeaderboardClient({
             />
           ) : (
             <div
-              className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[var(--primary)] text-lg font-bold text-white shadow-sm ring-1 ring-black/5 dark:ring-white/10"
+              className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[var(--primary)] text-lg font-bold text-[var(--accent-fill-label)] shadow-sm ring-1 ring-black/5 dark:ring-white/10"
               role="img"
               aria-label={`${data.communityName} logo`}
             >
@@ -545,19 +545,19 @@ export function MemberLeaderboardClient({
               label="Members"
               value={data.totalMembers}
               icon={Users}
-              color="text-blue-700 dark:text-blue-300"
+              color="text-[var(--link)]"
             />
             <StatCard
               label="Videos"
               value={data.totalVideos}
               icon={Video}
-              color="text-blue-500"
+              color="text-[var(--link)]"
             />
             <StatCard
               label="Total Views"
               value={data.totalViews}
               icon={Eye}
-              color="text-emerald-500"
+              color="text-[var(--color-success)]"
             />
           </div>
         ))}
@@ -571,7 +571,7 @@ export function MemberLeaderboardClient({
       {error && (
         <div
           role="alert"
-          className="flex items-center gap-2 rounded-lg border border-red-400/40 bg-red-500/10 px-4 py-2.5 text-sm text-red-600 dark:text-red-300"
+          className="flex items-center gap-2 rounded-lg border border-red-400/40 bg-[color-mix(in_srgb,var(--color-danger)_10%,transparent)] px-4 py-2.5 text-sm text-[var(--color-danger)]"
         >
           <AlertCircle className="h-4 w-4 shrink-0" />
           <span>
@@ -606,7 +606,7 @@ export function MemberLeaderboardClient({
       {!analyticsHidden && (
       <GlassCard className="p-0 overflow-hidden">
         <div className="px-5 py-4 border-b border-themed flex items-center gap-2">
-          <Trophy className="w-4 h-4 text-amber-500" />
+          <Trophy className="w-4 h-4 text-[var(--color-warning)]" />
           <h2 className="text-sm font-semibold text-themed">
             Leaderboard, ranked by views
           </h2>

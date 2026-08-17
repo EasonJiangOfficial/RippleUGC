@@ -123,7 +123,7 @@ export default function VideoDetailPage() {
     return (
       <div className="flex h-[50vh] flex-col items-center justify-center gap-4">
         <p className="text-themed-muted">{error ?? "Video not found"}</p>
-        <button onClick={() => router.back()} className="text-sm text-blue-500 hover:text-blue-400">
+        <button onClick={() => router.back()} className="text-sm text-[var(--link)] hover:text-[var(--link)]">
           Go back
         </button>
       </div>
@@ -151,12 +151,12 @@ export default function VideoDetailPage() {
         </button>
         <div className="flex items-center gap-2">
           {video.type === "unified" && (
-            <span className="px-2 py-1 rounded-lg bg-blue-500/10 text-blue-500 text-xs font-medium">
+            <span className="px-2 py-1 rounded-lg bg-[color-mix(in_srgb,var(--link)_10%,transparent)] text-[var(--link)] text-xs font-medium">
               Cross-platform match
             </span>
           )}
           {video.type === "inspiration" && (
-            <span className="px-2 py-1 rounded-lg bg-amber-500/10 text-amber-500 text-xs font-medium">
+            <span className="px-2 py-1 rounded-lg bg-[color-mix(in_srgb,var(--color-warning)_10%,transparent)] text-[var(--color-warning)] text-xs font-medium">
               Inspiration
             </span>
           )}
@@ -165,7 +165,7 @@ export default function VideoDetailPage() {
               href={video.postUrl}
               target="_blank"
               rel="noopener noreferrer"
-              className="flex items-center gap-1.5 text-xs text-blue-500 hover:text-blue-400 transition-colors border border-blue-500/20 hover:border-blue-500/40 rounded-lg px-3 py-1.5"
+              className="flex items-center gap-1.5 text-xs text-[var(--link)] hover:text-[var(--link)] transition-colors border border-[color-mix(in_srgb,var(--link)_20%,transparent)] hover:border-blue-500/40 rounded-lg px-3 py-1.5"
             >
               <ExternalLink className="w-3 h-3" />
               View on Platform
@@ -178,7 +178,7 @@ export default function VideoDetailPage() {
       <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
         {/* Thumbnail */}
         <Card className="p-0 overflow-hidden md:col-span-1">
-          <div className="aspect-[9/16] bg-black/20 dark:bg-white/5 relative">
+          <div className="aspect-[9/16] bg-black/20 dark:bg-black/10 dark:bg-white/10 dark:bg-black/5 dark:bg-white/5 relative">
             {thumbnailUrl && !thumbBroken ? (
               <img
                 src={thumbnailUrl}
@@ -228,17 +228,17 @@ export default function VideoDetailPage() {
           {/* Stats overview */}
           <div className="grid grid-cols-3 gap-3">
             <Card className="p-4 text-center">
-              <Eye className="w-5 h-5 mx-auto mb-1.5 text-blue-500" />
+              <Eye className="w-5 h-5 mx-auto mb-1.5 text-[var(--link)]" />
               <p className="text-2xl font-bold text-themed">{fmtCount(video.totalViews)}</p>
               <p className="text-xs text-themed-dim mt-0.5">Views</p>
             </Card>
             <Card className="p-4 text-center">
-              <Heart className="w-5 h-5 mx-auto mb-1.5 text-blue-400" />
+              <Heart className="w-5 h-5 mx-auto mb-1.5 text-[var(--link)]" />
               <p className="text-2xl font-bold text-themed">{fmtCount(video.totalLikes)}</p>
               <p className="text-xs text-themed-dim mt-0.5">Likes</p>
             </Card>
             <Card className="p-4 text-center">
-              <MessageCircle className="w-5 h-5 mx-auto mb-1.5 text-blue-400" />
+              <MessageCircle className="w-5 h-5 mx-auto mb-1.5 text-[var(--link)]" />
               <p className="text-2xl font-bold text-themed">{fmtCount(video.totalComments)}</p>
               <p className="text-xs text-themed-dim mt-0.5">Comments</p>
             </Card>
@@ -250,7 +250,7 @@ export default function VideoDetailPage() {
       {totalEarned > 0 && (
         <Card className="p-5">
           <div className="flex items-center gap-2 mb-4">
-            <DollarSign className="w-5 h-5 text-emerald-400" />
+            <DollarSign className="w-5 h-5 text-[var(--color-success)]" />
             <h3 className="text-sm font-semibold text-themed">Estimated Revenue</h3>
           </div>
           <div className="grid grid-cols-3 gap-4">
@@ -260,14 +260,14 @@ export default function VideoDetailPage() {
             </div>
             <div>
               <p className="text-xs text-themed-dim">View Bonus</p>
-              <p className="text-lg font-bold text-emerald-400">{fmtMoney(bonus)}</p>
+              <p className="text-lg font-bold text-[var(--color-success)]">{fmtMoney(bonus)}</p>
               {tier && (
                 <p className="text-[10px] text-themed-dim mt-0.5">Tier: {tier}</p>
               )}
             </div>
             <div>
               <p className="text-xs text-themed-dim">Total</p>
-              <p className="text-2xl font-bold text-emerald-500 dark:text-emerald-400">
+              <p className="text-2xl font-bold text-[var(--color-success)]">
                 {fmtMoney(totalEarned)}
               </p>
             </div>
@@ -292,18 +292,18 @@ export default function VideoDetailPage() {
                 <div className="flex items-center gap-2.5 min-w-[160px]">
                   <div className={`w-9 h-9 rounded-lg flex items-center justify-center ${
                     post.platform === "INSTAGRAM"
-                      ? "bg-blue-500/10 border border-blue-500/20"
+                      ? "bg-[color-mix(in_srgb,var(--link)_10%,transparent)] border border-[color-mix(in_srgb,var(--link)_20%,transparent)]"
                       : post.platform === "YOUTUBE"
-                      ? "bg-red-500/10 border border-red-500/20"
-                      : "bg-white/10 border border-white/20"
+                      ? "bg-[color-mix(in_srgb,var(--color-danger)_10%,transparent)] border border-[color-mix(in_srgb,var(--color-danger)_20%,transparent)]"
+                      : "bg-black/10 dark:bg-white/10 border border-white/20"
                   }`}>
                     <PlatformIcon
                       platform={post.platform}
                       className={`w-4 h-4 ${
                         post.platform === "INSTAGRAM"
-                          ? "text-blue-400"
+                          ? "text-[var(--link)]"
                           : post.platform === "YOUTUBE"
-                          ? "text-red-500"
+                          ? "text-[var(--color-danger)]"
                           : "text-themed-muted"
                       }`}
                     />
@@ -319,15 +319,15 @@ export default function VideoDetailPage() {
                 {/* Metrics */}
                 <div className="flex items-center gap-5 ml-auto">
                   <div className="flex items-center gap-1 text-sm text-themed-muted">
-                    <Eye className="w-3.5 h-3.5 text-blue-500" />
+                    <Eye className="w-3.5 h-3.5 text-[var(--link)]" />
                     <span>{fmtCount(post.viewCount)}</span>
                   </div>
                   <div className="flex items-center gap-1 text-sm text-themed-muted">
-                    <Heart className="w-3.5 h-3.5 text-blue-400" />
+                    <Heart className="w-3.5 h-3.5 text-[var(--link)]" />
                     <span>{fmtCount(post.likeCount)}</span>
                   </div>
                   <div className="flex items-center gap-1 text-sm text-themed-muted">
-                    <MessageCircle className="w-3.5 h-3.5 text-blue-400" />
+                    <MessageCircle className="w-3.5 h-3.5 text-[var(--link)]" />
                     <span>{fmtCount(post.commentCount)}</span>
                   </div>
                 </div>
@@ -337,7 +337,7 @@ export default function VideoDetailPage() {
                   href={url}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="flex items-center gap-1.5 text-xs text-blue-500 hover:text-blue-400 transition-colors border border-blue-500/20 hover:border-blue-500/40 rounded-lg px-3 py-1.5 shrink-0"
+                  className="flex items-center gap-1.5 text-xs text-[var(--link)] hover:text-[var(--link)] transition-colors border border-[color-mix(in_srgb,var(--link)_20%,transparent)] hover:border-blue-500/40 rounded-lg px-3 py-1.5 shrink-0"
                 >
                   <ExternalLink className="w-3 h-3" />
                   View

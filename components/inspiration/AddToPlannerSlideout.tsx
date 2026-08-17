@@ -427,7 +427,7 @@ function AddToPlannerBody({
               Campaign
             </label>
             {campaignsError ? (
-              <div className="flex items-center gap-2 text-xs text-red-700 dark:text-red-300">
+              <div className="flex items-center gap-2 text-xs text-[var(--color-danger)]">
                 <span>{campaignsError}</span>
                 <button
                   type="button"
@@ -569,7 +569,7 @@ function AddToPlannerBody({
               </span>
             )}
             {transcriptError && (
-              <div className="rounded-lg border border-[color-mix(in_srgb,var(--color-danger)_40%,transparent)] bg-[color-mix(in_srgb,var(--color-danger)_5%,transparent)] p-3 text-xs text-red-700 dark:text-red-300">
+              <div className="rounded-lg border border-[color-mix(in_srgb,var(--color-danger)_40%,transparent)] bg-[color-mix(in_srgb,var(--color-danger)_5%,transparent)] p-3 text-xs text-[var(--color-danger)]">
                 {transcriptError}
               </div>
             )}

@@ -82,7 +82,7 @@ export function EditorQueueView() {
       </header>
 
       {errorMsg && (
-        <div className="flex items-center gap-2 rounded-lg border border-[color-mix(in_srgb,var(--color-danger)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-danger)_10%,transparent)] px-4 py-3 text-sm text-red-700 dark:text-[var(--color-danger)]">
+        <div className="flex items-center gap-2 rounded-lg border border-[color-mix(in_srgb,var(--color-danger)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-danger)_10%,transparent)] px-4 py-3 text-sm text-[var(--color-danger)] dark:text-[var(--color-danger)]">
           <AlertTriangle className="h-4 w-4 shrink-0" /> {errorMsg}
         </div>
       )}
@@ -171,7 +171,7 @@ function PoolRowCard({
               {row.creator.name ?? "Creator"}
             </span>
             {row.footageReadyAt && (
-              <span className="inline-flex items-center gap-1 rounded bg-[var(--color-success)]/15 px-2 py-0.5 text-xs font-medium text-emerald-700 dark:text-[var(--color-success)]">
+              <span className="inline-flex items-center gap-1 rounded bg-[var(--color-success)]/15 px-2 py-0.5 text-xs font-medium text-[var(--color-success)] dark:text-[var(--color-success)]">
                 <Clapperboard className="h-3 w-3" /> Footage ready
               </span>
             )}
@@ -190,14 +190,14 @@ function PoolRowCard({
             ⚠️ THIRD instance of the same `--accent` mistake, and the worst one:
             this is the row's PRIMARY action. `--accent` resolves to
             `--surface-hover`, which is `#eaeaed` in the light theme — so
-            `bg-[var(--accent)] text-white` painted white text on near-white at
+            `bg-[var(--accent)] text-[var(--accent-fill-label)]` painted white text on near-white at
             roughly 1.2:1. The button was effectively invisible in light mode
             until the visual capture at /review/harness/editor-queue showed it.
             `--color-primary` is the token every other primary action in this
             app resolves to (`.btn-primary`, app/globals.css), so this now
             matches that surface as well.
 
-            The foreground is `--color-primary-foreground`, NOT `text-white`:
+            The foreground is `--color-primary-foreground`, NOT `text-[var(--accent-fill-label)]`:
             the brand primary is user-themeable, so a hardcoded white can go
             unreadable the moment a light brand colour is chosen. That pairing
             rule has its own guard — lib/__tests__/themed-text-contrast.guard
@@ -210,7 +210,7 @@ function PoolRowCard({
       </div>
 
       {row.revisionNote && (
-        <div className="rounded-lg border border-amber-500/30 bg-[var(--color-warning)]/10 px-3 py-2 text-xs text-amber-700 dark:text-amber-300">
+        <div className="rounded-lg border border-[color-mix(in_srgb,var(--color-warning)_30%,transparent)] bg-[var(--color-warning)]/10 px-3 py-2 text-xs text-[var(--color-warning)]">
           <span className="font-semibold">Changes requested:</span> {row.revisionNote}
         </div>
       )}

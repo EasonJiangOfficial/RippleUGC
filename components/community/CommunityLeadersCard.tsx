@@ -249,7 +249,7 @@ export function CommunityLeadersCard() {
     <div className="space-y-6">
     <GlassCard>
       <div className="mb-6 flex items-center gap-3 border-b border-themed pb-4">
-        <UserCog className="h-5 w-5 text-blue-500 dark:text-blue-400" />
+        <UserCog className="h-5 w-5 text-[var(--link)]" />
         <div>
           <h2 className="text-base font-semibold text-themed">
             Leadership team
@@ -298,17 +298,17 @@ export function CommunityLeadersCard() {
         </form>
       )}
       {inviteError && (
-        <p className="mb-3 text-sm text-red-500 dark:text-red-400">
+        <p className="mb-3 text-sm text-[var(--color-danger)] dark:text-[var(--color-danger)]">
           {inviteError}
         </p>
       )}
       {inviteSuccess && (
-        <p className="mb-3 text-sm text-emerald-600 dark:text-emerald-400">
+        <p className="mb-3 text-sm text-[var(--color-success)]">
           {inviteSuccess}
         </p>
       )}
       {inviteWarning && (
-        <p className="mb-3 text-sm text-amber-600 dark:text-amber-400">
+        <p className="mb-3 text-sm text-[var(--color-warning)]">
           {inviteWarning}
         </p>
       )}
@@ -332,7 +332,7 @@ export function CommunityLeadersCard() {
                   className="h-10 w-10 rounded-full object-cover"
                 />
               ) : (
-                <div className="flex h-10 w-10 items-center justify-center rounded-full border border-themed bg-blue-600/15 text-sm font-medium text-themed">
+                <div className="flex h-10 w-10 items-center justify-center rounded-full border border-themed bg-[var(--accent-fill)]/15 text-sm font-medium text-themed">
                   {(member.name ?? member.email)[0]?.toUpperCase()}
                 </div>
               )}
@@ -372,8 +372,8 @@ export function CommunityLeadersCard() {
               <span
                 className={`rounded-full px-2.5 py-1 text-xs font-semibold ${
                   member.role === "OWNER"
-                    ? "bg-amber-500/10 text-amber-600 dark:text-amber-400"
-                    : "bg-blue-500/10 text-blue-600 dark:text-blue-400"
+                    ? "bg-[color-mix(in_srgb,var(--color-warning)_10%,transparent)] text-[var(--color-warning)]"
+                    : "bg-[color-mix(in_srgb,var(--link)_10%,transparent)] text-[var(--link)]"
                 }`}
               >
                 {member.role}
@@ -414,7 +414,7 @@ export function CommunityLeadersCard() {
                   <button
                     onClick={() => handleRemove(member.id)}
                     disabled={removingId === member.id}
-                    className="rounded-lg p-1.5 text-red-500 transition-colors hover:bg-red-500/10 disabled:opacity-50 dark:text-red-400"
+                    className="rounded-lg p-1.5 text-[var(--color-danger)] transition-colors hover:bg-[color-mix(in_srgb,var(--color-danger)_10%,transparent)] disabled:opacity-50 dark:text-[var(--color-danger)]"
                     title="Remove member"
                     aria-label="Remove member"
                   >

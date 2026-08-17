@@ -586,8 +586,8 @@ function CreatorRow({
           disabled={busy}
           className={`shrink-0 flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-semibold transition-colors disabled:opacity-50 ${
             emptyCardWarning
-              ? "border-amber-500/40 bg-amber-500/10 text-amber-300 hover:bg-amber-500/20"
-              : "border-emerald-500/40 bg-emerald-500/10 text-emerald-300 hover:bg-emerald-500/20"
+              ? "border-[color-mix(in_srgb,var(--color-warning)_40%,transparent)] bg-[color-mix(in_srgb,var(--color-warning)_10%,transparent)] text-amber-300 hover:bg-[color-mix(in_srgb,var(--color-warning)_20%,transparent)]"
+              : "border-emerald-500/40 bg-[color-mix(in_srgb,var(--color-success)_10%,transparent)] text-[var(--color-success)] hover:bg-[color-mix(in_srgb,var(--color-success)_20%,transparent)]"
           }`}
           title={
             emptyCardWarning
@@ -608,7 +608,7 @@ function CreatorRow({
         type="button"
         onClick={() => onRefresh(creator.id)}
         disabled={busy || !refreshable}
-        className="shrink-0 rounded p-1 text-themed-muted transition-colors hover:bg-[var(--surface-secondary)] hover:text-blue-400 disabled:opacity-50"
+        className="shrink-0 rounded p-1 text-themed-muted transition-colors hover:bg-[var(--surface-secondary)] hover:text-[var(--link)] disabled:opacity-50"
         title={
           refreshable
             ? `Refresh @${creator.username}`
@@ -627,7 +627,7 @@ function CreatorRow({
         type="button"
         onClick={() => onDelete(creator)}
         disabled={busy}
-        className="shrink-0 rounded p-1 text-themed-muted transition-colors hover:bg-[var(--surface-secondary)] hover:text-red-400 disabled:opacity-50"
+        className="shrink-0 rounded p-1 text-themed-muted transition-colors hover:bg-[var(--surface-secondary)] hover:text-[var(--color-danger)] disabled:opacity-50"
         title={`Delete @${creator.username}`}
         aria-label={`Delete @${creator.username}`}
       >

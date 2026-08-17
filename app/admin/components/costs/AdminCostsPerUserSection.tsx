@@ -203,7 +203,7 @@ export default function AdminCostsPerUserSection() {
       )}
 
       {showPartialCoverageNotice && (
-        <div className="flex items-start gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-600 dark:text-amber-400">
+        <div className="flex items-start gap-2 rounded-lg border border-[color-mix(in_srgb,var(--color-warning)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-warning)_10%,transparent)] px-3 py-2 text-xs text-[var(--color-warning)]">
           <AlertCircle className="w-3.5 h-3.5 mt-0.5 shrink-0" />
           <span>
             Selected month is before metering coverage started — API usage figures below are
@@ -220,12 +220,12 @@ export default function AdminCostsPerUserSection() {
 
       {error && (
         <div className="text-center py-8">
-          <AlertCircle className="w-6 h-6 text-red-400 mx-auto mb-2" />
-          <p className="text-sm text-red-400">{error}</p>
+          <AlertCircle className="w-6 h-6 text-[var(--color-danger)] mx-auto mb-2" />
+          <p className="text-sm text-[var(--color-danger)]">{error}</p>
           <button
             type="button"
             onClick={() => fetchPage(month, page)}
-            className="mt-2 text-xs text-blue-400 hover:text-blue-300"
+            className="mt-2 text-xs text-[var(--link)] hover:text-[var(--loud-link)]"
           >
             Retry
           </button>
@@ -298,7 +298,7 @@ export default function AdminCostsPerUserSection() {
                     </td>
                     <td
                       className={`px-3 py-2 text-right tabular-nums whitespace-nowrap ${
-                        row.marginCents >= 0 ? "text-emerald-500" : "text-red-400"
+                        row.marginCents >= 0 ? "text-[var(--color-success)]" : "text-[var(--color-danger)]"
                       }`}
                     >
                       {formatCents(row.marginCents)}

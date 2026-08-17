@@ -31,9 +31,9 @@ const fmt = (iso: string) =>
 const toDateInput = (iso: string | null) => (iso ? iso.slice(0, 10) : "");
 
 function StatusIcon({ status, completed }: { status: Status; completed: boolean }) {
-  if (completed) return <CheckCircle2 className="h-4 w-4 text-emerald-500" />;
-  if (status === "overdue") return <AlertCircle className="h-4 w-4 text-red-500" />;
-  if (status === "due") return <Circle className="h-4 w-4 text-amber-500" />;
+  if (completed) return <CheckCircle2 className="h-4 w-4 text-[var(--color-success)]" />;
+  if (status === "overdue") return <AlertCircle className="h-4 w-4 text-[var(--color-danger)]" />;
+  if (status === "due") return <Circle className="h-4 w-4 text-[var(--color-warning)]" />;
   return <Circle className="h-4 w-4 text-themed-dim" />;
 }
 
@@ -169,10 +169,10 @@ export function CreatorTodoEditor({
                   <p className="mt-0.5 text-xs text-themed-dim">
                     {t.startDate ? `${fmt(t.startDate)} – ${fmt(t.dueDate)}` : `Due ${fmt(t.dueDate)}`}
                     {t.status === "overdue" && !t.completedAt && (
-                      <span className="ml-1 font-medium text-red-500">· overdue</span>
+                      <span className="ml-1 font-medium text-[var(--color-danger)]">· overdue</span>
                     )}
                     {t.completedAt && (
-                      <span className="ml-1 text-emerald-500">· done {fmt(t.completedAt)}</span>
+                      <span className="ml-1 text-[var(--color-success)]">· done {fmt(t.completedAt)}</span>
                     )}
                   </p>
                 </div>
@@ -186,7 +186,7 @@ export function CreatorTodoEditor({
                   </button>
                   <button
                     onClick={() => void remove(t.id)}
-                    className="rounded-md p-1.5 text-themed-dim transition hover:text-red-500"
+                    className="rounded-md p-1.5 text-themed-dim transition hover:text-[var(--color-danger)]"
                     aria-label="Delete to-do"
                   >
                     <Trash2 className="h-3.5 w-3.5" />

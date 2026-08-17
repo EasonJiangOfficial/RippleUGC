@@ -45,8 +45,8 @@ function ProgressRail({ current }: { readonly current: number }) {
               layout
               className={cn(
                 "h-2.5 rounded-full transition-colors duration-300",
-                done && "w-2.5 bg-blue-500",
-                active && "w-7 bg-blue-500",
+                done && "w-2.5 bg-[var(--accent-fill)]",
+                active && "w-7 bg-[var(--accent-fill)]",
                 !done && !active && "w-2.5 bg-black/15 dark:bg-white/20",
               )}
             />
@@ -54,7 +54,7 @@ function ProgressRail({ current }: { readonly current: number }) {
               <div
                 className={cn(
                   "h-0.5 w-3 sm:w-5 rounded-full transition-colors duration-300",
-                  done ? "bg-blue-500/60" : "bg-black/10 dark:bg-white/10",
+                  done ? "bg-[var(--accent-fill)]/60" : "bg-black/10 dark:bg-black/10 dark:bg-white/10",
                 )}
               />
             )}
@@ -79,7 +79,7 @@ export function WizardShell({ step, children, onSkip, skipping }: WizardShellPro
   return (
     <div className="min-h-screen bg-gray-50 dark:bg-[var(--background)] flex flex-col">
       {/* Top bar */}
-      <div className="sticky top-0 z-40 border-b border-themed bg-gray-50/80 dark:bg-[var(--background)]/80 backdrop-blur-md">
+      <div className="sticky top-0 z-40 border-b border-themed bg-[color-mix(in_srgb,var(--background)_80%,transparent)] backdrop-blur-md">
         <div className="mx-auto max-w-3xl px-4 sm:px-6 py-4 flex items-center justify-between gap-4">
           <span className="text-sm font-semibold text-themed hidden sm:inline">
             Set up your first campaign
@@ -115,7 +115,7 @@ export function WizardShell({ step, children, onSkip, skipping }: WizardShellPro
         disabled={skipping}
         className={cn(
           "fixed bottom-6 right-6 z-50 flex items-center gap-2 px-4 py-2.5 rounded-full text-sm font-medium transition-all",
-          "bg-black/40 dark:bg-white/10 backdrop-blur-md text-white/80 hover:text-white hover:bg-black/60 dark:hover:bg-white/20",
+          "bg-black/40 dark:bg-black/10 dark:bg-white/10 backdrop-blur-md text-[var(--accent-fill-label)]/80 hover:text-[var(--accent-fill-label)] hover:bg-black/60 dark:hover:bg-white/20",
           "border border-white/10 shadow-lg",
           skipping && "opacity-50 cursor-not-allowed",
         )}
@@ -138,7 +138,7 @@ export interface StepHeadingProps {
 export function StepHeading({ icon: Icon, kicker, title, sub }: StepHeadingProps) {
   return (
     <motion.div variants={stepItemVariants} className="mb-8">
-      <div className="flex items-center gap-2 text-blue-500 dark:text-blue-400">
+      <div className="flex items-center gap-2 text-[var(--link)]">
         <Icon className="h-4 w-4" />
         <span className="text-xs font-semibold uppercase tracking-wider">{kicker}</span>
       </div>
@@ -200,7 +200,7 @@ export function StepActions({
 export function StepError({ message }: { readonly message: string | null }) {
   if (!message) return null;
   return (
-    <p className="mt-4 text-sm text-red-500 dark:text-red-400" role="alert">
+    <p className="mt-4 text-sm text-[var(--color-danger)] dark:text-[var(--color-danger)]" role="alert">
       {message}
     </p>
   );

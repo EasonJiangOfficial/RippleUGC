@@ -298,7 +298,7 @@ export const WorkspaceSidebarContent = ({
                     ? "justify-center px-2 py-2"
                     : "gap-x-2.5 px-2.5 py-1.5",
                   isActive
-                    ? "text-blue-700 dark:text-blue-300"
+                    ? "text-[var(--link)]"
                     : "text-themed-muted hover:bg-[var(--surface-hover)] hover:text-themed",
                 )}
               >
@@ -308,13 +308,13 @@ export const WorkspaceSidebarContent = ({
                         active-item treatment (blue scale, item 3/4). */}
                     <motion.div
                       layoutId="workspace-active"
-                      className="absolute inset-0 rounded-lg bg-blue-500/10"
+                      className="absolute inset-0 rounded-lg bg-[color-mix(in_srgb,var(--link)_10%,transparent)]"
                       transition={{ type: "spring", stiffness: 350, damping: 30 }}
                     />
                     {!collapsed && (
                       <motion.div
                         layoutId="workspace-active-bar"
-                        className="absolute -left-4 inset-y-1.5 w-[3px] rounded-r-full bg-blue-600 dark:bg-blue-400"
+                        className="absolute -left-4 inset-y-1.5 w-[3px] rounded-r-full bg-[var(--accent-fill)] dark:bg-blue-400"
                         transition={{ type: "spring", stiffness: 350, damping: 30 }}
                       />
                     )}
@@ -325,7 +325,7 @@ export const WorkspaceSidebarContent = ({
                   className={cn(
                     "relative z-10 h-[18px] w-[18px] shrink-0 transition-colors",
                     isActive
-                      ? "text-blue-600 dark:text-blue-400"
+                      ? "text-[var(--link)]"
                       : "text-themed-dim group-hover:text-themed-muted",
                   )}
                   aria-hidden="true"
@@ -439,7 +439,7 @@ export const WorkspaceSidebarContent = ({
               <div className="my-1 border-t border-themed" />
               <button
                 onClick={() => signOut({ callbackUrl: "/login" })}
-                className="flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-sm text-red-500 dark:text-red-300/80 hover:bg-red-500/10 hover:text-red-600 dark:hover:text-red-300 transition-colors"
+                className="flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-sm text-[var(--color-danger)] dark:text-red-300/80 hover:bg-[color-mix(in_srgb,var(--color-danger)_10%,transparent)] hover:text-[var(--color-danger)] dark:hover:text-[var(--color-danger)] transition-colors"
               >
                 <LogOut className="h-4 w-4" />
                 Sign out
@@ -467,7 +467,7 @@ export const WorkspaceSidebarContent = ({
                   className="h-6 w-6 shrink-0 rounded-md object-cover border border-themed"
                 />
               ) : (
-                <div className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-blue-600/15 border border-themed text-[10px] font-bold text-themed">
+                <div className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-[var(--accent-fill)]/15 border border-themed text-[10px] font-bold text-themed">
                   {initials}
                 </div>
               )}

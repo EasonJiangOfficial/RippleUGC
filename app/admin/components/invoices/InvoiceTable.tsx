@@ -17,10 +17,10 @@ interface InvoiceTableProps {
 
 const STATUS_STYLE: Record<InvoiceStatus, string> = {
   DRAFT: "bg-slate-500/20 text-slate-300",
-  ISSUING: "bg-amber-500/20 text-amber-400",
-  ISSUED: "bg-blue-500/20 text-blue-400",
-  PAID: "bg-emerald-500/20 text-emerald-400",
-  VOID: "bg-red-500/20 text-red-400",
+  ISSUING: "bg-[color-mix(in_srgb,var(--color-warning)_20%,transparent)] text-[var(--color-warning)]",
+  ISSUED: "bg-[color-mix(in_srgb,var(--link)_20%,transparent)] text-[var(--link)]",
+  PAID: "bg-[color-mix(in_srgb,var(--color-success)_20%,transparent)] text-[var(--color-success)]",
+  VOID: "bg-[color-mix(in_srgb,var(--color-danger)_20%,transparent)] text-[var(--color-danger)]",
 };
 
 // ISSUING is a transient in-flight state; show a friendlier label than the raw enum.
@@ -92,7 +92,7 @@ export default function InvoiceTable({
                       title={invoice.status === "ISSUING" ? "Issuing…" : "Download PDF"}
                       onClick={() => onDownload(invoice)}
                       disabled={invoice.status === "VOID" || invoice.status === "ISSUING" || busy}
-                      className="p-1.5 rounded-lg hover:bg-blue-500/20 text-blue-400 transition-colors disabled:opacity-30"
+                      className="p-1.5 rounded-lg hover:bg-[var(--color-primary-hover)]/20 text-[var(--link)] transition-colors disabled:opacity-30"
                     >
                       <Download className="w-3.5 h-3.5" />
                     </button>
@@ -101,7 +101,7 @@ export default function InvoiceTable({
                         title="Edit"
                         onClick={() => onEdit(invoice)}
                         disabled={busy}
-                        className="p-1.5 rounded-lg hover:bg-blue-500/20 text-blue-400 transition-colors disabled:opacity-30"
+                        className="p-1.5 rounded-lg hover:bg-[var(--color-primary-hover)]/20 text-[var(--link)] transition-colors disabled:opacity-30"
                       >
                         <FileEdit className="w-3.5 h-3.5" />
                       </button>
@@ -111,7 +111,7 @@ export default function InvoiceTable({
                         title="Issue"
                         onClick={() => onIssue(invoice)}
                         disabled={busy}
-                        className="p-1.5 rounded-lg hover:bg-emerald-500/20 text-emerald-400 transition-colors disabled:opacity-30"
+                        className="p-1.5 rounded-lg hover:bg-[color-mix(in_srgb,var(--color-success)_20%,transparent)] text-[var(--color-success)] transition-colors disabled:opacity-30"
                       >
                         <Send className="w-3.5 h-3.5" />
                       </button>
@@ -121,7 +121,7 @@ export default function InvoiceTable({
                         title="Mark paid"
                         onClick={() => onMarkPaid(invoice)}
                         disabled={busy}
-                        className="p-1.5 rounded-lg hover:bg-emerald-500/20 text-emerald-400 transition-colors disabled:opacity-30"
+                        className="p-1.5 rounded-lg hover:bg-[color-mix(in_srgb,var(--color-success)_20%,transparent)] text-[var(--color-success)] transition-colors disabled:opacity-30"
                       >
                         <CheckCircle2 className="w-3.5 h-3.5" />
                       </button>
@@ -133,7 +133,7 @@ export default function InvoiceTable({
                         title={invoice.status === "ISSUING" ? "Void stuck issuance" : "Void"}
                         onClick={() => onVoid(invoice)}
                         disabled={busy}
-                        className="p-1.5 rounded-lg hover:bg-red-500/20 text-red-400 transition-colors disabled:opacity-30"
+                        className="p-1.5 rounded-lg hover:bg-[color-mix(in_srgb,var(--color-danger)_20%,transparent)] text-[var(--color-danger)] transition-colors disabled:opacity-30"
                       >
                         <Ban className="w-3.5 h-3.5" />
                       </button>
@@ -143,7 +143,7 @@ export default function InvoiceTable({
                         title="Delete"
                         onClick={() => onDelete(invoice)}
                         disabled={busy}
-                        className="p-1.5 rounded-lg hover:bg-red-500/20 text-red-400 transition-colors disabled:opacity-30"
+                        className="p-1.5 rounded-lg hover:bg-[color-mix(in_srgb,var(--color-danger)_20%,transparent)] text-[var(--color-danger)] transition-colors disabled:opacity-30"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
                       </button>

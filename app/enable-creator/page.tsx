@@ -159,8 +159,8 @@ export default function EnableCreatorPage() {
   return (
     <AuthShell>
       <div className="mb-5 text-center">
-        <div className="mb-3 inline-flex h-10 w-10 items-center justify-center rounded-xl border border-blue-500/20 bg-blue-500/10">
-          <Clapperboard size={20} className="text-blue-400" />
+        <div className="mb-3 inline-flex h-10 w-10 items-center justify-center rounded-xl border border-[color-mix(in_srgb,var(--link)_20%,transparent)] bg-[color-mix(in_srgb,var(--link)_10%,transparent)]">
+          <Clapperboard size={20} className="text-[var(--link)]" />
         </div>
         <h1 className="text-2xl font-bold tracking-tight text-themed">
           {denied
@@ -175,7 +175,7 @@ export default function EnableCreatorPage() {
         {error && !denied && (
           <div
             role="alert"
-            className="mb-4 flex items-center gap-2 rounded-xl border border-red-500/20 bg-red-500/10 p-2.5 text-sm text-red-400"
+            className="mb-4 flex items-center gap-2 rounded-xl border border-[color-mix(in_srgb,var(--color-danger)_20%,transparent)] bg-[color-mix(in_srgb,var(--color-danger)_10%,transparent)] p-2.5 text-sm text-[var(--color-danger)]"
           >
             <AlertCircle size={16} />
             <p>{error}</p>
@@ -186,7 +186,7 @@ export default function EnableCreatorPage() {
           <div className="space-y-4" data-testid="enable-creator-denied">
             <div
               role="alert"
-              className="flex items-start gap-2 rounded-xl border border-amber-500/20 bg-amber-500/10 p-2.5 text-sm text-amber-500 dark:text-amber-400"
+              className="flex items-start gap-2 rounded-xl border border-amber-500/20 bg-[color-mix(in_srgb,var(--color-warning)_10%,transparent)] p-2.5 text-sm text-[var(--color-warning)]"
             >
               <AlertCircle size={16} className="mt-0.5 shrink-0" />
               <p>
@@ -196,7 +196,7 @@ export default function EnableCreatorPage() {
             </div>
             <Link
               href="/"
-              className="inline-flex h-11 w-full items-center justify-center rounded-xl bg-blue-600 text-sm font-semibold text-white transition-colors hover:bg-blue-500"
+              className="inline-flex h-11 w-full items-center justify-center rounded-xl bg-[var(--accent-fill)] text-sm font-semibold text-[var(--danger-fill-label)] transition-colors hover:bg-[var(--color-primary-hover)]"
             >
               Back to your workspace
             </Link>
@@ -226,12 +226,12 @@ export default function EnableCreatorPage() {
         {view === "already-enabled" && (
           <div className="space-y-4">
             <div className="flex items-center gap-2 text-sm text-themed">
-              <CheckCircle2 size={18} className="text-green-500" />
+              <CheckCircle2 size={18} className="text-[var(--color-success)]" />
               <p>Your creator account is already enabled.</p>
             </div>
             <Link
               href={CREATOR_WORKSPACE_HOME}
-              className="inline-flex h-11 w-full items-center justify-center rounded-xl bg-blue-600 text-sm font-semibold text-white transition-colors hover:bg-blue-500"
+              className="inline-flex h-11 w-full items-center justify-center rounded-xl bg-[var(--accent-fill)] text-sm font-semibold text-[var(--danger-fill-label)] transition-colors hover:bg-[var(--color-primary-hover)]"
             >
               Go to creator dashboard
             </Link>
@@ -241,12 +241,12 @@ export default function EnableCreatorPage() {
         {view === "already-creator" && (
           <div className="space-y-4">
             <div className="flex items-center gap-2 text-sm text-themed">
-              <CheckCircle2 size={18} className="text-green-500" />
+              <CheckCircle2 size={18} className="text-[var(--color-success)]" />
               <p>You already have a creator account with this login.</p>
             </div>
             <Link
               href={CREATOR_WORKSPACE_HOME}
-              className="inline-flex h-11 w-full items-center justify-center rounded-xl bg-blue-600 text-sm font-semibold text-white transition-colors hover:bg-blue-500"
+              className="inline-flex h-11 w-full items-center justify-center rounded-xl bg-[var(--accent-fill)] text-sm font-semibold text-[var(--danger-fill-label)] transition-colors hover:bg-[var(--color-primary-hover)]"
             >
               Go to your dashboard
             </Link>
@@ -261,7 +261,7 @@ export default function EnableCreatorPage() {
             </p>
             <Link
               href="/admin"
-              className="inline-flex h-11 w-full items-center justify-center rounded-xl bg-blue-600 text-sm font-semibold text-white transition-colors hover:bg-blue-500"
+              className="inline-flex h-11 w-full items-center justify-center rounded-xl bg-[var(--accent-fill)] text-sm font-semibold text-[var(--danger-fill-label)] transition-colors hover:bg-[var(--color-primary-hover)]"
             >
               Go to admin console
             </Link>
@@ -276,7 +276,7 @@ export default function EnableCreatorPage() {
             </p>
             <Link
               href="/va"
-              className="inline-flex h-11 w-full items-center justify-center rounded-xl bg-blue-600 text-sm font-semibold text-white transition-colors hover:bg-blue-500"
+              className="inline-flex h-11 w-full items-center justify-center rounded-xl bg-[var(--accent-fill)] text-sm font-semibold text-[var(--danger-fill-label)] transition-colors hover:bg-[var(--color-primary-hover)]"
             >
               Go to your workspace
             </Link>

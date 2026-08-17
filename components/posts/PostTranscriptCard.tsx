@@ -102,7 +102,7 @@ export function PostTranscriptCard({
     <Card className="p-5">
       <div className="flex items-center justify-between gap-3 mb-1">
         <div className="flex items-center gap-2">
-          <Captions className="w-4 h-4 text-blue-500" />
+          <Captions className="w-4 h-4 text-[var(--link)]" />
           <h3 className="text-sm font-semibold text-themed">Transcript</h3>
         </div>
         {transcript ? (
@@ -118,7 +118,7 @@ export function PostTranscriptCard({
               <button
                 onClick={() => handleTranscribe(true)}
                 disabled={isTranscribing}
-                className="flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium text-blue-500 hover:text-blue-400 bg-blue-500/10 border border-blue-500/20 rounded-lg transition-colors disabled:opacity-50"
+                className="flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium text-[var(--link)] hover:text-[var(--link)] bg-[color-mix(in_srgb,var(--link)_10%,transparent)] border border-[color-mix(in_srgb,var(--link)_20%,transparent)] rounded-lg transition-colors disabled:opacity-50"
               >
                 {isTranscribing ? (
                   <RippleLoader variant="inline" hideLabel color="current" label="Transcribing" size={12} />
@@ -143,9 +143,9 @@ export function PostTranscriptCard({
       </div>
 
       {errorMessage && (
-        <div className="flex items-start gap-2 mt-3 p-2.5 rounded-lg bg-amber-500/10 border border-amber-500/20">
-          <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
-          <p className="text-xs text-amber-400 leading-relaxed">{errorMessage}</p>
+        <div className="flex items-start gap-2 mt-3 p-2.5 rounded-lg bg-[color-mix(in_srgb,var(--color-warning)_10%,transparent)] border border-amber-500/20">
+          <AlertTriangle className="w-4 h-4 text-[var(--color-warning)] shrink-0 mt-0.5" />
+          <p className="text-xs text-[var(--color-warning)] leading-relaxed">{errorMessage}</p>
         </div>
       )}
 

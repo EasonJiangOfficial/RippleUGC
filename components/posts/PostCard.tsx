@@ -144,12 +144,12 @@ export function PostCard({
     >
       {/* Video thumbnail */}
       {video?.id ? (
-        <div className="shrink-0 w-16 h-28 rounded-lg overflow-hidden bg-black/10 dark:bg-white/5">
+        <div className="shrink-0 w-16 h-28 rounded-lg overflow-hidden bg-black/10 dark:bg-black/5 dark:bg-white/5">
           <VideoThumbnail videoId={video.id} preloadedUrl={video.thumbnailUrl ?? undefined} />
         </div>
       ) : (
         <div className="shrink-0 w-16 h-28 rounded-lg surface-secondary border border-themed flex items-center justify-center">
-          <VideoIcon className="w-5 h-5 text-blue-500/70" />
+          <VideoIcon className="w-5 h-5 text-[var(--link)]/70" />
         </div>
       )}
 
@@ -213,7 +213,7 @@ export function PostCard({
               (an empty icon+blank row read as broken; owner report). */}
           {video?.filename && (
             <div className="flex items-center gap-1.5 text-xs text-themed-dim">
-              <VideoIcon className="w-3.5 h-3.5 text-blue-500/70" />
+              <VideoIcon className="w-3.5 h-3.5 text-[var(--link)]/70" />
               <span className="truncate max-w-[140px]">{video.filename}</span>
               <VideoLinks filename={video.filename} targets={targets} />
             </div>
@@ -247,7 +247,7 @@ export function PostCard({
           {/* Platform badges */}
           {igTarget && (
             <div className="flex items-center gap-1 text-xs text-themed-muted">
-              <InstagramIcon className="w-3.5 h-3.5 text-blue-400" />
+              <InstagramIcon className="w-3.5 h-3.5 text-[var(--link)]" />
               <span>@{igTarget.connectedAccount.username}</span>
               {igTarget.viewCount != null && (
                 <span className="text-themed-dim ml-1 flex items-center gap-0.5">
@@ -269,7 +269,7 @@ export function PostCard({
           )}
           {ytTarget && (
             <div className="flex items-center gap-1 text-xs text-themed-muted">
-              <Youtube className="w-3.5 h-3.5 text-red-500" />
+              <Youtube className="w-3.5 h-3.5 text-[var(--color-danger)]" />
               {status === "PUBLISHED" && ytTarget.platformPostId ? (
                 <a
                   href={`https://youtu.be/${ytTarget.platformPostId}`}
@@ -304,7 +304,7 @@ export function PostCard({
 
           {/* Total views */}
           {totalViews > 0 && (
-            <div className="flex items-center gap-1 text-xs text-emerald-400/80 ml-auto">
+            <div className="flex items-center gap-1 text-xs text-[var(--color-success)]/80 ml-auto">
               <TrendingUp className="w-3.5 h-3.5" />
               <span>{fmtViews(totalViews)} total views</span>
             </div>
@@ -312,7 +312,7 @@ export function PostCard({
 
           {/* Published tick */}
           {status === "PUBLISHED" && totalViews === 0 && (
-            <div className="flex items-center gap-1 text-xs text-emerald-400/60 ml-auto">
+            <div className="flex items-center gap-1 text-xs text-[var(--color-success)]/60 ml-auto">
               <CheckCircle2 className="w-3.5 h-3.5" />
               <span>Published</span>
             </div>

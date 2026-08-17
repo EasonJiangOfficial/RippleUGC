@@ -189,9 +189,9 @@ function CampaignCard({
             transition={{ duration: 0.15 }}
             onClick={(e) => { e.stopPropagation(); onDeleteRequest(campaign); }}
             aria-label="Delete campaign"
-            className="absolute -top-2 -right-2 z-50 w-7 h-7 rounded-full bg-red-500 hover:bg-red-400 border-2 border-white dark:border-[var(--background)] flex items-center justify-center shadow-lg transition-colors"
+            className="absolute -top-2 -right-2 z-50 w-7 h-7 rounded-full bg-[var(--danger-fill)] hover:bg-red-400 border-2 border-white dark:border-[var(--background)] flex items-center justify-center shadow-lg transition-colors"
           >
-            <X className="w-3.5 h-3.5 text-white" />
+            <X className="w-3.5 h-3.5 text-[var(--accent-fill-label)]" />
           </motion.button>
         )}
       </AnimatePresence>
@@ -226,7 +226,7 @@ function CampaignCard({
             <div className="flex items-center gap-2 flex-wrap">
               <h3 className="text-lg font-bold text-themed">{campaign.name}</h3>
               {campaign.isSponsored && (
-                <span className="shrink-0 px-2 py-0.5 rounded-full text-[10px] font-semibold uppercase tracking-wide bg-blue-500/15 text-blue-500 border border-blue-500/25">
+                <span className="shrink-0 px-2 py-0.5 rounded-full text-[10px] font-semibold uppercase tracking-wide bg-[color-mix(in_srgb,var(--link)_15%,transparent)] text-[var(--link)] border border-blue-500/25">
                   Sponsored
                 </span>
               )}
@@ -259,7 +259,7 @@ function CampaignCard({
 
         <div className="flex-1 space-y-3">
           <div className="flex items-center gap-2 text-sm text-themed-muted">
-            <CalendarClock className="w-4 h-4 text-blue-400" />
+            <CalendarClock className="w-4 h-4 text-[var(--link)]" />
             <span>{campaign._count?.scheduledPosts ?? 0} scheduled posts</span>
           </div>
 
@@ -278,9 +278,9 @@ function CampaignCard({
                     {platform === "INSTAGRAM" ? (
                       <Instagram className="w-3 h-3 text-[var(--color-instagram)]" />
                     ) : platform === "YOUTUBE" ? (
-                      <YouTubeIcon className="w-3 h-3 text-red-500" />
+                      <YouTubeIcon className="w-3 h-3 text-[var(--color-danger)]" />
                     ) : platform === "FACEBOOK" ? (
-                      <FacebookIcon className="w-3 h-3 text-blue-500" />
+                      <FacebookIcon className="w-3 h-3 text-[var(--link)]" />
                     ) : (
                       <TikTokIcon className="w-3 h-3 text-themed" />
                     )}
@@ -605,14 +605,14 @@ export function CampaignsPageContent({
 
       {/* Campaign count */}
       <div className="flex items-center gap-2 text-xs text-themed-muted">
-        <span className={`font-medium ${atCampaignLimit ? "text-red-500" : ""}`}>
+        <span className={`font-medium ${atCampaignLimit ? "text-[var(--color-danger)]" : ""}`}>
           {campaigns.length}/{campaignLimit ?? "∞"} campaigns used
         </span>
         {campaignsRemaining === 1 && (
-          <span className="text-amber-500">(1 remaining)</span>
+          <span className="text-[var(--color-warning)]">(1 remaining)</span>
         )}
         {atCampaignLimit && (
-          <span className="text-red-500">(limit reached)</span>
+          <span className="text-[var(--color-danger)]">(limit reached)</span>
         )}
       </div>
 
@@ -629,7 +629,7 @@ export function CampaignsPageContent({
               <p className="text-sm mt-1">Create one to organize your posts and accounts.</p>
               <button
                 onClick={() => setShowCreate(true)}
-                className="inline-block mt-4 text-blue-500 hover:text-blue-400 transition-colors"
+                className="inline-block mt-4 text-[var(--link)] hover:text-[var(--link)] transition-colors"
               >
                 Create your first campaign →
               </button>
@@ -694,8 +694,8 @@ export function CampaignsPageContent({
             >
               <Card className="p-6">
                 <div className="flex flex-col items-center text-center gap-4">
-                  <div className="w-12 h-12 rounded-full bg-red-500/10 border border-red-500/20 flex items-center justify-center">
-                    <TriangleAlert className="w-6 h-6 text-red-600 dark:text-red-400" />
+                  <div className="w-12 h-12 rounded-full bg-[color-mix(in_srgb,var(--color-danger)_10%,transparent)] border border-[color-mix(in_srgb,var(--color-danger)_20%,transparent)] flex items-center justify-center">
+                    <TriangleAlert className="w-6 h-6 text-[var(--color-danger)]" />
                   </div>
                   <div>
                     <h2 className="text-lg font-bold text-themed">Delete Campaign?</h2>
@@ -703,10 +703,10 @@ export function CampaignsPageContent({
                       <span className="font-semibold text-themed">&ldquo;{campaignToDelete.name}&rdquo;</span> will be permanently deleted.
                     </p>
                     {campaignToDelete.connectedAccounts.length > 0 && (
-                      <div className="mt-3 p-3 bg-amber-500/10 border border-amber-500/30 rounded-xl text-left">
-                        <p className="text-xs text-amber-700 dark:text-amber-300 font-medium mb-1">Connected accounts will be unlinked:</p>
+                      <div className="mt-3 p-3 bg-[color-mix(in_srgb,var(--color-warning)_10%,transparent)] border border-[color-mix(in_srgb,var(--color-warning)_30%,transparent)] rounded-xl text-left">
+                        <p className="text-xs text-[var(--color-warning)] font-medium mb-1">Connected accounts will be unlinked:</p>
                         {campaignToDelete.connectedAccounts.map((a) => (
-                          <p key={a.id} className="text-xs text-amber-700/80 dark:text-amber-300/80">• @{a.username} ({a.platform})</p>
+                          <p key={a.id} className="text-xs text-[var(--color-warning)]/80 dark:text-amber-300/80">• @{a.username} ({a.platform})</p>
                         ))}
                       </div>
                     )}
@@ -770,7 +770,7 @@ export function CampaignsPageContent({
                 {/* Join-vs-Create tabs (Phase 2): joining an OPEN campaign
                     needs no invite code — private brand campaigns keep the
                     separate invite-code modal. */}
-                <div className="flex gap-1 p-1 rounded-xl bg-black/5 dark:bg-white/5 mb-6">
+                <div className="flex gap-1 p-1 rounded-xl bg-black/5 dark:bg-black/5 dark:bg-white/5 mb-6">
                   {(
                     [
                       ["join", "Join a campaign"],
@@ -850,7 +850,7 @@ export function CampaignsPageContent({
                               />
                             ) : (
                               <span
-                                className="w-9 h-9 rounded-lg shrink-0 flex items-center justify-center text-sm font-semibold text-white"
+                                className="w-9 h-9 rounded-lg shrink-0 flex items-center justify-center text-sm font-semibold text-[var(--danger-fill-label)]"
                                 style={{ backgroundColor: j.color }}
                               >
                                 {j.name.charAt(0).toUpperCase()}
@@ -862,7 +862,7 @@ export function CampaignsPageContent({
                                   {j.name}
                                 </p>
                                 {j.niche && (
-                                  <span className="shrink-0 px-1.5 py-0.5 rounded-full text-[10px] font-medium uppercase tracking-wide bg-emerald-500/15 text-emerald-500">
+                                  <span className="shrink-0 px-1.5 py-0.5 rounded-full text-[10px] font-medium uppercase tracking-wide bg-[color-mix(in_srgb,var(--color-success)_15%,transparent)] text-[var(--color-success)]">
                                     {j.niche}
                                   </span>
                                 )}
@@ -919,8 +919,8 @@ export function CampaignsPageContent({
                   // wizard (the STANDARD creator campaign-creation flow, owner
                   // feature #70) instead of the old one-shot name+color form.
                   <div className="space-y-5 py-2 text-center">
-                    <div className="mx-auto w-12 h-12 rounded-full bg-blue-500/10 border border-blue-500/20 flex items-center justify-center">
-                      <Plus className="w-6 h-6 text-blue-500" />
+                    <div className="mx-auto w-12 h-12 rounded-full bg-[color-mix(in_srgb,var(--link)_10%,transparent)] border border-[color-mix(in_srgb,var(--link)_20%,transparent)] flex items-center justify-center">
+                      <Plus className="w-6 h-6 text-[var(--link)]" />
                     </div>
                     <div className="space-y-1.5">
                       <p className="text-sm font-medium text-themed">
@@ -1039,7 +1039,7 @@ export function CampaignsPageContent({
                     required
                   />
                   {joinMessage && (
-                    <p className={`text-sm ${joinMessage.includes("Failed") || joinMessage.includes("Invalid") ? "text-red-600 dark:text-red-400" : "text-emerald-600 dark:text-emerald-400"}`}>
+                    <p className={`text-sm ${joinMessage.includes("Failed") || joinMessage.includes("Invalid") ? "text-[var(--color-danger)]" : "text-[var(--color-success)]"}`}>
                       {joinMessage}
                     </p>
                   )}

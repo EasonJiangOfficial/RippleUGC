@@ -173,7 +173,7 @@ export function BrainViz({ activations, size = "panel" }: BrainVizProps) {
 
       {/* caption */}
       <div className="pointer-events-none absolute bottom-3 left-0 right-0 text-center">
-        <p className="text-[10px] font-medium uppercase tracking-[0.2em] text-white/35">
+        <p className="text-[10px] font-medium uppercase tracking-[0.2em] text-[var(--accent-fill-label)]/35">
           {idle ? "Brain-response engine" : "Neural activation map"}
         </p>
       </div>

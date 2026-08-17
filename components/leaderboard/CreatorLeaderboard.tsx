@@ -82,16 +82,16 @@ const DISPLAY_COUNT = 5;
  *  blue (off-palette sky/violet/orange/emerald rank tints collapsed to the
  *  single blue identity accent). */
 const RANK_AVATAR_HUES = [
-  "bg-amber-100 text-amber-700 dark:bg-amber-500/20 dark:text-amber-300",
-  "bg-blue-100 text-blue-700 dark:bg-blue-500/20 dark:text-blue-300",
-  "bg-blue-100 text-blue-700 dark:bg-blue-500/20 dark:text-blue-300",
-  "bg-blue-100 text-blue-700 dark:bg-blue-500/20 dark:text-blue-300",
-  "bg-blue-100 text-blue-700 dark:bg-blue-500/20 dark:text-blue-300",
+  "bg-amber-100 text-[var(--color-warning)] dark:bg-[color-mix(in_srgb,var(--color-warning)_20%,transparent)] dark:text-amber-300",
+  "bg-blue-100 text-[var(--link)] dark:bg-[color-mix(in_srgb,var(--link)_20%,transparent)] dark:text-[var(--loud-link)]",
+  "bg-blue-100 text-[var(--link)] dark:bg-[color-mix(in_srgb,var(--link)_20%,transparent)] dark:text-[var(--loud-link)]",
+  "bg-blue-100 text-[var(--link)] dark:bg-[color-mix(in_srgb,var(--link)_20%,transparent)] dark:text-[var(--loud-link)]",
+  "bg-blue-100 text-[var(--link)] dark:bg-[color-mix(in_srgb,var(--link)_20%,transparent)] dark:text-[var(--loud-link)]",
 ] as const;
 
 /** Rank-chip treatment — gold #1 ("top"), neutral otherwise. */
 function rankChipClass(rank: number): string {
-  if (rank === 1) return "border-amber-400 bg-amber-400 text-white";
+  if (rank === 1) return "border-amber-400 bg-amber-400 text-[var(--accent-fill-label)]";
   return "border-themed bg-[var(--surface)] text-themed-muted";
 }
 
@@ -122,7 +122,7 @@ function LeaderCard({
         <Crown
           data-testid="top5-crown"
           aria-label="1st place"
-          className="mb-1 h-5 w-5 text-amber-500"
+          className="mb-1 h-5 w-5 text-[var(--color-warning)]"
         />
       ) : (
         <span aria-hidden className="mb-1 h-5 w-5" />
@@ -174,7 +174,7 @@ function LeaderCard({
 
       {/* Big metric — the blue identity accent. */}
       <span className="mt-auto flex flex-col items-center pt-2">
-        <span className="text-2xl font-bold leading-tight tabular-nums text-blue-600 dark:text-blue-400">
+        <span className="text-2xl font-bold leading-tight tabular-nums text-[var(--link)]">
           {metric === "earnings"
             ? fmtMoney(entry.totalEarnings ?? 0)
             : metric === "views"
@@ -191,7 +191,7 @@ function LeaderCard({
         {/* Leader-only money line: always visible when the payload carries
             earnings and money is not already the big metric. */}
         {metric !== "earnings" && entry.totalEarnings != null && (
-          <span className="mt-0.5 text-xs font-semibold tabular-nums text-emerald-600 dark:text-emerald-400">
+          <span className="mt-0.5 text-xs font-semibold tabular-nums text-[var(--color-success)]">
             {fmtMoney(entry.totalEarnings)} earned
           </span>
         )}
@@ -331,7 +331,7 @@ export function CreatorLeaderboard({
             {Array.from({ length: DISPLAY_COUNT }).map((_, i) => (
               <div
                 key={i}
-                className="h-48 animate-pulse rounded-2xl bg-black/10 dark:bg-white/10"
+                className="h-48 animate-pulse rounded-2xl bg-black/10 dark:bg-black/10 dark:bg-white/10"
               />
             ))}
           </div>

@@ -457,7 +457,7 @@ export default function RoadmapBuilderPage() {
         </p>
         <Link
           href="/settings"
-          className="mt-5 inline-flex items-center gap-1.5 text-sm font-medium text-blue-600 transition-colors hover:text-blue-500 dark:text-blue-400"
+          className="mt-5 inline-flex items-center gap-1.5 text-sm font-medium text-[var(--link)] transition-colors hover:text-[var(--link)]"
         >
           Go to Settings
         </Link>
@@ -533,7 +533,7 @@ export default function RoadmapBuilderPage() {
             void reload();
           }}
           className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium ${
-            roadmap?.published ? "bg-emerald-500/15 text-emerald-500" : "surface-secondary text-themed-muted"
+            roadmap?.published ? "bg-[color-mix(in_srgb,var(--color-success)_15%,transparent)] text-[var(--color-success)]" : "surface-secondary text-themed-muted"
           }`}
         >
           {roadmap?.published ? <Eye className="h-3.5 w-3.5" /> : <EyeOff className="h-3.5 w-3.5" />}
@@ -658,7 +658,7 @@ export default function RoadmapBuilderPage() {
       </div>
 
       {reorderError && (
-        <div className="mb-4 flex items-center justify-between gap-3 rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-500">
+        <div className="mb-4 flex items-center justify-between gap-3 rounded-lg border border-[color-mix(in_srgb,var(--color-danger)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-danger)_10%,transparent)] px-3 py-2 text-xs text-[var(--color-danger)]">
           <span>{reorderError}</span>
           <button
             onClick={() => setReorderError(null)}
@@ -725,7 +725,7 @@ export default function RoadmapBuilderPage() {
                 </div>
                 <span className="w-10 text-right font-mono text-xs tabular-nums text-themed-muted">{m.pct}%</span>
                 {m.counts.overdue > 0 && (
-                  <span className="text-xs font-medium text-red-500">{m.counts.overdue} overdue</span>
+                  <span className="text-xs font-medium text-[var(--color-danger)]">{m.counts.overdue} overdue</span>
                 )}
               </li>
             ))}
@@ -771,7 +771,7 @@ function LessonPicker({
                 type="button"
                 onClick={() => onChange(selectedIds.filter((id) => id !== l.id))}
                 aria-label={`Remove "${l.title}"`}
-                className="shrink-0 rounded p-1 text-red-400/60 hover:text-red-400"
+                className="shrink-0 rounded p-1 text-[var(--color-danger)]/60 hover:text-[var(--color-danger)]"
               >
                 <X className="h-3.5 w-3.5" />
               </button>
@@ -1193,7 +1193,7 @@ function StepRow({
                 <button
                   onClick={() => removeField(i)}
                   aria-label="Remove field"
-                  className="rounded p-1 text-red-400/60 hover:text-red-400"
+                  className="rounded p-1 text-[var(--color-danger)]/60 hover:text-[var(--color-danger)]"
                 >
                   <Trash2 className="h-3.5 w-3.5" />
                 </button>
@@ -1289,7 +1289,7 @@ function StepRow({
             await api(`/api/community/roadmap/steps/${step.id}`, "DELETE");
             onChange();
           }}
-          className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded text-red-400/70 hover:text-red-400"
+          className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded text-[var(--color-danger)]/70 hover:text-[var(--color-danger)]"
           aria-label="Delete step"
         >
           <Trash2 className="h-3.5 w-3.5" />

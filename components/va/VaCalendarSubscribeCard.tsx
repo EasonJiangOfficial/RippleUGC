@@ -112,13 +112,13 @@ export function VaCalendarSubscribeCard() {
 
           <div className="space-y-1.5">
             <div className="flex items-center gap-2">
-              <code className="flex-1 truncate rounded-md border border-[var(--glass-border)] bg-black/20 px-2 py-1.5 text-[11px] text-[var(--glass-text-muted)]">
+              <code className="flex-1 truncate rounded-md border border-[var(--glass-border)] bg-black/20 dark:bg-black/10 dark:bg-white/10 px-2 py-1.5 text-[11px] text-[var(--glass-text-muted)]">
                 {state.urls.webcalUrl}
               </code>
               <button
                 type="button"
                 onClick={() => copy(state.urls.webcalUrl)}
-                className="inline-flex items-center gap-1 rounded-md border border-[var(--glass-border)] px-2 py-1.5 text-xs font-medium text-themed transition-colors hover:bg-white/5"
+                className="inline-flex items-center gap-1 rounded-md border border-[var(--glass-border)] px-2 py-1.5 text-xs font-medium text-themed transition-colors hover:bg-black/5 dark:bg-white/5"
               >
                 {copied ? (
                   <Check className="h-3.5 w-3.5 text-[var(--color-success)]" />

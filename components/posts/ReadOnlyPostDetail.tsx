@@ -44,7 +44,7 @@ const STATE_LABEL: Record<ViewerEditorState, { label: string; className: string 
   },
   IN_PROGRESS: {
     label: "Editing",
-    className: "bg-blue-500/15 text-blue-600 dark:text-blue-300",
+    className: "bg-[color-mix(in_srgb,var(--link)_15%,transparent)] text-[var(--link)] dark:text-[var(--loud-link)]",
   },
   DONE: {
     label: "Done",
@@ -98,7 +98,7 @@ export function ReadOnlyPostDetail({ post, open, onClose }: ReadOnlyPostDetailPr
         {/* Uploaded video — playable, read-only. */}
         <div>
           <SectionLabel>Video</SectionLabel>
-          <div className="aspect-video w-full overflow-hidden rounded-xl bg-black/80">
+          <div className="aspect-video w-full overflow-hidden rounded-xl bg-[color-mix(in_srgb,var(--loud)_80%,transparent)]">
             {videoSrc ? (
               // eslint-disable-next-line jsx-a11y/media-has-caption
               <video
@@ -109,7 +109,7 @@ export function ReadOnlyPostDetail({ post, open, onClose }: ReadOnlyPostDetailPr
                 className="h-full w-full object-contain"
               />
             ) : (
-              <div className="flex h-full w-full flex-col items-center justify-center gap-2 text-white/50">
+              <div className="flex h-full w-full flex-col items-center justify-center gap-2 text-[var(--accent-fill-label)]/50">
                 <Film className="h-9 w-9" />
                 <span className="text-xs">No video uploaded yet</span>
               </div>
@@ -139,7 +139,7 @@ export function ReadOnlyPostDetail({ post, open, onClose }: ReadOnlyPostDetailPr
         {/* Caption (read-only). */}
         <div>
           <SectionLabel>Caption</SectionLabel>
-          <p className="whitespace-pre-wrap rounded-lg border border-themed bg-black/5 p-3 text-sm text-themed dark:bg-white/5">
+          <p className="whitespace-pre-wrap rounded-lg border border-themed bg-black/5 p-3 text-sm text-themed dark:bg-black/5 dark:bg-white/5">
             {post.description?.trim() || "No caption."}
           </p>
         </div>
@@ -152,7 +152,7 @@ export function ReadOnlyPostDetail({ post, open, onClose }: ReadOnlyPostDetailPr
               Script
             </span>
           </SectionLabel>
-          <p className="whitespace-pre-wrap rounded-lg border border-themed bg-black/5 p-3 text-sm text-themed-muted dark:bg-white/5">
+          <p className="whitespace-pre-wrap rounded-lg border border-themed bg-black/5 p-3 text-sm text-themed-muted dark:bg-black/5 dark:bg-white/5">
             {post.script?.trim() || "No script yet."}
           </p>
         </div>
@@ -162,7 +162,7 @@ export function ReadOnlyPostDetail({ post, open, onClose }: ReadOnlyPostDetailPr
           <SectionLabel>Reference</SectionLabel>
           {referenceLinked && snapshot && embed ? (
             <div className="space-y-2">
-              <div className="aspect-video w-full overflow-hidden rounded-xl bg-black/80">
+              <div className="aspect-video w-full overflow-hidden rounded-xl bg-[color-mix(in_srgb,var(--loud)_80%,transparent)]">
                 <EmbedFrame
                   embed={embed}
                   snapshot={snapshot}
@@ -174,7 +174,7 @@ export function ReadOnlyPostDetail({ post, open, onClose }: ReadOnlyPostDetailPr
               )}
             </div>
           ) : (
-            <p className="rounded-lg border border-themed bg-black/5 p-3 text-xs text-themed-dim dark:bg-white/5">
+            <p className="rounded-lg border border-themed bg-black/5 p-3 text-xs text-themed-dim dark:bg-black/5 dark:bg-white/5">
               No reference video linked.
             </p>
           )}

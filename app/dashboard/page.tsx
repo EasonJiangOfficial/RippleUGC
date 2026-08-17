@@ -245,7 +245,7 @@ function InstagramInsightsWidget() {
     return (
       <Card className="p-5">
         <div className="flex items-center gap-2 mb-4">
-          <Instagram className="h-4 w-4 text-blue-400" />
+          <Instagram className="h-4 w-4 text-[var(--link)]" />
           <h2 className="text-sm font-semibold text-themed">
             Instagram (last 30 days)
           </h2>
@@ -270,7 +270,7 @@ function InstagramInsightsWidget() {
     return (
       <Card className="p-5">
         <div className="flex items-center gap-2 mb-3">
-          <Instagram className="h-4 w-4 text-blue-400" />
+          <Instagram className="h-4 w-4 text-[var(--link)]" />
           <h2 className="text-sm font-semibold text-themed">
             Instagram (last 30 days)
           </h2>
@@ -293,14 +293,14 @@ function InstagramInsightsWidget() {
     return (
       <Card className="p-5">
         <div className="flex items-center gap-2 mb-3">
-          <Instagram className="h-4 w-4 text-blue-400" />
+          <Instagram className="h-4 w-4 text-[var(--link)]" />
           <h2 className="text-sm font-semibold text-themed">
             Instagram (last 30 days)
           </h2>
           <span className="text-xs text-themed-dim ml-auto">@{data.account.username}</span>
         </div>
         <div className="py-4 text-center">
-          <AlertOctagon className="h-5 w-5 text-amber-400 mx-auto mb-2" />
+          <AlertOctagon className="h-5 w-5 text-[var(--color-warning)] mx-auto mb-2" />
           <p className="text-xs text-themed-muted">
             {errorMessage ?? "Insights are temporarily unavailable. Try again in a few minutes."}
           </p>
@@ -318,7 +318,7 @@ function InstagramInsightsWidget() {
   return (
     <Card className="p-5">
       <div className="flex items-center gap-2 mb-4">
-        <Instagram className="h-4 w-4 text-blue-400" />
+        <Instagram className="h-4 w-4 text-[var(--link)]" />
         <h2 className="text-sm font-semibold text-themed">
           Instagram (last 30 days)
         </h2>
@@ -364,9 +364,9 @@ function InstagramInsightsWidget() {
           <p
             className={`text-lg font-semibold tabular-nums ${
               netFollowers > 0
-                ? "text-emerald-500"
+                ? "text-[var(--color-success)]"
                 : netFollowers < 0
-                  ? "text-red-500"
+                  ? "text-[var(--color-danger)]"
                   : "text-themed"
             }`}
           >
@@ -676,7 +676,7 @@ export default function DashboardPage() {
     return (
       <div className="flex h-[50vh] items-center justify-center">
         <Card className="max-w-md p-6 text-center">
-          <AlertOctagon className="mx-auto h-10 w-10 text-red-400 mb-3" />
+          <AlertOctagon className="mx-auto h-10 w-10 text-[var(--color-danger)] mb-3" />
           <h2 className="text-lg font-semibold mb-1 text-themed">
             Could not load dashboard
           </h2>
@@ -849,20 +849,20 @@ export default function DashboardPage() {
         <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 divide-x divide-[var(--glass-border)]">
           {[
             { label: "Posted", value: data.totalPosted, icon: CheckCircle2, color: "text-blue-800 dark:text-blue-200" },
-            { label: "Scheduled", value: data.scheduledCount, icon: CalendarClock, color: "text-blue-500" },
+            { label: "Scheduled", value: data.scheduledCount, icon: CalendarClock, color: "text-[var(--link)]" },
             // publishedThisWeek counts posts published THROUGH Ripple (a
             // scheduling stat), while "Posted" covers the full account
             // history of every connected platform. The label makes that
             // scope explicit — and LABEL HONESTY: it reflects the active
             // page-level range (all-time keeps the historical trailing-7d
             // semantic, hence "(7d)").
-            { label: viaRippleLabel(rangeKey), value: data.publishedThisWeek, icon: TrendingUp, color: "text-blue-400" },
-            { label: "Videos", value: data.platformPostCount, icon: Video, color: "text-blue-700 dark:text-blue-300" },
+            { label: viaRippleLabel(rangeKey), value: data.publishedThisWeek, icon: TrendingUp, color: "text-[var(--link)]" },
+            { label: "Videos", value: data.platformPostCount, icon: Video, color: "text-[var(--link)]" },
             {
               label: "Earnings",
               value: data.totalEarnings,
               icon: DollarSign,
-              color: "text-blue-600 dark:text-blue-400",
+              color: "text-[var(--link)]",
               prefix: "$",
               // A retainer accrues per PAY CYCLE, not per video, so it can't
               // be added into this lifetime/windowed video-pay figure without
@@ -876,7 +876,7 @@ export default function DashboardPage() {
                     })} / cycle retainer`
                   : null,
             },
-            { label: "Failed", value: data.failedTotal, icon: AlertOctagon, color: data.failedTotal > 0 ? "text-red-500" : "text-themed-dim" },
+            { label: "Failed", value: data.failedTotal, icon: AlertOctagon, color: data.failedTotal > 0 ? "text-[var(--color-danger)]" : "text-themed-dim" },
           ].map((stat, i) => {
             const Icon = stat.icon;
             return (

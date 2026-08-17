@@ -29,9 +29,9 @@ interface Summary {
 }
 
 const STATUS_COLOR: Record<Status, string> = {
-  done: "text-emerald-500",
-  overdue: "text-red-500",
-  due: "text-amber-500",
+  done: "text-[var(--color-success)]",
+  overdue: "text-[var(--color-danger)]",
+  due: "text-[var(--color-warning)]",
   upcoming: "text-themed-dim",
 };
 
@@ -102,7 +102,7 @@ export function MemberTodoView({ communityId }: { communityId: string }) {
               aria-label={t.completedAt ? "Mark incomplete" : "Mark complete"}
             >
               {t.completedAt ? (
-                <CheckCircle2 className="h-5 w-5 text-emerald-500" />
+                <CheckCircle2 className="h-5 w-5 text-[var(--color-success)]" />
               ) : (
                 <Circle className={`h-5 w-5 ${STATUS_COLOR[t.status]}`} />
               )}
@@ -119,7 +119,7 @@ export function MemberTodoView({ communityId }: { communityId: string }) {
                   ? `${fmtDate(t.startDate)} – ${fmtDate(t.dueDate)}`
                   : `Due ${fmtDate(t.dueDate)}`}
                 {t.status === "overdue" && !t.completedAt && (
-                  <span className="ml-1 font-medium text-red-500">· overdue</span>
+                  <span className="ml-1 font-medium text-[var(--color-danger)]">· overdue</span>
                 )}
               </p>
             </div>

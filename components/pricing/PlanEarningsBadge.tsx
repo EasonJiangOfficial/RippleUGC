@@ -36,8 +36,8 @@ export function PlanEarningsBadge({
 
   const light = variant === "light";
   const subColor = light
-    ? "text-emerald-600"
-    : "text-emerald-600 dark:text-emerald-400";
+    ? "text-[var(--color-success)]"
+    : "text-[var(--color-success)]";
   const subMuted = light ? "text-gray-400" : "text-themed-dim";
   const panelBg = light
     ? "bg-white border-gray-200 shadow-xl"
@@ -99,7 +99,7 @@ export function PlanEarningsBadge({
             </li>
             <li>
               At ${a.payPerVideo}/video, that&apos;s{" "}
-              <span className="font-semibold text-emerald-600 dark:text-emerald-400">
+              <span className="font-semibold text-[var(--color-success)]">
                 ~{formatUSD(e.monthlyEarnings)}+/month
               </span>{" "}
               in extra earning potential.

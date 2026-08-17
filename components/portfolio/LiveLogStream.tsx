@@ -262,7 +262,7 @@ export function LiveLogStream({
           {!job && <span>No job yet</span>}
         </div>
         {error && (
-          <span className="flex items-center gap-1 text-red-500">
+          <span className="flex items-center gap-1 text-[var(--color-danger)]">
             <AlertTriangle className="h-3 w-3" /> {error}
           </span>
         )}
@@ -287,7 +287,7 @@ export function LiveLogStream({
               className={`whitespace-pre-wrap ${levelClass(r.level)} ${isLatest ? "" : "opacity-80"}`}
             >
               {r.level === "PHASE" ? (
-                <span className="my-1 inline-block w-full border-y border-blue-500/30 bg-blue-500/10 px-2 py-1 text-blue-300">
+                <span className="my-1 inline-block w-full border-y border-[color-mix(in_srgb,var(--link)_30%,transparent)] bg-[color-mix(in_srgb,var(--link)_10%,transparent)] px-2 py-1 text-[var(--loud-link)]">
                   ▸ {r.message}
                 </span>
               ) : (
@@ -312,11 +312,11 @@ export function LiveLogStream({
 function levelClass(level: string): string {
   switch (level) {
     case "ERROR":
-      return "text-red-400";
+      return "text-[var(--color-danger)]";
     case "WARN":
-      return "text-amber-400";
+      return "text-[var(--color-warning)]";
     case "INFO":
-      return "text-emerald-300";
+      return "text-[var(--color-success)]";
     case "STDERR":
       return "text-rose-300/80";
     case "STDOUT":
@@ -329,11 +329,11 @@ function levelClass(level: string): string {
 function levelTagClass(level: string): string {
   switch (level) {
     case "ERROR":
-      return "text-red-400 font-semibold";
+      return "text-[var(--color-danger)] font-semibold";
     case "WARN":
-      return "text-amber-400 font-semibold";
+      return "text-[var(--color-warning)] font-semibold";
     case "INFO":
-      return "text-emerald-400 font-semibold";
+      return "text-[var(--color-success)] font-semibold";
     case "STDERR":
       return "text-rose-400";
     case "STDOUT":

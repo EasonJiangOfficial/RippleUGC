@@ -94,7 +94,7 @@ const rows: RowDef[] = [
 
 function BoolCell({ value, variant }: { value: boolean; variant: Variant }) {
   return value ? (
-    <Check className="w-4 h-4 text-emerald-500 mx-auto" />
+    <Check className="w-4 h-4 text-[var(--color-success)] mx-auto" />
   ) : (
     <X
       className={`w-4 h-4 mx-auto ${
@@ -172,8 +172,8 @@ export function CompetitorComparisonTable({
                   className={`py-3 px-3 text-center font-semibold text-xs uppercase tracking-wider ${
                     comp.highlight
                       ? isLight
-                        ? "text-blue-600 bg-blue-50/60 border-b-2 border-blue-500 rounded-t-lg"
-                        : "text-blue-400 bg-blue-500/10 border-b-2 border-blue-500 rounded-t-lg"
+                        ? "text-[var(--link)] bg-blue-50/60 border-b-2 border-blue-500 rounded-t-lg"
+                        : "text-[var(--link)] bg-[color-mix(in_srgb,var(--link)_10%,transparent)] border-b-2 border-blue-500 rounded-t-lg"
                       : isLight
                         ? "text-gray-500 border-b border-gray-200"
                         : "text-themed-muted border-b border-themed"
@@ -210,7 +210,7 @@ export function CompetitorComparisonTable({
                       comp.highlight
                         ? isLight
                           ? "bg-blue-50/60 font-semibold text-gray-900"
-                          : "bg-blue-500/10 font-semibold text-themed"
+                          : "bg-[color-mix(in_srgb,var(--link)_10%,transparent)] font-semibold text-themed"
                         : isLight
                           ? "text-gray-500"
                           : "text-themed-muted"

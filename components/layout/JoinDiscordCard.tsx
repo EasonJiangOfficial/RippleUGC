@@ -131,17 +131,17 @@ export function JoinDiscordCard() {
         className="group relative flex h-14 items-center overflow-hidden rounded-xl bg-gradient-to-br from-[#5865F2] to-[#4338CA] px-3.5 shadow-sm transition-all duration-150 hover:-translate-y-0.5 hover:brightness-110 hover:shadow-md active:translate-y-0 active:scale-[0.98]"
       >
         <DiscordIcon
-          className="pointer-events-none absolute -right-4 top-1/2 h-20 w-20 -translate-y-1/2 text-white opacity-[0.14] transition-opacity duration-150 group-hover:opacity-[0.2]"
+          className="pointer-events-none absolute -right-4 top-1/2 h-20 w-20 -translate-y-1/2 text-[var(--accent-fill-label)] opacity-[0.14] transition-opacity duration-150 group-hover:opacity-[0.2]"
         />
         <div className="relative z-10 flex items-center gap-2">
-          <DiscordIcon className="h-4 w-4 shrink-0 text-white" />
-          <span className="text-xs font-bold text-white">Join Discord</span>
+          <DiscordIcon className="h-4 w-4 shrink-0 text-[var(--accent-fill-label)]" />
+          <span className="text-xs font-bold text-[var(--accent-fill-label)]">Join Discord</span>
         </div>
         <button
           type="button"
           onClick={dismiss}
           aria-label="Dismiss Join Discord"
-          className="absolute right-1.5 top-1.5 z-20 flex h-6 w-6 items-center justify-center rounded-full text-white/60 transition-colors hover:text-white focus:outline-none focus:ring-2 focus:ring-white/70 focus-visible:ring-2"
+          className="absolute right-1.5 top-1.5 z-20 flex h-6 w-6 items-center justify-center rounded-full text-[var(--accent-fill-label)]/60 transition-colors hover:text-[var(--accent-fill-label)] focus:outline-none focus:ring-2 focus:ring-white/70 focus-visible:ring-2"
         >
           <X className="h-3.5 w-3.5" aria-hidden="true" />
         </button>

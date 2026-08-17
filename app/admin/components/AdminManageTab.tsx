@@ -127,7 +127,7 @@ export default function AdminManageTab({
                     b.adminRole === "ADMIN" ||
                     b.id === currentUserId
                   }
-                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-blue-400/80 hover:text-blue-400 hover:bg-blue-500/10 text-xs font-medium transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[var(--link)]/80 hover:text-[var(--link)] hover:bg-[var(--color-primary-hover)]/10 text-xs font-medium transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
                   title={
                     b.id === currentUserId
                       ? "This is your own account"
@@ -143,7 +143,7 @@ export default function AdminManageTab({
                   onClick={() => onToggleOnboarding(b.id, b.onboardingCompleted)}
                   disabled={togglingOnboardingId === b.id}
                   className={`px-2 py-0.5 rounded-full text-xs font-medium cursor-pointer hover:opacity-80 transition-opacity disabled:opacity-50 ${
-                    b.onboardingCompleted ? "bg-emerald-500/20 text-emerald-400" : "bg-amber-500/20 text-amber-400"
+                    b.onboardingCompleted ? "bg-[color-mix(in_srgb,var(--color-success)_20%,transparent)] text-[var(--color-success)]" : "bg-[color-mix(in_srgb,var(--color-warning)_20%,transparent)] text-[var(--color-warning)]"
                   }`}
                   title={`Onboarding ${b.onboardingCompleted ? "completed" : "not completed"}. Click to ${b.onboardingCompleted ? "reset" : "mark complete"}`}
                 >
@@ -152,7 +152,7 @@ export default function AdminManageTab({
                 <button
                   onClick={() => onDeleteBrand(b.id)}
                   disabled={deletingId === b.id}
-                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-red-400/70 hover:text-red-400 hover:bg-red-500/10 text-xs font-medium transition-colors disabled:opacity-50"
+                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[var(--color-danger)]/70 hover:text-[var(--color-danger)] hover:bg-[color-mix(in_srgb,var(--color-danger)_10%,transparent)] text-xs font-medium transition-colors disabled:opacity-50"
                 >
                   {deletingId === b.id ? <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={14} /> : <Trash2 className="w-3.5 h-3.5" />}
                   Delete
@@ -236,7 +236,7 @@ export default function AdminManageTab({
                   onClick={() => onTogglePlan(u.id, u.plan)}
                   disabled={togglingPlanId === u.id}
                   className={`px-2 py-0.5 rounded-full text-xs font-medium cursor-pointer hover:opacity-80 transition-opacity disabled:opacity-50 ${
-                    u.plan === "ADMIN" ? "bg-red-500/20 text-red-300" : u.plan === "MAX" ? "bg-[var(--surface-secondary)] text-themed" : u.plan === "PRO" ? "bg-amber-500/20 text-amber-300" : "bg-zinc-500/20 text-themed-muted"
+                    u.plan === "ADMIN" ? "bg-[color-mix(in_srgb,var(--color-danger)_20%,transparent)] text-red-300" : u.plan === "MAX" ? "bg-[var(--surface-secondary)] text-themed" : u.plan === "PRO" ? "bg-[color-mix(in_srgb,var(--color-warning)_20%,transparent)] text-amber-300" : "bg-zinc-500/20 text-themed-muted"
                   }`}
                   title={`Plan (billing tier). Click to cycle: ${u.plan} → ${u.plan === "FREE" ? "PRO" : u.plan === "PRO" ? "ADMIN" : "FREE"}`}
                 >
@@ -284,7 +284,7 @@ export default function AdminManageTab({
                     onSetTrialDays(u.id, days);
                   }}
                   className={`px-1.5 py-0.5 rounded-full text-[10px] font-medium cursor-pointer hover:opacity-80 transition-opacity ${
-                    u.trialUser ? "bg-emerald-500/20 text-emerald-400" : "bg-zinc-500/20 text-themed-dim"
+                    u.trialUser ? "bg-[color-mix(in_srgb,var(--color-success)_20%,transparent)] text-[var(--color-success)]" : "bg-zinc-500/20 text-themed-dim"
                   }`}
                   title="Click to set trial days"
                 >
@@ -294,7 +294,7 @@ export default function AdminManageTab({
                   onClick={() => onToggleOnboarding(u.id, u.onboardingCompleted)}
                   disabled={togglingOnboardingId === u.id}
                   className={`px-2 py-0.5 rounded-full text-xs font-medium cursor-pointer hover:opacity-80 transition-opacity disabled:opacity-50 ${
-                    u.onboardingCompleted ? "bg-emerald-500/20 text-emerald-400" : "bg-amber-500/20 text-amber-400"
+                    u.onboardingCompleted ? "bg-[color-mix(in_srgb,var(--color-success)_20%,transparent)] text-[var(--color-success)]" : "bg-[color-mix(in_srgb,var(--color-warning)_20%,transparent)] text-[var(--color-warning)]"
                   }`}
                   title={`Onboarding ${u.onboardingCompleted ? "completed" : "not completed"}. Click to ${u.onboardingCompleted ? "reset" : "mark complete"}`}
                 >
@@ -308,7 +308,7 @@ export default function AdminManageTab({
                     u.adminRole === "ADMIN" ||
                     u.id === currentUserId
                   }
-                  className="flex items-center gap-1 px-2.5 py-1 rounded-lg text-blue-400/80 hover:text-blue-400 hover:bg-blue-500/10 text-xs font-medium transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                  className="flex items-center gap-1 px-2.5 py-1 rounded-lg text-[var(--link)]/80 hover:text-[var(--link)] hover:bg-[var(--color-primary-hover)]/10 text-xs font-medium transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
                   title={
                     u.id === currentUserId
                       ? "This is your own account"
@@ -323,7 +323,7 @@ export default function AdminManageTab({
                 <button
                   onClick={() => onRestoreTrial(u.id)}
                   title="Undo a false-positive trial-recycle drop: restore this user's MAX trial and re-point their social fingerprints to them"
-                  className="flex items-center gap-1 px-2.5 py-1 rounded-lg text-emerald-400/70 hover:text-emerald-400 hover:bg-emerald-500/10 text-xs font-medium transition-colors"
+                  className="flex items-center gap-1 px-2.5 py-1 rounded-lg text-[var(--color-success)]/70 hover:text-[var(--color-success)] hover:bg-[color-mix(in_srgb,var(--color-success)_10%,transparent)] text-xs font-medium transition-colors"
                 >
                   <RotateCcw className="w-3 h-3" />
                   Restore trial
@@ -331,7 +331,7 @@ export default function AdminManageTab({
                 <button
                   onClick={() => onDeleteUser(u.id)}
                   disabled={deletingId === u.id}
-                  className="flex items-center gap-1 px-2.5 py-1 rounded-lg text-red-400/70 hover:text-red-400 hover:bg-red-500/10 text-xs font-medium transition-colors disabled:opacity-50"
+                  className="flex items-center gap-1 px-2.5 py-1 rounded-lg text-[var(--color-danger)]/70 hover:text-[var(--color-danger)] hover:bg-[color-mix(in_srgb,var(--color-danger)_10%,transparent)] text-xs font-medium transition-colors disabled:opacity-50"
                 >
                   {deletingId === u.id ? <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={12} /> : <Trash2 className="w-3 h-3" />}
                   Delete

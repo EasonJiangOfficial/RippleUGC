@@ -195,7 +195,7 @@ export function StepCampaign({ onCreated }: StepCampaignProps) {
 
       <motion.div variants={stepItemVariants}>
         <Card className="p-5 space-y-5">
-          <div className="flex gap-1 p-1 rounded-xl bg-black/5 dark:bg-white/5">
+          <div className="flex gap-1 p-1 rounded-xl bg-black/5 dark:bg-black/5 dark:bg-white/5">
             {(
               [
                 ["join", "Join a campaign"],
@@ -281,7 +281,7 @@ export function StepCampaign({ onCreated }: StepCampaignProps) {
                             {j.name}
                           </p>
                           {j.niche && (
-                            <span className="shrink-0 px-1.5 py-0.5 rounded-full text-[10px] font-medium uppercase tracking-wide bg-emerald-500/15 text-emerald-500">
+                            <span className="shrink-0 px-1.5 py-0.5 rounded-full text-[10px] font-medium uppercase tracking-wide bg-[color-mix(in_srgb,var(--color-success)_15%,transparent)] text-[var(--color-success)]">
                               {j.niche}
                             </span>
                           )}
@@ -323,15 +323,15 @@ export function StepCampaign({ onCreated }: StepCampaignProps) {
                     {(j.requiredPlatforms?.length ?? 0) > 0 && (
                       <div
                         data-testid={`joinable-required-platforms-${j.id}`}
-                        className="flex flex-wrap items-center gap-1.5 rounded-lg border border-amber-500/30 bg-amber-500/5 px-2.5 py-1.5"
+                        className="flex flex-wrap items-center gap-1.5 rounded-lg border border-[color-mix(in_srgb,var(--color-warning)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-warning)_8%,transparent)]0/5 px-2.5 py-1.5"
                       >
-                        <span className="text-[10px] uppercase tracking-wide text-amber-600 dark:text-amber-400">
+                        <span className="text-[10px] uppercase tracking-wide text-[var(--color-warning)]">
                           Requires
                         </span>
                         {j.requiredPlatforms!.map((p) => (
                           <span
                             key={p}
-                            className="rounded-full bg-amber-500/15 px-2 py-0.5 text-[11px] font-medium text-amber-700 dark:text-amber-300"
+                            className="rounded-full bg-[color-mix(in_srgb,var(--color-warning)_15%,transparent)] px-2 py-0.5 text-[11px] font-medium text-[var(--color-warning)]"
                           >
                             {requiredPlatformLabel(p)}
                           </span>
@@ -361,7 +361,7 @@ export function StepCampaign({ onCreated }: StepCampaignProps) {
                     if (e.key === "Enter") void handleCreate();
                   }}
                   placeholder="e.g. Study Content, Fitness Clips…"
-                  className="w-full bg-black/5 dark:bg-white/5 border border-themed focus:border-blue-500/50 rounded-xl px-4 py-3 text-themed text-sm focus:outline-none transition-all"
+                  className="w-full bg-black/5 dark:bg-black/5 dark:bg-white/5 border border-themed focus:border-blue-500/50 rounded-xl px-4 py-3 text-themed text-sm focus:outline-none transition-all"
                   autoFocus
                 />
               </div>
@@ -385,7 +385,7 @@ export function StepCampaign({ onCreated }: StepCampaignProps) {
                       )}
                       style={{ backgroundColor: c }}
                     >
-                      {color === c && <Check className="h-4 w-4 text-white" />}
+                      {color === c && <Check className="h-4 w-4 text-[var(--accent-fill-label)]" />}
                     </button>
                   ))}
                 </div>

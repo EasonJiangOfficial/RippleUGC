@@ -74,21 +74,21 @@ export function ConnectWarmupWarningModal({
     <Modal isOpen={isOpen} onClose={onCancel} title="Connect a warmed-up account">
       <div className="space-y-5">
         {/* Headline / lede */}
-        <div className="flex items-start gap-3 rounded-2xl border border-amber-500/30 bg-amber-500/10 px-4 py-3">
-          <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-amber-600 dark:text-amber-400" />
+        <div className="flex items-start gap-3 rounded-2xl border border-[color-mix(in_srgb,var(--color-warning)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-warning)_10%,transparent)] px-4 py-3">
+          <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-[var(--color-warning)]" />
           <p className="text-sm text-themed">
             Only connect a{" "}
             <span className="font-bold text-amber-800 dark:text-amber-300">warmed-up</span>{" "}
             account. Connecting a brand-new or inactive {label} to autoposting
             risks a platform{" "}
-            <span className="font-bold text-red-700 dark:text-red-300">suspension or ban</span>.
+            <span className="font-bold text-[var(--color-danger)]">suspension or ban</span>.
           </p>
         </div>
 
         {/* What "warmed up" means */}
         <ul className="space-y-3 text-sm text-themed-muted">
           <li className="flex items-start gap-3">
-            <Flame className="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
+            <Flame className="mt-0.5 h-4 w-4 shrink-0 text-[var(--color-warning)]" />
             <span>
               Already has a few{" "}
               <span className="font-medium text-themed">thousand views</span>, so
@@ -96,7 +96,7 @@ export function ConnectWarmupWarningModal({
             </span>
           </li>
           <li className="flex items-start gap-3">
-            <Film className="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
+            <Film className="mt-0.5 h-4 w-4 shrink-0 text-[var(--color-warning)]" />
             <span>
               Already has{" "}
               <span className="font-medium text-themed">multiple videos</span>{" "}
@@ -104,7 +104,7 @@ export function ConnectWarmupWarningModal({
             </span>
           </li>
           <li className="flex items-start gap-3">
-            <Ban className="mt-0.5 h-4 w-4 shrink-0 text-red-600 dark:text-red-400" />
+            <Ban className="mt-0.5 h-4 w-4 shrink-0 text-[var(--color-danger)]" />
             <span>
               Un-warmed accounts that suddenly start posting on a schedule are
               the #1 cause of{" "}

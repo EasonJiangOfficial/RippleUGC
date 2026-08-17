@@ -20,7 +20,7 @@ export default function TermsOfServicePage() {
       {/* Header */}
       <header className="border-b border-gray-200 dark:border-gray-800 py-6">
         <div className="max-w-3xl mx-auto px-6">
-          <Link href="/" className="text-sm text-blue-600 hover:text-blue-700 transition-colors">
+          <Link href="/" className="text-sm text-[var(--link)] hover:text-[var(--link)] transition-colors">
             &larr; Back to RippleUGC
           </Link>
         </div>

@@ -91,7 +91,7 @@ export function SetDefaultHashtagsPrompt({
   }
 
   return (
-    <div className="rounded-xl border border-blue-500/30 bg-blue-500/5 p-3 space-y-2">
+    <div className="rounded-xl border border-[color-mix(in_srgb,var(--link)_30%,transparent)] bg-[color-mix(in_srgb,var(--link)_5%,transparent)] p-3 space-y-2">
       <p className="text-xs text-themed-muted">
         These hashtags pre-fill every new post you plan for{" "}
         <span className="font-medium text-themed">{campaignName}</span>.
@@ -132,7 +132,7 @@ export function SetDefaultHashtagsPrompt({
             type="button"
             onClick={save}
             disabled={saving || !value.trim()}
-            className="px-3 py-1.5 rounded-lg text-xs font-medium bg-[var(--accent-fill)] text-[var(--accent-fill-label)] hover:bg-blue-500 transition-colors disabled:opacity-50"
+            className="px-3 py-1.5 rounded-lg text-xs font-medium bg-[var(--accent-fill)] text-[var(--accent-fill-label)] hover:bg-[var(--color-primary-hover)] transition-colors disabled:opacity-50"
             data-testid="set-default-hashtags-save"
           >
             {saving ? "Saving…" : "Save default"}

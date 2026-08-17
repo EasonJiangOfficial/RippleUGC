@@ -191,7 +191,7 @@ export function AlertRoutingMatrix() {
   return (
     <GlassCard>
       <div className="mb-4 flex items-center gap-3 border-b border-themed pb-4">
-        <Route className="h-5 w-5 text-indigo-500 dark:text-indigo-400" />
+        <Route className="h-5 w-5 text-[var(--link)]" />
         <h2 className="text-base font-semibold text-themed">
           Auto-ping routing
         </h2>
@@ -349,12 +349,12 @@ function RoutingRow({
           }
           className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors disabled:opacity-50 ${
             config.autoPing
-              ? "bg-indigo-500"
-              : "bg-gray-300 dark:bg-gray-600"
+              ? "bg-[var(--accent-fill)]"
+              : "bg-[var(--border-strong)]"
           }`}
         >
           <span
-            className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${
+            className={`inline-block h-4 w-4 transform rounded-full bg-[var(--accent-fill-label)] transition-transform ${
               config.autoPing ? "translate-x-6" : "translate-x-1"
             }`}
           />

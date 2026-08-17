@@ -180,7 +180,7 @@ export function EscrowAddFundsModal({
                   className={cn(
                     "flex flex-col gap-1.5 rounded-xl border p-4 text-left transition-colors",
                     selected
-                      ? "border-blue-500/60 bg-blue-600/10"
+                      ? "border-blue-500/60 bg-[color-mix(in_srgb,var(--link)_10%,transparent)]"
                       : "border-themed hover:bg-themed-hover",
                   )}
                 >
@@ -189,7 +189,7 @@ export function EscrowAddFundsModal({
                       <Icon
                         className={cn(
                           "h-4 w-4",
-                          selected ? "text-blue-500" : "text-themed-dim",
+                          selected ? "text-[var(--link)]" : "text-themed-dim",
                         )}
                       />
                       <span className="font-medium text-themed text-sm">
@@ -200,8 +200,8 @@ export function EscrowAddFundsModal({
                       className={cn(
                         "text-[10px] font-semibold uppercase tracking-wide",
                         m.value === "ACH_DEBIT"
-                          ? "text-emerald-500"
-                          : "text-blue-500",
+                          ? "text-[var(--color-success)]"
+                          : "text-[var(--link)]",
                       )}
                     >
                       {m.tag}
@@ -235,7 +235,7 @@ export function EscrowAddFundsModal({
         </div>
 
         {amountValid && (
-          <div className="rounded-xl bg-black/5 dark:bg-white/5 p-4 space-y-2">
+          <div className="rounded-xl bg-black/5 dark:bg-black/5 dark:bg-white/5 p-4 space-y-2">
             {previewLoading || !preview ? (
               <p className="text-sm text-themed-muted">
                 {previewLoading ? "Calculating fee…" : "Enter an amount to see the fee."}
@@ -258,7 +258,7 @@ export function EscrowAddFundsModal({
                   <span className="font-medium text-themed">
                     Credited to balance
                   </span>
-                  <span className="font-semibold text-emerald-500">
+                  <span className="font-semibold text-[var(--color-success)]">
                     {formatCents(preview.netCreditedCents, currency)}
                   </span>
                 </div>
@@ -276,7 +276,7 @@ export function EscrowAddFundsModal({
           </span>
         </div>
 
-        {error && <p className="text-xs text-red-400 font-medium">{error}</p>}
+        {error && <p className="text-xs text-[var(--color-danger)] font-medium">{error}</p>}
 
         <Button
           className="w-full"
