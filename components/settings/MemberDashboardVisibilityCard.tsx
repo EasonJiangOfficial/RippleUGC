@@ -50,6 +50,7 @@ interface MemberDashboardVisibilityShape {
   showMemberDashboardTodos?: boolean;
   showMemberCommunityAnalytics?: boolean;
   hiddenNavItems?: unknown;
+  alertsEnabled?: boolean;
 }
 
 function normalizeHiddenNav(raw: unknown): string[] {
@@ -95,6 +96,7 @@ export function MemberDashboardVisibilityCard({
   const [showRoadmap, setShowRoadmap] = useState(true);
   const [showTodos, setShowTodos] = useState(true);
   const [showAnalytics, setShowAnalytics] = useState(true);
+  const [alertsEnabled, setAlertsEnabled] = useState(true);
   const [pickedRole, setPickedRole] = useState<StaffVisibilityRole>("manager");
   const [otherHidden, setOtherHidden] = useState<string[]>([]);
   const [navByRole, setNavByRole] =
@@ -137,6 +139,7 @@ export function MemberDashboardVisibilityCard({
         setShowRoadmap(raw.showMemberDashboardRoadmap ?? true);
         setShowTodos(raw.showMemberDashboardTodos ?? true);
         setShowAnalytics(raw.showMemberCommunityAnalytics ?? true);
+        setAlertsEnabled(raw.alertsEnabled ?? true);
         hydrateStaff(raw);
       })
       .catch(() => {
@@ -162,6 +165,7 @@ export function MemberDashboardVisibilityCard({
                   navByRole,
                   cardsByRole,
                 ),
+                alertsEnabled,
               }
             : {
                 showMemberDashboardRoadmap: showRoadmap,
@@ -180,6 +184,7 @@ export function MemberDashboardVisibilityCard({
       setShowRoadmap(raw.showMemberDashboardRoadmap ?? showRoadmap);
       setShowTodos(raw.showMemberDashboardTodos ?? showTodos);
       setShowAnalytics(raw.showMemberCommunityAnalytics ?? showAnalytics);
+      setAlertsEnabled(raw.alertsEnabled ?? alertsEnabled);
       if (embedded) hydrateStaff(raw);
       toast.success("Member dashboard settings saved");
     } catch (err: unknown) {
@@ -266,13 +271,25 @@ export function MemberDashboardVisibilityCard({
             <h3 className="text-sm font-semibold text-themed">Navbar</h3>
             <p className="mt-0.5 text-xs text-themed-dim">
               Org sidebar for this role. A VA can have Roadmap off while a
-              manager still has it on.
+              manager still has it on. Alerts is leader-only — one switch
+              hides it and stops alert jobs.
             </p>
           </div>
           <div
             data-testid="settings-toggle-grid"
             className="grid grid-cols-1 gap-2 sm:grid-cols-2"
           >
+            <Toggle
+              checked={alertsEnabled}
+              onChange={setAlertsEnabled}
+              disabled={disabled}
+              tone="blue"
+              size="sm"
+              className={toggleCell}
+              testId="team-alerts-enabled-toggle"
+              label="Alerts"
+              description="Off hides Alerts for the org and stops alert emails and jobs."
+            />
             {staffNavbarItemsFor(orgKind).map((item) => (
               <Toggle
                 key={item.key}

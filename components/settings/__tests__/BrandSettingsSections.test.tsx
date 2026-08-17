@@ -146,22 +146,19 @@ describe("BrandSettingsSections · owner (isOwner=true, default)", () => {
       .toBeDisabled();
   });
 
-  it("stacks Visibility and Features full-width, never in a 3-col crush", async () => {
+  it("stacks Visibility full-width, never in a 3-col crush, and has no Features card", async () => {
     await renderCard(true);
     const stack = screen.getByTestId("settings-copy-card-stack");
     expect(stack.className).toContain("grid-cols-1");
     expect(stack.className).not.toContain("grid-cols-2");
     expect(stack.className).not.toContain("grid-cols-3");
     expect(stack.contains(screen.getByTestId("card-visibility"))).toBe(true);
-    expect(stack.contains(screen.getByTestId("card-features"))).toBe(true);
+    expect(screen.queryByTestId("card-features")).toBeNull();
   });
 
   it("passes disabled=false down to every owner-gated sub-card", async () => {
     await renderCard(true);
     expect(screen.getByTestId("card-visibility").dataset.disabled).toBe(
-      "false",
-    );
-    expect(screen.getByTestId("card-features").dataset.disabled).toBe(
       "false",
     );
     expect(screen.getByTestId("card-audience-visibility").dataset.disabled).toBe(
@@ -211,9 +208,6 @@ describe("BrandSettingsSections · manager (isOwner=false)", () => {
   it("passes disabled=true down to every owner-gated sub-card", async () => {
     await renderCard(false);
     expect(screen.getByTestId("card-visibility").dataset.disabled).toBe(
-      "true",
-    );
-    expect(screen.getByTestId("card-features").dataset.disabled).toBe(
       "true",
     );
     expect(screen.getByTestId("card-audience-visibility").dataset.disabled).toBe(

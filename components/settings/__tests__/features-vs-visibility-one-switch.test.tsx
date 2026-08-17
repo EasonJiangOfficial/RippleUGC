@@ -76,13 +76,16 @@ const CREATOR_NAVBAR_IDS = [
 ] as const;
 
 describe("Creators navbar matches the creator sidebar", () => {
-  it("Community settings no longer mounts a Features card", () => {
-    const src = readFileSync(
-      join(process.cwd(), "components/settings/CommunitySettingsSections.tsx"),
-      "utf8",
-    );
-    expect(src).not.toMatch(/<FeaturesSettingsCard/);
-    expect(src).not.toMatch(/features-org-kill-note/);
+  it("Community and Brand settings no longer mount a Features card", () => {
+    for (const file of [
+      "components/settings/CommunitySettingsSections.tsx",
+      "components/settings/BrandSettingsSections.tsx",
+    ]) {
+      const src = readFileSync(join(process.cwd(), file), "utf8");
+      expect(src).not.toMatch(/<FeaturesSettingsCard/);
+      expect(src).not.toMatch(/features-org-kill-note/);
+      expect(src).not.toMatch(/Save Features/);
+    }
   });
 
   it("Creators navbar lists the live sidebar tabs and not Alerts", async () => {
@@ -157,8 +160,10 @@ describe("Creators navbar matches the creator sidebar", () => {
     expect(screen.getByTestId("staff-manager-nav-roadmap-toggle")).toBeTruthy();
     expect(screen.queryByTestId("creator-sidebar-roadmap-toggle")).toBeNull();
     expect(screen.queryByTestId("alerts-enabled-toggle")).toBeNull();
+    expect(screen.getByTestId("team-alerts-enabled-toggle")).toBeTruthy();
     fireEvent.click(screen.getByTestId("staff-role-tab-va"));
     fireEvent.click(screen.getByTestId("staff-va-nav-roadmap-toggle"));
+    fireEvent.click(screen.getByTestId("team-alerts-enabled-toggle"));
     fireEvent.click(screen.getByTestId("audience-members-save"));
     await waitFor(() => expect(patchBodies.length).toBe(1));
     expect(patchBodies[0].hiddenNavItems).toEqual(
@@ -167,6 +172,7 @@ describe("Creators navbar matches the creator sidebar", () => {
     expect(patchBodies[0].hiddenNavItems).not.toEqual(
       expect.arrayContaining(["staff:manager:roadmap"]),
     );
+    expect(patchBodies[0].alertsEnabled).toBe(false);
     expect(patchBodies[0]).not.toHaveProperty("roadmapEnabled");
     expect(patchBodies[0]).not.toHaveProperty("todosAndWeeklyGoalsEnabled");
     expect(patchBodies[0]).not.toHaveProperty("opportunitiesEnabled");

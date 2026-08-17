@@ -74,6 +74,7 @@ export function SidebarItemsSettingsCard({
   disabled = false,
   embedded = false,
   matchCreatorSidebar = false,
+  showOpportunities = false,
 }: {
   endpoint: string;
   items: HideableNavItem[];
@@ -81,11 +82,13 @@ export function SidebarItemsSettingsCard({
   /** Skip the outer Card when this sits inside AudienceVisibilityCard. */
   embedded?: boolean;
   /**
-   * Community Creators tab: list matches the live creator program sidebar
-   * (Dashboard, Course, Roadmap, Opportunities, To-Dos, Weekly Goals,
-   * Resources). Every tab is changeable.
+   * Creators tab: list matches the live creator program sidebar
+   * (Dashboard, Course, Roadmap, To-Dos, Weekly Goals, Resources).
+   * Every tab is changeable. Opportunities only when it is on that sidebar.
    */
   matchCreatorSidebar?: boolean;
+  /** Opportunities is on the community creator sidebar, not brand. */
+  showOpportunities?: boolean;
 }) {
   const toast = useToast();
   const [hidden, setHidden] = useState<Set<string>>(new Set());
@@ -132,7 +135,7 @@ export function SidebarItemsSettingsCard({
                 hiddenMemberBlocks: Array.from(hiddenBlocks),
                 roadmapEnabled,
                 todosAndWeeklyGoalsEnabled,
-                opportunitiesEnabled,
+                ...(showOpportunities ? { opportunitiesEnabled } : {}),
               }
             : embedded
               ? {
@@ -189,7 +192,7 @@ export function SidebarItemsSettingsCard({
             <h3 className="text-sm font-semibold text-themed">Navbar items</h3>
             <p className="mt-0.5 text-xs text-themed-dim">
               {matchCreatorSidebar
-                ? "These are the tabs on the creator community sidebar. Off hides the tab and the page. Team, Editors, and VAs are on the Team members tab."
+                ? "The creator sidebar. Off hides that tab and stops its jobs and pages. Alerts is leader-only — set it on Team members."
                 : embedded
                   ? "Sidebar tabs only. Team, Editors, and VAs are on the Team members tab."
                   : "Choose which nav items appear in your creator sidebar. Team, Editors, and VAs are on the Team members tab."}
@@ -234,6 +237,7 @@ export function SidebarItemsSettingsCard({
               label="Roadmap"
               description="Off hides Roadmap for creators and stops roadmap emails and pages. Team members have their own toggle."
             />
+            {showOpportunities && (
             <Toggle
               checked={opportunitiesEnabled}
               onChange={setOpportunitiesEnabled}
@@ -245,6 +249,7 @@ export function SidebarItemsSettingsCard({
               label="Opportunities"
               description="Off hides Opportunities for creators and stops apply and referrals."
             />
+            )}
             <Toggle
               checked={todosAndWeeklyGoalsEnabled}
               onChange={setTodosAndWeeklyGoalsEnabled}
@@ -254,7 +259,7 @@ export function SidebarItemsSettingsCard({
               className={toggleCell}
               testId="creator-sidebar-todos-toggle"
               label="To-Dos"
-              description="Off hides To-Dos and Weekly Goals for creators and stops reminder emails. They share one switch."
+              description="Off hides To-Dos for creators and stops to-do reminder emails."
             />
             <Toggle
               checked={todosAndWeeklyGoalsEnabled}
@@ -265,7 +270,7 @@ export function SidebarItemsSettingsCard({
               className={toggleCell}
               testId="creator-sidebar-weekly-goals-toggle"
               label="Weekly Goals"
-              description="Off hides To-Dos and Weekly Goals for creators and stops reminder emails. They share one switch."
+              description="Off hides Weekly Goals for creators and stops weekly-goal reminder emails."
             />
             <Toggle
               checked={!hiddenBlocks.has("resources")}

@@ -206,6 +206,7 @@ describe("AudienceVisibilityCard · inner tabs", () => {
     expect(screen.getByRole("heading", { name: "Navbar" })).toBeTruthy();
     expect(screen.getByRole("heading", { name: "Dashboard" })).toBeTruthy();
     expect(screen.getByTestId("staff-manager-nav-roadmap-toggle")).toBeTruthy();
+    expect(screen.getByTestId("team-alerts-enabled-toggle")).toBeTruthy();
     expect(screen.getByTestId("staff-manager-nav-team-toggle")).toBeTruthy();
     expect(screen.getByTestId("staff-manager-card-analytics-toggle")).toBeTruthy();
     expect(screen.queryByTestId("creator-sidebar-dashboard-toggle")).toBeNull();
@@ -248,6 +249,11 @@ describe("AudienceVisibilityCard · inner tabs", () => {
       expect(screen.getByTestId("creators-dashboard-cards")).toBeTruthy(),
     );
     expect(screen.getByRole("heading", { name: "Navbar items" })).toBeTruthy();
+    expect(screen.getByTestId("creator-sidebar-dashboard-toggle")).toBeTruthy();
+    expect(screen.getByTestId("creator-sidebar-roadmap-toggle")).toBeTruthy();
+    expect(screen.getByTestId("creator-sidebar-todos-toggle")).toBeTruthy();
+    expect(screen.getByTestId("creator-sidebar-weekly-goals-toggle")).toBeTruthy();
+    expect(screen.queryByTestId("creator-sidebar-opportunities-toggle")).toBeNull();
     expect(screen.getByRole("heading", { name: "Dashboard" })).toBeTruthy();
     expect(screen.getByTestId("member-block-hero-toggle")).toBeTruthy();
     expect(screen.getByTestId("member-block-standing-toggle")).toBeTruthy();

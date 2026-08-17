@@ -32,7 +32,6 @@ export const STAFF_NAVBAR_ITEMS: ReadonlyArray<{ key: string; label: string }> =
     { key: "course", label: "Course" },
     { key: "resources", label: "Resources" },
     { key: "roadmap", label: "Roadmap" },
-    { key: "alerts", label: "Alerts" },
     { key: "leaderboard", label: "Leaderboard" },
     { key: "payments", label: "Creator Payments" },
     { key: "team", label: "Team" },

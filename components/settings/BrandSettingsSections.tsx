@@ -33,7 +33,6 @@ import { RequiredPlatformsCard } from "@/components/brand/RequiredPlatformsCard"
 import { CreatorAlertEmailCard } from "@/components/settings/CreatorAlertEmailCard";
 import { PayoutCycleCard } from "@/components/settings/PayoutCycleCard";
 import { VisibilitySettingsCard } from "@/components/settings/VisibilitySettingsCard";
-import { FeaturesSettingsCard } from "@/components/settings/FeaturesSettingsCard";
 import { AudienceVisibilityCard } from "@/components/settings/AudienceVisibilityCard";
 import { MemberStatusSettings } from "@/components/settings/MemberStatusSettings";
 import { TrackerPhaseSettings } from "@/components/settings/TrackerPhaseSettings";
@@ -826,9 +825,6 @@ export function BrandSettingsSections({ isOwner = true }: { isOwner?: boolean })
       {/* Owner-only on the BRAND surface: the whole PATCH /api/brand/settings
           route is requireBrandOwner. */}
       <VisibilitySettingsCard endpoint="/api/brand/settings" disabled={disabled} />
-
-      {/* ── Features ───────────────────────────────────────────────── */}
-      <FeaturesSettingsCard endpoint="/api/brand/settings" disabled={disabled} />
       </div>
 
       {/* ── What people see (Creators | Members) ─────────────────────── */}
