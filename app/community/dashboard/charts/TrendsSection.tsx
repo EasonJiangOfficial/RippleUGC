@@ -173,12 +173,16 @@ export function TrendsSection({
   const membersEmpty =
     allZero(membersData.map((p) => p.joined)) &&
     allZero(membersData.map((p) => p.cumulative));
+  const showViewsTrend = !hidden.has("viewsTrend");
   const showCadence = !hidden.has("cadence");
   const showMoney = !hideEarnings && !hidden.has("moneyTrend");
   const showEngagementCard = showEngagementRate && !hidden.has("engagement");
   const showJoins = !hidden.has("joins");
   const topRowCount = Number(showCadence) + Number(showMoney);
   const bottomRowCount = Number(showEngagementCard) + Number(showJoins);
+  if (!showViewsTrend && topRowCount === 0 && bottomRowCount === 0) {
+    return null;
+  }
 
   return (
     <section className="space-y-5">
@@ -189,6 +193,7 @@ export function TrendsSection({
       />
 
       {/* (1) Views over time, stacked by platform — full-width lead chart. */}
+      {showViewsTrend && (
       <ChartCard
         title="Views by platform"
         subtitle={`Daily views, stacked by platform · ${span}`}
@@ -196,6 +201,7 @@ export function TrendsSection({
         accent="var(--chart-views)"
         height={300}
         delay={0.05}
+        cardKey="viewsTrend"
       >
         {viewsEmpty ? (
           <ChartEmpty
@@ -292,6 +298,7 @@ export function TrendsSection({
           </ResponsiveContainer>
         )}
       </ChartCard>
+      )}
 
       {/* Cadence · earnings (community only) · engagement rate · new members.
           Brand hides the earnings card (its own spend isn't a trend it tracks
@@ -353,6 +360,7 @@ export function TrendsSection({
             accent="var(--chart-6)"
             height={220}
             delay={0.15}
+            cardKey="engagement"
           >
             {engagementEmpty ? (
               <ChartEmpty
@@ -436,6 +444,7 @@ export function TrendsSection({
           accent="var(--chart-members)"
           height={220}
           delay={0.2}
+          cardKey="joins"
         >
           {membersEmpty ? (
             <ChartEmpty icon={UserPlus} message="No new members in this window" />
@@ -592,6 +601,7 @@ export function CadenceCard({
   return (
     <ChartCard
       title="Posting cadence"
+      cardKey="cadence"
       subtitle={
         monthCalendar
           ? "Month-by-month · all tracked history"
@@ -679,6 +689,7 @@ export function EarningsCard({ earnings, span, delay = 0.15 }: EarningsCardProps
       accent="var(--chart-earnings)"
       height={220}
       delay={delay}
+      cardKey="moneyTrend"
     >
       {earningsEmpty ? (
         <ChartEmpty icon={DollarSign} message="No earnings in this window" />

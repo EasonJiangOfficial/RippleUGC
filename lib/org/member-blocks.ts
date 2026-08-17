@@ -80,18 +80,53 @@
 
 /** Stable block keys. Adding one here is the ONLY way to add a block toggle. */
 export type MemberBlockKey =
+  | "standing"
   | "hero"
+  | "heroMembers"
+  | "heroVideos"
+  | "heroViews"
+  | "overviewAudience"
+  | "overviewPayouts"
   | "trends"
+  | "viewsTrend"
   | "cadence"
   | "moneyTrend"
   | "engagement"
   | "joins"
+  | "roster"
+  | "rosterActivity"
+  | "rosterAvgViews"
+  | "rosterEngagement"
+  | "rosterMomentum"
   | "content"
+  | "viewsByPlatform"
+  | "videosByPlatform"
+  | "viewDistribution"
+  | "creatorShare"
+  | "shareVideos"
+  | "shareIgViews"
+  | "shareTtViews"
+  | "shareYtViews"
+  | "shareFbViews"
+  | "shareTotalViews"
+  | "shareEngagement"
   | "leaderboard"
   | "ownStats"
+  | "topVideos"
+  | "latestPosts"
+  | "topCreators"
+  | "roadmapOverview"
+  | "editorProductivity"
   | "course"
   | "dashboard"
   | "resources";
+
+export type MemberBlockParent =
+  | "hero"
+  | "trends"
+  | "roster"
+  | "content"
+  | "creatorShare";
 
 export interface MemberBlock {
   /** Stable key — persisted in `User.hiddenMemberBlocks`. Never renamed. */
@@ -115,7 +150,7 @@ export interface MemberBlock {
    */
   coveredByAnalyticsMaster: boolean;
   /** Nest under this parent in Settings. Group-off hides every child. */
-  parent?: "trends";
+  parent?: MemberBlockParent;
   /** Navbar tab, not a dashboard card. */
   placement?: "navbar";
   /**
@@ -123,6 +158,11 @@ export interface MemberBlock {
    * member payload (money stays off that surface). Missing = member view.
    */
   surfaces?: readonly ("member" | "leader")[];
+  /**
+   * Settings column. `"navbar"` is a tab, not a dashboard card — Course lives
+   * under Navbar items. Missing = Dashboard.
+   */
+  placement?: "dashboard" | "navbar";
 }
 
 /**
@@ -133,12 +173,65 @@ export interface MemberBlock {
  */
 export const MEMBER_BLOCKS: readonly MemberBlock[] = [
   {
+    key: "standing",
+    label: "Standing line",
+    description:
+      "The “You’re #N of M” line at the top of the community page. Off: that line is omitted. Rank is not sent.",
+    kind: "payload",
+    coveredByAnalyticsMaster: false,
+  },
+  {
     key: "hero",
     label: "Community totals",
     description:
-      "The Members / Videos / Views cards at the top of the community page, with their 30-day change. Off: the totals are not computed and not sent.",
+      "The Members / Videos / Views cards at the top of the community page, with their 30-day change. Off: the whole group and every card under it are hidden.",
     kind: "payload",
     coveredByAnalyticsMaster: true,
+  },
+  {
+    key: "heroMembers",
+    label: "Members",
+    description:
+      "The Members total card. Off: that card is omitted and the number is not sent.",
+    kind: "payload",
+    coveredByAnalyticsMaster: true,
+    parent: "hero",
+  },
+  {
+    key: "heroVideos",
+    label: "Videos",
+    description:
+      "The Videos total card. Off: that card is omitted and the number is not sent.",
+    kind: "payload",
+    coveredByAnalyticsMaster: true,
+    parent: "hero",
+  },
+  {
+    key: "heroViews",
+    label: "Views",
+    description:
+      "The Views total card. Off: that card is omitted and the number is not sent.",
+    kind: "payload",
+    coveredByAnalyticsMaster: true,
+    parent: "hero",
+  },
+  {
+    key: "overviewAudience",
+    label: "Audience",
+    description:
+      "The Audience / followers tile on the org overview. Off: that tile is omitted.",
+    kind: "payload",
+    coveredByAnalyticsMaster: false,
+    surfaces: ["leader"],
+  },
+  {
+    key: "overviewPayouts",
+    label: "Payouts tile",
+    description:
+      "The org-dashboard payouts overview tile. Off: that tile is omitted. Creators never see this tile.",
+    kind: "payload",
+    coveredByAnalyticsMaster: false,
+    surfaces: ["leader"],
   },
   {
     key: "trends",
@@ -147,6 +240,16 @@ export const MEMBER_BLOCKS: readonly MemberBlock[] = [
       "The trend section on the community dashboard. Off: the whole group and every card under it are hidden.",
     kind: "payload",
     coveredByAnalyticsMaster: true,
+    surfaces: ["member", "leader"],
+  },
+  {
+    key: "viewsTrend",
+    label: "Views over time",
+    description:
+      "The stacked daily-views chart at the top of Trends. Off: that card is not sent and not rendered.",
+    kind: "payload",
+    coveredByAnalyticsMaster: true,
+    parent: "trends",
     surfaces: ["member", "leader"],
   },
   {
@@ -190,18 +293,177 @@ export const MEMBER_BLOCKS: readonly MemberBlock[] = [
     surfaces: ["member", "leader"],
   },
   {
+    key: "roster",
+    label: "Roster health",
+    description:
+      "The org-dashboard roster-health group. Off: the whole group and every card under it are hidden.",
+    kind: "payload",
+    coveredByAnalyticsMaster: false,
+    surfaces: ["leader"],
+  },
+  {
+    key: "rosterActivity",
+    label: "Active vs. dormant",
+    description:
+      "The active-vs-dormant donut. Off: that card is omitted.",
+    kind: "payload",
+    coveredByAnalyticsMaster: false,
+    parent: "roster",
+    surfaces: ["leader"],
+  },
+  {
+    key: "rosterAvgViews",
+    label: "Avg. views per video",
+    description:
+      "The per-member average-views list. Off: that card is omitted.",
+    kind: "payload",
+    coveredByAnalyticsMaster: false,
+    parent: "roster",
+    surfaces: ["leader"],
+  },
+  {
+    key: "rosterEngagement",
+    label: "Roster engagement",
+    description:
+      "The per-member engagement-rate list. Off: that card is omitted.",
+    kind: "payload",
+    coveredByAnalyticsMaster: false,
+    parent: "roster",
+    surfaces: ["leader"],
+  },
+  {
+    key: "rosterMomentum",
+    label: "Momentum",
+    description:
+      "The most-improved members list. Off: that card is omitted.",
+    kind: "payload",
+    coveredByAnalyticsMaster: false,
+    parent: "roster",
+    surfaces: ["leader"],
+  },
+  {
     key: "content",
     label: "Platform mix",
     description:
-      "The platform donuts and the view-distribution histogram. Off: the content aggregation never runs.",
+      "The platform donuts and the view-distribution histogram. Off: the whole group and every card under it are hidden.",
     kind: "payload",
     coveredByAnalyticsMaster: true,
+    surfaces: ["member", "leader"],
+  },
+  {
+    key: "viewsByPlatform",
+    label: "Views by platform",
+    description:
+      "The views-by-platform donut. Off: that card is omitted and the split is not sent.",
+    kind: "payload",
+    coveredByAnalyticsMaster: true,
+    parent: "content",
+    surfaces: ["member", "leader"],
+  },
+  {
+    key: "videosByPlatform",
+    label: "Videos by platform",
+    description:
+      "The videos-by-platform donut. Off: that card is omitted and the split is not sent.",
+    kind: "payload",
+    coveredByAnalyticsMaster: true,
+    parent: "content",
+    surfaces: ["member", "leader"],
+  },
+  {
+    key: "viewDistribution",
+    label: "View distribution",
+    description:
+      "The view-distribution histogram. Off: that card is omitted and the buckets are not sent.",
+    kind: "payload",
+    coveredByAnalyticsMaster: true,
+    parent: "content",
+    surfaces: ["member", "leader"],
+  },
+  {
+    key: "creatorShare",
+    label: "Creator share",
+    description:
+      "The org-dashboard creator-share donuts. Off: the whole group and every card under it are hidden.",
+    kind: "payload",
+    coveredByAnalyticsMaster: false,
+    surfaces: ["leader"],
+  },
+  {
+    key: "shareVideos",
+    label: "Share of videos",
+    description:
+      "The videos-by-creator donut. Off: that card is omitted.",
+    kind: "payload",
+    coveredByAnalyticsMaster: false,
+    parent: "creatorShare",
+    surfaces: ["leader"],
+  },
+  {
+    key: "shareIgViews",
+    label: "Share of Instagram views",
+    description:
+      "The Instagram-views-by-creator donut. Off: that card is omitted.",
+    kind: "payload",
+    coveredByAnalyticsMaster: false,
+    parent: "creatorShare",
+    surfaces: ["leader"],
+  },
+  {
+    key: "shareTtViews",
+    label: "Share of TikTok views",
+    description:
+      "The TikTok-views-by-creator donut. Off: that card is omitted.",
+    kind: "payload",
+    coveredByAnalyticsMaster: false,
+    parent: "creatorShare",
+    surfaces: ["leader"],
+  },
+  {
+    key: "shareYtViews",
+    label: "Share of YouTube views",
+    description:
+      "The YouTube-views-by-creator donut. Off: that card is omitted.",
+    kind: "payload",
+    coveredByAnalyticsMaster: false,
+    parent: "creatorShare",
+    surfaces: ["leader"],
+  },
+  {
+    key: "shareFbViews",
+    label: "Share of Facebook views",
+    description:
+      "The Facebook-views-by-creator donut. Off: that card is omitted.",
+    kind: "payload",
+    coveredByAnalyticsMaster: false,
+    parent: "creatorShare",
+    surfaces: ["leader"],
+  },
+  {
+    key: "shareTotalViews",
+    label: "Share of total views",
+    description:
+      "The total-views-by-creator donut. Off: that card is omitted.",
+    kind: "payload",
+    coveredByAnalyticsMaster: false,
+    parent: "creatorShare",
+    surfaces: ["leader"],
+  },
+  {
+    key: "shareEngagement",
+    label: "Share of engagement",
+    description:
+      "The engagement-by-creator donut. Off: that card is omitted.",
+    kind: "payload",
+    coveredByAnalyticsMaster: false,
+    parent: "creatorShare",
+    surfaces: ["leader"],
   },
   {
     key: "leaderboard",
     label: "Member leaderboard",
     description:
-      "The views-ranked board of everyone in the community. Off: no peer name, rank, or view count is sent. A member still sees their own standing line.",
+      "The views-ranked board of everyone in the community. Off: no peer name, rank, or view count is sent.",
     kind: "payload",
     coveredByAnalyticsMaster: true,
   },
@@ -214,8 +476,53 @@ export const MEMBER_BLOCKS: readonly MemberBlock[] = [
     coveredByAnalyticsMaster: true,
   },
   {
+    key: "topVideos",
+    label: "Top videos",
+    description:
+      "The org-dashboard top-videos card. Off: that card is omitted.",
+    kind: "payload",
+    coveredByAnalyticsMaster: false,
+    surfaces: ["leader"],
+  },
+  {
+    key: "latestPosts",
+    label: "Latest posts",
+    description:
+      "The org-dashboard latest-posts card. Off: that card is omitted.",
+    kind: "payload",
+    coveredByAnalyticsMaster: false,
+    surfaces: ["leader"],
+  },
+  {
+    key: "topCreators",
+    label: "Top creators",
+    description:
+      "The brand-dashboard top-creators card. Off: that card is omitted.",
+    kind: "payload",
+    coveredByAnalyticsMaster: false,
+    surfaces: ["leader"],
+  },
+  {
+    key: "roadmapOverview",
+    label: "Roadmap overview",
+    description:
+      "The org-dashboard roadmap completion card. Off: that card is omitted.",
+    kind: "payload",
+    coveredByAnalyticsMaster: false,
+    surfaces: ["leader"],
+  },
+  {
+    key: "editorProductivity",
+    label: "Editor productivity",
+    description:
+      "The org-dashboard editor-productivity card. Off: that card is omitted.",
+    kind: "payload",
+    coveredByAnalyticsMaster: false,
+    surfaces: ["leader"],
+  },
+  {
     key: "course",
-    label: "Course tab",
+    label: "Course",
     description:
       "The Course tab and its lessons. Off: the tab is gone and every member course route stops answering — your own course editor is unaffected.",
     kind: "master",
@@ -266,10 +573,230 @@ export const TOP_LEVEL_MEMBER_BLOCKS: readonly MemberBlock[] = MEMBER_BLOCKS.fil
   (block) => !block.parent && block.placement !== "navbar",
 );
 
-/** Per-card toggles nested under Trend charts. */
-export const TREND_CARD_BLOCKS: readonly MemberBlock[] = MEMBER_BLOCKS.filter(
-  (block) => block.parent === "trends",
+/** Dashboard column only — Course is a navbar tab, not a card. */
+export const DASHBOARD_TOP_LEVEL_BLOCKS: readonly MemberBlock[] =
+  TOP_LEVEL_MEMBER_BLOCKS.filter((block) => block.placement !== "navbar");
+
+/** Course (and any later nav-only member block) under Navbar items. */
+export const NAVBAR_MEMBER_BLOCKS: readonly MemberBlock[] = MEMBER_BLOCKS.filter(
+  (block) => block.placement === "navbar",
 );
+
+export function childrenOf(parent: MemberBlockParent): readonly MemberBlock[] {
+  return MEMBER_BLOCKS.filter((block) => block.parent === parent);
+}
+
+/** Per-card toggles nested under Trend charts. */
+export const TREND_CARD_BLOCKS: readonly MemberBlock[] = childrenOf("trends");
+
+/** Per-card toggles nested under Community totals. */
+export const HERO_CARD_BLOCKS: readonly MemberBlock[] = childrenOf("hero");
+
+/** Per-card toggles nested under Platform mix. */
+export const CONTENT_CARD_BLOCKS: readonly MemberBlock[] = childrenOf("content");
+
+/** Per-card toggles nested under Roster health. */
+export const ROSTER_CARD_BLOCKS: readonly MemberBlock[] = childrenOf("roster");
+
+/** Per-card toggles nested under Creator share. */
+export const SHARE_CARD_BLOCKS: readonly MemberBlock[] = childrenOf("creatorShare");
+
+/**
+ * Every leaf card on the creator community dashboard. Group masters (hero /
+ * trends / content) and the Course tab are not cards. The inventory test
+ * fails if a render file mounts a card whose key is missing here, or if a
+ * key here has no `data-dashboard-card` marker in a render file.
+ */
+export const DASHBOARD_CARD_INVENTORY: readonly {
+  key: MemberBlockKey;
+  title: string;
+  files: readonly string[];
+}[] = [
+  {
+    key: "standing",
+    title: "Standing line",
+    files: ["app/community-view/[communityId]/MemberLeaderboardClient.tsx"],
+  },
+  {
+    key: "heroMembers",
+    title: "Members",
+    files: [
+      "app/community-view/[communityId]/charts/MemberHeroKpiRow.tsx",
+      "app/community-view/[communityId]/MemberLeaderboardClient.tsx",
+      "app/brand/dashboard/BrandOverviewSection.tsx",
+    ],
+  },
+  {
+    key: "heroVideos",
+    title: "Videos",
+    files: [
+      "app/community-view/[communityId]/charts/MemberHeroKpiRow.tsx",
+      "app/community-view/[communityId]/MemberLeaderboardClient.tsx",
+      "app/brand/dashboard/BrandOverviewSection.tsx",
+    ],
+  },
+  {
+    key: "heroViews",
+    title: "Views",
+    files: [
+      "app/community-view/[communityId]/charts/MemberHeroKpiRow.tsx",
+      "app/community-view/[communityId]/MemberLeaderboardClient.tsx",
+      "app/brand/dashboard/BrandOverviewSection.tsx",
+    ],
+  },
+  {
+    key: "overviewAudience",
+    title: "Audience",
+    files: ["app/brand/dashboard/BrandOverviewSection.tsx"],
+  },
+  {
+    key: "overviewPayouts",
+    title: "Payouts tile",
+    files: ["app/brand/dashboard/BrandOverviewSection.tsx"],
+  },
+  {
+    key: "viewsTrend",
+    title: "Views over time",
+    files: [
+      "app/community/dashboard/charts/TrendsSection.tsx",
+      "app/community-view/[communityId]/charts/MemberTrendsSection.tsx",
+    ],
+  },
+  {
+    key: "cadence",
+    title: "Posting cadence",
+    files: [
+      "app/community/dashboard/charts/TrendsSection.tsx",
+      "app/community-view/[communityId]/charts/MemberTrendsSection.tsx",
+    ],
+  },
+  {
+    key: "moneyTrend",
+    title: "Earnings over time",
+    files: ["app/community/dashboard/charts/TrendsSection.tsx"],
+  },
+  {
+    key: "engagement",
+    title: "Engagement rate",
+    files: ["app/community/dashboard/charts/TrendsSection.tsx"],
+  },
+  {
+    key: "joins",
+    title: "New members",
+    files: [
+      "app/community/dashboard/charts/TrendsSection.tsx",
+      "app/community-view/[communityId]/charts/MemberTrendsSection.tsx",
+    ],
+  },
+  {
+    key: "rosterActivity",
+    title: "Active vs. dormant",
+    files: ["app/community/dashboard/charts/CreatorsSection.tsx"],
+  },
+  {
+    key: "rosterAvgViews",
+    title: "Avg. views per video",
+    files: ["app/community/dashboard/charts/CreatorsSection.tsx"],
+  },
+  {
+    key: "rosterEngagement",
+    title: "Roster engagement",
+    files: ["app/community/dashboard/charts/CreatorsSection.tsx"],
+  },
+  {
+    key: "rosterMomentum",
+    title: "Momentum",
+    files: ["app/community/dashboard/charts/CreatorsSection.tsx"],
+  },
+  {
+    key: "viewsByPlatform",
+    title: "Views by platform",
+    files: ["app/community/dashboard/charts/ContentSection.tsx"],
+  },
+  {
+    key: "videosByPlatform",
+    title: "Videos by platform",
+    files: ["app/community/dashboard/charts/ContentSection.tsx"],
+  },
+  {
+    key: "viewDistribution",
+    title: "View distribution",
+    files: ["app/community/dashboard/charts/ContentSection.tsx"],
+  },
+  {
+    key: "shareVideos",
+    title: "Share of videos",
+    files: ["app/brand/dashboard/CreatorShareSection.tsx"],
+  },
+  {
+    key: "shareIgViews",
+    title: "Share of Instagram views",
+    files: ["app/brand/dashboard/CreatorShareSection.tsx"],
+  },
+  {
+    key: "shareTtViews",
+    title: "Share of TikTok views",
+    files: ["app/brand/dashboard/CreatorShareSection.tsx"],
+  },
+  {
+    key: "shareYtViews",
+    title: "Share of YouTube views",
+    files: ["app/brand/dashboard/CreatorShareSection.tsx"],
+  },
+  {
+    key: "shareFbViews",
+    title: "Share of Facebook views",
+    files: ["app/brand/dashboard/CreatorShareSection.tsx"],
+  },
+  {
+    key: "shareTotalViews",
+    title: "Share of total views",
+    files: ["app/brand/dashboard/CreatorShareSection.tsx"],
+  },
+  {
+    key: "shareEngagement",
+    title: "Share of engagement",
+    files: ["app/brand/dashboard/CreatorShareSection.tsx"],
+  },
+  {
+    key: "leaderboard",
+    title: "Leaderboard",
+    files: [
+      "app/community-view/[communityId]/MemberLeaderboardClient.tsx",
+      "components/leaderboard/CreatorLeaderboard.tsx",
+    ],
+  },
+  {
+    key: "ownStats",
+    title: "Your stats",
+    files: ["app/community-view/[communityId]/MemberLeaderboardClient.tsx"],
+  },
+  {
+    key: "topVideos",
+    title: "Top videos",
+    files: ["app/brand/dashboard/BrandTopVideosSection.tsx"],
+  },
+  {
+    key: "latestPosts",
+    title: "Latest posts",
+    files: ["app/brand/dashboard/LatestPostsSection.tsx"],
+  },
+  {
+    key: "topCreators",
+    title: "Top creators",
+    files: ["app/brand/dashboard/BrandTopCreatorsSection.tsx"],
+  },
+  {
+    key: "roadmapOverview",
+    title: "Roadmap overview",
+    files: ["components/community/CommunityRoadmapOverview.tsx"],
+  },
+  {
+    key: "editorProductivity",
+    title: "Editor productivity",
+    files: ["components/community/EditorProductivitySection.tsx"],
+  },
+];
 
 function expandHiddenParents(hidden: Set<MemberBlockKey>): void {
   for (const block of MEMBER_BLOCKS) {

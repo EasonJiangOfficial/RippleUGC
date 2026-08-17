@@ -23,6 +23,9 @@ vi.mock("recharts", () => {
     "CartesianGrid",
     "Tooltip",
     "Legend",
+    "Cell",
+    "PieChart",
+    "Pie",
   ];
   return Object.fromEntries(names.map((n) => [n, Passthrough]));
 });
@@ -60,7 +63,10 @@ vi.mock("framer-motion", () => {
 
 import { TrendsSection } from "@/app/community/dashboard/charts/TrendsSection";
 import { MemberTrendsSection } from "@/app/community-view/[communityId]/charts/MemberTrendsSection";
-import type { TrendsData } from "@/lib/community/dashboard-types";
+import { ContentSection } from "@/app/community/dashboard/charts/ContentSection";
+import { MemberHeroKpiRow } from "@/app/community-view/[communityId]/charts/MemberHeroKpiRow";
+import type { TrendsData, ContentData } from "@/lib/community/dashboard-types";
+import type { MemberHeroKpis } from "@/lib/community/member-view/dashboard-types";
 
 function trends(): TrendsData {
   return {
@@ -160,5 +166,93 @@ describe("MemberTrendsSection pair-row reflow", () => {
       />,
     );
     expect(screen.queryByTestId("trend-pair-row")).toBeNull();
+  });
+
+  it("hide viewsTrend only → lead chart gone, pair stays", () => {
+    render(<MemberTrendsSection trends={trends()} hiddenCards={["viewsTrend"]} />);
+    expect(screen.queryByText("Views by platform")).toBeNull();
+    expect(screen.getByText("Posting cadence")).toBeTruthy();
+    expect(screen.getByText("New members")).toBeTruthy();
+  });
+});
+
+function content(): ContentData {
+  return {
+    topVideos: [],
+    platformViews: [{ platform: "INSTAGRAM", views: 10, videos: 2, pct: 100 }],
+    platformVideos: [{ platform: "INSTAGRAM", videos: 2, pct: 100 }],
+    totalVideosDeduped: 2,
+    viewDistribution: [{ label: "0-100", min: 0, max: 100, count: 1 }],
+  };
+}
+
+const flat = { current: 0, previous: 0, deltaPct: null, direction: "flat" as const };
+function hero(): MemberHeroKpis {
+  return {
+    totalMembers: 14,
+    totalVideos: 20,
+    totalViews: 1000,
+    deltas: { members: flat, videos: flat, views: flat },
+  };
+}
+
+describe("ContentSection per-card hide", () => {
+  it("hide views donut only → other mix cards stay and reflow", () => {
+    render(
+      <ContentSection content={content()} platformMixOnly hiddenCards={["viewsByPlatform"]} />,
+    );
+    expect(screen.queryByText("Views by platform")).toBeNull();
+    expect(screen.getByText("Videos by platform")).toBeTruthy();
+    expect(screen.getByText("View distribution")).toBeTruthy();
+    expect(screen.getByTestId("platform-mix-row").className).toContain("lg:grid-cols-2");
+  });
+
+  it("hide videos donut only → views + distribution stay", () => {
+    render(
+      <ContentSection
+        content={content()}
+        platformMixOnly
+        hiddenCards={["videosByPlatform"]}
+      />,
+    );
+    expect(screen.getByText("Views by platform")).toBeTruthy();
+    expect(screen.queryByText("Videos by platform")).toBeNull();
+    expect(screen.getByText("View distribution")).toBeTruthy();
+  });
+
+  it("hide distribution only → donuts stay", () => {
+    render(
+      <ContentSection
+        content={content()}
+        platformMixOnly
+        hiddenCards={["viewDistribution"]}
+      />,
+    );
+    expect(screen.getByText("Views by platform")).toBeTruthy();
+    expect(screen.getByText("Videos by platform")).toBeTruthy();
+    expect(screen.queryByText("View distribution")).toBeNull();
+  });
+});
+
+describe("MemberHeroKpiRow per-card hide", () => {
+  it("hide Members only → Videos and Views stay", () => {
+    render(<MemberHeroKpiRow hero={hero()} hiddenCards={["heroMembers"]} />);
+    expect(screen.queryByText("Members")).toBeNull();
+    expect(screen.getByText("Videos")).toBeTruthy();
+    expect(screen.getByText("Views")).toBeTruthy();
+  });
+
+  it("hide Videos only → Members and Views stay", () => {
+    render(<MemberHeroKpiRow hero={hero()} hiddenCards={["heroVideos"]} />);
+    expect(screen.getByText("Members")).toBeTruthy();
+    expect(screen.queryByText("Videos")).toBeNull();
+    expect(screen.getByText("Views")).toBeTruthy();
+  });
+
+  it("hide Views only → Members and Videos stay", () => {
+    render(<MemberHeroKpiRow hero={hero()} hiddenCards={["heroViews"]} />);
+    expect(screen.getByText("Members")).toBeTruthy();
+    expect(screen.getByText("Videos")).toBeTruthy();
+    expect(screen.queryByText(/^Views$/)).toBeNull();
   });
 });

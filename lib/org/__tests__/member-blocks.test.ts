@@ -29,6 +29,9 @@ import {
   MEMBER_BLOCK_KEYS,
   ANALYTICS_MASTER_BLOCK_KEYS,
   TREND_CARD_BLOCKS,
+  DASHBOARD_CARD_INVENTORY,
+  DASHBOARD_TOP_LEVEL_BLOCKS,
+  NAVBAR_MEMBER_BLOCKS,
   resolveHiddenMemberBlocks,
   resolveHiddenDashboardCards,
   normalizeHiddenMemberBlocks,
@@ -267,6 +270,21 @@ describe("member-blocks — every offered key is ACTED ON by a server filter", (
     "app/community-view/[communityId]/charts/MemberTrendsSection.tsx",
     "app/api/community/dashboard/route.ts",
     "app/api/brand/dashboard/route.ts",
+    "app/community/dashboard/charts/ContentSection.tsx",
+    "app/community/dashboard/charts/DashboardCharts.tsx",
+    "app/community-view/[communityId]/charts/MemberHeroKpiRow.tsx",
+    "app/community-view/[communityId]/MemberLeaderboardClient.tsx",
+    "app/brand/dashboard/BrandOverviewSection.tsx",
+    "app/community/dashboard/charts/CreatorsSection.tsx",
+    "app/brand/dashboard/CreatorShareSection.tsx",
+    "app/community/dashboard/page.tsx",
+    "app/brand/dashboard/page.tsx",
+    "app/brand/dashboard/BrandTopVideosSection.tsx",
+    "app/brand/dashboard/LatestPostsSection.tsx",
+    "app/brand/dashboard/BrandTopCreatorsSection.tsx",
+    "components/community/CommunityRoadmapOverview.tsx",
+    "components/community/EditorProductivitySection.tsx",
+    "components/leaderboard/CreatorLeaderboard.tsx",
   ];
 
   const haystack = FILTER_SOURCES.map(readStripped).join("\n");
@@ -326,6 +344,66 @@ describe("member-blocks — every offered key is ACTED ON by a server filter", (
         gated,
         `master block "${key}" claims to take a feature out of effect but gates no route`,
       ).toBe(true);
+    }
+  });
+});
+
+describe("member-blocks — dashboard card inventory", () => {
+  const GROUP_KEYS = new Set(
+    MEMBER_BLOCKS.map((b) => b.parent).filter((p): p is NonNullable<typeof p> => !!p),
+  );
+  const leafKeys = MEMBER_BLOCKS.filter(
+    (b) => b.placement !== "navbar" && !GROUP_KEYS.has(b.key as never),
+  ).map((b) => b.key);
+
+  it("every leaf dashboard card has an inventory row and a render marker", () => {
+    const inventoried = DASHBOARD_CARD_INVENTORY.map((row) => row.key).sort();
+    expect(inventoried).toEqual([...leafKeys].sort());
+    for (const row of DASHBOARD_CARD_INVENTORY) {
+      expect(MEMBER_BLOCK_KEYS.has(row.key)).toBe(true);
+      expect(row.files.length).toBeGreaterThan(0);
+      const found = row.files.some((rel) => {
+        const src = readFileSync(path.join(ROOT, rel), "utf8");
+        return (
+          src.includes(`data-dashboard-card="${row.key}"`) ||
+          src.includes(`cardKey="${row.key}"`) ||
+          src.includes(`: "${row.key}"`)
+        );
+      });
+      expect(found, `card "${row.key}" has no data-dashboard-card / cardKey marker`).toBe(
+        true,
+      );
+    }
+  });
+
+  it("Course is navbar, not a dashboard card", () => {
+    expect(NAVBAR_MEMBER_BLOCKS.map((b) => b.key)).toEqual(["course"]);
+    expect(DASHBOARD_TOP_LEVEL_BLOCKS.some((b) => b.key === "course")).toBe(false);
+  });
+
+  const DASHBOARD_RENDER_FILES = [
+    "app/community-view/[communityId]/charts/MemberTrendsSection.tsx",
+    "app/community/dashboard/charts/TrendsSection.tsx",
+    "app/community/dashboard/charts/ContentSection.tsx",
+    "app/community/dashboard/charts/CreatorsSection.tsx",
+    "app/brand/dashboard/CreatorShareCard.tsx",
+    "app/brand/dashboard/BrandTopVideosSection.tsx",
+    "app/brand/dashboard/LatestPostsSection.tsx",
+    "app/brand/dashboard/BrandTopCreatorsSection.tsx",
+  ];
+
+  it("fails if a dashboard ChartCard has no visibility flag", () => {
+    const openTag = /<ChartCard\b[\s\S]*?>/g;
+    for (const rel of DASHBOARD_RENDER_FILES) {
+      const src = readFileSync(path.join(ROOT, rel), "utf8");
+      const tags = src.match(openTag) ?? [];
+      expect(tags.length, `${rel} should mount at least one ChartCard`).toBeGreaterThan(0);
+      for (const tag of tags) {
+        expect(
+          /cardKey=/.test(tag),
+          `${rel} has a ChartCard with no cardKey:\n${tag.slice(0, 180)}`,
+        ).toBe(true);
+      }
     }
   });
 });

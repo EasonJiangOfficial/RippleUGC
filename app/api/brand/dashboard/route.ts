@@ -101,22 +101,8 @@ export async function GET(req: NextRequest) {
     org?.hiddenNavItems,
     brand.userId === brand.brandId ? "OWNER" : seat?.role,
   );
-  const named = [
-    "cadence",
-    "moneyTrend",
-    "engagement",
-    "joins",
-    "trends",
-    "hero",
-    "content",
-    "leaderboard",
-    "ownStats",
-    "course",
-  ] as const;
   return NextResponse.json({
     ...response,
-    hiddenBlocks: [...hidden].filter((key) =>
-      (named as readonly string[]).includes(key),
-    ),
+    hiddenBlocks: [...hidden].sort(),
   });
 }
