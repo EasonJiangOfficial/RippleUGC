@@ -153,7 +153,7 @@ export function MemberBlocksSettingsCard({
           Choose which blocks your team members see on the community page. Everything
           you switch off is withheld on the server, so the data never reaches
           their browser — it is not just hidden from view. A member always keeps
-          their own standing line.
+          their own standing line unless you switch that card off.
         </p>
 
         {inert && (

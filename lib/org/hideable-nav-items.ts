@@ -94,8 +94,8 @@ export const COMMUNITY_HIDEABLE_NAV_ITEMS: HideableNavItem[] = [
 
 /**
  * Creators-tab items for a community: hideable keys that also appear on the
- * live creator program sidebar (CreatorProgramNav), minus Course (that
- * toggle lives on Team members as a member block).
+ * live creator program sidebar (CreatorProgramNav). Course is a navbar
+ * member block (hiddenMemberBlocks), not a dashboard card.
  */
 export const COMMUNITY_CREATOR_HIDEABLE_NAV_ITEMS: HideableNavItem[] =
   withoutStaffNavItems(COMMUNITY_HIDEABLE_NAV_ITEMS).filter(

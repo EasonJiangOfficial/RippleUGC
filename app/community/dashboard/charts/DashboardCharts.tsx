@@ -106,6 +106,7 @@ export default function DashboardCharts({
       {variant === "brand" && campaigns && (
         <CampaignsSection campaigns={campaigns} variant={variant} />
       )}
+      {!hidden.has("content") && (
       <ContentSection
         content={content}
         variant={variant}
@@ -115,7 +116,9 @@ export default function DashboardCharts({
         // member-facing view uses ContentSection directly (no flag) and keeps
         // its static top-videos grid.
         platformMixOnly
+        hiddenCards={hidden}
       />
+      )}
     </div>
   );
 }

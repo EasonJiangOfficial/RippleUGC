@@ -63,22 +63,8 @@ export async function GET(req: NextRequest) {
     select: { hiddenMemberBlocks: true },
   });
   const hidden = resolveHiddenDashboardCards(org ?? {});
-  const named = [
-    "cadence",
-    "moneyTrend",
-    "engagement",
-    "joins",
-    "trends",
-    "hero",
-    "content",
-    "leaderboard",
-    "ownStats",
-    "course",
-  ] as const;
   return NextResponse.json({
     ...response,
-    hiddenBlocks: [...hidden].filter((key) =>
-      (named as readonly string[]).includes(key),
-    ),
+    hiddenBlocks: [...hidden].sort(),
   });
 }
