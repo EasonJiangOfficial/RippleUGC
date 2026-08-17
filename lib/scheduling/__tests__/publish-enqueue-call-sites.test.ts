@@ -362,12 +362,11 @@ describe("the routing decision is resolved ONCE and threaded, not re-read per la
     return out;
   }
 
-  // The two Vercel enqueue routes. Both ALREADY load the row owner for the
-  // creation charge, so both can supply the decision and neither has an excuse
+  // The Vercel enqueue route. It ALREADY loads the row owner for the
+  // creation charge, so it can supply the decision and has no excuse
   // to let a downstream layer invent its own.
   it.each([
     "app/api/posts/route.ts",
-    "app/api/videos/from-drive-batch/route.ts",
   ])("%s hands enqueueScheduledPublish the plan it charged against", (relPath) => {
     const calls = callLiterals(relPath, "enqueueScheduledPublish(");
     expect(calls.length, `${relPath} no longer enqueues — this sentinel is stale`).toBeGreaterThan(0);
@@ -387,7 +386,6 @@ describe("the routing decision is resolved ONCE and threaded, not re-read per la
     // someone later makes one of them lazy.
     for (const relPath of [
       "app/api/posts/route.ts",
-      "app/api/videos/from-drive-batch/route.ts",
     ]) {
       const src = stripComments(fs.readFileSync(path.join(ROOT, relPath), "utf8"));
       expect(src, `${relPath} should bind the decision once`).toMatch(

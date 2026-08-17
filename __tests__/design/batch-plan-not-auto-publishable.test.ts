@@ -101,11 +101,9 @@ describe("the batch's Drive source stores no dedupe marker", () => {
   });
 
   it("GUARDS THE GUARD: the driveFileId detector really can fire", () => {
-    // The sibling bulk importer DOES set it — so a green result above is a
+    // The watch worker DOES set it — so a green result above is a
     // fact about from-drive, not a broken matcher.
-    expect(code(read("app/api/videos/from-drive-batch/route.ts"))).toContain(
-      "driveFileId",
-    );
+    expect(code(read("worker/index.ts"))).toContain("driveFileId");
   });
 });
 

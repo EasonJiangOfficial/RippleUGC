@@ -82,7 +82,6 @@ const FEATURE_ROW_GATES: Readonly<Record<string, readonly string[]>> = {
     "app/api/drive/folders/route.ts",
     "app/api/oauth/google-drive/route.ts",
     "app/api/oauth/google-drive/callback/route.ts",
-    "app/api/videos/from-drive-batch/route.ts",
     "app/api/videos/from-drive-folder/route.ts",
     "app/api/campaigns/[id]/drive-watch/route.ts",
   ],

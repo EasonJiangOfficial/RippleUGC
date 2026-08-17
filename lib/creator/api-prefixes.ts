@@ -151,7 +151,6 @@ export const CREATOR_SELF_SCOPED_API_ROUTES = [
   "/api/videos/[id]/stream",
   "/api/videos/[id]/thumb",
   "/api/videos/from-drive",
-  "/api/videos/from-drive-batch",
   "/api/videos/from-drive-folder",
   "/api/videos/presign",
   "/api/videos/serve",
