@@ -46,11 +46,16 @@
  *    wording below reuses the prompt's own verbs on purpose, and the
  *    descriptions promise a rewrite or a breakdown, never evidence — a TIER 2
  *    answer must never wear a fake citation.
- *  · DO is NOT BUILT. The propose-and-confirm planner action is a separate
- *    unit. Its two commands render visibly unavailable rather than being
- *    hidden, because they are the clearest demonstration of what the agent is
- *    FOR, and a click that silently does nothing is worse than an absent
- *    feature. They are never clickable.
+ *  · DO is BUILT and LIVE. Its commands compose a sentence that routes to the
+ *    agent's planner tool, which answers with a PROPOSAL rather than with rows:
+ *    the confirm card (components/inspiration/AskProposalCard.tsx) is what
+ *    turns it into planner rows, and only when a human presses it. Like every
+ *    other command here they FILL THE COMPOSER and do not send. PRO and MAX
+ *    only, through the same `pro` flag every other gated command uses.
+ *
+ *    ⛳ There is no longer an `unavailable` state. It existed for exactly these
+ *    two commands while the action layer was unbuilt; a flag with no setter is
+ *    dead flexibility, so it was deleted with them rather than left armed.
  *  · LEARN routes to the FAST help path, which has never been plan gated. Its
  *    description says "straight away" on purpose: it sets the expectation that
  *    this answer is instant while research takes minutes.
@@ -66,7 +71,7 @@
  */
 
 import { useMemo, useState } from "react";
-import { Search, Wand2, ListPlus, HelpCircle, Lock, Clock } from "lucide-react";
+import { Search, Wand2, ListPlus, HelpCircle, Lock } from "lucide-react";
 import type { RippleAgentAccess } from "@/lib/agent/ripple-agent-route";
 
 export interface AgentTemplatePickerProps {
@@ -129,8 +134,6 @@ interface AgentCommand {
   description: string;
   /** PRO / MAX only. Greyed with a reason for everyone else. */
   pro?: boolean;
-  /** Not built yet. Never clickable, for anyone. */
-  unavailable?: boolean;
   /** Sets the type dial before composing, so the row reflects the command. */
   setsType?: string;
   build: (d: Dials) => string;
@@ -210,8 +213,27 @@ const MAKE_COMMANDS: readonly AgentCommand[] = [
 ];
 
 /**
- * DO — actions. ⛔ NOT BUILT. Shown, never clickable. See the module docblock
- * for why these are displayed rather than omitted.
+ * DO — actions. ✅ LIVE as of the confirm card
+ * (components/inspiration/AskProposalCard.tsx).
+ *
+ * ═══ THEY STILL FILL THE COMPOSER, THEY STILL DO NOT SEND ══════════════════
+ * "Wired to produce a proposal" does NOT mean these bypass the composer. The
+ * sentence goes in the box, the creator reads and edits it, and the agent's
+ * planner tool answers with a PROPOSAL, which renders as a confirm card under
+ * the answer. So there are two humans-in-the-loop moments, not zero: the send,
+ * and then the confirm. That is the owner's actual ask — *"instead of the agent
+ * doing it automatically there's a button that pops up"* — and a command that
+ * silently planned rows on click would be the thing being replaced.
+ *
+ * The `build` wording is unchanged and load-bearing: "add them to my planner as
+ * rows" is what routes the question to the planner tool rather than to plain
+ * research.
+ *
+ * ⚠️ PRO AND MAX ONLY, via `pro: true` and the SAME `reasonFor` every other
+ * command uses. No second tier check was added — one gate, one reason string,
+ * one upgrade path (`PlanRefusalNotice`, docked in the same viewport). A LITE
+ * creator keeps seeing them greyed, because a creator who never learns a
+ * capability exists never buys it.
  */
 const DO_COMMANDS: readonly AgentCommand[] = [
   {
@@ -219,7 +241,6 @@ const DO_COMMANDS: readonly AgentCommand[] = [
     label: "Fill my week",
     description: "Find videos in your niche and add them as planner rows.",
     pro: true,
-    unavailable: true,
     build: (d) =>
       `Find viral videos ${d.scope} from ${d.time} and add them to my planner as rows`,
   },
@@ -228,7 +249,6 @@ const DO_COMMANDS: readonly AgentCommand[] = [
     label: "Plan a campaign week",
     description: "Add a week of rows to a campaign, ready to film.",
     pro: true,
-    unavailable: true,
     build: (d) => `Add a week of planner rows ${d.scope}, ready to film`,
   },
 ];
@@ -289,12 +309,10 @@ function VerbGroup({
 }
 
 /**
- * One command. Three states, and the DISABLED ones still say why:
- *  · live      → fills the composer on click.
- *  · pro       → greyed, padlock, "Pro and Max". The upgrade button lives in
- *                the refusal notice docked in the same viewport.
- *  · unavailable → greyed, clock, "arrives with planner actions". Never live,
- *                on any plan.
+ * One command. Two states, and the DISABLED one still says why:
+ *  · live → fills the composer on click.
+ *  · pro  → greyed, padlock, "Pro and Max". The upgrade button lives in the
+ *           refusal notice docked in the same viewport.
  */
 function CommandCard({
   command,
@@ -320,9 +338,7 @@ function CommandCard({
       }
     >
       <span className="flex items-center gap-1.5 text-sm font-medium text-themed">
-        {command.unavailable ? (
-          <Clock className="h-3 w-3 shrink-0 text-themed-dim" aria-hidden />
-        ) : command.pro && disabled ? (
+        {command.pro && disabled ? (
           <Lock className="h-3 w-3 shrink-0 text-themed-dim" aria-hidden />
         ) : null}
         {command.label}
@@ -377,7 +393,6 @@ export function AgentTemplatePicker({
   const scopePhrase = scopes.find((s) => s.value === scope)?.phrase ?? "in my niche";
 
   function reasonFor(command: AgentCommand): string | null {
-    if (command.unavailable) return "Arrives with planner actions";
     if (command.pro && !full) return "Pro and Max";
     // The whole research path is a paid feature; a help-only viewer sees every
     // FIND and MAKE command greyed for the plan reason rather than an empty
@@ -476,9 +491,11 @@ export function AgentTemplatePicker({
             />
           ))}
         </div>
+        {/* Says the confirm step OUT LOUD, before the click. A creator who
+            thinks "Fill my week" writes rows immediately will not press it. */}
         <p className="mt-2 text-xs leading-relaxed text-themed-dim">
-          The agent can already find this material for you. Writing it straight
-          into your planner is the next thing being built.
+          The agent never writes to your planner on its own. It shows you the
+          rows it found, and you press confirm.
         </p>
       </VerbGroup>
 
