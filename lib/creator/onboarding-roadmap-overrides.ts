@@ -78,6 +78,24 @@ export const CREATOR_ROADMAP_HREF_MAX = 512;
 export const CREATOR_ROADMAP_LESSON_ID_MAX = 128;
 
 /**
+ * THE IMPLICIT CONTAINER for material uploaded straight onto a roadmap step.
+ *
+ * A `Lesson` needs a module, and a module needs a course, but an admin dropping
+ * a video on "Connect your accounts" has no reason to know that. So
+ * `POST /api/admin/creator-roadmap/material` finds-or-creates ONE course and
+ * ONE module in the platform org under these names and puts every step's
+ * material there. The course is left UNPUBLISHED: `resolveCreatorStepMedia`
+ * scopes by platform org and lesson id and never reads `published`, so this
+ * stays invisible to members while working perfectly on the roadmap.
+ *
+ * They live here rather than in the route because an App Router `route.ts` may
+ * only export the HTTP verbs Next recognises — see
+ * `app/__tests__/page-module-export-surface.test.ts`.
+ */
+export const ROADMAP_MATERIAL_COURSE_TITLE = "Creator roadmap material";
+export const ROADMAP_MATERIAL_MODULE_TITLE = "Roadmap steps";
+
+/**
  * The per-step overrides an admin may store. EVERY field is optional and
  * absence means "use the code default" — that is what makes reset possible
  * (delete the key) and what makes an untouched deployment byte-identical.
