@@ -185,6 +185,13 @@ export interface FakeUserRow {
   trialDecisionMade: boolean;
   /** Display name — every marketplace email greets by first name. */
   name: string | null;
+  /** Org display name when this row is a brand/community. */
+  brandName: string | null;
+  /**
+   * Org flag. Default TRUE mirrors the column. A fake that defaulted false
+   * would make every seated-editor claim look restricted.
+   */
+  editorsMayWorkOutside: boolean;
   /** `null` ⇒ this user has no address and can never be mailed. */
   email: string | null;
   /** Written by the Resend webhook. Anything but "ok"/null is SUPPRESSED, and
@@ -942,6 +949,8 @@ export function createFakeMarketplacePrisma() {
         stripeSubscriptionId: null,
         trialDecisionMade: true,
         name: (data.name as string | null) ?? null,
+        brandName: (data.brandName as string | null) ?? null,
+        editorsMayWorkOutside: (data.editorsMayWorkOutside as boolean | undefined) ?? true,
         email: (data.email as string | null) ?? null,
         emailDeliveryStatus: (data.emailDeliveryStatus as string | null) ?? null,
       };
@@ -993,6 +1002,15 @@ export function createFakeMarketplacePrisma() {
         out.push({ ...row });
       }
       return out;
+    },
+    async deleteMany({ where = {} }: { where?: Record<string, unknown> } = {}) {
+      let count = 0;
+      for (const [id, row] of teamMembers) {
+        if (!matches(row as unknown as Record<string, unknown>, where)) continue;
+        teamMembers.delete(id);
+        count += 1;
+      }
+      return { count };
     },
     async upsert({
       where,
@@ -1246,6 +1264,8 @@ export function createFakeMarketplacePrisma() {
         stripeSubscriptionId: null,
         trialDecisionMade: true,
         name: null,
+        brandName: null,
+        editorsMayWorkOutside: true,
         // ⚠️ DEFAULTS TO A REAL ADDRESS. A default of `null` would make every
         // email assertion in every suite silently vacuous ("no recipient" is a
         // legitimate no-send), which is the opposite of what a fake should do.

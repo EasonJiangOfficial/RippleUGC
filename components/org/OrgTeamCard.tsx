@@ -46,6 +46,7 @@ import {
   Users,
 } from "lucide-react";
 import { ShareableInviteLink } from "@/components/team/ShareableInviteLink";
+import { Toggle } from "@/components/ui/Toggle";
 import { safeJson } from "@/lib/safe-json";
 import { useToast } from "@/lib/toast-context";
 
@@ -192,6 +193,8 @@ export function OrgTeamCard({ orgKind }: { orgKind: OrgTeamKind }) {
   const [changingRoleId, setChangingRoleId] = useState<string | null>(null);
   const [togglingAlertsId, setTogglingAlertsId] = useState<string | null>(null);
   const [previewingId, setPreviewingId] = useState<string | null>(null);
+  const [editorsMayWorkOutside, setEditorsMayWorkOutside] = useState(true);
+  const [togglingOutside, setTogglingOutside] = useState(false);
 
   // SERVER-resolved authority only — see the module doc comment.
   const isOwner = viewerRole === "OWNER";
@@ -211,22 +214,36 @@ export function OrgTeamCard({ orgKind }: { orgKind: OrgTeamKind }) {
   const canToggleAlerts = (member: OrgTeamMember) =>
     !member.isOwner && (canManageAlertPrefs || member.userId === currentUserId);
 
+  const settingsApi = `/api/${orgKind}/settings`;
+
   const loadTeam = useCallback(async () => {
     try {
-      const res = await fetch(apiBase);
-      if (res.ok) {
-        const data = await safeJson<TeamResponse>(res);
-        if (data === null) return;
-        setTeam(data.team ?? []);
-        setViewerRole(data.viewerRole ?? null);
-        setViewerMembershipRole(data.viewerMembershipRole ?? null);
+      const [teamRes, settingsRes] = await Promise.all([
+        fetch(apiBase),
+        fetch(settingsApi),
+      ]);
+      if (teamRes.ok) {
+        const data = await safeJson<TeamResponse>(teamRes);
+        if (data !== null) {
+          setTeam(data.team ?? []);
+          setViewerRole(data.viewerRole ?? null);
+          setViewerMembershipRole(data.viewerMembershipRole ?? null);
+        }
+      }
+      if (settingsRes.ok) {
+        const settings = await safeJson<{ editorsMayWorkOutside?: boolean }>(
+          settingsRes,
+        );
+        if (typeof settings?.editorsMayWorkOutside === "boolean") {
+          setEditorsMayWorkOutside(settings.editorsMayWorkOutside);
+        }
       }
     } catch {
       // ignore — the zero-state renders
     } finally {
       setLoading(false);
     }
-  }, [apiBase]);
+  }, [apiBase, settingsApi]);
 
   useEffect(() => {
     loadTeam();
@@ -374,6 +391,29 @@ export function OrgTeamCard({ orgKind }: { orgKind: OrgTeamKind }) {
       setTeam(prevTeam);
     } finally {
       setTogglingAlertsId(null);
+    }
+  };
+
+  const handleToggleOutsideWork = async (next: boolean) => {
+    const prev = editorsMayWorkOutside;
+    setEditorsMayWorkOutside(next);
+    setTogglingOutside(true);
+    try {
+      const res = await fetch(settingsApi, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ editorsMayWorkOutside: next }),
+      });
+      if (!res.ok) {
+        const data = await safeJson<{ error?: string }>(res);
+        toast.error(data?.error ?? "Failed to update editor outside-work setting");
+        setEditorsMayWorkOutside(prev);
+      }
+    } catch {
+      toast.error("Network error");
+      setEditorsMayWorkOutside(prev);
+    } finally {
+      setTogglingOutside(false);
     }
   };
 
@@ -572,6 +612,21 @@ export function OrgTeamCard({ orgKind }: { orgKind: OrgTeamKind }) {
 
       {/* Owners AND managers may manage shareable links (the API widens link
           management to managers too) — gate on canInvite, not owner-only. */}
+      {isOwner && (
+        <GlassCard>
+          <Toggle
+            checked={editorsMayWorkOutside}
+            onChange={(next) => void handleToggleOutsideWork(next)}
+            disabled={togglingOutside}
+            tone="blue"
+            size="sm"
+            testId="editors-may-work-outside-toggle"
+            label="Let our editors take outside work"
+            description="When this is off, seated editors cannot claim new marketplace jobs outside this org. Jobs they already claimed still finish."
+          />
+        </GlassCard>
+      )}
+
       {canInvite && <ShareableInviteLink apiBase={apiBase} />}
 
       <RemoveTeamMemberDialog

@@ -31,7 +31,7 @@ function stubRow(overrides: Record<string, unknown> = {}) {
     expiresAt: null,
     maxUses: null,
     useCount: 0,
-    brand: { brandName: "Acme", name: null, orgType: "BRAND" },
+    brand: { brandName: "Acme", name: null, orgType: "BRAND", editorsMayWorkOutside: true },
     ...overrides,
   });
 }
@@ -51,18 +51,32 @@ describe("GET /api/team-invite/[token] — validity", () => {
       role: "EDITOR",
       orgName: "Acme",
       orgKind: "BRAND",
+      editorsMayWorkOutside: true,
     });
   });
 
+  it("returns editorsMayWorkOutside:false so the accept screen can warn", async () => {
+    stubRow({
+      brand: {
+        brandName: "Acme",
+        name: null,
+        orgType: "BRAND",
+        editorsMayWorkOutside: false,
+      },
+    });
+    const body = await (await GET(greq(), params())).json();
+    expect(body.editorsMayWorkOutside).toBe(false);
+  });
+
   it("reports COMMUNITY orgKind and falls back name → brandName", async () => {
-    stubRow({ brand: { brandName: null, name: "Creators Club", orgType: "COMMUNITY" } });
+    stubRow({ brand: { brandName: null, name: "Creators Club", orgType: "COMMUNITY", editorsMayWorkOutside: true } });
     const body = await (await GET(greq(), params())).json();
     expect(body.orgKind).toBe("COMMUNITY");
     expect(body.orgName).toBe("Creators Club");
   });
 
   it("falls back to 'the team' when both brandName and name are null", async () => {
-    stubRow({ brand: { brandName: null, name: null, orgType: "BRAND" } });
+    stubRow({ brand: { brandName: null, name: null, orgType: "BRAND", editorsMayWorkOutside: true } });
     expect((await (await GET(greq(), params())).json()).orgName).toBe("the team");
   });
 
@@ -85,7 +99,7 @@ describe("GET /api/team-invite/[token] — no PII / not-found", () => {
   it("leaks NOTHING beyond {valid,reason,role,orgName,orgKind}", async () => {
     const body = await (await GET(greq(), params())).json();
     expect(Object.keys(body).sort()).toEqual(
-      ["orgKind", "orgName", "reason", "role", "valid"].sort(),
+      ["editorsMayWorkOutside", "orgKind", "orgName", "reason", "role", "valid"].sort(),
     );
     const raw = JSON.stringify(body).toLowerCase();
     expect(raw).not.toContain("brandid");

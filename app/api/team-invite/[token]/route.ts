@@ -34,7 +34,14 @@ export async function GET(
       expiresAt: true,
       maxUses: true,
       useCount: true,
-      brand: { select: { brandName: true, name: true, orgType: true } },
+      brand: {
+        select: {
+          brandName: true,
+          name: true,
+          orgType: true,
+          editorsMayWorkOutside: true,
+        },
+      },
     },
   });
 
@@ -53,5 +60,6 @@ export async function GET(
     role: invite.role,
     orgName,
     orgKind,
+    editorsMayWorkOutside: invite.brand.editorsMayWorkOutside,
   });
 }

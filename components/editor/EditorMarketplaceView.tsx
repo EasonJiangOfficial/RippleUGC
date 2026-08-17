@@ -96,6 +96,7 @@ export function useEditorRequests() {
       });
       const data = (await res.json().catch(() => null)) as {
         error?: string;
+        message?: string;
         reason?: string;
         activeClaims?: number;
         maxActiveClaims?: number;
@@ -115,7 +116,7 @@ export function useEditorRequests() {
       return {
         ok: false,
         status: res.status,
-        error: data?.error,
+        error: data?.error ?? data?.message,
         reason: data?.reason,
         activeClaims: data?.activeClaims,
         maxActiveClaims: data?.maxActiveClaims,

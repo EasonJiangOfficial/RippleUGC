@@ -62,6 +62,9 @@ const communityFields = {
   // See prisma/schema.prisma User.openToEditorApplications,
   // lib/editor/org-applications.ts.
   openToEditorApplications: true,
+  // Seated-editor outside-work switch (Team page). Default true.
+  // See prisma/schema.prisma User.editorsMayWorkOutside.
+  editorsMayWorkOutside: true,
 } as const;
 
 const hexColor = z
@@ -128,6 +131,8 @@ const patchSchema = z.object({
   // roadmapEnabled/alertsEnabled/opportunitiesEnabled — an org-wide decision
   // to expose the org to unsolicited applications.
   openToEditorApplications: z.boolean().optional(),
+  // Seated-editor outside-work switch. Default true. Owner-only (gate below).
+  editorsMayWorkOutside: z.boolean().optional(),
   brandColors: z
     .object({
       primary: hexColor,
@@ -201,7 +206,8 @@ export async function PATCH(req: NextRequest) {
       parsed.data.hiddenNavItems !== undefined ||
       parsed.data.showMemberCommunityAnalytics !== undefined ||
       parsed.data.hiddenMemberBlocks !== undefined ||
-      parsed.data.openToEditorApplications !== undefined) &&
+      parsed.data.openToEditorApplications !== undefined ||
+      parsed.data.editorsMayWorkOutside !== undefined) &&
     teamRole !== "OWNER"
   ) {
     return NextResponse.json(

@@ -44,6 +44,9 @@ const brandFields = {
   // prisma/schema.prisma User.openToEditorApplications,
   // lib/editor/org-applications.ts.
   openToEditorApplications: true,
+  // Seated-editor outside-work switch (Team page). Default true.
+  // See prisma/schema.prisma User.editorsMayWorkOutside.
+  editorsMayWorkOutside: true,
 } as const;
 
 const patchSchema = z.object({
@@ -93,6 +96,9 @@ const patchSchema = z.object({
   // marketplaceHidden's opt-out convention. The whole route is already
   // OWNER-only (requireBrandOwner below), matching the master toggles above.
   openToEditorApplications: z.boolean().optional(),
+  // Seated-editor outside-work switch. Default true — existing orgs stay
+  // permissive. Owner-only via requireBrandOwner on this whole PATCH.
+  editorsMayWorkOutside: z.boolean().optional(),
   brandColors: z
     .object({
       primary: z
