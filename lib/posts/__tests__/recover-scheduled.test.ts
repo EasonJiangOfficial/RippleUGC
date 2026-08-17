@@ -844,7 +844,14 @@ describe("recoverOverdueScheduledPosts", () => {
     );
     expect(strandedAlerts).toHaveLength(1);
     const alert = strandedAlerts[0][0];
-    expect(alert.severity).toBe("WARN");
+    // ⛳ NOT WARN — ERROR (2026-08-16). The comment four lines above says this
+    // alert "must page on" a genuine content loss, and WARN pages NOBODY:
+    // `runHealthAlertDigest` (lib/health/digest.ts) queries CRITICAL and ERROR
+    // only. Every row counted here is a finished video the creator scheduled
+    // that will now never publish — and on the boosted rail one that was already
+    // CHARGED. Its two WARN neighbours (SHELLS_ABANDONED, POSTS_TARGETLESS) stay
+    // WARN on purpose: they are backlog hygiene, not money moving backwards.
+    expect(alert.severity).toBe("ERROR");
     expect(alert.source).toBe(ALERT_SOURCES.CRON_SCHEDULED_RECOVERY);
     expect(alert.context.count).toBe(1);
     expect(alert.context.sampleIds).toEqual(["anc-pub-1"]);

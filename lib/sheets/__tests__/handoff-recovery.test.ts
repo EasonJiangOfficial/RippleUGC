@@ -450,7 +450,7 @@ describe("recoverPendingSheetHandoffs — ALERTING (owner decision D6)", () => {
     expect(codes).toContain(ALERT_CODES.SHEET_HANDOFF_PENDING_STALE);
   });
 
-  it("WARN-alerts rows that are STILL pending after a real attempt", async () => {
+  it("ERROR-alerts rows that are STILL pending after a real attempt", async () => {
     configure(FULL_ENV);
     db.scheduledPost.findMany.mockResolvedValue([PENDING_ROW]);
     stubToken();
@@ -469,7 +469,16 @@ describe("recoverPendingSheetHandoffs — ALERTING (owner decision D6)", () => {
     const stale = recorded().find(
       (a) => a.code === ALERT_CODES.SHEET_HANDOFF_PENDING_STALE,
     );
-    expect(stale?.severity).toBe("WARN");
+    // ⛳ NOT WARN — ERROR, AND THE REASON IS THE DIGEST, NOT THE TAXONOMY
+    // (2026-08-16). `runHealthAlertDigest` (lib/health/digest.ts) queries
+    // `severity: "CRITICAL"` and `severity: "ERROR"` and nothing else, so a WARN
+    // is not a notification at all — it is a row somebody has to go and look
+    // for. This alert's own message (asserted below) says a creator was CHARGED
+    // and NOT refunded and needs a hand-refund. Money moved backwards and nobody
+    // was told. It does not flood: `shouldSuppressUnchangedSetAlert` already
+    // collapses an unchanged set, which is what the 60s tick rate needed —
+    // severity was never what kept the volume down.
+    expect(stale?.severity).toBe("ERROR");
     // The alert must state the CONSEQUENCE, not just the count: the safe state
     // looks alarming (a scheduled post that will never publish itself) and an
     // operator who misreads it might "fix" it by clearing the marker.

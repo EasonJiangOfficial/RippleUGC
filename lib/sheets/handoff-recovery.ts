@@ -402,10 +402,26 @@ async function alertBlocked(
 }
 
 /**
- * The rows a human must now deal with. WARN, aggregate, deduped on the
+ * The rows a human must now deal with. ERROR, aggregate, deduped on the
  * (source, code) fingerprint and suppressed while the set is unchanged — the
  * sweep runs every 60s and a stuck row would otherwise alert ~1,440 times a day
  * for nothing new.
+ *
+ * ⛳ ERROR, NOT WARN (2026-08-16) — AND THE REASON IS THE DIGEST, NOT THE
+ * TAXONOMY. `runHealthAlertDigest` (lib/health/digest.ts) queries
+ * `severity: "CRITICAL"` and `severity: "ERROR"` and NOTHING else. A WARN is
+ * therefore not a notification at all: it is a row in `SystemAlert` that
+ * somebody has to open an admin page and go looking for. This alert's own
+ * message says a premium row was CHARGED its PREMIUM_POST credits, was NOT
+ * refunded, and needs a hand-refund if it is cancelled — money moved backwards
+ * and nobody was told.
+ *
+ * ⚠️ Raising the severity does NOT raise the volume. The rate limiter here is
+ * `shouldSuppressUnchangedSetAlert` (the paragraph above), which collapses an
+ * unchanged set regardless of severity; and the digest re-notifies an ongoing
+ * ERROR at most once per DIGEST_RENOTIFY_MS. Severity was never what kept the
+ * 60s tick quiet. Its neighbour SHEET_HANDOFF_SWEEP_BLOCKED has been
+ * ERROR/CRITICAL all along for the same class of problem.
  */
 async function alertStillPending(
   result: HandoffRecoveryResult,
@@ -449,7 +465,9 @@ async function alertStillPending(
         : ""),
   );
   await recordAlert({
-    severity: "WARN",
+    // ⛔ ERROR — see this function's docblock. WARN is invisible to the health
+    // digest, and this message names un-refunded credits.
+    severity: "ERROR",
     source: ALERT_SOURCES.CRON_SHEET_HANDOFF_RECOVERY,
     code: ALERT_CODES.SHEET_HANDOFF_PENDING_STALE,
     message:
