@@ -43,8 +43,8 @@ export function AudienceVisibilityCard({
         data-testid="audience-visibility-note"
         className="mb-3 text-xs text-themed-dim"
       >
-        Who sees a product that is still on. Features is the org-wide kill —
-        not these Creators / Team members tabs.
+        Creators is the community sidebar those people see. Team members is
+        their own view. Each tab hides for that audience only.
       </p>
 
       <div

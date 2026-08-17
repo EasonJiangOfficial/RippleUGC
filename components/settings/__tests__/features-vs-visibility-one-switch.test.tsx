@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 /**
- * One switch per product: Features is the org kill; What people see is
- * per-audience hide. Creators navbar must not twin Features keys.
+ * Creators navbar is the one place to hide creator program tabs.
+ * Those toggles write the old Features kill keys so jobs still stop.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
@@ -18,11 +18,9 @@ vi.mock("@/lib/toast-context", () => ({
   }),
 }));
 
-import { FeaturesSettingsCard } from "@/components/settings/FeaturesSettingsCard";
 import { AudienceVisibilityCard } from "@/components/settings/AudienceVisibilityCard";
 import {
   COMMUNITY_CREATOR_HIDEABLE_NAV_ITEMS,
-  COMMUNITY_HIDEABLE_NAV_ITEMS,
   HIDEABLE_NAV_KEYS,
 } from "@/lib/org/hideable-nav-items";
 import { visibleStudentNavTabs } from "@/lib/community/student-nav";
@@ -67,30 +65,28 @@ const PAYLOAD = {
   showMemberCommunityAnalytics: true,
 };
 
-describe("one switch per product", () => {
-  it("Features keeps the org kills; Creators navbar does not twin them", async () => {
-    stubFetch(PAYLOAD);
-    const { unmount } = render(
-      <FeaturesSettingsCard
-        endpoint="/api/community/settings"
-        showOpportunities
-      />,
-    );
-    await waitFor(() =>
-      expect(screen.getByTestId("roadmap-enabled-toggle")).toBeTruthy(),
-    );
-    expect(screen.getByTestId("alerts-enabled-toggle")).toBeTruthy();
-    expect(screen.getByTestId("todos-weekly-goals-enabled-toggle")).toBeTruthy();
-    expect(screen.getByTestId("opportunities-enabled-toggle")).toBeTruthy();
-    expect(screen.getByTestId("features-org-kill-note").textContent).toMatch(
-      /org-wide kill/i,
-    );
-    expect(screen.getByTestId("features-org-kill-note").textContent).toMatch(
-      /Creators \/ Team members/,
-    );
-    expect(screen.queryByText(/\bEVERYONE\b/)).toBeNull();
-    unmount();
+const CREATOR_NAVBAR_IDS = [
+  "creator-sidebar-dashboard-toggle",
+  "creator-sidebar-course-toggle",
+  "creator-sidebar-roadmap-toggle",
+  "creator-sidebar-opportunities-toggle",
+  "creator-sidebar-todos-toggle",
+  "creator-sidebar-weekly-goals-toggle",
+  "creator-sidebar-resources-toggle",
+] as const;
 
+describe("Creators navbar matches the creator sidebar", () => {
+  it("Community settings no longer mounts a Features card", () => {
+    const src = readFileSync(
+      join(process.cwd(), "components/settings/CommunitySettingsSections.tsx"),
+      "utf8",
+    );
+    expect(src).not.toMatch(/<FeaturesSettingsCard/);
+    expect(src).not.toMatch(/features-org-kill-note/);
+  });
+
+  it("Creators navbar lists the live sidebar tabs and not Alerts", async () => {
+    stubFetch(PAYLOAD);
     render(
       <AudienceVisibilityCard
         endpoint="/api/community/settings"
@@ -100,36 +96,20 @@ describe("one switch per product", () => {
     await waitFor(() =>
       expect(screen.getByTestId("creator-sidebar-dashboard-toggle")).toBeTruthy(),
     );
-    expect(screen.queryByTestId("roadmap-enabled-toggle")).toBeNull();
+    const navbar = screen.getByTestId("creators-navbar-items");
+    for (const id of CREATOR_NAVBAR_IDS) {
+      expect(navbar.contains(screen.getByTestId(id))).toBe(true);
+    }
     expect(screen.queryByTestId("alerts-enabled-toggle")).toBeNull();
+    expect(screen.queryByTestId("creator-sidebar-alerts-toggle")).toBeNull();
+    expect(screen.queryByTestId("roadmap-enabled-toggle")).toBeNull();
     expect(screen.queryByTestId("todos-weekly-goals-enabled-toggle")).toBeNull();
     expect(screen.queryByTestId("opportunities-enabled-toggle")).toBeNull();
-    expect(screen.queryByTestId("show-member-dashboard-roadmap-toggle")).toBeNull();
-    expect(screen.queryByTestId("creator-sidebar-todos-toggle")).toBeNull();
-    expect(screen.queryByTestId("sidebar-item-opportunities-toggle")).toBeNull();
+    expect(screen.queryByText(/under Features/i)).toBeNull();
     expect(screen.getByTestId("creators-dashboard-cards")).toBeTruthy();
   });
 
-  it("Features save still writes the kill keys", async () => {
-    stubFetch(PAYLOAD);
-    render(
-      <FeaturesSettingsCard
-        endpoint="/api/community/settings"
-        showOpportunities
-      />,
-    );
-    await waitFor(() => expect(fetchMock).toHaveBeenCalled());
-    fireEvent.click(screen.getByRole("button", { name: /save features/i }));
-    await waitFor(() => expect(patchBodies.length).toBe(1));
-    expect(patchBodies[0]).toEqual({
-      roadmapEnabled: true,
-      alertsEnabled: true,
-      todosAndWeeklyGoalsEnabled: true,
-      opportunitiesEnabled: true,
-    });
-  });
-
-  it("Creators save does not write Features kills or Team members flags", async () => {
+  it("Creators save writes the old Features kill keys, not Team members flags", async () => {
     stubFetch(PAYLOAD);
     render(
       <AudienceVisibilityCard
@@ -138,20 +118,26 @@ describe("one switch per product", () => {
       />,
     );
     await waitFor(() =>
-      expect(screen.getByTestId("audience-creators-save")).toBeTruthy(),
+      expect(screen.getByTestId("creator-sidebar-roadmap-toggle")).toBeTruthy(),
     );
+    fireEvent.click(screen.getByTestId("creator-sidebar-roadmap-toggle"));
+    fireEvent.click(screen.getByTestId("creator-sidebar-todos-toggle"));
+    fireEvent.click(screen.getByTestId("creator-sidebar-opportunities-toggle"));
+    fireEvent.click(screen.getByTestId("creator-sidebar-course-toggle"));
     fireEvent.click(screen.getByTestId("audience-creators-save"));
     await waitFor(() => expect(patchBodies.length).toBe(1));
-    expect(patchBodies[0]).not.toHaveProperty("roadmapEnabled");
+    expect(patchBodies[0]).toMatchObject({
+      roadmapEnabled: false,
+      todosAndWeeklyGoalsEnabled: false,
+      opportunitiesEnabled: false,
+    });
+    expect(patchBodies[0].hiddenMemberBlocks).toEqual(["course"]);
     expect(patchBodies[0]).not.toHaveProperty("alertsEnabled");
-    expect(patchBodies[0]).not.toHaveProperty("todosAndWeeklyGoalsEnabled");
-    expect(patchBodies[0]).not.toHaveProperty("opportunitiesEnabled");
     expect(patchBodies[0]).not.toHaveProperty("showMemberDashboardRoadmap");
     expect(patchBodies[0]).not.toHaveProperty("showMemberDashboardTodos");
-    expect(patchBodies[0]).toHaveProperty("hiddenMemberBlocks");
   });
 
-  it("Team members still has per-audience hide, not Features kills", async () => {
+  it("Team members still has per-audience hide, not creator kill keys", async () => {
     stubFetch(PAYLOAD);
     render(
       <AudienceVisibilityCard
@@ -165,10 +151,8 @@ describe("one switch per product", () => {
     );
     expect(screen.getByTestId("show-member-dashboard-todos-toggle")).toBeTruthy();
     expect(screen.getByTestId("show-member-community-analytics-toggle")).toBeTruthy();
-    expect(screen.queryByTestId("roadmap-enabled-toggle")).toBeNull();
+    expect(screen.queryByTestId("creator-sidebar-roadmap-toggle")).toBeNull();
     expect(screen.queryByTestId("alerts-enabled-toggle")).toBeNull();
-    expect(screen.queryByTestId("todos-weekly-goals-enabled-toggle")).toBeNull();
-    expect(screen.queryByTestId("opportunities-enabled-toggle")).toBeNull();
     fireEvent.click(screen.getByTestId("audience-members-save"));
     await waitFor(() => expect(patchBodies.length).toBe(1));
     expect(patchBodies[0]).toMatchObject({
@@ -182,8 +166,8 @@ describe("one switch per product", () => {
   });
 });
 
-describe("Features kill still stops the product; visibility only hides", () => {
-  it("roadmapEnabled false hides Roadmap even when visibility is on", () => {
+describe("creator navbar off still stops Features-gated jobs", () => {
+  it("roadmapEnabled false hides Roadmap even when team visibility is on", () => {
     expect(
       visibleStudentNavTabs({
         roadmapEnabled: false,
@@ -192,7 +176,7 @@ describe("Features kill still stops the product; visibility only hides", () => {
     ).not.toContain("roadmap");
   });
 
-  it("showMemberDashboardRoadmap false hides Roadmap when Features is on", () => {
+  it("showMemberDashboardRoadmap false still hides Roadmap for team view", () => {
     expect(
       visibleStudentNavTabs({
         roadmapEnabled: true,
@@ -201,7 +185,7 @@ describe("Features kill still stops the product; visibility only hides", () => {
     ).not.toContain("roadmap");
   });
 
-  it("todosAndWeeklyGoalsEnabled false hides both tabs even when visibility is on", () => {
+  it("todosAndWeeklyGoalsEnabled false hides both tabs even when team visibility is on", () => {
     const tabs = visibleStudentNavTabs({
       todosAndWeeklyGoalsEnabled: false,
       showMemberDashboardTodos: true,
@@ -210,7 +194,7 @@ describe("Features kill still stops the product; visibility only hides", () => {
     expect(tabs).not.toContain("weekly-goals");
   });
 
-  it("opportunitiesEnabled false is the only Opportunities hide", () => {
+  it("opportunitiesEnabled false hides Opportunities on the creator nav", () => {
     expect(
       visibleStudentNavTabs({ opportunitiesEnabled: false }),
     ).not.toContain("opportunities");
@@ -223,14 +207,10 @@ describe("Features kill still stops the product; visibility only hides", () => {
     ).toContain("opportunities");
   });
 
-  it("hiddenNavItems cannot double-gate Features products", () => {
+  it("hiddenNavItems still cannot double-gate Features products", () => {
     expect(HIDEABLE_NAV_KEYS.has("roadmap")).toBe(false);
     expect(HIDEABLE_NAV_KEYS.has("alerts")).toBe(false);
     expect(HIDEABLE_NAV_KEYS.has("opportunities")).toBe(false);
-    expect(COMMUNITY_HIDEABLE_NAV_ITEMS.map((i) => i.key)).not.toContain(
-      "roadmap",
-    );
-    expect(COMMUNITY_CREATOR_HIDEABLE_NAV_ITEMS).toEqual([]);
   });
 
   it("alerts worker still filters on alertsEnabled", () => {
@@ -239,5 +219,13 @@ describe("Features kill still stops the product; visibility only hides", () => {
       "utf8",
     );
     expect(src).toMatch(/alertsEnabled:\s*true/);
+  });
+
+  it("todo reminder jobs still filter on todosAndWeeklyGoalsEnabled", () => {
+    const src = readFileSync(
+      join(process.cwd(), "worker/creator-todo-reminders.ts"),
+      "utf8",
+    );
+    expect(src).toMatch(/todosAndWeeklyGoalsEnabled/);
   });
 });

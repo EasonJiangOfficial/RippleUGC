@@ -80,13 +80,27 @@ describe("AudienceVisibilityCard · inner tabs", () => {
     expect(navbar.contains(screen.getByTestId("creator-sidebar-dashboard-toggle"))).toBe(
       true,
     );
+    expect(navbar.contains(screen.getByTestId("creator-sidebar-course-toggle"))).toBe(
+      true,
+    );
+    expect(navbar.contains(screen.getByTestId("creator-sidebar-roadmap-toggle"))).toBe(
+      true,
+    );
+    expect(navbar.contains(screen.getByTestId("creator-sidebar-opportunities-toggle"))).toBe(
+      true,
+    );
+    expect(navbar.contains(screen.getByTestId("creator-sidebar-todos-toggle"))).toBe(
+      true,
+    );
+    expect(navbar.contains(screen.getByTestId("creator-sidebar-weekly-goals-toggle"))).toBe(
+      true,
+    );
     expect(navbar.contains(screen.getByTestId("creator-sidebar-resources-toggle"))).toBe(
       true,
     );
     expect(screen.queryByTestId("show-member-dashboard-roadmap-toggle")).toBeNull();
-    expect(screen.queryByTestId("sidebar-item-opportunities-toggle")).toBeNull();
-    expect(screen.queryByTestId("creator-sidebar-todos-toggle")).toBeNull();
-    expect(screen.queryByTestId("creator-sidebar-weekly-goals-toggle")).toBeNull();
+    expect(screen.queryByTestId("alerts-enabled-toggle")).toBeNull();
+    expect(screen.queryByTestId("creator-sidebar-alerts-toggle")).toBeNull();
     expect(screen.queryByTestId("opportunities-enabled-toggle")).toBeNull();
     expect(screen.queryByTestId("roadmap-enabled-toggle")).toBeNull();
     expect(screen.queryByTestId("todos-weekly-goals-enabled-toggle")).toBeNull();
