@@ -466,17 +466,15 @@ async function callAskLlm(
     // tokens (see ASK_MODEL docstring), so stepping down from `max` is a real
     // cost reduction, not a free quality dial in reverse.
     //
-    // 2026-08-10, owner: "turn it to low on gpt 5.6 luna". Second step-down,
-    // max -> high -> low. This is BELOW the model family's documented default,
-    // so unlike the last step it IS a quality trade, not just a cost one — the
-    // reasoning budget is what the Tier-2 analysis work (adapting a format,
-    // writing hooks, explaining why something works) spends. Raise it back
-    // here if answers get thin; the constant is the only thing to change.
+    // 2026-08-10 `cfbb0a65` stepped this to `low` for cost. That is below
+    // what the owner asked for. Thin / irrelevant research answers were the
+    // complaint; `low` is a quality trade, not just a cheaper ceiling.
+    // Raised back to `high` 2026-08-17 so the value matches the instruction
+    // and the docblock above. Measure latency and tokens before stepping
+    // down again — do not leave `low` here while comments claim `high`.
     //
-    // The latency budgets above are NOT re-tuned for this. They were set at
-    // `max`, deliberately left alone at `high`, and are left alone again: they
-    // are ceilings, and a cheaper tier finishing sooner never trips them.
-    reasoning: { effort: "low" },
+    // The latency budgets above stay sized for `max`. They are ceilings.
+    reasoning: { effort: "high" },
   };
   // The caller decides the grant per round — `web_search` for the generative
   // tier (freshness/current-events/research asks, or an empty corpus), and
