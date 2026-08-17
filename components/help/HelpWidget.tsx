@@ -122,14 +122,25 @@ export function HelpWidget() {
             type="button"
             onClick={() => setOpen(true)}
             data-testid="ripple-agent-trigger"
-            className="fixed bottom-6 right-6 z-40 flex h-12 w-12 items-center justify-center rounded-full border border-themed surface-card shadow-lg transition-colors hover:bg-themed-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color-mix(in_srgb,var(--color-primary)_60%,transparent)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--background)]"
+            // ⚠️ NOT `surface-card`. That utility sets its own
+            // `border-radius: var(--radius)` (app/globals.css), and because it
+            // is declared after Tailwind's utilities it WINS over
+            // `rounded-full` — the trigger rendered as a rounded square, which
+            // is what the first capture showed. The tokens are applied
+            // directly instead so the shape is unambiguous.
+            className="fixed bottom-6 right-6 z-40 flex h-12 w-12 items-center justify-center overflow-hidden rounded-full border border-themed bg-[var(--surface)] shadow-lg transition-colors hover:bg-themed-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color-mix(in_srgb,var(--color-primary)_60%,transparent)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--background)]"
             initial={{ scale: 0, opacity: 0 }}
             animate={{ scale: 1, opacity: 1 }}
             exit={{ scale: 0, opacity: 0 }}
             transition={{ type: "spring", stiffness: 400, damping: 25 }}
             aria-label="Open the Ripple agent"
           >
-            <RippleMark className="h-7 w-7 rounded-md" />
+            {/* Fills the circle and is CLIPPED by it. The mark asset carries
+                an opaque square ground (black for light backgrounds, white for
+                dark), so an inset copy renders as a hard square inside a round
+                button — measured in the first capture, in both themes. Filling
+                turns that ground into the chip itself. */}
+            <RippleMark className="h-full w-full" />
           </motion.button>
         )}
       </AnimatePresence>

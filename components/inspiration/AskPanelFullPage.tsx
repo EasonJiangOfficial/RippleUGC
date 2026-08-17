@@ -523,13 +523,19 @@ export function AskPanelFullPage({
                     </span>{" "}
                     agent
                   </h2>
-                  <p className="mt-1.5 max-w-md text-sm text-themed-muted">
-                    One agent for how Ripple works and for what is working out
-                    there. Product questions come back straight away; research
-                    goes and reads your niches first.
+                  <p className="mt-1.5 max-w-lg text-sm text-themed-muted">
+                    Product questions come back straight away. Research goes and
+                    reads your niches first.
                   </p>
                   <RippleAgentCapabilities access={access} />
-                  <div className="mt-5 w-full">
+
+                  {/* The way out of a tier limit, directly above the greyed
+                      commands it explains rather than docked away from them. */}
+                  <div className="mt-4 w-full text-left">
+                    <RippleAgentUpgradeNotice access={access} />
+                  </div>
+
+                  <div className="mt-1 w-full">
                     <AgentTemplatePicker
                       access={access}
                       campaigns={templateCampaigns}
@@ -539,6 +545,16 @@ export function AskPanelFullPage({
                         composerRef.current?.focus();
                       }}
                     />
+                  </div>
+
+                  {/* The contextual ask chips (campaign / niche / general).
+                      They live UNDER the picker rather than in the dock: the
+                      picker teaches the shape of a request, these are the
+                      one-tap version of it for this particular creator. */}
+                  <div className="mt-3 flex flex-wrap justify-center gap-2">
+                    {suggestions.map((s) => (
+                      <AskSuggestionChip key={s} question={s} onSelect={onSubmit} />
+                    ))}
                   </div>
                 </div>
               ) : (
@@ -596,19 +612,18 @@ export function AskPanelFullPage({
             {/* Docked composer */}
             <div className="shrink-0 border-t border-themed px-4 py-4">
               <div className="mx-auto w-full max-w-3xl">
-                {/* The way out of a tier limit, docked with the composer so it
-                    is in the same viewport as every greyed command above. Not
-                    rendered for the full agent: a creator who is not being
-                    refused anything must not be sold to. */}
-                <RippleAgentUpgradeNotice access={access} />
-
-                {!hasConversation && (
-                  <div className="mb-3 flex flex-wrap justify-center gap-2">
-                    {suggestions.map((s) => (
-                      <AskSuggestionChip key={s} question={s} onSelect={onSubmit} />
-                    ))}
-                  </div>
-                )}
+                {/* ⚠️ THE DOCK IS THE COMPOSER, AND ALMOST NOTHING ELSE.
+                    The chips row and the upgrade notice used to live here too,
+                    and together they ate roughly half of a 1440x900 viewport:
+                    measured on the empty state, the command picker was clipped
+                    to its first row and the LIMITED variant showed only the top
+                    edge of one box. The picker is the thing that teaches what
+                    the agent does, so it gets the room. Both moved INTO the
+                    empty state, which scrolls; the notice stays docked only
+                    once a conversation has started and the empty state is gone.
+                    Never rendered for the full agent: a creator who is not
+                    being refused anything must not be sold to. */}
+                {hasConversation && <RippleAgentUpgradeNotice access={access} />}
 
                 <form
                   onSubmit={(e) => {

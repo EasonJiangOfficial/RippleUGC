@@ -305,7 +305,17 @@ describe("no client control is gated on isMax while its server is Pro-gated", ()
     expect(page).not.toContain("ResearchAgentMaxGate");
     // …and it must still render the real console (precondition: this test
     // cannot pass by the page having lost its Ask panel).
-    expect(page).toContain("<AskPanel />");
+    //
+    // Matched on the OPENING TAG, not the exact zero-prop spelling
+    // `<AskPanel />`. The panel gained an `access` prop on 2026-08-16 (the
+    // Ripple agent's tier), and the literal match failed on a change that is
+    // exactly what this guard wants: an entitlement the SERVER computed
+    // (`proFeaturesAvailable` / `softwareFeaturesAvailable`, from the same
+    // /api/user/plan payload this page already fetches) handed down, rather
+    // than re-derived on the client. What must never regress is that the
+    // console is rendered UNCONDITIONALLY here, and the `isMax` /
+    // `ResearchAgentMaxGate` assertions above are what enforce that.
+    expect(page).toMatch(/<AskPanel[\s/>]/);
   });
 
   it("no component gates rendering on a plan literal of MAX alone", () => {
