@@ -202,6 +202,13 @@ function SingleSendForm({
 interface BulkGroup {
   readonly key: string;
   description: string;
+  /**
+   * THIS video's reference link. Blank means "use the batch default above" —
+   * the absence IS the default, matching the wire contract
+   * (`itemSchema.referenceVideoId` in the batch-plan route), so a creator who
+   * cuts ten clips from one reference still types it once.
+   */
+  referenceUrl: string;
   assets: StagedIngredient[];
   uploading: boolean;
   /** Set when the last submit reported THIS group failed to plan. Cleared on
@@ -215,15 +222,27 @@ function BulkTray({
   onChange,
   onRemove,
   removable,
+  batchReference,
 }: {
   group: BulkGroup;
   index: number;
   onChange: (next: BulkGroup) => void;
   onRemove: () => void;
   removable: boolean;
+  /** The batch-level link this tray falls back to, already trimmed. */
+  batchReference: string;
 }) {
   const inputId = useId();
+  const refInputId = useId();
   const [error, setError] = useState<string | null>(null);
+  const own = group.referenceUrl.trim();
+  // The SAME rule the route applies (`resolveItemReference`), and the SAME
+  // validator both sides already share — not a second, looser preview rule.
+  const resolved = own || batchReference;
+  const usingBatchDefault = own.length === 0 && batchReference.length > 0;
+  // Only worth saying once the tray actually holds material: an empty tray is
+  // not being submitted, so it is not missing anything yet.
+  const needsReference = group.assets.length > 0 && !isValidReferenceUrl(resolved);
 
   const handlePick = useCallback(
     async (files: FileList) => {
@@ -276,6 +295,32 @@ function BulkTray({
         placeholder="Caption for this video (optional)"
         className="mt-2 w-full rounded-lg border border-themed bg-black/5 px-3 py-2 text-sm text-themed placeholder:text-themed-dim dark:bg-white/5"
       />
+
+      <label htmlFor={refInputId} className="mt-2 block text-xs text-themed-muted">
+        Reference video link for this video
+      </label>
+      <input
+        id={refInputId}
+        type="url"
+        value={group.referenceUrl}
+        onChange={(e) => onChange({ ...group, referenceUrl: e.target.value })}
+        placeholder={
+          batchReference ? "https://… (leave empty to use the batch default)" : "https://…"
+        }
+        className="mt-1 w-full rounded-lg border border-themed bg-black/5 px-3 py-2 text-sm text-themed placeholder:text-themed-dim dark:bg-white/5"
+        data-testid={`auto-edit-bulk-group-reference-${index}`}
+      />
+      {needsReference ? (
+        <p
+          className="mt-1 text-xs text-[var(--color-danger)]"
+          data-testid={`auto-edit-bulk-group-reference-missing-${index}`}
+        >
+          This video has no reference link an editor can open. Paste one here,
+          or set the batch default above.
+        </p>
+      ) : usingBatchDefault ? (
+        <p className="mt-1 text-xs text-themed-dim">Using the batch default.</p>
+      ) : null}
 
       {group.assets.length > 0 && (
         <ul className="mt-2 space-y-1">
@@ -335,7 +380,13 @@ function BulkTray({
 }
 
 function newGroup(): BulkGroup {
-  return { key: crypto.randomUUID(), description: "", assets: [], uploading: false };
+  return {
+    key: crypto.randomUUID(),
+    description: "",
+    referenceUrl: "",
+    assets: [],
+    uploading: false,
+  };
 }
 
 function BulkSendForm({ onSent }: { onSent: () => void }) {
@@ -355,9 +406,22 @@ function BulkSendForm({ onSent }: { onSent: () => void }) {
     useState<PlanRefusalAction | null>(null);
 
   const readyGroups = groups.filter((g) => g.assets.length > 0);
-  const hasReferenceVideo = isValidReferenceUrl(referenceUrl);
+  const batchReference = referenceUrl.trim();
+  /**
+   * ⛳ THE GATE IS PER VIDEO NOW, NOT PER BATCH (owner, 2026-08-16).
+   *
+   * It used to be `isValidReferenceUrl(referenceUrl)` — one link for everyone.
+   * The rule is now "every video being sent resolves to one, its own or the
+   * batch default", which is the SAME rule the route enforces
+   * (`resolveItemReference` + the `NO_REFERENCE_VIDEO` refusal). A batch with
+   * no default at all is fine as long as each tray carries its own.
+   */
   const canSubmit =
-    hasReferenceVideo && readyGroups.length > 0 && !groups.some((g) => g.uploading);
+    readyGroups.length > 0 &&
+    readyGroups.every((g) =>
+      isValidReferenceUrl(g.referenceUrl.trim() || batchReference),
+    ) &&
+    !groups.some((g) => g.uploading);
 
   const handleSubmit = useCallback(async () => {
     if (submitting || !canSubmit) return;
@@ -369,11 +433,18 @@ function BulkSendForm({ onSent }: { onSent: () => void }) {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          referenceVideoId: referenceUrl.trim(),
+          // Sent only when set: the batch default is now optional, and the
+          // route's schema refuses a blank string outright.
+          ...(batchReference ? { referenceVideoId: batchReference } : {}),
           notes: notes.trim() || undefined,
-          items: readyGroups.map((g, i) => ({
+          items: readyGroups.map((g) => ({
             ref: g.key,
             description: g.description || undefined,
+            // Sent only when THIS video overrode the batch, so a batch where
+            // nobody overrode anything is byte-for-byte the old payload.
+            ...(g.referenceUrl.trim()
+              ? { referenceVideoId: g.referenceUrl.trim() }
+              : {}),
             // 09:00 local today, matching the planner's own shell default —
             // this is a videoless shell created purely to carry the edit
             // request; the creator schedules it for real once the cut lands.
@@ -386,6 +457,7 @@ function BulkSendForm({ onSent }: { onSent: () => void }) {
       const body = await safeJson<{
         outcomes?: BatchOutcome[];
         error?: unknown;
+        missingReferenceRefs?: string[];
       }>(res);
       if (!res.ok) {
         const msg =
@@ -394,6 +466,20 @@ function BulkSendForm({ onSent }: { onSent: () => void }) {
             : "That batch couldn't be sent.";
         setError(msg);
         setRefusalAction(planRefusalAction(body));
+        // The route names the videos it refused by THEIR ref, so mark exactly
+        // those trays rather than making the creator hunt for them. Reachable
+        // even though the button gates on the same rule: the trays can change
+        // between the click and the answer.
+        const missing = new Set(body?.missingReferenceRefs ?? []);
+        if (missing.size > 0) {
+          setGroups((prev) =>
+            prev.map((g) =>
+              missing.has(g.key)
+                ? { ...g, submitError: "This video needs a reference link." }
+                : g,
+            ),
+          );
+        }
         return;
       }
       setRefusalAction(null);
@@ -475,13 +561,13 @@ function BulkSendForm({ onSent }: { onSent: () => void }) {
     } finally {
       setSubmitting(false);
     }
-  }, [canSubmit, notes, onSent, readyGroups, referenceUrl, submitting, toast]);
+  }, [batchReference, canSubmit, notes, onSent, readyGroups, submitting, toast]);
 
   return (
     <div className="space-y-4" data-testid="auto-edit-bulk-form">
       <div className="space-y-1.5">
         <label className="block text-control font-medium text-themed-muted">
-          Reference video link (applies to the whole batch)
+          Reference video link (default for every video)
         </label>
         <input
           type="url"
@@ -491,6 +577,10 @@ function BulkSendForm({ onSent }: { onSent: () => void }) {
           className="w-full rounded-xl border border-themed bg-black/5 px-4 py-3 text-sm text-themed placeholder:text-themed-dim dark:bg-white/5"
           data-testid="auto-edit-bulk-reference-url"
         />
+        <p className="text-control text-themed-dim">
+          Every video below uses this unless you give it its own link. Cutting
+          from one reference? Type it once here.
+        </p>
       </div>
 
       <div className="space-y-1.5">
@@ -513,6 +603,7 @@ function BulkSendForm({ onSent }: { onSent: () => void }) {
             group={g}
             index={i}
             removable={groups.length > 1}
+            batchReference={batchReference}
             onChange={(next) =>
               setGroups((prev) =>
                 prev.map((p) =>

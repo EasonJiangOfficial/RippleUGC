@@ -340,6 +340,145 @@ describe("BulkSendForm — trusting the server's own accounting", () => {
     expect(within(remaining[0]).queryByText("clip-1.mp4")).not.toBeInTheDocument();
   });
 
+  it("sends each tray's OWN reference link, and the batch default only where a tray gave none", async () => {
+    // RED PROOF: before this, `BulkSendForm` held a SINGLE `referenceUrl` and
+    // posted it once at the top level — there was no per-tray input to type
+    // into at all, so every video in a batch was forced to share one
+    // reference. Goes red again if the per-tray field stops reaching `items[]`.
+    const user = userEvent.setup();
+    const { form } = await renderBulk(user);
+    await stageIntoTray(user, form, 0, "clip-1.mp4");
+    await stageIntoTray(user, form, 1, "clip-2.mp4");
+    await user.type(
+      form.getByTestId("auto-edit-bulk-reference-url"),
+      "https://example.com/batch-default",
+    );
+    await user.type(
+      form.getByTestId("auto-edit-bulk-group-reference-0"),
+      "https://example.com/own-one",
+    );
+    // Tray 1 deliberately left empty — it must ride the batch default.
+
+    const fetchMock = mockBatchPlanResponse((items) => ({
+      status: 200,
+      body: {
+        outcomes: items.map((i) => ({ ref: i.ref, status: "planned", postId: i.ref })),
+        planned: items.length,
+        failed: 0,
+      },
+    }));
+    await user.click(form.getByTestId("auto-edit-bulk-submit"));
+    await waitFor(() => expect(toastCalls.success.length).toBe(1));
+
+    const sent = JSON.parse(String(fetchMock.mock.calls[0][1]?.body ?? "{}"));
+    expect(sent.referenceVideoId).toBe("https://example.com/batch-default");
+    expect(sent.items[0].referenceVideoId).toBe("https://example.com/own-one");
+    // Absence IS the default: the tray that overrode nothing sends nothing,
+    // which is what keeps the payload byte-for-byte the old one.
+    expect(sent.items[1].referenceVideoId).toBeUndefined();
+  });
+
+  it("submits with NO batch default at all when every staged tray brought its own link", async () => {
+    // RED PROOF: the submit gate was `hasReferenceVideo` on the single batch
+    // value, so this batch could never be sent however many per-video links
+    // were typed. Goes red again if the gate returns to the batch value.
+    const user = userEvent.setup();
+    const { form } = await renderBulk(user);
+    await stageIntoTray(user, form, 0, "clip-1.mp4");
+    await stageIntoTray(user, form, 1, "clip-2.mp4");
+    await user.type(
+      form.getByTestId("auto-edit-bulk-group-reference-0"),
+      "https://example.com/own-one",
+    );
+    await user.type(
+      form.getByTestId("auto-edit-bulk-group-reference-1"),
+      "https://example.com/own-two",
+    );
+
+    const fetchMock = mockBatchPlanResponse((items) => ({
+      status: 200,
+      body: {
+        outcomes: items.map((i) => ({ ref: i.ref, status: "planned", postId: i.ref })),
+        planned: items.length,
+        failed: 0,
+      },
+    }));
+    expect(form.getByTestId("auto-edit-bulk-submit")).not.toBeDisabled();
+    await user.click(form.getByTestId("auto-edit-bulk-submit"));
+    await waitFor(() => expect(toastCalls.success.length).toBe(1));
+
+    const sent = JSON.parse(String(fetchMock.mock.calls[0][1]?.body ?? "{}"));
+    // The route's schema refuses a blank string, so an unset default is
+    // omitted rather than sent as "".
+    expect(sent.referenceVideoId).toBeUndefined();
+    expect(sent.items.map((i: { referenceVideoId?: string }) => i.referenceVideoId)).toEqual([
+      "https://example.com/own-one",
+      "https://example.com/own-two",
+    ]);
+  });
+
+  it("refuses to submit while a staged tray resolves to no reference, and says which tray", async () => {
+    const user = userEvent.setup();
+    const { form } = await renderBulk(user);
+    await stageIntoTray(user, form, 0, "clip-1.mp4");
+    await stageIntoTray(user, form, 1, "clip-2.mp4");
+    // Only the first tray gets one; no batch default.
+    await user.type(
+      form.getByTestId("auto-edit-bulk-group-reference-0"),
+      "https://example.com/own-one",
+    );
+
+    expect(form.getByTestId("auto-edit-bulk-submit")).toBeDisabled();
+    expect(
+      form.queryByTestId("auto-edit-bulk-group-reference-missing-0"),
+    ).not.toBeInTheDocument();
+    expect(
+      form.getByTestId("auto-edit-bulk-group-reference-missing-1"),
+    ).toBeInTheDocument();
+
+    // Setting the batch default releases the tray that has no link of its own.
+    await user.type(
+      form.getByTestId("auto-edit-bulk-reference-url"),
+      "https://example.com/batch-default",
+    );
+    expect(
+      form.queryByTestId("auto-edit-bulk-group-reference-missing-1"),
+    ).not.toBeInTheDocument();
+    expect(form.getByTestId("auto-edit-bulk-submit")).not.toBeDisabled();
+  });
+
+  it("marks the exact trays a server NO_REFERENCE_VIDEO refusal named", async () => {
+    const user = userEvent.setup();
+    const { form } = await renderBulk(user);
+    await stageIntoTray(user, form, 0, "clip-1.mp4");
+    await stageIntoTray(user, form, 1, "clip-2.mp4");
+    await user.type(
+      form.getByTestId("auto-edit-bulk-reference-url"),
+      "https://example.com/batch-default",
+    );
+
+    mockBatchPlanResponse((items) => ({
+      status: 400,
+      body: {
+        error: "One of these videos has no reference link an editor can open.",
+        code: "NO_REFERENCE_VIDEO",
+        missingReferenceRefs: [items[1].ref],
+      },
+    }));
+    await user.click(form.getByTestId("auto-edit-bulk-submit"));
+
+    const groups = await waitFor(() => {
+      const g = form.getAllByTestId("auto-edit-bulk-group");
+      expect(within(g[1]).getByTestId("auto-edit-bulk-group-error")).toBeInTheDocument();
+      return g;
+    });
+    expect(
+      within(groups[0]).queryByTestId("auto-edit-bulk-group-error"),
+    ).not.toBeInTheDocument();
+    // Nothing was planned, so nothing is cleared.
+    expect(toastCalls.success).toHaveLength(0);
+  });
+
   it("full success (nothing failed, no editFailure) shows success and resets the form", async () => {
     const user = userEvent.setup();
     const { form, onSent } = await renderBulk(user);
