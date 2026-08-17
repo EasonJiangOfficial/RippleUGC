@@ -27,6 +27,7 @@ import {
   ASK_LLM_TIMEOUT_MS,
   ASK_LLM_TIMEOUT_WEB_MS,
   ASK_LOCK_SLACK_MS,
+  ASK_MAX_LLM_ROUNDS,
   ASK_WORKER_LOCK_DURATION_MS,
   ASK_POLL_DEADLINE_MS,
   ASK_POLL_GRACE_MS,
@@ -82,6 +83,7 @@ describe("ask-budgets — worker drift guard", () => {
     expect(ASK_LLM_TIMEOUT_MS).toBe(worker.LLM_TIMEOUT_MS);
     expect(ASK_LLM_TIMEOUT_WEB_MS).toBe(worker.LLM_TIMEOUT_WEB_MS);
     expect(ASK_LOCK_SLACK_MS).toBe(worker.LOCK_SLACK_MS);
+    expect(ASK_MAX_LLM_ROUNDS).toBe(worker.ASK_MAX_LLM_ROUNDS);
     expect(ASK_WORKER_LOCK_DURATION_MS).toBe(
       worker.INSPIRATION_ASK_LOCK_DURATION_MS,
     );
@@ -104,9 +106,35 @@ describe("ask-budgets — worker drift guard", () => {
   it("derives the lock duration from named parts, not a copied literal", () => {
     expect(ASK_WORKER_LOCK_DURATION_MS).toBe(
       ASK_LINK_RESOLUTION_BUDGET_MS +
-        ASK_LLM_TIMEOUT_WEB_MS +
+        ASK_MAX_LLM_ROUNDS * ASK_LLM_TIMEOUT_WEB_MS +
         ASK_LOCK_SLACK_MS,
     );
+  });
+
+  /**
+   * ⛳ THE TOOL-LOOP REGRESSION, PINNED (2026-08-16).
+   *
+   * The `propose_planner_rows` loop made an ask cost up to TWO metered LLM
+   * calls, each with its own `AbortSignal.timeout`. The lock duration was
+   * derived from ONE. A job that outlives its lock is marked stalled by BullMQ
+   * and REDELIVERED — the whole conversation paid for a second time, and a
+   * third at `attempts: 2` (lib/queue.ts). This asserts the relationship, not
+   * the number, so raising a per-round timeout later still cannot re-arm it.
+   */
+  it("covers EVERY LLM round the worker may spend, not just one", async () => {
+    const worker = await import("@/worker/inspiration-ask");
+
+    const worstCaseWork =
+      worker.LINK_RESOLUTION_BUDGET_MS +
+      worker.ASK_MAX_LLM_ROUNDS * worker.LLM_TIMEOUT_WEB_MS;
+
+    expect(worker.ASK_MAX_LLM_ROUNDS).toBeGreaterThanOrEqual(2);
+    expect(worker.INSPIRATION_ASK_LOCK_DURATION_MS).toBeGreaterThan(
+      worstCaseWork,
+    );
+    expect(
+      worker.INSPIRATION_ASK_LOCK_DURATION_MS - worstCaseWork,
+    ).toBeGreaterThanOrEqual(worker.LOCK_SLACK_MS);
   });
 });
 

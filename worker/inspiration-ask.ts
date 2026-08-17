@@ -62,6 +62,14 @@ import {
   ASK_EMPTY_CORPUS_NOTE,
   type AskModelTier,
 } from "@/lib/inspiration/ask";
+// TYPE ONLY — the runtime shape of a citation is never re-derived here, and a
+// value import would defeat the ask.ts stub the worker's suite installs.
+import type { AskCitation, AskCitationSource } from "@/lib/inspiration/ask";
+import {
+  createAskProposal,
+  MAX_ASK_PROPOSAL_ROWS,
+} from "@/lib/inspiration/ask-proposal";
+import { formatAskProposalMarker } from "@/lib/inspiration/ask-intent";
 import {
   resolveUserVideoLinks,
   formatUserVideoBlock,
@@ -150,17 +158,52 @@ const LINK_RESOLUTION_BUDGET_MS = 4 * 60 * 1000;
 const LOCK_SLACK_MS = 2 * 60 * 1000;
 
 /**
+ * The most LLM HTTP round trips ONE ask may cost — 2026-08-16, the
+ * `propose_planner_rows` tool loop.
+ *
+ * ⚠️ THIS CONSTANT IS THE F6 BUG CLASS AGAIN, AND IT NEARLY LANDED SILENTLY.
+ * Until this change every budget below was derived from ONE `fetch`. A tool
+ * loop makes it two: the model answers with a function call, we execute it,
+ * and it is called a SECOND time to write the final answer. Each call carries
+ * its own `AbortSignal.timeout`, so the job's hard ceiling doubled while
+ * `lockDuration` did not — which is exactly the shape of the original bug: the
+ * job outlives the lock, BullMQ marks it stalled and REDELIVERS it, and we pay
+ * for the whole conversation twice (a third time at `attempts: 2` —
+ * lib/queue.ts).
+ *
+ * ═══ WHY 2 IS A CEILING AND NOT A HOPE ══════════════════════════════════════
+ * It is enforced STRUCTURALLY, not by a counter that a future edit can forget
+ * to increment: the propose tool is offered on round 1 and NOT on round 2 (see
+ * {@link runAskConversation}), so the model cannot emit a second one. There is
+ * no code path that calls the API a third time. The hosted `web_search` tool
+ * is not a round trip of ours at all — OpenAI resolves it inside a single
+ * response — so granting it on both rounds costs calls, not calls-per-call.
+ */
+const ASK_MAX_LLM_ROUNDS = 2;
+
+/**
  * DERIVED, not a hand-copied literal: lockDuration must exceed the
- * worst-case total job time — the bounded link-resolution phase PLUS the
- * longest LLM timeout (GENERATIVE's web_search budget covers every tier,
- * since the tier is only known after resolution completes) — by at least
- * LOCK_SLACK_MS. Keeping it as a sum of named constants means the
+ * worst-case total job time — the bounded link-resolution phase PLUS EVERY
+ * LLM round the job may spend (GENERATIVE's web_search budget covers every
+ * tier, since the tier is only known after resolution completes) — by at
+ * least LOCK_SLACK_MS. Keeping it as a sum of named constants means the
  * lockDuration/timeout relationship can't silently drift back to equality
  * the way it did before this fix; see the "timeout budgets" test suite for
  * the assertion that guards this invariant going forward.
+ *
+ * 2026-08-16: `* ASK_MAX_LLM_ROUNDS` added with the tool loop. 18 min → 30
+ * min (4 + 2×12 + 2). The per-round timeouts are deliberately NOT reduced to
+ * hold the old total: both were sized against a MEASURED TTFT figure and their
+ * docstrings refuse invented precision, so halving them to protect a number
+ * would be exactly the false precision they warn about. The hard ceiling on
+ * real work is 4 + 24 = 28 min; 30 keeps the same 2-minute proven slack over
+ * it. The cost is throughput and a longer client poll deadline
+ * (lib/inspiration/ask-budgets.ts mirrors this), never a second metered call.
  */
 const INSPIRATION_ASK_LOCK_DURATION_MS =
-  LINK_RESOLUTION_BUDGET_MS + LLM_TIMEOUT_WEB_MS + LOCK_SLACK_MS;
+  LINK_RESOLUTION_BUDGET_MS +
+  ASK_MAX_LLM_ROUNDS * LLM_TIMEOUT_WEB_MS +
+  LOCK_SLACK_MS;
 
 /** Friendly message persisted when the answer cannot be produced. */
 const FAILED_ANSWER =
@@ -196,6 +239,21 @@ const DISABLED_ANSWER =
 type AskContextWithWidenFlag = InspirationAskJobData["context"] & {
   /** True when retrieval fell back to a widened (out-of-scope) corpus sweep. */
   widened?: boolean;
+  /**
+   * PRO/MAX only — may the agent offer `propose_planner_rows`? Set by the
+   * route from `isProTierFeatureEligible` (the SAME boolean that drops pasted
+   * links for a LITE ask), never re-derived here. Undefined on a job enqueued
+   * before this shipped, which is falsy and reads as "no proposals" — the safe
+   * default for a grant that writes planner rows.
+   */
+  canPropose?: boolean;
+  /**
+   * Script/transcript prompt section, PRO/MAX only, built by the route from
+   * `findScripts`. Joins the `contextNote` slot rather than `videoBlocks`
+   * because scripts are NOT citations and must not shift the `[n]` numbering
+   * the answer and the propose tool's `refs` both resolve against.
+   */
+  scriptNote?: string;
 };
 
 /**
@@ -291,6 +349,10 @@ type ResponsesOutputContent = {
 type ResponsesOutputItem = {
   type?: string;
   content?: ResponsesOutputContent[];
+  /** Present on `function_call` items — see {@link collectFunctionCalls}. */
+  call_id?: string;
+  name?: string;
+  arguments?: string;
 };
 
 type ResponsesApiJson = {
@@ -328,24 +390,63 @@ function extractOutputText(json: ResponsesApiJson): string {
   return parts.join("\n\n").trim();
 }
 
+/** Every `function_call` item in a response, in emission order. */
+function collectFunctionCalls(
+  json: ResponsesApiJson,
+): Array<{ callId: string; name: string; args: string }> {
+  const calls: Array<{ callId: string; name: string; args: string }> = [];
+  for (const item of json.output ?? []) {
+    if (item.type !== "function_call") continue;
+    if (!item.call_id || !item.name) continue;
+    calls.push({
+      callId: item.call_id,
+      name: item.name,
+      args: typeof item.arguments === "string" ? item.arguments : "{}",
+    });
+  }
+  return calls;
+}
+
+/** One completed LLM round: whatever text it produced, plus any tool calls. */
+interface AskLlmRound {
+  text: string;
+  functionCalls: Array<{ callId: string; name: string; args: string }>;
+}
+
 /**
- * Call OpenAI Responses API to answer the RAG prompt. GENERATIVE gets the
- * hosted `web_search` tool; CREATIVE and LOOKUP get none. Resolves with the
- * trimmed answer text.
+ * ONE call to the OpenAI Responses API — one HTTP round trip, METERED HERE.
+ *
+ * ⚠️ METERING IS PER ROUND, and this is the function that makes that true.
+ * It used to be the whole ask (there was only ever one call), and leaving it
+ * there while the caller looped would have billed a two-round conversation as
+ * one — a silently wrong cost line that reads as a 50% discount on every ask
+ * the agent proposed from. The `occurredAt` is taken per call too, so the two
+ * rounds are two rows on the cost dashboard rather than one fat one.
+ *
+ * `input` is `string | unknown[]`: a plain prompt on round 1, and the
+ * Responses conversation array (prompt + the model's function_call + our
+ * function_call_output) on round 2.
+ *
+ * Does NOT throw on empty text — a round that emits only a tool call is normal.
+ * The caller decides when an empty ANSWER is a failure.
  *
  * @throws when OPENAI_API_KEY is missing, on HTTP/network failure, timeout,
- * empty answer, or a rate-limit signal.
+ * or a rate-limit signal.
  */
-async function runAskLlm(
+async function callAskLlm(
   systemPrompt: string,
-  userPrompt: string,
+  input: string | unknown[],
   tier: AskModelTier,
+  /** Tools granted for THIS round. `web_search` presence drives F7 metering. */
+  tools: Array<Record<string, unknown>>,
   /**
    * The Max user who asked — cost-dashboard attribution. Undefined falls
    * back to a system key rather than inventing a user.
    */
-  userId?: string,
-): Promise<string> {
+  userId: string | undefined,
+  /** Chars sent, for the estimated-token fallback when `usage` is absent. */
+  promptChars: number,
+): Promise<AskLlmRound> {
   const apiKey = process.env.OPENAI_API_KEY?.trim();
   if (!apiKey) {
     throw new Error("OPENAI_API_KEY is not configured — cannot answer Ask");
@@ -355,7 +456,7 @@ async function runAskLlm(
   const body: Record<string, unknown> = {
     model: ASK_MODEL,
     instructions: systemPrompt,
-    input: userPrompt,
+    input,
     // Owner instruction 2026-07-31 (SUPERSEDING the same day's "on max"):
     // "For Luna maybe don't use max. Use high or something." Applies to every
     // tier, not just generative. Effort bills its reasoning tokens as OUTPUT
@@ -374,11 +475,11 @@ async function runAskLlm(
     // are ceilings, and a cheaper tier finishing sooner never trips them.
     reasoning: { effort: "low" },
   };
-  if (tier === "generative") {
-    // Web access for the generative tier only — freshness/current-events/
-    // research asks (classifyAskModelTier), or an empty corpus.
-    body.tools = [{ type: "web_search" }];
-  }
+  // The caller decides the grant per round — `web_search` for the generative
+  // tier (freshness/current-events/research asks, or an empty corpus), and
+  // `propose_planner_rows` on round 1 only. See runAskConversation.
+  if (tools.length > 0) body.tools = tools;
+  const grantedWebSearch = tools.some((t) => t.type === "web_search");
 
   const occurredAt = new Date();
   let res: Response;
@@ -436,9 +537,7 @@ async function runAskLlm(
     operation: "chat",
     model: ASK_MODEL,
     unit: "input_token",
-    quantity:
-      promptTokens ??
-      Math.ceil((systemPrompt.length + userPrompt.length) / 4),
+    quantity: promptTokens ?? Math.ceil((systemPrompt.length + promptChars) / 4),
     estimatedQty: promptTokens === undefined,
   });
   if (completionTokens !== undefined) {
@@ -468,7 +567,12 @@ async function runAskLlm(
   // at all), a real count can't be recovered — meter the GRANT itself (one
   // search-enabled ask) as an explicit, flagged estimate rather than
   // silently metering nothing.
-  if (tier === "generative") {
+  //
+  // 2026-08-16: keyed off the ROUND'S OWN grant (`grantedWebSearch`) rather
+  // than `tier === "generative"`. With a tool loop the two are no longer the
+  // same statement, and metering a round for a tool it was never handed would
+  // be the mirror image of the F7 bug.
+  if (grantedWebSearch) {
     if (Array.isArray(json.output)) {
       const webSearchCalls = json.output.filter(
         (item) => item.type === "web_search_call",
@@ -501,14 +605,357 @@ async function runAskLlm(
     }
   }
 
-  let answer = extractOutputText(json);
-  if (!answer) {
-    throw new Error("OpenAI Ask returned an empty answer");
+  let text = extractOutputText(json);
+  if (text.length > MAX_ANSWER_CHARS) {
+    text = text.slice(0, MAX_ANSWER_CHARS);
   }
-  if (answer.length > MAX_ANSWER_CHARS) {
-    answer = answer.slice(0, MAX_ANSWER_CHARS);
+  return { text, functionCalls: collectFunctionCalls(json) };
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// propose_planner_rows — the agent's ONE write-shaped tool
+// ═══════════════════════════════════════════════════════════════════════════
+
+const PROPOSE_TOOL_NAME = "propose_planner_rows";
+
+/**
+ * ⛳ THE ARGUMENTS ARE CITATION INDICES, NOT ROW IDS, AND THAT IS THE WHOLE
+ * SAFETY ARGUMENT.
+ *
+ * `refs` are the `[n]` markers already printed in the prompt. The model can
+ * therefore only ever name evidence it was HANDED, which makes a proposal
+ * TIER 1 (cited evidence) BY CONSTRUCTION: it cannot propose a video it did
+ * not cite, and there is no id-shaped field for it to hallucinate into. An
+ * index that is not in the cited set is not "a video we can't find" — it is
+ * proof the model went outside its evidence, and it is REFUSED WHOLE rather
+ * than dropped (see {@link executeProposeTool}).
+ *
+ * The model does not choose what to RETRIEVE either — the route does that,
+ * deterministically, before the prompt is built. It chooses only what to
+ * propose from what it was given, which is what caps the loop at one extra
+ * round trip.
+ */
+const PROPOSE_PLANNER_ROWS_TOOL: Record<string, unknown> = {
+  type: "function",
+  name: PROPOSE_TOOL_NAME,
+  description:
+    "Propose that specific videos from the numbered [n] list above be added " +
+    "to the creator's content planner. Call this ONCE, only when the creator " +
+    "asked to plan/schedule/add videos. Nothing is written: the creator sees " +
+    "a card and presses confirm. Reference videos ONLY by their [n] number " +
+    "from the list — you cannot propose anything that is not in it.",
+  parameters: {
+    type: "object",
+    properties: {
+      refs: {
+        type: "array",
+        items: { type: "integer" },
+        description:
+          "The [n] citation numbers to plan, e.g. [1, 3, 4]. Must all appear " +
+          "in the numbered list above.",
+      },
+      campaignName: {
+        type: "string",
+        description:
+          "Optional UGC deal name to plan these under, exactly as the creator " +
+          "wrote it. Matched against the creator's own deals server-side.",
+      },
+      startDate: {
+        type: "string",
+        description: "Optional first posting date, YYYY-MM-DD.",
+      },
+      perDay: {
+        type: "integer",
+        description: "Optional posts per day. Defaults to 1.",
+      },
+    },
+    required: ["refs"],
+    additionalProperties: false,
+  },
+};
+
+/** What the tool hands back to the model, verbatim, as its function output. */
+type ProposeToolResult =
+  | {
+      ok: true;
+      proposalId: string;
+      plannedRefs: number[];
+      campaignName: string | null;
+      campaignMatched: boolean;
+      scheduleApplied: false;
+      note: string;
+    }
+  | { ok: false; error: string; detail: string };
+
+/** Everything {@link executeProposeTool} needs that is not model input. */
+interface ProposeToolContext {
+  userId: string;
+  /** The citations the prompt printed as [1..N] — the ONLY proposable set. */
+  citations: AskCitation[];
+}
+
+const YYYY_MM_DD = /^\d{4}-\d{2}-\d{2}$/;
+
+/**
+ * Read `refs` off untrusted model JSON.
+ *
+ * Everything here is a refusal, never a coercion: `"3"` is not 3, `3.5` is not
+ * 3, and a missing/empty array is not "propose everything". A tool call this
+ * function cannot read is a tool call that proposes nothing.
+ */
+function parseProposeRefs(
+  value: unknown,
+): { ok: true; refs: number[] } | { ok: false; detail: string } {
+  if (!Array.isArray(value) || value.length === 0) {
+    return { ok: false, detail: "`refs` must be a non-empty array of numbers." };
   }
-  return answer;
+  const refs: number[] = [];
+  for (const r of value) {
+    if (typeof r !== "number" || !Number.isInteger(r)) {
+      return { ok: false, detail: `\`refs\` contains a non-integer: ${JSON.stringify(r)}.` };
+    }
+    // Dedupe, preserving the model's order — a repeated [n] is a typo, not a
+    // request for two planner rows pointing at one video.
+    if (!refs.includes(r)) refs.push(r);
+  }
+  return { ok: true, refs };
+}
+
+/**
+ * Fill in the two `AskProposalItem` fields a citation does not carry.
+ *
+ * `AskVideoCitation` has no `postedAt` and no transcript flag, and the card
+ * renders both. Reading them back from the source rows costs one indexed query
+ * per corpus over at most `MAX_ASK_PROPOSAL_ROWS` ids — cheaper than the
+ * alternative, which is a card that says "no script" about every video in the
+ * corpus and a date column that is always blank.
+ *
+ * A row that has vanished between retrieval and here simply keeps the
+ * defaults; the confirm door already plans it and records a `referenceFailure`
+ * rather than failing the batch.
+ */
+async function hydrateProposalRows(
+  refs: Array<{ source: AskCitationSource; videoId: string }>,
+): Promise<Map<string, { postedAt: string | null; hasScript: boolean }>> {
+  const byId = new Map<string, { postedAt: string | null; hasScript: boolean }>();
+  const trendIds = refs.filter((r) => r.source === "TREND_VIDEO").map((r) => r.videoId);
+  const pcvIds = refs
+    .filter((r) => r.source === "PUBLIC_CREATOR_VIDEO")
+    .map((r) => r.videoId);
+  const select = { id: true, postedAt: true, transcript: true } as const;
+  const [trendRows, pcvRows] = await Promise.all([
+    trendIds.length > 0
+      ? prisma.trendVideo.findMany({ where: { id: { in: trendIds } }, select })
+      : Promise.resolve([]),
+    pcvIds.length > 0
+      ? prisma.publicCreatorVideo.findMany({ where: { id: { in: pcvIds } }, select })
+      : Promise.resolve([]),
+  ]);
+  for (const row of [...trendRows, ...pcvRows]) {
+    byId.set(row.id, {
+      postedAt: row.postedAt ? new Date(row.postedAt).toISOString() : null,
+      hasScript: (row.transcript ?? "").trim().length > 0,
+    });
+  }
+  return byId;
+}
+
+/**
+ * Turn one `propose_planner_rows` call into a stored proposal.
+ *
+ * ⛔ REFUSES, NEVER SILENTLY DROPS. An unknown ref, a non-video ref, an
+ * over-cap list — each returns `{ok:false}` and stores NOTHING. Dropping the
+ * bad entries and proposing the rest is the failure mode this whole design
+ * exists to prevent: the model would then have named something outside its
+ * evidence and still got a card, and the creator would confirm a list that
+ * does not match what the answer said.
+ *
+ * The refusal is a TOOL OUTPUT, not an exception, so the model gets told and
+ * writes an honest answer — inside the same second round trip it was going to
+ * spend anyway. Refusing costs nothing extra.
+ */
+async function executeProposeTool(
+  rawArgs: string,
+  ctx: ProposeToolContext,
+): Promise<ProposeToolResult> {
+  let args: Record<string, unknown>;
+  try {
+    args = JSON.parse(rawArgs) as Record<string, unknown>;
+  } catch {
+    return { ok: false, error: "bad_arguments", detail: "Arguments were not valid JSON." };
+  }
+
+  const parsed = parseProposeRefs(args.refs);
+  if (!parsed.ok) return { ok: false, error: "bad_refs", detail: parsed.detail };
+  const { refs } = parsed;
+
+  // ⛳ THE CITED SET, AND NOTHING ELSE. Only `kind === "video"` citations are
+  // proposable: a creator or format citation is not a row a `ScheduledPost`
+  // can point at, so an [n] naming one is as much outside the proposable set
+  // as an [n] naming nothing.
+  const proposable = new Map<number, { source: AskCitationSource; videoId: string; handle: string | null; thumbnailUrl: string | null }>();
+  for (const c of ctx.citations) {
+    if (c.kind !== "video") continue;
+    proposable.set(c.index, {
+      source: c.source,
+      videoId: c.trendVideoId,
+      handle: c.creatorHandle,
+      thumbnailUrl: c.thumbnailUrl,
+    });
+  }
+
+  const unknown = refs.filter((r) => !proposable.has(r));
+  if (unknown.length > 0) {
+    return {
+      ok: false,
+      error: "unknown_refs",
+      detail:
+        `${unknown.join(", ")} ${unknown.length === 1 ? "is not" : "are not"} a ` +
+        `video in the numbered list you were given. Nothing was proposed. You may ` +
+        `only propose videos that appear in that list — say so plainly rather ` +
+        `than claiming anything was added.`,
+    };
+  }
+  if (refs.length > MAX_ASK_PROPOSAL_ROWS) {
+    return {
+      ok: false,
+      error: "too_many",
+      detail: `At most ${MAX_ASK_PROPOSAL_ROWS} videos may be proposed at once; you named ${refs.length}. Nothing was proposed.`,
+    };
+  }
+
+  // `campaignName` is matched against the CALLER'S OWN deals, exactly as
+  // `resolveAskCampaign` re-verifies a client-supplied campaign id — the query
+  // is scoped by `userId`, so a name the model invented (or one belonging to
+  // somebody else) resolves to nothing rather than to a foreign row. It is
+  // never trusted, and it is never echoed back unless it matched.
+  const requestedCampaign =
+    typeof args.campaignName === "string" && args.campaignName.trim().length > 0
+      ? args.campaignName.trim()
+      : null;
+  let campaignId: string | null = null;
+  if (requestedCampaign) {
+    const norm = (s: string) => s.toLowerCase().replace(/\s+/g, " ").trim();
+    const owned = await prisma.campaign.findMany({
+      where: { userId: ctx.userId, archivedAt: null },
+      select: { id: true, name: true },
+    });
+    campaignId = owned.find((c) => norm(c.name) === norm(requestedCampaign))?.id ?? null;
+  }
+
+  const picked = refs.map((r) => ({ ref: r, ...proposable.get(r)! }));
+  const hydrated = await hydrateProposalRows(picked);
+
+  const created = await createAskProposal({
+    userId: ctx.userId,
+    campaignId,
+    items: picked.map((p) => ({
+      source: p.source,
+      videoId: p.videoId,
+      handle: p.handle,
+      thumbnailUrl: p.thumbnailUrl,
+      postedAt: hydrated.get(p.videoId)?.postedAt ?? null,
+      hasScript: hydrated.get(p.videoId)?.hasScript ?? false,
+    })),
+  });
+  if (!created.ok) {
+    return {
+      ok: false,
+      error: created.reason,
+      detail: "The proposal could not be stored. Tell the creator to try again.",
+    };
+  }
+
+  return {
+    ok: true,
+    proposalId: created.proposalId,
+    plannedRefs: refs,
+    campaignName: campaignId ? requestedCampaign : null,
+    campaignMatched: campaignId !== null,
+    // ⚠️ `startDate` / `perDay` ARE ACCEPTED AND NOT APPLIED. `AskProposal`
+    // (lib/inspiration/ask-proposal.ts) has no field for either, and the
+    // confirm door computes its own schedule — `expandProposalItems` in
+    // app/api/posts/batch-plan/route.ts hardcodes now+1h spread by
+    // DEFAULT_BATCH_INTERVAL_HOURS. Both files are owned elsewhere and merged.
+    // Reported to the model rather than swallowed so the ANSWER cannot promise
+    // a schedule the confirm button will not honour.
+    scheduleApplied: false,
+    note:
+      (requestedCampaign && !campaignId
+        ? `No deal of theirs is called "${requestedCampaign}" — the rows were proposed with no deal attached. Say so. `
+        : "") +
+      "Nothing has been added yet: the creator now sees a card and must press " +
+      "confirm. Scheduling starts an hour from confirmation and cannot be set " +
+      "here, so do not promise specific dates or a per-day rate.",
+  };
+}
+
+/**
+ * The whole model conversation for one ask — AT MOST {@link ASK_MAX_LLM_ROUNDS}
+ * HTTP calls, each independently metered by {@link callAskLlm}.
+ *
+ * Round 1 gets the tools. If it comes back with a `propose_planner_rows` call
+ * we execute it and run round 2 with the tool output — and WITHOUT the propose
+ * tool, which is what makes "one extra round trip" a structural property
+ * rather than a promise. A round-1 answer with no tool call returns
+ * immediately and costs exactly what an ask cost before this existed.
+ *
+ * @returns the answer text and the stored proposal id, if any. The id is NOT
+ * pasted into the text here — the caller appends the marker LAST, after the
+ * failed-link note, because `extractAskProposalMarker` anchors to the end of
+ * the answer.
+ * @throws when neither round produced any answer text.
+ */
+async function runAskConversation(
+  systemPrompt: string,
+  userPrompt: string,
+  tier: AskModelTier,
+  userId: string | undefined,
+  /** Null when the caller may not propose (LITE) or has nothing to propose. */
+  propose: ProposeToolContext | null,
+): Promise<{ answer: string; proposalId: string | null }> {
+  const webSearch: Array<Record<string, unknown>> =
+    tier === "generative" ? [{ type: "web_search" }] : [];
+  const round1 = await callAskLlm(
+    systemPrompt,
+    userPrompt,
+    tier,
+    propose ? [...webSearch, PROPOSE_PLANNER_ROWS_TOOL] : webSearch,
+    userId,
+    userPrompt.length,
+  );
+
+  const call = round1.functionCalls.find((c) => c.name === PROPOSE_TOOL_NAME);
+  if (!propose || !call) {
+    if (!round1.text) throw new Error("OpenAI Ask returned an empty answer");
+    return { answer: round1.text, proposalId: null };
+  }
+
+  const result = await executeProposeTool(call.args, propose);
+  const output = JSON.stringify(result);
+  const followUp: unknown[] = [
+    { role: "user", content: userPrompt },
+    { type: "function_call", call_id: call.callId, name: call.name, arguments: call.args },
+    { type: "function_call_output", call_id: call.callId, output },
+  ];
+
+  const round2 = await callAskLlm(
+    systemPrompt,
+    followUp,
+    tier,
+    // ⛳ NO PROPOSE TOOL. The cap on the loop is that the tool is not on the
+    // table a second time — not a counter someone can forget to check.
+    webSearch,
+    userId,
+    userPrompt.length + output.length,
+  );
+
+  // Round 1's text is kept as a fallback: a model that wrote a paragraph AND
+  // called the tool, then returned nothing usable on round 2, still has a real
+  // answer to show. Failing the whole ask there would throw away two paid calls.
+  const answer = round2.text || round1.text;
+  if (!answer) throw new Error("OpenAI Ask returned an empty answer");
+  return { answer, proposalId: result.ok ? result.proposalId : null };
 }
 
 /**
@@ -711,9 +1158,14 @@ const inspirationAskWorker = new Worker<InspirationAskJobData>(
     // Both can apply at once (an intent-narrowed retrieval that found nothing),
     // so they are joined rather than one shadowing the other. `scopeNote` is
     // optional on the payload: a job enqueued before this shipped has none.
+    //  - `scriptNote` (2026-08-16) — the retrieved script/transcript blocks
+    //    for a script-shaped PRO/MAX ask (route-side `findScripts`). It rides
+    //    this slot because it is prose-framed evidence, not a citation.
+    const agentContext = context as AskContextWithWidenFlag;
     const contextNote =
       [
         context.scopeNote ?? undefined,
+        agentContext.scriptNote ?? undefined,
         corpusEmpty ? ASK_EMPTY_CORPUS_NOTE : undefined,
       ]
         .filter(Boolean)
@@ -725,12 +1177,24 @@ const inspirationAskWorker = new Worker<InspirationAskJobData>(
       contextNote,
     );
 
-    let answer = await runAskLlm(
+    // The propose tool is offered only when the caller may ACT (PRO/MAX — see
+    // `canPropose`) AND there is something cited to propose FROM. No citations
+    // means no legal `refs`, so offering it could only ever produce a refusal
+    // and a second metered round trip.
+    const citations = (context.citations ?? []) as AskCitation[];
+    const propose: ProposeToolContext | null =
+      agentContext.canPropose && citations.length > 0
+        ? { userId: row.userId, citations }
+        : null;
+
+    const conversation = await runAskConversation(
       systemPrompt,
       userPrompt,
       modelTier,
       row.userId,
+      propose,
     );
+    let answer = conversation.answer;
 
     const linkNote = buildLinkNote(
       videoResolution.failures,
@@ -738,6 +1202,11 @@ const inspirationAskWorker = new Worker<InspirationAskJobData>(
     );
     if (linkNote) {
       answer = `${answer}\n\n${linkNote}`;
+    }
+    // LAST, and it has to be: `extractAskProposalMarker` anchors to the end of
+    // the answer, so a note appended after it would orphan the confirm card.
+    if (conversation.proposalId) {
+      answer = `${answer}${formatAskProposalMarker(conversation.proposalId)}`;
     }
 
     await prisma.trendAskQuery.update({
@@ -911,7 +1380,10 @@ export {
   LLM_TIMEOUT_WEB_MS,
   LINK_RESOLUTION_BUDGET_MS,
   LOCK_SLACK_MS,
+  ASK_MAX_LLM_ROUNDS,
   INSPIRATION_ASK_LOCK_DURATION_MS,
+  PROPOSE_PLANNER_ROWS_TOOL,
+  PROPOSE_TOOL_NAME,
   ASK_ORPHAN_AFTER_MS,
   ASK_ORPHAN_BACKOFF_MARGIN_MS,
   ASK_ORPHAN_SWEEP_CRON,

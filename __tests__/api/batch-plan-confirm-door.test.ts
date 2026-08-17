@@ -322,6 +322,48 @@ describe("re-authorised at CLICK time, not at proposal time", () => {
     expect((await route.POST(confirmReq({ proposalId }))).status).toBe(200);
   });
 
+  /**
+   * ⛳ THE UNTESTED AUTHORISATION PATH. Campaign ownership on the confirm
+   * branch is inherited from the shared body — `expandProposalItems` stamps
+   * `campaignId: proposal.campaignId` and the loop then re-runs the same
+   * `findFirst({ id, userId, archivedAt: null })` the manual batch uses. Every
+   * proposal in this file until now carried a NULL campaign, so that check
+   * never executed here and the inheritance was assumed rather than proven.
+   *
+   * It matters because the deal is chosen by the AGENT, up to an hour earlier,
+   * from a name the model wrote. The worker matches that name against the
+   * caller's own deals before storing it — but the door must not depend on
+   * that having been done, and must refuse the WHOLE confirm rather than
+   * planning the rows unattached.
+   */
+  it("a proposal naming a campaign the caller does not own is refused whole", async () => {
+    const created = await createAskProposal({
+      userId: "creator-1",
+      campaignId: "camp-not-mine",
+      items: [
+        {
+          source: "TREND_VIDEO" as const,
+          videoId: "trend-0",
+          handle: "@c0",
+          thumbnailUrl: null,
+          postedAt: null,
+          hasScript: true,
+        },
+      ],
+    });
+    if (!created.ok) throw new Error("proposal not stored");
+
+    // The ownership read answers "no such campaign of yours" — the default
+    // stub for every campaign id in this file.
+    const res = await route.POST(confirmReq({ proposalId: created.proposalId }));
+
+    expect(res.status).toBe(404);
+    expect((await res.json()).error).toMatch(/campaign not found|archived/i);
+    // Not one row, and no reference link attempted.
+    expect(store.rows).toHaveLength(0);
+    expect(linkMock).not.toHaveBeenCalled();
+  });
+
   it("an admin logged in AS the creator cannot press their confirm button", async () => {
     const { proposalId } = await proposeThree();
     gates.impersonating = true;

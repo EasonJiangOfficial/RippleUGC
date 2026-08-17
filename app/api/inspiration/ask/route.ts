@@ -8,7 +8,8 @@
  * existing @@index([userId, createdAt]) makes this efficient.
  *
  * POST: The metered LLM call routinely runs for minutes (see
- * lib/inspiration/ask-budgets.ts — the worker's lock duration is 18 min), far
+ * lib/inspiration/ask-budgets.ts — the worker's lock duration is 30 min since
+ * the `propose_planner_rows` tool loop made an ask cost up to two calls), far
  * past any Vercel serverless execution budget, so the LLM step is async via
  * the Railway worker. This route:
  *   1. Embeds the question + retrieves the top-K most similar TrendVideos.
@@ -62,14 +63,21 @@ import { prisma } from "@/lib/prisma";
 import { checkRateLimit } from "@/lib/rate-limit";
 import { inspirationAskQueue } from "@/lib/queue";
 import type { InspirationAskJobData } from "@/lib/queue";
-import { retrieveAskContext } from "@/lib/inspiration/ask";
+import {
+  retrieveAskContext,
+  type AskRetrievalContext,
+} from "@/lib/inspiration/ask";
 import {
   campaignNameTokens,
+  extractAskCreatorHandles,
+  extractAskPlatform,
+  extractAskQuantity,
   matchAskCampaign,
   type AskCampaignScope,
 } from "@/lib/inspiration/ask-intent";
 import { extractVideoUrls } from "@/lib/inspiration/ask-links";
 import { parseAskTimeWindow } from "@/lib/inspiration/ask-time";
+import { findScripts, type AskScript } from "@/lib/inspiration/ask-scripts";
 import { MissingOpenAIKeyError } from "@/lib/inspiration/search";
 import { INSPIRATION_ASK_DISABLED } from "@/lib/feature-flags";
 
@@ -148,6 +156,84 @@ async function resolveAskCampaign(
   }
   return matchAskCampaign(question, campaigns);
 }
+
+/**
+ * One retrieved script as a prompt block.
+ *
+ * ⚠️ SCRIPT BLOCKS ARE NOT CITATIONS, AND MUST NOT BE NUMBERED LIKE THEM.
+ * `AskRetrievalContext.citations[i]` and `.videoBlocks[i]` are stitched
+ * together in one pass with a single 1-based numbering (see `capAskContext`'s
+ * doc), and the agent's `[n]` markers — and the `propose_planner_rows` tool's
+ * `refs` — resolve against exactly that numbering. Appending script blocks to
+ * `videoBlocks` would shift it, so these ride in their own prompt section with
+ * NO `[n]` marker at all. A script is evidence to quote, not a row to cite or
+ * to plan.
+ *
+ * `postUrl` is included so the answer can still link the source; the truncation
+ * marker is added HERE rather than in `excerptScript`, which returns data and
+ * deliberately no prose (see ./ask-scripts.ts).
+ */
+function formatAskScriptBlock(s: AskScript): string {
+  const lines = [
+    `@${s.creatorHandle} (${s.platform}) — ${s.viewCount.toLocaleString()} views`,
+    `  url: ${s.postUrl}`,
+  ];
+  if (s.hook) lines.push(`  hook: ${s.hook}`);
+  if (s.format) lines.push(`  format: ${s.format}`);
+  lines.push(
+    `  script: ${s.transcript ?? "(none)"}${s.transcriptTruncated ? " […truncated]" : ""}`,
+  );
+  return lines.join("\n");
+}
+
+/**
+ * The script section threaded into the prompt for a script-shaped ask.
+ *
+ * Returns null when there is nothing to say, so an ask that retrieved no
+ * scripts produces a byte-identical prompt to one that never asked for them.
+ * A SHORTFALL is stated out loud rather than hidden — `findScripts` reports
+ * `requestedLimit`/`appliedLimit` precisely so the answer does not claim to
+ * have read 50 scripts when 25 is the cap and 9 had transcripts.
+ */
+function buildAskScriptNote(
+  outcome: { items: AskScript[]; requestedLimit: number; appliedLimit: number },
+): string | null {
+  if (outcome.items.length === 0) return null;
+  const notes: string[] = [];
+  if (outcome.appliedLimit < outcome.requestedLimit) {
+    notes.push(
+      `the question asked for ${outcome.requestedLimit} but the cap is ${outcome.appliedLimit}`,
+    );
+  }
+  if (outcome.items.length < outcome.appliedLimit) {
+    notes.push(
+      `only ${outcome.items.length} of the ${outcome.appliedLimit} requested had a usable transcript`,
+    );
+  }
+  const caveat = notes.length > 0 ? ` (${notes.join("; ")} — say so)` : "";
+  return (
+    `Scripts retrieved for this question${caveat}. These are the real spoken ` +
+    `words from our corpus — quote them rather than paraphrasing, and do NOT ` +
+    `give them [n] citation numbers (they are not in the numbered list above):` +
+    `\n\n${outcome.items.map(formatAskScriptBlock).join("\n\n")}`
+  );
+}
+
+/**
+ * INTEGRATION SEAM (2026-08-16) — branch-local widening of the job payload's
+ * retrieval context, the same shape and for the same reason as the worker's
+ * own `AskContextWithWidenFlag`: `lib/queue.ts` and `lib/inspiration/ask.ts`
+ * belong to another unit, so this route declares the two fields it adds
+ * locally instead of editing them. Both OPTIONAL, so a job enqueued before
+ * this shipped still type-checks and reads as the pre-change behaviour
+ * ("no scripts, cannot propose").
+ */
+type AskContextWithAgentGrants = AskRetrievalContext & {
+  /** PRO/MAX only — see `isProTierFeatureEligible` at the call site. */
+  canPropose?: boolean;
+  /** Script prompt section, PRO/MAX only. See {@link buildAskScriptNote}. */
+  scriptNote?: string;
+};
 
 const PAGE_SIZE = 50;
 
@@ -324,9 +410,52 @@ export async function POST(req: NextRequest) {
     // LOWER RESULT CAP for a LIMITED (paying LITE) account — a genuine prefix
     // of the same ranked set, so the [n] markers still resolve. See
     // `capAskContext`.
-    const context = fullAgent
+    const capped = fullAgent
       ? retrieved
       : capAskContext(retrieved, LIMITED_ASK_CITATION_CAP);
+
+    // 1c. SCRIPTS — the one door transcript text comes through
+    //     (lib/inspiration/ask-scripts.ts). ⛔ PRO/MAX ONLY. The predicate is
+    //     `fullAgent` above (`isProTierFeatureEligible`), the SAME boolean the
+    //     pasted-link drop below already uses, deliberately reused rather than
+    //     re-derived — a second entitlement check here is a second thing that
+    //     can disagree with `GET /api/user/plan`'s `proFeaturesAvailable`, and
+    //     "LITE gets no script/transcript retrieval" is stated in exactly one
+    //     place (lib/agent/ripple-agent-route.ts#RippleAgentAccess).
+    //
+    //     Only for a SCRIPT-SHAPED ask: `intent.aspect` is classified by
+    //     `classifyAskEntityIntent` and carried on the retrieval context, so
+    //     "what hooks are working" and "who are my top creators" pay nothing.
+    //     Retrieval is DETERMINISTIC and happens here, in the route — the model
+    //     never chooses what to fetch, only what to propose from what it was
+    //     handed. That is what caps the worker's tool loop at one extra round
+    //     trip.
+    const wantsScripts = fullAgent && retrieved.intent?.aspect === "script";
+    const scriptOutcome = wantsScripts
+      ? await findScripts({
+          nicheId: parsed.data.nicheId,
+          platform: extractAskPlatform(parsed.data.question),
+          creatorHandles: extractAskCreatorHandles(parsed.data.question),
+          limit: extractAskQuantity(parsed.data.question),
+          // The SAME window the corpus retrieval above was filtered to — a
+          // second time parser is exactly the drift ask-time.ts exists to
+          // prevent. Half-open [start, end), matching `findScripts`.
+          postedAfter: timeWindow.window?.start,
+          postedBefore: timeWindow.window?.end,
+        })
+      : null;
+
+    const context: AskContextWithAgentGrants = {
+      ...capped,
+      // ⛔ PRO/MAX ONLY, for the same reason: a proposal WRITES PLANNER ROWS,
+      // and "LITE can look, PRO/MAX can act" is the line. The worker offers the
+      // `propose_planner_rows` tool only when this is true, so a LITE ask never
+      // pays for the second round trip either.
+      canPropose: fullAgent,
+      ...(scriptOutcome
+        ? { scriptNote: buildAskScriptNote(scriptOutcome) ?? undefined }
+        : {}),
+    };
 
     // 1b. Detect pasted video links — pure text scan, no I/O, safe on
     //     Vercel. Actual fetch + transcription happens on the worker (needs
