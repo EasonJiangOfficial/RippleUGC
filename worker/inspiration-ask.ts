@@ -67,7 +67,10 @@ import {
 import type { AskCitation, AskCitationSource } from "@/lib/inspiration/ask";
 import {
   createAskProposal,
+  normalizeProposalSchedule,
   MAX_ASK_PROPOSAL_ROWS,
+  MAX_ASK_PROPOSAL_PER_DAY,
+  type AskProposalSchedule,
 } from "@/lib/inspiration/ask-proposal";
 import { formatAskProposalMarker } from "@/lib/inspiration/ask-intent";
 import {
@@ -662,11 +665,18 @@ const PROPOSE_PLANNER_ROWS_TOOL: Record<string, unknown> = {
       },
       startDate: {
         type: "string",
-        description: "Optional first posting date, YYYY-MM-DD.",
+        description:
+          "Optional first posting date, YYYY-MM-DD, in US Eastern. Must be " +
+          "TOMORROW OR LATER — today and any past date are rejected and the " +
+          "rows then simply start about an hour after the creator confirms. " +
+          "Omit it unless the creator named a day.",
       },
       perDay: {
         type: "integer",
-        description: "Optional posts per day. Defaults to 1.",
+        description:
+          `Optional posts per day, 1 to ${MAX_ASK_PROPOSAL_PER_DAY}. Defaults ` +
+          "to 1, and is capped rather than rejected. Sent without a startDate " +
+          "it starts the run tomorrow.",
       },
     },
     required: ["refs"],
@@ -682,7 +692,16 @@ type ProposeToolResult =
       plannedRefs: number[];
       campaignName: string | null;
       campaignMatched: boolean;
-      scheduleApplied: false;
+      /**
+       * Whether the `startDate` / `perDay` the model sent were actually stored
+       * and will be honoured by the confirm button. FALSE is not a failure —
+       * see `normalizeProposalSchedule`, which refuses a past date (and today)
+       * rather than clamping it. When false, `schedule` is null and `note`
+       * carries the reason for the model to relay.
+       */
+      scheduleApplied: boolean;
+      /** Exactly what the card shows and the confirm door will write. */
+      schedule: AskProposalSchedule | null;
       note: string;
     }
   | { ok: false; error: string; detail: string };
@@ -693,8 +712,6 @@ interface ProposeToolContext {
   /** The citations the prompt printed as [1..N] — the ONLY proposable set. */
   citations: AskCitation[];
 }
-
-const YYYY_MM_DD = /^\d{4}-\d{2}-\d{2}$/;
 
 /**
  * Read `refs` off untrusted model JSON.
@@ -843,12 +860,24 @@ async function executeProposeTool(
     campaignId = owned.find((c) => norm(c.name) === norm(requestedCampaign))?.id ?? null;
   }
 
+  // ⛳ NORMALISED HERE, STORED ON THE BLOB, APPLIED BY THE CONFIRM DOOR. The
+  // arguments are untrusted model JSON, so nothing below reads them again: a
+  // refused date yields `schedule: null` plus a sentence this function hands
+  // straight to the model, and a `perDay` outside the bounds is clamped to the
+  // value the card renders and the door writes. See `normalizeProposalSchedule`
+  // for why a past date (and today) is refused rather than clamped forward.
+  const { schedule, refusal } = normalizeProposalSchedule({
+    startDate: args.startDate,
+    perDay: args.perDay,
+  });
+
   const picked = refs.map((r) => ({ ref: r, ...proposable.get(r)! }));
   const hydrated = await hydrateProposalRows(picked);
 
   const created = await createAskProposal({
     userId: ctx.userId,
     campaignId,
+    schedule,
     items: picked.map((p) => ({
       source: p.source,
       videoId: p.videoId,
@@ -872,21 +901,26 @@ async function executeProposeTool(
     plannedRefs: refs,
     campaignName: campaignId ? requestedCampaign : null,
     campaignMatched: campaignId !== null,
-    // ⚠️ `startDate` / `perDay` ARE ACCEPTED AND NOT APPLIED. `AskProposal`
-    // (lib/inspiration/ask-proposal.ts) has no field for either, and the
-    // confirm door computes its own schedule — `expandProposalItems` in
-    // app/api/posts/batch-plan/route.ts hardcodes now+1h spread by
-    // DEFAULT_BATCH_INTERVAL_HOURS. Both files are owned elsewhere and merged.
-    // Reported to the model rather than swallowed so the ANSWER cannot promise
-    // a schedule the confirm button will not honour.
-    scheduleApplied: false,
+    // ⛳ THE ANSWER MAY NOW NAME THE SCHEDULE — BUT ONLY WHEN THIS IS TRUE.
+    // `schedule` is stored on the proposal and read by `expandProposalItems`
+    // (app/api/posts/batch-plan/route.ts), so when it is non-null the date and
+    // rate below are what the button will actually write. When it is null the
+    // door falls back to now+1h, and `note` carries a sentence forbidding any
+    // promise — the honest reporting this field has always existed to give.
+    scheduleApplied: schedule !== null,
+    schedule,
     note:
       (requestedCampaign && !campaignId
         ? `No deal of theirs is called "${requestedCampaign}" — the rows were proposed with no deal attached. Say so. `
         : "") +
+      (refusal ? `${refusal} ` : "") +
       "Nothing has been added yet: the creator now sees a card and must press " +
-      "confirm. Scheduling starts an hour from confirmation and cannot be set " +
-      "here, so do not promise specific dates or a per-day rate.",
+      "confirm. " +
+      (schedule
+        ? `Once they confirm, the rows start on ${schedule.startDate} (US Eastern) ` +
+          `at ${schedule.perDay} per day. You may state that.`
+        : "Scheduling starts about an hour after they confirm and could not be " +
+          "set here, so do not promise specific dates or a per-day rate."),
   };
 }
 

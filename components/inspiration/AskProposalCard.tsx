@@ -75,13 +75,22 @@ import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { DEFAULT_BATCH_INTERVAL_HOURS } from "@/lib/planner/batch-plan";
 // TYPE ONLY. `ask-proposal.ts` imports Redis, so a value import here would drag
 // it into the browser bundle; `import type` is erased at compile.
-import type { AskProposalItem } from "@/lib/inspiration/ask-proposal";
+import type {
+  AskProposalItem,
+  AskProposalSchedule,
+} from "@/lib/inspiration/ask-proposal";
 
 // ─── Wire shapes (read only, never constructed here) ────────────────────────
 
 /** `GET /api/inspiration/ask/proposal/[id]`, 200 body. */
 type ProposalReadWire =
-  | { status: "pending"; campaignId: string | null; items: AskProposalItem[] }
+  | {
+      status: "pending";
+      campaignId: string | null;
+      /** Absent on a proposal stored before the field existed — read as null. */
+      schedule?: AskProposalSchedule | null;
+      items: AskProposalItem[];
+    }
   | { status: "applying" }
   | { status: "applied"; createdPostIds: string[]; skippedRefs: string[] };
 
@@ -112,7 +121,12 @@ interface NamedFailure {
 type CardState =
   /** The read door has not answered yet. Not one of the six; it precedes them. */
   | { kind: "loading" }
-  | { kind: "pending"; campaignId: string | null; items: AskProposalItem[] }
+  | {
+      kind: "pending";
+      campaignId: string | null;
+      schedule: AskProposalSchedule | null;
+      items: AskProposalItem[];
+    }
   /**
    * A confirm is in flight (ours, or another tab's, reported as 409).
    *
@@ -126,6 +140,8 @@ type CardState =
   | {
       kind: "applying";
       campaignId: string | null;
+      /** Frozen for the same reason `campaignId` is — see the note above. */
+      schedule: AskProposalSchedule | null;
       items: AskProposalItem[];
       /** How many of `items` this confirm actually sent. */
       kept: number;
@@ -190,16 +206,64 @@ export function scriptTally(items: readonly AskProposalItem[]): string {
 }
 
 /**
- * ⛳ THE SCHEDULE THE CONFIRM DOOR ACTUALLY PRODUCES, not one the creator
- * picked. `expandProposalItems` (app/api/posts/batch-plan/route.ts) spreads the
- * rows from `now + 1 hour` at `DEFAULT_BATCH_INTERVAL_HOURS` spacing, and the
- * stored proposal has NO field for a start date or a per-day cadence — the
- * agent's tool accepts both and applies neither, answering
- * `scheduleApplied: false` so the answer cannot promise what the button will
- * not honour. This line is built from the same exported constant the door
- * schedules with, so it cannot drift into a lie.
+ * ⛳ WHAT THE CONFIRM DOOR DOES WHEN NO SCHEDULE WAS ASKED FOR, not a schedule
+ * the creator picked. `expandProposalItems` (app/api/posts/batch-plan/route.ts)
+ * falls back to spreading the rows from `now + 1 hour` at
+ * `DEFAULT_BATCH_INTERVAL_HOURS` spacing, and this line is built from the same
+ * exported constant it schedules with, so it cannot drift into a lie.
+ *
+ * ⚠️ IT IS STILL THE COMMON CASE. The agent only stores a schedule when it was
+ * given a usable future date (see `normalizeProposalSchedule`), so "the creator
+ * did not name a day" and "the model named yesterday, or today, and was
+ * refused" both land here. Do not delete it as legacy.
  */
 const PLANNED_TIMING = `Spread out from about an hour from now, ${DEFAULT_BATCH_INTERVAL_HOURS} hours apart`;
+
+/**
+ * `"2026-08-18"` → `"Aug 18"`.
+ *
+ * ⚠️ PINNED TO UTC ON PURPOSE, WHICH IS NOT THE SAME AS READING IT AS UTC. The
+ * string is ALREADY an `America/New_York` calendar date (the store resolved it
+ * there); all this does is print those three numbers. Letting the browser's own
+ * zone in — `new Date("2026-08-18").toLocaleDateString()` with no `timeZone` —
+ * is how a creator west of ET reads back "Aug 17" for a row that lands on the
+ * 18th, which is the whole bug class this feature had to avoid.
+ */
+export function scheduleStartLabel(startDate: string): string {
+  const d = new Date(`${startDate}T00:00:00Z`);
+  if (Number.isNaN(d.getTime())) return startDate;
+  return d.toLocaleDateString(undefined, {
+    timeZone: "UTC",
+    month: "short",
+    day: "numeric",
+  });
+}
+
+/**
+ * The Timing row's value: the real schedule when there is one, the honest
+ * description of the fallback when there is not.
+ *
+ * ⛳ IT NAMES THE DAY AND THE RATE, AND NOT THE HOUR. Both halves are read
+ * straight off the stored blob, and the door computes its instants from that
+ * same blob, so the day and the rate are guaranteed. The times WITHIN a day are
+ * the door's own (09:00–21:00 ET); printing them here would mean a second copy
+ * of that window living in a file that cannot import it, and a promise nothing
+ * pins. Say only what is proven.
+ *
+ * ⚠️ EVERY NUMBER IS CONCATENATED IN JS, never interpolated beside JSX text.
+ * SWC drops the leading space of a text node that follows an expression and
+ * wraps to a new line, so `{n} per day` ships as "3per day" while passing every
+ * test. See `shortDate` for the same note.
+ */
+export function plannedTiming(
+  schedule: AskProposalSchedule | null | undefined,
+): string {
+  if (!schedule) return PLANNED_TIMING;
+  const start = scheduleStartLabel(schedule.startDate);
+  return schedule.perDay === 1
+    ? `Starts ${start}, one a day`
+    : `Starts ${start}, ${schedule.perDay} a day`;
+}
 
 /**
  * Which campaign the rows land in. A campaign the panel cannot name is reported
@@ -281,6 +345,7 @@ export function AskProposalCard({
           setState({
             kind: "applying",
             campaignId: null,
+            schedule: null,
             items: [],
             kept: 0,
             note: "These are being added right now. Reload in a moment to see the result.",
@@ -295,6 +360,7 @@ export function AskProposalCard({
           setState({
             kind: "pending",
             campaignId: data.campaignId,
+            schedule: data.schedule ?? null,
             items: data.items ?? [],
           });
         }
@@ -326,9 +392,11 @@ export function AskProposalCard({
 
     const frozen = state.items;
     const frozenCampaignId = state.campaignId;
+    const frozenSchedule = state.schedule;
     setState({
       kind: "applying",
       campaignId: frozenCampaignId,
+      schedule: frozenSchedule,
       items: frozen,
       kept: kept.length,
       note: null,
@@ -357,6 +425,7 @@ export function AskProposalCard({
         setState({
           kind: "applying",
           campaignId: frozenCampaignId,
+          schedule: frozenSchedule,
           items: frozen,
           kept: kept.length,
           note: await errorText(res, "These are still being added."),
@@ -554,11 +623,9 @@ export function AskProposalCard({
           {campaignLabel(state.campaignId, campaignNames)}
         </dd>
         {/* ⚠️ THESE ARE THE VIDEOS' OWN POST DATES, NOT A SCHEDULE, and the
-            label says so. The agent's tool accepts a start date and a per-day
-            cadence and APPLIES NEITHER (it answers `scheduleApplied: false`) —
-            the proposal has no field for them and the confirm door hardcodes
-            its own spacing. Printing a chosen-looking start date here would be
-            the exact lie this whole confirm design exists to prevent. */}
+            label still says so. The schedule now has its own row below; these
+            two must never be confused, which is why neither label is just
+            "Dates". This one is when the source videos were POSTED. */}
         <dt className="text-themed-dim">Video dates</dt>
         <dd className="font-medium text-themed">{proposalDateRange(listed)}</dd>
         <dt className="text-themed-dim">Scripts</dt>
@@ -566,10 +633,18 @@ export function AskProposalCard({
           {scriptTally(listed)}
         </dd>
         <dt className="text-themed-dim">Timing</dt>
-        {/* What the confirm door ACTUALLY does, read from the same constant it
+        {/* What the confirm door ACTUALLY does — the stored schedule when the
+            agent set one, and otherwise the same fallback constant the door
             schedules with. Not a promise this card makes; a description of what
-            the button on it will produce. */}
-        <dd className="font-medium text-themed">{PLANNED_TIMING}</dd>
+            the button on it will produce, built from the same blob the door
+            reads. See `plannedTiming`. */}
+        <dd className="font-medium text-themed" data-testid="ask-proposal-timing">
+          {plannedTiming(
+            state.kind === "pending" || state.kind === "applying"
+              ? state.schedule
+              : null,
+          )}
+        </dd>
         <dt className="text-themed-dim">Cost</dt>
         {/* Stated, never implied. Silence here reads as "unknown", and an
             unknown price is worse than a zero. */}

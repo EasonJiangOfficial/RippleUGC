@@ -316,19 +316,54 @@ describe("AskProposalCard — what the creator sees before pressing", () => {
     );
   });
 
-  it("never presents a start date or a cadence as if the creator chose one", async () => {
-    // The agent's tool ACCEPTS `startDate` and `perDay` and applies NEITHER
-    // (it answers `scheduleApplied: false`); the confirm door hardcodes its own
-    // spacing. So the card describes what the door will really do, and the
-    // video-date row is labelled as the videos' dates, not as a schedule.
+  it("never invents a start date when the proposal carries no schedule", async () => {
+    // `PENDING_READ` has no `schedule`, which is BOTH the pre-schedule blob
+    // shape AND the live case where the agent asked for nothing — or asked for
+    // a past date and was refused (`normalizeProposalSchedule`). In all of them
+    // the door falls back to now+1h, so the card says that and nothing fancier,
+    // and the video-date row stays labelled as the VIDEOS' dates.
     stubFetch(() => json(PENDING_READ));
     renderCard();
     const card = await screen.findByTestId("ask-proposal-card");
     expect(card.textContent).toContain("Video dates");
-    expect(card.textContent).toContain("Spread out from about an hour from now");
-    // The word that would signal a chosen start must not appear.
+    expect(screen.getByTestId("ask-proposal-timing").textContent).toBe(
+      "Spread out from about an hour from now, 4 hours apart",
+    );
+    // The words that would signal a chosen start must not appear.
     expect(card.textContent).not.toContain("Starts ");
-    expect(card.textContent).not.toContain("per day");
+    expect(card.textContent).not.toContain("a day");
+  });
+
+  it("states the REAL start date and rate when the proposal carries one", async () => {
+    stubFetch(() =>
+      json({ ...PENDING_READ, schedule: { startDate: "2026-09-01", perDay: 3 } }),
+    );
+    renderCard();
+    await screen.findByTestId("ask-proposal-card");
+
+    // ⚠️ THE WHOLE STRING, NOT `toContain`. SWC drops the leading space of a
+    // text node that follows an expression and wraps, so "3 a day" can ship as
+    // "3a day" — which `toContain("a day")` passes happily. Every number in
+    // this row is concatenated in JS for that reason, and asserted whole here
+    // to prove it. (Only a screenshot proves it in the real Next build.)
+    expect(screen.getByTestId("ask-proposal-timing").textContent).toBe(
+      "Starts Sep 1, 3 a day",
+    );
+  });
+
+  it("⚠️ prints the stored ET calendar date, whatever zone the browser is in", async () => {
+    // `startDate` is ALREADY an America/New_York calendar date. Letting the
+    // browser's own zone reinterpret it is how a creator on the west coast
+    // reads "Aug 31" for a row the server will land on Sep 1.
+    stubFetch(() =>
+      json({ ...PENDING_READ, schedule: { startDate: "2026-09-01", perDay: 1 } }),
+    );
+    renderCard();
+    await screen.findByTestId("ask-proposal-card");
+
+    const timing = screen.getByTestId("ask-proposal-timing").textContent;
+    expect(timing).toBe("Starts Sep 1, one a day");
+    expect(timing).not.toContain("Aug 31");
   });
 
   it("lists EVERY row with its handle, date and whether a script was found", async () => {

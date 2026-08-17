@@ -29,6 +29,7 @@ import {
   HARNESS_FRESH_CONFIRM,
   HARNESS_PARTIAL_CONFIRM,
   HARNESS_PENDING_READ,
+  HARNESS_SCHEDULED_READ,
   HARNESS_STALE_MESSAGE,
   type HarnessProposalCaseId,
 } from "@/e2e/visual/fixtures/ask-proposal-card";
@@ -53,6 +54,11 @@ const CASES: readonly {
     id: "pending",
     title: "pending",
     note: "The blast radius, before the click. Count, campaign, dates, price, then every row.",
+  },
+  {
+    id: "pending-scheduled",
+    title: "pending (the agent set a schedule)",
+    note: "Timing states the real stored start date and rate, not the now+1h fallback. Both are what the confirm door will write.",
   },
   {
     id: "applying",
@@ -101,6 +107,9 @@ function readFor(caseId: string): Response {
     return reply({ status: "expired", error: HARNESS_STALE_MESSAGE }, 410);
   }
   if (caseId.startsWith("applied-replay")) return reply(HARNESS_APPLIED_READ);
+  // Checked BEFORE the plain pending default — "pending-scheduled" also starts
+  // with "pending", and the whole point of the panel is the other blob.
+  if (caseId.startsWith("pending-scheduled")) return reply(HARNESS_SCHEDULED_READ);
   return reply(HARNESS_PENDING_READ);
 }
 

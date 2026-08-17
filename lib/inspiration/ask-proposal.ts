@@ -43,6 +43,8 @@
  */
 import { sharedRedis } from "@/lib/rate-limit";
 import type { AskCitationSource } from "@/lib/inspiration/ask";
+import { instantToLocal, addCalendarDays } from "@/lib/va/schedule/tz";
+import type { CalendarDate } from "@/lib/va/schedule/types";
 import { randomUUID } from "crypto";
 
 // ─── Tunables ────────────────────────────────────────────────────────────────
@@ -82,7 +84,57 @@ export const MAX_ASK_PROPOSAL_ROWS = 20;
  */
 export const ASK_PROPOSAL_CLAIM_TTL_SECONDS = 120;
 
+/**
+ * IANA zone a bare `YYYY-MM-DD` from the agent is resolved in.
+ *
+ * ⛳ NOT UTC, AND THAT IS THE WHOLE POINT. `YYYY-MM-DD` carries no zone, so
+ * reading it as UTC midnight lands a US creator's first row on the PREVIOUS
+ * EVENING — a row a day early is the classic version of this bug. This repo
+ * already has exactly one convention for "the local date a scheduled post
+ * belongs to": `HANDOFF_SHEET_TIMEZONE` (lib/sheets/handoff-writer.ts), the
+ * zone `post_date` / `post_time_et` are written and read in for every boosted
+ * row on the staff handoff sheet. This is that convention, not a new one.
+ *
+ * ⚠️ RE-DECLARED RATHER THAN IMPORTED, deliberately: `handoff-writer.ts` pulls
+ * in Prisma AND the Google Sheets client, and this module is imported by the
+ * worker and by two route handlers that need neither. The two constants are
+ * pinned equal by a test, so the duplication cannot silently drift.
+ */
+export const ASK_PROPOSAL_TIMEZONE = "America/New_York";
+
+/**
+ * The most rows one DAY of a proposal may carry.
+ *
+ * `MAX_ASK_PROPOSAL_ROWS`, deliberately the same number rather than a second
+ * tunable: a proposal cannot hold more than 20 rows at all, so any `perDay`
+ * above 20 puts the whole list on day one and is indistinguishable from 20.
+ * Reusing the constant means there is no second bound to keep in step.
+ */
+export const MAX_ASK_PROPOSAL_PER_DAY = MAX_ASK_PROPOSAL_ROWS;
+
 // ─── Shape ───────────────────────────────────────────────────────────────────
+
+/**
+ * The start date and cadence the agent asked for, NORMALISED — never the raw
+ * model arguments. See {@link normalizeProposalSchedule} for what "normalised"
+ * rules out; the short version is that a stored schedule is always a REAL
+ * calendar date, always strictly in the future, and always a whole rate the
+ * confirm door can actually spread.
+ *
+ * ⛳ BOTH FIELDS OR NEITHER. It is one nullable object rather than two nullable
+ * fields precisely so "a date with no rate" and "a rate with no date" are not
+ * representable — the confirm door would have to invent the missing half, and
+ * an invented half is exactly the thing the card would then be lying about.
+ */
+export interface AskProposalSchedule {
+  /**
+   * The {@link ASK_PROPOSAL_TIMEZONE} calendar date the FIRST row lands on.
+   * `YYYY-MM-DD`, and strictly after today in that zone when it is stored.
+   */
+  startDate: string;
+  /** Rows per day, a whole number in `1..MAX_ASK_PROPOSAL_PER_DAY`. */
+  perDay: number;
+}
 
 export interface AskProposalItem {
   /**
@@ -112,6 +164,17 @@ export interface AskProposal {
   createdAt: string;
   /** UGC Deal the rows should be planned under, or null for none. */
   campaignId: string | null;
+  /**
+   * When and how fast the rows should land, or absent/null when the agent did
+   * not ask for a schedule — in which case the confirm door keeps its own
+   * "an hour from now, spread out" default and the card says so.
+   *
+   * ⚠️ OPTIONAL, NOT MERELY NULLABLE, and that is about blobs already in Redis.
+   * A proposal minted before this field existed parses back with the key
+   * ABSENT, so every reader must treat `undefined` and `null` alike. Every one
+   * of them tests truthiness for that reason.
+   */
+  schedule?: AskProposalSchedule | null;
   items: AskProposalItem[];
 }
 
@@ -150,6 +213,143 @@ const appliedKey = (proposalId: string) => `ask-proposal:${proposalId}:applied`;
 
 const CLAIMED_MARKER = "";
 
+// ─── The schedule, normalised out of untrusted model arguments ───────────────
+
+const pad2 = (n: number): string => String(n).padStart(2, "0");
+
+const YYYY_MM_DD = /^(\d{4})-(\d{2})-(\d{2})$/;
+
+function formatCalendarDate(cal: CalendarDate): string {
+  return `${cal.year}-${pad2(cal.month)}-${pad2(cal.day)}`;
+}
+
+/**
+ * `YYYY-MM-DD` that names a date that actually exists.
+ *
+ * `parseDateISO` (lib/va/schedule/tz.ts) checks the RANGES — month 1..12, day
+ * 1..31 — which is what its callers need and is not enough here: `2026-02-31`
+ * passes that and is not a day. The round-trip through `Date.UTC` is, because
+ * `Date` normalises an overflowing day into the next month and the comparison
+ * catches it.
+ */
+function isRealCalendarDate(value: string): boolean {
+  const m = YYYY_MM_DD.exec(value);
+  if (!m) return false;
+  const year = Number(m[1]);
+  const month = Number(m[2]);
+  const day = Number(m[3]);
+  const d = new Date(Date.UTC(year, month - 1, day));
+  return (
+    d.getUTCFullYear() === year &&
+    d.getUTCMonth() === month - 1 &&
+    d.getUTCDate() === day
+  );
+}
+
+/** Today's date in {@link ASK_PROPOSAL_TIMEZONE}, as `YYYY-MM-DD`. */
+function todayInProposalZone(now: Date): string {
+  return formatCalendarDate(instantToLocal(now, ASK_PROPOSAL_TIMEZONE).cal);
+}
+
+/**
+ * Turn the agent's `startDate` / `perDay` arguments into a schedule the confirm
+ * door can honour, or into a REFUSAL SENTENCE the model is told verbatim.
+ *
+ * ═══ ⛔ THE PAST IS REFUSED, NEVER CLAMPED ═══════════════════════════════════
+ * A model can and does emit yesterday. Clamping it forward to today would make
+ * the ANSWER wrong rather than the rows wrong — the creator reads "starting
+ * Monday" and gets Wednesday — and the card would then have to either repeat
+ * the model's date (a date the door will not use) or contradict the answer next
+ * to a confirm button. Refusing produces neither: no schedule is stored, the
+ * card falls back to describing what the door really does, and the model is
+ * handed a sentence telling it not to promise a date. A wrong schedule is worse
+ * than no schedule, which is the same trade `scheduleApplied: false` already
+ * made for the whole feature.
+ *
+ * ═══ ⛔ AND SO IS TODAY — READ THIS BEFORE "FIXING" IT ═══════════════════════
+ * `startDate` must be STRICTLY after today in {@link ASK_PROPOSAL_TIMEZONE},
+ * and today is refused for the same reason the past is, one step subtler.
+ *
+ * A proposal lives an hour ({@link ASK_PROPOSAL_TTL_SECONDS}) and the card is
+ * rendered from what is STORED, while the door computes instants when the
+ * button is PRESSED. Allow today and those two can disagree: a proposal minted
+ * at 23:40 ET whose slots have all passed has to be floored forward to "soon",
+ * "soon" is after midnight, and the card has already said today. Requiring
+ * tomorrow removes the disagreement instead of managing it — the earliest slot
+ * a stored schedule can name is 09:00 ET tomorrow, which is at least eight
+ * hours after the last moment the proposal is still alive to confirm. No
+ * clamping, no floor, no `now` in the door's arithmetic at all.
+ *
+ * ⛳ NOTHING IS LOST BY IT. "Start today" is what the door does WITHOUT a
+ * schedule (an hour from confirmation, spread out), so a refused today falls
+ * back to the behaviour it was asking for; the only casualty is the per-day
+ * rate, and the note says so rather than hiding it.
+ *
+ * ═══ `perDay` IS CLAMPED, NOT REFUSED ═══════════════════════════════════════
+ * The opposite treatment, because it is a RATE and not a promise about a named
+ * day: nothing the creator reads becomes false when 50 becomes 20. Anything
+ * that is not a whole number ≥ 1 — `0`, `-3`, `2.5`, `"3"`, `NaN` — becomes 1
+ * rather than a divide-by-zero or an infinite spread, and anything above
+ * {@link MAX_ASK_PROPOSAL_PER_DAY} is capped there. The card renders the
+ * CLAMPED value, because the clamped value is what the door uses.
+ *
+ * ⛳ A `perDay` WITH NO `startDate` STARTS TOMORROW, not today, and that is the
+ * only reading under which "N per day" is true of every day of the run: a
+ * partial first day either lands fewer than N or crams N into an evening.
+ *
+ * @param now injected only so the tests can pin a date; production passes none.
+ */
+export function normalizeProposalSchedule(
+  raw: { startDate?: unknown; perDay?: unknown },
+  now: Date = new Date(),
+): { schedule: AskProposalSchedule | null; refusal: string | null } {
+  const askedDate = raw.startDate !== undefined && raw.startDate !== null;
+  const askedRate = raw.perDay !== undefined && raw.perDay !== null;
+  // Neither argument present is not a refusal — it is the ordinary case, and it
+  // leaves the door's existing default in place.
+  if (!askedDate && !askedRate) return { schedule: null, refusal: null };
+
+  const perDay =
+    typeof raw.perDay === "number" && Number.isFinite(raw.perDay) && raw.perDay >= 1
+      ? Math.min(MAX_ASK_PROPOSAL_PER_DAY, Math.floor(raw.perDay))
+      : 1;
+
+  const today = todayInProposalZone(now);
+
+  let startDate: string;
+  if (!askedDate) {
+    startDate = formatCalendarDate(
+      addCalendarDays(instantToLocal(now, ASK_PROPOSAL_TIMEZONE).cal, 1),
+    );
+  } else {
+    const trimmed = typeof raw.startDate === "string" ? raw.startDate.trim() : "";
+    if (!isRealCalendarDate(trimmed)) {
+      return {
+        schedule: null,
+        refusal:
+          "The start date was not a real YYYY-MM-DD date, so no start date was " +
+          "set. Do not promise the creator a date.",
+      };
+    }
+    startDate = trimmed;
+  }
+
+  // Lexicographic comparison IS date comparison for zero-padded `YYYY-MM-DD`,
+  // and both sides are built by the same formatter, so there is no parsing here
+  // to get a zone wrong in.
+  if (startDate <= today) {
+    return {
+      schedule: null,
+      refusal:
+        `${startDate} is not a future date (today is ${today} US Eastern), so no ` +
+        `start date was set. The rows will simply start about an hour after the ` +
+        `creator confirms. Say that, and do not promise a date or a per-day rate.`,
+    };
+  }
+
+  return { schedule: { startDate, perDay }, refusal: null };
+}
+
 // ─── Write ───────────────────────────────────────────────────────────────────
 
 export type AskProposalCreate =
@@ -167,6 +367,12 @@ export type AskProposalCreate =
 export async function createAskProposal(input: {
   userId: string;
   campaignId?: string | null;
+  /**
+   * ALREADY NORMALISED — the output of {@link normalizeProposalSchedule} and
+   * never raw model arguments. Stored verbatim, so whatever survives that
+   * function is exactly what the card renders and the confirm door schedules.
+   */
+  schedule?: AskProposalSchedule | null;
   items: Omit<AskProposalItem, "ref">[];
 }): Promise<AskProposalCreate> {
   if (input.items.length === 0) return { ok: false, reason: "empty" };
@@ -180,6 +386,7 @@ export async function createAskProposal(input: {
     userId: input.userId,
     createdAt: new Date().toISOString(),
     campaignId: input.campaignId ?? null,
+    schedule: input.schedule ?? null,
     items: input.items.map((it, i) => ({ ...it, ref: `${proposalId}:${i}` })),
   };
 
