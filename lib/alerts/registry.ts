@@ -797,9 +797,19 @@ export const ALERT_CODES = {
   // dedupes across repeated reconnect attempts.
   ULTRA_TRIAL_RECYCLE_BLOCKED: "ULTRA_TRIAL_RECYCLE_BLOCKED",
   // Overdue-SCHEDULED recovery sweep (lib/posts/recover-scheduled.ts). Both are
-  // aggregate-per-sweep WARN backlogs (operator-attention, not a runtime
-  // failure), deduped on the (source, code) fingerprint so a persistent backlog
-  // collapses into occurrenceCount across the 60s ticks instead of spamming.
+  // aggregate-per-sweep backlogs, deduped on the (source, code) fingerprint so a
+  // persistent backlog collapses into occurrenceCount across the 60s ticks
+  // instead of spamming.
+  //
+  // ⚠️ THEY DO NOT SHARE A SEVERITY, AND THAT SPLIT IS THE POINT (2026-08-16).
+  // This comment used to call both "WARN backlogs". STRANDED is now ERROR.
+  // `lib/health/digest.ts` emails only CRITICAL and ERROR, so a WARN is not a
+  // notification at all — it is a row somebody has to open an admin page to
+  // find. STRANDED rows can be posts a creator was CHARGED for and never
+  // received, and the bucket comment at the call site already said this "must
+  // page on" it, which WARN cannot do.
+  // ABANDONED stays WARN deliberately: no charge falls on a videoless shell, so
+  // it is genuine operator-attention. Do not "make them consistent".
   // STRANDED: SCHEDULED posts overdue beyond MAX_OVERDUE_MS — never
   // auto-published (too stale for a silent late post); each needs a human
   // decision (publish late or cancel).
