@@ -57,7 +57,7 @@ export function AccessCheckFailedCard({ onRetry }: AccessCheckFailedCardProps) {
           <button
             type="button"
             onClick={onRetry}
-            className="glass-button-primary inline-flex h-11 items-center justify-center rounded-xl px-6 font-semibold transition-all focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+            className="glass-button-primary inline-flex h-11 items-center justify-center rounded-xl px-6 font-semibold transition-all focus:outline-none focus:ring-2 focus:ring-[color-mix(in_srgb,var(--focus)_20%,transparent)]"
           >
             Retry
           </button>

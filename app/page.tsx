@@ -599,7 +599,7 @@ function HeroCTA() {
     >
       <MagneticButton
         href="/register"
-        className="group mt-7 relative inline-block px-8 py-4 text-base font-bold text-white bg-gray-900 rounded-xl overflow-hidden transition-shadow hover:shadow-lg hover:shadow-gray-900/20"
+        className="group mt-7 relative inline-block px-8 py-4 text-base font-bold text-[var(--accent-fill-label)] bg-[var(--accent-fill)] rounded-xl overflow-hidden transition-shadow hover:shadow-lg hover:opacity-90"
       >
         {/* Radial glow that follows cursor */}
         <span
@@ -1414,7 +1414,7 @@ export default function LandingPage() {
             </Link>
             <Link
               href="/register"
-              className="px-4 py-1.5 text-[13px] font-semibold text-white bg-gray-900 rounded-xl hover:bg-gray-800 transition-colors"
+              className="px-4 py-1.5 text-[13px] font-semibold text-[var(--accent-fill-label)] bg-[var(--accent-fill)] rounded-xl hover:opacity-90 transition-opacity"
             >
               Get Started
             </Link>
@@ -1452,7 +1452,7 @@ export default function LandingPage() {
               */}
               <div className="border-t border-gray-200 my-2" />
               <Link href="/login" onClick={() => setMobileNavOpen(false)} className="text-sm text-gray-600 hover:text-gray-900 py-2 transition-colors">Sign In</Link>
-              <Link href="/register" onClick={() => setMobileNavOpen(false)} className="block text-sm font-semibold text-white bg-gray-900 rounded-xl py-2.5 text-center hover:bg-gray-800 transition-colors">Get Started</Link>
+              <Link href="/register" onClick={() => setMobileNavOpen(false)} className="block text-sm font-semibold text-[var(--accent-fill-label)] bg-[var(--accent-fill)] rounded-xl py-2.5 text-center hover:opacity-90 transition-opacity">Get Started</Link>
             </div>
           </motion.div>
         )}
@@ -2734,7 +2734,7 @@ export default function LandingPage() {
           <motion.div variants={fadeUp}>
             <MagneticButton
               href="/register"
-              className="inline-block px-10 py-4 text-lg font-semibold rounded-xl text-white bg-gray-900 hover:bg-gray-800 transition-colors"
+              className="inline-block px-10 py-4 text-lg font-semibold rounded-xl text-[var(--accent-fill-label)] bg-[var(--accent-fill)] hover:opacity-90 transition-opacity"
             >
               Get started free
             </MagneticButton>

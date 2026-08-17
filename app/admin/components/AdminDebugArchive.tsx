@@ -110,10 +110,10 @@ export default function AdminDebugArchive() {
           {debugData.requests.map((dr) => {
             const isExpanded = expandedDebugId === dr.id;
             const statusColors: Record<string, string> = {
-              OPEN: "bg-red-500/15 text-red-400 border-red-500/30",
-              IN_PROGRESS: "bg-amber-500/15 text-amber-400 border-amber-500/30",
-              RESOLVED: "bg-emerald-500/15 text-emerald-400 border-emerald-500/30",
-              DISMISSED: "bg-zinc-500/15 text-themed-muted border-zinc-500/30",
+              OPEN: "bg-[color-mix(in_srgb,var(--color-danger)_15%,transparent)] text-[var(--color-danger)] border-[color-mix(in_srgb,var(--color-danger)_30%,transparent)]",
+              IN_PROGRESS: "bg-[color-mix(in_srgb,var(--color-warning)_15%,transparent)] text-[var(--color-warning)] border-[color-mix(in_srgb,var(--color-warning)_30%,transparent)]",
+              RESOLVED: "bg-[color-mix(in_srgb,var(--color-success)_15%,transparent)] text-[var(--color-success)] border-[color-mix(in_srgb,var(--color-success)_30%,transparent)]",
+              DISMISSED: "bg-[var(--surface-secondary)] text-themed-muted border-[var(--hairline)]",
             };
             return (
               <Card key={dr.id} className="overflow-hidden">

@@ -156,9 +156,9 @@ function LessonThumb({ lesson }: { lesson: StepLesson }) {
 }
 
 const STATUS_COLOR: Record<Status, string> = {
-  done: "text-emerald-500",
-  overdue: "text-red-500",
-  due: "text-amber-500",
+  done: "text-[var(--color-success)]",
+  overdue: "text-[var(--color-danger)]",
+  due: "text-[var(--color-warning)]",
   upcoming: "text-themed-dim",
 };
 
@@ -405,7 +405,7 @@ export function MemberRoadmapView({ communityId }: { communityId: string }) {
                       title={gateOutstanding ? LESSONS_GATE_REASON : undefined}
                     >
                       {s.completedAt ? (
-                        <CheckCircle2 className="h-5 w-5 text-emerald-500" />
+                        <CheckCircle2 className="h-5 w-5 text-[var(--color-success)]" />
                       ) : gateOutstanding ? (
                         <Lock className="h-4 w-4 text-themed-dim" />
                       ) : (
@@ -438,7 +438,7 @@ export function MemberRoadmapView({ communityId }: { communityId: string }) {
                             {s.lessonsTotal === 1 ? "lesson" : "lessons"}
                           </p>
                           {gateOutstanding && (
-                            <p className="mt-0.5 flex items-center gap-1 text-xs text-amber-500">
+                            <p className="mt-0.5 flex items-center gap-1 text-xs text-[var(--color-warning)]">
                               <Lock className="h-3 w-3 shrink-0" />
                               {LESSONS_GATE_REASON}
                             </p>
@@ -466,7 +466,7 @@ export function MemberRoadmapView({ communityId }: { communityId: string }) {
                                     className="-mx-1.5 flex w-full items-center gap-2 rounded-md px-1.5 py-2.5 text-left hover:bg-black/[0.03] dark:hover:bg-white/[0.05]"
                                   >
                                     {l.finished ? (
-                                      <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-500" />
+                                      <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-[var(--color-success)]" />
                                     ) : (
                                       <Circle className="h-3.5 w-3.5 shrink-0 text-themed-muted" />
                                     )}
@@ -504,7 +504,7 @@ export function MemberRoadmapView({ communityId }: { communityId: string }) {
                                 className="mb-0.5 block text-xs text-themed-muted"
                               >
                                 {f.label}
-                                {f.required && <span className="text-red-500"> *</span>}
+                                {f.required && <span className="text-[var(--color-danger)]"> *</span>}
                               </label>
                               <Input
                                 id={`field-${s.id}-${f.id}`}
@@ -520,7 +520,7 @@ export function MemberRoadmapView({ communityId }: { communityId: string }) {
                                 className="h-9 text-sm"
                               />
                               {fieldErrors[s.id]?.[f.id] && (
-                                <p className="mt-0.5 text-xs text-red-500">{fieldErrors[s.id][f.id]}</p>
+                                <p className="mt-0.5 text-xs text-[var(--color-danger)]">{fieldErrors[s.id][f.id]}</p>
                               )}
                             </div>
                           ))}
@@ -586,7 +586,7 @@ export function MemberRoadmapView({ communityId }: { communityId: string }) {
                           ? `${fmtDate(s.startDate)} – ${fmtDate(s.dueDate)}`
                           : `Due ${fmtDate(s.dueDate)}`}
                         {s.status === "overdue" && !s.completedAt && (
-                          <span className="ml-1 font-medium text-red-500">· overdue</span>
+                          <span className="ml-1 font-medium text-[var(--color-danger)]">· overdue</span>
                         )}
                       </p>
                     </div>

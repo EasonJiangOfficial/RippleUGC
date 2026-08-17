@@ -53,7 +53,7 @@ export function UnlinkButton({
       onClick={handleUnlink}
       disabled={loading}
       title="Remove from matched pair"
-      className="inline-flex items-center justify-center w-6 h-6 rounded-md text-themed/40 hover:text-red-500 hover:bg-red-500/10 disabled:opacity-50 disabled:cursor-not-allowed transition-colors duration-150"
+      className="inline-flex items-center justify-center w-6 h-6 rounded-md text-themed/40 hover:text-[var(--color-danger)] hover:bg-[color-mix(in_srgb,var(--color-danger)_10%,transparent)] disabled:opacity-50 disabled:cursor-not-allowed transition-colors duration-150"
     >
       {loading ? (
         <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={14} />

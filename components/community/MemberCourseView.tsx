@@ -233,7 +233,7 @@ function LessonRow({
             {lesson.title}
           </span>
           {lesson.finished && (
-            <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-500" />
+            <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-[var(--color-success)]" />
           )}
         </div>
         {lesson.description && (
@@ -348,7 +348,7 @@ function isRetryable(failure: PingFailure): boolean {
 function pingToneClass(failure: PingFailure | null): string {
   return failure === "preview"
     ? "text-themed-muted"
-    : "text-amber-700 dark:text-amber-400";
+    : "text-[var(--color-warning)]";
 }
 
 /**
@@ -1035,7 +1035,7 @@ function LessonPlayer({ lesson }: { lesson: Lesson }) {
  *  harness renders the same markup rather than a copy that can drift. */
 export function LessonCompletedPill() {
   return (
-    <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-emerald-500/10 px-2.5 py-1 text-xs font-medium text-emerald-500">
+    <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-[color-mix(in_srgb,var(--color-success)_10%,transparent)] px-2.5 py-1 text-xs font-medium text-[var(--color-success)]">
       <CheckCircle2 className="h-4 w-4" /> Completed
     </span>
   );
@@ -1218,7 +1218,7 @@ export function LessonFinishStatus({
         )}
       </div>
       {finishError && (
-        <p role="alert" className="mt-2 text-xs text-red-500">
+        <p role="alert" className="mt-2 text-xs text-[var(--color-danger)]">
           {finishError}
         </p>
       )}

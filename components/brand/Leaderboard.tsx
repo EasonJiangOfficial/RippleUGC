@@ -88,7 +88,7 @@ export function Leaderboard({ campaignId, apiPath }: LeaderboardProps) {
       <div className="px-5 py-4 border-b border-themed flex items-center gap-3">
         <span
           aria-hidden
-          className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-amber-500/12 text-amber-500"
+          className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[color-mix(in_srgb,var(--color-warning)_12%,transparent)] text-[var(--color-warning)]"
         >
           <Trophy className="w-[18px] h-[18px]" />
         </span>

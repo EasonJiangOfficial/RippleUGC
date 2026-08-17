@@ -1,5 +1,13 @@
 "use client";
 
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/shadcn/select";
+
 /**
  * Shared segmented pill tabs + the two-date custom range picker, EXTRACTED
  * from app/brand/dashboard/BrandTopVideosSection.tsx (its RangeTabs / SortTabs
@@ -151,20 +159,26 @@ export function CampaignFilterSelect({
   return (
     <label className="flex items-center gap-1.5 text-xs text-themed-dim">
       <span className="sr-only">{ariaLabel}</span>
-      <select
-        aria-label={ariaLabel}
-        value={value}
+      <Select
+        value={value || "__all__"}
+        onValueChange={(next) => onChange(next === "__all__" ? "" : next)}
         disabled={disabled}
-        onChange={(e) => onChange(e.target.value)}
-        className="max-w-[11rem] truncate rounded-md border border-themed bg-[var(--surface-secondary)] px-2 py-1 text-xs text-themed focus:outline-none focus:ring-1 focus:ring-[var(--ring)] disabled:opacity-60"
       >
-        <option value="">All campaigns</option>
-        {options.map((c) => (
-          <option key={c.id} value={c.id}>
-            {c.name}
-          </option>
-        ))}
-      </select>
+        <SelectTrigger
+          aria-label={ariaLabel}
+          className="h-auto max-w-[11rem] truncate rounded-md border border-themed bg-[var(--surface-secondary)] px-2 py-1 text-xs text-themed shadow-none focus:ring-1 focus:ring-[var(--ring)]"
+        >
+          <SelectValue placeholder="All campaigns" />
+        </SelectTrigger>
+        <SelectContent>
+          <SelectItem value="__all__">All campaigns</SelectItem>
+          {options.map((c) => (
+            <SelectItem key={c.id} value={c.id}>
+              {c.name}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
     </label>
   );
 }

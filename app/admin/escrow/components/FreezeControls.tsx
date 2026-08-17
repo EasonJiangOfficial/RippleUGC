@@ -111,8 +111,10 @@ export function FreezeControls({ brandId, status, outstandingDebtCents, onChange
           type="button"
           disabled={submitting}
           onClick={submit}
-          className={`rounded-lg px-3 py-1.5 text-sm font-semibold text-white disabled:opacity-60 ${
-            isFrozen ? "bg-[var(--color-success)]" : "bg-[var(--color-danger)]"
+          className={`rounded-lg px-3 py-1.5 text-sm font-semibold disabled:opacity-60 ${
+            isFrozen
+              ? "bg-[var(--success-fill)] text-[var(--success-fill-label)]"
+              : "bg-[var(--danger-fill)] text-[var(--danger-fill-label)]"
           }`}
         >
           {isFrozen ? "Confirm unfreeze" : "Confirm freeze"}
