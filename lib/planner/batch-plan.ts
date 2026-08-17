@@ -298,6 +298,19 @@ export type BatchOutcome =
        * is the per-row "Send this to an editor" the slideout already carries.
        */
       readonly editFailure?: string;
+      /**
+       * ⚠️ THE ROW LANDED AND ITS REFERENCE VIDEO DID NOT — the agent-confirm
+       * door only (`POST /api/posts/batch-plan` with a `proposalId`), where the
+       * inspiration video is attached by `linkReferenceVideo` AFTER the row
+       * commits.
+       *
+       * EXACTLY the `editFailure` precedent above, for exactly the same reason:
+       * the planner row is committed, so re-running this item would mint a
+       * SECOND row for the same video. It is therefore reported ON the planned
+       * row and is NOT a `failed` outcome and NOT in {@link retryableRefs}. The
+       * recovery is the per-row inspiration picker the slideout already carries.
+       */
+      readonly referenceFailure?: string;
     }
   | {
       readonly ref: string;
@@ -401,6 +414,24 @@ export function allocateDayCap(args: {
 export function dayCapMessage(limit: number): string {
   return `Daily post limit reached (${limit}/day). This one wasn't planned. Try again tomorrow.`;
 }
+
+/**
+ * ⛳ THE ONE SENTENCE A STALE AGENT PROPOSAL GETS, on BOTH of its doors —
+ * `GET /api/inspiration/ask/proposal/[id]` and the `proposalId` branch of
+ * `POST /api/posts/batch-plan`. Both answer 410 and both say this.
+ *
+ * It lives HERE, in the module the confirm door already imports its vocabulary
+ * from, rather than in `lib/inspiration/ask-proposal.ts` — that module answers
+ * `"expired"` for FOUR distinct reasons (TTL elapsed, Redis unreachable, junk
+ * payload, wrong owner) and deliberately makes them indistinguishable, so the
+ * copy must not live next to the branch that knows which one it was.
+ *
+ * A PLAIN SENTENCE, no code, no id: the door is gone, and every recovery is the
+ * same one. Naming which of the four reasons applied would make the id space
+ * enumerable — see that module's docblock.
+ */
+export const STALE_PROPOSAL_MESSAGE =
+  "That suggestion has expired. Ask again and confirm the new list.";
 
 // ═══════════════════════════════════════════════════════════════════════════
 // THE PREMIUM TOTAL

@@ -89,10 +89,21 @@
  */
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
-import type { Plan } from "@prisma/client";
+import { ReferenceVideoType, type Plan } from "@prisma/client";
 import { createId } from "@paralleldrive/cuid2";
 
 import { requireSession } from "@/lib/session";
+import { requireSoftwareFeatureUser } from "@/lib/plan";
+import { guardAdminImpersonation } from "@/lib/admin/impersonation";
+import { linkReferenceVideo } from "@/lib/posts/reference-video";
+import {
+  claimAskProposal,
+  markAskProposalApplied,
+  readAskProposal,
+  MAX_ASK_PROPOSAL_ROWS,
+  type AskProposal,
+  type AskProposalItem,
+} from "@/lib/inspiration/ask-proposal";
 import { prisma } from "@/lib/prisma";
 import { checkRateLimit } from "@/lib/rate-limit";
 import { createScheduledPostRow } from "@/lib/scheduling/create";
@@ -134,13 +145,18 @@ import {
 } from "@/lib/idempotency/batch-operation-record";
 import { MAX_INGREDIENTS_PER_REQUEST } from "@/lib/editor/ingredients";
 import {
+  DEFAULT_BATCH_INTERVAL_HOURS,
   MAX_BATCH_ITEMS,
+  STALE_PROPOSAL_MESSAGE,
   allocateDayCap,
   dayCapMessage,
   evaluateBatchEditAssign,
   evaluateBatchPremium,
   isValidReferenceUrl,
   resolveRowDeal,
+  retryableRefs,
+  spreadSchedule,
+  summarizeBatch,
   type BatchOutcome,
 } from "@/lib/planner/batch-plan";
 
@@ -307,6 +323,353 @@ const schema = z.object({
   items: z.array(itemSchema).min(1).max(MAX_BATCH_ITEMS),
 });
 
+// ═══════════════════════════════════════════════════════════════════════════
+// THE CONFIRM DOOR — an ALTERNATE BODY, not an alternate route
+// ═══════════════════════════════════════════════════════════════════════════
+
+/**
+ * `{ proposalId, exclude? }` turns a stored Ask-agent proposal
+ * (lib/inspiration/ask-proposal.ts) into real planner rows.
+ *
+ * ═══ WHY IT IS THIS ROUTE AND NOT A NEW ONE ════════════════════════════════
+ * A dedicated `/api/inspiration/ask/proposal/[id]/confirm` would have to
+ * re-implement, and thereafter keep in step with, EVERY guard already standing
+ * between a request and a `ScheduledPost` row. Sending the agent path down the
+ * SAME function body inherits all of them for free and — more importantly —
+ * UNFORGETTABLY: a guard added to this route tomorrow covers the agent door on
+ * the day it is written, with nobody having to remember there are two doors.
+ *
+ * Inherited, and each one verified against THIS branch (see the report):
+ *   • the `PLANNER_OPTIMISTIC_DRAFTS` kill switch (checked before anything)
+ *   • session + the 20/hour rate limit
+ *   • campaign ownership + the org-root refusal, re-run on the STORED deal
+ *   • the linked-accounts gate, applied per item
+ *   • day-cap allocation and the trial-budget truncation — ⚠️ BOTH INERT HERE,
+ *     see `expandProposalItems`
+ *   • `createScheduledPostRow`, so the static charge-call-site scan still sees
+ *     every row this file mints
+ *   • `(userId, "batch-plan", batchRunId, ref)` — the durable idempotency
+ *     record, written inside the row's own transaction
+ *
+ * ⛳ AND THE IDENTITY IS FREE TOO. `batchRunId` is the `proposalId` and the
+ * item refs are the ones the STORE minted (`${proposalId}:${i}`, never
+ * client-supplied), so the existing `@@unique` already rolls a duplicate back
+ * in Postgres. That is the SECOND layer; the first is `claimAskProposal`'s
+ * pre-write `SET NX`. No third mechanism is added here, and none is needed.
+ */
+const confirmSchema = z.object({
+  proposalId: z.string().min(1).max(64),
+  /**
+   * Refs the creator un-ticked before pressing the button.
+   *
+   * ⛳ IT MAY ONLY SHRINK THE SET, and every ref must be one the STORE minted —
+   * an unknown ref is a 400, never an ignored line. Shrinking cannot widen the
+   * blast radius because every guard below already ran over the superset; the
+   * refusal exists so a mistyped or stale ref fails loudly instead of silently
+   * planning the whole list.
+   *
+   * Bounded by `MAX_ASK_PROPOSAL_ROWS` because a proposal cannot hold more than
+   * that, so a longer exclude list is by construction not about this proposal.
+   */
+  exclude: z.array(z.string().min(1).max(128)).max(MAX_ASK_PROPOSAL_ROWS).optional(),
+});
+
+/** What the tail of POST needs to finish a confirm after the rows are minted. */
+interface ConfirmContext {
+  readonly proposal: AskProposal;
+  /** The kept items, in proposal order — what the loop below actually planned. */
+  readonly items: readonly AskProposalItem[];
+}
+
+/** Only `AskCitationSource`s that a `ScheduledPost` can actually point AT. */
+const REFERENCE_TYPE_BY_SOURCE: Readonly<
+  Partial<Record<AskProposalItem["source"], ReferenceVideoType>>
+> = {
+  TREND_VIDEO: ReferenceVideoType.TREND_VIDEO,
+  PUBLIC_CREATOR_VIDEO: ReferenceVideoType.PUBLIC_CREATOR_VIDEO,
+  // ⚠️ `TRENDING_FORMAT_EXAMPLE` IS ABSENT ON PURPOSE. `ReferenceVideoType` has
+  // exactly two members (prisma/schema.prisma), so a format-example citation
+  // has nothing to link to. Its row is still planned; it carries a
+  // `referenceFailure` rather than silently pointing at the wrong corpus.
+};
+
+/**
+ * The stored proposal → this route's OWN `items` shape.
+ *
+ * ⚠️⚠️ THE DAY CAP DOES NOT BOUND THIS BRANCH, AND `MAX_ASK_PROPOSAL_ROWS` IS
+ * THE ONLY THING THAT DOES. Verified, not assumed: `remainingPostsToday` reads
+ * `countPostsCreatedToday` (lib/plan.ts), which counts only rows whose
+ * `videoId` IS NOT NULL. An inspiration video is a `TrendVideo` /
+ * `PublicCreatorVideo`, NOT a `Video`, so these rows land videoless — the
+ * `videoedIndices` list below is EMPTY, `allocateDayCap` denies nothing, and
+ * the trial-budget refusal (also videoed-rows-only) never fires either.
+ *
+ * That is CORRECT — a videoless planner shell has never metered against
+ * `postsPerDay` on any path, and inventing a stricter cap here would be a rule
+ * no other create door applies. But it means the volume ceiling on the whole
+ * agent path is `MAX_ASK_PROPOSAL_ROWS` (20) and nothing else. ⛔ Removing that
+ * constant leaves NOTHING catching an agent that names two hundred videos.
+ *
+ * ⛳ `description: ""` IS LOAD-BEARING, not a placeholder. `linkReferenceVideo`
+ * fills the caption from the reference video's own caption ONLY while the
+ * column is still empty, so writing anything here would suppress it.
+ */
+function expandProposalItems(
+  proposal: AskProposal,
+  items: readonly AskProposalItem[],
+): z.input<typeof schema> {
+  // One hour out, then the batch panel's own default spacing — the same
+  // `spreadSchedule` the manual batch uses, so twenty confirmed rows do not
+  // land on one instant and become twenty rows to re-time by hand.
+  const times = spreadSchedule({
+    startISO: new Date(Date.now() + 3_600_000).toISOString(),
+    intervalHours: DEFAULT_BATCH_INTERVAL_HOURS,
+    count: items.length,
+  });
+  return {
+    // ⛳ THE PROPOSAL *IS* THE RUN. See `confirmSchema`.
+    batchRunId: proposal.id,
+    ...(proposal.campaignId ? { campaignId: proposal.campaignId } : {}),
+    items: items.map((item, i) => ({
+      ref: item.ref,
+      description: "",
+      scheduledAt: times[i]!,
+    })),
+  };
+}
+
+/**
+ * Everything the confirm branch does BEFORE the shared body runs: re-authorise,
+ * load, bound the exclude list, and take the claim.
+ *
+ * Returns either a response to send as-is, or the context + the plain body the
+ * rest of POST already knows how to handle.
+ *
+ * ⛳ READ, THEN VALIDATE, THEN CLAIM — in that order, and the order is the
+ * design. Claiming first would let a bad `exclude` (or an already-applied
+ * proposal) burn the claim and leave the proposal reading `"applying"` for two
+ * minutes over a client mistake that committed nothing. Reading first also
+ * makes requirement 5 fall out for free: `"applied"` is answered from the
+ * RECORDED summary before the exclude list is even looked at, so a second
+ * click with a SHORTER list can never mint the rows the first one excluded.
+ */
+async function openConfirmDoor(
+  body: unknown,
+  userId: string,
+): Promise<{ response: NextResponse } | { response: null; confirm: ConfirmContext; body: z.input<typeof schema> }> {
+  const parsed = confirmSchema.safeParse(body);
+  if (!parsed.success) {
+    return {
+      response: NextResponse.json(
+        { error: parsed.error.flatten().fieldErrors },
+        { status: 400 },
+      ),
+    };
+  }
+  const { proposalId } = parsed.data;
+
+  // ⛳ RE-AUTHORISE AT CLICK TIME, NEVER AT PROPOSAL TIME. The proposal may be
+  // an hour old (`ASK_PROPOSAL_TTL_SECONDS`) and the world moves faster than
+  // that: a creator who was eligible when the agent answered may have
+  // downgraded, lapsed a trial, or had their campaign archived since. The plain
+  // batch path keeps `requireSession` alone — this gate is added on the
+  // proposal branch ONLY, because the Ask agent that produced the proposal is
+  // itself behind `requireSoftwareFeatureUser` and confirming its output must
+  // not be a way around a gate the asking was subject to.
+  const gate = await requireSoftwareFeatureUser();
+  if (gate.error) return { response: gate.error };
+
+  // ⛳ AND NOT WHILE LOGGED IN AS SOMEBODY ELSE (admin "Log in as").
+  //
+  // The plain batch path deliberately does NOT carry this guard, and the
+  // difference is the whole reason it is here: a plain batch is a human staging
+  // files in THAT browser session, so a support admin who plans a row is doing
+  // a visible thing they just typed. A confirm REPLAYS A STORED INSTRUCTION the
+  // creator's agent minted up to an hour ago. The button IS the creator's
+  // assent; an admin pressing it manufactures assent the creator never gave,
+  // for rows that then look exactly like the creator's own. That is the same
+  // class as the stored payment instruments this guard already covers.
+  //
+  // It costs a support admin nothing they should have: the recovery is to tell
+  // the creator to press their own button.
+  const impersonating = await guardAdminImpersonation();
+  if (impersonating) return { response: impersonating };
+
+  const lookup = await readAskProposal(proposalId, userId);
+  // ⛳ EVERY failure mode of the store — gone, unreadable, wrong owner — is one
+  // 410 and one plain sentence. Never a partial apply, and never a rebuild from
+  // anything the client sent: the client sent an ID, and that is all it can send.
+  if (lookup.status === "expired") {
+    return {
+      response: NextResponse.json({ error: STALE_PROPOSAL_MESSAGE }, { status: 410 }),
+    };
+  }
+  if (lookup.status === "applied") return { response: appliedResponse(proposalId, lookup.summary) };
+  if (lookup.status === "applying") return { response: applyingResponse() };
+
+  const stored = new Map(lookup.proposal.items.map((i) => [i.ref, i]));
+  const exclude = parsed.data.exclude ?? [];
+  const unknown = exclude.filter((ref) => !stored.has(ref));
+  if (unknown.length > 0) {
+    return {
+      response: NextResponse.json(
+        {
+          error: "That list doesn't match the suggestion. Reload it and try again.",
+          code: "UNKNOWN_PROPOSAL_REF",
+        },
+        { status: 400 },
+      ),
+    };
+  }
+  const excluded = new Set(exclude);
+  const keep = lookup.proposal.items.filter((i) => !excluded.has(i.ref));
+  if (keep.length === 0) {
+    // Nothing left to plan. Refused BEFORE the claim, so un-ticking everything
+    // by accident does not spend the proposal.
+    return {
+      response: NextResponse.json(
+        { error: "Pick at least one video to add.", code: "EMPTY_CONFIRM" },
+        { status: 400 },
+      ),
+    };
+  }
+
+  // ⛳ NOW take the claim — a pre-write `SET NX`, which is what makes a double
+  // confirm safe. Exactly one of N concurrent clicks wins; the losers land on
+  // the same three answers as above. No second idempotency mechanism is layered
+  // on top of it (the durable `(userId, flow, batchRunId, ref)` record below is
+  // not a second mechanism — it is the per-ROW one this route already had).
+  const claim = await claimAskProposal(proposalId, userId);
+  if (claim.status === "expired") {
+    return {
+      response: NextResponse.json({ error: STALE_PROPOSAL_MESSAGE }, { status: 410 }),
+    };
+  }
+  if (claim.status === "applied") return { response: appliedResponse(proposalId, claim.summary) };
+  if (claim.status !== "claimed") return { response: applyingResponse() };
+
+  return {
+    response: null,
+    confirm: { proposal: claim.proposal, items: keep },
+    body: expandProposalItems(claim.proposal, keep),
+  };
+}
+
+/** The recorded outcome, replayed to every confirm after the first. */
+function appliedResponse(
+  proposalId: string,
+  summary: { createdPostIds: string[]; skippedRefs: string[] },
+): NextResponse {
+  // ⚠️ NO `outcomes` HERE, and that is not an oversight. `AskProposalSummary`
+  // records ids, not per-item reasons, so a replay can say WHAT was planned but
+  // not why the rest was not. Reconstructing reasons would mean re-running the
+  // guards against today's world and reporting them as if they were the
+  // original answer — a plausible-looking lie about a decision made earlier.
+  return NextResponse.json({ proposalId, applied: true, ...summary }, { status: 200 });
+}
+
+/** Another click is mid-write. Retryable, and the retry resolves to a replay. */
+function applyingResponse(): NextResponse {
+  return NextResponse.json(
+    {
+      error: "These are still being added. Give it a moment, then refresh.",
+      code: "CONFIRM_IN_FLIGHT",
+    },
+    { status: 409 },
+  );
+}
+
+/**
+ * After the rows commit: attach each one's inspiration video, record the
+ * outcome, answer.
+ *
+ * ⛳ THE REFERENCE IS ATTACHED HERE, AFTER THE COMMIT, BY DIRECT CALL — never
+ * over HTTP to `PATCH /api/posts/[id]/reference`, which would re-do auth for a
+ * request we are already inside. `linkReferenceVideo` reads the transcript and
+ * caption FROM THE SOURCE ROW ITSELF, so the script on a planner row can only
+ * ever be text a real creator posted: a hallucinated script has no channel to
+ * reach it (the proposal blob carries `hasScript: boolean`, never the text).
+ *
+ * ⚠️ A FAILURE HERE DOES NOT UN-PLAN THE ROW — the `editFailure` precedent this
+ * route already documents, for the identical reason: the row is committed, so
+ * re-running the item would mint a second one. It is reported ON the row as
+ * `referenceFailure` and is NOT retryable.
+ */
+async function finishConfirm(
+  confirm: ConfirmContext,
+  outcomes: readonly BatchOutcome[],
+  userId: string,
+): Promise<NextResponse> {
+  const byRef = new Map(confirm.items.map((i) => [i.ref, i]));
+  const final: BatchOutcome[] = [];
+  for (const outcome of outcomes) {
+    const item = byRef.get(outcome.ref);
+    if (outcome.status !== "planned" || !item) {
+      final.push(outcome);
+      continue;
+    }
+    const type = REFERENCE_TYPE_BY_SOURCE[item.source];
+    let referenceFailure: string | null = type
+      ? null
+      : "The row was added, but this suggestion isn't a video the planner can link to.";
+    if (type) {
+      try {
+        await linkReferenceVideo(outcome.postId, type, item.videoId, userId);
+      } catch (err) {
+        console.error(
+          "[posts/batch-plan] reference link failed for a COMMITTED row:",
+          outcome.ref,
+          outcome.postId,
+          err,
+        );
+        referenceFailure =
+          "The row was added, but the inspiration video couldn't be attached. Pick it from the planner row.";
+      }
+    }
+    final.push(referenceFailure ? { ...outcome, referenceFailure } : outcome);
+  }
+
+  const plannedRefs = new Set(
+    final.flatMap((o) => (o.status === "planned" ? [o.ref] : [])),
+  );
+  const summary = {
+    // Proposal order, which is the order the card listed them in.
+    createdPostIds: final.flatMap((o) => (o.status === "planned" ? [o.postId] : [])),
+    // ⛳ OVER THE WHOLE PROPOSAL, NOT JUST THE ITEMS THAT RAN. An EXCLUDED ref
+    // was not planned either, and the recording is what every later confirm is
+    // answered from — leaving the excluded refs out would make the replay claim
+    // the proposal is fully accounted for while three of its rows are missing
+    // from both lists, which is exactly the ambiguity that invites a re-apply.
+    skippedRefs: confirm.proposal.items
+      .map((i) => i.ref)
+      .filter((ref) => !plannedRefs.has(ref)),
+  };
+  // ponytail: marked unconditionally, so a confirm where EVERY item was refused
+  // (no linked account, say) still spends the proposal and the creator has to
+  // ask again. Skip the mark when `createdPostIds` is empty if that proves
+  // annoying — nothing committed, so nothing needs to be idempotent — but note
+  // the cost: the claim then sits for `ASK_PROPOSAL_CLAIM_TTL_SECONDS` and a
+  // re-confirm inside that window gets a 409 that is not true.
+  await markAskProposalApplied(confirm.proposal.id, summary);
+
+  return NextResponse.json(
+    {
+      proposalId: confirm.proposal.id,
+      applied: true,
+      ...summary,
+      outcomes: final,
+      // The SHARED results shape — no second outcome model for this door.
+      summary: summarizeBatch(final),
+      // ⚠️ WHAT A RETRY WOULD RE-RUN, NOT WHAT THIS DOOR CAN RE-RUN. The
+      // proposal is `applied` from the line above, so a second confirm replays
+      // the summary and plans nothing. The recovery for a transient failure
+      // here is a fresh proposal, not a second click.
+      retryable: retryableRefs(final),
+    },
+    { status: 200 },
+  );
+}
+
 // ─── GET — what the panel needs BEFORE the creator commits ─────────────────
 
 /**
@@ -361,7 +724,24 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
     }
 
     const body = await req.json().catch(() => ({}));
-    const parsed = schema.safeParse(body);
+
+    // ⛳ THE CONFIRM DOOR — see `openConfirmDoor`. A `proposalId` swaps the body
+    // for the server-held one and then falls through to EXACTLY the code below,
+    // untouched; anything else is the plain batch and does not even notice.
+    let confirm: ConfirmContext | null = null;
+    let effectiveBody: unknown = body;
+    if (
+      body !== null &&
+      typeof body === "object" &&
+      typeof (body as { proposalId?: unknown }).proposalId === "string"
+    ) {
+      const opened = await openConfirmDoor(body, userId!);
+      if (opened.response) return opened.response;
+      confirm = opened.confirm;
+      effectiveBody = opened.body;
+    }
+
+    const parsed = schema.safeParse(effectiveBody);
     if (!parsed.success) {
       return NextResponse.json(
         { error: parsed.error.flatten().fieldErrors },
@@ -1143,6 +1523,11 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
         outcomes.push({ ref: item.ref, status: "planned", postId: row.id });
       }
     }
+
+    // The agent door has two things left to do that the manual one does not:
+    // attach each row's inspiration video, and RECORD what happened so a second
+    // confirm replays it instead of planning again.
+    if (confirm) return finishConfirm(confirm, outcomes, userId!);
 
     const planned = outcomes.filter((o) => o.status === "planned").length;
     return NextResponse.json(
