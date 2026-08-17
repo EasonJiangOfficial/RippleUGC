@@ -359,8 +359,8 @@ function getBrandSteps(phase: BrandTutorialPhase, phaseIndex: number): BrandDriv
     // exactly how a copy survives long enough to go wrong.
     //
     // The progress fill is --loud-link: the lifted Klein (6.69:1 on the
-    // display fill). It cannot be --link, which is #002FA7 in Day and only
-    // 1.71:1 here. This was a #7C96FF literal until that token was added.
+    // display fill). It cannot be --link, which is #0B62C4 in Day and only
+    // 3.10:1 here. This was a #7C96FF literal until that token was added.
     return `<div style="margin-bottom:8px">${desc}</div><div style="display:flex;align-items:center;gap:8px;margin-top:12px;padding-top:8px;border-top:1px solid var(--loud-hairline)"><div style="flex:1;height:4px;background:var(--loud-hairline);overflow:hidden"><div style="height:100%;background:var(--loud-link);width:${pct}%"></div></div><span style="font-family:var(--font-geist-mono),ui-monospace,monospace;font-size:11px;letter-spacing:0.08em;text-transform:uppercase;color:var(--loud-muted);white-space:nowrap">Step ${phaseIndex + 1} of ${BRAND_TOTAL_PHASES}: ${BRAND_PHASE_LABELS[phase]}</span></div>`;
   };
 

@@ -181,7 +181,7 @@ const ELEVATED_ALPHA_ON_DARK = 0.14;
  */
 export const DEFAULT_DAY_GROUND = "#FAFAFA";
 export const DEFAULT_NIGHT_GROUND = "#070910";
-export const DEFAULT_ACCENT_PIGMENT = "#002FA7";
+export const DEFAULT_ACCENT_PIGMENT = "#3791E3";
 
 /* ── EVERY SURFACE A LINK CAN LAND ON ──────────────────────────────────────
    `--link` / `--focus` are not spent on the page ground alone: the same text

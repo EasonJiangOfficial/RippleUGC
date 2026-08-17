@@ -574,16 +574,14 @@ describe("(c) an org with NO custom colour is byte-identical to today", () => {
     expect(buildBrandThemeCss({ primary: undefined, background: undefined })).toBe(null);
   });
 
-  it("so the default accents stay Klein #002FA7 day / #7C96FF night", () => {
-    // Recomputed from globals.css, not restated here: if the untheme path ever
-    // starts emitting something, the assertion above fails first; this pins
-    // that the values it falls through to are still the Klein pair.
-    expect(norm(CSS_DAY["--link"])).toBe("#002fa7");
-    expect(norm(CSS_DAY["--focus"])).toBe("#002fa7");
+  it("so the default accents stay #3791E3 fill / readable #0B62C4 text", () => {
+    // Recomputed from globals.css, not restated here.
+    expect(norm(CSS_DAY["--link"])).toBe("#0b62c4");
+    expect(norm(CSS_DAY["--focus"])).toBe("#3791e3");
     expect(norm(CSS_NIGHT["--link"])).toBe("#7c96ff");
     expect(norm(CSS_NIGHT["--focus"])).toBe("#7c96ff");
-    expect(norm(CSS_DAY["--accent-fill"])).toBe("#002fa7");
-    expect(norm(CSS_NIGHT["--accent-fill"])).toBe("#002fa7");
+    expect(norm(CSS_DAY["--accent-fill"])).toBe("#3791e3");
+    expect(norm(CSS_NIGHT["--accent-fill"])).toBe("#3791e3");
   });
 
   it("a BACKGROUND-only theme still fixes its accents (Klein is 1.86:1 on near-black)", () => {
@@ -697,11 +695,14 @@ describe("the generated CSS is well-formed and correctly ordered", () => {
   });
 
   it("--sel is a tint of the derived link, alpha keyed off the ground", () => {
-    const css = buildBrandThemeCss({ primary: "#002FA7" })!;
-    // Day ground is light -> 0.08, exactly what globals.css ships; Night is
-    // dark -> 0.14. The rule reproduces the default by derivation.
-    expect(day(css)["--sel"]).toBe("rgba(0, 47, 167, 0.08)");
-    expect(day(css)["--sel"]).toBe(norm(CSS_DAY["--sel"]).replace(/\s+/g, " "));
+    const css = buildBrandThemeCss({ primary: "#0B62C4" })!;
+    // Day ground is light -> 0.08; Night is dark -> 0.14. A custom theme
+    // tints the derived LINK. The shipped default tints the sky fill
+    // (#3791E3) instead — those two are no longer the same hex.
+    expect(day(css)["--sel"]).toBe("rgba(11, 98, 196, 0.08)");
+    expect(norm(CSS_DAY["--sel"]).replace(/\s+/g, " ")).toBe(
+      "rgba(55, 145, 227, 0.08)",
+    );
     expect(night(css)["--sel"]).toMatch(/, 0\.14\)$/);
   });
 

@@ -107,19 +107,19 @@
        colour as readable Klein once the room lights go out). */
     --hairline: rgba(47, 41, 31, 0.14);       /* decorative rules — sub-3:1 by design */
     --border-strong: rgba(47, 41, 31, 0.55);  /* load-bearing edges — 3.43:1 on bg */
-    --sel: rgba(0, 47, 167, 0.08);            /* selected row tint */
-    --link: #002FA7;                          /* 10.24:1 on bg */
-    --focus: #002FA7;
+    --sel: rgba(55, 145, 227, 0.08);          /* selected row tint — #3791E3 */
+    --link: #0B62C4;                          /* 5.65:1 on bg — text, not fill */
+    --focus: #3791E3;
     --elevated: #1B2A4A;                      /* ink as a surface */
     --loud: #0C1428;                          /* display surfaces — same in both themes */
     --loud-text: #E6E8EE;                     /* 14.95:1 on loud */
     --loud-muted: #A3AABF;                    /* 7.90:1 on loud */
     --loud-hairline: rgba(230, 232, 238, 0.16);
-    /* READABLE KLEIN ON A DISPLAY SURFACE. --loud is the same fill in both
-       themes ("an instrument screen does not change with the room lights"),
-       so this is too: Day's --link (#002FA7) measures 1.71:1 on it and is
-       invisible there, which makes the lifted Klein the only legal value.
-       Before this token existed the hex was copied into seven files. */
+    /* READABLE LIFTED BLUE ON A DISPLAY SURFACE. --loud is the same fill in
+       both themes ("an instrument screen does not change with the room
+       lights"), so this is too: Day's --link (#0B62C4) measures 3.10:1 on
+       it and fails AA there, which makes the lifted blue the only legal
+       value. Before this token existed the hex was copied into seven files. */
     --loud-link: #7C96FF;                     /* 6.69:1 on the display fill */
     /* …and the EDGE that gives an --accent-fill button its shape on that
        surface. --accent-fill-border cannot be reused: it is `transparent` in
@@ -127,11 +127,11 @@
        ratio is the border COMPOSITED OVER THE FILL, measured against --loud —
        the same construction --accent-fill-border documents in the Night
        block, because it is the same edge doing the same job. */
-    --loud-border: rgba(124, 150, 255, 0.45); /* over the fill, 3.17:1 on --loud */
+    --loud-border: rgba(124, 150, 255, 0.45); /* over the fill, 5.96:1 on --loud */
     --gridline: rgba(47, 41, 31, 0.10);       /* the graticule */
     --scrim: rgba(31, 26, 19, 0.45);
-    --accent-fill: #002FA7;                   /* white label 10.69:1 */
-    --accent-fill-label: #FFFFFF;
+    --accent-fill: #3791E3;                   /* dark label 5.51:1 */
+    --accent-fill-label: #0C1428;
     --accent-fill-border: transparent;        /* Night needs one; Day does not */
     --danger-fill: #BE123C;                   /* white label 6.29:1, both themes */
     --danger-fill-label: #FFFFFF;
@@ -155,8 +155,8 @@
     --color-tiktok-accent: #6366f1;
 
     /* semantic */
-    --color-primary: #002FA7;                 /* International Klein Blue */
-    --color-primary-hover: #00278C;
+    --color-primary: #0B62C4;                 /* readable text sibling of #3791E3 */
+    --color-primary-hover: #0E4F8F;
     /* Readable text ON --color-primary. Matches the default blue primary
        (dark enough that white reads fine) and mirrors the luminance-based
        switch lib/brand-theme.ts computes at runtime (primaryColorCss()):
@@ -181,13 +181,13 @@
        not decorative — see docs/DESIGN_SYSTEM.md.
        Ratios are recomputed against the neutral off-white ground and guarded by
        __tests__/design/palette-contrast.test.ts, which parses THIS file. */
-    --chart-1: #002FA7; /* Klein     — primary anchor,  10.24:1 */
+    --chart-1: #3791E3; /* sky       — primary anchor,  3.18:1 GRAPHIC ONLY */
     --chart-2: #0F7C86; /* teal      —                 4.74:1 */
     --chart-3: #D6455C; /* coral     — GRAPHIC ONLY,   4.14:1 */
     --chart-4: #B4690E; /* amber     — GRAPHIC ONLY,   4.05:1 */
     --chart-5: #3B3FD8; /* indigo    —                 6.97:1 */
     --chart-6: #7C3AED; /* violet    —                 5.46:1 */
-    --chart-7: #0B62C4; /* deep sky  —                 5.65:1 */
+    --chart-7: #14804A; /* green     —                 4.77:1 */
     --chart-8: #B32E7A; /* magenta   —                 5.61:1 */
 
     /* Semantic series accents (single-series charts + deltas). */
@@ -197,7 +197,7 @@
     --chart-views: #0B62C4;    /* deep sky — 5.65:1 */
     --chart-videos: #7C3AED;   /* violet   — 5.46:1 */
     --chart-earnings: #0F7C86; /* teal     — 4.74:1 */
-    --chart-members: #002FA7;  /* Klein    — 10.24:1 */
+    --chart-members: #0B62C4;  /* deep sky — 5.65:1 */
     --chart-positive: #077453; /* semantic success (trend up) — kept green */
     --chart-negative: #BE123C; /* semantic danger (trend down) — kept red */
     --chart-neutral: #5E6883;
@@ -217,7 +217,7 @@
        so it uses the >=3:1 border weight, not the decorative hairline. */
     --input-bg: #FFFFFF;
     --input-border: rgba(47, 41, 31, 0.55);   /* 3.47:1 on raised */
-    --input-focus-border: #002FA7;
+    --input-focus-border: #3791E3;
     --input-text: #1B2A4A;
     --input-placeholder: #5E6883;             /* 5.55:1 on input bg */
   }
@@ -279,12 +279,10 @@
     --loud-border: rgba(124, 150, 255, 0.45);   /* shared with Day */
     --gridline: rgba(231, 232, 237, 0.08);
     --scrim: rgba(0, 0, 0, 0.60);
-    /* The pigment does not change in the dark. The FILL stays true Klein and
-       is only 1.86:1 against the ground, so it MUST carry --accent-fill-border:
-       that border, composited over the fill, measures 3.45:1 against the page
-       and is what defines the button's shape. */
-    --accent-fill: #002FA7;
-    --accent-fill-label: #FFFFFF;               /* 10.69:1 on the fill */
+    /* The fill stays #3791E3 in the dark (5.99:1 on the ground). The label
+       is ink, not white: white on this fill is 3.32:1 and fails AA. */
+    --accent-fill: #3791E3;
+    --accent-fill-label: #0C1428;               /* 5.51:1 on the fill */
     --accent-fill-border: rgba(124, 150, 255, 0.45);
     --danger-fill: #BE123C;                     /* destructive keeps the crimson */
     --danger-fill-label: #FFFFFF;               /* 6.29:1 */
@@ -303,11 +301,11 @@
     --color-tiktok-accent: #6366f1;
 
     /* semantic */
-    /* --color-primary is the READABLE Klein, per the visual spec's loader
-       note (#002FA7 light / #7C96FF dark). It is spent as text (94 sites),
+    /* --color-primary is the READABLE blue, per the visual spec's loader
+       note (#0B62C4 light / #7C96FF dark). It is spent as text (94 sites),
        border (65) and ring (17) as well as fill (125), so it cannot be the
-       1.86:1 fill in Night. The fill lives in --accent-fill above; the
-       Klein-fill primary BUTTON is a component change, not a token one. */
+       5.99:1 fill in Night. The fill lives in --accent-fill above; the
+       sky-fill primary BUTTON is a component change, not a token one. */
     --color-primary: #7C96FF;
     --color-primary-hover: #96ABFF;
     /* Readable text ON --color-primary. In Night that surface is the lifted
@@ -378,8 +376,8 @@
   /* ── Focus: accent outline, 2px offset, :focus-visible, everywhere,
      no exceptions (visual spec, Accessibility floors). Keyboard-only, so
      it cannot regress pointer interaction; components that draw their own
-     focus treatment still get this as the floor. Day 10.24:1, Night 7.26:1
-     against their grounds — both well over the 3:1 non-text gate. */
+     focus treatment still get this as the floor. Day 3.18:1, Night 7.26:1
+     against their grounds — both at or over the 3:1 non-text gate. */
   :focus-visible {
     outline: 2px solid var(--focus);
     outline-offset: 2px;

@@ -78,20 +78,16 @@ describe("InviteLandingCard · raw-hex text contrast", () => {
     expect(registerCta()).toHaveStyle({ color: "#ffffff" });
   });
 
-  // V2.1: the no-brand-colour fallback is Klein (#002FA7, the literal value of
-  // --color-primary in Day), not the old violet #7c3aed — one accent, and the
-  // violet was the last off-brand hex on this surface. readableForeground puts
-  // white on it, so the fallback's foreground rule is unchanged.
-  it("no brand color set: falls back to Klein, with the computed white label", () => {
+  it("no brand color set: falls back to the accent fill, with a contrast-safe label", () => {
     render(<InviteLandingCard {...baseProps} brand={brand(null)} />);
 
     expect(monogram()).toHaveStyle({
-      background: "#002FA7",
-      color: "#ffffff",
+      background: "#3791E3",
+      color: "#000000",
     });
     expect(registerCta()).toHaveStyle({
-      background: "#002FA7",
-      color: "#ffffff",
+      background: "#3791E3",
+      color: "#000000",
     });
   });
 

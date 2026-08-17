@@ -289,7 +289,7 @@ function PoolRowCard({
           capture at /review/harness/editor-queue showed it.
 
           It is now the canonical `ui/Button`, which paints `--color-primary`
-          with `--color-primary-foreground`: Day #002FA7 / #FFFFFF = 10.69:1,
+          with `--color-primary-foreground`: Day #0B62C4 / #FFFFFF = 5.90:1,
           Night #7C96FF / #0C1428 ≈ 7:1 — both far above the 4.5:1 floor, and
           both brand-theme-aware (`lib/brand-theme.ts` overrides that PAIR
           together, so a light brand primary flips the label to dark ink rather

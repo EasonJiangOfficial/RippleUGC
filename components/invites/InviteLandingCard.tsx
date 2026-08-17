@@ -36,14 +36,7 @@ import Link from "next/link";
 import { AlertCircle, LogIn, UserPlus } from "lucide-react";
 import { GlassCard } from "@/components/ui/GlassCard";
 import { Button } from "@/components/ui/Button";
-import { readableForeground } from "@/lib/brand-theme";
-
-/**
- * Used when the org has set no brand colour. Klein — the literal value of
- * `--color-primary` in Day, spelled out because `readableForeground` needs a
- * hex it can measure, not a CSS variable.
- */
-const DEFAULT_BRAND_COLOR = "#002FA7";
+import { accentFillLabel, DEFAULT_ACCENT_PIGMENT } from "@/lib/brand-theme";
 
 export interface InviteLandingBrand {
   brandName: string;
@@ -95,12 +88,10 @@ export function InviteLandingCard({
   footer,
   notice,
 }: InviteLandingCardProps) {
-  const primaryColor = brand.brandColors?.primary ?? DEFAULT_BRAND_COLOR;
-  // Raw hex driving hardcoded `text-white` glyphs/CTAs below is unreadable
-  // on light brand colors — compute the readable foreground per the shared
-  // WCAG rule instead. When no brand color is set, primaryColor falls back
-  // to Klein, whose readable foreground is white.
-  const primaryTextColor = readableForeground(primaryColor);
+  const primaryColor = brand.brandColors?.primary ?? DEFAULT_ACCENT_PIGMENT;
+  // Fill labels go through accentFillLabel so a mid-tone default (#3791E3)
+  // cannot keep a white glyph at 3.32:1.
+  const primaryTextColor = accentFillLabel(primaryColor);
   // Transparent in Day, lifted Klein in Night — the border is what gives a
   // 1.86:1 fill its shape once the room lights go out.
   const fillBorder = "var(--accent-fill-border)";

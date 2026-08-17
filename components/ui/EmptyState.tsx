@@ -27,7 +27,7 @@
  *
  * The trace colour is `var(--loud-link)`, not `var(--link)`: the display fill
  * is the SAME in both themes ("an instrument screen does not change with the
- * room lights"), and Day's `--link` (#002FA7) measures 1.71:1 on it —
+ * room lights"), and Day's `--link` (#0B62C4) measures 3.10:1 on it —
  * invisible. `--loud-link` is the lifted Klein in BOTH themes, 6.69:1 there.
  * It used to be a `#7C96FF` literal in this file and six others; the token in
  * app/globals.css is now the single place that value lives.

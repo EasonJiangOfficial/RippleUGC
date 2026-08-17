@@ -13,7 +13,7 @@ Two measured causes, both fixed here; nothing else about V2.1 changes.
 
 1. **The ground was literally a cool grey.** `#F4F5F7` was described in `globals.css` as a "cool
    neutral ground" — that IS the complaint. It moves to **`#FAFAFA` (off-white)**. Every ratio
-   improves slightly (ink 13.04→13.62:1, muted 6.35→6.64:1, faint 5.09→5.32:1, link 9.80→10.24:1), so the
+   improves slightly (ink 13.04→13.62:1, muted 6.35→6.64:1, faint 5.09→5.32:1, link 9.80→5.65:1), so the
    warming costs no legibility.
 2. **Every dashboard rendered monochrome.** `--chart-1..8` were eight lightness steps of one navy.
    They become eight genuine hues — see *Data-viz series* below. This was the bigger half.
@@ -92,11 +92,11 @@ near-black instrument panels — empty states, onboarding moments, marketing, th
 
 ## Color tokens
 
-Klein is **true International Klein Blue `#002FA7`**, not `#2B2BE8`. The brighter blue is
-a gradient color — adjacent to every 2026 SaaS. IKB is a fixed reference point, a pigment
-with a patent; on a cool neutral ground it reads as a plotted signal, not a wash. It also
-measures better: 10.69:1 under white button labels, 10.24:1 as link text on the Day ground.
-In the dark, the pigment does not change — only its *readable* uses lift to `#7C96FF`.
+The owner pigment is **sky `#3791E3`** (fill, focus, chart-1), not Klein `#002FA7` and
+not `#2B2BE8`. Readable text uses the same-hue darker sibling `#0B62C4`. White on the
+fill fails AA, so the fill label is ink `#0C1428`. It also
+measures better: 5.51:1 under the dark fill label, 5.65:1 as link text on the Day ground.
+In the dark, the fill does not change — only its *readable* uses lift to `#7C96FF`.
 
 ### Day (light) — `:root` scope
 
@@ -107,14 +107,14 @@ In the dark, the pigment does not change — only its *readable* uses lift to `#
 | `text` | `#1B2A4A` | body/headings (ink — the secondary voice) | 13.62:1 on bg, 14.22:1 on raised |
 | `muted` | `#4E5A72` | secondary text | 6.64:1 on bg, 6.93:1 on raised |
 | `faint` | `#5E6883` | captions, specs | 5.32:1 on bg |
-| `accent` | `#002FA7` | primary fill, links, focus, active nav, selection | link 10.24:1 on bg; white label on fill 10.69:1 |
-| `accent-hover` | `#00278C` | primary hover | white label 12.58:1 |
+| `accent` | `#0B62C4` | primary links and readable text sibling of the sky fill | link 5.65:1 on bg; dark label on fill 5.51:1 |
+| `accent-hover` | `#0E4F8F` | primary hover | white label 8.29:1 |
 | `hairline` | `rgba(47,41,31,0.14)` | table rules, card borders (decorative) | intentionally sub-3:1; never load-bearing |
 | `border` | `rgba(47,41,31,0.55)` | input/button borders (load-bearing) | 3.43:1 on bg (≥3:1 non-text) |
-| `sel` | `rgba(0,47,167,0.08)` | selected row tint | ink text on tint 11.80:1 |
+| `sel` | `rgba(55,145,227,0.08)` | selected row tint | ink text on tint 12.57:1 |
 | `loud` | `#0C1428` | display surfaces: scope panels, empty states, footer bar | chalk `#E6E8EE` on it 14.95:1; `#A3AABF` 7.90:1; `#7C96FF` 6.69:1 |
-| `loud-link` | `#7C96FF` | readable Klein ON a display surface — links, traces, progress fills, the CTA's hover edge. Declared identically in BOTH themes, because `loud` is; Day's `accent` is 1.71:1 there and invisible | 6.69:1 on loud |
-| `loud-border` | `rgba(124,150,255,0.45)` | the edge that gives an `accent` fill its shape on a display surface. Both themes — `accent-fill-border` is `transparent` in Day and cannot be reused | 3.17:1 on loud, composited over the fill |
+| `loud-link` | `#7C96FF` | readable lifted blue ON a display surface — links, traces, progress fills, the CTA's hover edge. Declared identically in BOTH themes, because `loud` is; Day's `link` is 3.10:1 there and fails AA | 6.69:1 on loud |
+| `loud-border` | `rgba(124,150,255,0.45)` | the edge that gives an `accent` fill its shape on a display surface. Both themes — `accent-fill-border` is `transparent` in Day and cannot be reused | 5.96:1 on loud, composited over the fill |
 | `elevated` | `#1B2A4A` | ink as a surface (used by Night modals) | chalk 11.62:1 |
 | `gridline` | `rgba(47,41,31,0.10)` | the graticule on light panels | decorative |
 | `ok` | `#077453` | posted / paid | 5.54:1 on bg; white label 5.78:1 |
@@ -132,7 +132,7 @@ In the dark, the pigment does not change — only its *readable* uses lift to `#
 | `text` | `#E7E8ED` | chalk (cool) | 16.26:1 on bg |
 | `muted` | `#A8A9BB` | secondary | 8.58:1 on bg, 8.05:1 on raised |
 | `faint` | `#878B98` | captions | 5.85:1 on bg, 5.49:1 on raised |
-| `accent` (fill) | `#002FA7` | primary button fill — **must carry** `1px solid rgba(124,150,255,0.45)` border: the fill is only 1.86:1 vs bg, the border + label define the shape | white label 10.69:1 |
+| `accent` (fill) | `#3791E3` | primary button fill — the blue the owner sees. Label is ink, not white | fill 5.99:1 on bg; dark label 5.51:1 |
 | `accent-hover` | `#003BD1` | primary hover | white label ≥8:1 |
 | `link` / `focus` | `#7C96FF` | links, focus ring, active nav, selection edge (Klein, lifted) | 7.26:1 on bg, 5.19:1 on elevated |
 | `hairline` | `rgba(231,232,237,0.13)` | rules | decorative |
@@ -159,13 +159,13 @@ and gives the other seven genuine hues. Day ratios are measured on the off-white
 
 | Slot | Day | Day ratio | Night | Night ratio | Note |
 | --- | --- | --- | --- | --- | --- |
-| `--chart-1` | `#002FA7` Klein | 10.24:1 | `#7C96FF` | 7.26:1 | brand anchor; Night = the lifted Klein, same as `link` |
+| `--chart-1` | `#3791E3` sky | 3.18:1 | `#7C96FF` | 7.26:1 | brand fill anchor; Night stays the lifted readable blue |
 | `--chart-2` | `#0F7C86` teal | 4.74:1 | `#10ACBB` | 7.24:1 | |
 | `--chart-3` | `#D6455C` coral | 4.14:1 | `#E57D8E` | 7.25:1 | **graphic only** in Day (<4.5:1) |
 | `--chart-4` | `#B4690E` amber | 4.05:1 | `#E6840C` | 7.27:1 | **graphic only** in Day (<4.5:1) |
 | `--chart-5` | `#3B3FD8` indigo | 6.97:1 | `#9294EC` | 7.27:1 | |
 | `--chart-6` | `#7C3AED` violet | 5.46:1 | `#B087F7` | 7.25:1 | |
-| `--chart-7` | `#0B62C4` deep sky | 5.65:1 | `#4F9FF9` | 7.26:1 | |
+| `--chart-7` | `#14804A` green | 4.77:1 | `#4F9FF9` | 7.26:1 | Day hue moved so it is not a second sky |
 | `--chart-8` | `#B32E7A` magenta | 5.61:1 | `#E07BB5` | 7.27:1 | |
 
 Every slot clears the 3:1 non-text floor in both themes, so all eight are legal as graphic
@@ -178,7 +178,7 @@ are already spent as text (e.g. `CostPerDownloadTile` colours a figure with `--c
 
 | Slot | Day | Day ratio | Night | Night ratio |
 | --- | --- | --- | --- | --- |
-| `--chart-members` | `#002FA7` Klein | 10.24:1 | `#7C96FF` | 7.26:1 |
+| `--chart-members` | `#0B62C4` deep sky | 5.65:1 | `#7C96FF` | 7.26:1 |
 | `--chart-views` | `#0B62C4` deep sky | 5.65:1 | `#4F9FF9` | 7.26:1 |
 | `--chart-videos` | `#7C3AED` violet | 5.46:1 | `#B087F7` | 7.25:1 |
 | `--chart-earnings` | `#0F7C86` teal | 4.74:1 | `#10ACBB` | 7.24:1 |
@@ -201,7 +201,7 @@ so a stale comment fails the build.
 - Body text ≥ **4.5:1**; large text (≥24px, or ≥18.66px bold) ≥ **3:1**; non-text UI
   (input borders, focus rings, icons) ≥ **3:1**. Every token above meets its floor —
   ratios are in the tables; re-measure any new pairing before shipping it.
-- Focus: `outline: 2px solid` accent (light `#002FA7`, dark `#7C96FF`), `outline-offset: 2px`,
+- Focus: `outline: 2px solid` accent (light `#3791E3`, dark `#7C96FF`), `outline-offset: 2px`,
   on `:focus-visible`, everywhere, no exceptions.
 - `prefers-reduced-motion: reduce` ⇒ every decorative animation and transition to `none`;
   loading indicators keep a **static** ripple mark (RippleLoader already does this — do not
@@ -263,7 +263,7 @@ the levels must stay distinct — flattening them is the defect, not the fix.
 
 ## Components
 
-- **Buttons**: primary = Klein fill + white label (dark adds the lifted border);
+- **Buttons**: primary = sky fill + ink label (dark adds the lifted border);
   secondary = 1px `border` outline; ghost = text only; destructive = crimson `#BE123C` fill.
   Hover darkens fill / strengthens border (120ms); press translates 1px down.
   One primary per view. Loading state embeds `RippleLoader` (`color="current"`, `hideLabel`).
@@ -283,10 +283,10 @@ the levels must stay distinct — flattening them is the defect, not the fix.
   frame, scrim per theme; actions right-aligned, destructive keeps its crimson.
 - **Empty states**: display surface — `#0C1428` fill + graticule + the signal trace as a
   readout band along the bottom + display-2 headline + one Klein primary (with the lifted
-  border — Klein fill is 1.71:1 against the display fill, so the border defines the shape).
+  border — sky fill is 5.51:1 against the display fill).
   Body copy on the grid sits on a solid shield plate. The one poster moment in the workspace.
 - **Loaders**: `RippleLoader`, unchanged — it already is the motif. It inherits Klein via
-  `--color-primary` (`#002FA7` light / `#7C96FF` dark). `animate-spin` remains banned.
+  `--color-primary` (`#0B62C4` light / `#7C96FF` dark). `animate-spin` remains banned.
 
 ## Motif — the ripple as signal
 

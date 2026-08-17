@@ -151,7 +151,7 @@ function useFittedColumns(naturalWeeks: number) {
 }
 
 /**
- * The Klein ramp. `--color-primary` is #002FA7 in Day and the lifted #7C96FF
+ * The Klein ramp. `--color-primary` is #0B62C4 in Day and the lifted #7C96FF
  * in Night, and each step is mixed toward `--surface` (the card's own fill)
  * rather than toward transparent — so the ramp reads as one pigment at four
  * densities in BOTH themes instead of a light-theme wash that vanishes on the

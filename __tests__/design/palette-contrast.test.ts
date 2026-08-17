@@ -358,14 +358,19 @@ describe("V2.2 palette — the documented ratios are not stale", () => {
       claims: [{ a: "--link", b: "--background" }],
     },
     {
-      find: "so this is too: Day's --link (#002FA7) measures",
+      find: "so this is too: Day's --link (#0B62C4) measures",
       theme: "Day",
       claims: [{ a: "--link", b: "--loud" }],
     },
     {
-      find: "is only 1.86:1 against the ground, so it MUST carry",
+      find: "The fill stays #3791E3 in the dark",
       theme: "Night",
       claims: [{ a: "--accent-fill", b: "--background" }],
+    },
+    {
+      find: "white on this fill is 3.32:1 and fails AA",
+      theme: "Night",
+      claims: [{ a: "#FFFFFF", b: "--accent-fill" }],
     },
     {
       find: "that border, composited over the fill, measures",
@@ -647,13 +652,12 @@ describe("V2.2 palette — the owner's two complaints cannot silently regress", 
     expect(DAY["--color-instagram"].toLowerCase()).toBe("#e1306c");
   });
 
-  /* Klein is the brand pigment; this is a warming pass, not a rebrand. */
-  it("keeps Klein #002FA7 as the Day link/accent pigment", () => {
-    expect(DAY["--link"].toLowerCase()).toBe("#002fa7");
-    expect(DAY["--accent-fill"].toLowerCase()).toBe("#002fa7");
-    expect(DAY["--chart-1"].toLowerCase()).toBe("#002fa7");
-    // Night keeps the SAME fill pigment and only lifts its readable uses.
-    expect(NIGHT["--accent-fill"].toLowerCase()).toBe("#002fa7");
+  /* #3791E3 is the perceived fill. Text/links use the darker sibling. */
+  it("keeps #3791E3 as the perceived fill and a darker sibling as Day text", () => {
+    expect(DAY["--accent-fill"].toLowerCase()).toBe("#3791e3");
+    expect(DAY["--link"].toLowerCase()).toBe("#0b62c4");
+    expect(DAY["--chart-1"].toLowerCase()).toBe("#3791e3");
+    expect(NIGHT["--accent-fill"].toLowerCase()).toBe("#3791e3");
   });
 
   /* Every alpha tint must be keyed off a base that MATCHES ITS GROUND, or the
@@ -783,7 +787,7 @@ describe("V2.2 palette — the visual spec agrees with the CSS", () => {
       token: "--link",
       claims: [
         { a: "--link", b: "--background" },
-        { a: "#FFFFFF", b: "--accent-fill" },
+        { a: "--accent-fill-label", b: "--accent-fill" },
       ],
     },
     "accent-hover": {
@@ -872,7 +876,7 @@ describe("V2.2 palette — the visual spec agrees with the CSS", () => {
       token: "--accent-fill",
       claims: [
         { a: "--accent-fill", b: "--background" },
-        { a: "#FFFFFF", b: "--accent-fill" },
+        { a: "--accent-fill-label", b: "--accent-fill" },
       ],
     },
     "accent-hover": { token: null, claims: [] },
@@ -959,7 +963,7 @@ describe("V2.2 palette — the visual spec agrees with the CSS", () => {
       find: "measures better:",
       theme: "Day",
       claims: [
-        { a: "#FFFFFF", b: "--accent-fill" },
+        { a: "--accent-fill-label", b: "--accent-fill" },
         { a: "--link", b: "--background" },
       ],
     },
@@ -987,7 +991,7 @@ describe("V2.2 palette — the visual spec agrees with the CSS", () => {
       claims: [null], // the accessibility floors themselves
     },
     {
-      find: "border — Klein fill is",
+      find: "border — sky fill is",
       theme: "Night",
       claims: [{ a: "--accent-fill", b: "--loud" }],
     },
@@ -1258,15 +1262,15 @@ describe("V2.2 palette — component docblocks do not quote a stale ratio", () =
     },
     {
       file: "components/ui/EmptyState.tsx",
-      find: "room lights\"), and Day's `--link` (#002FA7) measures",
-      hex: "#002FA7",
+      find: "room lights\"), and Day's `--link` (#0B62C4) measures",
+      hex: "#0B62C4",
       // Day's link ON the display fill: the reason --loud-link had to exist.
       claim: { a: "--link", b: "--loud" },
     },
     {
       file: "app/onboarding/brand/page.tsx",
-      find: "display fill). It cannot be --link, which is #002FA7 in Day",
-      hex: "#002FA7",
+      find: "display fill). It cannot be --link, which is #0B62C4 in Day",
+      hex: "#0B62C4",
       // Same pairing as EmptyState's — the progress rail is on the same fill.
       claim: { a: "--link", b: "--loud" },
     },
@@ -1304,11 +1308,19 @@ describe("V2.2 palette — component docblocks do not quote a stale ratio", () =
       claim: null,
     },
     {
+      file: "components/invites/InviteLandingCard.tsx",
+      find: "cannot keep a white glyph",
+      hex: "#3791E3",
+      // White ON the sky fill — the reason accentFillLabel exists. Not the
+      // fill against the Day ground (that pairing is 3.18:1).
+      claim: { a: "#FFFFFF", b: "--accent-fill" },
+    },
+    {
       file: "components/editor/EditorQueueView.tsx",
       find: "with `--color-primary-foreground`",
       hex: "#FFFFFF",
-      // The label ON the Klein fill, not on the ground.
-      claim: { a: "#FFFFFF", b: "--accent-fill" },
+      // The label ON the Day primary, not on the ground.
+      claim: { a: "#FFFFFF", b: "--color-primary" },
     },
     {
       file: "components/editor/EditorQueueView.tsx",
