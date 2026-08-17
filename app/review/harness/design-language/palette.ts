@@ -202,7 +202,7 @@ const NIGHT_SPEC: readonly SwatchSpec[] = [
  * reads better on it. Deriving this is the point: an authored `fg` is one more
  * value that can go stale when the token it sits on moves.
  */
-const FG_CANDIDATES = ["--accent-fill-label", "--loud"] as const;
+const FG_CANDIDATES = ["--danger-fill-label", "--loud"] as const;
 
 function chipForeground(theme: TokenBlock, chip: RGB): string {
   let best = theme[FG_CANDIDATES[0]];

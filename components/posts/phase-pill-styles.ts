@@ -78,7 +78,7 @@
  * becomes a property of the pill instead of a property of what it happens to
  * be sitting on. Worst case across both themes at the values below:
  *
- *   FILMING/EDITING --link     14% / 24%  ->  5.62:1 / 4.62:1
+ *   FILMING/EDITING --link     10% / 18%  ->  5.09:1 / 4.51:1
  *   FEEDBACK        --warning  14%        ->  4.86:1
  *   ERROR           --danger   14%        ->  4.93:1
  *   POSTED          --success  14%        ->  4.73:1
@@ -106,12 +106,12 @@ export const PHASE_PILL_STYLES: Readonly<Record<CreativePhase, PhasePillStyle>> 
   FILMING: {
     label: "Filming",
     className:
-      "bg-[color-mix(in_srgb,var(--link)_14%,var(--surface))] text-[var(--link)]",
+      "bg-[color-mix(in_srgb,var(--link)_10%,var(--surface))] text-[var(--link)]",
   },
   EDITING: {
     label: "Editing",
     className:
-      "bg-[color-mix(in_srgb,var(--link)_24%,var(--surface))] text-[var(--link)]",
+      "bg-[color-mix(in_srgb,var(--link)_18%,var(--surface))] text-[var(--link)]",
   },
   FEEDBACK: {
     label: "Feedback",
