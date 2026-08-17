@@ -320,6 +320,212 @@ describe("⛳ each video group becomes ONE request carrying exactly ITS material
   });
 });
 
+// ═══════════════════════════════════════════════════════════════════════════
+
+describe("⛳ EACH video carries its OWN reference, with the batch's as the default", () => {
+  /**
+   * Owner, 2026-08-16: every video in a bulk send gets its own reference video.
+   *
+   * Before this, `referenceVideoId` existed only at the top level and the route
+   * wrote that ONE value onto every `EditRequest` it raised, so a creator
+   * sending five clips cut from five different references could only tell the
+   * editors about one of them.
+   *
+   * RED PROOF: with the per-item field unread, BOTH assignments below carried
+   * the batch default. Goes red again if the write site ever reads the
+   * batch-level `referenceVideoId` directly instead of `resolveItemReference`.
+   */
+  it("writes each item's own link, and the batch's only where none was given", async () => {
+    const res = await route.POST(
+      planReq({
+        batchRunId: "run-1",
+        referenceVideoId: "https://www.tiktok.com/@batch/video/0",
+        items: [
+          {
+            ref: "v1",
+            assetPaths: [path(1)],
+            description: "",
+            scheduledAt: soon(),
+            autoEdit: true,
+            referenceVideoId: "https://www.tiktok.com/@own/video/1",
+          },
+          {
+            ref: "v2",
+            assetPaths: [path(2)],
+            description: "",
+            scheduledAt: soon(),
+            autoEdit: true,
+            referenceVideoId: "https://www.instagram.com/reel/own-2/",
+          },
+          // No link of its own ⇒ the batch's default, which is why the
+          // batch-level field survives at all.
+          {
+            ref: "v3",
+            assetPaths: [path(3)],
+            description: "",
+            scheduledAt: soon(),
+            autoEdit: true,
+          },
+        ],
+      }),
+    );
+
+    expect(res.status).toBe(200);
+    expect(assignMock).toHaveBeenCalledTimes(3);
+    expect(assignMock.mock.calls.map((c) => (c[0] as any).referenceVideoId)).toEqual([
+      "https://www.tiktok.com/@own/video/1",
+      "https://www.instagram.com/reel/own-2/",
+      "https://www.tiktok.com/@batch/video/0",
+    ]);
+  });
+
+  it("needs no batch-level link at all when every video brought its own", async () => {
+    const res = await route.POST(
+      planReq({
+        batchRunId: "run-1",
+        // Deliberately absent.
+        items: [
+          {
+            ref: "v1",
+            assetPaths: [path(1)],
+            description: "",
+            scheduledAt: soon(),
+            autoEdit: true,
+            referenceVideoId: "https://www.tiktok.com/@own/video/1",
+          },
+          {
+            ref: "v2",
+            assetPaths: [path(2)],
+            description: "",
+            scheduledAt: soon(),
+            autoEdit: true,
+            referenceVideoId: "https://www.tiktok.com/@own/video/2",
+          },
+        ],
+      }),
+    );
+    expect(res.status).toBe(200);
+    expect(assignMock.mock.calls.map((c) => (c[0] as any).referenceVideoId)).toEqual([
+      "https://www.tiktok.com/@own/video/1",
+      "https://www.tiktok.com/@own/video/2",
+    ]);
+  });
+
+  /**
+   * `EditRequest.referenceVideoId` is NOT NULL (Q12.3), so an item that
+   * resolves to nothing cannot be created — and must not be silently dropped
+   * from the batch either, which would plan fewer videos than were asked for.
+   *
+   * RED PROOF: the per-item field was unread, so this batch was refused as a
+   * whole with the generic "paste one link for the batch" sentence and NO way
+   * to tell which video was the problem. Goes red again if the refusal stops
+   * naming the refs.
+   */
+  it("refuses the WHOLE batch and NAMES the videos with no reference", async () => {
+    const res = await route.POST(
+      planReq({
+        batchRunId: "run-1",
+        // No batch-level default, and only one of the three brought a link.
+        items: [
+          {
+            ref: "v1",
+            assetPaths: [path(1)],
+            description: "",
+            scheduledAt: soon(),
+            autoEdit: true,
+            referenceVideoId: "https://www.tiktok.com/@own/video/1",
+          },
+          { ref: "v2", assetPaths: [path(2)], description: "", scheduledAt: soon(), autoEdit: true },
+          { ref: "v3", assetPaths: [path(3)], description: "", scheduledAt: soon(), autoEdit: true },
+        ],
+      }),
+    );
+
+    expect(res.status).toBe(400);
+    const body = await res.json();
+    expect(body.code).toBe("NO_REFERENCE_VIDEO");
+    // ⛳ BY THE CLIENT'S OWN STABLE KEY, not by position: a retry re-submits
+    // only the failures, so a position would re-label the wrong trays.
+    expect(body.missingReferenceRefs).toEqual(["v2", "v3"]);
+    expect(body.error).toMatch(/2 of these videos have no reference link/i);
+    // ⛳ NOTHING CREATED, NOTHING CHARGED, and no database constraint error.
+    expect(store.rows).toHaveLength(0);
+    expect(assignMock).not.toHaveBeenCalled();
+  });
+
+  it("says it in the singular when exactly one video is missing one", async () => {
+    const res = await route.POST(
+      planReq({
+        batchRunId: "run-1",
+        items: [
+          {
+            ref: "v1",
+            assetPaths: [path(1)],
+            description: "",
+            scheduledAt: soon(),
+            autoEdit: true,
+            referenceVideoId: "https://www.tiktok.com/@own/video/1",
+          },
+          { ref: "v2", assetPaths: [path(2)], description: "", scheduledAt: soon(), autoEdit: true },
+        ],
+      }),
+    );
+    expect(res.status).toBe(400);
+    const body = await res.json();
+    expect(body.missingReferenceRefs).toEqual(["v2"]);
+    expect(body.error).toMatch(/One of these videos has no reference link/i);
+  });
+
+  /**
+   * A present-but-unopenable value is NOT "absent". Falling back to the batch
+   * default here would hand the editors a reference this video's creator never
+   * picked, and the creator would never learn their link was discarded.
+   */
+  it("refuses an item whose OWN link is not an openable URL, rather than falling back", async () => {
+    const res = await route.POST(
+      planReq({
+        batchRunId: "run-1",
+        referenceVideoId: "https://www.tiktok.com/@batch/video/0",
+        items: [
+          { ref: "v1", assetPaths: [path(1)], description: "", scheduledAt: soon(), autoEdit: true },
+          {
+            ref: "v2",
+            assetPaths: [path(2)],
+            description: "",
+            scheduledAt: soon(),
+            autoEdit: true,
+            referenceVideoId: "the one from last week",
+          },
+        ],
+      }),
+    );
+
+    expect(res.status).toBe(400);
+    const body = await res.json();
+    expect(body.code).toBe("NO_REFERENCE_VIDEO");
+    expect(body.missingReferenceRefs).toEqual(["v2"]);
+    expect(store.rows).toHaveLength(0);
+    expect(assignMock).not.toHaveBeenCalled();
+  });
+
+  it("ignores a per-item link on an item that is not going to the editors", async () => {
+    // Auto-edit OFF raises no `EditRequest`, so there is nothing for a
+    // reference to be attached to and nothing to refuse.
+    const res = await route.POST(
+      planReq({
+        batchRunId: "run-1",
+        items: [
+          { ref: "r1", videoId: "vid-1", description: "a", scheduledAt: soon() },
+          { ref: "r2", videoId: "vid-2", description: "b", scheduledAt: soon() },
+        ],
+      }),
+    );
+    expect(res.status).toBe(200);
+    expect(store.rows).toHaveLength(2);
+    expect(assignMock).not.toHaveBeenCalled();
+  });
+});
+
 describe("⛳ auto-edit OFF still plans ONE video per uploaded file", () => {
   it("mints a row per videoId and never touches the editor path", async () => {
     const res = await route.POST(

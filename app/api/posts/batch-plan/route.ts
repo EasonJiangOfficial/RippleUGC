@@ -239,6 +239,25 @@ const itemSchema = z.object({
     .array(z.string().trim().min(1).max(1024))
     .max(MAX_INGREDIENTS_PER_REQUEST)
     .optional(),
+  /**
+   * ⛳ THIS VIDEO'S OWN REFERENCE LINK, overriding the batch's (owner,
+   * 2026-08-16: every video in a bulk send gets its own reference video).
+   *
+   * Omitted means "follow the batch" — the same convention `campaignId` above
+   * already uses, so the absence IS the default and there is nothing to
+   * reconcile between a video that chose and one that did not. A batch where
+   * nobody overrode anything is byte-for-byte the payload this route took
+   * before the field existed, which is what keeps
+   * `lib/planner/batch-plan-run.ts` (the composer's Plan and Post paths, which
+   * send only the batch-level link) working unchanged.
+   *
+   * ⚠️ PRESENT-BUT-UNOPENABLE IS NOT "ABSENT". Blank or whitespace is refused
+   * at the schema by `.trim().min(1)`; a non-blank value that is not an http(s)
+   * URL is refused below by `isValidReferenceUrl`, NOT quietly replaced by the
+   * batch default. Falling back would hand the editors a reference the creator
+   * never picked for this video.
+   */
+  referenceVideoId: z.string().trim().min(1).max(255).optional(),
 });
 
 const schema = z.object({
@@ -257,8 +276,15 @@ const schema = z.object({
   batchRunId: z.string().min(1).max(64).optional(),
   campaignId: z.string().min(1).optional(),
   /**
-   * ONE reference link for the WHOLE batch — required as soon as anything is
-   * marked `autoEdit`, and meaningless otherwise.
+   * THE BATCH'S DEFAULT reference link — used by every `autoEdit` item that
+   * did not send its own, and meaningless when nothing is marked.
+   *
+   * ⚠️ IT IS NO LONGER THE ONLY ONE (owner, 2026-08-16). `itemSchema.
+   * referenceVideoId` overrides it per video; this stays because a creator
+   * cutting ten clips from ONE reference should still type it once. What is
+   * required is not this field but the RESOLUTION: every marked item must end
+   * up with an openable link, its own or this one — see `resolveItemReference`
+   * and the `NO_REFERENCE_VIDEO` refusal below.
    *
    * `EditRequest.referenceVideoId` is NOT NULL by design (Q12.3), so every
    * request needs one; asking per clip would be N pastes, which is precisely
@@ -346,6 +372,17 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
     const { campaignId, items, batchRunId } = parsed.data;
     const referenceVideoId = (parsed.data.referenceVideoId ?? "").trim();
     const batchNotes = (parsed.data.notes ?? "").trim();
+
+    /**
+     * ⛳ THE RESOLUTION RULE: this video's own link, else the batch's default.
+     *
+     * One function, used by BOTH the refusal below and the `assignBatchEditRequest`
+     * call that actually stores the value, so what is validated is exactly what
+     * is written. A second copy of this expression at the write site is how a
+     * batch could be admitted on one reference and persist another.
+     */
+    const resolveItemReference = (item: { referenceVideoId?: string }): string =>
+      (item.referenceVideoId ?? "").trim() || referenceVideoId;
 
     // Duplicate refs would make the outcome list unmatchable on the client and
     // are only reachable from a hand-built request. 400 rather than dedupe:
@@ -611,10 +648,22 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
       // ⛳ VALIDATE BEFORE THE CHARGE, NOT AFTER (Codex finding). A non-blank
       // string is not a reference an editor can open — see
       // `isValidReferenceUrl`'s doc for why a scheme allowlist is the floor.
+      //
+      // ⛳ EVERY MARKED VIDEO, NOT JUST THE BATCH. Since the per-video override
+      // exists, "the batch has a link" is no longer the question — `Edit
+      // Request.referenceVideoId` is NOT NULL (Q12.3) and each item creates its
+      // OWN request, so the question is whether each item RESOLVES to one.
+      // Refused WHOLE and up here, before the first insert: dropping the
+      // reference-less items would silently plan fewer videos than were asked
+      // for, and letting them through would surface as a database constraint
+      // error after some of the batch had already been charged.
+      const reflessRefs = items
+        .filter((i) => i.autoEdit === true && !isValidReferenceUrl(resolveItemReference(i)))
+        .map((i) => i.ref);
       const offer = evaluateBatchEditAssign(
         editGate,
         editCount,
-        isValidReferenceUrl(referenceVideoId),
+        reflessRefs.length === 0,
       );
 
       if (!offer.offered) {
@@ -641,10 +690,26 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
                 offer.blocked.reason === "ACCOUNT_FROZEN"
               ? 402
               : 400;
+        const missingReference = offer.blocked.reason === "NO_REFERENCE_VIDEO";
         return NextResponse.json(
           {
-            error: offer.blocked.detail,
+            // ⛳ NAME THEM. `evaluateBatchEditAssign` is shared with the
+            // browser's live preview and knows nothing about which items the
+            // wire carried, so the per-video sentence is written here — and
+            // the refs go with it, because `ref` is the client's own stable
+            // key (see `itemSchema.ref`): a POSITION would re-label the wrong
+            // trays the moment a retry re-submits only the failures.
+            error: missingReference
+              ? `${
+                  reflessRefs.length === 1
+                    ? "One of these videos has"
+                    : `${reflessRefs.length} of these videos have`
+                } no reference link an editor can open. Give ${
+                  reflessRefs.length === 1 ? "it" : "each of them"
+                } one, or set a reference link for the whole batch.`
+              : offer.blocked.detail,
             code: offer.blocked.reason,
+            ...(missingReference ? { missingReferenceRefs: reflessRefs } : {}),
             requiredCredits: offer.totalCredits,
             balanceCredits: offer.balanceCredits,
             shortfallCredits: offer.shortfallCredits,
@@ -1018,7 +1083,9 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
               ...(item.assetPaths?.length
                 ? { assetPaths: item.assetPaths }
                 : { videoId: item.videoId! }),
-              referenceVideoId,
+              // THIS video's own link, else the batch default. Proven openable
+              // by the whole-batch guard above, which asks the same function.
+              referenceVideoId: resolveItemReference(item),
               brandId: editBrandId,
               campaignId: rowCampaignId,
               scheduledPostId: row.id,
