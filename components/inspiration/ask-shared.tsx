@@ -73,6 +73,14 @@ export interface ChatTurn {
    * button; absent ⇒ nothing renders, which is every answer that proposed
    * nothing.
    *
+   * ⛳ IT IS PARSED OUT OF `text`, NOT DELIVERED BESIDE IT. `TrendAskQuery.answer`
+   * is the worker's only channel to this panel, so the worker appends
+   * `[[ripple-proposal:<uuid>]]` and `extractAskProposalMarker`
+   * (lib/inspiration/ask-intent.ts) splits it into `text` + this field. Whoever
+   * sets `text` MUST run it through that helper: it always strips the marker,
+   * so a surface that renders no card still shows clean prose instead of a raw
+   * token. Never hand-roll the regex.
+   *
    * ⚠️ IT IS THE ID AND NOTHING ELSE. The rows themselves are never carried in
    * a turn, because a client that holds the list is a client that can change
    * it. The card fetches the list back through

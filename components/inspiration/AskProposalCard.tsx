@@ -70,6 +70,11 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { AlertTriangle, Check, Clock, ListPlus } from "lucide-react";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
+// Pure constants module, no Prisma — already imported by the batch composer's
+// client components for the same reason.
+import { DEFAULT_BATCH_INTERVAL_HOURS } from "@/lib/planner/batch-plan";
+// TYPE ONLY. `ask-proposal.ts` imports Redis, so a value import here would drag
+// it into the browser bundle; `import type` is erased at compile.
 import type { AskProposalItem } from "@/lib/inspiration/ask-proposal";
 
 // ─── Wire shapes (read only, never constructed here) ────────────────────────
@@ -170,6 +175,31 @@ export function proposalDateRange(items: readonly AskProposalItem[]): string {
 function rowWord(n: number): string {
   return n === 1 ? "row" : "rows";
 }
+
+/**
+ * "3 of 4 have scripts". The proposal carries `hasScript` per item precisely so
+ * this can be true — a card that said "no script" about every video would be
+ * worse than no card.
+ */
+export function scriptTally(items: readonly AskProposalItem[]): string {
+  const withScript = items.filter((i) => i.hasScript).length;
+  if (items.length === 0) return "None";
+  if (withScript === items.length) return `All ${items.length} have scripts`;
+  if (withScript === 0) return "None have scripts yet";
+  return `${withScript} of ${items.length} have scripts`;
+}
+
+/**
+ * ⛳ THE SCHEDULE THE CONFIRM DOOR ACTUALLY PRODUCES, not one the creator
+ * picked. `expandProposalItems` (app/api/posts/batch-plan/route.ts) spreads the
+ * rows from `now + 1 hour` at `DEFAULT_BATCH_INTERVAL_HOURS` spacing, and the
+ * stored proposal has NO field for a start date or a per-day cadence — the
+ * agent's tool accepts both and applies neither, answering
+ * `scheduleApplied: false` so the answer cannot promise what the button will
+ * not honour. This line is built from the same exported constant the door
+ * schedules with, so it cannot drift into a lie.
+ */
+const PLANNED_TIMING = `Spread out from about an hour from now, ${DEFAULT_BATCH_INTERVAL_HOURS} hours apart`;
 
 /**
  * Which campaign the rows land in. A campaign the panel cannot name is reported
@@ -505,35 +535,47 @@ export function AskProposalCard({
         Add these to your planner
       </Heading>
 
-      {/* THE BLAST RADIUS. Count, campaign, dates, price — above the button,
-          always, and never behind a disclosure. */}
-      <dl className="mt-2 grid gap-1 text-xs leading-relaxed text-themed-muted">
-        <div className="flex gap-1.5">
-          <dt className="text-themed-dim">Rows</dt>
-          <dd className="font-medium text-themed" data-testid="ask-proposal-count">
-            {applying
-              ? `${state.kept} of ${listed.length} ${rowWord(listed.length)}`
-              : `${keep.length} of ${listed.length} ${rowWord(listed.length)}`}
-          </dd>
-        </div>
-        <div className="flex gap-1.5">
-          <dt className="text-themed-dim">Campaign</dt>
-          <dd className="font-medium text-themed">
-            {campaignLabel(state.campaignId, campaignNames)}
-          </dd>
-        </div>
-        <div className="flex gap-1.5">
-          <dt className="text-themed-dim">Dates</dt>
-          <dd className="font-medium text-themed">{proposalDateRange(listed)}</dd>
-        </div>
-        <div className="flex gap-1.5">
-          <dt className="text-themed-dim">Cost</dt>
-          {/* Stated, never implied. Silence here reads as "unknown", and an
-              unknown price is worse than a zero. */}
-          <dd className="font-medium text-themed" data-testid="ask-proposal-credits">
-            0 credits now
-          </dd>
-        </div>
+      {/* THE BLAST RADIUS. Count, campaign, dates, scripts, timing, price —
+          above the button, always, and never behind a disclosure.
+
+          A two-column GRID, not a stack of flex rows: at 390px the timing value
+          wraps, and with flex rows the continuation line hung under the LABEL
+          instead of under its own value. A fixed label column keeps every value
+          on one left edge and every wrap aligned under it. */}
+      <dl className="mt-2 grid grid-cols-[5.5rem_1fr] gap-x-2 gap-y-1 text-xs leading-relaxed text-themed-muted">
+        <dt className="text-themed-dim">Rows</dt>
+        <dd className="font-medium text-themed" data-testid="ask-proposal-count">
+          {applying
+            ? `${state.kept} of ${listed.length} ${rowWord(listed.length)}`
+            : `${keep.length} of ${listed.length} ${rowWord(listed.length)}`}
+        </dd>
+        <dt className="text-themed-dim">Campaign</dt>
+        <dd className="font-medium text-themed">
+          {campaignLabel(state.campaignId, campaignNames)}
+        </dd>
+        {/* ⚠️ THESE ARE THE VIDEOS' OWN POST DATES, NOT A SCHEDULE, and the
+            label says so. The agent's tool accepts a start date and a per-day
+            cadence and APPLIES NEITHER (it answers `scheduleApplied: false`) —
+            the proposal has no field for them and the confirm door hardcodes
+            its own spacing. Printing a chosen-looking start date here would be
+            the exact lie this whole confirm design exists to prevent. */}
+        <dt className="text-themed-dim">Video dates</dt>
+        <dd className="font-medium text-themed">{proposalDateRange(listed)}</dd>
+        <dt className="text-themed-dim">Scripts</dt>
+        <dd className="font-medium text-themed" data-testid="ask-proposal-scripts">
+          {scriptTally(listed)}
+        </dd>
+        <dt className="text-themed-dim">Timing</dt>
+        {/* What the confirm door ACTUALLY does, read from the same constant it
+            schedules with. Not a promise this card makes; a description of what
+            the button on it will produce. */}
+        <dd className="font-medium text-themed">{PLANNED_TIMING}</dd>
+        <dt className="text-themed-dim">Cost</dt>
+        {/* Stated, never implied. Silence here reads as "unknown", and an
+            unknown price is worse than a zero. */}
+        <dd className="font-medium text-themed" data-testid="ask-proposal-credits">
+          0 credits now
+        </dd>
       </dl>
       <p className="mt-1 text-xs leading-relaxed text-themed-dim">
         Credits are charged later, when you schedule a row.
@@ -696,9 +738,15 @@ function Shell({
   children: React.ReactNode;
 } & React.HTMLAttributes<HTMLDivElement>) {
   return (
+    // `min-w-0 w-full`: the card is dropped inside a FLEX item in both panels
+    // and inside a GRID item in the review harness, and both give their
+    // children an automatic minimum size. Without this, the row's `truncate`
+    // handle (which is `white-space: nowrap`) propagates its full width up the
+    // tree and the whole page grows past a 390px viewport — a real, captured
+    // regression, invisible at 1440.
     <div
       {...rest}
-      className={`rounded-2xl rounded-bl-sm border px-4 py-3 ${TONE_SHELL[tone]}`}
+      className={`w-full min-w-0 rounded-2xl rounded-bl-sm border px-4 py-3 ${TONE_SHELL[tone]}`}
     >
       {children}
     </div>

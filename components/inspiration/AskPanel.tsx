@@ -43,6 +43,10 @@ import {
   classifyRippleAgentRoute,
   type RippleAgentAccess,
 } from "@/lib/agent/ripple-agent-route";
+// Same rule, same module family: `ask-intent` is PURE (no Prisma, no network),
+// which is exactly why the proposal marker's helpers live there rather than in
+// `lib/inspiration/ask-proposal.ts`, which imports Redis.
+import { extractAskProposalMarker } from "@/lib/inspiration/ask-intent";
 
 
 
@@ -114,8 +118,6 @@ interface AskStartResponse {
   id: string;
   status: "pending" | "done" | "failed";
   citations: AskCitation[];
-  /** See `AskPollResponse.proposalId`. */
-  proposalId?: string | null;
 }
 
 interface AskPollResponse {
@@ -127,15 +129,12 @@ interface AskPollResponse {
    *  re-sanitized here too since this crossed the wire as JSON. */
   citations?: AskCitation[];
   /**
-   * Set when the agent's planner tool minted a proposal for this ask (see
-   * lib/inspiration/ask-proposal.ts). OPTIONAL, and read defensively, because
-   * the tool that writes it is a separate unit: until it ships this field is
-   * simply absent on every response and no card renders. That is the whole
-   * seam — the client needs no change on the day the server starts sending it.
-   *
-   * It is an ID and never a list. See `ChatTurn.proposalId` in ./ask-shared.
+   * ⛔ THERE IS NO `proposalId` FIELD, AND ADDING ONE WOULD BE THE WRONG FIX.
+   * `TrendAskQuery.answer` is the worker's ONLY channel to this panel, so a
+   * proposal id travels INSIDE `answer` as a trailing marker and is split off
+   * by `extractAskProposalMarker`. See its docblock in
+   * lib/inspiration/ask-intent.ts.
    */
-  proposalId?: string | null;
 }
 
 /** Shape of GET /api/inspiration/ask/[id] — the poll route, also used to
@@ -524,13 +523,20 @@ export function AskPanel({
     setPendingCitations([]);
 
     const failed = item.status === "failed";
+    // The stored answer may end in the proposal marker (see
+    // `extractAskProposalMarker`). Splitting it HERE, at the read, is what makes
+    // re-opening a past thread restore its confirm card — and, just as
+    // important, what stops a raw `[[ripple-proposal:…]]` token from ever being
+    // painted if the card is not rendered for any reason.
+    const past = extractAskProposalMarker(item.answer);
     setTurns([
       { role: "user", text: item.question },
       {
         role: "assistant",
-        text: item.answer ?? "",
+        text: past.text,
         citations: [],
         failed,
+        proposalId: failed ? null : past.proposalId,
       },
     ]);
 
@@ -546,16 +552,9 @@ export function AskPanel({
       if (!res.ok) return;
       if (historyEntryRequestRef.current !== requestId) return; // superseded
       const citations = sanitizeAskCitations(data.citations);
-      // The proposal id rides back with the citations, so re-opening a past
-      // thread restores its confirm card. That card then asks the read door
-      // what state the proposal is in, which is how a thread confirmed in
-      // another tab reopens as "already added" rather than as a live button.
-      const proposalId = data.proposalId ?? null;
       setTurns((prev) =>
         prev.map((turn, i) =>
-          i === 1 && turn.role === "assistant"
-            ? { ...turn, citations, proposalId }
-            : turn,
+          i === 1 && turn.role === "assistant" ? { ...turn, citations } : turn,
         ),
       );
     } catch {
@@ -673,17 +672,25 @@ export function AskPanel({
       const citations = seedCitations.length > 0 ? seedCitations : persisted;
       const failed = result.status === "failed";
 
+      // ⛳ THE PROPOSAL ID ARRIVES INSIDE THE ANSWER TEXT, not beside it. The
+      // worker's only channel to this panel is the single `answer` column, so
+      // it appends `[[ripple-proposal:<uuid>]]` and this splits it back off.
+      // `extractAskProposalMarker` ALWAYS strips the marker, which is the
+      // property that matters most: a panel that decides not to render a card
+      // degrades to clean prose rather than painting a raw token at the user.
+      const answer = extractAskProposalMarker(result.answer);
+
       setTurns((prev) => [
         ...prev,
         {
           role: "assistant",
-          text: result!.answer ?? "",
+          text: answer.text,
           citations: failed ? [] : citations,
           failed,
           // A FAILED ask never carries a confirm card: there is no answer, so
           // there is nothing a proposal could have been grounded in. Same rule
           // as the Sources rail two lines up.
-          proposalId: failed ? null : (result!.proposalId ?? null),
+          proposalId: failed ? null : answer.proposalId,
         },
       ]);
 
@@ -1133,7 +1140,7 @@ export function AskPanel({
                       className={
                         turn.role === "user"
                           ? "max-w-[80%] rounded-2xl rounded-br-sm bg-[var(--color-primary)] px-4 py-2.5 text-sm text-[var(--color-primary-foreground)]"
-                          : "w-full max-w-[95%] space-y-3"
+                          : "w-full min-w-0 max-w-[95%] space-y-3"
                       }
                     >
                       {turn.role === "user" ? (

@@ -307,6 +307,30 @@ describe("AskProposalCard — what the creator sees before pressing", () => {
     expect(card.textContent).toContain("charged later");
   });
 
+  it("counts how many of the videos actually have a script", async () => {
+    stubFetch(() => json(PENDING_READ));
+    renderCard();
+    await screen.findByTestId("ask-proposal-card");
+    expect(screen.getByTestId("ask-proposal-scripts").textContent).toBe(
+      "2 of 3 have scripts",
+    );
+  });
+
+  it("never presents a start date or a cadence as if the creator chose one", async () => {
+    // The agent's tool ACCEPTS `startDate` and `perDay` and applies NEITHER
+    // (it answers `scheduleApplied: false`); the confirm door hardcodes its own
+    // spacing. So the card describes what the door will really do, and the
+    // video-date row is labelled as the videos' dates, not as a schedule.
+    stubFetch(() => json(PENDING_READ));
+    renderCard();
+    const card = await screen.findByTestId("ask-proposal-card");
+    expect(card.textContent).toContain("Video dates");
+    expect(card.textContent).toContain("Spread out from about an hour from now");
+    // The word that would signal a chosen start must not appear.
+    expect(card.textContent).not.toContain("Starts ");
+    expect(card.textContent).not.toContain("per day");
+  });
+
   it("lists EVERY row with its handle, date and whether a script was found", async () => {
     stubFetch(() => json(PENDING_READ));
     renderCard();

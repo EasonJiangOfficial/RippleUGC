@@ -581,7 +581,7 @@ export function AskPanelFullPage({
                         className={
                           turn.role === "user"
                             ? "max-w-[80%] rounded-2xl rounded-br-sm bg-[var(--color-primary)] px-4 py-2.5 text-sm text-[var(--color-primary-foreground)]"
-                            : "w-full max-w-[95%] space-y-3"
+                            : "w-full min-w-0 max-w-[95%] space-y-3"
                         }
                       >
                         {turn.role === "user" ? (

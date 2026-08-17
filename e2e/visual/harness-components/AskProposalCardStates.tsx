@@ -160,7 +160,10 @@ function Case({
   }, [autoConfirm]);
 
   return (
-    <section className="space-y-1.5">
+    // `min-w-0`: a grid item's automatic minimum size is its content's
+    // min-content width, so without this the page grows to fit the longest
+    // un-wrappable string instead of the 390px viewport.
+    <section className="min-w-0 space-y-1.5">
       <h2 className="font-mono text-micro uppercase text-themed-dim">{title}</h2>
       <p className="text-xs leading-relaxed text-themed-muted">{note}</p>
       <div ref={hostRef}>
