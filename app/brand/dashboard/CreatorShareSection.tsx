@@ -85,11 +85,21 @@ interface CreatorShareSectionProps {
   endpoint?: string;
   /** Overview selector period that scopes this band. */
   period?: OverviewPeriod;
+  /** Org-hidden creator-share cards. Off omits that card; siblings reflow. */
+  hiddenCards?: ReadonlySet<string> | readonly string[];
 }
+
+const SHARE_PLATFORM_KEYS = {
+  INSTAGRAM: "shareIgViews",
+  TIKTOK: "shareTtViews",
+  YOUTUBE: "shareYtViews",
+  FACEBOOK: "shareFbViews",
+} as const;
 
 export default function CreatorShareSection({
   endpoint = "/api/brand/creator-shares",
   period,
+  hiddenCards,
 }: CreatorShareSectionProps = {}) {
   const [data, setData] = useState<CreatorSharesData | null>(null);
   const [error, setError] = useState("");
@@ -166,6 +176,14 @@ export default function CreatorShareSection({
   // No posts at all → no rollups → hide the band entirely (no empty donuts).
   if (!data || data.creators.length === 0) return null;
 
+  const hidden = hiddenCards instanceof Set
+    ? hiddenCards
+    : new Set(hiddenCards ?? []);
+  if (hidden.has("creatorShare")) return null;
+  const showShareVideos = !hidden.has("shareVideos");
+  const showShareTotal = !hidden.has("shareTotalViews");
+  const showShareEngagement = !hidden.has("shareEngagement");
+
   const toEntries = (value: (c: CreatorSharesData["creators"][number]) => number): ShareEntry[] =>
     data.creators.map((c) => ({
       creatorId: c.creatorId,
@@ -175,9 +193,19 @@ export default function CreatorShareSection({
 
   // Per-platform views cards — ONLY for platforms with ≥1 post (#zero-hide).
   const platformCards = CREATOR_SHARE_PLATFORMS.filter(
-    (p) => (data.postsByPlatform[p] ?? 0) > 0,
+    (p) =>
+      (data.postsByPlatform[p] ?? 0) > 0 &&
+      !hidden.has(SHARE_PLATFORM_KEYS[p]),
   );
   const suffix = overviewPeriodLabel(period);
+  if (
+    !showShareVideos &&
+    platformCards.length === 0 &&
+    !showShareTotal &&
+    !showShareEngagement
+  ) {
+    return null;
+  }
 
   return (
     <section className="space-y-5">
@@ -189,6 +217,7 @@ export default function CreatorShareSection({
           tallest one, so varying legend lengths can't leave ragged heights.
           Cards still size to CONTENT (the tallest legend is never clipped). */}
       <div className="grid grid-cols-1 items-stretch gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        {showShareVideos && (
         <CreatorShareCard
           title={`Videos ${suffix}`}
           icon={Clapperboard}
@@ -199,7 +228,9 @@ export default function CreatorShareSection({
           emptyMessage="No videos to split yet"
           valueFormatter={(n) => String(Math.round(n))}
           delay={0.05}
+          cardKey="shareVideos"
         />
+        )}
         {platformCards.map((p, i) => (
           <CreatorShareCard
             key={p}
@@ -211,8 +242,10 @@ export default function CreatorShareSection({
             centerLabel="total views"
             emptyMessage="No views on this platform yet"
             delay={0.08 + i * 0.03}
+            cardKey={SHARE_PLATFORM_KEYS[p]}
           />
         ))}
+        {showShareTotal && (
         <CreatorShareCard
           title={`Total views ${suffix}`}
           icon={Eye}
@@ -222,7 +255,10 @@ export default function CreatorShareSection({
           centerLabel="total views"
           emptyMessage="No views to split yet"
           delay={0.2}
+          cardKey="shareTotalViews"
         />
+        )}
+        {showShareEngagement && (
         <CreatorShareCard
           title={`Engagement ${suffix}`}
           icon={Heart}
@@ -232,7 +268,9 @@ export default function CreatorShareSection({
           centerLabel="likes + comments"
           emptyMessage="No engagement to split yet"
           delay={0.23}
+          cardKey="shareEngagement"
         />
+        )}
       </div>
     </section>
   );

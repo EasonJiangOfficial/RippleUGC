@@ -132,6 +132,33 @@ describe("AudienceVisibilityCard · inner tabs", () => {
     expect(dashboard.contains(screen.getByTestId("member-block-ownStats-toggle"))).toBe(
       true,
     );
+    expect(dashboard.contains(screen.getByTestId("member-block-overviewAudience-toggle"))).toBe(
+      true,
+    );
+    expect(dashboard.contains(screen.getByTestId("member-block-overviewPayouts-toggle"))).toBe(
+      true,
+    );
+    expect(dashboard.contains(screen.getByTestId("member-block-rosterActivity-toggle"))).toBe(
+      true,
+    );
+    expect(dashboard.contains(screen.getByTestId("member-block-rosterAvgViews-toggle"))).toBe(
+      true,
+    );
+    expect(dashboard.contains(screen.getByTestId("member-block-rosterEngagement-toggle"))).toBe(
+      true,
+    );
+    expect(dashboard.contains(screen.getByTestId("member-block-rosterMomentum-toggle"))).toBe(
+      true,
+    );
+    expect(dashboard.contains(screen.getByTestId("member-block-shareVideos-toggle"))).toBe(
+      true,
+    );
+    expect(dashboard.contains(screen.getByTestId("member-block-topVideos-toggle"))).toBe(
+      true,
+    );
+    expect(dashboard.contains(screen.getByTestId("member-block-latestPosts-toggle"))).toBe(
+      true,
+    );
     expect(dashboard.contains(screen.queryByTestId("member-block-course-toggle"))).toBe(
       false,
     );

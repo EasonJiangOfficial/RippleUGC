@@ -273,7 +273,7 @@ export function SidebarItemsSettingsCard({
                 label={block.label}
                 description={block.description}
               />
-              {childBlocks.length > 0 && !hiddenBlocks.has(block.key) && (
+              {childBlocks.length > 0 && (
                 <div
                   data-testid={nestTestId}
                   className="ml-3 space-y-2 border-l border-themed pl-3"

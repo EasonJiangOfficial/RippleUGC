@@ -172,7 +172,7 @@ export function ContentSection({
           dashboard. The BRAND dashboard renders its interactive Top-Videos card
           (app/brand/dashboard/BrandTopVideosSection) side-by-side with Top
           Creators on the page itself, so the brand variant skips this card. */}
-      {!platformMix && (
+      {!platformMix && !hidden.has("topVideos") && (
         <ChartCard
           title="Top videos"
           subtitle="Most-viewed posts across the community"
@@ -180,6 +180,7 @@ export function ContentSection({
           accent="var(--chart-8)"
           height="auto"
           delay={0.05}
+          cardKey="topVideos"
         >
           {topVideos.length === 0 ? (
             <ChartEmpty

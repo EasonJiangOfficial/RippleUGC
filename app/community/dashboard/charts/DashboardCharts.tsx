@@ -95,7 +95,9 @@ export default function DashboardCharts({
         }
       />
       )}
-      <CreatorsSection creators={creators} />
+      {!hidden.has("roster") && (
+        <CreatorsSection creators={creators} hiddenCards={hidden} />
+      )}
       {/* Campaigns band — BRAND ONLY. The community "Program performance" /
           "Campaign performance — Views per campaign across all members
           (top 8)" band was REMOVED on owner request 2026-07-17: a community
