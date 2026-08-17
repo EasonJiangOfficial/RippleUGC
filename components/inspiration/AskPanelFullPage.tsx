@@ -18,6 +18,7 @@ import {
   type ChatTurn,
   type HistoryItem,
 } from "./ask-shared";
+import { AskProposalCard } from "./AskProposalCard";
 import { RippleMark } from "@/components/agent/RippleMark";
 import { AgentTemplatePicker } from "@/components/agent/AgentTemplatePicker";
 import { PlanRefusalNotice } from "@/components/plan/PlanRefusalNotice";
@@ -52,6 +53,13 @@ export interface AskPanelFullPageProps {
    */
   templateCampaigns: readonly { name: string }[];
   templateNiches: readonly { name: string }[];
+  /**
+   * `campaignId -> name`, for the confirm card's blast-radius header. Same
+   * fetch-once-pass-down rule as `templateCampaigns` above: the card must NAME
+   * the campaign before the click, and the proposal blob carries only its id.
+   * Optional so the two review harnesses render unchanged.
+   */
+  campaignNames?: Readonly<Record<string, string>>;
   /**
    * Which of the three tiers this creator is on. Drives every difference
    * between the full Ripple agent and the limited one — and the limited one is
@@ -236,6 +244,7 @@ export function AskPanelFullPage({
   suggestions,
   templateCampaigns,
   templateNiches,
+  campaignNames,
   access,
   busy,
   canEscalate,
@@ -572,7 +581,7 @@ export function AskPanelFullPage({
                         className={
                           turn.role === "user"
                             ? "max-w-[80%] rounded-2xl rounded-br-sm bg-[var(--color-primary)] px-4 py-2.5 text-sm text-[var(--color-primary-foreground)]"
-                            : "w-full max-w-[95%] space-y-3"
+                            : "w-full min-w-0 max-w-[95%] space-y-3"
                         }
                       >
                         {turn.role === "user" ? (
@@ -585,6 +594,16 @@ export function AskPanelFullPage({
                               text={turn.text}
                               citations={turn.citations ?? []}
                             />
+                            {/* THE CONFIRM CARD — see AskPanel's twin of this
+                                block. Same component, same props, so the inline
+                                console and the takeover cannot disagree about
+                                what a confirmation looks like. */}
+                            {turn.proposalId && (
+                              <AskProposalCard
+                                proposalId={turn.proposalId}
+                                campaignNames={campaignNames}
+                              />
+                            )}
                             {turn.helpRouted &&
                               turn.sourceQuestion &&
                               canEscalate &&

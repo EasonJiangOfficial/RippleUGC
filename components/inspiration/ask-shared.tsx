@@ -66,6 +66,28 @@ export interface ChatTurn {
   helpRouted?: boolean;
   /** The user question that produced a `helpRouted` answer, for escalation. */
   sourceQuestion?: string;
+  /**
+   * The agent proposed planner rows for this answer, and this is the opaque id
+   * of the server-held proposal (lib/inspiration/ask-proposal.ts). Present ⇒
+   * `AskProposalCard` renders under the answer and the creator gets a confirm
+   * button; absent ⇒ nothing renders, which is every answer that proposed
+   * nothing.
+   *
+   * ⛳ IT IS PARSED OUT OF `text`, NOT DELIVERED BESIDE IT. `TrendAskQuery.answer`
+   * is the worker's only channel to this panel, so the worker appends
+   * `[[ripple-proposal:<uuid>]]` and `extractAskProposalMarker`
+   * (lib/inspiration/ask-intent.ts) splits it into `text` + this field. Whoever
+   * sets `text` MUST run it through that helper: it always strips the marker,
+   * so a surface that renders no card still shows clean prose instead of a raw
+   * token. Never hand-roll the regex.
+   *
+   * ⚠️ IT IS THE ID AND NOTHING ELSE. The rows themselves are never carried in
+   * a turn, because a client that holds the list is a client that can change
+   * it. The card fetches the list back through
+   * `GET /api/inspiration/ask/proposal/[id]`, which is the whole reason that
+   * read door exists.
+   */
+  proposalId?: string | null;
 }
 
 /** A single past ask as returned by GET /api/inspiration/ask. */

@@ -13,6 +13,7 @@ import {
   ChevronDown,
 } from "lucide-react";
 import { AskPanelFullPage } from "./AskPanelFullPage";
+import { AskProposalCard } from "./AskProposalCard";
 import type { AskCitation } from "@/lib/inspiration/ask";
 // Shared leaf — both this panel and AskPanelFullPage import from it instead
 // of from each other. See ./ask-shared.tsx for why (TDZ import cycle).
@@ -42,6 +43,10 @@ import {
   classifyRippleAgentRoute,
   type RippleAgentAccess,
 } from "@/lib/agent/ripple-agent-route";
+// Same rule, same module family: `ask-intent` is PURE (no Prisma, no network),
+// which is exactly why the proposal marker's helpers live there rather than in
+// `lib/inspiration/ask-proposal.ts`, which imports Redis.
+import { extractAskProposalMarker } from "@/lib/inspiration/ask-intent";
 
 
 
@@ -123,6 +128,13 @@ interface AskPollResponse {
    *  on any older API response shape. Always sanitized server-side, but
    *  re-sanitized here too since this crossed the wire as JSON. */
   citations?: AskCitation[];
+  /**
+   * ⛔ THERE IS NO `proposalId` FIELD, AND ADDING ONE WOULD BE THE WRONG FIX.
+   * `TrendAskQuery.answer` is the worker's ONLY channel to this panel, so a
+   * proposal id travels INSIDE `answer` as a trailing marker and is split off
+   * by `extractAskProposalMarker`. See its docblock in
+   * lib/inspiration/ask-intent.ts.
+   */
 }
 
 /** Shape of GET /api/inspiration/ask/[id] — the poll route, also used to
@@ -292,8 +304,12 @@ export function AskPanel({
   // cap/ordering rule). Fetched ONCE here and passed down to
   // AskPanelFullPage so both surfaces render the identical chip set instead
   // of each fetching (and each risking a different fallback moment).
+  // Carries `id` alongside `name` purely so AskProposalCard can NAME the
+  // campaign a proposal lands in — the confirm card must say which campaign
+  // before the click, the proposal blob carries only the id, and this list is
+  // already in memory. `buildAskSuggestions` ignores the extra field.
   const [suggestionCampaigns, setSuggestionCampaigns] = useState<
-    { name: string }[]
+    { id: string; name: string }[]
   >([]);
   const [suggestionNiches, setSuggestionNiches] = useState<{ name: string }[]>(
     [],
@@ -316,7 +332,7 @@ export function AskPanel({
         setSuggestionCampaigns(
           data
             .filter((c) => c.brand?.orgType !== COMMUNITY_ORG_TYPE)
-            .map((c) => ({ name: c.name })),
+            .map((c) => ({ id: c.id, name: c.name })),
         );
       } catch {
         // Leave suggestionCampaigns empty — general chips still show.
@@ -346,6 +362,18 @@ export function AskPanel({
         niches: suggestionNiches,
       }),
     [suggestionCampaigns, suggestionNiches],
+  );
+
+  /**
+   * `campaignId -> name`, for the confirm card's blast-radius header. Built
+   * from the list already fetched above rather than by a second request: the
+   * card is told which campaign, never asked to find out.
+   */
+  const campaignNames = useMemo(
+    () =>
+      Object.fromEntries(suggestionCampaigns.map((c) => [c.id, c.name])) as
+        Readonly<Record<string, string>>,
+    [suggestionCampaigns],
   );
 
   useEffect(() => {
@@ -495,13 +523,20 @@ export function AskPanel({
     setPendingCitations([]);
 
     const failed = item.status === "failed";
+    // The stored answer may end in the proposal marker (see
+    // `extractAskProposalMarker`). Splitting it HERE, at the read, is what makes
+    // re-opening a past thread restore its confirm card — and, just as
+    // important, what stops a raw `[[ripple-proposal:…]]` token from ever being
+    // painted if the card is not rendered for any reason.
+    const past = extractAskProposalMarker(item.answer);
     setTurns([
       { role: "user", text: item.question },
       {
         role: "assistant",
-        text: item.answer ?? "",
+        text: past.text,
         citations: [],
         failed,
+        proposalId: failed ? null : past.proposalId,
       },
     ]);
 
@@ -637,13 +672,25 @@ export function AskPanel({
       const citations = seedCitations.length > 0 ? seedCitations : persisted;
       const failed = result.status === "failed";
 
+      // ⛳ THE PROPOSAL ID ARRIVES INSIDE THE ANSWER TEXT, not beside it. The
+      // worker's only channel to this panel is the single `answer` column, so
+      // it appends `[[ripple-proposal:<uuid>]]` and this splits it back off.
+      // `extractAskProposalMarker` ALWAYS strips the marker, which is the
+      // property that matters most: a panel that decides not to render a card
+      // degrades to clean prose rather than painting a raw token at the user.
+      const answer = extractAskProposalMarker(result.answer);
+
       setTurns((prev) => [
         ...prev,
         {
           role: "assistant",
-          text: result!.answer ?? "",
+          text: answer.text,
           citations: failed ? [] : citations,
           failed,
+          // A FAILED ask never carries a confirm card: there is no answer, so
+          // there is nothing a proposal could have been grounded in. Same rule
+          // as the Sources rail two lines up.
+          proposalId: failed ? null : answer.proposalId,
         },
       ]);
 
@@ -1093,7 +1140,7 @@ export function AskPanel({
                       className={
                         turn.role === "user"
                           ? "max-w-[80%] rounded-2xl rounded-br-sm bg-[var(--color-primary)] px-4 py-2.5 text-sm text-[var(--color-primary-foreground)]"
-                          : "w-full max-w-[95%] space-y-3"
+                          : "w-full min-w-0 max-w-[95%] space-y-3"
                       }
                     >
                       {turn.role === "user" ? (
@@ -1106,6 +1153,16 @@ export function AskPanel({
                             text={turn.text}
                             citations={turn.citations ?? []}
                           />
+                          {/* THE CONFIRM CARD. Under the answer, not instead of
+                              it: the creator reads what the agent found, then
+                              agrees to the rows. It renders only when the agent
+                              actually proposed something. */}
+                          {turn.proposalId && (
+                            <AskProposalCard
+                              proposalId={turn.proposalId}
+                              campaignNames={campaignNames}
+                            />
+                          )}
                           {turn.helpRouted &&
                             turn.sourceQuestion &&
                             canResearch &&
@@ -1216,6 +1273,7 @@ export function AskPanel({
         suggestions={suggestions}
         templateCampaigns={suggestionCampaigns}
         templateNiches={suggestionNiches}
+        campaignNames={campaignNames}
         access={access}
         busy={busy}
         canEscalate={canResearch && !busy}

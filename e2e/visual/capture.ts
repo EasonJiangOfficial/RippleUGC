@@ -2398,6 +2398,23 @@ const SURFACES: Surface[] = [
     path: "/review/harness/creator-roadmap-home?state=material",
     settleMs: 600,
   },
+  // ═══ The agent's CONFIRM CARD, every state (owner, 2026-08-16) ══════════
+  // *"instead of the agent doing it automatically there's a button that pops
+  // up in the agent interface that confirms adding rows"*.
+  //
+  // ONE page, eight panels, because the states have to be judged AGAINST EACH
+  // OTHER: the requirement is that they are distinguishable at a glance, and a
+  // reviewer flipping between eight separate files cannot see that. `applied`
+  // appears twice on purpose (a fresh apply and a replay) since "already
+  // added" versus "added" is the one difference that is pure copy.
+  //
+  // The post-confirm states are driven by a REAL button press inside the
+  // harness, so `settleMs` covers the read fetch, the press, and the reply.
+  {
+    slug: "ask-proposal-card-states",
+    path: "/review/harness/ask-proposal-card",
+    settleMs: 1200,
+  },
 ];
 
 /**
