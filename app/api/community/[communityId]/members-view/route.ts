@@ -79,6 +79,7 @@ import type {
   MemberViewResponse,
 } from "@/lib/community/member-view/types";
 import {
+  isMemberBlockHidden,
   resolveHiddenMemberBlocks,
   type MemberBlockKey,
 } from "@/lib/org/member-blocks";
@@ -261,6 +262,10 @@ export async function GET(
         { status: 403 },
       );
     }
+  }
+
+  if (isMemberBlockHidden(community, "dashboard")) {
+    return NextResponse.json({ error: "dashboard_hidden" }, { status: 404 });
   }
 
   const communityName = community.brandName ?? community.name ?? "Community";

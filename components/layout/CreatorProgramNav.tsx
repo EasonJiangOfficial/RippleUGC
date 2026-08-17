@@ -82,6 +82,8 @@ interface CreatorProgram {
   todosAndWeeklyGoalsEnabled?: boolean;
   showMemberDashboardRoadmap?: boolean;
   showMemberDashboardTodos?: boolean;
+  dashboardEnabled?: boolean;
+  resourcesEnabled?: boolean;
   relation: ProgramRelation;
 }
 
@@ -110,6 +112,8 @@ function visibleTabsFor(program: CreatorProgram): ProgramTab[] {
       todosAndWeeklyGoalsEnabled: program.todosAndWeeklyGoalsEnabled,
       showMemberDashboardRoadmap: program.showMemberDashboardRoadmap,
       showMemberDashboardTodos: program.showMemberDashboardTodos,
+      dashboardEnabled: program.dashboardEnabled,
+      resourcesEnabled: program.resourcesEnabled,
     }),
   );
   return PROGRAM_TABS.filter((t) => ids.has(t.tab));

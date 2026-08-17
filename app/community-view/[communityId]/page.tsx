@@ -160,6 +160,14 @@ export default async function CommunityMemberViewPage({
     communityFields ?? {},
     "course",
   );
+  const dashboardEnabled = !isMemberBlockHidden(
+    communityFields ?? {},
+    "dashboard",
+  );
+  const resourcesEnabled = !isMemberBlockHidden(
+    communityFields ?? {},
+    "resources",
+  );
   // To-Dos + Weekly Goals MASTER toggle. Fail OPEN (`?? true`), matching
   // roadmapEnabled: the owner's directive is that these default ON, so a read
   // that returns nothing must never invent a hide. Dropping the two tabs here
@@ -183,6 +191,8 @@ export default async function CommunityMemberViewPage({
       todosAndWeeklyGoalsEnabled,
       showMemberDashboardRoadmap,
       showMemberDashboardTodos,
+      dashboardEnabled,
+      resourcesEnabled,
     });
     if (!visible.includes(requestedTab)) notFound();
   }
@@ -201,6 +211,8 @@ export default async function CommunityMemberViewPage({
           todosAndWeeklyGoalsEnabled={todosAndWeeklyGoalsEnabled}
           showMemberDashboardRoadmap={showMemberDashboardRoadmap}
           showMemberDashboardTodos={showMemberDashboardTodos}
+          dashboardEnabled={dashboardEnabled}
+          resourcesEnabled={resourcesEnabled}
         />
       </Suspense>
     </div>

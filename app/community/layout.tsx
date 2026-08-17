@@ -46,6 +46,11 @@ import {
   isStaffRoadmapPath,
   staffNavKeyFromPath,
 } from "@/lib/org/staff-nav-access";
+import {
+  staffNavHiddenForRole,
+  staffRoadmapHiddenForRole,
+  viewerStaffRoleFromMemberships,
+} from "@/lib/org/staff-role-visibility";
 
 export default function CommunityLayout({
   children,
@@ -83,7 +88,21 @@ export default function CommunityLayout({
         role: user?.role,
         isCoachingAccount: (session?.user as { isCoachingAccount?: boolean })
           ?.isCoachingAccount,
+        staffSeat: (
+          session?.user as {
+            teamMemberships?: { role: string; orgType?: string }[];
+          }
+        )?.teamMemberships?.find((row) => row.orgType === "COMMUNITY")?.role,
       };
+      const staffRole = viewerStaffRoleFromMemberships(
+        user?.role,
+        (
+          session?.user as {
+            teamMemberships?: { role: string; orgType?: string }[];
+          }
+        )?.teamMemberships ?? [],
+        "community",
+      );
       const onStaffRoute = pathname.startsWith("/community/team");
       if (onStaffRoute && !sessionSeesStaffNav(staffViewer)) {
         router.push("/dashboard");
@@ -102,11 +121,18 @@ export default function CommunityLayout({
             const hidden = Array.isArray(d.hiddenNavItems)
               ? d.hiddenNavItems
               : [];
-            if (staffKey && hidden.includes(staffKey)) {
+            if (staffKey && staffNavHiddenForRole(staffKey, hidden, staffRole)) {
               router.push("/community/dashboard");
               return;
             }
-            if (staffRoadmap && d.showMemberDashboardRoadmap === false) {
+            if (
+              staffRoadmap &&
+              staffRoadmapHiddenForRole(
+                hidden,
+                d.showMemberDashboardRoadmap,
+                staffRole,
+              )
+            ) {
               router.push("/community/dashboard");
             }
           })

@@ -105,7 +105,7 @@ const patchSchema = z.object({
   // hard guard against hiding dashboard/creators/settings lives in the
   // CLIENT-side filter (components/layout/Sidebar.tsx
   // filterOrgNavByFeatureFlags's HIDEABLE_NAV_KEYS allowlist), not here.
-  hiddenNavItems: z.array(z.string().max(50)).max(50).optional(),
+  hiddenNavItems: z.array(z.string().max(80)).max(200).optional(),
   // Community-wide analytics visibility for members (owner-only, gate below).
   // Like the member-dashboard toggles, this hides a surface without taking any
   // feature out of effect. See prisma/schema.prisma User.showMemberCommunityAnalytics.

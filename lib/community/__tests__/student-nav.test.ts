@@ -46,7 +46,7 @@ describe("student nav allowlist", () => {
     ).toEqual(["dashboard", "resources"]);
   });
 
-  it("Member dashboard flags hide Roadmap / To-Dos; creator Sidebar Items are not read", () => {
+  it("creator Dashboard and Resources flags hide those tabs; team flags do not", () => {
     expect(visibleStudentNavTabs({})).toEqual([
       "dashboard",
       "course",
@@ -62,7 +62,21 @@ describe("student nav allowlist", () => {
         showMemberDashboardTodos: false,
         opportunitiesEnabled: true,
       }),
-    ).toEqual(["dashboard", "course", "opportunities", "resources"]);
+    ).toEqual([
+      "dashboard",
+      "course",
+      "roadmap",
+      "opportunities",
+      "todos",
+      "weekly-goals",
+      "resources",
+    ]);
+    expect(
+      visibleStudentNavTabs({
+        dashboardEnabled: false,
+        resourcesEnabled: false,
+      }),
+    ).toEqual(["course", "roadmap", "opportunities", "todos", "weekly-goals"]);
   });
 
   it("is client-safe — the shared module imports nothing", () => {

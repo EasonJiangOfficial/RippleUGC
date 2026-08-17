@@ -69,6 +69,11 @@ import {
 } from "@/components/shadcn/tooltip";
 import { HIDEABLE_NAV_KEYS, STAFF_NAV_KEYS, sessionSeesStaffNav } from "@/lib/org/hideable-nav-items";
 import { staffNavHiddenForViewer } from "@/lib/org/staff-nav-access";
+import {
+  staffNavHiddenForRole,
+  staffRoadmapHiddenForRole,
+  viewerStaffRoleFromMemberships,
+} from "@/lib/org/staff-role-visibility";
 import { CreatorProgramNav } from "@/components/layout/CreatorProgramNav";
 
 type CreatorNavItem = {
@@ -213,8 +218,16 @@ const DEFAULT_ORG_FEATURE_FLAGS: OrgFeatureFlags = {
 function filterOrgNavByFeatureFlags(
   items: typeof brandNavigation,
   flags: OrgFeatureFlags,
-  viewer: { role: string; isCoachingAccount: boolean },
+  viewer: {
+    role: string;
+    isCoachingAccount: boolean;
+    staffSeat?: string | null;
+    staffRole?: ReturnType<typeof viewerStaffRoleFromMemberships>;
+  },
 ): typeof brandNavigation {
+  const staffRole =
+    viewer.staffRole ??
+    viewerStaffRoleFromMemberships(viewer.role, [], "community");
   return items.filter((item) => {
     const isRoadmap =
       item.href === "/brand/roadmap" || item.href === "/community/roadmap";
@@ -223,9 +236,11 @@ function filterOrgNavByFeatureFlags(
     }
     if (
       isRoadmap &&
-      flags.showMemberDashboardRoadmap === false &&
-      viewer.isCoachingAccount &&
-      viewer.role !== "BRAND"
+      staffRoadmapHiddenForRole(
+        flags.hiddenNavItems,
+        flags.showMemberDashboardRoadmap,
+        staffRole,
+      )
     ) {
       return false;
     }
@@ -239,6 +254,9 @@ function filterOrgNavByFeatureFlags(
       return false;
     }
     if (staffNavHiddenForViewer(item.key, flags.hiddenNavItems, viewer)) {
+      return false;
+    }
+    if (staffNavHiddenForRole(item.key, flags.hiddenNavItems, staffRole)) {
       return false;
     }
     if (
@@ -666,16 +684,36 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
   // `coachOnlyNav === brandNavigation` identity check above (which decides
   // showsBrandNav/showsCommunityNav) keeps working; filtering only happens
   // at the point of use in navSections below.
-  const orgNavViewer = { role: userRole, isCoachingAccount };
+  const brandStaffRole = viewerStaffRoleFromMemberships(
+    userRole,
+    teamMemberships,
+    "brand",
+  );
+  const communityStaffRole = viewerStaffRoleFromMemberships(
+    userRole,
+    teamMemberships,
+    "community",
+  );
+  const orgNavViewer = {
+    role: userRole,
+    isCoachingAccount,
+    staffSeat:
+      communityStaffRole === "owner" || brandStaffRole === "owner"
+        ? "OWNER"
+        : (teamMemberships[0]?.role ?? null),
+  };
   const filteredBrandNavigation = stripStaffNavForCreators(
-    filterOrgNavByFeatureFlags(brandNavigation, brandOrgFlags, orgNavViewer),
+    filterOrgNavByFeatureFlags(brandNavigation, brandOrgFlags, {
+      ...orgNavViewer,
+      staffRole: brandStaffRole,
+    }),
     sessionSeesStaffNav(orgNavViewer),
   );
   const filteredCommunityNavigation = stripStaffNavForCreators(
     filterOrgNavByFeatureFlags(
       communityNavigation,
       communityOrgFlags,
-      orgNavViewer,
+      { ...orgNavViewer, staffRole: communityStaffRole },
     ),
     sessionSeesStaffNav(orgNavViewer),
   );

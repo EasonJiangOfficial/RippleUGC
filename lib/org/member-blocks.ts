@@ -89,7 +89,9 @@ export type MemberBlockKey =
   | "content"
   | "leaderboard"
   | "ownStats"
-  | "course";
+  | "course"
+  | "dashboard"
+  | "resources";
 
 export interface MemberBlock {
   /** Stable key — persisted in `User.hiddenMemberBlocks`. Never renamed. */
@@ -114,6 +116,8 @@ export interface MemberBlock {
   coveredByAnalyticsMaster: boolean;
   /** Nest under this parent in Settings. Group-off hides every child. */
   parent?: "trends";
+  /** Navbar tab, not a dashboard card. */
+  placement?: "navbar";
   /**
    * Where the card actually renders. Leader-only cards never reach the
    * member payload (money stays off that surface). Missing = member view.
@@ -216,6 +220,25 @@ export const MEMBER_BLOCKS: readonly MemberBlock[] = [
       "The Course tab and its lessons. Off: the tab is gone and every member course route stops answering — your own course editor is unaffected.",
     kind: "master",
     coveredByAnalyticsMaster: false,
+    placement: "navbar",
+  },
+  {
+    key: "dashboard",
+    label: "Dashboard",
+    description:
+      "The Dashboard tab on the creator community sidebar. Off: the tab is gone and the page stops answering.",
+    kind: "master",
+    coveredByAnalyticsMaster: false,
+    placement: "navbar",
+  },
+  {
+    key: "resources",
+    label: "Resources",
+    description:
+      "The Resources tab on the creator community sidebar. Off: the tab is gone and the library page stops answering.",
+    kind: "master",
+    coveredByAnalyticsMaster: false,
+    placement: "navbar",
   },
 ];
 
@@ -240,7 +263,7 @@ export const ANALYTICS_MASTER_BLOCK_KEYS: ReadonlySet<MemberBlockKey> = new Set(
 
 /** Top-level toggles on the Creators tab (children nest under their parent). */
 export const TOP_LEVEL_MEMBER_BLOCKS: readonly MemberBlock[] = MEMBER_BLOCKS.filter(
-  (block) => !block.parent,
+  (block) => !block.parent && block.placement !== "navbar",
 );
 
 /** Per-card toggles nested under Trend charts. */

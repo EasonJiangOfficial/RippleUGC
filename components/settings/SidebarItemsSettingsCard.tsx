@@ -82,7 +82,7 @@ export function SidebarItemsSettingsCard({
   /**
    * Community Creators tab: list matches the live creator program sidebar
    * (Dashboard, Course, Roadmap, Opportunities, To-Dos, Weekly Goals,
-   * Resources). Dashboard and Resources stay always on.
+   * Resources). Every tab is changeable.
    */
   matchCreatorSidebar?: boolean;
 }) {
@@ -188,32 +188,29 @@ export function SidebarItemsSettingsCard({
             <h3 className="text-sm font-semibold text-themed">Navbar items</h3>
             <p className="mt-0.5 text-xs text-themed-dim">
               {matchCreatorSidebar
-                ? "These are the tabs on the creator community sidebar. Dashboard and Resources stay on. Team, Editors, and VAs are on the Team members tab."
+                ? "These are the tabs on the creator community sidebar. Off hides the tab and the page. Team, Editors, and VAs are on the Team members tab."
                 : embedded
-                  ? "Sidebar tabs only. Dashboard and Creators stay on. Team, Editors, and VAs are on the Team members tab."
-                  : "Choose which nav items appear in your creator sidebar. Dashboard and Creators always stay visible. Team, Editors, and VAs are on the Team members tab."}
+                  ? "Sidebar tabs only. Team, Editors, and VAs are on the Team members tab."
+                  : "Choose which nav items appear in your creator sidebar. Team, Editors, and VAs are on the Team members tab."}
             </p>
           </div>
           <div
             data-testid="settings-toggle-grid"
             className="grid grid-cols-1 gap-2 sm:grid-cols-2"
           >
-        {matchCreatorSidebar && (
-          <Toggle
-            checked
-            onChange={() => undefined}
-            disabled
-            tone="blue"
-            size="sm"
-            className={toggleCell}
-            testId="creator-sidebar-dashboard-toggle"
-            label="Dashboard"
-            description="Always on. Creators keep a home in this community."
-          />
-        )}
-
         {matchCreatorSidebar ? (
           <>
+            <Toggle
+              checked={!hiddenBlocks.has("dashboard")}
+              onChange={(next) => setBlockVisible("dashboard", next)}
+              disabled={disabled}
+              tone="blue"
+              size="sm"
+              className={toggleCell}
+              testId="creator-sidebar-dashboard-toggle"
+              label="Dashboard"
+              description="Off hides Dashboard for creators and the page stops answering."
+            />
             <Toggle
               checked={!hiddenBlocks.has("course")}
               onChange={(next) => setBlockVisible("course", next)}
@@ -270,15 +267,15 @@ export function SidebarItemsSettingsCard({
               description="Off hides To-Dos and Weekly Goals for creators and stops reminder emails. They share one switch."
             />
             <Toggle
-              checked
-              onChange={() => undefined}
-              disabled
+              checked={!hiddenBlocks.has("resources")}
+              onChange={(next) => setBlockVisible("resources", next)}
+              disabled={disabled}
               tone="blue"
               size="sm"
               className={toggleCell}
               testId="creator-sidebar-resources-toggle"
               label="Resources"
-              description="Always on. Creators can open community resources."
+              description="Off hides Resources for creators and the library page stops answering."
             />
           </>
         ) : (

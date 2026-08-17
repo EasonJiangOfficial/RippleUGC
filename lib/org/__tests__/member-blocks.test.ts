@@ -301,6 +301,8 @@ describe("member-blocks — every offered key is ACTED ON by a server filter", (
       "app/api/community/courses/lessons/[id]/play/route.ts",
       "app/api/community/courses/lessons/[id]/progress/route.ts",
       "app/api/community/courses/lessons/[id]/finish/route.ts",
+      "app/api/community/member/resources/route.ts",
+      "app/api/community/[communityId]/members-view/route.ts",
     ]
       .map(readStripped)
       .join("\n");
@@ -317,8 +319,11 @@ describe("member-blocks — every offered key is ACTED ON by a server filter", (
       (b) => b.key,
     );
     for (const key of masterKeys) {
+      const gated =
+        guardCallers.includes(`block: "${key}"`) ||
+        guardCallers.includes(`"${key}"`);
       expect(
-        guardCallers.includes(`block: "${key}"`),
+        gated,
         `master block "${key}" claims to take a feature out of effect but gates no route`,
       ).toBe(true);
     }

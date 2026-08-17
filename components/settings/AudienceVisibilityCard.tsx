@@ -43,8 +43,9 @@ export function AudienceVisibilityCard({
         data-testid="audience-visibility-note"
         className="mb-3 text-xs text-themed-dim"
       >
-        Creators is the community sidebar those people see. Team members is
-        their own view. Each tab hides for that audience only.
+        Creators is the community sidebar those people see. Team members
+        lets you pick Managers, Editors, or VAs. Owner always sees
+        everything.
       </p>
 
       <div

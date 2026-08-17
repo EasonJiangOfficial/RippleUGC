@@ -94,8 +94,8 @@ export const COMMUNITY_HIDEABLE_NAV_ITEMS: HideableNavItem[] = [
 /**
  * Community Creators tab does not use this hideable list. The live
  * creator sidebar tabs are explicit toggles on SidebarItemsSettingsCard
- * (kill keys + Course member block). Dashboard and Resources stay always
- * on. Dashboard *cards* are member blocks, not this list.
+ * (kill keys + Course/Dashboard/Resources member blocks). Dashboard
+ * *cards* are member blocks, not this list.
  */
 export const COMMUNITY_CREATOR_HIDEABLE_NAV_ITEMS: HideableNavItem[] = [];
 

@@ -124,6 +124,8 @@ describe("Creators navbar matches the creator sidebar", () => {
     fireEvent.click(screen.getByTestId("creator-sidebar-todos-toggle"));
     fireEvent.click(screen.getByTestId("creator-sidebar-opportunities-toggle"));
     fireEvent.click(screen.getByTestId("creator-sidebar-course-toggle"));
+    fireEvent.click(screen.getByTestId("creator-sidebar-dashboard-toggle"));
+    fireEvent.click(screen.getByTestId("creator-sidebar-resources-toggle"));
     fireEvent.click(screen.getByTestId("audience-creators-save"));
     await waitFor(() => expect(patchBodies.length).toBe(1));
     expect(patchBodies[0]).toMatchObject({
@@ -131,7 +133,9 @@ describe("Creators navbar matches the creator sidebar", () => {
       todosAndWeeklyGoalsEnabled: false,
       opportunitiesEnabled: false,
     });
-    expect(patchBodies[0].hiddenMemberBlocks).toEqual(["course"]);
+    expect(patchBodies[0].hiddenMemberBlocks).toEqual(
+      expect.arrayContaining(["course", "dashboard", "resources"]),
+    );
     expect(patchBodies[0]).not.toHaveProperty("alertsEnabled");
     expect(patchBodies[0]).not.toHaveProperty("showMemberDashboardRoadmap");
     expect(patchBodies[0]).not.toHaveProperty("showMemberDashboardTodos");
@@ -147,22 +151,26 @@ describe("Creators navbar matches the creator sidebar", () => {
     );
     fireEvent.click(screen.getByTestId("audience-tab-members"));
     await waitFor(() =>
-      expect(screen.getByTestId("show-member-dashboard-roadmap-toggle")).toBeTruthy(),
+      expect(screen.getByTestId("staff-manager-nav-roadmap-toggle")).toBeTruthy(),
     );
-    expect(screen.getByTestId("show-member-dashboard-todos-toggle")).toBeTruthy();
-    expect(screen.getByTestId("show-member-community-analytics-toggle")).toBeTruthy();
+    expect(screen.getByTestId("staff-role-tab-manager")).toBeTruthy();
+    expect(screen.getByTestId("staff-manager-nav-roadmap-toggle")).toBeTruthy();
     expect(screen.queryByTestId("creator-sidebar-roadmap-toggle")).toBeNull();
     expect(screen.queryByTestId("alerts-enabled-toggle")).toBeNull();
+    fireEvent.click(screen.getByTestId("staff-role-tab-va"));
+    fireEvent.click(screen.getByTestId("staff-va-nav-roadmap-toggle"));
     fireEvent.click(screen.getByTestId("audience-members-save"));
     await waitFor(() => expect(patchBodies.length).toBe(1));
-    expect(patchBodies[0]).toMatchObject({
-      showMemberDashboardRoadmap: true,
-      showMemberDashboardTodos: true,
-      showMemberCommunityAnalytics: true,
-    });
+    expect(patchBodies[0].hiddenNavItems).toEqual(
+      expect.arrayContaining(["staff:va:roadmap"]),
+    );
+    expect(patchBodies[0].hiddenNavItems).not.toEqual(
+      expect.arrayContaining(["staff:manager:roadmap"]),
+    );
     expect(patchBodies[0]).not.toHaveProperty("roadmapEnabled");
     expect(patchBodies[0]).not.toHaveProperty("todosAndWeeklyGoalsEnabled");
     expect(patchBodies[0]).not.toHaveProperty("opportunitiesEnabled");
+    expect(patchBodies[0]).not.toHaveProperty("showMemberDashboardRoadmap");
   });
 });
 
@@ -176,13 +184,22 @@ describe("creator navbar off still stops Features-gated jobs", () => {
     ).not.toContain("roadmap");
   });
 
-  it("showMemberDashboardRoadmap false still hides Roadmap for team view", () => {
+  it("team Roadmap flag does not hide creator Roadmap", () => {
     expect(
       visibleStudentNavTabs({
         roadmapEnabled: true,
         showMemberDashboardRoadmap: false,
       }),
-    ).not.toContain("roadmap");
+    ).toContain("roadmap");
+  });
+
+  it("creator Dashboard and Resources off hide those tabs", () => {
+    expect(
+      visibleStudentNavTabs({
+        dashboardEnabled: false,
+        resourcesEnabled: false,
+      }),
+    ).toEqual(["course", "roadmap", "opportunities", "todos", "weekly-goals"]);
   });
 
   it("todosAndWeeklyGoalsEnabled false hides both tabs even when team visibility is on", () => {
