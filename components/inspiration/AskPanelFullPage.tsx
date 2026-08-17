@@ -4,11 +4,12 @@ import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { createPortal } from "react-dom";
 import { motion, AnimatePresence } from "framer-motion";
-import { Sparkles, Send, Plus, Menu, X, Trash2 } from "lucide-react";
+import { Send, Plus, Menu, X, Trash2, MessageSquarePlus } from "lucide-react";
 // Shared leaf, NOT "./AskPanel" — importing the panel back from here is what
 // created the TDZ import cycle. See ./ask-shared.tsx.
 import {
   AnswerWithCitations,
+  AskEscalateButton,
   AskFailureNotice,
   AskSuggestionChip,
   AskWaitingBubble,
@@ -17,6 +18,10 @@ import {
   type ChatTurn,
   type HistoryItem,
 } from "./ask-shared";
+import { RippleMark } from "@/components/agent/RippleMark";
+import { AgentTemplatePicker } from "@/components/agent/AgentTemplatePicker";
+import { PlanRefusalNotice } from "@/components/plan/PlanRefusalNotice";
+import type { RippleAgentAccess } from "@/lib/agent/ripple-agent-route";
 import type { AskCitation } from "@/lib/inspiration/ask";
 
 export interface AskPanelFullPageProps {
@@ -39,9 +44,40 @@ export interface AskPanelFullPageProps {
    *  Both surfaces render the identical list, not independently-fetched
    *  copies. */
   suggestions: string[];
+  /**
+   * The creator's REAL campaign and niche names, fetched once by AskPanel for
+   * the suggestion chips and reused here for the template picker's scope dial.
+   * Passed down rather than re-fetched, for the same reason the chips are:
+   * one fetcher, one fallback moment, no chance of the two rows disagreeing.
+   */
+  templateCampaigns: readonly { name: string }[];
+  templateNiches: readonly { name: string }[];
+  /**
+   * Which of the three tiers this creator is on. Drives every difference
+   * between the full Ripple agent and the limited one — and the limited one is
+   * GREYED WITH A REASON, never hidden.
+   */
+  access: RippleAgentAccess;
+  /**
+   * A call is in flight down EITHER path. Distinct from `loading`, which is
+   * the research wait specifically (it drives the multi-minute wait bubble and
+   * its clock). A one-second help stream must hold the send button without
+   * claiming "deep research can take several minutes".
+   */
+  busy: boolean;
+  /** False while a call is in flight, or when the viewer has no research tier. */
+  canEscalate: boolean;
+  /** Re-runs a help-routed question down the research path. */
+  onEscalate: (question: string) => void;
   onInputChange: (value: string) => void;
   onSubmit: (question: string) => void;
   onNewChat: () => void;
+  /**
+   * Opens the feedback form. Optional: the inspiration page has no feedback
+   * surface of its own, the global widget does. Absent means no entry point is
+   * rendered rather than a dead button.
+   */
+  onOpenFeedback?: () => void;
   historyItems: HistoryItem[];
   historyLoading: boolean;
   historyError: string | null;
@@ -53,12 +89,130 @@ export interface AskPanelFullPageProps {
 }
 
 /**
- * Full-page chat takeover for the research agent — triggered by focusing the
- * inline console's composer (see AskPanel.expandToFullPage). ChatGPT/Claude
- * style: a left sidebar of past threads, a centered conversation column, and
- * a composer docked to the bottom. Reuses AnswerWithCitations verbatim from
- * AskPanel so the grounded answer + Sources carousel render identically to
- * the inline console — this file owns layout only, never the citation logic.
+ * ═══ THE TIER PLATE ════════════════════════════════════════════════════════
+ * The one place the three access levels are named to the user. Deliberately in
+ * the same register as `PlanRefusalNotice` (a 7px SQUARE dot plus a micro mono
+ * caps label, never a filled pill) so the agent does not invent a fourth
+ * status vocabulary — see that component's docblock.
+ *
+ * NEVER COLOUR ALONE: the hue changes AND the word next to it changes, so the
+ * difference between the full agent and the limited one survives greyscale, a
+ * screen reader, and a colour-blind creator.
+ *
+ * It is non-interactive on purpose. `uppercase` on an interactive control is
+ * banned by `__tests__/design/typography-hierarchy.test.ts`, and correctly so.
+ */
+function RippleAgentTierMark({ access }: { access: RippleAgentAccess }) {
+  const full = access === "full";
+  const label =
+    access === "full"
+      ? "Ripple agent"
+      : access === "limited"
+        ? "Ripple agent, limited"
+        : "Help agent";
+  const hue = full ? "var(--color-primary)" : "var(--color-warning)";
+  return (
+    <span
+      data-testid="ripple-agent-tier"
+      className="inline-flex items-center gap-1.5 font-mono text-micro uppercase"
+      style={{ color: hue }}
+    >
+      <span
+        aria-hidden="true"
+        className="h-[7px] w-[7px] shrink-0"
+        style={{ backgroundColor: hue }}
+      />
+      {label}
+    </span>
+  );
+}
+
+/**
+ * What this agent can do, in three lines, in the empty state.
+ *
+ * The pills are the main answer to "the user should know what the agent is
+ * capable of" (owner). This is the quiet second answer, and it exists because
+ * the two PATHS are otherwise invisible: a creator has no way to guess that
+ * "how do I connect TikTok?" comes back in a second while "what is working in
+ * my niche?" takes minutes, and that difference is the whole architecture.
+ *
+ * The third line changes by tier rather than disappearing, so a LITE creator
+ * reads what the fuller agent adds instead of never learning it exists.
+ */
+function RippleAgentCapabilities({ access }: { access: RippleAgentAccess }) {
+  const lines =
+    access === "full"
+      ? [
+          "How Ripple works, answered right away.",
+          "What is working in your niches, with real cited videos and their scripts.",
+          "Batch requests, like finding this week's viral videos for a campaign.",
+        ]
+      : access === "limited"
+        ? [
+            "How Ripple works, answered right away.",
+            "What is working in your niches, with real cited videos.",
+            "Video scripts and batch requests are on Pro and Max.",
+          ]
+        : [
+            "How Ripple works, answered right away.",
+            "Setup, billing, scheduling, and troubleshooting.",
+            "Niche research with cited videos starts on Lite.",
+          ];
+  return (
+    <ul className="mt-4 space-y-1.5 text-left text-xs leading-relaxed text-themed-muted">
+      {lines.map((line) => (
+        <li key={line} className="flex items-start gap-2">
+          <span
+            aria-hidden="true"
+            className="mt-[6px] h-[5px] w-[5px] shrink-0 bg-[color-mix(in_srgb,var(--color-primary)_55%,transparent)]"
+          />
+          <span>{line}</span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/**
+ * The way out of a tier limit. `null` for the full agent — a creator who is
+ * not being refused anything must not be sold to.
+ */
+function RippleAgentUpgradeNotice({ access }: { access: RippleAgentAccess }) {
+  if (access === "full") return null;
+  if (access === "limited") {
+    return (
+      <PlanRefusalNotice
+        testId="ripple-agent-upgrade"
+        label="Pro feature"
+        title="The full Ripple agent is on Pro and Max"
+        detail="Your plan researches the inspiration library and cites what it finds, with a shorter result list. Pro and Max add video scripts and let the agent act on what it finds."
+        action={{ href: "/pricing", label: "Upgrade to Pro" }}
+        className="mb-3"
+      />
+    );
+  }
+  return (
+    <PlanRefusalNotice
+      testId="ripple-agent-upgrade"
+      label="Plan required"
+      title="Trend research is part of every paid plan"
+      detail="Asking how Ripple works is free on any plan. Researching your niches, with cited videos, starts on Lite."
+      action={{ href: "/pricing", label: "See plans" }}
+      className="mb-3"
+    />
+  );
+}
+
+/**
+ * Full-page chat takeover for the RIPPLE AGENT — one bot to the user, two
+ * paths underneath (see lib/agent/ripple-agent-route.ts). Triggered by the
+ * global Ripple-mark trigger (components/help/HelpWidget.tsx) or by focusing
+ * the inline console's composer on the inspiration page (see
+ * AskPanel.expandToFullPage). ChatGPT/Claude style: a left sidebar of past
+ * threads, a centered conversation column, and a composer docked to the
+ * bottom. Reuses AnswerWithCitations verbatim from AskPanel so the grounded
+ * answer + Sources carousel render identically to the inline console — this
+ * file owns layout only, never the citation logic.
  *
  * Portaled to document.body — AppLayout's `<main className="relative z-10">`
  * (and WorkspaceSidebar's `relative z-20`) create stacking contexts that
@@ -80,9 +234,16 @@ export function AskPanelFullPage({
   pendingCitations,
   input,
   suggestions,
+  templateCampaigns,
+  templateNiches,
+  access,
+  busy,
+  canEscalate,
+  onEscalate,
   onInputChange,
   onSubmit,
   onNewChat,
+  onOpenFeedback,
   historyItems,
   historyLoading,
   historyError,
@@ -150,7 +311,7 @@ export function AskPanelFullPage({
         <motion.div
           role="dialog"
           aria-modal="true"
-          aria-label="Research agent, full page chat"
+          aria-label="Ripple agent, full page chat"
           initial={{ opacity: 0, scale: 0.98 }}
           animate={{ opacity: 1, scale: 1 }}
           exit={{ opacity: 0, scale: 0.98 }}
@@ -174,11 +335,8 @@ export function AskPanelFullPage({
           >
             <div className="flex items-center justify-between border-b border-themed px-4 py-3.5">
               <span className="flex items-center gap-2 text-sm font-semibold text-themed">
-                <Sparkles
-                  className="h-4 w-4 text-[var(--color-primary)]"
-                  aria-hidden
-                />
-                Research agent
+                <RippleMark className="h-4 w-4" />
+                Ripple agent
               </span>
               <button
                 type="button"
@@ -205,18 +363,31 @@ export function AskPanelFullPage({
             </div>
 
             <div className="flex-1 overflow-y-auto px-2 pb-3">
-              {historyLoading && historyItems.length === 0 && (
+              {/* A help-only account has no research history to list, and
+                  AskPanel never fetches it for them (the route would 403).
+                  Saying so beats an empty "No past questions yet" that reads
+                  like data loss. */}
+              {access === "help" && (
+                <p className="px-2 py-6 text-center text-xs leading-relaxed text-themed-dim">
+                  Research threads are saved here on paid plans.
+                </p>
+              )}
+
+              {access !== "help" && historyLoading && historyItems.length === 0 && (
                 <div className="flex items-center justify-center gap-2 py-6 text-sm text-themed-muted">
                   <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={16} />
                   Loading…
                 </div>
               )}
 
-              {!historyLoading && historyItems.length === 0 && !historyError && (
-                <p className="px-2 py-6 text-center text-xs text-themed-dim">
-                  No past questions yet.
-                </p>
-              )}
+              {access !== "help" &&
+                !historyLoading &&
+                historyItems.length === 0 &&
+                !historyError && (
+                  <p className="px-2 py-6 text-center text-xs text-themed-dim">
+                    No past questions yet.
+                  </p>
+                )}
 
               {historyError && (
                 <p className="px-2 py-4 text-center text-xs text-[var(--color-danger)]">
@@ -284,6 +455,27 @@ export function AskPanelFullPage({
                 </button>
               )}
             </div>
+
+            {/* ⚠️ THE FEEDBACK DOOR. components/help/FeedbackForm.tsx used to be
+                reachable ONLY from the old help popover's second tab, which this
+                takeover replaces. Removing that popover without re-homing this
+                button would have made bug reporting unreachable from the entire
+                product with no error, no failing test and no grep hit. The
+                owner's chosen home is the support page; this keeps a door here
+                too, because the moment someone wants to report something is the
+                moment they are already talking to the agent. */}
+            {onOpenFeedback && (
+              <div className="border-t border-themed p-3">
+                <button
+                  type="button"
+                  onClick={onOpenFeedback}
+                  className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-xs font-medium text-themed-muted transition-colors hover:bg-themed-hover hover:text-themed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color-mix(in_srgb,var(--color-primary)_60%,transparent)]"
+                >
+                  <MessageSquarePlus className="h-4 w-4" />
+                  Send feedback
+                </button>
+              </div>
+            )}
           </aside>
 
           {/* Main column */}
@@ -298,14 +490,15 @@ export function AskPanelFullPage({
               >
                 <Menu className="h-4 w-4" />
               </button>
-              <span className="hidden text-xs font-semibold uppercase tracking-wider text-themed-dim lg:block">
-                Ask the research agent
-              </span>
+              {/* The tier plate. Present on EVERY screen width, unlike the old
+                  desktop-only title: which agent you are talking to is the one
+                  thing a 390px viewport still has to say. */}
+              <RippleAgentTierMark access={access} />
               <button
                 type="button"
                 onClick={onClose}
                 className="inline-flex items-center gap-1.5 rounded-lg border border-themed px-2.5 py-1.5 text-xs font-medium text-themed-muted transition-colors hover:bg-themed-hover hover:text-themed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color-mix(in_srgb,var(--color-primary)_60%,transparent)]"
-                aria-label="Collapse research agent"
+                aria-label="Close the Ripple agent"
               >
                 <X className="h-3.5 w-3.5" />
                 Collapse
@@ -315,22 +508,38 @@ export function AskPanelFullPage({
             {/* Thread */}
             <div ref={scrollRef} className="flex-1 overflow-y-auto">
               {!hasConversation ? (
-                <div className="flex h-full flex-col items-center justify-center px-4 text-center">
-                  <span className="mb-4 flex h-12 w-12 items-center justify-center rounded-2xl bg-[color-mix(in_srgb,var(--color-primary)_10%,transparent)]">
-                    <Sparkles className="h-6 w-6 text-[var(--color-primary)]" />
-                  </span>
+                // THE EMPTY STATE IS THE REAL ESTATE. This is the one moment a
+                // creator will read what the agent does, so it carries the
+                // capability lines and the template picker rather than a
+                // decorative icon over one sentence. It collapses on its own
+                // once a conversation starts: `hasConversation` flips and the
+                // whole block is replaced by the thread.
+                <div className="mx-auto flex w-full max-w-2xl flex-col items-center px-4 py-8 text-center">
+                  <RippleMark className="mb-3 h-10 w-10" />
                   <h2 className="text-xl font-semibold text-themed">
                     Ask the{" "}
                     <span className="font-display italic font-normal text-[1.08em]">
-                      research
+                      Ripple
                     </span>{" "}
                     agent
                   </h2>
                   <p className="mt-1.5 max-w-md text-sm text-themed-muted">
-                    Every answer is grounded in real trending videos,
-                    creators, and formats from your niches, with sources you
-                    can open.
+                    One agent for how Ripple works and for what is working out
+                    there. Product questions come back straight away; research
+                    goes and reads your niches first.
                   </p>
+                  <RippleAgentCapabilities access={access} />
+                  <div className="mt-5 w-full">
+                    <AgentTemplatePicker
+                      access={access}
+                      campaigns={templateCampaigns}
+                      niches={templateNiches}
+                      onUseTemplate={(sentence) => {
+                        onInputChange(sentence);
+                        composerRef.current?.focus();
+                      }}
+                    />
+                  </div>
                 </div>
               ) : (
                 <div className="mx-auto w-full max-w-3xl space-y-5 px-4 py-8">
@@ -355,10 +564,20 @@ export function AskPanelFullPage({
                         ) : turn.failed ? (
                           <AskFailureNotice text={turn.text} />
                         ) : (
-                          <AnswerWithCitations
-                            text={turn.text}
-                            citations={turn.citations ?? []}
-                          />
+                          <>
+                            <AnswerWithCitations
+                              text={turn.text}
+                              citations={turn.citations ?? []}
+                            />
+                            {turn.helpRouted &&
+                              turn.sourceQuestion &&
+                              canEscalate &&
+                              turn.text.length > 0 && (
+                                <AskEscalateButton
+                                  onEscalate={() => onEscalate(turn.sourceQuestion!)}
+                                />
+                              )}
+                          </>
                         )}
                       </div>
                     </div>
@@ -377,6 +596,12 @@ export function AskPanelFullPage({
             {/* Docked composer */}
             <div className="shrink-0 border-t border-themed px-4 py-4">
               <div className="mx-auto w-full max-w-3xl">
+                {/* The way out of a tier limit, docked with the composer so it
+                    is in the same viewport as every greyed command above. Not
+                    rendered for the full agent: a creator who is not being
+                    refused anything must not be sold to. */}
+                <RippleAgentUpgradeNotice access={access} />
+
                 {!hasConversation && (
                   <div className="mb-3 flex flex-wrap justify-center gap-2">
                     {suggestions.map((s) => (
@@ -402,7 +627,15 @@ export function AskPanelFullPage({
                     value={input}
                     onChange={(e) => onInputChange(e.target.value)}
                     onKeyDown={handleComposerKeyDown}
-                    placeholder="Ask about hooks, formats, creators, or paste a TikTok or Instagram link for its script… (Shift+Enter for a new line)"
+                    // The paste-a-link clause is dropped below the full agent:
+                    // that path genuinely does not run there (the ask route
+                    // drops the links), so offering it would be the composer
+                    // promising something the server will not do.
+                    placeholder={
+                      access === "full"
+                        ? "Ask about hooks, formats, creators, or paste a TikTok or Instagram link for its script… (Shift+Enter for a new line)"
+                        : "Ask about hooks, formats, creators, or how Ripple works… (Shift+Enter for a new line)"
+                    }
                     // Deliberately NOT disabled during a wait — see AskPanel's
                     // composer for why. The send button still holds.
                     style={{ fieldSizing: "content" as never, maxHeight: 200 }}
@@ -410,11 +643,11 @@ export function AskPanelFullPage({
                   />
                   <button
                     type="submit"
-                    disabled={loading || !input.trim()}
+                    disabled={busy || !input.trim()}
                     className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[var(--color-primary)] text-[var(--color-primary-foreground)] transition-all hover:opacity-90 active:scale-95 disabled:cursor-not-allowed disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color-mix(in_srgb,var(--color-primary)_60%,transparent)]"
                     aria-label="Send question"
                   >
-                    {loading ? (
+                    {busy ? (
                       <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={16} />
                     ) : (
                       <Send className="h-4 w-4" />

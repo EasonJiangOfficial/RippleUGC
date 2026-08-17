@@ -155,7 +155,7 @@ describe("AskPanel — full-page chat mode", () => {
     const dialog = await screen.findByRole("dialog", { name: /full page chat/i });
 
     await user.click(
-      within(dialog).getByRole("button", { name: "Collapse research agent" }),
+      within(dialog).getByRole("button", { name: "Close the Ripple agent" }),
     );
 
     await waitFor(() =>
@@ -276,7 +276,7 @@ describe("AskPanel — full-page chat mode", () => {
     ).not.toBeInTheDocument();
     // Back to the empty-thread hero copy.
     expect(
-      within(dialog).getByRole("heading", { name: /Ask the\s*research\s*agent/ }),
+      within(dialog).getByRole("heading", { name: /Ask the\s*Ripple\s*agent/ }),
     ).toBeInTheDocument();
   });
 
@@ -313,12 +313,19 @@ describe("AskPanel — full-page chat mode", () => {
       /Ask about hooks, formats, creators/,
     ) as HTMLTextAreaElement;
 
-    await user.type(overlayComposer, "line one");
+    // "trending" is load-bearing, not decoration: every submission now goes
+    // through `classifyRippleAgentRoute`, and a sentence naming no corpus
+    // entity routes to the FAST help path by design. This test's subject is
+    // composer wiring (Shift+Enter composes, Enter submits), so the text has
+    // to be a RESEARCH question for the POST it asserts to be the one that
+    // fires. See lib/agent/__tests__/ripple-agent-route.test.ts for the
+    // routing rules themselves.
+    await user.type(overlayComposer, "trending line one");
     await user.keyboard("{Shift>}{enter}{/Shift}");
     await user.type(overlayComposer, "line two");
 
     // Shift+Enter inserted a newline — no submit fired yet.
-    expect(overlayComposer.value).toBe("line one\nline two");
+    expect(overlayComposer.value).toBe("trending line one\nline two");
     expect(fetchMock).not.toHaveBeenCalledWith(
       "/api/inspiration/ask",
       expect.objectContaining({ method: "POST" }),
@@ -350,7 +357,7 @@ describe("AskPanel — full-page chat mode", () => {
     const askBody = JSON.parse(
       String((askPost[1] as RequestInit).body),
     ) as { question: string; tzOffsetMinutes: number };
-    expect(askBody.question).toBe("line one\nline two");
+    expect(askBody.question).toBe("trending line one\nline two");
     expect(typeof askBody.tzOffsetMinutes).toBe("number");
     expect(Number.isFinite(askBody.tzOffsetMinutes)).toBe(true);
 

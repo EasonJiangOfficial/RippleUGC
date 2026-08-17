@@ -49,6 +49,15 @@ import { z } from "zod";
 // never diverge, or a PRO user gets a live button that 403s. FREE and LITE are
 // still refused by PRO_TIER_PLANS.
 import { requireSoftwareFeatureUser } from "@/lib/plan";
+import {
+  EFFECTIVE_PLAN_SELECT,
+  isProTierFeatureEligible,
+  type EffectivePlanUser,
+} from "@/lib/plan-entitlement";
+import {
+  capAskContext,
+  LIMITED_ASK_CITATION_CAP,
+} from "@/lib/agent/ripple-agent-route";
 import { prisma } from "@/lib/prisma";
 import { checkRateLimit } from "@/lib/rate-limit";
 import { inspirationAskQueue } from "@/lib/queue";
@@ -250,6 +259,29 @@ export async function POST(req: NextRequest) {
     );
   }
 
+  // ═══ LITE CAN LOOK. PRO/MAX CAN ACT. ═══════════════════════════════════════
+  // Admission above is `requireSoftwareFeatureUser`, which admits LITE and is
+  // NOT widened here — the owner's rule is that LITE keeps the inspiration
+  // library and a LIMITED agent, not that it loses the agent. What LITE does
+  // not get is DEPTH: a lower citation cap and no script/transcript retrieval.
+  //
+  // The predicate is `isProTierFeatureEligible` (lib/plan-entitlement.ts), the
+  // same one `GET /api/user/plan` reports to the client as
+  // `proFeaturesAvailable` — so the panel's greyed state and this route's
+  // behaviour can never disagree. It also excludes a TRIAL-FUNDED account, on
+  // purpose: `effectivePlan` resolves an active trial to MAX, and the trial's
+  // entitlement is auto-posting / auto-warmup / auto-editing over five videos,
+  // not the research agent (owner, 2026-08-14). A trial is refused at
+  // admission anyway (requirePlanAccess denies trial-funded), so this is
+  // belt-and-braces rather than the live path.
+  const entitlement = await prisma.user.findUnique({
+    where: { id: userId! },
+    select: EFFECTIVE_PLAN_SELECT,
+  });
+  const fullAgent = entitlement
+    ? isProTierFeatureEligible(entitlement as EffectivePlanUser)
+    : false;
+
   try {
     // 1. Resolve campaign + niche scope, then retrieve grounding context.
     //    Retrieval is popular-creator-gated in SQL regardless; the campaign and
@@ -276,7 +308,7 @@ export async function POST(req: NextRequest) {
       now: new Date(),
       tzOffsetMinutes: parsed.data.tzOffsetMinutes,
     });
-    const context = await retrieveAskContext(parsed.data.question, {
+    const retrieved = await retrieveAskContext(parsed.data.question, {
       nicheId: parsed.data.nicheId,
       campaignIds: campaign?.ids,
       campaignName: campaign?.name ?? null,
@@ -289,12 +321,29 @@ export async function POST(req: NextRequest) {
       consumedTokens: campaign?.nameTokens,
     });
 
+    // LOWER RESULT CAP for a LIMITED (paying LITE) account — a genuine prefix
+    // of the same ranked set, so the [n] markers still resolve. See
+    // `capAskContext`.
+    const context = fullAgent
+      ? retrieved
+      : capAskContext(retrieved, LIMITED_ASK_CITATION_CAP);
+
     // 1b. Detect pasted video links — pure text scan, no I/O, safe on
     //     Vercel. Actual fetch + transcription happens on the worker (needs
     //     yt-dlp — see lib/inspiration/ask-links.ts). A question can be
     //     answerable from a pasted link ALONE, with zero corpus hits, so
     //     this feeds the `corpusEmpty` flag below too.
-    const { urls: videoUrls, excess } = extractVideoUrls(parsed.data.question);
+    //
+    // ⚠️ NO SCRIPT/TRANSCRIPT RETRIEVAL BELOW THE FULL AGENT. Pasting a link is
+    // the ONLY way a transcript enters this product's answers — corpus video
+    // blocks carry `hook` and `caption`, never a transcript (see
+    // `formatVideoBlock`). So "LITE gets no script retrieval" is exactly this:
+    // the links are dropped before the job is enqueued, and the worker's
+    // yt-dlp fetch + ASR spend never happens for a LITE ask. Dropped rather
+    // than refused so the question is still ANSWERED, from the corpus.
+    const detected = extractVideoUrls(parsed.data.question);
+    const videoUrls = fullAgent ? detected.urls : [];
+    const excess = fullAgent ? detected.excess : [];
 
     // 2. No corpus hits AND no video links — the job is STILL enqueued
     //    (2026-07-24 security-fix follow-up, verifier finding M1: a static
