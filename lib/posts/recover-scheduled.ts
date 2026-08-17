@@ -520,6 +520,25 @@ export async function recoverOverdueScheduledPosts(
     // WARN, not INFO: an overdue boosted post with no handoff marker is a post
     // the creator has PAID for and nobody has delivered. Publishing it here
     // would be free fulfilment; saying nothing would be silence over money.
+    //
+    // ⛳ AND DELIBERATELY STILL A LOG, NOT AN ALERT (2026-08-16 — considered and
+    // declined). Every row in this set is TRANSIENT BY DESIGN: it is overdue but
+    // still inside MAX_OVERDUE_MS, and the sweep re-evaluates it every 60s, so a
+    // Sheet that comes back, a plan that renews, or a campaign that is
+    // re-boosted clears it with nobody involved. Alerting per tick on a set that
+    // heals itself is how a digest becomes noise. Past the floor the SAME rows
+    // land in `skippedAncientPublishable` — the STRANDED alert, which this
+    // change raises to ERROR precisely so they now reach the owner's inbox
+    // instead of an admin page. Adding a code here would fire on the same posts
+    // twice under two names.
+    //
+    // ⚠️ WHAT IS LEFT IS LATENCY, NOT SILENCE. The gap between "paid, undelivered
+    // and stuck" and the first email is up to MAX_OVERDUE_MS (7d by default,
+    // SCHEDULED_RECOVERY_MAX_OVERDUE_DAYS). Closing it is a THRESHOLD change —
+    // alert once a post has been in this set for N consecutive sweeps — not a
+    // new signal, and it needs its own ALERT_CODES entry in lib/alerts/registry.
+    // ponytail: log-only, worth an alert if this line is ever seen with a
+    // non-trivial count in production.
     console.warn(
       `[scheduled-recovery] left ${leftToThePartner.length} overdue BOOSTED post(s) ` +
         `alone — they still resolve to the partner rail and must not be published ` +
@@ -602,7 +621,24 @@ export async function recoverOverdueScheduledPosts(
           : ""),
     );
     await recordAlert({
-      severity: "WARN",
+      // ⛳ ERROR, NOT WARN (2026-08-16). The bucket comment above already says
+      // this alert "must page on" a genuine content loss — and WARN pages
+      // NOBODY: `runHealthAlertDigest` (lib/health/digest.ts) queries CRITICAL
+      // and ERROR only, so a WARN is a row an admin has to go and find. Every
+      // row counted here is a finished video the creator scheduled that will
+      // now never publish, and on the boosted rail one whose credits were
+      // ALREADY TAKEN (see `leftToThePartner` above — those rows age into
+      // exactly this bucket). Money moved backwards and nobody was told.
+      //
+      // Volume is unchanged: the (source, code) fingerprint still collapses a
+      // persistent backlog into occurrenceCount, and the digest re-notifies an
+      // open ERROR at most once per DIGEST_RENOTIFY_MS.
+      //
+      // ⚠️ ITS TWO NEIGHBOURS STAY WARN ON PURPOSE. SCHEDULED_SHELLS_ABANDONED
+      // and SCHEDULED_POSTS_TARGETLESS are backlog hygiene — no charge has
+      // fallen on either. Do not "make them consistent"; the split IS the
+      // signal, and widening it is how the digest becomes noise nobody reads.
+      severity: "ERROR",
       source: ALERT_SOURCES.CRON_SCHEDULED_RECOVERY,
       code: ALERT_CODES.SCHEDULED_POSTS_STRANDED,
       message:

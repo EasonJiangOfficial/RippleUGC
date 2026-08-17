@@ -66,6 +66,7 @@ class ApprovalClaimLostError extends Error {
 import { resolveMessagingSourceCampaignId } from "./source-campaign";
 import { postSharedRejectionFeedback } from "./feedback";
 import type { ApprovalPostInfo } from "./discord";
+import { premiumApproveCredits } from "@/lib/plan/premium-rail";
 
 // Re-export for the existing import sites (the resolver moved to its own
 // module so ./feedback.ts can use it without importing this barrel back).
@@ -203,6 +204,36 @@ export async function notifyApprovalRequest(
   const baseUrl = process.env.NEXTAUTH_URL ?? "http://localhost:3000";
   const submittedBy = post.user?.name || post.user?.email || "Unknown";
 
+  // ⛳ WHAT APPROVING WILL COST THE CREATOR — READ HERE, NOT ASKED OF THE CALLER
+  // (2026-08-16). Pressing Approve in a mapped Discord/Slack channel CHARGES the
+  // creator (`handleApprovalDecision`, below), and that channel is the widest
+  // approve surface in the product — anyone in it can click. The four in-app
+  // surfaces have warned since the charge moved to approval; the bots did not.
+  //
+  // Resolved from the ROW rather than threaded through `PostForNotification` on
+  // purpose. An optional field means a caller can omit it, and omitting it is
+  // indistinguishable from a free post — the price would silently vanish the
+  // next time someone adds a second notify site. One indexed read on a path that
+  // already issues five is not the cost worth optimising against that.
+  //
+  // `premiumApproveCredits` is the SAME function the brand queue, the VA queue
+  // and the planner call, so no two surfaces can quote different numbers.
+  // Failure is non-fatal: notify must never throw (a held post has to stay
+  // decidable on-site), so a lost read degrades to today's behaviour — no line —
+  // rather than to a wrong price.
+  let approveCredits: number | null = null;
+  try {
+    const row = await prisma.scheduledPost.findUnique({
+      where: { id: post.id },
+      select: { premiumRail: true, _count: { select: { targets: true } } },
+    });
+    if (row?.premiumRail) {
+      approveCredits = premiumApproveCredits(row._count.targets);
+    }
+  } catch (err) {
+    console.warn("[messaging] Failed to price the approval (no cost shown):", err);
+  }
+
   const postInfo: ApprovalPostInfo = {
     id: post.id,
     description: post.description,
@@ -210,6 +241,7 @@ export async function notifyApprovalRequest(
     videoUrl: videoUrl || `${baseUrl}/posts/${post.id}`,
     campaignName: post.campaign.name,
     submittedBy,
+    approveCredits,
   };
 
   for (const integration of integrations) {

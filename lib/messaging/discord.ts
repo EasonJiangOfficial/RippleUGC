@@ -24,6 +24,7 @@
 import { webcrypto } from "crypto";
 import { httpRequest, MessagingApiError } from "./http";
 import { buildDiscordRejectModalId, MAX_REJECT_REASON_LENGTH } from "./decision";
+import { approveSpendsCreditsCopy } from "@/lib/plan/premium-rail";
 
 /** Discord HTTP API base (v10). */
 const DISCORD_API = "https://discord.com/api/v10";
@@ -105,6 +106,18 @@ export interface ApprovalPostInfo {
   readonly videoUrl: string;
   readonly campaignName: string;
   readonly submittedBy: string;
+  /**
+   * ⛳ WHAT THE APPROVE BUTTON WILL SPEND (2026-08-16). Credits, already scaled
+   * by the post's platform count — `null`/absent on a free post, which is ~all
+   * of them, and renders NOTHING rather than "0 credits".
+   *
+   * Approving a boosted post charges the CREATOR at the click
+   * (`handleApprovalDecision`), and this channel's audience is the widest one
+   * in the product: anybody in the brand's mapped channel can press it. The
+   * four in-app approval surfaces have shown this since the charge moved to
+   * approval; the bots were the hole.
+   */
+  readonly approveCredits?: number | null;
 }
 
 /**
@@ -181,6 +194,25 @@ function approvalEmbed(post: ApprovalPostInfo) {
         inline: true,
       },
       { name: "Video", value: `[Download / preview](${post.videoUrl})`, inline: false },
+      // LAST field, so it sits directly above the Approve/Reject row — the cost
+      // is read on the way to the button, not found afterwards. Same sentence
+      // the brand queue and the VA queue show; "reviewer" because a mapped
+      // channel is brand staff, not the creator and not an anonymous link.
+      ...(post.approveCredits != null
+        ? [
+            {
+              name: "Cost to approve",
+              value: clamp(
+                approveSpendsCreditsCopy({
+                  audience: "reviewer",
+                  credits: post.approveCredits,
+                }),
+                1024,
+              ),
+              inline: false,
+            },
+          ]
+        : []),
     ],
   };
 }
