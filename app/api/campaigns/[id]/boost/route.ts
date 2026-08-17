@@ -76,6 +76,42 @@ const REFUSAL_STATUS: Record<BoostRefusalReason, number> = {
   PARTNER_CALL_REQUIRED: 403,
 };
 
+/**
+ * Which refusals are ENTITLEMENT refusals — "a bigger plan fixes this".
+ *
+ * THE DEAD END THIS CLOSES. Every boosted upsell in the product said "Upgrade
+ * to Pro or Max" and none of them shipped a link. The SERVER half was the same
+ * omission: this route answered `{ error, reason }` with no `upgradeRequired`
+ * and no `nextHref`, so `planRefusalAction` (lib/plan/refusal-action.ts)
+ * returned `null` for it — meaning even a correct `PlanRefusalNotice` would
+ * have rendered with no button. Fixing only the components would have left
+ * every refusal that arrives over the wire still unactionable.
+ *
+ * A `Record` over the same union as REFUSAL_STATUS, for the same reason: a new
+ * refusal reason must be a COMPILE ERROR here, not a silent `false` that
+ * quietly drops the way out again.
+ *
+ * ⚠️ ONLY the reasons a plan change actually resolves. `INSUFFICIENT_CREDITS`
+ * is deliberately false — it is a 402, the client already shows the top-up
+ * upsell built from `requiredCredits`/`shortfallCredits`, and selling a PLAN to
+ * someone who needs CREDITS sends them to a checkout that cannot unblock them.
+ * `PARTNER_CALL_REQUIRED` is false for the same shape of reason: the call is
+ * what unblocks it, and no amount of money substitutes for booking it. That is
+ * this route header's own 402-vs-403 distinction, carried through to the button.
+ */
+const REFUSAL_IS_UPGRADEABLE: Record<BoostRefusalReason, boolean> = {
+  NOT_FOUND: false,
+  PLAN_NOT_ELIGIBLE: true,
+  JOINED_REPLICA: false,
+  ARCHIVED: false,
+  INSUFFICIENT_CREDITS: false,
+  CREDITS_HALTED: false,
+  ACCOUNT_FROZEN: false,
+  BILLING_UNAVAILABLE: false,
+  TRIAL_BOOST_CAP: true,
+  PARTNER_CALL_REQUIRED: false,
+};
+
 export async function GET(_req: Request, { params }: Params) {
   const { userId, plan, creditMetered, error } = await requireCreatorWithPlan();
   if (error) return error;
@@ -102,6 +138,11 @@ export async function POST(_req: Request, { params }: Params) {
       {
         error: result.message,
         reason: result.reason,
+        // Present only when a plan change is what unblocks it, so
+        // `planRefusalAction` can hand the client a real button instead of null.
+        ...(REFUSAL_IS_UPGRADEABLE[result.reason]
+          ? { upgradeRequired: true as const }
+          : {}),
         // Present only on a balance refusal, and that is what the client keys
         // its upsell off — never on the status code alone.
         ...(result.requiredCredits !== undefined

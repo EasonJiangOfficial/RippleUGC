@@ -23,17 +23,68 @@
  * booking the partner call, which is what the confirmation state below says.
  */
 import { useCallback, useEffect, useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Zap, Check, ArrowRight } from "lucide-react";
 
 import { Button } from "@/components/ui/Button";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { PARTNER_CALL_SURFACE_PATH } from "@/lib/creator/partner-call";
+import { PLAN_UPGRADE_ACTION } from "@/lib/plan/refusal-action";
 import {
   BOOSTED_CAMPAIGN_CREDITS_PER_MONTH,
   BOOSTED_BENEFIT_HEADLINE,
   BOOSTED_BENEFIT_POINTS,
 } from "@/lib/plan/boosted-campaigns";
+
+/**
+ * ⚠️ EVERY TERMINAL STATE ON THIS PAGE GETS AN EXIT, STRUCTURALLY.
+ *
+ * This route is reached from a NOTIFICATION, never from nav, so a creator
+ * arrives here with no back-stack and no sidebar context. Three of its
+ * branches — not entitled, not switched on, inclusion already spent — rendered
+ * one centred paragraph and nothing else: a full-page dead end whose only
+ * escape was the browser's back button. The upsell branch was the worst of
+ * them, naming Pro and Max while this file did not import `next/link` at all.
+ *
+ * Routing the branches through ONE component is what stops a FOURTH terminal
+ * state shipping without a way out; a fix applied three times independently is
+ * a fix that lasts until the next branch.
+ */
+function DeadEnd({
+  children,
+  upgrade = false,
+  testId,
+}: {
+  children: React.ReactNode;
+  /** Show the plan link — only for a refusal a plan change actually resolves. */
+  upgrade?: boolean;
+  testId?: string;
+}) {
+  return (
+    <div className="mx-auto max-w-xl px-4 py-16 text-center" data-testid={testId}>
+      <p className="text-body-sm text-themed-muted">{children}</p>
+      <div className="mt-5 flex flex-wrap items-center justify-center gap-4">
+        {upgrade && (
+          <Link
+            href={PLAN_UPGRADE_ACTION.href}
+            data-testid="picker-upgrade"
+            className="text-body-sm font-medium text-[var(--link)] hover:text-[var(--color-primary-hover)]"
+          >
+            {PLAN_UPGRADE_ACTION.label}
+          </Link>
+        )}
+        <Link
+          href="/campaigns"
+          data-testid="picker-back"
+          className="text-body-sm text-themed-muted underline hover:text-themed"
+        >
+          Go to campaigns
+        </Link>
+      </div>
+    </div>
+  );
+}
 
 interface PickerCampaign {
   id: string;
@@ -212,24 +263,19 @@ export default function BoostedSlotPickerPage() {
 
   if (!data.available) {
     return (
-      <div className="mx-auto max-w-xl px-4 py-16 text-center">
-        <p className="text-body-sm text-themed-muted">
-          Boosted campaigns are not switched on for this environment yet.
-        </p>
-      </div>
+      <DeadEnd testId="picker-unavailable">
+        Boosted campaigns are not switched on for this environment yet.
+      </DeadEnd>
     );
   }
 
   if (!data.eligible) {
     return (
-      <div className="mx-auto max-w-xl px-4 py-16 text-center">
-        <p className="text-body-sm text-themed-muted">
-          Your plan doesn&apos;t include any free boosted campaigns. Upgrade to
-          Pro or Max to get one included, or boost a campaign for{" "}
-          {BOOSTED_CAMPAIGN_CREDITS_PER_MONTH} credits a month from its own
-          page.
-        </p>
-      </div>
+      <DeadEnd upgrade testId="picker-ineligible">
+        Your plan doesn&apos;t include any free boosted campaigns. Upgrade to
+        Pro or Max to get one included, or boost a campaign for{" "}
+        {BOOSTED_CAMPAIGN_CREDITS_PER_MONTH} credits a month from its own page.
+      </DeadEnd>
     );
   }
 
@@ -239,15 +285,23 @@ export default function BoostedSlotPickerPage() {
   // has simply used all of it — a lie next to the truth (they have 3, they
   // used 3, extra costs credits — not "you have none").
   if (limit === 0) {
+    // ⚠️ THE `{" "}` BELOW ARE LOAD-BEARING, and this was already wrong before
+    // the dead end got its exit — the first screenshot of this branch read
+    // "used all 2of your plan's" and "for 50credits a month". Next compiles JSX
+    // with SWC, and SWC drops the LEADING space of a text node that follows an
+    // expression when that text node wraps onto a second source line. vitest
+    // compiles the same file with esbuild, which keeps it — so the DOM is
+    // correct under test and wrong in the browser, and no unit test can see
+    // this. Make the space explicit rather than reflowing the lines to hide it;
+    // a later `prettier --write` would silently re-break an implicit one.
     return (
-      <div className="mx-auto max-w-xl px-4 py-16 text-center">
-        <p className="text-body-sm text-themed-muted">
-          You&apos;ve already used all {totalIncluded} of your plan&apos;s
-          included boosted {totalIncluded === 1 ? "campaign" : "campaigns"}.
-          Boost another for {BOOSTED_CAMPAIGN_CREDITS_PER_MONTH} credits a
-          month from that campaign&apos;s own page.
-        </p>
-      </div>
+      <DeadEnd testId="picker-inclusion-spent">
+        You&apos;ve already used all {totalIncluded}{" "}
+        of your plan&apos;s included boosted{" "}
+        {totalIncluded === 1 ? "campaign" : "campaigns"}. Boost another for{" "}
+        {BOOSTED_CAMPAIGN_CREDITS_PER_MONTH}{" "}
+        credits a month from that campaign&apos;s own page.
+      </DeadEnd>
     );
   }
 
