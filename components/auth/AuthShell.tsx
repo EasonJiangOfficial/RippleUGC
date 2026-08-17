@@ -5,7 +5,7 @@ import { cn } from "@/lib/utils";
 import { RippleField } from "@/components/auth/RippleField";
 
 /** Left form column — near-white gray in light mode. */
-export const AUTH_PANEL_BG = "#F9FAFB";
+export const AUTH_PANEL_BG = "var(--background)";
 
 /**
  * AuthShell — split-screen chrome for login/register.
@@ -68,13 +68,13 @@ export function AuthCard({
   return (
     <div
       className={cn(
-        "w-full overflow-hidden rounded-2xl border border-black/[0.06] bg-white text-left shadow-[0_1px_2px_rgba(16,24,40,0.05),0_10px_28px_-14px_rgba(16,24,40,0.10)] dark:border-white/10 dark:bg-white/[0.04]",
+        "w-full overflow-hidden rounded-2xl border border-[var(--border-strong)] bg-[var(--surface)] text-left",
         className,
       )}
     >
       <div className="p-5 sm:p-6">{children}</div>
       {footer ? (
-        <div className="border-t border-black/[0.06] bg-[#F9FAFB] px-6 py-3.5 text-center text-sm text-themed-muted dark:border-white/10 dark:bg-white/[0.03]">
+        <div className="border-t border-[var(--hairline)] bg-[var(--background)] px-6 py-3.5 text-center text-sm text-themed-muted">
           {footer}
         </div>
       ) : null}
@@ -86,9 +86,9 @@ export function AuthCard({
 export function AuthDivider({ label = "or continue with" }: { label?: string }) {
   return (
     <div className="my-4 flex items-center gap-3 text-xs text-themed-dim">
-      <span aria-hidden="true" className="h-px flex-1 bg-black/[0.08] dark:bg-white/10" />
+      <span aria-hidden="true" className="h-px flex-1 bg-[var(--hairline)]" />
       {label}
-      <span aria-hidden="true" className="h-px flex-1 bg-black/[0.08] dark:bg-white/10" />
+      <span aria-hidden="true" className="h-px flex-1 bg-[var(--hairline)]" />
     </div>
   );
 }
@@ -108,7 +108,7 @@ export function GoogleAuthButton({
       type="button"
       onClick={onClick}
       disabled={loading}
-      className="flex h-11 w-full items-center justify-center gap-2.5 rounded-xl border border-black/[0.1] bg-white px-3 py-2 text-sm font-medium text-themed transition-all hover:bg-black/[0.03] disabled:opacity-50 dark:border-white/10 dark:bg-white/5 dark:hover:bg-white/10"
+      className="flex h-11 w-full items-center justify-center gap-2.5 rounded-xl border border-[var(--border-strong)] bg-[var(--surface)] px-3 py-2 text-sm font-medium text-themed transition-colors hover:bg-[var(--surface-secondary)] disabled:opacity-50"
     >
       <svg className="h-4 w-4" viewBox="0 0 24 24">
         <path d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92a5.06 5.06 0 01-2.2 3.32v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.1z" fill="#4285F4"/>

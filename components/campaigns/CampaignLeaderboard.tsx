@@ -552,7 +552,7 @@ function VideoRow({ entry }: { entry: VideoEntry }) {
             <Video className="h-5 w-5 text-themed-dim" />
           </div>
         )}
-        <div className="absolute bottom-1 right-1 rounded-md bg-black/70 px-1 py-0.5 text-white">
+        <div className="absolute bottom-1 right-1 rounded-md bg-[var(--loud)] px-1 py-0.5 text-[var(--loud-text)]">
           <PlatformMark platform={entry.platform} className="w-3 h-3" />
         </div>
       </div>

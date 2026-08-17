@@ -165,7 +165,7 @@ export function TrendingNowSection({
               onClick={() => setRecencyRange(opt.id)}
               className={
                 active
-                  ? "rounded-full bg-blue-500/10 px-3 py-1 text-blue-600"
+                  ? "rounded-full bg-[color-mix(in_srgb,var(--link)_10%,transparent)] px-3 py-1 text-[var(--link)]"
                   : "rounded-full px-3 py-1 text-themed-muted transition-colors hover:text-themed"
               }
             >
@@ -282,7 +282,7 @@ function TrendingVideoCard({
         <CopyLinkButton
           postUrl={item.postUrl}
           platform={item.platform}
-          className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-black/60 text-white opacity-0 pointer-events-none backdrop-blur-sm transition-opacity hover:bg-black/80 focus-visible:opacity-100 focus-visible:pointer-events-auto focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60 group-hover:opacity-100 group-hover:pointer-events-auto"
+          className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-[var(--loud)] text-[var(--loud-text)] opacity-0 pointer-events-none backdrop-blur-sm transition-opacity hover:opacity-90 focus-visible:opacity-100 focus-visible:pointer-events-auto focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus)] group-hover:opacity-100 group-hover:pointer-events-auto"
         />
       </div>
       {/* The tile opens the in-app add-to-planner slide-out (preview /
@@ -291,7 +291,7 @@ function TrendingVideoCard({
       <button
         type="button"
         onClick={() => onSelect(item)}
-        className="relative block w-full aspect-[9/16] surface-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60"
+        className="relative block w-full aspect-[9/16] surface-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus)]"
         aria-label={`Preview ${item.hook ?? item.caption ?? "trending video"} by @${item.creatorHandle}`}
       >
         {proxied && !broken ? (
@@ -317,24 +317,24 @@ function TrendingVideoCard({
         )}
 
         {/* Rank badge */}
-        <div className="absolute left-1.5 top-1.5 flex h-6 w-6 items-center justify-center rounded-full bg-black/70 text-xs font-bold text-white backdrop-blur-sm">
+        <div className="absolute left-1.5 top-1.5 flex h-6 w-6 items-center justify-center rounded-full bg-[var(--loud)] text-xs font-bold text-[var(--loud-text)] backdrop-blur-sm">
           {rank}
         </div>
         {/* Platform icon (copy-link button is a sibling overlay, above) */}
-        <div className="absolute right-1.5 top-1.5">
+        <div className="absolute right-1.5 top-1.5 flex h-6 w-6 items-center justify-center rounded-full bg-[var(--loud)]">
           {item.platform === "TIKTOK" ? (
-            <TikTokIcon className="h-4 w-4 text-white drop-shadow opacity-100 transition-opacity group-hover:opacity-0" />
+            <TikTokIcon className="h-4 w-4 text-[var(--loud-text)] opacity-100 transition-opacity group-hover:opacity-0" />
           ) : (
-            <Instagram className="h-4 w-4 text-white drop-shadow opacity-100 transition-opacity group-hover:opacity-0" />
+            <Instagram className="h-4 w-4 text-[var(--loud-text)] opacity-100 transition-opacity group-hover:opacity-0" />
           )}
         </div>
         {/* Velocity overlay */}
-        <div className="absolute inset-x-0 bottom-0 flex items-center justify-between bg-gradient-to-t from-black/80 to-transparent px-1.5 py-1.5">
-          <span className="flex items-center gap-0.5 text-[10px] font-medium text-white">
+        <div className="absolute inset-x-0 bottom-0 flex items-center justify-between px-1.5 py-1.5">
+          <span className="inline-flex items-center gap-0.5 rounded-sm bg-[var(--loud)] px-1 py-0.5 text-[10px] font-medium text-[var(--loud-text)]">
             <Eye className="h-3 w-3" />
             {formatCompact(item.viewCount)}
           </span>
-          <span className="flex items-center gap-0.5 text-[10px] font-semibold text-blue-300">
+          <span className="inline-flex items-center gap-0.5 rounded-sm bg-[var(--loud)] px-1 py-0.5 text-[10px] font-semibold text-[var(--loud-text)]">
             <Flame className="h-3 w-3" />
             {formatVelocity(item.velocity)}
           </span>

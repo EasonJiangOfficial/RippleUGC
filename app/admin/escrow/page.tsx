@@ -1,5 +1,6 @@
 "use client";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
+import { Toggle } from "@/components/ui/Toggle";
 
 /**
  * /admin/escrow — all-brands escrow overview (spec §4.4, U6).
@@ -137,7 +138,7 @@ export default function AdminEscrowOverviewPage() {
       </div>
 
       {error && (
-        <div className="mb-4 rounded-lg border border-red-500/40 bg-red-500/5 p-3 text-sm text-red-600">
+        <div className="mb-4 rounded-lg border border-[color-mix(in_srgb,var(--danger-fill)_40%,transparent)] bg-[color-mix(in_srgb,var(--danger-fill)_8%,transparent)] p-3 text-sm text-[var(--color-danger)]">
           {error}
         </div>
       )}
@@ -186,24 +187,15 @@ export default function AdminEscrowOverviewPage() {
                         <p className="text-xs text-themed-dim">{b.email}</p>
                       </td>
                       <td className="px-4 py-3">
-                        <button
-                          type="button"
-                          role="switch"
-                          aria-checked={b.escrowEnabled}
+                        <Toggle
+                          checked={b.escrowEnabled}
+                          onChange={(next) => {
+                            void toggleEscrow(b.id, next);
+                          }}
                           disabled={togglingId === b.id}
-                          onClick={() => toggleEscrow(b.id, !b.escrowEnabled)}
-                          className={`relative h-6 w-11 rounded-full transition-colors disabled:opacity-50 ${
-                            b.escrowEnabled
-                              ? "bg-[var(--color-success)]"
-                              : "bg-[var(--surface-secondary)]"
-                          }`}
-                        >
-                          <span
-                            className={`absolute top-0.5 h-5 w-5 rounded-full bg-white shadow transition-transform ${
-                              b.escrowEnabled ? "translate-x-5" : "translate-x-0.5"
-                            }`}
-                          />
-                        </button>
+                          ariaLabel={`Enable escrow for ${b.brandName || b.email}`}
+                          tone="emerald"
+                        />
                       </td>
                       <td className="px-4 py-3 text-right tabular-nums text-themed">
                         {b.account ? formatUsd(b.account.availableCents) : "—"}

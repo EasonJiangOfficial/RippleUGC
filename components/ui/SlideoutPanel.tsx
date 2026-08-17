@@ -122,7 +122,7 @@ export function SlideoutPanel({
         <>
           {/* Backdrop */}
           <motion.div
-            className={`fixed inset-0 ${layer.backdrop} bg-black/40 backdrop-blur-sm`}
+            className={`fixed inset-0 ${layer.backdrop} bg-[var(--scrim)] backdrop-blur-sm`}
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
@@ -150,7 +150,7 @@ export function SlideoutPanel({
           <motion.div
             role="dialog"
             aria-label={title}
-            className={`fixed inset-y-0 right-0 ${layer.panel} w-full ${width} flex flex-col bg-white/95 dark:bg-[var(--background)] backdrop-blur-xl border-l border-themed`}
+            className={`fixed inset-y-0 right-0 ${layer.panel} w-full ${width} flex flex-col bg-[var(--surface)] backdrop-blur-xl border-l border-themed`}
             initial={{ x: "100%" }}
             animate={{ x: 0 }}
             exit={{ x: "100%" }}

@@ -82,8 +82,8 @@ export default function AdminDebugArchive() {
             }}
             className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-all ${
               debugFilter === f
-                ? "bg-blue-600/20 text-blue-400"
-                : "text-themed-muted hover:text-themed hover:bg-white/5"
+                ? "bg-[color-mix(in_srgb,var(--link)_20%,transparent)] text-[var(--link)]"
+                : "text-themed-muted hover:text-themed hover:bg-black/5 dark:hover:bg-white/5"
             }`}
           >
             {f === "" ? "All" : f === "IN_PROGRESS" ? "In Progress" : f.charAt(0) + f.slice(1).toLowerCase()}
@@ -92,7 +92,7 @@ export default function AdminDebugArchive() {
         <button
           type="button"
           onClick={() => void load()}
-          className="ml-auto flex items-center gap-1 px-3 py-1.5 rounded-lg bg-blue-600/20 hover:bg-blue-600/30 text-blue-400 text-xs font-medium"
+          className="ml-auto flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[color-mix(in_srgb,var(--link)_20%,transparent)] hover:bg-[color-mix(in_srgb,var(--link)_30%,transparent)] text-[var(--link)] text-xs font-medium"
         >
           <RefreshCw className="w-3 h-3" />
           Refresh

@@ -280,8 +280,10 @@ function LessonThumb({ lesson }: { lesson: Lesson }) {
           tabIndex={-1}
           className="h-full w-full object-cover"
         />
-        <div className="absolute inset-0 flex items-center justify-center bg-black/25">
-          <PlayCircle className="h-6 w-6 text-white/90 drop-shadow" />
+        <div className="absolute inset-0 flex items-center justify-center bg-[color-mix(in_srgb,var(--loud)_55%,transparent)]">
+          <span className="flex h-7 w-7 items-center justify-center rounded-full bg-[var(--loud)]">
+            <PlayCircle className="h-6 w-6 text-[var(--loud-text)]" />
+          </span>
         </div>
       </div>
     );
@@ -755,7 +757,7 @@ function LessonPlayer({ lesson }: { lesson: Lesson }) {
               src={videoUrl}
               controls
               autoPlay
-              className="aspect-video w-full rounded-xl bg-black"
+              className="aspect-video w-full rounded-xl bg-[var(--loud)]"
               onLoadedMetadata={(e) => {
                 if (lesson.lastPositionSec > 0) {
                   e.currentTarget.currentTime = lesson.lastPositionSec;
@@ -958,7 +960,7 @@ function LessonPlayer({ lesson }: { lesson: Lesson }) {
                 <iframe
                   src={pdfUrl}
                   title={lesson.title}
-                  className="h-[420px] w-full rounded-xl border border-themed bg-white lg:h-[520px]"
+                  className="h-[420px] w-full rounded-xl border border-themed bg-[var(--surface)] lg:h-[520px]"
                 />
                 <a
                   href={pdfUrl}

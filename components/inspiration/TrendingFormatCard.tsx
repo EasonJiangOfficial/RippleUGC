@@ -88,7 +88,7 @@ export function TrendingFormatCard({
         {trendSignal && (
           <div className="flex shrink-0 flex-col items-end gap-1.5">
             <Badge variant="glass" className="!px-2 !py-0.5 !text-[10px]">
-              <Flame className="mr-0.5 h-3 w-3 text-blue-500" />
+              <Flame className="mr-0.5 h-3 w-3 text-[var(--link)]" />
               {formatCompact(trendSignal.trendScore)}
             </Badge>
             {trendSignal.direction === "rising" && (
@@ -202,15 +202,15 @@ function ExampleVideoThumb({
         alt={video.caption ?? ""}
         imgClassName="group-hover:scale-[1.05]"
       />
-      <div className="absolute right-1 top-1">
+      <div className="absolute right-1 top-1 flex h-6 w-6 items-center justify-center rounded-full bg-[var(--loud)]">
         {video.platform === "TIKTOK" ? (
-          <TikTokIcon className="h-3.5 w-3.5 text-white drop-shadow" />
+          <TikTokIcon className="h-3.5 w-3.5 text-[var(--loud-text)]" />
         ) : (
-          <Instagram className="h-3.5 w-3.5 text-white drop-shadow" />
+          <Instagram className="h-3.5 w-3.5 text-[var(--loud-text)]" />
         )}
       </div>
-      <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/70 to-transparent px-1.5 py-1">
-        <span className="flex items-center gap-0.5 text-[10px] font-medium text-white">
+      <div className="absolute inset-x-0 bottom-0 px-1.5 py-1">
+        <span className="inline-flex items-center gap-0.5 rounded-sm bg-[var(--loud)] px-1 py-0.5 text-[10px] font-medium text-[var(--loud-text)]">
           <Eye className="h-3 w-3" />
           {formatCompact(video.viewCount)}
         </span>
@@ -231,7 +231,7 @@ function ExampleVideoThumb({
           postUrl: video.postUrl,
         })
       }
-      className="group relative block aspect-[9/16] w-full overflow-hidden rounded-lg surface-secondary text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60"
+      className="group relative block aspect-[9/16] w-full overflow-hidden rounded-lg surface-secondary text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus)]"
       aria-label={`Play example video with ${formatCompact(video.viewCount)} views`}
     >
       {thumbBody}
@@ -241,7 +241,7 @@ function ExampleVideoThumb({
       href={video.postUrl}
       target="_blank"
       rel="noopener noreferrer"
-      className="group relative block aspect-[9/16] w-full overflow-hidden rounded-lg surface-secondary text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60"
+      className="group relative block aspect-[9/16] w-full overflow-hidden rounded-lg surface-secondary text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus)]"
       aria-label={`Open example video with ${formatCompact(video.viewCount)} views`}
     >
       {thumbBody}

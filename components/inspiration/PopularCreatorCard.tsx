@@ -96,7 +96,7 @@ export function PopularCreatorCard({
               href={profileHref}
               target="_blank"
               rel="noopener noreferrer"
-              className="group inline-flex max-w-full items-center gap-1 truncate rounded text-sm font-semibold text-themed transition-colors hover:text-blue-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60 dark:hover:text-blue-400"
+              className="group inline-flex max-w-full items-center gap-1 truncate rounded text-sm font-semibold text-themed transition-colors hover:text-[var(--link)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus)]"
             >
               <span className="truncate">{nameLabel}</span>
               <ArrowUpRight className="h-3.5 w-3.5 shrink-0 text-themed-dim opacity-0 transition-opacity group-hover:opacity-100" />
@@ -216,8 +216,8 @@ function VideoThumb({
         alt=""
         imgClassName="group-hover:scale-[1.05]"
       />
-      <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/70 to-transparent px-1.5 py-1">
-        <span className="flex items-center gap-0.5 text-[10px] font-medium text-white">
+      <div className="absolute inset-x-0 bottom-0 px-1.5 py-1">
+        <span className="inline-flex items-center gap-0.5 rounded-sm bg-[var(--loud)] px-1 py-0.5 text-[10px] font-medium text-[var(--loud-text)]">
           <Eye className="h-3 w-3" />
           {formatCompact(video.viewCount)}
         </span>
@@ -235,7 +235,7 @@ function VideoThumb({
         <CopyLinkButton
           postUrl={video.postUrl}
           platform={creator.platform}
-          className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-black/60 text-white opacity-0 pointer-events-none backdrop-blur-sm transition-opacity hover:bg-black/80 focus-visible:opacity-100 focus-visible:pointer-events-auto focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60 group-hover:opacity-100 group-hover:pointer-events-auto"
+          className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-[var(--loud)] text-[var(--loud-text)] opacity-0 pointer-events-none backdrop-blur-sm transition-opacity hover:opacity-90 focus-visible:opacity-100 focus-visible:pointer-events-auto focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus)] group-hover:opacity-100 group-hover:pointer-events-auto"
         />
       </div>
       {playsInline ? (
@@ -257,7 +257,7 @@ function VideoThumb({
               postUrl: video.postUrl,
             })
           }
-          className="block h-full w-full overflow-hidden rounded-lg surface-secondary text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60"
+          className="block h-full w-full overflow-hidden rounded-lg surface-secondary text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus)]"
           aria-label={`Play video with ${formatCompact(video.viewCount)} views`}
         >
           {thumbBody}
@@ -267,7 +267,7 @@ function VideoThumb({
           href={video.postUrl}
           target="_blank"
           rel="noopener noreferrer"
-          className="block h-full w-full overflow-hidden rounded-lg surface-secondary text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60"
+          className="block h-full w-full overflow-hidden rounded-lg surface-secondary text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus)]"
           aria-label={`Open video with ${formatCompact(video.viewCount)} views`}
         >
           {thumbBody}

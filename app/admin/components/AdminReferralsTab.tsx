@@ -320,8 +320,8 @@ function AdminReferralsAnalyticsSection() {
             }}
             className={`rounded-lg px-3 py-1.5 text-xs font-medium transition-all ${
               filter === f
-                ? "bg-blue-600/20 text-blue-400"
-                : "text-themed-muted hover:text-themed hover:bg-white/5"
+                ? "bg-[color-mix(in_srgb,var(--link)_20%,transparent)] text-[var(--link)]"
+                : "text-themed-muted hover:text-themed hover:bg-black/5 dark:hover:bg-white/5"
             }`}
           >
             {f === ""
@@ -332,7 +332,7 @@ function AdminReferralsAnalyticsSection() {
         <button
           type="button"
           onClick={() => void loadAnalytics()}
-          className="ml-auto flex items-center gap-1 rounded-lg bg-blue-600/20 px-3 py-1.5 text-xs font-medium text-blue-400 transition-colors hover:bg-blue-600/30"
+          className="ml-auto flex items-center gap-1 rounded-lg bg-[color-mix(in_srgb,var(--link)_20%,transparent)] px-3 py-1.5 text-xs font-medium text-[var(--link)] transition-colors hover:bg-[color-mix(in_srgb,var(--link)_30%,transparent)]"
         >
           <RefreshCw className="h-3 w-3" />
           Refresh
@@ -458,7 +458,7 @@ function AdminReferralsAnalyticsSection() {
               setPage(p);
               void loadAnalytics(undefined, p);
             }}
-            className="rounded-lg px-3 py-1.5 text-sm text-themed-muted hover:bg-white/5 hover:text-themed disabled:opacity-30"
+            className="rounded-lg px-3 py-1.5 text-sm text-themed-muted hover:bg-black/5 dark:hover:bg-white/5 hover:text-themed disabled:opacity-30"
           >
             Previous
           </button>
@@ -475,7 +475,7 @@ function AdminReferralsAnalyticsSection() {
               setPage(p);
               void loadAnalytics(undefined, p);
             }}
-            className="rounded-lg px-3 py-1.5 text-sm text-themed-muted hover:bg-white/5 hover:text-themed disabled:opacity-30"
+            className="rounded-lg px-3 py-1.5 text-sm text-themed-muted hover:bg-black/5 dark:hover:bg-white/5 hover:text-themed disabled:opacity-30"
           >
             Next
           </button>

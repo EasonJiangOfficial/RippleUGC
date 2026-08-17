@@ -132,7 +132,7 @@ interface Step {
 function LessonThumb({ lesson }: { lesson: StepLesson }) {
   if (lesson.hasVideo && lesson.thumbnailUrl) {
     return (
-      <div className="relative mt-0.5 h-12 w-16 shrink-0 overflow-hidden rounded-lg bg-black/10">
+      <div className="relative mt-0.5 h-12 w-16 shrink-0 overflow-hidden rounded-lg bg-black/10 dark:bg-white/10">
         <video
           src={`${lesson.thumbnailUrl}#t=0.1`}
           preload="metadata"
@@ -141,7 +141,9 @@ function LessonThumb({ lesson }: { lesson: StepLesson }) {
           className="h-full w-full object-cover"
         />
         <span className="absolute inset-0 flex items-center justify-center">
-          <PlayCircle className="h-5 w-5 text-white drop-shadow" />
+          <span className="flex h-6 w-6 items-center justify-center rounded-full bg-[var(--loud)]">
+            <PlayCircle className="h-5 w-5 text-[var(--loud-text)]" />
+          </span>
         </span>
       </div>
     );

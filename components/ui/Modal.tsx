@@ -95,7 +95,7 @@ export const Modal = ({
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
             onClick={onClose}
-            className="absolute inset-0 bg-black/60 backdrop-blur-sm"
+            className="absolute inset-0 bg-[var(--scrim)] backdrop-blur-sm"
           />
           
           <motion.div
@@ -116,8 +116,8 @@ export const Modal = ({
             className={`modal-panel relative flex w-full flex-col ${SIZE_CLASS[size]} glass-panel overflow-hidden shadow-2xl`}
           >
             {/* Liquid blob in modal background */}
-            <div className="absolute top-0 right-0 -mr-16 -mt-16 w-32 h-32 rounded-full bg-blue-600/20 blur-3xl pointer-events-none" />
-            <div className="absolute bottom-0 left-0 -ml-16 -mb-16 w-32 h-32 rounded-full bg-blue-500/20 blur-3xl pointer-events-none" />
+            <div className="absolute top-0 right-0 -mr-16 -mt-16 w-32 h-32 rounded-full bg-[color-mix(in_srgb,var(--accent-fill)_20%,transparent)] blur-3xl pointer-events-none" />
+            <div className="absolute bottom-0 left-0 -ml-16 -mb-16 w-32 h-32 rounded-full bg-[color-mix(in_srgb,var(--link)_20%,transparent)] blur-3xl pointer-events-none" />
 
             {/* `min-h-0` lets this flex child shrink below its content's
                 natural size so `overflow-y-auto` actually gets to scroll

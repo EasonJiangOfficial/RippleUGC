@@ -9,8 +9,9 @@
  * GET /api/community/student-view/status to learn whether a preview is live and
  * which community it is bound to.
  *
- * A DISTINCT teal tint — the View-as banner is amber and the preview-role banner
- * is indigo — so the three read-only modes never look identical.
+ * A DISTINCT success-fill tint — the View-as banner is warning-fill and the
+ * preview-role banner is accent-fill — so the three read-only modes never look
+ * identical.
  *
  * WHY IT IS APP-WIDE, not scoped to the community page: while the cookie is
  * present the middleware blocks every non-GET /api/ request app-wide. A viewer
@@ -85,7 +86,7 @@ export function StudentViewBanner() {
       role="status"
       aria-live="polite"
       data-testid="student-view-banner"
-      className="fixed inset-x-0 top-0 z-[60] border-b border-teal-400/40 bg-teal-700 text-teal-50 shadow-md"
+      className="fixed inset-x-0 top-0 z-[60] border-b border-[color-mix(in_srgb,var(--success-fill-label)_40%,transparent)] bg-[var(--success-fill)] text-[var(--success-fill-label)]"
     >
       <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-center gap-x-3 gap-y-1.5 px-3 py-2 text-sm font-medium sm:px-4">
         <GraduationCap className="h-4 w-4 shrink-0" aria-hidden="true" />
@@ -101,20 +102,20 @@ export function StudentViewBanner() {
             — your own preview, not real member data.
           </span>
         </span>
-        <span className="shrink-0 rounded-full bg-teal-950/40 px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wide">
+        <span className="shrink-0 rounded-full bg-[var(--loud)] px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wide text-[var(--loud-text)]">
           Read-only
         </span>
         <button
           type="button"
           onClick={handleExit}
           disabled={exiting}
-          className="ml-1 inline-flex shrink-0 items-center gap-1.5 rounded-md bg-teal-950/80 px-3 py-1 text-xs font-semibold text-teal-50 transition-colors hover:bg-teal-950 disabled:cursor-not-allowed disabled:opacity-60"
+          className="ml-1 inline-flex shrink-0 items-center gap-1.5 rounded-md bg-[var(--loud)] px-3 py-1 text-xs font-semibold text-[var(--loud-text)] transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-60"
         >
           <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
           {exiting ? "Exiting…" : "Exit student view"}
         </button>
       </div>
-      <p className="px-3 pb-2 text-center text-xs text-teal-100 sm:hidden">
+      <p className="px-3 pb-2 text-center text-xs text-[var(--success-fill-label)] sm:hidden">
         Your own preview, not real member data.
       </p>
     </div>

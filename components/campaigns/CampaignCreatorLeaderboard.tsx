@@ -137,7 +137,7 @@ function VideoCard({ video }: { video: CampaignCreatorVideo }) {
             <Video className="w-6 h-6 text-themed-dim" />
           </div>
         )}
-        <span className="absolute top-1.5 left-1.5 rounded bg-black/55 px-1.5 py-0.5 text-[10px] font-medium text-white">
+        <span className="absolute top-1.5 left-1.5 rounded bg-[var(--loud)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--loud-text)]">
           {video.platform}
         </span>
       </div>
@@ -184,7 +184,7 @@ function CreatorRow({
               {row.isViewer ? "You" : row.name ?? "Creator"}
             </p>
             {row.isViewer && (
-              <span className="rounded-full bg-[var(--primary)] px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-white">
+              <span className="rounded-full bg-[var(--accent-fill)] px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-[var(--accent-fill-label)]">
                 You
               </span>
             )}

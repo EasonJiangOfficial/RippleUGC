@@ -143,7 +143,7 @@ export function ImpersonationBanner({
         <div
           role="status"
           aria-live="polite"
-          className="fixed inset-x-0 top-0 z-[60] flex items-center justify-center gap-3 border-b border-amber-500/40 bg-amber-500 px-4 py-2 text-sm font-medium text-amber-950 shadow-md"
+          className="fixed inset-x-0 top-0 z-[60] flex items-center justify-center gap-3 border-b border-[color-mix(in_srgb,var(--warning-fill-label)_40%,transparent)] bg-[var(--warning-fill)] px-4 py-2 text-sm font-medium text-[var(--warning-fill-label)]"
         >
           <Eye className="h-4 w-4 shrink-0" aria-hidden="true" />
           <span className="truncate">
@@ -157,7 +157,7 @@ export function ImpersonationBanner({
             type="button"
             onClick={handleExit}
             disabled={exiting}
-            className="ml-2 inline-flex items-center gap-1.5 rounded-md bg-amber-950/90 px-3 py-1 text-xs font-semibold text-amber-50 transition-colors hover:bg-amber-950 disabled:cursor-not-allowed disabled:opacity-60"
+            className="ml-2 inline-flex items-center gap-1.5 rounded-md bg-[var(--loud)] px-3 py-1 text-xs font-semibold text-[var(--loud-text)] transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-60"
           >
             <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
             {exiting ? "Exiting…" : "Exit"}

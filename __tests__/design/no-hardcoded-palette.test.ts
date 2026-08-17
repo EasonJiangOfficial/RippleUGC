@@ -113,10 +113,10 @@ function isPairedThemeIdiomLine(line: string): boolean {
  * Nothing here is blessed. See the ceiling note in the file docblock.
  */
 const NOT_YET_CONVERTED = [
-  // Ceiling after palette-primitive + contrast cluster (2026-08-16).
-  // Off: Toggle/Badge/AffiliationTag/Button, Auto Poster, error cards,
-  // ViewProfileButton, CopyLinkButton, FeaturesSettingsCard, brand/community
-  // swatches, AdminDebugTab hover pair.
+  // Ceiling after session-banner + overlay + contrast cluster (2026-08-16).
+  // Off this wave: four session banners, Dialog/AlertDialog/Sheet/Modal/
+  // SlideoutPanel, escrow toggle, trending tiles. AuthCard lives in
+  // AuthShell (already clean). Landing CTAs on app/page.tsx still raw.
   "app/(dashboard)/referrals/page.tsx",
   "app/admin/components/AdminCampaignsTab.tsx",
   "app/admin/components/AdminCostsTab.tsx",
@@ -157,7 +157,6 @@ const NOT_YET_CONVERTED = [
   "app/admin/escrow/components/DebtPanel.tsx",
   "app/admin/escrow/components/FreezeControls.tsx",
   "app/admin/escrow/components/ProposalQueue.tsx",
-  "app/admin/escrow/page.tsx",
   "app/admin/leads/page.tsx",
   "app/admin/page.tsx",
   "app/api/va/dashboard/route.ts",
@@ -232,11 +231,7 @@ const NOT_YET_CONVERTED = [
   "app/va-invite/[token]/page.tsx",
   "app/va/overall/page.tsx",
   "app/va/warmup/page.tsx",
-  "components/AdminImpersonationBanner.tsx",
   "components/CompetitorComparisonTable.tsx",
-  "components/ImpersonationBanner.tsx",
-  "components/PreviewRoleBanner.tsx",
-  "components/StudentViewBanner.tsx",
   "components/access/ImpersonationGuardStates.tsx",
   "components/accounts/AccountsContent.tsx",
   "components/accounts/BoundElsewhereCard.tsx",
@@ -362,11 +357,8 @@ const NOT_YET_CONVERTED = [
   "components/inspiration/InspirationCreatorsPage.tsx",
   "components/inspiration/InspirationThumb.tsx",
   "components/inspiration/NicheFilterChips.tsx",
-  "components/inspiration/PopularCreatorCard.tsx",
   "components/inspiration/PopularCreatorsSection.tsx",
   "components/inspiration/SectionHeader.tsx",
-  "components/inspiration/TrendingFormatCard.tsx",
-  "components/inspiration/TrendingNowSection.tsx",
   "components/inspiration/VideoDetailBody.tsx",
   "components/inspiration/VideoInsightsPanel.tsx",
   "components/inspiration/ask-shared.tsx",
@@ -451,9 +443,6 @@ const NOT_YET_CONVERTED = [
   "components/settings/SidebarItemsSettingsCard.tsx",
   "components/settings/TrackerPhaseSettings.tsx",
   "components/settings/VisibilitySettingsCard.tsx",
-  "components/shadcn/alert-dialog.tsx",
-  "components/shadcn/dialog.tsx",
-  "components/shadcn/sheet.tsx",
   "components/team/CompletedVideosSection.tsx",
   "components/team/LeaderEditorDetailView.tsx",
   "components/team/LeaderVaOverviewView.tsx",
@@ -461,8 +450,6 @@ const NOT_YET_CONVERTED = [
   "components/ui/DateTimePicker.tsx",
   "components/ui/HexColorInput.tsx",
   "components/ui/Input.tsx",
-  "components/ui/Modal.tsx",
-  "components/ui/SlideoutPanel.tsx",
   "components/ui/Toast.tsx",
   "components/va/RunsheetTaskRow.tsx",
   "components/va/VaApprovalQueue.tsx",
