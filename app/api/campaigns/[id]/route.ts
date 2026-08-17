@@ -383,6 +383,10 @@ export async function GET(_req: NextRequest, { params }: Params) {
       video: post.video
         ? { id: post.video.id, filename: post.video.filename, thumbnailUrl }
         : post.video,
+      // Named so the campaign list pill can read it. `...post` already
+      // carries the scalar today; this line is the contract the page
+      // and the source-pin test both depend on.
+      publishHandoff: post.publishHandoff,
     };
   });
 
