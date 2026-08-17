@@ -93,10 +93,31 @@ export interface PostCardProps {
   referenceVideoId?: string | null;
   script?: string | null;
   /**
-   * Staff sheet handoff. SHEET_PENDING / SHEET_WRITTEN means a human is
-   * posting it — status stays SCHEDULED, so the card must say so.
+   * Staff-sheet handoff marker (`ScheduledPost.publishHandoff`). A handed-off
+   * row stays `status: SCHEDULED` until writeback settles it, so the card
+   * must read THIS field — not status alone — or the creator sees a post
+   * that is already in the staff queue as still "scheduled".
+   *
+   * Spec Q10: never say a human is involved. "In progress" is the same
+   * promise the ordinary PUBLISHING badge makes.
    */
   publishHandoff?: string | null;
+}
+
+/** Creator-visible in-flight states of the staff-sheet rail. */
+export const STAFF_HANDOFF_IN_PROGRESS_STATES = [
+  "SHEET_PENDING",
+  "SHEET_WRITTEN",
+] as const;
+
+export const STAFF_HANDOFF_IN_PROGRESS_LABEL = "In progress";
+
+export function isStaffHandoffInProgress(
+  publishHandoff: string | null | undefined,
+): boolean {
+  return (
+    publishHandoff === "SHEET_PENDING" || publishHandoff === "SHEET_WRITTEN"
+  );
 }
 
 export function PostCard({
@@ -132,6 +153,7 @@ export function PostCard({
     script,
   };
   const incomplete = isTargetlessIncomplete(targetlessStatusArgs);
+  const handoffInProgress = isStaffHandoffInProgress(publishHandoff);
 
   return (
     <div
@@ -183,6 +205,14 @@ export function PostCard({
               <Clock className="w-3 h-3" aria-hidden="true" />
               {PENDING_APPROVAL_LABEL}
             </span>
+          ) : handoffInProgress ? (
+            // Staff-sheet rail. Status stays SCHEDULED until writeback, so
+            // this must win over the raw SCHEDULED badge. Same visual as
+            // PUBLISHING — Q10 forbids naming the human on the other side.
+            <Badge variant="warning">
+              <span className="inline-block w-1.5 h-1.5 rounded-full bg-amber-400 animate-pulse mr-1.5" />
+              {STAFF_HANDOFF_IN_PROGRESS_LABEL}
+            </Badge>
           ) : incomplete ? (
             // Task #129 — a targetless SCHEDULED post can never publish (the
             // worker throws on zero targets), so it must not read as a
@@ -195,12 +225,6 @@ export function PostCard({
               <AlertTriangle className="w-3 h-3" aria-hidden="true" />
               {TARGETLESS_INCOMPLETE_LABEL}
             </span>
-          ) : publishHandoff === "SHEET_PENDING" ||
-            publishHandoff === "SHEET_WRITTEN" ? (
-            <Badge variant="warning">
-              <span className="inline-block w-1.5 h-1.5 rounded-full bg-amber-400 animate-pulse mr-1.5" />
-              In progress
-            </Badge>
           ) : (
             <Badge
               variant={

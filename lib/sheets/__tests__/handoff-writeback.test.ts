@@ -797,10 +797,10 @@ describe("assignStaffPostUrls — unambiguity or nothing", () => {
   });
 });
 
-describe("INSTAGRAM is published but never MINTED — the double-earnings guard", () => {
+describe("INSTAGRAM is published AND minted — staff-published IG is tracked", () => {
   beforeEach(() => configure(FULL_ENV));
 
-  it("marks the target PUBLISHED with the shortcode but mints NO PlatformPost", async () => {
+  it("marks the target PUBLISHED with the shortcode and mints a PlatformPost", async () => {
     db.scheduledPost.findMany.mockResolvedValue([
       writtenPost({
         targets: [
@@ -830,10 +830,20 @@ describe("INSTAGRAM is published but never MINTED — the double-earnings guard"
         platformPostId: "DAbC-1xyz",
       },
     });
-    expect(shared.track).not.toHaveBeenCalled();
+    expect(shared.track).toHaveBeenCalledWith(
+      expect.objectContaining({
+        postTargetId: "target-ig",
+        connectedAccountId: "acct-ig",
+        platform: "INSTAGRAM",
+        platformPostId: "DAbC-1xyz",
+        permalinkUrl: "https://www.instagram.com/reel/DAbC-1xyz/",
+        postedAt: new Date(NOW),
+      }),
+    );
+    expect(result.untrackedPublished).toEqual([]);
   });
 
-  it("does NOT fire SHEET_WRITEBACK_PUBLISHED_UNTRACKED — the exclusion is deliberate, not a leak", async () => {
+  it("a mint FAILURE on Instagram is reported untracked and does NOT un-publish", async () => {
     db.scheduledPost.findMany.mockResolvedValue([
       writtenPost({
         targets: [
@@ -846,6 +856,7 @@ describe("INSTAGRAM is published but never MINTED — the double-earnings guard"
         ],
       }),
     ]);
+    shared.track.mockRejectedValue(new Error("upstream mint failed"));
     stubToken();
     stubRead([
       HEADER_ROW,
@@ -855,10 +866,13 @@ describe("INSTAGRAM is published but never MINTED — the double-earnings guard"
     const result = await syncStaffPublishedHandoffs(NOW);
 
     expect(result.settled).toBe(1);
-    expect(result.untrackedPublished).toEqual([]);
-    expect(
-      recorded().find((a) => a.code === ALERT_CODES.SHEET_WRITEBACK_PUBLISHED_UNTRACKED),
-    ).toBeUndefined();
+    expect(result.untrackedPublished).toEqual([
+      {
+        postId: "post-1",
+        platform: "INSTAGRAM",
+        reason: "mint failed: upstream mint failed",
+      },
+    ]);
   });
 });
 
@@ -935,14 +949,18 @@ describe("SHEET_WRITEBACK_PUBLISHED_UNTRACKED — the DURABLE alert lifecycle (C
   // `result`/`written` entirely.
   beforeEach(() => configure(FULL_ENV));
 
-  it("queries only MINTABLE platforms — Instagram is structurally excluded from the count, not filtered after the fact", async () => {
+  it("queries MINTABLE platforms including Instagram — same set the mint loop uses", async () => {
     await syncStaffPublishedHandoffs(NOW);
     const args = db.postTarget.findMany.mock.calls[0][0];
     expect(args.where.status).toBe("PUBLISHED");
     expect(args.where.platformPost).toEqual({ is: null });
     expect(args.where.scheduledPost).toEqual({ publishHandoff: "SHEET_PUBLISHED" });
-    expect(args.where.connectedAccount.platform.in).toEqual(["TIKTOK", "YOUTUBE", "FACEBOOK"]);
-    expect(args.where.connectedAccount.platform.in).not.toContain("INSTAGRAM");
+    expect(args.where.connectedAccount.platform.in).toEqual([
+      "TIKTOK",
+      "YOUTUBE",
+      "FACEBOOK",
+      "INSTAGRAM",
+    ]);
   });
 
   it("a tick that finds an untracked publish (durably, via the query) raises the alert", async () => {
