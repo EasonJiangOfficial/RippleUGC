@@ -1,0 +1,15 @@
+-- ORG FLAG: MAY SEATED EDITORS CLAIM OUTSIDE MARKETPLACE JOBS? (owner 2026-08-17)
+--
+-- Orgs can turn OFF outside editing for seated editors. The claim door is the
+-- only gate: in-flight jobs still deliver, release, escalate, and pay.
+--
+-- ⚠️ ADDITIVE BOOLEAN WITH DEFAULT true.
+--   Existing orgs stay permissive. A NOT NULL column with DEFAULT true cannot
+--   reject a pre-existing User row — every current org keeps today's
+--   "editors may also claim open marketplace jobs" behaviour until an owner
+--   flips the switch. No backfill, no index, no constraint, no FK.
+--
+-- Lives at the END of the pending list on purpose — migration directories sort
+-- LEXICALLY, not by date, and 20260820120000 sorts after
+-- 20260819120000_campaign_partner_call_booked_at, the previous last entry.
+ALTER TABLE "User" ADD COLUMN "editorsMayWorkOutside" BOOLEAN NOT NULL DEFAULT true;

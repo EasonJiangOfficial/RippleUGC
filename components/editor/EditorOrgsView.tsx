@@ -20,7 +20,8 @@
  * repo-wide).
  */
 import { useCallback, useEffect, useState } from "react";
-import { Building2, KeyRound } from "lucide-react";
+import { AlertCircle, Building2, KeyRound } from "lucide-react";
+import { orgSeatCostsOutsideWorkCopy } from "@/lib/editor/outside-work";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { Button } from "@/components/ui/Button";
 import { EmptyState } from "@/components/ui/EmptyState";
@@ -45,6 +46,7 @@ function JoinByCodeCard({
   const [code, setCode] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [outsideWorkWarning, setOutsideWorkWarning] = useState<string | null>(null);
 
   const submit = useCallback(
     async (e: React.FormEvent) => {
@@ -104,7 +106,36 @@ function JoinByCodeCard({
         <input
           id="editor-join-code"
           value={code}
-          onChange={(e) => setCode(e.target.value)}
+          onChange={(e) => {
+            const next = e.target.value;
+            setCode(next);
+            const trimmed = next.trim();
+            if (trimmed.length < 8) {
+              setOutsideWorkWarning(null);
+              return;
+            }
+            void fetch(`/api/team-invite/${encodeURIComponent(trimmed)}`)
+              .then((res) => res.json().catch(() => null))
+              .then((data: {
+                valid?: boolean;
+                role?: string;
+                orgName?: string;
+                editorsMayWorkOutside?: boolean;
+              } | null) => {
+                if (
+                  data?.valid &&
+                  (data.role === "EDITOR" || data.role === "HEAD_EDITOR") &&
+                  data.editorsMayWorkOutside === false
+                ) {
+                  setOutsideWorkWarning(
+                    orgSeatCostsOutsideWorkCopy(data.orgName ?? "this team"),
+                  );
+                } else {
+                  setOutsideWorkWarning(null);
+                }
+              })
+              .catch(() => setOutsideWorkWarning(null));
+          }}
           placeholder="Team code"
           autoComplete="off"
           className="min-w-0 flex-1 border border-[var(--hairline)] bg-[var(--surface)] p-2.5 text-body-sm text-themed placeholder:text-themed-dim focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--focus)]"
@@ -119,6 +150,9 @@ function JoinByCodeCard({
           Join
         </Button>
       </form>
+      {outsideWorkWarning && (
+        <p className="mt-2 text-body-sm text-themed">{outsideWorkWarning}</p>
+      )}
       {error && <p className="mt-2 text-body-sm text-[var(--color-danger)]">{error}</p>}
     </div>
   );
@@ -130,6 +164,7 @@ interface OrgDto {
   logo: string | null;
   orgType: string;
   myApplicationStatus: "PENDING" | "ACCEPTED" | "DECLINED" | null;
+  editorsMayWorkOutside?: boolean;
 }
 
 const TAG =
@@ -221,6 +256,15 @@ function OrgCard({
             placeholder="Why you'd be a good fit, your availability, past editing work…"
             className="w-full resize-none border border-[var(--hairline)] bg-[var(--surface)] p-2.5 text-body-sm text-themed placeholder:text-themed-dim focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--focus)]"
           />
+          {org.editorsMayWorkOutside === false && (
+            <p className="flex items-start gap-2 text-body-sm text-themed">
+              <AlertCircle
+                className="mt-0.5 h-4 w-4 shrink-0 text-[var(--color-warning)]"
+                aria-hidden="true"
+              />
+              {orgSeatCostsOutsideWorkCopy(org.name)}
+            </p>
+          )}
           {error && <p className="text-body-sm text-[var(--color-danger)]">{error}</p>}
           <div className="flex items-center gap-2">
             <Button size="sm" onClick={() => void submit()} isLoading={busy}>

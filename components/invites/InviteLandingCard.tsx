@@ -74,6 +74,8 @@ interface InviteLandingCardProps {
   /** Replaces the default log-in/register block for the logged-out visitor. */
   unauthenticatedActions?: React.ReactNode;
   footer?: React.ReactNode;
+  /** Shown BEFORE accept — e.g. a restricted org's outside-work cost. */
+  notice?: React.ReactNode;
 }
 
 export function InviteLandingCard({
@@ -91,6 +93,7 @@ export function InviteLandingCard({
   registerLabel,
   unauthenticatedActions,
   footer,
+  notice,
 }: InviteLandingCardProps) {
   const primaryColor = brand.brandColors?.primary ?? DEFAULT_BRAND_COLOR;
   // Raw hex driving hardcoded `text-white` glyphs/CTAs below is unreadable
@@ -140,6 +143,8 @@ export function InviteLandingCard({
           </>
         )}
       </p>
+
+      {notice ? <div className="mb-6 text-left">{notice}</div> : null}
 
       {payPerVideo > 0 && (
         <div className="surface-card mb-6 p-4 text-left">

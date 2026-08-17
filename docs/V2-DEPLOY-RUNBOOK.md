@@ -355,14 +355,15 @@ After (still not cutover):
 
 ## 1. The exact ordered migration list
 
-`prisma/migrations/` on this branch has **109** migration directories (98 at this doc's
+`prisma/migrations/` on this branch has **110** migration directories (98 at this doc's
 original 2026-08-15/16 verification; `20260816100000_creator_roadmap_overrides`,
 `20260816110000_campaign_messaging_guild_unique`, `20260817090000_editor_application_answers`,
 `20260817120000_edit_request_issue`, `20260818090000_drive_watch_folder_premium_rail`,
 `20260815120000_membership_personal_brand`, `20260818120000_editor_earning_forfeit`,
 `20260817090000_user_v1_migration_marker` and
-`20260819120000_campaign_partner_call_booked_at`
-landed after, from nine separate branches merged
+`20260819120000_campaign_partner_call_booked_at` and
+`20260820120000_user_editors_may_work_outside`
+landed after, from ten separate branches merged
 independently — all additive to the DATA (⚠️ `editor_earning_forfeit` is the one that is
 NOT additive in DDL — see its note below), see each migration's own header — and all unapplied
 like the rest of this list, so they are added below rather than re-triggering a full
@@ -373,7 +374,7 @@ not landing order.
 Querying production's `_prisma_migrations` directly (287 rows, 281 distinct
 `migration_name`s recorded `applied`) and diffing against those directory names:
 
-**36 are pending**, in apply order (this is also filesystem/lexical order, which is what
+**37 are pending**, in apply order (this is also filesystem/lexical order, which is what
 `prisma migrate deploy` uses — Prisma does NOT reorder by dependency):
 
 ```
@@ -413,7 +414,15 @@ Querying production's `_prisma_migrations` directly (287 rows, 281 distinct
 20260818090000_drive_watch_folder_premium_rail
 20260818120000_editor_earning_forfeit   ← ⚠️ NOT PURELY ADDITIVE IN DDL — see below
 20260819120000_campaign_partner_call_booked_at
+20260820120000_user_editors_may_work_outside
 ```
+
+`20260820120000_user_editors_may_work_outside` is additive only: ONE NOT NULL
+BOOLEAN on `User` (`editorsMayWorkOutside`) with DEFAULT true. Existing orgs stay
+permissive — the default cannot reject a pre-existing row. No index, no constraint,
+no FK and no backfill, so it cannot fail on apply and carries no pre-flight query.
+It is the org switch that blocks NEW outside marketplace claims for seated editors;
+in-flight jobs still finish.
 
 `20260819120000_campaign_partner_call_booked_at` is additive only: ONE nullable, defaultless
 `TIMESTAMP(3)` on `Campaign` (`partnerCallBookedAt`). No index, no constraint, no FK and no

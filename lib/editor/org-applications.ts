@@ -69,6 +69,8 @@ export interface OpenOrgSummary {
   orgType: string;
   /** null = the editor has never applied here. */
   myApplicationStatus: EditorOrgApplicationStatus | null;
+  /** Default true. False = a seat here costs new outside marketplace claims. */
+  editorsMayWorkOutside: boolean;
 }
 
 const PAGE_LIMIT_DEFAULT = 20;
@@ -95,7 +97,14 @@ export async function listOpenOrgsForEditor(
       openToEditorApplications: true,
       brandTeam: { none: { userId: editorUserId } },
     },
-    select: { id: true, name: true, brandName: true, brandLogo: true, orgType: true },
+    select: {
+      id: true,
+      name: true,
+      brandName: true,
+      brandLogo: true,
+      orgType: true,
+      editorsMayWorkOutside: true,
+    },
     orderBy: [{ brandName: "asc" }, { id: "asc" }],
     skip: (page - 1) * limit,
     take: limit + 1,
@@ -121,6 +130,7 @@ export async function listOpenOrgsForEditor(
       logo: r.brandLogo,
       orgType: r.orgType,
       myApplicationStatus: statusByOrg.get(r.id) ?? null,
+      editorsMayWorkOutside: r.editorsMayWorkOutside,
     })),
     hasMore,
   };

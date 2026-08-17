@@ -346,6 +346,12 @@ model User {
   /// list; it does not touch existing EditorOrgApplication rows or seats.
   openToEditorApplications Boolean @default(false)
 
+  /// May our seated editors also claim open marketplace jobs? Default TRUE:
+  /// an editor who joins must not silently lose income they already had.
+  /// When false, `claimEditRequest` refuses NEW outside jobs (brandId is not
+  /// this org, including brandId null). In-flight claims still finish.
+  editorsMayWorkOutside Boolean @default(true)
+
   /// Org-level (role=BRAND, orgType=COMMUNITY) MASTER feature toggle for the
   /// Opportunities board (Feature 2). When false the leader nav item is gone and
   /// every leader/member opportunity route 404s (WITHOUT deleting any row), so

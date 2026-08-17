@@ -26,6 +26,7 @@ import { AlertCircle, LogIn, UserPlus } from "lucide-react";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { InviteLandingCard } from "@/components/invites/InviteLandingCard";
 import { InviteShell, InviteLoading } from "@/components/invites/InviteShell";
+import { orgSeatCostsOutsideWorkCopy } from "@/lib/editor/outside-work";
 
 interface InviteMeta {
   valid: boolean;
@@ -33,6 +34,7 @@ interface InviteMeta {
   role: string;
   orgName: string;
   orgKind: string;
+  editorsMayWorkOutside?: boolean;
 }
 
 const ROLE_LABEL: Record<string, string> = {
@@ -358,6 +360,22 @@ export default function TeamInviteAcceptPage({
               </div>
             </form>
           )
+        }
+        notice={
+          (meta.role === "EDITOR" || meta.role === "HEAD_EDITOR") &&
+          meta.editorsMayWorkOutside === false ? (
+            <div className="surface-card p-4">
+              <div className="flex items-start gap-2">
+                <AlertCircle
+                  className="mt-0.5 h-5 w-5 flex-shrink-0 text-[var(--color-warning)]"
+                  aria-hidden="true"
+                />
+                <p className="text-body-sm text-themed">
+                  {orgSeatCostsOutsideWorkCopy(orgName)}
+                </p>
+              </div>
+            </div>
+          ) : null
         }
         footer={
           authStatus === "authenticated" && sessionEmail ? (

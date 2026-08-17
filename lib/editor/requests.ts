@@ -94,6 +94,10 @@ import {
   isEditorOnboardingComplete,
 } from "@/lib/editor/onboarding";
 import {
+  findRestrictingEditorOrg,
+  orgRestrictsOutsideWorkMessage,
+} from "@/lib/editor/outside-work";
+import {
   acquireTrialSubsidyLock,
   assertTrialEditBudget,
 } from "@/lib/editor/trial-subsidy";
@@ -928,6 +932,11 @@ export const CLAIM_REFUSAL = {
    * switch.
    */
   NOT_ONBOARDED: "NOT_ONBOARDED",
+  /**
+   * The editor holds a seat on an org that turned OFF outside work, and this
+   * job is not that org's. 403. The message names the org as the actor.
+   */
+  ORG_RESTRICTS_OUTSIDE: "ORG_RESTRICTS_OUTSIDE",
 } as const;
 
 export type ClaimRefusal = (typeof CLAIM_REFUSAL)[keyof typeof CLAIM_REFUSAL];
@@ -1038,6 +1047,29 @@ export async function claimEditRequest(
         status: 403,
         reason: CLAIM_REFUSAL.NOT_ONBOARDED,
         message: editorOnboardingRefusalMessage(onboarding),
+      };
+    }
+  }
+
+  // ⚠️ ORG OUTSIDE-WORK GATE — AFTER eligibility/onboarding, BEFORE the cap.
+  // CLAIM ONLY. Deliver / release / escalate / payout must never read this
+  // flag: in-flight work finishes. A restricted editor with a free slot must
+  // get ORG_RESTRICTS_OUTSIDE, not AT_CAPACITY.
+  const target = await prisma.editRequest.findUnique({
+    where: { id: editRequestId },
+    select: { brandId: true },
+  });
+  if (target) {
+    const restricting = await findRestrictingEditorOrg(
+      editorUserId,
+      target.brandId,
+    );
+    if (restricting) {
+      return {
+        ok: false,
+        status: 403,
+        reason: CLAIM_REFUSAL.ORG_RESTRICTS_OUTSIDE,
+        message: orgRestrictsOutsideWorkMessage(restricting.orgName),
       };
     }
   }

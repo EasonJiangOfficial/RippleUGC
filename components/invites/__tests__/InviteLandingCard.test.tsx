@@ -107,4 +107,23 @@ describe("InviteLandingCard · raw-hex text contrast", () => {
     const primaryButton = screen.getByRole("button", { name: /join now/i });
     expect(primaryButton).toHaveStyle({ color: "#1a1a1a" });
   });
+
+  it("shows the accept-seat outside-work warning BEFORE the join button when notice is set", () => {
+    render(
+      <InviteLandingCard
+        {...baseProps}
+        authStatus="authenticated"
+        brand={brand({ primary: "#111111" })}
+        notice={
+          <p>
+            A seat at Acme means you cannot claim new outside marketplace jobs.
+            Jobs you already claimed will still finish.
+          </p>
+        }
+      />,
+    );
+    const warning = screen.getByText(/cannot claim new outside marketplace jobs/i);
+    const join = screen.getByRole("button", { name: /join now/i });
+    expect(warning.compareDocumentPosition(join) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
 });

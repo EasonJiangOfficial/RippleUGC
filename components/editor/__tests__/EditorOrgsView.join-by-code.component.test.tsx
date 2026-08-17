@@ -23,6 +23,18 @@ function mockFetchSequence(handlers: Record<string, () => Promise<Response> | Re
     for (const [prefix, handler] of Object.entries(handlers)) {
       if (url.includes(prefix)) return Promise.resolve(handler());
     }
+    if (url.includes("/api/team-invite/")) {
+      return Promise.resolve(
+        jsonRes({
+          valid: true,
+          reason: null,
+          role: "EDITOR",
+          orgName: "Acme",
+          orgKind: "BRAND",
+          editorsMayWorkOutside: true,
+        }),
+      );
+    }
     throw new Error(`Unhandled fetch: ${url}`);
   }) as unknown as typeof fetch;
 }

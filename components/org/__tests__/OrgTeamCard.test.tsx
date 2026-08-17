@@ -95,6 +95,14 @@ function stubFetch(body: unknown, redirect = "/dashboard") {
         text: async () => JSON.stringify(payload),
       };
     }
+    if (String(url).includes("/settings")) {
+      const payload = { editorsMayWorkOutside: true };
+      return {
+        ok: true,
+        json: async () => payload,
+        text: async () => JSON.stringify(payload),
+      };
+    }
     return {
       ok: true,
       json: async () => body,
@@ -268,5 +276,33 @@ describe.each(ORG_KINDS)("OrgTeamCard (orgKind=%s)", (orgKind) => {
     expect(
       screen.getByRole("combobox", { name: "Invite role" }),
     ).toBeInTheDocument();
+    expect(
+      screen.queryByTestId("editors-may-work-outside-toggle"),
+    ).not.toBeInTheDocument();
+  });
+
+  it("owners see the outside-work toggle on by default and can turn it off", async () => {
+    const fetchMock = stubFetch(teamBody());
+    renderCard(orgKind);
+    const toggle = await screen.findByTestId("editors-may-work-outside-toggle");
+    expect(toggle).toBeInTheDocument();
+    expect(
+      screen.getByText("Let our editors take outside work"),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/cannot claim new marketplace jobs outside this org/i),
+    ).toBeInTheDocument();
+    fireEvent.click(toggle);
+    await waitFor(() => {
+      expect(
+        fetchMock.mock.calls.some(
+          ([u, init]) =>
+            String(u) === `/api/${orgKind}/settings` &&
+            (init as RequestInit | undefined)?.method === "PATCH" &&
+            (init as RequestInit).body ===
+              JSON.stringify({ editorsMayWorkOutside: false }),
+        ),
+      ).toBe(true);
+    });
   });
 });

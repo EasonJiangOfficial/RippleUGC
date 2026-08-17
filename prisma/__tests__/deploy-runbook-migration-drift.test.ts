@@ -81,8 +81,11 @@ const RUNBOOK_PATH = fileURLToPath(
  *      constraint, no FK and no backfill, so like the two entries above it
  *      cannot reject an existing row and needs no pre-flight query. Re-keys the
  *      partner onboarding call from the USER to the CAMPAIGN;
- *      `User.partnerCallBookedAt` is left in place and NOT copied forward. */
-const EXPECTED_TOTAL_MIGRATION_DIRS = 109;
+ *      `User.partnerCallBookedAt` is left in place and NOT copied forward.
+ *    20260820120000_user_editors_may_work_outside           — additive only: one
+ *      NOT NULL BOOLEAN on `User` with DEFAULT true. Existing orgs stay
+ *      permissive. No index, no constraint, no FK, no backfill. */
+const EXPECTED_TOTAL_MIGRATION_DIRS = 110;
 
 /** Must match §1's fenced pending-migration list exactly, in order. */
 const EXPECTED_PENDING = [
@@ -122,6 +125,7 @@ const EXPECTED_PENDING = [
   "20260818090000_drive_watch_folder_premium_rail",
   "20260818120000_editor_earning_forfeit",
   "20260819120000_campaign_partner_call_booked_at",
+  "20260820120000_user_editors_may_work_outside",
 ];
 
 function migrationDirs(): string[] {
