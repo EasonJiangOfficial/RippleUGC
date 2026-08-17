@@ -208,8 +208,8 @@ const DEFAULT_ORG_FEATURE_FLAGS: OrgFeatureFlags = {
  *  unhideable, not just absent from the settings UI.
  *
  *  Features masters (roadmap/alerts/opportunities) still drop the row when
- *  the feature is off. Sidebar Items can ALSO hide those same rows. Both
- *  gates apply; an early return used to skip hiddenNavItems for those keys. */
+ *  the feature is off. Those keys are NOT in HIDEABLE_NAV_KEYS, so a stale
+ *  hiddenNavItems entry for them is a no-op — one switch per product. */
 function filterOrgNavByFeatureFlags(
   items: typeof brandNavigation,
   flags: OrgFeatureFlags,
