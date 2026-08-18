@@ -760,3 +760,54 @@ describe("Auto Poster · Getting Started checklist spotlight", () => {
     expect(replaceSpy).not.toHaveBeenCalled();
   });
 });
+
+describe("Auto Poster · Getting started sits ABOVE the posting and planning flows", () => {
+  /**
+   * Owner 2026-08-18: "move the roadmap to above the posting and planning
+   * flows above that whole section". The card used to render at the BOTTOM of
+   * the page body, under the composer / planner / trending strip. Order is the
+   * whole requirement here, so it is pinned in the DOM rather than left to a
+   * reviewer noticing a JSX block moved back down.
+   *
+   * `DOCUMENT_POSITION_FOLLOWING` reads as "the second node comes after the
+   * first" — a plain sibling-index check would break the moment either node
+   * gains a wrapper, and this asserts document order, which is what the owner
+   * actually sees.
+   */
+  const isBefore = (first: Element, second: Element) =>
+    Boolean(
+      first.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING,
+    );
+
+  it("renders before the composer on the New video tab", async () => {
+    await renderPage();
+
+    const roadmap = await screen.findByTestId("getting-started-roadmap");
+    expect(isBefore(roadmap, screen.getByTestId("new-video-composer"))).toBe(true);
+  });
+
+  it("renders before the planner table on the Planner tab", async () => {
+    mockSearch = "tab=planner";
+    await renderPage();
+
+    const roadmap = await screen.findByTestId("getting-started-roadmap");
+    expect(isBefore(roadmap, screen.getByTestId("planner-table"))).toBe(true);
+  });
+
+  it("stays BELOW the tab strip — a checklist above the tabs would read as the page heading", async () => {
+    await renderPage();
+
+    const roadmap = await screen.findByTestId("getting-started-roadmap");
+    expect(isBefore(screen.getByRole("tablist"), roadmap)).toBe(true);
+  });
+
+  it("is still gated to New video and Planner — the Campaigns tab does not get it", async () => {
+    mockSearch = "tab=campaigns";
+    await renderPage();
+
+    await waitFor(() =>
+      expect(screen.getByTestId("campaigns-content")).toBeTruthy(),
+    );
+    expect(screen.queryByTestId("getting-started-roadmap")).toBeNull();
+  });
+});

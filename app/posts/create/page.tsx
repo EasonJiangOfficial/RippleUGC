@@ -594,6 +594,24 @@ function AutoPosterPageInner() {
         </div>
       )}
 
+      {/* ONE Ripple onboarding list, on both Auto Poster tabs. The thin
+          first-run card is gone. Community to-dos stay planner-only below.
+
+          It sits ABOVE the tab bodies (owner 2026-08-18: "move the roadmap
+          to above the posting and planning flows above that whole section").
+          Above the CONTENT, not above the chrome: the <h1>, the sticky tab
+          strip and the two alerts stay first — a checklist over the tab row
+          would read as the page heading, and the alerts are the only things
+          on this page more urgent than onboarding. Same gate as before, and
+          the card still self-hides once every required step is done
+          (CreatorOnboardingRoadmapCard: `if (complete && !alwaysShow) return
+          null`, and this caller passes no `alwaysShow`), so a finished
+          creator gets no permanent checklist at the top. Order is pinned by
+          __tests__/components/posts-create-tabs.component.test.tsx. */}
+      {(activeTab === "new" || activeTab === "planner") && (
+        <CreatorOnboardingRoadmapCard />
+      )}
+
       {/* ─── Tab bodies, each behind its OWN boundary (2026-08-09) ─────────
           A creator reported this page rendering nothing but "Something went
           wrong". The three panels below fetch independently and share nothing
@@ -675,12 +693,6 @@ function AutoPosterPageInner() {
           grid and no row to add. */}
       {activeTab === "planner" && showTrendingStrip && plannerView !== "calendar" && (
         <TrendingInspirationStrip />
-      )}
-
-      {/* ONE Ripple onboarding list, on both Auto Poster tabs. The thin
-          first-run card is gone. Community to-dos stay planner-only below. */}
-      {(activeTab === "new" || activeTab === "planner") && (
-        <CreatorOnboardingRoadmapCard />
       )}
 
       {activeTab === "planner" && <CreatorWorkspaceHub />}
