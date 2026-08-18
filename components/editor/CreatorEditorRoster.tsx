@@ -10,6 +10,9 @@ import { useCallback, useEffect, useState } from "react";
 import { Clock, Film, Scissors } from "lucide-react";
 import { GlassCard } from "@/components/ui/GlassCard";
 import { formatDurationMs } from "@/components/workspace/dashboard/format";
+import { Button } from "@/components/ui/Button";
+import { useSendClipsAccess } from "@/components/posts/SendClipsAccess";
+import { SEND_CLIPS_UPGRADE_TOOLTIP } from "@/lib/editor/send-clips-copy";
 
 interface EditorRow {
   userId: string;
@@ -34,7 +37,12 @@ function initials(name: string | null, email: string): string {
   return base.slice(0, 2).toUpperCase();
 }
 
-export function CreatorEditorRoster() {
+export function CreatorEditorRoster({
+  onStartUpload,
+}: {
+  readonly onStartUpload?: () => void;
+}) {
+  const sendClips = useSendClipsAccess();
   const [orgs, setOrgs] = useState<OrgRoster[] | null>(null);
   const [loaded, setLoaded] = useState(false);
 
@@ -81,6 +89,24 @@ export function CreatorEditorRoster() {
               Queue + avg edit time (30d)
             </p>
           </div>
+
+          {onStartUpload && sendClips.status === "ready" ? (
+            <div className="mb-4">
+              <Button
+                type="button"
+                size="sm"
+                variant="secondary"
+                disabled={!sendClips.allowed}
+                title={
+                  sendClips.allowed ? undefined : SEND_CLIPS_UPGRADE_TOOLTIP
+                }
+                onClick={onStartUpload}
+                data-testid="planner-send-clips-cta"
+              >
+                {sendClips.label}
+              </Button>
+            </div>
+          ) : null}
 
           <ul className="space-y-2">
             {org.editors.map((editor) => {

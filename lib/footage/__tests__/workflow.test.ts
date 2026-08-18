@@ -15,6 +15,14 @@ describe("planFootageTransition", () => {
     });
   });
 
+  it("HAND_OFF moves NOT_STARTED + video to EDITING", () => {
+    const plan = planFootageTransition(
+      { creativePhase: "NOT_STARTED", editorState: "NOT_STARTED", hasVideo: true },
+      "HAND_OFF",
+    );
+    expect(plan.ok).toBe(true);
+  });
+
   it("HAND_OFF rejects without video", () => {
     const plan = planFootageTransition(
       { creativePhase: "FILMING", editorState: "NOT_STARTED", hasVideo: false },

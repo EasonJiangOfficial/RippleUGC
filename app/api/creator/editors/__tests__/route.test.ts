@@ -14,6 +14,11 @@ vi.mock("@/lib/editor/creator-roster", () => ({
   getCreatorEditorRoster: (...args: unknown[]) => mockGetRoster(...args),
 }));
 
+const mockResolveSendClips = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/editor/editing-access", () => ({
+  resolveSendClipsAccess: (...args: unknown[]) => mockResolveSendClips(...args),
+}));
+
 import { GET } from "../route";
 
 beforeEach(() => {
@@ -21,6 +26,12 @@ beforeEach(() => {
   mockRequireSession.mockResolvedValue({ userId: "c1", error: null });
   mockFindUnique.mockResolvedValue({ role: "CREATOR" });
   mockGetRoster.mockResolvedValue({ orgs: [] });
+  mockResolveSendClips.mockResolvedValue({
+    allowed: false,
+    hasAssignedEditor: false,
+    editorName: null,
+    label: "Upload clips to your editor",
+  });
 });
 
 describe("GET /api/creator/editors", () => {
@@ -37,6 +48,13 @@ describe("GET /api/creator/editors", () => {
     const res = await GET(new Request("http://localhost/api/creator/editors?period=30d"));
     expect(res.status).toBe(200);
     expect(mockGetRoster).toHaveBeenCalledWith("c1", expect.objectContaining({ since: expect.any(Date) }));
+    const body = await res.json();
+    expect(body.sendClips).toEqual({
+      allowed: false,
+      hasAssignedEditor: false,
+      editorName: null,
+      label: "Upload clips to your editor",
+    });
   });
 
   it("401 when unauthenticated", async () => {

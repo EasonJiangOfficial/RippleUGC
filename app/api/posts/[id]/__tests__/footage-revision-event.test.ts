@@ -62,6 +62,14 @@ vi.mock("@/lib/storage", () => ({
   getPublicUrl: vi.fn(),
 }));
 vi.mock("@/lib/plan", () => ({ canCreatePost: vi.fn() }));
+vi.mock("@/lib/editor/editing-access", () => ({
+  resolveSendClipsAccess: vi.fn().mockResolvedValue({
+    allowed: true,
+    hasAssignedEditor: true,
+    editorName: "Sam",
+    label: "Send clips to Sam",
+  }),
+}));
 vi.mock("@/lib/notification-service", () => ({
   notifyEditorsVideoHandedOff: vi.fn().mockResolvedValue(undefined),
   notifyVaVideoScheduled: vi.fn().mockResolvedValue(undefined),

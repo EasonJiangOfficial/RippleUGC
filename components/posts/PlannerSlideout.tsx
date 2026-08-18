@@ -56,6 +56,7 @@ import {
   CAPTION_DRIVE_MATCH_HINT,
   MANUAL_FILL_HINT,
 } from "@/lib/planner/drive-fill";
+import { SendClipsToEditorButton } from "@/components/posts/SendClipsToEditorButton";
 import { formatContextFor } from "@/lib/planner/format-context";
 import { normalizeScriptSentences } from "@/lib/planner/script-sentences";
 import { useRouter } from "next/navigation";
@@ -243,6 +244,9 @@ interface ExistingPost {
   createdAt: string;
   /** True only when warmup jobs were actually enqueued for this post. */
   warmupScheduled: boolean;
+  creativePhase?: string;
+  editorState?: string;
+  footageApprovedAt?: string | null;
   video: { id: string; filename: string; sizeBytes: string; mimeType: string } | null;
   videoUrl: string | null;
   /**
@@ -2578,6 +2582,27 @@ export function PlannerSlideout({
             </div>
           </div>
         )}
+        {existingPost.video && (
+          <SendClipsToEditorButton
+            postId={existingPost.id}
+            creativePhase={existingPost.creativePhase}
+            hasVideo
+            size="panel"
+            onUpdated={(patch) => {
+              setExistingPost((prev) =>
+                prev
+                  ? {
+                      ...prev,
+                      creativePhase: patch.creativePhase,
+                      editorState: patch.editorState ?? prev.editorState,
+                      footageApprovedAt:
+                        patch.footageApprovedAt ?? prev.footageApprovedAt,
+                    }
+                  : prev,
+              );
+            }}
+          />
+        )}
 
         {/* ── No video yet: the ATTACH affordance ─────────────────────────
             A SCHEDULED post that HAS targets but NO video renders through
@@ -4235,6 +4260,15 @@ export function PlannerSlideout({
                 postId={existingPost.id}
               />
             </div>
+          )}
+          {(persistedVideoId || file) && (
+            <SendClipsToEditorButton
+              postId={existingPost?.id ?? existingPostId ?? null}
+              videoIdToAttach={persistedVideoId}
+              creativePhase={existingPost?.creativePhase ?? "NOT_STARTED"}
+              hasVideo
+              size="panel"
+            />
           )}
         </div>
 
