@@ -387,6 +387,47 @@ describe("AskProposalCard — what the creator sees before pressing", () => {
     const card = await screen.findByTestId("ask-proposal-card");
     expect(card.textContent).toContain("One of your campaigns");
   });
+
+  it("prints Stage before the confirm button, even for the default", async () => {
+    stubFetch(() => json(PENDING_READ));
+    renderCard();
+    const card = await screen.findByTestId("ask-proposal-card");
+    const phase = await screen.findByTestId("ask-proposal-phase");
+    const button = screen.getByTestId("ask-proposal-confirm");
+
+    expect(card.textContent).toContain("Stage");
+    expect(phase.textContent).toBe("Not started");
+    expect(
+      phase.compareDocumentPosition(button) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(screen.queryByTestId("ask-proposal-phase-consequence")).toBeNull();
+  });
+
+  it("names a non-default stage and warns only for Posted", async () => {
+    stubFetch(() => json({ ...PENDING_READ, phase: "POSTED" }));
+    renderCard();
+    const phase = await screen.findByTestId("ask-proposal-phase");
+    const note = screen.getByTestId("ask-proposal-phase-consequence");
+    const button = screen.getByTestId("ask-proposal-confirm");
+
+    expect(phase.textContent).toBe("Posted");
+    expect(note.textContent).toBe(
+      "These go in as already posted, so Ripple will not post them for you. That cannot be undone on these rows.",
+    );
+    expect(note.textContent).not.toMatch(/[—–]/);
+    expect(
+      note.compareDocumentPosition(button) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+  });
+
+  it("names Filming without the Posted warning", async () => {
+    stubFetch(() => json({ ...PENDING_READ, phase: "FILMING" }));
+    renderCard();
+    expect((await screen.findByTestId("ask-proposal-phase")).textContent).toBe(
+      "Filming",
+    );
+    expect(screen.queryByTestId("ask-proposal-phase-consequence")).toBeNull();
+  });
 });
 
 // ═══════════════════════════════════════════════════════════════════════════

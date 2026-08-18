@@ -60,12 +60,14 @@ import {
   readAskProposal,
   claimAskProposal,
   markAskProposalApplied,
+  normalizeProposalPhase,
   ASK_PROPOSAL_TTL_SECONDS,
   ASK_PROPOSAL_CLAIM_TTL_SECONDS,
   MAX_ASK_PROPOSAL_ROWS,
   type AskProposalItem,
   type AskProposalSummary,
 } from "@/lib/inspiration/ask-proposal";
+import { CREATIVE_PHASES } from "@/lib/planner/creative-phase";
 
 const OWNER = "user_owner";
 
@@ -260,5 +262,55 @@ describe("fail closed", () => {
     await fake.set(`ask-proposal:${id}:applied`, "{not json", "EX", 3600);
     // "pending" here would invite a second apply.
     expect(await readAskProposal(id, OWNER)).toEqual({ status: "applying" });
+  });
+});
+
+describe("normalizeProposalPhase — clamped, never refused", () => {
+  it.each([...CREATIVE_PHASES])("keeps %s", (phase) => {
+    expect(normalizeProposalPhase(phase)).toBe(phase);
+  });
+
+  it("is case-insensitive", () => {
+    expect(normalizeProposalPhase("posted")).toBe("POSTED");
+    expect(normalizeProposalPhase("Filming")).toBe("FILMING");
+    expect(normalizeProposalPhase("  editing  ")).toBe("EDITING");
+  });
+
+  it.each(["SHIPPED", "DONE", "PUBLISHED", "???", "", 0, true, null, undefined, { phase: "POSTED" }])(
+    "clamps %j to NOT_STARTED instead of refusing",
+    (raw) => {
+      expect(normalizeProposalPhase(raw)).toBe("NOT_STARTED");
+    },
+  );
+});
+
+describe("a Redis blob minted before phase existed still parses", () => {
+  it("reads pending, with the key absent, not as expired", async () => {
+    const id = "legacy-no-phase";
+    const blob = {
+      id,
+      userId: OWNER,
+      createdAt: "2026-08-01T00:00:00.000Z",
+      campaignId: null,
+      items: [
+        {
+          ref: `${id}:0`,
+          source: "TREND_VIDEO",
+          videoId: "trend-0",
+          handle: "@c0",
+          thumbnailUrl: null,
+          postedAt: null,
+          hasScript: true,
+        },
+      ],
+    };
+    expect(blob).not.toHaveProperty("phase");
+    await fake.set(`ask-proposal:${id}`, JSON.stringify(blob), "EX", 3600);
+
+    const got = await readAskProposal(id, OWNER);
+    expect(got.status).toBe("pending");
+    if (got.status !== "pending") return;
+    expect(got.proposal.phase).toBeUndefined();
+    expect(got.proposal.items).toHaveLength(1);
   });
 });
