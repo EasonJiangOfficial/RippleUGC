@@ -5778,17 +5778,27 @@ model CampaignTrendAlert {
 // code. Relations BETWEEN these models cascade.
 // See docs/plans/community-courses-roadmap.md.
 
+// Same Course/Module/Lesson tables serve the Course tab and Recorded calls.
+// Recorded calls skip sequential finish-to-unlock; kind splits the collections
+// without forking the upload/player stack.
+enum CourseKind {
+  COURSE
+  RECORDED_CALLS
+}
+
 model Course {
   id        String         @id @default(cuid())
   brandId   String // the COMMUNITY org (User.id)
   title     String
   summary   String?
   published Boolean        @default(false)
+  kind      CourseKind     @default(COURSE)
   modules   CourseModule[]
   createdAt DateTime       @default(now())
   updatedAt DateTime       @updatedAt
 
   @@index([brandId])
+  @@index([brandId, kind])
 }
 
 model CourseModule {

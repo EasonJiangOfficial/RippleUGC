@@ -2582,11 +2582,19 @@ export function PlannerSlideout({
             </div>
           </div>
         )}
-        {existingPost.video && (
-          <SendClipsToEditorButton
+        {/* NOT gated on `existingPost.video` any more — that gate IS the
+            owner's bug (2026-08-18: *"in the plan flow I didnt see uploading
+            clips nor in the slideout"*). A row created by the PLAN path has
+            targets and NO video (the Plan flow has no video step by design —
+            lib/planner/composer-steps.ts), so it renders through THIS branch
+            with `video === null`, and the control disappeared for exactly the
+            creator who most needed it. It now renders disabled with a reason
+            ("Attach your clips to this post first…") directly above the
+            attach-video card that is the fix. */}
+        <SendClipsToEditorButton
             postId={existingPost.id}
             creativePhase={existingPost.creativePhase}
-            hasVideo
+            hasVideo={Boolean(existingPost.video)}
             size="panel"
             onUpdated={(patch) => {
               setExistingPost((prev) =>
@@ -2602,7 +2610,6 @@ export function PlannerSlideout({
               );
             }}
           />
-        )}
 
         {/* ── No video yet: the ATTACH affordance ─────────────────────────
             A SCHEDULED post that HAS targets but NO video renders through
@@ -4261,15 +4268,31 @@ export function PlannerSlideout({
               />
             </div>
           )}
-          {(persistedVideoId || file) && (
-            <SendClipsToEditorButton
-              postId={existingPost?.id ?? existingPostId ?? null}
-              videoIdToAttach={persistedVideoId}
-              creativePhase={existingPost?.creativePhase ?? "NOT_STARTED"}
-              hasVideo
-              size="panel"
-            />
-          )}
+          {/* `persistedVideoId` ONLY — not `|| file`. A picked-but-not-yet
+              uploaded file is not something the editor can be handed:
+              `handleBlankDraftFileUpload` sets `file` and CLEARS
+              `persistedVideoId` before the PUT, so `|| file` painted an
+              enabled control for the whole upload, and pressing it PATCHed
+              HAND_OFF against a draft with no video — a guaranteed server
+              rejection shown as an inline error. The video id is the only
+              state that means "there is footage to send". */}
+          {/* Renders ALWAYS; `hasVideo` decides enabled-vs-explained.
+              #1340 narrowed this from `persistedVideoId || file` to
+              `persistedVideoId` — that reasoning still holds and is preserved
+              in `hasVideo` below: a picked-but-not-yet-uploaded `file` is not
+              something the editor can be handed, because
+              `handleBlankDraftFileUpload` CLEARS `persistedVideoId` before the
+              PUT, so `|| file` painted an ENABLED control for the whole upload
+              and pressing it PATCHed HAND_OFF against a draft with no video.
+              What changed is only that the refusal is now VISIBLE instead of
+              blank — the control no longer vanishes while there is no video. */}
+          <SendClipsToEditorButton
+            postId={existingPost?.id ?? existingPostId ?? null}
+            videoIdToAttach={persistedVideoId}
+            creativePhase={existingPost?.creativePhase ?? "NOT_STARTED"}
+            hasVideo={Boolean(persistedVideoId)}
+            size="panel"
+          />
         </div>
 
         {/* Schedule date/time */}

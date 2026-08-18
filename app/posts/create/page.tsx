@@ -78,7 +78,6 @@ import { PlannerViewMenu } from "@/components/posts/PlannerViewMenu";
 import { AccountsModal } from "@/components/posts/AccountsModal";
 import { NewVideoComposer } from "@/components/posts/composer/NewVideoComposer";
 import { SendClipsAccessProvider } from "@/components/posts/SendClipsAccess";
-import { CreatorEditorRoster } from "@/components/editor/CreatorEditorRoster";
 import {
   FirstRunChecklist,
   TrendingInspirationStrip,
@@ -376,7 +375,16 @@ function AutoPosterPageInner() {
           setSlideoutOpen(true);
         }}
       />
-      <CreatorEditorRoster onStartUpload={() => setActiveTab("new")} />
+      {/* The "Your editors" roster cards used to hang HERE, below the planner
+          table, and rendered ONCE PER ORG — the owner saw two stacked copies
+          (2026-08-18: *"dont have cards for editors at the bottom of post
+          planner, they should be in the post planner slideout and in the
+          planning flow itself"*). The hand-off control now lives where the
+          work is: components/posts/SendClipsToEditorButton.tsx, rendered by
+          BOTH slide-out branches and the composer's video step.
+          components/editor/CreatorEditorRoster.tsx stays in the tree — the
+          editor-roster API and its review harness still use it — it is just
+          no longer mounted on the planner. */}
     </div>
   );
 
