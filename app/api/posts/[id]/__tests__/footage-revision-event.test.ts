@@ -77,6 +77,7 @@ vi.mock("@/lib/notification-service", () => ({
 }));
 
 import { PATCH } from "@/app/api/posts/[id]/route";
+import { resolveSendClipsAccess } from "@/lib/editor/editing-access";
 
 const USER_ID = "creator-1";
 const POST_ID = "post-1";
@@ -226,6 +227,24 @@ describe("PATCH /api/posts/[id] — CREATOR self-revision PostRevisionEvent", ()
     expect(res.status).toBe(200);
     expect(prismaMock.$transaction).not.toHaveBeenCalled();
     expect(prismaMock.postRevisionEvent.create).not.toHaveBeenCalled();
+  });
+
+  it("403 HAND_OFF when Lite has no assigned editor", async () => {
+    vi.mocked(resolveSendClipsAccess).mockResolvedValueOnce({
+      allowed: false,
+      hasAssignedEditor: false,
+      editorName: null,
+      label: "Upload clips to your editor",
+    });
+    prismaMock.scheduledPost.findFirst.mockResolvedValue(
+      feedbackPost({ creativePhase: "FILMING", editorState: "NOT_STARTED" }),
+    );
+
+    const res = await PATCH(makeReq({ footageAction: "HAND_OFF" }), { params });
+
+    expect(res.status).toBe(403);
+    expect(await res.json()).toEqual({ error: "Upgrade to Pro or Max" });
+    expect(prismaMock.scheduledPost.updateMany).not.toHaveBeenCalled();
   });
 
   it("APPROVE never writes a PostRevisionEvent", async () => {
