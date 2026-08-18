@@ -1,48 +1,56 @@
 "use client";
 
 /**
- * Communities nav section (leader-UX item 5, generalized from the "Creator
- * Catalyst" ask) — a "Communities" section header followed by one labeled
- * collapsible dropdown per community the signed-in user should see. Fetches
- * GET /api/creator/programs on mount and renders by that route's `relation`
- * discriminator:
+ * Program (community) nav sections — rendered INSIDE the one sidebar nav list,
+ * not as a second nav of its own.
  *
- *  - "MEMBER" (a community they JOINED) — the original behavior: deep links
- *    into that community's member view (/community-view/[id]?tab=...), omitting
- *    any tab the org has switched off via its roadmapEnabled /
- *    opportunitiesEnabled master toggle (mirrors CommunityMemberTabs' own
- *    visible-tab logic).
+ * It used to render a "Communities" super-header with one per-program
+ * COLLAPSIBLE dropdown, which read as a whole second nav bar stacked under the
+ * real one (owner: *"theres 2 different parts of the nav bar for some reaosn,
+ * combine it into the collapsable one"*). It is now a plain run of labelled
+ * SECTIONS in exactly the sidebar's own pattern — the same uppercase heading,
+ * the same divider rule, the same item row, and the same icon rail when the
+ * sidebar is collapsed. Sidebar.tsx mounts it inside its <LayoutGroup>, so the
+ * result is ONE list a reader scrolls top to bottom.
+ *
+ * WHICH HAT: the heading leads with the relation, then the org name
+ * ("Student · Acme", "Owner · Acme"), so a person who is BOTH staff and a
+ * member of the same org sees two labelled groups and can tell them apart —
+ * the leader group keeps its existing "Community" heading from Sidebar.tsx.
+ * Hat first, name second, because the name is what truncates in a 240px rail.
+ *
+ * Fetches GET /api/creator/programs on mount and renders by that route's
+ * `relation` discriminator:
+ *
+ *  - "MEMBER" (a community they JOINED) — deep links into that community's
+ *    member view (/community-view/[id]?tab=...), omitting any tab the org has
+ *    switched off via its master toggles (mirrors CommunityMemberTabs' own
+ *    visible-tab logic, through the shared lib/community/student-nav.ts).
  *  - "OWNER" (a community they CREATED) — the leader dashboard they can already
  *    reach, plus "Student view", which starts a read-only self-scoped preview
  *    and lands on the member surface. Deliberately NOT the member tab links: a
  *    founder holds no BrandMembership in their own community, so those deep
- *    links would 404 for them. Never a dead link.
+ *    links would 404 for them. Never a dead link. The "Leader dashboard" entry
+ *    is DROPPED when `hasLeaderNav` says the sidebar already renders that
+ *    org's leader nav above — it would be a literal duplicate of that nav's
+ *    Dashboard row, which is half of what "2 different parts" meant.
  *  - "STAFF" (a community they merely help run) — NOT rendered. The owner's
  *    rule: *"as a part of the team I shouldn't see it on the sidebar."* Such a
  *    user reaches the community through their org workspace nav instead.
  *
  * WHERE THE MOUNT DECISION LIVES: `showsCommunityProgramNav` in
  * components/layout/Sidebar.tsx. It excludes only impersonation and coach-ONLY
- * sessions — notably it does NOT exclude org-account sessions any more, which is
- * what lets a community founder logged in as their own org see their community
- * here at all. (The previous version of this docstring claimed the group renders
- * "whenever THIS session's own creator nav section renders". That was false for
- * a role=BRAND/orgType=COMMUNITY account, which is exactly the bug this fixes.)
+ * sessions — notably NOT org-account sessions, which is what lets a community
+ * founder logged in as their own org see their community here at all.
  *
  * BRAND-orgType rows are fetched (the API is intentionally generic for the
  * membership branch) but NOT rendered — there is no member-facing surface for a
- * brand program today (investigated: unlike a COMMUNITY org, a brand org has no
- * `/…-view/[id]` equivalent a creator can browse). Community-only until one
- * exists.
+ * brand program today. Community-only until one exists.
  *
- * Self-hides entirely (renders null, no "Communities" header) while loading, on
- * a fetch failure, or when nothing is left after filtering — matching
- * CreatorTodoCard's fail-silent-empty convention. That is what makes the relaxed
- * mount gate safe: an account with no communities sees no group.
- *
- * Visual pattern borrowed from components/workspace/WorkspaceAssigneeNav.tsx
- * (indented sub-list under a left border), extended with a real expand/
- * collapse toggle per program since there can be more than one.
+ * Self-hides entirely (renders null, no heading) while loading, on a fetch
+ * failure, or when nothing is left after filtering — matching CreatorTodoCard's
+ * fail-silent-empty convention. That is what makes the relaxed mount gate safe:
+ * an account with no communities sees no group.
  *
  * Refetches on the "ripple:creator-programs-refresh" window event (mirrors
  * the settings pages' "brand-logo-updated" → Sidebar pattern) — the Sidebar
@@ -52,8 +60,15 @@
  */
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { usePathname } from "next/navigation";
-import { ChevronDown, Building2, GraduationCap, LayoutDashboard } from "lucide-react";
+import {
+  FolderOpen,
+  GraduationCap,
+  Handshake,
+  LayoutDashboard,
+  ListChecks,
+  Map,
+  Target,
+} from "lucide-react";
 import { cn } from "@/lib/utils";
 import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
 import {
@@ -87,20 +102,23 @@ interface CreatorProgram {
   relation: ProgramRelation;
 }
 
+type NavIcon = typeof LayoutDashboard;
+
 interface ProgramTab {
   tab: StudentNavTabId;
   label: string;
+  icon: NavIcon;
 }
 
 // Mirrors lib/community/student-nav.ts. Dashboard is always a member link.
 const PROGRAM_TABS: ProgramTab[] = [
-  { tab: "dashboard", label: "Dashboard" },
-  { tab: "course", label: "Course" },
-  { tab: "roadmap", label: "Roadmap" },
-  { tab: "opportunities", label: "Opportunities" },
-  { tab: "todos", label: "To-Dos" },
-  { tab: "weekly-goals", label: "Weekly Goals" },
-  { tab: "resources", label: "Resources" },
+  { tab: "dashboard", label: "Dashboard", icon: LayoutDashboard },
+  { tab: "course", label: "Course", icon: GraduationCap },
+  { tab: "roadmap", label: "Roadmap", icon: Map },
+  { tab: "opportunities", label: "Opportunities", icon: Handshake },
+  { tab: "todos", label: "To-Dos", icon: ListChecks },
+  { tab: "weekly-goals", label: "Weekly Goals", icon: Target },
+  { tab: "resources", label: "Resources", icon: FolderOpen },
 ];
 
 function visibleTabsFor(program: CreatorProgram): ProgramTab[] {
@@ -131,13 +149,29 @@ function isRenderable(p: CreatorProgram): boolean {
   );
 }
 
-const SUB_ITEM_CLASS =
-  "block w-full truncate rounded-md px-2 py-1 text-left text-xs font-medium text-themed-muted transition-colors hover:bg-[var(--surface-hover)] hover:text-themed";
+/** Section heading — byte-identical to the Sidebar's own section label, plus
+ *  the divider variant it uses for every section after the first (a program
+ *  section is never first). */
+const SECTION_LABEL_CLASS =
+  "mt-4 truncate border-t border-themed px-2.5 pt-4 text-[11px] font-semibold uppercase tracking-[0.14em] text-themed-dim";
 
-export function CreatorProgramNav({ onNavigate }: { onNavigate?: () => void }) {
-  const pathname = usePathname();
+/** Item row — the Sidebar's own inactive nav-item classes. */
+const ITEM_CLASS =
+  "group relative flex items-center rounded-lg text-sm font-medium text-themed-muted transition-colors duration-150 hover:bg-[var(--surface-hover)] hover:text-themed";
+
+export function CreatorProgramNav({
+  onNavigate,
+  collapsed = false,
+  hasLeaderNav = false,
+}: {
+  onNavigate?: () => void;
+  /** Icon rail: labels become sr-only, headings become a plain rule. */
+  collapsed?: boolean;
+  /** The sidebar already renders this session's community LEADER nav, so an
+   *  owned program must not repeat its dashboard link. */
+  hasLeaderNav?: boolean;
+}) {
   const [programs, setPrograms] = useState<CreatorProgram[] | null>(null);
-  const [openIds, setOpenIds] = useState<Set<string>>(new Set());
   const [startingId, setStartingId] = useState<string | null>(null);
 
   useEffect(() => {
@@ -149,11 +183,7 @@ export function CreatorProgramNav({ onNavigate }: { onNavigate?: () => void }) {
           if (!active) return;
           const rows = (Array.isArray(data?.programs) ? data.programs : []) as CreatorProgram[];
           // Community-only, joined-or-owned — see module docstring.
-          const shown = rows.filter(isRenderable);
-          setPrograms(shown);
-          // Every program starts open — its entries are visible without an extra
-          // click (never flash a collapsed-then-expanding UI on first load).
-          setOpenIds(new Set(shown.map((p) => p.id)));
+          setPrograms(rows.filter(isRenderable));
         })
         .catch(() => {
           if (active) setPrograms([]);
@@ -197,122 +227,89 @@ export function CreatorProgramNav({ onNavigate }: { onNavigate?: () => void }) {
 
   if (!programs || programs.length === 0) return null;
 
+  const rowClass = cn(ITEM_CLASS, collapsed ? "justify-center px-2 py-2" : "gap-x-2.5 px-2.5 py-1.5");
+  const iconClass = "relative z-10 h-[18px] w-[18px] shrink-0 text-themed-dim transition-colors group-hover:text-themed-muted";
+
   return (
-    <div className="space-y-1">
-      <p className="mt-4 border-t border-themed px-2.5 pt-4 text-[11px] font-semibold uppercase tracking-[0.14em] text-themed-dim">
-        Communities
-      </p>
+    <>
       {programs.map((program) => {
         const isOwner = program.relation === "OWNER";
-        const isOpen = openIds.has(program.id);
+        const heading = `${isOwner ? "Owner" : "Student"} · ${program.name}`;
         const basePath = `/community-view/${program.id}`;
-        const sectionActive = pathname.startsWith(basePath);
 
         return (
-          <div key={program.id} className="space-y-0.5">
-            <button
-              type="button"
-              onClick={() =>
-                setOpenIds((prev) => {
-                  const next = new Set(prev);
-                  if (next.has(program.id)) next.delete(program.id);
-                  else next.add(program.id);
-                  return next;
-                })
-              }
-              aria-expanded={isOpen}
-              className={cn(
-                // gap-x-2 (not 2.5): every pixel here comes straight out of the
-                // truncated community name in a 256px sidebar.
-                "flex w-full items-center gap-x-2 rounded-lg px-2.5 py-1.5 text-sm font-medium transition-colors",
-                sectionActive ? "text-themed" : "text-themed-muted hover:text-themed",
-              )}
-            >
-              <Building2
-                className={cn(
-                  "h-[18px] w-[18px] shrink-0",
-                  sectionActive ? "text-themed" : "text-themed-dim",
-                )}
+          <div key={program.id} className="space-y-1">
+            {collapsed ? (
+              <div
+                className="mx-2 mt-3 mb-1 border-t border-themed"
                 aria-hidden="true"
               />
-              {/* `title` because the sidebar is narrow enough that most real
-                  community names truncate — the full name must stay reachable. */}
-              <span
-                className="min-w-0 flex-1 truncate text-left"
-                title={program.name}
-              >
-                {program.name}
-              </span>
-              {/* Which of these is MINE? An owned community is otherwise
-                  indistinguishable from a joined one when the group is collapsed.
-                  Kept deliberately tiny (no tracking, no vertical padding) — it
-                  competes with the name for width and the name wins. */}
-              {isOwner && (
-                <span className="shrink-0 rounded bg-[var(--surface-hover)] px-1 text-[9px] font-semibold uppercase leading-[1.4] text-themed-muted">
-                  Owner
-                </span>
-              )}
-              <ChevronDown
-                className={cn(
-                  "h-3.5 w-3.5 shrink-0 text-themed-dim transition-transform duration-150",
-                  isOpen ? "rotate-0" : "-rotate-90",
-                )}
-                aria-hidden="true"
-              />
-            </button>
+            ) : (
+              /* `title` because the sidebar is narrow enough that most real
+                 community names truncate — the full name must stay reachable. */
+              <p className={SECTION_LABEL_CLASS} title={program.name}>
+                {heading}
+              </p>
+            )}
 
-            {isOpen && (
-              <div className="ml-3 space-y-0.5 border-l border-themed pl-2">
-                {isOwner ? (
-                  <>
-                    {/* The leader surface they can already reach. */}
-                    <Link
-                      href="/community/dashboard"
-                      onClick={onNavigate}
-                      className={cn(SUB_ITEM_CLASS, "flex items-center gap-1.5")}
-                    >
-                      <LayoutDashboard
-                        className="h-3.5 w-3.5 shrink-0 text-themed-dim"
-                        aria-hidden="true"
-                      />
+            {isOwner ? (
+              <>
+                {/* The leader surface they can already reach — suppressed when
+                    the leader nav above already links it. */}
+                {!hasLeaderNav && (
+                  <Link
+                    href="/community/dashboard"
+                    onClick={onNavigate}
+                    className={rowClass}
+                    title={collapsed ? "Leader dashboard" : undefined}
+                    aria-label={collapsed ? "Leader dashboard" : undefined}
+                  >
+                    <LayoutDashboard className={iconClass} aria-hidden="true" />
+                    <span className={collapsed ? "sr-only" : "relative z-10"}>
                       Leader dashboard
-                    </Link>
-                    {/* Starts the read-only preview, then lands on the member
-                        surface. A plain ?tab= deep link would 404 for an owner
-                        (no BrandMembership) — this is the working route. */}
-                    <button
-                      type="button"
-                      onClick={() => void startStudentView(program.id)}
-                      disabled={startingId === program.id}
-                      className={cn(
-                        SUB_ITEM_CLASS,
-                        "flex items-center gap-1.5 disabled:cursor-not-allowed disabled:opacity-60",
-                      )}
-                    >
-                      <GraduationCap
-                        className="h-3.5 w-3.5 shrink-0 text-themed-dim"
-                        aria-hidden="true"
-                      />
-                      {startingId === program.id ? "Opening…" : "Student view"}
-                    </button>
-                  </>
-                ) : (
-                  visibleTabsFor(program).map((t) => (
-                    <Link
-                      key={t.tab}
-                      href={`${basePath}?tab=${t.tab}`}
-                      onClick={onNavigate}
-                      className={SUB_ITEM_CLASS}
-                    >
-                      {t.label}
-                    </Link>
-                  ))
+                    </span>
+                  </Link>
                 )}
-              </div>
+                {/* Starts the read-only preview, then lands on the member
+                    surface. A plain ?tab= deep link would 404 for an owner
+                    (no BrandMembership) — this is the working route. */}
+                <button
+                  type="button"
+                  onClick={() => void startStudentView(program.id)}
+                  disabled={startingId === program.id}
+                  className={cn(
+                    rowClass,
+                    "w-full disabled:cursor-not-allowed disabled:opacity-60",
+                  )}
+                  title={collapsed ? "Student view" : undefined}
+                  aria-label={collapsed ? "Student view" : undefined}
+                >
+                  <GraduationCap className={iconClass} aria-hidden="true" />
+                  <span className={collapsed ? "sr-only" : "relative z-10"}>
+                    {startingId === program.id ? "Opening…" : "Student view"}
+                  </span>
+                </button>
+              </>
+            ) : (
+              visibleTabsFor(program).map((t) => (
+                <Link
+                  key={t.tab}
+                  href={`${basePath}?tab=${t.tab}`}
+                  onClick={onNavigate}
+                  className={rowClass}
+                  title={collapsed ? t.label : undefined}
+                  aria-label={collapsed ? t.label : undefined}
+                >
+                  <t.icon className={iconClass} aria-hidden="true" />
+                  <span className={collapsed ? "sr-only" : "relative z-10"}>
+                    {t.label}
+                  </span>
+                </Link>
+              ))
             )}
           </div>
         );
       })}
-    </div>
+    </>
   );
 }

@@ -1,15 +1,20 @@
 // @vitest-environment jsdom
 /**
- * CreatorProgramNav — the creator sidebar's per-program collapsible group
- * (leader-UX item 5, "creator program dropdown"). Fetches
- * GET /api/creator/programs on mount and renders one collapsible group per
+ * CreatorProgramNav — the creator sidebar's per-program SECTIONS. Fetches
+ * GET /api/creator/programs on mount and renders one labelled section per
  * COMMUNITY-orgType program (there is no member-facing surface for a brand
  * program yet — see the component/route docstrings), deep-linking into
  * /community-view/[communityId]?tab=... and omitting any tab the org
  * disabled via its roadmapEnabled/opportunitiesEnabled master toggle.
+ *
+ * It used to be a "Communities" super-header over per-program COLLAPSIBLE
+ * dropdowns — a visible second nav bar under the real one. It is now plain
+ * sections in the sidebar's own heading pattern, led by the hat
+ * ("Student · Acme" / "Owner · Acme"), with no super-header and no per-program
+ * collapse control.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
 
 vi.mock("next/navigation", () => ({
   usePathname: () => "/dashboard",
@@ -85,8 +90,8 @@ describe("CreatorProgramNav · empty states", () => {
   });
 });
 
-describe("CreatorProgramNav · Communities section header", () => {
-  it("renders a 'Communities' section header above the per-community dropdowns", async () => {
+describe("CreatorProgramNav · section headings", () => {
+  it("labels a joined program with the STUDENT hat and the org name, and adds no 'Communities' super-header", async () => {
     stubPrograms([
       {
         id: "community-1",
@@ -98,11 +103,11 @@ describe("CreatorProgramNav · Communities section header", () => {
     ]);
     render(<CreatorProgramNav />);
 
-    expect(await screen.findByText("Communities")).toBeTruthy();
-    expect(screen.getByText("Creator Catalyst")).toBeTruthy();
+    expect(await screen.findByText("Student · Creator Catalyst")).toBeTruthy();
+    expect(screen.queryByText("Communities")).toBeNull();
   });
 
-  it("renders exactly one 'Communities' header even with multiple community memberships", async () => {
+  it("gives each community its OWN labelled section, with no shared super-header", async () => {
     stubPrograms([
       {
         id: "community-1",
@@ -121,23 +126,22 @@ describe("CreatorProgramNav · Communities section header", () => {
     ]);
     render(<CreatorProgramNav />);
 
-    await screen.findByText("Communities");
-    expect(screen.getAllByText("Communities")).toHaveLength(1);
-    expect(screen.getByText("Creator Catalyst")).toBeTruthy();
-    expect(screen.getByText("Ripple Collective")).toBeTruthy();
+    await screen.findByText("Student · Creator Catalyst");
+    expect(screen.getByText("Student · Ripple Collective")).toBeTruthy();
+    expect(screen.queryByText("Communities")).toBeNull();
   });
 
-  it("renders NO 'Communities' header when the creator has zero memberships (section hidden entirely)", async () => {
+  it("renders NO heading at all when the creator has zero memberships (section hidden entirely)", async () => {
     stubPrograms([]);
     const { container } = render(<CreatorProgramNav />);
     await waitFor(() => expect(fetchMock).toHaveBeenCalled());
-    expect(screen.queryByText("Communities")).toBeNull();
+    expect(screen.queryByText(/Student ·/)).toBeNull();
     expect(container.firstChild).toBeNull();
   });
 });
 
 describe("CreatorProgramNav · community programs", () => {
-  it("renders a collapsible group labeled with the org's name, expanded by default with its tab links", async () => {
+  it("renders a labelled section for the org with every tab link visible, no expand click needed", async () => {
     stubPrograms([
       {
         id: "community-1",
@@ -149,7 +153,7 @@ describe("CreatorProgramNav · community programs", () => {
     ]);
     render(<CreatorProgramNav />);
 
-    expect(await screen.findByText("Creator Catalyst")).toBeTruthy();
+    expect(await screen.findByText("Student · Creator Catalyst")).toBeTruthy();
     expect(screen.getByRole("link", { name: /course/i }).getAttribute("href")).toBe(
       "/community-view/community-1?tab=course",
     );
@@ -179,7 +183,7 @@ describe("CreatorProgramNav · community programs", () => {
     ]);
     render(<CreatorProgramNav />);
 
-    await screen.findByText("Creator Catalyst");
+    await screen.findByText("Student · Creator Catalyst");
     await waitFor(() =>
       expect(screen.getByRole("link", { name: /resources/i })).toBeTruthy(),
     );
@@ -201,7 +205,7 @@ describe("CreatorProgramNav · community programs", () => {
     ]);
     render(<CreatorProgramNav />);
 
-    await screen.findByText("Creator Catalyst");
+    await screen.findByText("Student · Creator Catalyst");
     expect(screen.queryByRole("link", { name: /roadmap/i })).toBeNull();
     expect(screen.getByRole("link", { name: /resources/i })).toBeTruthy();
   });
@@ -218,7 +222,7 @@ describe("CreatorProgramNav · community programs", () => {
     ]);
     render(<CreatorProgramNav />);
 
-    await screen.findByText("Creator Catalyst");
+    await screen.findByText("Student · Creator Catalyst");
     expect(screen.queryByRole("link", { name: /opportunities/i })).toBeNull();
   });
 
@@ -235,7 +239,7 @@ describe("CreatorProgramNav · community programs", () => {
     ]);
     render(<CreatorProgramNav />);
 
-    await screen.findByText("Creator Catalyst");
+    await screen.findByText("Student · Creator Catalyst");
     // The deep link goes with the tab — otherwise the sidebar would keep
     // pointing `?tab=course` at a tab bar that no longer has it.
     expect(screen.queryByRole("link", { name: /course/i })).toBeNull();
@@ -255,11 +259,11 @@ describe("CreatorProgramNav · community programs", () => {
     ]);
     render(<CreatorProgramNav />);
 
-    await screen.findByText("Creator Catalyst");
+    await screen.findByText("Student · Creator Catalyst");
     expect(screen.getByRole("link", { name: /course/i })).toBeTruthy();
   });
 
-  it("renders one collapsible group per program, each with its own tab links", async () => {
+  it("renders one section per program, each with its own tab links", async () => {
     stubPrograms([
       {
         id: "community-1",
@@ -278,8 +282,8 @@ describe("CreatorProgramNav · community programs", () => {
     ]);
     render(<CreatorProgramNav />);
 
-    await screen.findByText("Creator Catalyst");
-    expect(screen.getByText("Ripple Collective")).toBeTruthy();
+    await screen.findByText("Student · Creator Catalyst");
+    expect(screen.getByText("Student · Ripple Collective")).toBeTruthy();
     const resourceLinks = screen.getAllByRole("link", { name: /resources/i });
     expect(resourceLinks.map((l) => l.getAttribute("href")).sort()).toEqual([
       "/community-view/community-1?tab=resources",
@@ -287,7 +291,7 @@ describe("CreatorProgramNav · community programs", () => {
     ]);
   });
 
-  it("collapsing a program's header hides its tab links; expanding again shows them", async () => {
+  it("owner directive: NO per-program collapse control — one nav, not a second collapsible one", async () => {
     stubPrograms([
       {
         id: "community-1",
@@ -299,14 +303,33 @@ describe("CreatorProgramNav · community programs", () => {
     ]);
     render(<CreatorProgramNav />);
 
-    await screen.findByText("Creator Catalyst");
+    await screen.findByText("Student · Creator Catalyst");
+    // A joined program has no buttons at all (Student view is owner-only), so
+    // there is nothing left that can fold this block away independently.
+    expect(screen.queryAllByRole("button")).toHaveLength(0);
+    expect(screen.queryByRole("button", { name: /creator catalyst/i })).toBeNull();
     expect(screen.getByRole("link", { name: /resources/i })).toBeTruthy();
+  });
 
-    fireEvent.click(screen.getByRole("button", { name: /creator catalyst/i }));
-    expect(screen.queryByRole("link", { name: /resources/i })).toBeNull();
+  it("icon rail (collapsed): items stay, labels go sr-only, the heading becomes a plain rule", async () => {
+    stubPrograms([
+      {
+        id: "community-1",
+        name: "Creator Catalyst",
+        orgType: "COMMUNITY",
+        roadmapEnabled: true,
+        opportunitiesEnabled: true,
+      },
+    ]);
+    render(<CreatorProgramNav collapsed />);
 
-    fireEvent.click(screen.getByRole("button", { name: /creator catalyst/i }));
-    expect(screen.getByRole("link", { name: /resources/i })).toBeTruthy();
+    // The links survive the rail (they are icon rows with an aria-label), so
+    // the program nav collapses WITH the sidebar instead of vanishing.
+    const resources = await screen.findByRole("link", { name: "Resources" });
+    expect(resources.getAttribute("href")).toBe(
+      "/community-view/community-1?tab=resources",
+    );
+    expect(screen.queryByText("Student · Creator Catalyst")).toBeNull();
   });
 });
 
@@ -345,7 +368,7 @@ describe("CreatorProgramNav · brand-org programs (no member surface yet)", () =
       },
     ]);
     render(<CreatorProgramNav />);
-    await screen.findByText("Creator Catalyst");
+    await screen.findByText("Student · Creator Catalyst");
     expect(screen.queryByText("Axle")).toBeNull();
   });
 });
@@ -384,8 +407,7 @@ describe("CreatorProgramNav · refetch on ripple:creator-programs-refresh", () =
     window.dispatchEvent(new CustomEvent("ripple:creator-programs-refresh"));
 
     await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
-    expect(await screen.findByText("Newly Joined Co")).toBeTruthy();
-    expect(screen.getByText("Communities")).toBeTruthy();
+    expect(await screen.findByText("Student · Newly Joined Co")).toBeTruthy();
   });
 
   it("stops listening after unmount (no refetch, no state-update-on-unmounted-component warning path)", async () => {

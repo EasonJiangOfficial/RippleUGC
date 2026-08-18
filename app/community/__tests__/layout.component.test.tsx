@@ -145,6 +145,53 @@ describe("CommunityLayout — admin act-as gate resilience", () => {
     vi.unstubAllGlobals();
   });
 
+  // 2026-08-18 report: "im trying to find editors or team page but I cant from
+  // owner side". The guard asked sessionSeesStaffNav, which read the primary
+  // role only — so a community OWNER whose role is CREATOR was ejected from
+  // /community/team even by direct URL. It now reads the SEAT.
+  it("community OWNER whose primary role is CREATOR stays on /community/team", async () => {
+    pathname = "/community/team";
+    sessionState = authed({
+      role: "CREATOR",
+      isCoachingAccount: false,
+      teamMemberships: [{ orgType: "COMMUNITY", role: "OWNER" }],
+    });
+    hookState = hook({ status: "not-impersonating" });
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      json: () => Promise.resolve({ hiddenNavItems: ["staff:manager:team"] }),
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    renderLayout();
+    expect(screen.getByText("community-content")).toBeInTheDocument();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(push).not.toHaveBeenCalled();
+    vi.unstubAllGlobals();
+  });
+
+  // The widened guard: a creator holding a real EDITOR seat is NOT a
+  // coach-only account, so the old isCoachOnlyStaff condition skipped the
+  // hidden-key check for them entirely once they could reach the route.
+  it("creator-primary EDITOR seat on /community/team with Team hidden → redirects", async () => {
+    pathname = "/community/team";
+    sessionState = authed({
+      role: "CREATOR",
+      isCoachingAccount: false,
+      teamMemberships: [{ orgType: "COMMUNITY", role: "EDITOR" }],
+    });
+    hookState = hook({ status: "not-impersonating" });
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      json: () => Promise.resolve({ hiddenNavItems: ["staff:editor:team"] }),
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    renderLayout();
+    await vi.waitFor(() =>
+      expect(push).toHaveBeenCalledWith("/community/dashboard"),
+    );
+    vi.unstubAllGlobals();
+  });
+
   it("/community/login is public → renders children even unauthenticated, no redirect", () => {
     pathname = "/community/login";
     sessionState = { status: "unauthenticated", data: null };
