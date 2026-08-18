@@ -593,9 +593,11 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
   // This gate decides ONLY whether <CreatorProgramNav> mounts (its single use,
   // below) — no other nav section depends on it. WHAT appears is decided by the
   // server (GET /api/creator/programs returns joined + owned + staffed rows,
-  // each tagged with a `relation`) and by CreatorProgramNav (which renders
-  // MEMBER and OWNER rows and drops STAFF ones). The component self-hides when
-  // the resulting list is empty, so mounting it is never a visual commitment.
+  // each tagged with EVERY `relation` the viewer holds to it) and by
+  // CreatorProgramNav, which gives each relation its own collapsible group —
+  // owner AND student of one org is two groups, not one. The component
+  // self-hides when nothing is left, so mounting it is never a visual
+  // commitment.
   //
   // It excludes exactly two session shapes:
   //  - `impersonating` — the View-as branch below renders the plain
