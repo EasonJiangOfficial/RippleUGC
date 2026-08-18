@@ -120,4 +120,54 @@ describe("GET /api/inspiration/ask/proposal/[id]", () => {
 
     expect((await get(id)).status).toBe(403);
   });
+
+  it("echoes a stored phase so the card can print Stage before confirm", async () => {
+    const created = await createAskProposal({
+      userId: "creator-1",
+      phase: "POSTED",
+      items: [
+        {
+          source: "TREND_VIDEO",
+          videoId: "trend-0",
+          handle: "@c0",
+          thumbnailUrl: null,
+          postedAt: null,
+          hasScript: true,
+        },
+      ],
+    });
+    if (!created.ok) throw new Error("proposal not stored");
+
+    const body = await (await get(created.proposalId)).json();
+    expect(body.phase).toBe("POSTED");
+  });
+
+  it("a blob minted before the field existed still serves, with phase null", async () => {
+    const id = "legacy-no-phase";
+    kv.set(
+      `ask-proposal:${id}`,
+      JSON.stringify({
+        id,
+        userId: "creator-1",
+        createdAt: "2026-08-01T00:00:00.000Z",
+        campaignId: "camp-1",
+        items: [
+          {
+            ref: `${id}:0`,
+            source: "TREND_VIDEO",
+            videoId: "trend-0",
+            handle: "@c0",
+            thumbnailUrl: null,
+            postedAt: null,
+            hasScript: true,
+          },
+        ],
+      }),
+    );
+
+    const body = await (await get(id)).json();
+    expect(body.status).toBe("pending");
+    expect(body.phase).toBeNull();
+    expect(body.items).toHaveLength(1);
+  });
 });

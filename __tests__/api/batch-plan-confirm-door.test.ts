@@ -133,6 +133,7 @@ const route = await import("@/app/api/posts/batch-plan/route");
 // The REAL freeze predicate — see block ④. Pure instant arithmetic, no mocks.
 const { boostedChangeFrozenFrom } = await import("@/lib/scheduling/destination");
 const { createAskProposal } = await import("@/lib/inspiration/ask-proposal");
+const { canRescheduleInline } = await import("@/lib/planner/inline-reschedule");
 
 function confirmReq(body: Record<string, unknown>) {
   return new NextRequest("https://t/api/posts/batch-plan", {
@@ -644,4 +645,114 @@ describe("⚠️ the 3-hour boosted change freeze", () => {
       }),
     ).toBeNull();
   });
+});
+
+// ═══════════════════════════════════════════════════════════════════════════
+// ⑤ THE PHASE THE AGENT ASKED FOR IS THE PHASE (AND STATUS) THAT IS WRITTEN
+// ═══════════════════════════════════════════════════════════════════════════
+
+async function proposePhased(
+  phase: "NOT_STARTED" | "FILMING" | "EDITING" | "FEEDBACK" | "ERROR" | "POSTED" | undefined,
+): Promise<string> {
+  const created = await createAskProposal({
+    userId: "creator-1",
+    ...(phase ? { phase } : {}),
+    items: [
+      {
+        source: "TREND_VIDEO" as const,
+        videoId: "trend-0",
+        handle: "@c0",
+        thumbnailUrl: null,
+        postedAt: null,
+        hasScript: true,
+      },
+    ],
+  });
+  if (!created.ok) throw new Error("proposal not stored");
+  return created.proposalId;
+}
+
+describe("⛳ POSTED is a status decision, not a label", () => {
+  it("a POSTED proposal is born PUBLISHED, so the pipeline cannot pick it up", async () => {
+    const proposalId = await proposePhased("POSTED");
+
+    const res = await route.POST(confirmReq({ proposalId }));
+    expect(res.status).toBe(200);
+
+    expect(store.rows).toHaveLength(1);
+    // ⛔ THE LOAD-BEARING ASSERTION. The pill can say Posted while the row
+    // stays SCHEDULED; that is the double-post. Status must move too.
+    expect(store.rows[0].status).toBe("PUBLISHED");
+    expect(store.rows[0].creativePhase).toBe("POSTED");
+    expect(canRescheduleInline({ status: store.rows[0].status })).toBe(false);
+  });
+});
+
+describe("⛳ ERROR is a label only", () => {
+  it("leaves status SCHEDULED, so the row stays editable", async () => {
+    const proposalId = await proposePhased("ERROR");
+
+    expect((await route.POST(confirmReq({ proposalId }))).status).toBe(200);
+
+    expect(store.rows).toHaveLength(1);
+    expect(store.rows[0].creativePhase).toBe("ERROR");
+    expect(store.rows[0].status).toBe("SCHEDULED");
+    expect(canRescheduleInline({ status: store.rows[0].status })).toBe(true);
+  });
+});
+
+describe("⛳ absent phase is the column default", () => {
+  it("a proposal with no phase lands NOT_STARTED / SCHEDULED", async () => {
+    const { proposalId } = await proposeThree();
+
+    await route.POST(confirmReq({ proposalId }));
+
+    expect(store.rows).toHaveLength(3);
+    for (const row of store.rows) {
+      expect(row.creativePhase).toBe("NOT_STARTED");
+      expect(row.status).toBe("SCHEDULED");
+    }
+  });
+
+  it("a Redis blob minted before the key existed still confirms", async () => {
+    const id = "legacy-no-phase";
+    kv.set(
+      `ask-proposal:${id}`,
+      JSON.stringify({
+        id,
+        userId: "creator-1",
+        createdAt: "2026-08-01T00:00:00.000Z",
+        campaignId: null,
+        items: [
+          {
+            ref: `${id}:0`,
+            source: "TREND_VIDEO",
+            videoId: "trend-0",
+            handle: "@c0",
+            thumbnailUrl: null,
+            postedAt: null,
+            hasScript: true,
+          },
+        ],
+      }),
+    );
+
+    const res = await route.POST(confirmReq({ proposalId: id }));
+    expect(res.status).toBe(200);
+    expect(store.rows).toHaveLength(1);
+    expect(store.rows[0].creativePhase).toBe("NOT_STARTED");
+    expect(store.rows[0].status).toBe("SCHEDULED");
+  });
+});
+
+describe("⛳ a non-POSTED named stage is still only a label", () => {
+  it.each(["FILMING", "EDITING", "FEEDBACK"] as const)(
+    "%s writes the phase and keeps SCHEDULED",
+    async (phase) => {
+      const proposalId = await proposePhased(phase);
+      await route.POST(confirmReq({ proposalId }));
+      expect(store.rows[0].creativePhase).toBe(phase);
+      expect(store.rows[0].status).toBe("SCHEDULED");
+    },
+  );
 });

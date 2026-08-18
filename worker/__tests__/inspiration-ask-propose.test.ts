@@ -653,6 +653,41 @@ describe("propose_planner_rows", () => {
     });
   });
 
+  it("stores a named phase and tells the model the stage that was actually kept", async () => {
+    mockToolThenAnswer({ refs: [1], phase: "POSTED" });
+    await runJob(job());
+
+    expect(storedProposal().phase).toBe("POSTED");
+    const followUp = requestBody(1).input as Array<Record<string, string>>;
+    const output = JSON.parse(
+      followUp.find((i) => i.type === "function_call_output")!.output,
+    );
+    expect(output.phase).toBe("POSTED");
+    expect(output.note).toMatch(/POSTED/i);
+    expect(output.note).toMatch(/already published/i);
+  });
+
+  it("clamps garbage phase to NOT_STARTED and still stores the rows", async () => {
+    mockToolThenAnswer({ refs: [1], phase: "SHIPPED" });
+    await runJob(job());
+
+    expect(storedProposal().items).toHaveLength(1);
+    expect(storedProposal().phase).toBe("NOT_STARTED");
+    const followUp = requestBody(1).input as Array<Record<string, string>>;
+    const output = JSON.parse(
+      followUp.find((i) => i.type === "function_call_output")!.output,
+    );
+    expect(output.ok).toBe(true);
+    expect(output.phase).toBe("NOT_STARTED");
+    expect(output.note).not.toMatch(/SHIPPED/);
+  });
+
+  it("omitting phase stores NOT_STARTED", async () => {
+    mockToolThenAnswer({ refs: [1] });
+    await runJob(job());
+    expect(storedProposal().phase).toBe("NOT_STARTED");
+  });
+
   // ═════════════════════════════════════════════════════════════════════════
   // THE LOCK COVERS THE LOOP
   // ═════════════════════════════════════════════════════════════════════════

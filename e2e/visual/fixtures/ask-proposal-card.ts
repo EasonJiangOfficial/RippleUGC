@@ -82,6 +82,12 @@ export const HARNESS_SCHEDULED_READ = {
   schedule: { startDate: "2026-09-01", perDay: 3 },
 };
 
+/** Same proposal, landing in a non-default planner stage (off-platform posted). */
+export const HARNESS_POSTED_READ = {
+  ...HARNESS_PENDING_READ,
+  phase: "POSTED" as const,
+};
+
 /** The recorded summary a second confirm is replayed from. */
 export const HARNESS_APPLIED_READ = {
   status: "applied",
@@ -137,6 +143,7 @@ export const HARNESS_STALE_MESSAGE =
 export const HARNESS_PROPOSAL_CASES = [
   "pending",
   "pending-scheduled",
+  "pending-posted",
   "applying",
   "applied-fresh",
   "applied-replay",

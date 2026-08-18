@@ -29,6 +29,7 @@ import {
   HARNESS_FRESH_CONFIRM,
   HARNESS_PARTIAL_CONFIRM,
   HARNESS_PENDING_READ,
+  HARNESS_POSTED_READ,
   HARNESS_SCHEDULED_READ,
   HARNESS_STALE_MESSAGE,
   type HarnessProposalCaseId,
@@ -59,6 +60,11 @@ const CASES: readonly {
     id: "pending-scheduled",
     title: "pending (the agent set a schedule)",
     note: "Timing states the real stored start date and rate, not the now+1h fallback. Both are what the confirm door will write.",
+  },
+  {
+    id: "pending-posted",
+    title: "pending (already posted off platform)",
+    note: "Stage says Posted, above the button, with the one-sentence warning that Ripple will not post these.",
   },
   {
     id: "applying",
@@ -110,6 +116,7 @@ function readFor(caseId: string): Response {
   // Checked BEFORE the plain pending default — "pending-scheduled" also starts
   // with "pending", and the whole point of the panel is the other blob.
   if (caseId.startsWith("pending-scheduled")) return reply(HARNESS_SCHEDULED_READ);
+  if (caseId.startsWith("pending-posted")) return reply(HARNESS_POSTED_READ);
   return reply(HARNESS_PENDING_READ);
 }
 
@@ -182,7 +189,11 @@ function Case({
   );
 }
 
-export function AskProposalCardStates() {
+export function AskProposalCardStates({
+  only,
+}: {
+  only?: HarnessProposalCaseId;
+} = {}) {
   useState(() => {
     if (typeof window === "undefined") return null;
     const original = window.fetch.bind(window);
@@ -214,14 +225,16 @@ export function AskProposalCardStates() {
     <div className="mx-auto grid w-full max-w-2xl gap-7 py-2">
       <div>
         <h1 className="text-lg font-semibold text-themed">
-          Ask proposal card, every state
+          {only
+            ? "Ask proposal card, already posted"
+            : "Ask proposal card, every state"}
         </h1>
         <p className="mt-1 text-sm leading-relaxed text-themed-muted">
           The real component, driven only through the read door and the confirm
           door. Nothing here reaches the network or the database.
         </p>
       </div>
-      {CASES.map((c) => (
+      {(only ? CASES.filter((c) => c.id === only) : CASES).map((c) => (
         <Case key={c.id} {...c} />
       ))}
     </div>
