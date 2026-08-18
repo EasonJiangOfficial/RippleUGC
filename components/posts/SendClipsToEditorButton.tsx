@@ -9,7 +9,10 @@ import { useCallback, useState } from "react";
 import { Send } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { useToast } from "@/lib/toast-context";
-import { SEND_CLIPS_UPGRADE_TOOLTIP } from "@/lib/editor/send-clips-copy";
+import {
+  canSeeAutoEditingUi,
+  sendClipsRefusalReason,
+} from "@/lib/editor/send-clips-copy";
 import { useSendClipsAccess } from "@/components/posts/SendClipsAccess";
 
 function canHandOffPhase(phase: string | null | undefined): boolean {
@@ -44,7 +47,7 @@ export function SendClipsToEditorButton({
   const [error, setError] = useState<string | null>(null);
 
   const run = useCallback(async () => {
-    if (!access.allowed || pending) return;
+    if (!access.allowed || !access.hasAssignedEditor || pending) return;
     setPending(true);
     setError(null);
     try {
@@ -106,6 +109,7 @@ export function SendClipsToEditorButton({
     }
   }, [
     access.allowed,
+    access.hasAssignedEditor,
     access.editorName,
     ensurePostId,
     onUpdated,
@@ -115,11 +119,35 @@ export function SendClipsToEditorButton({
     videoIdToAttach,
   ]);
 
-  if (!hasVideo || !canHandOffPhase(creativePhase)) return null;
+  // ── WHAT RENDERS, AND WHY IT IS NEVER NOTHING ─────────────────────────────
+  //
+  // Two cases still return null, and only two:
+  //   · the post is PAST hand-off (already EDITING/FEEDBACK/DONE) — offering
+  //     it again would be a lie about where the post is, not a refusal;
+  //   · the access fetch has not landed yet — a one-tick flicker, not a state.
+  //
+  // Everything else RENDERS. It used to be gated on `hasVideo` too, and that
+  // is the owner's bug (2026-08-18: *"in the plan flow I didnt see uploading
+  // clips nor in the slideout"*): the Plan path has no video step by design
+  // (lib/planner/composer-steps.ts — campaign → reference → caption →
+  // platforms → schedule), so a planned row has NO video, so every surface
+  // returned null and the creator walked the whole flow without ever seeing
+  // the words "upload clips". Correct-but-invisible reads exactly like broken.
+  //
+  // Now the no-video case is a DISABLED control that says what to do next.
+  if (!canHandOffPhase(creativePhase)) return null;
   if (access.status === "loading") return null;
 
-  const disabled = pending || !access.allowed;
-  const title = access.allowed ? undefined : SEND_CLIPS_UPGRADE_TOOLTIP;
+  // ⚠️ `canSeeAutoEditingUi` (assigned editor ONLY), NOT `access.allowed`
+  // (`canUseEditing` — assigned editor OR Pro tier). Owner 2026-08-18: gate
+  // the editing UI on the ASSIGNMENT, not the plan. The narrow rule strictly
+  // implies the wide one, so this can never offer what the server refuses.
+  // See lib/editor/editing-access.ts for how the two relate.
+  const reason = sendClipsRefusalReason({
+    hasAssignedEditor: canSeeAutoEditingUi(access.hasAssignedEditor),
+    hasVideo,
+  });
+  const disabled = pending || reason !== null;
   const label = pending ? "Sending…" : access.label;
 
   if (size === "panel") {
@@ -130,13 +158,24 @@ export function SendClipsToEditorButton({
           size="sm"
           variant="secondary"
           disabled={disabled}
-          title={title}
+          title={reason ?? undefined}
           onClick={() => void run()}
           data-testid="send-clips-to-editor"
         >
           <Send className="mr-1.5 h-3.5 w-3.5" aria-hidden />
           {label}
         </Button>
+        {/* The reason is VISIBLE text, not only a `title`. A greyed control
+            with a tooltip is invisible on touch and to a screen reader that
+            never focuses a disabled button. */}
+        {reason ? (
+          <span
+            data-testid="send-clips-refusal-reason"
+            className="text-xs text-themed-dim"
+          >
+            {reason}
+          </span>
+        ) : null}
         {error ? (
           <span className="text-xs text-red-600 dark:text-red-400">{error}</span>
         ) : null}
@@ -144,12 +183,14 @@ export function SendClipsToEditorButton({
     );
   }
 
+  // Row size — the planner table. No reason line here: a table cell has no
+  // room for a sentence, and the row's slide-out (size="panel") carries it.
   return (
     <div className="flex flex-col gap-1" onClick={(e) => e.stopPropagation()}>
       <button
         type="button"
         disabled={disabled}
-        title={title}
+        title={reason ?? undefined}
         onClick={() => void run()}
         data-testid="send-clips-to-editor"
         className="inline-flex items-center gap-1 rounded-md bg-blue-500/15 px-2 py-1 text-[11px] font-medium text-blue-700 hover:bg-blue-500/25 disabled:opacity-50 dark:text-blue-300"
