@@ -24,7 +24,7 @@
 import { useEffect, useMemo } from "react";
 import { useSession } from "next-auth/react";
 import { useRouter } from "next/navigation";
-import { LayoutDashboard, LayoutGrid, ListChecks, UserCog } from "lucide-react";
+import { LayoutDashboard, ListChecks, UserCog } from "lucide-react";
 import {
   AccessCheckFailedCard,
   VerifyingAccessScreen,
@@ -45,7 +45,6 @@ const EDITOR_HOME = "/editor/dashboard";
 const EDITOR_NAV = [
   { name: "Dashboard", href: EDITOR_HOME, icon: LayoutDashboard },
   { name: "Queue", href: "/editor/queue", icon: ListChecks },
-  { name: "Overall", href: "/editor/overall", icon: LayoutGrid },
 ] as const;
 
 export default function EditorLayout({ children }: { children: React.ReactNode }) {
@@ -68,10 +67,11 @@ export default function EditorLayout({ children }: { children: React.ReactNode }
   );
   const assigneeNav = useMemo<WorkspaceAssigneeNavConfig>(
     () => ({
-      sectionLabel: "Your students",
+      sectionLabel: "Your clients",
       listEndpoint: "/api/editor/videos",
       responseKey: "students",
       hrefFor: (id) => `/editor/${id}`,
+      shouldShow: (json) => json.hasOrgRelationship === true,
     }),
     [],
   );
@@ -102,6 +102,15 @@ export default function EditorLayout({ children }: { children: React.ReactNode }
         homeHref={EDITOR_HOME}
         navItems={navItems}
         assigneeNav={assigneeNav}
+        assigneeNavPosition="bottom"
+        mobileBadge={
+          <span
+            data-testid="editor-mobile-role-badge"
+            className="shrink-0 rounded-sm border border-current px-1.5 py-0.5 font-mono text-micro uppercase text-themed-muted"
+          >
+            {isHeadEditor ? "Head editor" : "Editor"}
+          </span>
+        }
       >
         {children}
       </WorkspaceShell>

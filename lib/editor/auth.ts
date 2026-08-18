@@ -34,6 +34,12 @@ export interface EditorSessionSuccess {
   creatorUserIds: string[];
   /** True when the acting membership is HEAD_EDITOR. */
   isHeadEditor: boolean;
+  /**
+   * True when the acting seat is a real brand/community org (`isPlatformOrg:
+   * false`) rather than the platform pool. Shared gate for the dashboard's
+   * assigned-clients card, the sidebar nav block, and the overview tile.
+   */
+  hasOrgRelationship: boolean;
   error: null;
 }
 
@@ -42,6 +48,7 @@ export interface EditorSessionError {
   brandId: null;
   creatorUserIds: null;
   isHeadEditor: null;
+  hasOrgRelationship: null;
   error: NextResponse;
 }
 
@@ -53,6 +60,7 @@ function editorError(status: 401 | 403, message: string): EditorSessionError {
     brandId: null,
     creatorUserIds: null,
     isHeadEditor: null,
+    hasOrgRelationship: null,
     error: NextResponse.json({ error: message }, { status }),
   };
 }
@@ -80,19 +88,37 @@ export async function requireEditor(): Promise<EditorSessionResult> {
     return editorError(401, "Unauthorized");
   }
 
-  const editorMembership = await prisma.brandTeamMember
+  // A real org seat beats the Ripple platform seat, regardless of age.
+  // Every editor may sit in the platform pool AND a brand/community; the
+  // oldest-seat rule would otherwise resolve the platform org forever.
+  const realOrgSeat = await prisma.brandTeamMember
     .findFirst({
-      where: { userId, role: { in: [...EDITOR_STAFF_ROLES] } },
+      where: {
+        userId,
+        role: { in: [...EDITOR_STAFF_ROLES] },
+        brand: { isPlatformOrg: false },
+      },
       orderBy: [{ invitedAt: "asc" }, { id: "asc" }],
       select: { brandId: true, role: true },
     })
     .catch(() => null);
+
+  const editorMembership =
+    realOrgSeat ??
+    (await prisma.brandTeamMember
+      .findFirst({
+        where: { userId, role: { in: [...EDITOR_STAFF_ROLES] } },
+        orderBy: [{ invitedAt: "asc" }, { id: "asc" }],
+        select: { brandId: true, role: true },
+      })
+      .catch(() => null));
 
   if (!editorMembership) {
     return editorError(403, "Editor access required");
   }
 
   const brandId = editorMembership.brandId;
+  const hasOrgRelationship = realOrgSeat !== null;
 
   // DOUBLE scope (mirrors requireVa): assigned to this editor in this org AND
   // the student is STILL a member (BrandMembership) of this org. A stale
@@ -114,6 +140,7 @@ export async function requireEditor(): Promise<EditorSessionResult> {
     brandId,
     creatorUserIds: assignments.map((a) => a.creatorUserId),
     isHeadEditor: editorMembership.role === HEAD_EDITOR_TEAM_ROLE,
+    hasOrgRelationship,
     error: null,
   };
 }

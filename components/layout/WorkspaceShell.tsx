@@ -17,7 +17,7 @@
  * This shell is the ONLY chrome they see.
  */
 
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { Menu } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -48,6 +48,10 @@ interface WorkspaceShellProps {
   navItems: readonly WorkspaceNavItem[];
   /** Optional nested assignee list rendered above nav items. */
   assigneeNav?: WorkspaceAssigneeNavConfig;
+  /** "bottom" puts the assignee list after page links (editor). Default "top". */
+  assigneeNavPosition?: "top" | "bottom";
+  /** Optional role tag on the mobile top bar (editor EDITOR pill). */
+  mobileBadge?: ReactNode;
   children: React.ReactNode;
 }
 
@@ -56,6 +60,8 @@ export const WorkspaceShell = ({
   homeHref,
   navItems,
   assigneeNav,
+  assigneeNavPosition,
+  mobileBadge,
   children,
 }: WorkspaceShellProps) => {
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -94,6 +100,7 @@ export const WorkspaceShell = ({
             className="h-8 hidden dark:block"
           />
         </Link>
+        {mobileBadge}
         <div className="ml-auto">
           <NotificationInbox />
         </div>
@@ -112,6 +119,7 @@ export const WorkspaceShell = ({
             homeHref={homeHref}
             navItems={navItems}
             assigneeNav={assigneeNav}
+            assigneeNavPosition={assigneeNavPosition}
             onNavigate={closeMobile}
           />
         </SheetContent>
@@ -134,6 +142,7 @@ export const WorkspaceShell = ({
             homeHref={homeHref}
             navItems={navItems}
             assigneeNav={assigneeNav}
+            assigneeNavPosition={assigneeNavPosition}
             collapsed={sidebarCollapsed}
             onToggleCollapse={toggleSidebar}
           />

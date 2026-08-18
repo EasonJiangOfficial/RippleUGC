@@ -16,6 +16,7 @@ beforeEach(() => {
   mockRequireEditor.mockResolvedValue({
     userId: "ed1",
     creatorUserIds: ["cA"],
+    hasOrgRelationship: true,
     error: null,
   });
   mockGetEditorDashboard.mockResolvedValue({
@@ -50,6 +51,23 @@ beforeEach(() => {
     queueSnapshot: {
       NOT_STARTED: 1,
       IN_PROGRESS: 1,
+    },
+    editTimeDistribution: {
+      buckets: [
+        { label: "< 1h", count: 2 },
+        { label: "1–2h", count: 1 },
+        { label: "2–3h", count: 0 },
+        { label: "3h+", count: 0 },
+      ],
+      sampleCount: 3,
+    },
+    revisionDistribution: {
+      buckets: [
+        { label: "No revisions", count: 1 },
+        { label: "1 revision", count: 1 },
+        { label: "2+ revisions", count: 1 },
+      ],
+      sampleCount: 3,
     },
     recentActivity: [
       {
@@ -111,6 +129,12 @@ describe("GET /api/editor/dashboard", () => {
       thumbnailUrl: "https://cdn.example.com/thumbs/vid-1.jpg",
     });
     expect(body.activity[0].post.id).toBe("post-1");
+    expect(body.hasOrgRelationship).toBe(true);
+    expect(body.editTimeDistribution.sampleCount).toBe(3);
+    expect(body.editTimeDistribution.buckets.map((b: { count: number }) => b.count)).toEqual([
+      2, 1, 0, 0,
+    ]);
+    expect(body.revisionDistribution.sampleCount).toBe(3);
     expect(mockGetEditorDashboard).toHaveBeenCalledWith(
       "ed1",
       ["cA"],

@@ -18,8 +18,8 @@ const COL_CLASS: Record<NonNullable<WorkspaceOverviewTilesProps["columns"]>, str
   3: "grid-cols-2 sm:grid-cols-3",
   4: "grid-cols-2 sm:grid-cols-4",
   6: "grid-cols-2 sm:grid-cols-3 lg:grid-cols-6",
-  7: "grid-cols-2 sm:grid-cols-4 xl:grid-cols-7",
-  8: "grid-cols-2 sm:grid-cols-4 xl:grid-cols-8",
+  7: "grid-cols-2 sm:grid-cols-3 lg:grid-cols-4",
+  8: "grid-cols-2 sm:grid-cols-4",
 };
 
 export function WorkspaceOverviewTiles({

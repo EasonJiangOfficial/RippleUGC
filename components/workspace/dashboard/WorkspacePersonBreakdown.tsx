@@ -1,22 +1,30 @@
 "use client";
 
+/**
+ * WorkspacePersonBreakdown — "by student" / "by creator" (V2.1 · Signal · Grid · Klein).
+ *
+ * Rows are hairline-ruled, never tinted plates: no zebra, no pills, radius 0.
+ * The magnitude bar is a data mark, so it takes the themed Klein data-viz
+ * anchor (`--chart-1` — 10.24:1 in Day, 7.26:1 in Night) rather than the raw
+ * `--color-primary` fill, which measures 1.86:1 on the Night ground.
+ */
+
 import Link from "next/link";
-import { GlassCard } from "@/components/ui/GlassCard";
+import { Avatar } from "@/components/ui/Avatar";
+import { Donut, type DonutSlice } from "@/app/community/dashboard/charts/chart-kit";
 import type { WorkspacePersonRow } from "./types";
 import { formatDurationMs } from "./format";
-
-function initials(name: string | null, email: string): string {
-  const base = (name ?? email).trim();
-  const parts = base.split(/\s+/).filter(Boolean);
-  if (parts.length >= 2) return (parts[0][0] + parts[1][0]).toUpperCase();
-  return base.slice(0, 2).toUpperCase();
-}
 
 export interface WorkspacePersonBreakdownProps {
   title: string;
   rows: WorkspacePersonRow[];
   loading?: boolean;
   emptyMessage?: string;
+}
+
+/** The ramp wraps — legible past more clients than a list this size shows. */
+function shareColor(index: number): string {
+  return `var(--chart-${(index % 4) + 1})`;
 }
 
 export function WorkspacePersonBreakdown({
@@ -26,43 +34,84 @@ export function WorkspacePersonBreakdown({
   emptyMessage = "No data yet",
 }: WorkspacePersonBreakdownProps) {
   const maxCount = rows.reduce((m, r) => Math.max(m, r.count), 0);
+  const total = rows.reduce((n, r) => n + r.count, 0);
+  const contributing = rows.filter((r) => r.count > 0);
+  // A "share" of one contributor is a full ring stating 100% — a shape with no
+  // comparison in it — and a share of zero work is an empty ring, which reads
+  // as a broken chart rather than as "nothing happened". Both cases fall back
+  // to the list alone, which still carries every count.
+  //
+  // No opt-in flag: this component has exactly one caller, and a boolean prop
+  // that is always passed the same value is configuration for a constant.
+  const showDonut = total > 0 && contributing.length >= 2;
+  const slices: DonutSlice[] = contributing.map((row, i) => ({
+    id: row.id,
+    label: row.name ?? row.email,
+    value: row.count,
+    color: shareColor(i),
+  }));
+  // The list is the donut's legend, so the row swatch and the arc must be the
+  // same colour. Keyed by id off `contributing` — indexing `rows` instead would
+  // shift every colour the moment one client has no work in the window.
+  const colorById = new Map(slices.map((s) => [s.id, s.color]));
 
   return (
-    <GlassCard>
-      <h2 className="mb-4 text-sm font-semibold text-themed">{title}</h2>
+    <section className="surface-card p-5">
+      <h2 className="text-heading-3 text-themed">{title}</h2>
       {loading ? (
-        <ul className="space-y-2">
+        // Static, never pulsing: motion is an event, and an infinite loop
+        // outside RippleLoader fails the design-language audit.
+        <ul className="mt-4 space-y-px" aria-busy="true">
           {[0, 1, 2].map((i) => (
-            <li key={i} className="h-12 animate-pulse rounded-lg bg-[var(--surface-secondary)]" />
+            <li key={i} className="h-14 bg-[var(--surface-secondary)]" />
           ))}
         </ul>
       ) : rows.length === 0 ? (
-        <p className="text-sm text-[var(--glass-text-muted)]">{emptyMessage}</p>
+        <p className="mt-4 text-body-sm text-themed-muted">{emptyMessage}</p>
       ) : (
-        <ul className="space-y-2">
+        <>
+          {showDonut && (
+            // Same `Donut` primitive + `--chart-*` tokens as the student
+            // analytics page and the queue snapshot, reused rather than a
+            // second implementation. `hideLegend`: the ruled list below IS the
+            // legend and carries the raw counts, so the donut never repeats it.
+            <div className="relative mt-4 h-[160px]">
+              <Donut
+                slices={slices}
+                centerValue={String(total)}
+                centerLabel="Total"
+                hideLegend
+              />
+            </div>
+          )}
+          <ul className="mt-4 divide-y divide-[var(--hairline)] border-y border-[var(--hairline)]">
           {rows.map((row) => {
             const pct = maxCount > 0 ? Math.round((row.count / maxCount) * 100) : 0;
+            const swatch = showDonut ? colorById.get(row.id) : undefined;
             const inner = (
-              <div className="flex items-center gap-3 rounded-lg bg-[var(--surface-secondary)] px-3 py-2.5">
-                {row.image ? (
-                  // eslint-disable-next-line @next/next/no-img-element
-                  <img
-                    src={row.image}
-                    alt=""
-                    className="h-9 w-9 shrink-0 rounded-full object-cover ring-1 ring-black/5 dark:ring-white/10"
+              <div className="flex items-center gap-3 px-1 py-2.5">
+                {showDonut && (
+                  // Legend marker: the spec's 7px square dot, matching the arc.
+                  // Rendered (transparent) even for a zero-work row so every
+                  // name stays on one baseline grid instead of jogging left.
+                  <span
+                    aria-hidden="true"
+                    className="inline-block h-[7px] w-[7px] shrink-0"
+                    style={{ background: swatch ?? "transparent" }}
                   />
-                ) : (
-                  <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[var(--surface)] text-xs font-semibold text-themed">
-                    {initials(row.name, row.email)}
-                  </div>
                 )}
+                <Avatar name={row.name} fallback={row.email} src={row.image} size={32} />
                 <div className="min-w-0 flex-1">
-                  <p className="truncate text-sm font-medium text-themed">
+                  <p className="truncate text-body-sm font-medium text-themed">
                     {row.name ?? row.email}
                   </p>
-                  <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-[var(--surface)]">
+                  {/* The track is a hairline, not a 5% tint — at 3px tall the
+                      tint was invisible in both themes, so the fill read as an
+                      underline under the name rather than a gauge with an
+                      extent. */}
+                  <div className="mt-1.5 h-[3px] bg-[var(--hairline)]">
                     <div
-                      className="h-full rounded-full bg-[var(--color-primary)] opacity-80"
+                      className="h-full bg-[var(--chart-1)]"
                       style={{ width: `${pct}%` }}
                     />
                   </div>
@@ -70,7 +119,7 @@ export function WorkspacePersonBreakdown({
                 {row.metrics?.map((m) => (
                   <span
                     key={m.label}
-                    className="hidden shrink-0 text-xs tabular-nums text-[var(--glass-text-muted)] sm:inline"
+                    className="hidden shrink-0 font-mono text-micro uppercase text-themed-muted sm:inline"
                   >
                     {m.label === "avg" || m.label === "avg edit"
                       ? formatDurationMs(typeof m.value === "number" ? m.value : null)
@@ -78,7 +127,7 @@ export function WorkspacePersonBreakdown({
                     {m.label !== "avg" && m.label !== "avg edit" ? ` ${m.label}` : " avg"}
                   </span>
                 ))}
-                <span className="shrink-0 text-sm font-semibold tabular-nums text-themed">
+                <span className="shrink-0 font-mono text-mono-data font-medium tabular-nums text-themed">
                   {row.count}
                 </span>
               </div>
@@ -87,7 +136,10 @@ export function WorkspacePersonBreakdown({
             return (
               <li key={row.id}>
                 {row.href ? (
-                  <Link href={row.href} className="block transition hover:opacity-90">
+                  <Link
+                    href={row.href}
+                    className="block transition-colors duration-state ease-state hover:bg-[var(--surface-secondary)]"
+                  >
                     {inner}
                   </Link>
                 ) : (
@@ -96,8 +148,9 @@ export function WorkspacePersonBreakdown({
               </li>
             );
           })}
-        </ul>
+          </ul>
+        </>
       )}
-    </GlassCard>
+    </section>
   );
 }
