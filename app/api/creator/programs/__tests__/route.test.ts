@@ -156,6 +156,9 @@ describe("GET /api/creator/programs — memberships (relation: MEMBER)", () => {
         // deep link can disappear with the tab. Neither seeded org hides
         // anything, so it is true — today's behaviour, preserved by default.
         courseEnabled: true,
+        // Recorded calls is a Course twin with its own master block; neither
+        // seeded org hides it, so it reports true for the same reason.
+        recordedCallsEnabled: true,
         dashboardEnabled: true,
         resourcesEnabled: true,
         // Org-wide To-Dos + Weekly Goals master toggle (owner, 2026-08-09).
@@ -175,6 +178,7 @@ describe("GET /api/creator/programs — memberships (relation: MEMBER)", () => {
         roadmapEnabled: false,
         opportunitiesEnabled: true,
         courseEnabled: true,
+        recordedCallsEnabled: true,
         dashboardEnabled: true,
         resourcesEnabled: true,
         todosAndWeeklyGoalsEnabled: true,

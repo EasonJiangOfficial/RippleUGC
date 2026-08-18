@@ -19,6 +19,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   GraduationCap,
+  Video,
   Plus,
   Trash2,
   Loader2,
@@ -59,6 +60,29 @@ import {
 } from "@/components/community/LessonAttachmentSlot";
 import { uploadLessonFile } from "@/lib/upload/lesson-upload";
 import { isUploadCancelled } from "@/lib/upload/multipart-upload";
+import type { CourseKind } from "@/lib/community/course-kind";
+
+const BUILDER_COPY = {
+  COURSE: {
+    title: "Course",
+    description: "Build the courses, sections, and lessons your members work through.",
+    placeholder: "New course title…",
+    add: "Add course",
+    emptyTitle: "No courses yet",
+    emptyDescription:
+      "Create your first one above, then fill it with sections and lessons your members can work through.",
+  },
+  RECORDED_CALLS: {
+    title: "Recorded calls",
+    description:
+      "Upload videos with titles, text, and PDFs. Creators can open any item. Nothing has to be finished first.",
+    placeholder: "New group title…",
+    add: "Add group",
+    emptyTitle: "No recorded calls yet",
+    emptyDescription:
+      "Create a group above, then add videos, titles, text, and PDFs.",
+  },
+} as const;
 
 interface Resource {
   label: string;
@@ -255,7 +279,17 @@ function ReorderError({ message, onDismiss }: { message: string; onDismiss: () =
   );
 }
 
-export default function CourseBuilderPage() {
+export default function CourseBuilderPage({
+  kind = "COURSE",
+}: {
+  kind?: CourseKind;
+} = {}) {
+  const copy = BUILDER_COPY[kind];
+  const Icon = kind === "RECORDED_CALLS" ? Video : GraduationCap;
+  const listUrl =
+    kind === "RECORDED_CALLS"
+      ? "/api/community/courses?kind=RECORDED_CALLS"
+      : "/api/community/courses";
   const [courses, setCourses] = useState<Course[]>([]);
   const [loading, setLoading] = useState(true);
   const [newCourse, setNewCourse] = useState("");
@@ -268,21 +302,24 @@ export default function CourseBuilderPage() {
 
   const reload = useCallback(async () => {
     try {
-      const data = await api("/api/community/courses", "GET");
+      const data = await api(listUrl, "GET");
       setCourses(data.courses ?? []);
     } catch {
       /* surfaced inline by individual actions */
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [listUrl]);
   useEffect(() => {
     void reload();
   }, [reload]);
 
   async function createCourse() {
     if (!newCourse.trim()) return;
-    await api("/api/community/courses", "POST", { title: newCourse.trim() });
+    await api("/api/community/courses", "POST", {
+      title: newCourse.trim(),
+      ...(kind === "RECORDED_CALLS" ? { kind } : {}),
+    });
     setNewCourse("");
     void reload();
   }
@@ -298,8 +335,8 @@ export default function CourseBuilderPage() {
   return (
     <div className="mx-auto max-w-4xl px-5 py-8">
       <header className="mb-6 flex items-center gap-2">
-        <GraduationCap className="h-6 w-6 text-[var(--color-primary)]" />
-        <h1 className="text-2xl font-semibold text-themed">Course</h1>
+        <Icon className="h-6 w-6 text-[var(--color-primary)]" />
+        <h1 className="text-2xl font-semibold text-themed">{copy.title}</h1>
       </header>
 
       <div className="mb-8 flex gap-2 rounded-xl surface-card p-4">
@@ -307,19 +344,21 @@ export default function CourseBuilderPage() {
           value={newCourse}
           onChange={(e) => setNewCourse(e.target.value)}
           onKeyDown={(e) => e.key === "Enter" && void createCourse()}
-          placeholder="New course title…"
+          placeholder={copy.placeholder}
           className="flex-1 rounded-lg border border-themed bg-transparent px-3 py-2 text-sm text-themed placeholder:text-themed-dim focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/40"
         />
         <button
           onClick={() => void createCourse()}
           className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--color-primary)] px-4 py-2 text-sm font-medium text-[var(--color-primary-foreground)] hover:opacity-90"
         >
-          <Plus className="h-4 w-4" /> Add course
+          <Plus className="h-4 w-4" /> {copy.add}
         </button>
       </div>
 
       {courses.length === 0 && (
-        <p className="text-sm text-themed-muted">No courses yet — create your first one above.</p>
+        <p className="text-sm text-themed-muted">
+          {copy.emptyTitle}. {copy.emptyDescription}
+        </p>
       )}
 
       <div className="space-y-6">

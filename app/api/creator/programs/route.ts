@@ -70,6 +70,9 @@ export interface CreatorProgramRow {
    * as it already drops Roadmap/Opportunities for their master toggles.
    */
   courseEnabled: boolean;
+  /** Member-view BLOCK state for the Recorded calls tab. Same master shape and
+   *  same reconciler as `courseEnabled` — Recorded calls is a Course twin. */
+  recordedCallsEnabled: boolean;
   /**
    * Org-level To-Dos + Weekly Goals MASTER toggle
    * (`User.todosAndWeeklyGoalsEnabled`, owner 2026-08-09). False →
@@ -148,6 +151,7 @@ function toRow(org: OrgRow, relations: CreatorProgramRelation[]): CreatorProgram
     roadmapEnabled: org.roadmapEnabled !== false,
     opportunitiesEnabled: org.opportunitiesEnabled !== false,
     courseEnabled: !isMemberBlockHidden(org, "course"),
+    recordedCallsEnabled: !isMemberBlockHidden(org, "recorded-calls"),
     // Fail OPEN on a null/absent column (a pre-migration or cached row): the
     // owner's directive is that these tabs default ON.
     todosAndWeeklyGoalsEnabled: org.todosAndWeeklyGoalsEnabled !== false,

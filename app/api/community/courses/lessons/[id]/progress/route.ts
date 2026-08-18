@@ -33,11 +33,13 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { requireCommunityMember } from "@/lib/community/member-access";
+import { memberBlockForCourseKind, skipLessonVideoFinishGate } from "@/lib/community/course-kind";
 import {
   allowedMaxPosition,
   canFinishLesson,
   getLessonForPlayback,
   getLessonProgressState,
+  lessonHasContent,
 } from "@/lib/community/courses";
 import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
 
@@ -60,7 +62,7 @@ async function postHandler(
   // (owner, 2026-08-08; see lib/org/member-blocks.ts).
   const { memberId, error } = await requireCommunityMember(
     lesson.module.course.brandId,
-    { block: "course" },
+    { block: memberBlockForCourseKind(lesson.module.course.kind) },
   );
   if (error) return error;
 
@@ -123,12 +125,14 @@ async function postHandler(
     // would accept it, instead of guessing client-side. Computed from the
     // CLAMPED mark, so a client that over-reports its position is told the truth
     // about how much it has actually banked.
-    canFinish: canFinishLesson(lesson, {
-      finished: existing.finished,
-      lastPositionSec: positionSec,
-      maxPositionSec: nextMax,
-      updatedAt: now,
-    }),
+    canFinish: skipLessonVideoFinishGate(lesson.module.course.kind)
+      ? lessonHasContent(lesson)
+      : canFinishLesson(lesson, {
+          finished: existing.finished,
+          lastPositionSec: positionSec,
+          maxPositionSec: nextMax,
+          updatedAt: now,
+        }),
   });
 }
 

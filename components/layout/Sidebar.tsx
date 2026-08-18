@@ -39,6 +39,7 @@ import {
   Shield,
   Gift,
   Lock,
+  Video,
 } from "lucide-react";
 import { useSession } from "next-auth/react";
 import { fullLogout } from "@/lib/auth/logout";
@@ -146,6 +147,7 @@ export const brandNavigation = [
   { name: "Dashboard", href: "/brand/dashboard", icon: LayoutDashboard, key: "dashboard" },
   { name: "Creators", href: "/brand/creators", icon: Users, key: "creators" },
   { name: "Course", href: "/brand/course", icon: GraduationCap, key: "course" },
+  { name: "Recorded calls", href: "/brand/recorded-calls", icon: Video, key: "recorded-calls" },
   { name: "Resources", href: "/brand/resources", icon: FolderOpen, key: "resources" },
   { name: "Roadmap", href: "/brand/roadmap", icon: Map, key: "roadmap" },
   { name: "Alerts", href: "/brand/alerts", icon: AlertCircle, key: "alerts" },
@@ -168,6 +170,7 @@ export const communityNavigation = [
   // The Creators entry above is ALWAYS shown (Creator List is not flag-gated).
   { name: "Opportunities", href: "/community/opportunities", icon: Handshake, key: "opportunities" },
   { name: "Course", href: "/community/course", icon: GraduationCap, key: "course" },
+  { name: "Recorded calls", href: "/community/recorded-calls", icon: Video, key: "recorded-calls" },
   { name: "Resources", href: "/community/resources", icon: FolderOpen, key: "resources" },
   { name: "Roadmap", href: "/community/roadmap", icon: Map, key: "roadmap" },
   { name: "Alerts", href: "/community/alerts", icon: AlertCircle, key: "alerts" },
