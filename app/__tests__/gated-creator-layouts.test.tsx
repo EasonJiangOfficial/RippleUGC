@@ -3,9 +3,14 @@ import { existsSync } from "node:fs";
 import path from "node:path";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { redirectIfCreatorNavLocked } from "@/lib/creator/require-onboarding-nav";
+import { redirectIfLiteEditingLocked } from "@/lib/editor/require-lite-editing";
 
 vi.mock("@/lib/creator/require-onboarding-nav", () => ({
   redirectIfCreatorNavLocked: vi.fn().mockResolvedValue(undefined),
+}));
+
+vi.mock("@/lib/editor/require-lite-editing", () => ({
+  redirectIfLiteEditingLocked: vi.fn().mockResolvedValue(undefined),
 }));
 
 vi.mock("@/lib/referral/settings", () => ({
@@ -73,6 +78,27 @@ describe("gated creator layouts call redirectIfCreatorNavLocked", () => {
     const { default: Layout } = await import("@/app/(dashboard)/referrals/layout");
     await Layout({ children: <div>child</div> });
     expect(redirectIfCreatorNavLocked).toHaveBeenCalledWith("/referrals");
+  });
+
+  it("/auto-edit layout blocks Lite via redirectIfLiteEditingLocked", async () => {
+    const { default: Layout } = await import("@/app/auto-edit/layout");
+    await Layout({ children: <div>child</div> });
+    expect(redirectIfLiteEditingLocked).toHaveBeenCalledTimes(1);
+  });
+
+  it("/editing page runs the Lite lock before the planner redirect", async () => {
+    const { default: Page } = await import("@/app/editing/page");
+    let caught: unknown;
+    try {
+      await Page();
+    } catch (e) {
+      caught = e;
+    }
+    expect(redirectIfLiteEditingLocked).toHaveBeenCalledTimes(1);
+    expect(caught).toBeTruthy();
+    expect(String((caught as { digest?: string })?.digest ?? caught)).toMatch(
+      /posts\/create|NEXT_REDIRECT/,
+    );
   });
 
   it("/video-feedback page is DISABLED (UI cleanup batch 2): it redirects to /posts/create and no longer runs the nav-lock gate", async () => {
